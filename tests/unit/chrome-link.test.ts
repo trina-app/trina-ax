@@ -101,6 +101,40 @@ describe('pairing', () => {
   })
 })
 
+test('two profiles with one name are told apart: the second "Chrome on Mac" becomes "Chrome on Mac 2", a re-link keeps its own', async () => {
+  unlinkAllOf('alice')
+  const redeem = async (label: string, previous?: string) => {
+    h.ctx.db.query('DELETE FROM login_attempts').run()
+    const verifier = secret()
+    const { code } = await h.api('alice').call(API.chromePair, { body: { challenge: challengeOf(verifier) } })
+    const r = await h.req(null, API.chromeRedeem.path, { method: 'POST', headers: { 'content-type': 'application/json', origin: EXT }, body: JSON.stringify({ code, verifier, label, version: '0.1.0', ...(previous ? { previous } : {}) }) })
+    return await r.json() as { token: string; linkId: string; label: string }
+  }
+  const a = await redeem('Chrome on Mac')
+  expect(a.label).toBe('Chrome on Mac')
+  expect((await redeem('chrome on mac')).label).toBe('chrome on mac 2')
+  expect((await redeem('Chrome on Mac')).label).toBe('Chrome on Mac 3')
+  // the same install linking again keeps its own name (not a number against itself)
+  expect((await redeem('Chrome on Mac', a.token)).label).toBe('Chrome on Mac')
+  // a long name stays within 60 units with its number
+  const long = 'x'.repeat(60)
+  await redeem(long)
+  const b = await redeem(long)
+  expect(b.label).toBe(`${'x'.repeat(58)} 2`)
+  const listed = (await h.api('alice').call(API.chromeLinks, {})).links.map((l) => l.label).sort()
+  expect(new Set(listed).size).toBe(listed.length)
+  unlinkAllOf('alice')
+})
+
+test('a shared chat shows a profile named after its Google account only up to the @', async () => {
+  const { sharedChatLabel } = await import('../../server/src/chrome/profiles')
+  expect(sharedChatLabel('ann@example.com')).toBe('ann@…')
+  expect(sharedChatLabel(' Ann.Lee@mail.example.co.kr ')).toBe('Ann.Lee@…')
+  expect(sharedChatLabel('Work')).toBe('Work')
+  expect(sharedChatLabel('Chrome on Mac 2')).toBe('Chrome on Mac 2')
+  expect(sharedChatLabel('me @ home')).toBe('me @ home')
+})
+
 describe('the extension\'s connection', () => {
   test('an unknown token, a page origin or a missing auth frame is refused', async () => {
     const bad = await ext(secret())
@@ -390,4 +424,221 @@ test('the AI\'s profile list names each profile\'s account (only where the turn 
   expect(out).toContain('"me@home.example" (id l2) (not open now)')
   expect(out).toContain('"Shared" (id l3)')
   expect(out).toContain('(its name, account or id)')
+})
+
+// Manual GUI QA in real Chrome, 2026-11-28 (docs/AGENTS/plan/20261128-1526-chrome-pair-and-run-stop.md)
+describe('QA 2026-11-28: profile names, Stop, language', () => {
+  test('hello carries the person\'s language and says chat runs may be reported stopped', async () => {
+    unlinkAllOf('bob')
+    const { token } = await link('bob', 'Home')
+    const e = await ext(token)
+    const hello = await e.until(() => e.frames.find((f) => f.type === 'hello')) as Extract<ChromeServerFrame, { type: 'hello' }>
+    expect(hello.locale).toBe('ko')
+    expect(hello.runStops).toBe(true)
+    e.ws.close()
+  })
+
+  test('a step in the person\'s Chrome names the profile it ran in (D)', async () => {
+    unlinkAllOf('alice')
+    const { token } = await link('alice', 'Work')
+    const e = await ext(token)
+    await e.until(() => e.frames.find((f) => f.type === 'hello'))
+    const win = await h.ws('alice', { windowId: 'win-web-qa281' })
+    await win.next('hello')
+    const stop = serve(e, () => ({}))
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-web-qa281', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'tabs_context', args: {} }), clientMessageId: cm(), attachmentIds: [] } })
+      const d = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      const steps = (d.data.message as { steps: { tool?: string; label: string }[] }).steps
+      expect(steps.find((s) => s.tool === 'tabs_context')?.label).toBe("List tabs · profile 'Work'")
+    } finally { stop(); win.close(); e.ws.close() }
+  })
+
+  test('the address card of a Chrome call names the profile, and its Always says it is kept for that profile (C)', async () => {
+    unlinkAllOf('alice')
+    const { token } = await link('alice', 'Work')
+    const e = await ext(token)
+    await e.until(() => e.frames.find((f) => f.type === 'hello'))
+    const win = await h.ws('alice', { windowId: 'win-web-qa282' })
+    await win.next('hello')
+    const stop = serve(e, () => ({}))
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      // an address the person did not type (written with /, so the message has no address in it)
+      const r = await h.api('alice', { window: 'win-web-qa282', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: step('navigate', { url: 'https://docs.example.net/guide' }), clientMessageId: cm(), attachmentIds: [] } })
+      const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
+      const words = JSON.stringify(card.data.request)
+      expect(words).toContain("It opens in your browser profile 'Work'.")
+      expect(words).toContain("saved for your browser profile 'Work'")
+      expect(words).not.toContain('in all your chats from now on. Addresses')
+      // "Allow all websites" never reaches a browser profile, so its card does not offer it
+      expect(words).not.toContain('Allow all websites')
+      await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+    } finally { stop(); win.close(); e.ws.close() }
+  })
+
+  test('Stop in the browser: the answer\'s further tools are refused and the AI is told to ask what next (F)', async () => {
+    unlinkAllOf('alice')
+    const { token } = await link('alice', 'Work')
+    const e = await ext(token)
+    await e.until(() => e.frames.find((f) => f.type === 'hello'))
+    const win = await h.ws('alice', { windowId: 'win-web-qa283' })
+    await win.next('hello')
+    // the person pressed Stop while the first call ran: its result says stopped
+    const stop = serve(e, () => ({ ok: false, content: [], error: 'The user stopped the AI in Chrome.', stopped: true }))
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-web-qa283', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'tabs_context', args: {} }, { tool: 'tabs_context', args: {} }, { tool: 'list', args: { path: '/' } }), clientMessageId: cm(), attachmentIds: [] } })
+      const d = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(e.calls().filter((c) => c.turnId === r.turnId).length).toBe(1)
+      const said = d.data.message.content
+      // every call after the stop (the browser's and the file tool's) gets the same sentence
+      expect(said.split('pressed Stop in their browser').length - 1).toBe(3)
+      expect(said).toContain('ask what they want to do next')
+    } finally { stop(); win.close(); e.ws.close() }
+  })
+
+  test('a run stopped between calls (its window or the debugging bar closed): run.stopped stops that chat\'s answer (F)', async () => {
+    unlinkAllOf('alice')
+    const { token } = await link('alice', 'Work')
+    const e = await ext(token)
+    await e.until(() => e.frames.find((f) => f.type === 'hello'))
+    const win = await h.ws('alice', { windowId: 'win-web-qa284' })
+    await win.next('hello')
+    let chat = ''
+    // the person closes the task's window while the first call runs; the call itself still ends well
+    const stop = serve(e, (c) => { if (c.run?.id === chat) e.send({ type: 'run.stopped', runId: chat }); return {} })
+    try {
+      chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-web-qa284', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'tabs_context', args: {} }, { tool: 'tabs_context', args: {} }), clientMessageId: cm(), attachmentIds: [] } })
+      const d = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(e.calls().filter((c) => c.turnId === r.turnId).length).toBe(1)
+      expect(d.data.message.content).toContain('pressed Stop in their browser')
+      // the next message in that chat works as usual (the stop was for that answer)
+      const r2 = await h.api('alice', { window: 'win-web-qa284', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'tabs_context', args: {} }), clientMessageId: cm(), attachmentIds: [] } })
+      await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 20_000)
+      expect(e.calls().filter((c) => c.turnId === r2.turnId).length).toBe(1)
+    } finally { stop(); win.close(); e.ws.close() }
+  })
+})
+
+// docs/decisions/20261128-browser-profiles-every-turn.md: the owner's Chrome said "online", yet a desktop-app turn said
+// no Chrome was connected (the profiles came only behind a Settings switch, default off)
+describe('every turn gets the linked profiles; in the desktop app its own browser is one more ("app")', () => {
+  /** the desktop window answers its browser.call frames */
+  function serveDesk(sock: TestSocket) {
+    const done = new Set<string>()
+    const timer = setInterval(() => {
+      for (const f of sock.frames) {
+        if (f.type !== 'browser.call' || done.has(f.data.call.callId)) continue
+        done.add(f.data.call.callId)
+        sock.send({ type: 'browser.ack', callId: f.data.call.callId })
+        sock.send({ type: 'browser.result', result: { callId: f.data.call.callId, ok: true, content: [{ type: 'text', text: 'desk ok' }] } })
+      }
+    }, 20)
+    return () => clearInterval(timer)
+  }
+  const deskCalls = (sock: TestSocket, turnId: string) => sock.frames.flatMap((f) => f.type === 'browser.call' && f.data.call.turnId === turnId ? [f.data.call as BrowserCall] : [])
+
+  test('a desktop-app turn, nothing toggled: an unnamed call goes to the online Chrome, "app" to the app\'s browser; the prompt lists both', async () => {
+    unlinkAllOf('alice')
+    h.ctx.db.query("INSERT INTO user_browser_target (user_id, target, updated_at) VALUES ('alice', 'app', '2026-11-28') ON CONFLICT(user_id) DO UPDATE SET target = 'app'").run()
+    const { token } = await link('alice', 'Work', undefined)
+    h.ctx.db.query("UPDATE chrome_links SET email = 'alice@work.example' WHERE user_id = 'alice'").run()
+    const e = await ext(token)
+    await e.until(() => e.frames.find((f) => f.type === 'hello'))
+    const desk = await h.ws('alice', { windowId: 'win-desk-dddd1', client: 'desktop', pane: 1 })
+    await desk.next('hello')
+    const s1 = serve(e, () => ({})), s2 = serveDesk(desk)
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const content = fakeLines(
+        { tool: 'navigate', args: { url: 'https://example.org/' } },
+        { tool: 'navigate', args: { url: 'https://example.com/', profile: 'app' } },
+        { tool: 'read_page', args: {} },
+        { tool: 'tabs_context', args: { profile: 'Work' } },
+      ) + '\n@fake {"echo":"system"}'
+      const r = await h.api('alice', { window: 'win-desk-dddd1', client: 'desktop' }).call(API.sendMessage, { params: { id: chat }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+      const done = await desk.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(e.calls().filter((c) => c.turnId === r.turnId).map((c) => c.tool)).toEqual(['navigate', 'tabs_context'])
+      expect(deskCalls(desk, r.turnId).map((c) => c.tool)).toEqual(['navigate', 'read_page'])
+      for (const c of deskCalls(desk, r.turnId)) expect('profile' in c.args).toBe(false)
+      const sys = done.data.message.content as string
+      expect(sys).toContain("## Browser (the user's own Chrome)")
+      expect(sys).toContain('"Work" (id ')
+      expect(sys).toContain('account alice@work.example')
+      expect(sys).toContain('  - "app": the browser built into this')
+      expect(sys).toContain('That request wins over a memory')
+      // each step says where it ran
+      const steps = done.data.message.steps as { tool: string; label: string }[]
+      expect(steps.filter((s) => s.tool === 'navigate').map((s) => s.label.split(' · ').at(-1))).toEqual(["profile 'Work'", 'app browser'])
+    } finally { s1(); s2(); desk.close(); e.ws.close(); h.ctx.db.query("DELETE FROM user_browser_target WHERE user_id = 'alice'").run() }
+  })
+
+  test('a desktop-app turn with the linked profile closed: an unnamed call uses the app\'s browser; naming the closed one is refused with how to open it', async () => {
+    unlinkAllOf('alice')
+    await link('alice', 'Work')
+    const desk = await h.ws('alice', { windowId: 'win-desk-dddd2', client: 'desktop', pane: 1 })
+    await desk.next('hello')
+    const s2 = serveDesk(desk)
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const content = fakeLines({ tool: 'navigate', args: { url: 'https://example.org/' } }, { tool: 'navigate', args: { url: 'https://example.org/', profile: 'Work' } }) + '\n@fake {"echo":"system"}'
+      const r = await h.api('alice', { window: 'win-desk-dddd2', client: 'desktop' }).call(API.sendMessage, { params: { id: chat }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+      const done = await desk.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(deskCalls(desk, r.turnId).map((c) => c.tool)).toEqual(['navigate'])
+      const out = done.data.message.content as string
+      expect(out).toContain('The browser profile "Work" is not open now')
+      expect(out).toContain('(not open now)')
+      expect(out).toContain('If the profile they mean is not open now, say so plainly and how to connect it')
+    } finally { s2(); desk.close() }
+  })
+
+  test('a web turn with the linked profile closed: no browser tools, and the AI is told the profiles exist and how to connect', async () => {
+    unlinkAllOf('alice')
+    await link('alice', 'Work')
+    const win = await h.ws('alice', { windowId: 'win-web-dddd3' })
+    await win.next('hello')
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-web-dddd3', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: '@fake {"echo":"tools"}\n@fake {"say":" | "}\n@fake {"echo":"system"}', clientMessageId: cm(), attachmentIds: [] } })
+      const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      const [tools, sys] = (done.data.message.content as string).split(' | ')
+      expect(tools!.split(',')).not.toContain('navigate')
+      expect(sys).toContain("## Browser (the user's own browser profiles)")
+      expect(sys).toContain('"Work" (id ')
+      expect(sys).toContain('say plainly that it is not connected right now and how to connect it')
+      expect(sys).not.toContain('There is no browser in this app')
+    } finally { win.close() }
+  })
+
+  test('pickProfile: a linked profile before the app\'s browser; several open: ask; none open: the app; nothing at all: how to open one', async () => {
+    const { pickProfile, APP_PROFILE_ID } = await import('../../server/src/chrome/profiles')
+    const p = (linkId: string, online: boolean, app?: boolean) => ({ linkId, label: linkId, email: null, online, sites: [] as string[], onlyListed: false, ...(app ? { app } : {}) })
+    const app = p(APP_PROFILE_ID, true, true)
+    const ready = (x: { online: boolean }) => x.online
+    const pick = (ps: ReturnType<typeof p>[], raw: Record<string, unknown> = { url: 'https://example.org/' }) => pickProfile(ps, null, ready, 'navigate', raw)
+    expect(pick([p('work', true), app])).toMatchObject({ profile: { linkId: 'work' } })
+    expect(pick([app, p('work', true)])).toMatchObject({ profile: { linkId: 'work' } })
+    expect(pick([p('work', true), p('home', true), app])).toMatchObject({ why: 'which one' })
+    expect(pick([p('work', false), app])).toMatchObject({ profile: { linkId: APP_PROFILE_ID } })
+    expect(pick([p('work', true), app], { url: 'https://example.org/', profile: 'app' })).toMatchObject({ profile: { linkId: APP_PROFILE_ID } })
+    expect(pick([p('work', false)])).toMatchObject({ why: 'none open' })
+    expect(pick([p('work', false), app], { url: 'https://example.org/', profile: 'work' })).toMatchObject({ why: 'offline' })
+    // a linked profile the person named "app": which one is meant, never the app's browser by itself (review)
+    expect(pick([p('l-app', true), app].map((x) => x.linkId === 'l-app' ? { ...x, label: 'App' } : x), { url: 'https://example.org/', profile: 'app' })).toMatchObject({ why: 'same name' })
+    // an address pinned to a closed profile in the desktop app: refused, and the AI hears the app's browser is there if the user wants it
+    const pinned = pick([{ ...p('work', false), sites: ['example.org'] }, app])
+    expect(pinned).toMatchObject({ why: 'pinned offline' })
+    expect((pinned as { refused: string }).refused).toContain('profile "app" once they say so')
+    // the MCP apps' path (no app profile) is as before
+    expect(pick([p('work', true)])).toMatchObject({ profile: { linkId: 'work' } })
+  })
+
+  test('Settings › Browser has no "Use my Chrome" switch any more (PUT /api/chrome/target is gone)', async () => {
+    const r = await h.req('alice', '/api/chrome/target', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: 'chrome' }) })
+    expect(r.status).toBe(404)
+    expect('target' in (await h.api('alice').call(API.chromeLinks, {}))).toBe(false)
+  })
 })

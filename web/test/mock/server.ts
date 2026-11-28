@@ -365,7 +365,6 @@ export class MockServer {
   /** the AI's browser in the person's own Chrome (shared/src/api/chrome.ts): their linked Chromes, where a desktop-app
    * turn's browser runs, and the codes the connect page made (POST /__test/chrome seeds links) */
   chromeLinks = new Map<string, import('@mycel/shared/api').ChromeLink[]>()
-  chromeTargets = new Map<string, 'app' | 'chrome'>()
   chromeCodes: { userId: string; challenge: string; code: string }[] = []
   /** the questions a person's own MCP apps wait on in their browser profile (/browser-ask/<id>; POST /__test/browser-ask
    * seeds one), and the connections whose browser work was resumed */
@@ -457,6 +456,8 @@ export class MockServer {
   skillDrafts = new Map<string, { userId: string; sourceChatId: string; reads: number; saved: string | null; form?: string }>()
   folders: Folder[] = []
   chats: Chat[] = []
+  /** continuations whose "(이어서)" title waits for their first new message (server chat/title.ts title_source 'fork') */
+  forkUnnamed = new Set<string>()
   /** the team chat rooms the signed-in person is in (empty unless a test sets them: /__test/rooms) */
   rooms: Room[] = []
   /** guests (docs/DECISIONS.md "Guests: only what they were invited to"; like server/src/auth/guests.ts, short): each
@@ -708,9 +709,9 @@ export class MockServer {
   reset(o: { setup?: boolean; teamLocale?: Locale; usersFollowTeam?: boolean; mustChange?: string; withAdmin?: boolean } = {}) {
     this.generation++
     this.widening = null
+    this.forkUnnamed = new Set()
     this.notReadyTold = new Set()
     this.chromeLinks = new Map()
-    this.chromeTargets = new Map()
     this.chromeCodes = []
     this.browserAsks = new Map()
     this.browserResumed = []
@@ -2806,7 +2807,8 @@ export class MockServer {
     if (assistant.status === 'error') chat.lastOutcome = 'error'
     else if (assistant.status === 'done' && assistant.stopReason) chat.lastOutcome = 'paused'
     else delete chat.lastOutcome
-    if (!chat.title) chat.title = mockTitle(prompt, chat)
+    // a continuation's first new message names it as a new chat's first message does (server chat/runtime.ts)
+    if (this.forkUnnamed.delete(chat.id) || !chat.title) chat.title = mockTitle(prompt, chat)
     this.queueRevision++
     pub({ type: 'message.done', data: { chatId, messageId: assistant.id, status: assistant.status, message: this.view(assistant) } })
     // "long answer": like an answer that ran over a minute (server/src/chat/runtime.ts LONG_ANSWER_MS): worth telling
@@ -3030,7 +3032,7 @@ export class MockServer {
       return { allowAll: this.webAccess.has(c.user.id) }
     },
     // like server/src/routes/chrome.ts: the person's own links only; pair needs a signed-in member (a guest: 403)
-    chromeLinks: (c) => ({ links: this.chromeLinks.get(c.user.id) ?? [], target: this.chromeTargets.get(c.user.id) ?? 'app' }),
+    chromeLinks: (c) => ({ links: this.chromeLinks.get(c.user.id) ?? [] }),
     chromeUnlink: (c) => {
       const mine = this.chromeLinks.get(c.user.id) ?? []
       if (!mine.some((l) => l.id === c.params.id)) fail('not_found', 404, 'Not found')
@@ -3046,10 +3048,6 @@ export class MockServer {
       if (c.body.addSite && !l!.sites.includes(c.body.addSite)) l!.sites = [...l!.sites, c.body.addSite].sort()
       if (c.body.removeSite) l!.sites = l!.sites.filter((x) => x !== c.body.removeSite)
       return l
-    },
-    chromeTarget: (c) => {
-      this.chromeTargets.set(c.user.id, c.body.target)
-      return undefined
     },
     // like server/src/routes/chrome.ts: only the person it is for, while open; another's, answered or expired: 404
     browserAsk: (c) => {
@@ -3229,6 +3227,7 @@ export class MockServer {
         ids.set(m.id, copy.id)
       }
       this.activeLeaf.set(chat.id, ids.get(msgs[msgs.length - 1]!.id)!)
+      this.forkUnnamed.add(chat.id)
       return { status: 201, body: chat }
     },
     getChat: (c) => {
@@ -3254,6 +3253,8 @@ export class MockServer {
       // "Detach to top level" (routes/chats.ts): the fork stands at the top of my history; its last activity stays
       const { forkParent, ...rest } = c.body
       if (forkParent === null) delete chat.forkParents
+      // the person's own name is never replaced (server chat/title.ts)
+      if (rest.title !== undefined) this.forkUnnamed.delete(chat.id)
       Object.assign(chat, Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)))
       return chat
     },
@@ -6577,12 +6578,11 @@ export class MockServer {
     }
     if (p === '/__test/reset') this.reset({ setup: !!body.setup, teamLocale: Locale.safeParse(body.teamLocale).data, usersFollowTeam: !!body.usersFollowTeam, mustChange: typeof body.mustChange === 'string' ? body.mustChange : undefined, withAdmin: !!body.withAdmin })
     else if (p === '/__test/chrome') {
-      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?}], target?}: that person's (else everyone's)
+      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?}]}: that person's (else everyone's)
       // linked browser profiles
       const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean }[]
       for (const u of this.users.filter((x) => body.username === undefined || x.username === body.username)) {
         this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true })))
-        if (body.target === 'app' || body.target === 'chrome') this.chromeTargets.set(u.id, body.target)
       }
     } else if (p === '/__test/browser-ask') {
       // {username?, id?, kind?, always?, url?, profile?, client?}: an open question for that person (else the first user)

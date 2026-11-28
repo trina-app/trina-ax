@@ -4,6 +4,7 @@
 // (server/src/chrome/, routes/chrome.ts).
 import { z } from 'zod'
 import { BrowserResult, BrowserCall } from './browser'
+import { Locale } from './common'
 import { endpoint, empty, stream } from './endpoint'
 
 /** the extension's live connection: subprotocols CHROME_WS_PROTOCOL and CHROME_TOKEN_PREFIX + token */
@@ -20,11 +21,6 @@ export const ChromeSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const CHROME_LINK_IDLE_DAYS = 30
 /** a code lives this long */
 export const CHROME_CODE_TTL_MS = 5 * 60_000
-
-/** Where a desktop-app turn's browser runs: the app's own pane (default) or the person's Chrome. The web always uses an
- * online Chrome. */
-export const BrowserTarget = z.enum(['app', 'chrome'])
-export type BrowserTarget = z.infer<typeof BrowserTarget>
 
 export const ChromeLinkLabel = z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f\u007f\u2028\u2029]+$/)
 /** the Google account a browser profile is signed in to (chrome.identity), as the extension read it */
@@ -68,6 +64,8 @@ export const ChromeRedeemBody = z.strictObject({
 export const ChromeRedeemed = z.object({
   token: ChromeSecret,
   linkId: z.string(),
+  /** the name the team keeps (the one sent, or with a number when another of the person's profiles has it) */
+  label: z.string().optional(),
   /** whose AI drives this Chrome from now on, and in which team (the popup shows it) */
   user: z.object({ name: z.string(), username: z.string() }),
   team: z.object({ name: z.string() }),
@@ -79,7 +77,12 @@ export type ChromeRedeemed = z.infer<typeof ChromeRedeemed>
 // ---------------- the extension's WebSocket ----------------
 /** server -> extension */
 export const ChromeServerFrame = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('hello'), linkId: z.string(), /** the profile's name as the team lists it (renamed in Settings) */ label: z.string().optional(), user: z.object({ name: z.string(), username: z.string() }), team: z.object({ name: z.string() }), teamHosts: z.array(z.string().max(260)).max(50), pingIntervalMs: z.number().int().positive(), /** the server's clock (epoch ms): a call's deadline is in it */ serverTime: z.number() }),
+  z.object({ type: z.literal('hello'), linkId: z.string(), /** the profile's name as the team lists it (renamed in Settings) */ label: z.string().optional(), user: z.object({ name: z.string(), username: z.string() }), team: z.object({ name: z.string() }), teamHosts: z.array(z.string().max(260)).max(50), pingIntervalMs: z.number().int().positive(), /** the server's clock (epoch ms): a call's deadline is in it */ serverTime: z.number(),
+    /** the person's language (their own, else the team's): the popup and pages speak it, not only the browser's */
+    locale: Locale.optional(),
+    /** this server handles run.stopped for every run (a chat's too: its answer stops and the AI asks what next); without
+     * it the extension reports only `mcp:` runs (an older server closes the socket on a frame it does not know) */
+    runStops: z.boolean().optional() }),
   z.object({ type: z.literal('browser.call'), call: BrowserCall }),
   z.object({ type: z.literal('browser.cancel'), callId: z.string() }),
   z.object({ type: z.literal('pong'), t: z.number() }),
@@ -98,8 +101,9 @@ export const ChromeClientFrame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('label'), label: ChromeLinkLabel }),
   /** the person pressed Disconnect in the extension: the link ends */
   z.object({ type: z.literal('unlink') }),
-  /** the person stopped a run of one of their MCP apps (`mcp:` run ids only, which only a server that knows this frame
-   * sends): that app's connection pauses its browser calls (docs/decisions/20261128-mcp-browser-tools.md) */
+  /** the person stopped a run (the popup's Stop, closing its window or the debugging bar): an MCP app's connection pauses
+   * its browser calls (docs/decisions/20261128-mcp-browser-tools.md); a chat's running answer stops and asks what next.
+   * Sent for `mcp:` runs (only a server that knows this frame makes them) and, when hello said `runStops`, for every run */
   z.object({ type: z.literal('run.stopped'), runId: z.string().min(1).max(100) }),
 ])
 export type ChromeClientFrame = z.infer<typeof ChromeClientFrame>
@@ -129,10 +133,9 @@ export type BrowserAskView = z.infer<typeof BrowserAskView>
 export const BrowserAskDecision = z.enum(['once', 'always', 'no'])
 
 export const CHROME = {
-  chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink), target: BrowserTarget }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules, and where a desktop-app turn\'s browser runs.' }),
+  chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink) }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
   chromeUnlink: endpoint({ method: 'DELETE', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Disconnect one of this person\'s Chromes: its token stops working and its connection closes at once. 404: not theirs.' }),
   chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, limit it to its site list, or add or remove a site the AI may use there without asking. 404: not theirs.' }),
-  chromeTarget: endpoint({ method: 'PUT', path: '/api/chrome/target', auth: 'user', owner: 'B', body: z.strictObject({ target: BrowserTarget }), response: empty, status: 204, summary: 'Where a desktop-app turn\'s browser runs: the app\'s own browser (app) or the person\'s Chrome (chrome).' }),
   chromePair: endpoint({ method: 'POST', path: '/api/chrome/pair', auth: 'user', owner: 'B', body: z.strictObject({ challenge: ChromeSecret }), response: z.object({ code: ChromeSecret, expiresAt: z.string() }), summary: 'The signed-in team page in Chrome (/connect-chrome) makes a one-time code for the extension that opened it (bound to its challenge, 5 minutes); the page puts it only in the fragment of /connect-chrome/done. Cookie sessions only; a guest: 403.' }),
   chromeRedeem: endpoint({ method: 'POST', path: '/api/chrome/redeem', auth: 'public', owner: 'B', body: ChromeRedeemBody, response: ChromeRedeemed, summary: 'The extension spends a code with its verifier for a link token (only its sha256 is kept): one more browser profile of the person (`previous`: the one this install held is replaced). Past CHROME_LINKS_MAX: 409 links_full, nothing removed. Wrong, used or expired: 410; failures are counted per address.' }),
   browserAsk: endpoint({ method: 'GET', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', response: BrowserAskView, summary: 'A question one of this person\'s own MCP apps needs answered in their browser profile (a site, an address, an office address). Only the person it is for; another person\'s, an answered or an expired one: 404.' }),

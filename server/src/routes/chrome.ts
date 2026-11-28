@@ -15,7 +15,7 @@ import { getTeamSettings } from '../admin/settings'
 import { isGuestUser } from '../credentials/guest-ai'
 import { bunConn, type ConnHooks } from './ws'
 import { chromeWindowOf } from '../chrome/links'
-import { addLinkSite, browserTarget, linkByToken, linkOf, linkSites, linksOf, mintCode, redeemCode, removeLinkSite, setBrowserTarget, unlink, updateLink, type LinkRow } from '../chrome/store'
+import { addLinkSite, linkByToken, linkOf, linkSites, linksOf, mintCode, redeemCode, removeLinkSite, unlink, updateLink, type LinkRow } from '../chrome/store'
 import { siteToKeep } from '@mycel/shared/web-site'
 import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
@@ -44,7 +44,7 @@ export const chromeRoutes: RouteModule = {
       id: l.id, label: l.label, email: l.email, browser: l.browser, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
       sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1,
     })
-    kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view), target: browserTarget(ctx.db, auth.user.id) }))
+    kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view) }))
 
     // a profile's name and site rules: only the person's own profile; every change is audited
     kit.handle(API.chromeUpdateLink, ({ c, auth, params, body }) => {
@@ -87,10 +87,6 @@ export const chromeRoutes: RouteModule = {
       audit(ctx.db, { actor: auth.user.id, action: 'remote_mcp.browser_ask', target: a.grantId, detail: { decision: body.decision, kind: a.kind, host: a.host, profile: a.linkId } })
     })
 
-    kit.handle(API.chromeTarget, ({ auth, body }) => {
-      setBrowserTarget(ctx.db, auth.user.id, body.target)
-    })
-
     // the signed-in team page in that Chrome (web /connect-chrome): the person's own browser session only, never an app's
     // or a script's bearer token, and never a guest
     kit.handle(API.chromePair, ({ c, auth, body }) => {
@@ -113,7 +109,7 @@ export const chromeRoutes: RouteModule = {
       if (got.replaced) rt.chrome.drop(got.replaced)
       const u = ctx.db.query('SELECT name, username FROM users WHERE id = ?').get(got.link.user_id) as { name: string; username: string }
       audit(ctx.db, { actor: got.link.user_id, action: 'chrome.link', target: got.link.id, detail: { ip: info.ip, label: got.link.label, version: got.link.version, ...(got.link.browser ? { browser: got.link.browser } : {}), ...(got.replaced ? { replaced: got.replaced } : {}) } })
-      return { token: got.token, linkId: got.link.id, user: { name: u.name, username: u.username }, team: { name: getTeamSettings(ctx.db).teamName }, teamHosts: teamHosts(ctx, [new URL(c.req.url).hostname]) }
+      return { token: got.token, linkId: got.link.id, label: got.link.label, user: { name: u.name, username: u.username }, team: { name: getTeamSettings(ctx.db).teamName }, teamHosts: teamHosts(ctx, [new URL(c.req.url).hostname]) }
     })
 
     // file_upload's files for the person's linked Chrome: its link token, the person's own ticket, once; every failure is
