@@ -293,6 +293,12 @@ const ENGINE_TEXT_STEP_KIND = (tool: string): Step['kind'] =>
   : tool === 'ask_user' ? 'ask_user'
   : 'tool'
 
+/** A turn sent from a phone or tablet: the phone app, or a web window whose device is one (realtime/device.ts; its
+ * width never decides). The person's linked browser profiles are not used there (docs/decisions/20261130-browser-qa-run2.md). */
+export function phoneTurn(clientKind: string | null | undefined, mobileWindow: () => boolean): boolean {
+  return clientKind === 'mobile' || (clientKind === 'web' && mobileWindow())
+}
+
 /** Tool rounds of one answer: the team limit, at most GUEST_ANSWER_STEP_LIMIT for a guest and
  * UNATTENDED_ANSWER_STEP_LIMIT for a run nobody watches (docs/decisions/20261118-limits-caps.md). */
 export function answerStepCap(team: number, o: { guest: boolean; unattended: boolean }): number {
@@ -518,6 +524,9 @@ export class TurnExec {
   /** the person's linked browser profiles (docs/decisions/20261128-trina-in-chrome.md): every one, online or not, as the
    * AI is told about them; the AI names one per call (`profile`). In the desktop app also its own browser (`app: true`) */
   chromeProfiles: ChromeProfile[] = []
+  /** the turn was sent from a phone or tablet (the phone app, or a web window whose device is one) by a person who
+   * linked browser profiles on a computer: they are not used here, and the AI says that is why (QA run 3, A-76) */
+  onPhone = false
   /** the profile this run used last (a call without `profile` goes there) */
   chromeCurrent: string | null = null
   /** the turn was sent from this linked profile's side panel (chrome/panel.ts): its calls there work on the person's own
@@ -1069,6 +1078,7 @@ export class TurnExec {
         // type, realtime/device.ts; never the window's width: QA run 2, A-76)
         && !rt.hub.isMobileWindow(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
+    this.onPhone = !chromeWanted && !this.restricted && !isGuestUser(rt.db, spec.userId) && phoneTurn(spec.clientKind, () => !!spec.windowId && rt.hub.isMobileWindow(spec.userId, spec.windowId!))
     const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
     const up = new Set(online.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
@@ -1445,6 +1455,8 @@ export class TurnExec {
       memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
+      // ...from a phone or tablet while browser profiles are linked on a computer: the real reason (prompt.ts phoneBrowserRule)
+      ...(this.onPhone && !this.browser ? { browserOnPhone: linksOf(rt.db, spec.userId).map((l) => (this.shared ? sharedChatLabel(l.label) : l.label)) } : {}),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)
       history: fresh ? prep(userMsg.parent_id).h : null, connected: toolSet.prompt.join('\n\n') || null, subagents, skillList,
       // the summary of what the window leaves out, as this person sees the chat (chat/history-summary.ts)

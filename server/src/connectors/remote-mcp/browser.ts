@@ -161,6 +161,9 @@ export class RemoteBrowser {
   private inFlight = new Map<string, number>()
   /** `${userId}\0${linkId}` -> until when a history search there does not ask again (the person said no) */
   private historyDenied = new Map<string, number>()
+  /** The person turned history search on for a profile in Settings › Browser: an earlier no or an unanswered window there
+   * no longer holds (QA run 3: off and on again, Chrome's window went unanswered and the next call waited 2 minutes) */
+  historyAllowed(userId: string, linkId: string) { this.historyDenied.delete(`${userId}\0${linkId}`) }
   /** grant -> session key -> its client opens URL elicitations (said at initialize); SESSIONS_PER_GRANT per grant */
   private caps = new Map<string, Map<string, boolean>>()
   /** `mcp:` run id -> its grant: a Stop the extension reports pauses that connection */
@@ -331,9 +334,10 @@ export class RemoteBrowser {
     const ps: Record<string, unknown>[] = links.map((l) => ({ name: l.label, state: 'connected', ...(l.email ? { account: l.email } : {}), ...(l.browser ? { browser: l.browser } : {}), id: l.id, open: rt.chrome.online(l.id), allowedSites: linkSites(db, l.id).length, onlyThoseSites: l.only_listed === 1 }))
     const computer = await rt.computers.list(userId)
     const unlinked = ChromeComputers.unlinked(computer.profiles, links)
-    // several with one name ("Your Chrome" in three profiles): each says its folder, so the AI and the person tell them apart
+    // several with one name ("Your Chrome" in three profiles): each says its folder, so the AI and the person tell them apart,
+    // also when the other of that name is already connected (QA run 3: the last "Your Chrome" lost its folder)
     const named = new Map<string, number>()
-    for (const p of unlinked) named.set(profileName(p).toLowerCase(), (named.get(profileName(p).toLowerCase()) ?? 0) + 1)
+    for (const n of [...links.map((l) => l.label), ...unlinked.map(profileName)]) named.set(n.toLowerCase(), (named.get(n.toLowerCase()) ?? 0) + 1)
     for (const p of unlinked) ps.push({ name: (named.get(profileName(p).toLowerCase()) ?? 0) > 1 ? `${profileName(p)} (${p.dir})` : profileName(p), state: 'not connected', ...(p.email ? { account: p.email } : {}), browser: CHROME_BROWSER_NAMES[p.browser], id: profileId(p), extensionInstalled: p.installed })
     let origin: string | null = null
     try { origin = oauth.enabled() } catch { origin = null }

@@ -35,14 +35,19 @@ export function useChromeAppLinking(userId: string | null) {
     const offLinked = cp.onLinked(async (l) => {
       // only a link of this person that was made or renewed just now gets the notice (Undo disconnects exactly it)
       let fresh = false
+      let browser: string | null = null
       try {
         const got = (await api.call(API.chromeLinks)).links.find((x) => x.id === l.linkId)
         fresh = !!got && Date.parse(got.lastSeenAt ?? got.createdAt) > Date.now() - FRESH_MS
+        browser = got?.browser ?? null
       } catch { fresh = false }
       if (!fresh) return
+      const label = l.label
+      // which browser, unless the name says it already: three profiles may all be "Your Chrome" (QA run 3, A-07)
+      const shown = linkedNotice(label, browser ?? l.browser)
       toast({
         level: 'success',
-        text: t('settings.chrome.linkedByApp', { label: l.label }),
+        text: shown.browser ? t('settings.chrome.linkedByAppIn', { label, browser: shown.browser }) : t('settings.chrome.linkedByApp', { label }),
         ms: 12_000,
         action: {
           label: t('common.undo'),
@@ -57,6 +62,15 @@ export function useChromeAppLinking(userId: string | null) {
     })
     return () => { offPair(); offLinked() }
   }, [userId, t])
+}
+
+/** The Connected notice's browser ("Edge on Mac"), or null when the profile's name already is or holds it ("Chrome on
+ * Mac" linked with no name of its own). A name like "Your Chrome" is not the browser: every browser names its first
+ * profile that way (QA run 3, A-07). */
+export function linkedNotice(label: string, browser: string | null | undefined): { browser: string | null } {
+  const b = browser?.trim()
+  if (!b) return { browser: null }
+  return { browser: label.toLowerCase().includes(b.toLowerCase()) ? null : b }
 }
 
 /** asks already answered by this page (a resumed socket replays events) */
@@ -81,10 +95,11 @@ export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send
   let answer: ChromeComputerAnswer
   try {
     // no app bridge here (an older app, Windows and Linux for now): no list at all, so the server gives the by-hand way
-    if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed, ...(p.key && ChromeAppProfile.safeParse(p.key).success ? { key: p.key } : {}) })) } : { id: ask.id }
+    if (ask.op === 'find') { const f = cp?.find ? await cp.find(ask.mark) : undefined; answer = f === undefined ? { id: ask.id } : { id: ask.id, found: f && ChromeAppProfile.safeParse(f).success ? f : null } }
+    else if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed, ...(p.key && ChromeAppProfile.safeParse(p.key).success ? { key: p.key } : {}) })) } : { id: ask.id }
     else answer = { id: ask.id, outcome: cp ? await cp.connect({ browser: ask.browser, dir: ask.dir }) : 'unsupported' }
   } catch {
-    answer = ask.op === 'list' ? { id: ask.id } : { id: ask.id, outcome: 'failed' }
+    answer = ask.op === 'connect' ? { id: ask.id, outcome: 'failed' } : { id: ask.id }
   }
   send({ type: 'chrome.computer.answer', answer })
 }

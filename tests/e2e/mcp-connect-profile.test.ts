@@ -124,6 +124,7 @@ describe.skipIf(!LIVE)('live: connect a browser profile from Claude Code and Cod
         const ask: ChromeComputerAsk = f.data.ask
         done.add(ask.id)
         if (ask.op === 'list') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, profiles: host.list() } })
+        else if (ask.op === 'find') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, found: host.find(ask.mark) } })
         else void host.connect({ browser: ask.browser, dir: ask.dir }).then((outcome) => win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, outcome } }))
       }
     }, 50)

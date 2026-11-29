@@ -150,6 +150,7 @@ const bridge: DesktopBridge = {
     ? {
         chromeProfiles: {
           list: () => ipcRenderer.invoke('bridge:chrome-profiles-list'),
+          find: (mark: string) => ipcRenderer.invoke('bridge:chrome-profiles-find', String(mark ?? '')),
           connect: (p: { browser: string; dir: string }) => ipcRenderer.invoke('bridge:chrome-profiles-connect', { browser: String(p?.browser ?? ''), dir: String(p?.dir ?? '') }),
           onPairRequest: (cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>) =>
             on('bridge:chrome-pair-request')((q: { id?: unknown; challenge?: unknown; appProfile?: unknown }) => {

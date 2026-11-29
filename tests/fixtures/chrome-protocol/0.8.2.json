@@ -1,5 +1,5 @@
 {
-  "version": "0.8.1",
+  "version": "0.8.2",
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",
@@ -810,6 +810,10 @@
           "minLength": 1,
           "maxLength": 60,
           "pattern": "^[^\\u0000-\\u001f\\u007f<>\"]+$"
+        },
+        "mark": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
         }
       },
       "required": [

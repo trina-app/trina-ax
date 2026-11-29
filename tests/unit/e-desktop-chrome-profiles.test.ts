@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS, CHROME_NATIVE_HOST, chromeExtensionIds } from '@mycel/shared/chrome-native'
-import { browserBinary, browserDataDirs, browserLabel, installedId, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
+import { browserBinary, browserDataDirs, browserLabel, findMark, installedId, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
 import { ChromeProfilesHost } from '../../desktop/src/main/chrome-profiles'
 
 const DEV = CHROME_EXTENSION_IDS.dev
@@ -183,5 +183,28 @@ describe('opening a profile', () => {
     const m = /^chrome-extension:\/\/([a-p]{32})\/pair\.html#nonce=([A-Za-z0-9_-]{43})$/.exec(urls[0]!)
     expect(m?.[1]).toBe(DEV)
     expect(host.nonces.take(m![2]!)).toEqual({ browser: 'chrome', dir: 'Default', label: 'me@acme.test', email: 'me@acme.test', browserLabel: 'Chrome on Mac', teamOrigin: 'https://acme.test' })
+  })
+})
+
+describe('the extension\'s one-time mark (QA run 3, A-75)', () => {
+  test('found only in our extension\'s storage; another id\'s folder or no mark: null; Preferences not written yet still finds it', async () => {
+    const mark = 'Mk' + 'x'.repeat(41)
+    const chrome = browserDir({ Default: { name: 'Your Chrome', ext: [DEV] }, 'Profile 2': { name: 'Home', ext: [DEV] }, 'Profile 3': { name: 'Old' } })
+    const edge = browserDir({ Default: { name: 'Your Chrome', ext: [DEV] } })
+    const put = (root: string, dir: string, id: string, file: string, text: string) => { const f = path.join(root, dir, 'Local Extension Settings', id); fs.mkdirSync(f, { recursive: true }); fs.writeFileSync(path.join(f, file), text) }
+    // LevelDB keeps a fresh write as written in its log: key and JSON value among binary bytes
+    put(edge, 'Default', DEV, '000003.log', `\u0000\u0001profileMark"${mark}"\u0000`)
+    put(chrome, 'Default', DEV, '000003.log', `profileMark"${'y'.repeat(43)}"`)
+    // the same mark under another extension's folder is not ours
+    put(chrome, 'Profile 2', 'a'.repeat(32), '000003.log', mark)
+    const e = env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome},edge=${edge}` })
+    expect(await findMark(e, [DEV], mark)).toEqual({ browser: 'edge', dir: 'Default' })
+    expect(await findMark(e, [DEV], 'z'.repeat(43))).toBeNull()
+    expect(await findMark(e, [DEV], 'not a mark')).toBeNull()
+    expect(await findMark(e, [DEV], '../' + 'x'.repeat(40))).toBeNull()
+    // just added again: the browser has not listed it in Preferences yet (review), its storage already has the mark
+    const fresh = 'Fr' + 'q'.repeat(41)
+    put(chrome, 'Profile 3', DEV, '000005.log', `profileMark"${fresh}"`)
+    expect(await findMark(e, [DEV], fresh)).toEqual({ browser: 'chrome', dir: 'Profile 3' })
   })
 })

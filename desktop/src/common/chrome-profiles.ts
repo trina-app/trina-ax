@@ -143,6 +143,45 @@ export function listProfiles(e: ChromeEnv, ids: string[]): FoundProfile[] {
   return out
 }
 
+/** the extension storage files of one profile are read at most this large (a log of a few KB is usual) */
+const MARK_FILE_MAX = 2 * 1024 * 1024
+/** per profile: its LevelDB logs and at most this many of its newest tables */
+const MARK_TABLES_MAX = 2
+
+/**
+ * Which profile of this OS user holds the extension's one-time mark (docs/decisions/20261130-browser-relink-and-phone.md):
+ * the extension writes it into its own storage (chrome.storage.local) just before it spends a pair code from its own
+ * icon, and the browser keeps that storage in the profile's folder (`Local Extension Settings/<our id>/`, LevelDB: a
+ * fresh write is in its .log as written). Only our extension ids' folders are read (not whether Preferences lists it
+ * yet: the browser writes those a few seconds late, review), only for the mark's bytes, without blocking the app; nothing
+ * of it leaves the computer but the profile found. A mark is random (32 bytes), so a match is that profile.
+ */
+export async function findMark(e: ChromeEnv, ids: string[], mark: string): Promise<{ browser: BrowserId; dir: string } | null> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(mark)) return null
+  const needle = Buffer.from(mark, 'utf8')
+  const { dirs } = browserDataDirs(e)
+  for (const browser of BROWSERS) {
+    const root = dirs[browser]
+    if (!root) continue
+    for (const p of parseLocalState(readJson(path.join(root, 'Local State')))) {
+      for (const id of ids) {
+        const folder = path.join(root, p.dir, 'Local Extension Settings', id)
+        let files: { f: string; t: number; log: boolean }[] = []
+        try {
+          const names = (await fs.promises.readdir(folder)).filter((n) => /\.(log|ldb)$/.test(n))
+          files = (await Promise.all(names.map(async (n) => { try { const st = await fs.promises.stat(path.join(folder, n)); return st.isFile() && st.size <= MARK_FILE_MAX ? { f: path.join(folder, n), t: st.mtimeMs, log: n.endsWith('.log') } : null } catch { return null } })))
+            .filter((x): x is { f: string; t: number; log: boolean } => !!x)
+        } catch { continue }
+        const tables = files.filter((x) => !x.log).sort((a, b) => b.t - a.t).slice(0, MARK_TABLES_MAX)
+        for (const x of [...files.filter((y) => y.log), ...tables]) {
+          try { if ((await fs.promises.readFile(x.f)).includes(needle)) return { browser, dir: p.dir } } catch { /* written or removed just now: the next one */ }
+        }
+      }
+    }
+  }
+  return null
+}
+
 // ---------------------------------------------------------------- native messaging host manifests
 
 /** The manifest Chrome reads to start the helper: our ids only (the dev id only in a development run), no wildcard. */

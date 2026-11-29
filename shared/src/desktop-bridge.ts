@@ -501,6 +501,9 @@ export interface DesktopBridge {
   chromeProfiles?: {
     /** the profiles of Chrome, Edge and Brave for this OS user, read now from each browser's Local State */
     list(): Promise<DesktopBrowserProfile[]>
+    /** the key (DesktopBrowserProfile.key) of the profile whose extension storage holds this one-time mark, or null
+     * (docs/decisions/20261130-browser-relink-and-phone.md). Older apps lack it. */
+    find?(mark: string): Promise<string | null>
     /** Link one: opens that profile on the store page (no extension yet) or on the extension's pair page (installed).
      * 'unavailable': the app cannot answer a pair page in this run (its socket or helper is missing; the app's log says
      * which), so nothing was opened; linking from the extension's own icon still works. Older apps never answer it. */

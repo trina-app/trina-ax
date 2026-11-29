@@ -92,14 +92,16 @@ describe('one Connect click, one pair tab', () => {
 })
 
 describe('Cancel and a closed tab end the wait', () => {
-  test('Cancel on the team\'s page (done#cancelled): the tab goes, no result page, no error, back on Connect', async () => {
+  test('Cancel on the team\'s page (done#cancelled): the tab goes, no result page, no error, back on Connect with "nothing was connected"', async () => {
     await pairing.startPairing('https://e.example.com', '')
     const tab = pairTabs()[0]!.id
     listeners.updated.forEach((f) => f(tab, { url: 'https://e.example.com/connect-chrome/done#cancelled' }))
     await settle()
     expect(removed).toContain(tab)
     expect(created.some((t) => t.url.includes('pair.html'))).toBe(false)
-    expect(await pairing.pairState()).toEqual({ state: 'none' })
+    // the popup says in one plain line that nothing was connected (QA run 3, A-04), in every language
+    expect(await pairing.pairState()).toEqual({ state: 'cancelled' })
+    for (const l of LOCALES) expect(MESSAGES[l].pairCancelled.length).toBeGreaterThan(5)
     // a new Connect right after it opens a new tab (the 10 s "same start" guard is cleared)
     await pairing.startPairing('https://e.example.com', '')
     expect(pairTabs().length).toBe(2)
@@ -120,6 +122,39 @@ describe('Cancel and a closed tab end the wait', () => {
     listeners.removed.forEach((f) => f(tab))
     await settle()
     expect(await pairing.pairState()).toEqual({ state: 'none' })
+  })
+})
+
+describe('Cancel in the popup', () => {
+  test('Cancel while the pair tab waits: "nothing was connected"; a new Connect clears it', async () => {
+    await pairing.startPairing('https://h.example.com', '')
+    await pairing.cancelPairing()
+    expect(await pairing.pairState()).toEqual({ state: 'cancelled' })
+    await pairing.startPairing('https://h.example.com', '')
+    expect((await pairing.pairState()).state).toBe('waiting')
+  })
+})
+
+describe('redeem leaves a one-time mark for the desktop app (QA run 3, A-75)', () => {
+  const answer = { token: 'T'.repeat(43), linkId: 'l1', label: 'Work', user: { name: 'Ann', username: 'ann' }, team: { name: 'Acme' }, teamHosts: [] }
+  test('the mark is in the install\'s own storage while the code is spent, sent with it, and gone after', async () => {
+    const bodies: Record<string, unknown>[] = []
+    let stored: unknown
+    health = async (_u, init) => { bodies.push(JSON.parse(String(init.body))); stored = local.get('profileMark'); return Response.json(answer) }
+    expect(await pairing.redeem('https://m.example.com', 'c'.repeat(43), 'v'.repeat(43), 'Work')).toBe('linked')
+    expect(bodies.length).toBe(1)
+    expect(typeof bodies[0]!.mark).toBe('string')
+    expect(bodies[0]!.mark).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(stored).toBe(bodies[0]!.mark)
+    expect(local.has('profileMark')).toBe(false)
+    local.delete('link')
+  })
+  test('an older team refuses the field (400): sent once more without it', async () => {
+    const bodies: Record<string, unknown>[] = []
+    health = async (_u, init) => { const b = JSON.parse(String(init.body)); bodies.push(b); return b.mark ? new Response('{}', { status: 400 }) : Response.json(answer) }
+    expect(await pairing.redeem('https://n.example.com', 'c'.repeat(43), 'v'.repeat(43), 'Work')).toBe('linked')
+    expect(bodies.map((b) => 'mark' in b)).toEqual([true, false])
+    local.delete('link')
   })
 })
 

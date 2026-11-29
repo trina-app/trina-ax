@@ -26,9 +26,10 @@ interface Pending {
  * as something other than a team */
 export type PairProbeFailure = 'unreachable' | 'notTeam'
 /** `reason` is absent for the failures older popups knew (a used or expired code, no answer at redeem) */
-export type PairState = { state: 'none' } | { state: 'waiting'; origin: string } | { state: 'failed'; full?: true; reason?: PairProbeFailure }
-/** what `pairFailed` in session storage holds: false (none), true (failed), 'full', or a probe reason */
-type PairFailed = boolean | 'full' | PairProbeFailure
+/** `cancelled`: the person pressed Cancel (here or on the team's Connect page): nothing was connected (QA run 3, A-04) */
+export type PairState = { state: 'none' } | { state: 'cancelled' } | { state: 'waiting'; origin: string } | { state: 'failed'; full?: true; reason?: PairProbeFailure }
+/** what `pairFailed` in session storage holds: false (none), true (failed), 'full', a probe reason, or 'cancelled' */
+type PairFailed = boolean | 'full' | PairProbeFailure | 'cancelled'
 
 async function pending(): Promise<Pending | null> {
   const p = (await chrome.storage.session.get('pair')).pair as Pending | undefined
@@ -52,6 +53,7 @@ export async function pairState(): Promise<PairState> {
   const f = (await chrome.storage.session.get('pairFailed')).pairFailed as PairFailed | undefined
   if (f === 'full') return { state: 'failed', full: true }
   if (f === 'unreachable' || f === 'notTeam') return { state: 'failed', reason: f }
+  if (f === 'cancelled') return { state: 'cancelled' }
   return f ? { state: 'failed' } : { state: 'none' }
 }
 
@@ -176,7 +178,7 @@ export function cancelPairing(): Promise<void> {
     lastStart = null
     const p = await pending()
     await chrome.storage.session.remove('pair')
-    await chrome.storage.session.set({ pairFailed: false })
+    await chrome.storage.session.set({ pairFailed: p ? 'cancelled' satisfies PairFailed : false })
     if (p) await chrome.tabs.remove(p.tabId).catch(() => {})
   })
 }
@@ -189,11 +191,12 @@ async function onTabUrl(tabId: number, url: string, onLinked: () => Promise<void
   const p = await pending()
   if (!p || p.tabId !== tabId) return
   if (!url.startsWith(`${p.origin}${CHROME_CONNECT_DONE_PATH}`)) return
-  // Cancel on the team's page: nothing failed; the tab goes, no result page, the popup is back on Connect
+  // Cancel on the team's page: nothing failed; the tab goes, no result page, the popup is back on Connect with one line
+  // that nothing was connected
   if (url === `${p.origin}${CHROME_CONNECT_DONE_PATH}${CANCEL_HASH}`) {
     lastStart = null
     await chrome.storage.session.remove('pair')
-    await chrome.storage.session.set({ pairFailed: false })
+    await chrome.storage.session.set({ pairFailed: 'cancelled' satisfies PairFailed })
     await chrome.tabs.remove(tabId).catch(() => {})
     return
   }
@@ -221,24 +224,31 @@ export async function redeem(origin: string, code: string, verifier: string, lab
   // the link this install already holds (same team): replaced, not a second row for one profile
   const held = await loadLink()
   const previous = held && held.origin === origin ? held.token : undefined
-  try {
+  // a one-time mark in this install's own storage: the person's desktop app finds which profile holds it, so a profile
+  // whose extension was removed and added again renews its one link (docs/decisions/20261130-browser-relink-and-phone.md)
+  const mark = await writeMark()
+  const send = (withMark: boolean) => fetch(`${origin}/api/chrome/redeem`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     // no cookies: a profile linked through the desktop app has no access to the team's address (the server answers this
     // one path to extensions: CORS); the code and the verifier are the whole proof
-    const res = await fetch(`${origin}/api/chrome/redeem`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit',
-      cache: 'no-store',
-      body: JSON.stringify({
-        code,
-        verifier,
-        label,
-        version: chrome.runtime.getManifest().version,
-        ...(previous ? { previous } : {}),
-        ...(extra.email ? { email: extra.email } : {}),
-        browser: browserLabel(navigator.userAgent, navigator.userAgentData, Boolean(navigator.brave)),
-      }),
-    })
+    credentials: 'omit',
+    cache: 'no-store',
+    body: JSON.stringify({
+      code,
+      verifier,
+      label,
+      version: chrome.runtime.getManifest().version,
+      ...(previous ? { previous } : {}),
+      ...(extra.email ? { email: extra.email } : {}),
+      browser: browserLabel(navigator.userAgent, navigator.userAgentData, Boolean(navigator.brave)),
+      ...(withMark && mark ? { mark } : {}),
+    }),
+  })
+  try {
+    let res = await send(true)
+    // an older team refuses the field it does not know (400, the code not spent): once more without it
+    if (res.status === 400 && mark) res = await send(false)
     if (res.status === 409) return 'full'
     if (!res.ok) return true
     const r = ChromeRedeemed.parse(await res.json())
@@ -247,6 +257,20 @@ export async function redeem(origin: string, code: string, verifier: string, lab
     return 'linked'
   } catch {
     return true
+  } finally {
+    await chrome.storage.local.remove('profileMark').catch(() => {})
+  }
+}
+
+/** A fresh random mark written to this install's own storage (null when it cannot be written) */
+async function writeMark(): Promise<string | null> {
+  try {
+    const b = crypto.getRandomValues(new Uint8Array(32))
+    const mark = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    await chrome.storage.local.set({ profileMark: mark })
+    return mark
+  } catch {
+    return null
   }
 }
 

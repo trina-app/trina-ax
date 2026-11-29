@@ -99,7 +99,15 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
         <>
           {appLinks && <h3 className="mb-2 text-sm font-semibold text-ink" data-testid="chrome-links-title">{t('settings.chrome.connectedTitle')}</h3>}
           <ul className="divide-y divide-line md:rounded-xl md:border md:border-line" data-testid="chrome-links">
-            {data.links.map((l) => <LinkRow key={l.id} link={l} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch} />)}
+            {data.links.map((l) => {
+              // inside the app: this computer's profile of the link (its key, else its account or name), for an honest
+              // state and one way to get it back when it cannot be reached (QA run 3, A-75)
+              // only a link the app made knows its profile for sure (review: a name or an account may be another
+              // computer's, and the app's Connect would not renew an icon-made link)
+              const own = l.appProfile ? profiles?.find((p) => p.key === l.appProfile) : undefined
+              return <LinkRow key={l.id} link={l} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
+                {...(own && onConnectProfile ? { profile: own, connecting: connecting === profileKey(own) || connecting === 'all', anyConnecting: !!connecting, onReopen: () => onConnectProfile(own) } : {})} />
+            })}
           </ul>
           {!appLinks && (
             <p className="mt-3 text-sm text-muted" data-testid="chrome-link-another">
@@ -172,7 +180,7 @@ export const siteModePatch = (m: SiteMode): ChromeLinkPatch => (m === 'all' ? { 
 
 /** One linked profile: its name (renamed in place), its state, Disconnect, its one site choice with the sites under it,
  * and history search. */
-function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { link: ChromeLink; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean> }) {
+function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen }: { link: ChromeLink; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
   const t = useT()
   const locale = useLocale()
   const [adding, setAdding] = useState(startOpen)
@@ -231,7 +239,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" data-testid="chrome-link-state">
               <span className={l.online ? 'size-2 shrink-0 rounded-full bg-ok' : 'size-2 shrink-0 rounded-full border border-faint'} aria-hidden />
-              {l.online ? t('settings.chrome.online') : l.lastSeenAt ? t('settings.chrome.lastUsed', { when: formatRelative(l.lastSeenAt, locale, now) }) : t('settings.chrome.offline')}
+              {l.online ? t('settings.chrome.online') : l.lastSeenAt ? t('settings.chrome.notReachableSince', { when: formatRelative(l.lastSeenAt, locale, now) }) : t('settings.chrome.notReachable')}
             </span>
             {extras.length > 0 && <span className="min-w-0 truncate" title={extras.join(' · ')} data-testid="chrome-link-account">· {extras.join(' · ')}</span>}
           </span>
@@ -240,6 +248,21 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
           {t('settings.chrome.disconnect')}
         </Button>
       </div>
+      {/* not reachable: what to do, in one line; inside the app, the one button that brings this profile back (its
+          extension gone: the store page, then it links by itself; closed: the profile opens and links again). Either way
+          the same link is renewed, its sites kept (docs/decisions/20261130-browser-relink-and-phone.md) */}
+      {!l.online && (
+        <div className="mt-1.5 flex items-center gap-3" data-testid="chrome-link-unreachable">
+          <p className="min-w-0 flex-1 text-xs text-muted" data-testid="chrome-link-unreachable-hint">
+            {profile ? (profile.installed ? t('settings.chrome.closedHint') : t('settings.chrome.extensionGone', { product: PRODUCT.displayName })) : t('settings.chrome.notReachableHint', { product: PRODUCT.displayName })}
+          </p>
+          {profile && onReopen && (
+            <Button size="sm" variant="secondary" className="shrink-0" busy={connecting} disabled={anyConnecting || !!busy} onClick={onReopen} aria-label={`${profile.installed ? t('settings.chrome.openProfile') : t('settings.chrome.addAgain')} ${l.label}`} data-testid="chrome-link-reopen">
+              {profile.installed ? t('settings.chrome.openProfile') : t('settings.chrome.addAgain')}
+            </Button>
+          )}
+        </div>
+      )}
       {/* the one site choice of this profile; the sites under it (what the AI uses without asking, or the only ones) */}
       <SettingRow id={modeId} title={t('settings.chrome.siteMode')} desc={hint}
         below={!allOffered && <p className="mt-1 text-meta text-muted" data-testid="chrome-link-all-off">{t('settings.chrome.allOffByTeam')}</p>}

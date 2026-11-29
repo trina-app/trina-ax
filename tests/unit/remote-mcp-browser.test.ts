@@ -139,7 +139,8 @@ describe('search_browser_history (docs/decisions/20261129-browser-history-search
       expect(said).toContain('https://alpha.example.com/')
       expect(said).toContain('profile "Home"')
       const sent = [...ew.frames, ...eh.frames].filter((f) => f.type === 'history.search') as { ask: boolean }[]
-      expect(sent.map((f) => f.ask)).toEqual([true, true])
+      // both already allow it: searched quietly, no window asks (QA run 3: a window only when no profile allows it)
+      expect(sent.map((f) => f.ask)).toEqual([false, false])
       // bob's token never reaches alice's profiles
       expect(textOf(await call(connect('bob', true).token, 'search_browser_history', { profile: work.linkId }))).toContain('No browser profile is connected')
     } finally { clearInterval(tw); clearInterval(th); ew.ws.close(); eh.ws.close() }

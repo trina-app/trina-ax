@@ -14,7 +14,7 @@ import { Button, ErrorNote, Skeleton } from '../components/ui'
 import { destructive } from '../lib/destructive'
 
 type Decision = 'once' | 'always' | 'all' | 'no'
-type State = { kind: 'loading' } | { kind: 'open'; ask: BrowserAskView } | { kind: 'gone' } | { kind: 'done'; name: string } | { kind: 'disconnected'; name: string }
+type State = { kind: 'loading' } | { kind: 'open'; ask: BrowserAskView } | { kind: 'gone' } | { kind: 'done'; name: string; no?: { host: string; profile: string } } | { kind: 'disconnected'; name: string }
 const gone = (e: unknown) => e instanceof ApiError && e.status === 404
 
 export default function BrowserAsk() {
@@ -39,7 +39,7 @@ export default function BrowserAsk() {
     finally { if (generation === life.current) { writing.current = false; setBusy(null) } }
   }
   const ask = state.kind === 'open' ? state.ask : null
-  const decide = (decision: Decision) => ask && void act(decision, () => api.call(API.browserAskDecide, { params: { id }, body: { decision } }), { kind: 'done', name: ask.client.name })
+  const decide = (decision: Decision) => ask && void act(decision, () => api.call(API.browserAskDecide, { params: { id }, body: { decision } }), { kind: 'done', name: ask.client.name, ...(decision === 'no' ? { no: { host: ask.site ?? ask.host, profile: ask.profile } } : {}) })
   // it cannot be taken back (the app signs in again), so it asks first; the page says it was done, no toast
   const disconnect = async () => {
     if (!ask || writing.current) return
@@ -54,7 +54,12 @@ export default function BrowserAsk() {
       {error && <ErrorNote>{error}</ErrorNote>}
       {state.kind === 'loading' && !error && <Skeleton lines={4} />}
       {state.kind === 'gone' && <p className="text-sm text-muted" data-testid="browser-ask-gone">{t('browserAsk.gone')}</p>}
-      {state.kind === 'done' && <p className="text-sm" data-testid="browser-ask-done">{t('browserAsk.done', { name: state.name })}</p>}
+      {/* what was decided, as a heading and one line like the question's own page (QA run 3: after "Don't allow" the page
+          said only "Done", unstyled; a no now says the site was not opened) */}
+      {state.kind === 'done' && <>
+        <h1 className="text-title font-semibold break-words" data-testid="browser-ask-done-title">{t(state.no ? 'browserAsk.refusedTitle' : 'browserAsk.allowedTitle')}</h1>
+        <p className="text-sm text-muted break-words" data-testid="browser-ask-done">{state.no ? t('browserAsk.refused', { host: state.no.host, profile: state.no.profile, name: state.name }) : t('browserAsk.done', { name: state.name })}</p>
+      </>}
       {state.kind === 'disconnected' && <p className="text-sm" data-testid="browser-ask-disconnected">{t('browserAsk.disconnected', { name: state.name })}</p>}
       {ask && <>
         <h1 className="text-title font-semibold break-words" data-testid="browser-ask-title">{t('browserAsk.title', { name: ask.client.name })}</h1>
