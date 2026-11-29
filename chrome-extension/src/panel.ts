@@ -102,12 +102,15 @@ function onEvent(e: PanelEvent) {
 
 // ---------------------------------------------------------------- chats
 async function loadChats() {
-  try { chats = await engine.recentChats() } catch { /* the list stays */ }
+  const e = engine
+  try { const got = await e.recentChats(); if (engine === e) chats = got } catch { /* the list stays */ }
 }
 
 async function openChat(id: string, quiet = false) {
+  const e = engine
   try {
-    const got = await engine.openChat(id)
+    const got = await e.openChat(id)
+    if (engine !== e) return // the person switched engines meanwhile: this answer is not for the screen
     chat = got.chat
     messages = got.messages
     cards = got.cards
@@ -290,6 +293,7 @@ function enginePicker(): HTMLElement {
     const next = engines.find((x) => x.id === sel.value)
     if (!next || next === engine) return
     useEngine(next)
+    chats = []
     newChat()
     void engine.start().then(async () => { if (engine.state().ready) await loadChats(); render() })
   } }, ...engines.map((x) => el('option', { value: x.id, textContent: x.label(), selected: x === engine })))
