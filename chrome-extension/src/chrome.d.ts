@@ -81,6 +81,8 @@ declare namespace chrome {
     function create(p: { url?: string; active?: boolean; windowId?: number; index?: number; openerTabId?: number }): Promise<Tab>
     function update(id: number, p: { active?: boolean; url?: string }): Promise<Tab>
     function remove(id: number | number[]): Promise<void>
+    /** the main language of a tab's page ("ko", "und" when unknown); needs access to it (activeTab after a click) */
+    function detectLanguage(tabId: number): Promise<string>
     function group(o: { tabIds: number | number[]; groupId?: number; createProperties?: { windowId?: number } }): Promise<number>
     function ungroup(tabIds: number | number[]): Promise<void>
     const onCreated: Event<(tab: Tab) => void>

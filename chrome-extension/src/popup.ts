@@ -2,7 +2,8 @@
 // while the AI works, Disconnect. All words come from messages.ts: in the person's language once the team told it
 // (i18n.ts), else the browser's (chrome.i18n).
 import type { PopupStatus } from './worker'
-import { t, uiLanguage, useLocale } from './i18n'
+import { extLocale, t, uiLanguage, useLocale } from './i18n'
+import type { Locale } from './messages'
 const app = document.getElementById('app')!
 let activeOrigin: string | null = null
 let note = ''
@@ -14,6 +15,12 @@ let label: string | null = null
 let askEmail = false
 /** renaming a linked profile: the name being typed, or null */
 let renaming: string | null = null
+/** Chrome's prompt for the team address is open (this popup asked): nothing says "not allowed" until it is answered
+ * (released-app QA of 0.22.0: the error showed while the prompt was still coming up) */
+let asking = false
+/** the language of the team page in front (read at the click that opened the popup): before any team told this profile
+ * the person's language, the Connect screen speaks it (a Korean team page, an English Chrome: Korean), else Chrome's */
+let pageLocale: Locale | null = null
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
@@ -36,7 +43,7 @@ function origin(raw: string): string | null {
 }
 
 async function ask(msg: Record<string, unknown>): Promise<PopupStatus> {
-  return chrome.runtime.sendMessage<PopupStatus>(msg)
+  return chrome.runtime.sendMessage<PopupStatus>(asking ? { ...msg, asking: true } : msg)
 }
 
 /** Ask Chrome for access to this one team address, inside the click (a user gesture), then start pairing. An empty name
@@ -48,8 +55,11 @@ function connectTo(o: string) {
   const withEmail = askEmail && !name.trim()
   // the worker starts pairing when Chrome grants access, also if this popup closes while Chrome asks
   void chrome.runtime.sendMessage({ type: 'want', origin: o, label: name, askEmail: withEmail }).catch(() => {})
+  note = ''
+  asking = true
   chrome.permissions.request({ origins: [pattern], ...(withEmail ? { permissions: ['identity.email'] } : {}) }).then(
     async (granted) => {
+      asking = false
       if (!granted) {
         note = t('permissionDenied')
         return render(await ask({ type: 'status' }))
@@ -58,6 +68,7 @@ function connectTo(o: string) {
       render(await ask({ type: 'pair', origin: o, label: name }))
     },
     () => {
+      asking = false
       note = t('permissionDenied')
       void refresh()
     },
@@ -65,7 +76,7 @@ function connectTo(o: string) {
 }
 
 function render(s: PopupStatus) {
-  useLocale(s.locale)
+  useLocale(s.locale ?? (s.linked ? undefined : pageLocale))
   document.documentElement.lang = uiLanguage()
   app.replaceChildren()
   if (!s.linked && s.pair.state === 'waiting') {
@@ -79,8 +90,8 @@ function render(s: PopupStatus) {
   if (!s.linked) {
     app.append(el('h1', { textContent: t('notLinkedTitle') }), el('p', { textContent: t('notLinkedBody') }))
     if (s.pair.state === 'failed') app.append(el('p', { cls: 'error', textContent: s.pair.full ? t('linksFull') : t('pairFailed') }))
-    if (s.denied) note = t('permissionDenied')
-    if (note) app.append(el('p', { cls: 'error', textContent: note }))
+    if (s.denied && !asking) note = t('permissionDenied')
+    if (note && !asking) app.append(el('p', { cls: 'error', textContent: note }))
     // each browser profile is its own link, shown in the team's list: named after its Google account when the extension
     // may read it (else left empty: Connect asks once), else "Chrome on Mac"; the person can type any name ("Work mail")
     askEmail = s.askEmail
@@ -174,6 +185,7 @@ async function start() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
   activeOrigin = tab?.url ? origin(tab.url) : null
   if (activeOrigin && !/^https?:\/\//.test(tab!.url!)) activeOrigin = null
+  if (activeOrigin && tab?.id !== undefined) pageLocale = extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) ?? null
   await refresh()
   // the state changes while the popup is open (online, working, pairing finished)
   setInterval(() => {

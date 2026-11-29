@@ -8,7 +8,7 @@ import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
 // knows run.stopped) pauses that app's browser calls at once; a chat's run (only to a server whose hello said runStops:
 // an older one closes the socket on a frame it does not know) stops that chat's answer, and the AI asks what next
 setRunStoppedHandler((runId) => { if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId }) })
-import { forgetLink, live, loadLink, refreshBadge, saveLink } from './state'
+import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
 import { closeAllRuns } from './runs'
 
@@ -70,6 +70,7 @@ export async function connect(): Promise<void> {
           live.link = { ...live.link, user: frame.user, team: frame.team, teamHosts: frame.teamHosts, linkId: frame.linkId, ...(frame.label ? { label: frame.label } : {}), locale: frame.locale, runStops: frame.runStops === true }
           void saveLink(live.link)
         }
+        void rememberLocale(frame.locale)
         clearInterval(pingTimer)
         pingTimer = setInterval(() => send({ type: 'ping', t: Date.now() }), Math.min(PING_MS, frame.pingIntervalMs))
         refreshBadge()

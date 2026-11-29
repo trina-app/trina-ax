@@ -2196,6 +2196,7 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.appCannotLink": "Aplikasi ini belum bisa menghubungkan browser sekarang. Tutup aplikasi sepenuhnya, buka lagi, lalu tekan Hubungkan lagi. Atau klik ikon {product} di sebelah bilah alamat browser dan hubungkan dari sana.",
   "settings.chrome.noProfiles": "Tidak ada Chrome, Edge, atau Brave di komputer ini. Pasang salah satunya, lalu kembali ke sini.",
   "settings.chrome.appHint": "Hubungkan membuka profil itu dan menautkannya, tanpa perlu masuk.",
+  "settings.chrome.unmatched": "Sudah menghubungkan profil dari ikon {product}? Profil itu bisa tetap muncul di sini, karena browser tidak memberi tahu aplikasi profil mana itu. Tekan Hubungkan sekali di profil itu: tetap satu koneksi dan situsnya tetap ada.",
   "settings.chrome.install": "Pasang",
   "settings.chrome.connect": "Hubungkan",
   "settings.chrome.connected": "Terhubung",
