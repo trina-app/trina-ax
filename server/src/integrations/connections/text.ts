@@ -233,9 +233,11 @@ export const TEXT = {
   private_address: t('사내망이나 이 서버의 주소에는 연결할 수 없어요. 인터넷의 공개 주소를 넣어 주세요.', 'Addresses on the office network or of this server cannot be used. Use a public internet address.', 'Alamat di jaringan kantor atau server ini tidak bisa dipakai. Pakai alamat publik di internet.', "社内ネットワークやこのサーバーのアドレスは使用できません。公開インターネットアドレスを使ってください。", "No se pueden usar direcciones de la red interna ni de este servidor. Use una dirección pública de internet.", "不能使用办公室网络或这台服务器上的地址。请使用公网地址。"),
   blocked_port: t('https 기본 포트(443)만 쓸 수 있어요.', 'Only the standard https port (443) can be used.', 'Hanya port https standar (443) yang bisa dipakai.', "標準のhttpsポート（443）のみ使用できます。", "Solo se puede usar el puerto https estándar (443).", "只能使用标准 https 端口（443）。"),
   tls: t('서비스의 보안 인증서를 확인하지 못했어요.', 'The service’s security certificate could not be verified.', 'Sertifikat keamanan layanan tidak dapat diverifikasi.', "サービスのセキュリティ証明書を確認できませんでした。", "No se pudo verificar el certificado de seguridad del servicio.", "无法验证服务的安全证书。"),
-  refused: t('서비스가 키나 로그인을 받아 주지 않았어요(HTTP {status}). 키를 다시 넣거나 다시 로그인해 주세요.', 'The service did not accept the key or sign-in (HTTP {status}). Enter the key again or sign in again.', 'Layanan tidak menerima kunci atau login (HTTP {status}). Masukkan kunci lagi atau login ulang.', "サービスがキーまたはログインを受け付けませんでした（HTTP {status}）。キーを再入力するか、再ログインしてください。", "El servicio no aceptó la clave o el inicio de sesión (HTTP {status}). Introduzca la clave de nuevo o vuelva a iniciar sesión.", "服务没有接受密钥或登录（HTTP {status}）。请重新输入密钥或重新登录。"),
+  refused: t('서비스가 키나 로그인을 받아 주지 않았어요. 키를 다시 넣거나 다시 로그인해 주세요.', 'The service did not accept the key or sign-in. Enter the key again or sign in again.', 'Layanan tidak menerima kunci atau login. Masukkan kunci lagi atau login ulang.', "サービスがキーまたはログインを受け付けませんでした。キーを再入力するか、再ログインしてください。", "El servicio no aceptó la clave o el inicio de sesión. Introduzca la clave de nuevo o vuelva a iniciar sesión.", "服务没有接受密钥或登录。请重新输入密钥或重新登录。"),
+  // `refused` for a connection that uses a key (reasonText keyed): one plain sentence, no status, never the address
+  key_wrong: t('키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.', 'The key is not right. Check that you copied the whole key.', 'Kuncinya tidak cocok. Pastikan Anda menyalin seluruh kunci.', "キーが正しくありません。キー全体をコピーしたか確認してください。", "La clave no es correcta. Compruebe que copió la clave completa.", "密钥不对。请确认复制了完整的密钥。"),
   // a 403 insufficient_scope (refusal.ts scope): the sign-in works but lacks a permission the service needs
-  scope: t('로그인에 서비스가 필요로 하는 권한이 모두 들어 있지 않아요(HTTP {status}). 다시 로그인하고 요청하는 권한을 허용하거나, 그 권한이 있는 키를 넣어 주세요.', 'The sign-in does not have all the access the service needs (HTTP {status}). Sign in again and allow the access it asks for, or enter a key that has that access.', 'Login ini tidak punya semua akses yang dibutuhkan layanan (HTTP {status}). Login ulang dan izinkan akses yang diminta, atau masukkan kunci yang punya akses itu.', "このログインには、サービスが必要とするアクセス権がすべて含まれていません（HTTP {status}）。再ログインして求められるアクセスを許可するか、そのアクセス権のあるキーを入力してください。", "El inicio de sesión no tiene todo el acceso que necesita el servicio (HTTP {status}). Vuelva a iniciar sesión y permita el acceso que solicita, o introduzca una clave que tenga ese acceso.", "这次登录没有服务需要的全部权限（HTTP {status}）。请重新登录并允许它请求的权限，或输入拥有该权限的密钥。"),
+  scope: t('로그인에 서비스가 필요로 하는 권한이 모두 들어 있지 않아요. 다시 로그인하고 요청하는 권한을 허용하거나, 그 권한이 있는 키를 넣어 주세요.', 'The sign-in does not have all the access the service needs. Sign in again and allow the access it asks for, or enter a key that has that access.', 'Login ini tidak punya semua akses yang dibutuhkan layanan. Login ulang dan izinkan akses yang diminta, atau masukkan kunci yang punya akses itu.', "このログインには、サービスが必要とするアクセス権がすべて含まれていません。再ログインして求められるアクセスを許可するか、そのアクセス権のあるキーを入力してください。", "El inicio de sesión no tiene todo el acceso que necesita el servicio. Vuelva a iniciar sesión y permita el acceso que solicita, o introduzca una clave que tenga ese acceso.", "这次登录没有服务需要的全部权限。请重新登录并允许它请求的权限，或输入拥有该权限的密钥。"),
   // any other 403 (refusal.ts no_access): signed in, but the service does not let this account use it (GitLab's MCP
   // server for an account without a top-level group). Signing in again cannot fix it, so it never says to; {said} is
   // the service's words, sanitized and cut (refusal.ts cleanSaid); no_access_bare when it said nothing usable
@@ -245,7 +247,18 @@ export const TEXT = {
   sign_in: t('서비스에 로그인해 주세요.', 'Sign in at the service.', 'Silakan login di layanan.', "サービスにログインしてください。", "Inicie sesión en el servicio.", "请在服务上登录。"),
   redirect: t('서비스가 다른 주소로 넘기려고 했어요(HTTP {status}). 넘어가는 주소를 직접 넣어 주세요.', 'The service tried to send us to another address (HTTP {status}). Enter that address instead.', 'Layanan mencoba mengalihkan ke alamat lain (HTTP {status}). Masukkan alamat itu langsung.', "サービスが別のアドレスに転送しようとしました（HTTP {status}）。そのアドレスを代わりに入力してください。", "El servicio intentó redirigir a otra dirección (HTTP {status}). Introduzca esa dirección en su lugar.", "服务想把我们转到另一个地址（HTTP {status}）。请改为输入那个地址。"),
   http_status: t('서비스가 오류로 답했어요(HTTP {status}).', 'The service answered with an error (HTTP {status}).', 'Layanan menjawab dengan galat (HTTP {status}).', "サービスがエラーを返しました（HTTP {status}）。", "El servicio respondió con un error (HTTP {status}).", "服务返回了错误（HTTP {status}）。"),
-  not_mcp: t('이 주소는 MCP 서버처럼 답하지 않았어요.', 'This address did not answer like an MCP server.', 'Alamat ini tidak menjawab seperti server MCP.', "このアドレスはMCPサーバーとして応答しませんでした。", "Esta dirección no respondió como un servidor MCP.", "这个地址的回应不像 MCP 服务器。"),
+  // a check whose answer says nothing clear about the key (UNCLEAR_REASONS: an unexpected HTTP status, a timeout): never
+  // "not connected" (docs/decisions/20261129-connector-honest-status.md). {why}: what the check got. An HTTP API is
+  // confirmed by the AI's first real call; an MCP server by the next check
+  unconfirmed: t('아직 확인 못 했어요. {why} 키가 틀렸다는 뜻은 아니에요. AI가 처음 쓸 때 실제 요청으로 확인하고, 그 결과를 여기에 보여 줘요.', 'Not checked yet. {why} This does not mean the key is wrong. The AI checks it with a real request the first time it uses it, and this shows that result.', 'Belum dicek. {why} Ini tidak berarti kuncinya salah. AI mengeceknya dengan permintaan sungguhan saat pertama kali memakainya, dan hasilnya tampil di sini.', "まだ確認できていません。{why} キーが間違っているという意味ではありません。AIが初めて使うときに実際のリクエストで確認し、その結果をここに表示します。", "Todavía no se ha comprobado. {why} No significa que la clave sea incorrecta. La IA la comprueba con una solicitud real la primera vez que la usa, y aquí se muestra ese resultado.", "还没有确认。{why} 这并不表示密钥有误。AI 第一次使用时会用真实请求确认，并在这里显示结果。"),
+  unconfirmedMcp: t('아직 확인 못 했어요. {why} 키가 틀렸다는 뜻은 아니에요. 다시 확인을 누르면 다시 확인해요.', 'Not checked yet. {why} This does not mean the key is wrong. Press Check again to try again.', 'Belum dicek. {why} Ini tidak berarti kuncinya salah. Tekan Periksa lagi untuk mencoba lagi.', "まだ確認できていません。{why} キーが間違っているという意味ではありません。「再確認」を押すともう一度確認します。", "Todavía no se ha comprobado. {why} No significa que la clave sea incorrecta. Pulse Comprobar de nuevo para volver a intentarlo.", "还没有确认。{why} 这并不表示密钥有误。按“重新检查”再试一次。"),
+  // an MCP server read by someone who cannot check it again (a member on a team connection): nothing to press
+  unconfirmedMember: t('아직 확인 못 했어요. {why} 키가 틀렸다는 뜻은 아니에요.', 'Not checked yet. {why} This does not mean the key is wrong.', 'Belum dicek. {why} Ini tidak berarti kuncinya salah.', "まだ確認できていません。{why} キーが間違っているという意味ではありません。", "Todavía no se ha comprobado. {why} No significa que la clave sea incorrecta.", "还没有确认。{why} 这并不表示密钥有误。"),
+  // what an HTTP API's quick check got at its base address (an address no API documents as an endpoint), inside unconfirmed
+  http_check: t('빠른 확인에서 서비스가 HTTP {status}(으)로 답했어요.', 'The quick check got HTTP {status} from the service.', 'Pengecekan cepat mendapat HTTP {status} dari layanan.', "簡易確認でサービスからHTTP {status}が返りました。", "La comprobación rápida recibió HTTP {status} del servicio.", "快速检查收到了服务的 HTTP {status}。"),
+  // a site's own first page saved as an MCP server's address (service.ts sitePage): not an API address
+  not_endpoint: t('이 주소는 사이트 첫 페이지예요. 서비스 안내에 나온 AI 연결 주소가 필요해요.', 'This address is the site\'s front page. The AI connection address from the service\'s help pages is needed.', 'Alamat ini halaman depan situsnya. Yang dibutuhkan adalah alamat koneksi AI dari halaman bantuan layanan.', "このアドレスはサイトのトップページです。サービスの案内にあるAI接続用のアドレスが必要です。", "Esta dirección es la página principal del sitio. Se necesita la dirección de conexión para IA de la ayuda del servicio.", "这个地址是网站首页。需要服务帮助页面中写的 AI 连接地址。"),
+  not_mcp: t('이 주소에서는 AI 연결 입구가 답하지 않았어요.', 'No AI connection answered at this address.', 'Tidak ada koneksi AI yang menjawab di alamat ini.', "このアドレスではAI接続の入口が応答しませんでした。", "En esta dirección no respondió ninguna conexión para IA.", "这个地址没有可供 AI 连接的入口回应。"),
   too_large: t('서비스의 답이 너무 커요(1MB 넘음).', 'The service’s answer is too large (over 1 MB).', 'Jawaban layanan terlalu besar (lebih dari 1 MB).', "サービスの応答が大きすぎます（1 MB超）。", "La respuesta del servicio es demasiado grande (más de 1 MB).", "服务的回答太大了（超过1 MB）。"),
   oauth_unsupported: t('이 서비스는 이런 앱의 로그인을 받지 않아요. API 키로 연결해 보세요.', 'This service does not offer sign-in to apps like this one. Try an API key instead.', 'Layanan ini tidak menyediakan login untuk aplikasi seperti ini. Coba pakai kunci API.', "このサービスはこの種類のアプリ向けログインを提供していません。代わりにAPIキーをお試しください。", "Este servicio no ofrece inicio de sesión para aplicaciones como esta. Pruebe con una clave de API.", "这个服务不支持像这样的应用登录。请改用 API 密钥试试。"),
   // a sign-in server without dynamic client registration (oauth.ts register): an own app is needed
@@ -522,7 +535,7 @@ export const demoHiggsfieldToolWord = (name: string, L: Locale): string | null =
   Object.hasOwn(DEMO_HIGGSFIELD_TOOL_WORDS, name) ? DEMO_HIGGSFIELD_TOOL_WORDS[name]![L] ?? DEMO_HIGGSFIELD_TOOL_WORDS[name]!.en : null
 /** a reason a connection check failed (integrations.last_error holds "<reason>", "<reason>:<status>" or, for no_access,
  * "no_access:<status>:<the service's words>": refusal.ts codeParts) */
-export type Reason = 'unreachable' | 'timeout' | 'list_timeout' | 'call_idle' | 'call_timeout' | 'private_address' | 'blocked_port' | 'tls' | 'refused' | 'scope' | 'no_access' | 'no_secret' | 'sign_in' | 'redirect'
+export type Reason = 'unreachable' | 'timeout' | 'list_timeout' | 'call_idle' | 'call_timeout' | 'private_address' | 'blocked_port' | 'tls' | 'refused' | 'scope' | 'no_access' | 'no_secret' | 'sign_in' | 'redirect' | 'not_endpoint'
   | 'http_status' | 'not_mcp' | 'too_large' | 'oauth_unsupported' | 'oauth_no_registration' | 'oauth_no_registration_member' | 'oauth_needs_team_app' | 'oauth_approved_apps_only' | 'oauth_desktop_only' | 'oauth_needs_https' | 'oauth_busy' | 'oauth_failed' | 'key_unsafe' | 'local_offline' | 'local_declined' | 'local_confirm' | 'local_failed' | 'local_missing' | 'local_share' | 'local_unsupported' | 'local_unsafe'
 
 /** a placeholder and a Korean particle mark right after it ("{name}은(는)"), as the web app's i18n format reads them */
@@ -537,8 +550,16 @@ export const say = (key: TextKey, locale: Locale, vars: Record<string, string | 
     return v + (mark ? (locale === 'ko' ? koParticle(v, mark) : mark) : '')
   })
 
+/** Reasons that say nothing clear about the key or the address (docs/decisions/20261129-connector-honest-status.md): an
+ * unexpected HTTP status (a 3xx, 404 or 5xx at an HTTP API's base address, which no API documents as an endpoint), no
+ * answer in time, an answer too large. A connection whose check stopped on one is "not checked yet", never "not
+ * connected": only a 401/403, a refused token, or a DNS, TLS or blocked address is clear evidence. */
+export const UNCLEAR_REASONS: ReadonlySet<string> = new Set<Reason>(['http_status', 'timeout', 'list_timeout', 'call_idle', 'too_large'])
+/** a stored code ("http_status:404") that is one of UNCLEAR_REASONS */
+export const unclearCode = (code: string | null | undefined): boolean => !!code && UNCLEAR_REASONS.has(code.split(':')[0]!)
+
 /** Reasons whose fix is the connection's address (or that read as such: a reason this server does not know). */
-const ADDRESS_REASONS: ReadonlySet<string> = new Set<Reason>(['unreachable', 'private_address', 'blocked_port', 'redirect', 'not_mcp'])
+const ADDRESS_REASONS: ReadonlySet<string> = new Set<Reason>(['unreachable', 'private_address', 'blocked_port', 'redirect', 'not_mcp', 'not_endpoint'])
 /** Reasons whose fix is the connection's key or sign-in. */
 const KEY_REASONS: ReadonlySet<string> = new Set<Reason>(['refused', 'scope', 'no_secret', 'sign_in', 'oauth_unsupported', 'oauth_no_registration', 'oauth_needs_team_app', 'oauth_approved_apps_only', 'oauth_desktop_only', 'oauth_needs_https', 'oauth_failed'])
 
@@ -548,7 +569,7 @@ const KEY_REASONS: ReadonlySet<string> = new Set<Reason>(['refused', 'scope', 'n
  * made from a team template) and the key or sign-in (whoever manages it). A reason only someone else can fix says what
  * happened and "Tell your admin." instead of "Check the address" (QA TC-235).
  */
-export function reasonText(code: string | null, locale: Locale, can: { address: boolean; key: boolean } = { address: true, key: true }, name?: string): string | null {
+export function reasonText(code: string | null, locale: Locale, can: { address: boolean; key: boolean } = { address: true, key: true }, name?: string, keyed = false): string | null {
   if (!code) return null
   // as refusal.ts codeParts (not imported: the web app's mock server reads this file, and refusal.ts reaches the chat code)
   const [reason, status, ...rest] = code.split(':')
@@ -557,6 +578,16 @@ export function reasonText(code: string | null, locale: Locale, can: { address: 
   if (!can.address && (!known || ADDRESS_REASONS.has(reason!))) return say('addressMember', locale)
   if (!can.key && KEY_REASONS.has(reason!)) return say('keyMember', locale)
   if (!known) return say('unreachable', locale)
-  const key = reason === 'no_access' && !said ? 'no_access_bare' : reason as TextKey
+  // a refused key of a connection that uses one: the one plain sentence (docs/decisions/20261129-connect-for-non-developers.md)
+  const key = reason === 'refused' && keyed ? 'key_wrong' : reason === 'no_access' && !said ? 'no_access_bare' : reason as TextKey
   return say(key, locale, { status: status || '?', ...(said ? { said } : {}), ...(name ? { name } : {}), ...(reason === 'local_unsafe' ? { chars: BATCH_REFUSED.join(' ') } : {}) })
+}
+
+/** A check that stopped on an unclear reason (unclearCode), in words: "not checked yet", what the check got, and how it
+ * gets confirmed (an HTTP API by the AI's first real call, an MCP server by the next check). Never "not connected". */
+export function unconfirmedText(code: string, kind: 'mcp' | 'http', locale: Locale, manage = true): string {
+  const [reason, status] = code.split(':')
+  const why = reason === 'http_status' && kind === 'http' ? say('http_check', locale, { status: status || '?' }) : reasonText(code, locale) ?? ''
+  // an HTTP API is confirmed by whoever uses it next (the AI's call); an MCP server by Check again, whoever manages it
+  return say(kind === 'http' ? 'unconfirmed' : manage ? 'unconfirmedMcp' : 'unconfirmedMember', locale, { why })
 }

@@ -4,7 +4,9 @@
 //
 // A runner looks at every chat with waiting messages whenever the chats store or this one changes: when the
 // answer has ended, the waiting messages go out together through the normal send (same permission checks, same
-// "not sent [send again]" on a failure); a stopped or failed answer pauses them until "Send now".
+// "not sent [send again]" on a failure); a stopped or failed answer pauses them until "Send now". Stop pressed in this
+// window is the exception (docs/decisions/20261129-cancel-sends-queued.md): like Claude Code's Esc, what waits goes
+// right away, as after a finished answer.
 //
 // A shared chat (docs/decisions/20261118-shared-chat-queued-sends.md) is the same, with three more rules: this browser
 // tells the server how many wait (never what), so the person who queued first sends first (409 shared_chat_next: they
@@ -15,6 +17,7 @@ import { uuidv7, type Attachment, type Chat } from '@mycel/shared/api'
 import { api, API } from '../lib/api'
 import { awaitedAnswer, combine, combinedClientId, declaredCount, emptyQueue, nextStep, parseQueue, QUEUE_ITEMS_MAX, QUEUE_KEY_PREFIX, queueKey, restoredQueue, serializeQueue, WAITING_REFRESH_MS, type ChatQueue, type QueuedMessage, type QueuePause } from '../lib/sendQueue'
 import { useChats } from './chats'
+import type { ViewMessage } from './thread'
 
 /** the chat as this window knows it (my list, or someone else's shared chat on screen) */
 const chatOf = (chatId: string): Chat | undefined => {
@@ -46,6 +49,8 @@ interface SendQueueState {
   remove: (chatId: string, id: string) => void
   update: (chatId: string, id: string, content: string) => void
   setEditing: (chatId: string, id: string | null) => void
+  /** the person pressed Stop here: when that answer has stopped, what waits goes at once (no "Send now") */
+  stopSends: (chatId: string) => void
   /** send the waiting messages now (paused queue), with `extra` (a message just typed) after them */
   sendNow: (chatId: string, extra?: NewQueued) => void
   /** the chat was opened: its waiting messages from this browser's storage, if any */
@@ -98,6 +103,50 @@ const inFlight = new Map<string, number>()
 const holdUntil = new Map<string, number>()
 const HOLD_MS = 2000
 
+/** Stop pressed in this window (Chat page, room side chat): the answer it stops (`answer`; null while the question is
+ * still on its way, then the first answer after `before`, the newest answer at the press). Kept in memory only (a
+ * reload or another window pauses as before), through 'wait' and every 409, until the send goes through or anything
+ * else comes after that answer; after STOP_SENDS_MS (an end not confirmed yet, Chat.ending, can last many minutes) the queue falls back
+ * to "Send now". */
+interface StopMark {
+  answer: string | null
+  before: string | null
+  at: number
+  /** 409 earlier_answer_ending: tries so far, and when to try again unless the end is seen to clear first */
+  tries: number
+  retryAt: number
+  /** Chat.ending was seen set since the last try */
+  sawEnding: boolean
+}
+/** the next try after an end not confirmed yet: 5 s, 10 s, then every 20 s (a window that never hears chat.updated
+ * must not send every HOLD_MS) */
+const ENDING_RETRY_MS = [5_000, 10_000, 20_000]
+const stopMarks = new Map<string, StopMark>()
+export const STOP_SENDS_MS = 60_000
+const newestAnswer = (messages: readonly ViewMessage[]) => {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i]!.role === 'assistant' && !messages[i]!.local) return messages[i]!
+  return undefined
+}
+/** the chat's Stop mark, if still good: bound to the stopped answer once it shows; dropped once anything came after
+ * that answer (the send went through, someone else's question, another answer) */
+function stopMark(chatId: string, messages: readonly ViewMessage[]): StopMark | null {
+  const m = stopMarks.get(chatId)
+  if (!m) return null
+  if (Date.now() - m.at > STOP_SENDS_MS) { stopMarks.delete(chatId); return null }
+  const a = newestAnswer(messages)
+  if (!m.answer && a && a.id !== m.before) m.answer = a.id
+  const last = messages.filter((x) => !x.local).at(-1)
+  if (m.answer && last && last.id !== m.answer) { stopMarks.delete(chatId); return null }
+  // Stop pressed while the question was on its way, and it was not sent: nothing was stopped
+  if (!m.answer && messages.at(-1)?.local?.state === 'failed') { stopMarks.delete(chatId); return null }
+  return m
+}
+/** the newest message is the answer this window's Stop ended */
+const stoppedByMe = (m: StopMark | null, messages: readonly ViewMessage[]) => {
+  const last = messages.at(-1)
+  return !!m?.answer && !!last && !last.local && last.id === m.answer && last.status === 'stopped'
+}
+
 export const useSendQueue = create<SendQueueState>((set, get) => {
   /** The chat's queue as it is now: the stored one is the truth (another window may have changed it), else ours. */
   const current = (chatId: string): ChatQueue => {
@@ -146,7 +195,17 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
     inFlight.delete(chatId)
     const q = current(chatId)
     const ids = new Set(q.items.map((i) => i.id))
-    put(chatId, { ...q, items: [...take.filter((i) => !ids.has(i.id)), ...q.items], paused: ending ? 'error' : null })
+    // after a Stop here an end not confirmed yet is waited for (the runner sends when Chat.ending clears)
+    const mark = stopMarks.get(chatId)
+    const marked = !!mark && Date.now() - mark.at <= STOP_SENDS_MS
+    if (marked && ending) {
+      const wait = ENDING_RETRY_MS[Math.min(mark.tries, ENDING_RETRY_MS.length - 1)]!
+      mark.tries++
+      mark.retryAt = Date.now() + wait
+      mark.sawEnding = false
+      setTimeout(schedule, wait + 50)
+    }
+    put(chatId, { ...q, items: [...take.filter((i) => !ids.has(i.id)), ...q.items], paused: ending && !marked ? 'error' : null })
     holdUntil.set(chatId, Date.now() + HOLD_MS)
     setTimeout(schedule, HOLD_MS + 50)
     // someone else's messages go first (shared_chat_next): nothing changed in the chat, so nothing to read again (their
@@ -183,6 +242,16 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
       set((s) => ({ editing: { ...s.editing, [chatId]: id } }))
     },
 
+    stopSends(chatId) {
+      const messages = useChats.getState().threads[chatId]?.messages ?? []
+      const a = newestAnswer(messages)
+      const running = a && a.status === 'streaming' ? a.id : null
+      stopMarks.set(chatId, { answer: running, before: running ? null : a?.id ?? null, at: Date.now(), tries: 0, retryAt: 0, sawEnding: false })
+      // the mark ends by itself: look again then, so a queue still held falls back to "Send now"
+      setTimeout(schedule, STOP_SENDS_MS + 50)
+      schedule()
+    },
+
     sendNow(chatId, extra) {
       const q = current(chatId)
       const items = extra ? [...q.items, { id: uuidv7(), ...extra, createdAt: new Date().toISOString() }] : q.items
@@ -209,6 +278,7 @@ export const useSendQueue = create<SendQueueState>((set, get) => {
       answeringSeen.clear()
       holdUntil.clear()
       memoryOnly.clear()
+      stopMarks.clear()
       set({ userId: null, queues: {}, editing: {} })
     },
   }
@@ -219,7 +289,21 @@ function pump() {
   const s = useSendQueue.getState()
   watchTurns()
   declareAll()
+  // (a mark outlives an empty queue: the send it made may come back with a 409; it ends with its time)
+  for (const [chatId, m] of [...stopMarks]) if (Date.now() - m.at > STOP_SENDS_MS) stopMarks.delete(chatId)
   for (const [chatId, q] of Object.entries(s.queues)) {
+    const busy = !!s.editing[chatId] || flushing.has(chatId) || inFlight.has(chatId) || (holdUntil.get(chatId) ?? 0) > Date.now()
+    const shown = useChats.getState().threads[chatId]
+    const mark = shown ? stopMark(chatId, shown.messages) : null
+    // Stop pressed here and that answer has stopped: they go now (also when another window wrote the pause first);
+    // an end not confirmed yet (Chat.ending) is waited for
+    if (q.items.length && shown && (!q.paused || q.paused === 'stopped') && stoppedByMe(mark, shown.messages)) {
+      const ending = !!chatOf(chatId)?.ending
+      if (ending) mark!.sawEnding = true
+      // after a 409 for an end not confirmed yet: again once the end is seen to clear, or when the wait is over
+      else if (!busy && (Date.now() >= mark!.retryAt || mark!.sawEnding)) { mark!.sawEnding = false; useSendQueue.getState().sendNow(chatId) }
+      continue
+    }
     // paused because the answer was stopped or failed, and that answer is no longer the newest (the person tried again
     // and that answer runs or finished, QA TC-4930): "The answer didn't finish" would sit under a finished answer. They
     // wait for "Send now" as after a reload (the chat moved on; nothing drops in by itself)
@@ -229,7 +313,7 @@ function pump() {
       if (thread && !(typeof step === 'object' && step?.pause === q.paused)) pause(chatId, 'away')
       continue
     }
-    if (!q.items.length || q.paused || s.editing[chatId] || flushing.has(chatId) || inFlight.has(chatId) || (holdUntil.get(chatId) ?? 0) > Date.now()) continue
+    if (!q.items.length || q.paused || busy) continue
     const thread = useChats.getState().threads[chatId]
     if (!thread) continue
     // someone else's question is being answered (its text is not streamed here): theirs first
@@ -252,8 +336,10 @@ function pump() {
 
 function pause(chatId: string, why: QueuePause) {
   const s = useSendQueue.getState()
-  const q = s.queues[chatId]
-  if (!q || q.paused === why) return
+  // the stored copy is the truth (another window may have sent, edited or removed some); none there: nothing to pause
+  const stored = s.userId ? readStored(s.userId, chatId) : undefined
+  const q = stored === undefined ? s.queues[chatId] : stored
+  if (!q?.items.length || q.paused === why) return
   const next = { ...q, paused: why }
   if (s.userId) writeStored(s.userId, chatId, next)
   useSendQueue.setState((st) => ({ queues: { ...st.queues, [chatId]: next } }))
@@ -344,6 +430,20 @@ if (typeof window !== 'undefined') {
     })
   })
 }
+
+/** Stop pressed in this window (the chat page's Stop, the room side chat's): mark the chat so what waits goes once the
+ * answer has stopped, then stop it. A stop that failed leaves nothing stopped: the mark goes again. */
+export async function stopAndSendQueued(chatId: string): Promise<void> {
+  useSendQueue.getState().stopSends(chatId)
+  try {
+    await useChats.getState().stop(chatId)
+  } catch (e) {
+    stopMarks.delete(chatId)
+    throw e
+  }
+}
+/** tests: whether a Stop here marked the chat */
+export const stopMarkedForTest = (chatId: string) => stopMarks.has(chatId)
 
 /** The person's waiting messages in a chat (empty list when none). */
 export const useQueued = (chatId: string) => useSendQueue((s) => s.queues[chatId])

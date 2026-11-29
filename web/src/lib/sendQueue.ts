@@ -45,7 +45,8 @@ export type QueueStep = 'wait' | 'send' | { pause: 'stopped' | 'error' }
  * What the waiting messages of a chat do now, from its visible branch:
  * - an answer is running, queued at the server, or a message of ours is still on its way: wait;
  * - the last answer finished (also when it paused at the per-answer limit: the AI is told so with the next message): send;
- * - the person stopped the answer: pause, keep them, offer "Send now";
+ * - the person stopped the answer: pause, keep them, offer "Send now" (a Stop pressed in this window sends them at
+ *   once instead: store/sendQueue.ts stopSends);
  * - the answer failed, or a send failed ("not sent"): pause the same way (the cause may still be there).
  */
 export function nextStep(messages: readonly ViewMessage[], o: { me?: string; creator?: string } = {}): QueueStep {

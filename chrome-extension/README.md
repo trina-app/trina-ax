@@ -49,6 +49,13 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   longest past 15 s (that run is told on its next call), else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
   ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
   stops that task.
+- **What a page can tell.** The extension adds as little as it can to what a site sees (a bot check reads it): no page
+  script is injected into the page's own world (the page script runs in an isolated world, and nothing is added to the
+  document before the page's own scripts), the DevTools Runtime domain is never enabled (console lines come from Log), the
+  page is told it is focused and visible (the task window never is), and clicks, typing and wheel turns arrive as a
+  person's devices send them (`src/input-events.ts`: the pointer moves over the page first, a key goes down and up for each
+  letter, a wheel turns in ticks). What stays: Chrome's own "started debugging this browser" bar (it also makes the
+  window's content a little shorter) and the debugger attach itself. Findings: [docs/decisions/20261129-chrome-extension-fingerprint.md](../docs/decisions/20261129-chrome-extension-fingerprint.md).
 - **Settling.** No call sleeps a fixed time. After an action (click, keys, typing, a form value, a scroll) the call
   waits for a load it started, then until the page waits for no new request and its DOM has not changed for 250 ms
   (1.5 s at most), and says the new address when the page moved. navigate returns once the document is ready and quiet

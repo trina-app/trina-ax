@@ -730,8 +730,9 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
           // conversations with unread messages, as the 대화 list marks them (mentions first)
           ...unreadRooms(myRooms).map((r) => ({ ...roomRow(r, roomTitle(r)), key: `unread:${r.id}`, match: false, attention: true, sub: t('rooms.unread', { n: r.unreadCount }) })),
           ...allSchedules.filter((s) => s.needsReview).map((s) => scheduleRow(s, t('search.attn.review'))),
-          // an app on a computer checked from elsewhere is not a fault (lib/integrations.ts awayFromComputer)
-          ...allMcp.filter((i) => i.status !== 'connected' && !awayFromComputer(i)).map((i) => mcpRow(i, t(i.status === 'needs_auth' ? 'search.attn.signIn' : 'search.attn.error'))),
+          // an app on a computer checked from elsewhere is not a fault (lib/integrations.ts awayFromComputer), nor is a
+          // check that got no clear answer ("not checked yet", docs/decisions/20261129-connector-honest-status.md)
+          ...allMcp.filter((i) => i.status !== 'connected' && !i.unconfirmed && !awayFromComputer(i)).map((i) => mcpRow(i, t(i.status === 'needs_auth' ? 'search.attn.signIn' : 'search.attn.error'))),
         ].slice(0, 5)
         push('attention', t('search.attention'), attention)
         const busy = new Set(attention.map((r) => r.key))

@@ -162,7 +162,8 @@ export function useAdminOverview() {
   const limitCovered = noAi.length > 0 || (credentials.data ?? []).some((c) => !c.disabled && c.state === 'over_limit')
   const limitedEngines = limitCovered ? [] : onEngines.filter((e) => e.status === 'limited')
   const badCredentials = credentials.data?.filter((c) => !c.disabled && CREDENTIAL_PROBLEMS.includes(c.state)) ?? []
-  const badServices = services.data?.filter((s) => s.status !== 'connected') ?? []
+  // saved but not checked yet (its check got no clear answer) is no problem to list (docs/decisions/20261129-connector-honest-status.md)
+  const badServices = services.data?.filter((s) => s.status !== 'connected' && !s.unconfirmed) ?? []
   const storageBad = !!storage.data && (storage.data.level !== 'ok' || storage.data.writesRefused)
   // only the checks an admin can act on (plain.ts homeCheck); the server's internals are in Diagnostics alone
   const failedChecks = diagnostics.data?.filter((c) => c.status === 'fail' && homeCheck(c)) ?? []

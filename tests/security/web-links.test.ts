@@ -126,7 +126,9 @@ async function waitDone(messageId: string) {
 describe('deep research: cards before and after', () => {
   /** one answer of a deep research: 5 searches of 5 results, every result page read, then 5 of their own next parts */
   const research = (n: number) => {
-    const hosts = Array.from({ length: 25 }, (_, i) => `s${n}-${i}.research.test`)
+    // 25 different sites (one Open covers its whole site for the rest of the chat: url-gate ①f), so the link budget is
+    // what is measured
+    const hosts = Array.from({ length: 25 }, (_, i) => `s${n}-${i}-research.test`)
     const ds: unknown[] = []
     for (let q = 0; q < 5; q++) ds.push({ webSearch: { query: `market question ${n}.${q}`, hits: hosts.slice(q * 5, q * 5 + 5).map((x) => ({ title: x, url: `http://${x}/` })) } })
     for (const x of hosts) ds.push({ tool: 'web_fetch', args: { url: `http://${x}/` } })
