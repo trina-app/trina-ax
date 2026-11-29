@@ -5,6 +5,19 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.23.1 — 2026-11-29
+
+- Admin notes: 0.23.1 changes no root file (`mycel-enroll` is only in the hosted team image), so a Linux server on 0.23.0 takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migration 368_c only adds a table (connector icons); the reader level stays 9: going back to 0.23.0 needs no backup. The release CI now makes the Lightsail team image in Seoul, Singapore and Virginia.
+
+- Trina AX in Chrome (extension 0.4.1): a task that finished no longer keeps its window for minutes. When Claude Code, Codex or Claude stops using the browser for a minute, a new task may take its place instead of failing with "the browser profile is busy", and after two minutes its window closes by itself. When all four task windows are working, a new task waits up to 45 seconds for one before it says busy.
+- Trina AX in Chrome: ordinary public pages (a recipe search, a ticket site's home page) are no longer treated as pages that show a secret key. A form's hidden security token is still hidden from the AI, but the page is read and photographed as usual. On a real key page, only the screenshots are left out; the rest of the answer stays.
+- Trina AX in Chrome: after you allow a new site, the AI's steps go on from where they stopped, without sending them again. Sites you allow no longer count toward the limit of questions an app may ask you in an hour; only the ones you refuse or leave unanswered do.
+- Trina AX in Chrome (extension 0.5.0) is faster for Claude Code, Codex and Claude: a click, key press, typed text or scroll now waits until the page has finished what it started (a new page, search results) and says where the page went, so the AI no longer adds pauses of its own. Reading a page has no delay anymore, and a pause the AI asks for ends as soon as the page is ready.
+- Trina AX in Chrome: up to eight tasks can have a window at once, and a task that finished gives its window to the next one within 15 seconds. Apps that never say they are done (Claude Code) no longer make the browser profile "busy" for a minute.
+- Trina AX in Chrome: when a site shows a "Just a moment..." check first, the browser waits up to 25 seconds for the site to let it through instead of giving up.
+- **Custom connectors show their service's own icon** instead of a letter. When you or Trina add a connector by its address, Trina looks for the service's icon on its own website (for example brightdata.com for mcp.brightdata.com) and shows it in Settings › Connectors, Admin › Connected apps, the connector's cards in a chat and its steps. Connectors added before this get theirs the first time the list opens. On the connector's page, ⋯ has **Upload icon** and **Remove icon** if you want a different one.
+- Hosted servers: the weekly restore test now reports why a check failed (`problem` in the verify result of `mycel-enroll`), so the control plane can show it. Nothing changes for the team.
+
 ## 0.23.0 — 2026-11-29
 
 - Admin notes: 0.23.0 changes no root file, so a Linux server on 0.22.0 takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migration 466_b only adds a column ("Allow all sites" for a linked browser profile); the reader level stays 9: going back to 0.22.0 needs no backup.
