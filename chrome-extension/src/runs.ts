@@ -152,9 +152,9 @@ function reclaimable(r: Run): Run | undefined {
 }
 
 /** runs whose window another run took (newest last, bounded): their next call is told why its tab is gone */
-const yielded: string[] = []
+const yielded = new Map<string, Run>()
 export const WINDOW_YIELDED = 'This task\'s window was given to another task while this one was between calls, so its tabs are gone. Open the page again with navigate.'
-export const wasYielded = (runId: string) => yielded.includes(runId)
+export const wasYielded = (runId: string) => yielded.has(runId)
 
 /** A window slot for `r`: free, taken from a finished or idle run, or waited for (RUN_SLOT.waitMs). Reserved when
  * it returns (the caller lets it go once its window is made or failed). */
@@ -164,8 +164,9 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
     if (openCount() < MAX_RUNS) { reserved++; return }
     const idle = reclaimable(r)
     if (idle) {
-      yielded.push(idle.id)
-      if (yielded.length > 64) yielded.shift()
+      yielded.delete(idle.id)
+      yielded.set(idle.id, idle)
+      if (yielded.size > 64) yielded.delete(yielded.keys().next().value!)
       await closeRun(idle)
       continue
     }
@@ -181,7 +182,8 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
 export async function createRunTab(r: Run, turnId: string, active: boolean, signal?: AbortSignal): Promise<number> {
   await load()
   // its window went to another run while this call was starting: the run is kept again, with a new window
-  if (!kept(r) && wasYielded(r.id) && !runs.has(r.id)) { r.windowId = null; r.groupId = null; runs.set(r.id, r) }
+  // (only that very run object: a run stopped or ended since is never brought back)
+  if (!kept(r) && yielded.get(r.id) === r && !runs.has(r.id) && !signal?.aborted) { r.windowId = null; r.groupId = null; runs.set(r.id, r) }
   if (!kept(r)) throw new ToolError(RUN_ENDED)
   if (!(await windowAlive(r))) {
     await slotFor(r, signal)
@@ -193,8 +195,7 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
       throw new ToolError(RUN_ENDED)
     }
     r.windowId = w.id!
-    const was = yielded.indexOf(r.id)
-    if (was >= 0) yielded.splice(was, 1)
+    yielded.delete(r.id)
     const first = w.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: r.windowId }))[0]?.id
     if (first === undefined) throw new ToolError('Chrome did not open a window for this task. Ask the user to check Chrome.')
     r.groupId = null
@@ -269,6 +270,7 @@ export async function closeRun(r: Run): Promise<void> {
  * system prompt), and closing it ends its pages and their debugger with them. */
 export async function endRun(runId: string): Promise<void> {
   await load()
+  yielded.delete(runId)
   const r = runs.get(runId)
   if (r) {
     const tabs = (await runTabs(r)).flatMap((t) => (t.id !== undefined ? [t.id] : []))
@@ -299,6 +301,7 @@ export async function sweepStray(): Promise<void> {
 /** Every run's window (Disconnect, the link revoked). */
 export async function closeAllRuns(): Promise<void> {
   await load()
+  yielded.clear()
   for (const r of [...runs.values()]) await endRun(r.id)
 }
 

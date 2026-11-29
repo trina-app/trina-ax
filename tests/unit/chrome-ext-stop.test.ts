@@ -269,6 +269,24 @@ describe('finished runs free their slot (the 2026-11-29 benchmarks)', () => {
     } finally { runs.RUN_SLOT.waitMs = before; busy.clear() }
   })
 
+  test('a run whose window was given away and that is then stopped never opens a window again', async () => {
+    await runs.closeAllRuns()
+    busy.clear()
+    const all = await fill('yield-stop', runs.MAX_RUNS)
+    all[2]!.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
+    await runs.createRunTab(await runs.runFor('yield-stop-new', 'New'), uuidv7(), false)
+    expect(wins.has(all[2]!.windowId!)).toBe(false)
+    // its next call starts, the person presses Stop, then the call asks for a tab
+    const again = await runs.runFor('yield-stop-2', 'T')
+    await runs.endRun('yield-stop-2')
+    const open = wins.size
+    await expect(runs.createRunTab(again, uuidv7(), false)).rejects.toThrow(runs.RUN_ENDED)
+    expect(wins.size).toBe(open)
+    // and the run that was taken while its call started is not brought back either once stopped
+    await expect(runs.createRunTab(all[2]!, uuidv7(), false)).rejects.toThrow(runs.RUN_ENDED)
+    expect(wins.size).toBe(open)
+  })
+
   test('more runs than windows, all taking turns: no run loses its window while it thinks between steps', async () => {
     await runs.closeAllRuns()
     busy.clear()
