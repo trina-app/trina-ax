@@ -41,6 +41,19 @@ describe('CDP allowlist', () => {
       expect(m).not.toMatch(/Network\.(getAllCookies|getCookies|setCookie|getRequestPostData|setExtraHTTPHeaders)|Fetch\.(fulfillRequest|getResponseBody)|Page\.(setDownloadBehavior|addScriptToEvaluateOnNewDocument)/)
     }
   })
+  test('the Runtime domain is on only while the console is read (pages detect a Runtime client: console.debug(error) reads its name and stack)', () => {
+    const tabs = source('tabs.ts')
+    // setUp never turns it on; replayConsole turns it on, then off at once
+    expect(tabs.match(/'Runtime\.enable'/g)?.length).toBe(1)
+    expect(tabs.indexOf("'Runtime.enable'")).toBeGreaterThan(tabs.indexOf('async function replayConsole'))
+    expect(tabs.indexOf("'Runtime.disable'")).toBeGreaterThan(tabs.indexOf("'Runtime.enable'"))
+    for (const f of files) if (f !== 'tabs.ts' && f !== 'cdp-methods.ts') expect(source(f)).not.toContain("'Runtime.enable'")
+    expect(source('tools.ts')).toMatch(/case 'read_console_messages': \{\s*const i = call\.input\s*await replayConsole\(st\)/)
+  })
+  test('the page is told it is focused and visible (the task window is never focused)', () => {
+    expect(CDP_METHODS.has('Emulation.setFocusEmulationEnabled')).toBe(true)
+    expect(source('tabs.ts')).toContain("'Emulation.setFocusEmulationEnabled'")
+  })
   test('the wrapper refuses a method off the list', async () => {
     const { cdp } = await import('../../chrome-extension/src/cdp')
     await expect(cdp({ tabId: 1 }, 'Network.getAllCookies')).rejects.toThrow('does not send')

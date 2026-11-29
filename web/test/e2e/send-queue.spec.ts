@@ -1,5 +1,6 @@
 // Messages typed while an answer runs: they wait under the conversation ("waiting to send"), can be edited or taken
-// back, go out together when the answer is done, and stay (paused, with "Send now") when the person stops it.
+// back, go out together when the answer is done, go at once when the person presses Stop (like Claude Code's Esc); an
+// Edit stops the answer without sending them first.
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { realErrors, reset, signIn, watchConsole } from './helpers'
@@ -83,26 +84,49 @@ test('waiting messages can be edited and taken back; the rest go together as one
   await expect(page.getByText('not this one')).toHaveCount(0)
 })
 
-test('Stop keeps the waiting message, paused with "Send now"; it survives a reload', async ({ page }) => {
+for (const size of [{ name: '1440', viewport: { width: 1440, height: 900 } }, { name: '390', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }]) {
+  test.describe(size.name, () => {
+    test.use({ viewport: size.viewport, hasTouch: !!size.hasTouch, isMobile: !!size.isMobile })
+    test('Stop sends the waiting messages at once, as one message; the stopped answer stays', async ({ page }) => {
+      await reset(page)
+      const errors = watchConsole(page)
+      await signIn(page)
+      await startSlow(page)
+      const input = page.getByTestId('composer-input')
+      for (const text of ['no, the next part', 'and keep it short']) {
+        await input.fill(text)
+        await page.getByTestId('send-later').click()
+      }
+      await expect(page.getByTestId('outbox-item')).toHaveCount(2)
+      await page.getByTestId('stop').click()
+      // like Claude Code's Esc: no "Send now", what waited goes as the next question
+      await expect(page.getByTestId('user-text').last()).toHaveText('no, the next part\n\nand keep it short')
+      await expect(page.getByTestId('user-message')).toHaveCount(2)
+      await expect(page.getByTestId('assistant-message').first()).toHaveAttribute('data-status', 'stopped')
+      await expect(page.getByTestId('outbox')).toHaveCount(0)
+      await shot(page, `1b-stop-sends-queued-${size.name}.png`)
+      await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
+      expect(realErrors(errors)).toEqual([])
+    })
+  })
+}
+
+test('Edit during an answer stops it without sending the waiting message first: it waits for the edited answer', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await startSlow(page)
   await page.getByTestId('composer-input').fill('then do the next part')
   await page.getByTestId('composer-input').press('Enter')
   await expect(page.getByTestId('outbox-item')).toHaveCount(1)
-  await page.getByTestId('stop').click()
-  await expect(lastAnswer(page)).toHaveAttribute('data-status', 'stopped')
-  const outbox = page.getByTestId('outbox')
-  await expect(outbox).toHaveAttribute('data-paused', 'stopped')
-  await expect(outbox.getByTestId('outbox-status')).toHaveText('답변을 멈춰서 아직 보내지 않았어요.')
-  await expect(page.getByTestId('user-message')).toHaveCount(1)
-  await shot(page, '1b-queued-paused-after-stop.png')
-  await page.reload()
-  await expect(page.getByTestId('outbox')).toHaveAttribute('data-paused', 'stopped')
-  await page.getByTestId('outbox-send-now').click()
-  await expect(page.getByTestId('composer-input')).toBeFocused()
-  await expect(page.getByTestId('user-text').last()).toHaveText('then do the next part')
+  const question = page.getByTestId('user-message').first()
+  await question.hover()
+  await question.getByTestId('edit-message').click()
+  await page.getByTestId('edit-input').fill('quick question instead')
+  await page.getByTestId('edit-send').click()
+  // the edit goes first (only a Stop press sends what waits at once), then the waiting message, after its answer
+  await expect(page.getByTestId('user-text')).toHaveText(['quick question instead', 'then do the next part'], { timeout: 20_000 })
   await expect(lastAnswer(page)).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
+  await expect(page.getByTestId('assistant-message').first()).toContainText('for: quick question instead')
   await expect(page.getByTestId('outbox')).toHaveCount(0)
 })
 

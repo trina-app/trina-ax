@@ -36,6 +36,9 @@
     echo, a random-looking part or a long name before the site; not in a shared or confidential chat or an unattended
     run. A card never adds a site (an AI-chosen or page-learned address could be steered: security review). The
     person's Chrome site card keeps its own answer per site for the chat, so its pages and subdomains do not ask again.
+    Residual risk, accepted: on a site the person allowed in their own Chrome, that answer lasts the chat, so the AI
+    could type into forms there for the rest of the chat; the person allowed that site in their own browser. While the
+    server does not know its own exit address yet, ①f does not apply: only the exact typed address opens (the fail-safe).
   - **When the address is not enough.** No AI entrance at the address: the AI looks in the person's browser on the site
     they named (sign-in asked only when a sign-in page shows, read and navigate only, about 6 pages, never typing into
     sign-in fields, never passing a key on), else asks in plain words. An address that does not answer now is "try

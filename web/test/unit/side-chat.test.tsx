@@ -20,7 +20,7 @@ import RoomPage from '../../src/pages/Room'
 import { translate, useLocaleStore } from '../../src/i18n'
 import { aiName } from '../../src/lib/tabs'
 import { useChats } from '../../src/store/chats'
-import { useSendQueue } from '../../src/store/sendQueue'
+import { stopMarkedForTest, useSendQueue } from '../../src/store/sendQueue'
 import { useRooms } from '../../src/store/rooms'
 import { sideChatOf, useSideChats } from '../../src/store/sideChats'
 import { useSession } from '../../src/store/session'
@@ -1435,6 +1435,8 @@ test('while my answer runs, the box has Stop (답변 멈추기) as the full chat
     await m.type('side-chat-input', '')
     await m.click('side-chat-stop')
     await m.until(() => calls.some((c) => c.method === 'POST' && c.path === `/api/chats/${made}/stop`), 'the stop sent')
+    // a Stop pressed here sends what waits once the answer has stopped (store/sendQueue.ts stopAndSendQueued)
+    expect(stopMarkedForTest(made)).toBe(true)
     // the turn ends as stopped (message.done): Stop goes, send is back
     const a = turns[made]!.at(-1)!
     const stopped = { ...a, status: 'stopped' as const }
@@ -1469,6 +1471,8 @@ test('Stop that fails: the reason as the panel\'s other errors, and Stop stays t
     await m.click('side-chat-stop')
     await m.until(() => useUi.getState().toasts.some((x) => x.text === 'Not yours to stop'), 'the error said')
     await m.until(() => m.get('side-chat-stop').hasAttribute('disabled') === false, 'Stop again')
+    // nothing was stopped: no mark to send what waits
+    expect(stopMarkedForTest(made)).toBe(false)
   } finally {
     await m.unmount()
   }

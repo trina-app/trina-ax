@@ -16,7 +16,9 @@ export const CDP_METHODS: ReadonlySet<string> = new Set([
   'Page.handleJavaScriptDialog',
   'Page.setInterceptFileChooserDialog',
   // scripts: the page script in an isolated world, the AI's javascript_tool in the page
+  // Runtime.enable only inside replayConsole (tabs.ts) and off again at once: pages can detect a Runtime client
   'Runtime.enable',
+  'Runtime.disable',
   'Runtime.evaluate',
   'Runtime.callFunctionOn',
   'Runtime.releaseObject',
@@ -37,6 +39,7 @@ export const CDP_METHODS: ReadonlySet<string> = new Set([
   'Emulation.setTouchEmulationEnabled',
   'Emulation.setUserAgentOverride',
   'Emulation.setEmulatedMedia',
+  'Emulation.setFocusEmulationEnabled',
   // the guards: requests to the team's addresses, and a scripted page's requests to sites nobody allowed
   'Fetch.enable',
   'Fetch.disable',
