@@ -103,12 +103,21 @@ const readAs = (user: string, room: string, o: { thread?: string; since?: string
 const roomsSeen = (chatId: string) => (h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(chatId) as { rooms_seen: number }).rooms_seen
 
 describe('where the room tools are', () => {
-  test("a person's own chat has them; a sub-agent and a confidential chat do not", async () => {
+  test("a person's own chat has them, and so do its sub-agents (the parent's read tools); a confidential chat does not", async () => {
     const chat = await newChat('alice')
     const own = await turn('alice', chat, fake({ echo: 'tools' }))
     for (const t of ['rooms', 'room_read', 'room_file']) {
       expect(own.done.content.split(',')).toContain(t)
-      expect(PARENT_ONLY_TOOLS.has(t)).toBe(true)
+      // a sub-agent reads rooms like the main AI (docs/decisions/20261129-subagent-read-tools.md); saving and posting stay the main AI's
+      expect(PARENT_ONLY_TOOLS.has(t)).toBe(false)
+    }
+    for (const t of ['save_room_file', 'post_to_room']) expect(PARENT_ONLY_TOOLS.has(t)).toBe(true)
+    // the definitions the engine gets name them for both helpers, never save_room_file
+    const defs = JSON.parse((await turn('alice', await newChat('alice'), fake({ echo: 'agents' }))).done.content) as Record<string, { tools: string[]; disallowedTools: string[] }>
+    for (const d of Object.values(defs)) {
+      for (const t of ['rooms', 'room_read', 'room_file']) expect(d.tools).toContain('mcp__team__' + t)
+      expect(d.tools).not.toContain('mcp__team__save_room_file')
+      expect(d.disallowedTools).toContain('mcp__team__save_room_file')
     }
     // and a copy of a room file into the team folder (b-chat-rooms-save.test.ts)
     expect(own.done.content.split(',')).toContain('save_room_file')
@@ -119,7 +128,60 @@ describe('where the room tools are', () => {
       const conf = await turn('alice', secret, fake({ echo: 'tools' }))
       expect(conf.done.content).not.toContain('room_read')
       expect(conf.done.content).not.toContain('rooms')
+      // ...and so do its sub-agents, when it has any (they get only what the turn has)
+      const confDefs = (await turn('alice', secret, fake({ echo: 'agents' }))).done.content
+      expect(confDefs).not.toContain('room_read')
+      expect(confDefs).not.toContain('mcp__team__rooms')
     } finally { h.ctx.db.query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(secret) }
+  })
+})
+
+describe('a sub-agent reads rooms as the person (self-limit audit H)', () => {
+  const events = (turnId: string) => h.ctx.db.query("SELECT tool, summary, ok, parent_tool_use_id FROM tool_events WHERE turn_id = ? AND tool <> '(connect)'").all(turnId) as { tool: string; summary: string; ok: number; parent_tool_use_id: string | null }[]
+
+  test("its room_read and rooms search see what the person sees, mark the chat as the main AI's would, and leave the main AI's steps alone", async () => {
+    const tag = uuidv7().slice(-6)
+    const mine = await teamRoom(['alice', 'erin'], `sub${tag}`)
+    put(mine, 'erin', `the quote for Acme is ready ${tag}`)
+    // a room alice is not in: the sub-agent cannot read it either (the same "no room" as the main AI)
+    const theirs = await teamRoom(['bob', 'erin'], `subx${tag}`)
+    put(theirs, 'erin', `bob only ${tag}`)
+    const chat = await newChat('alice')
+    expect(roomsSeen(chat)).toBe(0)
+    const r = await turn('alice', chat, fake({ agents: [{ id: 'toolu_SR1', type: 'Explore', steps: [
+      { tool: 'room_read', args: { room: mine }, sayChildResult: true },
+      { tool: 'room_read', args: { room: theirs }, sayChildResult: true },
+      { tool: 'rooms', args: { query: tag }, sayChildResult: true },
+    ] }] }, { say: 'done' }))
+    const child = events(r.started.turnId).filter((e) => e.parent_tool_use_id === 'toolu_SR1')
+    expect(child.map((e) => e.tool)).toEqual(['room_read', 'room_read', 'rooms'])
+    expect(child[0]).toMatchObject({ ok: 1 })
+    expect(child[0]!.summary).toContain('1 message')
+    expect(child[1]!.summary).toBe('room_read -> no room')
+    // what reached the sub-agent: its own room's message, never the other room's
+    expect(r.done.content).toContain(`the quote for Acme is ready ${tag}`)
+    expect(r.done.content).not.toContain(`bob only ${tag}`)
+    // the chat is marked for good, so later changes wait for the room card (as after the main AI's read)
+    expect(roomsSeen(chat)).toBe(1)
+    // the step labels: the main AI's call names the room (patchToolStep); a sub-agent's call patches no step by tool
+    // name (that queue is the main AI's, first in, first out: a child's patch could land on the main AI's step), so its
+    // step keeps the label from its input (a bare id: the verb alone)
+    const both = await turn('alice', await newChat('alice'), fake({ agents: [{ id: 'toolu_SR2', type: 'general-purpose', steps: [{ tool: 'room_read', args: { room: mine } }] }] }, { tool: 'room_read', args: { room: mine } }, { say: 'done' }))
+    const steps = both.done.steps!.filter((s) => s.tool === 'room_read')
+    expect(steps.find((s) => !s.parentId)!.label).toBe(`Read conversation · sub${tag}`)
+    expect(steps.find((s) => s.parentId)!.label).toBe('Read conversation')
+  })
+
+  test("the main AI's call while a sub-agent's room_read of the same tool is still running: the room's name lands on the main AI's step", async () => {
+    const tag = uuidv7().slice(-6)
+    const mine = await teamRoom(['alice', 'erin'], `run${tag}`)
+    put(mine, 'erin', `hello ${tag}`)
+    // the child's step starts first and stays running (its call comes 1.5 s later); the main AI reads meanwhile
+    const r = await turn('alice', await newChat('alice'), fake({ agents: [{ id: 'toolu_SR3', type: 'Explore', steps: [{ tool: 'room_read', args: { room: mine }, lateCall: 1500 }] }], alongside: [{ tool: 'room_read', args: { room: mine }, delay: 300 }] }, { say: 'done' }))
+    const steps = r.done.steps!.filter((s) => s.tool === 'room_read')
+    expect(steps).toHaveLength(2)
+    expect(steps.find((s) => !s.parentId)!.label).toBe(`Read conversation · run${tag}`)
+    expect(steps.find((s) => s.parentId)!.label).toBe('Read conversation')
   })
 })
 

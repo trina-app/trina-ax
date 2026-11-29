@@ -10,7 +10,10 @@
 // What they read is the person's own view (rooms/reader.ts). Offered in a person's own chats and in shared chats
 // (chat/tools.ts), where what a call found reaches the chat only after the read card when someone there is not in that
 // room (TurnExec.confirmSharedRead with the rooms it found; docs/decisions/20261126-shared-chat-everything.md); never in
-// a confidential chat (not local tools), a draft chat, an approved scheduled template (its scope refuses them), or to a sub-agent (subagents.ts PARENT_ONLY).
+// a confidential chat (not local tools), a draft chat or an approved scheduled template (its scope refuses them). A
+// sub-agent has rooms, room_read and room_file whenever its turn has them (docs/decisions/20261129-subagent-read-tools.md):
+// the same TurnExec and so every gate below; only the step label is the main AI's alone (`main`: callerOf), as
+// TurnExec.patchToolStep's FIFO is. save_room_file stays the main AI's (subagents.ts PARENT_ONLY_TOOLS).
 // A call of any of them:
 //   - marks the chat for good (chats.rooms_seen, TurnExec.markRoomsSeen): room messages are other people's words, so
 //     from then on every tool call that may change something waits for the person's yes on a card (chat/turn.ts
@@ -57,6 +60,7 @@ import { recordRoomFileSave } from '../rooms/file-saves'
 import { Denied, ToolError } from '../policy/errors'
 import { callKey } from './schedule-cover'
 import { authorize } from '../policy/authorize'
+import { callerOf } from '../devenv/tool'
 import type { ToolCtx } from '../files/service'
 import type { AppContext } from '../context'
 import { z } from 'zod'
@@ -129,7 +133,9 @@ export function projectRoomTools(exec: TurnExec, roomId: string): Tool[] {
     addSources(rt.db, spec.chatId, r.seen.map((x) => ({ type: 'room', id: x.roomId, ...(x.fromSeq !== undefined ? { fromSeq: x.fromSeq } : {}) })))
     if (r.outside) exec.markOutside()
   }
-  const label = (tool: 'room_read' | 'room_file', what = '') => {
+  const label = (tool: 'room_read' | 'room_file', what = '', files?: unknown) => {
+    // a sub-agent's call: its step keeps the label from its input (patchToolStep is the main AI's, first in first out)
+    if (callerOf(files, exec.files).helper) return
     const named = what.replace(/\s+/g, ' ').trim().slice(0, 80)
     exec.patchToolStep(tool, (st) => {
       const at = st.label.indexOf(' · ')
@@ -140,16 +146,16 @@ export function projectRoomTools(exec: TurnExec, roomId: string): Tool[] {
   return [
     {
       name: 'room_read', description: PROJECT_ROOM_TOOL_DESCRIPTIONS.room_read, inputSchema: schema(RoomReadInput),
-      async call(args) {
+      async call(args, files) {
         const a = RoomReadInput.safeParse(args)
-        if (!a.success) { label('room_read'); return text(zodText(a.error), true) }
+        if (!a.success) { label('room_read', '', files); return text(zodText(a.error), true) }
         const no = begin()
-        if (no) { label('room_read'); return { ...text(no, true), summary: 'room_read -> denied (project room)' } }
+        if (no) { label('room_read', '', files); return { ...text(no, true), summary: 'room_read -> denied (project room)' } }
         const ids = people()
         const r = readRoom(rt.db, spec.userId, shownTimeZone(spec.timeZone, rt.timeZone), { ...a.data, only: roomId, audience: audienceView(rt.db, roomId, ids), fileCheck: fileCheck(ids) })
         record(r)
         if (r.ok) try { noteRoomLinks(rt.db, spec.chatId, spec.userId, r.text) } catch {}
-        label('room_read', r.title)
+        label('room_read', r.title, files)
         return { ...text(r.text, !r.ok), summary: `room_read -> project room, ${r.title === undefined ? 'no room' : `${r.count ?? 0} message${r.count === 1 ? '' : 's'}${a.data.thread ? ' (thread)' : ''}`}` }
       },
     },
@@ -157,9 +163,9 @@ export function projectRoomTools(exec: TurnExec, roomId: string): Tool[] {
       name: 'room_file', description: PROJECT_ROOM_TOOL_DESCRIPTIONS.room_file, inputSchema: schema(RoomFileInput),
       async call(args, files) {
         const a = RoomFileInput.safeParse(args)
-        if (!a.success) { label('room_file'); return text(zodText(a.error), true) }
+        if (!a.success) { label('room_file', '', files); return text(zodText(a.error), true) }
         const no = begin()
-        if (no) { label('room_file'); return { ...text(no, true), summary: 'room_file -> denied (project room)' } }
+        if (no) { label('room_file', '', files); return { ...text(no, true), summary: 'room_file -> denied (project room)' } }
         let named = ''
         try {
           return await readRoomFileFor({
@@ -168,7 +174,7 @@ export function projectRoomTools(exec: TurnExec, roomId: string): Tool[] {
             seen: (x) => addSources(rt.db, spec.chatId, [x]),
             pdfPages: true, only: roomId, audience: audience(), audienceIds: people(),
           }, a.data, (n) => { named = n })
-        } finally { label('room_file', named) }
+        } finally { label('room_file', named, files) }
       },
     },
   ]
@@ -205,7 +211,8 @@ export function roomReadTools(exec: TurnExec): Tool[] {
   const roomSources = (r: Pick<ReadResult, 'seen'>): ReadSource[] => r.seen.map((x) => ({ type: 'room', id: x.roomId, ...(x.fromSeq !== undefined ? { fromSeq: x.fromSeq } : {}) }))
   /** a shared chat: what a call found reaches the chat only after the read card when someone who sees the chat is not
    * in that room or does not see that part of it (docs/decisions/20261126-shared-chat-everything.md); null: go on */
-  const sharedNo = (tool: string, sources: ReadSource[]): Promise<string | null> => (exec.shared && sources.length ? exec.confirmSharedRead(tool, {}, { sources }) : Promise.resolve(null))
+  // (a sub-agent's refused call keeps its own step: the card's "skipped" line patches the main AI's step by tool name)
+  const sharedNo = (tool: string, sources: ReadSource[], files?: unknown): Promise<string | null> => (exec.shared && sources.length ? exec.confirmSharedRead(tool, {}, { sources, step: !callerOf(files, exec.files).helper }) : Promise.resolve(null))
   /** what a result showed: the rooms join the chat's read scope (their members see it) */
   const record = (r: Pick<ReadResult, 'seen' | 'outside'>) => {
     const add: ReadSource[] = roomSources(r)
@@ -217,7 +224,10 @@ export function roomReadTools(exec: TurnExec): Tool[] {
   /** The step of this call names what it read as the person sees it, or nothing (the verb alone: an id or a name the AI
    * passed that was not found). Every call patches its step exactly once, found or not, so the steps of batched calls
    * keep their own (TurnExec.patchToolStep is first in, first out per tool). */
-  const label = (tool: 'room_read' | 'room_file' | 'save_room_file', what = '') => {
+  const label = (tool: 'room_read' | 'room_file' | 'save_room_file', what = '', files?: unknown) => {
+    // a sub-agent's read: its step keeps the label from its input (patchToolStep is the main AI's, first in first out;
+    // save_room_file is the main AI's only)
+    if (callerOf(files, exec.files).helper) return
     const named = what.replace(/\s+/g, ' ').trim().slice(0, tool === 'save_room_file' ? 170 : 80)
     // a save that needed no card says why after its name (TurnExec.coverStep: a new file in the person's own folder)
     const why = tool === 'save_room_file' ? exec.takeStepSuffix(tool) : ''
@@ -231,7 +241,7 @@ export function roomReadTools(exec: TurnExec): Tool[] {
   return [
     {
       name: 'rooms', description: ROOM_TOOL_DESCRIPTIONS.rooms, inputSchema: schema(RoomsInput),
-      async call(args) {
+      async call(args, files) {
         const a = RoomsInput.safeParse(args)
         if (!a.success) return text(zodText(a.error), true)
         // a list of rooms (or a search that found no message) shows names only: looking up a room or a person by name
@@ -244,7 +254,7 @@ export function roomReadTools(exec: TurnExec): Tool[] {
         const r = search ? searchRooms(rt.db, spec.userId, shownTimeZone(spec.timeZone, rt.timeZone), a.data) : listRooms(rt.db, spec.userId, shownTimeZone(spec.timeZone, rt.timeZone), a.data.room)
         // messages found: the chat has read room messages (before the result reaches the AI)
         if (r.seen.length || (search && (r.count ?? 0) > 0)) exec.markRoomsSeen()
-        const shut = await sharedNo('rooms', [...roomSources(r), ...(r.listed ?? []).map((id): ReadSource => ({ type: 'room', id }))])
+        const shut = await sharedNo('rooms', [...roomSources(r), ...(r.listed ?? []).map((id): ReadSource => ({ type: 'room', id }))], files)
         if (shut) return { ...text(shut, true), summary: 'rooms -> not shown (shared chat)' }
         record(r)
         return { ...text(r.text, !r.ok), summary: `rooms -> ${search ? 'search' : 'list'}${r.ok ? `, ${r.count ?? 0} shown` : ', invalid input'}` }
@@ -252,22 +262,22 @@ export function roomReadTools(exec: TurnExec): Tool[] {
     },
     {
       name: 'room_read', description: ROOM_TOOL_DESCRIPTIONS.room_read, inputSchema: schema(RoomReadInput),
-      async call(args) {
+      async call(args, files) {
         const a = RoomReadInput.safeParse(args)
-        if (!a.success) { label('room_read'); return text(zodText(a.error), true) }
+        if (!a.success) { label('room_read', '', files); return text(zodText(a.error), true) }
         const no = begin()
-        if (no) { label('room_read'); return { ...text(no, true), summary: 'room_read -> denied: account disabled' } }
+        if (no) { label('room_read', '', files); return { ...text(no, true), summary: 'room_read -> denied: account disabled' } }
         syncMine()
         const refused = guestRoomRefusal(a.data.room)
-        if (refused) { label('room_read'); return { ...text(refused, false), summary: 'room_read -> no room (guest)' } }
+        if (refused) { label('room_read', '', files); return { ...text(refused, false), summary: 'room_read -> no room (guest)' } }
         const r = noRoomsTool(readRoom(rt.db, spec.userId, shownTimeZone(spec.timeZone, rt.timeZone), a.data))
-        const shut = await sharedNo('room_read', [...roomSources(r), ...(r.listed ?? []).map((id): ReadSource => ({ type: 'room', id }))])
-        if (shut) { label('room_read'); return { ...text(shut, true), summary: 'room_read -> not read (shared chat)' } }
+        const shut = await sharedNo('room_read', [...roomSources(r), ...(r.listed ?? []).map((id): ReadSource => ({ type: 'room', id }))], files)
+        if (shut) { label('room_read', '', files); return { ...text(shut, true), summary: 'room_read -> not read (shared chat)' } }
         record(r)
         // a side chat's own room: its links are this conversation's (tools/url-gate.ts noteRoomLinks)
         if (r.ok) try { noteRoomLinks(rt.db, spec.chatId, spec.userId, r.text) } catch {}
         // the step names the room as the person sees it (an id the AI passed means nothing to them)
-        label('room_read', r.title)
+        label('room_read', r.title, files)
         return { ...text(r.text, !r.ok), summary: `room_read -> ${r.title === undefined ? 'no room' : `${r.count ?? 0} message${r.count === 1 ? '' : 's'}${a.data.thread ? ' (thread)' : ''}`}` }
       },
     },
@@ -275,13 +285,13 @@ export function roomReadTools(exec: TurnExec): Tool[] {
       name: 'room_file', description: ROOM_TOOL_DESCRIPTIONS.room_file, inputSchema: schema(RoomFileInput),
       async call(args, files) {
         const a = RoomFileInput.safeParse(args)
-        if (!a.success) { label('room_file'); return text(zodText(a.error), true) }
+        if (!a.success) { label('room_file', '', files); return text(zodText(a.error), true) }
         const no = begin()
-        if (no) { label('room_file'); return { ...text(no, true), summary: 'room_file -> denied: account disabled' } }
+        if (no) { label('room_file', '', files); return { ...text(no, true), summary: 'room_file -> denied: account disabled' } }
         syncMine()
         let named = ''
         const refused = guestRoomRefusal(a.data.room)
-        if (refused) { label('room_file'); return { ...text(refused, false), summary: 'room_file -> no room (guest)' } }
+        if (refused) { label('room_file', '', files); return { ...text(refused, false), summary: 'room_file -> no room (guest)' } }
         try {
           // a shared chat: the read card before the file is read or named (its step stays the verb alone until then):
           // the file's room from its message on, or every room the name matches when it names several or no file
@@ -292,12 +302,12 @@ export function roomReadTools(exec: TurnExec): Tool[] {
               if (!('text' in f)) pre.push(...saveSources(exec, f))
               else { const m = findRoom(rt.db, spec.userId, a.data.room); if (m) pre.push(...('one' in m ? [m.one.room.id] : m.many.map((x) => x.room.id)).map((id): ReadSource => ({ type: 'room', id }))) }
             } catch { /* nothing found: the read answers as not found */ }
-            const shut = await sharedNo('room_file', pre)
+            const shut = await sharedNo('room_file', pre, files)
             if (shut) return { ...text(shut, true), summary: 'room_file -> not read (shared chat)' }
           }
           const r = await readRoomFile(exec, files, a.data, (name) => { named = name })
           return guest ? { ...r, content: r.content.map((c) => (c.type === 'text' ? { ...c, text: c.text.replace(ROOMS_HINT, GUEST_ROOMS_HINT) } : c)) } : r
-        } finally { label('room_file', named) }
+        } finally { label('room_file', named, files) }
       },
     },
     {

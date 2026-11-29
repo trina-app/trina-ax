@@ -2809,9 +2809,11 @@ export class TurnExec {
     catch (err) { this.rt.log.warn('remembering search results failed', { err, turn: this.id }) }
   }
 
-  /** The oldest still-running step of a tool that no handler has patched yet. */
+  /** The main AI's oldest still-running step of a tool that no handler has patched yet. Never a sub-agent's step
+   * (parentId): handlers patch only the main AI's calls (chat/subagents.ts PARENT_ONLY_TOOLS), and a sub-agent's room
+   * read still running next to the main AI's must not take its label (as the queued path at tool_start skips them). */
   private runningStep(tool: string): Step | undefined {
-    return this.steps.find((s) => s.tool === tool && s.status === 'running' && !this.patched.has(s.id))
+    return this.steps.find((s) => s.tool === tool && s.status === 'running' && !s.parentId && !this.patched.has(s.id))
   }
 
   /**
@@ -4978,7 +4980,7 @@ export class TurnExec {
    * with the people who may read them. A no (or no answer, a check that fails) sends nothing: the call's step says why
    * in one plain line, and the AI is told to say the same. The send card comes after this, as in a private chat.
    */
-  async confirmSharedAttach(paths: readonly string[], step: string): Promise<string | null> {
+  async confirmSharedAttach(paths: readonly string[], step: string | null): Promise<string | null> {
     if (!this.shared || !paths.length) return null
     let sources: ReadSource[]
     try { const rules = this.rt.files.rules(); sources = paths.map((p) => sourceOf(this.rt.db, rules, p)) }
@@ -4986,7 +4988,7 @@ export class TurnExec {
     const no = sources.length ? await this.sharedReadRefusal('read', { file_path: paths[0] }, { step: false, sources }) : 'failed'
     if (!no) return null
     const said = tr('sharedAttachSkipped', this.spec.locale)
-    this.patchToolStep(step, () => ({ label: said, sv: undefined, detail: undefined } as Partial<StoredStep>))
+    if (step !== null) this.patchToolStep(step, () => ({ label: said, sv: undefined, detail: undefined } as Partial<StoredStep>))
     return this.sharedReadText(`Nothing was sent: the team file${paths.length === 1 ? '' : 's'} named in this call ${paths.length === 1 ? 'was' : 'were'} not attached.`, no)
       + ` Tell the user in their language, in these words or close to them: "${said}"`
   }

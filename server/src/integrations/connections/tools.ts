@@ -1344,7 +1344,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           // a shared chat: the files go through the chat's read check first, as a read of them would (someone here who
           // cannot open one: the asker's file read card); they join the answer's read record
           if (files.length && b.shared) {
-            const no = await b.shared.attach(files.map((f) => f.rel), name)
+            const no = await b.shared.attach(files.map((f) => f.rel), tc.files.files.agentView ? null : name)
             if (no) throw new CallError(no, 'not sent (shared chat: team file not shared)')
           }
         }
@@ -1405,7 +1405,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           // a shared chat: the read check again after the send card, which may have waited while people joined (security
           // review of #647); a yes this answer gave for the same people holds, someone new asks again
           if (b.shared) {
-            const no = await b.shared.attach(files.map((f) => f.rel), name)
+            const no = await b.shared.attach(files.map((f) => f.rel), tc.files.files.agentView ? null : name)
             if (no) throw new CallError(no, 'not sent (shared chat: team file not shared)')
           }
           recheckTeamFiles(ctx, tc, files)

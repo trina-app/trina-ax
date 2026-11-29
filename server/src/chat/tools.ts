@@ -699,7 +699,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     },
     afterFileTool: (name, isError, args, text, caller, images) => {
       // a personal skill saved or fixed: its step says so, with 보기 and 되돌리기 (chat/personal-skills.ts)
-      afterSkillWrite(exec, name, args, isError)
+      afterSkillWrite(exec, name, args, isError, { id: caller?.toolUseId ?? null, agent: callerOf(caller?.files, exec.files) })
       // a skill save's approval is for that call only, saved or not (skills/guard.ts); so is a scheduled run's claim on
       // a path (chat/schedule-cover.ts)
       exec.dropSkillApproval(name, args)
