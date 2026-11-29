@@ -19,6 +19,9 @@ const LOGO = makePng(64, 64)
 /** the web build the instance serves (routes/web.ts: MYCEL_WEB_DIST, else web/dist) */
 const webBuilt = () => fs.existsSync(path.join(process.env[PRODUCT.envPrefix + 'WEB_DIST'] ?? WEB_DIST_DEFAULT, 'index.html'))
 let warned = false
+// a link to the team logo's address (/team-icon, ?v=…), not a build file that only shares the name: the web's own
+// lib/team-icon.ts can become a chunk the page preloads (/assets/team-icon-<hash>.js), which is no logo
+const TEAM_ICON_LINK = /\/team-icon(?![\w.-])/
 export const TEAM_ICON_SPECS: Record<string, Spec> = {
   putTeamIcon: {
     build: c => c.req('PUT', '/api/admin/team-icon?type=image%2Fpng', undefined, { raw: LOGO, headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1' } }),
@@ -38,7 +41,7 @@ export const TEAM_ICON_SPECS: Record<string, Spec> = {
         const other = await w.as.anon.req('GET', p)
         const html = other.headers.get('content-type')?.startsWith('text/html') ?? false
         if (other.status !== 200 || html !== page) throw new Error(`${p}: ${other.status} ${other.headers.get('content-type')}, expected the build's ${page ? 'page' : 'file'}`)
-        if (other.text === pub.text || other.text.includes('/team-icon')) throw new Error(`${p} serves or links the team logo: the tab and app icons stay the product's`)
+        if (other.text === pub.text || TEAM_ICON_LINK.test(other.text)) throw new Error(`${p} serves or links the team logo: the tab and app icons stay the product's`)
       }
     },
   },
