@@ -1,20 +1,20 @@
-# Browser tools: the AI sees the whole visible page after each step; the key guard never withholds a public page
+# Browser tools: the AI sees the whole visible page after each step and waits for what it asked for
 
 - Date (UTC): 2026-11-29 08:44
 - Branch: `fix/browser-read-verify`
 - Status: in progress
 - Where: desktop/src/main/pane/page-script.js (the outline both the desktop pane and the extension use),
-  chrome-extension/src/tools.ts, shared/src/page-keys.ts, server/src/chat/browser-keys.ts,
+  chrome-extension/src/tools.ts, shared/src/browser-tools.ts, server/src/chat/prompt.ts,
   server/src/connectors/remote-mcp/browser.ts. Why: on 40 held-out Online-Mind2Web tasks Trina in Chrome was last
   (21/40; Playwright MCP 28, Aside 26, ego lite 23). Its answers skipped conditions the task named, a public page
   (dblp) was withheld as a "key screen", and one bot-checked site let every lane through but ours.
 - Version impact: minor for the extension (0.5.x → 0.6.0: read_page outline changes, action results carry the page),
-  patch for the server (fewer false key screens, tool texts).
+  patch for the server (tool texts, prompt rule).
 
 ## Goal
 
 The AI driving a person's browser (in-app or over MCP) gets the information it needs to check every condition of a
-task before it answers, and a public page is never kept from it by the key guard.
+task before it answers.
 
 Measured before any change, on the same pages loaded in the same Chrome (scratch comparison of Playwright MCP's
 `browser_snapshot` with our `read_page` defaults on the 30 start pages of a new diagnosis set):
@@ -41,16 +41,11 @@ In:
    then a line that says how to read the rest). Only for a page the person allowed.
 3. Waiting: after an action, requests the action started are waited for up to 5 s (Playwright MCP waits up to 10 s),
    then the DOM quiet as now (1.5 s at most); a navigate waits up to 4 s for the page to stop changing (was 2.5 s).
-4. Key guard: only a key-shaped value (a provider's key format, a JWT, a value after `password:` / `API_KEY=`, the
-   person's stored key) or a "shown only once" sentence next to a labelled generated value makes a key screen. A
-   generated-looking value after a word like "key" (dblp's "dblp key: conf/cvpr/…", a CSRF token) is hidden as a span
-   and nothing else: no pictures left out, no hand-over. Regression set: the saved public pages of every false key
-   screen seen (Cookpad, StubHub, dblp).
+4. (Moved to its own PR, another agent: key guard redesign. Note for it: hidden form fields no longer appear in the
+   outline, so CSRF tokens never reach the key check.)
 5. Tool texts: read_page and the MCP guide say results end with the page outline and that the answer must be checked
    against what the page shows for every condition the task names.
-6. Benchmark lane (scratch, not product): Trina's lane runs in real Google Chrome, the extension loaded with Chrome's
-   supported `Extensions.loadUnpacked` (pipe + `--enable-unsafe-extension-debugging`), as people install it in Chrome;
-   identity checked on bot-checked sites against Chrome for Testing.
+6. (Moved to its own PR, another agent: real Chrome vs Chromium and the fingerprint we add.)
 
 Out: reading other sites' iframes (needs one isolated world per frame target); a diff-only page state.
 
@@ -58,14 +53,13 @@ Out: reading other sites' iframes (needs one isolated world per frame target); a
 
 1. page-script.js tree() and the states; unit tests on saved pages (hidden menus gone, select text, iframe).
 2. tools.ts: page outline after navigate and the last changing action; settle waits for the action's requests.
-3. page-keys.ts / browser-keys.ts: key screen only on key-shaped values; dblp fixture; tests.
-4. Tool descriptions (shared/src/browser-tools.ts, remote-mcp/browser.ts).
-5. Diagnosis run before, final run on an untouched set after merge (scratch, results page).
+3. Tool descriptions (shared/src/browser-tools.ts, remote-mcp/browser.ts).
+4. Diagnosis run before, final run on an untouched set after merge (scratch, results page).
 
 ## Decisions
 
 docs/decisions/20261129-browser-page-outline.md (outline follows the visible accessibility tree; actions return the
-page; key screen only on key-shaped values; changes docs/decisions/20261124-browser-key-guard.md).
+page; actions wait for their requests).
 
 ## Risks
 
@@ -73,14 +67,13 @@ page; key screen only on key-shaped values; changes docs/decisions/20261124-brow
   page. Bounded.
 - An element hidden by CSS that a person can still reach (a menu opened on hover) is not in the outline until it
   opens: the same as a screen reader and Playwright.
-- Key guard: a key with no known shape on a page that does not say "shown once" is masked only if labelled; pictures of
-  such a page are no longer refused. The stored-key layer and provider shapes still refuse pictures.
+- The desktop pane gets the new outline (same page script) but not the outline after actions (its own pane.ts).
 - Old extension with a new server: the guide promises outlines the old extension does not send; the store updates it.
 
 ## Tests
 
-`bun run typecheck`, `bun run check:prepush`, unit tests: page-keys, page-outline (new, fixtures), browser-key-guard,
-remote-mcp-browser; e2e chrome-extension / chrome-speed with the built extension.
+`bun run typecheck`, `bun run check:prepush`, unit tests: remote-mcp-browser, prompt pins; e2e chrome-speed (outline, page after actions,
+waiting for a 2.5 s request) and chrome-extension with the built extension.
 
 ## Result
 

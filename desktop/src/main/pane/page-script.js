@@ -1,6 +1,10 @@
 // Injected into every page the browser pane opens (plain JS, runs in the page; ported from Saram desktop).
 // Gives elements stable refs ("ref_N") and builds the accessibility-style outline used by read_page / find /
 // get_page_text. Password fields are refused here for form_input and at points for clicks (design tab 5).
+// The outline follows what a person (and a screen reader) is shown, the way Playwright's aria snapshot does
+// (github.com/microsoft/playwright, Apache-2.0; the rules, not its code): no element that is display:none, `hidden`,
+// inside a closed <details> or aria-hidden without a box; an element with visibility:hidden is left out but its
+// visible children are not; a <select>'s options stay; same-origin iframes are read in place (docs/decisions/20261129-browser-page-outline.md).
 (() => {
   if (window.__claude) return;
   const byRef = new Map();
@@ -61,7 +65,7 @@
   };
   const passwordRef = (r) => isPw(get(r));
 
-  const clean = (s, max = 100) => {
+  const clean = (s, max = 250) => {
     const t = String(s ?? "").replace(/\s+/g, " ").trim();
     return t.length > max ? `${t.slice(0, max)}…` : t;
   };
@@ -130,10 +134,20 @@
     if (tag === "input" || tag === "textarea" || tag === "select") {
       const type = (el.getAttribute("type") ?? "").toLowerCase();
       if (type && !["submit", "button", "reset", "checkbox", "radio"].includes(type)) out.push(`type=${type}`);
-      if (el.value && !["submit", "button", "reset"].includes(type) && !isPw(el)) out.push(`value="${clean(el.value, 60)}"`);
+      if (tag === "select") {
+        const chosen = Array.from(el.selectedOptions ?? []).map((o) => o.text).join(", ");
+        if (chosen) out.push(`value="${clean(chosen, 120)}"`);
+      } else if (el.value && !["submit", "button", "reset"].includes(type) && !isPw(el)) out.push(`value="${clean(el.value, 200)}"`);
       if (el.getAttribute("placeholder")) out.push(`placeholder="${clean(el.getAttribute("placeholder"), 40)}"`);
     }
-    if (el.checked) out.push("checked");
+    const ariaChecked = el.getAttribute("aria-checked");
+    if (el.checked || ariaChecked === "true") out.push("checked");
+    else if (ariaChecked === "mixed") out.push("checked=mixed");
+    if (el.getAttribute("aria-pressed") === "true") out.push("pressed");
+    const current = el.getAttribute("aria-current");
+    if (current && current !== "false") out.push("current");
+    const now = el.getAttribute("aria-valuetext") || el.getAttribute("aria-valuenow");
+    if (now && tag !== "input") out.push(`value="${clean(now, 60)}"`);
     if (el.disabled || el.getAttribute("aria-disabled") === "true") out.push("disabled");
     if (el.getAttribute("aria-expanded")) out.push(`expanded=${el.getAttribute("aria-expanded")}`);
     if (el.selected || el.getAttribute("aria-selected") === "true") out.push("selected");
@@ -144,41 +158,93 @@
   const ownText = (el) => {
     let t = "";
     for (const n of el.childNodes) if (n.nodeType === 3) t += n.textContent;
-    return clean(t, 200);
+    return clean(t, 1000);
   };
 
   const MEANINGFUL = new Set(["heading", "img", "list", "listitem", "navigation", "main", "banner", "contentinfo", "form", "table", "row", "cell", "columnheader", "dialog", "region", "complementary", "article", "paragraph", "group", "label", "progressbar", "status", "alert", "iframe", "video"]);
 
-  /** Outline of the page. `all` includes hidden elements; `interactive` only visible controls. */
-  const tree = ({ filter = "all", depth = 15, refId, maxChars = 50000 } = {}) => {
+  /**
+   * How the outline treats an element: "gone" (it and everything inside it are not shown: display:none, `hidden`, the
+   * body of a closed <details>, aria-hidden with no box on the page), "skip" (not shown itself, its children may be:
+   * visibility:hidden) or "show". Like Playwright's snapshot for AI ("aria or visible"), an aria-hidden element that is
+   * drawn (a carousel's other slides) stays. A <select>'s options are shown (its choices are what a person picks from).
+   */
+  const shownAs = (el, inSelect) => {
+    if (inSelect) return "show";
+    const s = getComputedStyle(el);
+    if (s.display === "none") return "gone";
+    if (el.getAttribute("aria-hidden") === "true") {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return "gone";
+    }
+    if (s.visibility === "hidden" || s.visibility === "collapse") return "skip";
+    return "show";
+  };
+  /** the document of a same-origin iframe, or null (another site's frame, or not loaded) */
+  const frameDoc = (el) => {
+    try {
+      const d = el.contentDocument;
+      return d && d.body ? d : null;
+    } catch {
+      return null;
+    }
+  };
+  const hostOf = (src) => {
+    try {
+      return new URL(src, location.href).host;
+    } catch {
+      return "";
+    }
+  };
+
+  /** Outline of the page: `all` (default) what the page shows, hidden parts left out (see shownAs); `interactive`
+   * only the controls on screen. */
+  const tree = ({ filter = "all", depth = 30, refId, maxChars = 50000 } = {}) => {
     const root = refId ? get(refId) : document.body;
     if (!root) return { text: "", error: refId ? `No element ${refId}` : "Page has no body" };
     const lines = [];
-    const walk = (el, d) => {
+    const walk = (el, d, inSelect) => {
       if (SKIP.has(el.tagName)) return;
       const role = roleOf(el);
       const interactive = isInteractive(el, role);
-      const visible = isVisible(el);
       let emitted = false;
       if (filter === "interactive") {
-        if (interactive && visible) {
+        if (interactive && isVisible(el)) {
           lines.push(`- ${role}${nameOf(el, role) ? ` "${nameOf(el, role)}"` : ""} [${ref(el)}]${attrs(el, role)}`);
         }
-      } else if (d <= depth) {
-        const name = nameOf(el, role);
-        const text = !name && !interactive ? ownText(el) : "";
-        if (interactive || MEANINGFUL.has(role) || text || el === root) {
-          const hidden = visible ? "" : " (hidden)";
-          lines.push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${attrs(el, role)}${hidden}`);
-          emitted = true;
+      } else {
+        const shown = el === root ? "show" : shownAs(el, inSelect);
+        if (shown === "gone") return;
+        if (shown === "show" && d <= depth) {
+          const name = nameOf(el, role);
+          const text = !name && !interactive ? ownText(el) : "";
+          const frame = el.tagName === "IFRAME" || el.tagName === "FRAME";
+          if (interactive || MEANINGFUL.has(role) || text || el === root || frame) {
+            const src = frame && !frameDoc(el) ? hostOf(el.getAttribute("src") || "") : "";
+            const other = frame && !frameDoc(el) ? ` (another site's frame${src ? ` ${src}` : ""}: not read here; a screenshot shows it)` : "";
+            lines.push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${attrs(el, role)}${other}`);
+            emitted = true;
+          }
+        }
+        // a closed <details> shows only its summary
+        if (el.tagName === "DETAILS" && !el.open) {
+          const summary = Array.from(el.children).find((c) => c.tagName === "SUMMARY");
+          if (summary) walk(summary, emitted ? d + 1 : d, false);
+          return;
+        }
+        const doc = el.tagName === "IFRAME" || el.tagName === "FRAME" ? frameDoc(el) : null;
+        if (doc) {
+          for (const child of doc.body.children) walk(child, emitted ? d + 1 : d, false);
+          return;
         }
       }
       // controls with a name already say what is inside them
       if (filter !== "interactive" && interactive && nameOf(el, role) && el.tagName !== "SELECT") return;
-      for (const child of el.children) walk(child, emitted ? d + 1 : d);
-      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child, emitted ? d + 1 : d);
+      const sel = inSelect || el.tagName === "SELECT";
+      for (const child of el.children) walk(child, emitted ? d + 1 : d, sel);
+      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child, emitted ? d + 1 : d, sel);
     };
-    walk(root, 0);
+    walk(root, 0, false);
     let text = lines.join("\n");
     if (text.length > maxChars) {
       const cut = text.lastIndexOf("\n", maxChars);

@@ -31,6 +31,16 @@ const PAGES: Record<string, string> = {
   links: '<!doctype html><title>Links</title><a id="next" href="#" onclick="history.pushState({}, \'\', \'/second\'); document.title = \'Second\'; return false">Second page</a>',
   check: '<!doctype html><title>Just a moment...</title><p>Performing security verification</p><script>setTimeout(() => location.replace(\'/passed\'), 3000)</script>',
   stuck: '<!doctype html><title>Just a moment...</title><p>Performing security verification</p>',
+  // results that take longer than the page's DOM quiet (2.5 s): the action waits for the request it started
+  slower: '<!doctype html><title>Slower</title><button id="go" onclick="fetch(\'/slow2\').then((r) => r.text()).then((t) => { const p = document.createElement(\'p\'); p.textContent = t; document.body.append(p) })">Search</button>',
+  // what read_page shows (docs/AGENTS/plan/20261129-0844-browser-read-verify.md): hidden menus left out, a drawn
+  // aria-hidden slide kept, a select's chosen text, a same-origin frame read in place, a closed <details> body left out
+  outline: '<!doctype html><title>Outline</title><nav style="display:none"><a href="/m1">Hidden menu item</a></nav>' +
+    '<div aria-hidden="true"><p>Other slide text</p></div><div style="visibility:hidden"><p>Invisible box</p><p style="visibility:visible">Shown inside invisible</p></div>' +
+    '<label>Sort <select><option value="r">Relevance</option><option value="p" selected>Price: low to high</option></select></label>' +
+    '<details><summary>More filters</summary><p>Folded filter</p></details><p>' + 'Long paragraph '.repeat(30) + 'end of paragraph</p>' +
+    '<iframe src="/framed" title="Framed"></iframe>',
+  framed: '<!doctype html><title>Framed</title><p>Text inside the frame</p>',
 }
 
 function lanIp(): string {
@@ -58,6 +68,7 @@ beforeAll(async () => {
     hits.push('/' + name)
     // the search results, a moment later
     if (name === 'slow') { await Bun.sleep(700); return new Response('Results are in') }
+    if (name === 'slow2') { await Bun.sleep(2500); return new Response('Slow results are in') }
     return new Response(PAGES[name] ?? `<!doctype html><title>${name || 'home'}</title><h1>Page ${name || 'home'}</h1><p>plain text</p>`, { headers: { 'content-type': 'text/html; charset=utf-8' } })
   } })
   port = site.port!
@@ -119,6 +130,36 @@ test('an action waits for what it started and says where the page went: no wait 
   const link = /\[(ref_\d+)\]/.exec((await run(c.token, s, 'find', { query: 'Second' })).t)![1]
   const moved = await run(c.token, s, 'computer', { action: 'left_click', ref: link })
   expect(moved.t).toContain(`The page is now ${url(SITE, 'second')} — Second`)
+})
+
+test('an action and navigate end with the page outline; an action waits for the request it started', async () => {
+  const c = kit().connect('alice', true, 'Claude Code')
+  const s = 'tax_mcp_s_outline'
+  const nav = await run(c.token, s, 'navigate', { url: url(SITE, 'slower') })
+  expect(nav.t).toContain('The page now (outline as read_page gives it')
+  expect(nav.t).toMatch(/button "Search" \[ref_\d+\]/)
+  const ref = /button "Search" \[(ref_\d+)\]/.exec(nav.t)![1]
+  const click = await run(c.token, s, 'computer', { action: 'left_click', ref })
+  // the results came 2.5 s after the click: the click waited for the request and its result shows them
+  expect(click.t).toContain('Slow results are in')
+  expect(click.ms).toBeLessThan(7000)
+  // a batch: the outline once, after its last action
+  const b = await run(c.token, s, 'browser_batch', { actions: [{ name: 'navigate', input: { url: url(SITE, 'later') } }, { name: 'find', input: { query: 'Search' } }, { name: 'navigate', input: { url: url(SITE, 'links') } }] })
+  expect(b.t.split('The page now (outline').length - 1).toBe(1)
+  expect(b.t.lastIndexOf('The page now (outline')).toBeGreaterThan(b.t.indexOf('[3/3]'))
+})
+
+test('read_page shows what the page shows: no hidden menus, a select\'s chosen text, same-origin frames, whole paragraphs', async () => {
+  const c = kit().connect('alice', true, 'Claude Code')
+  const s = 'tax_mcp_s_tree'
+  await run(c.token, s, 'navigate', { url: url(SITE, 'outline') })
+  await Bun.sleep(300)
+  const t = (await run(c.token, s, 'read_page', {})).t
+  expect(t).not.toContain('Hidden menu item')
+  expect(t).not.toContain('Invisible box')
+  expect(t).not.toContain('Folded filter')
+  expect(t).not.toContain('(hidden)')
+  for (const shown of ['Other slide text', 'Shown inside invisible', 'value="Price: low to high"', 'More filters', 'end of paragraph', 'Text inside the frame']) expect(t).toContain(shown)
 })
 
 test('wait ends once the page is ready; reads carry no fixed delay', async () => {

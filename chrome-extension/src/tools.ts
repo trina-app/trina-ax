@@ -181,7 +181,8 @@ async function batch(ctx: CallCtx, input: BrowserToolInput['browser_batch']): Pr
     const sub = { ...a.input }
     if (input.save_to_disk && a.name === 'computer') sub.save_to_disk = true
     const p = parseBrowserToolInput(a.name, sub)
-    const r = p.ok ? await single(ctx, p.call) : err(p.error)
+    // the page's outline once, after the last action (the earlier ones' pages are gone by then)
+    const r = p.ok ? await single(ctx, p.call, i === actions.length - 1) : err(p.error)
     content.push({ type: 'text', text: `[${i + 1}/${actions.length}] ${a.name}${r.isError ? ' failed' : ''}:` }, ...r.content)
     if (r.isError) {
       content.push({ type: 'text', text: `Stopped at action ${i + 1}; the remaining ${actions.length - i - 1} were not run.` })
@@ -191,7 +192,8 @@ async function batch(ctx: CallCtx, input: BrowserToolInput['browser_batch']): Pr
   return { content, isError: false }
 }
 
-async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
+/** `withPage`: a call that changes or opens a page ends with the page's outline (pageAfter) */
+async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): Promise<ToolOut> {
   let st: TabState | undefined
   try {
     switch (call.tool) {
@@ -223,7 +225,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
         st = await use(ctx, id)
         await load(ctx, st, url)
         const info = await tabInfo(id)
-        return ok(`Opened ${info.url} in the user's Chrome — tabId ${aiTabId(id)}. Title: ${info.title}`)
+        return ok(`Opened ${info.url} in the user's Chrome — tabId ${aiTabId(id)}. Title: ${info.title}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
       }
       case 'navigate': {
         const raw = call.input.url
@@ -231,7 +233,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
           const id = (await resolveRunTab(ctx.run, ctx.turnId, call.input.tabId, true))!
           await front(id)
           st = await use(ctx, id)
-          return await history(ctx, st, raw)
+          return await history(ctx, st, raw, withPage)
         }
         const url = normalizeUrl(raw)
         permit(url, ctx.rules, call.tool)
@@ -246,7 +248,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
         }
         const check = await passCheck(st, ctx.abort.signal)
         const info = await tabInfo(id)
-        return ok(`Navigated tab ${aiTabId(id)} to ${info.url} — ${info.title}${check}`)
+        return ok(`Navigated tab ${aiTabId(id)} to ${info.url} — ${info.title}${check}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
       }
       case 'browser_batch':
         return err('browser_batch cannot be nested.')
@@ -262,6 +264,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
     st = await use(ctx, id)
     const kind = BROWSER_TOOLS[call.tool].kind
     if (kind === 'mutates-tab') await intercept(st)
+    const started = Date.now()
     const result = await exec(ctx, st, call, before)
     // a page that moved to another site while it was read (or photographed): nothing of it goes to the AI
     if (returnsPageData(call)) {
@@ -269,13 +272,17 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
       if (now !== before) permit(now, ctx.rules, call.tool)
     }
     if (changesPage(call)) {
-      await settle(st, ctx.abort.signal)
+      await settle(st, ctx.abort.signal, started)
       // a bot check the action led to (not one the page already was: the AI was told about that one)
       const check = isCheckTitle(beforeInfo.title) ? '' : await passCheck(st, ctx.abort.signal)
       // where the action took the page, so no screenshot is needed to find out (only a page the person allowed)
       const now = await tabInfo(id).catch(() => null)
       if (now && now.url !== before && allowed(now.url, ctx.rules)) result.content.push({ type: 'text', text: `The page is now ${redactUrl(now.url)} — ${now.title}${check}` })
       else if (check) result.content.push({ type: 'text', text: check.trim() })
+      if (withPage && !result.isError && now && allowed(now.url, ctx.rules)) {
+        const outline = await pageAfter(ctx, st, now.url)
+        if (outline) result.content.push({ type: 'text', text: outline.trimStart() })
+      }
     }
     const moved = takeBlocked(st)
     if (moved) result.content.push({ type: 'text', text: moved.office ? `The page tried to open the office-network address ${moved.host}, which the user has not allowed; it was not loaded. Open it with navigate if it is needed (the user will be asked).` : `The page tried to open ${moved.host}, which the user has not allowed for the AI; it was not loaded. Open it with navigate if it is needed (the user will be asked).` })
@@ -326,7 +333,7 @@ function takeBlocked(st: TabState): TabState['blockedNav'] {
   return moved
 }
 
-async function history(ctx: CallCtx, st: TabState, dir: 'back' | 'forward'): Promise<ToolOut> {
+async function history(ctx: CallCtx, st: TabState, dir: 'back' | 'forward', withPage: boolean): Promise<ToolOut> {
   const h = await cdp<{ currentIndex: number; entries: { id: number; url: string; title: string }[] }>(st.target, 'Page.getNavigationHistory')
   const entry = h.entries[h.currentIndex + (dir === 'back' ? -1 : 1)]
   if (!entry) return ok(`There is no page to go ${dir} to.`)
@@ -336,7 +343,27 @@ async function history(ctx: CallCtx, st: TabState, dir: 'back' | 'forward'): Pro
   await cdp(st.target, 'Page.navigateToHistoryEntry', { entryId: entry.id })
   await Promise.race([loaded, ready])
   const info = await tabInfo(st.tabId)
-  return ok(`Went ${dir}: ${info.url} — ${info.title}`)
+  return ok(`Went ${dir}: ${info.url} — ${info.title}${withPage ? await pageAfter(ctx, st, info.url) : ''}`)
+}
+
+/** how much of the page's outline an action's result carries (read_page gives the rest) */
+export const PAGE_AFTER_CHARS = 16_000
+
+/**
+ * What the page shows after a call that opened or changed it, so the AI checks the result without another call: the
+ * outline read_page gives (hidden parts left out), up to PAGE_AFTER_CHARS. Playwright MCP's actions end with the page
+ * snapshot the same way (github.com/microsoft/playwright-mcp, Apache-2.0: the idea, not its code). '' for a page
+ * the person did not allow, a blank tab or a page that cannot be read now (the call itself still worked).
+ */
+async function pageAfter(ctx: CallCtx, st: TabState, url: string): Promise<string> {
+  if (ctx.cancelled || !st.attached || !allowed(url, ctx.rules)) return ''
+  try {
+    const r = await page(st, `tree(${JSON.stringify({ filter: 'all', depth: 30, maxChars: PAGE_AFTER_CHARS })})`)
+    if (!r?.text) return ''
+    return `\n\nThe page now (outline as read_page gives it; refs work for computer / form_input):\n${r.text}`
+  } catch {
+    return ''
+  }
 }
 
 /** A call that may change the page (a click, keys, a form value, a scroll): the tools that only read or photograph
@@ -359,10 +386,14 @@ const allowed = (url: string, rules: SiteRules) => {
 /** Let what an action started finish: a page load it began (NAV_MS at most), then until the page stops changing
  * (QUIET_MS without a change, SETTLE_MAX_MS at most), so the AI needs no wait step after a click (the 2026-11-29
  * benchmark: wait steps were a third of the browser time). */
-async function settle(st: TabState, signal?: AbortSignal) {
+async function settle(st: TabState, signal?: AbortSignal, since = Date.now()) {
+  const t0 = Date.now()
   await sleep(60, signal)
   // a new document the action started (not a page whose ads are still loading: its DOM is ready)
   if (st.attached && !st.domReady) await waitReady(st, NAV_MS, signal)
+  // what the action asked the site for (search results, a filter's update): up to ACTION_NET_MS for requests that
+  // started since the action, as Playwright MCP waits for an action's requests (up to 10 s there)
+  while (st.attached && netBusy(st, Date.now() - since + 50) && Date.now() - t0 < ACTION_NET_MS && !signal?.aborted) await sleep(50, signal)
   if (st.attached) await quiet(st, QUIET_MS, SETTLE_MAX_MS, signal)
 }
 
@@ -372,8 +403,10 @@ const NAV_MS = 15_000
 const QUIET_MS = 250
 /** an action waits at most this long for the page to stop changing (pages with tickers and ads never do) */
 const SETTLE_MAX_MS = 1500
+/** an action waits at most this long for the requests it started (search results that take a few seconds) */
+const ACTION_NET_MS = 5000
 /** after its document is ready, a new page waits at most this long to stop changing (else for its load event) */
-const NAV_QUIET_MAX_MS = 2500
+const NAV_QUIET_MAX_MS = 4000
 /** wait ends early after this long without a change (a page still filling in keeps it waiting) */
 const WAIT_QUIET_MS = 1000
 /** how long a bot check page ("Just a moment...") is given to let the browser through by itself */
@@ -514,7 +547,7 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
   switch (call.tool) {
     case 'read_page': {
       const i = call.input
-      const r = await page(st, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 15, refId: i.ref_id, maxChars: i.max_chars ?? 50_000 })})`)
+      const r = await page(st, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000 })})`)
       if (r?.error) throw new ToolError(r.error)
       return ok(`${pageUrl} — ${await title()}\n${r?.text || '(no elements)'}`)
     }
