@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 19:27
 - Branch: `fix/team-connection-resignin`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (connect-service.ts, tools.ts remember, prompt.ts), server/src/integrations/connections (text.ts,
   store.ts, tools.ts "Connected services"), web (ConnectionPage errorLine, Admin home, search). Why: the connection
   words and the AI's connect and memory rules live there (see docs/REPOSITORY-RULES.md)
@@ -69,4 +69,12 @@ auto-memory tests, web connection page unit, engine-prompt-pin.
 
 ## Result
 
-(filled in at the end)
+Built as planned, plus two more places with the same mix: a sign-in template's line in "Connected services" said
+"the user's own key", and a refused call said "the stored key or sign-in"; both follow the method now. Words:
+`needsWhat` / `stateOf` (connect-service.ts), `reasonText(..., 'sign_in' | true)` with `signin_refused`, `signin_scope`,
+`signInMember`, `keyMemberKey` (text.ts; a connection whose method is unknown or none keeps the old words), the page's
+`connectors.err.keyOnly|signInOnly|scopeKey|scopeSignIn`, `integrations.status.needs_key`, `search.attn.key`. The AI:
+`FIX_LISTED_FIRST` in "Connected services" only when a listed connection is not usable now; the remember notes'
+`withoutIt` and one clause in `AUTO_MEMORY_RULE`. Engine prompt pins re-recorded. docs/CONNECTIONS.md unchanged: no
+connection mode or surface was added or removed (wording and AI guidance only). Merged origin/dev (with #821) before
+the PR.
