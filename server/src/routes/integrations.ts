@@ -40,6 +40,24 @@ export function registerIntegrationRoutes(kit: RouteKit, ctx: AppContext) {
   // a team connection made or changed: members who asked for that listed service and may use it now are told (QA TC-133)
   kit.handle(API.updateIntegration, async ({ c, auth, params, body }) => { const i = await svc().update(viewer(auth), params.id, body, c.get('locale')); if (i.scope === 'team') afterTeamConnection(ctx, i.url); return i })
   kit.handle(API.deleteIntegration, async ({ auth, params }) => { await svc().remove(viewer(auth), params.id) })
+  // the service icon of a custom connection (integrations/connections/icon.ts): our own stored bytes only, never fetched
+  // from outside on this request; an upload or Remove by whoever manages it
+  kit.handle(API.integrationIcon, ({ c, auth, params, query }) => {
+    const icon = svc().iconFor(viewer(auth), params.id)
+    if (!icon) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
+    const etag = `"${icon.version}"`
+    const headers = new Headers({
+      'Content-Type': icon.type, 'ETag': etag, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Content-Disposition': 'inline', 'Cross-Origin-Resource-Policy': 'same-origin',
+      // the current version's address never changes its bytes: cached for good; any other address only briefly
+      'Cache-Control': query.v === icon.version ? 'private, max-age=31536000, immutable' : 'private, no-cache',
+    })
+    if (c.req.header('if-none-match')?.split(',').map((s) => s.trim()).includes(etag)) return new Response(null, { status: 304, headers })
+    headers.set('Content-Length', String(icon.bytes.byteLength))
+    return new Response(c.req.method === 'HEAD' ? null : icon.bytes, { status: 200, headers })
+  })
+  kit.handle(API.putIntegrationIcon, ({ c, auth, params, query, body }) => svc().putIcon(viewer(auth), params.id, body, query.type, c.get('locale')))
+  kit.handle(API.deleteIntegrationIcon, ({ c, auth, params }) => svc().removeIcon(viewer(auth), params.id, c.get('locale')))
   kit.handle(API.setIntegrationTool, ({ c, auth, params, body }) => svc().setTool(viewer(auth), params.id, body.name, body.enabled, c.get('locale')))
   kit.handle(API.stopAlwaysAllow, ({ c, auth, params }) => svc().stopAlwaysAllow(viewer(auth), params.id, c.get('locale')))
   kit.handle(API.refreshIntegration, ({ c, auth, params }) => svc().refresh(viewer(auth), params.id, c.get('locale'), desktopWindow(c, auth)))

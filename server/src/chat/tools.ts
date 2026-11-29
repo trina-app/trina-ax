@@ -1183,6 +1183,7 @@ export function turnPerson(exec: TurnExec): TurnPerson {
       ...(extra?.details?.length ? { details: extra.details } : {}),
       ...(extra?.buttons && options.length === 3 ? { buttons: true as const } : extra?.buttons && options.length === 4 ? { buttons: true as const, row: true as const } : {}),
       ...(extra?.note ? { note: extra.note } : {}),
+      ...(extra?.connection ? { connection: { id: extra.connection.id } } : {}),
     } as TurnRequest, { timeoutMs: wait })
     const v = Array.isArray(answer) && answer.length === 1 ? answer[0] : answer
     return { value: typeof v === 'string' && options.some((o) => o.value === v) ? v : null, missing }

@@ -41,6 +41,8 @@ import { demoFakesOf } from '../../demo/fakes'
 import { workspaceLibraryOf } from '../google-apps/library'
 import { getChatRuntime } from '../../chat/runtime'
 import { isGuestUser } from '../../credentials/guest-ai'
+import { connectorIconsOf, iconFromUpload, readIcon, saveChoice, wantsIcon } from './icon'
+import { TEXT as ICON_TEXT } from '../../admin/team-icon'
 import { kindOf as localKind, LocalError, localOn, localSpecOf, localTransport, localUrl, offlineWords, type LocalVia } from './local'
 
 export const MAX_PERSONAL = 20
@@ -241,6 +243,18 @@ export class Integrations {
     // a demo server with fakes: Higgsfield is answered in this process, anything else is refused (server/src/demo/fakes/)
     const fakes = demoFakesOf(ctx)
     this.net = { ...deps.net, ...(fakes ? { answer: fakes.net } : {}), blockedIps: () => [...(deps.net?.blockedIps?.() ?? []), ...egressOf(ctx).ips] }
+    // an icon found in the background: the people who see the connection read their lists again (quiet, no text)
+    connectorIconsOf(ctx).notice = (row) => {
+      try {
+        if (row.scope === 'personal' && row.owner_user_id) this.ctx.services.realtime.publish(row.owner_user_id, INTEGRATIONS_CHANGED)
+        else this.ctx.services.realtime.publishEach(() => INTEGRATIONS_CHANGED)
+      } catch (err) { this.ctx.log.warn('connections notice failed', { err }) }
+    }
+  }
+  /** look for the service icons of these connections that have none yet (icon.ts; in the background, one at a time) */
+  private lookForIcons(rows: Row[], locale: Locale) {
+    const icons = connectorIconsOf(this.ctx)
+    for (const r of rows) icons.ask(r, 'list', null, locale)
   }
   private get db() { return this.ctx.db }
 
@@ -251,11 +265,15 @@ export class Integrations {
     const team = (this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND google_app IS NULL ORDER BY name, id`).all() as Row[]).filter((r) => mayUse(this.db, r, viewer.id))
     const settings = getTeamSettings(this.db)
     const personalAllowed = settings.personalIntegrations
+    // a connection saved before icons were looked for, or whose look found nothing a week ago: looked for once now
+    this.lookForIcons([...personal, ...team], locale)
     return { items: [...personal, ...team].map((r) => view(this.db, r, viewer, locale)), personalAllowed, localAllowed: personalAllowed && localOn(this.db), recommendedTools: settings.recommendedTools ?? [], github: githubAppView(this.ctx), microsoft: microsoftAppView(this.ctx) }
   }
   listTeam(viewer: Viewer, locale: Locale): Integration[] {
     // an app's account shared with the team is on that app's page in Admin › Connectors (google-apps/)
-    return (this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND google_app IS NULL ORDER BY name, id`).all() as Row[]).map((r) => view(this.db, r, viewer, locale))
+    const rows = this.db.query(`${selectRows(this.db)} WHERE scope = 'team' AND google_app IS NULL ORDER BY name, id`).all() as Row[]
+    this.lookForIcons(rows, locale)
+    return rows.map((r) => view(this.db, r, viewer, locale))
   }
   /** connections this person may use in a chat now (tools.ts) */
   usable(userId: string): Row[] { return usable(this.db, userId) }
@@ -273,8 +291,9 @@ export class Integrations {
   // ---------------- creating and changing ----------------
   /** `templateId`: a member's own connection made from an admin's template (templates.ts connect, which checked that
    * the template is for them and filled in its address, sign-in method and header). The team's switch for members' own
-   * connections and their limit of MAX_PERSONAL do not apply to it: the admin registered the service. */
-  async create(viewer: Viewer, input: IntegrationInput, scope: 'personal' | 'team', locale: Locale, templateId?: string): Promise<Integration> {
+   * connections and their limit of MAX_PERSONAL do not apply to it: the admin registered the service. `from`: 'ai' when
+   * the AI's connect card made it (chat/connect-service.ts): its icon may then also be looked for by the AI (icon.ts). */
+  async create(viewer: Viewer, input: IntegrationInput, scope: 'personal' | 'team', locale: Locale, templateId?: string, from: 'ai' | 'person' = 'person'): Promise<Integration> {
     const L = locale
     if (templateId && scope !== 'personal') fail('validation')
     if (scope === 'personal' && !templateId && !getTeamSettings(this.db).personalIntegrations) fail('forbidden', say('personalOff', L))
@@ -344,6 +363,8 @@ export class Integrations {
     // made from a template: logged like any member's own connection, without which template (that would say which
     // service, and that this member connected it: admins see only how many did)
     audit(this.db, { actor: viewer.id, action: 'integration.create', target: id, detail: auditDetail(row, { slug, writePolicy: row.write_policy, access: scope === 'team' ? accessOf(this.db, id) : undefined, ...(app ? { ownApp: true } : {}) }) })
+    // its service icon, in the background (never in the way of the check or the answer)
+    connectorIconsOf(this.ctx).ask(row, from, viewer.id, L)
     const checked = await this.check(getRow(this.db, id)!)
     return view(this.db, checked, viewer, L)
   }
@@ -438,7 +459,48 @@ export class Integrations {
     }
     if (old?.type === 'oauth' && (secret !== 'kept')) void this.revokeTokens(old)
     const cur = getRow(this.db, id)!
+    // a new address: its own service icon (a person's upload or Remove stays)
+    if (changed.includes('url')) connectorIconsOf(this.ctx).ask(cur, 'person', viewer.id, L)
     return view(this.db, recheck ? await this.check(cur) : cur, viewer, L)
+  }
+
+  /** The connection's icon from an upload, by whoever manages it (icon.ts iconFromUpload: the team logo's checks, then
+   * a square 256 px PNG); it replaces a found one and is never replaced by a look. Not for a listed service, an app on
+   * the computer or a Google app (their logos are the app's). */
+  async putIcon(viewer: Viewer, id: string, body: AsyncIterable<Uint8Array>, declared: string, locale: Locale): Promise<Integration> {
+    const row = this.manageable(viewer, id)
+    if (!wantsIcon(row)) fail('conflict')
+    const parts: Uint8Array[] = []
+    try {
+      for await (const ch of body) parts.push(ch)
+    } catch (e) {
+      if (e instanceof HttpError && e.code === 'payload_too_large') fail('payload_too_large', ICON_TEXT.too_big[locale] ?? ICON_TEXT.too_big.en, { params: { reason: 'too_big' } })
+      throw e
+    }
+    const r = await iconFromUpload(new Uint8Array(Buffer.concat(parts)), declared)
+    if (!r.ok) return fail(r.problem === 'too_big' ? 'payload_too_large' : 'validation', ICON_TEXT[r.problem][locale] ?? ICON_TEXT[r.problem].en, { params: { reason: r.problem } })
+    saveChoice(this.db, id, row.url, r.icon, this.now())
+    audit(this.db, { actor: viewer.id, action: 'integration.update', target: id, detail: { ...auditDetail(row), changed: ['icon'], icon: 'upload', version: r.icon.version } })
+    return view(this.db, getRow(this.db, id)!, viewer, locale)
+  }
+
+  /** Remove the connection's icon: the letter tile, and no look again (a person chose). */
+  removeIcon(viewer: Viewer, id: string, locale: Locale): Integration {
+    const row = this.manageable(viewer, id)
+    if (!wantsIcon(row)) fail('conflict')
+    saveChoice(this.db, id, row.url, null, this.now())
+    audit(this.db, { actor: viewer.id, action: 'integration.update', target: id, detail: { ...auditDetail(row), changed: ['icon'], icon: 'removed' } })
+    return view(this.db, getRow(this.db, id)!, viewer, locale)
+  }
+
+  /** The icon's bytes for someone who sees the connection (its owner, someone who may use a team one, an admin), or
+   * null: not found for anyone else, and when there is none. */
+  iconFor(viewer: Viewer, id: string): { bytes: Uint8Array<ArrayBuffer>; type: string; version: string } | null {
+    const row = getRow(this.db, id)
+    if (!row || row.google_app || !activeUser(this.db, viewer.id)) return null
+    const sees = row.scope === 'personal' ? row.owner_user_id === viewer.id : isAdmin(viewer.role) || mayUse(this.db, row, viewer.id)
+    if (!sees) return null
+    return readIcon(this.db, id)
   }
 
   /** One tool of an MCP connection on or off for the AI, by whoever manages the connection (manageable: the owner of a
