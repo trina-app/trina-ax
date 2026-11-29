@@ -211,8 +211,8 @@ describe('disconnecting from the chat, and the AI\'s rule', () => {
       const chat = A.chat('alice')
       const b = integrationToolProvider(A.ctx).build({ userId: 'alice', chatId: chat, turnId: A.turn('alice', chat), browser: false, scheduled: false })
       for (const text of [b.prompt ?? '', b.context ?? '']) {
-        expect(text).toContain(`AI PM: /settings/connectors/mcp/${made.id}`)
-        expect(text).toContain('[Settings › Connectors › <name>](<path>)')
+        expect(text).toContain(`AI PM=${made.id}`)
+        expect(text).toContain('link [Settings › Connectors › <name>](/settings/connectors/mcp/<id>)')
       }
     } finally { await A.close() }
     // the rule: the website, never path guessing with web_fetch, the key page, lastProblem

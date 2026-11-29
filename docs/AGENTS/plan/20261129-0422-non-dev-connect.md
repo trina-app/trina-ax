@@ -3,8 +3,7 @@
 - Date (UTC): 2026-11-29 04:22 (reviewed and cut 2026-11-29, see "Review")
 - Branch: `feat/connect-for-non-developers` (stacked on #781 `fix/connector-honest-status`; rebased on dev once #781 is
   in)
-- Status: draft, reviewed (UX, security, over-tuning). This is the cut version; the first draft (about 1,400 lines) is
-  in commit 1da8d8246.
+- Status: done (built as the cut version below; the first draft, about 1,400 lines, is in commit 1da8d8246)
 - Where: server/src/chat/connect-service.ts (the chat card), server/src/integrations/connections (a check of the one
   address, the words), server/src/tools/url-gate.ts (a site name the person typed), shared (tool schema and card
   fields), web (chat card). Why: a QA run of non-developer flows on qa.trina.app (docs/REPOSITORY-RULES.md)
@@ -372,4 +371,24 @@ note on ① in url-gate's header, not a new rule.
 
 ## Result
 
-(filled in at the end)
+Built as cut, with the six owner decisions. Differences from the plan:
+- The check gates the exact address it contacts (url-gate on that address), not `https://<host>/`: an address the person
+  typed, or a link of a page read in this chat, is asked at once; another one gets the address card first.
+- Each connection's Settings page is in the per-message context too (a chat whose connection was made earlier read only
+  that, and gave no link). The relative link opens inside the app (web lib/markdown.ts classifyLink: kind app).
+- After a failed check the AI is pointed at the same-site links that pages read in this chat carried.
+
+Measurement (mocks behind cloudflared quick tunnels, Claude Code engine on the QA token, a Sonnet driver on the real web
+UI; friction points per flow, lower is better):
+
+| Flow | Before (#781 head) | After, first build | After, final build |
+|---|---|---|---|
+| 1. "AI PM 연결해줘" → the site host → wrong key → right key | 8: not connected, sign-in dead end, contradicting card, AI asks the AI PM team for "MCP 주소 / 로그인 방식" | 5: connected; key card "AI PM 키" with the key-page link; "키가 맞지 않아요…"; but 4 address cards (the AI guessed /mcp, /api/mcp with web_fetch; 1 was a misclick) | 8: not connected; 0 cards; the AI read only the login page, did not open its 도움말 link, and said it cannot be connected yet |
+| 1b. same, the address given in full | – | – | 0: key card at once, wrong key plain, right key connected, no extra card |
+| 2. a site with no AI entrance | 6: a connect card for nothing, sign-in dead end, English "404" text | 3: honest, but 3 address cards (guessed paths) | 0: no card, honest answer, no question back |
+| 3. "AI PM 연결 끊어줘" | not reachable | 1: no link in the first reply | 0: a working link to the connection's page in Settings |
+
+Open: on a service whose connect address is only on a help page linked from its login page, the final build stops
+honestly instead of guessing paths, and the AI did not follow the help link in four runs; the first build connected
+there by guessing paths with web_fetch (a card each). Server-side discovery of the help page would be the next step,
+and was left out here as path guessing (decision 1).
