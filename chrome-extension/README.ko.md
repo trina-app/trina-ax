@@ -14,6 +14,12 @@ AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보�
 
 <br>
 
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-ko.svg" width="100%" alt="처음 보는 Online-Mind2Web 과제 40개 성공 수: Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15. 1–2개 차이는 잡음이에요.">
+
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-ko.svg" width="100%" alt="네 도구 모두 성공한 14개의 과제당 중앙 시간: Trina AX in Chrome 42.9초, Playwright MCP 51.8초, Aside 58.7초, ego lite 257.1초.">
+
+<p align="center"><sub>같은 AI, 같은 지시문, 같은 시각, 처음 보는 과제로 쟀어요. <a href="#벤치마크">어떻게 쟀고 무엇을 주의해서 읽어야 하는지</a></sub></p>
+
 ## 이럴 때 써요
 
 일은 거의 브라우저에서 해요. 로그인해 둔 CRM, 거래처 포털, 공용 메일함, 쇼핑몰 관리자 화면까지요.
@@ -58,7 +64,7 @@ Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 
 업체가 이렇게 재 줬으면 하는 방식으로 쟀어요. 처음 보는 과제로, 실제로 비교하는 도구들과, 안 좋았던 결과까지 다 남겨서요.
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/chart.svg" width="100%" alt="처음 보는 Online-Mind2Web 과제 40개: 성공 Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15. 네 도구가 모두 성공한 14개의 중앙 시간: Trina 42.9초, Playwright MCP 51.8초, Aside 58.7초, ego lite 257.1초.">
+위 차트를 숫자로 보면 이래요.
 
 | 처음 보는 과제 40개, 2026-11-29 | 성공 | 모두 성공한 14개 중앙 시간 | 비용 (API 가격) |
 |---|---|---|---|
@@ -72,6 +78,8 @@ Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 **비용도 줄었어요.** 이 측정 뒤에 [PR #810](https://github.com/trina-app/trina-ax/pull/810)으로 같은 페이지에서 클릭하면 바뀐 부분만 돌려주게 했어요.
 진단 세트(다른 과제 40개, 두 번씩)에서 트리나 비용이 **$9.00에서 $6.31로 30%** 줄었고, 성공률은 실행마다 생기는 차이 안에서 그대로였어요. 같은 세트에서 Aside는 $8.52였어요.
 
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/cost-ko.svg" width="100%" alt="진단 세트 40개 비용: 트리나 #810 전 $9.00, #810 뒤 $6.31, Aside $8.52.">
+
 **이렇게 쟀어요.** 공개 벤치마크 [Online-Mind2Web](https://huggingface.co/datasets/osunlp/Online-Mind2Web)에서 고른 과제 40개예요. 실제 웹사이트 29곳, 쉬운 것부터 어려운 것까지요.
 네 도구 모두 같은 AI(Claude Code의 Claude Sonnet), 같은 지시문, 과제당 같은 10분을 받고 같은 시각에 돌았어요. 자동화 표시는 넷 다 껐어요.
 채점자 둘(Claude Opus, Claude Sonnet)이 모든 실행을 읽고, **둘 다** 성공이라고 해야 성공으로 셌어요.
@@ -84,7 +92,7 @@ Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 **읽을 때 주의할 점**
 - 과제 40개는 작은 표본이라 1–2개 차이는 잡음이에요. Aside, 트리나, Playwright MCP는 같은 수준이에요.
 - \* ego lite는 우리 맥에서 제대로 돌지 않았어요(40개 중 18개 시간 초과). ego의 실력이 아니라 우리 환경의 결과로 봐 주세요.
-- Aside는 자기 환경(자체 에이전트와 GPT-5.5)에서 99%라고 밝혀요. 시험이 달라서 이 숫자와 비교할 수 없어요.
+- Aside는 자기 환경(자체 에이전트와 GPT-5.5)에서 Online-Mind2Web 300개 중 297개, 99%라고 밝혀요([블로그](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable), [벤치마크 저장소](https://github.com/at-inc/aside-benchmarks)). 시험이 달라서 이 숫자와 비교할 수 없어요.
 - 최종 세트는 PR #810 전에 돌렸고, 비용이 줄어든 건 진단 세트에서 잰 값이에요.
 
 과제별 결과, 채점 이유, 스크립트와 결과 파일: [docs/benchmarks/chrome-online-mind2web-20261129](../docs/benchmarks/chrome-online-mind2web-20261129/README.md) (영어)
