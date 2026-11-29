@@ -9,7 +9,7 @@
 // again. Any other Graph error is the tool's error, in plain words.
 import type { NetOptions, NetRequest, NetResponse } from '../connections/net'
 import { MCP_PROTOCOL } from '../connections/mcp'
-import { Graph, GraphError, graphErrorText, GraphUnauthorized, isNetError } from './graph'
+import { Graph, GraphError, graphErrorText, GraphUnauthorized, isNetError, uploadPart } from './graph'
 
 /** reads a downloaded file as text (files/extract.ts with this server's converters), by its name's extension */
 export type ExtractText = (name: string, bytes: Uint8Array, signal?: AbortSignal) => Promise<string>
@@ -127,6 +127,67 @@ const mailMessage = (a: Args) => {
     },
   }
 }
+/** the most one mail's attachments may be together (Exchange Online's default message size is 35 MB; a team file
+ * comes through connections/team-attach.ts, which allows less) */
+export const MAIL_ATTACH_MAX_BYTES = 35_000_000
+const MAIL_ATTACH_MAX_FILES = 20
+/** a file up to this size goes in one request (Graph takes at most 4 MB per request, base64 included); a larger one
+ * through an upload session */
+export const ATTACH_INLINE_MAX = 2_900_000
+/** one part of an upload session (Graph: under 4 MB each) */
+export const UPLOAD_PART_BYTES = 3 * 1024 * 1024
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+interface MailFile { name: string; type: string; bytes: Buffer }
+/** how the AI attaches a team file (the same handle as Gmail's: connections/team-attach.ts TEAM_FILE_PREFIX, which
+ * swaps it for the file's base64 after the card; tests/unit/c-integrations-microsoft.test.ts holds the two together) */
+export const MAIL_ATTACH_LINE = 'attachments: [{"filename": "<name>", "content": "team-file:<the file\'s path in the team folder>"}] attaches a team file (the file itself is put there after the user\'s OK), or base64 content; never a "path" or a "url".'
+
+/** The call's attachments: [{ filename, content (base64), content_type? }], checked before anything is sent. */
+function mailFiles(a: Args): MailFile[] {
+  const v = a.attachments
+  if (v === undefined || v === null) return []
+  if (!Array.isArray(v)) throw new ArgError('attachments must be a list of {"filename", "content"}')
+  if (v.length > MAIL_ATTACH_MAX_FILES) throw new ArgError(`attachments: at most ${MAIL_ATTACH_MAX_FILES} files in one mail`)
+  let total = 0
+  return v.map((x, i) => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) throw new ArgError(`attachments[${i}] must be {"filename", "content"}`)
+    const f = x as Args
+    if (f.url !== undefined || f.path !== undefined) throw new ArgError('attachments take a file\'s content only (a "content" in base64, or "team-file:<path>" for a team file), never a "url" or a "path"')
+    const name = str(f, 'filename', { max: 255 }) ?? str(f, 'name', { max: 255 })
+    if (!name || /[\u0000-\u001f\\/]/.test(name)) throw new ArgError(`attachments[${i}].filename must be a file name`)
+    const content = typeof f.content === 'string' ? f.content.replace(/\s+/g, '') : ''
+    if (!content || content.length % 4 === 1 || !BASE64.test(content)) throw new ArgError(`attachments[${i}].content must be the file's content in base64 (or "team-file:<path>" for a team file)`)
+    const bytes = Buffer.from(content, 'base64')
+    total += bytes.length
+    if (total > MAIL_ATTACH_MAX_BYTES) throw new ArgError(`attachments are larger than ${MAIL_ATTACH_MAX_BYTES / 1_000_000} MB together; send a link instead`)
+    const given = str(f, 'content_type', { max: 200 }) ?? str(f, 'mimeType', { max: 200 })
+    const type = given && /^[\w.+-]+\/[\w.+-]+$/.test(given) ? given : (Bun.file(name).type.split(';')[0] || 'application/octet-stream')
+    return { name, type, bytes }
+  })
+}
+
+/** Each file added to the draft `draftId`: a small one in one request, a larger one through an upload session. */
+async function attachFiles(g: Graph, draftId: string, files: MailFile[]): Promise<void> {
+  for (const f of files) {
+    if (f.bytes.length <= ATTACH_INLINE_MAX) {
+      await g.call({ method: 'POST', path: `/me/messages/${seg(draftId)}/attachments`, json: { '@odata.type': '#microsoft.graph.fileAttachment', name: f.name, contentType: f.type, contentBytes: f.bytes.toString('base64') } })
+      continue
+    }
+    const s = await g.call({ method: 'POST', path: `/me/messages/${seg(draftId)}/attachments/createUploadSession`, json: { AttachmentItem: { attachmentType: 'file', name: f.name, size: f.bytes.length, contentType: f.type } } })
+    const url = s?.uploadUrl
+    if (typeof url !== 'string') throw new GraphError(502, 'noUploadUrl', 'Microsoft did not name where to upload the attachment')
+    for (let at = 0; at < f.bytes.length; at += UPLOAD_PART_BYTES) await uploadPart(g, url, f.bytes.subarray(at, at + UPLOAD_PART_BYTES), at, f.bytes.length)
+  }
+}
+
+/** A draft with files: the files added; on any failure the half-made draft is deleted (best effort) and the error stays. */
+async function withFiles(g: Graph, draftId: string, files: MailFile[]): Promise<void> {
+  try { await attachFiles(g, draftId, files) } catch (e) {
+    await g.call({ method: 'DELETE', path: `/me/messages/${seg(draftId)}` }).catch(() => {})
+    throw e
+  }
+}
+
 const eventSummary = (e: any) => ({
   id: e.id, subject: e.subject, start: e.start, end: e.end, location: e.location?.displayName || undefined,
   organizer: who(e.organizer), attendees: (e.attendees ?? []).map(who).filter(Boolean),
@@ -170,10 +231,11 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'mail_draft', title: 'Write mail draft', readOnly: false,
-    description: 'Write an Outlook draft the user can check and send later (or send with mail_send_draft). reply_to: a mail id to answer (the draft replies to its sender, or everyone with reply_all; to, cc and bcc add people; subject replaces the reply\'s "RE:" subject). body is plain text unless html is true.',
-    inputSchema: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, cc: { type: 'array', items: { type: 'string' } }, bcc: { type: 'array', items: { type: 'string' } }, subject: { type: 'string' }, body: { type: 'string' }, html: { type: 'boolean' }, reply_to: { type: 'string' }, reply_all: { type: 'boolean' } } },
+    description: 'Write an Outlook draft the user can check and send later (or send with mail_send_draft). reply_to: a mail id to answer (the draft replies to its sender, or everyone with reply_all; to, cc and bcc add people; subject replaces the reply\'s "RE:" subject). body is plain text unless html is true. ' + MAIL_ATTACH_LINE,
+    inputSchema: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, cc: { type: 'array', items: { type: 'string' } }, bcc: { type: 'array', items: { type: 'string' } }, subject: { type: 'string' }, body: { type: 'string' }, html: { type: 'boolean' }, reply_to: { type: 'string' }, reply_all: { type: 'boolean' }, attachments: { type: 'array', items: { type: 'object', properties: { filename: { type: 'string' }, content: { type: 'string', description: 'base64, or "team-file:<path in the team folder>" for a team file' }, content_type: { type: 'string' } }, required: ['filename', 'content'] } } } },
     async run(g, a) {
       const replyTo = id(a, 'reply_to', { required: false })
+      const files = mailFiles(a)
       let d: any
       if (replyTo) {
         d = await g.call({ method: 'POST', path: `/me/messages/${seg(replyTo)}/${bool(a, 'reply_all') ? 'createReplyAll' : 'createReply'}`, json: { comment: str(a, 'body', { max: 1_000_000 }) ?? '' } })
@@ -190,7 +252,8 @@ const TOOLS: Tool[] = [
         const { message } = mailMessage(a)
         d = await g.call({ method: 'POST', path: '/me/messages', json: message })
       }
-      return { draft: { id: d?.id, subject: d?.subject, to: (d?.toRecipients ?? []).map(who), webLink: d?.webLink }, note: 'Saved in Drafts; nothing was sent.' }
+      if (files.length) await withFiles(g, String(d?.id ?? ''), files)
+      return { ...(files.length ? { attached: files.map((f) => f.name) } : {}), draft: { id: d?.id, subject: d?.subject, to: (d?.toRecipients ?? []).map(who), webLink: d?.webLink }, note: 'Saved in Drafts; nothing was sent.' }
     },
   },
   {
@@ -207,21 +270,33 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'mail_send', title: 'Send mail', readOnly: false,
-    description: 'Send an Outlook mail now (kept in Sent Items). reply_to: a mail id to answer (to its sender, or everyone with reply_all; to, when given, are the recipients of the reply instead; cc, bcc and subject go with it). body is plain text unless html is true.',
-    inputSchema: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, cc: { type: 'array', items: { type: 'string' } }, bcc: { type: 'array', items: { type: 'string' } }, subject: { type: 'string' }, body: { type: 'string' }, html: { type: 'boolean' }, reply_to: { type: 'string' }, reply_all: { type: 'boolean' } } },
+    description: 'Send an Outlook mail now (kept in Sent Items). reply_to: a mail id to answer (to its sender, or everyone with reply_all; to, when given, are the recipients of the reply instead; cc, bcc and subject go with it). body is plain text unless html is true. ' + MAIL_ATTACH_LINE,
+    inputSchema: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, cc: { type: 'array', items: { type: 'string' } }, bcc: { type: 'array', items: { type: 'string' } }, subject: { type: 'string' }, body: { type: 'string' }, html: { type: 'boolean' }, reply_to: { type: 'string' }, reply_all: { type: 'boolean' }, attachments: { type: 'array', items: { type: 'object', properties: { filename: { type: 'string' }, content: { type: 'string', description: 'base64, or "team-file:<path in the team folder>" for a team file' }, content_type: { type: 'string' } }, required: ['filename', 'content'] } } } },
     async run(g, a) {
       const replyTo = id(a, 'reply_to', { required: false })
+      const files = mailFiles(a)
+      const attached = files.length ? { attached: files.map((f) => f.name) } : {}
+      // with files: made as a draft, the files added (Graph takes at most 4 MB per request), then sent
+      const sendDraft = async (d: any) => {
+        const did = String(d?.id ?? '')
+        if (!did) throw new GraphError(502, 'noDraft', 'Microsoft did not make the mail')
+        await withFiles(g, did, files)
+        await g.call({ method: 'POST', path: `/me/messages/${seg(did)}/send` })
+      }
       if (replyTo) {
         // everything the card showed goes with the reply: to (the recipients instead of the sender's), cc, bcc, subject
         const to = addresses(a, 'to'), cc = addresses(a, 'cc'), bcc = addresses(a, 'bcc'), subject = str(a, 'subject', { max: 1000 })
         const message = { ...(to.length ? { toRecipients: recipients(to) } : {}), ...(cc.length ? { ccRecipients: recipients(cc) } : {}), ...(bcc.length ? { bccRecipients: recipients(bcc) } : {}), ...(subject ? { subject } : {}) }
-        await g.call({ method: 'POST', path: `/me/messages/${seg(replyTo)}/${bool(a, 'reply_all') ? 'replyAll' : 'reply'}`, json: { comment: str(a, 'body', { max: 1_000_000 }) ?? '', ...(Object.keys(message).length ? { message } : {}) } })
-        return { sent: true, replyTo, ...(to.length ? { to } : {}), ...(cc.length ? { cc } : {}), ...(bcc.length ? { bcc } : {}) }
+        const json = { comment: str(a, 'body', { max: 1_000_000 }) ?? '', ...(Object.keys(message).length ? { message } : {}) }
+        if (files.length) await sendDraft(await g.call({ method: 'POST', path: `/me/messages/${seg(replyTo)}/${bool(a, 'reply_all') ? 'createReplyAll' : 'createReply'}`, json }))
+        else await g.call({ method: 'POST', path: `/me/messages/${seg(replyTo)}/${bool(a, 'reply_all') ? 'replyAll' : 'reply'}`, json })
+        return { sent: true, replyTo, ...(to.length ? { to } : {}), ...(cc.length ? { cc } : {}), ...(bcc.length ? { bcc } : {}), ...attached }
       }
       const { to, message } = mailMessage(a)
       if (!to.length) throw new ArgError('to needs at least one address')
-      await g.call({ method: 'POST', path: '/me/sendMail', json: { message, saveToSentItems: true } })
-      return { sent: true, subject: message.subject, to }
+      if (files.length) await sendDraft(await g.call({ method: 'POST', path: '/me/messages', json: message }))
+      else await g.call({ method: 'POST', path: '/me/sendMail', json: { message, saveToSentItems: true } })
+      return { sent: true, subject: message.subject, to, ...attached }
     },
   },
   {

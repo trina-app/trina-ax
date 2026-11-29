@@ -17,7 +17,8 @@ import { keepToolAllow, toolAllowed } from '../../server/src/integrations/connec
 import { idSubject } from '../../server/src/integrations/connections/oauth'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
 import { MICROSOFT_SCOPE, microsoftAppFile, microsoftAppOf, readMicrosoftApp } from '../../server/src/integrations/microsoft/app'
-import { MICROSOFT_TOOLS, plainText, zonedToUtc } from '../../server/src/integrations/microsoft/mcp-server'
+import { ATTACH_INLINE_MAX, MICROSOFT_TOOLS, plainText, UPLOAD_PART_BYTES, zonedToUtc } from '../../server/src/integrations/microsoft/mcp-server'
+import { TEAM_FILE_PREFIX } from '../../server/src/integrations/connections/team-attach'
 import { say } from '../../server/src/integrations/connections/text'
 import { officialService, serverAppAt, SERVICE_CATALOG } from '../../shared/src/service-catalog'
 import { createLogger } from '../../server/src/log'
@@ -37,6 +38,7 @@ const PUBLIC = { origin: TEAM }
 const WEB_REDIRECT = `${TEAM}/api/integrations/oauth/callback`
 const PORT = 51234
 const DOWNLOAD = 'https://contoso-my.sharepoint.com/personal/download.aspx?tempauth=CANARY-dl'
+const UPLOAD = "https://outlook.office.com/api/v2.0/Users('olga')/Messages('d1')/AttachmentSessions('s1')?authtoken=CANARY-up"
 
 interface Seen { url: string; method: string; body: string; auth: string | null; headers: [string, string][] }
 
@@ -56,6 +58,8 @@ class FakeMicrosoft {
   errors = new Map<string, { status: number; code: string; message: string }>()
   /** the token answer carries an id_token naming the account (`oid`) */
   idToken = true
+  /** the parts sent to an attachment's upload session */
+  uploaded: { range: string; bytes: Buffer }[] = []
   /** who Graph says is signed in (/me); the id_token names the same account */
   me: Record<string, unknown> = { id: OLGA_ID, displayName: 'Olga Ivanova', mail: 'olga@contoso.example', userPrincipalName: 'olga@contoso.onmicrosoft.com' }
 
@@ -75,6 +79,8 @@ class FakeMicrosoft {
           return json('error' in t ? 400 : 200, t)
         }
         if (url === DOWNLOAD) return { status: 200, body: 'Quarterly plan\nShip the connector.' }
+        // an attachment's upload session: pre-signed, never the token
+        if (url === UPLOAD && r.method === 'PUT') { this.uploaded.push({ range: r.headers.find(([k]) => k === 'Content-Range')?.[1] ?? '', bytes: Buffer.from(r.body ?? []) }); return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' } }
         if (u.origin === 'https://graph.microsoft.com') {
           if (this.reject401 || auth !== `Bearer ${this.access}` || !this.access) {
             this.reject401 = false
@@ -100,6 +106,10 @@ class FakeMicrosoft {
     if (p === '/me/messages/d2' && method === 'PATCH') return json(200, { id: 'd2', subject: JSON.parse(body).subject ?? 'RE: Plan', ...JSON.parse(body) })
     if (p === '/me/messages' && method === 'POST') return json(201, { id: 'd1', subject: JSON.parse(body).subject, toRecipients: JSON.parse(body).toRecipients, webLink: 'https://outlook.office.com/d1' })
     if (p === '/me/sendMail' && method === 'POST') return { status: 202, body: '' }
+    if (/^\/me\/messages\/d[12]\/attachments$/.test(p) && method === 'POST') return json(201, { id: 'at1', name: JSON.parse(body).name })
+    if (/^\/me\/messages\/d[12]\/attachments\/createUploadSession$/.test(p) && method === 'POST') return json(201, { uploadUrl: UPLOAD })
+    if (/^\/me\/messages\/d[12]\/send$/.test(p) && method === 'POST') return { status: 202, body: '' }
+    if (/^\/me\/messages\/d[12]$/.test(p) && method === 'DELETE') return { status: 204, body: '' }
     if (p === '/me/calendarView') return json(200, { value: [{ id: 'e1', subject: 'Standup', start: { dateTime: '2026-11-26T09:00:00', timeZone: 'Asia/Seoul' }, end: { dateTime: '2026-11-26T09:15:00', timeZone: 'Asia/Seoul' } }] })
     if (p === '/me/events' && method === 'POST') return json(201, { id: 'e2', ...JSON.parse(body) })
     if (p === '/search/query' && method === 'POST') return json(200, { value: [{ hitsContainers: [{ hits: [{ summary: '<c0>plan</c0>', resource: { id: 'f1', name: 'plan.txt', size: 30, parentReference: { driveId: 'drv1' }, webUrl: 'https://contoso-my.sharepoint.com/plan.txt' } }] }] }] })
@@ -544,6 +554,56 @@ describe('the tools call Graph', () => {
     expect(bad.r.isError).toBe(true)
     expect(bad.text).toContain('not an e-mail address')
     expect(ms.graph('/me/sendMail')).toHaveLength(1)
+  })
+
+  // the same attachment shape as Gmail's (connections/team-attach.ts swaps "team-file:<path>" for the file's base64
+  // after the card): a small file in one request, a larger one through an upload session, then the draft is sent
+  test('mail: attachments on a send, a reply and a draft', async () => {
+    const small = Buffer.from('%PDF-1.4 quote')
+    const big = Buffer.alloc(ATTACH_INLINE_MAX + UPLOAD_PART_BYTES + 10, 0x41)
+    const s = await call(id, 'mail_send', { to: ['bob@contoso.example'], subject: 'Quote', body: 'Attached', attachments: [{ filename: 'quote.pdf', content: small.toString('base64') }, { filename: 'big.bin', content: big.toString('base64') }] })
+    expect(s.r.isError).toBeFalsy()
+    expect(s.json).toMatchObject({ sent: true, to: ['bob@contoso.example'], attached: ['quote.pdf', 'big.bin'] })
+    // made as a draft (not sendMail), the files added, then sent
+    expect(ms.graph('/me/sendMail')).toHaveLength(0)
+    expect(JSON.parse(ms.graph('/me/messages').find((x) => x.method === 'POST')!.body)).toMatchObject({ subject: 'Quote', toRecipients: [{ emailAddress: { address: 'bob@contoso.example' } }] })
+    const inline = ms.graph('/me/messages/d1/attachments').filter((x) => !x.url.endsWith('createUploadSession'))
+    expect(inline).toHaveLength(1)
+    expect(JSON.parse(inline[0]!.body)).toEqual({ '@odata.type': '#microsoft.graph.fileAttachment', name: 'quote.pdf', contentType: 'application/pdf', contentBytes: small.toString('base64') })
+    expect(JSON.parse(ms.graph('/me/messages/d1/attachments/createUploadSession')[0]!.body)).toEqual({ AttachmentItem: { attachmentType: 'file', name: 'big.bin', size: big.length, contentType: 'application/octet-stream' } })
+    expect(ms.uploaded.map((u) => u.range)).toEqual([`bytes 0-${UPLOAD_PART_BYTES - 1}/${big.length}`, `bytes ${UPLOAD_PART_BYTES}-${big.length - 1}/${big.length}`])
+    expect(Buffer.concat(ms.uploaded.map((u) => u.bytes)).equals(big)).toBe(true)
+    // the upload address is pre-signed: the token never goes there
+    expect(ms.seen.filter((x) => x.url === UPLOAD).every((x) => x.auth === null)).toBe(true)
+    expect(ms.graph('/me/messages/d1/send')).toHaveLength(1)
+    // a reply with a file: a reply draft, the file, then sent
+    const r = await call(id, 'mail_send', { reply_to: 'm1', body: 'See attached', attachments: [{ filename: 'quote.pdf', content: small.toString('base64') }] })
+    expect(r.json).toMatchObject({ sent: true, replyTo: 'm1', attached: ['quote.pdf'] })
+    expect(JSON.parse(ms.graph('/me/messages/m1/createReply')[0]!.body)).toEqual({ comment: 'See attached' })
+    expect(ms.graph('/me/messages/d2/attachments')).toHaveLength(1)
+    expect(ms.graph('/me/messages/d2/send')).toHaveLength(1)
+    expect(ms.seen.some((x) => new URL(x.url).pathname === '/v1.0/me/messages/m1/reply')).toBe(false)
+    // a draft with a file is saved, never sent
+    const d = await call(id, 'mail_draft', { to: ['bob@contoso.example'], subject: 'Quote', attachments: [{ filename: 'quote.pdf', content: small.toString('base64') }] })
+    expect(d.json).toMatchObject({ draft: { id: 'd1' }, attached: ['quote.pdf'] })
+    expect(ms.graph('/me/messages/d1/send')).toHaveLength(1)
+    // the tool says how a team file is attached (the handle Gmail's tools take too)
+    const tools = (await olga.call('GET', '/api/integrations')).items.find((i: any) => i.id === id).tools
+    for (const n of ['mail_send', 'mail_draft']) expect(tools.find((t: any) => t.name === n).description).toContain(`"content": "${TEAM_FILE_PREFIX}<the file's path in the team folder>"`)
+  })
+
+  test('mail: a bad attachment is refused before anything is made; a failed upload deletes the half-made draft', async () => {
+    for (const bad of [{ filename: 'a.pdf', url: 'https://evil.example/a.pdf', content: 'QQ==' }, { filename: 'a.pdf', path: '/etc/passwd', content: 'QQ==' }, { filename: 'a.pdf', content: 'team-file:shared/a.pdf' }, { filename: '../a', content: 'QQ==' }, { content: 'QQ==' }]) {
+      const x = await call(id, 'mail_send', { to: ['bob@contoso.example'], subject: 's', attachments: [bad] })
+      expect(x.r.isError, JSON.stringify(bad)).toBe(true)
+    }
+    expect(ms.seen.filter((x) => x.method === 'POST')).toHaveLength(0)
+    ms.errors.set('/me/messages/d1/attachments', { status: 413, code: 'ErrorMessageSizeExceeded', message: 'too large' })
+    const f = await call(id, 'mail_send', { to: ['bob@contoso.example'], subject: 's', attachments: [{ filename: 'a.pdf', content: 'QQ==' }] })
+    expect(f.r.isError).toBe(true)
+    expect(f.text).toContain('413')
+    expect(ms.graph('/me/messages/d1').filter((x) => x.method === 'DELETE')).toHaveLength(1)
+    expect(ms.graph('/me/messages/d1/send')).toHaveLength(0)
   })
 
   test('calendar: events in a time zone; a new event with attendees and a Teams meeting', async () => {
