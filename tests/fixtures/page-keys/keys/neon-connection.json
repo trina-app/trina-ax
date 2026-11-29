@@ -1,0 +1,6 @@
+{
+ "page": "neon-connection",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - heading \"Connection Details\" [ref_3] level=1\n    - label \"Connection string\" [ref_4]\n    - generic \"postgresql://neondb_owner:{{NEON_PW}}@ep-cool-darkness-123456.us-east-2.aws.neon.tech/neondb?sslmode=require\" [ref_5]\n    - button \"Copy snippet\" [ref_6]",
+ "text": "Connection Details\nConnection string\npostgresql://neondb_owner:{{NEON_PW}}@ep-cool-darkness-123456.us-east-2.aws.neon.tech/neondb?sslmode=require\nCopy snippet",
+ "interactive": "- button \"Copy snippet\" [ref_6]"
+}

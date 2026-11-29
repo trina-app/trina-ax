@@ -49,6 +49,9 @@ export const ChromeLink = z.object({
   allSites: z.boolean().optional(),
   /** the team lets people turn allSites on (Admin › Team AI settings: Always allow and Allow all websites) */
   allSitesOffered: z.boolean().optional(),
+  /** the AI may search this profile's browsing history (search_browser_history; Chrome still asks the person once).
+   * The person turns it off in Settings › Browser. An older server leaves it out. */
+  history: z.boolean().optional(),
 })
 export type ChromeLink = z.infer<typeof ChromeLink>
 /** a person links at most this many browser profiles */
@@ -79,6 +82,57 @@ export const ChromeRedeemed = z.object({
 })
 export type ChromeRedeemed = z.infer<typeof ChromeRedeemed>
 
+// ---------------- browsing history (docs/decisions/20261129-browser-history-search.md) ----------------
+/** at most this many pages (and as many closed tabs) in one search */
+export const CHROME_HISTORY_MAX = 100
+/** a search's words and a page's title, address as the extension sends them back at most */
+export const CHROME_HISTORY_TEXT_MAX = 200
+export const CHROME_HISTORY_TITLE_MAX = 300
+export const CHROME_HISTORY_URL_MAX = 2048
+/** one page of the history: its newest visit in the range asked (epoch ms) and how often it was visited in all */
+export const ChromeHistoryItem = z.object({
+  title: z.string().max(CHROME_HISTORY_TITLE_MAX),
+  url: z.string().max(CHROME_HISTORY_URL_MAX),
+  lastVisitTime: z.number(),
+  visitCount: z.number().int().min(0),
+})
+/** a tab or window closed recently (chrome.sessions): when it was closed (epoch ms) */
+export const ChromeClosedTab = z.object({ title: z.string().max(CHROME_HISTORY_TITLE_MAX), url: z.string().max(CHROME_HISTORY_URL_MAX), closedAt: z.number() })
+/** how a search ended: ok; `needed` Chrome's permission is missing and the extension may not ask now (a scheduled run);
+ * `denied` the person said no in Chrome now (or closed its window); `off` turned off for this profile;
+ * `failed` Chrome's history did not answer */
+export const ChromeHistoryOutcome = z.enum(['ok', 'needed', 'denied', 'off', 'failed'])
+export const ChromeHistorySearch = z.object({
+  type: z.literal('history.search'),
+  /** unique per search; the answer names it */
+  id: z.string().min(1).max(100),
+  /** words to match in the title and the address ('' = every page in the range) */
+  text: z.string().max(CHROME_HISTORY_TEXT_MAX),
+  /** epoch ms (the server's clock, as a call's deadline) */
+  startTime: z.number().optional(),
+  endTime: z.number().optional(),
+  max: z.number().int().min(1).max(CHROME_HISTORY_MAX),
+  /** also the tabs closed recently */
+  closed: z.boolean(),
+  /** the extension may open its window that asks Chrome's permission (the person is in a chat now); else `needed` */
+  ask: z.boolean(),
+  /** the server stops waiting then (its clock) */
+  deadline: z.number().int(),
+})
+export type ChromeHistorySearch = z.infer<typeof ChromeHistorySearch>
+export const ChromeHistoryResult = z.object({
+  type: z.literal('history.result'),
+  id: z.string().min(1).max(100),
+  outcome: ChromeHistoryOutcome,
+  items: z.array(ChromeHistoryItem).max(CHROME_HISTORY_MAX).optional(),
+  closed: z.array(ChromeClosedTab).max(CHROME_HISTORY_MAX).optional(),
+  /** pages left out by the extension's own rules (team, account, banking and payment pages, non-web addresses) */
+  hidden: z.number().int().min(0).optional(),
+})
+export type ChromeHistoryResult = z.infer<typeof ChromeHistoryResult>
+/** what one extension version can do beyond the browser tools (the auth frame says it; an older one says nothing) */
+export const ChromeFeature = z.enum(['history'])
+
 // ---------------- the extension's WebSocket ----------------
 /** server -> extension */
 export const ChromeServerFrame = z.discriminatedUnion('type', [
@@ -87,7 +141,10 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
     locale: Locale.optional(),
     /** this server handles run.stopped for every run (a chat's too: its answer stops and the AI asks what next); without
      * it the extension reports only `mcp:` runs (an older server closes the socket on a frame it does not know) */
-    runStops: z.boolean().optional() }),
+    runStops: z.boolean().optional(),
+    /** the person turned history search off for this profile (Settings › Browser): the extension drops Chrome's
+     * history permission. An older server leaves it out. */
+    historyOff: z.boolean().optional() }),
   z.object({ type: z.literal('browser.call'), call: BrowserCall }),
   z.object({ type: z.literal('browser.cancel'), callId: z.string() }),
   z.object({ type: z.literal('pong'), t: z.number() }),
@@ -96,12 +153,18 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
   /** a run's work ended: `close` its MCP session ended (no call for a minute, or the app said so), so its window closes;
    * else a chat answer finished, so it no longer holds one of the profile's runs. An older extension ignores it. */
   z.object({ type: z.literal('run.end'), runId: z.string().min(1).max(100), close: z.boolean() }),
+  /** search this profile's browsing history (only to an extension whose auth said `features: ['history']`) */
+  ChromeHistorySearch,
+  /** the person turned history search on or off for this profile in Settings › Browser (off: drop Chrome's permission) */
+  z.object({ type: z.literal('history.access'), on: z.boolean() }),
 ])
 export type ChromeServerFrame = z.infer<typeof ChromeServerFrame>
 /** extension -> server */
 export const ChromeClientFrame = z.discriminatedUnion('type', [
   /** the first frame, within CHROME_AUTH_WAIT_MS */
-  z.object({ type: z.literal('auth'), token: ChromeSecret, version: z.string().max(40).optional()}),
+  z.object({ type: z.literal('auth'), token: ChromeSecret, version: z.string().max(40).optional(),
+    /** what this version can do beyond the browser tools (history search). An older one leaves it out. */
+    features: z.array(z.string().max(40)).max(20).optional() }),
   z.object({ type: z.literal('ping'), t: z.number() }),
   z.object({ type: z.literal('browser.ack'), callId: z.string().min(1).max(100) }),
   z.object({ type: z.literal('browser.result'), result: BrowserResult }),
@@ -113,6 +176,10 @@ export const ChromeClientFrame = z.discriminatedUnion('type', [
    * its browser calls (docs/decisions/20261128-mcp-browser-tools.md); a chat's running answer stops and asks what next.
    * Sent for `mcp:` runs (only a server that knows this frame makes them) and, when hello said `runStops`, for every run */
   z.object({ type: z.literal('run.stopped'), runId: z.string().min(1).max(100) }),
+  /** a history search's answer (only to a search the server sent) */
+  ChromeHistoryResult,
+  /** the extension's window that asks Chrome's history permission opened for this search: the chat says to look there */
+  z.object({ type: z.literal('history.asking'), id: z.string().min(1).max(100) }),
 ])
 export type ChromeClientFrame = z.infer<typeof ChromeClientFrame>
 /** close codes: the token is unknown or revoked (the extension forgets it), replaced by a newer connection of the same link */
@@ -143,14 +210,28 @@ export type BrowserAskView = z.infer<typeof BrowserAskView>
 /** all: "Allow all sites in this profile" (only on a site ask that offers it: BrowserAskView.allSites) */
 export const BrowserAskDecision = z.enum(['once', 'always', 'all', 'no'])
 
+/** Trina in Chrome's side panel (docs/decisions/20261129-chrome-side-panel.md): the panel of a linked profile signs in
+ * with its link, no sign-in in the profile. A panel session reaches only the panel's endpoints
+ * (server/src/auth/panel-endpoints.ts) and the realtime socket, and ends with its link. */
+export const CHROME_PANEL_SESSION_HOURS = 12
+/** live panel sessions per link (panels in several windows of one profile): past it the oldest ends */
+export const CHROME_PANEL_SESSIONS_MAX = 3
+export const ChromePanelSession = z.object({
+  /** the session's bearer token (REST `Authorization: Bearer`, the realtime socket's bearer subprotocol) */
+  token: z.string().regex(/^[A-Za-z0-9_-]{20,200}$/),
+  expiresAt: z.string(),
+})
+export type ChromePanelSession = z.infer<typeof ChromePanelSession>
+
 export const CHROME = {
   chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink) }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
   chromeUnlink: endpoint({ method: 'DELETE', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Disconnect one of this person\'s Chromes: its token stops working and its connection closes at once. 404: not theirs.' }),
-  chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), allSites: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, limit it to its site list, let the AI use all sites there without asking (allSites; 403 while the team does not allow it), or add or remove a site the AI may use there without asking. 404: not theirs.' }),
+  chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), allSites: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional(), history: z.boolean().optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, limit it to its site list, let the AI use all sites there without asking (allSites; 403 while the team does not allow it), add or remove a site the AI may use there without asking, or let the AI search that profile\'s browsing history or not (history; off also drops the extension\'s Chrome permission). 404: not theirs.' }),
   chromePair: endpoint({ method: 'POST', path: '/api/chrome/pair', auth: 'user', owner: 'B', body: z.strictObject({ challenge: ChromeSecret }), response: z.object({ code: ChromeSecret, expiresAt: z.string() }), summary: 'The signed-in team page in Chrome (/connect-chrome) makes a one-time code for the extension that opened it (bound to its challenge, 5 minutes); the page puts it only in the fragment of /connect-chrome/done. Cookie sessions only; a guest: 403.' }),
   chromeRedeem: endpoint({ method: 'POST', path: '/api/chrome/redeem', auth: 'public', owner: 'B', body: ChromeRedeemBody, response: ChromeRedeemed, summary: 'The extension spends a code with its verifier for a link token (only its sha256 is kept): one more browser profile of the person (`previous`: the one this install held is replaced). Past CHROME_LINKS_MAX: 409 links_full, nothing removed. Wrong, used or expired: 410; failures are counted per address.' }),
   browserAsk: endpoint({ method: 'GET', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', response: BrowserAskView, summary: 'A question one of this person\'s own MCP apps needs answered in their browser profile (a site, an address, an office address). Only the person it is for; another person\'s, an answered or an expired one: 404.' }),
   browserAskDecide: endpoint({ method: 'POST', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', body: z.strictObject({ decision: BrowserAskDecision }), response: empty, status: 204, summary: 'Answer it: once (this app, 10 minutes), always (kept for that profile, as the site card\'s Always) or no. 404 as for GET.' }),
+  chromePanelSession: endpoint({ method: 'POST', path: '/api/chrome/panel-session', auth: 'public', owner: 'B', response: ChromePanelSession, summary: 'The side panel of a linked browser profile signs in with its link (Authorization: Bearer <link token>; no sign-in in the profile): a session of the person for CHROME_PANEL_SESSION_HOURS that reaches only the panel\'s endpoints (chats, messages, cards, attachments) and the realtime socket, is not listed among their devices and ends with the link. A guest, an unknown or ended link: 401. At most CHROME_PANEL_SESSIONS_MAX per link (the oldest ends). Audited.' }),
   chromeUpload: endpoint({ method: 'GET', path: '/api/chrome/uploads/:ticket', auth: 'public', owner: 'B', response: stream(false), summary: 'One file of a file_upload call for the person\'s linked Chrome (Authorization: Bearer <link token>; single use, the person\'s own ticket; every failure is 404).' }),
 } as const
 

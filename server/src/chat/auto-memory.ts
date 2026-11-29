@@ -187,6 +187,17 @@ export function addressesIn(s: string): string[] {
   return [...found]
 }
 
+/** A memory that keeps a page search_browser_history found (docs/decisions/20261129-browser-history-search.md): the
+ * person's own message asks to remember (in their words), the memory names an address, and every address in it is one
+ * of the pages found (`pages`) or the person's own words. It is kept only on the memory card (chat/tools.ts remember). */
+export function pageFromHistory(memory: string, pages: readonly string[], message: string): boolean {
+  if (!asksToRemember(withoutQuoteLines(message))) return false
+  const strip = (s: string) => s.replace(/[\s().-]/g, '').toLowerCase()
+  const found = strip(pages.join('\n')), mine = strip(message)
+  const addrs = addressesIn(memory)
+  return addrs.length > 0 && addrs.some((a) => found.includes(a)) && addrs.every((a) => found.includes(a) || mine.includes(a))
+}
+
 /** One of the memory's addresses (or numbers, paths, #channels, room names) that tool output showed and the person
  * never wrote in this chat, or null. Empty `outside`: nothing to check. */
 export function outsideAddress(memory: string, outside: string, own: string): string | null {

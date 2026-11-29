@@ -18,7 +18,7 @@ import path from 'node:path'
 import type net from 'node:net'
 import { chromeExtensionIds, chromeProfileLabel } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared/desktop-bridge'
-import { chromePairSocketPath, listenForPairs, NonceStore } from '../common/chrome-pair'
+import { chromePairSocketPath, listenForPairs, NonceStore, type PairServerDeps } from '../common/chrome-pair'
 import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, devHostScript, listProfiles, nativeHostDirs, openProfile, pairPageUrl, writeNativeHostManifests, type ChromeEnv, type Exec } from '../common/chrome-profiles'
 
 /** the team page as this host needs it: Electron's WebContents fits */
@@ -43,6 +43,8 @@ export interface ChromeProfilesDeps {
   exec?: Exec
   /** how long the page has to answer a pair request */
   askMs?: number
+  /** the side panel's local engines on the same socket (main/local-engines.ts); absent: refused */
+  engine?: PairServerDeps['engine']
 }
 
 const ASK_MS = 20_000
@@ -112,6 +114,7 @@ export class ChromeProfilesHost {
       team: () => { const t = this.d.team(); return t ? { origin: t.origin, name: t.name } : null },
       askCode: (challenge) => this.ask(challenge),
       linked: (l) => { const t = this.d.team(); if (t && !t.page.isDestroyed()) t.page.send('bridge:chrome-linked', l) },
+      ...(this.d.engine ? { engine: this.d.engine } : {}),
     }, (state, err) => {
       this.listening = state === 'listening' ? 'yes' : 'failed'
       if (state === 'failed') this.d.log?.('chrome pairing off: the pair socket did not open', { socket: this.socket, err: String((err as Error)?.message ?? err) })

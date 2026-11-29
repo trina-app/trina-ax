@@ -11,6 +11,7 @@ import { isSchema, type BinaryBody, type Endpoint, type MultipartBody, type Para
 import type { AppEnv } from './env'
 import { HttpError, fail } from './errors'
 import { GUEST_ENDPOINTS } from '../auth/guest-endpoints'
+import { PANEL_ENDPOINTS } from '../auth/panel-endpoints'
 import { requireReauth } from '../auth/reauth'
 import { removedSignIn } from '../auth/account-removal'
 import type { AuthInfo } from '../services'
@@ -89,6 +90,8 @@ export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   const role = auth!.user.role
   // a guest: only the endpoints of the guest allow-list (auth/guest-endpoints.ts), whatever their auth level
   if (role === 'guest' && !GUEST_ENDPOINTS.has(ep)) fail('forbidden')
+  // a browser profile's side panel (chrome/panel.ts): only the panel's endpoints (auth/panel-endpoints.ts)
+  if (auth!.session.panel && !PANEL_ENDPOINTS.has(ep)) fail('forbidden')
   if ((ep.auth === 'admin' || ep.auth === 'admin-reauth') && role !== 'admin' && role !== 'owner') fail('forbidden')
   if ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && role !== 'owner') fail('forbidden')
 }

@@ -1,0 +1,6 @@
+{
+ "page": "notion-integration",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"My integrations\" [ref_3] href=\"/my-integrations\"\n  - main [ref_4]\n    - heading \"Trina AX\" [ref_5] level=1\n    - heading \"Configuration\" [ref_6] level=2\n    - label \"Internal Integration Secret\" [ref_7]\n    - textbox [ref_8] type=text value=\"{{NOTION}}\"\n    - button \"Show\" [ref_9]\n    - button \"Copy\" [ref_10]\n    - button \"Refresh\" [ref_11]\n    - heading \"Capabilities\" [ref_12] level=2\n    - paragraph \"Read content, Update content\" [ref_13]",
+ "text": "My integrations\nTrina AX\nConfiguration\nInternal Integration SecretShowCopyRefresh\nCapabilities\n\nRead content, Update content",
+ "interactive": "- link \"My integrations\" [ref_3] href=\"/my-integrations\"\n- textbox [ref_8] type=text value=\"{{NOTION}}\"\n- button \"Show\" [ref_9]\n- button \"Copy\" [ref_10]\n- button \"Refresh\" [ref_11]"
+}
