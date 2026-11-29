@@ -118,21 +118,37 @@ describe('profiles', () => {
 })
 
 describe('runs and Stop', () => {
-  test('B-42/B-43: each session is its own run; a connection keeps at most 3 runs in one profile', async () => {
+  test('B-42/B-43: each session is its own run; a connection has at most RUNS_PER_CONNECTION runs working at once in one profile, and a session between calls holds none', async () => {
     wipe('alice')
     const w = await link('alice', 'Solo')
     const e = await ext(w.token)
-    const stop = serve(e)
+    // find calls hang until released (a call running); every other call is answered at once
+    let held = true
+    const answered = new Set<string>()
+    const timer = setInterval(() => {
+      for (const x of e.calls()) {
+        if (answered.has(x.callId) || (held && x.tool === 'find')) continue
+        answered.add(x.callId)
+        e.send({ type: 'browser.ack', callId: x.callId })
+        e.send({ type: 'browser.result', result: { callId: x.callId, ok: true, content: [{ type: 'text', text: 'page text' }] } })
+      }
+    }, 15)
     try {
       const c = connect('alice', true)
-      for (let i = 0; i < RUNS_PER_CONNECTION; i++) expect((await call(c.token, 'tabs_context', {}, `s-${i}`)).isError).toBeFalsy()
-      expect(new Set(e.calls().map((x) => x.run!.id)).size).toBe(RUNS_PER_CONNECTION)
-      const fourth = await call(c.token, 'tabs_context', {}, 's-4')
-      expect(textOf(fourth)).toContain(`already running ${RUNS_PER_CONNECTION} tasks for this app`)
-      // another app of the same person still has room (Trina's own chats too)
+      // sessions one after another never fill it (a finished Claude Code session says nothing)
+      for (let i = 0; i < RUNS_PER_CONNECTION + 3; i++) expect((await call(c.token, 'tabs_context', {}, `seq-${i}`)).isError).toBeFalsy()
+      expect(new Set(e.calls().map((x) => x.run!.id)).size).toBe(RUNS_PER_CONNECTION + 3)
+      const working = Array.from({ length: RUNS_PER_CONNECTION }, (_, i) => call(c.token, 'find', { query: 'x' }, `s-${i}`))
+      for (let i = 0; i < 100 && e.calls().filter((x) => x.tool === 'find').length < RUNS_PER_CONNECTION; i++) await Bun.sleep(10)
+      const more = await call(c.token, 'tabs_context', {}, 's-more')
+      expect(textOf(more)).toContain(`already running ${RUNS_PER_CONNECTION} tasks for this app`)
+      // a session already working may still call (its call waits behind its own); another app of the person has room
       const other = connect('alice', true, 'Codex')
       expect((await call(other.token, 'tabs_context', {}, 's-x')).isError).toBeFalsy()
-    } finally { stop(); e.ws.close() }
+      held = false
+      for (const r of await Promise.all(working)) expect(r.isError).toBeFalsy()
+      expect((await call(c.token, 'tabs_context', {}, 's-more')).isError).toBeFalsy()
+    } finally { clearInterval(timer); e.ws.close() }
   })
 
   test('a finished session\'s run frees its slot after a minute without a call (run.end close:false) and closes after two (close:true), on its own profile only', async () => {
@@ -152,7 +168,7 @@ describe('runs and Stop', () => {
       const ends = () => e.frames.filter((f) => f.type === 'run.end')
       for (let i = 0; i < 40 && ends().length < ids.length; i++) await Bun.sleep(25)
       expect(ends()).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: false })))
-      // finished runs no longer count: a fourth session gets a run at once (no "already running 3 tasks")
+      // finished runs hold nothing: a new session gets a run at once
       expect((await call(c.token, 'tabs_context', { profile: 'Ends' }, 'end-new')).isError).toBeFalsy()
       for (let i = 0; i < 60 && ends().filter((f) => (f as { close: boolean }).close).length < ids.length; i++) await Bun.sleep(25)
       expect(ends().filter((f) => (f as { close: boolean }).close)).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: true })))

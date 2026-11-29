@@ -2,12 +2,13 @@
 // tabs in one tab group named "<app> · <run title>". A run sees and drives only the tabs of its own group (the tabs it
 // opened, tabs those open, and tabs the person drags in); another run's tab ids are "no such tab". Windows open
 // without focus and are never raised; the person's own windows and tabs are not touched. At most MAX_RUNS runs have a
-// window at once, and only live runs count: a new run takes the window of a finished run (the server's run.end: an MCP
-// session that ended, a chat answer that finished) or of one idle RUN_YIELD_MS, else waits up to RUN_SLOT.waitMs for
-// one before it says busy (the 2026-11-29 benchmark: finished sessions held all four for minutes). A run's window
-// closes after RUN_IDLE_MS without a call, and at once when its MCP session ended; when the person closes it
-// themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it names
-// none is kept per turn.
+// window at once. A new run takes the window of a finished run (the server's run.end: an MCP session that ended, a
+// chat answer that finished) at once, else of the run idle longest past RUN_YIELD_MS (never one with a call running or
+// starting), else waits up to RUN_SLOT.waitMs (the 2026-11-29 benchmarks: finished sessions held the windows for a
+// minute and new ones waited). A run whose window went that way is told so, and opens a new one on its next navigate.
+// A run's window closes after RUN_IDLE_MS without a call, and at once when its MCP session ended; when the person
+// closes it themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it
+// names none is kept per turn.
 import { PRODUCT } from '../../shared/src/product'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
@@ -26,14 +27,16 @@ export interface Run {
   finished?: boolean
 }
 
-export const MAX_RUNS = 4
+/** windows of runs at once (background windows: a page each, mostly; the server keeps an MCP app to fewer) */
+export const MAX_RUNS = 8
 export const RUN_IDLE_MS = 10 * 60_000
-/** a run without a call for this long gives its window up when a new run needs one and all MAX_RUNS are taken (a
- * finished Claude Code session, or a chat that ended, must not hold the profile for 10 minutes); the server ends an
- * MCP session's run after as long (server/src/connectors/remote-mcp/browser.ts MCP_RUN_IDLE_MS) */
-export const RUN_YIELD_MS = 60_000
-/** a new run waits this long at most for a window when all MAX_RUNS are live, then says busy */
+/** a new run waits this long at most for a window when no run may give one up, then says busy */
 export const RUN_SLOT = { waitMs: 45_000 }
+/** an unfinished run gives its window up only after this long without a call (a session thinking between two steps
+ * keeps it; a finished one, which Claude Code never says, gives it up after this): finished runs give it up at once */
+export const RUN_YIELD_MS = 15_000
+/** runs whose call is starting (between runFor and the call counting as running): never reclaimed */
+const starting = new Map<string, number>()
 const SLOT_POLL_MS = 500
 /** the runs with a call running now (calls.ts; set by the worker, so runs.ts imports nothing from calls.ts) */
 let busyRuns: () => ReadonlySet<string> = () => new Set()
@@ -67,6 +70,16 @@ export function setRunClosedHandler(f: (runId: string) => void) {
 
 /** The run of a call (made on its first call; no window until a call needs a tab). */
 export async function runFor(id: string, title: string): Promise<Run> {
+  starting.set(id, (starting.get(id) ?? 0) + 1)
+  try {
+    return await claimRun(id, title)
+  } finally {
+    const n = (starting.get(id) ?? 1) - 1
+    if (n > 0) starting.set(id, n); else starting.delete(id)
+  }
+}
+
+async function claimRun(id: string, title: string): Promise<Run> {
   await load()
   let r = runs.get(id)
   if (!r) {
@@ -128,14 +141,20 @@ export const RUN_ENDED = 'This task was stopped in the user\'s Chrome; nothing m
 /** The run is still kept (not ended by Stop, a closed window or Disconnect since the call took it). */
 const kept = (r: Run) => runs.get(r.id) === r
 
-/** The run whose window a new run may take: a finished one first, else the one idle longest past RUN_YIELD_MS (never
- * one with a call running, never `r`). */
+/** The run whose window a new run may take: a finished one at once, else the one idle longest past RUN_YIELD_MS (never
+ * one with a call running or starting, never `r`). A finished Claude Code session says nothing, and its window must not
+ * keep a new task waiting for a minute; a session thinking between two steps keeps its page. */
 function reclaimable(r: Run): Run | undefined {
   const busy = busyRuns(), now = Date.now()
   return [...runs.values()]
-    .filter((x) => x !== r && x.windowId !== null && !busy.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
+    .filter((x) => x !== r && x.windowId !== null && !busy.has(x.id) && !starting.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
     .sort((a, b) => Number(!!b.finished) - Number(!!a.finished) || a.lastCall - b.lastCall)[0]
 }
+
+/** runs whose window another run took (newest last, bounded): their next call is told why its tab is gone */
+const yielded = new Map<string, Run>()
+export const WINDOW_YIELDED = 'This task\'s window was given to another task while this one was between calls, so its tabs are gone. Open the page again with navigate.'
+export const wasYielded = (runId: string) => yielded.has(runId)
 
 /** A window slot for `r`: free, taken from a finished or idle run, or waited for (RUN_SLOT.waitMs). Reserved when
  * it returns (the caller lets it go once its window is made or failed). */
@@ -144,7 +163,13 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
   for (;;) {
     if (openCount() < MAX_RUNS) { reserved++; return }
     const idle = reclaimable(r)
-    if (idle) { await closeRun(idle); continue }
+    if (idle) {
+      yielded.delete(idle.id)
+      yielded.set(idle.id, idle)
+      if (yielded.size > 64) yielded.delete(yielded.keys().next().value!)
+      await closeRun(idle)
+      continue
+    }
     if (Date.now() >= until || signal?.aborted) throw new ToolError(PROFILE_BUSY)
     await new Promise((res) => setTimeout(res, SLOT_POLL_MS))
     if (!kept(r)) throw new ToolError(RUN_ENDED)
@@ -156,6 +181,9 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
  * gets none: a call still going after Stop never opens a window of nobody's (released-app QA of 0.22.0). */
 export async function createRunTab(r: Run, turnId: string, active: boolean, signal?: AbortSignal): Promise<number> {
   await load()
+  // its window went to another run while this call was starting: the run is kept again, with a new window
+  // (only that very run object: a run stopped or ended since is never brought back)
+  if (!kept(r) && yielded.get(r.id) === r && !runs.has(r.id) && !signal?.aborted) { r.windowId = null; r.groupId = null; runs.set(r.id, r) }
   if (!kept(r)) throw new ToolError(RUN_ENDED)
   if (!(await windowAlive(r))) {
     await slotFor(r, signal)
@@ -167,6 +195,7 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
       throw new ToolError(RUN_ENDED)
     }
     r.windowId = w.id!
+    yielded.delete(r.id)
     const first = w.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: r.windowId }))[0]?.id
     if (first === undefined) throw new ToolError('Chrome did not open a window for this task. Ask the user to check Chrome.')
     r.groupId = null
@@ -210,7 +239,7 @@ export async function resolveRunTab(r: Run, turnId: string, raw: string | undefi
     useTab(r, turnId, pick.id)
     return pick.id
   }
-  if (required) throw new ToolError("No tab is open for this task yet. Open one with navigate or preview_start and a url.")
+  if (required) throw new ToolError(wasYielded(r.id) ? WINDOW_YIELDED : "No tab is open for this task yet. Open one with navigate or preview_start and a url.")
   return null
 }
 
@@ -241,6 +270,7 @@ export async function closeRun(r: Run): Promise<void> {
  * system prompt), and closing it ends its pages and their debugger with them. */
 export async function endRun(runId: string): Promise<void> {
   await load()
+  yielded.delete(runId)
   const r = runs.get(runId)
   if (r) {
     const tabs = (await runTabs(r)).flatMap((t) => (t.id !== undefined ? [t.id] : []))
@@ -271,6 +301,7 @@ export async function sweepStray(): Promise<void> {
 /** Every run's window (Disconnect, the link revoked). */
 export async function closeAllRuns(): Promise<void> {
   await load()
+  yielded.clear()
   for (const r of [...runs.values()]) await endRun(r.id)
 }
 
