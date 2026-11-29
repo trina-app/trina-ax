@@ -89,16 +89,3 @@ export function chromeProfileLabel(name: string | undefined, browser: string): s
   const n = (name ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()
   return cutLabel(n) || cutLabel(browser) || 'Chrome'
 }
-
-/** The browser's name a link keeps ("Chrome on Mac") starts with this */
-export const CHROME_BROWSER_NAMES = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave' } as const
-
-/** The link a profile of this computer already has: the same browser and account, else the same browser and name (what
- * the app named it). Settings › Browser and the server's connect_browser_profile use it alike. */
-export function linkOfProfile<L extends { label: string; email: string | null; browser: string | null }>(p: { browser: 'chrome' | 'edge' | 'brave'; name: string; email?: string }, links: readonly L[]): L | undefined {
-  const name = CHROME_BROWSER_NAMES[p.browser]
-  const label = chromeProfileLabel(p.name, name)
-  const sameBrowser = (l: L) => !l.browser || l.browser.toLowerCase().startsWith(name.toLowerCase())
-  return (p.email ? links.find((l) => sameBrowser(l) && l.email?.toLowerCase() === p.email!.toLowerCase()) : undefined)
-    ?? links.find((l) => sameBrowser(l) && l.label === label)
-}

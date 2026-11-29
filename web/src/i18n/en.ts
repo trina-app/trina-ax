@@ -2236,6 +2236,7 @@ export const en: Record<MessageKey, string> = {
   "audit.act.web.allow_all_off": "Allow all websites turned off (web reads)",
   "audit.act.chrome.link": "Linked a browser profile for the AI",
   "audit.act.chrome.pair_code": "Made a code to link a browser",
+  "audit.act.chrome.connect_request": "Asked the desktop app to connect a browser profile",
   "audit.act.chrome.unlink": "Disconnected a browser profile",
   "audit.act.chrome.link_update": "Changed a linked browser profile",
   "audit.act.local_app.file_link": "An app on the computer downloaded a team file",

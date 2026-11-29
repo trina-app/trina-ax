@@ -323,7 +323,7 @@ describe('the server asks this desktop window about the computer\'s profiles (co
     await answerComputerAsk({ id: 'a1', op: 'list' }, at(), (f) => sent.push(f))
     await answerComputerAsk({ id: 'a2', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
     await answerComputerAsk({ id: 'a2', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
-    await answerComputerAsk({ id: 'a3', op: 'connect', browser: 'chrome', dir: 'Default' }, at() - 120_000, (f) => sent.push(f))
+    await answerComputerAsk({ id: 'a3', op: 'connect', browser: 'chrome', dir: 'Default' }, at() - 20 * 60_000, (f) => sent.push(f))
     expect(sent).toEqual([
       { type: 'chrome.computer.answer', answer: { id: 'a1', profiles: [{ browser: 'chrome', dir: 'Default', name: 'Work', email: 'ann@x.example', installed: true }] } },
       { type: 'chrome.computer.answer', answer: { id: 'a2', outcome: 'pair' } },
@@ -332,5 +332,11 @@ describe('the server asks this desktop window about the computer\'s profiles (co
     delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
     await answerComputerAsk({ id: 'a4', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
     expect(sent.at(-1)).toEqual({ type: 'chrome.computer.answer', answer: { id: 'a4', outcome: 'unsupported' } })
+    // no bridge: a list says nothing (the server then gives the by-hand way), and a replayed connect never runs
+    await answerComputerAsk({ id: 'a5', op: 'list' }, at(), (f) => sent.push(f))
+    expect(sent.at(-1)).toEqual({ type: 'chrome.computer.answer', answer: { id: 'a5' } })
+    const n = sent.length
+    await answerComputerAsk({ id: 'a6', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f), true)
+    expect(sent.length).toBe(n)
   })
 })

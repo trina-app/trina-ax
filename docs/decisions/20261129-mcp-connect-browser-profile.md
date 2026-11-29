@@ -15,7 +15,8 @@
   open desktop app; linked ones say `state: connected`. `connect_browser_profile` (`profile`: a name, account or id;
   none: every one not connected, at most 5 per call) links them. Trina's own AI has the same tool in the person's own
   chat from their own window (never a shared chat, a guest, a scheduled run, Slack, a confidential, template or
-  restricted run, nor a sub-agent); a profile linked there is usable in the same answer.
+  restricted run, nor a sub-agent); a profile linked there is usable in the same answer when the answer already uses
+  profiles, else from the next message.
 - **Rule, the path:** the server sends `chrome.computer` (list, or connect one profile) to one of the person's own open
   desktop windows (a page that said its in-app browser version) and takes `chrome.computer.answer` only from that
   window's own WebSocket, once, by a random ask id. The page runs the app's existing `chromeProfiles.list / connect`
@@ -37,7 +38,14 @@
   for the person who just asked for it (Rule A).
 - **Residual risk:** a stolen `mcp:browser` token can open the person's browser profiles on their screen and link them
   while their desktop app is open (rate limited, audited, visible, with Undo); what it can do there is still only what
-  the person allows on Trina's page. It sees the names and accounts of the computer's profiles.
+  the person allows on Trina's page, with one exception: an office-network address the person allowed for good (their
+  office grant, while the team's Always is on) holds in every profile of theirs, a new one too. It sees the names and
+  accounts of the computer's profiles.
+- **Rule, review fixes (security review, 2026-11-29):** a desktop turn that ran in the app's own browser does not switch
+  to profiles mid-answer (the new profile is the next message's); the wait for Add to Chrome reads only that window and
+  does not spend the person's list limit; a replayed connect ask is never run; an app without the bridge lists nothing
+  (the by-hand way follows); the in-app call stops with the answer and asks only the chat's own window when it is a
+  desktop one.
 - **Tests:** `tests/unit/chrome-computer.test.ts`, `tests/unit/remote-mcp-browser.test.ts`,
   `web/test/unit/chrome-link.test.tsx`, `tests/e2e/mcp-connect-profile.test.ts` (live: Claude Code CLI, the real helper,
   throwaway Chromium profiles).

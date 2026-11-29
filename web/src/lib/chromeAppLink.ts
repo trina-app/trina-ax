@@ -60,7 +60,7 @@ export function useChromeAppLinking(userId: string | null) {
 /** asks already answered by this page (a resumed socket replays events) */
 const answeredAsks = new Set<string>()
 /** an ask older than this is not run (a window that comes back long after; the server stopped waiting) */
-const ASK_STALE_MS = 60_000
+const ASK_STALE_MS = 10 * 60_000
 
 /**
  * The server asks this desktop window about this computer's browser profiles (docs/decisions/
@@ -69,17 +69,20 @@ const ASK_STALE_MS = 60_000
  * without the extension, else the pair page with no click; the pair code is asked of this page as before). Outside a
  * desktop app that offers it: `unsupported` (a list: none).
  */
-export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send: (f: ClientFrame) => void): Promise<void> {
-  if (answeredAsks.has(ask.id) || Date.now() - at > ASK_STALE_MS) return
+export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send: (f: ClientFrame) => void, replay = false): Promise<void> {
+  // a connect sent again after a reconnect (or a reload) never opens a profile twice: the server says "did not answer"
+  // and the app calls again; a list is harmless. (The age check is loose: the server's and this computer's clocks.)
+  if (answeredAsks.has(ask.id) || (replay && ask.op === 'connect') || Date.now() - at > ASK_STALE_MS) return
   answeredAsks.add(ask.id)
   if (answeredAsks.size > 200) answeredAsks.delete(answeredAsks.values().next().value!)
   const cp = desktop()?.chromeProfiles
   let answer: ChromeComputerAnswer
   try {
-    if (ask.op === 'list') answer = { id: ask.id, profiles: cp ? (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed })) : [] }
+    // no app bridge here (an older app, Windows and Linux for now): no list at all, so the server gives the by-hand way
+    if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed })) } : { id: ask.id }
     else answer = { id: ask.id, outcome: cp ? await cp.connect({ browser: ask.browser, dir: ask.dir }) : 'unsupported' }
   } catch {
-    answer = ask.op === 'list' ? { id: ask.id, profiles: [] } : { id: ask.id, outcome: 'failed' }
+    answer = ask.op === 'list' ? { id: ask.id } : { id: ask.id, outcome: 'failed' }
   }
   send({ type: 'chrome.computer.answer', answer })
 }

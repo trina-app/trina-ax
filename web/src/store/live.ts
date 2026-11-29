@@ -315,7 +315,7 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
       localRelay?.cancel(ev.data.callId)
       return
     case 'chrome.computer':
-      void answerComputerAsk(ev.data.ask, ev.at, (f) => client?.send(f))
+      void answerComputerAsk(ev.data.ask, ev.at, (f) => client?.send(f), meta.replay)
       return
     case 'navFolders.changed':
       navFoldersChanged.emit(ev.data.kind)

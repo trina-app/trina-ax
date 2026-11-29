@@ -6,7 +6,6 @@
 import { PRODUCT } from '@mycel/shared'
 import { isGuestUser } from '../credentials/guest-ai'
 import { linkSites, linksOf } from '../chrome/store'
-import { APP_PROFILE_ID } from '../chrome/profiles'
 import { actionOff, mainOnly } from './shared-actions'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
@@ -34,12 +33,9 @@ function addToTurn(exec: TurnExec): boolean {
   const have = new Set(exec.chromeProfiles.map((p) => p.linkId))
   const add = linksOf(exec.rt.db, exec.spec.userId).filter((l) => !have.has(l.id))
     .map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: true, sites: linkSites(exec.rt.db, l.id), onlyListed: l.only_listed === 1 }))
-  if (exec.browserVia === 'app') {
-    // a desktop turn that had no profile: the app's own browser becomes one choice of several, as turn.ts does
-    if (!exec.appWindow) return false
-    exec.chromeProfiles.push({ linkId: APP_PROFILE_ID, label: APP_PROFILE_ID, email: null, online: true, sites: [], onlyListed: false, app: true })
-    exec.browserVia = 'chrome'
-  }
+  // a desktop turn that had no profile runs in the app's own browser: its tools were listed without `profile`, so the
+  // new profile is the next message's (switching now would send the AI's next unnamed call there: security review)
+  if (exec.browserVia !== 'chrome') return false
   exec.chromeProfiles.push(...add)
   return true
 }
@@ -57,7 +53,7 @@ export function connectProfileTool(exec: TurnExec): Tool {
       if (main === 'disabled') return { ...text('Access denied: this account is disabled.', true), summary: `${CONNECT_PROFILE_TOOL} -> denied` }
       const a = (args && typeof args === 'object' ? args : {}) as { profile?: unknown }
       const target = typeof a.profile === 'string' ? a.profile.slice(0, 200) : undefined
-      const r = await exec.rt.computers.connect({ userId: exec.spec.userId, ...(target ? { target } : {}), via: { kind: 'chat', chatId: exec.spec.chatId }, origin: null })
+      const r = await exec.rt.computers.connect({ userId: exec.spec.userId, ...(target ? { target } : {}), via: { kind: 'chat', chatId: exec.spec.chatId }, origin: null, windowId: exec.spec.windowId ?? undefined, signal: exec.abort.signal })
       const usable = r.connected.length ? addToTurn(exec) : true
       if (!usable) r.text += `\nThe browser tools are not part of this answer: the user can ask again in a new message to use the new profile.`
       return { ...text(r.text, !!r.isError), summary: `${CONNECT_PROFILE_TOOL} -> ${r.connected.length ? `connected ${r.connected.length}` : r.isError ? 'not connected' : 'waiting'}` }

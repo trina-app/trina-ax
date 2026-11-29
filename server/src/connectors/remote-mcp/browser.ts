@@ -24,7 +24,7 @@ import { addLinkSite, linkSites, linksOf } from '../../chrome/store'
 import { pickProfile, type ChromeProfile } from '../../chrome/profiles'
 import { coversTeam } from '../../chrome/team-hosts'
 import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
-import { CHROME_BROWSER_NAMES } from '@mycel/shared/chrome-native'
+import { CHROME_BROWSER_NAMES } from '@mycel/shared/api'
 import { BrowserAsks, cleanClientName, onceKey, type AskKind, type BrowserAsk } from '../../chrome/asks'
 import { guardedBrowserCall, guardSummary } from '../../chat/browser-keys'
 import { teamAllowsAlways } from '../../chat/always-allow'
@@ -217,6 +217,7 @@ export class RemoteBrowser {
       try { origin = oauth.enabled() } catch { origin = null }
       const r = await rt.computers.connect({ userId, ...(target ? { target } : {}), via: { kind: 'mcp', grantId: grant.id, client: cleanClientName(o.clientName) }, origin, ...(o.signal ? { signal: o.signal } : {}) })
       try { oauth.authenticate(o.token) } catch { return text('Access changed during the call. Please retry.', true) }
+      if (isGuestUser(db, userId)) return text('Access changed during the call.', true)
       return text(r.text, !!r.isError)
     }
     if (!MCP_BROWSER_TOOLS.has(o.name)) return text('Unknown tool.', true)

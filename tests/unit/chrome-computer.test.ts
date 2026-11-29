@@ -3,7 +3,8 @@
 // the answer only from that window; linking waits for the link; no desktop app gives the page to open; limits; audit;
 // another person never reaches these windows. A fake desktop page stands in for web/src/lib/chromeAppLink.ts.
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import type { ChromeComputerAsk, ChromeComputerProfile } from '@mycel/shared/api'
+import crypto from 'node:crypto'
+import { API, type ChromeComputerAsk, type ChromeComputerProfile } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { remoteOAuthOf, type RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
@@ -19,7 +20,7 @@ const saved = { ...COMPUTER_LIMITS }
 beforeAll(async () => {
   h = await startHarness({ name: 'chrome-computer' })
   oauth = remoteOAuthOf(h.ctx, { origin: ORIGIN })
-  Object.assign(COMPUTER_LIMITS, { listMs: 600, connectMs: 1500, callMs: 6000, pollMs: 50 })
+  Object.assign(COMPUTER_LIMITS, { listMs: 600, connectMs: 1500, callMs: 6000, pollMs: 50, installPollMs: 300 })
 })
 afterAll(async () => { Object.assign(COMPUTER_LIMITS, saved); await h.close() })
 
@@ -134,6 +135,8 @@ describe('with the desktop app open', () => {
       const r = await call(c.token, 'connect_browser_profile', { profile: 'chrome/Profile 3' })
       expect(r.isError).toBeFalsy()
       expect(textOf(r)).toContain('click Add to Chrome')
+      // its own polls did not spend the person's list limit
+      expect((h.rt().computers as unknown as { hits: Map<string, number[]> }).hits.get('list\0alice')?.length ?? 0).toBeLessThanOrEqual(2)
       await call(c.token, 'connect_browser_profile', { profile: 'Shop' })
       expect(page.asks.filter((a) => a.op === 'connect').length).toBe(1)
       expect(audits().map((a) => a.outcome)).toEqual(['waiting_install', 'waiting_install'])
@@ -189,5 +192,35 @@ describe('security', () => {
     const off = connect('alice', false)
     expect(remoteToolsOf(h.ctx).list(oauth.authenticate(off.token)).map((t) => t.name)).not.toContain('connect_browser_profile')
     expect(textOf(await call(off.token, 'connect_browser_profile'))).toContain('no permission for the browser tools')
+  })
+})
+
+describe('Trina\'s own AI (chat/connect-browser-profile.ts)', () => {
+  const fakeLines = (...steps: Record<string, unknown>[]) => steps.map((x) => '@fake ' + JSON.stringify({ ...x, sayResult: true })).join('\n')
+  test('a desktop-app turn connects a profile through the chat\'s own window; audited as the chat', async () => {
+    const win = await h.ws('alice', { windowId: 'win-desk-cc10', client: 'desktop', pane: 3 })
+    await win.next('hello')
+    const page = desktopPage(win, [{ browser: 'chrome', dir: 'Default', name: 'Work', installed: true }], async () => { await link('alice', 'Work'); return 'pair' })
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-desk-cc10', client: 'desktop' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'connect_browser_profile', args: { profile: 'Work' } }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+      const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(done.data.message.content).toContain('"Work" (Chrome): connected.')
+      // this answer ran in the app's own browser: the new profile is the next message's
+      expect(done.data.message.content).toContain('ask again in a new message')
+      expect(audits().at(-1)).toMatchObject({ via: 'chat', outcome: 'linked' })
+    } finally { page.stop(); win.close() }
+  })
+
+  test('not offered in a turn without the asker\'s own open window (an app\'s token, a script)', async () => {
+    const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+    const win = await h.ws('alice', { windowId: 'win-web-cc11', client: 'web' })
+    await win.next('hello')
+    try {
+      const r = await h.api('alice').call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'connect_browser_profile', args: {} }), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+      const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(done.data.message.content).not.toContain('connected.')
+      expect(audits().length).toBe(0)
+    } finally { win.close() }
   })
 })
