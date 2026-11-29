@@ -18,9 +18,15 @@
 // On the feed (server/<version>/, beside the AMI manifest; .json and .sig are never cached):
 //   teamax-<tv>.lightsail.json (+ .sha256, .sig)   {"v":1,"kind":"lightsail","templateVersion","region","snapshotName",
 //                                                  "fromBundleId","blueprintId","blueprintVersion","kitVersion","builtAt"}
+//                                                  the Seoul image (region ap-northeast-2, LS_HOME_REGION)
+//   teamax-<tv>.<awsRegion>.lightsail.json (+ .sha256, .sig)
+//                                                  the copy of the Seoul snapshot in one more region (LIGHTSAIL_COPY_TO of
+//                                                  team-image.yml): the same fields, "region" = <awsRegion>, the same
+//                                                  snapshotName (the copy keeps the name)
 //   .sig = base64 Ed25519 of the release key over "ax-template-v1\n<tv>\n<sha256 of the manifest file>", what hostd
-//   installTemplate (lightsail driver) checks. team-image.json is not changed: the template version is the AMI's, and
-//   the control plane looks for teamax-<templateVersion>.lightsail.json itself (as for the qcow2).
+//   installTemplate (lightsail driver) checks. Each file has its own .sha256 and .sig. team-image.json is not changed:
+//   the template version is the AMI's, and the control plane finds the Lightsail manifests by these names itself (as
+//   for the qcow2). The name and the "region" field must agree: the control plane reads the region from the name.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -33,8 +39,13 @@ import { hashFile } from '../release/sign'
 import { signV4, type AwsCreds } from '../release/sigv4'
 import { selectPrune, type ImageFact, type InstanceFact } from './ami-prune-select'
 
-export const LS_RE = /^teamax-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-d13-\d{8})\.lightsail\.json$/
-export const lsManifestName = (tv: string) => `teamax-${tv}.lightsail.json`
+/** the region where the CI builds the Lightsail image; its manifest has no region in the file name */
+export const LS_HOME_REGION = 'ap-northeast-2'
+const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d$/
+/** [1] the template version, [2] the region of a copy (absent for the Seoul manifest) */
+export const LS_RE = /^teamax-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-d13-\d{8})(?:\.([a-z]{2}(?:-[a-z]+)+-\d))?\.lightsail\.json$/
+export const lsManifestName = (tv: string, region: string = LS_HOME_REGION) =>
+  region === LS_HOME_REGION ? `teamax-${tv}.lightsail.json` : `teamax-${tv}.${region}.lightsail.json`
 /** the R2 prefix of the build files; never served by the feed Worker */
 export const BUILD_PREFIX = 'ci/lightsail-build/'
 
@@ -104,8 +115,10 @@ export function checkLsManifest(version: string, manifest: string, keys: readonl
   if (!RELEASE_VERSION_RE.test(version)) throw new Error(`--version ${version} is not a release version`)
   const name = path.basename(manifest)
   const m = LS_RE.exec(name)
-  if (!m) throw new Error(`${name} is not a Lightsail manifest name (teamax-<templateVersion>.lightsail.json)`)
+  if (!m) throw new Error(`${name} is not a Lightsail manifest name (teamax-<templateVersion>[.<awsRegion>].lightsail.json)`)
   const tv = m[1]!
+  if (m[2] === LS_HOME_REGION) throw new Error(`${name}: the ${LS_HOME_REGION} manifest has no region in its name (${lsManifestName(tv)})`)
+  const nameRegion = m[2] ?? LS_HOME_REGION
   if (!tv.startsWith(`${version}-d13-`)) throw new Error(`${name} is template ${tv}, not one of release ${version}`)
   const bytes = fs.readFileSync(manifest)
   if (bytes.length > 64 * 1024) throw new Error(`${name} is larger than 64 KiB (hostd refuses it)`)
@@ -114,7 +127,8 @@ export function checkLsManifest(version: string, manifest: string, keys: readonl
   if (j.v !== 1 || j.kind !== 'lightsail') throw new Error(`${name}: not a v1 Lightsail manifest`)
   if (j.templateVersion !== tv) throw new Error(`${name} says templateVersion ${String(j.templateVersion)}`)
   if (j.kitVersion !== version) throw new Error(`${name} has kit ${String(j.kitVersion)}, not ${version}`)
-  if (typeof j.region !== 'string' || !/^[a-z]{2}(-[a-z]+)+-\d$/.test(j.region)) throw new Error(`${name}: bad region ${String(j.region)}`)
+  if (typeof j.region !== 'string' || !REGION_RE.test(j.region)) throw new Error(`${name}: bad region ${String(j.region)}`)
+  if (j.region !== nameRegion) throw new Error(`${name} says region ${j.region}: the file name is for ${nameRegion} (${lsManifestName(tv, j.region)})`)
   // the release CI names the snapshot teamax-<tv>; hostd accepts any name of this form, then reads its tags
   if (j.snapshotName !== `teamax-${tv}` || !/^[A-Za-z0-9._-]{1,255}$/.test(j.snapshotName)) throw new Error(`${name}: snapshotName ${String(j.snapshotName)} is not teamax-${tv}`)
   if (typeof j.fromBundleId !== 'string' || !/^[a-z0-9]+_\d+_\d+$/.test(j.fromBundleId)) throw new Error(`${name}: bad fromBundleId ${String(j.fromBundleId)}`)

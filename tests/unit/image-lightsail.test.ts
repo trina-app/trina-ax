@@ -43,16 +43,17 @@ describe('presign (SigV4 query)', () => {
 })
 
 /** a manifest as build-lightsail.sh writes it, with its .sha256 and a .sig of the test key */
-function manifest(o: { version?: string; tv?: string; patch?: Record<string, unknown>; badSig?: boolean } = {}): string {
+function manifest(o: { version?: string; tv?: string; region?: string; name?: string; dir?: string; shaName?: string; patch?: Record<string, unknown>; badSig?: boolean } = {}): string {
   const version = o.version ?? '0.5.20'
   const tv = o.tv ?? `${version}-d13-20261201`
-  const dir = path.join(T, `m${++n}`); fs.mkdirSync(dir)
-  const f = path.join(dir, lsManifestName(tv))
-  const m = { v: 1, kind: 'lightsail', templateVersion: tv, region: 'ap-northeast-2', snapshotName: `teamax-${tv}`, fromBundleId: 'medium_3_0',
+  const region = o.region ?? 'ap-northeast-2'
+  const dir = o.dir ?? path.join(T, `m${++n}`); fs.mkdirSync(dir, { recursive: true })
+  const f = path.join(dir, o.name ?? lsManifestName(tv, region))
+  const m = { v: 1, kind: 'lightsail', templateVersion: tv, region, snapshotName: `teamax-${tv}`, fromBundleId: 'medium_3_0',
     blueprintId: 'debian_13', blueprintVersion: '13.7', kitVersion: version, builtAt: '2026-12-01T00:00:00Z', ...o.patch }
   fs.writeFileSync(f, JSON.stringify(m) + '\n')
   const s = sha(fs.readFileSync(f))
-  fs.writeFileSync(`${f}.sha256`, `${s}  ${path.basename(f)}\n`)
+  fs.writeFileSync(`${f}.sha256`, `${s}  ${o.shaName ?? path.basename(f)}\n`)
   const sig = crypto.sign(null, Buffer.from(`ax-template-v1\n${o.badSig ? 'other' : tv}\n${s}`), privateKey).toString('base64')
   fs.writeFileSync(`${f}.sig`, sig)
   return f
@@ -72,6 +73,41 @@ describe('the Lightsail manifest', () => {
     expect(() => checkLsManifest('0.5.20', manifest({ patch: { kitVersion: '0.5.19' } }), [PUB])).toThrow('has kit')
     const f = manifest(); fs.chmodSync(f, 0o644); fs.appendFileSync(f, ' ')
     expect(() => checkLsManifest('0.5.20', f, [PUB])).toThrow('.sha256')
+  })
+  test('a copy in another region: its own name, its own region', () => {
+    expect(lsManifestName('0.5.20-d13-20261201')).toBe('teamax-0.5.20-d13-20261201.lightsail.json')
+    expect(lsManifestName('0.5.20-d13-20261201', 'ap-northeast-2')).toBe('teamax-0.5.20-d13-20261201.lightsail.json')
+    expect(lsManifestName('0.5.20-d13-20261201', 'ap-southeast-1')).toBe('teamax-0.5.20-d13-20261201.ap-southeast-1.lightsail.json')
+    for (const region of ['ap-southeast-1', 'us-east-1']) {
+      const m = checkLsManifest('0.5.20', manifest({ region }), [PUB])
+      expect(m).toMatchObject({ region, snapshotName: 'teamax-0.5.20-d13-20261201', templateVersion: '0.5.20-d13-20261201' })
+    }
+  })
+  test('refused: the file name and the region do not agree', () => {
+    // a Singapore name with a Virginia manifest: the control plane reads the region from the name
+    expect(() => checkLsManifest('0.5.20', manifest({ region: 'us-east-1', name: 'teamax-0.5.20-d13-20261201.ap-southeast-1.lightsail.json' }), [PUB])).toThrow('says region us-east-1')
+    // the Seoul name with another region
+    expect(() => checkLsManifest('0.5.20', manifest({ region: 'us-east-1', name: 'teamax-0.5.20-d13-20261201.lightsail.json' }), [PUB])).toThrow('says region us-east-1')
+    // Seoul keeps the name without a region
+    expect(() => checkLsManifest('0.5.20', manifest({ name: 'teamax-0.5.20-d13-20261201.ap-northeast-2.lightsail.json' }), [PUB])).toThrow('no region in its name')
+    expect(() => checkLsManifest('0.5.20', manifest({ region: 'ap-southeast-1', name: 'teamax-0.5.20-d13-20261201.Ap-southeast-1.lightsail.json' }), [PUB])).toThrow('not a Lightsail manifest name')
+    // the .sha256 names another file (the Seoul one)
+    expect(() => checkLsManifest('0.5.20', manifest({ region: 'ap-southeast-1', shaName: 'teamax-0.5.20-d13-20261201.lightsail.json' }), [PUB])).toThrow('.sha256')
+  })
+  test('publish: the Seoul manifest and the copies side by side in server/<version>/', async () => {
+    const feed = path.join(T, `feed${++n}`)
+    const store = dirStore(feed, 'https://127.0.0.1:1')
+    const dir = path.join(T, `side${++n}`)
+    const files = ['ap-northeast-2', 'ap-southeast-1', 'us-east-1'].map((region) => manifest({ region, dir }))
+    for (const f of files) expect((await publishLightsail({ version: '0.5.20', manifest: f, store, keys: [PUB], log: () => {} })).status).toBe('published')
+    expect(fs.readdirSync(path.join(feed, 'server/0.5.20')).sort()).toEqual([
+      'teamax-0.5.20-d13-20261201.ap-southeast-1.lightsail.json', 'teamax-0.5.20-d13-20261201.ap-southeast-1.lightsail.json.sha256', 'teamax-0.5.20-d13-20261201.ap-southeast-1.lightsail.json.sig',
+      'teamax-0.5.20-d13-20261201.lightsail.json', 'teamax-0.5.20-d13-20261201.lightsail.json.sha256', 'teamax-0.5.20-d13-20261201.lightsail.json.sig',
+      'teamax-0.5.20-d13-20261201.us-east-1.lightsail.json', 'teamax-0.5.20-d13-20261201.us-east-1.lightsail.json.sha256', 'teamax-0.5.20-d13-20261201.us-east-1.lightsail.json.sig',
+    ])
+    // each file has its own signature: the Seoul .sig does not cover a copy
+    expect(fs.readFileSync(`${files[0]}.sig`, 'utf8')).not.toBe(fs.readFileSync(`${files[1]}.sig`, 'utf8'))
+    for (const f of files) expect((await publishLightsail({ version: '0.5.20', manifest: f, store, keys: [PUB], log: () => {} })).status).toBe('there')
   })
   test('publish: three files beside the AMI, again = there, other bytes = refused', async () => {
     const feed = path.join(T, `feed${++n}`)
@@ -142,6 +178,32 @@ describe('build-lightsail.sh --dry-run (no AWS session: placeholders)', () => {
     const m = JSON.parse(fs.readFileSync(path.join(out, 'teamax-0.0.0-kitless-d13-20261128.lightsail.json.dry-run'), 'utf8'))
     expect(m).toMatchObject({ v: 1, kind: 'lightsail', snapshotName: 'teamax-0.0.0-kitless-d13-20261128', fromBundleId: 'medium_3_0', blueprintId: 'debian_13' })
   }, 150_000)
+  test('--copy-to: CopySnapshot into the region, then TagResource with the four tags, then the region manifest', () => {
+    const out = path.join(T, `dry${++n}`)
+    const env = { ...process.env, AWS_CONFIG_FILE: path.join(T, 'none'), AWS_SHARED_CREDENTIALS_FILE: path.join(T, 'none'), AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: '', AWS_PROFILE: '', AWS_EC2_METADATA_DISABLED: 'true' }
+    const tv = '0.5.20-d13-20261128'
+    const r = spawnSync('bash', [path.join(ROOT, 'scripts/image/build-lightsail.sh'), '--dry-run', '--copy-to', 'ap-southeast-1', '--copy-to', 'us-east-1', '--template-version', tv, '--out', out], { env, encoding: 'utf8', timeout: 60_000 })
+    if (r.status !== 0) throw new Error(`build-lightsail.sh --copy-to failed:\n${r.stdout}\n${r.stderr}`)
+    for (const region of ['ap-southeast-1', 'us-east-1']) {
+      const copy = r.stderr.split('\n').find((l) => l.includes(`--region ${region} lightsail copy-snapshot`))
+      expect(copy).toContain(`--source-region ap-northeast-2 --source-snapshot-name teamax-${tv} --target-snapshot-name teamax-${tv}`)
+      const tag = r.stderr.split('\n').find((l) => l.includes(`--region ${region} lightsail tag-resource`))
+      expect(tag).toContain(`--resource-name teamax-${tv}`)
+      for (const t of ['key=ax:managed\\,value=image ', `key=ax:template\\,value=${tv} `, 'key=ax:built-by\\,value=release-ci ', 'key=ax:blueprint-version\\,value=13.7']) expect(tag).toContain(t)
+      // the copy comes before its tags
+      expect(r.stderr.indexOf(copy!)).toBeLessThan(r.stderr.indexOf(tag!))
+      const f = path.join(out, `teamax-${tv}.${region}.lightsail.json.dry-run`)
+      const m = JSON.parse(fs.readFileSync(f, 'utf8'))
+      expect(m).toMatchObject({ v: 1, kind: 'lightsail', templateVersion: tv, region, snapshotName: `teamax-${tv}`, fromBundleId: 'medium_3_0', blueprintId: 'debian_13', kitVersion: '0.5.20' })
+      expect(fs.readFileSync(`${f}.sha256`, 'utf8')).toBe(`${sha(fs.readFileSync(f))}  teamax-${tv}.${region}.lightsail.json\n`)
+    }
+    expect(r.stderr).not.toContain('create-instances')
+    expect(fs.existsSync(path.join(out, `teamax-${tv}.lightsail.json.dry-run`))).toBe(false)
+    // a region that is the source, or not a region, stops before any call
+    const bad = spawnSync('bash', [path.join(ROOT, 'scripts/image/build-lightsail.sh'), '--dry-run', '--copy-to', 'ap-northeast-2', '--template-version', tv, '--out', out], { env, encoding: 'utf8' })
+    expect(bad.status).not.toBe(0)
+    expect(bad.stderr).toContain('is the source region')
+  }, 60_000)
 })
 
 describe('the image: a data disk that arrives late (§6.3)', () => {
