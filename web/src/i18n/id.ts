@@ -987,6 +987,7 @@ export const id: Record<MessageKey, string> = {
   "connect.key": "Kunci {name}",
   "connect.keyPage": "Buka halaman untuk mendapatkan kunci",
   "connect.useKey": "Hubungkan dengan kunci",
+  "connect.saveAnyway": "Tetap simpan",
   "connect.saved": "Kunci {name} tersimpan. AI mengeceknya dengan permintaan sungguhan.",
   'connect.keyWhere': "Hanya dikirim ke {host}. AI tidak pernah melihatnya.",
   'connect.signIn': "Masuk ke {name}",

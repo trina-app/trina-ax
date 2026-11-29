@@ -110,7 +110,7 @@ export function codeParts(code: string): { reason: string; status: string; said:
 
 /** The code without the service's words: what the AI and the logs of other places get ("no_access:403"). */
 /** (wrong_base keeps its path: the service's own path, path characters only, which the AI needs to fix the address) */
-export const codeOnly = (code: string): string => { const p = codeParts(code); return p.reason === 'wrong_base' && /^\/[A-Za-z0-9_.*\-/]{1,60}$/.test(p.said) ? code : p.status ? `${p.reason}:${p.status}` : p.reason }
+export const codeOnly = (code: string): string => { const p = codeParts(code); return p.reason === 'wrong_base' && /^\/(?!\/)[A-Za-z0-9_.*\-/]{1,60}$/.test(p.said) && !p.said.includes('..') ? code : p.status ? `${p.reason}:${p.status}` : p.reason }
 
 /** A refused answer that is about the address, not the key or the account (docs/decisions/20261129-connect-for-non-developers.md):
  * the service's words name a path the key is for ("PAT is for /api/* only") and the address is not under it, or a 403 at a
@@ -119,7 +119,9 @@ export const codeOnly = (code: string): string => { const p = codeParts(code); r
 export function wrongBase(url: string, status: number, said: string): string | null {
   let path: string
   try { path = new URL(url).pathname } catch { return null }
-  const named = [...said.matchAll(/(?:^|[\s"'`(])(\/[A-Za-z0-9_.*\-/]{1,60})/g)].map((m) => m[1]!).filter((p) => p.length > 1)
+  // only a 403: a 401 refuses the key itself ("Invalid token, see /docs/auth" names a help page, not the key's path)
+  // one path from the root (a single leading slash, never "//" or ".."), of path characters only
+  const named = status === 403 ? [...said.matchAll(/(?:^|[\s"'`(])(\/(?!\/)[A-Za-z0-9_.*\-/]{1,60})/g)].map((m) => m[1]!).filter((p) => p.length > 1 && !p.includes('..') && !p.includes('//')) : []
   for (const p of named) {
     const head = p.replace(/\*.*$/, '').replace(/\/+$/, '')
     if (head && !(path === head || path.startsWith(`${head}/`))) return `wrong_base:${status}:${p}`

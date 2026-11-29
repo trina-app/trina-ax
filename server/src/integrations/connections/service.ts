@@ -905,6 +905,27 @@ export class Integrations {
     try { return this.box.open<Secret>(connectionAad(cur), cur.secret_enc, cur.key_version) }
     catch (e) { throw e instanceof StoreError && e.code === 'key_unsafe' ? new NetError('key_unsafe') : new NeedsAuth(row.auth === 'oauth' ? 'sign_in' : 'no_secret') }
   }
+  /** A new key tried in memory, before anything is written (the chat card's key change: the old key keeps working until
+   * the new one is confirmed). 'ok': the service took it; 'refused': a 401, or a 403 that refuses the token; 'unclear':
+   * no clear answer (a web page at an HTTP API's base, a timeout, anything else). Nothing is stored, logged or audited. */
+  async probeKey(row: Row, key: string): Promise<'ok' | 'refused' | 'unclear'> {
+    if (row.auth !== 'bearer' && row.auth !== 'header') return 'unclear'
+    const headers: [string, string][] = row.auth === 'bearer' ? [['Authorization', `Bearer ${key}`]] : [[row.auth_header ?? 'X-API-Key', key]]
+    const hide = () => { try { return secretHider([key]) } catch { return () => WITHHELD } }
+    try {
+      if (row.kind === 'mcp') {
+        await new McpClient(row.url, async () => headers, this.net, hide).listTools(undefined, Date.now() + (this.net.listTimeoutMs ?? MCP_LIST_TIMEOUT_MS))
+        return 'ok'
+      }
+      const res = await serviceRequest(row.url, { method: 'GET', headers: [['Accept', 'application/json, text/plain;q=0.9, */*;q=0.5'], ...headers] }, this.net)
+      if (refusesToken(res)) return 'refused'
+      return res.status >= 200 && res.status < 300 && !/^text\/html/i.test(res.headers['content-type'] ?? '') ? 'ok' : 'unclear'
+    } catch (e) {
+      if (e instanceof McpError && (e.code === 'unauthorized' || (e.code === 'forbidden' && e.refusal.error === 'invalid_token'))) return 'refused'
+      return 'unclear'
+    }
+  }
+
   /** the header that carries the key or token; `deadline`: when a check's request must end (oauthToken) */
   async authHeaders(row: Row, deadline?: number): Promise<[string, string][]> {
     if (row.auth === 'none') return []

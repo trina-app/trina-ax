@@ -10,11 +10,12 @@
   not allowed; asked to change a working key, the AI said nothing needed fixing. The owner: "얘 왜 토큰도 못바꾸지?"
 - **Rule:**
   - A 401/403 whose answer names a path the saved address is not under, or a 403 at a site's first page, is
-    `wrong_base`: "주소가 맞지 않는 것 같아요" with the path the service named (its own answer, not a guess); the AI fixes
+    `wrong_base` (only a 403: a 401 refuses the key itself; one path from the root, never "//" or "..", on the same host): "주소가 맞지 않는 것 같아요" with the path the service named (its own answer, not a guess); the AI fixes
     the address with connect_service. Any other 403 leads with what the service said and asserts no cause. A key
     connection never reads "sign in".
   - The person's own connection (or an admin's team connection) gets its card on request whatever its state:
-    `replaceKey` for a new key (checked before it replaces the old one; a refused one leaves the old key working),
+    `replaceKey` for a new key (tried in memory first and written only once the service took it; a refused or unclear one
+    writes nothing and the old key keeps working; an unclear one is saved only on the person's own "save anyway"),
     another account or more access. `another` adds one more connection of the same service. The AI never reads a key off
     a screen; it may offer to delete the old key at the service only on the person's own click or OK.
   - The host caution reads a name of short words joined ("AI PM" on aipm.example).

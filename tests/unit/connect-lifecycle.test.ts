@@ -36,6 +36,9 @@ const net: NetOptions = {
       if (u.pathname.startsWith('/api/')) return auth === `Bearer ${KEY}` ? json(200, { ok: true }) : json(401, { error: 'invalid token' })
       return json(403, { error: 'PAT is for /api/* only' })
     }
+    if (u.host === 'html.svc.example.com') return { status: 404, headers: { 'content-type': 'text/html' }, body: '<html>not found</html>' }
+    if (u.host === 'boom.svc.example.com' && auth.includes('svc_boom')) throw new Error('boom')
+    if (u.host === 'boom.svc.example.com') return json(200, { ok: true })
     if (u.host === 'mcp.svc.example.com') {
       if (!good.has(auth.replace(/^Bearer /, ''))) return json(401, { error: 'invalid token' }, { 'www-authenticate': 'Bearer' })
       if (body.method === 'initialize') return json(200, { jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } } })
@@ -49,7 +52,11 @@ const net: NetOptions = {
 describe('a wrong address said as the address (refusal.ts wrongBase)', () => {
   test('the service names the path its key is for; a 403 at a first page; else not the address', () => {
     expect(wrongBase('https://pm.example.com/', 403, 'PAT is for /api/* only')).toBe('wrong_base:403:/api/*')
-    expect(wrongBase('https://pm.example.com/v2', 401, 'use "/api/cli" with this token')).toBe('wrong_base:401:/api/cli')
+    expect(wrongBase('https://pm.example.com/v2', 403, 'use "/api/cli" with this token')).toBe('wrong_base:403:/api/cli')
+    // a 401 refuses the key itself, whatever path its words name; never "//" or ".."
+    expect(wrongBase('https://pm.example.com/v2', 401, 'Invalid token, see /docs/auth')).toBeNull()
+    expect(wrongBase('https://pm.example.com/v2', 403, 'go to //evil.example/x')).toBeNull()
+    expect(wrongBase('https://pm.example.com/v2', 403, 'use /api/../../etc')).toBeNull()
     expect(wrongBase('https://pm.example.com/api/cli', 403, 'PAT is for /api/* only')).toBeNull()
     expect(wrongBase('https://pm.example.com/', 403, '')).toBe('wrong_base:403')
     expect(wrongBase('https://pm.example.com/', 401, 'invalid token')).toBeNull()
@@ -156,5 +163,51 @@ describe('the chat card through a connection\'s life', () => {
 
   test('the AI\'s rule: change a key on the card whatever the state, plain words on the card, never read a key', () => {
     for (const w of ['replaceKey true', 'whatever the connection\'s state', 'never say it cannot be changed', 'another true', 'plain words, never CLI, PAT, token, API or MCP', 'only on the person\'s own click or OK']) expect(CONNECT_RULE).toContain(w)
+  })
+
+  test('change a key of an HTTP API whose check cannot tell: nothing saved, said honestly; saved only on "save anyway"', async () => {
+    const r0 = await integrationsOf(h.ctx).create(activeUser(h.ctx.db, 'alice')!, { kind: 'http', name: 'Html', url: 'https://html.svc.example.com/v1', auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY }, 'personal', 'en')
+    const enc = () => getRow(h.ctx.db, r0.id)!.secret_enc
+    const before = enc()
+    const t = await send('alice', { name: 'Html', connection: r0.id, replaceKey: true })
+    const card = await cardOf(t.turnId)
+    const res = await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, sealed: await sealed(NEW_KEY) })
+    expect(res).toMatchObject({ state: 'retry', unchecked: true })
+    expect(res.lastError).toContain('could not be checked')
+    expect(enc()).toBe(before)
+    const saved = await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, sealed: await sealed(NEW_KEY), saveAnyway: true })
+    expect(saved.state).not.toBe('retry')
+    expect(enc()).not.toBe(before)
+    await doneOf(t.assistantMessage.id)
+  })
+
+  test('a check that throws while the new key is tried: nothing is written, the old key stays', async () => {
+    const r0 = await integrationsOf(h.ctx).create(activeUser(h.ctx.db, 'alice')!, { kind: 'http', name: 'Boom', url: 'https://boom.svc.example.com/v1', auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY }, 'personal', 'en')
+    const before = getRow(h.ctx.db, r0.id)!
+    const t = await send('alice', { name: 'Boom', connection: r0.id, replaceKey: true })
+    const card = await cardOf(t.turnId)
+    const res = await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, sealed: await sealed('svc_boom') })
+    expect(res.state).toBe('retry')
+    const after = getRow(h.ctx.db, r0.id)!
+    expect([after.secret_enc, after.status, after.version]).toEqual([before.secret_enc, before.status, before.version])
+    // closed: the AI is told the key was not changed and the old one keeps working
+    await post('alice', t.turnId, { action: 'skip', requestId: card.requestId })
+    expect((await doneOf(t.assistantMessage.id)).content).toContain('The key was not changed')
+  })
+
+  test('a member, or a guest, never gets a team connection\'s card (by its id or its address)', async () => {
+    const team = h.ctx.db.query("SELECT id FROM integrations WHERE name = 'Team svc'").get() as { id: string }
+    h.ctx.db.query("UPDATE integrations SET status = 'needs_auth', last_error = 'refused:401' WHERE id = ?").run(team.id)
+    const byId = await send('alice', { name: 'Team svc', connection: team.id })
+    expect((await doneOf(byId.assistantMessage.id)).content).toContain('there is no such connection of this person')
+    const byAddress = await send('alice', { name: 'Team svc', url: 'https://mcp.svc.example.com/mcp', kind: 'mcp', auth: 'bearer', scope: 'team' })
+    expect((await doneOf(byAddress.assistantMessage.id)).content).toContain('Only an admin can add a team connection')
+    h.ctx.db.query("UPDATE users SET guest = 1 WHERE id = 'erin'").run()
+    try {
+      const g = await send('erin', { name: 'Team svc', connection: team.id })
+      const m = await doneOf(g.assistantMessage.id)
+      expect(published.some((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === g.turnId)).toBe(false)
+      expect(m.content).not.toContain('"connected":true')
+    } finally { h.ctx.db.query("UPDATE users SET guest = 0 WHERE id = 'erin'").run() }
   })
 })

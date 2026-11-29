@@ -33,7 +33,7 @@ export function hostOffName(name: string, host: string): boolean {
   const h = host.toLowerCase()
   // a name of short words is also read joined ("AI PM" at aipm.example: its words are too short alone)
   const joined = (name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join('')
-  return !nameWords(name).some((w) => h.includes(w)) && !([...joined].length >= 3 && h.includes(joined))
+  return !nameWords(name).some((w) => h.includes(w)) && !([...joined].length >= 4 && h.includes(joined))
 }
 
 /**
@@ -77,9 +77,10 @@ export function notOfficialOf(r: ConnectServiceRequest, trust: CardTrust): { nam
 const accessOf = (r: ConnectServiceRequest, access: ConnectAccess) => (r.scope === 'team' && !r.reconnect ? { access } : {})
 
 /** Add the connection with the key the person pasted: sealed here first, then posted with the card's id. */
-export async function connectWithKey(r: ConnectServiceRequest, key: string, access: ConnectAccess): Promise<TurnConnectResult | null> {
+/** `saveAnyway`: a key change whose new key could not be checked, saved on the person's own click */
+export async function connectWithKey(r: ConnectServiceRequest, key: string, access: ConnectAccess, saveAnyway = false): Promise<TurnConnectResult | null> {
   const sealed = await sealSecret(await api.call(API.sealingKey), key.trim(), 'integration.secret')
-  return useChats.getState().connect(r.requestId, { action: 'connect', sealed, ...accessOf(r, access) })
+  return useChats.getState().connect(r.requestId, { action: 'connect', sealed, ...accessOf(r, access), ...(saveAnyway ? { saveAnyway: true as const } : {}) })
 }
 
 /** Add a connection that needs no key (none), or one to sign in to next (sign_in: the answer says so). */

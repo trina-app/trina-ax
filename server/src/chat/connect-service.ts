@@ -32,7 +32,7 @@ import { credentialsOf } from '../credentials/store'
 import { cleanNotes, hiddenText, integrationsOf, MAX_PERSONAL, MAX_PERSONAL_WAITING, MAX_TEAM, normUrl, obviouslyPrivate, oneLine } from '../integrations/connections/service'
 import { activeUser, disabledTools, getRow, isAdmin, mayUse, offByTeam, savedTools, selectRows, templateCovers, unconfirmedRow, view, type Row, type Viewer } from '../integrations/connections/store'
 import type { Database } from 'bun:sqlite'
-import { say } from '../integrations/connections/text'
+import { reasonText, say } from '../integrations/connections/text'
 import { codeOnly } from '../integrations/connections/refusal'
 import { googleDriveOf } from '../integrations/google-drive/oauth'
 import { googleAppsOf } from '../integrations/google-apps/service'
@@ -119,7 +119,7 @@ const zodText = (e: z.ZodError) => 'Invalid input: ' + e.issues.map((i) => `${i.
  * v2, shared/src/service-catalog.ts otherUrls): a connection saved at the older one is that service, never a second */
 export const sameAddress = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '') || sameListedService(a, b)
 /** a connection's state for the AI, as words and the stored reason code (never the service's own words) */
-const stateOf = (r: Row) => { const why = r.last_error ? ` (${codeOnly(r.last_error)})` : ''; if (/^wrong_base\b/.test(r.last_error ?? '')) return `the address is wrong, not the key${why}: the service named the path its key is for (after the status), or the address is a site's first page. Call connect_service again with the address under that path (for an HTTP API, its API base there), never the site's front page`; return r.status === 'connected' ? 'connected' : r.status === 'needs_auth' ? `needs a sign-in or a new key${why}` : unconfirmedRow(r) ? `saved, not confirmed yet: its quick check got no clear answer${why}, which says nothing about the key` : `not working${why}` }
+const stateOf = (r: Row) => { const why = r.last_error ? ` (${codeOnly(r.last_error)})` : ''; if (/^wrong_base\b/.test(r.last_error ?? '')) return `the address is wrong, not the key${why}: the service named the path its key is for (after the status), or the address is a site's first page. Call connect_service again with the address under that path on the same host (for an HTTP API, its API base there), never another host and never the site's front page`; return r.status === 'connected' ? 'connected' : r.status === 'needs_auth' ? `needs a sign-in or a new key${why}` : unconfirmedRow(r) ? `saved, not confirmed yet: its quick check got no clear answer${why}, which says nothing about the key` : `not working${why}` }
 const accessFor = (a: 'me' | 'everyone', me: string): IntegrationAccess => a === 'everyone' ? { everyone: true, groups: [], users: [] } : { everyone: false, groups: [], users: [me] }
 
 /** what happens next after a service was connected on the card, for the AI (TurnExec.noteConnected: owner decision
@@ -558,6 +558,11 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   // changed or removed in Settings › Connectors or Admin while the card was open: not the connection the card showed, so not "connected"
   // through it
   if (kept.integrationId && (!made || (card.target === 'service' && !asShown(made, card)))) { made = null; kept.changed = true }
+  // a key change the person closed (or that timed out): nothing changed, the old key still works
+  if (kept.replaceKey && !(o.success && o.data.outcome === 'connected')) {
+    exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
+    return { content: json({ skipped: true, reason: `The key was not changed: the card closed without a new key that the service took. "${made?.name ?? card.name}" keeps working with its old key; say so in one sentence.` }), summary: `${CONNECT_TOOL} -> key not changed` }
+  }
   if (made?.status === 'connected') { const tools = toolNames(exec, made); return connectedResult(exec, { name: made.name, status: made.status, ...(tools ? { tools } : {}), ...(note ? { note } : {}) }, false, shownLabel) }
   // saved, checked without a clear answer (the card's outcome, or a card that closed while it read so): the AI confirms it
   if (made && unconfirmedRow(made) && !made.local_app) return unconfirmedResult(exec, made, shownLabel)
@@ -695,15 +700,18 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
   }
   const access = card.scope === 'team' ? accessFor(body.access ?? 'me', viewer.id) : undefined
   let v: Integration
-  /** the working key a replace-key card is changing, put back if the new one fails its check */
-  let before: Record<string, unknown> | null = null
   if (mine) {
     // again after a failed check: the same connection gets the new key (no second one), and a team card's "who may use
     // it" as it is now goes the way Settings changes it (update: an admin, checked and audited)
     const patch: IntegrationPatch = { ...(secret !== undefined ? { secret } : {}), ...(access && body.access ? { access } : {}) }
-    // a working key the person asked to change: kept until the new one passes its check (a refused new key puts the old
-    // one back, so the connection keeps working)
-    before = kept.replaceKey && secret !== undefined && mine.status === 'connected' ? ctx.db.query('SELECT secret_enc, key_version FROM integrations WHERE id = ?').get(mine.id) as Record<string, unknown> : null
+    // a working key the person asked to change: the new key is tried in memory first and written only once the service
+    // took it (or the person chose to save one that could not be checked), so the old one keeps working meanwhile and
+    // whatever fails (a refusal, no clear answer, a crash) writes nothing
+    if (kept.replaceKey && secret !== undefined && !!mine.secret_enc && !body.saveAnyway) {
+      const tried = await svc.probeKey(mine, secret)
+      if (tried === 'refused') return { state: 'retry', integrationId: mine.id, status: 'connected', lastError: `${reasonText('refused:401', L, undefined, mine.name, true)} ${tr('connectOldKeyKept', L)}` }
+      if (tried === 'unclear') return { state: 'retry', integrationId: mine.id, status: 'connected', unchecked: true, lastError: `${tr('connectNewKeyUnchecked', L)} ${tr('connectOldKeyKept', L)}` }
+    }
     if (secret !== undefined) v = await svc.update(viewer, mine.id, patch, L)
     else {
       if (patch.access) await svc.update(viewer, mine.id, patch, L)
@@ -717,12 +725,6 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
     }, card.scope, L, undefined, 'ai')
     kept.integrationId = v.id
     kept.created = true
-  }
-  if (mine && before && v.status !== 'connected' && !v.unconfirmed) {
-    ctx.db.query("UPDATE integrations SET secret_enc = ?, key_version = ?, status = 'connected', last_error = NULL WHERE id = ?").run(before.secret_enc as string, before.key_version as number, mine.id)
-    ctx.log.warn('a new key did not pass its check: the old one is kept', { id: mine.id, reason: v.lastErrorReason ?? null })
-    kept.version = getRow(ctx.db, v.id)?.version ?? null
-    return { state: 'retry', integrationId: v.id, status: 'connected', lastError: `${v.lastError ?? tr('connectNotYet', L)} ${tr('connectOldKeyKept', L)}` }
   }
   kept.version = getRow(ctx.db, v.id)?.version ?? null
   return stateOfView(v, card.requestId, exec, s.auth === 'oauth')

@@ -987,6 +987,7 @@ export const ko = {
   "connect.key": "{name} 키",
   "connect.keyPage": "키 받는 페이지 열기",
   "connect.useKey": "키로 연결하기",
+  "connect.saveAnyway": "그래도 저장",
   "connect.saved": "{name} 키를 저장했어요. AI가 실제 요청으로 확인해요.",
   'connect.keyWhere': "{host}에만 보내요. AI는 이 키를 볼 수 없어요.",
   'connect.signIn': "{name}에 로그인",
