@@ -132,7 +132,7 @@ export function InitialTile({ name, className }: { name: string; className?: str
 
 /** What one row of "Your connectors" says on its right: one status or one button, nothing else. `off`: set up and
  * turned off (Admin › Connected apps › Slack); `connecting`: on and not connected yet (Slack, lib/slackState.ts). */
-export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | 'reconnect' | 'attention' | 'elsewhere' | 'connect'
+export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | 'reconnect' | 'attention' | 'elsewhere' | 'unconfirmed' | 'connect'
 
 /** One row of Connectors' "Your connectors", like Claude's list: logo, name (a small "Team" label for what the team
  * provides) and one status on the right. The row opens the connector's page, where everything else is (switches,
@@ -172,6 +172,9 @@ export function ConnectorRow({ id, catalogId, logo, name, team, note, status, on
           <span className="flex items-center gap-1 text-xs text-muted" data-testid="connector-row-status">
             <Check size={14} className="text-ok" aria-hidden /> {t(status === 'on' ? 'appConnectors.on' : 'drive.status.connected')}
           </span>
+        ) : status === 'unconfirmed' ? (
+          // saved, its check got no clear answer: quiet, not a warning (docs/decisions/20261129-connector-honest-status.md)
+          <span className="text-xs text-muted" data-testid="connector-row-status">{t('integrations.status.unconfirmed')}</span>
         ) : status === 'off' ? (
           <span className="text-xs text-muted" data-testid="connector-row-status">{t('appConnectors.off')}</span>
         ) : status === 'elsewhere' ? (

@@ -347,6 +347,7 @@ export class FakeServices {
       const exp = token ? this.access.get(token) : undefined
       if (!exp || exp <= this.now) return Response.json({ code: 'UNAUTHORIZED' }, { status: 401 })
       if (p === '/oauth-api/v1/tasks') return Response.json({ tasks: [{ id: 1, title: 'Write the plan' }] })
+      if (p === '/oauth-api/v1' || p === '/oauth-api/v1/') return Response.json({ api: 'v1' })
       return Response.json({ code: 'NOT_FOUND' }, { status: 404 })
     }
     // ---- a service that lets only apps it approved sign in (strict) ----
@@ -426,12 +427,18 @@ export class FakeServices {
     }
     // ---- a REST API that repeats the key it got (any key) ----
     if (p.startsWith('/echo/')) return this.echo(req, p.slice('/echo'.length), u, body, headers)
+    // its base answers too (a connection's check GETs it: a 2xx there is clear evidence, docs/decisions/
+    // 20261129-connector-honest-status.md)
+    if (p === '/echo') return Response.json({ ok: true })
     // ---- a REST API with a key ----
     if (p.startsWith('/api/v1') || p.startsWith('/hdr/v1')) {
       const ok = p.startsWith('/api/v1') ? auth === `Bearer ${API_KEY}` : req.headers.get('x-api-key') === API_KEY
       if (!ok) return Response.json({ error: 'unauthorized' }, { status: 401 })
       const rest = p.replace(/^\/(api|hdr)\/v1/, '')
-      if (rest === '' || rest === '/') return Response.json({ error: 'no such endpoint' }, { status: 404 })
+      // its base answers its index with the key (the check's GET is then clear evidence); one that answers 404 or 500
+      // there is c-connector-honest-status.test.ts's AI PM fake (docs/decisions/20261129-connector-honest-status.md)
+      if (rest === '' || rest === '/') return Response.json({ api: 'v1', endpoints: ['/tasks'] })
+      if (rest === '/missing') return Response.json({ error: 'no such endpoint' }, { status: 404 })
       if (rest === '/tasks' && req.method === 'GET') return Response.json({ tasks: [{ id: 1, title: 'Write the plan' }], query: Object.fromEntries(u.searchParams) })
       if (rest === '/tasks' && req.method === 'POST') return Response.json({ created: body ? JSON.parse(body) : null, type: req.headers.get('content-type') }, { status: 201 })
       if (rest.startsWith('/tasks/') && req.method === 'DELETE') return new Response(null, { status: 204 })

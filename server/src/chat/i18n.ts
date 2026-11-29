@@ -183,6 +183,7 @@ export const TEXT = {
   notAnswered: STEP_TEXT.notAnswered,
   connectConnected: STEP_TEXT.connectConnected,
   connectNotConnected: STEP_TEXT.connectNotConnected,
+  connectUnconfirmed: STEP_TEXT.connectUnconfirmed,
   // a path in a tool call that named a file copied into this shared chat was the chat's copy (chat/copy-paths.ts;
   // review of #355): the AI tells the person, the creator too, that their own team file did not change
   copyPathMapped: t('이 경로는 이 채팅의 사본이에요. 원본 파일은 그대로예요.', 'This path is this chat\'s copy. The original file is unchanged.', 'Jalur ini adalah salinan di chat ini. File aslinya tidak berubah.', 'このパスはこのチャットのコピーです。元のファイルはそのままです。', 'Esta ruta es la copia de este chat. El archivo original no cambia.', '此路径是此聊天中的副本。原文件保持不变。'),

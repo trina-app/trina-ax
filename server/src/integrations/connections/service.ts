@@ -1119,8 +1119,11 @@ export class Integrations {
           const code = refusalCode(res.status, refusalOf(res, this.hider([row])))
           this.logRefused(row, res.status, code)
           this.setStatus(row, codeParts(code).reason === 'no_access' ? 'error' : 'needs_auth', code)
-        } else if (res.status >= 500) this.setStatus(row, 'error', `http_status:${res.status}`)
-        else this.setStatus(row, 'connected', null)
+        } else if (res.status >= 200 && res.status < 300 && !/^text\/html/i.test(res.headers['content-type'] ?? '')) this.setStatus(row, 'connected', null)
+        // anything else at the base address (a web page, a redirect to a login page, a 404, a 5xx) says nothing about the
+        // key: no API documents its base as an endpoint, and a site's page answers without one. "Not checked yet" (store.ts unconfirmedRow), still offered to the AI,
+        // whose first real call decides (apiRequest; docs/decisions/20261129-connector-honest-status.md)
+        else this.setStatus(row, 'error', `http_status:${res.status}`)
       }
     } catch (e) {
       // a Google app whose library cannot be reached now: nothing about the connection changed (it comes back by itself)
@@ -1136,7 +1139,10 @@ export class Integrations {
       const working = now?.status === 'connected' || (now?.status === 'error' && PASSING.test(now.last_error ?? ''))
       const kept = !!s && row.kind === 'mcp' && s.status === 'error' && PASSING.test(s.reason) && working && savedTools(this.db, now!).length > 0
       // a failure we do not know (a JSON-RPC error on tools/list): not MCP as we can use it, never only for now
-      this.setStatus(row, kept ? 'connected' : s?.status ?? 'error', s?.reason ?? (row.kind === 'mcp' ? 'not_mcp' : 'unreachable'))
+      let reason = s?.reason ?? (row.kind === 'mcp' ? 'not_mcp' : 'unreachable')
+      // a site's own first page saved as an MCP server's address: said in plain words, the address from its docs is needed
+      if (!kept && row.kind === 'mcp' && sitePage(row.url, reason)) reason = 'not_endpoint'
+      this.setStatus(row, kept ? 'connected' : s?.status ?? 'error', reason)
     }
     return getRow(this.db, row.id) ?? row
   }
@@ -1292,8 +1298,15 @@ export class Integrations {
   async apiRequest(row: Row, url: string, req: { method: string; body: Buffer | null; contentType: string | null }, signal?: AbortSignal): Promise<NetResponse> {
     try {
       const res = await this.send(row, url, { method: req.method, headers: [['Accept', 'application/json, text/plain;q=0.9, */*;q=0.5'], ...(req.contentType ? [['Content-Type', req.contentType] as [string, string]] : [])], body: req.body, signal })
-      if (res.status === 401) this.setStatus(row, 'needs_auth', 'refused:401')
-      // only a 2xx says the API works (a 4xx may be the AI's path, a 5xx the service's trouble)
+      // the key refused on a real call (a 401, or a 403 that names the token invalid, RFC 6750 3.1): clear evidence, it
+      // needs a new key. Any other 403 may be this one path's permission, not the key's: it changes nothing
+      if (refusesToken(res)) {
+        const code = refusalCode(res.status, refusalOf(res, this.hider([row])))
+        this.logRefused(row, res.status, code)
+        this.setStatus(row, 'needs_auth', code)
+      }
+      // only a 2xx says the API works (a 4xx may be the AI's path, a 5xx the service's trouble); it also confirms a
+      // connection whose check was unclear (store.ts unconfirmedRow)
       this.used(row, res.status >= 200 && res.status < 300)
       return res
     } catch (e) {
@@ -1812,6 +1825,14 @@ function callMessage(e: unknown, row: Row): string {
   }
   if (e instanceof GrantError) return `${row.name} needs a new sign-in; the user can fix it in ${fixWhere(row)}`
   return `${row.name} could not be reached`
+}
+
+/** The check of an MCP address that is a site's own page: its first page (no path), and it sent us elsewhere (to a
+ * sign-in page), answered not as MCP, or answered 404/405. */
+function sitePage(url: string, reason: string): boolean {
+  let path: string
+  try { path = new URL(url).pathname } catch { return false }
+  return (path === '/' || path === '') && /^(redirect(:\d+)?|not_mcp|http_status:(404|405))$/.test(reason)
 }
 
 const instances = new WeakMap<AppContext, Integrations>()

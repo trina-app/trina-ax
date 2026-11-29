@@ -308,7 +308,8 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
     if (created && i.scope === 'personal' && i.auth === 'oauth') reload()
     if (next && i.status === 'needs_auth') return void signIn.start(i.id, next.window)
     next?.window?.close()
-    if (i.status === 'error' && !awayFromComputer(i)) toast({ level: 'warn', text: t('integrations.savedWithError') })
+    if (i.unconfirmed) toast({ level: 'info', text: t('integrations.savedUnconfirmed') })
+    else if (i.status === 'error' && !awayFromComputer(i)) toast({ level: 'warn', text: t('integrations.savedWithError') })
     else if (i.status === 'needs_auth') toast({ level: 'info', text: t('integrations.savedNeedsSignIn') })
     else toast({ level: 'success', text: created ? t('integrations.connected') : t('common.saved') })
   }
