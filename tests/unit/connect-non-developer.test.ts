@@ -162,6 +162,15 @@ describe('the chat card', () => {
     expect(h.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE name = 'Site'").get()).toEqual({ n: 0 })
   })
 
+  test('no AI entrance after reading the site: the AI is pointed at the same-site links it already saw (nothing fetched)', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    // a page of the site read earlier in this chat carried these links (url-gate rememberUrls 'fetched')
+    for (const u of ['https://site.example.com/docs', 'https://site.example.com/', 'https://other.test/x']) h.ctx.db.query("INSERT INTO chat_seen_urls (chat_id, url, source) VALUES (?, ?, 'fetched')").run(chat.id, u)
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: `우리는 site.example.com 써\n${fake({ tool: 'connect_service', args: { name: 'Site', url: 'https://site.example.com/' }, sayResult: true })}`, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('(the links of its pages read in this chat: https://site.example.com/docs)')
+  })
+
   test('a sign-in the AI guessed where the service takes only a key: the card asks for the key; a key page on another site is dropped and said', async () => {
     // (the connection the first card made is removed, so this is a new one)
     h.ctx.db.query("DELETE FROM integrations WHERE name = 'AI PM'").run()
