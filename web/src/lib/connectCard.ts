@@ -26,12 +26,14 @@ export function connectCase(r: ConnectServiceRequest): ConnectCase {
 /** The words of a service's name that can name its site: letters and digits, 3+ characters, in lower case. */
 const nameWords = (name: string) => (name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => [...w].length >= 3)
 
-/** Whether the address is not on the service's own site: no word of its name is in the host ("GitHub" at
- * github-mcp.evil.example is on it, at mcp.example.org it is not). The AI chose both, so the card asks the person to
+/** Whether the address is not on the service's own site: no word of its name, nor the name joined, is in the host
+ * ("GitHub" at github-mcp.evil.example is on it, at mcp.example.org it is not; "AI PM" at aipm.example is on it). The AI chose both, so the card asks the person to
  * check the address; a nudge, not a proof (a name with no such word always gets it). */
 export function hostOffName(name: string, host: string): boolean {
   const h = host.toLowerCase()
-  return !nameWords(name).some((w) => h.includes(w))
+  // a name of short words is also read joined ("AI PM" at aipm.example: its words are too short alone)
+  const joined = (name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join('')
+  return !nameWords(name).some((w) => h.includes(w)) && !([...joined].length >= 3 && h.includes(joined))
 }
 
 /**
@@ -71,7 +73,8 @@ export function notOfficialOf(r: ConnectServiceRequest, trust: CardTrust): { nam
 }
 
 /** a personal connection sends no access; a team one says who may use it */
-const accessOf = (r: ConnectServiceRequest, access: ConnectAccess) => (r.scope === 'team' ? { access } : {})
+/** who may use it: a new team connection only (a reconnect of a team connection keeps who may use it as it is) */
+const accessOf = (r: ConnectServiceRequest, access: ConnectAccess) => (r.scope === 'team' && !r.reconnect ? { access } : {})
 
 /** Add the connection with the key the person pasted: sealed here first, then posted with the card's id. */
 export async function connectWithKey(r: ConnectServiceRequest, key: string, access: ConnectAccess): Promise<TurnConnectResult | null> {

@@ -260,6 +260,9 @@ describe('what the card shows', () => {
     // only words of 3+ characters count
     expect(hostOffName('X', 'api.x.com')).toBe(true)
     expect(hostOffName('My AI', 'my.ai.example')).toBe(true)
+    // a name of short words read joined: "AI PM" is on aipm.example.dev (a real case: the caution was wrong there)
+    expect(hostOffName('AI PM', 'aipm.example.dev')).toBe(false)
+    expect(hostOffName('AI PM', 'mcp.example.org')).toBe(true)
     for (const locale of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
       setLocale(locale)
       // on a team template's card (an unknown service's card has its own warning box instead: one warning, not two)

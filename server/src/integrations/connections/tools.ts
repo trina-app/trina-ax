@@ -31,7 +31,7 @@ import { askConfirm, carriesAddress, opaqueParts } from '../../tools/url-gate'
 import { parse as parseHost } from 'tldts'
 import { MAX_BODY, type NetResponse } from './net'
 import { CallError, integrationsOf } from './service'
-import { accountKey, bareUrl, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
+import { accountKey, bareUrl, isAdmin, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
 import { getTeamSettings } from '../../admin/settings'
 import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
@@ -1900,6 +1900,14 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
       const sh = b.shared
       const guestHere = !!sh?.guestHere()
       const all = integrationsOf(ctx).usable(b.userId)
+      /** the asker is an owner or admin now: a team connection that does not work is theirs to fix on a card */
+      const adminHere = isAdmin((ctx.db.query('SELECT role FROM users WHERE id = ?').get(b.userId) as { role: Parameters<typeof isAdmin>[0] } | null)?.role ?? 'member')
+      /** who added a team connection, so the AI never guesses (a name, never an e-mail) */
+      const addedBy = (row: Row) => {
+        if (row.scope !== 'team' || !row.created_by || row.google_app) return ''
+        const n = (ctx.db.query('SELECT name FROM users WHERE id = ?').get(row.created_by) as { name: string | null } | null)?.name
+        return n ? `, added by ${n.replace(/["<>\u0000-\u001f\u2028\u2029]/g, ' ').slice(0, 60)}` : ''
+      }
       const rows = guestHere ? all.filter((r) => r.scope !== 'team') : all
       /** a shared chat: the one notice before this person's first use of a connection here (chat/turn.ts
        * confirmSharedConnection, docs/decisions/20261123-shared-connector-warning-once.md) */
@@ -1926,7 +1934,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
           if (row.template_id) lines.push(`- ${row.name} (team template, the user's own key${row.status === 'needs_auth' ? ' stopped working' : ' is not connected yet'}): when they ask for ${row.name}, call connect_service with template "${row.template_id}" and name "${row.name}" so they can connect their own key (not in a scheduled run)`)
           // the person's own connection: they sign in again (or give a new key) on a card in the chat (QA TC-127)
           else if (row.scope === 'personal' && !row.google_app) lines.push(`- ${row.name} (personal connection): not usable now, it needs ${row.auth === 'oauth' ? 'a new sign-in' : 'its key'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${row.auth === 'oauth' ? 'sign in again' : 'give the key'} on a card in this chat (not in a scheduled run)`)
-          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}): not usable now, it needs ${row.auth === 'oauth' ? 'a new sign-in' : 'its key'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
+          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${row.auth === 'oauth' ? 'a new sign-in' : 'its key'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
           continue
         }
         // an app on the person's computer (local.ts): only in a turn sent from the person's own desktop window, connected
@@ -1947,7 +1955,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
           // its quick check got no clear answer (store.ts unconfirmedRow): the AI's first real call confirms it, and the
           // status follows that call (docs/decisions/20261129-connector-honest-status.md)
           const unsure = unconfirmedRow(row) ? `; its key is saved but not confirmed yet (the quick check got ${row.last_error}, which says nothing about the key): when you use it, start with one harmless read call (a who-am-I, profile or small list endpoint from its notes or documentation), and never tell the user it does not work unless a real call is refused with 401 or 403` : ''
-          lines.push(`- ${row.name} (${who} connection, HTTP API): api_request with connection "${key}"${unsure}${sharedNote(row)}`)
+          lines.push(`- ${row.name} (${who} connection${addedBy(row)}, HTTP API): api_request with connection "${key}"${unsure}${sharedNote(row)}`)
           continue
         }
         const saved = savedTools(ctx.db, row)
@@ -1982,7 +1990,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
             // a list saved before every tool was kept: checking the connection again gets the rest
             : ` (the service offers ${offered.total} tools; ${saved.length} were saved when the connection was last checked; if the user needs one that is not here, say so: whoever manages the connection can check it again in its settings)`
         const offNote = skipped ? ` (${skipped} more turned off by whoever manages this connection; do not try to reach them another way)` : ''
-        const shared = sharedAccount(row) + (row.local_app ? ', an app on the user\'s own computer that the desktop app runs; only you use it, not a sub-agent' : '')
+        const shared = sharedAccount(row) + addedBy(row) + (row.local_app ? ', an app on the user\'s own computer that the desktop app runs; only you use it, not a sub-agent' : '')
         // no "MCP server" here: the AI repeated it to people ("Calendar MCP server", AI scenario CON-01.calendar,
         // 2026-11-17); the tool names say how to call them
         if (!entries.length && skipped && offered === null) lines.push(`- ${row.name} (${who} connection${shared}): every tool is turned off by whoever manages this connection (they can turn them on in its settings)`)

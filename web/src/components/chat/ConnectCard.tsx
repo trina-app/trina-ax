@@ -286,7 +286,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
         )}
         {r.reconnect && (
           <p className="text-muted [overflow-wrap:anywhere]" data-testid="connect-reconnect-note">
-            {t(kase === 'key' ? 'connect.reconnectKeyNote' : 'connect.reconnectNote', { name })}
+            {t(r.replaceKey && kase === 'key' ? 'connect.replaceKeyNote' : kase === 'key' ? 'connect.reconnectKeyNote' : 'connect.reconnectNote', { name })}
           </p>
         )}
         {/* an admin's template: the address and sign-in are the team's; the key or account is the person's own, used only in their chats */}
@@ -388,7 +388,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
           </>
         )}
 
-        {team && !signInId && (
+        {team && !signInId && !r.reconnect && (
           <fieldset>
             <legend className="mb-1.5 text-label font-medium text-ink">{t('connect.access')}</legend>
             <div className="flex flex-wrap gap-2">
