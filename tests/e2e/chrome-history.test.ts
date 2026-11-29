@@ -121,7 +121,7 @@ test('the Work profile\'s history: the pages that match, newest first, no bankin
   expect(said).not.toContain('Zx81kQ')
   expect(said).not.toContain('mybank')
   expect(said).not.toContain('Figma pricing')
-  expect(said).toMatch(/left out/)
+  expect(said).toContain('pages are never listed')
 })
 
 test('every page of today without words, and the step says what was searched', async () => {

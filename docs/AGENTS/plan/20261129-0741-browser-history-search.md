@@ -22,8 +22,8 @@ In:
   Filters in the extension: only http(s), never the team's addresses, account-security pages or banking/payment/crypto
   sites (`shared/src/sensitive-sites.ts`), secret-looking query values hidden. Incognito is never in Chrome's history.
 - Server: tool `search_browser_history` (query, when: today … last_month or from/to, profile, max_results,
-  recently_closed). Only in the person's own private chat, their own scheduled runs (no permission window there) and
-  their MCP apps with `mcp:browser`. Never in a shared or project chat, for a guest, Slack, a confidential, template or
+  recently_closed). Only in the person's own private chat and their MCP apps with `mcp:browser` (scheduled runs dropped
+  after the security review). Never in a shared or project chat, for a guest, Slack, a confidential, template or
   restricted run, or a sub-agent. Results go only into that turn; the step keeps the query, not the result.
 - Settings › Browser: one switch per profile "Let the AI search this profile's history" (default on). Off: the server
   refuses, and the extension drops Chrome's permission.

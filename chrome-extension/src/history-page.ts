@@ -44,12 +44,11 @@ async function start() {
   app.replaceChildren(
     el('h1', t('historyTitle')),
     el('p', t('historyBody')),
-    el('p', t('historyLeftOut'), 'note'),
-    el('p', t('historyChrome'), 'note'),
+    el('p', `${t('historyLeftOut')} ${t('historyChrome')}`, 'note'),
     actions,
-    el('p', t('historyLater'), 'note'),
   )
-  allow.focus()
+  // not Allow: someone typing in the browser when the window appears must not press it by Enter
+  no.focus()
 }
 
 void start()

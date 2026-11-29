@@ -22,6 +22,12 @@ describe('shownUrl', () => {
     expect(shownUrl('https://example.com/app#access_token=xyz&expires=3600', TEAM)).toBe('https://example.com/app')
     expect(shownUrl('https://example.com/search?q=%EA%B2%AC%EC%A0%81%EC%84%9C', TEAM)).toBe('https://example.com/search?q=%EA%B2%AC%EC%A0%81%EC%84%9C')
   })
+  test('a secret-looking path part or fragment is hidden too; office-network addresses never show', () => {
+    expect(shownUrl('https://example.com/reset/9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c/confirm', TEAM)).toBe('https://example.com/reset/…/confirm')
+    expect(shownUrl('https://mega.nz/file/AbC123#Q2x8h3Kd9sLm2Pq7Rt4Vw6Yz1Ab3Cd5', TEAM)).toBe('https://mega.nz/file/AbC123')
+    expect(shownUrl('https://example.com/docs/getting-started#install', TEAM)).toBe('https://example.com/docs/getting-started#install')
+    for (const u of ['http://192.168.0.10/admin', 'http://intranet.local/wiki']) expect(shownUrl(u, TEAM)).toBeNull()
+  })
 })
 
 describe('titles and words', () => {
@@ -56,7 +62,7 @@ describe('filterPages / filterClosed', () => {
       { lastModified: 100, tab: { url: 'https://a.com/old', title: 'Old quote' } },
       { lastModified: 2000, window: { tabs: [{ url: 'https://a.com/q', title: 'Quote 견적' }, { url: 'https://b.com', title: 'Other' }, { url: 'https://team.example.com/', title: 'Team' }] } },
     ]
-    const r = filterClosed(s, '견적', 1_000_000, undefined, TEAM, 10)
+    const r = filterClosed([...s, { lastModified: 3000, window: { incognito: true, tabs: [{ url: 'https://secret.example/견적', title: '견적 private' }] } }, { lastModified: 3000, tab: { url: 'https://p.example/견적', title: '견적 p', incognito: true } }], '견적', 1_000_000, undefined, TEAM, 10)
     expect(r.closed).toEqual([{ title: 'Quote 견적', url: 'https://a.com/q', closedAt: 2_000_000 }])
     expect(r.hidden).toBe(1)
   })

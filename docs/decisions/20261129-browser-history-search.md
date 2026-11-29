@@ -14,22 +14,28 @@
   a small extension window (history.html) that says what it is for and what is left out; its Allow button shows
   Chrome's own prompt: "Read and change your browsing history on all your signed-in devices" (ko: "로그인한 모든 기기의
   인터넷 사용 기록 조회 및 변경"); `sessions` adds no line. Closing the window or Don't allow is a no; the AI is told not to
-  ask again in that answer. A scheduled run never opens the window (nobody is there): it says how to allow it once in a
-  chat.
+  ask again in that answer (over MCP: not for 10 minutes in that profile). Ending the link (Disconnect, revoked) drops
+  the permission too: a later link, perhaps to another team, asks again.
 - **Rule, what it reads:** `chrome.history.search` with the words and the range (plus `getVisits` so a range that ends
   before now gives the newest visit inside it) and, when asked, `chrome.sessions.getRecentlyClosed` (this computer
-  only). Title, address, newest visit in the range, visit count; at most 100. Never: non-web addresses, the team's own
-  addresses, account-security and password pages (the extension's hard blocks), banking, payment and crypto sites
-  (`shared/src/sensitive-sites.ts`); secret-looking query values become "…", user names and fragments with values go.
-  The server checks the same again. Incognito never writes to Chrome's history.
+  only, never an incognito window's). Title, address, newest visit in the range, visit count; at most 100. Never:
+  non-web addresses, the team's own addresses, account-security and password pages (the extension's hard blocks),
+  banking, payment and crypto sites (`shared/src/sensitive-sites.ts`), office-network addresses; secret-looking query
+  values and path parts become "…", user names and fragments with values or tokens go. The server checks the
+  addresses again (web only, not the team's, not banking or payment). The AI is never told how many were left out (a
+  count would say which kind of page matched). Incognito never writes to Chrome's history.
 - **Rule, where:** the tool `search_browser_history` (query, when or from/to in the person's time zone, profile,
-  max_results, recently_closed) is offered only in the person's own private chat from their own window and their own
-  scheduled runs, while they have a linked profile; never a shared or project chat (its answer and its prompts reach
+  max_results, recently_closed) is offered only in the person's own private chat from their own window, while they
+  have a linked profile; never a scheduled run (nobody watches it, and a page or web result it read could ask it to
+  search and send on), a shared or project chat (its answer and its prompts reach
   other people: the shared-chat browser notice is not enough for something this personal), a guest, Slack, a
   confidential, template or restricted run, or a sub-agent. Over MCP with `mcp:browser` (the person is at their app;
   the window may open). Unnamed, it searches every open profile of the person, one at a time.
 - **Rule, nothing kept:** the result goes into that one tool answer. The step keeps the words searched, not the pages
-  (step notes drop a search tool's result); the audit line has the count only. It counts as tool output for auto memory.
+  (step notes drop a search tool's result); the audit line has the count only. The engine's own session of that chat
+  holds the tool answer like any other; when the chat is shared later, a turn there starts a fresh session (from the
+  chat's messages) instead of resuming one whose branch searched the history. It counts as outside content like a page
+  read (taint, read sources), so auto memory, the memory card and the save cards treat titles as text others wrote.
 - **Rule, the switch:** Settings › Browser has one switch per profile, "Find pages in this profile's history" (default
   on: Chrome's prompt is the first yes). Off: the server refuses without asking the extension, and the extension drops
   Chrome's permission at once (`history.access`, and `historyOff` in hello for a browser that was away).
@@ -42,6 +48,9 @@
   older one is "too old to search history"). Older extensions skip the new server frames.
 - **Why not ask at install:** a required `history` adds an install warning for everyone and disables the extension on
   update until people accept; most people never need it.
+- **MCP:** an existing `mcp:browser` connection gets the tool (the owner asked for it under the existing per-profile
+  rules); its results go to the person's own app and its model, as every browser tool's do. A separate consent scope
+  is left as an owner decision.
 - **Residual risk:** a page the AI reads can tell it to search the history and carry what it finds to a site. The
   profile's own site rules still limit where the AI can go, the address check stops long query strings, and banking
   and account pages are never in the results.

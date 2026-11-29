@@ -240,7 +240,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
       {/* the AI may search this profile's history (search_browser_history; an older server says nothing) */}
       {l.history !== undefined && (
         <div className="mt-2">
-          <SettingRow inline id={`chrome-history-${l.id}`} title={t('settings.chrome.history')} desc={t(l.history ? 'settings.chrome.historyOn' : 'settings.chrome.historyOff')}
+          <SettingRow inline id={`chrome-history-${l.id}`} title={t('settings.chrome.history')} desc={t('settings.chrome.historyDesc')}
             control={<Switch id={`chrome-history-${l.id}`} external describedBy={`chrome-history-${l.id}-desc`} checked={l.history} disabled={saving} label={t('settings.chrome.history')} onChange={(v) => void onPatch(l, { history: v })} testId="chrome-link-history" />} />
         </div>
       )}

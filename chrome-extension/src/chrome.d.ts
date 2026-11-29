@@ -61,7 +61,7 @@ declare namespace chrome {
 
   /** optional permission `sessions`: the tabs and windows closed recently (undefined until granted) */
   export namespace sessions {
-    interface Session { lastModified: number; tab?: { url?: string; title?: string }; window?: { tabs?: { url?: string; title?: string }[] } }
+    interface Session { lastModified: number; tab?: { url?: string; title?: string; incognito?: boolean }; window?: { incognito?: boolean; tabs?: { url?: string; title?: string; incognito?: boolean }[] } }
     function getRecentlyClosed(f?: { maxResults?: number }): Promise<Session[]>
   }
 

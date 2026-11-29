@@ -57,6 +57,8 @@ export const MCP_BROWSER_TOOLS = new Set<string>(BrowserToolName.options.filter(
 export const BROWSER_TOOL_NAMES = new Set<string>([...MCP_BROWSER_TOOLS, LIST_PROFILES, CONNECT_PROFILE, HISTORY_TOOL])
 /** a history search waits this long with the window that asks open (Codex's default tool timeout is 60 s), and without */
 export const MCP_HISTORY_WAIT = { ask: 50_000, quiet: 15_000 }
+/** after the person's no in a profile, an MCP app's search there does not ask again for this long */
+export const HISTORY_DENIED_MS = 10 * 60_000
 
 /** browser calls a person may have running at once (all their apps), and per minute */
 export const IN_FLIGHT_PER_PERSON = 8
@@ -147,6 +149,8 @@ export class RemoteBrowser {
   /** grant -> session key -> its state; at most SESSIONS_PER_GRANT per grant (the least recently used idle one goes) */
   private sessions = new Map<string, Map<string, Session>>()
   private inFlight = new Map<string, number>()
+  /** `${userId}\0${linkId}` -> until when a history search there does not ask again (the person said no) */
+  private historyDenied = new Map<string, number>()
   /** grant -> session key -> its client opens URL elicitations (said at initialize); SESSIONS_PER_GRANT per grant */
   private caps = new Map<string, Map<string, boolean>>()
   /** `mcp:` run id -> its grant: a Stop the extension reports pauses that connection */
@@ -277,12 +281,22 @@ export class RemoteBrowser {
    * may open in the profile (the person is at their app); the answer is this call's only. */
   private async history(o: Parameters<RemoteBrowser['call']>[0], userId: string, args: Record<string, unknown>): Promise<BrowserOut> {
     const db = this.ctx.db, rt = getChatRuntime(this.ctx)
+    // a profile where the person said no: not asked again for HISTORY_DENIED_MS (an app that keeps calling, or one a
+    // page talks into it, does not open the window again and again: security review)
+    const t = this.now()
+    for (const [k, until] of this.historyDenied) if (until <= t) this.historyDenied.delete(k)
+    const denied = new Set([...this.historyDenied.keys()].filter((k) => k.startsWith(`${userId}\0`)).map((k) => k.slice(userId.length + 1)))
+    const before = new Set(denied)
     const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: [], onlyListed: l.only_listed === 1 }))
     if (!ps.length) return text(`No browser profile is connected to ${APP} yet. Call ${CONNECT_PROFILE} first, then call this tool again.`, true)
     const r = await runHistorySearch({
       db, chrome: rt.chrome, userId, profiles: ps, tz: rt.timeZone, now: this.now(),
-      teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: MCP_HISTORY_WAIT, ...(o.signal ? { signal: o.signal } : {}),
+      teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: MCP_HISTORY_WAIT, ...(o.signal ? { signal: o.signal } : {}), denied,
     }, args)
+    for (const linkId of denied) if (!before.has(linkId)) {
+      if (this.historyDenied.size >= SESSIONS_MAX) this.historyDenied.delete(this.historyDenied.keys().next().value!)
+      this.historyDenied.set(`${userId}\0${linkId}`, t + HISTORY_DENIED_MS)
+    }
     // a connection that ended during the search gets nothing
     try { o.oauth.authenticate(o.token) } catch { return text('Access changed during the call. Please retry.', true) }
     audit(db, { actor: userId, action: 'remote_mcp.browser', target: o.grant.id, detail: { tool: HISTORY_TOOL, ok: !r.isError, found: r.hits.length } })

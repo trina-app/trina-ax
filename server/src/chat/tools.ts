@@ -327,8 +327,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // another of the person's browser profiles, linked through their open desktop app (chat/connect-browser-profile.ts):
   // their own chat from their own window only (not shared, guest, scheduled, Slack, confidential, restricted)
   if (!connectProfileOff(exec)) add(connectProfileTool(exec))
-  // the person's own browsing history in their linked profiles (chat/browser-history.ts): their own private chat and
-  // their own scheduled runs only (never a shared or project chat, a guest, Slack, confidential, restricted)
+  // the person's own browsing history in their linked profiles (chat/browser-history.ts): their own private chat only
+  // (never a scheduled run, a shared or project chat, a guest, Slack, confidential, restricted)
   if (!historyOff(exec)) add(historyTool(exec))
   // the folders the person's AI can see, each with its access, as a card under the answer (chat/my-folders.ts): the
   // same places as looking_at (never a shared chat, a guest, a scheduled, Slack, confidential, template or restricted run)

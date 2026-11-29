@@ -1150,7 +1150,14 @@ export class TurnExec {
     // a team file attached earlier on this branch that the person can no longer open: the stashed session still holds
     // its content and answered from it (security round 4). Start from the DB history, where it is blanked. Moves and
     // deletes reset the sessions of people who lose a file (FileService.dropSessionsOf); this covers any other way.
-    if (resume && this.branchLostAttachment(userMsg.parent_id)) {
+    // a chat shared now whose branch searched the person's browsing history while it was private: the stashed session
+    // holds those results, and the people here would get answers from them (security review of
+    // docs/decisions/20261129-browser-history-search.md). A fresh session from the history, which has none of them
+    if (resume && this.shared && this.branchSearchedHistory(userMsg.parent_id)) {
+      resume = false
+      ownSince = null
+      held = []
+    } else if (resume && this.branchLostAttachment(userMsg.parent_id)) {
       resume = false
       fs.rmSync(rt.sessionStash(spec.chatId, sid), { force: true })
       ownSince = null
@@ -3450,8 +3457,10 @@ export class TurnExec {
     const chatFiles = ['read', 'list', 'glob', 'grep'].includes(tool) && parsePlace(tool === 'read' ? named.file_path : named.path)?.kind === 'chatFiles'
     this.noteOthersTool(chatFiles ? 'chat_file' : tool)
     // what the in-app browser showed (pages the person is signed in to) counts as seen by this person only (tab 7)
-    if (BROWSER_TOOL_NAMES.has(tool)) addSources(this.rt.db, this.spec.chatId, [{ type: 'user', id: this.spec.userId, via: 'browser' }])
-    if (tool === 'WebSearch' || tool === 'web_search' || tool === 'web_fetch' || BROWSER_TOOL_NAMES.has(tool)) return this.taint()
+    // ...and so does the person's own browsing history (search_browser_history: its titles are text sites wrote)
+    const history = tool === 'search_browser_history'
+    if (BROWSER_TOOL_NAMES.has(tool) || history) addSources(this.rt.db, this.spec.chatId, [{ type: 'user', id: this.spec.userId, via: 'browser' }])
+    if (tool === 'WebSearch' || tool === 'web_search' || tool === 'web_fetch' || BROWSER_TOOL_NAMES.has(tool) || history) return this.taint()
     if (['read', 'grep', 'glob', 'list'].includes(tool)) {
       const a = (input ?? {}) as Record<string, unknown>
       const p = String(a.file_path ?? a.path ?? '')
@@ -5225,6 +5234,11 @@ export class TurnExec {
   }
 
   // ---------------- attachments ----------------
+  /** an answer on the branch called search_browser_history (its results live only in the engine session) */
+  private branchSearchedHistory(leafId: string | null): boolean {
+    return this.rt.store.pathTo(leafId).some((m) => m.role === 'assistant' && typeof m.steps === 'string' && m.steps.includes('"search_browser_history"'))
+  }
+
   /** a team-file attachment of an earlier message on the branch is no longer available to the person */
   private branchLostAttachment(leafId: string | null): boolean {
     const store = this.rt.store

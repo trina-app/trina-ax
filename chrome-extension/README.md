@@ -70,8 +70,8 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   message works at once. Disconnect closes every task's window. The chat's Stop cancels the call from the server.
 - **History.** `history` and `sessions` are optional permissions (no install warning). The AI's
   `search_browser_history` sends `history.search` (only to a version whose auth frame said `features: ['history']`);
-  the first one opens `history.html`, whose Allow shows Chrome's prompt; a scheduled run's search answers `needed`
-  instead. Pages go back as title, address, last visit and visit count, without the team's, account, banking and
+  the first one opens `history.html`, whose Allow shows Chrome's prompt (Don't allow is focused); a search with
+  `ask: false` answers `needed` instead. Ending the link drops the permission. Pages go back as title, address, last visit and visit count, without the team's, account, banking and
   payment pages and with secret-looking query values removed (`src/history-filter.ts`, unit-tested). Settings ›
   Browser's switch off (`history.access`, `historyOff` in hello) drops the permission. Design:
   [docs/decisions/20261129-browser-history-search.md](../docs/decisions/20261129-browser-history-search.md).

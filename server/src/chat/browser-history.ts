@@ -1,9 +1,8 @@
 // search_browser_history for Trina's own AI (docs/decisions/20261129-browser-history-search.md; the search itself:
 // chrome/history.ts). The person's own browsing history in their linked browser profiles, so only where nobody else
-// reads the answer: the person's own private chat from their own window, and their own scheduled runs (there the
-// extension never opens its window that asks: a profile not allowed yet says how to allow it). Never a shared or
-// project chat (its answer and its prompts reach other people), a guest, Slack, a confidential, template or restricted
-// run, nor a sub-agent. What it finds goes into this one tool answer; the step keeps the words searched, never the pages
+// reads the answer: the person's own private chat from their own window. Never a scheduled run (nobody watches it), a
+// shared or project chat (its answer and its prompts reach other people), a guest, Slack, a confidential, template or
+// restricted run, nor a sub-agent. What it finds goes into this one tool answer; the step keeps the words searched, never the pages
 // (chat/step-record.ts drops a search tool's result).
 import { FILE_STEP_VERB } from '@mycel/shared'
 import { isGuestUser } from '../credentials/guest-ai'
@@ -27,7 +26,10 @@ export function historyOff(exec: Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'rest
   if (exec.shared) return 'a shared chat'
   if (exec.restricted || exec.templateRun) return 'restricted'
   if (exec.spec.clientKind === 'slack') return 'slack'
-  if (exec.spec.clientKind !== 'web' && exec.spec.clientKind !== 'desktop' && exec.spec.clientKind !== 'schedule') return 'not from the app'
+  // never a scheduled run: nobody watches it, and a page or web result it read could ask it to search and send on
+  // (security review)
+  if (exec.spec.clientKind === 'schedule') return 'schedule'
+  if (exec.spec.clientKind !== 'web' && exec.spec.clientKind !== 'desktop') return 'not from the app'
   if (isGuestUser(exec.rt.db, exec.spec.userId)) return 'a guest'
   if (confidentialChat(exec.rt.db, exec.spec.chatId)) return 'confidential'
   // only the person's own linked profiles (turn.ts sets them up; never another member's)
@@ -55,7 +57,7 @@ export function historyTool(exec: TurnExec): Tool {
       let before: string | null = null
       const r = await runHistorySearch({
         db: rt.db, chrome: rt.chrome, userId: spec.userId, profiles: exec.chromeProfiles, tz: exec.shownZone, now: Date.now(),
-        teamHosts: teamHosts(rt.ctx), ask: spec.clientKind !== 'schedule', timeoutMs: HISTORY_WAIT, signal: exec.abort.signal,
+        teamHosts: teamHosts(rt.ctx), ask: true, timeoutMs: HISTORY_WAIT, signal: exec.abort.signal,
         denied: exec.historyDenied,
         // the step says where to look while the window that asks is open
         asking: (profile) => exec.patchToolStep(HISTORY_TOOL, (st) => { before ??= st.label; return { label: `${before} · ${tr('historyAsking', spec.locale, { profile: exec.redact(profile) })}`.slice(0, 500) } }),

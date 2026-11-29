@@ -107,7 +107,7 @@ export async function searchHistory(f: ChromeHistorySearch, teamHosts: readonly 
 async function visitsInRange(pages: chrome.history.HistoryItem[], start: number, end: number | undefined): Promise<RawPage[]> {
   if (end === undefined) return pages
   const out: RawPage[] = []
-  for (const p of pages.slice(0, 400)) {
+  for (const p of pages.slice(0, 100)) {
     if ((p.lastVisitTime ?? 0) <= end || !p.url) { out.push(p); continue }
     const visits = await chrome.history.getVisits({ url: p.url }).catch(() => [])
     const inside = visits.map((v) => v.visitTime ?? 0).filter((t) => t >= start && t <= end)

@@ -59,7 +59,6 @@ const en = {
   historyChrome: "Chrome asks once more. Its wording says \"read and change\", but {app} only reads and never deletes anything.",
   historyAllow: "Allow",
   historyNo: "Don't allow",
-  historyLater: "You can turn this off any time in Settings › Browser.",
   historyAllowed: "Allowed. This window closes by itself.",
   historyRefused: "Not allowed. This window closes by itself.",
 } as const
@@ -114,13 +113,12 @@ const ko: Record<MessageKey, string> = {
   rename: '이름 바꾸기',
   save: '저장',
   renameOffline: '연결이 끊겨 있어 이름을 바꾸지 못했어요. 다시 해 주세요.',
-  historyTitle: "이 프로필의 방문 기록에서 찾아볼까요?",
-  historyBody: "{app} AI에게 전에 본 페이지를 찾아 달라고 하셨어요. 이 브라우저 프로필의 방문 기록에서 찾고, 찾은 내용은 이번 요청에만 써요.",
+  historyTitle: "AI가 이 프로필의 방문 기록을 찾아봐도 될까요?",
+  historyBody: "방금 요청하신 대로 AI가 이 브라우저 프로필의 방문 기록에서 전에 본 페이지를 찾아요. 찾은 내용은 이번 요청에만 써요.",
   historyLeftOut: "은행, 결제, 계정 보안 페이지는 빼고 찾아요. 시크릿 창은 방문 기록에 남지 않아요.",
-  historyChrome: "허용하면 Chrome이 한 번 더 물어봐요. Chrome 문구에는 \"조회 및 변경\"이라고 나오지만, {app}는 읽기만 하고 아무것도 지우지 않아요.",
+  historyChrome: "허용하면 Chrome이 한 번 더 물어봐요. Chrome에는 \"조회 및 변경\"이라고 나오지만, 실제로는 읽기만 하고 아무것도 지우지 않아요.",
   historyAllow: "허용",
   historyNo: "허용 안 함",
-  historyLater: "설정 › 브라우저에서 언제든 끌 수 있어요.",
   historyAllowed: "허용했어요. 이 창은 곧 닫혀요.",
   historyRefused: "허용하지 않았어요. 이 창은 곧 닫혀요.",
 }
@@ -179,7 +177,6 @@ const ja: Record<MessageKey, string> = {
   historyChrome: "このあと Chrome がもう一度確認します。Chrome の表示は「閲覧と変更」ですが、{app} は読むだけで、何も削除しません。",
   historyAllow: "許可",
   historyNo: "許可しない",
-  historyLater: "あとから［設定］›［ブラウザー］でいつでもオフにできます。",
   historyAllowed: "許可しました。このウィンドウは自動で閉じます。",
   historyRefused: "許可しませんでした。このウィンドウは自動で閉じます。",
 }
@@ -238,7 +235,6 @@ const zh_CN: Record<MessageKey, string> = {
   historyChrome: "允许后 Chrome 还会再问一次。Chrome 的提示写着“读取和更改”，但 {app} 只读取，不会删除任何内容。",
   historyAllow: "允许",
   historyNo: "不允许",
-  historyLater: "之后可随时在“设置 › 浏览器”中关闭。",
   historyAllowed: "已允许。此窗口会自动关闭。",
   historyRefused: "未允许。此窗口会自动关闭。",
 }
@@ -297,7 +293,6 @@ const es: Record<MessageKey, string> = {
   historyChrome: "Chrome preguntará una vez más. Su texto dice «leer y cambiar», pero {app} solo lee y nunca borra nada.",
   historyAllow: "Permitir",
   historyNo: "No permitir",
-  historyLater: "Puede desactivarlo cuando quiera en Configuración › Navegador.",
   historyAllowed: "Permitido. Esta ventana se cierra sola.",
   historyRefused: "No permitido. Esta ventana se cierra sola.",
 }
@@ -356,7 +351,6 @@ const id: Record<MessageKey, string> = {
   historyChrome: "Chrome akan bertanya sekali lagi. Kata-katanya \"membaca dan mengubah\", tetapi {app} hanya membaca dan tidak pernah menghapus apa pun.",
   historyAllow: "Izinkan",
   historyNo: "Jangan izinkan",
-  historyLater: "Anda bisa mematikannya kapan saja di Pengaturan › Browser.",
   historyAllowed: "Diizinkan. Jendela ini akan tertutup sendiri.",
   historyRefused: "Tidak diizinkan. Jendela ini akan tertutup sendiri.",
 }
