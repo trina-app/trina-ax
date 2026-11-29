@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useNavigate, useParams } from 'react-router-dom'
 import { SLACK, type DriveAdminStatus, type GoogleAppAdminStatus, type GoogleAppId, type GoogleAppView, type GoogleOwnAppStatus, type Group, type Integration, type IntegrationRequest, type IntegrationTemplate, type RequestableService, type SlackAdmin, type User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
+import { connectionIconUrl } from '../../lib/connectionLogo'
 import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector } from '../../lib/connectors'
 import { connectionRowStatus, covers, isEmptyAccess, NOBODY, type RequestForm } from '../../lib/integrations'
 import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
@@ -267,7 +268,7 @@ export default function AdminIntegrations() {
             ...list.filter((i) => matchesQuery(i, query)).map((i) => {
               const c = connectorFor(i.url)
               return { name: i.name, row: (
-                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : undefined} name={i.name} note={accessWarning(i)} testId="team-connection"
+                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : connectionIconUrl(i)} name={i.name} note={accessWarning(i)} testId="team-connection"
                   status={connectionRowStatus(i)}
                   onOpen={() => setOpen({ kind: 'team', id: i.id })} />
               ) }
