@@ -769,6 +769,9 @@ async function settingsFor(ctx: AppContext, c: SrtConfig, space: Space, runId: s
 /** an office Mac's document kit, for the runs of this server (null on every other install, and in the tests' fake
  * systems unless they say darwin) */
 const runKit = () => (runPlatform() === 'darwin' && documentsOnlyServer() ? docKit() : null)
+/** the runs of this server have an office Mac's document kit (its Python with BOX_PYTHON_LIBS: doc-kit.sh checks each
+ * one imports before the kit is used) */
+export const runHasKit = () => runKit() !== null
 
 async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pid: number; exited: Promise<{ code: number | null; signal: string | null }>; hash: string; net: NetSnapshot }> {
   const p = prepare(c, s.space, s.runId, ctx.files.fx.root)
