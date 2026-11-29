@@ -407,7 +407,8 @@ Chrome would, and asks the person to sign in there. Without a browser she asks t
 | Desktop app | its own browser (profile `app`), plus any Chrome profile the person linked ("Trina in Chrome", #783) |
 | Web (self-hosted or hosted team) | a Chrome profile the person linked, while it is online |
 | The person's own scheduled run | their linked profiles (but no card can be finished there: no lookup, as today) |
-| Phone, guest, shared chat with a guest, restricted or confidential chat | none |
+| A member's shared chat | the same, behind the existing one-time shared notice |
+| Phone, guest, restricted or confidential chat | none |
 
 No browser in this turn (none linked, or offline, or a surface above with none): fall back to asking the person, in
 plain words, for the address the service gives for connecting AI tools (from its settings or its team), and mention in
@@ -453,3 +454,19 @@ one line that linking their Chrome lets Trina look for it next time (Settings �
 
 **6. Size:** about 40 lines of product code (words and one switch), 60 lines of tests, 40 lines of mock changes, about
 150 in all; `siteLinksSeen` and its test go (−25).
+
+**Review of the addendum (approved with changes), folded in:**
+- Sign-in in Chrome: Trina's Chrome window opens unfocused and Google/Microsoft sign-in pages are never opened for the
+  AI, so in a linked Chrome the ask is "{서비스}를 크롬에서 열어 로그인해 주세요" (the person's own tab shares the profile's
+  sign-in); in the desktop app's own browser the person signs in in place.
+- Ask for a sign-in only when a sign-in page actually shows (being signed in already is the usual case).
+- The limits are prompt rules, the same floor as Claude in Chrome: in a person's private chat there are no change cards
+  and Allow all sites removes the site card, so nothing claims a card enforces them. No new server limits.
+- Surface table: members' shared chats do get the browser, behind the existing one-time shared notice; only guests,
+  phones and restricted or confidential chats get none.
+- A found address that holds a key (`?token=…`, shown as [hidden key]) is never passed: connect_service gets the
+  address without it and the person pastes the key on the card. A typed "로그인했어요" counts as well as the card.
+- The help-link step (`siteLinksSeen`) comes out.
+- Measurement adds: a linked Chrome profile already signed in (Trina in Chrome path); the harness signs in as the person;
+  zero browser calls typing into email or password fields is asserted and counted; one held-out site (English UI,
+  different menu words, the address on a help page, not in settings). Budget about 220 lines with the harness.

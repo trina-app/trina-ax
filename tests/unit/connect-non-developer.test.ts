@@ -16,7 +16,7 @@ import { sealSecret } from '../../web/src/lib/seal'
 import { credentialsOf } from '../../server/src/credentials/store'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { checkEntrance } from '../../server/src/integrations/connections/entrance'
-import { keyPageFor } from '../../server/src/chat/connect-service'
+import { keyPageFor, noEntrance } from '../../server/src/chat/connect-service'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
 import { reasonText, TEXT } from '../../server/src/integrations/connections/text'
 import { typedHosts } from '../../server/src/tools/url-gate'
@@ -156,20 +156,13 @@ describe('the chat card', () => {
     const r = await send('site.example.com', { tool: 'connect_service', args: { name: 'Site', url: 'https://site.example.com/' }, sayResult: true })
     const m = await doneOf(r.assistantMessage.id)
     expect(m.content).toContain('No AI connection answered at https://site.example.com/')
-    expect(m.content).toContain('without the words MCP, API or endpoint')
-    expect(m.content).toContain('Do not ask the person for an address')
+    // no browser in this test's turns: ask the person in plain words, never "MCP" or "login type"
+    expect(m.content).toContain('There is no browser in this chat')
+    expect(m.content).toContain('without the words MCP, API, endpoint or login type')
     expect(published.some((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === r.turnId)).toBe(false)
     expect(h.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE name = 'Site'").get()).toEqual({ n: 0 })
   })
 
-  test('no AI entrance after reading the site: the AI is pointed at the same-site links it already saw (nothing fetched)', async () => {
-    const chat = await h.api('alice').call(API.createChat, { body: {} })
-    // a page of the site read earlier in this chat carried these links (url-gate rememberUrls 'fetched')
-    for (const u of ['https://site.example.com/docs', 'https://site.example.com/', 'https://other.test/x']) h.ctx.db.query("INSERT INTO chat_seen_urls (chat_id, url, source) VALUES (?, ?, 'fetched')").run(chat.id, u)
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: `우리는 site.example.com 써\n${fake({ tool: 'connect_service', args: { name: 'Site', url: 'https://site.example.com/' }, sayResult: true })}`, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
-    const m = await doneOf(r.assistantMessage.id)
-    expect(m.content).toContain('(the links of its pages read in this chat: https://site.example.com/docs)')
-  })
 
   test('a sign-in the AI guessed where the service takes only a key: the card asks for the key; a key page on another site is dropped and said', async () => {
     // (the connection the first card made is removed, so this is a new one)
@@ -216,6 +209,27 @@ describe('disconnecting from the chat, and the AI\'s rule', () => {
       }
     } finally { await A.close() }
     // the rule: the website, never path guessing with web_fetch, the key page, lastProblem
-    for (const w of ['follow the links you see there', 'Never make up addresses to try', 'pass it as keyPage', 'Say what its lastProblem says', 'Never ask the person for an MCP address']) expect(CONNECT_RULE).toContain(w)
+    for (const w of ['give connect_service that address', 'Never make up addresses to try', 'pass it as keyPage', 'Say what its lastProblem says', 'Never use the words MCP, API, endpoint or login type with the person']) expect(CONNECT_RULE).toContain(w)
+    expect(CONNECT_RULE).not.toContain('follow the links you see there')
+  })
+})
+
+describe('no AI entrance: look in the person\'s browser, else ask (the words for the AI)', () => {
+  const url = 'https://aipm.example.com/'
+  test('with the desktop app\'s own browser: sign in there, only when a sign-in page shows; read only; no key passed on', () => {
+    const t = noEntrance(url, { any: true, app: true, chrome: false })
+    for (const w of ['only on aipm.example.com', 'only then; being signed in already is usual', "in this app's own browser (profile app) ask them to sign in right there", 'Never type into an email, password or code field', 'about 6 pages at most', 'never create a key, save a setting', '[hidden key]', 'call connect_service with that address (and keyPage)', 'Not found: say in one line what you looked at']) expect(t).toContain(w)
+    expect(t).not.toContain('own Chrome window')
+  })
+  test('with a linked Chrome: the person opens the site in their own Chrome and signs in', () => {
+    const t = noEntrance(url, { any: true, app: false, chrome: true })
+    expect(t).toContain('open aipm.example.com in their own Chrome window and sign in')
+    expect(t).not.toContain('profile app')
+  })
+  test('no browser: ask for the address in plain words, and say that linking Chrome lets Trina look next time', () => {
+    const t = noEntrance(url, { any: false, app: false, chrome: false })
+    expect(t).toContain('There is no browser in this chat')
+    expect(t).toContain('linking their Chrome (Settings › Browser)')
+    expect(t).not.toContain('browser tools')
   })
 })

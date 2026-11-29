@@ -208,8 +208,21 @@ const fromTemplate = (db: Database, templateId: string, userId: string) => db.qu
 /** a template for this person, connected and working: nothing to connect */
 const templateDone = (r: Row | null) => !!r && !!r.secret_enc && r.status === 'connected'
 
-/** What the AI is told when the one address it gave has no AI entrance (checkEntrance 'none'): no card, no question. */
-const noEntrance = (url: string, links: string[]) => `No AI connection answered at ${url}, so no card was shown. Before you tell the person anything, open the service's help or docs pages with web_fetch if you have not yet${links.length ? ` (the links of its pages read in this chat: ${links.join(', ')})` : ': the help, docs or developer links on its pages (a login page usually has one)'}, and look there for the address it names for connecting AI tools or apps (an MCP address) or an API with a key (kind http); if you find one, call connect_service with it. Only if those pages name none, tell the person in one or two sentences, without the words MCP, API or endpoint, that this service cannot be connected to Trina yet because it has no entrance for AI tools, and that its team can be asked whether it plans one. Do not ask the person for an address.`
+/** What the AI is told when the one address it gave has no AI entrance (checkEntrance 'none'): no card. With a browser in
+ * this turn it looks for the connect address on the site the person named, as Claude in Chrome would; without one it asks
+ * the person for the address in plain words (docs/decisions/20261129-connect-for-non-developers.md). The limits are rules
+ * for the AI (the browser rules' floor): no server limit is added. */
+export function noEntrance(url: string, browser: { any: boolean; app: boolean; chrome: boolean }): string {
+  const site = (() => { try { return new URL(url).host } catch { return url } })()
+  const head = `No AI connection answered at ${url}, so no card was shown.`
+  const ask = 'ask the person, in plain words and without the words MCP, API, endpoint or login type, for the address the service gives for connecting AI tools (in its settings, or from its team); if they have none, say this service cannot be connected to Trina yet. Do not ask anything else technical.'
+  if (!browser.any) return `${head} There is no browser in this chat, so ${ask} Add one line that linking their Chrome (Settings › Browser) lets you look for it yourself next time.`
+  const signIn = [
+    browser.app ? `in this app's own browser (profile app) ask them to sign in right there` : '',
+    browser.chrome ? `in their linked Chrome ask them in one line to open ${site} in their own Chrome window and sign in (it shares the sign-in with the tabs you use)` : '',
+  ].filter(Boolean).join('; ')
+  return `${head} Look for the connect address yourself in the person's browser, only on ${site}: open it with your browser tools. If it shows a sign-in page (only then; being signed in already is usual): ${signIn}, then wait until they say they did (a card with one choice, or their own reply). Never type into an email, password or code field. Then follow ${site}'s own menus (settings, integrations, API, developer, help) for an address for connecting AI tools or the page where a key is made, about 6 pages at most. Read and navigate only: never create a key, save a setting, invite anyone or pay. Never read, copy or say a key; an address that holds one (shown as [hidden key]) is never passed on: call connect_service with the address without it and auth bearer, so the person pastes the key on the card. Found: call connect_service with that address (and keyPage). Not found: say in one line what you looked at, then ${ask}`
+}
 
 /** Before the card, the one address the AI gave is asked how it connects (entrance.ts), never other paths. That address
  * is contacted only where the url-gate opens it with no card (the person typed it, allowed it or its site, Allow all
@@ -221,16 +234,6 @@ async function entranceAt(exec: TurnExec, url: string): Promise<{ found: Entranc
   if (obviouslyPrivate(url)) return { refused: 'That address names this computer or a private or office network, which connections may not use. Use the service\'s public https address from its documentation.' }
   try { await gateUrl(rt.db, spec.chatId, url, turnPerson(exec), { egressKnown: egressOf(rt.ctx).known, turnId: spec.turnId, userId: spec.userId }) } catch (e) { return { refused: `The service was not asked how it connects: ${e instanceof Error ? e.message : 'the address was not allowed'}.` } }
   return { found: await checkEntrance(url, integrationsOf(rt.ctx).net) }
-}
-
-/** Links on the same site that pages read in this chat carried (url-gate rememberUrls 'fetched'): named to the AI after a
- * failed address check, so it opens the site's help page rather than giving up (measured: it stopped at the login page
- * with its 도움말 link unread). Nothing is fetched here. */
-function siteLinksSeen(exec: TurnExec, url: string): string[] {
-  const site = siteOf(url)
-  if (!site || !exec.spec.chatId) return []
-  const rows = exec.rt.db.query("SELECT url FROM chat_seen_urls WHERE chat_id = ? AND source = 'fetched' LIMIT 500").all(exec.spec.chatId) as { url: string }[]
-  return rows.map((r) => r.url).filter((u) => u !== url && siteOf(u) === site && new URL(u).pathname.length > 1).slice(0, 8)
 }
 
 /** A key page the card may link: https on the service's own site (the same registrable domain as its address), no user
@@ -359,7 +362,7 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
       const asked = await entranceAt(exec, url)
       if ('refused' in asked) return early(asked.refused, 'not checked')
       const found = asked.found
-      if (found === 'none') return early(noEntrance(url, siteLinksSeen(exec, url)), 'no AI entrance')
+      if (found === 'none') return early(noEntrance(url, { any: exec.browser, app: !!exec.appWindow, chrome: exec.chromeProfiles.some((p) => !p.app && p.online) }), 'no AI entrance')
       kind = 'mcp'
       auth = found === 'open' ? 'none' : found === 'sign_in' ? 'oauth' : auth === 'header' ? 'header' : 'bearer'
     }
