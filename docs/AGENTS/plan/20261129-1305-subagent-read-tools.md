@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 13:05
 - Branch: `fix/subagent-read-rooms-files`
-- Status: in progress
+- Status: done
 - Where: Trina-ax core, `server/src/chat/`. Why: the sub-agent tool lists live there (see docs/REPOSITORY-RULES.md)
 - Version impact: patch. Sub-agents get read tools the main AI already has; no new UI, setting, migration or API.
 
@@ -62,4 +62,7 @@ b-project-room-ai, b-shared-chat-everything, limits-audit2-small; tests/security
 
 ## Result
 
-Filled in at the end.
+Built as planned. Also: the Explore description names the rooms only when the turn has them; PARENT_ONLY_WORDS calls
+save_room_file "saving room files to the team folder"; docs/ASKS.md `share.read` says a sub-agent's call raises it too.
+A sub-agent's room step keeps its input label (the verb alone for a bare room id). Tests: area units and shared-chat /
+file-share security tests 515 pass; typecheck and check:prepush OK. PR: see the branch's pull request into dev.
