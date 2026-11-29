@@ -38,16 +38,7 @@
       "Effect": "Allow",
       "Resource": "*",
       "Action": [
-        "lightsail:GetBlueprints",
-        "lightsail:GetBundles",
-        "lightsail:GetRegions",
-        "lightsail:GetInstance",
-        "lightsail:GetInstances",
-        "lightsail:GetInstanceState",
-        "lightsail:GetInstanceSnapshot",
-        "lightsail:GetInstanceSnapshots",
-        "lightsail:GetOperation",
-        "lightsail:GetOperations"
+        "lightsail:Get*"
       ]
     },
     {
