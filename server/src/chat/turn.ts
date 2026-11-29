@@ -293,14 +293,14 @@ const ENGINE_TEXT_STEP_KIND = (tool: string): Step['kind'] =>
   : tool === 'ask_user' ? 'ask_user'
   : 'tool'
 
-/** Tool rounds of one answer: the team limit, at most GUEST_ANSWER_STEP_LIMIT for a guest and
- * UNATTENDED_ANSWER_STEP_LIMIT for a run nobody watches (docs/decisions/20261118-limits-caps.md). */
 /** A turn sent from a phone or tablet: the phone app, or a web window whose device is one (realtime/device.ts; its
  * width never decides). The person's linked browser profiles are not used there (docs/decisions/20261130-browser-qa-run2.md). */
 export function phoneTurn(clientKind: string | null | undefined, mobileWindow: () => boolean): boolean {
   return clientKind === 'mobile' || (clientKind === 'web' && mobileWindow())
 }
 
+/** Tool rounds of one answer: the team limit, at most GUEST_ANSWER_STEP_LIMIT for a guest and
+ * UNATTENDED_ANSWER_STEP_LIMIT for a run nobody watches (docs/decisions/20261118-limits-caps.md). */
 export function answerStepCap(team: number, o: { guest: boolean; unattended: boolean }): number {
   let n = team
   if (o.guest) n = Math.min(n, GUEST_ANSWER_STEP_LIMIT)

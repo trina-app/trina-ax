@@ -49,6 +49,8 @@ export function browserOfKey(appProfile: string | null, guessed: string | null |
   return `${NAMES[b]}${on}`
 }
 const NAMES = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave' } as const
+/** the name a link gets when nobody named it: the browser and the system, maybe numbered */
+const AUTO_LABEL = /^(Chrome|Edge|Brave)( on (Mac|Windows|Linux))?( \d+)?$/
 
 /**
  * Spend a code with its verifier: the person's new link and its token (shown once), or null (unknown, spent, expired,
@@ -83,7 +85,11 @@ export function redeemCode(db: Database, o: { code: string; verifier: string; la
     // a name another profile of the person has ("Your Chrome" in Chrome and Edge): the browser the app named tells them
     // apart ("Your Chrome (Edge)") before a number does
     const kind = appProfile ? /^[0-9a-f]{32}:(chrome|edge|brave)\//.exec(appProfile)?.[1] as keyof typeof NAMES | undefined : undefined
-    const label = distinctLabel(db, row.user_id, o.label, prev?.id ?? null, kind ? NAMES[kind] : undefined)
+    // a renewed link keeps a name of its own (the person may have renamed it in Settings; review); only the browser's
+    // automatic one ("Chrome on Mac", "Chrome on Mac 2") gives way to the profile's own name
+    const had = prev ? (db.query('SELECT label FROM chrome_links WHERE id = ?').get(prev.id) as { label: string } | null)?.label : undefined
+    const kept = had && !AUTO_LABEL.test(had) ? had : undefined
+    const label = kept ?? distinctLabel(db, row.user_id, o.label, prev?.id ?? null, kind ? NAMES[kind] : undefined)
     if (prev) {
       db.query('UPDATE chrome_links SET token_hash = ?, label = ?, version = ?, last_seen_at = ?, email = COALESCE(?, email), browser = COALESCE(?, browser), app_profile = COALESCE(?, app_profile), profile_tag = COALESCE(?, profile_tag) WHERE id = ?').run(sha256hex(token), label, o.version, iso(now), o.email ?? null, browser, appProfile, tag, prev.id)
       // another link that claimed this same profile (made before the profile was known) is the same browser profile

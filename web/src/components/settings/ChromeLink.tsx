@@ -102,7 +102,9 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
             {data.links.map((l) => {
               // inside the app: this computer's profile of the link (its key, else its account or name), for an honest
               // state and one way to get it back when it cannot be reached (QA run 3, A-75)
-              const own = profiles?.find((p) => linkOfProfile(p, data.links)?.id === l.id)
+              // only a link the app made knows its profile for sure (review: a name or an account may be another
+              // computer's, and the app's Connect would not renew an icon-made link)
+              const own = l.appProfile ? profiles?.find((p) => p.key === l.appProfile) : undefined
               return <LinkRow key={l.id} link={l} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
                 {...(own && onConnectProfile ? { profile: own, connecting: connecting === profileKey(own) || connecting === 'all', anyConnecting: !!connecting, onReopen: () => onConnectProfile(own) } : {})} />
             })}

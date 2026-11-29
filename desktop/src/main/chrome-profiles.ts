@@ -166,10 +166,10 @@ export class ChromeProfilesHost {
   }
 
   /** The key of the profile that holds the extension's one-time mark (common/chrome-profiles.ts findMark), or null */
-  find(mark: unknown): string | null {
+  async find(mark: unknown): Promise<string | null> {
     const computer = this.computerId()
     if (!computer || typeof mark !== 'string') return null
-    const p = findMark(this.env, chromeExtensionIds(this.d.dev), mark)
+    const p = await findMark(this.env, chromeExtensionIds(this.d.dev), mark)
     return p ? appProfileKey(computer, p.browser, p.dir) : null
   }
 

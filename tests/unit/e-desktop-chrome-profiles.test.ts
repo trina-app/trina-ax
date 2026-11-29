@@ -187,7 +187,7 @@ describe('opening a profile', () => {
 })
 
 describe('the extension\'s one-time mark (QA run 3, A-75)', () => {
-  test('found only in our extension\'s storage of a profile where it is installed; another id, another profile or no mark: null', () => {
+  test('found only in our extension\'s storage; another id\'s folder or no mark: null; Preferences not written yet still finds it', async () => {
     const mark = 'Mk' + 'x'.repeat(41)
     const chrome = browserDir({ Default: { name: 'Your Chrome', ext: [DEV] }, 'Profile 2': { name: 'Home', ext: [DEV] }, 'Profile 3': { name: 'Old' } })
     const edge = browserDir({ Default: { name: 'Your Chrome', ext: [DEV] } })
@@ -195,13 +195,16 @@ describe('the extension\'s one-time mark (QA run 3, A-75)', () => {
     // LevelDB keeps a fresh write as written in its log: key and JSON value among binary bytes
     put(edge, 'Default', DEV, '000003.log', `\u0000\u0001profileMark"${mark}"\u0000`)
     put(chrome, 'Default', DEV, '000003.log', `profileMark"${'y'.repeat(43)}"`)
-    // the same mark under another extension's folder, or in a profile without ours, is not ours
+    // the same mark under another extension's folder is not ours
     put(chrome, 'Profile 2', 'a'.repeat(32), '000003.log', mark)
-    put(chrome, 'Profile 3', DEV, '000003.log', mark)
     const e = env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome},edge=${edge}` })
-    expect(findMark(e, [DEV], mark)).toEqual({ browser: 'edge', dir: 'Default' })
-    expect(findMark(e, [DEV], 'z'.repeat(43))).toBeNull()
-    expect(findMark(e, [DEV], 'not a mark')).toBeNull()
-    expect(findMark(e, [DEV], '../' + 'x'.repeat(40))).toBeNull()
+    expect(await findMark(e, [DEV], mark)).toEqual({ browser: 'edge', dir: 'Default' })
+    expect(await findMark(e, [DEV], 'z'.repeat(43))).toBeNull()
+    expect(await findMark(e, [DEV], 'not a mark')).toBeNull()
+    expect(await findMark(e, [DEV], '../' + 'x'.repeat(40))).toBeNull()
+    // just added again: the browser has not listed it in Preferences yet (review), its storage already has the mark
+    const fresh = 'Fr' + 'q'.repeat(41)
+    put(chrome, 'Profile 3', DEV, '000005.log', `profileMark"${fresh}"`)
+    expect(await findMark(e, [DEV], fresh)).toEqual({ browser: 'chrome', dir: 'Profile 3' })
   })
 })

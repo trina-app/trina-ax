@@ -2164,7 +2164,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.notReachableSince": "接続できません · 最後の使用 {when}",
   "settings.chrome.notReachableHint": "このブラウザープロフィールを開くか、Chrome に {product} をもう一度追加して接続してください。",
   "settings.chrome.extensionGone": "このブラウザープロフィールに {product} がありません。もう一度追加すると使えます。",
-  "settings.chrome.closedHint": "このブラウザープロフィールは開いていません。開くと AI が使えます。",
+  "settings.chrome.closedHint": "このブラウザープロフィールは今応答していません。開くと AI が使えます。",
   "settings.chrome.addAgain": "もう一度追加",
   "settings.chrome.openProfile": "開く",
   "settings.chrome.linkedByAppIn": "プロフィール「{label}」({browser})を接続しました。",

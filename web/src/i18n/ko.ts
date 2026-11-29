@@ -2192,7 +2192,7 @@ export const ko = {
   "settings.chrome.notReachableSince": "연결할 수 없음 · 마지막 사용 {when}",
   "settings.chrome.notReachableHint": "이 브라우저 프로필을 열거나, Chrome에 {product}을(를) 다시 추가하고 연결해 주세요.",
   "settings.chrome.extensionGone": "이 브라우저 프로필에 {product}이(가) 없어요. 다시 추가하면 이 프로필을 쓸 수 있어요.",
-  "settings.chrome.closedHint": "이 브라우저 프로필이 열려 있지 않아요. 열면 AI가 쓸 수 있어요.",
+  "settings.chrome.closedHint": "지금 이 브라우저 프로필이 응답하지 않아요. 열면 AI가 쓸 수 있어요.",
   "settings.chrome.addAgain": "다시 추가",
   "settings.chrome.openProfile": "열기",
   "settings.chrome.linkedByAppIn": "'{label}' 프로필({browser})을 연결했어요.",

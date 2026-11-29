@@ -16,7 +16,8 @@
   (`previous`); the link of the same profile of the same computer (the code's app profile, or the profile the person's
   open desktop app finds holding the extension's one-time mark); the link with the same profile tag. Else it is one
   more profile. The renewed link keeps its sites and settings; a key or tag another of the person's links claimed moves
-  to it.
+  to it. A renewed link keeps a name the person gave it; only an automatic name ("Chrome on Mac") gives way to the
+  profile's own.
 - **How the extension's own Connect knows its profile:** the extension cannot learn its profile folder, and its storage
   goes with it when it is removed. Two things outlive it and are the profile's alone: (1) the team's Connect page
   (`/connect-chrome`, opened in that profile) keeps a random tag in that profile's storage for the team's address
@@ -24,7 +25,9 @@
   with it; (2) just before it spends a code, the extension writes a random mark into its own storage
   (`chrome.storage.local`, which the browser keeps as a LevelDB log in `<profile>/Local Extension Settings/<our id>/`)
   and sends it; the server asks the person's open desktop windows (`chrome.computer` `find`, 2.5 s) which profile
-  holds it, and the app reads only our extension's folder of each profile where it is installed, for those bytes. A
+  holds it, and the app reads only our extension ids' storage folder of each profile (not waiting for Preferences to list
+  the extension: the browser writes those seconds late), for those bytes, its logs and two newest tables, without
+  blocking the app. A
   random mark found there is that profile. The tag covers a relink from the icon after an icon link; the mark covers
   one after an app link (A-75). Not chosen: the Google account (two computers share it), "the one offline link" (a
   closed profile is offline too), the cookie session (an app link's code comes from the desktop app's session).
@@ -38,9 +41,10 @@
   first ("Your Chrome (Edge)") before a number. The MCP list keeps a profile's folder ("Your Chrome (Default)") while any
   row, linked or not, has its name. The Connected notice names the browser unless the name already is it.
 - **Rule, an unreachable profile:** a linked profile that is not online reads "Not reachable · last used …" with one line
-  of what to do: open the profile, or add the extension again and connect. In the desktop app, when the computer's
-  profile of that link is known: the extension gone says so with **Add again**; closed says to open it with **Open**;
-  either runs the app's Connect for that profile, which renews the same link.
+  of what to do: open the profile, or add the extension again and connect. In the desktop app, for a link the app made
+  (its profile key is one of this computer's): the extension gone says so with **Add again**; else that the profile is
+  not answering, with **Open**; either runs the app's Connect for that profile, which renews the same link. A link
+  matched only by name or account (maybe another computer's) gets the general line and no button.
 - **Rule, a phone:** a turn from a phone or tablet (the phone app, or a web window whose device is one) of a person with
   linked profiles tells the AI the profiles are connected on their computer and used from a message sent there; it must
   not say they are not connected or send the person to Settings. `connect_browser_profile` is not offered there.
@@ -54,7 +58,7 @@
   or unanswered window for that profile. A history search with no profile named searches the open profiles that already
   allow it, quietly, and opens the browser's window only when none does.
 - **Security:** the tag and the mark only choose which of the person's own links a code renews; anyone holding a code and
-  its verifier could link a browser anyway. The desktop app reads only our extension's storage files (at most 20 per
-  profile, 8 MB each) and sends back only the profile's key. The mark is removed from the extension's storage after the
+  its verifier could link a browser anyway. The desktop app reads only our extension's storage files (logs and two newest
+  tables per profile, 2 MB each) and sends back only the profile's key. The mark is removed from the extension's storage after the
   redeem.
 - **Version impact:** patch (fixes of shipped behaviour; migration 470 adds a column to two tables; extension 0.8.2).

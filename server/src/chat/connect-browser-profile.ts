@@ -23,10 +23,10 @@ export function connectProfileOff(exec: Pick<TurnExec, 'rt' | 'spec' | 'shared' 
   if (off) return off
   if (exec.shared) return 'a shared chat'
   if (isGuestUser(exec.rt.db, exec.spec.userId)) return 'a guest'
+  // a phone or tablet (the phone app, or a web window on one) never uses the person's profiles (QA run 3, A-76)
+  if (exec.spec.clientKind === 'mobile' || (exec.spec.windowId && exec.rt.hub.isMobileWindow(exec.spec.userId, exec.spec.windowId))) return PHONE
   if (exec.spec.clientKind !== 'web' && exec.spec.clientKind !== 'desktop') return 'not from the app'
   if (!exec.spec.windowId || !exec.rt.hub.isWindowOpen(exec.spec.userId, exec.spec.windowId)) return 'no window'
-  // a phone's or tablet's browser never uses the person's profiles (QA run 3, A-76)
-  if (exec.rt.hub.isMobileWindow(exec.spec.userId, exec.spec.windowId)) return PHONE
   // only while the person's desktop app is open somewhere (it does the linking; else Settings › Browser is the way)
   if (!exec.rt.computers.desktopWindows(exec.spec.userId).length) return 'no desktop app'
   return null

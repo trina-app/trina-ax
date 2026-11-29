@@ -244,10 +244,14 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     // where the person said no: no window, only what Chrome already allows (they may have allowed it since)
     const saidNo = !!run.denied?.has(p.linkId)
     const quiet = early.get(p.linkId)
+    const had = early.has(p.linkId)
     // another profile already answered: this one, not allowed yet, is not asked now
-    if (quietFirst && quiet?.outcome === 'needed' && someAllow) continue
-    const ask = run.ask && !saidNo && !(quietFirst && quiet && quiet.outcome !== 'needed')
-    const r = quietFirst && quiet && quiet.outcome !== 'needed' ? quiet : await search(p, ask)
+    if (had && quiet?.outcome === 'needed' && someAllow) continue
+    // what the quiet pass got stands: an answer, no answer in time while another profile answered, or a profile where
+    // the person said no (no second search for the same thing). Only a 'needed' with no profile allowing is asked.
+    const reuse = had && (someAllow || saidNo || (!!quiet && quiet.outcome !== 'needed'))
+    const ask = run.ask && !saidNo && !reuse
+    const r = reuse ? quiet ?? null : await search(p, ask)
     if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
     // turned off in Settings while the search ran: its result is not used
     if (linkOf(run.db, run.userId, p.linkId)?.history_off !== 0) { notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); continue }

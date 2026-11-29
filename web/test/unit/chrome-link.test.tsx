@@ -200,6 +200,10 @@ describe('Settings › Browser › Your Chrome', () => {
     const closed = at(true)
     expect(closed).toContain(translate('en', 'settings.chrome.openProfile'))
     expect(closed).toContain(translate('en', 'settings.chrome.closedHint'))
+    // a link made from the icon, matched only by its name (maybe another computer's): the general line, no button
+    const byName = renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, appProfile: null }] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(false)]} onConnectProfile={noop} onConnectAll={noop} />)
+    expect(byName).not.toContain('data-testid="chrome-link-reopen"')
+    expect(byName).toContain('or add Trina AX in Chrome again')
   })
   test('the desktop app with a linked Chrome: no switch, one line that the AI uses both; not in a browser, not without a link', () => {
     const app = view({ links: [link()] }, true)

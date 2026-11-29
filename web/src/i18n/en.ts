@@ -2193,7 +2193,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.notReachableSince": "Not reachable · last used {when}",
   "settings.chrome.notReachableHint": "Open this browser profile, or add {product} in Chrome again and connect it.",
   "settings.chrome.extensionGone": "{product} is no longer in this browser profile. Add it again to use the profile.",
-  "settings.chrome.closedHint": "This browser profile is not open. Open it so the AI can use it.",
+  "settings.chrome.closedHint": "This browser profile is not answering right now. Open it so the AI can use it.",
   "settings.chrome.addAgain": "Add again",
   "settings.chrome.openProfile": "Open",
   "settings.chrome.linkedByAppIn": "Connected the profile \"{label}\" ({browser}).",

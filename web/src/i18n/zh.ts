@@ -2161,7 +2161,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.notReachableSince": "无法连接 · 上次使用 {when}",
   "settings.chrome.notReachableHint": "请打开这个浏览器个人资料，或在 Chrome 中重新添加 {product} 并连接。",
   "settings.chrome.extensionGone": "这个浏览器个人资料中已没有 {product}。重新添加后即可使用。",
-  "settings.chrome.closedHint": "这个浏览器个人资料没有打开。打开后 AI 就能使用。",
+  "settings.chrome.closedHint": "这个浏览器个人资料现在没有响应。打开后 AI 就能使用。",
   "settings.chrome.addAgain": "重新添加",
   "settings.chrome.openProfile": "打开",
   "settings.chrome.linkedByAppIn": "已连接个人资料“{label}”（{browser}）。",

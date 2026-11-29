@@ -845,7 +845,7 @@ export const NO_BROWSER_RULE = [
   `There is no browser in this app (the web or a phone). When the user asks you to open a website or do something on one (click, sign in, fill in a form), say that the ${PRODUCT.displayName} desktop app has a browser next to the chat that can do it, or that on a computer they can connect their own Chrome in Settings › Browser, and read public pages with your web tools meanwhile where reading is enough. Do not just say you cannot.`,
 ].join('\n')
 /** A chat sent from a phone or tablet while the person's browser profiles are linked on a computer (QA run 3, A-76: the
- * AI said Chrome "isn't connected to Trina AX yet" and sent them to Settings to connect it): the real reason, the
+ * AI said Chrome "isn't connected to <app> yet" and sent them to Settings to connect it): the real reason, the
  * phone, and where they work. */
 export const phoneBrowserRule = (names: readonly string[]) => [
   '## Browser',

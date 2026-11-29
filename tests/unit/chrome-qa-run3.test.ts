@@ -123,6 +123,16 @@ describe('one link per browser profile, whichever way it is linked again (A-75)'
     expect(bad.status).toBe(400)
   })
 
+  test('a renewed link keeps the name the person gave it; an automatic name gives way to the profile\'s', async () => {
+    wipe('alice')
+    const tag = secret()
+    const a = await link('alice', { label: 'Chrome on Mac', profileTag: tag })
+    expect((await link('alice', { label: 'Work', profileTag: tag })).body.label).toBe('Work')
+    await h.api('alice').call(API.chromeUpdateLink, { params: { id: a.body.linkId }, body: { label: 'Mail and docs' } })
+    const b = await link('alice', { label: 'Chrome on Mac', profileTag: tag })
+    expect([b.body.linkId, b.body.label]).toEqual([a.body.linkId, 'Mail and docs'])
+  })
+
   test('an older extension (no mark) and an older page (no tag) link as before', async () => {
     wipe('alice')
     const a = await link('alice', { label: 'Work' })
@@ -212,6 +222,11 @@ describe('history: the switch clears an MCP app\'s no; no profile named asks onl
     expect(r.isError).toBe(false)
     expect(calls.every((c) => !c.ask)).toBe(true)
     expect(r.text).toContain('Not searched')
+    // one allows it, the other gives no answer quietly: no window there either, and no second search (review)
+    calls.length = 0
+    const slow = { ...chrome, searchHistory: async (_u: string, linkId: string, q: { ask: boolean }) => { calls.push({ linkId, ask: q.ask }); return linkId === a.body.linkId ? { outcome: 'ok', items: [] } as unknown as ChromeHistoryResult : null } }
+    await runHistorySearch({ db: h.ctx.db, chrome: slow as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 } }, { query: 'pricing' })
+    expect(calls).toEqual([{ linkId: a.body.linkId, ask: false }, { linkId: b.body.linkId, ask: false }])
     // none allows it: the window asks (one at a time)
     calls.length = 0
     const none = { ...chrome, searchHistory: async (_u: string, linkId: string, q: { ask: boolean }) => { calls.push({ linkId, ask: q.ask }); return { outcome: q.ask ? 'denied' : 'needed' } as ChromeHistoryResult } }

@@ -2192,7 +2192,7 @@ export const id: Record<MessageKey, string> = {
   "settings.chrome.notReachableSince": "Tidak terjangkau · terakhir dipakai {when}",
   "settings.chrome.notReachableHint": "Buka profil browser ini, atau tambahkan {product} lagi di Chrome lalu hubungkan.",
   "settings.chrome.extensionGone": "{product} sudah tidak ada di profil browser ini. Tambahkan lagi untuk memakai profil ini.",
-  "settings.chrome.closedHint": "Profil browser ini tidak terbuka. Buka agar AI bisa memakainya.",
+  "settings.chrome.closedHint": "Profil browser ini sedang tidak merespons. Buka agar AI bisa memakainya.",
   "settings.chrome.addAgain": "Tambahkan lagi",
   "settings.chrome.openProfile": "Buka",
   "settings.chrome.linkedByAppIn": "Profil \"{label}\" ({browser}) terhubung.",
