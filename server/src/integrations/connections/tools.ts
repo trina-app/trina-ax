@@ -852,7 +852,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   }
   if (!sharedMode && person.choose && freely && !ownAllow && (!allowed || attachAsks) && !activeDemoFakes()) {
     // the values of the yes / no card (chat/tools.ts confirmWhy: 'allow', 'deny'), so a client that answers those still works
-    const v = await person.choose(question, [{ label: say(plain ? 'unsureOnce' : words.once, L), value: 'allow' }, { label: say('alwaysAllow', L), value: 'always' }, { label: say(plain ? 'unsureNo' : words.no, L), value: 'deny' }], { details, buttons: true, note: say('alwaysNote', L, { name: row.name }) })
+    const v = await person.choose(question, [{ label: say(plain ? 'unsureOnce' : words.once, L), value: 'allow' }, { label: say('alwaysAllow', L), value: 'always' }, { label: say(plain ? 'unsureNo' : words.no, L), value: 'deny' }], { details, buttons: true, note: say('alwaysNote', L, { name: row.name }), connection: { id: row.id } })
     if (v === 'allow') { keepWrite(ctx, row, sent, b, live && !!person.cardApprovals?.()); return true }
     if (v === 'always') return 'always'
     throw new CallError(refusal({
@@ -1009,7 +1009,7 @@ async function cardWithAlways(ctx: AppContext, row: Row, b: BuildCtx, person: No
     // docs/decisions/20261123-one-always-allow.md) / Don't allow: one press, four buttons; no Always for this chat only
     const options = [{ label: say('unsureOnce', L), value: 'allow' }, ...(always ? [{ label: say('unsureAlways', L), value: 'always' }, { label: say('unsureAlwaysAll', L, { name: row.name }), value: 'all' }] : []), { label: say('unsureNo', L), value: 'deny' }]
     const note = always ? alwaysNoteOf(L, mode, row.name, what) : null
-    const v = await person.choose(question, options, { details: details as never, buttons: true, ...(note ? { note } : {}) })
+    const v = await person.choose(question, options, { details: details as never, buttons: true, ...(note ? { note } : {}), connection: { id: row.id } })
     if (v === 'always' && always) { keepToolAllow(ctx.db, row, b.userId, key, b.turnId); return 'always' }
     if (v === 'all' && always) { keepConnectorAllow(ctx.db, row.id, b.userId, sharedBind(row), b.turnId); return 'always' }
     if (v === 'allow') return 'once'

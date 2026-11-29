@@ -573,7 +573,8 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
     v = await svc.create(viewer, {
       kind: s.kind, name: card.name, url: s.url, auth: s.auth, authHeader: s.authHeader, notes: card.notes ?? null, writePolicy: 'ask',
       ...(secret !== undefined ? { secret } : {}), ...(access ? { access } : {}),
-    }, card.scope, L)
+    // made by the AI's card: when the rules find no service icon, the AI may look for one (integrations/connections/icon.ts)
+    }, card.scope, L, undefined, 'ai')
     kept.integrationId = v.id
     kept.created = true
   }

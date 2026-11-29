@@ -212,6 +212,10 @@ export const AskUserRequest = z.object({
   row: z.literal(true).optional(),
   /** a server check: one line under its buttons, what a choice covers */
   note: z.string().max(300).optional(),
+  /** a connector's card (a write or an unsure call at a connection): which connection, so the card shows its logo from
+   * the reader's own list (docs/decisions/20261129-connector-icons.md). Only its id: a client that does not know this,
+   * or a reader who does not see the connection, shows the card as before. */
+  connection: z.object({ id: z.string().min(1).max(100) }).optional(),
   /** a server check: a part of `question` (its first match) that shows `title` on hover: the wider-audience card's
    * file name with the whole place in words (docs/decisions/20261122-widening-card-wording.md). A client that does not
    * know this shows the question as before. */

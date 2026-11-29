@@ -374,6 +374,8 @@ export function view(db: Database, row: Row, viewer: Viewer, locale: Locale): In
     toolsUpdatedAt: row.tools_updated_at, access: row.scope === 'team' && manage ? accessOf(db, row.id) : null,
     createdBy: creator, createdAt: row.created_at, updatedAt: row.updated_at, lastUsedAt: row.last_used_at, canManage: manage,
     templateId: row.template_id ?? null,
+    // its service icon (icon.ts, migration 368), when one was found or uploaded: the web asks GET .../icon?v= for it
+    iconVersion: (db.query('SELECT version FROM integration_icons WHERE integration_id = ? AND bytes IS NOT NULL').get(row.id) as { version: string } | null)?.version ?? null,
     // kept, but not used in chats while the team has members' own connections off: the row and page say so
     ...(offByTeam(db, row) ? { personalOff: true } : {}),
     // the app's ID and addresses are for whoever manages the connection (a template's app is the admin's)
