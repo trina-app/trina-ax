@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 14:16
 - Branch: `feat/browser-outline-delta`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main/pane/page-script.js (the outline), chrome-extension/src/outline.ts (new) and tools.ts,
   server/src/chrome/profiles.ts, server/src/connectors/remote-mcp/browser.ts (tool text). Why: since PR #794 every
   action returns the page outline (up to 16 000 characters); on the final 40-task benchmark Trina's cost went from
@@ -63,4 +63,20 @@ e2e chrome-speed with the built extension.
 
 ## Result
 
-(filled in at the end)
+Diagnosis set only (40 tasks, scratchpad om2w3/diag tasks; the final set was not opened). Trina lane, Claude Sonnet,
+two runs each on the same QA server and the same day, both judges (Opus and Sonnet, WebJudge) must say success:
+
+| | Run 1 | Run 2 | Mean cost | Tool result text (run 2) |
+|---|---|---|---|---|
+| Before (dev, extension 0.6.0 / 0.6.1) | 24/40, $9.18 | 18/40, $8.82 | $9.00 | 3.04 M characters |
+| After (this branch, 0.7.0) | 22/40, $6.25 | 18/40, $6.37 | $6.31 (−30%) | 1.72 M characters (−43%) |
+
+- Cost is below Aside's on this set ($8.52 in its diagnosis run) in both runs.
+- Success: the same within the noise (mean 21 before, 20 after; the same task flips between runs of one build in up
+  to 6 of 40). On this day neither build reached the 28/40 of an earlier diagnosis run: the Virginia DMV site did not
+  resolve (3 tasks), Compass and Michaels refused the browser (3 tasks), SourceForge's bot check (1 task).
+- Tasks that changed across both runs were read one by one: none failed for a missing part of the page (the change
+  lists held what the AI needed; e.g. a skin carousel's last click came back as 5 lines instead of 16 000 characters).
+- Two runs hit a QA server restart (a dev build being installed): those tasks were run again.
+- Profile fallback: a diagnosis task (American Express) had been refused in an earlier run by an older closed bench
+  profile's Always; unit tests cover it now (tests/unit/chrome-link.test.ts).
