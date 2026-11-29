@@ -89,6 +89,8 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const outcome = (res: TurnConnectResult | null) => {
     if (!res) return
     if (res.state === 'connected') toast({ level: 'success', text: t('connect.done', { name }) })
+    // saved, its quick check got no clear answer: never "could not connect"; the AI checks it with a real call next
+    else if (res.state === 'unconfirmed') toast({ level: 'info', text: t('connect.saved', { name }) })
     else if (res.state === 'retry') setLastError(res.lastError || t('connect.failed'))
     else if (res.state === 'sign_in') {
       // to sign in at the service (next click); after a sign-in that did not take, the server says why

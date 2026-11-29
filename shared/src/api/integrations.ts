@@ -119,6 +119,10 @@ export const Integration = z.object({
   /** the code of why the last check failed ('timeout', 'refused', 'unreachable', …; server/src/integrations/connections/
    * text.ts Reason), so a page can say it in one line with the one next step for its reader. Older servers omit it. */
   lastErrorReason: z.string().nullable().optional(),
+  /** status 'error' whose last check or call got no clear answer (an unexpected HTTP status, a timeout): "not checked
+   * yet", never "not connected"; lastError says how it gets checked (an HTTP API by the AI's first real call). Absent
+   * otherwise and on older servers (docs/decisions/20261129-connector-honest-status.md). */
+  unconfirmed: z.literal(true).optional(),
   tools: z.array(IntegrationTool),
   /** how many tools the service offers when that is more than `tools` holds: over INTEGRATION_TOOLS_MAX, or a list
    * an older server saved (it kept 100 at most; checking the connection again saves them all); absent when `tools` is

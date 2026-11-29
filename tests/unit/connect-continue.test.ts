@@ -181,8 +181,8 @@ describe('the same answer goes on after a connect', () => {
   })
 
   test('no new tool name (a second HTTP API, reached through api_request): the answer still goes on', async () => {
-    await h.api('alice').call(API.createIntegration, { body: { kind: 'http', name: 'Old API', url: `${svc.base}/api?old=1`, auth: 'bearer', secret: API_KEY, writePolicy: 'ask' } })
-    const t = await send('alice', { tool: 'connect_service', args: { name: 'New API', kind: 'http', url: `${svc.base}/api?new=1`, auth: 'bearer' }, sayResult: true },
+    await h.api('alice').call(API.createIntegration, { body: { kind: 'http', name: 'Old API', url: `${svc.base}/api/v1?old=1`, auth: 'bearer', secret: API_KEY, writePolicy: 'ask' } })
+    const t = await send('alice', { tool: 'connect_service', args: { name: 'New API', kind: 'http', url: `${svc.base}/api/v1?new=1`, auth: 'bearer' }, sayResult: true },
       { afterContinue: [{ say: 'CONTINUED ' }, { echo: 'message' }] })
     const card = await cardOf(t.turnId)
     const sealed = await sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), API_KEY, 'integration.secret')

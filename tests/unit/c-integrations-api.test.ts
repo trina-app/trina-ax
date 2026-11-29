@@ -196,9 +196,11 @@ describe('team connections', () => {
       A.ctx.db.query("UPDATE integrations SET last_error = 'refused:401' WHERE id = ?").run(team.id)
       expect(await lastError('alice')).toBe(TEXT.keyMember.en)
       expect(await lastError('carol')).toBe(TEXT.refused.en.replace('{status}', '401'))
-      // what needs nobody's fix stays as it is
+      // what needs nobody's fix is "not checked yet", never a failure (docs/decisions/20261129-connector-honest-status.md);
+      // nothing for the member to press
       A.ctx.db.query("UPDATE integrations SET last_error = 'timeout' WHERE id = ?").run(team.id)
-      expect(await lastError('alice')).toBe(TEXT.timeout.en)
+      expect(await lastError('alice')).toBe(TEXT.unconfirmedMember.en.replace('{why}', TEXT.timeout.en))
+      expect(await lastError('carol')).toBe(TEXT.unconfirmedMcp.en.replace('{why}', TEXT.timeout.en))
     } finally {
       A.ctx.db.query("UPDATE integrations SET status = 'connected', last_error = NULL WHERE id = ?").run(team.id)
     }

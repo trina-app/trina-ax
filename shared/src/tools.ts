@@ -500,6 +500,8 @@ export const ConnectServiceInput = z.strictObject({
 })
 export const ConnectServiceOutput = z.union([
   z.object({ connected: z.literal(true), name: z.string(), status: z.string(), tools: z.array(z.string()).optional(), next: z.string().optional() }),
+  /** the key was saved but the quick check got no clear answer: the AI confirms it with a real read call (`verify`) */
+  z.object({ saved: z.literal(true), connected: z.literal(false), name: z.string(), status: z.string(), verify: z.string(), next: z.string().optional() }),
   z.object({ skipped: z.literal(true), reason: z.string().optional() }),
 ])
 
