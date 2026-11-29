@@ -1,1 +1,0 @@
-- In Trina's Chrome side panel, Claude Code and Codex no longer ask you to type commands in Terminal to use the browser: press **Set up**, sign in on the page that opens, and the desktop app connects them to Trina AX.
