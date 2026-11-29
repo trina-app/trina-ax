@@ -28,6 +28,18 @@ const net: NetOptions = {
   lookup: async () => { throw new Error('ENOTFOUND') },
   answer: async (url: string, r: NetRequest): Promise<{ status: number; headers?: Record<string, string>; body?: string } | null> => {
     const u = new URL(url)
+    const json = (status: number, v: unknown) => ({ status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(v) })
+    // an HTTP API whose base carries ?api_key=: every call must arrive with the real key
+    if (u.host === 'api.querykey.example.com') { seen.push(url); return u.searchParams.get('api_key') === QKEY ? json(200, { me: 'alice' }) : json(401, { error: 'no key' }) }
+    // an MCP server with a path token that signs in: its sign-in metadata at the root
+    if (u.host === 'signin.pathkey.example.com') {
+      seen.push(url)
+      const o = `https://${u.host}`
+      if (u.pathname.startsWith('/.well-known/oauth-protected-resource')) return json(200, { resource: o, authorization_servers: [o] })
+      if (u.pathname.startsWith('/.well-known/oauth-authorization-server')) return json(200, { issuer: o, authorization_endpoint: `${o}/authorize`, token_endpoint: `${o}/token`, registration_endpoint: `${o}/register`, code_challenge_methods_supported: ['S256'], response_types_supported: ['code'] })
+      if (u.pathname === '/register') return json(201, { client_id: 'client-1' })
+      return { status: 401, headers: { 'www-authenticate': 'Bearer' }, body: '' }
+    }
     if (u.host !== 'mcp.pathkey.example.com' && u.host !== 'mcp.querykey.example.com') return null
     seen.push(url)
     const ok = u.pathname === `/api/mcp/s/${TOKEN}/mcp` || u.searchParams.get('api_key') === QKEY
@@ -52,7 +64,14 @@ describe('the split (shared)', () => {
     expect(fillAddressKeys(q.url, q.keys)).toBe(QUERY_URL)
     expect(splitAddressKeys('https://mcp.notion.com/mcp')).toBeNull()
     expect(splitAddressKeys('https://mcp.example.com/mcp?instance=public')).toBeNull()
-    expect(splitAddressKeys('https://a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6.mcp.example.com/mcp')).toBe('host')
+    // generated host names are addresses, not keys: a function URL, an app-<hash>, a Cloud Run service, a UUID subdomain
+    for (const host of ['https://abcdefghijk1234567890.lambda-url.us-east-1.on.aws/', 'https://app-3f9a8b7c6d5e4f3a.azurewebsites.net/mcp', 'https://svc-a1b2c3d4e5-uc.a.run.app/mcp', 'https://a1b2c3d4-e5f6-4789-abcd-ef0123456789.example.com/mcp']) expect(splitAddressKeys(host), host).toBeNull()
+    expect(splitAddressKeys(`https://${QKEY.toLowerCase()}.example.com/mcp`)).toBe('host')
+    // only the key part is replaced, nothing else of the address is rewritten
+    const raw = 'https://mcp.example.com/mcp?mode=a%20b+c&api_key=sk_live_CANARY51HxQ2%3Dz&x=1'
+    const q2 = splitAddressKeys(raw) as { url: string; keys: string[] }
+    expect(q2.url).toBe('https://mcp.example.com/mcp?mode=a%20b+c&api_key=%E2%80%A2%E2%80%A2%E2%80%A2%E2%80%A2&x=1')
+    expect(fillAddressKeys(q2.url, q2.keys)).toBe(raw)
     expect(splitAddressKeys(`https://mcp.example.com/mcp#api_key=${QKEY}`)).toBe('fragment')
   })
 })
@@ -100,7 +119,7 @@ describe('Settings: saved split, every request at the real address', () => {
     expect(moved.status).toBe('connected')
     expect(seen.at(-1)).toBe(QUERY_URL)
     expect(readable()).not.toContain(QKEY)
-    expect((await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Host', url: 'https://a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6.mcp.example.com/mcp', auth: 'none' })).status).toBe(400)
+    expect((await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Host', url: `https://${QKEY.toLowerCase()}.mcp.example.com/mcp`, auth: 'none' })).status).toBe(400)
   })
 
   test('an address saved with a key before this change: sealed once at start, then used at its real address', async () => {
@@ -116,6 +135,47 @@ describe('Settings: saved split, every request at the real address', () => {
     expect(seen.at(-1)).toBe(PATH_URL)
     expect(logs.some((l) => l.includes('address keys sealed'))).toBe(true)
     expect(readable()).not.toContain(TOKEN)
+  })
+})
+
+describe('an HTTP API with a key in its query, and the sign-in at a path token', () => {
+  let A: CApp
+  beforeAll(async () => { A = await makeCApp('c-address-keys-http'); integrationsOf(A.ctx, { net }) })
+  afterAll(async () => { await A?.close() })
+  const send = (as: Person, method: string, p: string, body?: unknown) =>
+    A.json(p, { method, as, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+
+  test('every call of the API carries the real key (the base\'s query copied into the call), also for a row sealed at start', async () => {
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'http', name: 'QAPI', url: `https://api.querykey.example.com/v1?api_key=${QKEY}`, auth: 'none' })).body
+    expect(r.status).toBe('connected')
+    const svc = integrationsOf(A.ctx)
+    const row = getRow(A.ctx.db, r.id)!
+    seen.length = 0
+    const res = await svc.apiRequest(row, svc.realUrl(row, `${row.url.replace(/\?.*$/, '')}/me?${row.url.split('?')[1]}`), { method: 'GET', body: null, contentType: null })
+    expect(res.status).toBe(200)
+    expect(seen.every((u) => u.includes(QKEY))).toBe(true)
+    // a row saved before: sealed at start, then its calls still carry the key
+    A.ctx.db.query('UPDATE integrations SET url = ?, url_secret_enc = NULL WHERE id = ?').run(`https://api.querykey.example.com/v1?api_key=${QKEY}`, r.id)
+    const v0 = getRow(A.ctx.db, r.id)!.version
+    expect(integrationsOf(A.ctx, { net }).sealSavedAddressKeys()).toBe(0) // done when the service started
+    const after = getRow(A.ctx.db, r.id)!
+    expect(after.url).not.toContain(QKEY)
+    expect(after.version).toBe(v0 + 1)
+    expect((await send('alice', 'POST', `/api/integrations/${r.id}/refresh`, {})).body.status).toBe('connected')
+    expect(seen.at(-1)).toContain(QKEY)
+  })
+
+  test('signing in at an address with a path token: the sign-in server and the browser never get the key', async () => {
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'SignIn', url: `https://signin.pathkey.example.com/api/mcp/s/${TOKEN}/mcp`, auth: 'oauth' })).body
+    seen.length = 0
+    // a live browser session of hers (the sign-in is bound to it)
+    const now = new Date().toISOString(), later = new Date(Date.now() + 3600_000).toISOString()
+    A.ctx.db.query("INSERT INTO sessions (id, user_id, token_hash, client, created_at, last_seen_at, expires_at) VALUES ('s-addr', 'alice', 'h-addr', 'web', ?, ?, ?)").run(now, now, later)
+    const { activeUser } = await import('../../server/src/integrations/connections/store')
+    const a = await integrationsOf(A.ctx).authorize(activeUser(A.ctx.db, 'alice')!, 's-addr', r.id, 'https://team.example.com', 'en') as { authorizationUrl: string }
+    expect(a.authorizationUrl).toContain('resource=')
+    expect(a.authorizationUrl).not.toContain(TOKEN)
+    expect(seen.filter((u) => u.includes('/.well-known/') || u.endsWith('/register')).some((u) => u.includes(TOKEN))).toBe(false)
   })
 })
 

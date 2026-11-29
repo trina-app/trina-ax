@@ -923,9 +923,10 @@ export class Integrations {
     if (!row.url_secret_enc) return url
     const keys = this.addressKeys(row)
     if (!keys.length) return url
-    if (url === row.url) return fillAddressKeys(row.url, keys)
-    const base = row.url.replace(/[?#].*$/, '')
-    return url.startsWith(base) ? fillAddressKeys(row.url, keys).replace(/[?#].*$/, '') + url.slice(base.length) : url
+    // the marks of an address made from this one (an HTTP API's call keeps the base's query): only on its own site
+    let origin: string
+    try { origin = new URL(row.url).origin } catch { return url }
+    return url === origin || url.startsWith(`${origin}/`) || url.startsWith(`${origin}?`) ? fillAddressKeys(url, keys) : url
   }
   /** Addresses saved before keys in them were sealed (migration 369): split and sealed once, by id in the log only */
   sealSavedAddressKeys(): number {
@@ -935,8 +936,9 @@ export class Integrations {
       if (!s || typeof s !== 'object') continue
       try {
         const sealed = this.box.seal(addressAad(row), { keys: s.keys })
-        this.db.query('UPDATE integrations SET url = ?, url_secret_enc = ?, url_key_version = ? WHERE id = ? AND url_secret_enc IS NULL').run(s.url, sealed.enc, sealed.keyVersion, row.id)
-        n++
+        // only the row as it was read (its version and address), and a new version: a change meanwhile wins
+        const done = this.db.query('UPDATE integrations SET url = ?, url_secret_enc = ?, url_key_version = ?, version = version + 1 WHERE id = ? AND version = ? AND url = ? AND url_secret_enc IS NULL').run(s.url, sealed.enc, sealed.keyVersion, row.id, row.version, row.url)
+        if (done.changes) n++
       } catch (e) { this.ctx.log.warn('an address key could not be sealed', { id: row.id, err: errorForLog(e) }) }
     }
     if (n) this.ctx.log.info('address keys sealed', { count: n })
@@ -1029,7 +1031,8 @@ export class Integrations {
       for (const v of s.type === 'key' ? [s.key] : [s.tokens.accessToken, s.tokens.refreshToken, s.client.clientSecret]) if (v) seen.add(v)
     }
     // the key parts of its address too (a service may repeat the address it was called at)
-    for (const k of this.addressKeys(getRow(this.db, row.id) ?? row)) seen.add(k)
+    // (as written in the address and decoded: a service may repeat either)
+    for (const k of this.addressKeys(getRow(this.db, row.id) ?? row)) { seen.add(k); try { const d = decodeURIComponent(k.replace(/\+/g, ' ')); if (d !== k) seen.add(d) } catch {} }
     const all = [...seen].slice(-RECENT_SECRETS)
     if (all.length) this.recent.set(row.id, all)
     return unreadable && !partial ? null : all
@@ -1449,7 +1452,9 @@ export class Integrations {
         let open = false
         try { await bare.start(); open = true } catch (e) { if (e instanceof McpError && e.code === 'unauthorized') header = e.detail }
         let found: Awaited<ReturnType<typeof discover>>
-        try { found = await discover(this.realUrl(row), this.net, header) } catch (e) {
+        // the sign-in lookup at the address with its marks: the resource it names goes to the sign-in server and the
+        // person's browser, which must never see the key part
+        try { found = await discover(row.url, this.net, header) } catch (e) {
           // no sign-in at all (no metadata answered anywhere, and nothing was down: NoSignInFound), and the server let
           // us in and lists its tools without one (a public server such as DeepWiki, QA TC-4771): it is a connection
           // with no sign-in, as if chosen under Advanced. Only one never signed in, without its own app and not from a
