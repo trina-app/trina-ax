@@ -262,9 +262,11 @@ describe('TC-4926 the sub-agent sentence follows the tool list', () => {
     for (const t of ['generate_video', 'promo_video', 'save_promo_video']) expect(PARENT_ONLY_TOOLS.has(t), t).toBe(true)
   })
   test('the sentence names what this turn has and helpers lack, and nothing else', () => {
-    const rule = subagentRule(['read', 'write', 'delete_files', 'room_read', 'rooms', 'box_shell', 'make_file'])
-    // box_shell is a sub-agent's tool too since #1289 (QA TC-4911): it is not in the sentence
-    expect(rule).toContain('only you have: putting files in the trash, team chat rooms.')
+    const rule = subagentRule(['read', 'write', 'delete_files', 'room_read', 'rooms', 'save_room_file', 'box_shell', 'make_file'])
+    // box_shell is a sub-agent's tool too since #1289 (QA TC-4911), and reading rooms since self-limit audit H: neither
+    // is in the sentence; saving a room's file stays the main AI's
+    expect(rule).toContain('only you have: putting files in the trash, saving room files to the team folder.')
+    expect(rule).not.toContain('team chat rooms')
     expect(rule).not.toContain('running commands')
     expect(rule).not.toContain('schedules')
     expect(rule).not.toContain('the browser')

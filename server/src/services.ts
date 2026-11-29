@@ -228,7 +228,9 @@ export interface SharedConnections {
    * (docs/decisions/20261126-shared-chat-own-tools.md): someone here who cannot open one of them gets the asker's file
    * read card first, and the files join the answer's read record. null: go on; else the refusal for the AI (nothing was
    * sent). `step`: the call's own step, which a no turns into the plain line that says why. */
-  attach(paths: readonly string[], step: string): Promise<string | null>
+  /** `step`: the tool whose step says why on a no; null for a sub-agent's call (TurnExec.runningStep finds only the
+   * main AI's steps) */
+  attach(paths: readonly string[], step: string | null): Promise<string | null>
 }
 
 export interface JobHandle {

@@ -555,6 +555,10 @@ export const RoomFileInput = z.strictObject({
   offset: z.number().int().min(0).optional().describe('Characters of the text to skip (to read on after a cut result).'),
   pages: roomPages,
   as_images: roomAsImages,
+  // a video or audio file as read gives it (server/src/chat/room-tools.ts readRoomMedia)
+  time: ReadInput.shape.time,
+  frames: ReadInput.shape.frames,
+  transcript: ReadInput.shape.transcript,
 })
 
 /** chat_file: a file sent from the computer in a chat shared with people, read as read gives a team file (text lines,
