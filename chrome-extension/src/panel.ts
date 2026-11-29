@@ -327,7 +327,7 @@ function composer(): HTMLElement {
   if (aboutPage && chat?.shared) out.append(el('p', { cls: 'note', textContent: t('panelSharedNote') }))
   if (note) out.append(el('p', { cls: 'error', textContent: note }))
   out.append(el('div', { cls: 'row' }, box, el('div', { cls: 'act' }, sendBtn)))
-  // the person's own Claude Code or Codex without Trina AX: plain words and one Set up button (the desktop app does it)
+  // the person's own Claude Code or Codex without <app>: plain words and one Set up button (the desktop app does it)
   const local = engine instanceof LocalEngine ? engine : null
   const hint = local?.note() ?? null
   if (local && hint) {

@@ -233,7 +233,7 @@ export class LocalEngines {
     if (!setupNameOk(engine, name)) return no('failed')
     const argv = setupArgs(engine, name, origin)
     if (mcp.state === 'missing') {
-      const add = await this.cli(engine, f.bin, argv.add, CHECK_MS)
+      const add = await this.cli(engine, f.bin, argv.add, CHECK_MS, true)
       if (add.code !== 0) return no('add_failed', add.tail)
     }
     if (engine === 'codex') {
@@ -252,7 +252,7 @@ export class LocalEngines {
   }
 
   /** a setup step: the found program with fixed arguments, no shell, its own process group (ended at the limit) */
-  private cli(engine: LocalEngineId, bin: string, args: string[], ms: number): Promise<{ code: number; tail: string; timedOut: boolean }> {
+  private cli(engine: LocalEngineId, bin: string, args: string[], ms: number, closeStdin = false): Promise<{ code: number; tail: string; timedOut: boolean }> {
     return new Promise((resolve) => {
       let child: ChildProcessWithoutNullStreams
       try {
@@ -265,7 +265,8 @@ export class LocalEngines {
       child.stdout?.on('data', keep)
       child.stderr?.on('data', keep)
       child.stdin?.on('error', () => { /* closed */ })
-      child.stdin?.end()
+      // the sign-in keeps stdin open (a CLI may wait there for a pasted address next to the browser's callback)
+      if (closeStdin) child.stdin?.end()
       const timer = setTimeout(() => { timedOut = true; killGroup(child, 'SIGTERM'); setTimeout(() => killGroup(child, 'SIGKILL'), KILL_GRACE_MS).unref?.() }, ms)
       timer.unref?.()
       let settled = false
@@ -274,6 +275,7 @@ export class LocalEngines {
         settled = true
         clearTimeout(timer)
         this.setupKids.delete(child)
+        try { child.stdin?.end() } catch { /* gone */ }
         resolve({ code, timedOut, tail: tail.trim().split('\n').slice(-3).join('\n') })
       }
       child.on('error', () => done(-1))

@@ -107,7 +107,7 @@ export class LocalEngine {
   subscribe(f: (e: LocalEvent) => void): () => void { this.listeners.add(f); return () => { this.listeners.delete(f) } }
 
   /** the line under the composer while browser tools are off (null: they are on): plain words and one Set up button;
-   * the desktop app does the rest (adds Trina AX to the CLI, opens the CLI's sign-in page in the browser) */
+   * the desktop app does the rest (adds <app> to the CLI, opens the CLI's sign-in page in the browser) */
   note(): LocalNote | null {
     if (this.setupRunning) return { text: lt('localSetupRunning'), running: true }
     if (!this.mcp || this.mcp.state === 'ready' || !this.origin) return null
