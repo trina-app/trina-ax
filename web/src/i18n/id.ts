@@ -985,8 +985,6 @@ export const id: Record<MessageKey, string> = {
   "scheduled.reason.members_only": "Dijeda: sekarang hanya anggota proyek yang bisa memakainya. Tambahkan diri Anda ke proyek di Proyek, lalu tugas berjalan lagi.",
   'connect.team': "Tim",
   "connect.key": "Kunci API {name} (token)",
-  "connect.keyNamed": "{key} {name}",
-  "connect.keyHelp": "Tempat mendapatkannya: {help}",
   "connect.saved": "Kunci {name} tersimpan. AI mengeceknya dengan permintaan sungguhan.",
   'connect.keyWhere': "Hanya dikirim ke {host}. AI tidak pernah melihatnya.",
   'connect.signIn': "Masuk ke {name}",

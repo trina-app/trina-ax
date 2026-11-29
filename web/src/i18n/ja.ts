@@ -966,8 +966,6 @@ export const ja: Record<MessageKey, string> = {
   "scheduled.reason.members_only": "一時停止中です。今はプロジェクトのメンバーだけが使えます。「プロジェクト」で自分を追加すると、再び実行されます。",
   'connect.team': "チーム",
   "connect.key": "{name}のAPIキー（トークン）",
-  "connect.keyNamed": "{name}の{key}",
-  "connect.keyHelp": "取得場所：{help}",
   "connect.saved": "{name}のキーを保存しました。AIが実際のリクエストで確認します。",
   'connect.keyWhere': "{host}にだけ送られます。AIがこのキーを見ることはありません。",
   'connect.signIn': "{name}にログイン",

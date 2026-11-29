@@ -495,8 +495,6 @@ export const ConnectServiceInput = z.strictObject({
   scope: z.enum(['personal', 'team']).optional().describe('personal (default): only this person uses it. team: for the team, only when the person is an admin'),
   notes: z.string().max(4000).optional().describe('http only: how to use the API (endpoints, parameters), saved with the connection for later chats'),
   why: z.string().max(200).optional().describe('One short line shown on the card: what the person asked for'),
-  keyName: z.string().trim().min(1).max(40).optional().describe('auth bearer or header: what the service itself calls the key, in its own words, e.g. "PAT", "personal access token", "API token" (the card\'s key field is labelled with it; without it: "API key (token)")'),
-  keyHelp: z.string().trim().min(1).max(160).optional().describe('auth bearer or header: one short line on where the person gets that key at the service, from its documentation, e.g. "AI PM › Settings › CLI access › New token"'),
   template: z.string().max(64).optional().describe('The id of a team template listed under "Connected services" as not connected yet: the card connects the person\'s own key for it (its address and sign-in come from the template; kind, url and auth are not needed)'),
   connection: z.string().max(64).optional().describe('The id of the person\'s own connection listed under "Connected services" as needing a new sign-in or key: the card signs in to it again or takes a new key (its address and sign-in are the saved ones; kind, url and auth are not needed)'),
 })

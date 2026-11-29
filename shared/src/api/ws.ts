@@ -295,11 +295,6 @@ export const ConnectServiceRequest = z.object({
   /** an HTTP API's usage notes as the AI wrote them: saved with the connection exactly as here and given to the AI in
    * later chats (api_request's description), so the card shows them before the person connects */
   notes: z.string().optional(),
-  /** a key's own name at the service as the AI gave it ("PAT", "personal access token"): the key field's label uses it
-   * instead of "API key"; older servers omit it (docs/decisions/20261129-connector-honest-status.md) */
-  keyName: z.string().max(40).optional(),
-  /** one line on where the person gets that key at the service ("AI PM › Settings › CLI access"); older servers omit it */
-  keyHelp: z.string().max(160).optional(),
   /** when the card closes by itself (the AI then continues without it) */
   expiresAt: z.string().optional(),
 })

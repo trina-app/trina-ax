@@ -985,8 +985,6 @@ export const ko = {
   "scheduled.reason.members_only": "멈췄어요. 이제 프로젝트 멤버만 쓸 수 있어요. 프로젝트에서 나를 멤버로 추가하면 다시 실행돼요.",
   'connect.team': "팀",
   "connect.key": "{name} API 키(토큰)",
-  "connect.keyNamed": "{name} {key}",
-  "connect.keyHelp": "받는 곳: {help}",
   "connect.saved": "{name} 키를 저장했어요. AI가 실제 요청으로 확인해요.",
   'connect.keyWhere': "{host}에만 보내요. AI는 이 키를 볼 수 없어요.",
   'connect.signIn': "{name}에 로그인",

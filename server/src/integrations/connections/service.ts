@@ -1077,7 +1077,10 @@ export class Integrations {
       const working = now?.status === 'connected' || (now?.status === 'error' && PASSING.test(now.last_error ?? ''))
       const kept = !!s && row.kind === 'mcp' && s.status === 'error' && PASSING.test(s.reason) && working && savedTools(this.db, now!).length > 0
       // a failure we do not know (a JSON-RPC error on tools/list): not MCP as we can use it, never only for now
-      this.setStatus(row, kept ? 'connected' : s?.status ?? 'error', s?.reason ?? (row.kind === 'mcp' ? 'not_mcp' : 'unreachable'))
+      let reason = s?.reason ?? (row.kind === 'mcp' ? 'not_mcp' : 'unreachable')
+      // a site's own first page saved as an MCP server's address: said in plain words, the address from its docs is needed
+      if (!kept && row.kind === 'mcp' && sitePage(row.url, reason)) reason = 'not_endpoint'
+      this.setStatus(row, kept ? 'connected' : s?.status ?? 'error', reason)
     }
     return getRow(this.db, row.id) ?? row
   }
@@ -1760,6 +1763,14 @@ function callMessage(e: unknown, row: Row): string {
   }
   if (e instanceof GrantError) return `${row.name} needs a new sign-in; the user can fix it in ${fixWhere(row)}`
   return `${row.name} could not be reached`
+}
+
+/** The check of an MCP address that is a site's own page: its first page (no path), and it sent us elsewhere (to a
+ * sign-in page), answered not as MCP, or answered 404/405. */
+function sitePage(url: string, reason: string): boolean {
+  let path: string
+  try { path = new URL(url).pathname } catch { return false }
+  return (path === '/' || path === '') && /^(redirect(:\d+)?|not_mcp|http_status:(404|405))$/.test(reason)
 }
 
 const instances = new WeakMap<AppContext, Integrations>()

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 02:47
 - Branch: `fix/connector-honest-status`
-- Status: in progress
+- Status: done
 - Where: server/src/integrations/connections (check, api_request, view), server/src/chat/connect-service.ts (the chat
   card), shared (card and tool schemas), web (connector page, rows, chat card). Why: owner's real session with AI PM
   (docs/REPOSITORY-RULES.md)
@@ -33,8 +33,8 @@ In:
    its next use.
 3. The real call decides: 2xx → connected; 401 or a token-refusing 403 → needs a new key; anything else leaves it as it
    was. A 403 on api_request is read like the check's (today only 401 is).
-4. Wording: connect_service takes `keyName` (the service's own word: PAT, token) and `keyHelp` (one line on where to get
-   it); the card's label uses it, else "{name} API 키(토큰)". The tool tells the AI never to say it failed before trying.
+4. Wording: the card's key label is "{name} API 키(토큰)"; one rule tells the AI a connection works only after its
+   own call succeeded.
 5. Settings / Admin: the page and the rows show the neutral state with Check again, never "오류"; Admin's home does not
    list it as a problem.
 
@@ -68,4 +68,12 @@ connect_service, web unit tests; Bun 1.3.12.
 
 ## Result
 
-(filled in at the end)
+Built as planned, then cut to the general core after the owner's "overtuning은 안된다" (11-29):
+- Kept: unclear checks are "Not checked yet" (page, row, Admin home, card closes as saved, AI verifies with one read
+  call, the continuation note says "saved, confirm it first"); the real call sets the status (2xx, 401, 403
+  invalid_token); "API 키(토큰)" label.
+- Added from the owner's second report: one rule in the AI's instructions (a connection works only after its own call
+  succeeded; another route is named as such) and plain words for an MCP address that is a site's own first page.
+- Cut: the service's own key word on the card (`keyName`/`keyHelp`), trying MCP paths on the site, a separate path for
+  connecting an unconfirmed connection again.
+- The test fake's REST bases answer 2xx now, so tests meaning "reachable and accepted" keep meaning it.

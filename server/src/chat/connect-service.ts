@@ -237,19 +237,16 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   }
   // the person approves what the card shows, and the name and notes reach the AI in later chats: no character they
   // cannot see or that turns the text around (hiddenText)
-  for (const [field, v] of [['name', a.data.name], ['notes', a.data.notes], ['why', a.data.why], ['keyName', a.data.keyName], ['keyHelp', a.data.keyHelp]] as const) {
+  for (const [field, v] of [['name', a.data.name], ['notes', a.data.notes], ['why', a.data.why]] as const) {
     if (v && hiddenText(v)) return early(`No card: the ${field} contains invisible or direction-changing characters (zero-width, bidi, tag or private-use characters, or variation selectors). The ${field} must be plain, visible text: call connect_service again without them.`, 'hidden text')
   }
   // the fields are shown on the card and saved with the connection: a key in one of them would end up there. The
   // address gets the stricter check (a known key prefix, a key-named query value): MCP addresses often carry a
   // generated instance id, which is no key.
-  for (const [field, v] of [['name', a.data.name], ['url', a.data.url], ['authHeader', a.data.authHeader], ['notes', a.data.notes], ['why', a.data.why], ['keyName', a.data.keyName], ['keyHelp', a.data.keyHelp]] as const) {
+  for (const [field, v] of [['name', a.data.name], ['url', a.data.url], ['authHeader', a.data.authHeader], ['notes', a.data.notes], ['why', a.data.why]] as const) {
     if (v && ((field === 'url' ? addressHasSecret(v) : hasSecret(v)) || exec.redact(v) !== v)) return early(`No card: the ${field} looks like it contains a key, token or password. Never put one in connect_service: the person pastes the key into the card, which keeps it from you. Call connect_service again without it.`, 'secret in input')
   }
   const why = a.data.why?.trim() ? oneLine(a.data.why) : undefined
-  // the key's own name at the service and where to get it, for the card's key field (docs/decisions/
-  // 20261129-connector-honest-status.md): one line each, only on a card that takes a key (below)
-  const keyWords = { ...(a.data.keyName?.trim() ? { keyName: oneLine(a.data.keyName) } : {}), ...(a.data.keyHelp?.trim() ? { keyHelp: oneLine(a.data.keyHelp) } : {}) }
   const expiresAt = () => new Date(Date.now() + rt.askUserTimeoutMs()).toISOString()
   let card: Extract<TurnRequest, { kind: 'connect_service' }>
   /** the person's own connection a reconnect card is for (the card signs in again or takes a new key for it) */
@@ -396,7 +393,6 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     }
   }
 
-  if (card.target === 'service' && (card.service?.auth === 'bearer' || card.service?.auth === 'header')) card = { ...card, ...keyWords }
   // the step line names what the card names (QA TC-135 retest). stepLabel already gives the trusted name from the AI's
   // input (the host for an address that is not a listed service's official one); a step takes one patch per call
   // (TurnExec.patchToolStep), so the card's own name (a template's or a reconnect's) goes with the outcome below

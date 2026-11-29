@@ -243,10 +243,8 @@ the page says "Request sent" (also when opened again while the request is open),
 A person says in a chat "connect Higgsfield" (or Notion, Linear, GitHub, any MCP server or HTTP API, or their Google
 Drive). The AI looks up the service's official address itself, fills in the connection with the `connect_service`
 tool, and the chat shows a card. The person does one thing on the card: paste the key, sign in, or press Connect. They
-never have to open Settings. The key field is labelled with the service's own word for it when the AI gives one
-(`keyName`: "PAT", "API token") with one line on where to get it (`keyHelp`), else "{name} API key (token)". A key whose
-check could not tell closes the card as saved and the AI confirms it with a real read call (see "Not checked yet"
-below). The AI calls the tool before it writes anything about connecting and never announces a
+never have to open Settings. A key whose check could not tell closes the card as saved and the AI confirms it with a
+real read call (see "Not checked yet" below). The AI calls the tool before it writes anything about connecting and never announces a
 connect card: the card shows itself when there is one, and only the result says what happened (a refusal says "No card
 was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the tool and the card's endpoint),
 `POST /api/turns/:id/connect` (`server/src/routes/chats.ts`), the card in the web app. Contract: `ConnectServiceInput`
@@ -444,7 +442,11 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
   yet" quietly, never "Error". Such an HTTP API stays offered to the AI, whose turn instructions say to confirm it with
   one harmless read call; after a chat card saved its key the card closes as saved (`state: 'unconfirmed'`, step "Saved ·
   not checked yet") and the tool result tells the AI to make that call at once. A real `api_request` answered 2xx makes
-  it `connected`; a 401, or a 403 `invalid_token`, makes it `needs_auth`; any other 403 of one call changes nothing.
+  it `connected`; a 401, or a 403 `invalid_token`, makes it `needs_auth`; any other 403 of one call changes nothing. An
+  MCP address that is a site's own first page (no path) and redirects or answers not as MCP says so in plain words
+  (`not_endpoint`: not an MCP or API address, enter the one from the docs). The AI's instructions carry one rule
+  (`tools.ts CONNECTION_CLAIM_RULE`): a connection works only after its own call succeeded; something seen another way
+  is said with that way.
 
 ## Network rules
 

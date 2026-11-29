@@ -965,8 +965,6 @@ export const zh: Record<MessageKey, string> = {
   "scheduled.reason.members_only": "已暂停：现在只有项目成员可以使用。在“项目”中把自己添加到项目后，它会重新开始。",
   "connect.team": "团队",
   "connect.key": "{name} API 密钥（令牌）",
-  "connect.keyNamed": "{name} {key}",
-  "connect.keyHelp": "获取位置：{help}",
   "connect.saved": "已保存{name}的密钥。AI 会用真实请求确认。",
   "connect.keyWhere": "只发送到{host}。AI 永远看不到它。",
   "connect.signIn": "登录{name}",

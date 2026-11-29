@@ -313,8 +313,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
         {kase === 'key' && (
           <div>
             <label className="block">
-              {/* the service's own word for its key (PAT, token) when the AI gave it, else "API key (token)" */}
-              <span className="mb-1.5 block text-label font-medium text-ink" data-testid="connect-key-label">{r.keyName ? t('connect.keyNamed', { name, key: r.keyName }) : t('connect.key', { name })}</span>
+              <span className="mb-1.5 block text-label font-medium text-ink">{t('connect.key', { name })}</span>
               <input
                 className={inputCls}
                 type="password"
@@ -329,9 +328,6 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
                 data-testid="connect-key"
               />
             </label>
-            {r.keyHelp && (
-              <p className="mt-1.5 text-xs text-muted [overflow-wrap:anywhere]" data-testid="connect-key-help">{t('connect.keyHelp', { help: r.keyHelp })}</p>
-            )}
             <p id={`${id}-where`} className="mt-1.5 flex items-start gap-1.5 text-xs text-muted" data-testid="connect-where">
               <Lock size={12} className="mt-0.5 shrink-0" aria-hidden />
               <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.keyWhere', { host })}</span>

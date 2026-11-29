@@ -10,10 +10,11 @@
 //    instructions say to confirm it with one harmless read call; the AI's real call that answers 2xx makes it
 //    connected, a real 401 (or a 403 invalid_token) makes it need a new key, any other answer changes nothing;
 //  - a DNS failure stays a clear error;
-//  - the chat card: the service's own word for the key (PAT) and where to get it; after an unclear check the card
-//    closes as saved (step "저장됨 · 확인 전", never "연결 안 됨"), the AI is told to verify, the same answer goes on with
+//  - the chat card: after an unclear check it closes as saved (step "저장됨 · 확인 전", never "연결 안 됨"), the AI is told to verify, the same answer goes on with
 //    api_request, and its 2xx call flips the connection to connected;
-//  - wording: the key label without a known name is "API 키(토큰)" in Korean, every new string in six languages.
+//  - a site's own first page as an MCP address is said plainly to be no MCP or API address;
+//  - the AI says a connection works only after its own call did (one rule in its instructions);
+//  - wording: the key label is "API 키(토큰)" in Korean, every new string in six languages.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API, type Locale } from '@mycel/shared/api'
 import { STEP_TEXT } from '@mycel/shared'
@@ -26,7 +27,7 @@ import { integrationsOf } from '../../server/src/integrations/connections/servic
 import { NetError, type NetOptions, type NetRequest } from '../../server/src/integrations/connections/net'
 import { getRow, unconfirmedRow } from '../../server/src/integrations/connections/store'
 import { TEXT, unclearCode, unconfirmedText } from '../../server/src/integrations/connections/text'
-import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
+import { CONNECTION_CLAIM_RULE, integrationToolProvider } from '../../server/src/integrations/connections/tools'
 import { ko } from '../../web/src/i18n/ko'
 import { en } from '../../web/src/i18n/en'
 import { id as idL } from '../../web/src/i18n/id'
@@ -198,16 +199,16 @@ describe('the chat card: the AI checks the key, the status follows its call', ()
     return r.json() as Promise<any>
   }
 
-  test('the card asks for the PAT by name and says where to get it; after an unclear check it closes as saved, the AI\'s who-am-I call connects it', async () => {
+  test('after an unclear check the card closes as saved, and the AI\'s who-am-I call connects it', async () => {
     pm.base = 404
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     const content = fake(
-      { tool: 'connect_service', args: { name: 'AI PM', kind: 'http', url: BASE, auth: 'bearer', keyName: 'PAT', keyHelp: 'AI PM › Settings › CLI access › New token', why: 'to read my projects' }, sayResult: true },
+      { tool: 'connect_service', args: { name: 'AI PM', kind: 'http', url: BASE, auth: 'bearer', why: 'to read my projects' }, sayResult: true },
       { afterContinue: [{ say: 'CONTINUED ' }, { echo: 'message' }, { say: ' | ' }, { tool: 'api_request', args: { connection: 'my_aipm', method: 'GET', path: '/api/cli/me' }, sayResult: true }] },
     )
     const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
     const card = await cardOf(r.turnId)
-    expect(card).toMatchObject({ kind: 'connect_service', name: 'AI PM', keyName: 'PAT', keyHelp: 'AI PM › Settings › CLI access › New token' })
+    expect(card).toMatchObject({ kind: 'connect_service', name: 'AI PM' })
     const sealed = await sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), PAT, 'integration.secret')
     const res = await post(r.turnId, { action: 'connect', requestId: card.requestId, sealed })
     // saved, never "could not connect": the card closes and the AI checks it
@@ -241,7 +242,6 @@ describe('the chat card: the AI checks the key, the status follows its call', ()
     const content = fake({ tool: 'connect_service', args: { name: 'AI PM Two', kind: 'http', url: `${BASE}/two`, auth: 'bearer' }, sayResult: true })
     const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
     const card = await cardOf(r.turnId)
-    expect(card.keyName).toBeUndefined()
     const sealed = await sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), OTHER, 'integration.secret')
     const res = await post(r.turnId, { action: 'connect', requestId: card.requestId, sealed })
     expect(res).toMatchObject({ state: 'retry', status: 'needs_auth' })
@@ -250,15 +250,66 @@ describe('the chat card: the AI checks the key, the status follows its call', ()
   })
 })
 
+describe('a site\'s own page as the address, and what the AI may claim', () => {
+  // AI PM's site as it answers in public (checked without a key, 2026-11-29): its first page sends to /login (307)
+  let A: CApp
+  const SITE = 'https://site.test'
+  const net: NetOptions = {
+    timeoutMs: 2000,
+    lookup: async () => { throw new Error('ENOTFOUND') },
+    answer: async (url: string): Promise<{ status: number; headers: Record<string, string>; body: string } | null> => {
+      const u = new URL(url)
+      if (u.host !== 'site.test') return null
+      if (u.pathname.startsWith('/api/')) return { status: 404, headers: { 'content-type': 'text/html' }, body: 'not found' }
+      return { status: 307, headers: { location: `${SITE}/login`, 'content-type': 'text/plain' }, body: '' }
+    },
+  }
+  beforeAll(async () => {
+    A = await makeCApp('c-connector-site-page')
+    integrationsOf(A.ctx, { net })
+  })
+  afterAll(async () => { await A?.close() })
+  const send = (as: Person, method: string, p: string, body?: unknown) =>
+    A.json(p, { method, as, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+  const prompt = (user: Person) => { const chat = A.chat(user); return integrationToolProvider(A.ctx).build({ userId: user, chatId: chat, turnId: A.turn(user, chat), browser: false, scheduled: false }) }
+
+  test('an MCP connection saved at the site\'s first page (it sends to /login): said plainly, it is not an MCP or API address', async () => {
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Site', url: `${SITE}/`, auth: 'bearer', secret: PAT })).body
+    expect(r).toMatchObject({ status: 'error', lastErrorReason: 'not_endpoint', lastError: TEXT.not_endpoint.en })
+    expect(r.unconfirmed).toBeUndefined()
+    // an MCP address with a path keeps its own reason (only a site's first page is this)
+    const deep = (await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Deep', url: `${SITE}/somewhere`, auth: 'bearer', secret: PAT })).body
+    expect(deep.lastErrorReason).toBe('redirect')
+    expect(JSON.stringify([r, deep])).not.toContain(PAT)
+    for (const x of [r, deep]) await send('alice', 'DELETE', `/api/integrations/${x.id}`)
+  })
+
+  test('an HTTP API at the site\'s first page (it sends to /login): not checked yet, never connected', async () => {
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'http', name: 'Site API', url: `${SITE}/`, auth: 'bearer', secret: PAT })).body
+    expect(r).toMatchObject({ status: 'error', unconfirmed: true })
+    expect(getRow(A.ctx.db, r.id)!.last_error).toBe('http_status:307')
+    await send('alice', 'DELETE', `/api/integrations/${r.id}`)
+  })
+
+  test('a connection whose key was refused: the AI is told it is not connected and never to say it works, whatever else shows the account', async () => {
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'http', name: 'AI PM', url: `${SITE}/`, auth: 'bearer', secret: PAT })).body
+    A.ctx.db.query("UPDATE integrations SET status = 'needs_auth', last_error = 'refused:401' WHERE id = ?").run(r.id)
+    const b = prompt('alice')
+    const text = b.prompt ?? ''
+    expect(text).toContain(CONNECTION_CLAIM_RULE)
+    expect(text.split('\n').find((l) => l.startsWith('- AI PM'))).toContain('not usable now')
+    expect(b.tools.map((t) => t.name)).not.toContain('api_request')
+    expect(CONNECTION_CLAIM_RULE).toContain('only after its own call')
+  })
+})
+
 describe('wording', () => {
   const all = { ko, en, id: idL, ja, es, zh } as Record<Locale, Record<string, string>>
-  test('the key field: the service\'s own word, else "API key (token)"; where to get it; never "failed" before trying', () => {
+  test('the key field: "API key (token)"; the neutral words in six languages', () => {
     expect(ko['connect.key']).toBe('{name} API 키(토큰)')
     expect(en['connect.key']).toBe('{name} API key (token)')
     for (const L of LOCALES) {
-      for (const k of ['connect.key', 'connect.keyNamed', 'connect.keyHelp', 'connect.saved', 'integrations.status.unconfirmed', 'integrations.savedUnconfirmed']) expect(all[L][k], `${L} ${k}`).toBeTruthy()
-      expect(all[L]['connect.keyNamed']).toContain('{key}')
-      expect(all[L]['connect.keyHelp']).toContain('{help}')
+      for (const k of ['connect.key', 'connect.saved', 'integrations.status.unconfirmed', 'integrations.savedUnconfirmed']) expect(all[L][k], `${L} ${k}`).toBeTruthy()
       expect(STEP_TEXT.connectUnconfirmed[L]).toBeTruthy()
     }
     expect(ko['integrations.status.unconfirmed']).toBe('아직 확인 못 했어요')

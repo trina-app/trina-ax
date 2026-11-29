@@ -254,6 +254,8 @@ export const TEXT = {
   unconfirmedMember: t('아직 확인 못 했어요. {why} 키가 틀렸다는 뜻은 아니에요.', 'Not checked yet. {why} This does not mean the key is wrong.', 'Belum dicek. {why} Ini tidak berarti kuncinya salah.', "まだ確認できていません。{why} キーが間違っているという意味ではありません。", "Todavía no se ha comprobado. {why} No significa que la clave sea incorrecta.", "还没有确认。{why} 这并不表示密钥有误。"),
   // what an HTTP API's quick check got at its base address (an address no API documents as an endpoint), inside unconfirmed
   http_check: t('빠른 확인에서 서비스가 HTTP {status}(으)로 답했어요.', 'The quick check got HTTP {status} from the service.', 'Pengecekan cepat mendapat HTTP {status} dari layanan.', "簡易確認でサービスからHTTP {status}が返りました。", "La comprobación rápida recibió HTTP {status} del servicio.", "快速检查收到了服务的 HTTP {status}。"),
+  // a site's own first page saved as an MCP server's address (service.ts sitePage): not an API address
+  not_endpoint: t('이 주소는 사이트 첫 페이지라서 MCP 서버가 아니에요. 서비스 문서에 나온 MCP나 API 주소를 넣어 주세요.', 'This address is the site\'s own page, not an MCP server. Enter the MCP or API address from the service\'s documentation.', 'Alamat ini halaman situsnya sendiri, bukan server MCP. Masukkan alamat MCP atau API dari dokumentasi layanan.', "このアドレスはサイトのページでMCPサーバーではありません。サービスのドキュメントにあるMCPまたはAPIのアドレスを入力してください。", "Esta dirección es la página del sitio, no un servidor MCP. Introduzca la dirección MCP o de API de la documentación del servicio.", "这个地址是网站本身的页面，不是 MCP 服务器。请填写服务文档中的 MCP 或 API 地址。"),
   not_mcp: t('이 주소는 MCP 서버처럼 답하지 않았어요.', 'This address did not answer like an MCP server.', 'Alamat ini tidak menjawab seperti server MCP.', "このアドレスはMCPサーバーとして応答しませんでした。", "Esta dirección no respondió como un servidor MCP.", "这个地址的回应不像 MCP 服务器。"),
   too_large: t('서비스의 답이 너무 커요(1MB 넘음).', 'The service’s answer is too large (over 1 MB).', 'Jawaban layanan terlalu besar (lebih dari 1 MB).', "サービスの応答が大きすぎます（1 MB超）。", "La respuesta del servicio es demasiado grande (más de 1 MB).", "服务的回答太大了（超过1 MB）。"),
   oauth_unsupported: t('이 서비스는 이런 앱의 로그인을 받지 않아요. API 키로 연결해 보세요.', 'This service does not offer sign-in to apps like this one. Try an API key instead.', 'Layanan ini tidak menyediakan login untuk aplikasi seperti ini. Coba pakai kunci API.', "このサービスはこの種類のアプリ向けログインを提供していません。代わりにAPIキーをお試しください。", "Este servicio no ofrece inicio de sesión para aplicaciones como esta. Pruebe con una clave de API.", "这个服务不支持像这样的应用登录。请改用 API 密钥试试。"),
@@ -531,7 +533,7 @@ export const demoHiggsfieldToolWord = (name: string, L: Locale): string | null =
   Object.hasOwn(DEMO_HIGGSFIELD_TOOL_WORDS, name) ? DEMO_HIGGSFIELD_TOOL_WORDS[name]![L] ?? DEMO_HIGGSFIELD_TOOL_WORDS[name]!.en : null
 /** a reason a connection check failed (integrations.last_error holds "<reason>", "<reason>:<status>" or, for no_access,
  * "no_access:<status>:<the service's words>": refusal.ts codeParts) */
-export type Reason = 'unreachable' | 'timeout' | 'list_timeout' | 'call_idle' | 'call_timeout' | 'private_address' | 'blocked_port' | 'tls' | 'refused' | 'scope' | 'no_access' | 'no_secret' | 'sign_in' | 'redirect'
+export type Reason = 'unreachable' | 'timeout' | 'list_timeout' | 'call_idle' | 'call_timeout' | 'private_address' | 'blocked_port' | 'tls' | 'refused' | 'scope' | 'no_access' | 'no_secret' | 'sign_in' | 'redirect' | 'not_endpoint'
   | 'http_status' | 'not_mcp' | 'too_large' | 'oauth_unsupported' | 'oauth_no_registration' | 'oauth_no_registration_member' | 'oauth_needs_team_app' | 'oauth_approved_apps_only' | 'oauth_desktop_only' | 'oauth_needs_https' | 'oauth_busy' | 'oauth_failed' | 'key_unsafe' | 'local_offline' | 'local_declined' | 'local_confirm' | 'local_failed' | 'local_missing' | 'local_share' | 'local_unsupported' | 'local_unsafe'
 
 /** a placeholder and a Korean particle mark right after it ("{name}은(는)"), as the web app's i18n format reads them */
@@ -555,7 +557,7 @@ export const UNCLEAR_REASONS: ReadonlySet<string> = new Set<Reason>(['http_statu
 export const unclearCode = (code: string | null | undefined): boolean => !!code && UNCLEAR_REASONS.has(code.split(':')[0]!)
 
 /** Reasons whose fix is the connection's address (or that read as such: a reason this server does not know). */
-const ADDRESS_REASONS: ReadonlySet<string> = new Set<Reason>(['unreachable', 'private_address', 'blocked_port', 'redirect', 'not_mcp'])
+const ADDRESS_REASONS: ReadonlySet<string> = new Set<Reason>(['unreachable', 'private_address', 'blocked_port', 'redirect', 'not_mcp', 'not_endpoint'])
 /** Reasons whose fix is the connection's key or sign-in. */
 const KEY_REASONS: ReadonlySet<string> = new Set<Reason>(['refused', 'scope', 'no_secret', 'sign_in', 'oauth_unsupported', 'oauth_no_registration', 'oauth_needs_team_app', 'oauth_approved_apps_only', 'oauth_desktop_only', 'oauth_needs_https', 'oauth_failed'])
 

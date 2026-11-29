@@ -1,7 +1,7 @@
 // A connection whose check got no clear answer (server store.ts unconfirmedRow, docs/decisions/
 // 20261129-connector-honest-status.md): its page says "Not checked yet" in quiet words with Check again, never
 // "Error" or a warning line; its row in Your connectors says the same, never "Needs attention". The connect card asks
-// for a key by the service's own word (PAT) and says where to get it, else "API key (token)".
+// for an "API key (token)".
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Integration } from '@mycel/shared/api'
@@ -63,17 +63,11 @@ test('its page: quiet "Not checked yet", the server\'s words, Check again; no Er
   } finally { await bad.unmount() }
 })
 
-test('the connect card: the service\'s word for the key and where to get it; else "API key (token)" (Korean "API 키(토큰)")', () => {
-  const card = (o: Partial<ConnectServiceRequest> = {}): ConnectServiceRequest => ({
+test('the connect card: "API key (token)" (Korean "API 키(토큰)")', () => {
+  const r: ConnectServiceRequest = {
     kind: 'connect_service', requestId: 'c1', target: 'service', name: 'AI PM', scope: 'personal',
-    service: { kind: 'http', url: 'https://aipm.example.com', host: 'aipm.example.com', auth: 'bearer', authHeader: null }, ...o,
-  })
-  const named = renderToStaticMarkup(<ConnectCard request={card({ keyName: 'PAT', keyHelp: 'AI PM › Settings › CLI access' })} />)
-  expect(named).toContain('AI PM PAT')
-  expect(named).toContain(translate('en', 'connect.keyHelp', { help: 'AI PM › Settings › CLI access' }))
-  expect(named).not.toContain('API key')
-  const plain = renderToStaticMarkup(<ConnectCard request={card()} />)
-  expect(plain).toContain('AI PM API key (token)')
-  expect(plain).not.toContain('data-testid="connect-key-help"')
+    service: { kind: 'http', url: 'https://aipm.example.com', host: 'aipm.example.com', auth: 'bearer', authHeader: null },
+  }
+  expect(renderToStaticMarkup(<ConnectCard request={r} />)).toContain('AI PM API key (token)')
   expect(translate('ko', 'connect.key', { name: 'AI PM' })).toBe('AI PM API 키(토큰)')
 })
