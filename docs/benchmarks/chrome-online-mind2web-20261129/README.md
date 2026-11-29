@@ -7,8 +7,6 @@ and everything you need to check or repeat it. Summary and chart: the extension'
 
 ![Median seconds per task on the 14 tasks all four solved](charts/speed-en.svg)
 
-![Cost per 40 tasks on the diagnosis set, before and after PR #810](charts/cost-en.svg)
-
 Charts: drawn by [charts/make.py](charts/make.py) from the result files; `@2x.png` copies sit next to each SVG.
 
 ## What was measured

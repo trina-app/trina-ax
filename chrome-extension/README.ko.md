@@ -34,7 +34,6 @@ Trina AX in Chrome은 둘 다 아니에요. **지금 쓰는 크롬에서**, 내 
 
 **프로필이 여러 개여도 대화 하나로.** 회사 계정은 이 프로필, 개인 계정은 저 프로필, 고객사 계정은 또 다른 프로필에 있죠?
 AI가 단계마다 맞는 프로필을 골라요. "회사 프로필에서 주문 확인하고, 고객지원 프로필에서 답장해 줘"처럼 한 대화에서요.
-Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 
 **여러 일을 동시에, 뒤에서.** 일마다 따로 창을 띄우고, 그 창은 앞으로 나오지 않아요.
 직접 재 봤어요. 일 네 개를 한꺼번에 돌려도 하나 돌릴 때와 시간이 같았어요(각 20.6초, 하나씩 하면 약 82초).
@@ -60,6 +59,64 @@ Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 로그인·계정 보안 페이지는 열지 않고, 은행·결제 사이트는 내가 직접 허용해야 열어요.
 연결과 '항상 허용' 기록은 팀 감사 기록에 남고, 언제든 멈추기 버튼으로 바로 끝낼 수 있어요.
 
+## 다른 도구와 비교
+
+AI에게 브라우저를 맡기는 방법 네 가지를 나란히 놓았어요. 출처는 2026-11-30에 읽었어요.
+"?"는 안 된다는 뜻이 아니라 회사가 밝히지 않았다는 뜻이에요. 제품은 바뀌니까 링크한 페이지에서 확인해 주세요.
+
+| | **Trina AX in Chrome** | **Aside** | **ego lite** | **Claude in Chrome** |
+|---|---|---|---|---|
+| **이런 분께** | 어떤 AI 앱이든 내 크롬 프로필에서 일하게 하고, 허용은 팀이 같이 관리하고 싶은 팀 | 자체 AI가 들어 있는 브라우저 하나로 끝내고 싶은 분 | 코딩 AI로 별도 브라우저를 무료로 움직이고 싶은 개발자 | Claude 요금제를 쓰고, 내 크롬에서 Claude를 쓰고 싶은 분 |
+| ***어디서 도나요*** | | | | |
+| 로그인해 둔 내 크롬 그대로 | ✓ 크롬, 엣지, 브레이브 | – 자체 브라우저 앱 [A1] | – 자체 브라우저 앱, 크롬 설정을 가져와요 [E1] | ✓ [C2] |
+| 설치 | Chrome 웹 스토어 (심사 중) | 다운로드, 맥·Windows [A1] | 다운로드, 맥·Windows [E2] | Chrome 웹 스토어 [C3] |
+| AI가 서버에서 돌아도 되나요 | ✓ [T1] | 일부: Linux 컴퓨터가 내 맥의 Aside를 움직여요 [A7] | ? | ? |
+| ***내 옆에서 일할 때*** | | | | |
+| 프로필 여러 개, 한 작업 안에서 단계마다 고르기 | ✓ [T1] | 일부: 세션마다 프로필 하나 [A5] | 일부: 공간을 만들 때 프로필을 정해요 [E1] | ? [C2] |
+| 뒤에서 일하고 마우스·화면은 그대로 | ✓ 직접 측정 [B] | ✓ 회사 설명 [A4] | ✓ 회사 설명 [E1] | 일부: 보이는 크롬 창에서 일해요 [C2] |
+| 여러 일을 동시에 | ✓ 직접 측정: 4개 동시 = 1개 시간 [B] | ? | ✓ 회사 설명 [E1] | 일부: 한 작업 안의 여러 탭 [C1] |
+| ***어떤 AI로*** | | | | |
+| Claude Code에서 | ✓ [T1] | ✓ `aside mcp`로 (저희가 써 봤어요) [A5] | ✓ [E1] | ✓ `claude --chrome` [C2] |
+| Codex에서 | ✓ [T1] | ? MCP 앱이면 된다고 하지만 Codex는 언급 없음 [A5] | ✓ [E1] | ? |
+| 자체 채팅과 옆 패널 | ✓ 트리나, 맥에선 패널에서 Claude Code·Codex도 [T2] | ✓ [A3] | – 자체 AI 없음 [E1] | ✓ [C1] |
+| 방문 기록에서 페이지 찾기 | ✓ 허용한 뒤에 [T2] | ✓ 메모리를 켜면 [A6] | 일부: 메모리는 "곧 나와요" [E1] | ? |
+| ***팀과 비용*** | | | | |
+| 팀 허용 관리와 감사 기록 | ✓ 프로필별 사이트 허용, 감사 기록 [T1] | 일부: 엔터프라이즈에서 누가 AI를 돌릴지 관리, 계정 정보 사용 기록 [A2] | ? | 일부: 관리자가 켜고 끄고 사이트 목록을 정해요 [C1] |
+| 가격 | 확장 프로그램은 무료, 트리나 AX 팀이 필요해요(직접 설치하면 무료, [호스팅 요금](https://ax.trina.app/pricing)) | 무료, 월 $20, $200, 엔터프라이즈 [A2] | 무료 [E1] | Claude Pro, Max, Team, Enterprise 요금제 [C1] |
+| AI 모델 | 팀이 쓰는 AI: Claude Code, Codex, API 키 | 쓰고 있는 ChatGPT·Claude 요금제나 API 키 [A2] | 가져온 AI 무엇이든 [E1] | Claude [C1] |
+| ***측정*** | | | | |
+| 저희 40개 시험 (모두 같은 AI) | 29/40, 42.9초 | 30/40, 58.7초 | 15/40\*, 257.1초 | 측정 안 함 |
+| 회사가 직접 밝힌 숫자 | – | 99%: Online-Mind2Web 300개 중 297개, GPT-5.5 [A4] [A8] | 자체 벤치마크 93.5% [E1] | 찾지 못했어요 |
+
+✓ 돼요 · 일부: 조건이 있어요 · – 안 돼요 · ? 회사가 밝히지 않았어요. \* ego lite는 우리 맥에서 40개 중 18개가 시간 초과였어요.
+Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같은 시각에 따로따로 돌리는 방식이었는데, Claude in Chrome은 그렇게 같이 돌려 보지 않았어요.
+회사가 밝힌 숫자는 각자 환경에서 잰 값이라 저희 숫자와 비교할 수 없어요.
+
+**다른 도구가 더 나은 점**
+
+- **Aside:** 저희 시험에서 한 개 더 풀었고(30 대 29), 이 벤치마크에서 가장 높은 숫자를 밝혔어요. 자체 AI, 메모리, 비밀번호 보관함까지 갖춘 브라우저이고 Windows 앱도 있어요. 이미 내고 있는 ChatGPT·Claude 요금제로 쓸 수 있고, 팀 서버가 필요 없어요.
+- **ego lite:** 무료이고 팀 서버가 필요 없어요. 어떤 코딩 AI로든 분리된 공간에서 여러 일을 동시에 돌려요.
+- **Claude in Chrome:** Anthropic이 직접 만들었고 이미 Chrome 웹 스토어에 있어요. Claude 요금제만 있으면 따로 설정할 게 없고, Claude Code에 들어 있어요(`claude --chrome`). 예약 작업과 작업 녹화도 돼요.
+- **Trina AX in Chrome은 트리나 AX 팀이 있어야 해요.** 스토어 등록은 아직 심사 중이고, 일하는 동안 크롬의 "디버깅" 막대가 보이고, 앱에서 프로필을 연결하는 건 지금은 맥만 돼요.
+
+<sub>출처, 2026-11-30에 읽음.
+[A1] [aside.com](https://aside.com) ·
+[A2] [aside.com/pricing](https://aside.com/pricing) ·
+[A3] [docs.aside.com](https://docs.aside.com/) ·
+[A4] [Aside blog, 2026-06-25](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable) ·
+[A5] [Aside developer docs](https://docs.aside.com/help/developers) and `aside mcp --help` ·
+[A6] [Aside memory](https://docs.aside.com/help/memory) ·
+[A7] [Aside devices](https://docs.aside.com/help/devices) ·
+[A8] [at-inc/aside-benchmarks](https://github.com/at-inc/aside-benchmarks) ·
+[E1] [lite.ego.app](https://lite.ego.app) and `ego-browser skill` ·
+[E2] [citrolabs/ego-lite README](https://github.com/citrolabs/ego-lite) ·
+[C1] [Getting started with Claude in Chrome](https://support.claude.com/en/articles/12012173-getting-started-with-claude-in-chrome) ·
+[C2] [Claude Code: Chrome](https://code.claude.com/docs/en/chrome) ·
+[C3] [Chrome Web Store: Claude](https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn) ·
+[T1] [Trina AX MCP: your browser profiles](../docs/site/agents/mcp-connector.md#your-browser-profiles) ·
+[T2] [DEVELOPING.md](DEVELOPING.md) ·
+[B] [저희 벤치마크](../docs/benchmarks/chrome-online-mind2web-20261129/README.md)</sub>
+
 ## 벤치마크
 
 업체가 이렇게 재 줬으면 하는 방식으로 쟀어요. 처음 보는 과제로, 실제로 비교하는 도구들과, 안 좋았던 결과까지 다 남겨서요.
@@ -75,11 +132,6 @@ Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 
 **한 줄로 말하면** 성공률은 우리가 써 본 가장 좋은 브라우저 도구들과 같은 수준이고, 다 같이 성공한 과제에서는 가장 빨라요.
 
-**비용도 줄었어요.** 이 측정 뒤에 [PR #810](https://github.com/trina-app/trina-ax/pull/810)으로 같은 페이지에서 클릭하면 바뀐 부분만 돌려주게 했어요.
-진단 세트(다른 과제 40개, 두 번씩)에서 트리나 비용이 **$9.00에서 $6.31로 30%** 줄었고, 성공률은 실행마다 생기는 차이 안에서 그대로였어요. 같은 세트에서 Aside는 $8.52였어요.
-
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/cost-ko.svg" width="100%" alt="진단 세트 40개 비용: 트리나 #810 전 $9.00, #810 뒤 $6.31, Aside $8.52.">
-
 **이렇게 쟀어요.** 공개 벤치마크 [Online-Mind2Web](https://huggingface.co/datasets/osunlp/Online-Mind2Web)에서 고른 과제 40개예요. 실제 웹사이트 29곳, 쉬운 것부터 어려운 것까지요.
 네 도구 모두 같은 AI(Claude Code의 Claude Sonnet), 같은 지시문, 과제당 같은 10분을 받고 같은 시각에 돌았어요. 자동화 표시는 넷 다 껐어요.
 채점자 둘(Claude Opus, Claude Sonnet)이 모든 실행을 읽고, **둘 다** 성공이라고 해야 성공으로 셌어요.
@@ -93,7 +145,6 @@ Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 - 과제 40개는 작은 표본이라 1–2개 차이는 잡음이에요. Aside, 트리나, Playwright MCP는 같은 수준이에요.
 - \* ego lite는 우리 맥에서 제대로 돌지 않았어요(40개 중 18개 시간 초과). ego의 실력이 아니라 우리 환경의 결과로 봐 주세요.
 - Aside는 자기 환경(자체 에이전트와 GPT-5.5)에서 Online-Mind2Web 300개 중 297개, 99%라고 밝혀요([블로그](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable), [벤치마크 저장소](https://github.com/at-inc/aside-benchmarks)). 시험이 달라서 이 숫자와 비교할 수 없어요.
-- 최종 세트는 PR #810 전에 돌렸고, 비용이 줄어든 건 진단 세트에서 잰 값이에요.
 
 과제별 결과, 채점 이유, 스크립트와 결과 파일: [docs/benchmarks/chrome-online-mind2web-20261129](../docs/benchmarks/chrome-online-mind2web-20261129/README.md) (영어)
 
