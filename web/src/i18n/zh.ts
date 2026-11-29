@@ -2215,6 +2215,7 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.chrome.connect_request": "请求桌面应用连接浏览器配置文件",
   "audit.act.chrome.unlink": "断开了浏览器个人资料",
   "audit.act.chrome.link_update": "更改了已连接的浏览器个人资料",
+  "audit.act.chrome.panel_session": "打开了浏览器侧边栏",
   "audit.act.local_app.file_link": "电脑上的应用下载了团队文件",
   "schedules.empty": "没有定时任务",
   "schedules.next": "下次运行：{time}",

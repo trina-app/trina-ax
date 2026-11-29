@@ -2246,6 +2246,7 @@ export const id: Record<MessageKey, string> = {
   "audit.act.chrome.connect_request": "Meminta aplikasi desktop menghubungkan profil browser",
   "audit.act.chrome.unlink": "Memutuskan profil browser",
   "audit.act.chrome.link_update": "Mengubah profil browser yang terhubung",
+  "audit.act.chrome.panel_session": "Membuka panel samping browser",
   "audit.act.local_app.file_link": "Aplikasi di komputer mengunduh file tim",
   'schedules.empty': 'Belum ada tugas terjadwal',
   'schedules.next': 'Berikutnya {time}',

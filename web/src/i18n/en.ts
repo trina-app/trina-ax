@@ -2247,6 +2247,7 @@ export const en: Record<MessageKey, string> = {
   "audit.act.chrome.connect_request": "Asked the desktop app to connect a browser profile",
   "audit.act.chrome.unlink": "Disconnected a browser profile",
   "audit.act.chrome.link_update": "Changed a linked browser profile",
+  "audit.act.chrome.panel_session": "Opened the browser side panel",
   "audit.act.local_app.file_link": "An app on the computer downloaded a team file",
   'schedules.empty': 'No scheduled tasks',
   'schedules.next': 'Next run {time}',

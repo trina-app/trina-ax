@@ -703,7 +703,7 @@ describe('second review round', () => {
     const chatId = await newChat('alice')
     const exec = (o: Partial<Record<string, unknown>>) => ({
       rt: h.rt(), spec: { chatId, userId: 'alice', turnId: uuidv7(), locale: 'en', clientKind: 'web', windowId: null, assistantId: uuidv7() },
-      profileDraft: null, skillDraft: null, restricted: false, templateRun: false, devEnv: null, browser: false, ...o,
+      profileDraft: null, skillDraft: null, restricted: false, templateRun: false, devEnv: null, browser: false, chromeProfiles: [], ...o,
     }) as unknown as TurnExec
     const names = (o: Partial<Record<string, unknown>> = {}) => buildToolSet(exec(o)).list().map((t) => t.name)
     expect(names()).toContain('room_read')

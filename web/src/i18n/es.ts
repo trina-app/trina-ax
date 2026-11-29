@@ -2218,6 +2218,7 @@ export const es: Record<MessageKey, string> = {
   "audit.act.chrome.connect_request": "Pidió a la app de escritorio conectar un perfil del navegador",
   "audit.act.chrome.unlink": "Desconectó un perfil de navegador",
   "audit.act.chrome.link_update": "Cambió un perfil de navegador conectado",
+  "audit.act.chrome.panel_session": "Abrió el panel lateral del navegador",
   "audit.act.local_app.file_link": "Una app del ordenador descargó un archivo del equipo",
   'schedules.empty': "No hay tareas programadas",
   'schedules.next': "Próxima ejecución: {time}",

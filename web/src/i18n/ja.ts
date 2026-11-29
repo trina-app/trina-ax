@@ -2218,6 +2218,7 @@ export const ja: Record<MessageKey, string> = {
   "audit.act.chrome.connect_request": "デスクトップアプリにブラウザープロファイルの接続を依頼",
   "audit.act.chrome.unlink": "ブラウザープロフィールの接続を解除",
   "audit.act.chrome.link_update": "接続中のブラウザープロフィールを変更",
+  "audit.act.chrome.panel_session": "ブラウザーのサイドパネルを開いた",
   "audit.act.local_app.file_link": "コンピューターのアプリがチームのファイルをダウンロードしました",
   'schedules.empty': "定期タスクはありません",
   'schedules.next': "次回実行 {time}",
