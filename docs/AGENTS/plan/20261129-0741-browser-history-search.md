@@ -42,7 +42,7 @@ Out: other devices' tabs (`sessions.getDevices`), deleting history, Firefox/Safa
    warning; the prompt reads "Read and change your browsing history on all your signed-in devices" /
    "로그인한 모든 기기의 인터넷 사용 기록 조회 및 변경"; sessions adds no line of its own).
 2. Contract (`shared/src/api/chrome.ts`): frames, `ChromeLink.history`, PATCH `history`; protocol snapshot test.
-3. Migration `467_b_chrome_link_history.sql` (`history_off`).
+3. Migration `468_b_chrome_link_history.sql` (`history_off`).
 4. Extension: `src/history.ts` (filters, pure), `history.html/ts` (the ask window), worker wiring, `chrome:bump minor`.
 5. Server: `chrome/history.ts` (range, formatting, server-side filter), `ChromeLinks.searchHistory`, the chat tool,
    the MCP tool, prompt rule, step label, demo/rooms lists.
@@ -59,7 +59,7 @@ Out: other devices' tabs (`sessions.getDevices`), deleting history, Firefox/Safa
 
 ## Risks
 
-- Migration number: 466 is the highest component-B number on dev; renumber if another PR takes 467.
+- Migration number: 466 is the highest component-B number on dev and #792 takes 467, so 468.
 - The store: the version with `history` must not be uploaded while the current one is in review (owner submits).
 - Privacy: history is personal; never in a shared chat; nothing kept on the server beyond the turn's engine session.
 - Prompt injection: a page could ask the AI to search history and send it out; the site rules of the profile still
