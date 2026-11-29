@@ -934,6 +934,9 @@ export class ChatRuntime {
   turnFinished(exec: TurnExec) {
     if (this.running.get(exec.id) !== exec) return
     this.running.delete(exec.id)
+    // an answer in the person's Chrome finished: its run (the chat's) no longer holds one of the profile's runs; its
+    // window stays for the next message (chrome-extension/src/runs.ts)
+    if (exec.browserVia === 'chrome') try { this.chrome.endRun(exec.spec.userId, exec.spec.chatId, false) } catch (e) { this.log.warn('chrome run end failed', { err: e }) }
     this.quarantined.delete(exec.id)
     this.parked.delete(exec.id)
     this.placeTold.delete(exec.id)

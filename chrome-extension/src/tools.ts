@@ -202,7 +202,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
         return ok(`${JSON.stringify({ browserOpen: tabs.length > 0, tabs }, null, 2)}\nThese are the tabs of this task's own window in the user's Chrome; the AI sees no other tab.`)
       }
       case 'tabs_create': {
-        const id = await createRunTab(ctx.run, ctx.turnId, Boolean(call.input.foreground))
+        const id = await createRunTab(ctx.run, ctx.turnId, Boolean(call.input.foreground), ctx.abort.signal)
         return ok(`Created tab ${aiTabId(id)}${call.input.foreground ? ' (fronted)' : ' in the background'}. Load a page into it with navigate and this tabId.`)
       }
       case 'tabs_select': {
@@ -219,7 +219,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
       case 'preview_start': {
         const url = normalizeUrl(call.input.url)
         permit(url, ctx.rules, call.tool)
-        const id = await createRunTab(ctx.run, ctx.turnId, true)
+        const id = await createRunTab(ctx.run, ctx.turnId, true, ctx.abort.signal)
         st = await use(ctx, id)
         await load(ctx, st, url)
         const info = await tabInfo(id)
@@ -235,7 +235,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
         }
         const url = normalizeUrl(raw)
         permit(url, ctx.rules, call.tool)
-        const id = (await resolveRunTab(ctx.run, ctx.turnId, call.input.tabId, false)) ?? (await createRunTab(ctx.run, ctx.turnId, true))
+        const id = (await resolveRunTab(ctx.run, ctx.turnId, call.input.tabId, false)) ?? (await createRunTab(ctx.run, ctx.turnId, true, ctx.abort.signal))
         await front(id)
         st = await use(ctx, id)
         st.forceLeave = Boolean(call.input.force)

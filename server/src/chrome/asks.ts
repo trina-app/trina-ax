@@ -11,7 +11,8 @@ export const ASK_MS = 10 * 60_000
 export const ONCE_MS = 10 * 60_000
 /** open asks at once, per connection and per person */
 export const ASKS_OPEN_MAX = 5
-/** asks made per hour, per connection and per person */
+/** asks per hour, per connection and per person, that the person refused or left unanswered: an allowed ask is their
+ * own decision and never counts (Rule A; the 2026-11-29 benchmark asked once per new site) */
 export const ASKS_HOUR_MAX = 30
 
 export type AskKind = 'site' | 'address' | 'office'
@@ -51,7 +52,8 @@ export function cleanClientName(name: string): string {
 export class BrowserAsks {
   private asks = new Map<string, BrowserAsk>()
   private waiters = new Map<string, Set<(d: AskDecision | null) => void>>()
-  private made: { userId: string; grantId: string; at: number }[] = []
+  /** asks made in the last hour that were not allowed (yet): an allowed one leaves this list */
+  private made: { id: string; userId: string; grantId: string; at: number }[] = []
   private once = new Map<string, Map<string, number>>()
   /** told when a page decides (the MCP side ends its wait, sends elicitation/complete) */
   private listeners: ((ask: BrowserAsk) => void)[] = []
@@ -84,12 +86,12 @@ export class BrowserAsks {
       return `Not asked: ${ASKS_OPEN_MAX} questions for the user are already waiting in ${PRODUCT.displayName}. Wait until the user answers them, then try again.`
     }
     if (this.made.filter((m) => m.grantId === o.grantId).length >= ASKS_HOUR_MAX || this.made.filter((m) => m.userId === o.userId).length >= ASKS_HOUR_MAX) {
-      return `Not asked: this app already asked the user ${ASKS_HOUR_MAX} times in the last hour. Stop and tell the user what you need.`
+      return `Not asked: the user refused or did not answer ${ASKS_HOUR_MAX} of this app's questions in the last hour. Stop and tell the user what you need.`
     }
     const t = this.now()
     const ask: BrowserAsk = { ...o, client: { ...o.client, name: cleanClientName(o.client.name) }, id: crypto.randomBytes(16).toString('hex'), createdAt: t, expiresAt: t + ASK_MS, decision: null }
     this.asks.set(ask.id, ask)
-    this.made.push({ userId: o.userId, grantId: o.grantId, at: t })
+    this.made.push({ id: ask.id, userId: o.userId, grantId: o.grantId, at: t })
     return ask
   }
 
@@ -107,7 +109,7 @@ export class BrowserAsks {
     if (!a) return null
     if (d === 'all' && !a.allSites) d = 'once'
     a.decision = d
-    if (d !== 'no') keep(a)
+    if (d !== 'no') { keep(a); this.made = this.made.filter((m) => m.id !== id) }
     if (d === 'once' || (d === 'always' && !a.site)) this.allowOnce(a.grantId, onceKey(a.linkId, a.kind, a.host, a.url))
     this.asks.delete(id)
     this.wake(id, d)

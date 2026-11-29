@@ -201,3 +201,69 @@ describe('no debugger without a live run', () => {
     } finally { delete hang.navigate; delete hang.detach }
   }, 15_000)
 })
+
+describe('finished runs free their slot (the 2026-11-29 benchmark)', () => {
+  const fill = async (prefix: string, n: number) => {
+    const out = []
+    for (let i = 0; i < n; i++) { const r = await runs.runFor(`${prefix}-${i}`, 'T'); await runs.createRunTab(r, uuidv7(), false); out.push(r) }
+    return out
+  }
+  test('run.end with close: the window closes at once, nothing is held or told back as a stop', async () => {
+    await runs.closeAllRuns()
+    state.live.link = link(true)
+    let told = 0
+    calls.setRunStoppedHandler(() => { told++ })
+    const [r] = await fill('mcp:end', 1)
+    const w = r!.windowId!
+    await runs.finishRun('mcp:end-0', true)
+    expect(removedWindows).toContain(w)
+    expect((await runs.allRuns()).some((x) => x.id === 'mcp:end-0')).toBe(false)
+    expect(told).toBe(0)
+    // not a stop: the same run's next call works at once
+    expect((await call('mcp:end-0')).ok).toBe(true)
+  })
+
+  test('a finished chat run keeps its window but a new run takes it when all are taken; a live one is never taken', async () => {
+    await runs.closeAllRuns()
+    const all = await fill('chat-full', runs.MAX_RUNS)
+    await runs.finishRun('chat-full-2', false)
+    expect(wins.has(all[2]!.windowId!)).toBe(true)
+    const fresh = await runs.runFor('chat-new', 'New')
+    const w2 = all[2]!.windowId!
+    await runs.createRunTab(fresh, uuidv7(), false)
+    expect(removedWindows).toContain(w2)
+    for (const i of [0, 1, 3]) expect(wins.has(all[i]!.windowId!)).toBe(true)
+  })
+
+  test('all runs live: a new run waits for a slot and gets one when a run finishes; else it says busy', async () => {
+    await runs.closeAllRuns()
+    const all = await fill('live', runs.MAX_RUNS)
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 3000
+    try {
+      const fresh = await runs.runFor('live-new', 'New')
+      const got = runs.createRunTab(fresh, uuidv7(), false)
+      setTimeout(() => { void runs.finishRun('live-1', true) }, 300)
+      expect(typeof (await got)).toBe('number')
+      expect(wins.has(all[1]!.windowId!)).toBe(false)
+      runs.RUN_SLOT.waitMs = 200
+      const late = await runs.runFor('live-late', 'Late')
+      await expect(runs.createRunTab(late, uuidv7(), false)).rejects.toThrow(runs.PROFILE_BUSY)
+    } finally { runs.RUN_SLOT.waitMs = before }
+  })
+
+  test('two runs waiting for one freed slot: only one opens a window, never a fifth', async () => {
+    await runs.closeAllRuns()
+    await fill('race', runs.MAX_RUNS)
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 1500
+    try {
+      const a = await runs.runFor('race-a', 'A'), b = await runs.runFor('race-b', 'B')
+      const both = Promise.allSettled([runs.createRunTab(a, uuidv7(), false), runs.createRunTab(b, uuidv7(), false)])
+      setTimeout(() => { void runs.finishRun('race-0', true) }, 200)
+      const got = await both
+      expect(got.map((g) => g.status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect((await runs.allRuns()).filter((r) => r.windowId !== null).length).toBe(runs.MAX_RUNS)
+    } finally { runs.RUN_SLOT.waitMs = before }
+  })
+})
