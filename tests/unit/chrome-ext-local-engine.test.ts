@@ -8,7 +8,12 @@ import { LOCALES } from '../../chrome-extension/src/messages'
 import { LOCAL_MESSAGES } from '../../chrome-extension/src/local-messages'
 import type { LocalDeps, LocalEvent, NativePort } from '../../chrome-extension/src/panel-local'
 
-;(globalThis as unknown as { chrome: unknown }).chrome = { i18n: { getUILanguage: () => 'en-US', getMessage: () => '' }, runtime: { getManifest: () => ({ version: '0.0.0' }) } }
+// (other test files of the same run may have put their own stand-in there: only what is missing is added)
+const g = globalThis as unknown as { chrome?: Record<string, any> }
+g.chrome ??= {}
+g.chrome.i18n ??= { getUILanguage: () => 'en-US', getMessage: () => '' }
+g.chrome.runtime ??= { getManifest: () => ({ version: '0.0.0' }) }
+g.chrome.action ??= { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {}, setTitle: async () => {} }
 let mod: typeof import('../../chrome-extension/src/panel-local')
 beforeAll(async () => { mod = await import('../../chrome-extension/src/panel-local') })
 

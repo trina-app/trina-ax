@@ -25,21 +25,27 @@ const SAFE_NAME = /^[A-Za-z0-9_-]{1,64}$/
 export function isTeamMcpUrl(url: string, teamOrigin: string): boolean {
   try {
     const u = new URL(url), t = new URL(teamOrigin)
-    return (u.protocol === 'https:' || u.protocol === 'http:') && u.host === t.host && /^\/mcp\/?$/.test(u.pathname)
+    return u.protocol === t.protocol && u.host === t.host && /^\/mcp\/?$/.test(u.pathname)
   } catch { return false }
 }
 
-/** `claude mcp list`: lines `<name>: <url or command> [(HTTP)] - <status>`; the team's server, and whether it is
- * signed in ("Needs authentication" is not) */
-export function claudeMcpFrom(out: string, teamOrigin: string): LocalEngineMcp {
+/** `claude mcp list`: lines `<name>: <url or command> [(HTTP)] - <status>`; the team's server, whether it is signed in
+ * ("Needs authentication" is not), and every other server's name (their tools are denied in the panel's runs) */
+export function claudeMcpFrom(out: string, teamOrigin: string): LocalEngineMcp & { others?: string[] } {
+  const rows: { name: string; url: string; status: string }[] = []
   for (const line of out.split('\n')) {
-    const m = /^(.+?): (\S+)(?: \((?:HTTP|SSE)\))? - (.+)$/.exec(line.trim())
-    if (!m || !isTeamMcpUrl(m[2]!, teamOrigin)) continue
-    const name = m[1]!.slice(0, 100)
-    if (!SAFE_NAME.test(claudeToolPrefix(name).slice(5))) continue
-    return /connected|✔/i.test(m[3]!) && !/needs auth|fail|✗/i.test(m[3]!) ? { state: 'ready', name } : { state: 'signin', name }
+    const m = /^(.+?): (\S+)(?: \((?:HTTP|SSE|stdio)\))? - (.+)$/.exec(line.trim())
+    if (m) rows.push({ name: m[1]!.slice(0, 100), url: m[2]!, status: m[3]! })
   }
-  return { state: 'missing' }
+  const prefixes = rows.map((r) => claudeToolPrefix(r.name))
+  const team = rows.findIndex((r) => isTeamMcpUrl(r.url, teamOrigin))
+  const others = [...new Set(prefixes.filter((p, i) => i !== team && SAFE_NAME.test(p.slice(5))).map((p) => p.slice(5)))]
+  if (team < 0) return { state: 'missing', others }
+  const r = rows[team]!, prefix = prefixes[team]!
+  // another server with the same tool prefix ("trina.ax" and "trina_ax"): allowing one would allow both
+  if (!SAFE_NAME.test(prefix.slice(5)) || prefixes.some((p, i) => i !== team && p === prefix)) return { state: 'missing', others }
+  const ready = /connected|✔/i.test(r.status) && !/needs auth|fail|✗/i.test(r.status)
+  return { state: ready ? 'ready' : 'signin', name: r.name, others }
 }
 
 /** `codex mcp list --json`: the team's streamable HTTP server, enabled, under a name usable in `-c` */
@@ -61,20 +67,26 @@ export interface ExplicitMcp { url: string; token: string; configFile?: string }
 
 export interface EngineArgs { args: string[]; env: Record<string, string> }
 
-/** the built-in tools Claude Code keeps in the panel: reading the web only (the page's words are in the prompt; no
- * files, no shell, no edits) */
-export const CLAUDE_PANEL_TOOLS = 'WebSearch,WebFetch'
+/** the built-in tools Claude Code keeps in the panel: web search only (the page's words are in the prompt: no files,
+ * no shell, no edits, no fetching an address the page could pick) */
+export const CLAUDE_PANEL_TOOLS = 'WebSearch'
+/** Codex's own tools that act on this computer or another browser, off in the panel: shell commands (they read any
+ * file even in the read-only sandbox), its own browser and computer use */
+export const CODEX_OFF = ['shell_tool', 'unified_exec', 'browser_use', 'browser_use_external', 'computer_use']
 
-/** The fixed argument list of one run. `server`: the Trina AX MCP name the CLI's own list gave (null: no browser tools);
+/** The fixed argument list of one run. `server`: the <app> MCP name the CLI's own list gave (null: no browser tools);
+ * `others`: the CLI's other MCP servers (Claude Code: denied, whatever the person's own allow rules say);
  * `explicit`: a test's server instead (a config file for Claude Code, -c for Codex with the token in the environment). */
-export function engineArgs(engine: LocalEngineId, o: { resume?: string; server?: string | null; explicit?: ExplicitMcp | null }): EngineArgs {
+export function engineArgs(engine: LocalEngineId, o: { resume?: string; server?: string | null; others?: string[]; explicit?: ExplicitMcp | null }): EngineArgs {
   const resume = o.resume && SessionId.safeParse(o.resume).success ? o.resume : undefined
   // Claude Code: only its normalized name reaches argv (in the tool prefix); Codex: the name itself is a -c key
   const usable = (n: string) => (engine === 'claude-code' ? SAFE_NAME.test(claudeToolPrefix(n).slice(5)) : SAFE_NAME.test(n))
   const server = o.explicit ? 'trina' : o.server && usable(o.server) ? o.server : null
   if (engine === 'claude-code') {
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'dontAsk', '--tools', CLAUDE_PANEL_TOOLS]
-    if (server) args.push('--allowedTools', claudeToolPrefix(server))
+    args.push('--allowedTools', [...(server ? [claudeToolPrefix(server)] : []), 'WebSearch'].join(','))
+    const deny = (o.others ?? []).filter((n) => SAFE_NAME.test(n) && (!server || `mcp__${n}` !== claudeToolPrefix(server))).map((n) => `mcp__${n}`)
+    if (deny.length) args.push('--disallowedTools', deny.join(','))
     if (o.explicit?.configFile) args.push('--mcp-config', o.explicit.configFile, '--strict-mcp-config')
     if (resume) args.push('--resume', resume)
     return { args, env: {} }
@@ -84,12 +96,13 @@ export function engineArgs(engine: LocalEngineId, o: { resume?: string; server?:
   args.push('--json', '--skip-git-repo-check')
   // (`exec resume` takes no --sandbox or --color: the config keys work for both)
   args.push('-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"')
+  for (const f of CODEX_OFF) args.push('-c', `features.${f}=false`)
   const env: Record<string, string> = {}
   if (o.explicit) {
     args.push('-c', `mcp_servers.trina.url=${JSON.stringify(o.explicit.url)}`, '-c', 'mcp_servers.trina.bearer_token_env_var="TRINA_MCP_TOKEN"')
     env.TRINA_MCP_TOKEN = o.explicit.token
   }
-  // codex exec cancels an MCP tool call that would ask (nobody can answer here); Trina's own page still asks for sites
+  // codex exec cancels an MCP tool call that would ask (nobody can answer here); the team's own page still asks for sites
   if (server) args.push('-c', `mcp_servers.${server}.default_tools_approval_mode="approve"`)
   args.push('-')
   return { args, env }
@@ -130,7 +143,12 @@ export class EngineReader {
   private wroteText = false
   private steps = new Map<string, string>()
   private asked = new Set<string>()
-  constructor(private engine: LocalEngineId, private runId: string, private mcpOrigin: string | null) {}
+  /** `server`: the <app> MCP name (approval links are read only from its tools' answers) */
+  constructor(private engine: LocalEngineId, private runId: string, private mcpOrigin: string | null, private server: string | null = null) {}
+  private ours(tool: string): boolean {
+    if (!this.server) return false
+    return this.engine === 'claude-code' ? tool.startsWith(`${claudeToolPrefix(this.server)}__`) : tool === this.server
+  }
 
   line(raw: string): Out[] {
     let j: Record<string, unknown>
@@ -180,8 +198,7 @@ export class EngineReader {
       const out: Out[] = []
       for (const b of Array.isArray(content) ? content : []) {
         if (b?.type !== 'tool_result' || !b.tool_use_id) continue
-        const body = textOf(b.content)
-        out.push(...this.asks(body))
+        if (this.ours(this.steps.get(b.tool_use_id) ?? '')) out.push(...this.asks(textOf(b.content)))
         out.push(...this.step(b.tool_use_id, this.steps.get(b.tool_use_id) ?? 'tool', b.is_error ? 'error' : 'ok'))
       }
       return out
@@ -212,6 +229,7 @@ export class EngineReader {
     if (!label) return []
     if (!done) return this.step(item.id, label, 'running')
     const failed = item.status === 'failed' || !!item.error
-    return [...this.asks(textOf(item.result) + textOf(item.error)), ...this.step(item.id, label, failed ? 'error' : 'ok')]
+    const asks = item.type === 'mcp_tool_call' && this.ours(String(item.server ?? '')) ? this.asks(textOf(item.result) + textOf(item.error)) : []
+    return [...asks, ...this.step(item.id, label, failed ? 'error' : 'ok')]
   }
 }

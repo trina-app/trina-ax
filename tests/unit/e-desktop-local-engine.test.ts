@@ -28,15 +28,19 @@ const tmp = () => {
 }
 
 describe('fixed arguments', () => {
-  test('Claude Code: print mode, stream JSON, only web tools built in, the Trina AX server allowed, resume by UUID only', () => {
-    const a = engineArgs('claude-code', { server: 'claude.ai Trina AX', resume: SID })
-    expect(a.args).toEqual(['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'dontAsk', '--tools', 'WebSearch,WebFetch', '--allowedTools', 'mcp__claude_ai_Trina_AX', '--resume', SID])
+  test('Claude Code: print mode, stream JSON, web search only built in, the team server allowed, every other MCP server denied, resume by UUID only', () => {
+    const a = engineArgs('claude-code', { server: 'claude.ai Trina AX', others: ['claude_ai_Notion', 'plugin_figma_figma', 'claude_ai_Trina_AX', 'bad name'], resume: SID })
+    expect(a.args).toEqual(['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'dontAsk', '--tools', 'WebSearch', '--allowedTools', 'mcp__claude_ai_Trina_AX,WebSearch', '--disallowedTools', 'mcp__claude_ai_Notion,mcp__plugin_figma_figma', '--resume', SID])
     expect(engineArgs('claude-code', { resume: '--dangerously-skip-permissions' }).args).not.toContain('--resume')
     expect(engineArgs('claude-code', { resume: `${SID} --x` }).args).not.toContain('--resume')
-    expect(engineArgs('claude-code', { server: null }).args).not.toContain('--allowedTools')
+    expect(engineArgs('claude-code', { server: null }).args).toContain('WebSearch')
+    expect(engineArgs('claude-code', { server: null }).args.join(' ')).not.toContain('mcp__')
   })
   test('Codex: exec --json, read-only sandbox, never asks, the Trina AX server approved, prompt from stdin', () => {
-    expect(engineArgs('codex', { server: 'trina-ax' }).args).toEqual(['exec', '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"', '-c', 'mcp_servers.trina-ax.default_tools_approval_mode="approve"', '-'])
+    expect(engineArgs('codex', { server: 'trina-ax' }).args).toEqual(['exec', '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"',
+      // no shell (it reads any file even read-only), no Codex browser or computer use
+      '-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', '-c', 'features.browser_use=false', '-c', 'features.browser_use_external=false', '-c', 'features.computer_use=false',
+      '-c', 'mcp_servers.trina-ax.default_tools_approval_mode="approve"', '-'])
     expect(engineArgs('codex', { resume: SID, server: null }).args.slice(0, 3)).toEqual(['exec', 'resume', SID])
     // a name that would change the -c key is never used
     expect(engineArgs('codex', { server: 'x.y="1"' }).args.join(' ')).not.toContain('x.y')
@@ -58,9 +62,12 @@ describe('reading the CLIs', () => {
       'claude.ai Trina AX: https://acme.trina.test/mcp - ✔ Connected',
       'evil: https://acme.trina.test.evil.example/mcp (HTTP) - ✔ Connected',
     ].join('\n')
-    expect(claudeMcpFrom(list, TEAM)).toEqual({ state: 'ready', name: 'claude.ai Trina AX' })
-    expect(claudeMcpFrom('trina-ax: https://acme.trina.test/mcp (HTTP) - ! Needs authentication', TEAM)).toEqual({ state: 'signin', name: 'trina-ax' })
-    expect(claudeMcpFrom('x: https://other.test/mcp - ✔ Connected', TEAM)).toEqual({ state: 'missing' })
+    expect(claudeMcpFrom(list, TEAM)).toEqual({ state: 'ready', name: 'claude.ai Trina AX', others: ['claude_ai_Notion', 'evil'] })
+    expect(claudeMcpFrom('trina-ax: https://acme.trina.test/mcp (HTTP) - ! Needs authentication', TEAM)).toEqual({ state: 'signin', name: 'trina-ax', others: [] })
+    expect(claudeMcpFrom('x: https://other.test/mcp - ✔ Connected', TEAM)).toEqual({ state: 'missing', others: ['x'] })
+    // http for an https team, and two names with one tool prefix: not used
+    expect(claudeMcpFrom('t: http://acme.trina.test/mcp - ✔ Connected', TEAM).state).toBe('missing')
+    expect(claudeMcpFrom('trina.ax: https://acme.trina.test/mcp - ✔ Connected\ntrina_ax: https://x.test/mcp - ✔ Connected', TEAM).state).toBe('missing')
     const codex = JSON.stringify([{ name: 'trina-ax', enabled: true, transport: { type: 'streamable_http', url: 'https://acme.trina.test/mcp' }, auth_status: 'o_auth' }])
     expect(codexMcpFrom(codex, TEAM)).toEqual({ state: 'ready', name: 'trina-ax' })
     expect(codexMcpFrom(JSON.stringify([{ name: 'bad name', enabled: true, transport: { url: 'https://acme.trina.test/mcp' } }]), TEAM)).toEqual({ state: 'missing' })
@@ -76,7 +83,7 @@ describe('reading the CLIs', () => {
     expect(approvalLinks(t, null)).toEqual([])
   })
   test('Claude Code stream JSON: session, deltas, tool steps, approval link, result', () => {
-    const r = new EngineReader('claude-code', 'run12345', TEAM)
+    const r = new EngineReader('claude-code', 'run12345', TEAM, 'trina')
     const ev = [
       { type: 'system', subtype: 'init', session_id: SID },
       { type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text' } } },
@@ -99,9 +106,13 @@ describe('reading the CLIs', () => {
     expect(r.sessionId).toBe(SID)
     expect(r.ended).toEqual({ ok: true })
     expect(r.line('not json')).toEqual([])
+    // a link in another tool's answer (a page WebSearch found) is not an approval
+    const o = new EngineReader('claude-code', 'run12345', TEAM, 'trina')
+    o.line(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w1', name: 'WebSearch' }] } }))
+    expect(o.line(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'https://acme.trina.test/browser-ask/fake12345' }] } })).some((e) => e.type === 'engine.ask')).toBe(false)
   })
   test('Codex JSON: thread, MCP tool call, message, turn', () => {
-    const r = new EngineReader('codex', 'run12345', TEAM)
+    const r = new EngineReader('codex', 'run12345', TEAM, 'trina')
     const ev = [
       { type: 'thread.started', thread_id: '01a22661-0a79-7940-bc6d-8d66a5c1bc82' },
       { type: 'item.started', item: { id: 'i1', type: 'mcp_tool_call', server: 'trina', tool: 'navigate', status: 'in_progress' } },
@@ -221,7 +232,7 @@ describe('the runner', () => {
       { type: 'engine.end', runId: 'run-0001', status: 'done', sessionId: SID },
     ])
     const argv = fs.readFileSync(path.join(s.dir, 'claude.argv'), 'utf8').trim().split('\n')
-    expect(argv).toEqual(['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'dontAsk', '--tools', 'WebSearch,WebFetch', '--allowedTools', 'mcp__trina-ax'])
+    expect(argv).toEqual(['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'dontAsk', '--tools', 'WebSearch', '--allowedTools', 'mcp__trina-ax,WebSearch'])
     const stdin = fs.readFileSync(path.join(s.dir, 'claude.stdin'), 'utf8')
     expect(stdin).toContain(text)
     expect(stdin).toContain('Address: https://shop.example/')
@@ -234,6 +245,11 @@ describe('the runner', () => {
     await d.closed
     expect(fs.readFileSync(path.join(s.dir, 'claude.argv'), 'utf8').trim().split('\n').slice(-2)).toEqual(['--resume', SID])
     expect(fs.readFileSync(path.join(s.dir, 'claude.stdin'), 'utf8')).toBe('and then?')
+    // a session this app never started (another of the person's sessions) is not resumed
+    const e = connect(s.socket)
+    e.send(run({ runId: 'run-0003', text: 'peek', resume: '11111111-2222-3333-4444-555555555555' }))
+    await e.closed
+    expect(fs.readFileSync(path.join(s.dir, 'claude.argv'), 'utf8')).not.toContain('--resume')
   })
   test('Codex run', async () => {
     const s = await serve()

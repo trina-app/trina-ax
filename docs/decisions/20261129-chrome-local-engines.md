@@ -20,12 +20,15 @@
   CLIs' own install folders (never a path the extension sends), with `shell: false` and fixed arguments. The person's
   words and the page go on stdin, never in argv; argv holds only fixed flags, a session id that matched a UUID and the
   CLI's own name for the Trina AX MCP server (letters, digits, `_`, `-`). Claude Code: `-p --output-format stream-json
-  --permission-mode dontAsk --tools WebSearch,WebFetch --allowedTools mcp__<server>` (no shell, no file tools: page
-  text in the prompt can be an injection). Codex: `exec --json`, `sandbox_mode="read-only"`, `approval_policy="never"`,
-  and `mcp_servers.<server>.default_tools_approval_mode="approve"` (codex exec cancels an MCP call that would ask, and
+  --permission-mode dontAsk --tools WebSearch --allowedTools mcp__<server>,WebSearch --disallowedTools <every other MCP
+  server of its list>` (no shell, no files, no fetch, no other MCP server whatever the person's own allow rules say:
+  page text in the prompt can be an injection). Codex: `exec --json`, `sandbox_mode="read-only"`,
+  `approval_policy="never"`, its shell, unified exec, own browser and computer use off (`features.*=false`: in the
+  read-only sandbox a command still reads any file), and `mcp_servers.<server>.default_tools_approval_mode="approve"` (codex exec cancels an MCP call that would ask, and
   nobody could answer it here; Trina's own page still asks for every new site). A fixed working folder in the app's data
-  per CLI (so a chat's `--resume` finds its session), at most 2 runs at once, 15 minutes per run, the process group
-  ended on Stop.
+  per CLI (so a chat's `--resume` finds its session); a chat resumes only a session this app started (kept in its data,
+  never another session of the person's); at most 2 runs at once, 15 minutes per run, the process group ended on Stop
+  (killed at once when the app quits); at most 2 status checks at once, Retry at most every 10 s.
 - **Rule, the browser tools:** the CLI's own Trina AX MCP connection (the person's `claude mcp add` / `codex mcp add`
   from Settings › App connectors, or Claude's own connector), found by this team's address in `claude mcp list` /
   `codex mcp list --json`. The panel tells the AI the profile name to pass (`profile`), so it acts in the profile the
@@ -40,8 +43,13 @@
   profiles" ticked) and its own refresh; a token minted from the link would add a path into the OAuth core for a
   secondary feature. A test names the server directly (`explicitMcp`, never set by the app).
 - **Residual risk:** a program of the same OS user can talk to the app's socket and start these two CLIs with the
-  person's own sign-in; it could already run them itself. A page the AI reads can try to steer it; the AI then has the
-  web tools and the browser tools of sites the person allowed, as in the in-app panel.
+  person's own sign-in; it could already run them itself. A page the AI reads can try to steer it; the AI then has web
+  search and the browser tools on the sites the person allowed (it can type what one allowed site shows into another),
+  as in the in-app panel. The person's own Claude Code hooks and Codex config still run (their CLI, their choice); an MCP
+  server added after the last status check is not in the deny list until the next one (5 minutes). The answer's text is
+  the model's: the panel must render it without images and only http(s) links (the side panel's Markdown).
+  (Security review 2026-11-29: shell in Codex, the person's allow rules and other MCP servers in Claude Code, check
+  limits, quit cleanup, foreign sessions, links from other tools, the MCP address's scheme: fixed.)
 - **Left out:** Windows and Linux, pictures and files to the local engines, a model picker, Claude Code's own permission
   prompts in the panel, setting up the Trina AX MCP from the panel.
 - **Tests:** `tests/unit/e-desktop-local-engine.test.ts` (arguments, readers, the runner on the real socket with fake

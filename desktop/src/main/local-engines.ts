@@ -4,7 +4,7 @@
 // on the same connection until it ends, `engine.cancel` comes, or the connection closes (the panel went away).
 //
 // What it never does: run any other program, pass the person's words or the page in argv (stdin only), use a shell,
-// or hold a Trina token (the CLIs use their own sign-in and their own Trina AX MCP connection; `explicitMcp` exists for
+// or hold a team token (the CLIs use their own sign-in and their own <app> MCP connection; `explicitMcp` exists for
 // tests only and main.ts never sets it). No Electron import (tests drive it directly).
 import { execFile, spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs'
@@ -23,7 +23,7 @@ export interface LocalEnginesDeps {
   searchPath?: () => string[]
   /** tests: another way to start the programs (the same argument list, never a shell) */
   spawn?: typeof nodeSpawn
-  /** tests only: a Trina AX MCP server named directly instead of the CLI's own list */
+  /** tests only: a <app> MCP server named directly instead of the CLI's own list */
   explicitMcp?: (engine: LocalEngineId, origin: string) => ExplicitMcp | null
   log?: (msg: string, detail?: unknown) => void
   /** at most this many runs at once (default 2) */
@@ -38,7 +38,12 @@ const CHECK_MS = 20_000
 const KILL_GRACE_MS = 3000
 const TEXT_CHUNK = 16_000
 
-interface Found { status: LocalEngineStatus; bin?: string; mcpUrl?: string; at: number }
+interface Found { status: LocalEngineStatus; bin?: string; mcpUrl?: string; others?: string[]; at: number }
+
+const CACHE_MAX = 8
+const LOOKS_MAX = 2
+const FRESH_MIN_MS = 10_000
+const SESSIONS_MAX = 500
 
 /** run a CLI with fixed arguments, no shell, a time limit; its output (null: it did not start or timed out) */
 function check(bin: string, args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; out: string } | null> {
@@ -56,7 +61,11 @@ function check(bin: string, args: string[], env: NodeJS.ProcessEnv, cwd: string)
 export class LocalEngines {
   private cache = new Map<string, Found>()
   private pending = new Map<string, Promise<Found>>()
-  private runs = new Map<string, { child: ChildProcessWithoutNullStreams; stop: (why: 'stopped' | 'too_long') => void }>()
+  private runs = new Map<string, { child: ChildProcessWithoutNullStreams; stop: (why: 'stopped' | 'too_long', hard?: boolean) => void }>()
+  /** checks running now, and those waiting for a slot */
+  private looking = 0
+  private waiting: (() => void)[] = []
+  private sessions: Set<string> | null = null
   private readonly home: string
 
   constructor(private d: LocalEnginesDeps) { this.home = d.home ?? os.homedir() }
@@ -87,16 +96,48 @@ export class LocalEngines {
     return null
   }
 
-  /** installed, signed in, and this team's Trina AX MCP in the CLI's own list (cached a few minutes) */
+  /** installed, signed in, and this team's <app> MCP in the CLI's own list (cached a few minutes) */
   status(engine: LocalEngineId, origin: string, fresh = false): Promise<Found> {
     const key = `${engine} ${origin}`
     const c = this.cache.get(key)
-    if (!fresh && c && Date.now() - c.at < (c.status.ready ? STATUS_TTL_MS : STATUS_RETRY_MS)) return Promise.resolve(c)
+    // Retry asks the CLI again, at most every few seconds
+    const age = c ? Date.now() - c.at : Infinity
+    if (c && (fresh ? age < FRESH_MIN_MS : age < (c.status.ready ? STATUS_TTL_MS : STATUS_RETRY_MS))) return Promise.resolve(c)
     const p = this.pending.get(key)
     if (p) return p
-    const run = this.look(engine, origin).then((f) => { this.cache.set(key, f); return f }).finally(() => this.pending.delete(key))
+    const run = this.slot().then(() => this.look(engine, origin)).then((f) => {
+      this.cache.delete(key)
+      this.cache.set(key, f)
+      while (this.cache.size > CACHE_MAX) this.cache.delete(this.cache.keys().next().value!)
+      return f
+    }).finally(() => { this.pending.delete(key); this.release() })
     this.pending.set(key, run)
     return run
+  }
+
+  /** at most LOOKS_MAX checks at once (each starts the CLI three times) */
+  private slot(): Promise<void> {
+    if (this.looking < LOOKS_MAX) { this.looking++; return Promise.resolve() }
+    return new Promise((r) => this.waiting.push(() => { this.looking++; r() }))
+  }
+  private release() { this.looking--; this.waiting.shift()?.() }
+
+  /** the CLI sessions this app started (a chat resumes only one of these, never another session of the person's) */
+  private sessionsFile() { return path.join(this.d.userData, 'local-engine', 'sessions.json') }
+  private knownSessions(): Set<string> {
+    if (this.sessions) return this.sessions
+    try { this.sessions = new Set((JSON.parse(fs.readFileSync(this.sessionsFile(), 'utf8')) as unknown[]).filter((x): x is string => typeof x === 'string')) } catch { this.sessions = new Set() }
+    return this.sessions
+  }
+  private rememberSession(id: string) {
+    const s = this.knownSessions()
+    s.delete(id)
+    s.add(id)
+    while (s.size > SESSIONS_MAX) s.delete(s.values().next().value!)
+    try {
+      fs.mkdirSync(path.dirname(this.sessionsFile()), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(this.sessionsFile(), JSON.stringify([...s]), { mode: 0o600 })
+    } catch { /* a resume then starts a new session */ }
   }
 
   private async look(engine: LocalEngineId, origin: string): Promise<Found> {
@@ -123,12 +164,17 @@ export class LocalEngines {
     if (!signedIn) return { bin, status: { ...base, ready: false, block: 'signed_out', ...(version ? { version } : {}) }, at }
     let mcp: LocalEngineMcp = { state: 'missing' }
     let mcpUrl: string | undefined
+    let others: string[] | undefined
     if (explicit) { mcp = { state: 'ready', name: 'trina' }; mcpUrl = explicit.url }
     else if (mcpOut) {
-      mcp = engine === 'claude-code' ? claudeMcpFrom(mcpOut.out, origin) : codexMcpFrom(mcpOut.out, origin)
+      if (engine === 'claude-code') {
+        const { others: o, ...m } = claudeMcpFrom(mcpOut.out, origin)
+        mcp = m as LocalEngineMcp
+        others = o
+      } else mcp = codexMcpFrom(mcpOut.out, origin)
       if (mcp.state !== 'missing') mcpUrl = `${origin}/mcp`
     }
-    return { bin, mcpUrl, status: { ...base, ready: true, ...(version ? { version } : {}), mcp }, at }
+    return { bin, mcpUrl, ...(others ? { others } : {}), status: { ...base, ready: true, ...(version ? { version } : {}), mcp }, at }
   }
 
   /** a connection the pair socket handed over: its first request, then (a run) its further lines */
@@ -202,11 +248,14 @@ export class LocalEngines {
         configFile = path.join(dir, `${runId}.json`)
         fs.writeFileSync(configFile, JSON.stringify({ mcpServers: { trina: { type: 'http', url: explicit.url, headers: { Authorization: `Bearer ${explicit.token}` } } } }), { mode: 0o600 })
       }
-      const { args, env } = engineArgs(q.engine, { ...(q.resume ? { resume: q.resume } : {}), server: mcpReady && f.status.mcp?.state === 'ready' ? f.status.mcp.name : null, explicit: explicit ? { ...explicit, ...(configFile ? { configFile } : {}) } : null })
-      const prompt = localEnginePrompt({ text: q.text, ...(q.page ? { page: q.page } : {}), ...(q.profile ? { profile: q.profile } : {}), mcp: mcpReady, resume: !!q.resume })
+      // only a session this app started (else a new one: the words still go, without the earlier turns)
+      const resume = q.resume && this.knownSessions().has(q.resume) ? q.resume : undefined
+      const server = mcpReady && f.status.mcp?.state === 'ready' ? f.status.mcp.name : null
+      const { args, env } = engineArgs(q.engine, { ...(resume ? { resume } : {}), server, ...(f.others ? { others: f.others } : {}), explicit: explicit ? { ...explicit, ...(configFile ? { configFile } : {}) } : null })
+      const prompt = localEnginePrompt({ text: q.text, ...(q.page ? { page: q.page } : {}), ...(q.profile ? { profile: q.profile } : {}), mcp: mcpReady, resume: !!resume })
       let mcpOrigin: string | null = null
       try { mcpOrigin = f.mcpUrl ? new URL(f.mcpUrl).origin : null } catch { mcpOrigin = null }
-      const reader = new EngineReader(q.engine, runId, mcpOrigin)
+      const reader = new EngineReader(q.engine, runId, mcpOrigin, server)
       let child: ChildProcessWithoutNullStreams
       try {
         child = (this.d.spawn ?? nodeSpawn)(f.bin, args, { cwd, env: this.env(env), stdio: 'pipe', detached: true, windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
@@ -217,14 +266,16 @@ export class LocalEngines {
         return end('error', { error: 'failed' })
       }
       let why: 'stopped' | 'too_long' | null = null
-      const kill = () => {
+      const kill = (hard = false) => {
+        // the app quits: no time for a grace period (an unref'd timer would not fire)
+        if (hard) { try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch { /* gone */ } } return }
         try { if (child.pid) process.kill(-child.pid, 'SIGTERM') } catch { try { child.kill('SIGTERM') } catch { /* gone */ } }
         const t = setTimeout(() => { try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* gone */ } }, KILL_GRACE_MS)
         t.unref?.()
       }
       const timer = setTimeout(() => { why = 'too_long'; kill() }, this.d.runMs ?? 15 * 60_000)
       timer.unref?.()
-      this.runs.set(runId, { child, stop: (w) => { if (!why) { why = w; kill() } } })
+      this.runs.set(runId, { child, stop: (w, hard) => { if (!why || hard) { why = why ?? w; kill(hard) } } })
       if (gone) { why = 'stopped'; kill() }
       let out = ''
       let errTail = ''
@@ -250,6 +301,7 @@ export class LocalEngines {
         if (configFile) fs.rmSync(configFile, { force: true })
         if (out) for (const e of reader.line(out)) send(e)
         const sessionId = reader.sessionId
+        if (sessionId) this.rememberSession(sessionId)
         if (why === 'stopped') return end('stopped', { ...(sessionId ? { sessionId } : {}) })
         if (why === 'too_long') return end('error', { error: 'too_long', ...(sessionId ? { sessionId } : {}) })
         if (reader.ended?.ok || (code === 0 && !reader.ended)) return end('done', { ...(sessionId ? { sessionId } : {}) })
@@ -262,5 +314,5 @@ export class LocalEngines {
   }
 
   /** the app quits: every run ends */
-  stopAll(): void { for (const r of this.runs.values()) r.stop('stopped') }
+  stopAll(): void { for (const r of this.runs.values()) r.stop('stopped', true) }
 }

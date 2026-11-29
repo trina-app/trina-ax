@@ -1,10 +1,11 @@
 // The person's own Claude Code and Codex as engines of the <app> in Chrome side panel
 // (docs/decisions/20261129-chrome-local-engines.md). The panel talks to the desktop app over the native helper
 // (shared/src/chrome-native.ts, the same allowed_origins); the app runs only `claude` or `codex` of this computer with
-// fixed arguments, the person's words on stdin, under the CLI's own sign-in and its own Trina AX MCP connection. No link
+// fixed arguments, the person's words on stdin, under the CLI's own sign-in and its own <app> MCP connection. No link
 // token or team session crosses here.
 // Pure: no Node, no DOM (imported by the extension, the desktop app and tests).
 import { z } from 'zod'
+import { PRODUCT } from './product'
 
 export const LOCAL_ENGINES = ['claude-code', 'codex'] as const
 export const LocalEngineId = z.enum(LOCAL_ENGINES)
@@ -36,7 +37,7 @@ export type LocalEnginePage = z.infer<typeof LocalEnginePage>
 
 /** extension -> helper -> app */
 export const LocalEngineRequest = z.discriminatedUnion('type', [
-  /** is the CLI there, signed in, and does it have this team's Trina AX MCP (`fresh`: ask the CLI again now) */
+  /** is the CLI there, signed in, and does it have this team's <app> MCP (`fresh`: ask the CLI again now) */
   z.strictObject({ type: z.literal('engine.status'), engine: LocalEngineId, origin: Origin, fresh: z.boolean().optional() }),
   /** one answer; the connection stays open and streams it */
   z.strictObject({
@@ -74,7 +75,7 @@ export const LocalEngineBlock = z.enum([
 ])
 export type LocalEngineBlock = z.infer<typeof LocalEngineBlock>
 
-/** the Trina AX MCP of this team as the CLI lists it: missing (browser tools off; the panel gives the command), there
+/** the <app> MCP of this team as the CLI lists it: missing (browser tools off; the panel gives the command), there
  * but not signed in, or ready under its name */
 export const LocalEngineMcp = z.discriminatedUnion('state', [
   z.object({ state: z.literal('missing') }),
@@ -104,7 +105,7 @@ export const LocalEngineEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('engine.text'), runId: RunId, text: z.string() }),
   z.object({ type: z.literal('engine.step'), runId: RunId, step: z.object({ id: z.string().max(100), label: z.string().max(120), status: LocalStepStatus }) }),
   /** Trina's approval page for a site the AI wants (only an address of the team's own MCP server) */
-  z.object({ type: z.literal('engine.ask'), runId: RunId, url: z.string().max(400) }),
+  z.object({ type: z.literal('engine.ask'), runId: RunId, url: z.string().max(600) }),
   z.object({
     type: z.literal('engine.end'),
     runId: RunId,
@@ -125,8 +126,8 @@ export const LocalEngineRefusal = z.object({ type: z.literal('error'), reason: z
 export function localEnginePrompt(r: { text: string; page?: LocalEnginePage; profile?: string; mcp: boolean; resume?: boolean }): string {
   const lines: string[] = []
   if (!r.resume) {
-    lines.push('You are answering in the side panel of the person\'s web browser (Trina AX in Chrome). Keep answers short and plain; the panel is narrow.')
-    if (r.mcp) lines.push(`To look at or act in the browser, use the Trina AX MCP browser tools${r.profile ? ` with profile ${JSON.stringify(r.profile)} (the profile this panel is in)` : ''}. If a tool says a site needs the person's approval, tell them to approve it on the Trina page that opens, then try again.`)
+    lines.push(`You are answering in the side panel of the person's web browser (${PRODUCT.displayName} in Chrome). Keep answers short and plain; the panel is narrow.`)
+    if (r.mcp) lines.push(`To look at or act in the browser, use the ${PRODUCT.displayName} MCP browser tools${r.profile ? ` with profile ${JSON.stringify(r.profile)} (the profile this panel is in)` : ''}. If a tool says a site needs the person's approval, tell them to approve it on the Trina page that opens, then try again.`)
     else lines.push('You have no browser tools here: answer from the page details below and what you know.')
   } else if (r.profile && r.mcp) {
     lines.push(`(Browser profile for the browser tools: ${JSON.stringify(r.profile)}.)`)
