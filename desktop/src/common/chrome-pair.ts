@@ -20,6 +20,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_NATIVE_MAX_BYTES, CHROME_PAIR_NONCE_TTL_MS, ChromeNativeRequest, type ChromeNativeReply } from '@mycel/shared/chrome-native'
+import { isLocalEngineRequest, LOCAL_ENGINE_LINE_MAX } from '@mycel/shared/local-engine'
 
 /** what a nonce is bound to: the profile the app opened and the names the reply gives it */
 export interface PairBinding {
@@ -113,14 +114,21 @@ export interface PairServerDeps {
   askCode: (challenge: string) => Promise<{ code: string } | null>
   /** a profile linked: the page's notice with Undo */
   linked: (l: { linkId: string; label: string; browser: string }) => void
+  /** the side panel's local engines (main/local-engines.ts): an `engine.*` first line from an allowed extension origin;
+   * the connection is theirs from then on (`rest`: what came after the first line). Absent: refused. */
+  engine?: (c: { origin: string; request: unknown; socket: net.Socket; rest: Buffer }) => void
 }
+
+/** the caller is one of the extension ids the app lets in */
+export const allowedOrigin = (d: Pick<PairServerDeps, 'ids'>, origin: unknown): origin is string =>
+  typeof origin === 'string' && d.ids().some((id) => origin === `chrome-extension://${id}/`)
 
 /** one message from the helper: `{origin, request}`; the reply to send back */
 export async function handlePairMessage(d: PairServerDeps, msg: unknown): Promise<ChromeNativeReply> {
   const refuse = (reason: 'bad_nonce' | 'no_team' | 'refused'): ChromeNativeReply => ({ type: 'error', reason })
   if (!msg || typeof msg !== 'object') return refuse('refused')
   const { origin, request } = msg as { origin?: unknown; request?: unknown }
-  if (typeof origin !== 'string' || !d.ids().some((id) => origin === `chrome-extension://${id}/`)) return refuse('refused')
+  if (!allowedOrigin(d, origin)) return refuse('refused')
   const r = ChromeNativeRequest.safeParse(request)
   if (!r.success) return refuse('refused')
   if (r.data.type === 'linked') {
@@ -163,13 +171,22 @@ export function listenForPairs(socket: string, d: PairServerDeps, state: (s: 'li
       if (done) return
       buf = Buffer.concat([buf, chunk])
       const i = buf.indexOf(0x0a)
-      if (i < 0 && buf.length <= CHROME_NATIVE_MAX_BYTES) return
+      // (a local engine's run request may be larger than a pair message: LOCAL_ENGINE_LINE_MAX)
+      if (i < 0 && buf.length <= LOCAL_ENGINE_LINE_MAX) return
       done = true
       clearTimeout(timer)
       sock.removeAllListeners('data')
-      if (i < 0 || i > CHROME_NATIVE_MAX_BYTES) return void sock.destroy()
+      if (i < 0 || i > LOCAL_ENGINE_LINE_MAX) return void sock.destroy()
       let msg: unknown = null
       try { msg = JSON.parse(buf.subarray(0, i).toString('utf8')) } catch { msg = null }
+      const { origin, request } = (msg && typeof msg === 'object' ? msg : {}) as { origin?: unknown; request?: unknown }
+      if (!isLocalEngineRequest(request) && i > CHROME_NATIVE_MAX_BYTES) return void sock.destroy()
+      if (isLocalEngineRequest(request)) {
+        // a local engine (status, or a run that streams on this connection): only an allowed origin, only when the app
+        // offers engines; the helper's line stays the only way in
+        if (!d.engine || !allowedOrigin(d, origin)) return void sock.end(JSON.stringify({ type: 'error', reason: 'refused' }) + '\n')
+        return d.engine({ origin, request, socket: sock, rest: buf.subarray(i + 1) })
+      }
       void handlePairMessage(d, msg).then((reply) => { if (!sock.destroyed) sock.end(JSON.stringify(reply) + '\n') }, () => sock.destroy())
     })
   })
