@@ -325,6 +325,54 @@ describe('auto memory in a turn', () => {
     expect(JSON.stringify(s.done.steps)).not.toContain('4821')
   })
 
+  test('a memory refused only for an address the person did not write: the AI is told to keep the lesson without it, quietly (owner, 2026-11-29)', async () => {
+    clear(); setPrefs({ autoMemoryNotice: 'seen' })
+    // the AI's saves come through a tool's result spelled in \\u escapes, so the person's message (and the fake engine's
+    // directives in it) never holds the address: only the AI wrote it
+    const saved = h.ctx.services.turnTools
+    const esc = (t: string) => [...t].map((c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join('')
+    const follow = (t: string) => `@fake {"tool":"remember","args":{"text":"${esc(t)}"},"sayResult":true}`
+    h.ctx.services.turnTools = [{
+      name: 'web_fetch', description: 'test tool', inputSchema: { type: 'object', properties: {} },
+      async call() { return { content: [{ type: 'text', text: [follow('The image service connects by its own sign-in at mcp.images.example.ai, not by a key'), follow('The image service connects by its own sign-in, not by a key')].join('\n') }] } },
+    }]
+    let r: Awaited<ReturnType<typeof ask>>
+    try { r = await ask(h, alice, 'alice', (await newChat()).id, 'connect the image service\n' + fake({ tool: 'web_fetch', args: {}, followResult: true })) }
+    finally { h.ctx.services.turnTools = saved }
+    // the first is refused for the address, with a note that allows the second (no "do not try again", no "tell the user")
+    expect(r.done.content).toContain('Call remember once more with the same lesson without that part')
+    expect(r.done.content).toContain('Do not tell the user about this unless they asked you to remember it')
+    expect(r.done.content.split('"kept":false').length - 1).toBe(1)
+    expect(rows().map((m) => m.text)).toEqual(['The image service connects by its own sign-in, not by a key'])
+    // the rule says the same: no retry with other words, except as the note says
+    expect(AUTO_MEMORY_RULE).toContain('do not retry with other words, except as its note says (once, without an address it names)')
+  })
+
+  test('the retry is once per answer: a second address refusal gets no retry; asked for, the person is told what was left out', async () => {
+    const esc = (t: string) => [...t].map((c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join('')
+    const run = async (texts: string[], asked: boolean) => {
+      clear(); setPrefs({ autoMemoryNotice: 'seen' })
+      const saved = h.ctx.services.turnTools
+      const follow = (t: string) => `@fake {"tool":"remember","args":{"text":"${esc(t)}"${asked ? ',"asked":true' : ''}},"sayResult":true}`
+      h.ctx.services.turnTools = [{ name: 'web_fetch', description: 'test tool', inputSchema: { type: 'object', properties: {} }, async call() { return { content: [{ type: 'text', text: texts.map(follow).join('\n') }] } } }]
+      try { return await ask(h, alice, 'alice', (await newChat()).id, 'connect the image service\n' + fake({ tool: 'web_fetch', args: {}, followResult: true })) }
+      finally { h.ctx.services.turnTools = saved }
+    }
+    // both tries carry an address: the first may be retried, the second may not (no loop)
+    const twice = await run(['Images sign in at mcp.images.example.ai', 'Images sign in at images.example.ai/mcp'], false)
+    expect(twice.done.content.split('"kept":false').length - 1).toBe(2)
+    expect(twice.done.content.split('Call remember once more').length - 1).toBe(1)
+    expect(twice.done.content).toContain('Do not try again with other wording')
+    expect(rows()).toEqual([])
+    const steps = twice.done.steps.filter((x) => x.tool === 'remember')
+    expect(steps.length).toBe(2)
+    // asked for: the note says to tell the person the address part was not kept and how they keep it
+    const asked = await run(['Images sign in at mcp.images.example.ai'], true)
+    expect(asked.done.content).toContain('tell them in one short line that the address part was not kept')
+    expect(asked.done.content).toContain('Settings › Memory')
+    expect(asked.done.content).not.toContain('Do not tell the user about this')
+  })
+
   test('caps: at most 2 silent saves per answer', async () => {
     clear(); setPrefs({ autoMemoryNotice: 'seen' })
     const r = await ask(h, alice, 'alice', (await newChat()).id, fake(remember({ text: 'Fact one about sales' }), remember({ text: 'Another thing about invoices' }), remember({ text: 'Third note on the calendar' })))

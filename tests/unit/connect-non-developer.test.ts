@@ -141,8 +141,8 @@ describe('the words', () => {
       expect(TEXT.not_endpoint[L]).not.toContain('MCP')
     }
     expect(TEXT.key_wrong.ko).toBe('키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.')
-    // a member on someone else's key still gets "tell your admin"
-    expect(reasonText('refused:401', 'en', { address: false, key: false }, 'AI PM', true)).toBe(TEXT.keyMember.en)
+    // a member on someone else's key still gets "tell your admin", in the words of a key (no "sign-in")
+    expect(reasonText('refused:401', 'en', { address: false, key: false }, 'AI PM', true)).toBe(TEXT.keyMemberKey.en)
   })
 })
 
