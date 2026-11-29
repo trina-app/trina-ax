@@ -41,6 +41,9 @@ export function gitEnv(): Record<string, string> {
     ...out,
     // the home's ~/.gitconfig and ~/.config/git/config are never read (a run's home is written by runs)
     GIT_CONFIG_GLOBAL: '/dev/null',
+    // nor the system's (a Mac's Command Line Tools gitconfig sets credential.helper=osxkeychain): only the command line's
+    // empty credential.helper above stood between a run and it (security review of #805)
+    GIT_CONFIG_NOSYSTEM: '1',
     // these win over core.pager, core.editor, sequence.editor and core.askPass of a repository
     GIT_PAGER: 'cat', PAGER: 'cat', GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true', GIT_ASKPASS: '/bin/false', GIT_TERMINAL_PROMPT: '0',
     // npm's ~/.npmrc, pip's config and Python's user site-packages (usercustomize, .pth files) in the home. The user

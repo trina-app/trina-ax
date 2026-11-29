@@ -33,6 +33,7 @@ describe('pure parts', () => {
       'git clone --depth=1 --branch v1.2 --single-branch "https://gitlab.com/group/sub/repo.git" repo-copy',
       'git clone -q https://codeberg.org/a/b $TRINA_WORK/b; cd $TRINA_WORK/b && git log -1',
       'git clone --filter=blob:none https://github.com/a/b.git && git status',
+      'git clone https://github.com/a/b.git .hidden..name/x',
     ]) expect(sharedUsesCredentials(c)).toBe(false)
     for (const c of [
       'git clone https://user:ghp_token@github.com/a/b.git',
@@ -47,6 +48,10 @@ describe('pure parts', () => {
       'git clone https://github.com/$(cat x)/b.git',
       'git clone https://github.com/a/b.git "$(cat ~/.netrc)"',
       'git clone --recurse-submodules https://github.com/a/b.git',
+      'git clone https://github.com/a/b.git --recurse-submodules',
+      'git clone https://github.com/a/b.git --mirror',
+      'git clone https://github.com/a/b.git ../up',
+      'git clone https://github.com/a/b.git a/..',
       'git fetch https://github.com/a/b.git',
       'git ls-remote https://github.com/a/b.git',
       'ssh host',

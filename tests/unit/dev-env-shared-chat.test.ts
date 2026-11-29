@@ -317,6 +317,9 @@ describe('a shared project chat', () => {
     expect(out(await shell('alice', s).call({ command: 'git push origin main', job: true }))).toContain('do not run in a shared chat')
     expect(out(await shell('alice', s).call({ command: 'git clone https://ghp_x@github.com/a/b.git' }))).toContain('do not run in a shared chat')
     expect(out(await shell('alice', s).call({ command: 'git clone https://github.com/a/b.git && git push' }))).toContain('A public repository clones here')
+    // the folder slot is no option and no way up (security review of #805)
+    for (const c of ['--recurse-submodules', '--mirror', '--bare', '--local', '-c']) expect(out(await shell('alice', s).call({ command: `git clone https://github.com/a/b.git ${c}` }))).toContain('do not run in a shared chat')
+    for (const d of ['..', '../x', 'a/../../b', '$TRINA_WORK/../x', '"../x"']) expect(out(await shell('alice', s).call({ command: `git clone https://github.com/a/b.git ${d}` }))).toContain('do not run in a shared chat')
     expect(confirms).toEqual([])
     expect(runs.size).toBe(0)
     // a public repository over https needs no login (self-limit audit F): it reaches the run, with no card

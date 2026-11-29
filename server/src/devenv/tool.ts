@@ -167,7 +167,9 @@ export const usesCredentials = (cmd: string) => CREDENTIAL_COMMAND.test(cmd)
  * (fresh home, no credential helper, no askpass, no prompt: srt/git-guard.ts gitEnv): a private repository fails. */
 const CLONE_FLAG = String.raw`(?:--depth(?:=|\s+)\d{1,6}|(?:--branch(?:=|\s+)|-b\s+)[A-Za-z0-9._/-]{1,100}|--single-branch|--no-tags|--filter=blob:none|--filter=tree:0|-q|--quiet|--progress)`
 const CLONE_URL = String.raw`https://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?(?:/[A-Za-z0-9._~+-]{1,200}){1,8}/?`
-const CLONE_DIR = String.raw`(?:\$TRINA_WORK/)?[A-Za-z0-9._-][A-Za-z0-9._/-]{0,199}`
+// a folder never starts with "-" (an option such as --recurse-submodules, --mirror, --bare or --local after the address)
+// and has no ".." part
+const CLONE_DIR = String.raw`(?:\$TRINA_WORK/)?(?!(?:[^\s";&|)]*/)?\.\.(?:/|[\s";&|)]|$))[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}`
 const PUBLIC_CLONE = new RegExp(String.raw`(^|[\s;&|(])git\s+clone(?:\s+${CLONE_FLAG})*\s+(?:${CLONE_URL}|'${CLONE_URL}'|"${CLONE_URL}")(?:\s+(?:${CLONE_DIR}|"${CLONE_DIR}"))?(?=\s*(?:$|[;&|)]))`, 'g')
 /** A shared chat's login check: every part of the command but a public clone (`git clone … && git push` is refused). */
 export const sharedUsesCredentials = (cmd: string) => usesCredentials(cmd.replace(PUBLIC_CLONE, '$1'))
