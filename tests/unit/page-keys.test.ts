@@ -181,6 +181,23 @@ describe('a key screen only where a key is confirmed on screen (spans, not pages
     expect(scanPageText(`- columnheader "Secret ID" [ref_4]\n- cell "${azure}" [ref_5]`, HIDDEN).keyScreen).toBe(true)
   })
 
+  test('second review: same-line help text, bare-word hidden fields, an id header before a hex secret', () => {
+    const ant = CANARIES['Anthropic']!.value
+    for (const t of [`Keep it safe, such as in a vault. ${ant}`, `Save this key now (e.g. in 1Password):${ant}`, `Your key looks like: ${ant}`]) {
+      const s = scanPageText(t, HIDDEN)
+      expect({ t: t.slice(0, 24), keyScreen: s.keyScreen, leaked: s.text.includes(ant.slice(0, 20)) }).toEqual({ t: t.slice(0, 24), keyScreen: true, leaked: false })
+    }
+    // a hidden field keeps only a value after "token" (CSRF); after "secret" or "password" it is hidden
+    for (const [label, v] of [['secret', 'Xy3Kp9QwZe7Lm2Rz9Wk1Yp4Hc7Nb6Xd0'], ['password', 'hG7kP2qL9xW4zT8mQ1']]) {
+      expect(scanPageText(`- textbox "${label}" [ref_3] type=hidden value="${v}" (hidden)`, HIDDEN).text).not.toContain(v)
+    }
+    const hex = '9b7c2f1e8d4a6b3c5e0f9a8d7c6b5a4e'
+    const s = scanPageText(`You won't be able to see this secret again.\nSecret ID\n${hex}`, HIDDEN)
+    expect({ keyScreen: s.keyScreen, leaked: s.text.includes(hex) }).toEqual({ keyScreen: true, leaked: false })
+    // an id on its own line in a sample response stays an id
+    expect(scanPageText(`The token secret is only shown once.\n{\n\t"id": "100bf38cc8393103870917dd535e0628"\n}`, HIDDEN).keyScreen).toBe(false)
+  })
+
   test('ordinary text full of "task-", "disk-" and "risk-" is scanned fast', () => {
     const big = '<li class="task-item task-done">Fix disk-usage risk-check</li>\n'.repeat(35_000)
     const t = performance.now()

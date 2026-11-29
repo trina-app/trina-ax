@@ -104,7 +104,7 @@ const REVEAL_NEAR = 300
 // ." with the value on the next line: read_page lists inline code as a child). Help text elsewhere on a key page ("Keep
 // it somewhere safe, such as a password manager") does not make a key a sample. Hidden as text all the same; it only confirms no key.
 const SAMPLE_VALUE = /example|sample|dummy|placeholder|notreal|not-real|redacted|your[_-]?(?:api|key|token|secret)|xxxxx|0{8,}|1234567890|abcdef(?:12|gh)/i
-const EN_SAMPLE_BEFORE = /\b(?:for example|for instance|e\.g\.|such as|example:|sample:|an example|this example|the example|looks? like)/gi
+const EN_SAMPLE_BEFORE = /\b(?:for example|for instance|e\.g\.|such as|example:|sample:|an example|this example|the example)/gi
 const KO_SAMPLE_BEFORE = /(?:예를\s?들어|예시|예:)/g
 const OTHER_SAMPLE_BEFORE = /(?:例えば|例如|示例|por ejemplo|contoh)/gi
 /** characters before a value where such words make it a sample (a paragraph's line and its child's in read_page) */
@@ -217,7 +217,7 @@ const GAP_WORD = /[A-Za-z\u00C0-\u024F]{2,}|[\uAC00-\uD7A3]+|[\u3040-\u30FF\u4E0
  * "password" three ("Your bot password is now …"). */
 function labelGap(gap: string, label: Label = 'strong'): boolean {
   const words = (gap.replace(MARKUP, ' ').match(GAP_WORD) ?? []).filter((w) => !OUTLINE_WORDS.has(w.toLowerCase()))
-  if (words.length > (label === 'bare' ? 1 : label === 'password' ? 3 : GAP_WORDS)) return false
+  if (words.length > (label === 'bare' || label === 'token' ? 1 : label === 'password' ? 3 : GAP_WORDS)) return false
   const last = words[words.length - 1]?.toLowerCase()
   return !last || !ID_WORDS.has(last)
 }
@@ -231,7 +231,10 @@ function codeName(after: string): boolean {
 
 /** where each key word ends, and whether it is a bare word: a whole word, and "key" alone not a database's or a public
  * one */
-type Label = 'strong' | 'bare' | 'password'
+type Label = 'strong' | 'bare' | 'token' | 'password'
+/** a bare word for a token, in English and Korean (a hidden field after it is a form's CSRF token) */
+const KO_TOKEN_WORD = /^(?:token|토큰|トークン|令牌)$/i
+const labelOf = (word: string, weak: boolean): Label => (!weak ? 'strong' : KO_PASSWORD_WORD.test(word) ? 'password' : KO_TOKEN_WORD.test(word) ? 'token' : 'bare')
 function keyWords(text: string, first = false): { end: number; label: Label }[] {
   const out: { end: number; label: Label }[] = []
   EN_KEY_WORD.lastIndex = 0
@@ -242,20 +245,20 @@ function keyWords(text: string, first = false): { end: number; label: Label }[] 
     // a bare word inside a name in code ("token_hex(16)", "key_id", "secret.compare") labels nothing; a generated run
     // after it ("token.Zq8Vt3Lm2R…") is a value all the same
     if (weak && codeName(text.slice(m.index + m[0].length, m.index + m[0].length + 48))) continue
-    out.push({ end: m.index + m[0].length, label: !weak ? 'strong' : KO_PASSWORD_WORD.test(m[0]) ? 'password' : 'bare' })
+    out.push({ end: m.index + m[0].length, label: labelOf(m[0], weak) })
     if (first) return out
   }
   for (const [re, weak] of [[KO_KEY_WORD, false], [KO_NAMED_KEY, false], [OTHER_KEY_WORD, false], [KO_WEAK_KEY_WORD, true], [OTHER_WEAK_KEY_WORD, true]] as const) {
     re.lastIndex = 0
     for (let m = re.exec(text); m; m = re.exec(text)) {
-      out.push({ end: m.index + m[0].length, label: !weak ? 'strong' : KO_PASSWORD_WORD.test(m[0]) ? 'password' : 'bare' })
+      out.push({ end: m.index + m[0].length, label: labelOf(m[0], weak) })
       if (first) return out
     }
   }
   return out
 }
 
-const RANK: Record<string, number> = { 'near-bare-word': 0, 'near-bare-password': 1, 'near-key-word': 2 }
+const RANK: Record<string, number> = { 'near-bare-token': 0, 'near-bare-word': 0, 'near-bare-password': 1, 'near-key-word': 2 }
 /** generated-looking values within VALUE_WINDOW characters after a key word, outside addresses; after a bare word a
  * value confirms a key only when it is long and random (confirms) */
 function labelledNearby(text: string, skip: Ranges, spans: SecretSpan[]) {
@@ -269,7 +272,7 @@ function labelledNearby(text: string, skip: Ranges, spans: SecretSpan[]) {
       let end = start + v[0].length
       if (v.index + v[0].length === window.length) while (end < text.length && /[A-Za-z0-9_+/=%~.-]/.test(text[end]!)) end++
       const run = text.slice(start, end).replace(/\.+$/, '')
-      const span = { start, end: start + run.length, kind: label === 'strong' ? 'near-key-word' : label === 'password' ? 'near-bare-password' : 'near-bare-word' }
+      const span = { start, end: start + run.length, kind: label === 'strong' ? 'near-key-word' : label === 'password' ? 'near-bare-password' : label === 'token' ? 'near-bare-token' : 'near-bare-word' }
       const had = seen.get(start)
       if (skip.touches(span) || !keyish(run) || !labelGap(window.slice(0, v.index), label)) continue
       if (had) { if (RANK[span.kind]! > RANK[had.kind]!) had.kind = span.kind; continue }
@@ -308,7 +311,7 @@ const hasKeyWord = (text: string) => keyWords(text, true).length > 0
 export const revealsKey = (text: string): boolean => revealAt(text).length > 0
 
 /** the value says it is a sample, or the words just before it do */
-function sample(text: string, s: { start: number; end: number }): boolean {
+function sample(text: string, s: { start: number; end: number }, format = false): boolean {
   if (SAMPLE_VALUE.test(text.slice(s.start, s.end))) return true
   const from = Math.max(0, s.start - SAMPLE_NEAR)
   const before = text.slice(from, s.start)
@@ -316,8 +319,10 @@ function sample(text: string, s: { start: number; end: number }): boolean {
     re.lastIndex = 0
     for (let m = re.exec(before); m; m = re.exec(before)) {
       const after = before.slice(m.index + m[0].length)
-      // on the value's own line, just before it ("for example, AKIA…", "such as wrkspc_01…")
-      if (after.length <= SAMPLE_SAME_LINE && !after.includes('\n')) return true
+      // on the value's own line, just before it ("for example, AKIA…", "such as wrkspc_01…"); before a key format only
+      // with nothing but punctuation between (get_page_text puts help text and the key on one line: "Keep it safe, such
+      // as in a vault. sk-ant-…" is no sample)
+      if (after.length <= SAMPLE_SAME_LINE && !after.includes('\n') && (!format || /^[\s,:;(]{0,4}$/.test(after))) return true
       // or a sentence with a hole where the value was: read_page lists inline code as a child of its sentence
       // ("an encrypted string, for example, . When you use…")
       if (/^,?\s*[.,;:)]/.test(after)) return true
@@ -379,8 +384,8 @@ function confirms(text: string, s: SecretSpan, addresses: Ranges, hiddenFields: 
   const v = text.slice(s.start, s.end)
   if (s.kind === 'url-credentials') return keyish(v.slice(v.indexOf(':') + 1)) && !sample(text, s) && !placeholder(v)
   if (s.kind === 'address' || addresses.inside(s)) return false
-  if (sample(text, s)) return false
   const format = FORMAT_KINDS.has(s.kind)
+  if (sample(text, s, format || s.kind === 'jwt' || s.kind === 'private-key')) return false
   // a hidden field's value is not on screen; only a key format there counts (a copy button's full key)
   if (!format && hiddenFields.inside(s)) return false
   if (format) {
@@ -403,12 +408,13 @@ function confirms(text: string, s: SecretSpan, addresses: Ranges, hiddenFields: 
     case 'assignment':
     case 'near-key-word':
     case 'near-bare-word':
+    case 'near-bare-token':
     case 'near-bare-password': {
       // a value of a known format after a label is judged by its format (a docs sample "xoxp-111-222-…", an old JWT)
       if (v.startsWith('eyJ')) return liveJwt(v, text.startsWith('…', s.end))
       const kind = formatOf(v)
       if (kind) return confirms(text, { ...s, kind }, addresses, hiddenFields)
-      if (s.kind === 'near-bare-word') return strongValue(v)
+      if (s.kind === 'near-bare-word' || s.kind === 'near-bare-token') return strongValue(v)
       // a generated password: 12+ characters mixing lower case, upper case and digits
       if (s.kind === 'near-bare-password') return strongValue(v) || (v.length >= 12 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /[0-9]/.test(v))
       return keyish(v)
@@ -452,6 +458,11 @@ function revealsShownKey(text: string, addresses: Ranges, hiddenFields: Ranges):
 /** the value comes right after a word that makes it an id ("id": "100bf38c…" in a sample response); used for hex
  * values only (an id is hex or a UUID; a generated secret under a "Secret ID" header is not) */
 function afterIdWord(text: string, at: number): boolean {
+  // on the value's own line ("Request ID: 9f…", "\"id\": \"100b…\"")
+  const line = text.slice(Math.max(0, at - 15), at).split('\n').pop()!
+  if (ID_WORDS.has(((line.match(/[A-Za-z]+/g) ?? []).pop() ?? '').toLowerCase())) return true
+  // a quoted value in a sample response that read_page split into lines (- generic "\"id\"" … - generic "\"100b…\"")
+  if (text[at - 1] !== '"' || text[at - 2] !== '"') return false
   const words = (text.slice(Math.max(0, at - 120), at).replace(MARKUP, ' ').match(GAP_WORD) ?? []).filter((w) => !OUTLINE_WORDS.has(w.toLowerCase()))
   const last = words[words.length - 1]?.toLowerCase()
   return !!last && ID_WORDS.has(last)
@@ -479,7 +490,7 @@ function gluedKeys(text: string, spans: SecretSpan[]) {
 const placeholder = (v: string) => /^[<[{$]|:[<[{$]/.test(v)
 
 /** kinds a hidden form field keeps (see findPageKeys) */
-const HIDDEN_FIELD_KEEPS = new Set(['near-bare-word', 'near-bare-password'])
+const HIDDEN_FIELD_KEEPS = new Set(['near-bare-token'])
 
 /** Every key-like part of page text (see above), sorted, overlaps merged, and whether a key is confirmed on screen.
  * `onKeyScreen`: the caller knows the page is one (its read said so), so this text is scanned as a key screen's. */
