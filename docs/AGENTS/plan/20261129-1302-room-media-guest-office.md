@@ -44,7 +44,7 @@ Out: media through the AI-app connector; anything else in the audit.
 
 ## Decisions
 
-- docs/decisions/20261129-room-media-and-guest-office.md: room media read through the team read path; guests get
+- docs/decisions/20261129-room-media-guest-office.md: room media read through the team read path; guests get
   edit_office and comment_docx (lifts "Left for later: guests" of docs/decisions/20261118-office-edit-in-place.md).
 
 ## Risks
