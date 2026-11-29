@@ -146,36 +146,6 @@ test('a site the profile does not allow yet (a link the AI followed): the card n
   expect(l.links.find((x) => x.id === profiles[1]!.linkId)!.sites).not.toContain('news.example')
 })
 
-// docs/decisions/20261129-chrome-profile-allow-all.md (the owner: "이걸 진짜 매번 매번 띄울꺼야???")
-test('"Allow all sites in this profile" on the card: the link opens; in the next chat another new site gets no card at all', async () => {
-  const start = `http://${SITE}:${site.port}/start`
-  const follow = (link: string) => `${start}\n${lines({ tool: 'navigate', args: { url: start, profile: 'Personal' } }, { tool: 'find', args: { query: link } }, { tool: 'computer', args: { action: 'left_click', ref: 'ref_1' } }, { tool: 'get_page_text', args: {} })}`
-  const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
-  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: follow('Blog'), clientMessageId: cm(), attachmentIds: [] } })
-  const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 60_000)
-  const req = card.data.request as { requestId: string; allSites?: boolean; host?: string }
-  expect(req).toMatchObject({ allSites: true, site: 'blog.example' })
-  await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all' } })
-  await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 60_000)
-  const l = await h.api('alice').call(API.chromeLinks, {})
-  expect(l.links.find((x) => x.id === profiles[1]!.linkId)).toMatchObject({ allSites: true })
-  expect(l.links.find((x) => x.id === profiles[0]!.linkId)!.allSites).toBe(false)
-
-  const chat2 = (await h.api('alice').call(API.createChat, { body: {} })).id
-  const r2 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: follow('Mall'), clientMessageId: cm(), attachmentIds: [] } })
-  const done = await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 60_000)
-  if (process.env.E2E_DEBUG) console.log(done.data.message.content)
-  expect(win.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r2.turnId)).toBe(false)
-  // the extension let the AI onto the new site (no "not allowed"); this test's sites answer from a LAN address, which
-  // is the office check's own business (the person's office grant goes with a call that names the address)
-  expect(done.data.message.content).not.toContain('which the user has not allowed')
-  expect(done.data.message.content).toMatch(/Hello mall|mall\.example:\d+\/mall answered from an office-network address/)
-  // the person's account page is still off limits there
-  const r3 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: `https://myaccount.google.com/\n${lines({ tool: 'navigate', args: { url: 'https://myaccount.google.com/', profile: 'Personal' } })}`, clientMessageId: cm(), attachmentIds: [] } })
-  const d3 = await win.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 60_000)
-  expect(d3.data.message.content).toContain('account-security or password page')
-})
-
 test('Stop in the popup ends that run; Disconnect ends only that profile', async () => {
   const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
   const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: lines({ tool: 'navigate', args: { url: `http://${SITE}:${site.port}/slow`, profile: 'Personal' } }, { tool: 'computer', args: { action: 'wait', duration: 10 } }), clientMessageId: cm(), attachmentIds: [] } })
@@ -230,4 +200,36 @@ test('a desktop-app turn, nothing toggled: an unnamed call lands in the linked C
     const deskTools = desk.frames.flatMap((f) => f.type === 'browser.call' && f.data.call.turnId === r.turnId ? [f.data.call.tool] : [])
     expect(deskTools).toEqual(['tabs_context'])
   } finally { clearInterval(timer); desk.close() }
+})
+
+// docs/decisions/20261129-chrome-profile-allow-all.md (the owner: "이걸 진짜 매번 매번 띄울꺼야???"). Runs last, in "Work mail"
+// (the only profile still linked).
+test('"Allow all sites in this profile" on the card: the link opens; then another new site gets no card at all', async () => {
+  const start = `http://${SITE}:${site.port}/start`
+  const follow = (link: string) => `${start}\n${lines({ tool: 'navigate', args: { url: start, profile: 'Work mail' } }, { tool: 'find', args: { query: link } }, { tool: 'computer', args: { action: 'left_click', ref: 'ref_1' } }, { tool: 'get_page_text', args: {} })}`
+  const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: follow('Blog'), clientMessageId: cm(), attachmentIds: [] } })
+  const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 60_000)
+  const req = card.data.request as { requestId: string; allSites?: boolean; host?: string }
+  expect(req).toMatchObject({ allSites: true, site: 'blog.example' })
+  await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all' } })
+  await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 60_000)
+  const l = await h.api('alice').call(API.chromeLinks, {})
+  expect(l.links.find((x) => x.id === profiles[0]!.linkId)).toMatchObject({ allSites: true })
+
+  // (the same chat: a profile runs at most 4 tasks at once, and the tests above left 3 in this one; another chat is
+  // tests/unit/chrome-profile-all-sites.test.ts)
+  const chat2 = chat
+  const r2 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: follow('Mall'), clientMessageId: cm(), attachmentIds: [] } })
+  const done = await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 60_000)
+  if (process.env.E2E_DEBUG) console.log(done.data.message.content)
+  expect(win.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r2.turnId)).toBe(false)
+  // the extension let the AI onto the new site (no "not allowed"); this test's sites answer from a LAN address, which
+  // is the office check's own business (the person's office grant goes with a call that names the address)
+  expect(done.data.message.content).not.toContain('which the user has not allowed')
+  expect(done.data.message.content).toMatch(/Hello mall|mall\.example:\d+\/mall answered from an office-network address/)
+  // the person's account page is still off limits there
+  const r3 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: `https://myaccount.google.com/\n${lines({ tool: 'navigate', args: { url: 'https://myaccount.google.com/', profile: 'Work mail' } })}`, clientMessageId: cm(), attachmentIds: [] } })
+  const d3 = await win.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 60_000)
+  expect(d3.data.message.content).toContain('account-security or password page')
 })
