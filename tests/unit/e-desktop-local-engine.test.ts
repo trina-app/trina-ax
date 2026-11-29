@@ -39,7 +39,7 @@ describe('fixed arguments', () => {
   test('Codex: exec --json, read-only sandbox, never asks, the Trina AX server approved, prompt from stdin', () => {
     expect(engineArgs('codex', { server: 'trina-ax' }).args).toEqual(['exec', '--json', '--skip-git-repo-check', '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"',
       // no shell (it reads any file even read-only), no Codex browser or computer use
-      '-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', '-c', 'features.browser_use=false', '-c', 'features.browser_use_external=false', '-c', 'features.computer_use=false',
+      '-c', 'features.shell_tool=false', '-c', 'features.unified_exec=false', '-c', 'features.browser_use=false', '-c', 'features.browser_use_external=false', '-c', 'features.computer_use=false', '-c', 'features.apps=false', '-c', 'features.plugins=false', '-c', 'features.multi_agent=false',
       '-c', 'mcp_servers.trina-ax.default_tools_approval_mode="approve"', '-'])
     expect(engineArgs('codex', { resume: SID, server: null }).args.slice(0, 3)).toEqual(['exec', 'resume', SID])
     // a name that would change the -c key is never used
@@ -65,6 +65,8 @@ describe('reading the CLIs', () => {
     expect(claudeMcpFrom(list, TEAM)).toEqual({ state: 'ready', name: 'claude.ai Trina AX', others: ['claude_ai_Notion', 'evil'] })
     expect(claudeMcpFrom('trina-ax: https://acme.trina.test/mcp (HTTP) - ! Needs authentication', TEAM)).toEqual({ state: 'signin', name: 'trina-ax', others: [] })
     expect(claudeMcpFrom('x: https://other.test/mcp - ✔ Connected', TEAM)).toEqual({ state: 'missing', others: ['x'] })
+    // stdio servers (a command with spaces) are denied too
+    expect(claudeMcpFrom('fs: npx -y @modelcontextprotocol/server-filesystem /Users/x - ✓ Connected\ngh: /usr/local/bin/github-mcp stdio - ✓ Connected\nt: https://acme.trina.test/mcp (HTTP) - ✓ Connected', TEAM)).toEqual({ state: 'ready', name: 't', others: ['fs', 'gh'] })
     // http for an https team, and two names with one tool prefix: not used
     expect(claudeMcpFrom('t: http://acme.trina.test/mcp - ✔ Connected', TEAM).state).toBe('missing')
     expect(claudeMcpFrom('trina.ax: https://acme.trina.test/mcp - ✔ Connected\ntrina_ax: https://x.test/mcp - ✔ Connected', TEAM).state).toBe('missing')

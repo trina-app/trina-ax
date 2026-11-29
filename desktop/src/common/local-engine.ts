@@ -32,14 +32,15 @@ export function isTeamMcpUrl(url: string, teamOrigin: string): boolean {
 /** `claude mcp list`: lines `<name>: <url or command> [(HTTP)] - <status>`; the team's server, whether it is signed in
  * ("Needs authentication" is not), and every other server's name (their tools are denied in the panel's runs) */
 export function claudeMcpFrom(out: string, teamOrigin: string): LocalEngineMcp & { others?: string[] } {
+  // every server line, whatever its transport (a stdio command has spaces): `<name>: <anything> - <status>`
   const rows: { name: string; url: string; status: string }[] = []
   for (const line of out.split('\n')) {
-    const m = /^(.+?): (\S+)(?: \((?:HTTP|SSE|stdio)\))? - (.+)$/.exec(line.trim())
-    if (m) rows.push({ name: m[1]!.slice(0, 100), url: m[2]!, status: m[3]! })
+    const m = /^(.+?): (.+) - (.+)$/.exec(line.trim())
+    if (m) rows.push({ name: m[1]!.slice(0, 100), url: m[2]!.split(' ')[0]!, status: m[3]! })
   }
   const prefixes = rows.map((r) => claudeToolPrefix(r.name))
   const team = rows.findIndex((r) => isTeamMcpUrl(r.url, teamOrigin))
-  const others = [...new Set(prefixes.filter((p, i) => i !== team && SAFE_NAME.test(p.slice(5))).map((p) => p.slice(5)))]
+  const others = [...new Set(prefixes.filter((_, i) => i !== team).map((p) => p.slice(5)))]
   if (team < 0) return { state: 'missing', others }
   const r = rows[team]!, prefix = prefixes[team]!
   // another server with the same tool prefix ("trina.ax" and "trina_ax"): allowing one would allow both
@@ -71,8 +72,9 @@ export interface EngineArgs { args: string[]; env: Record<string, string> }
  * no shell, no edits, no fetching an address the page could pick) */
 export const CLAUDE_PANEL_TOOLS = 'WebSearch'
 /** Codex's own tools that act on this computer or another browser, off in the panel: shell commands (they read any
- * file even in the read-only sandbox), its own browser and computer use */
-export const CODEX_OFF = ['shell_tool', 'unified_exec', 'browser_use', 'browser_use_external', 'computer_use']
+ * file even in the read-only sandbox), its own browser and computer use, the person's ChatGPT apps and plugins,
+ * sub-agents */
+export const CODEX_OFF = ['shell_tool', 'unified_exec', 'browser_use', 'browser_use_external', 'computer_use', 'apps', 'plugins', 'multi_agent']
 
 /** The fixed argument list of one run. `server`: the <app> MCP name the CLI's own list gave (null: no browser tools);
  * `others`: the CLI's other MCP servers (Claude Code: denied, whatever the person's own allow rules say);
@@ -85,7 +87,7 @@ export function engineArgs(engine: LocalEngineId, o: { resume?: string; server?:
   if (engine === 'claude-code') {
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'dontAsk', '--tools', CLAUDE_PANEL_TOOLS]
     args.push('--allowedTools', [...(server ? [claudeToolPrefix(server)] : []), 'WebSearch'].join(','))
-    const deny = (o.others ?? []).filter((n) => SAFE_NAME.test(n) && (!server || `mcp__${n}` !== claudeToolPrefix(server))).map((n) => `mcp__${n}`)
+    const deny = (o.others ?? []).filter((n) => /^[A-Za-z0-9_-]{1,200}$/.test(n) && (!server || `mcp__${n}` !== claudeToolPrefix(server))).map((n) => `mcp__${n}`)
     if (deny.length) args.push('--disallowedTools', deny.join(','))
     if (o.explicit?.configFile) args.push('--mcp-config', o.explicit.configFile, '--strict-mcp-config')
     if (resume) args.push('--resume', resume)

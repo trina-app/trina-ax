@@ -21,9 +21,9 @@
   words and the page go on stdin, never in argv; argv holds only fixed flags, a session id that matched a UUID and the
   CLI's own name for the Trina AX MCP server (letters, digits, `_`, `-`). Claude Code: `-p --output-format stream-json
   --permission-mode dontAsk --tools WebSearch --allowedTools mcp__<server>,WebSearch --disallowedTools <every other MCP
-  server of its list>` (no shell, no files, no fetch, no other MCP server whatever the person's own allow rules say:
+  server of its list, any transport>` (no list: no MCP server at all; no shell, no files, no fetch, no other MCP server whatever the person's own allow rules say:
   page text in the prompt can be an injection). Codex: `exec --json`, `sandbox_mode="read-only"`,
-  `approval_policy="never"`, its shell, unified exec, own browser and computer use off (`features.*=false`: in the
+  `approval_policy="never"`, its shell, unified exec, own browser, computer use, ChatGPT apps, plugins and sub-agents off (`features.*=false`: in the
   read-only sandbox a command still reads any file), and `mcp_servers.<server>.default_tools_approval_mode="approve"` (codex exec cancels an MCP call that would ask, and
   nobody could answer it here; Trina's own page still asks for every new site). A fixed working folder in the app's data
   per CLI (so a chat's `--resume` finds its session); a chat resumes only a session this app started (kept in its data,
@@ -45,7 +45,7 @@
 - **Residual risk:** a program of the same OS user can talk to the app's socket and start these two CLIs with the
   person's own sign-in; it could already run them itself. A page the AI reads can try to steer it; the AI then has web
   search and the browser tools on the sites the person allowed (it can type what one allowed site shows into another),
-  as in the in-app panel. The person's own Claude Code hooks and Codex config still run (their CLI, their choice); an MCP
+  as in the in-app panel. The person's own Claude Code hooks and Codex hooks and config still run (their CLI, their choice); an MCP
   server added after the last status check is not in the deny list until the next one (5 minutes). The answer's text is
   the model's: the panel must render it without images and only http(s) links (the side panel's Markdown).
   (Security review 2026-11-29: shell in Codex, the person's allow rules and other MCP servers in Claude Code, check

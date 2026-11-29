@@ -173,6 +173,9 @@ export class LocalEngines {
         others = o
       } else mcp = codexMcpFrom(mcpOut.out, origin)
       if (mcp.state !== 'missing') mcpUrl = `${origin}/mcp`
+    } else if (engine === 'claude-code') {
+      // the list did not come (a timeout): no deny list, so no MCP server is allowed either (the panel says how to add it)
+      mcp = { state: 'missing' }
     }
     return { bin, mcpUrl, ...(others ? { others } : {}), status: { ...base, ready: true, ...(version ? { version } : {}), mcp }, at }
   }
