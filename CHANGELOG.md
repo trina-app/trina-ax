@@ -5,6 +5,16 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.24.0 — 2026-11-29
+
+- Admin notes: 0.24.0 changes no root file, so a Linux server on 0.22.0 or later takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migrations 467_b and 468_b only add columns (side panel sign-in from a linked browser profile, the per-profile history switch); the reader level stays 9: going back to 0.23.1 needs no backup. The side panel and history search need the Chrome extension 0.6.0 (Chrome Web Store review pending).
+- **The AI can find pages you visited.** Ask "지난주에 본 그 페이지 찾아줘" in your own chat and Trina searches the history of your connected Chrome, Edge or Brave profile (title, address, when you last opened it), also over the Trina AX MCP. The first time, the browser asks you once; banking, payment and account pages are never listed, and it never works in a shared chat. "이 페이지 기억해줘" keeps the page in your memories after your yes. Turn it off per profile in Settings › Browser. Needs the Chrome extension 0.6.0.
+- The AI in your browser now reads the page the way you see it: closed menus and hidden panels are left out, so long pages are no longer cut before their content, and a drop-down shows the option you picked.
+- After each click, key press or page load the AI gets the page as it now looks, and it waits for search results that take a few seconds, so it checks every filter and date you asked for before it answers.
+- Trina in Chrome's side panel can answer with your own Claude Code or Codex on your Mac (desktop app open, signed in to Claude Code or Codex once on the computer). It sees the page you are on, acts in the same browser profile through Trina AX MCP with Trina's usual site approvals, and Stop stops it. Missing app, program or sign-in: the panel says what to do.
+- **Trina AX in Chrome: a side panel chat.** Click the Trina AX icon (or press Alt+Shift+T) in a browser profile you connected, and Trina opens next to the page. Ask about the page you are on ("This page" sends its title, address and the text you selected), add a screenshot, and Trina can work right in that tab: it types and clicks there, with the same site questions as before. It is the same chat as in the app (open it there with ↗), and it uses your team's AI. No new sign-in in each profile: the connection you already made is enough. Extension 0.6.0.
+- The desktop browser no longer stops on ordinary public pages (recipe searches, ticket sites, paper listings, help pages about API keys) as if they showed a key: their screenshots come through and nothing on them is hidden. Pages that really show a key, such as a new API key or token screen, are still stopped and handed over to you, and keys on them are still hidden.
+
 ## 0.23.1 — 2026-11-29
 
 - Admin notes: 0.23.1 changes no root file (`mycel-enroll` is only in the hosted team image), so a Linux server on 0.23.0 takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migration 368_c only adds a table (connector icons); the reader level stays 9: going back to 0.23.0 needs no backup. The release CI now makes the Lightsail team image in Seoul, Singapore and Virginia.
