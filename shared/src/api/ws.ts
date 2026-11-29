@@ -252,7 +252,9 @@ export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), re
    * here (an IP address, a public suffix, a random-looking name) */
   site: z.string().max(260).optional(),
   /** the name of the person's browser profile the site would open in (`chrome`) */
-  profile: z.string().max(60).optional() })
+  profile: z.string().max(60).optional(),
+  /** "Allow all sites in this profile" is offered (decision `all`; docs/decisions/20261129-chrome-profile-allow-all.md) */
+  allSites: z.literal(true).optional() })
 /** The AI filled in a connection for the person to finish (connect_service, docs/INTEGRATIONS.md "Connecting from a chat").
  * The card shows where a key or sign-in goes (`service.host`). The person pastes the key into the card or signs in; the
  * key goes from the card to POST /api/turns/:id/connect sealed in the browser ('integration.secret'), never through

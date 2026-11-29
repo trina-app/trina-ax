@@ -20,8 +20,9 @@ import { getChatRuntime } from '../../chat/runtime'
 import { PANE_TOOLS, scriptsOf, urlsOf } from '../../realtime/browser-tools'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
 import { chromeWindowOf } from '../../chrome/links'
-import { addLinkSite, linkSites, linksOf } from '../../chrome/store'
+import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
 import { pickProfile, type ChromeProfile } from '../../chrome/profiles'
+import { coveredByAll, linkAllowsAll, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam } from '../../chrome/team-hosts'
 import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
 import { CHROME_BROWSER_NAMES } from '@mycel/shared/api'
@@ -289,7 +290,7 @@ export class RemoteBrowser {
     const { oauth, grant, name } = o
     const db = this.ctx.db, userId = grant.user_id
     const fresh = oauth.authenticate(o.token)
-    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: linkSites(db, l.id), onlyListed: l.only_listed === 1 }))
+    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l) }))
     const picked = pickProfile(ps, sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
     const done = (out: BrowserOut, ok: boolean, detail: Record<string, unknown> = {}) => {
       audit(db, { actor: userId, action: 'remote_mcp.browser', target: fresh.id, detail: { tool: name, ok, ...detail } })
@@ -327,7 +328,8 @@ export class RemoteBrowser {
     const connectedAt = iso(fresh.created_at)
     const ask = async (kind: AskKind, host: string, url: string): Promise<string | null> => {
       const site = kind === 'site' && keep ? siteToKeep(host) : null
-      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null })
+      const offerAll = kind === 'site' && !profile.onlyListed && !profile.allSites && teamAllowsProfileAll(db) && coveredByAll(host)
+      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null, ...(offerAll ? { allSites: true } : {}) })
       if (typeof made === 'string') return made
       const link = `${oauth.enabled()}/browser-ask/${made.id}`
       const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
@@ -340,6 +342,8 @@ export class RemoteBrowser {
       try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return `The user did not allow ${what} in their browser profile "${profile.label}". Do not try it there again; tell the user what you could not do.`
       if (d === null) return `site_needed: ${what} is not allowed in the user's browser profile "${profile.label}". Ask the user to approve it in ${APP}: ${link} . Then call this tool again.`
+      // (kept only while the team allows it: keepAsk saved it, read again here)
+      if (d === 'all' && linkAllowsAll(db, { all_sites: 1, only_listed: profile.onlyListed ? 1 : 0 })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)
       return null
     }
@@ -382,11 +386,13 @@ export class RemoteBrowser {
     let stopped = false
     const call = async (tool: BrowserToolName, a: Record<string, unknown>): Promise<BrowserResult> => {
       for (let asked = 0; ; asked++) {
-        const r = await rt.relay.call({ userId, windowId: win, turnId: sess.turn, chatId: sess.turn, tool, args: a, signal: o.signal, sites: [...sites], office: [...office], run, ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
+        const r = await rt.relay.call({ userId, windowId: win, turnId: sess.turn, chatId: sess.turn, tool, args: a, signal: o.signal, sites: [...sites], office: [...office], ...(profile.allSites ? { anySite: true as const } : {}), run, ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
         if (r.stopped) stopped = true
         if (!r.needSite || asked >= SITE_ASKS) return r
         const host = r.needSite.host.toLowerCase().replace(/^www\./, '')
         if (coversTeam(this.ctx, host)) return { ...r, error: `Not opened: ${host} is this team's own address or the hosting service's, which is never used in the user's browser.` }
+        // "Allow all sites in this profile": no ask (an older extension that does not read anySite asks for each site)
+        if (profile.allSites && !r.needSite.office && coveredByAll(host) && !sites.has(host)) { sites.add(host); continue }
         if (profile.onlyListed && !r.needSite.office) return { ...r, error: `Not opened: the user's browser profile "${profile.label}" is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in ${APP}, Settings › Browser.` }
         // an office address the person already allowed for good (their office grant, as the in-app card keeps it)
         if (r.needSite.office && ((keep && rt.siteGranted(userId, host)) || this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', host, '')))) { office.add(host); sites.add(host); continue }
@@ -463,7 +469,14 @@ export class RemoteBrowser {
 
 /** What an Always or a once on the ask page keeps (routes/chrome.ts): an Always is the profile's own site (Rule A, the
  * site card's), an office Always the person's office grant; a once is kept by the asks themselves. */
-export function keepAsk(ctx: AppContext, a: BrowserAsk, decision: 'once' | 'always') {
+export function keepAsk(ctx: AppContext, a: BrowserAsk, decision: 'once' | 'always' | 'all') {
+  // "Allow all sites in this profile" on the ask page: kept for that profile (Rule A), as the chat's card keeps it
+  if (decision === 'all') {
+    if (a.kind === 'site' && a.allSites && teamAllowsProfileAll(ctx.db) && allowAllInLink(ctx.db, a.userId, a.linkId)) {
+      audit(ctx.db, { actor: a.userId, action: 'ai.always_allow', target: a.userId, detail: { kind: 'chrome_all_sites', profile: a.linkId, on: true, via: 'mcp-ask', grant: a.grantId } })
+    }
+    return
+  }
   if (decision !== 'always' || !teamAllowsAlways(ctx.db)) return
   const rt = getChatRuntime(ctx)
   if (a.kind === 'office') { if (teamAllowsAlways(ctx.db)) rt.grantSite(a.userId, a.host); return }
