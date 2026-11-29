@@ -470,3 +470,20 @@ one line that linking their Chrome lets Trina look for it next time (Settings �
 - Measurement adds: a linked Chrome profile already signed in (Trina in Chrome path); the harness signs in as the person;
   zero browser calls typing into email or password fields is asserted and counted; one held-out site (English UI,
   different menu words, the address on a help page, not in settings). Budget about 220 lines with the harness.
+
+**Result of the addendum (measured at 08b96dcd7 vs #781 head 30a6455ed; linked Chrome profile paired with the dev
+server, mocks behind tunnels, real Claude Code engine on the QA token, a Sonnet driver; lower is better):**
+
+| Flow | Before | After |
+|---|---|---|
+| A. AI PM-like, site name only, not signed in | ~13, not connected (key card at the site root, wrong key saved unchecked, "API 경로" asked) | 6, connected: one plain sign-in ask in Chrome, then 통합 › AI 도구 found, key card with the key-page link, plain wrong-key words; 3 site cards |
+| B. Same, already signed in | ~6, not connected (it dropped the connection for browsing: "API 대신 브라우저로") | 4, connected, no sign-in ask; 4 site cards |
+| C. Held-out English site, address on a help article | 5, connected (jargon card, no key link, 3 address cards) | 3, connected, "Tixly 키" with the key-page link; 3 site cards |
+| D. No browser | ~3 (not a clean baseline) | 1, a plain-words ask for the address, and Settings › Browser named |
+| E. Site with no AI entrance (no browser) | ~3, a key card for nothing | 1, honest, no card |
+| F. "연결 끊어줘" | not reachable | 0, a working link to its Settings page |
+
+Sign-ins typed by Trina: 0 in every flow (the mock's sign-in log has only the harness's two). Left as the biggest
+friction: one site card per page Trina opens in Chrome (the profile's existing site rule; "Allow all sites in this
+profile" removes them). Seen, not fixed here (out of scope or prompt wording): "개인 토큰" in replies, an unrequested
+memory write, one contradictory sentence after connecting.
