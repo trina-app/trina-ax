@@ -75,9 +75,8 @@ export function redeemCode(db: Database, o: { code: string; verifier: string; la
     const appProfile = row.app_profile ?? o.found ?? null
     const tag = row.profile_tag
     const own = (sql: string, v: string) => db.query(`SELECT id FROM chrome_links WHERE ${sql} = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`).get(v, row.user_id) as { id: string } | null
-    const prev = (o.previous ? db.query('SELECT id FROM chrome_links WHERE token_hash = ? AND user_id = ?').get(sha256hex(o.previous), row.user_id) as { id: string } | null : null)
-      ?? (appProfile ? own('app_profile', appProfile) : null)
-      ?? (tag ? own('profile_tag', tag) : null)
+    const held = o.previous ? db.query('SELECT id FROM chrome_links WHERE token_hash = ? AND user_id = ?').get(sha256hex(o.previous), row.user_id) as { id: string } | null : null
+    const prev = held ?? (appProfile ? own('app_profile', appProfile) : null) ?? (tag ? own('profile_tag', tag) : null)
     const count = (db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id = ?').get(row.user_id) as { n: number }).n
     if (!prev && count >= CHROME_LINKS_MAX) return 'full'
     const token = newSecret()
@@ -85,9 +84,10 @@ export function redeemCode(db: Database, o: { code: string; verifier: string; la
     // a name another profile of the person has ("Your Chrome" in Chrome and Edge): the browser the app named tells them
     // apart ("Your Chrome (Edge)") before a number does
     const kind = appProfile ? /^[0-9a-f]{32}:(chrome|edge|brave)\//.exec(appProfile)?.[1] as keyof typeof NAMES | undefined : undefined
-    // a renewed link keeps a name of its own (the person may have renamed it in Settings; review); only the browser's
-    // automatic one ("Chrome on Mac", "Chrome on Mac 2") gives way to the profile's own name
-    const had = prev ? (db.query('SELECT label FROM chrome_links WHERE id = ?').get(prev.id) as { label: string } | null)?.label : undefined
+    // a link renewed for its profile (the extension came back without its token) keeps a name of its own (the person may
+    // have renamed it in Settings; review); only the browser's automatic one ("Chrome on Mac 2") gives way to the
+    // profile's. The install that still holds its token sends the name the person chose on Connect, as before.
+    const had = prev && !held ? (db.query('SELECT label FROM chrome_links WHERE id = ?').get(prev.id) as { label: string } | null)?.label : undefined
     const kept = had && !AUTO_LABEL.test(had) ? had : undefined
     const label = kept ?? distinctLabel(db, row.user_id, o.label, prev?.id ?? null, kind ? NAMES[kind] : undefined)
     if (prev) {

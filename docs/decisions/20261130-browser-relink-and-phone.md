@@ -16,8 +16,9 @@
   (`previous`); the link of the same profile of the same computer (the code's app profile, or the profile the person's
   open desktop app finds holding the extension's one-time mark); the link with the same profile tag. Else it is one
   more profile. The renewed link keeps its sites and settings; a key or tag another of the person's links claimed moves
-  to it. A renewed link keeps a name the person gave it; only an automatic name ("Chrome on Mac") gives way to the
-  profile's own.
+  to it. A link renewed for its profile (the extension came back without its token) keeps a name the person gave
+  it; only an automatic name ("Chrome on Mac") gives way to the profile's own. An install that still holds its token
+  takes the name chosen on Connect, as before.
 - **How the extension's own Connect knows its profile:** the extension cannot learn its profile folder, and its storage
   goes with it when it is removed. Two things outlive it and are the profile's alone: (1) the team's Connect page
   (`/connect-chrome`, opened in that profile) keeps a random tag in that profile's storage for the team's address
