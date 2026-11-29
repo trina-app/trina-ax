@@ -24,6 +24,7 @@ const DIST = path.join(import.meta.dir, '..', '..', 'chrome-extension', 'dist')
 const secret = () => crypto.randomBytes(32).toString('base64url')
 const challengeOf = (v: string) => crypto.createHash('sha256').update(v).digest('base64url')
 const SITE = 'shop.example', OTHER = 'news.example'
+const MENU = '<nav aria-label="Site"><input type="search" aria-label="Search the shop">' + Array.from({ length: 8 }, (_, i) => `<a href="/m${i}">Menu link ${i}</a>`).join('') + '</nav>'
 /** the test site's pages: a button that fills in results later, a link to another page, a bot check page that lets the
  * browser through after a few seconds */
 const PAGES: Record<string, string> = {
@@ -40,6 +41,10 @@ const PAGES: Record<string, string> = {
     '<label>Sort <select><option value="r">Relevance</option><option value="p" selected>Price: low to high</option></select></label>' +
     '<details><summary>More filters</summary><p>Folded filter</p></details><p>' + 'Long paragraph '.repeat(30) + 'end of paragraph</p>' +
     '<iframe src="/framed" title="Framed"></iframe>',
+  // the change list after an action on the same page, and a menu the session already got folded on the next page
+  delta: '<!doctype html><title>Delta</title>' + MENU + '<main><button id="go" onclick="document.getElementById(\'st\').textContent = \'Filter applied: 3 left\'">Apply filter</button><p id="st">No filter</p><ul>' +
+    Array.from({ length: 40 }, (_, i) => `<li>Product number ${i}</li>`).join('') + '</ul></main>',
+  delta2: '<!doctype html><title>Delta two</title>' + MENU + '<main><h1>Second page</h1></main>',
   framed: '<!doctype html><title>Framed</title><p>Text inside the frame</p><button onclick="this.textContent = \'Frame button pressed\'">Frame button</button>',
 }
 
@@ -151,6 +156,28 @@ test('an action and navigate end with the page outline; an action waits for the 
   const b = await run(c.token, s, 'browser_batch', { actions: [{ name: 'navigate', input: { url: url(SITE, 'later') } }, { name: 'find', input: { query: 'Search' } }, { name: 'navigate', input: { url: url(SITE, 'links') } }] })
   expect(b.t.split('The page now (outline').length - 1).toBe(1)
   expect(b.t.lastIndexOf('The page now (outline')).toBeGreaterThan(b.t.indexOf('[3/3]'))
+})
+
+test('on the same page an action returns only what changed; a menu already shown is one line on the next page', async () => {
+  const c = outlineConn()
+  const s = 'tax_mcp_s_delta'
+  const nav = await run(c.token, s, 'navigate', { url: url(SITE, 'delta') })
+  expect(nav.t).toContain('Product number 39')
+  expect(nav.t).toContain('Menu link 7')
+  const ref = /button "Apply filter" \[(ref_\d+)\]/.exec(nav.t)![1]
+  const click = await run(c.token, s, 'computer', { action: 'left_click', ref })
+  expect(click.t).toContain('only the parts that changed')
+  expect(click.t).toContain('Filter applied: 3 left')
+  expect(click.t).not.toContain('Product number 39')
+  expect(click.t).not.toContain('Menu link 7')
+  // the next page of the site: its menu is one line with its ref, its search field stays
+  const next = await run(c.token, s, 'navigate', { url: url(SITE, 'delta2') })
+  expect(next.t).toContain('Second page')
+  expect(next.t).toMatch(/navigation "Site" \[ref_\d+\] \(the same as on an earlier page/)
+  expect(next.t).toContain('searchbox "Search the shop"')
+  expect(next.t).not.toContain('Menu link 7')
+  // read_page still lists everything
+  expect((await run(c.token, s, 'read_page', {})).t).toContain('Menu link 7')
 })
 
 test('read_page shows what the page shows: no hidden menus, a select\'s chosen text, same-origin frames, whole paragraphs', async () => {

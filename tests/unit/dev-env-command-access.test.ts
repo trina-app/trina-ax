@@ -104,6 +104,7 @@ describe('git and the home in the project folder', () => {
     expect(spec.env.GIT_CONFIG_KEY_0).toBe('core.hooksPath')
     expect(spec.env.GIT_CONFIG_VALUE_0).toBe('/dev/null')
     expect(spec.env.GIT_CONFIG_GLOBAL).toBe('/dev/null')
+    expect(spec.env.GIT_CONFIG_NOSYSTEM).toBe('1') // no system credential.helper (osxkeychain on a Mac)
     expect((spec.writable ?? []).some((w) => w === bin || w.startsWith(bin + '/'))).toBe(false)
     // her project chat's run: a home for this project folder, not the home of her own chats
     expect(spec.env.HOME).toBe(projectHome(base, 'alice', P.folderPath))

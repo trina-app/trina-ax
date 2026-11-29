@@ -10,6 +10,8 @@
   const byRef = new Map();
   const refOf = new WeakMap();
   let next = 0;
+  /** this document's script (refs hold while it does): the extension compares outlines of one document only */
+  const DOC = Math.random().toString(36).slice(2, 10);
 
   const ref = (el) => {
     let r = refOf.get(el);
@@ -143,6 +145,8 @@
     return s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) !== 0;
   };
 
+  /** the focused element while an outline is made (marked "focused" in it) */
+  let focusEl = null;
   const attrs = (el, role) => {
     const out = [];
     const tag = el.tagName.toLowerCase();
@@ -169,6 +173,7 @@
     if (el.getAttribute("aria-expanded")) out.push(`expanded=${el.getAttribute("aria-expanded")}`);
     if (el.selected || el.getAttribute("aria-selected") === "true") out.push("selected");
     if (el.required) out.push("required");
+    if (focusEl && el === focusEl) out.push("focused");
     return out.length ? ` ${out.join(" ")}` : "";
   };
 
@@ -177,6 +182,11 @@
     for (const n of el.childNodes) if (n.nodeType === 3) t += n.textContent;
     return clean(t, 1000);
   };
+
+  /** roles named after their text (nameOf) that hold other elements: their children carry the text */
+  const CONTAINERS = new Set(["listitem", "cell", "columnheader"]);
+  /** a name the page gave an element itself (aria-label, aria-labelledby), not its text */
+  const ariaName = (el) => Boolean(el.getAttribute("aria-label") || el.getAttribute("aria-labelledby"));
 
   const MEANINGFUL = new Set(["heading", "img", "list", "listitem", "navigation", "main", "banner", "contentinfo", "form", "table", "row", "cell", "columnheader", "dialog", "region", "complementary", "article", "paragraph", "group", "label", "progressbar", "status", "alert", "iframe", "video"]);
 
@@ -221,15 +231,24 @@
   const tree = ({ filter = "all", depth = 30, refId, maxChars = 50000, hidden = false } = {}) => {
     const root = refId ? get(refId) : document.body;
     if (!root) return { text: "", error: refId ? `No element ${refId}` : "Page has no body" };
+    const active = deepActive();
+    focusEl = active && active !== document.body && active !== document.documentElement ? active : null;
+    // the outline as a person reads it (not the key check's read of everything): no text said twice, see below
+    const brief = filter !== "interactive" && !hidden;
     const lines = [];
+    /** per line: its depth, and the text of a leaf with no name of its own (runs of them are folded) */
+    const meta = [];
     let size = 0;
     let more = false;
-    const push = (line) => {
+    const push = (line, d = 0, plain = "") => {
       lines.push(line);
+      meta.push({ d, plain });
       size += line.length + 1;
       if (size > maxChars) more = true;
     };
-    const walk = (el, d, inSelect) => {
+    /** `cover`: the name of a heading or label above, made of its text: a plain text line inside it that only says
+     * part of that name again is left out (its children are still read) */
+    const walk = (el, d, inSelect, cover = "") => {
       if (more || SKIP.has(el.tagName)) return;
       const role = roleOf(el);
       const interactive = isInteractive(el, role);
@@ -242,42 +261,67 @@
         const shown = el === root || hidden ? "show" : shownAs(el, inSelect);
         if (shown === "gone") return;
         if (shown === "show" && d <= depth) {
-          const name = nameOf(el, role);
-          const text = !name && !interactive ? ownText(el) : "";
+          let name = nameOf(el, role);
+          // a list item or table cell with elements inside: its children say its text (Playwright's snapshot names
+          // neither), so its own line carries only its own text, not all of theirs again
+          if (brief && name && !interactive && CONTAINERS.has(role) && el.firstElementChild && !ariaName(el)) name = "";
+          // its own text, unless its name already says it (a name from a title can say something else: a span titled
+          // "College of Engineering" kept its text out of the outline before)
+          const own = interactive ? "" : ownText(el);
+          const text = own && (!name || !name.includes(own)) ? own : "";
           const frame = el.tagName === "IFRAME" || el.tagName === "FRAME";
-          if (interactive || MEANINGFUL.has(role) || text || el === root || frame) {
+          const repeat = brief && cover && own && !MEANINGFUL.has(role) && cover.includes(own) && (!name || cover.includes(name));
+          if (!repeat && (interactive || MEANINGFUL.has(role) || text || (name && own) || el === root || frame)) {
             const src = frame && !frameDoc(el) ? hostOf(el.getAttribute("src") || "") : "";
             const other = frame && !frameDoc(el) ? ` (another site's frame${src ? ` ${src}` : ""}: not read here; a screenshot shows it)` : "";
             const mark = hidden && !isVisible(el) ? " (hidden)" : "";
-            push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${attrs(el, role)}${other}${mark}`);
+            const at = attrs(el, role);
+            const plain = brief && !interactive && !name && !text && !frame && el !== root && !el.firstElementChild ? `${role}${at}` : "";
+            push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${at}${other}${mark}`, d, plain);
             emitted = true;
+            if (brief && name && (role === "heading" || role === "label") && !name.endsWith("…")) cover = name;
           }
         }
         // a closed <details> shows only its summary
         if (el.tagName === "DETAILS" && !el.open && !hidden) {
           const summary = Array.from(el.children).find((c) => c.tagName === "SUMMARY");
-          if (summary) walk(summary, emitted ? d + 1 : d, false);
+          if (summary) walk(summary, emitted ? d + 1 : d, false, cover);
           return;
         }
         const doc = el.tagName === "IFRAME" || el.tagName === "FRAME" ? frameDoc(el) : null;
         if (doc) {
-          for (const child of doc.body.children) walk(child, emitted ? d + 1 : d, false);
+          for (const child of doc.body.children) walk(child, emitted ? d + 1 : d, false, cover);
           return;
         }
       }
       // controls with a name already say what is inside them
       if (filter !== "interactive" && interactive && nameOf(el, role) && el.tagName !== "SELECT") return;
       const sel = inSelect || el.tagName === "SELECT";
-      for (const child of el.children) walk(child, emitted ? d + 1 : d, sel);
-      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child, emitted ? d + 1 : d, sel);
+      for (const child of el.children) walk(child, emitted ? d + 1 : d, sel, cover);
+      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child, emitted ? d + 1 : d, sel, cover);
     };
     walk(root, 0, false);
-    let text = lines.join("\n");
+    focusEl = null;
+    // a run of the same unnamed leaf side by side (a rating's star images, spacer images): one line and how many
+    let shown = lines;
+    if (brief) {
+      shown = [];
+      for (let i = 0; i < lines.length; i++) {
+        let j = i;
+        const m = meta[i];
+        if (m.plain) while (j + 1 < lines.length && meta[j + 1].d === m.d && meta[j + 1].plain === m.plain) j++;
+        if (j - i >= 2) {
+          shown.push(`${lines[i]} (and ${j - i} more alike)`);
+          i = j;
+        } else shown.push(lines[i]);
+      }
+    }
+    let text = shown.join("\n");
     if (more) {
       const cut = text.lastIndexOf("\n", maxChars);
       text = `${text.slice(0, cut > 0 ? cut : maxChars)}\n… output truncated at ${maxChars} chars (the page has more); pass a larger max_chars or use depth / ref_id.`;
     }
-    return { text };
+    return { text, doc: DOC, ...(more ? { more: true } : {}) };
   };
 
   const SYNONYMS = {

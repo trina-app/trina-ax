@@ -11,6 +11,7 @@ setRunStoppedHandler((runId) => { if (runId.startsWith('mcp:') || live.link?.run
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
 import { closeAllRuns, finishRun } from './runs'
+import { forgetRun } from './outline'
 import { searchHistory, setHistoryAccess } from './history'
 import { HISTORY_PERMISSIONS } from './history-filter'
 import { forgetPanelSession } from './panel-worker'
@@ -90,6 +91,8 @@ export async function connect(): Promise<void> {
       case 'run.end':
         // the run's work ended on the server (an MCP session, a chat answer): its slot frees, its window may close
         void finishRun(frame.runId, frame.close).catch(() => {})
+        // its outlines too: a later call of that run starts from whole pages
+        forgetRun(frame.runId)
         break
       case 'history.search': {
         const l = live.link

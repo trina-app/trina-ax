@@ -5,6 +5,19 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.25.0 — 2026-11-29
+
+- Admin notes: 0.25.0 changes no root file, so a Linux server on 0.22.0 or later takes it as an app update in the team's update window (or `sudo mycel-ctl update`). No migration; the reader level stays 9: going back to 0.24.0 needs no backup. The Chrome speed-ups and fewer bot-check stops need the Chrome extension 0.7.0 (not in the Chrome Web Store yet).
+- The AI in your browser works faster and uses less of your plan: after a click or typing it gets only the part of the page that changed, and a site's menu it has already seen is not sent again on every page.
+- A browser task no longer stops with "open that profile" when a site was once allowed in a profile that is now closed: it runs in the profile you have open.
+- **Stop now sends what you queued right away**, like Claude Code's Esc: the stopped answer stays as it is, and the messages you typed while it ran go out at once as your next question (all together as one message), with no **Send now** to press. Stopping by editing a question, or an answer stopped another way, works as before.
+- Trina in Chrome works faster and is blocked less often by sites' bot checks: its task window is no longer treated as hidden by Chrome, the browser's debugging channel is less visible to pages, and clicks, typing and scrolling arrive like a person's (extension 0.6.1).
+- Connecting a service from a chat needs less know-how: give the website you use, and Trina asks that address itself whether it takes a key or a sign-in before it shows the card. When it has no entrance for AI tools yet, Trina says so plainly instead of asking you for technical addresses.
+- The key card links the service's own page where you get the key, and a wrong key now reads "키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요." (the key you typed stays in the box to fix). A sign-in the service doesn't offer now has a **키로 연결하기** button instead of a dead end.
+- A site you type without https:// (like `example.com`) opens its first page without a confirmation card. Asking to disconnect a service in the chat gives you a link to its page in Settings.
+- A connection is shown as **not connected** only when the service clearly refused it (401 or 403, or its address cannot be reached securely). When the check cannot tell, it says **Not checked yet**, and the AI checks the key with a real, harmless request right after you save it; the status then follows that request. A site's own page saved as a connector's address is said to be no MCP or API address.
+- The AI says a connection works only after that connection's own request succeeded.
+
 ## 0.24.0 — 2026-11-29
 
 - Admin notes: 0.24.0 changes no root file, so a Linux server on 0.22.0 or later takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migrations 467_b and 468_b only add columns (side panel sign-in from a linked browser profile, the per-profile history switch); the reader level stays 9: going back to 0.23.1 needs no backup. The side panel and history search need the Chrome extension 0.6.0 (Chrome Web Store review pending).

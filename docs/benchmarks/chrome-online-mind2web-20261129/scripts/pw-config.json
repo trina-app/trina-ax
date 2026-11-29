@@ -1,0 +1,1 @@
+{"browser":{"browserName":"chromium","isolated":true,"launchOptions":{"channel":"chrome","headless":false,"ignoreDefaultArgs":["--enable-automation"],"args":["--disable-blink-features=AutomationControlled"]}}}

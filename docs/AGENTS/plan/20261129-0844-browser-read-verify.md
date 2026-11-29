@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 08:44
 - Branch: `fix/browser-read-verify`
-- Status: in progress
+- Status: done
 - Where: desktop/src/main/pane/page-script.js (the outline both the desktop pane and the extension use),
   chrome-extension/src/tools.ts, shared/src/browser-tools.ts, server/src/chat/prompt.ts,
   server/src/connectors/remote-mcp/browser.ts. Why: on 40 held-out Online-Mind2Web tasks Trina in Chrome was last
@@ -77,4 +77,19 @@ waiting for a 2.5 s request) and chrome-extension with the built extension.
 
 ## Result
 
-(filled in at the end)
+Merged in #794. Final run on 40 untouched Online-Mind2Web tasks (drawn before any change, opened only after the three
+PRs of this round merged), Claude Sonnet driving each lane, a task counted only when both judges (Opus and Sonnet,
+WebJudge method) say success:
+
+| Lane | Success | Easy / medium / hard | Median time, tasks all four solved (14) | Median time, all | Cost |
+|---|---|---|---|---|---|
+| Trina in Chrome | 29/40 | 9/11 · 16/18 · 4/11 | 42.9 s | 66.6 s | $11.64 |
+| Aside | 30/40 | 9/11 · 16/18 · 5/11 | 58.7 s | 71.0 s | $11.29 |
+| Playwright MCP | 28/40 | 8/11 · 16/18 · 4/11 | 51.8 s | 64.0 s | $14.06 |
+| ego lite | 15/40 | 9/11 · 5/18 · 1/11 | 257.1 s | 486.2 s | $2.96 |
+
+- Success: from last (21/40 on the held-out set before this plan) to level with Aside and Playwright MCP; the judges
+  agreed on 39 of 40 Trina tasks. Fastest lane on the tasks every lane solved.
+- Cost: the outline after every action raised Trina's cost (held-out set before: $6.54; final: $11.64, Aside $11.29).
+  Follow-up: docs/AGENTS/plan/20261129-1416-browser-outline-delta.md (a change list on the same page).
+- Results page: https://claude.ai/artifact/WAgtmDaEJjNS9xcxewtT2n.

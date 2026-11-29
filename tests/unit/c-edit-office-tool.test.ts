@@ -16,6 +16,8 @@ import type { ToolCtx } from '../../server/src/files/service'
 import { fileEvent, sha256 } from '../../server/src/files/store'
 import { BY_PERSON } from '../../server/src/files/own-upload'
 import { makeCApp, type CApp } from '../lib/c-app'
+import { GUEST_TURN_TOOLS } from '../../server/src/chat/guest-tools'
+import { commentDocx } from '../../server/src/tools/comment-docx'
 import { readZip, writeZip } from '../../server/src/files/zip-write'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 
@@ -291,5 +293,42 @@ describe('edit_office: the security review\'s cases', () => {
     write('users/alice/enc.docx', enc)
     await expect(editOffice(A.ctx, ctxRead('users/alice/enc.docx'), { file_path: 'users/alice/enc.docx', changes: [{ find: 'text', replace: 'x' }] } as any)).rejects.toThrow(/encrypted/)
     expect(officePartsMismatch('docx', base, dup, { changed: [], added: [], removed: [] })).toContain('two parts with one name')
+  })
+  // a guest has edit_office and comment_docx on the terms of edit_hwp (docs/decisions/20261129-room-media-guest-office.md):
+  // the file, its pictures and the output only where the guest's own folder access reaches (their project), no further
+  withPandoc('security: a guest changes and comments a Word file of their project, and nothing outside it', async () => {
+    const db = A.ctx.db
+    db.query("INSERT INTO users (id, username, name, role, guest) VALUES ('goffice','goffice','Gia Guest','member',1)").run()
+    db.query("INSERT INTO projects (id, name, folder_path, created_by) VALUES ('p-goffice', 'goffice', 'projects/goffice', 'alice')").run()
+    db.query("INSERT INTO guests (user_id, place_kind, place_id, project_id, created_at) VALUES ('goffice', 'project', 'p-goffice', 'p-goffice', '2026-11-29T00:00:00Z')").run()
+    db.query('INSERT INTO folders (id, path) VALUES (?,?)').run('f_goffice', 'projects/goffice')
+    db.query("INSERT INTO folder_rules (id, folder_id, subject_type, subject_id, access) VALUES (?,?,'user','goffice','write')").run(crypto.randomUUID(), 'f_goffice')
+    expect(GUEST_TURN_TOOLS.has('edit_office')).toBe(true)
+    expect(GUEST_TURN_TOOLS.has('comment_docx')).toBe(true)
+    write('projects/goffice/quote.docx', docx('# Quote\n\nPrice is 100.\n'))
+    write('shared/contracts/secret.docx', docx('# Secret\n\nPrice is 100.\n'))
+    write('users/alice/logo.png', png(10, 10))
+    const guest = (rel: string) => {
+      const c = A.toolCtx('goffice' as never, null)
+      try { c.files.readHashes.set(rel, sha256(fs.readFileSync(file(rel)))) } catch {}
+      return c
+    }
+    const edit = { changes: [{ find: '100', replace: '120' }] }
+    // its own project: a new version in place, and a comment
+    const ok = await editOffice(A.ctx, guest('projects/goffice/quote.docx'), { file_path: 'projects/goffice/quote.docx', ...edit } as any)
+    expect(ok.path).toBe('projects/goffice/quote.docx')
+    const noted = await commentDocx(A.ctx, guest('projects/goffice/quote.docx'), { file_path: 'projects/goffice/quote.docx', comments: [{ on: 'Price is 120', text: 'checked' }] } as any)
+    expect(noted.path).toBe('projects/goffice/quote.docx')
+    // a team file outside the project: not even known to be there, nothing changed
+    const before = fs.readFileSync(file('shared/contracts/secret.docx'))
+    await expect(editOffice(A.ctx, guest('shared/contracts/secret.docx'), { file_path: 'shared/contracts/secret.docx', ...edit } as any)).rejects.toThrow(/not found or no access/)
+    await expect(commentDocx(A.ctx, guest('shared/contracts/secret.docx'), { file_path: 'shared/contracts/secret.docx', comments: [{ on: 'Price', text: 'x' }] } as any)).rejects.toThrow(/not found or no access/)
+    expect(Buffer.from(fs.readFileSync(file('shared/contracts/secret.docx'))).equals(before)).toBe(true)
+    // its own file saved outside the project, or a picture from outside it: refused, nothing written
+    await expect(editOffice(A.ctx, guest('projects/goffice/quote.docx'), { file_path: 'projects/goffice/quote.docx', output: 'shared/quote.docx', changes: [{ find: '120', replace: '130' }] } as any)).rejects.toThrow(/not found or no access|read-only/)
+    await expect(commentDocx(A.ctx, guest('projects/goffice/quote.docx'), { file_path: 'projects/goffice/quote.docx', output: 'shared/quote-notes.docx', comments: [{ on: 'Price', text: 'x' }] } as any)).rejects.toThrow(/not found or no access|read-only/)
+    expect(fs.existsSync(file('shared/quote.docx'))).toBe(false)
+    expect(fs.existsSync(file('shared/quote-notes.docx'))).toBe(false)
+    await expect(editOffice(A.ctx, guest('projects/goffice/quote.docx'), { file_path: 'projects/goffice/quote.docx', changes: [{ insert_picture: { after: 'Price', image: 'users/alice/logo.png' } }] } as any)).rejects.toThrow(/not found or no access/)
   })
 })

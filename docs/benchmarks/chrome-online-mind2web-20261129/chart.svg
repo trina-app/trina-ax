@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="470" viewBox="0 0 880 470" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<rect width="880" height="470" rx="14" fill="#070807"/>
+<text x="32" y="44" fill="#ECF3ED" font-size="20" font-weight="800">40 unseen Online-Mind2Web tasks · same model, same prompt, same time</text>
+<text x="32" y="68" fill="#93A695" font-size="13">Claude Sonnet in Claude Code drives each browser tool. Success = both judges (Opus and Sonnet) say success. 2026-11-29.</text>
+<text x="32" y="112" fill="#37EE6A" font-size="12" letter-spacing="3">SUCCESS · HIGHER IS BETTER</text>
+<text x="32" y="132" fill="#93A695" font-size="12">tasks solved out of 40</text>
+<text x="32" y="160" fill="#93A695" font-size="14" font-weight="400">Aside</text>
+<rect x="32" y="170" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="32" y="170" width="187.5" height="16" rx="5" fill="rgba(245,249,242,.55)"/>
+<text x="294" y="183" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">30/40</text>
+<text x="32" y="222" fill="#ECF3ED" font-size="14" font-weight="700">Trina AX in Chrome</text>
+<rect x="32" y="232" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="32" y="232" width="181.2" height="16" rx="5" fill="#37EE6A"/>
+<text x="294" y="245" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">29/40</text>
+<text x="32" y="284" fill="#93A695" font-size="14" font-weight="400">Playwright MCP</text>
+<rect x="32" y="294" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="32" y="294" width="175.0" height="16" rx="5" fill="rgba(245,249,242,.55)"/>
+<text x="294" y="307" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">28/40</text>
+<text x="32" y="346" fill="#93A695" font-size="14" font-weight="400">ego lite*</text>
+<rect x="32" y="356" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="32" y="356" width="93.8" height="16" rx="5" fill="rgba(245,249,242,.55)"/>
+<text x="294" y="369" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">15/40</text>
+<text x="460" y="112" fill="#37EE6A" font-size="12" letter-spacing="3">SPEED · LOWER IS BETTER</text>
+<text x="460" y="132" fill="#93A695" font-size="12">median seconds on the 14 tasks all four solved</text>
+<text x="460" y="160" fill="#ECF3ED" font-size="14" font-weight="700">Trina AX in Chrome</text>
+<rect x="460" y="170" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="460" y="170" width="41.2" height="16" rx="5" fill="#37EE6A"/>
+<text x="722" y="183" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">42.9 s</text>
+<text x="460" y="222" fill="#93A695" font-size="14" font-weight="400">Playwright MCP</text>
+<rect x="460" y="232" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="460" y="232" width="49.8" height="16" rx="5" fill="rgba(245,249,242,.55)"/>
+<text x="722" y="245" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">51.8 s</text>
+<text x="460" y="284" fill="#93A695" font-size="14" font-weight="400">Aside</text>
+<rect x="460" y="294" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="460" y="294" width="56.4" height="16" rx="5" fill="rgba(245,249,242,.55)"/>
+<text x="722" y="307" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">58.7 s</text>
+<text x="460" y="346" fill="#93A695" font-size="14" font-weight="400">ego lite*</text>
+<rect x="460" y="356" width="250" height="16" rx="5" fill="#191F16"/>
+<rect x="460" y="356" width="247.2" height="16" rx="5" fill="rgba(245,249,242,.55)"/>
+<text x="722" y="369" fill="#ECF3ED" font-size="14" font-family="ui-monospace,SF Mono,Menlo,monospace">257.1 s</text>
+<line x1="32" x2="848" y1="416" y2="416" stroke="rgba(150,240,175,.12)"/>
+<text x="32" y="440" fill="#93A695" font-size="12">A gap of 1–2 tasks out of 40 is within noise: Aside, Trina and Playwright MCP are on the same level.</text>
+<text x="32" y="458" fill="#5C6B5E" font-size="12">* ego lite timed out on 18 of 40 tasks on our Mac; read its numbers as our setup, not as ego's real performance.</text>
+</svg>
