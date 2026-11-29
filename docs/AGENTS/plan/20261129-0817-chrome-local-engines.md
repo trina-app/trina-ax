@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 08:17
 - Branch: `feat/chrome-local-engines`
-- Status: in progress
+- Status: done
 - Where: shared/src/ (the protocol), desktop/native/chrome-host/ (the helper streams), desktop/src/ (the runner),
   chrome-extension/src/ (the engine the panel picks). Why: the owner wants the side panel (feat/chrome-side-panel) to
   offer "Claude Code" and "Codex" next to the team's Trina AI, run on the person's own computer under their own login
@@ -30,8 +30,8 @@ In:
 - **App** (`desktop/src/common/local-engine.ts` pure args/event mapping, `desktop/src/main/local-engines.ts` runner):
   only `claude` and `codex`, found in PATH and the usual install places, spawned with `shell: false` and fixed
   arguments; the person's words and the page go on stdin, never in argv. Claude Code: `-p --output-format stream-json
-  --verbose --include-partial-messages --permission-mode dontAsk --tools WebSearch,WebFetch --allowedTools
-  mcp__<server>`, `--append-system-prompt` with the profile and the page, `--resume <uuid>` for a chat's next
+  --verbose --include-partial-messages --permission-mode dontAsk --tools WebSearch --allowedTools
+  mcp__<server>,WebSearch --disallowedTools <other MCP servers>`, the profile and the page in the stdin prompt, `--resume <uuid>` for a chat's next
   message. Codex: `exec --json --skip-git-repo-check --sandbox read-only --color never -c
   mcp_servers.<server>.default_tools_approval_mode="approve" -` (or `exec resume <uuid> -`). A fixed working folder in
   the app's data (`local-engine/<engine>`), at most 2 runs at once, 15 minutes per run, the run ends with its
@@ -77,4 +77,13 @@ tests/unit/chrome-ext-local-engine.test.ts tests/security/local-engine.test.ts`,
 
 ## Result
 
-Filled in at the end.
+- Built as planned. The engine (`chrome-extension/src/panel-local.ts`) has the side panel's `PanelEngine` shape
+  (checked with tsc against feat/chrome-side-panel); adding it to the panel's engine list is one line in panel.ts,
+  done there once that branch is on dev.
+- Security review (independent, two rounds): Codex runs without shell, unified exec, its own browser, computer use,
+  ChatGPT apps, plugins and sub-agents; Claude Code has web search only built in and every other MCP server denied;
+  a chat resumes only sessions the app started; status checks limited; runs killed on quit; approval links only from
+  the team server's tools. Open for the panel PR: render local answers without images, http(s) links only.
+- Live e2e (real `claude` 2.1.332 and `codex` 0.162.0-alpha.3, real helper, throwaway Chromium profile): 4/4 — both
+  engines opened a page in the panel's own profile through the Trina AX MCP and answered the heading, remembered it
+  in the next message (resume), and Stop ended the CLI.
