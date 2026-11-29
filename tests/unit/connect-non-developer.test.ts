@@ -1,0 +1,191 @@
+// Connecting a service works for someone who is not a developer (docs/decisions/20261129-connect-for-non-developers.md).
+// On fakes only (never a real service): "AI PM-like" answers 401 with `WWW-Authenticate: Bearer` at /api/mcp and has no
+// sign-in metadata; "sign-in" has that metadata; "site" is a web app whose every path answers a 200 HTML page (the way
+// AI PM's live site answers today, its route not deployed).
+//  - the one address the AI gave is asked before the card (never other paths): a key card, a sign-in card, or no card
+//    and the honest "no AI entrance" words for the AI;
+//  - the key page link is kept only on the service's own site, plain, without a query;
+//  - Not now: the card's last problem reaches the AI; "connect with a key" tells it to raise a key card;
+//  - a refused key reads as one plain sentence; no "MCP" or status code in the words;
+//  - a site name typed without https:// counts as its first page only.
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { API, type Locale } from '@mycel/shared/api'
+import { startHarness, type Harness } from '../lib/b-harness'
+import { waitFor } from '../lib/wait'
+import { sealSecret } from '../../web/src/lib/seal'
+import { credentialsOf } from '../../server/src/credentials/store'
+import { integrationsOf } from '../../server/src/integrations/connections/service'
+import { checkEntrance } from '../../server/src/integrations/connections/entrance'
+import { keyPageFor } from '../../server/src/chat/connect-service'
+import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
+import { reasonText, TEXT } from '../../server/src/integrations/connections/text'
+import { typedHosts } from '../../server/src/tools/url-gate'
+
+setDefaultTimeout(60_000)
+
+const KEY = 'aipm_CANARY-key-7731'
+const LOCALES: Locale[] = ['ko', 'en', 'id', 'ja', 'es', 'zh']
+
+const tried: string[] = []
+const net: NetOptions = {
+  timeoutMs: 2000,
+  lookup: async () => { throw new Error('ENOTFOUND') },
+  answer: async (url: string, r: NetRequest) => {
+    const u = new URL(url)
+    const json = (status: number, v: unknown, headers: Record<string, string> = {}) => ({ status, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(v) })
+    const html = (status = 200) => ({ status, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>page</title>' })
+    if (r.method === 'POST') tried.push(`${u.host}${u.pathname}`)
+    const auth = r.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? ''
+    const body = r.body ? JSON.parse(r.body.toString('utf8') || '{}') : {}
+    const rpc = (result: unknown) => json(200, { jsonrpc: '2.0', id: body.id, result })
+    if (u.host === 'aipm.example.com') {
+      if (u.pathname !== '/api/mcp') return html(u.pathname === '/' ? 307 : 404)
+      if (auth !== `Bearer ${KEY}`) return json(401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized' } }, { 'www-authenticate': 'Bearer resource_metadata="https://aipm.example.com/.well-known/oauth-protected-resource"' })
+      if (body.method === 'initialize') return rpc({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'aipm', version: '1' } })
+      if (body.method === 'tools/list') return rpc({ tools: [{ name: 'whoami', description: 'Who you are', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] })
+      return { status: 202, headers: {}, body: '' }
+    }
+    if (u.host === 'signin.example.com') {
+      if (u.pathname === '/.well-known/oauth-authorization-server') return json(200, { issuer: 'https://signin.example.com', authorization_endpoint: 'https://signin.example.com/authorize', token_endpoint: 'https://signin.example.com/token', code_challenge_methods_supported: ['S256'], response_types_supported: ['code'] })
+      if (u.pathname === '/mcp') return json(401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer' })
+      return html(404)
+    }
+    if (u.host === 'open.example.com' && u.pathname === '/mcp') return rpc({ protocolVersion: '2025-06-18', capabilities: {} })
+    if (u.host === 'wall.example.com') return { status: 401, headers: { 'content-type': 'text/html' }, body: '<form>login</form>' }
+    if (u.host === 'site.example.com') return html(200)
+    return null
+  },
+}
+
+describe('the one address, asked before the card (entrance.ts)', () => {
+  test('a key, a sign-in, open, and the rest as "no AI entrance"; only the address given is tried', async () => {
+    tried.length = 0
+    expect(await checkEntrance('https://aipm.example.com/api/mcp', net)).toBe('key')
+    expect(await checkEntrance('https://signin.example.com/mcp', net)).toBe('sign_in')
+    expect(await checkEntrance('https://open.example.com/mcp', net)).toBe('open')
+    // a login wall that answers 401 with no auth hint and no JSON-RPC, a web page, a redirect, a 404: no entrance
+    expect(await checkEntrance('https://wall.example.com/', net)).toBe('none')
+    expect(await checkEntrance('https://site.example.com/api/mcp', net)).toBe('none')
+    expect(await checkEntrance('https://aipm.example.com/', net)).toBe('none')
+    expect(await checkEntrance('https://aipm.example.com/mcp', net)).toBe('none')
+    expect(await checkEntrance('https://nowhere.example.com/mcp', net)).toBe('none')
+    // never a guessed path: each check is one POST to exactly the address given
+    expect(tried).toEqual(['aipm.example.com/api/mcp', 'signin.example.com/mcp', 'open.example.com/mcp', 'wall.example.com/', 'site.example.com/api/mcp', 'aipm.example.com/', 'aipm.example.com/mcp', 'nowhere.example.com/mcp'])
+  })
+
+  test('the key page: only a plain https page on the service\'s own site, without a query', () => {
+    const svc = 'https://aipm.example.com/api/mcp'
+    expect(keyPageFor('https://aipm.example.com/settings/cli', svc)).toBe('https://aipm.example.com/settings/cli')
+    expect(keyPageFor('https://app.example.com/account/keys', svc)).toBe('https://app.example.com/account/keys')
+    for (const bad of ['https://evil.test/settings/cli', 'http://aipm.example.com/settings/cli', 'https://aipm.example.com/k?next=x', 'https://u:p@aipm.example.com/k', 'https://aipm.example.com/k/a1B2c3D4e5F6g7H8i9J0kLmN', 'not a url', undefined]) {
+      expect(keyPageFor(bad, svc), String(bad)).toBeNull()
+    }
+  })
+})
+
+describe('the words', () => {
+  test('a refused key of a key connection: one plain sentence, no status code, never the address', () => {
+    for (const L of LOCALES) {
+      const w = reasonText('refused:401', L, undefined, 'AI PM', true)!
+      expect(w, L).toBe(TEXT.key_wrong[L])
+      expect(w).not.toMatch(/\d{3}|HTTP/)
+      expect(reasonText('refused:403', L, undefined, 'AI PM', true)).toBe(TEXT.key_wrong[L])
+      // a sign-in connection: its own words, also without a status code
+      expect(reasonText('refused:401', L)).not.toMatch(/HTTP|401/)
+      expect(reasonText('scope:403', L)).not.toMatch(/HTTP|403/)
+      // no "MCP" in the words a person reads for an address that is no AI entrance
+      expect(TEXT.not_mcp[L]).not.toContain('MCP')
+      expect(TEXT.not_endpoint[L]).not.toContain('MCP')
+    }
+    expect(TEXT.key_wrong.ko).toBe('키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.')
+    // a member on someone else's key still gets "tell your admin"
+    expect(reasonText('refused:401', 'en', { address: false, key: false }, 'AI PM', true)).toBe(TEXT.keyMember.en)
+  })
+})
+
+describe('a site name typed without https:// (url-gate ①)', () => {
+  test('counts as its first page only; not a file name, an e-mail or a host inside a link', () => {
+    expect(typedHosts('나는 평소에 ai.jdrtour.com 에 들어가서 써')).toEqual(['https://ai.jdrtour.com/'])
+    expect(typedHosts('우리는 aipm.potenlab.dev.')).toEqual(['https://aipm.potenlab.dev/'])
+    expect(typedHosts('docs.notion.so/page 봐')).toEqual(['https://docs.notion.so/'])
+    for (const t of ['Company intro.md 봐', 'report.pdf', 'me@corp.com', 'see https://x.example.com/a.b', 'v1.2.3', 'hello.world.test']) expect(typedHosts(t), t).toEqual([])
+  })
+})
+
+describe('the chat card', () => {
+  let h: Harness
+  const published: { userId: string; ev: any }[] = []
+  const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
+  beforeAll(async () => {
+    h = await startHarness({ name: 'connect-non-developer', askUserTimeoutMs: 6000, stallTimeoutMs: 60_000 })
+    h.ctx.db.query("INSERT INTO settings (key, value) VALUES ('personalIntegrations', 'true') ON CONFLICT(key) DO UPDATE SET value='true'").run()
+    const hub = h.rt().hub
+    const publish = hub.publish.bind(hub), publishTo = hub.publishTo.bind(hub)
+    hub.publish = (userId, ev) => { published.push({ userId, ev: JSON.parse(JSON.stringify(ev)) }); publish(userId, ev) }
+    hub.publishTo = (userId, w, ev) => { published.push({ userId, ev: JSON.parse(JSON.stringify(ev)) }); return publishTo(userId, w, ev) }
+    integrationsOf(h.ctx, { net })
+  })
+  afterAll(async () => { await h?.close() })
+  const cardOf = (turnId: string) => waitFor(() => published.find((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === turnId)?.ev.data.request, { timeoutMs: 20_000, what: 'card' })
+  const doneOf = async (messageId: string) => (await waitFor(() => published.find((p) => p.ev.type === 'message.done' && p.ev.data.messageId === messageId), { timeoutMs: 40_000, what: 'message.done' }))!.ev.data.message as { content: string; steps: any[] }
+  const post = async (turnId: string, body: unknown) => (await h.req('alice', `/api/turns/${turnId}/connect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as Promise<any>
+  /** the person's message: the site they use, typed without https://, then the fake AI's directives */
+  const send = async (site: string, ...ds: unknown[]) => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    return h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: `우리는 ${site} 써\n${fake(...ds)}`, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+  }
+
+  test('no kind or auth: the service is asked, the card asks for a key with the key page; a wrong key keeps the plain words', async () => {
+    const r = await send('aipm.example.com', { tool: 'connect_service', args: { name: 'AI PM', url: 'https://aipm.example.com/api/mcp', keyPage: 'https://aipm.example.com/settings/cli' }, sayResult: true })
+    const card = await cardOf(r.turnId)
+    expect(card.service).toMatchObject({ kind: 'mcp', url: 'https://aipm.example.com/api/mcp', auth: 'bearer' })
+    expect(card.keyPage).toBe('https://aipm.example.com/settings/cli')
+    const sealed = async (k: string) => sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), k, 'integration.secret')
+    const wrong = await post(r.turnId, { action: 'connect', requestId: card.requestId, sealed: await sealed('aipm_wrong') })
+    expect(wrong).toMatchObject({ state: 'retry', lastError: TEXT.key_wrong.en })
+    const ok = await post(r.turnId, { action: 'connect', requestId: card.requestId, sealed: await sealed(KEY) })
+    expect(ok.state).toBe('connected')
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('"connected":true')
+    expect(JSON.stringify(m)).not.toContain(KEY)
+  })
+
+  test('an address with no AI entrance (a web page): no card, the honest words for the AI, nothing saved', async () => {
+    const r = await send('site.example.com', { tool: 'connect_service', args: { name: 'Site', url: 'https://site.example.com/' }, sayResult: true })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('No AI connection answered at https://site.example.com/')
+    expect(m.content).toContain('without the words MCP, API or endpoint')
+    expect(m.content).toContain('Do not ask the person for an address')
+    expect(published.some((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === r.turnId)).toBe(false)
+    expect(h.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE name = 'Site'").get()).toEqual({ n: 0 })
+  })
+
+  test('a sign-in the AI guessed where the service takes only a key: the card asks for the key; a key page on another site is dropped and said', async () => {
+    // (the connection the first card made is removed, so this is a new one)
+    h.ctx.db.query("DELETE FROM integrations WHERE name = 'AI PM'").run()
+    const r = await send('aipm.example.com', { tool: 'connect_service', args: { name: 'AI PM B', kind: 'mcp', url: 'https://aipm.example.com/api/mcp', auth: 'oauth', keyPage: 'https://elsewhere.test/keys' }, sayResult: true })
+    const card = await cardOf(r.turnId)
+    expect(card.service.auth).toBe('bearer')
+    expect(card.keyPage).toBeUndefined()
+    await post(r.turnId, { action: 'skip', requestId: card.requestId })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('was not shown')
+  })
+
+  test('Not now after a refused sign-in: the AI hears the last problem; "connect with a key" tells it to raise a key card', async () => {
+    // a sign-in card (the service has sign-in metadata); its sign-in then fails as not offered (set as authorize does)
+    const r = await send('signin.example.com', { tool: 'connect_service', args: { name: 'Signin', url: 'https://signin.example.com/mcp' }, sayResult: true })
+    const card = await cardOf(r.turnId)
+    expect(card.service.auth).toBe('oauth')
+    const made = await post(r.turnId, { action: 'connect', requestId: card.requestId })
+    expect(made.state).toBe('sign_in')
+    h.ctx.db.query("UPDATE integrations SET status = 'needs_auth', last_error = 'oauth_unsupported' WHERE id = ?").run(made.integrationId)
+    await post(r.turnId, { action: 'skip', requestId: card.requestId, switchToKey: true })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('"lastProblem":"oauth_unsupported"')
+    expect(m.content).toContain('"switchToKey":true')
+    expect(m.content).toContain('call connect_service again now with the same url and auth bearer')
+    // the connection that never worked is gone, as after any Not now
+    expect(h.ctx.db.query('SELECT count(*) AS n FROM integrations WHERE id = ?').get(made.integrationId)).toEqual({ n: 0 })
+  })
+})

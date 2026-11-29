@@ -2031,7 +2031,11 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
       // session keeps them from its first instructions)
       const guide = guideSection(guides)
       if (guides.length) tools.push(serviceGuideTool(ctx, guides.map((r) => r.id)))
-      const prompt = `${head}\n${WEB_ACTION_CHECK_RULE}\n${FALLBACK_TO_CONNECTION}${index.size ? `\n${ACCOUNT_CHOICE}` : ''}${guide ? `\n\n${guide}` : ''}${lookup ? `\n\n${lookup.full}` : ''}`
+      // each connection's own page in Settings, linked when the person asks to disconnect or change one (Delete is there;
+      // there is no disconnect tool: docs/decisions/20261129-connect-for-non-developers.md)
+      const pages = rows.filter((r) => !r.google_app).map((r) => `${r.name}: /settings/connectors/mcp/${r.id}`)
+      const pageLine = pages.length ? `\nTheir pages in Settings, for when the user asks to disconnect, remove or change one (Delete is on that page; you cannot do it yourself): link the page as [Settings › Connectors › <name>](<path>) in the user's language. ${pages.join('; ')}` : ''
+      const prompt = `${head}${pageLine}\n${WEB_ACTION_CHECK_RULE}\n${FALLBACK_TO_CONNECTION}${index.size ? `\n${ACCOUNT_CHOICE}` : ''}${guide ? `\n\n${guide}` : ''}${lookup ? `\n\n${lookup.full}` : ''}`
       // a resumed session keeps its first instructions: the account rule in short, and which services have a guide
       const guideNote = guides.length ? `\n${guides.map((r) => r.name).join(', ')} ${guides.length === 1 ? 'has its' : 'have their'} own guide for ${guides.length === 1 ? 'its' : 'their'} tools: read it with ${SERVICE_GUIDE} before you first use ${guides.length === 1 ? 'it' : 'one'} in this chat, unless your instructions from the start of this chat already show it.` : ''
       // the account rule in short only where a tool takes an account or profile (its budget: sent with every message)

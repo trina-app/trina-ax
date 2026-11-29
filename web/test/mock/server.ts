@@ -6443,7 +6443,7 @@ export class MockServer {
     else if (new URL(x.url).hostname.startsWith('slow.')) set('error', '서비스가 30초 안에 답하지 않았어요.', 'timeout')
     else if (x.auth === 'oauth' && !secret) set('needs_auth', null)
     else if (keyed && !secret) set('error', '키가 아직 없어요. 키를 넣어 주세요.', 'no_secret')
-    else if (keyed && secret === 'wrong-key') set('error', '서비스가 키나 로그인을 받아 주지 않았어요(HTTP 401). 키를 다시 넣거나 다시 로그인해 주세요.', 'refused')
+    else if (keyed && secret === 'wrong-key') set('error', '키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.', 'refused')
     else {
       set('connected', null)
       const host = new URL(x.url).hostname

@@ -1,7 +1,7 @@
 // A connection whose check got no clear answer (server store.ts unconfirmedRow, docs/decisions/
 // 20261129-connector-honest-status.md): its page says "Not checked yet" in quiet words with Check again, never
 // "Error" or a warning line; its row in Your connectors says the same, never "Needs attention". The connect card asks
-// for an "API key (token)".
+// for the key ("{name} key").
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Integration } from '@mycel/shared/api'
@@ -63,11 +63,11 @@ test('its page: quiet "Not checked yet", the server\'s words, Check again; no Er
   } finally { await bad.unmount() }
 })
 
-test('the connect card: "API key (token)" (Korean "API 키(토큰)")', () => {
+test('the connect card: "{name} key" (Korean "{name} 키")', () => {
   const r: ConnectServiceRequest = {
     kind: 'connect_service', requestId: 'c1', target: 'service', name: 'AI PM', scope: 'personal',
     service: { kind: 'http', url: 'https://aipm.example.com', host: 'aipm.example.com', auth: 'bearer', authHeader: null },
   }
-  expect(renderToStaticMarkup(<ConnectCard request={r} />)).toContain('AI PM API key (token)')
-  expect(translate('ko', 'connect.key', { name: 'AI PM' })).toBe('AI PM API 키(토큰)')
+  expect(renderToStaticMarkup(<ConnectCard request={r} />)).toContain('AI PM key')
+  expect(translate('ko', 'connect.key', { name: 'AI PM' })).toBe('AI PM 키')
 })

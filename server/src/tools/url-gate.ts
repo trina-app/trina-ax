@@ -3,7 +3,8 @@
 // team document. So the server, not the AI, decides when a person must confirm the full URL first:
 //   ① opened without asking: URLs that appear verbatim in what the person typed in this chat (user messages; not the
 //     messages a scheduled run sent for them, whose text the AI wrote: auto_sent; not the "> " lines of a quote, another
-//     person's words: chat/read-rooms.ts isQuoteLine), URLs the person allowed on a card
+//     person's words: chat/read-rooms.ts isQuoteLine; a bare site name typed there, "ai.jdrtour.com", counts as the one
+//     typed address https://<host>/ and nothing more: typedHosts), URLs the person allowed on a card
 //     (chat_seen_urls 'allowed', also those a scheduled task's card carried into its run), and learned links: web
 //     search results of this chat (this turn's and the saved steps of earlier answers) and links of an earlier
 //     web_fetch result of this chat. Learned links are within a budget: which link the AI picks can carry data out
@@ -265,9 +266,29 @@ export function typedUrls(db: Database, chatId: string, userId?: string | null):
     // a "#" room token's title is a room's name (any member of a group chat sets it), not the person's typing; a quote
     // line ("Ask Trina about this" quotes another person's room message, web components/rooms/SideChatPanel.tsx
     // withQuote) is someone else's words (chat/read-rooms.ts isQuoteLine): its links ask like any the person did not type
-    for (const u of extractUrls(withoutQuoteLines(r.content).replace(ROOM_REF_RE, ' '))) seen.add(u)
+    const text = withoutQuoteLines(r.content).replace(ROOM_REF_RE, ' ')
+    for (const u of extractUrls(text)) seen.add(u)
+    for (const u of typedHosts(text)) seen.add(u)
   }
   return seen
+}
+
+/** endings that are real top-level domains but read as file names in a message ("intro.md", "report.pdf") */
+const FILE_ENDINGS = new Set(['md', 'txt', 'pdf', 'docx', 'xlsx', 'pptx', 'hwp', 'zip', 'png', 'jpg', 'csv', 'json', 'py', 'js', 'ts', 'sh', 'html'])
+const BARE_HOST = /(?<![\w@./:\\-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62})(?![\w@-]|\.[a-z0-9])/gi
+/** A site name typed without https:// ("ai.jdrtour.com", docs/decisions/20261129-connect-for-non-developers.md): the
+ * address of its first page, https://<host>/, only. A real domain (tldts, ICANN), not a file name, not an e-mail. */
+export function typedHosts(text: string, max = 50): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(BARE_HOST)) {
+    const host = m[1]!.toLowerCase()
+    const p = parse(host)
+    if (!p.isIcann || p.isIp || !p.domain || FILE_ENDINGS.has(p.publicSuffix ?? '')) continue
+    const u = normUrl(`https://${host}/`)
+    if (u && !out.includes(u)) out.push(u)
+    if (out.length >= max) break
+  }
+  return out
 }
 
 /** Web search results saved in the steps of this chat's answers. */

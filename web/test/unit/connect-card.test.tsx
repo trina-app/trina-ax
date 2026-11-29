@@ -139,6 +139,14 @@ describe('the other buttons', () => {
     expect(useChats.getState().requests).toEqual({})
   })
 
+  test('"Connect with a key" sends skip with switchToKey', async () => {
+    const r = card({ service: { ...card().service!, auth: 'oauth' } })
+    open(r)
+    connectAnswer = { state: 'skipped' }
+    await skipConnect(r, true)
+    expect(calls[0]!.body).toEqual({ action: 'skip', requestId: 'c1', switchToKey: true })
+  })
+
   test('sign-in: connect without a key gives the connection to sign in to, then done tells the server', async () => {
     const r = card({ scope: 'team', service: { kind: 'mcp', url: 'https://mcp.linear.example/mcp', host: 'mcp.linear.example', auth: 'oauth', authHeader: null } })
     open(r)
@@ -337,18 +345,30 @@ describe('what the card shows', () => {
     expect(html(card())).not.toContain('data-reconnect')
   })
 
-  test('what kind of connection it is, and the header a key goes in', () => {
+  test('no "MCP server / API" line; the header a key goes in when it is not Authorization', () => {
     for (const locale of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
       setLocale(locale)
-      expect(part(html(card()), 'p', 'connect-kind')![1]).toBe(esc(translate(locale, 'connect.kindMcp')))
+      expect(html(card())).not.toContain('data-testid="connect-kind"')
       const http = html(card({ service: { kind: 'http', url: 'https://api.higgsfield.example/v1', host: 'api.higgsfield.example', auth: 'header', authHeader: 'X-API-Key' } }))
-      expect(part(http, 'p', 'connect-kind')![1]).toBe(esc(`${translate(locale, 'connect.kindHttp')} · ${translate(locale, 'connect.headerKey', { header: 'X-API-Key' })}`))
+      expect(part(http, 'p', 'connect-kind')![1]).toBe(esc(translate(locale, 'connect.headerKey', { header: 'X-API-Key' })))
     }
     setLocale('en')
     expect(translate('en', 'connect.headerKey', { header: 'X-API-Key' })).toBe('Key goes in the X-API-Key header')
-    // bearer and sign-in: the kind alone; Google Drive has no address
-    expect(part(html(card({ service: { ...card().service!, auth: 'oauth' } })), 'p', 'connect-kind')![1]).toBe('MCP server')
+    expect(html(card({ service: { ...card().service!, auth: 'oauth' } }))).not.toContain('data-testid="connect-kind"')
     expect(html(card({ target: 'google_drive', name: 'Google Drive', service: undefined }))).not.toContain('data-testid="connect-kind"')
+  })
+
+  test('the key page: one link, its host in bold, a new tab without the opener', () => {
+    const out = html(card({ keyPage: 'https://higgsfield.example/settings/api' }))
+    const a = part(out, 'p', 'connect-key-page')![1]
+    expect(a).toContain('target="_blank"')
+    expect(a).toContain('rel="noopener noreferrer"')
+    expect(a).toContain('<strong class="font-semibold">higgsfield.example</strong>/settings/api')
+    expect(a).toContain(esc(translate('en', 'connect.keyPage')))
+    expect(html(card())).not.toContain('connect-key-page')
+    // never a link that is not https, and never on a sign-in card
+    expect(html(card({ keyPage: 'http://higgsfield.example/k' }))).not.toContain('connect-key-page')
+    expect(html(card({ keyPage: 'https://higgsfield.example/k', service: { ...card().service!, auth: 'oauth' } }))).not.toContain('connect-key-page')
   })
 
   // QA TC-135: the card vouches for an address only from the app's list (shared/src/service-catalog.ts)
@@ -567,7 +587,7 @@ describe('the card, clicked', () => {
   }
   const linear = () => card({ name: 'Lineup', service: { kind: 'mcp', url: 'https://mcp.linear.example/mcp', host: 'mcp.linear.example', auth: 'oauth', authHeader: null } })
 
-  test('a key: a wrong one keeps the card with the reason and an empty box, the right one connects and closes it', async () => {
+  test('a key: a wrong one keeps the card with the reason and the typed key (to fix), the right one connects and closes it', async () => {
     const r = card()
     open(r)
     connects({ state: 'retry', integrationId: 'i1', status: 'error', lastError: 'The service refused the key (HTTP 401).' }, { state: 'connected', integrationId: 'i1', status: 'connected' })
@@ -577,7 +597,9 @@ describe('the card, clicked', () => {
     await m.click('connect-submit')
     await m.until(() => m.find('connect-last-error'), 'the reason')
     expect(m.get('connect-last-error').textContent).toContain('The service refused the key (HTTP 401).')
-    expect((m.get('connect-key') as unknown as { value: string }).value).toBe('')
+    // no second line telling the person to paste again: the reason says what to do
+    expect(m.get('connect-last-error').querySelectorAll('p')).toHaveLength(1)
+    expect((m.get('connect-key') as unknown as { value: string }).value).toBe('wrong-key-0000')
     expect(Object.keys(useChats.getState().requests)).toEqual(['c1'])
     await m.type('connect-key', KEY)
     await m.click('connect-submit')
@@ -648,6 +670,34 @@ describe('the card, clicked', () => {
     await m.until(() => m.get('connect-signin').textContent!.includes(translate('en', 'integrations.signIn.reason.client')), 'the reason in words', 10_000)
     expect(m.get('connect-signin').textContent).not.toMatch(/\bclient\b/)
     expect(dom.opened[0]!.closed).toBe(true)
+    await m.unmount()
+  })
+
+  test('a service that offers no sign-in for apps: "Connect with a key" closes the card for a key card (no dead end)', async () => {
+    const r = linear()
+    open(r)
+    let skip: unknown = null
+    routes[CONNECT] = (c) => { if (c.body.action === 'skip') { skip = c.body; return json({ state: 'skipped' }) } return json({ state: 'sign_in', integrationId: 'i9', status: 'needs_auth' }) }
+    routes['POST /api/integrations/i9/authorize'] = () => json({ error: { code: 'validation', message: 'This service does not offer sign-in to apps like this one.', params: { reason: 'oauth_unsupported' } } }, 400)
+    const m = await mount(<ConnectCard request={r} />)
+    await m.click('connect-sign-in')
+    await m.until(() => m.find('connect-use-key'), 'the key button', 10_000)
+    expect(m.get('connect-use-key').textContent).toBe(translate('en', 'connect.useKey'))
+    await m.click('connect-use-key')
+    await m.until(() => skip, 'skip sent')
+    expect(skip).toEqual({ action: 'skip', requestId: 'c1', switchToKey: true })
+    await m.unmount()
+  })
+
+  test('another sign-in failure offers no key button', async () => {
+    const r = linear()
+    open(r)
+    connects({ state: 'sign_in', integrationId: 'i9', status: 'needs_auth' })
+    routes['POST /api/integrations/i9/authorize'] = () => json({ error: { code: 'validation', message: 'The service is busy.', params: { reason: 'oauth_busy' } } }, 400)
+    const m = await mount(<ConnectCard request={r} />)
+    await m.click('connect-sign-in')
+    await m.until(() => m.find('connect-signin-retry'), 'the failure', 10_000)
+    expect(m.find('connect-use-key')).toBeNull()
     await m.unmount()
   })
 

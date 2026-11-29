@@ -192,7 +192,7 @@ describe('MCP: check and calls', () => {
 
   test('403 invalid_token and 401: unchanged, the key or sign-in was refused', async () => {
     fake.refuse = { status: 403, methods: ['tools/list'], headers: { 'www-authenticate': 'Bearer error="invalid_token"' }, body: 'expired' }
-    expect(await check(id)).toMatchObject({ status: 'needs_auth', lastErrorReason: 'refused', lastError: TEXT.refused.en.replace('{status}', '403') })
+    expect(await check(id)).toMatchObject({ status: 'needs_auth', lastErrorReason: 'refused', lastError: TEXT.key_wrong.en })
     fake.refuse = null
     expect(await check(id)).toMatchObject({ status: 'connected' })
     fake.refuse = { status: 401, methods: ['tools/list'], headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: 'unauthorized', message: 'nope' }) }

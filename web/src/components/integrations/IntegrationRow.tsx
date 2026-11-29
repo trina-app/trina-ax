@@ -41,6 +41,8 @@ export interface SignInState {
   /** the service lets people sign in only from an app on their computer, and this is the web or the phone app
    * (oauth_desktop_only): the panel links the desktop app's download instead of Try again */
   desktopOnly?: boolean
+  /** the service offers no sign-in for apps (oauth_unsupported, oauth_no_registration): the chat card offers 키로 연결하기 */
+  noSignIn?: boolean
 }
 
 const WAITING = new Set<SignInState['state']>(['starting', 'pending', 'exchanging'])
@@ -167,8 +169,10 @@ export function useSignIn(onCompleted: (id: string) => void, onGone?: () => void
         goneRef.current()
         return
       }
-      const desktopOnly = e instanceof ApiError && e.body.params?.reason === 'oauth_desktop_only'
-      setS({ id, flowId: null, url: null, state: 'failed', reason: errorText(e, locale, t('error.network')), ...(desktopOnly ? { desktopOnly } : {}) })
+      const code = e instanceof ApiError ? e.body.params?.reason : undefined
+      const desktopOnly = code === 'oauth_desktop_only'
+      const noSignIn = code === 'oauth_unsupported' || code === 'oauth_no_registration'
+      setS({ id, flowId: null, url: null, state: 'failed', reason: errorText(e, locale, t('error.network')), ...(desktopOnly ? { desktopOnly } : {}), ...(noSignIn ? { noSignIn } : {}) })
     }
   }
 

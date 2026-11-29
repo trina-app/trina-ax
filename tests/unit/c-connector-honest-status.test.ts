@@ -305,9 +305,9 @@ describe('a site\'s own page as the address, and what the AI may claim', () => {
 
 describe('wording', () => {
   const all = { ko, en, id: idL, ja, es, zh } as Record<Locale, Record<string, string>>
-  test('the key field: "API key (token)"; the neutral words in six languages', () => {
-    expect(ko['connect.key']).toBe('{name} API 키(토큰)')
-    expect(en['connect.key']).toBe('{name} API key (token)')
+  test('the key field: "{name} key" (docs/decisions/20261129-connect-for-non-developers.md); the neutral words in six languages', () => {
+    expect(ko['connect.key']).toBe('{name} 키')
+    expect(en['connect.key']).toBe('{name} key')
     for (const L of LOCALES) {
       for (const k of ['connect.key', 'connect.saved', 'integrations.status.unconfirmed', 'integrations.savedUnconfirmed']) expect(all[L][k], `${L} ${k}`).toBeTruthy()
       expect(STEP_TEXT.connectUnconfirmed[L]).toBeTruthy()

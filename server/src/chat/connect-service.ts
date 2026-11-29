@@ -46,6 +46,10 @@ import { tr } from './i18n'
 import { seenWhy } from './grant-reads'
 import { refusal, SCREEN } from '../policy/refusal'
 import type { TurnExec } from './turn'
+import { checkEntrance, type Entrance } from '../integrations/connections/entrance'
+import { gateUrl, opaqueParts, siteOf } from '../tools/url-gate'
+import { egressOf } from '../tools/egress'
+import { turnPerson } from './tools'
 
 /** The connections connect_service checks a new one against, as this person may use them now, and how many count
  * toward the limit of `scope` as service.ts create counts them (personalCounts): a member's connection made from an
@@ -79,7 +83,8 @@ export const ConnectOutcome = z.union([
   // the key was saved, its quick check got no clear answer (store.ts unconfirmedRow): the card closes as saved and the AI
   // confirms it with a real call (docs/decisions/20261129-connector-honest-status.md)
   z.strictObject({ outcome: z.literal('unconfirmed'), integrationId: z.string().min(1) }),
-  z.strictObject({ outcome: z.literal('skipped') }),
+  // switchToKey: the service offers no sign-in for apps and the person pressed 키로 연결하기 on the card
+  z.strictObject({ outcome: z.literal('skipped'), switchToKey: z.literal(true).optional() }),
 ])
 export type ConnectOutcome = z.infer<typeof ConnectOutcome>
 
@@ -99,6 +104,9 @@ export interface ConnectCard {
    * the member already had (its key stopped working, say) is theirs, with their tool and write settings: a card that
    * only offered a new key for it never deletes it (security review 2, #2b) */
   created: boolean
+  /** the stored reason code of the connection this card made, read before Not now removed it (the AI says it, never
+   * another way to sign in: docs/decisions/20261129-connect-for-non-developers.md) */
+  lastProblem: string | null
 }
 
 type ToolOut = { content: McpContent[]; isError?: boolean; summary: string }
@@ -199,6 +207,33 @@ function reconnectCard(r: Row, why: string | undefined, expiresAt: string): Extr
 const fromTemplate = (db: Database, templateId: string, userId: string) => db.query(`${selectRows(db)} WHERE template_id = ? AND owner_user_id = ?`).get(templateId, userId) as Row | null
 /** a template for this person, connected and working: nothing to connect */
 const templateDone = (r: Row | null) => !!r && !!r.secret_enc && r.status === 'connected'
+
+/** What the AI is told when the one address it gave has no AI entrance (checkEntrance 'none'): no card, no question. */
+const noEntrance = (url: string) => `No AI connection answered at ${url}, so no card was shown. If you have not yet, read the service's own help or docs pages once for the address it names for connecting AI tools or apps (an MCP address), or an API with a key (kind http). If there is none, tell the person in one or two sentences, without the words MCP, API or endpoint, that this service cannot be connected to Trina yet because it has no entrance for AI tools, and that its team can be asked whether it plans one. Do not ask the person for an address.`
+
+/** Before the card, the one address the AI gave is asked how it connects (entrance.ts), never other paths. That address
+ * is contacted only where the url-gate opens it with no card (the person typed it, allowed it or its site, Allow all
+ * websites, a link of a page read in this chat within the budget), else after its address card. `refused`: why it was
+ * not asked, for the AI. */
+async function entranceAt(exec: TurnExec, url: string): Promise<{ found: Entrance } | { refused: string }> {
+  const { rt, spec } = exec
+  try { if (new URL(url).protocol !== 'https:') return { refused: 'Invalid input: url must be an https address.' } } catch { return { refused: 'Invalid input: url is not a web address.' } }
+  if (obviouslyPrivate(url)) return { refused: 'That address names this computer or a private or office network, which connections may not use. Use the service\'s public https address from its documentation.' }
+  try { await gateUrl(rt.db, spec.chatId, url, turnPerson(exec), { egressKnown: egressOf(rt.ctx).known, turnId: spec.turnId, userId: spec.userId }) } catch (e) { return { refused: `The service was not asked how it connects: ${e instanceof Error ? e.message : 'the address was not allowed'}.` } }
+  return { found: await checkEntrance(url, integrationsOf(rt.ctx).net) }
+}
+
+/** A key page the card may link: https on the service's own site (the same registrable domain as its address), no user
+ * name, no query, nothing long and random-looking (the host is shown in bold on the card). */
+export function keyPageFor(page: string | undefined, serviceUrl: string): string | null {
+  if (!page) return null
+  let u: URL
+  try { u = new URL(page) } catch { return null }
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.port) return null
+  const site = siteOf(u.href)
+  if (!site || site !== siteOf(serviceUrl) || opaqueParts(`${u.hostname}${decodeURI(u.pathname)}`).length) return null
+  return `${u.origin}${u.pathname}`
+}
 
 /** The tool: early answers without a card, else the card and the wait for the person. */
 export async function connectService(exec: TurnExec, args: unknown): Promise<ToolOut> {
@@ -304,9 +339,20 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     const posing = !listed && a.data.url && trusted.name !== a.data.name ? trusted.name : null
     claimed = trusted.claimed
     if (listed && a.data.url && officialService(a.data.url)?.id !== listed.id) note = replacedNote(a.data.url, listed)
-    const kind = listed ? CATALOG_KIND : a.data.kind
+    let kind = listed ? CATALOG_KIND : a.data.kind
     const url = listed ? listed.url : a.data.url
-    const auth = listed ? CATALOG_AUTH : a.data.auth
+    let auth = listed ? CATALOG_AUTH : a.data.auth
+    // an unlisted MCP address whose kind or sign-in the AI did not know (or guessed as a sign-in): the service is asked
+    // first, so the card offers what it really takes (no dead-end sign-in button) or there is no card at all
+    if (!listed && url && kind !== 'http' && (!kind || !auth || auth === 'oauth')) {
+      if (spec.clientKind === 'schedule') return { content: json({ skipped: true, reason: 'a scheduled run: nobody is there to finish a card. Say in the result that the person can ask you to connect it in a chat.' }), summary: `${CONNECT_TOOL} -> skipped (scheduled run)` }
+      const asked = await entranceAt(exec, url)
+      if ('refused' in asked) return early(asked.refused, 'not checked')
+      const found = asked.found
+      if (found === 'none') return early(noEntrance(url), 'no AI entrance')
+      kind = 'mcp'
+      auth = found === 'open' ? 'none' : found === 'sign_in' ? 'oauth' : auth === 'header' ? 'header' : 'bearer'
+    }
     const missing = [!kind && 'kind', !url && 'url', !auth && 'auth'].filter(Boolean)
     if (missing.length) return early(`Invalid input: a service needs ${missing.join(', ')}. Find them in the service's documentation (its MCP endpoint or API base, and how it signs in).`, 'invalid input')
     const scope = a.data.scope ?? 'personal'
@@ -396,6 +442,12 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   // the step line names what the card names (QA TC-135 retest). stepLabel already gives the trusted name from the AI's
   // input (the host for an address that is not a listed service's official one); a step takes one patch per call
   // (TurnExec.patchToolStep), so the card's own name (a template's or a reconnect's) goes with the outcome below
+  // the key page the AI found, on a key card only, when it is on the service's own site (else the AI is told)
+  if (card.service && (card.service.auth === 'bearer' || card.service.auth === 'header') && a.data.keyPage) {
+    const page = keyPageFor(a.data.keyPage, card.service.url)
+    if (page) card = { ...card, keyPage: page }
+    else note = [note, `The keyPage you gave (${oneLine(a.data.keyPage).slice(0, 200)}) was not shown: the card links only a plain https page on the service's own site, without a query. You may name it in words after the card.`].filter(Boolean).join(' ')
+  }
   const shownLabel = stepLabel(CONNECT_TOOL, { name: card.name, target: card.target }, L, NO_BROWSER_TOOLS)
   // a scheduled run: nobody is there to finish a card (waitForPerson would answer at once)
   if (spec.clientKind === 'schedule') {
@@ -405,7 +457,7 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   // after a room read this card is the call's only one (chat/turn.ts ownCard): the room card's line goes on top
   if (exec.ownCard(CONNECT_TOOL)) card = { ...card, lead: tr(seenWhy(exec, 'roomsSeenWhy'), L) }
   // a reconnect card is for the person's own connection: another key or sign-in goes to it, and Not now never removes it
-  const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false }
+  const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null }
   exec.connectCards.set(card.requestId, kept)
   let answer: unknown
   try { answer = await exec.waitForPerson(card, { timeoutMs: rt.askUserTimeoutMs() }) } finally { exec.connectCards.delete(card.requestId) }
@@ -455,9 +507,12 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   // saved, checked without a clear answer (the card's outcome, or a card that closed while it read so): the AI confirms it
   if (made && unconfirmedRow(made) && !made.local_app) return unconfirmedResult(exec, made, shownLabel)
   exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
-  const reason = made ? `"${made.name}" ${kept.created ? 'was added but is not working yet' : 'is still not working'} (${stateOf(made)}); ${made.scope === 'team' ? `an admin can fix it in ${SCREEN.adminMcp(L)}` : `the person can fix it in ${SCREEN.connectors(L)}`}`
+  const switchToKey = o.success && o.data.outcome === 'skipped' && !!o.data.switchToKey
+  const reason = switchToKey ? `The service offers no sign-in for apps, and the person pressed "connect with a key" on the card: call connect_service again now with the same url and auth bearer (and keyPage if you found it). Do not suggest signing in.`
+    : made ? `"${made.name}" ${kept.created ? 'was added but is not working yet' : 'is still not working'} (${stateOf(made)}); ${made.scope === 'team' ? `an admin can fix it in ${SCREEN.adminMcp(L)}` : `the person can fix it in ${SCREEN.connectors(L)}`}`
     : kept.changed ? 'the connection this card made was changed or removed in Settings › Connectors or Admin while the card was open, so the card connected nothing; ask the person whether to connect it again' : undefined
-  return { content: json({ skipped: true, ...(reason ? { reason } : {}), ...(note ? { note } : {}) }), summary: `${CONNECT_TOOL} -> skipped` }
+  const lastProblem = made?.last_error ? codeOnly(made.last_error) : kept.lastProblem
+  return { content: json({ skipped: true, ...(reason ? { reason } : {}), ...(lastProblem ? { lastProblem } : {}), ...(switchToKey ? { switchToKey: true } : {}), ...(note ? { note } : {}) }), summary: `${CONNECT_TOOL} -> skipped` }
 }
 
 /** A Google app as it is for this person right now, in the words the AI is told (null: it could not be read).
@@ -486,13 +541,15 @@ export async function finishCard(ctx: AppContext, exec: TurnExec | undefined, au
   // time ran out leaves its connection in Settings for the person to finish.
   if (body.action === 'skip') {
     const made = !kept.running && kept.integrationId ? getRow(ctx.db, kept.integrationId) : null
+    // what the person last saw go wrong on this card, kept before the connection that never worked is removed
+    if (made?.last_error) kept.lastProblem = codeOnly(made.last_error)
     // one the person changed in Settings meanwhile (another address, or only a new key) is theirs now: never removed
     // here, and the AI is told it changed
     if (made && (!asShown(made, card) || made.version !== kept.version)) { kept.integrationId = null; kept.changed = true }
     else if (made && kept.created && made.status !== 'connected' && !(made.auth === 'oauth' && made.secret_enc)) {
       try { await integrationsOf(ctx).remove(viewer, made.id); kept.integrationId = null } catch { /* left in Settings; the AI is told so */ }
     }
-    exec.answer(body.requestId, CONNECT_TOOL, { outcome: 'skipped' } satisfies ConnectOutcome)
+    exec.answer(body.requestId, CONNECT_TOOL, { outcome: 'skipped', ...(body.switchToKey ? { switchToKey: true as const } : {}) } satisfies ConnectOutcome)
     return { state: 'skipped' }
   }
   if (kept.running) return fail('conflict', tr('connectBusy', L))

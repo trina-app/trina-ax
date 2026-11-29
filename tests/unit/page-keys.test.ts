@@ -235,6 +235,6 @@ describe('the server guard around one browser call', () => {
     expect(keyScreenNote('en')).toContain('"Please take it from here. Copy the key and paste it into the connection card."')
     for (const l of ['ko', 'id', 'ja', 'es', 'zh'] as const) expect(keyScreenNote(l)).not.toContain('Please take it from here')
     expect(keyScreenNote('id')).toContain('Silakan lanjutkan sendiri dari sini.')
-    expect(CONNECT_RULE).toContain("give the steps and the link to the service's key page")
+    expect(CONNECT_RULE).toContain('find the page on the service\'s own site where the person makes or copies it')
   })
 })
