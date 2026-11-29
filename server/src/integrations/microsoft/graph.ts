@@ -56,6 +56,8 @@ export interface GraphCall {
   bytes?: { data: Buffer; type: string }
   headers?: [string, string][]
   maxBytes?: number
+  /** instead of the turn's signal: a cleanup that must still run after the turn stopped */
+  signal?: AbortSignal
 }
 
 export class Graph {
@@ -77,7 +79,7 @@ export class Graph {
     let body: Buffer | null = null
     if (c.json !== undefined) { headers.push(['Content-Type', 'application/json']); body = Buffer.from(JSON.stringify(c.json)) }
     else if (c.bytes) { headers.push(['Content-Type', c.bytes.type]); body = c.bytes.data }
-    const res = await serviceRequest(this.url(c), { method: c.method ?? 'GET', headers, body, maxBytes: c.maxBytes ?? JSON_MAX, signal: this.signal }, this.net)
+    const res = await serviceRequest(this.url(c), { method: c.method ?? 'GET', headers, body, maxBytes: c.maxBytes ?? JSON_MAX, signal: c.signal ?? this.signal }, this.net)
     if (res.status === 401) throw new GraphUnauthorized(res.body.subarray(0, 4096), res.headers['www-authenticate'] ?? '')
     if (res.status < 200 || res.status >= 300) throw graphErrorOf(res)
     if (res.truncated) throw new GraphError(413, 'tooLarge', 'the answer was too large; ask for fewer items')

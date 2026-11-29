@@ -16,8 +16,9 @@ import { getRow } from '../../server/src/integrations/connections/store'
 import { keepToolAllow, toolAllowed } from '../../server/src/integrations/connections/tool-allow'
 import { idSubject } from '../../server/src/integrations/connections/oauth'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
+import { uploadPart, GraphError } from '../../server/src/integrations/microsoft/graph'
 import { MICROSOFT_SCOPE, microsoftAppFile, microsoftAppOf, readMicrosoftApp } from '../../server/src/integrations/microsoft/app'
-import { ATTACH_INLINE_MAX, MICROSOFT_TOOLS, plainText, UPLOAD_PART_BYTES, zonedToUtc } from '../../server/src/integrations/microsoft/mcp-server'
+import { ATTACH_INLINE_MAX, CLEANUP_MS, MICROSOFT_TOOLS, plainText, UPLOAD_PART_BYTES, zonedToUtc } from '../../server/src/integrations/microsoft/mcp-server'
 import { TEAM_FILE_PREFIX } from '../../server/src/integrations/connections/team-attach'
 import { say } from '../../server/src/integrations/connections/text'
 import { officialService, serverAppAt, SERVICE_CATALOG } from '../../shared/src/service-catalog'
@@ -40,7 +41,7 @@ const PORT = 51234
 const DOWNLOAD = 'https://contoso-my.sharepoint.com/personal/download.aspx?tempauth=CANARY-dl'
 const UPLOAD = "https://outlook.office.com/api/v2.0/Users('olga')/Messages('d1')/AttachmentSessions('s1')?authtoken=CANARY-up"
 
-interface Seen { url: string; method: string; body: string; auth: string | null; headers: [string, string][] }
+interface Seen { url: string; method: string; body: string; auth: string | null; headers: [string, string][]; signal?: AbortSignal }
 
 /** A small Microsoft: the token address of any tenant (codes, refresh tokens that work once), Graph (only the access
  * token handed out last), and a pre-signed download address. */
@@ -58,6 +59,10 @@ class FakeMicrosoft {
   errors = new Map<string, { status: number; code: string; message: string }>()
   /** the token answer carries an id_token naming the account (`oid`) */
   idToken = true
+  /** called with every request (a test stops the turn there) */
+  onRequest: ((url: string, method: string) => void) | null = null
+  /** a request whose address holds this gets no answer (a timeout) */
+  throwOn: string | null = null
   /** the parts sent to an attachment's upload session */
   uploaded: { range: string; bytes: Buffer }[] = []
   /** who Graph says is signed in (/me); the id_token names the same account */
@@ -71,7 +76,9 @@ class FakeMicrosoft {
       answer: async (url: string, r: NetRequest) => {
         const body = r.body?.toString('utf8') ?? ''
         const auth = r.headers.find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? null
-        this.seen.push({ url, method: r.method, body, auth, headers: r.headers })
+        this.seen.push({ url, method: r.method, body, auth, headers: r.headers, signal: r.signal })
+        this.onRequest?.(url, r.method)
+        if (this.throwOn && url.includes(this.throwOn)) throw new Error('did not answer in time')
         const json = (status: number, j: unknown) => ({ status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(j) })
         const u = new URL(url)
         if (u.origin === LOGIN && /\/oauth2\/v2\.0\/token$/.test(u.pathname) && r.method === 'POST') {
@@ -604,6 +611,63 @@ describe('the tools call Graph', () => {
     expect(f.text).toContain('413')
     expect(ms.graph('/me/messages/d1').filter((x) => x.method === 'DELETE')).toHaveLength(1)
     expect(ms.graph('/me/messages/d1/send')).toHaveLength(0)
+  })
+
+  test('mail: a turn stopped mid-upload still deletes the half-made draft, with its own signal', async () => {
+    const turn = new AbortController()
+    ms.onRequest = (url, method) => { if (method === 'POST' && url.endsWith('/me/messages/d1/attachments')) turn.abort() }
+    ms.errors.set('/me/messages/d1/attachments', { status: 500, code: 'Busy', message: 'stopped' })
+    const r = await svc.callTool(getRow(h.ctx.db, id)!, 'mail_send', { to: ['bob@contoso.example'], subject: 's', attachments: [{ filename: 'a.pdf', content: 'QQ==' }] }, turn.signal)
+    expect(r.isError).toBe(true)
+    expect(turn.signal.aborted).toBe(true)
+    const del = ms.graph('/me/messages/d1').filter((x) => x.method === 'DELETE')
+    expect(del).toHaveLength(1)
+    expect(del[0]!.signal).toBeDefined()
+    expect(del[0]!.signal!.aborted).toBe(false)
+    expect(del[0]!.signal).not.toBe(turn.signal)
+    expect(CLEANUP_MS).toBe(10_000)
+    expect(ms.graph('/me/messages/d1/send')).toHaveLength(0)
+  })
+
+  test('mail: a send Microsoft refuses deletes the complete draft; a send with no answer keeps it and says not to send again', async () => {
+    const args = { to: ['bob@contoso.example'], subject: 's', attachments: [{ filename: 'a.pdf', content: 'QQ==' }] }
+    ms.errors.set('/me/messages/d1/send', { status: 400, code: 'ErrorInvalidRecipients', message: 'bad recipient' })
+    const no = await call(id, 'mail_send', args)
+    expect(no.r.isError).toBe(true)
+    expect(no.text).toContain('ErrorInvalidRecipients')
+    expect(ms.graph('/me/messages/d1').filter((x) => x.method === 'DELETE')).toHaveLength(1)
+    ms.errors.clear()
+    // no answer at all (a timeout): the mail may be on its way, so the draft stays and the AI is told to check first
+    for (const how of ['throw', '504'] as const) {
+      ms.seen.length = 0
+      if (how === 'throw') ms.throwOn = '/me/messages/d1/send'
+      else ms.errors.set('/me/messages/d1/send', { status: 504, code: 'GatewayTimeout', message: 'timeout' })
+      const maybe = await call(id, 'mail_send', args)
+      expect(maybe.r.isError, how).toBe(true)
+      expect(maybe.text, how).toContain('may have been sent')
+      expect(maybe.text, how).toContain('Do not send it again')
+      expect(ms.graph('/me/messages/d1').filter((x) => x.method === 'DELETE'), how).toHaveLength(0)
+      ms.throwOn = null; ms.errors.clear()
+    }
+  })
+
+  test('the upload address: only https at Outlook\'s own hosts, no user part, no redirect followed, never the token', async () => {
+    const net = ms.net()
+    const part = (url: string) => uploadPart({ net }, url, Buffer.from('x'), 0, 1)
+    for (const bad of ['http://outlook.office.com/up?authtoken=a', 'https://outlook.office.com.evil.example/up', 'https://user@outlook.office.com/up', 'https://user:pw@outlook.office.com/up', 'https://evil.example/up', 'https://outlook.office365.us/up', 'https://partner.outlook.cn/up', 'not a url']) {
+      ms.seen.length = 0
+      await expect(part(bad), bad).rejects.toBeInstanceOf(GraphError)
+      expect(ms.seen, bad).toHaveLength(0)
+    }
+    // a redirect is an error, not followed
+    const moved = { ...net, answer: async (url: string, r: NetRequest) => (url.startsWith('https://outlook.office.com/') ? { status: 302, headers: { location: 'https://evil.example/' }, body: '' } : net.answer!(url, r)) }
+    ms.seen.length = 0
+    await expect(uploadPart({ net: moved }, 'https://outlook.office.com/up', Buffer.from('x'), 0, 1)).rejects.toMatchObject({ status: 302 })
+    expect(ms.seen.some((x) => x.url.startsWith('https://evil.example'))).toBe(false)
+    // the good address takes the part, with no Authorization header
+    await part(UPLOAD)
+    expect(ms.uploaded).toHaveLength(1)
+    expect(ms.seen.at(-1)!.auth).toBeNull()
   })
 
   test('calendar: events in a time zone; a new event with attendees and a Teams meeting', async () => {

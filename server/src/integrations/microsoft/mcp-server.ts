@@ -180,11 +180,30 @@ async function attachFiles(g: Graph, draftId: string, files: MailFile[]): Promis
   }
 }
 
+/** how long the cleanup of a half-made draft may take: its own time, so a turn that was stopped or timed out mid-upload
+ * still removes a draft that holds team files */
+export const CLEANUP_MS = 10_000
+/** the draft deleted (best effort), with its own signal, never the turn's */
+const dropDraft = (g: Graph, draftId: string) => g.call({ method: 'DELETE', path: `/me/messages/${seg(draftId)}`, signal: AbortSignal.timeout(CLEANUP_MS) }).catch(() => {})
+
 /** A draft with files: the files added; on any failure the half-made draft is deleted (best effort) and the error stays. */
 async function withFiles(g: Graph, draftId: string, files: MailFile[]): Promise<void> {
   try { await attachFiles(g, draftId, files) } catch (e) {
-    await g.call({ method: 'DELETE', path: `/me/messages/${seg(draftId)}` }).catch(() => {})
+    await dropDraft(g, draftId)
     throw e
+  }
+}
+
+/** Microsoft refused the request in so many words (it did not do it); not a timeout, a lost connection or a stop, where it
+ * may have done it */
+const refused = (e: unknown) => e instanceof GraphUnauthorized || (e instanceof GraphError && e.status !== 408 && e.status !== 504)
+
+/** A complete draft with files sent: refused, the draft is deleted (no team files left in Drafts); no answer (a timeout,
+ * a lost connection, a stopped turn), the mail may have gone, so it is kept and the AI is told not to send it again blindly. */
+async function sendWithFiles(g: Graph, draftId: string): Promise<void> {
+  try { await g.call({ method: 'POST', path: `/me/messages/${seg(draftId)}/send` }) } catch (e) {
+    if (refused(e)) { await dropDraft(g, draftId); throw e }
+    throw new GraphError(504, 'sendUnknown', 'no answer came to the send, so the mail may have been sent. Do not send it again: tell the user to check Sent Items and Drafts in Outlook first')
   }
 }
 
@@ -281,7 +300,7 @@ const TOOLS: Tool[] = [
         const did = String(d?.id ?? '')
         if (!did) throw new GraphError(502, 'noDraft', 'Microsoft did not make the mail')
         await withFiles(g, did, files)
-        await g.call({ method: 'POST', path: `/me/messages/${seg(did)}/send` })
+        await sendWithFiles(g, did)
       }
       if (replyTo) {
         // everything the card showed goes with the reply: to (the recipients instead of the sender's), cc, bcc, subject
