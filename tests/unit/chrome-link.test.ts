@@ -131,6 +131,8 @@ test('a shared chat shows a profile named after its Google account only up to th
   expect(sharedChatLabel('ann@example.com')).toBe('ann@…')
   expect(sharedChatLabel(' Ann.Lee@mail.example.co.kr ')).toBe('Ann.Lee@…')
   expect(sharedChatLabel('Work')).toBe('Work')
+  expect(sharedChatLabel('Work (ann@example.com)')).toBe('Work (ann@…)')
+  expect(sharedChatLabel('Work (ann@example.com) 2')).toBe('Work (ann@…) 2')
   expect(sharedChatLabel('Chrome on Mac 2')).toBe('Chrome on Mac 2')
   expect(sharedChatLabel('me @ home')).toBe('me @ home')
 })

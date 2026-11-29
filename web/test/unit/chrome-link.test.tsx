@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { CHROME_CONNECT_DONE_PATH, type ChromeLink, type Me, type TurnRequest } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
+import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { ConnectChrome, chromeDoneHref, readChallenge } from '../../src/pages/ConnectChrome'
 import { answerComputerAsk } from '../../src/lib/chromeAppLink'
@@ -115,31 +115,48 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(html).toContain('data-testid="chrome-link-another"')
     expect(html).toContain(translate('en', 'settings.chrome.oneEach'))
     expect(html).toContain('data-testid="chrome-link-store"')
-    // the sites stay closed until asked for
-    expect(html).not.toContain('data-testid="chrome-link-sites"')
-    expect(html).toContain(translate('en', 'settings.chrome.sites', { n: 0 }))
+    // one site choice per profile, no fold: the add field stays closed until asked for
+    expect(html.match(/data-testid="chrome-link-mode"/g)?.length).toBe(2)
+    expect(html).not.toContain('data-testid="chrome-link-site-input"')
+    expect(html).toContain('data-testid="chrome-link-site-open"')
   })
-  test('a profile\'s sites, opened: removable chips, the field to add one, and the one switch "Only these sites"', () => {
-    const html = view({ links: [link({ sites: ['mail.google.com', 'naver.com'], onlyListed: true })] }, false, undefined, ['l1'])
+  test('"Only listed sites": removable chips, the field to add one, the hint, the line when none', () => {
+    const html = view({ links: [link({ sites: ['mail.google.com', 'naver.com'], onlyListed: true })] })
     expect(html.match(/data-testid="chrome-link-site"/g)?.length).toBe(2)
     expect(html.match(/data-testid="chrome-link-site-remove"/g)?.length).toBe(2)
     expect(html).toContain('data-testid="chrome-link-site-input"')
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-only"[^>]*>').exec(html)?.[0]).toContain('checked')
+    expect(/<option value="listed" selected=""/.test(html)).toBe(true)
     expect(html).toContain(translate('en', 'settings.chrome.onlyListedHint'))
-    const none = view({ links: [link({ onlyListed: true })] }, false, undefined, ['l1'])
+    const none = view({ links: [link({ onlyListed: true })] })
     expect(none).toContain(translate('en', 'settings.chrome.sitesNoneOnly'))
   })
-  test('each profile shows "Ask for each site" (on by default); off says the AI uses any site; hidden with "Only these sites"', () => {
-    const ask = view({ links: [link()] })
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(ask)?.[0]).toContain('checked')
+  test('one choice per profile: ask (default), all sites (no list), only listed; the team off hides "all" with one line', () => {
+    const ask = view({ links: [link({ sites: ['naver.com'] })] })
+    expect(/<option value="ask" selected=""/.test(ask)).toBe(true)
     expect(ask).toContain(translate('en', 'settings.chrome.askEachOn'))
-    const all = view({ links: [link({ allSites: true, allSitesOffered: true })] }, false, undefined, ['l1'])
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(all)?.[0]).not.toContain('checked')
+    expect(ask).toContain('data-testid="chrome-link-site"')
+    // the old three controls are gone
+    expect(ask).not.toContain('data-testid="chrome-link-ask"')
+    expect(ask).not.toContain('data-testid="chrome-link-only"')
+    expect(ask).not.toContain('data-testid="chrome-link-sites-toggle"')
+    const all = view({ links: [link({ allSites: true, allSitesOffered: true, sites: ['naver.com'] })] })
+    expect(/<option value="all" selected=""/.test(all)).toBe(true)
     expect(all).toContain(translate('en', 'settings.chrome.askEachOff'))
-    expect(all).toContain(translate('en', 'settings.chrome.sitesNoneAll'))
-    expect(view({ links: [link({ onlyListed: true })] })).not.toContain('data-testid="chrome-link-ask"')
-    // the team does not allow it: the switch cannot be turned off
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(view({ links: [link({ allSitesOffered: false })] }))?.[0]).toContain('disabled')
+    expect(all).not.toContain('data-testid="chrome-link-sites"')
+    const off = view({ links: [link({ allSitesOffered: false })] })
+    expect(off).not.toContain('<option value="all"')
+    expect(off).toContain('data-testid="chrome-link-all-off"')
+    expect(view({ links: [link()] })).not.toContain('data-testid="chrome-link-all-off"')
+  })
+  test('the mode maps to one PATCH the server keeps apart', () => {
+    expect(siteModePatch('ask')).toEqual({ allSites: false, onlyListed: false })
+    expect(siteModePatch('all')).toEqual({ allSites: true })
+    expect(siteModePatch('listed')).toEqual({ onlyListed: true })
+    expect(siteModeOf({ onlyListed: false, allSites: true, allSitesOffered: false })).toBe('ask')
+  })
+  test('the account shows once: not again next to a name that holds it', () => {
+    const html = view({ links: [link({ label: 'Work (ann@x.com)', email: 'ann@x.com' })] })
+    expect(html).not.toContain('data-testid="chrome-link-account">· ann@x.com')
   })
   test('a typed site as the server keeps it', () => {
     expect(siteOf('https://www.Naver.com/news?x=1')).toBe('www.naver.com')
@@ -210,7 +227,7 @@ describe('Settings › Browser › Your Chrome', () => {
       const m = await mount(<ChromeLinkSettings />)
       try {
         await m.until(() => m.find('chrome-link-row'), 'the linked row')
-        await m.click('chrome-link-sites-toggle')
+        await m.click('chrome-link-site-open')
         await m.type('chrome-link-site-input', 'https://Mail.Google.com/mail')
         await m.click('chrome-link-site-add')
         await m.until(() => m.find('chrome-link-site'), 'the added site')

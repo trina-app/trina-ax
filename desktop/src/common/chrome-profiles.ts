@@ -101,7 +101,10 @@ export function parseLocalState(json: unknown): { dir: string; name: string; ema
     const p = obj(v)
     if (!p || !isProfileDir(dir) || p.is_ephemeral === true || p.is_omitted_from_profile_list === true) continue
     const email = str(p.user_name, 254)
-    out.push({ dir, name: str(p.name, 200) ?? str(p.gaia_name, 200) ?? dir, ...(email && email.includes('@') ? { email } : {}) })
+    // a name the browser made up ("Your Chrome", "Person 1") with an account: none, so the profile is named after its
+    // account (shared chromeProfileLabel)
+    const name = p.is_using_default_name === true && email?.includes('@') ? '' : str(p.name, 200) ?? str(p.gaia_name, 200) ?? dir
+    out.push({ dir, name, ...(email && email.includes('@') ? { email } : {}) })
   }
   return out.slice(0, 100)
 }

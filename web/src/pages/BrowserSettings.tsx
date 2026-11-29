@@ -47,12 +47,14 @@ export interface BrowserSettingsViewProps {
   onAllowHere?(): void
   /** a part of a phone's page: a heading and one switch for the server value (outside the desktop app only) */
   asSwitch?: boolean
+  /** "Your browsers" follows: one line that its profiles have their own site choice (not this one) */
+  chromeBelow?: boolean
 }
 
 /** "Allow all websites" may be chosen: the desktop app's policy and the team server's both allow it. */
 export const allowAllPermitted = (s: DesktopBrowserSettings, serverPolicyOff = false) => s.teamAllowsAll && !serverPolicyOff
 
-export function BrowserSettingsView({ settings: s, web, serverPolicyOff = false, confirming = false, onAccess, onRemove, onClear, onAllowHere, asSwitch = false }: BrowserSettingsViewProps) {
+export function BrowserSettingsView({ settings: s, web, serverPolicyOff = false, confirming = false, onAccess, onRemove, onClear, onAllowHere, asSwitch = false, chromeBelow = false }: BrowserSettingsViewProps) {
   const t = useT()
   const locale = useLocale()
   const desktop = s !== undefined
@@ -100,7 +102,7 @@ export function BrowserSettingsView({ settings: s, web, serverPolicyOff = false,
             </span>
           )}
         </h2>
-        <p className="mb-3 text-sm text-muted">{t(web ? 'settings.browser.descWeb' : 'settings.browser.desc')}</p>
+        <p className="mb-3 text-sm text-muted">{t(web ? 'settings.browser.descWeb' : 'settings.browser.desc')}{chromeBelow && <> {t('settings.browser.chromeApart')}</>}</p>
         <fieldset className="space-y-2" aria-label={t('settings.browser.access')}>
           {choice('ask', t('settings.browser.ask'), t(web ? 'settings.browser.askHintWeb' : 'settings.browser.askHint'))}
           {choice('all', t('settings.browser.all'), allHint, !permitted && value !== 'all')}
@@ -322,6 +324,7 @@ export function BrowserSettings({ bridge, part = false, chrome = false }: { brid
       onClear={() => void onClear()}
       onAllowHere={() => void onAllowHere()}
       asSwitch={part}
+      chromeBelow={chromeHere}
     />
   )
   return chromeHere ? <>{view}<ChromeLinkSettings /></> : view

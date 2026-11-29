@@ -183,7 +183,7 @@ export class ChromeProfilesHost {
       // the team on screen now: the code must come from it (no team: the pair page says to open one)
       const team = this.d.team()
       if (!team) return 'failed'
-      nonce = this.nonces.mint({ browser, dir: found.dir, label: chromeProfileLabel(found.name, bl), ...(found.email ? { email: found.email } : {}), browserLabel: bl, teamOrigin: team.origin })
+      nonce = this.nonces.mint({ browser, dir: found.dir, label: chromeProfileLabel(found.name, bl, found.email), ...(found.email ? { email: found.email } : {}), browserLabel: bl, teamOrigin: team.origin })
       // the nonce goes only into this argument list (the browser's second process shows it in `ps` while it runs)
       url = pairPageUrl(found.id, nonce)
     } else url = chromeStoreUrl(browser)

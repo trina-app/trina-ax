@@ -165,6 +165,15 @@ describe('review fixes', () => {
     expect(chromeProfileLabel('Person 1', 'Chrome on Mac')).toBe('Person 1')
     expect(chromeProfileLabel('', 'Chrome on Mac')).toBe('Chrome on Mac')
     expect(chromeProfileLabel('Work\u2028mail\n', 'Chrome on Mac')).toBe('Work mail')
+    // one name on every way of linking: the profile's own name with its account; a made-up name gives way to the account
+    expect(chromeProfileLabel('Work', 'Chrome on Mac', 'dion@x.com')).toBe('Work (dion@x.com)')
+    expect(chromeProfileLabel('Your Chrome', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    expect(chromeProfileLabel('Person 2', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    expect(chromeProfileLabel('Your Chrome', 'Chrome on Mac')).toBe('Your Chrome')
+    expect(chromeProfileLabel('dion@x.com', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    expect(chromeProfileLabel('', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    // too long with the account: the name alone
+    expect(chromeProfileLabel('W'.repeat(50), 'Chrome on Mac', 'dion@x.com')).toBe('W'.repeat(50))
     const emoji = '😀'.repeat(40)
     const cut = cutLabel(emoji)
     expect(cut.length).toBe(60)

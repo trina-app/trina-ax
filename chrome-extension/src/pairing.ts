@@ -123,12 +123,18 @@ async function onTabUrl(tabId: number, url: string, onLinked: () => Promise<void
   if (!url.startsWith(`${p.origin}${CHROME_CONNECT_DONE_PATH}`)) return
   const code = codeFromDoneUrl(url, p.origin, CHROME_CONNECT_DONE_PATH)
   await chrome.storage.session.remove('pair')
+  // the tab with the code in its address goes; the extension's own page takes its place and says how it went (the tab
+  // used to close with no word: QA 11-29)
+  const at = await chrome.tabs.get(tabId).catch(() => undefined)
   await chrome.tabs.remove(tabId).catch(() => {})
-  if (!code) return void (await chrome.storage.session.set({ pairFailed: true }))
-  const r = await redeem(p.origin, code, p.verifier, p.label, p.email ? { email: p.email } : {})
+  const r = code ? await redeem(p.origin, code, p.verifier, p.label, p.email ? { email: p.email } : {}) : true
   await chrome.storage.session.set({ pairFailed: r === 'linked' ? false : r })
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`pair.html#${pairResultHash(r)}`), active: true, ...(at ? { index: at.index, windowId: at.windowId } : {}) }).catch(() => {})
   if (r === 'linked') await onLinked()
 }
+
+/** the extension's pair page shows the in-profile Connect's result: `#linked`, `#full`, `#failed` (pair.ts) */
+export const pairResultHash = (r: 'linked' | 'full' | true): 'linked' | 'full' | 'failed' => (r === true ? 'failed' : r)
 
 /**
  * Spend a code with the verifier at the team and keep the link (the in-profile Connect and the desktop app's pair page,

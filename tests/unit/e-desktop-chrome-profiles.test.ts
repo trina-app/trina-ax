@@ -38,7 +38,8 @@ describe('profiles', () => {
       'Profile 3': { name: 'Guest', is_ephemeral: true },
       '../evil': { name: 'x' },
       'Profile 4': 'not an object',
-    } } })).toEqual([{ dir: 'Default', name: 'Work', email: 'mina@acme.test' }, { dir: 'Profile 2', name: 'Person 2' }])
+      'Profile 5': { name: 'Your Chrome', is_using_default_name: true, user_name: 'ann@acme.test' },
+    } } })).toEqual([{ dir: 'Default', name: 'Work', email: 'mina@acme.test' }, { dir: 'Profile 2', name: 'Person 2' }, { dir: 'Profile 5', name: '', email: 'ann@acme.test' }])
     for (const bad of [null, 1, 'x', {}, { profile: {} }, { profile: { info_cache: [] } }]) expect(parseLocalState(bad)).toEqual([])
   })
 
@@ -177,6 +178,6 @@ describe('opening a profile', () => {
     expect(urls[1]).toMatch(/^https:\/\/chromewebstore\.google\.com\//)
     const m = /^chrome-extension:\/\/([a-p]{32})\/pair\.html#nonce=([A-Za-z0-9_-]{43})$/.exec(urls[0]!)
     expect(m?.[1]).toBe(DEV)
-    expect(host.nonces.take(m![2]!)).toEqual({ browser: 'chrome', dir: 'Default', label: 'Person 1', email: 'me@acme.test', browserLabel: 'Chrome on Mac', teamOrigin: 'https://acme.test' })
+    expect(host.nonces.take(m![2]!)).toEqual({ browser: 'chrome', dir: 'Default', label: 'me@acme.test', email: 'me@acme.test', browserLabel: 'Chrome on Mac', teamOrigin: 'https://acme.test' })
   })
 })
