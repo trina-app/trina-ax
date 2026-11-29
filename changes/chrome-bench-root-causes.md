@@ -1,4 +1,4 @@
-- Trina AX in Chrome (extension 0.3.5): a task that finished no longer keeps its window for minutes. When Claude Code,
+- Trina AX in Chrome (extension 0.4.1): a task that finished no longer keeps its window for minutes. When Claude Code,
   Codex or Claude stops using the browser for a minute, a new task may take its place instead of failing with "the
   browser profile is busy", and after two minutes its window closes by itself. When all four task windows are working, a new
   task waits up to 45 seconds for one before it says busy.

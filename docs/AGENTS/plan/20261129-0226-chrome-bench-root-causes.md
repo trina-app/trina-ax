@@ -7,7 +7,7 @@
   (links, asks), server/src/chat (tools, runtime, browser-keys), shared/src (chrome frames, page-keys). Why: a 30-task
   Online-Mind2Web benchmark (same model, same judges) put Trina in Chrome last, 10/30, against Aside 23, Playwright MCP 21
   and ego lite 19 (docs/REPOSITORY-RULES.md).
-- Version impact: patch (fixes in the server and the extension; extension 0.3.4 → 0.3.5, one new server frame that an
+- Version impact: patch (fixes in the server and the extension; extension 0.4.0 → 0.4.1, one new server frame that an
   older extension ignores)
 
 ## Goal

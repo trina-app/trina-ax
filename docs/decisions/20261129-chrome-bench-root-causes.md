@@ -33,4 +33,4 @@
   them. So the check is not the extension's CDP use, and nothing there changed.
 - **Tests:** tests/unit/page-keys.test.ts, browser-batch-resume.test.ts, remote-mcp-browser.test.ts, chrome-link.test.ts,
   chrome-ext-stop.test.ts; tests/e2e/chrome-bench-fixes.test.ts (the real extension).
-- **Version impact:** patch (fixes; extension 0.3.4 → 0.3.5).
+- **Version impact:** patch (fixes; extension 0.4.0 → 0.4.1).
