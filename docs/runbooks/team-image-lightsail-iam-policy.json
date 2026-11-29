@@ -2,10 +2,31 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "LightsailOnlySeoul",
+      "Sid": "LightsailOnlyTheseRegions",
       "Effect": "Deny",
       "Action": "lightsail:*",
       "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": [
+            "ap-northeast-2",
+            "ap-southeast-1",
+            "us-east-1"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "LightsailBuildOnlyInSeoul",
+      "Effect": "Deny",
+      "Resource": "*",
+      "Action": [
+        "lightsail:CreateInstances",
+        "lightsail:CreateInstanceSnapshot",
+        "lightsail:PutInstancePublicPorts",
+        "lightsail:UpdateInstanceMetadataOptions",
+        "lightsail:DeleteInstance"
+      ],
       "Condition": {
         "StringNotEquals": {
           "aws:RequestedRegion": "ap-northeast-2"
@@ -88,7 +109,11 @@
       "Sid": "LightsailImageTagOnCreate",
       "Effect": "Allow",
       "Action": "lightsail:TagResource",
-      "Resource": "arn:aws:lightsail:ap-northeast-2:<ACCOUNT_ID>:InstanceSnapshot/*",
+      "Resource": [
+        "arn:aws:lightsail:ap-northeast-2:<ACCOUNT_ID>:InstanceSnapshot/*",
+        "arn:aws:lightsail:ap-southeast-1:<ACCOUNT_ID>:InstanceSnapshot/*",
+        "arn:aws:lightsail:us-east-1:<ACCOUNT_ID>:InstanceSnapshot/*"
+      ],
       "Condition": {
         "StringEquals": {
           "aws:RequestTag/ax:managed": "image",
@@ -100,6 +125,20 @@
             "ax:template",
             "ax:built-by",
             "ax:blueprint-version"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "LightsailImageCopy",
+      "Effect": "Allow",
+      "Action": "lightsail:CopySnapshot",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": [
+            "ap-southeast-1",
+            "us-east-1"
           ]
         }
       }
@@ -204,7 +243,6 @@
         "lightsail:DownloadDefaultKeyPair",
         "lightsail:CreateKeyPair",
         "lightsail:ImportKeyPair",
-        "lightsail:CopySnapshot",
         "lightsail:ExportSnapshot",
         "lightsail:CreateInstancesFromSnapshot",
         "lightsail:PeerVpc",

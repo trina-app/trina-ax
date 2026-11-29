@@ -173,4 +173,60 @@ describe('the workflows', () => {
       if (acts(s).some((a) => /^ec2:(Deregister|Delete|Terminate)/.test(a))) expect(s.Condition, s.Sid).toBeDefined()
     }
   })
+
+  test('team-image.yml lightsail: Seoul build, then a copy per LIGHTSAIL_COPY_TO region; each manifest signed and published', () => {
+    const j = img.jobs['lightsail']! as Job & { env: Record<string, string>; 'timeout-minutes': number }
+    expect(j.env.LIGHTSAIL_REGION).toBe('ap-northeast-2')
+    expect(j.env.LIGHTSAIL_COPY_TO.split(' ')).toEqual(['ap-southeast-1', 'us-east-1'])
+    expect(j['timeout-minutes']).toBeLessThanOrEqual(360)
+    const step = (n: string) => j.steps.find((s) => s.name?.startsWith(n))!
+    // the run ends only when every region's manifest is on the feed; with the Seoul one there, no Seoul build
+    const feed = step('The template version and the Lightsail images')
+    expect(feed.run).toContain('teamax-$tv.$r.lightsail.json')
+    expect(feed.run).toContain('echo "seoul=$seoul"; echo "copy=${copy[*]}"')
+    for (const n of ["The release's signed linux-amd64 kit", 'mycel-enroll and mycel-link', 'Build the Lightsail image']) expect(step(n).if, n).toBe("steps.feed.outputs.seoul == 'true'")
+    // the copies: a fresh AWS session, one script call per region, never the key
+    const sessions = j.steps.filter((s) => s.uses?.startsWith('aws-actions/configure-aws-credentials@'))
+    expect(sessions.length).toBe(2)
+    for (const s of j.steps) if (s.uses) expect(s.uses, s.uses).toMatch(/@[0-9a-f]{40}$/)
+    const copy = step('Copy the Lightsail image')
+    expect(copy.if).toBe("steps.feed.outputs.copy != ''")
+    expect(copy.run).toContain('scripts/image/build-lightsail.sh --copy-to "$r"')
+    expect(copy.run).not.toContain('--sign-key')
+    expect(JSON.stringify(copy)).not.toContain('RELEASE_SIGNING_KEY')
+    // the key: only in the short signing step, which signs each manifest on its own sha256
+    const withKey = j.steps.filter((s) => JSON.stringify(s).includes('secrets.RELEASE_SIGNING_KEY }}'))
+    expect(withKey.map((s) => s.name)).toEqual(['Sign the manifests'])
+    expect(withKey[0]!.run).toContain('umask 077')
+    expect(withKey[0]!.run).toContain('trap \'rm -f "$key"\' EXIT')
+    expect(withKey[0]!.run).toContain('dist/image/teamax-$TEMPLATE.$r.lightsail.json')
+    expect(step('Publish the manifests').run).toContain('lightsail-feed.ts publish --version "$VERSION" --manifest "$m"')
+    // prune per region, the copies too
+    expect(step('Remove old Lightsail images').run).toContain('for r in $LIGHTSAIL_REGION $LIGHTSAIL_COPY_TO; do')
+    expect(step('Fail when a copy failed').if).toBe("steps.copy.outputs.failed != ''")
+    for (const s of j.steps) expect(s.run ?? '', s.name).not.toMatch(/\$\{\{\s*(inputs|steps)\./)
+  })
+
+  test('the Lightsail IAM policy: three regions, builds only in Seoul, copies only into the other two', () => {
+    type St = { Sid: string; Effect: string; Action: string | string[]; Resource: string | string[]; Condition?: Record<string, Record<string, string | string[]>> }
+    const p = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/runbooks/team-image-lightsail-iam-policy.json'), 'utf8')) as { Statement: St[] }
+    const by = Object.fromEntries(p.Statement.map((s) => [s.Sid, s]))
+    const acts = (s: St) => ([] as string[]).concat(s.Action)
+    expect(by.LightsailOnlyTheseRegions!.Condition!.StringNotEquals!['aws:RequestedRegion']).toEqual(['ap-northeast-2', 'ap-southeast-1', 'us-east-1'])
+    expect(by.LightsailBuildOnlyInSeoul).toMatchObject({ Effect: 'Deny', Condition: { StringNotEquals: { 'aws:RequestedRegion': 'ap-northeast-2' } } })
+    expect(acts(by.LightsailBuildOnlyInSeoul!)).toEqual(expect.arrayContaining(['lightsail:CreateInstances', 'lightsail:CreateInstanceSnapshot', 'lightsail:DeleteInstance']))
+    // CopySnapshot has no resource type and no tag keys: the target region is its only scope
+    const copy = p.Statement.filter((s) => acts(s).includes('lightsail:CopySnapshot'))
+    expect(copy.map((s) => [s.Sid, s.Effect])).toEqual([['LightsailImageCopy', 'Allow']])
+    expect(copy[0]!.Condition).toEqual({ StringEquals: { 'aws:RequestedRegion': ['ap-southeast-1', 'us-east-1'] } })
+    // the copy gets its tags after: only the four CI keys, only ax:managed=image + ax:built-by=release-ci, in the three regions
+    const tag = by.LightsailImageTagOnCreate!
+    expect(tag.Resource).toEqual(['ap-northeast-2', 'ap-southeast-1', 'us-east-1'].map((r) => `arn:aws:lightsail:${r}:<ACCOUNT_ID>:InstanceSnapshot/*`))
+    expect(tag.Condition!.StringEquals).toEqual({ 'aws:RequestTag/ax:managed': 'image', 'aws:RequestTag/ax:built-by': 'release-ci' })
+    expect(tag.Condition!['ForAllValues:StringEquals']!['aws:TagKeys']).toEqual(['ax:managed', 'ax:template', 'ax:built-by', 'ax:blueprint-version'])
+    // prune: only the CI's images, in any of the three regions
+    expect(by.LightsailPruneOnlyCiImages!.Condition!.StringEquals).toEqual({ 'aws:ResourceTag/ax:managed': 'image', 'aws:ResourceTag/ax:built-by': 'release-ci' })
+    // every Deny applies in every region (no region in its resource)
+    for (const s of p.Statement.filter((s) => s.Effect === 'Deny')) expect(JSON.stringify(s.Resource), s.Sid).not.toMatch(/arn:aws:lightsail:[a-z]/)
+  })
 })
