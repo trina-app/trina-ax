@@ -16,6 +16,14 @@ declare namespace chrome {
     function sendMessage<T = unknown>(message: unknown): Promise<T>
     /** one message to a native messaging host (Chrome starts it, for the ids its manifest allows only) */
     function sendNativeMessage(application: string, message: unknown): Promise<unknown>
+    /** a port to a native messaging host that stays open (the side panel's local engines: one per run) */
+    interface Port {
+      postMessage(message: unknown): void
+      disconnect(): void
+      readonly onMessage: Event<(message: any) => void>
+      readonly onDisconnect: Event<(port: Port) => void>
+    }
+    function connectNative(application: string): Port
     const onMessage: Event<(message: any, sender: MessageSender, sendResponse: (r?: unknown) => void) => boolean | void>
     const onStartup: Event<() => void>
     const onInstalled: Event<(details: { reason: string }) => void>
