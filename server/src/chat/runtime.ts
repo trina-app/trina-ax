@@ -1078,6 +1078,8 @@ export class ChatRuntime {
   createTurn(o: {
     /** Scheduled runs create their chat inside the admission transaction, after the capacity check. */
     chat: ChatRow | (() => ChatRow); userId: string; locale: Locale; windowId: string | null; clientKind: string | null
+    /** sent from a linked profile's side panel (its link: chrome/panel.ts) */
+    panelLink?: string | null
     engine: EngineId; model: string | null
     /** the depth (Effort); absent = the chat's own (null: not chosen) */
     effort?: Effort | null
@@ -1172,7 +1174,7 @@ export class ChatRuntime {
       if (chat.title_source === 'fork' && placeholder) this.db.query("UPDATE chats SET title = ?, title_source = 'auto' WHERE id = ? AND title_source = 'fork'").run(placeholder, chat.id)
       o.scheduled?.commit(chat.id)
     })()
-    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, engine, model, effort, locale: o.locale,
+    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
       queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)

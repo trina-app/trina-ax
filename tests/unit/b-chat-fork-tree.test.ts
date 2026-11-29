@@ -260,6 +260,8 @@ describe('chat.updated carries forkParents', () => {
     const top = await heard('alice', a.id, () => ask('alice', a.id, `Top\n${fake({ say: 'T' })}`))
     expect(top.forkParents).toEqual([])
     const f = await fork('alice', a.id)
+    // the fork's own "created" event (it has its parent) can arrive after the frames were cleared: let it pass first
+    await ws.alice!.next('chat.updated', (x) => x.data.chatId === f.id && x.data.change === 'created', 30_000)
     const detached = await heard('alice', f.id, () => h.api('alice').call(API.updateChat, { params: { id: f.id }, body: { forkParent: null } }))
     expect(detached.forkParents).toEqual([])
     expect((await getChat('alice', f.id)).forkParents).toBeUndefined()

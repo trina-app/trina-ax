@@ -191,6 +191,8 @@ export const TEXT = {
   chromeSite: t("AI가 내 브라우저 프로필 '{profile}'에서 {host}을(를) 써도 될까요?", "May the AI use {host} in your browser profile '{profile}'?", "Bolehkan AI memakai {host} di profil browser Anda '{profile}'?", "AIがあなたのブラウザープロフィール「{profile}」で{host}を使ってもよろしいですか？", "¿Puede la IA usar {host} en su perfil de navegador «{profile}»?", "允许AI在你的浏览器配置文件“{profile}”中使用{host}吗？"),
   // a step in the person's own Chrome ends with the profile it ran in ("페이지 열기 · https://… · 'Work' 프로필")
   chromeStepProfile: t("'{profile}' 프로필", "profile '{profile}'", "profil '{profile}'", "プロフィール「{profile}」", "perfil «{profile}»", "配置文件“{profile}”"),
+  // search_browser_history waits for the person's answer in the window its profile opened (chat/browser-history.ts)
+  historyAsking: t("'{profile}' 브라우저 창에서 허용을 기다려요", "waiting for your OK in the '{profile}' browser window", "menunggu izin Anda di jendela browser '{profile}'", "ブラウザー「{profile}」のウィンドウで許可を待っています", "esperando su permiso en la ventana del navegador «{profile}»", "正在等待你在浏览器“{profile}”窗口中允许"),
   // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
   chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),
   browserSite: t('사내망 주소 {host}를 열어도 될까요?', 'May the AI open the office-network address {host}?', 'Bolehkan AI membuka alamat jaringan kantor {host}?', "AIが社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host}?", "允许AI打开办公网络地址{host}吗？"),

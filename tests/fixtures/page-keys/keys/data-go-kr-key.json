@@ -1,0 +1,6 @@
+{
+ "page": "data-go-kr-key",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"마이페이지\" [ref_3] href=\"/iim/main/mypageMain.do\"\n    - link \"개발계정\" [ref_4] href=\"#\"\n  - main [ref_5]\n    - heading \"개발계정 상세보기\" [ref_6] level=1\n    - heading \"기상청_단기예보 조회서비스\" [ref_7] level=2\n    - table [ref_8]\n      - row [ref_9]\n        - columnheader \"일반 인증키(Encoding)\" [ref_10]\n        - cell \"{{DATAGO_ENC}}\" [ref_11]\n      - row [ref_12]\n        - columnheader \"일반 인증키(Decoding)\" [ref_13]\n        - cell \"{{DATAGO_DEC}}\" [ref_14]\n      - row [ref_15]\n        - columnheader \"활용기간\" [ref_16]\n        - cell \"2026-11-29 ~ 2028-11-29\" [ref_17]",
+ "text": "마이페이지개발계정\n개발계정 상세보기\n기상청_단기예보 조회서비스\n일반 인증키(Encoding)\t{{DATAGO_ENC}}\n일반 인증키(Decoding)\t{{DATAGO_DEC}}\n활용기간\t2026-11-29 ~ 2028-11-29",
+ "interactive": "- link \"마이페이지\" [ref_3] href=\"/iim/main/mypageMain.do\"\n- link \"개발계정\" [ref_4] href=\"#\""
+}

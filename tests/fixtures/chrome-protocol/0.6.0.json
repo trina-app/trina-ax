@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",
@@ -78,6 +78,9 @@
               ]
             },
             "runStops": {
+              "type": "boolean"
+            },
+            "historyOff": {
               "type": "boolean"
             }
           },
@@ -183,6 +186,10 @@
                     "title": {
                       "type": "string",
                       "maxLength": 80
+                    },
+                    "here": {
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [
@@ -275,6 +282,71 @@
             "runId",
             "close"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "history.search"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "startTime": {
+              "type": "number"
+            },
+            "endTime": {
+              "type": "number"
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "closed": {
+              "type": "boolean"
+            },
+            "ask": {
+              "type": "boolean"
+            },
+            "deadline": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "text",
+            "max",
+            "closed",
+            "ask",
+            "deadline"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "history.access"
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "on"
+          ]
         }
       ]
     },
@@ -352,6 +424,14 @@
             "version": {
               "type": "string",
               "maxLength": 40
+            },
+            "features": {
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 40
+              }
             }
           },
           "required": [
@@ -574,6 +654,114 @@
           "required": [
             "type",
             "runId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "history.result"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "needed",
+                "denied",
+                "off",
+                "failed"
+              ]
+            },
+            "items": {
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "lastVisitTime": {
+                    "type": "number"
+                  },
+                  "visitCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "title",
+                  "url",
+                  "lastVisitTime",
+                  "visitCount"
+                ]
+              }
+            },
+            "closed": {
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "url": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "closedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "title",
+                  "url",
+                  "closedAt"
+                ]
+              }
+            },
+            "hidden": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "history.asking"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "type",
+            "id"
           ]
         }
       ]

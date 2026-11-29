@@ -40,7 +40,11 @@ export const BrowserCall = z.object({
   anySite: z.literal(true).optional(),
   /** the run this call belongs to (a chat, or a scheduled task's run): the person's Chrome gives each run its own background
    * window and tab group named after it, and one run never sees another's tabs (docs/decisions/20261128-trina-in-chrome.md) */
-  run: z.object({ id: z.string().min(1).max(100), title: z.string().max(80) }).optional(),
+  run: z.object({ id: z.string().min(1).max(100), title: z.string().max(80),
+    /** the turn was sent from this profile's side panel (docs/decisions/20261129-chrome-side-panel.md): the run works in
+     * the person's own window, on the tab they are on (its tab group there), not in a background window. An older
+     * extension ignores it */
+    here: z.literal(true).optional() }).optional(),
 })
 export type BrowserCall = z.infer<typeof BrowserCall>
 
