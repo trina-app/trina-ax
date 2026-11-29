@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 16:59
 - Branch: `fix/chrome-final-qa`
-- Status: in progress
+- Status: done
 - Where: server (chat tools, url-gate, chrome, remote MCP), chrome-extension, desktop (local engines), web (Settings › Browser, MCP pages). Why: the final QA run of Trina AX in Chrome found bugs and rough edges on every path (web chat, side panel, Claude Code, Codex).
 - Version impact: minor: new desktop setup for local engines and a new extension version (0.8.0); the rest are fixes.
 
@@ -47,7 +47,9 @@ Out: an extension store release (separate, release owner).
 
 ## Decisions
 
-none (follows docs/decisions/20261128-mcp-browser-tools.md and 20261129-chrome-local-engines.md).
+- docs/decisions/20261130-browser-one-card-and-stop.md (one card in a profile, the panel's page, Stop vs closed, history no)
+- docs/decisions/20261129-browser-settings.md (one site choice per profile, one profile name)
+- the Set up rule in docs/decisions/20261129-chrome-local-engines.md (sub-plan 20261129-1708-chrome-local-setup.md)
 
 ## Risks
 
@@ -60,4 +62,8 @@ Unit tests per item (tests/unit/chrome-*, url-gate, remote MCP browser, local en
 
 ## Result
 
-(filled at the end)
+All five bugs and nine UX items done in one branch (bug fixes first, then three UX branches merged: ux/local-setup,
+ux/mcp-pages, ux/browser-settings, then a ui-polish pass). Extension 0.8.0. An independent review found the site card
+showed only the site (now the whole address in words), the panel page site covered subdomains and limited profiles (now
+that host exactly, not in a limited profile), and an unanswered history window could reopen every call (now two
+minutes); all fixed with tests. Not tried live: `claude mcp login` / `codex mcp login` started by the desktop app.
