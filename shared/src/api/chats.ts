@@ -436,14 +436,17 @@ export const TurnConnectBody = z.discriminatedUnion('action', [
   /** after signing in at the service, or after Google Drive: the server checks it is connected and tells the AI */
   z.object({ action: z.literal('done'), requestId: ConnectRequestId }),
   /** not now: the AI continues without it */
-  z.object({ action: z.literal('skip'), requestId: ConnectRequestId }),
+  /** switchToKey: the service offers no sign-in for apps, and the person pressed 키로 연결하기 (the AI raises a key card) */
+  z.object({ action: z.literal('skip'), requestId: ConnectRequestId, switchToKey: z.literal(true).optional() }),
 ])
 export type TurnConnectBody = z.infer<typeof TurnConnectBody>
 export const TurnConnectResult = z.object({
   /** connected: done, the card closes. sign_in: added, now sign in (POST /api/integrations/:integrationId/authorize).
    * retry: added but its check failed (lastError says why, in words a person can act on); the card stays for another
-   * key. skipped: closed without a connection */
-  state: z.enum(['connected', 'sign_in', 'retry', 'skipped']),
+   * key. unconfirmed: the key is saved, its quick check got no clear answer (an unexpected HTTP status, a timeout): the
+   * card closes as saved, never as failed, and the AI confirms it with a real call (docs/decisions/
+   * 20261129-connector-honest-status.md); older servers never send it. skipped: closed without a connection */
+  state: z.enum(['connected', 'sign_in', 'retry', 'unconfirmed', 'skipped']),
   integrationId: z.string().optional(),
   status: IntegrationStatus.optional(),
   lastError: z.string().nullable().optional(),

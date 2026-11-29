@@ -86,4 +86,5 @@ export const connectWithoutKey = (r: ConnectServiceRequest, access: ConnectAcces
 export const finishConnect = (r: ConnectServiceRequest) => useChats.getState().connect(r.requestId, { action: 'done' })
 
 /** "Not now": the AI goes on without it. */
-export const skipConnect = (r: ConnectServiceRequest) => useChats.getState().connect(r.requestId, { action: 'skip' })
+/** `switchToKey`: the service offers no sign-in for apps; the AI raises a key card next */
+export const skipConnect = (r: ConnectServiceRequest, switchToKey = false) => useChats.getState().connect(r.requestId, { action: 'skip', ...(switchToKey ? { switchToKey: true as const } : {}) })

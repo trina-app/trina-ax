@@ -12,7 +12,7 @@ import { Vault, detectVersion } from '../../credentials/vault'
 import { audit } from '../../admin/audit'
 import { getTeamSettings } from '../../admin/settings'
 import type { RemoteTool } from './mcp'
-import { reasonText } from './text'
+import { reasonText, unclearCode, unconfirmedText } from './text'
 import { kindOf, localOn, localSpecOf } from './local'
 
 export interface Row {
@@ -354,9 +354,16 @@ export function disabledTools(row: Pick<Row, 'disabled_tools'>): Set<string> {
 /** The address without its query: what people who only use a connection (and the AI) see of it. */
 export const bareUrl = (u: string) => { const x = new URL(u); return x.origin + x.pathname }
 
+/** A connection whose last check (or call) got no clear answer (text.ts UNCLEAR_REASONS): "not checked yet", never "not
+ * connected" (docs/decisions/20261129-connector-honest-status.md). Stored as status 'error' with that reason, so an HTTP
+ * API stays usable for the AI's first real call (tools.ts), which then decides (service.ts used / apiRequest). Not an
+ * app on the computer (its reasons are its own). */
+export const unconfirmedRow = (row: Pick<Row, 'status' | 'last_error' | 'local_app'>): boolean => row.status === 'error' && !row.local_app && unclearCode(row.last_error)
+
 /** What the API shows: never a key or token (only hasSecret). */
 export function view(db: Database, row: Row, viewer: Viewer, locale: Locale): Integration {
   const manage = row.scope === 'personal' ? row.owner_user_id === viewer.id : isAdmin(viewer.role)
+  const unsure = unconfirmedRow(row)
   const creator = row.created_by ? db.query('SELECT id, name FROM users WHERE id = ?').get(row.created_by) as { id: string; name: string } | null : null
   return {
     // made from an admin's template: the bare address even to its member (a query there is the admin's, never theirs)
@@ -365,7 +372,9 @@ export function view(db: Database, row: Row, viewer: Viewer, locale: Locale): In
     hasSecret: !!row.secret_enc, account: accountLabel(row.account), notes: row.notes, writePolicy: row.write_policy, status: row.status,
     // in words this reader can act on: a member on a team connection, or on the address of one made from a team template
     // (an admin changes it there), is told to tell an admin (QA TC-235)
-    lastError: reasonText(row.last_error, locale, { address: manage && (!row.template_id || isAdmin(viewer.role)), key: manage }, row.name),
+    // a check that got no clear answer: "not checked yet" and how it gets checked, never a failure
+    lastError: unsure ? unconfirmedText(row.last_error!, row.kind, locale, manage) : reasonText(row.last_error, locale, { address: manage && (!row.template_id || isAdmin(viewer.role)), key: manage }, row.name, row.auth === 'bearer' || row.auth === 'header'),
+    ...(unsure ? { unconfirmed: true as const } : {}),
     // its code without the HTTP status ("refused:401" -> "refused"), for the page's own one line (ConnectionPage.tsx)
     lastErrorReason: row.last_error ? row.last_error.split(':')[0] || null : null,
     tools: ((off) => savedTools(db, row).map((t) => ({ name: t.name, title: t.title, description: t.description, readOnly: t.readOnly, enabled: !off.has(t.name) })))(disabledTools(row)),

@@ -488,9 +488,10 @@ export const TodoWriteInput = z.strictObject({ todos: z.array(TodoItem).max(TODO
 export const ConnectServiceInput = z.strictObject({
   target: z.enum(['service', 'google_drive']).optional().describe('service (default): an MCP server or HTTP API. google_drive: the person\'s own Google Drive (only name is used)'),
   name: z.string().trim().min(1).max(60).describe('The service\'s own name as it brands itself, in its own spelling even when the user writes in another language, e.g. "Higgsfield", "Notion" (the card checks it against the address)'),
-  kind: z.enum(['mcp', 'http']).optional().describe('mcp: an MCP server (use it when the service has one); http: a plain HTTP API with a key. Required for a service'),
-  url: z.string().max(2000).optional().describe('The service\'s own https address from its documentation: the MCP endpoint (mcp) or the API base (http). Required for a service, except Gmail, Google Calendar, Google Docs and Google Sheets (built in: the name alone)'),
-  auth: z.enum(['none', 'bearer', 'header', 'oauth']).optional().describe('How it signs in: oauth = the person signs in at the service (MCP only); bearer = an API key sent as "Authorization: Bearer"; header = an API key in the header authHeader names; none. Required for a service'),
+  kind: z.enum(['mcp', 'http']).optional().describe('mcp: an MCP server; http: a plain HTTP API with a key (then auth is needed too). Leave out with an MCP address: the app asks that address before the card'),
+  url: z.string().max(2000).optional().describe('The service\'s own https address for connecting AI tools or apps, as its docs name it: the MCP address, or the API base with kind http. Required for a service, except Gmail, Google Calendar, Google Docs and Google Sheets (built in: the name alone)'),
+  auth: z.enum(['none', 'bearer', 'header', 'oauth']).optional().describe('How it signs in: oauth = the person signs in at the service (MCP only); bearer = an API key sent as "Authorization: Bearer"; header = an API key in the header authHeader names; none. Leave out for an MCP address: the app asks the service whether it takes a key or a sign-in'),
+  keyPage: z.string().max(2000).optional().describe('When the card will ask for a key: the one https page on the service\'s own site where the person makes or copies it, found in pages you read (its help or docs). The card links it. Leave out when you did not find it'),
   authHeader: z.string().max(64).optional().describe('The header that carries the key when auth is header, e.g. X-API-Key'),
   scope: z.enum(['personal', 'team']).optional().describe('personal (default): only this person uses it. team: for the team, only when the person is an admin'),
   notes: z.string().max(4000).optional().describe('http only: how to use the API (endpoints, parameters), saved with the connection for later chats'),
@@ -500,7 +501,9 @@ export const ConnectServiceInput = z.strictObject({
 })
 export const ConnectServiceOutput = z.union([
   z.object({ connected: z.literal(true), name: z.string(), status: z.string(), tools: z.array(z.string()).optional(), next: z.string().optional() }),
-  z.object({ skipped: z.literal(true), reason: z.string().optional() }),
+  /** the key was saved but the quick check got no clear answer: the AI confirms it with a real read call (`verify`) */
+  z.object({ saved: z.literal(true), connected: z.literal(false), name: z.string(), status: z.string(), verify: z.string(), next: z.string().optional() }),
+  z.object({ skipped: z.literal(true), reason: z.string().optional(), lastProblem: z.string().optional(), switchToKey: z.literal(true).optional() }),
 ])
 
 // Web search is Claude Code's built-in WebSearch (runs on Anthropic's side). We keep only our own fetch.
