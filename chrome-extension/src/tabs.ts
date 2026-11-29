@@ -45,6 +45,14 @@ export interface TabState {
   blockedNav?: { host: string; office?: true }
   idle?: ReturnType<typeof setTimeout>
   waiters: Set<() => void>
+  /** waiting for the main document's DOMContentLoaded (navigate goes on before slow pictures and ads load) */
+  readyWaiters: Set<() => void>
+  /** requests of the page not finished yet: id -> when it started (an action waits for them: tools.ts quiet) */
+  pending: Map<string, number>
+  /** the main document reached DOMContentLoaded (cleared when a new main-frame load starts) */
+  domReady: boolean
+  /** main-frame documents so far (quiet() sees a document replaced while it watched) */
+  navs: number
 }
 
 const MAX_LOG = 500
@@ -124,7 +132,7 @@ export async function attach(tabId: number, rules: SiteRules): Promise<TabState>
   }
   st = {
     tabId, target: { tabId }, attached: false, mainFrameId: '', host: '', scripted: false, rules, loading: false, forceLeave: false,
-    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), notices: [],
+    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [],
   }
   states.set(tabId, st)
   try {
@@ -243,19 +251,39 @@ export async function detachAll() {
   for (const id of [...states.keys()]) await detach(id)
 }
 
+/** The page still waits for a request it made in the last `ms` (older ones are streams and long polls: not counted). */
+export function netBusy(st: TabState, ms: number): boolean {
+  const since = Date.now() - ms
+  for (const at of st.pending.values()) if (at >= since) return true
+  return false
+}
+
 /** Wait until the main frame stops loading (or `ms` passed). */
 export function waitLoaded(st: TabState, ms: number, signal?: AbortSignal): Promise<void> {
+  return waitOn([st.waiters], ms, signal)
+}
+
+/** Wait until the main document's DOM is ready (DOMContentLoaded: at once when it already is), the load stops, or
+ * `ms` passed. */
+export function waitReady(st: TabState, ms: number, signal?: AbortSignal): Promise<void> {
+  if (st.domReady) return Promise.resolve()
+  return waitOn([st.readyWaiters, st.waiters], ms, signal)
+}
+
+/** One waiter in each set; whichever fires first (or the time, or the abort) removes it from all of them. */
+function waitOn(sets: Set<() => void>[], ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     let done = false
     const finish = () => {
       if (done) return
       done = true
       clearTimeout(t)
-      st.waiters.delete(finish)
+      for (const s of sets) s.delete(finish)
+      signal?.removeEventListener('abort', finish)
       resolve()
     }
     const t = setTimeout(finish, ms)
-    st.waiters.add(finish)
+    for (const s of sets) s.add(finish)
     signal?.addEventListener('abort', finish, { once: true })
   })
 }
@@ -313,6 +341,7 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       if (!params.frame?.parentId) {
         st.mainFrameId = params.frame.id
         st.world = undefined
+        st.navs++
         // a new document: the AI's script (and its timers) did not survive the navigation
         if (st.scripted) {
           st.scripted = false
@@ -330,14 +359,20 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       }
       break
     case 'Page.frameStartedLoading':
-      if (params.frameId === st.mainFrameId) st.loading = true
+      if (params.frameId === st.mainFrameId) { st.loading = true; st.domReady = false }
       break
     case 'Page.frameStoppedLoading':
     case 'Page.loadEventFired':
       if (method === 'Page.loadEventFired' || params.frameId === st.mainFrameId) {
         st.loading = false
+        st.domReady = true
         for (const w of [...st.waiters]) w()
+        for (const w of [...st.readyWaiters]) w()
       }
+      break
+    case 'Page.domContentEventFired':
+      st.domReady = true
+      for (const w of [...st.readyWaiters]) w()
       break
     case 'Runtime.executionContextDestroyed':
       if (params.executionContextId === st.world) st.world = undefined
@@ -356,6 +391,10 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       pushConsole(st, { level: 'error', text: params.exceptionDetails?.exception?.description ?? params.exceptionDetails?.text ?? 'Uncaught exception', host: st.host })
       break
     case 'Network.requestWillBeSent':
+      if (params.type !== 'WebSocket' && params.type !== 'EventSource') {
+        st.pending.set(params.requestId, Date.now())
+        if (st.pending.size > MAX_LOG) st.pending.delete(st.pending.keys().next().value!)
+      }
       st.network.set(params.requestId, { id: params.requestId, method: String(params.request.method).slice(0, 20), url: String(params.request.url).slice(0, MAX_ENTRY_CHARS), type: String(params.type ?? 'Other').toLowerCase().slice(0, 40) })
       if (st.network.size > MAX_LOG) st.network.delete(st.network.keys().next().value!)
       break
@@ -365,7 +404,11 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       if (params.type === 'Document' && params.frameId === st.mainFrameId) void checkDocumentSource(st, params.response)
       break
     }
+    case 'Network.loadingFinished':
+      st.pending.delete(params.requestId)
+      break
     case 'Network.loadingFailed': {
+      st.pending.delete(params.requestId)
       const e = st.network.get(params.requestId)
       if (e) e.status = `failed (${params.errorText})`
       break
@@ -429,6 +472,7 @@ function onDetach(source: chrome.debugger.Debuggee, reason: string) {
     st.attached = false
     clearTimeout(st.idle)
     for (const w of [...st.waiters]) w()
+    for (const w of [...st.readyWaiters]) w()
     // Chrome took the debugger away (its bar closed, DevTools): a scripted document must not run on unguarded
     if (st.scripted && reason !== 'target_closed') void chrome.tabs.update(source.tabId, { url: 'about:blank' }).catch(() => {})
   }

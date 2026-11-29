@@ -1,3 +1,5 @@
+import { CSRF_HEADER } from '@mycel/shared/api'
+import { makePng } from '../../lib/images'
 import type { Spec } from './cases'
 
 // External-service connections (docs/INTEGRATIONS.md). Ownership (another member's personal connection, team access
@@ -17,6 +19,11 @@ export const INTEGRATION_SPECS: Record<string, Spec> = {
   updateLocalIntegration: { build: c => c.patch(`/api/integrations/${NONE}/local`, { spec: { adapter: 'mcp', command: 'matrix-app', args: [], env: [] } }), scope: 'nobody' },
   // turning one tool off: the manager of the connection only (owner / admin rules are in tests/unit/c-integrations-tools.test.ts)
   setIntegrationTool: { build: c => c.post(`/api/integrations/${NONE}/tools`, { name: 'search', enabled: false }), scope: 'nobody' },
+  // a connection's service icon (integrations/connections/icon.ts): read by whoever sees the connection, changed by whoever
+  // manages it; the found, uploaded and refused cases are tests/unit/c-connector-icons.test.ts
+  integrationIcon: { build: c => c.get(`/api/integrations/${NONE}/icon`), scope: 'nobody' },
+  putIntegrationIcon: { build: c => c.req('PUT', `/api/integrations/${NONE}/icon?type=image%2Fpng`, undefined, { raw: makePng(64, 64), headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1' } }), scope: 'nobody' },
+  deleteIntegrationIcon: { build: c => c.del(`/api/integrations/${NONE}/icon`), scope: 'nobody' },
   // ending one's own Always allow on a team connection: anyone who may use it (tests/unit/c-connector-approval-gate.test.ts)
   stopAlwaysAllow: { build: c => c.del(`/api/integrations/${NONE}/always-allow`), scope: 'nobody' },
   authorizeIntegration: { build: c => c.post(`/api/integrations/${NONE}/authorize`, {}), scope: 'nobody' },

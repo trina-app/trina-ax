@@ -1,0 +1,1320 @@
+https://example.test/cookpad-search — Irresistible Eggplant Mushroom Recipes To Savor
+- generic [ref_1]
+  - navigation [ref_2]
+    - link [ref_3] href="https://cookpad.com/us"
+      - img "Cookpad" [ref_4]
+      - img "Cookpad" [ref_5]
+    - button [ref_6]
+    - link "Register or Log In Save and create recipes, send cooksnaps and more" [ref_7] href="/us/login"
+    - listitem "Search" [ref_8]
+      - tab "Search" [ref_9]
+    - listitem "Premium Top Cooksnapped Recipes Top Viewed Recipes" [ref_10]
+      - link "Premium" [ref_11] href="#"
+      - list [ref_12]
+        - listitem "Top Cooksnapped Recipes" [ref_13]
+          - link "Top Cooksnapped Recipes" [ref_14] href="/us/premium/hall_of_fame_entries"
+        - listitem "Top Viewed Recipes" [ref_15]
+          - link "Top Viewed Recipes" [ref_16] href="/us/premium/recipe_rankings"
+    - listitem "Premium" [ref_17]
+      - tab "Premium" [ref_18]
+    - listitem "Challenges" [ref_19]
+      - tab "Challenges" [ref_20]
+    - listitem "FAQ" [ref_21]
+      - tab "FAQ" [ref_22]
+    - listitem "Send Feedback" [ref_23]
+      - tab "Send Feedback" [ref_24]
+    - listitem "Region" [ref_25]
+      - tab "Region" [ref_26]
+    - list [ref_27]
+      - listitem "Your Collection" [ref_28]
+        - tab "Your Collection" [ref_29]
+    - generic "Your Collection" [ref_30]
+    - generic "To start creating your recipe library, please ." [ref_31]
+      - link "register or login" [ref_32] href="/us/login"
+  - banner [ref_33]
+    - button [ref_34]
+    - form [ref_35]
+      - textbox "order" [ref_36] type=hidden (hidden)
+      - button [ref_37]
+      - textbox "Search by recipe or ingredients" [ref_38] type=text value="ASPIgcnRJ6PUQPfVl" placeholder="Search by recipe or ingredients"
+      - link [ref_39] href="#"
+    - list [ref_40]
+      - listitem "Login" [ref_41]
+        - link "Login" [ref_42] href="/us/login"
+      - listitem "Create a recipe" [ref_43]
+        - link "Create a recipe" [ref_44] href="/us/recipes/new"
+    - button [ref_45]
+      - img "Cookpad" [ref_46]
+    - link [ref_47] href="https://cookpad.com/us"
+      - img "Cookpad" [ref_48]
+      - img "Cookpad" [ref_49]
+    - form [ref_50]
+      - textbox "order" [ref_51] type=hidden (hidden)
+      - button "Search" [ref_52]
+      - textbox "Search by recipe or ingredients" [ref_53] type=text value="XFdni6iLuSe7iCKow" placeholder="Search by recipe or ingredients"
+      - link [ref_54] href="#"
+    - link "Get the App" [ref_55] href="/us/download"
+  - list [ref_56]
+    - listitem "New" [ref_57]
+      - link "New" [ref_58] href="/eng/search/eggplant%20mushroom"
+    - listitem "Ranking" [ref_59]
+      - link "Ranking" [ref_60] href="/eng/search/eggplant%20mushroom?order=popularity"
+  - heading "From" [ref_61] level=3
+  - button "Scroll left" [ref_62]
+  - img "United States" [ref_63]
+  - generic "United States" [ref_64]
+  - button "Vietnam" [ref_65]
+  - button "Greece" [ref_66]
+  - button "Thailand" [ref_67]
+  - button "Japan" [ref_68]
+  - button "Italy" [ref_69]
+  - button "Chile" [ref_70]
+  - button "Scroll right" [ref_71]
+  - banner [ref_72]
+    - heading "Eggplant mushroom" [ref_73] level=1
+    - generic "(242)" [ref_74]
+    - link "Filters" [ref_75] href="/us/search_filters/eggplant%20mushroom?event=search.filtered_query"
+  - list [ref_76]
+    - listitem "AirFryer Eggplant with Veggies Save this recipe to come back to it later. large eggplant, rinsed, pe…" [ref_77]
+      - heading "AirFryer Eggplant with Veggies" [ref_78] level=2
+        - link "AirFryer Eggplant with Veggies" [ref_79] href="/eng/recipes/24851695"
+      - link [ref_80] href="/us/me/recipes/24851695/bookmark_folders"
+      - form [ref_81]
+        - textbox "_method" [ref_82] type=hidden value="delete" (hidden)
+        - button [ref_83]
+      - form [ref_84]
+        - button [ref_85]
+        - textbox "authenticity_token" [ref_86] type=hidden value="BSv6QxCxdBdKoJAfcXSYE7c96qkKNPf1sN7pcq1B5smcGOCGfkQpF_1foBl6…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_87]
+      - link [ref_88] href="#"
+      - generic "large eggplant, rinsed, peeled, cut into cubes medium size Green Squash, rinse, peeled, cut into cubes package Baby Bella Mushrooms, rinsed black pepper salt crushed red pepper garlic powder Italian s…" [ref_89]
+        - generic "•" [ref_90]
+        - generic "•" [ref_91]
+        - generic "•" [ref_92]
+        - generic "•" [ref_93]
+        - generic "•" [ref_94]
+        - generic "•" [ref_95]
+        - generic "•" [ref_96]
+        - generic "•" [ref_97]
+        - generic "•" [ref_98]
+        - generic "•" [ref_99]
+      - list [ref_100]
+        - listitem "1 hour (approximately)" [ref_101]
+          - generic "1 hour (approximately)" [ref_102]
+        - listitem "4 ~ 6 people" [ref_103]
+          - generic "4 ~ 6 people" [ref_104]
+      - img "Crock Pot Girl 🤡" [ref_105]
+      - generic "Crock Pot Girl 🤡" [ref_106]
+      - link [ref_107] href="/us/me/recipes/24851695/bookmark_folders"
+      - form [ref_108]
+        - textbox "_method" [ref_109] type=hidden value="delete" (hidden)
+        - button [ref_110]
+      - form [ref_111]
+        - button [ref_112]
+        - textbox "authenticity_token" [ref_113] type=hidden value="9ZDetQCf7WMNm5o_wPkkVyZdN1B2lm-OnDrvqcPC-S4q0Yfb5FgpcBdBlqDB…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_114]
+      - link [ref_115] href="#"
+      - img "AirFryer Eggplant with Veggies" [ref_116]
+    - listitem "60. Green Eggplant Sambal Save this recipe to come back to it later. green eggplants • shallots • cl…" [ref_117]
+      - heading "60. Green Eggplant Sambal" [ref_118] level=2
+        - link "60. Green Eggplant Sambal" [ref_119] href="/eng/recipes/24804083"
+      - link [ref_120] href="/us/me/recipes/24804083/bookmark_folders"
+      - form [ref_121]
+        - textbox "_method" [ref_122] type=hidden value="delete" (hidden)
+        - button [ref_123]
+      - form [ref_124]
+        - button [ref_125]
+        - textbox "authenticity_token" [ref_126] type=hidden value="Zb453i3R0x0jgz3fTZa6s2JSqmQ9dH0HllMkGYl4tvUgdw69budRPk7X3VfQ…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_127]
+      - link [ref_128] href="#"
+      - generic "green eggplants shallots cloves garlic green bird's eye chillies tomatoes sugar salt mushroom powder" [ref_129]
+        - generic "•" [ref_130]
+        - generic "•" [ref_131]
+        - generic "•" [ref_132]
+        - generic "•" [ref_133]
+        - generic "•" [ref_134]
+        - generic "•" [ref_135]
+        - generic "•" [ref_136]
+      - list [ref_137]
+        - listitem "15 minutes" [ref_138]
+          - generic "15 minutes" [ref_139]
+        - listitem "6 - 8 servings" [ref_140]
+          - generic "6 - 8 servings" [ref_141]
+      - img "nunzdy" [ref_142]
+      - generic "nunzdy" [ref_143]
+      - link [ref_144] href="/us/me/recipes/24804083/bookmark_folders"
+      - form [ref_145]
+        - textbox "_method" [ref_146] type=hidden value="delete" (hidden)
+        - button [ref_147]
+      - form [ref_148]
+        - button [ref_149]
+        - textbox "authenticity_token" [ref_150] type=hidden value="n6ZO_LFpaPRupvrpuPYfcc_gZKAUg2sJH8RIH7bhjLJ8s4DIKY4AA3A8aTon…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_151]
+      - link [ref_152] href="#"
+      - img "60. Green Eggplant Sambal" [ref_153]
+    - listitem "Grilled Vegetables and Chicken Save this recipe to come back to it later. large (sliced into medium …" [ref_154]
+      - heading "Grilled Vegetables and Chicken" [ref_155] level=2
+        - link "Grilled Vegetables and Chicken" [ref_156] href="/eng/recipes/25003102"
+      - link [ref_157] href="/us/me/recipes/25003102/bookmark_folders"
+      - form [ref_158]
+        - textbox "_method" [ref_159] type=hidden value="delete" (hidden)
+        - button [ref_160]
+      - form [ref_161]
+        - button [ref_162]
+        - textbox "authenticity_token" [ref_163] type=hidden value="HTyNcyO0QXDCtAtYY6HHsArGhz7FmzmAp42DsV2Jz8TwaBRcRnHJRXSrUHEZ…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_164]
+      - link [ref_165] href="#"
+      - generic "large (sliced into medium rings) Eggplant (sliced into medium rings) Zucchini large (sliced into medium rings) Potato (whole or halved) Mushrooms Minced garlic (sliced) Butter Olive oil (sliced) Chick…" [ref_166]
+        - generic "•" [ref_167]
+        - generic "•" [ref_168]
+        - generic "•" [ref_169]
+        - generic "•" [ref_170]
+        - generic "•" [ref_171]
+        - generic "•" [ref_172]
+        - generic "•" [ref_173]
+        - generic "•" [ref_174]
+        - generic "•" [ref_175]
+        - generic "•" [ref_176]
+        - generic "•" [ref_177]
+        - generic "•" [ref_178]
+      - list [ref_179]
+        - listitem "45min" [ref_180]
+          - generic "45min" [ref_181]
+        - listitem "3 servings" [ref_182]
+          - generic "3 servings" [ref_183]
+      - img "shadi" [ref_184]
+      - generic "shadi" [ref_185]
+      - link [ref_186] href="/us/me/recipes/25003102/bookmark_folders"
+      - form [ref_187]
+        - textbox "_method" [ref_188] type=hidden value="delete" (hidden)
+        - button [ref_189]
+      - form [ref_190]
+        - button [ref_191]
+        - textbox "authenticity_token" [ref_192] type=hidden value="n3wkDhOLErAq8WC6KifFdxFQIGHbm7XOwTcUvH4mNsr1YW57PUTfMFpho6EB…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_193]
+      - link [ref_194] href="#"
+      - img "Grilled Vegetables and Chicken" [ref_195]
+    - listitem "Teriyaki Eggplant & Mushroom Don Save this recipe to come back to it later. Asian eggplant • shitaki…" [ref_196]
+      - heading "Teriyaki Eggplant & Mushroom Don" [ref_197] level=2
+        - link "Teriyaki Eggplant & Mushroom Don" [ref_198] href="/eng/recipes/17110323"
+      - link [ref_199] href="/us/me/recipes/17110323/bookmark_folders"
+      - form [ref_200]
+        - textbox "_method" [ref_201] type=hidden value="delete" (hidden)
+        - button [ref_202]
+      - form [ref_203]
+        - button [ref_204]
+        - textbox "authenticity_token" [ref_205] type=hidden value="DTygADnz7vftPZ5jahaI2IMzv5W0MoU-EjsS3kgZ4DkALABvBHakLENq6RrU…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_206]
+      - link [ref_207] href="#"
+      - generic "Asian eggplant shitaki mushrooms, sliced, stems attached sweet onion, sliced lengthwise oil sake mirin shoyu or tamari chopped garlic gochugang (Trader Joe's) dark soy sauce maple syrup green onions, …" [ref_208]
+        - generic "•" [ref_209]
+        - generic "•" [ref_210]
+        - generic "•" [ref_211]
+        - generic "•" [ref_212]
+        - generic "•" [ref_213]
+        - generic "•" [ref_214]
+        - generic "•" [ref_215]
+        - generic "•" [ref_216]
+        - generic "•" [ref_217]
+        - generic "•" [ref_218]
+        - generic "•" [ref_219]
+        - generic "•" [ref_220]
+      - list [ref_221]
+        - listitem "45 mins" [ref_222]
+          - generic "45 mins" [ref_223]
+        - listitem "3 servings" [ref_224]
+          - generic "3 servings" [ref_225]
+      - img "2 Cancerians cook, Libra eats" [ref_226]
+      - generic "2 Cancerians cook, Libra eats" [ref_227]
+      - link [ref_228] href="/us/me/recipes/17110323/bookmark_folders"
+      - form [ref_229]
+        - textbox "_method" [ref_230] type=hidden value="delete" (hidden)
+        - button [ref_231]
+      - form [ref_232]
+        - button [ref_233]
+        - textbox "authenticity_token" [ref_234] type=hidden value="GR-XHrf5NO0ycRmJQSfvlXJsmT5Vv1EpCItl5Y81V9s9lEI9QS1KLQcol0sA…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_235]
+      - link [ref_236] href="#"
+      - img "Teriyaki Eggplant & Mushroom Don" [ref_237]
+    - listitem "California Farm Aubergine Eggplant Tenderloin with Poutine Gravy Save this recipe to come back to it…" [ref_238]
+      - heading "California Farm Aubergine Eggplant Tenderloin with Poutine Gravy" [ref_239] level=2
+        - link "California Farm Aubergine Eggplant Tenderloin with Poutine Gravy" [ref_240] href="/eng/recipes/23884411"
+      - link [ref_241] href="/us/me/recipes/23884411/bookmark_folders"
+      - form [ref_242]
+        - textbox "_method" [ref_243] type=hidden value="delete" (hidden)
+        - button [ref_244]
+      - form [ref_245]
+        - button [ref_246]
+        - textbox "authenticity_token" [ref_247] type=hidden value="UCOiHwlRZH6VDCiOlFx6vYOXlywA2nNDecRYROsTg7rfyX5BzmPatuINd6JT…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_248]
+      - link [ref_249] href="#"
+      - generic "Black Beauty aubergines, eggplants, one pound each, cut in horizontal slices, 1/2” thick for center pieces, 3/4” thick for end pieces. Makes sixteen tenderloins large fresh farm eggs, beaten, or use a…" [ref_250]
+        - generic "•" [ref_251]
+        - generic "•" [ref_252]
+        - generic "•" [ref_253]
+        - generic "•" [ref_254]
+        - generic "•" [ref_255]
+        - generic "•" [ref_256]
+        - generic "•" [ref_257]
+        - generic "•" [ref_258]
+        - generic "•" [ref_259]
+        - generic "•" [ref_260]
+        - generic "•" [ref_261]
+        - generic "•" [ref_262]
+      - list [ref_263]
+        - listitem "Soak and prep 1 hour, bake 4 x 20 minutes" [ref_264]
+          - generic "Soak and prep 1 hour, bake 4 x 20 minutes" [ref_265]
+        - listitem "2 people, 16 dinners" [ref_266]
+          - generic "2 people, 16 dinners" [ref_267]
+      - img "Hobby Horseman" [ref_268]
+      - generic "Hobby Horseman" [ref_269]
+      - link [ref_270] href="/us/me/recipes/23884411/bookmark_folders"
+      - form [ref_271]
+        - textbox "_method" [ref_272] type=hidden value="delete" (hidden)
+        - button [ref_273]
+      - form [ref_274]
+        - button [ref_275]
+        - textbox "authenticity_token" [ref_276] type=hidden value="FBePpR_CzaiNf-dA_iXEihCzfqkWUTBsHd3kSWUpORJhF_GHIshOI0YRJuN_…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_277]
+      - link [ref_278] href="#"
+      - img "California Farm Aubergine Eggplant Tenderloin with Poutine Gravy" [ref_279]
+    - listitem "Steamed Tofu with minced pork and eggplant Save this recipe to come back to it later. silken tofu • …" [ref_280]
+      - heading "Steamed Tofu with minced pork and eggplant" [ref_281] level=2
+        - link "Steamed Tofu with minced pork and eggplant" [ref_282] href="/eng/recipes/17191171"
+      - link [ref_283] href="/us/me/recipes/17191171/bookmark_folders"
+      - form [ref_284]
+        - textbox "_method" [ref_285] type=hidden value="delete" (hidden)
+        - button [ref_286]
+      - form [ref_287]
+        - button [ref_288]
+        - textbox "authenticity_token" [ref_289] type=hidden value="weU0DchyEzBDZb4ltewgHD7ASz2YAs5sa9s0HGKyNO8LdPhxtROtB1U6CcFI…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_290]
+      - link [ref_291] href="#"
+      - generic "silken tofu minced pork dried shiitake rehydrated eggplant, sliced minced garlic Chinese cooking wine mirin shoyu sesame oil White pepper" [ref_292]
+        - generic "•" [ref_293]
+        - generic "•" [ref_294]
+        - generic "•" [ref_295]
+        - generic "•" [ref_296]
+        - generic "•" [ref_297]
+        - generic "•" [ref_298]
+        - generic "•" [ref_299]
+        - generic "•" [ref_300]
+        - generic "•" [ref_301]
+      - list [ref_302] (hidden)
+      - img "Gem" [ref_303]
+      - generic "Gem" [ref_304]
+      - link [ref_305] href="/us/me/recipes/17191171/bookmark_folders"
+      - form [ref_306]
+        - textbox "_method" [ref_307] type=hidden value="delete" (hidden)
+        - button [ref_308]
+      - form [ref_309]
+        - button [ref_310]
+        - textbox "authenticity_token" [ref_311] type=hidden value="soIFbFnvUihlQvp-EETQzxz3Zy6_M0UOlNzDn23H8XtE_bBepzAGrgvEII2e…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_312]
+      - link [ref_313] href="#"
+      - img "Steamed Tofu with minced pork and eggplant" [ref_314]
+    - listitem "Easy Homemade Green Curry Save this recipe to come back to it later. Chicken thigh • shimeji mushroo…" [ref_315]
+      - heading "Easy Homemade Green Curry" [ref_316] level=2
+        - link "Easy Homemade Green Curry" [ref_317] href="/eng/recipes/26826552"
+      - link [ref_318] href="/us/me/recipes/26826552/bookmark_folders"
+      - form [ref_319]
+        - textbox "_method" [ref_320] type=hidden value="delete" (hidden)
+        - button [ref_321]
+      - form [ref_322]
+        - button [ref_323]
+        - textbox "authenticity_token" [ref_324] type=hidden value="d0FC4LyS1jU38mVdps0wixujJCYQs4TCI1l6DueqJr2r0MvaYY-HmcFsXouY…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_325]
+      - link [ref_326] href="#"
+      - generic "Chicken thigh shimeji mushrooms Boiled bamboo shoots (in water) Eggplant Red bell pepper Oil (for stir-frying) Green curry paste Water Oil Water Coconut milk Fish sauce (Nam Pla)" [ref_327]
+        - generic "•" [ref_328]
+        - generic "•" [ref_329]
+        - generic "•" [ref_330]
+        - generic "•" [ref_331]
+        - generic "•" [ref_332]
+        - generic "•" [ref_333]
+        - generic "•" [ref_334]
+        - generic "•" [ref_335]
+        - generic "•" [ref_336]
+        - generic "•" [ref_337]
+        - generic "•" [ref_338]
+        - generic "•" [ref_339]
+      - list [ref_340]
+        - listitem "30mins" [ref_341]
+          - generic "30mins" [ref_342]
+        - listitem "Serves 4–5 servings" [ref_343]
+          - generic "Serves 4–5 servings" [ref_344]
+      - img "naokoyyy" [ref_345]
+      - generic "naokoyyy" [ref_346]
+      - link [ref_347] href="/us/me/recipes/26826552/bookmark_folders"
+      - form [ref_348]
+        - textbox "_method" [ref_349] type=hidden value="delete" (hidden)
+        - button [ref_350]
+      - form [ref_351]
+        - button [ref_352]
+        - textbox "authenticity_token" [ref_353] type=hidden value="uake-cI1E67DQLZ34i5WIwvZxiXkI7771ZJxIws979foaJwhgwTHwYnMDoWt…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_354]
+      - link [ref_355] href="#"
+      - img "Easy Homemade Green Curry" [ref_356]
+    - listitem "California Farm Eggplant Schnitzel in Mushroom Sauce Save this recipe to come back to it later. For …" [ref_357]
+      - heading "California Farm Eggplant Schnitzel in Mushroom Sauce" [ref_358] level=2
+        - link "California Farm Eggplant Schnitzel in Mushroom Sauce" [ref_359] href="/eng/recipes/16386130"
+      - link [ref_360] href="/us/me/recipes/16386130/bookmark_folders"
+      - form [ref_361]
+        - textbox "_method" [ref_362] type=hidden value="delete" (hidden)
+        - button [ref_363]
+      - form [ref_364]
+        - button [ref_365]
+        - textbox "authenticity_token" [ref_366] type=hidden value="z9CLrgGTgBio0PzwQ60ISNIc_QU4BpZfngRxs33MvPScDksokm6sRoLCTBO4…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_367]
+      - link [ref_368] href="#"
+      - generic "For the marinade: balsamic vinegar, 4 Tbs greek yoghurt For the breaded eggplant schnitzels: purple peeled eggplant slices, 1/4 inch thick all purpose flour panko breadcrumbs sesame seeds parmesan che…" [ref_369]
+        - generic "•" [ref_370]
+        - generic "•" [ref_371]
+        - generic "•" [ref_372]
+        - generic "•" [ref_373]
+        - generic "•" [ref_374]
+        - generic "•" [ref_375]
+        - generic "•" [ref_376]
+        - generic "•" [ref_377]
+        - generic "•" [ref_378]
+        - generic "•" [ref_379]
+        - generic "•" [ref_380]
+        - generic "•" [ref_381]
+      - list [ref_382]
+        - listitem "1 hour marinade, 10 minute fry" [ref_383]
+          - generic "1 hour marinade, 10 minute fry" [ref_384]
+        - listitem "2 people" [ref_385]
+          - generic "2 people" [ref_386]
+      - img "Hobby Horseman" [ref_387]
+      - generic "Hobby Horseman" [ref_388]
+      - link [ref_389] href="/us/me/recipes/16386130/bookmark_folders"
+      - form [ref_390]
+        - textbox "_method" [ref_391] type=hidden value="delete" (hidden)
+        - button [ref_392]
+      - form [ref_393]
+        - button [ref_394]
+        - textbox "authenticity_token" [ref_395] type=hidden value="bCs2YYltFnyGe0QXZwfWNRzEcU-Y5YMZ1qDcEIx60mxg8fkbMmVn7k71srBE…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_396]
+      - link [ref_397] href="#"
+      - img "California Farm Eggplant Schnitzel in Mushroom Sauce" [ref_398]
+    - listitem "California Farm Cast Iron Ratatouille Stew Save this recipe to come back to it later. 1 Review 1 1/2…" [ref_399]
+      - heading "California Farm Cast Iron Ratatouille Stew" [ref_400] level=2
+        - link "California Farm Cast Iron Ratatouille Stew" [ref_401] href="/eng/recipes/16873249"
+      - link [ref_402] href="/us/me/recipes/16873249/bookmark_folders"
+      - form [ref_403]
+        - textbox "_method" [ref_404] type=hidden value="delete" (hidden)
+        - button [ref_405]
+      - form [ref_406]
+        - button [ref_407]
+        - textbox "authenticity_token" [ref_408] type=hidden value="rN_tYPIwfZ4j1Oueekq7U5B1djsHro1m9hht1b52zgtrfsVNMp8e0Zg8oz_2…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_409]
+      - link [ref_410] href="#"
+      - img "Sean Strydom's cooksnap of when they made California Farm Cast Iron Ratatouille Stew." [ref_411]
+      - generic "Review" [ref_412]
+        - generic "1" [ref_413]
+      - list [ref_414]
+        - listitem "1 1/2 hours" [ref_415]
+          - generic "1 1/2 hours" [ref_416]
+        - listitem "2 people" [ref_417]
+          - generic "2 people" [ref_418]
+      - img "Hobby Horseman" [ref_419]
+      - generic "Hobby Horseman" [ref_420]
+      - link [ref_421] href="/us/me/recipes/16873249/bookmark_folders"
+      - form [ref_422]
+        - textbox "_method" [ref_423] type=hidden value="delete" (hidden)
+        - button [ref_424]
+      - form [ref_425]
+        - button [ref_426]
+        - textbox "authenticity_token" [ref_427] type=hidden value="bAKHppQURmF5yRuwMeu46vqb4CoQxWpiFJEB_-8ViecXU5wuVMWMPKm-gi_a…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_428]
+      - link [ref_429] href="#"
+      - img "California Farm Cast Iron Ratatouille Stew" [ref_430]
+    - listitem "California Farm Veg Eggplant Cheese Burger Save this recipe to come back to it later. To make two ch…" [ref_431]
+      - heading "California Farm Veg Eggplant Cheese Burger" [ref_432] level=2
+        - link "California Farm Veg Eggplant Cheese Burger" [ref_433] href="/eng/recipes/16386002"
+      - link [ref_434] href="/us/me/recipes/16386002/bookmark_folders"
+      - form [ref_435]
+        - textbox "_method" [ref_436] type=hidden value="delete" (hidden)
+        - button [ref_437]
+      - form [ref_438]
+        - button [ref_439]
+        - textbox "authenticity_token" [ref_440] type=hidden value="F8XePCc6XFUnFl6uJVzdEJXBwK2m-wZJzPgMiDeXYwnvP-d-o38JLyIuJDNK…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_441]
+      - link [ref_442] href="#"
+      - generic "To make two cheese burgers: square slices Cheddar cheese peeled large purple eggplant, 1/4 inch thick (6 mm) fresh large heirloom tomato, 1/4 inch thick (6 mm) mild large onion, 1/8th inch thick (3 mm…" [ref_443]
+        - generic "•" [ref_444]
+        - generic "•" [ref_445]
+        - generic "•" [ref_446]
+        - generic "•" [ref_447]
+        - generic "•" [ref_448]
+        - generic "•" [ref_449]
+        - generic "•" [ref_450]
+        - generic "•" [ref_451]
+        - generic "•" [ref_452]
+        - generic "•" [ref_453]
+      - list [ref_454]
+        - listitem "Sautee 20 minutes, low broil 10 minutes" [ref_455]
+          - generic "Sautee 20 minutes, low broil 10 minutes" [ref_456]
+        - listitem "2 people, 2 burgers" [ref_457]
+          - generic "2 people, 2 burgers" [ref_458]
+      - img "Hobby Horseman" [ref_459]
+      - generic "Hobby Horseman" [ref_460]
+      - link [ref_461] href="/us/me/recipes/16386002/bookmark_folders"
+      - form [ref_462]
+        - textbox "_method" [ref_463] type=hidden value="delete" (hidden)
+        - button [ref_464]
+      - form [ref_465]
+        - button [ref_466]
+        - textbox "authenticity_token" [ref_467] type=hidden value="tKDxyfCIGVg2zshHG6eBqW_k1juyer9BSbA0XudJZk1OfZAu2Rm63HOF0R8F…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_468]
+      - link [ref_469] href="#"
+      - img "California Farm Veg Eggplant Cheese Burger" [ref_470]
+    - listitem "California Farm Vegan Sauerbraten Eggplant Dinner Save this recipe to come back to it later. fresh e…" [ref_471]
+      - heading "California Farm Vegan Sauerbraten Eggplant Dinner" [ref_472] level=2
+        - link "California Farm Vegan Sauerbraten Eggplant Dinner" [ref_473] href="/eng/recipes/16306657"
+      - link [ref_474] href="/us/me/recipes/16306657/bookmark_folders"
+      - form [ref_475]
+        - textbox "_method" [ref_476] type=hidden value="delete" (hidden)
+        - button [ref_477]
+      - form [ref_478]
+        - button [ref_479]
+        - textbox "authenticity_token" [ref_480] type=hidden value="_dzljsVQH6qNYgu5M2pBwa0tQ9xW5s9cE2meJhow4Qeo3Q5mxpiGn4UqOcG3…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_481]
+      - link [ref_482] href="#"
+      - generic "fresh egg plants, peeled, 4 slices per person, 1/2” thick Olive oil spray Marinade: seasalt Whole tamarind Peel of 1 lemon cup unfiltered apple cider vinegar cup sugar apple syrup Water to cover the e…" [ref_483]
+        - generic "•" [ref_484]
+        - generic "•" [ref_485]
+        - generic "•" [ref_486]
+        - generic "•" [ref_487]
+        - generic "•" [ref_488]
+        - generic "•" [ref_489]
+        - generic "•" [ref_490]
+        - generic "•" [ref_491]
+        - generic "•" [ref_492]
+        - generic "•" [ref_493]
+        - generic "•" [ref_494]
+        - generic "•" [ref_495]
+      - list [ref_496]
+        - listitem "1 hour marinade, 20 minute cook" [ref_497]
+          - generic "1 hour marinade, 20 minute cook" [ref_498]
+        - listitem "4 people, 1/2 pound eggplant each" [ref_499]
+          - generic "4 people, 1/2 pound eggplant each" [ref_500]
+      - img "Hobby Horseman" [ref_501]
+      - generic "Hobby Horseman" [ref_502]
+      - link [ref_503] href="/us/me/recipes/16306657/bookmark_folders"
+      - form [ref_504]
+        - textbox "_method" [ref_505] type=hidden value="delete" (hidden)
+        - button [ref_506]
+      - form [ref_507]
+        - button [ref_508]
+        - textbox "authenticity_token" [ref_509] type=hidden value="Rq99eJfgMCAntsQq7xzxQczP0VOSFhX9bgudoWiMOwewWXxc7n3azcoeENFd…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_510]
+      - link [ref_511] href="#"
+      - img "California Farm Vegan Sauerbraten Eggplant Dinner" [ref_512]
+    - listitem "California Farm Fresh Baby Vegetables Save this recipe to come back to it later. vegetable groups: •…" [ref_513]
+      - heading "California Farm Fresh Baby Vegetables" [ref_514] level=2
+        - link "California Farm Fresh Baby Vegetables" [ref_515] href="/eng/recipes/24973479"
+      - link [ref_516] href="/us/me/recipes/24973479/bookmark_folders"
+      - form [ref_517]
+        - textbox "_method" [ref_518] type=hidden value="delete" (hidden)
+        - button [ref_519]
+      - form [ref_520]
+        - button [ref_521]
+        - textbox "authenticity_token" [ref_522] type=hidden value="k36NjTjv0CYfzNhov69sgxfZE8eCSCB9LHajKpJJkWM5V4WL9bcpfVyiZjmk…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_523]
+      - link [ref_524] href="#"
+      - generic "vegetable groups: I leafy greens: dark green vegetables, kale, spinach, arugula,collard greens, lettuce II root vegetables: sweet potato mash, carrot purée,radishes, turnips, parsnips, sweet potatoes,…" [ref_525]
+        - generic "•" [ref_526]
+        - generic "•" [ref_527]
+        - generic "•" [ref_528]
+        - generic "•" [ref_529]
+        - generic "•" [ref_530]
+        - generic "•" [ref_531]
+        - generic "•" [ref_532]
+        - generic "•" [ref_533]
+        - generic "•" [ref_534]
+        - generic "•" [ref_535]
+        - generic "•" [ref_536]
+        - generic "•" [ref_537]
+      - list [ref_538]
+        - listitem "Various" [ref_539]
+          - generic "Various" [ref_540]
+        - listitem "1 baby 4 to 12 months" [ref_541]
+          - generic "1 baby 4 to 12 months" [ref_542]
+      - img "Hobby Horseman" [ref_543]
+      - generic "Hobby Horseman" [ref_544]
+      - link [ref_545] href="/us/me/recipes/24973479/bookmark_folders"
+      - form [ref_546]
+        - textbox "_method" [ref_547] type=hidden value="delete" (hidden)
+        - button [ref_548]
+      - form [ref_549]
+        - button [ref_550]
+        - textbox "authenticity_token" [ref_551] type=hidden value="pgRC8CSwGUJxEcuViMzo7jFg1LtMcflKR4n8gOhPd5hMsIkecRuvmyN-jOMD…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_552]
+      - link [ref_553] href="#"
+      - img "California Farm Fresh Baby Vegetables" [ref_554]
+    - listitem "Japanese and Korean style snack pizza Save this recipe to come back to it later. gyoza (Dumpling) sk…" [ref_555]
+      - heading "Japanese and Korean style snack pizza" [ref_556] level=2
+        - link "Japanese and Korean style snack pizza" [ref_557] href="/eng/recipes/24750381"
+      - link [ref_558] href="/us/me/recipes/24750381/bookmark_folders"
+      - form [ref_559]
+        - textbox "_method" [ref_560] type=hidden value="delete" (hidden)
+        - button [ref_561]
+      - form [ref_562]
+        - button [ref_563]
+        - textbox "authenticity_token" [ref_564] type=hidden value="88miNxxWgQiBnkccttZzK9bOt8ys4oCDCRAehfEG5yedKNfpQoCT32e6nUkX…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_565]
+      - link [ref_566] href="#"
+      - generic "gyoza (Dumpling) skins Shredded Mozzarella Cheese tomato paste Miso Wasabi as you like chopped white onion shiitake mushrooms shiso leaves pickled eggplants tomato paste gochujang doubanjiang (Chinese…" [ref_567]
+        - generic "•" [ref_568]
+        - generic "•" [ref_569]
+        - generic "•" [ref_570]
+        - generic "•" [ref_571]
+        - generic "•" [ref_572]
+        - generic "•" [ref_573]
+        - generic "•" [ref_574]
+        - generic "•" [ref_575]
+        - generic "•" [ref_576]
+        - generic "•" [ref_577]
+        - generic "•" [ref_578]
+        - generic "•" [ref_579]
+      - list [ref_580] (hidden)
+      - img "マイケルの料理" [ref_581]
+      - generic "マイケルの料理" [ref_582]
+      - link [ref_583] href="/us/me/recipes/24750381/bookmark_folders"
+      - form [ref_584]
+        - textbox "_method" [ref_585] type=hidden value="delete" (hidden)
+        - button [ref_586]
+      - form [ref_587]
+        - button [ref_588]
+        - textbox "authenticity_token" [ref_589] type=hidden value="1LQeBAipipEUQvw9IB1X7NotRzcYNqSWtzxiQjeihlnh3rl955OTWuq_KdCJ…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_590]
+      - link [ref_591] href="#"
+      - img "Japanese and Korean style snack pizza" [ref_592]
+    - listitem "Eggplant Garlic Sauce Save this recipe to come back to it later. light soy sauce • dark soy sauce • …" [ref_593]
+      - heading "Eggplant Garlic Sauce" [ref_594] level=2
+        - link "Eggplant Garlic Sauce" [ref_595] href="/eng/recipes/15661004"
+      - link [ref_596] href="/us/me/recipes/15661004/bookmark_folders"
+      - form [ref_597]
+        - textbox "_method" [ref_598] type=hidden value="delete" (hidden)
+        - button [ref_599]
+      - form [ref_600]
+        - button [ref_601]
+        - textbox "authenticity_token" [ref_602] type=hidden value="5uC0AzwmaifVJxVHjH0J6A2dWkSwhG_gXxuPxFReCdo6e9jIl6NzjgqL5q1a…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_603]
+      - link [ref_604] href="#"
+      - generic "light soy sauce dark soy sauce oyster sauce vinegar brown/white sugar (Optional) 0.5 table spoon bean sauce cornstarch water Eggplants Garlic, Ginger, Chilli Bell pepper Mushroom" [ref_605]
+        - generic "•" [ref_606]
+        - generic "•" [ref_607]
+        - generic "•" [ref_608]
+        - generic "•" [ref_609]
+        - generic "•" [ref_610]
+        - generic "•" [ref_611]
+        - generic "•" [ref_612]
+        - generic "•" [ref_613]
+        - generic "•" [ref_614]
+        - generic "•" [ref_615]
+        - generic "•" [ref_616]
+      - list [ref_617]
+        - listitem "45 mins" [ref_618]
+          - generic "45 mins" [ref_619]
+      - img "PoWo" [ref_620]
+      - generic "PoWo" [ref_621]
+      - link [ref_622] href="/us/me/recipes/15661004/bookmark_folders"
+      - form [ref_623]
+        - textbox "_method" [ref_624] type=hidden value="delete" (hidden)
+        - button [ref_625]
+      - form [ref_626]
+        - button [ref_627]
+        - textbox "authenticity_token" [ref_628] type=hidden value="NXXW8EQ7zhtoq5BBvIiAccIjdo4LdXxIkZ2OUi2nnDuVp7zf1ZqNjTwyjt65…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_629]
+      - link [ref_630] href="#"
+      - img "Eggplant Garlic Sauce" [ref_631]
+    - listitem "Eggplant with Balado sambal Save this recipe to come back to it later. Eggplant • Chili • Bird's eye…" [ref_632]
+      - heading "Eggplant with Balado sambal" [ref_633] level=2
+        - link "Eggplant with Balado sambal" [ref_634] href="/eng/recipes/15459108"
+      - link [ref_635] href="/us/me/recipes/15459108/bookmark_folders"
+      - form [ref_636]
+        - textbox "_method" [ref_637] type=hidden value="delete" (hidden)
+        - button [ref_638]
+      - form [ref_639]
+        - button [ref_640]
+        - textbox "authenticity_token" [ref_641] type=hidden value="NhVtWleZ0SgGVcZhxZCoDnd7w-sUA1uB4og7mjrxv0YEKODNu7y2hTvy5Y4N…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_642]
+      - link [ref_643] href="#"
+      - generic "Eggplant Chili Bird's eye chili Shallots Garlic Salt Pepper Sugar Mushroom powder Keffir lime leaves 4pcs Tomato" [ref_644]
+        - generic "•" [ref_645]
+        - generic "•" [ref_646]
+        - generic "•" [ref_647]
+        - generic "•" [ref_648]
+        - generic "•" [ref_649]
+        - generic "•" [ref_650]
+        - generic "•" [ref_651]
+        - generic "•" [ref_652]
+        - generic "•" [ref_653]
+        - generic "•" [ref_654]
+      - list [ref_655]
+        - listitem "45 minutes" [ref_656]
+          - generic "45 minutes" [ref_657]
+        - listitem "3 people" [ref_658]
+          - generic "3 people" [ref_659]
+      - img "Woman Who Bakes" [ref_660]
+      - generic "Woman Who Bakes" [ref_661]
+      - link [ref_662] href="/us/me/recipes/15459108/bookmark_folders"
+      - form [ref_663]
+        - textbox "_method" [ref_664] type=hidden value="delete" (hidden)
+        - button [ref_665]
+      - form [ref_666]
+        - button [ref_667]
+        - textbox "authenticity_token" [ref_668] type=hidden value="QzS5ojxtuwj8ko6kiia3TxaaCZfoMJi1cI58mDgrHppeRUW6Lviy9pIGtOSV…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_669]
+      - link [ref_670] href="#"
+      - img "Eggplant with Balado sambal" [ref_671]
+    - listitem "Delicious Caponata with Shiitake Powder Save this recipe to come back to it later. eggplants (280 gr…" [ref_672]
+      - heading "Delicious Caponata with Shiitake Powder" [ref_673] level=2
+        - link "Delicious Caponata with Shiitake Powder" [ref_674] href="/eng/recipes/13550121"
+      - link [ref_675] href="/us/me/recipes/13550121/bookmark_folders"
+      - form [ref_676]
+        - textbox "_method" [ref_677] type=hidden value="delete" (hidden)
+        - button [ref_678]
+      - form [ref_679]
+        - button [ref_680]
+        - textbox "authenticity_token" [ref_681] type=hidden value="M3LdOFKzSoBsI9PyonsXeWdJg0faGmCXRZGgNcoaz5lun5uu3KJwFD7xPCI6…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_682]
+      - link [ref_683] href="#"
+      - generic "eggplants (280 grams) onion (100 grams) yellow bell pepper (150 grams) celery (50 grams) shishito peppers (40 grams) garlic (minced) olive oil tomatoes (whole) capers green olives pine nuts raisins (r…" [ref_684]
+        - generic "•" [ref_685]
+        - generic "•" [ref_686]
+        - generic "•" [ref_687]
+        - generic "•" [ref_688]
+        - generic "•" [ref_689]
+        - generic "•" [ref_690]
+        - generic "•" [ref_691]
+        - generic "•" [ref_692]
+        - generic "•" [ref_693]
+        - generic "•" [ref_694]
+        - generic "•" [ref_695]
+        - generic "•" [ref_696]
+      - list [ref_697]
+        - listitem "50 mins" [ref_698]
+          - generic "50 mins" [ref_699]
+        - listitem "4 people" [ref_700]
+          - generic "4 people" [ref_701]
+      - img "Tony Sugimoto" [ref_702]
+      - generic "Tony Sugimoto" [ref_703]
+      - link [ref_704] href="/us/me/recipes/13550121/bookmark_folders"
+      - form [ref_705]
+        - textbox "_method" [ref_706] type=hidden value="delete" (hidden)
+        - button [ref_707]
+      - form [ref_708]
+        - button [ref_709]
+        - textbox "authenticity_token" [ref_710] type=hidden value="BommW4GIl68lfBS6z5-unRY2zDF8mNHYzFnKZ43AuCg4EU4DjlWcaxU7m17q…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_711]
+      - link [ref_712] href="#"
+      - img "Delicious Caponata with Shiitake Powder" [ref_713]
+    - listitem "Eggplant and tomato stew with Shiitake powder Save this recipe to come back to it later. bacon • egg…" [ref_714]
+      - heading "Eggplant and tomato stew with Shiitake powder" [ref_715] level=2
+        - link "Eggplant and tomato stew with Shiitake powder" [ref_716] href="/eng/recipes/13437828"
+      - link [ref_717] href="/us/me/recipes/13437828/bookmark_folders"
+      - form [ref_718]
+        - textbox "_method" [ref_719] type=hidden value="delete" (hidden)
+        - button [ref_720]
+      - form [ref_721]
+        - button [ref_722]
+        - textbox "authenticity_token" [ref_723] type=hidden value="pLPg3MSnm6xFgfP8wqZnG8fytbgcC909YDbSjhUSrN493-tL9DJKM9TiWdSV…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_724]
+      - link [ref_725] href="#"
+      - generic "bacon eggplants diced tomatoes garlic olive oil butter salt and pepper sugar ● 1 tsp miso ● A pinch of dried oregano ● A pinch of dried basil ● 1 bouillon cube" [ref_726]
+        - generic "•" [ref_727]
+        - generic "•" [ref_728]
+        - generic "•" [ref_729]
+        - generic "•" [ref_730]
+        - generic "•" [ref_731]
+        - generic "•" [ref_732]
+        - generic "•" [ref_733]
+        - generic "•" [ref_734]
+        - generic "•" [ref_735]
+        - generic "•" [ref_736]
+        - generic "•" [ref_737]
+        - generic "•" [ref_738]
+      - list [ref_739]
+        - listitem "30-40 min." [ref_740]
+          - generic "30-40 min." [ref_741]
+        - listitem "2 people" [ref_742]
+          - generic "2 people" [ref_743]
+      - img "Tony Sugimoto" [ref_744]
+      - generic "Tony Sugimoto" [ref_745]
+      - link [ref_746] href="/us/me/recipes/13437828/bookmark_folders"
+      - form [ref_747]
+        - textbox "_method" [ref_748] type=hidden value="delete" (hidden)
+        - button [ref_749]
+      - form [ref_750]
+        - button [ref_751]
+        - textbox "authenticity_token" [ref_752] type=hidden value="0HLSoMbiYHWpiJmGx72epm-4OJVt7yGJmzFBo33rvivo3ZOgrgs4p30ifE2v…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_753]
+      - link [ref_754] href="#"
+      - img "Eggplant and tomato stew with Shiitake powder" [ref_755]
+    - listitem "Oven-Roasted Masala Mix Veg Save this recipe to come back to it later. 1 Review 10mins prep + 35 min…" [ref_756]
+      - heading "Oven-Roasted Masala Mix Veg" [ref_757] level=2
+        - link "Oven-Roasted Masala Mix Veg" [ref_758] href="/eng/recipes/24252039"
+      - link [ref_759] href="/us/me/recipes/24252039/bookmark_folders"
+      - form [ref_760]
+        - textbox "_method" [ref_761] type=hidden value="delete" (hidden)
+        - button [ref_762]
+      - form [ref_763]
+        - button [ref_764]
+        - textbox "authenticity_token" [ref_765] type=hidden value="HFJ_EWd51GORVIlmuGit9plcpdpGa2Mf3ZnfiSVljJBH9ZHp_WGmKDhKzSQu…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_766]
+      - link [ref_767] href="#"
+      - img "Excinabris's cooksnap of when they made Oven-Roasted Masala Mix Veg." [ref_768]
+      - generic "Review" [ref_769]
+        - generic "1" [ref_770]
+      - list [ref_771]
+        - listitem "10mins prep + 35 mins bake" [ref_772]
+          - generic "10mins prep + 35 mins bake" [ref_773]
+      - img "Sammy_veg" [ref_774]
+      - generic "Sammy_veg" [ref_775]
+      - link [ref_776] href="/us/me/recipes/24252039/bookmark_folders"
+      - form [ref_777]
+        - textbox "_method" [ref_778] type=hidden value="delete" (hidden)
+        - button [ref_779]
+      - form [ref_780]
+        - button [ref_781]
+        - textbox "authenticity_token" [ref_782] type=hidden value="Eu9_xHm39yBSOFmowSWjEJKwxamvOe1Qe1RWaIE_1FtODvD5Kk_jsvMe4PAm…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_783]
+      - link [ref_784] href="#"
+      - img "Oven-Roasted Masala Mix Veg" [ref_785]
+    - listitem "Aubergine and Mushroom Balls Save this recipe to come back to it later. aubergine (150 g) • sandwich…" [ref_786]
+      - heading "Aubergine and Mushroom Balls" [ref_787] level=2
+        - link "Aubergine and Mushroom Balls" [ref_788] href="/eng/recipes/11028006"
+      - link [ref_789] href="/us/me/recipes/11028006/bookmark_folders"
+      - form [ref_790]
+        - textbox "_method" [ref_791] type=hidden value="delete" (hidden)
+        - button [ref_792]
+      - form [ref_793]
+        - button [ref_794]
+        - textbox "authenticity_token" [ref_795] type=hidden value="2mcaf0qDnhCdhQNPtjas9_fyXyLFBGwiYlmXX3SKYFwDS2TFELwC94f1-zV1…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_796]
+      - link [ref_797] href="#"
+      - generic "aubergine (150 g) sandwich bread button mushrooms garlic egg grated cheddar cheese margarine bread flour bread crumbs all purpose flour salt" [ref_798]
+        - generic "•" [ref_799]
+        - generic "•" [ref_800]
+        - generic "•" [ref_801]
+        - generic "•" [ref_802]
+        - generic "•" [ref_803]
+        - generic "•" [ref_804]
+        - generic "•" [ref_805]
+        - generic "•" [ref_806]
+        - generic "•" [ref_807]
+        - generic "•" [ref_808]
+      - list [ref_809]
+        - listitem "30 minutes" [ref_810]
+          - generic "30 minutes" [ref_811]
+        - listitem "2 servings" [ref_812]
+          - generic "2 servings" [ref_813]
+      - img "Rin's Kitchen" [ref_814]
+      - generic "Rin's Kitchen" [ref_815]
+      - link [ref_816] href="/us/me/recipes/11028006/bookmark_folders"
+      - form [ref_817]
+        - textbox "_method" [ref_818] type=hidden value="delete" (hidden)
+        - button [ref_819]
+      - form [ref_820]
+        - button [ref_821]
+        - textbox "authenticity_token" [ref_822] type=hidden value="Pbco_qvHxHqG4AzfAZbugnkdqB0tGqs8LG6rw0SVu-_-c0t81272gvPIcPKQ…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_823]
+      - link [ref_824] href="#"
+      - img "Aubergine and Mushroom Balls" [ref_825]
+    - listitem "Eggplant Lasagna Save this recipe to come back to it later. ground Turkey • Chinese eggplant • garli…" [ref_826]
+      - heading "Eggplant Lasagna" [ref_827] level=2
+        - link "Eggplant Lasagna" [ref_828] href="/eng/recipes/12585418"
+      - link [ref_829] href="/us/me/recipes/12585418/bookmark_folders"
+      - form [ref_830]
+        - textbox "_method" [ref_831] type=hidden value="delete" (hidden)
+        - button [ref_832]
+      - form [ref_833]
+        - button [ref_834]
+        - textbox "authenticity_token" [ref_835] type=hidden value="qkROj9XgA9nHXuF054dKP7XxgtIEOEA75bH4z4gNsYW-SjG42q7h8QzU_-X9…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_836]
+      - link [ref_837] href="#"
+      - generic "ground Turkey Chinese eggplant garlic of onion red pepper of green pepper Pitch of oregano Sal pepper mozzarella cheese small mushrooms plum tomatoes Tomato paste" [ref_838]
+        - generic "•" [ref_839]
+        - generic "•" [ref_840]
+        - generic "•" [ref_841]
+        - generic "•" [ref_842]
+        - generic "•" [ref_843]
+        - generic "•" [ref_844]
+        - generic "•" [ref_845]
+        - generic "•" [ref_846]
+        - generic "•" [ref_847]
+        - generic "•" [ref_848]
+        - generic "•" [ref_849]
+      - list [ref_850]
+        - listitem "2 servings" [ref_851]
+          - generic "2 servings" [ref_852]
+      - img "maybelline" [ref_853]
+      - generic "maybelline" [ref_854]
+      - link [ref_855] href="/us/me/recipes/12585418/bookmark_folders"
+      - form [ref_856]
+        - textbox "_method" [ref_857] type=hidden value="delete" (hidden)
+        - button [ref_858]
+      - form [ref_859]
+        - button [ref_860]
+        - textbox "authenticity_token" [ref_861] type=hidden value="b_k_KlDmK5D-jGriInTrIhnxP0-RwQOHN2KmplnQc24t2voDvm4IuGIS8SYC…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_862]
+      - link [ref_863] href="#"
+      - img "Eggplant Lasagna" [ref_864]
+    - listitem "Stuffed Eggplant With Parmesan Cheese- Keto Save this recipe to come back to it later. 1 Review 30-4…" [ref_865]
+      - heading "Stuffed Eggplant With Parmesan Cheese- Keto" [ref_866] level=2
+        - link "Stuffed Eggplant With Parmesan Cheese- Keto" [ref_867] href="/eng/recipes/11615858"
+      - link [ref_868] href="/us/me/recipes/11615858/bookmark_folders"
+      - form [ref_869]
+        - textbox "_method" [ref_870] type=hidden value="delete" (hidden)
+        - button [ref_871]
+      - form [ref_872]
+        - button [ref_873]
+        - textbox "authenticity_token" [ref_874] type=hidden value="NS0Kie5r-DP8dF3MomYWycTzSxprVcZ5GTji4vy5WajX3xAaMwbPUh-8-pf6…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_875]
+      - link [ref_876] href="#"
+      - img "greg061569's cooksnap of when they made Stuffed Eggplant With Parmesan Cheese- Keto." [ref_877]
+      - generic "Review" [ref_878]
+        - generic "1" [ref_879]
+      - list [ref_880]
+        - listitem "30-40 minutes" [ref_881]
+          - generic "30-40 minutes" [ref_882]
+        - listitem "2 servings" [ref_883]
+          - generic "2 servings" [ref_884]
+      - img "Sue" [ref_885]
+      - generic "Sue" [ref_886]
+      - link [ref_887] href="/us/me/recipes/11615858/bookmark_folders"
+      - form [ref_888]
+        - textbox "_method" [ref_889] type=hidden value="delete" (hidden)
+        - button [ref_890]
+      - form [ref_891]
+        - button [ref_892]
+        - textbox "authenticity_token" [ref_893] type=hidden value="8Trx_3imRHxzAlSrZk07VJGGo9krh77oLUykDTbdqKJMOIyjbDCuovxmZ8rD…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_894]
+      - link [ref_895] href="#"
+      - img "Stuffed Eggplant With Parmesan Cheese- Keto" [ref_896]
+    - listitem "Keto Friendly Stuffed Eggplant Save this recipe to come back to it later. 1 Review small eggplant • …" [ref_897]
+      - heading "Keto Friendly Stuffed Eggplant" [ref_898] level=2
+        - link "Keto Friendly Stuffed Eggplant" [ref_899] href="/eng/recipes/11523297"
+      - link [ref_900] href="/us/me/recipes/11523297/bookmark_folders"
+      - form [ref_901]
+        - textbox "_method" [ref_902] type=hidden value="delete" (hidden)
+        - button [ref_903]
+      - form [ref_904]
+        - button [ref_905]
+        - textbox "authenticity_token" [ref_906] type=hidden value="AkCBa9WuNYNCGiYMyqKslEWX2RUd216lgdqPG21CnqN0_6en2THmAq-ASqdz…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_907]
+      - link [ref_908] href="#"
+      - img "Elly's cooksnap of when they made Keto Friendly Stuffed Eggplant." [ref_909]
+      - generic "Review" [ref_910]
+        - generic "1" [ref_911]
+      - generic "small eggplant bell pepper large onion/ minced mushrooms zucchini diced tomatoes grated mozzarella cheese grated Parmesan cheese salt and pepper fresh basil if you garnish" [ref_912]
+        - generic "•" [ref_913]
+        - generic "•" [ref_914]
+        - generic "•" [ref_915]
+        - generic "•" [ref_916]
+        - generic "•" [ref_917]
+        - generic "•" [ref_918]
+        - generic "•" [ref_919]
+        - generic "•" [ref_920]
+        - generic "•" [ref_921]
+      - list [ref_922] (hidden)
+      - img "Rae" [ref_923]
+      - generic "Rae" [ref_924]
+      - link [ref_925] href="/us/me/recipes/11523297/bookmark_folders"
+      - form [ref_926]
+        - textbox "_method" [ref_927] type=hidden value="delete" (hidden)
+        - button [ref_928]
+      - form [ref_929]
+        - button [ref_930]
+        - textbox "authenticity_token" [ref_931] type=hidden value="4W6GAm4NcoMGlf-MXuC6MIxihGbo-OxU_gVE_4lmD9XTCGHNG91gx0JooXsk…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_932]
+      - link [ref_933] href="#"
+      - img "Keto Friendly Stuffed Eggplant" [ref_934]
+    - listitem "Spicy Eggplant (Terong Balado) *Vegan Save this recipe to come back to it later. eggplant • long red…" [ref_935]
+      - heading "Spicy Eggplant (Terong Balado) *Vegan" [ref_936] level=2
+        - link "Spicy Eggplant (Terong Balado) *Vegan" [ref_937] href="/eng/recipes/11320313"
+      - link [ref_938] href="/us/me/recipes/11320313/bookmark_folders"
+      - form [ref_939]
+        - textbox "_method" [ref_940] type=hidden value="delete" (hidden)
+        - button [ref_941]
+      - form [ref_942]
+        - button [ref_943]
+        - textbox "authenticity_token" [ref_944] type=hidden value="Q_e9dMC3gzEX9oS2xkX_aCSyiXuldGqyLeMPIcqgYsc9tuNiAbJnCfcwGfxN…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_945]
+      - link [ref_946] href="#"
+      - generic "eggplant long red chilies red onion or 10 shallots garlic cloves tomatoes salt pepper sugar beef/chicken/mushroom stock (optional) cooking oil" [ref_947]
+        - generic "•" [ref_948]
+        - generic "•" [ref_949]
+        - generic "•" [ref_950]
+        - generic "•" [ref_951]
+        - generic "•" [ref_952]
+        - generic "•" [ref_953]
+        - generic "•" [ref_954]
+        - generic "•" [ref_955]
+        - generic "•" [ref_956]
+      - list [ref_957] (hidden)
+      - img "Aini" [ref_958]
+      - generic "Aini" [ref_959]
+      - link [ref_960] href="/us/me/recipes/11320313/bookmark_folders"
+      - form [ref_961]
+        - textbox "_method" [ref_962] type=hidden value="delete" (hidden)
+        - button [ref_963]
+      - form [ref_964]
+        - button [ref_965]
+        - textbox "authenticity_token" [ref_966] type=hidden value="xnmMN4fvwZVWYgdOYcsCc5z8DKWUx4TUL5tqbnTZfLyxYxkuYvvmDn3Tcd47…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_967]
+      - link [ref_968] href="#"
+      - img "Spicy Eggplant (Terong Balado) *Vegan" [ref_969]
+    - listitem "Keto Friendly Eggplants with spicy chickpeas Save this recipe to come back to it later. onion choppe…" [ref_970]
+      - heading "Keto Friendly Eggplants with spicy chickpeas" [ref_971] level=2
+        - link "Keto Friendly Eggplants with spicy chickpeas" [ref_972] href="/eng/recipes/11093243"
+      - link [ref_973] href="/us/me/recipes/11093243/bookmark_folders"
+      - form [ref_974]
+        - textbox "_method" [ref_975] type=hidden value="delete" (hidden)
+        - button [ref_976]
+      - form [ref_977]
+        - button [ref_978]
+        - textbox "authenticity_token" [ref_979] type=hidden value="6n5R-tJpwa52ytuWzPMSO3CV01RY7NeFuVknyqR60udIoIiLY3fuM3EwzhMq…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_980]
+      - link [ref_981] href="#"
+      - generic "onion chopped garlic cloves chopped fresh ginger, peeled and chopped ghee/coconut butter ground cumin ground coriander ground turmeric garam masala mild curry powder cups/150 g. Mushrooms/ chopped lar…" [ref_982]
+        - generic "•" [ref_983]
+        - generic "•" [ref_984]
+        - generic "•" [ref_985]
+        - generic "•" [ref_986]
+        - generic "•" [ref_987]
+        - generic "•" [ref_988]
+        - generic "•" [ref_989]
+        - generic "•" [ref_990]
+        - generic "•" [ref_991]
+        - generic "•" [ref_992]
+        - generic "•" [ref_993]
+        - generic "•" [ref_994]
+      - list [ref_995]
+        - listitem "4 serving" [ref_996]
+          - generic "4 serving" [ref_997]
+      - img "Rae" [ref_998]
+      - generic "Rae" [ref_999]
+      - link [ref_1000] href="/us/me/recipes/11093243/bookmark_folders"
+      - form [ref_1001]
+        - textbox "_method" [ref_1002] type=hidden value="delete" (hidden)
+        - button [ref_1003]
+      - form [ref_1004]
+        - button [ref_1005]
+        - textbox "authenticity_token" [ref_1006] type=hidden value="mV6s9Haiq4LjwRaNM286TNQusx0duKDFnuBzh8c_1fGY5jJRAWn_tPySKVxG…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1007]
+      - link [ref_1008] href="#"
+      - img "Keto Friendly Eggplants with spicy chickpeas" [ref_1009]
+    - listitem "Aubergine Parmigiana Save this recipe to come back to it later. Tomato Sauce: • Alce Nero's Organic …" [ref_1010]
+      - heading "Aubergine Parmigiana" [ref_1011] level=2
+        - link "Aubergine Parmigiana" [ref_1012] href="/eng/recipes/10853508"
+      - link [ref_1013] href="/us/me/recipes/10853508/bookmark_folders"
+      - form [ref_1014]
+        - textbox "_method" [ref_1015] type=hidden value="delete" (hidden)
+        - button [ref_1016]
+      - form [ref_1017]
+        - button [ref_1018]
+        - textbox "authenticity_token" [ref_1019] type=hidden value="4ymxZmcUh6Pqtg-oUiJX6Y3wcCkPCmqmpXr1hzPBqBLLtkQa7CMvAwm30beL…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1020]
+      - link [ref_1021] href="#"
+      - generic "Tomato Sauce: Alce Nero's Organic Extra Virgin Olive Oil, Chili Flakes, Garlic Thinly Sliced, Fresh Basil, 5 Whole Large Leaves Canned Tomatoes Preferably Fire Roasted, Liquid Smoke, Black Pepper, Sea…" [ref_1022]
+        - generic "•" [ref_1023]
+        - generic "•" [ref_1024]
+        - generic "•" [ref_1025]
+        - generic "•" [ref_1026]
+        - generic "•" [ref_1027]
+        - generic "•" [ref_1028]
+        - generic "•" [ref_1029]
+        - generic "•" [ref_1030]
+        - generic "•" [ref_1031]
+        - generic "•" [ref_1032]
+        - generic "•" [ref_1033]
+        - generic "•" [ref_1034]
+      - list [ref_1035] (hidden)
+      - img "Daniel Lim" [ref_1036]
+      - generic "Daniel Lim" [ref_1037]
+      - link [ref_1038] href="/us/me/recipes/10853508/bookmark_folders"
+      - form [ref_1039]
+        - textbox "_method" [ref_1040] type=hidden value="delete" (hidden)
+        - button [ref_1041]
+      - form [ref_1042]
+        - button [ref_1043]
+        - textbox "authenticity_token" [ref_1044] type=hidden value="c4HB9kzggmKBvUdLw-J-f5KOa9oBa2DRo8QSOxHxhEAre6l5c1c34rmdnk5r…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1045]
+      - link [ref_1046] href="#"
+      - img "Aubergine Parmigiana" [ref_1047]
+    - listitem "Crockpot Eggplant 🍆Caponata Save this recipe to come back to it later. eggplants, peeled, cut into …" [ref_1048]
+      - heading "Crockpot Eggplant 🍆Caponata" [ref_1049] level=2
+        - link "Crockpot Eggplant 🍆Caponata" [ref_1050] href="/eng/recipes/10321244"
+      - link [ref_1051] href="/us/me/recipes/10321244/bookmark_folders"
+      - form [ref_1052]
+        - textbox "_method" [ref_1053] type=hidden value="delete" (hidden)
+        - button [ref_1054]
+      - form [ref_1055]
+        - button [ref_1056]
+        - textbox "authenticity_token" [ref_1057] type=hidden value="ujVA5lQ1Uh5f9Ib9E7qLv__E5FuM3KJFMMZ-bT8A9oYU7xVeOCU7t4up1Mzg…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1058]
+      - link [ref_1059] href="#"
+      - generic "eggplants, peeled, cut into chunks onions, sliced garlic, minced condensed cream of mushroom soup condensed tomato soup diced tomatoes heaping tablespoons stuffed spanish olives(with some juice from t…" [ref_1060]
+        - generic "•" [ref_1061]
+        - generic "•" [ref_1062]
+        - generic "•" [ref_1063]
+        - generic "•" [ref_1064]
+        - generic "•" [ref_1065]
+        - generic "•" [ref_1066]
+        - generic "•" [ref_1067]
+        - generic "•" [ref_1068]
+        - generic "•" [ref_1069]
+        - generic "•" [ref_1070]
+        - generic "•" [ref_1071]
+        - generic "•" [ref_1072]
+      - list [ref_1073] (hidden)
+      - img "Crock Pot Girl 🤡" [ref_1074]
+      - generic "Crock Pot Girl 🤡" [ref_1075]
+      - link [ref_1076] href="/us/me/recipes/10321244/bookmark_folders"
+      - form [ref_1077]
+        - textbox "_method" [ref_1078] type=hidden value="delete" (hidden)
+        - button [ref_1079]
+      - form [ref_1080]
+        - button [ref_1081]
+        - textbox "authenticity_token" [ref_1082] type=hidden value="GKSMSsA-jGfg_7aBhXeo6-xCQFX6kdHsR2RqAxKZJQLwRXRIlszYZXDlCyNY…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1083]
+      - link [ref_1084] href="#"
+      - img "Crockpot Eggplant 🍆Caponata" [ref_1085]
+    - listitem "Spicy Eggplant Mapo Tofu (un-stir fried Eggplant and Tofu) Save this recipe to come back to it later…" [ref_1086]
+      - heading "Spicy Eggplant Mapo Tofu (un-stir fried Eggplant and Tofu)" [ref_1087] level=2
+        - link "Spicy Eggplant Mapo Tofu (un-stir fried Eggplant and Tofu)" [ref_1088] href="/eng/recipes/9560783"
+      - link [ref_1089] href="/us/me/recipes/9560783/bookmark_folders"
+      - form [ref_1090]
+        - textbox "_method" [ref_1091] type=hidden value="delete" (hidden)
+        - button [ref_1092]
+      - form [ref_1093]
+        - button [ref_1094]
+        - textbox "authenticity_token" [ref_1095] type=hidden value="6WINd8z7BVUPGNkrLPvpaCFIgbBpvhSGDSw8eIHFw130Oon2rdEq7sSB6pwJ…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1096]
+      - link [ref_1097] href="#"
+      - generic "eggplant wash and dry pat then diced into 1-2” cubes of silky tofu diced into small cubes Chopped/sliced green onion Minced garlic (3 cloves garlics) Grated fresh ginger (1 tsp) Gochujang (fermented r…" [ref_1098]
+        - generic "•" [ref_1099]
+        - generic "•" [ref_1100]
+        - generic "•" [ref_1101]
+        - generic "•" [ref_1102]
+        - generic "•" [ref_1103]
+        - generic "•" [ref_1104]
+        - generic "•" [ref_1105]
+        - generic "•" [ref_1106]
+      - list [ref_1107]
+        - listitem "2 person" [ref_1108]
+          - generic "2 person" [ref_1109]
+      - img "Nia Hiura" [ref_1110]
+      - generic "Nia Hiura" [ref_1111]
+      - link [ref_1112] href="/us/me/recipes/9560783/bookmark_folders"
+      - form [ref_1113]
+        - textbox "_method" [ref_1114] type=hidden value="delete" (hidden)
+        - button [ref_1115]
+      - form [ref_1116]
+        - button [ref_1117]
+        - textbox "authenticity_token" [ref_1118] type=hidden value="C55fNMNsTLcMvWMd6r2CWiM7DQrecBhze4MFCqR8woxm-Ct8PRfPEYePyl93…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1119]
+      - link [ref_1120] href="#"
+      - img "Spicy Eggplant Mapo Tofu (un-stir fried Eggplant and Tofu)" [ref_1121]
+    - listitem "Easy spaghetti eggplant bolognese Save this recipe to come back to it later. 1 Review Eggplant diced…" [ref_1122]
+      - heading "Easy spaghetti eggplant bolognese" [ref_1123] level=2
+        - link "Easy spaghetti eggplant bolognese" [ref_1124] href="/eng/recipes/9433192"
+      - link [ref_1125] href="/us/me/recipes/9433192/bookmark_folders"
+      - form [ref_1126]
+        - textbox "_method" [ref_1127] type=hidden value="delete" (hidden)
+        - button [ref_1128]
+      - form [ref_1129]
+        - button [ref_1130]
+        - textbox "authenticity_token" [ref_1131] type=hidden value="OkRjEX4C5awRfl2kA_PvsgzUvRON-TI1eMHkUIKrvD3Q8VzQChFJvPtAX-d4…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1132]
+      - link [ref_1133] href="#"
+      - img "Maclin Williams's cooksnap of when they made Easy spaghetti eggplant bolognese." [ref_1134]
+      - generic "Review" [ref_1135]
+        - generic "1" [ref_1136]
+      - generic "Eggplant diced into 1” cubes Pasta sauce Chopped shallots or onion Minced garlic Bay (bay leaves) Cumin (origano) Thyme Mushrooms powder Chili flake (optional) Cayenne pepper (optional) Salt pepper Wa…" [ref_1137]
+        - generic "•" [ref_1138]
+        - generic "•" [ref_1139]
+        - generic "•" [ref_1140]
+        - generic "•" [ref_1141]
+        - generic "•" [ref_1142]
+        - generic "•" [ref_1143]
+        - generic "•" [ref_1144]
+        - generic "•" [ref_1145]
+        - generic "•" [ref_1146]
+        - generic "•" [ref_1147]
+        - generic "•" [ref_1148]
+      - list [ref_1149] (hidden)
+      - img "Nia Hiura" [ref_1150]
+      - generic "Nia Hiura" [ref_1151]
+      - link [ref_1152] href="/us/me/recipes/9433192/bookmark_folders"
+      - form [ref_1153]
+        - textbox "_method" [ref_1154] type=hidden value="delete" (hidden)
+        - button [ref_1155]
+      - form [ref_1156]
+        - button [ref_1157]
+        - textbox "authenticity_token" [ref_1158] type=hidden value="M5mqrdFxtYFimNIQyltaQZcqYu5gopcloCRwqNlEVvlD0A6vz6C6k6uQ5wjk…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1159]
+      - link [ref_1160] href="#"
+      - img "Easy spaghetti eggplant bolognese" [ref_1161]
+    - listitem "Spicy Steamed Eggplant & Tofu Salad with Ginger Soy Sauce Save this recipe to come back to it later.…" [ref_1162]
+      - heading "Spicy Steamed Eggplant & Tofu Salad with Ginger Soy Sauce" [ref_1163] level=2
+        - link "Spicy Steamed Eggplant & Tofu Salad with Ginger Soy Sauce" [ref_1164] href="/eng/recipes/9226183"
+      - link [ref_1165] href="/us/me/recipes/9226183/bookmark_folders"
+      - form [ref_1166]
+        - textbox "_method" [ref_1167] type=hidden value="delete" (hidden)
+        - button [ref_1168]
+      - form [ref_1169]
+        - button [ref_1170]
+        - textbox "authenticity_token" [ref_1171] type=hidden value="i_Ib0Rg-mrXvaeiyNmIqjFW8_hDAso-3bBr_g1710EW-5C3GJlc2efsoBYVp…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1172]
+      - link [ref_1173] href="#"
+      - generic "eggplant (you can use more) silk tofu (optional) Sliced bell peppers (optional) Sliced jalapeño (optional) Chopped cilantro or green onion as your preferred soy sauce (less or more) Chopped Thai chili…" [ref_1174]
+        - generic "•" [ref_1175]
+        - generic "•" [ref_1176]
+        - generic "•" [ref_1177]
+        - generic "•" [ref_1178]
+        - generic "•" [ref_1179]
+        - generic "•" [ref_1180]
+        - generic "•" [ref_1181]
+        - generic "•" [ref_1182]
+      - list [ref_1183] (hidden)
+      - img "Nia Hiura" [ref_1184]
+      - generic "Nia Hiura" [ref_1185]
+      - link [ref_1186] href="/us/me/recipes/9226183/bookmark_folders"
+      - form [ref_1187]
+        - textbox "_method" [ref_1188] type=hidden value="delete" (hidden)
+        - button [ref_1189]
+      - form [ref_1190]
+        - button [ref_1191]
+        - textbox "authenticity_token" [ref_1192] type=hidden value="gYGmh2njrXQxPSF3B5wClzYcE2MgGjMWPbkpZO8C-PCS5Caons-uIDGxVjfp…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1193]
+      - link [ref_1194] href="#"
+      - img "Spicy Steamed Eggplant & Tofu Salad with Ginger Soy Sauce" [ref_1195]
+    - listitem "Eggplant Stackers Save this recipe to come back to it later. eggplant, sliced • onion, diced • bell …" [ref_1196]
+      - heading "Eggplant Stackers" [ref_1197] level=2
+        - link "Eggplant Stackers" [ref_1198] href="/eng/recipes/7564447"
+      - link [ref_1199] href="/us/me/recipes/7564447/bookmark_folders"
+      - form [ref_1200]
+        - textbox "_method" [ref_1201] type=hidden value="delete" (hidden)
+        - button [ref_1202]
+      - form [ref_1203]
+        - button [ref_1204]
+        - textbox "authenticity_token" [ref_1205] type=hidden value="_I6cTKTH2pqA4wuoknyp6COWpWItpz_C_B3RzyUQevW4AMbrleVtTslNdb3L…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1206]
+      - link [ref_1207] href="#"
+      - generic "eggplant, sliced onion, diced bell pepper, diced sliced mushrooms Eggplant ends garlic cloves, minced Cooked chicken, diced Leftover cheesy potatoes Panko bread crumbs Grated Parmesan cheese eggs Flou…" [ref_1208]
+        - generic "•" [ref_1209]
+        - generic "•" [ref_1210]
+        - generic "•" [ref_1211]
+        - generic "•" [ref_1212]
+        - generic "•" [ref_1213]
+        - generic "•" [ref_1214]
+        - generic "•" [ref_1215]
+        - generic "•" [ref_1216]
+        - generic "•" [ref_1217]
+        - generic "•" [ref_1218]
+        - generic "•" [ref_1219]
+        - generic "•" [ref_1220]
+      - list [ref_1221] (hidden)
+      - img "tamiller1954" [ref_1222]
+      - generic "tamiller1954" [ref_1223]
+      - link [ref_1224] href="/us/me/recipes/7564447/bookmark_folders"
+      - form [ref_1225]
+        - textbox "_method" [ref_1226] type=hidden value="delete" (hidden)
+        - button [ref_1227]
+      - form [ref_1228]
+        - button [ref_1229]
+        - textbox "authenticity_token" [ref_1230] type=hidden value="vbUTT0mFpdyQQJ6sZeXSkyK_Ggk98zJAyEVuTGpmcJgeIQbKTEWLOdEcxES8…" (hidden)
+      - generic "Save this recipe to come back to it later." [ref_1231]
+      - link [ref_1232] href="#"
+      - img "Eggplant Stackers" [ref_1233]
+    - listitem [ref_1234]
+      - link [ref_1235] href="https://newsletters.cookpad.com/tea/production/us/605-no-thanksgiving-menu-yet-i…" (hidden)
+        - img [ref_1236] (hidden)
+      - link [ref_1237] href="/us/search/eggplant%20mushroom" (hidden)
+  - link "View More" [ref_1238] href="/us/search/eggplant%20mushroom?lang=eng&page=2"
+  - navigation "Search results pagination" [ref_1239]
+    - generic "1" [ref_1240]
+    - link "2" [ref_1241] href="/us/search/eggplant%20mushroom?lang=eng&page=2"
+    - link "3" [ref_1242] href="/us/search/eggplant%20mushroom?lang=eng&page=3"
+    - link "4" [ref_1243] href="/us/search/eggplant%20mushroom?lang=eng&page=4"
+    - link "5" [ref_1244] href="/us/search/eggplant%20mushroom?lang=eng&page=5"
+    - generic "…" [ref_1245]
+    - link "Next" [ref_1246] href="/us/search/eggplant%20mushroom?lang=eng&page=2"
+  - form [ref_1247]
+    - generic "Filters" [ref_1248]
+    - button "Reset" [ref_1249]
+    - label "Exclude" [ref_1250]
+    - textbox "Exclude" [ref_1251] type=text placeholder="Type keywords…"
+    - textbox "excluded_keywords" [ref_1252] type=hidden (hidden)
+    - textbox "minimum_number_of_cooksnaps" [ref_1253] type=hidden (hidden)
+    - link "Premium filters" [ref_1254] href="/us/premium?paywall_via=%2Feng%2Fsearch%2Feggplant%2520mushroom&q=eggplant+mushr…"
+    - generic "Cooksnaps" [ref_1255]
+    - link "All" [ref_1256] href="/us/search/eggplant%20mushroom?event=search.filtered_query"
+    - link "1+" [ref_1257] href="/us/search/eggplant%20mushroom?event=search.filtered_query&minimum_number_of_coo…"
+    - link "10+" [ref_1258] href="/us/search/eggplant%20mushroom?event=search.filtered_query&minimum_number_of_coo…"
+    - textbox "event" [ref_1259] type=hidden value="dEQhbPJ5TpygBzpZkTeZU" (hidden)
+    - textbox "order" [ref_1260] type=hidden value="recent" (hidden)
+  - link "Show Filters" [ref_1261] href="#search-recipes-header"
+  - contentinfo [ref_1262]
+    - paragraph "About Us" [ref_1263]
+    - paragraph "Our mission at Cookpad is to , because we believe that cooking is key to a happier and healthier life for people, communities and the planet. We empower home cooks all over the world to by sharing the…" [ref_1264]
+      - generic "make everyday cooking fun" [ref_1265]
+      - generic "help each other" [ref_1266]
+    - paragraph "for exclusive features & benefits!" [ref_1267]
+      - link "Subscribe to Premium" [ref_1268] href="/us/premium?via=footer_about_us"
+    - paragraph "Cookpad Communities" [ref_1269]
+    - paragraph [ref_1270]
+      - link "🇺🇸 United States" [ref_1271] href="/us"
+      - link "🇬🇧 United Kingdom" [ref_1272] href="/uk"
+      - link "🇪🇸 España" [ref_1273] href="/es"
+      - link "🇦🇷 Argentina" [ref_1274] href="/ar"
+      - link "🇺🇾 Uruguay" [ref_1275] href="/uy"
+      - link "🇲🇽 México" [ref_1276] href="/mx"
+      - link "🇨🇱 Chile" [ref_1277] href="/cl"
+      - link "🇻🇳 Việt Nam" [ref_1278] href="/vn"
+      - link "🇹🇭 ไทย" [ref_1279] href="/th"
+      - link "🇮🇩 Indonesia" [ref_1280] href="/id"
+      - link "🇫🇷 France" [ref_1281] href="/fr"
+      - link "🇸🇦 السعودية" [ref_1282] href="/sa"
+      - link "🇹🇼 臺灣" [ref_1283] href="/tw"
+      - link "🇮🇹 Italia" [ref_1284] href="/it"
+      - link "🇮🇷 ایران" [ref_1285] href="/ir"
+      - link "🇮🇳 India" [ref_1286] href="/in"
+      - link "🇭🇺 Magyarország" [ref_1287] href="/hu"
+      - link "🇳🇬 Nigeria" [ref_1288] href="/ng"
+      - link "🇬🇷 Ελλάδα" [ref_1289] href="/gr"
+      - link "🇲🇾 Malaysia" [ref_1290] href="/my"
+      - link "🇵🇹 Portugal" [ref_1291] href="/pt"
+      - link "🇺🇦 Україна" [ref_1292] href="/ua"
+      - link "🇯🇵 日本" [ref_1293] href="/jp"
+      - link "See All" [ref_1294] href="/us/regions"
+    - paragraph "Learn More" [ref_1295]
+    - link "Cookpad Premium" [ref_1296] href="/us/premium?via=footer_learn_more"
+    - link "Careers" [ref_1297] href="https://careers.cookpad.com"
+    - link "Feedback" [ref_1298] href="/us/service_feedbacks/new"
+    - link "Blog" [ref_1299] href="https://blog.cookpad.com/us/"
+    - link "Terms of Service" [ref_1300] href="/us/terms"
+    - link "Community Guidelines" [ref_1301] href="/us/community"
+    - link "Privacy Policy" [ref_1302] href="/us/privacy"
+    - link "Frequently Asked Questions" [ref_1303] href="/us/faq"
+    - link "facebook" [ref_1304] href="https://www.facebook.com/Cookpad/"
+    - link "instagram_post" [ref_1305] href="https://www.instagram.com/cookpad_usa/"
+    - link "pinterest" [ref_1306] href="https://pinterest.com/cookpad_usa/"
+    - link "youtube" [ref_1307] href="https://www.youtube.com/@cookpad-global"
+    - link "flipboard" [ref_1308] href="https://flipboard.com/@CookpadUS/"
+    - paragraph "Download our app" [ref_1309]
+    - link [ref_1310] href="https://play.google.com/store/apps/details?hl=en-US&id=com.mufumbo.android.recip…"
+      - img "Open Cookpad App on Google Play" [ref_1311]
+    - link [ref_1312] href="https://apps.apple.com/us/app/id585332633?l=en-US"
+      - img "Open Cookpad App on App Store" [ref_1313]
+    - generic "Copyright © Cookpad Inc. All Rights Reserved" [ref_1314]
+    - img [ref_1315]
+  - link "Show Filters" [ref_1316] href="/us/search_filters/eggplant%20mushroom?event=search.filtered_query"
+  - paragraph "Cookpad Premium" [ref_1317]
+  - paragraph "Find the most popular recipes on the top of your search results." [ref_1318]
+  - link "Get Started" [ref_1319] href="/us/premium?paywall_via=%2Feng%2Fsearch%2Feggplant%2520mushroom"

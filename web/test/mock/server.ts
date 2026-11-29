@@ -695,6 +695,10 @@ export class MockServer {
   fileRank: { ai: 'done' | 'none' | 'failed' | 'timeout'; delayMs: number } = { ai: 'done', delayMs: 0 }
   /** the website's square icon the reading staged (server/src/onboarding/site-icon.ts), set by /__test/site-icon */
   siteIcon: Uint8Array<ArrayBuffer> | null = null
+  /** like server/src/integrations/connections/icon.ts: the service icon a custom connection gets when it is saved (the
+   * mock's stand-in for the look at the service's website: POST /__test/connector-icon stages it), and the stored ones */
+  connectorSiteIcon: Uint8Array<ArrayBuffer> | null = null
+  integrationIcons = new Map<string, { bytes: Uint8Array<ArrayBuffer>; type: string; version: string } | null>()
   fileRankCalls: { entries: unknown[]; own?: boolean }[] = []
   /** the setup's folder plan (server/src/onboarding/files-organize.ts, short): `ai` as the AI would answer (done: the
    * name rules plus a project of the files whose names match `project.match`), each status call reads one more file */
@@ -726,6 +730,8 @@ export class MockServer {
     this.uploadDelayMs = 0
     this.fileRank = { ai: 'done', delayMs: 0 }
     this.siteIcon = null
+    this.connectorSiteIcon = null
+    this.integrationIcons.clear()
     this.fileRankCalls = []
     this.moveRecent = new Map()
     this.moveDismissed = new Set()
@@ -5650,6 +5656,32 @@ export class MockServer {
       return { status: 201, body: this.addIntegration(c.user, c.body, 'personal') }
     },
     updateIntegration: (c) => { const r = this.patchIntegration(c.user, c.params.id, c.body); this.settleServiceRequests(); return r },
+    // like server/src/integrations/connections/icon.ts and routes/integrations.ts
+    integrationIcon: (c) => {
+      const x = this.integrations.find((y) => y.id === c.params.id && ((y.scope === 'team' && c.user.role !== 'member') || this.integrationAllows(y, c.user)))
+      const icon = x ? this.integrationIcons.get(x.id) : null
+      if (!icon) return new Response('Not found', { status: 404 })
+      return new Response(icon.bytes as unknown as BodyInit, { headers: { 'content-type': icon.type, 'cache-control': c.query.v === icon.version ? 'private, max-age=31536000, immutable' : 'private, no-cache', 'x-content-type-options': 'nosniff' } })
+    },
+    putIntegrationIcon: async (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id!)
+      if (catalogAtUrl(x.url)) fail('conflict', 409)
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type)
+      if (!r.ok) {
+        const message = TEAM_ICON_TEXT[r.problem].ko
+        if (r.problem === 'too_big') fail('payload_too_large', 413, message)
+        throw new Fail('validation', 400, message, { body: r.problem }, { reason: r.problem })
+      }
+      this.integrationIcons.set(x.id, { bytes, type: r.type, version: sha256Hex(bytes).slice(0, 16) })
+      return this.integrationView(x, c.user)
+    },
+    deleteIntegrationIcon: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id!)
+      if (catalogAtUrl(x.url)) fail('conflict', 409)
+      this.integrationIcons.set(x.id, null)
+      return this.integrationView(x, c.user)
+    },
     deleteIntegration: (c) => {
       const x = this.manageableIntegration(c.user, c.params.id)
       this.integrations = this.integrations.filter((y) => y.id !== x.id)
@@ -6271,7 +6303,7 @@ export class MockServer {
     const canManage = x.scope === 'personal' ? x.ownerId === u.id : u.role !== 'member'
     const { ownerId: _o, checks: _c, disabledTools: _d, ...rest } = x
     // like store.ts view: the own app is for whoever manages the connection (a template's app is the admin's)
-    return { ...rest, hasSecret: this.integrationSecrets.has(x.id), access: x.scope === 'team' && canManage ? x.access : null, canManage, oauthClient: canManage && !x.templateId ? x.oauthClient ?? null : null,
+    return { ...rest, iconVersion: this.integrationIcons.get(x.id)?.version ?? null, hasSecret: this.integrationSecrets.has(x.id), access: x.scope === 'team' && canManage ? x.access : null, canManage, oauthClient: canManage && !x.templateId ? x.oauthClient ?? null : null,
       // like store.ts offByTeam: a member's own one (not from a template) while the team has them off
       ...(x.scope === 'personal' && !x.templateId && !this.settings.personalIntegrations ? { personalOff: true as const } : {}) }
   }
@@ -6394,6 +6426,8 @@ export class MockServer {
     }
     if (body.secret && (body.auth === 'bearer' || body.auth === 'header')) this.integrationSecrets.set(x.id, body.secret)
     this.integrations.push(x)
+    // like icon.ts: a connection that is not a listed service gets the staged site icon (the server looks in the background)
+    if (this.connectorSiteIcon && !catalogAtUrl(x.url)) this.integrationIcons.set(x.id, { bytes: this.connectorSiteIcon, type: 'image/png', version: sha256Hex(this.connectorSiteIcon).slice(0, 16) })
     this.checkIntegration(x)
     return this.integrationView(x, u)
   }
@@ -6683,6 +6717,7 @@ export class MockServer {
     else if (p === '/__test/file-rank' && req.method === 'GET') return Response.json(this.fileRankCalls)
     else if (p === '/__test/organize' && req.method === 'GET') return Response.json({ calls: this.organizeCalls, organized: this.filesOrganized, formSkills: this.formSkillCalls })
     else if (p === '/__test/organize') this.organize = { ai: (body.ai as typeof this.organize.ai | undefined) ?? 'done', project: (body.project as typeof this.organize.project | undefined) ?? null }
+    else if (p === '/__test/connector-icon') this.connectorSiteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
     else if (p === '/__test/site-icon') this.siteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
     else if (p === '/__test/file-rank') this.fileRank = { ai: (body.ai as typeof this.fileRank.ai | undefined) ?? 'done', delayMs: Number(body.delayMs ?? 0) }
     else if (p === '/__test/deck-pace') {

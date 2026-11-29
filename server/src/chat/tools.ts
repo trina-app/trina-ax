@@ -25,6 +25,7 @@ import type { McpContent, TurnToolSet } from '../turns'
 import type { ToolCard, TurnTool, TurnToolContext, TurnToolResult } from '../services'
 import { newId } from '../db'
 import { PANE_TOOLS, scriptsOf, urlsOf } from '../realtime/browser-tools'
+import { BatchResume } from '../realtime/browser-batch'
 import { guardedBrowserCall, guardSummary, type BrowserCall } from './browser-keys'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
@@ -1183,6 +1184,7 @@ export function turnPerson(exec: TurnExec): TurnPerson {
       ...(extra?.details?.length ? { details: extra.details } : {}),
       ...(extra?.buttons && options.length === 3 ? { buttons: true as const } : extra?.buttons && options.length === 4 ? { buttons: true as const, row: true as const } : {}),
       ...(extra?.note ? { note: extra.note } : {}),
+      ...(extra?.connection ? { connection: { id: extra.connection.id } } : {}),
     } as TurnRequest, { timeoutMs: wait })
     const v = Array.isArray(answer) && answer.length === 1 ? answer[0] : answer
     return { value: typeof v === 'string' && options.some((o) => o.value === v) ? v : null, missing }
@@ -2107,22 +2109,30 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // each run its own window in the profile, named after the chat (the extension never mixes two runs' tabs)
       const run = profile ? { id: spec.chatId, title: runTitle(exec) } : null
       const call: BrowserCall = async (tool, a) => {
+        // a batch ran its steps before the one that needed the site: once the person allows it, it goes on from that step
+        // in this same call (realtime/browser-batch.ts), never again from the start
+        const resume = tool === 'browser_batch' ? new BatchResume(a) : null
+        const out = (r: BrowserResult) => (resume ? resume.result(r) : r)
+        let cur = a
         // a site the person's Chrome needs and nobody allowed: their card here, then the call again (a few sites at most)
         for (let asked = 0; ; asked++) {
           // stopped meanwhile (run.stopped between two relay calls of one tool call: its key check, a site card): no more
           if (profile && exec.chromeStopped) return { callId: '', ok: false, content: [], error: CHROME_STOPPED, stopped: true }
           // "Allow all sites in this profile": the extension uses any public site there (banking, payment and crypto still
           // come back as site_needed; its hard blocks stay)
-          const r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool, args: a, signal: exec.abort.signal, sites: [...sites], office: [...officeHosts], ...(profile?.allSites ? { anySite: true as const } : {}), ...(run ? { run } : {}), ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
+          const r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool, args: cur, signal: exec.abort.signal, sites: [...sites], office: [...officeHosts], ...(profile?.allSites ? { anySite: true as const } : {}), ...(run ? { run } : {}), ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
           // the person stopped it in their Chrome: the rest of this answer uses no tool, and the AI asks what next
-          if (profile && r.stopped) { exec.chromeStopped = true; return { ...r, ok: false, error: CHROME_STOPPED } }
+          if (profile && r.stopped) { exec.chromeStopped = true; return out({ ...r, ok: false, error: CHROME_STOPPED }) }
           // what a Chrome says it was allowed is never kept (its Always is the server's card, per profile)
           if (!profile) keepDeviceAlways(exec, person, r.always)
-          if (!profile || !r.needSite || asked >= CHROME_SITE_ASKS) return tool === 'file_upload' ? oldAppResult(r) : r
+          if (!profile || !r.needSite || asked >= CHROME_SITE_ASKS) return tool === 'file_upload' ? oldAppResult(r) : out(r)
           const no = await askChromeSite(exec, person, profile, r.needSite, sites, officeHosts)
-          if (no) return { ...r, error: no }
-          // a batch ran its steps before the one that needed the site: it is not run again from the start
-          if (tool === 'browser_batch') return { ...r, error: `The user allowed ${r.needSite.host}. The batch stopped before the step that needed it; run the remaining steps again.` }
+          if (no) return out({ ...r, error: no })
+          if (resume) {
+            const next = resume.next(cur, r)
+            if (!next) return out({ ...r, error: `The user allowed ${r.needSite.host}. The batch stopped before the step that needed it; run the remaining steps again.` })
+            cur = next
+          }
         }
       }
       const g = await guardedBrowserCall(name, args, call, spec.locale, exec.redactor())

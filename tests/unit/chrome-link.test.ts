@@ -198,6 +198,40 @@ describe('turns', () => {
     } finally { stop(); win.close(); e.ws.close() }
   })
 
+  test('a batch the site card stopped goes on from that step once allowed (one answer); the finished answer frees its run', async () => {
+    unlinkAllOf('alice')
+    const { token } = await link('alice', 'Work')
+    const e = await ext(token)
+    await e.until(() => e.frames.find((f) => f.type === 'hello'))
+    const win = await h.ws('alice', { windowId: 'win-web-batch1' })
+    await win.next('hello')
+    // the extension's batch: step 1 reads the open page, step 2 needs news.example.org until it is allowed
+    const stop = serve(e, (c) => {
+      const acts = (c.args.actions as { name: string }[])
+      const allowed = (c.sites ?? []).includes('example.org')
+      if (acts[0]!.name === 'get_page_text' && !allowed) return { ok: false, content: [{ type: 'text', text: '[1/3] get_page_text:' }, { type: 'text', text: 'start page' }, { type: 'text', text: '[2/3] navigate failed:' }, { type: 'text', text: 'not allowed yet' }, { type: 'text', text: 'Stopped at action 2; the remaining 1 were not run.' }], error: 'site_needed: news.example.org', needSite: { host: 'news.example.org' } }
+      return { ok: true, content: acts.flatMap((a, i) => [{ type: 'text', text: `[${i + 1}/${acts.length}] ${a.name}:` }, { type: 'text', text: `did ${a.name}` }]) }
+    })
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const actions = [{ name: 'get_page_text', input: {} }, { name: 'navigate', input: { url: 'https://news.example.org/' } }, { name: 'find', input: { query: 'headline' } }]
+      const r = await h.api('alice', { window: 'win-web-batch1', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: fakeLines({ tool: 'browser_batch', args: { actions } }), clientMessageId: cm(), attachmentIds: [] } })
+      const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 15_000)
+      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: (card.data.request as { requestId: string }).requestId, decision: 'once' } })
+      const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      const calls = e.calls().filter((c) => c.turnId === r.turnId)
+      // the second call holds only the steps from the one that stopped: step 1 is not run again
+      expect(calls.map((c) => (c.args.actions as { name: string }[]).map((a) => a.name))).toEqual([['get_page_text', 'navigate', 'find'], ['navigate', 'find']])
+      const said = done.data.message.content as string
+      for (const line of ['[1/3] get_page_text:', 'start page', '[2/3] navigate:', 'did navigate', '[3/3] find:', 'did find']) expect(said).toContain(line)
+      expect(said).not.toContain('run the remaining steps again')
+      expect(said).not.toContain('[1/2]')
+      // the answer finished: its run (the chat) frees its slot in the profile; the window stays (close: false)
+      const end = await e.until(() => e.frames.find((f) => f.type === 'run.end'))
+      expect(end).toEqual({ type: 'run.end', runId: chat, close: false })
+    } finally { stop(); win.close(); e.ws.close() }
+  })
+
   test('one run switches profiles per call (profile by name), and a call without one stays in the last', async () => {
     unlinkAllOf('alice')
     const work = await link('alice', 'Work mail')

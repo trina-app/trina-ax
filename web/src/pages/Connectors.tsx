@@ -56,6 +56,7 @@ import { ConnectionPage, ListedServicePage } from '../components/integrations/Co
 import { createLocalApp, localAppsBridge } from '../components/integrations/LocalApp'
 import { LocalProgramsHere } from '../components/integrations/LocalProgramsHere'
 import { desktop } from '../lib/desktop'
+import { connectionIconUrl } from '../lib/connectionLogo'
 import { localAppById, localAppDownload, localAppLogo, localAppOf, localAppSpec, localAppsFor, type LocalAppEntry } from '../lib/localApps'
 import { AskAdminAction, ListedAsk, useServiceAsks } from '../components/integrations/AskAdmin'
 import { readMyTemplates, TEMPLATES_KEY, useFromTeam } from '../components/integrations/TemplatesView'
@@ -357,7 +358,7 @@ function ConnectorsHome() {
       // Aside or ego lite: its own logo (any other program on the computer: its first letter)
       const app = localAppOf(i)
       return { name: i.name, row: (
-        <ConnectorRow key={i.id} id={i.id} catalogId={c?.id} logo={c ? connectorLogo(c) : app ? localAppLogo(app) : undefined} name={i.name}
+        <ConnectorRow key={i.id} id={i.id} catalogId={c?.id} logo={c ? connectorLogo(c) : app ? localAppLogo(app) : connectionIconUrl(i)} name={i.name}
           status={connectionRowStatus(i)} onOpen={() => navigate(connectionHref(i.id))} />
       ) }
     }),

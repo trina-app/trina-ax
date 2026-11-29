@@ -1022,6 +1022,13 @@ references and no `url()` outside the file, and the server sends `/icons/**/*.sv
 nothing (`SVG_ICON_CSP` in `server/src/routes/web-static.ts`). Each logo is its owner's trademark and is used only to name
 that service.
 
+A connection that is not a listed service (one added by its address) gets its service's own icon instead of its first
+letter ([docs/decisions/20261129-connector-icons.md](decisions/20261129-connector-icons.md)): when it is saved, the server
+looks in the background at its own host's home page and then its registrable domain's (`mcp.brightdata.com` →
+`brightdata.com`) with the team logo's picker and web_fetch's network rules, never its path, query or key, and keeps
+the icon as a 256 px PNG in `integration_icons`. Pages read it from `GET /api/integrations/:id/icon?v=` (our own bytes,
+for whoever sees the connection); whoever manages the connection can upload or remove one on its page.
+
 ## Not in phase 1
 
 An own app on a request to one member (a template carries one), a revocation address for an app's given addresses,

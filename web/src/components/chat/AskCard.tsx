@@ -20,7 +20,7 @@ import { useFolderWords } from '../../lib/folderLabels'
 import { issueText } from '../../lib/skillIssues'
 import { useLocale, useT } from '../../i18n'
 import { useChats, type OpenRequest } from '../../store/chats'
-import { PRODUCT_NAMED_AFTER_AI, type ConfirmDetail, type Locale, type SkillWritePreview } from '@mycel/shared/api'
+import { PRODUCT_NAMED_AFTER_AI, type ConfirmDetail, type IntegrationList, type Locale, type SkillWritePreview } from '@mycel/shared/api'
 import { ALL_SITES_ANSWER } from '@mycel/shared'
 import { navigateTo } from '../../lib/nav'
 import { isPhone } from '../../lib/screenHistory'
@@ -33,12 +33,30 @@ import { Markdown } from '../LazyMarkdown'
 import { destinations, foldsField, isPayload, payloadLines } from '../../lib/cardPayload'
 import { gathers, joinLock, pressPlan, type CardLike } from '../../lib/cardBatch'
 import { openTeamFile } from '../../lib/sidePanel'
+import { isConnectionIcon, logoOfConnection } from '../../lib/connectionLogo'
+import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
 import { formatCardTime, formatSize } from '../../lib/format'
 
 /** a card's turn and id: where a folded detail's whole text is read (GET /api/turns/:id/requests/:requestId/details/:index) */
 type FullAt = { turnId: string; requestId: string }
 
 type AnswerBody = Parameters<ReturnType<typeof useChats.getState>['answer']>[1]
+
+/** A connector's card (AskUserRequest.connection): the connection's logo beside the question, from the reader's own
+ * list (lib/connectionLogo.ts), so "Send to Bright Data?" shows Bright Data's mark; nothing when the reader does not
+ * see that connection or it has no logo (no letter tile here: the question names it). */
+function ConnectionMark({ id }: { id: string | undefined }) {
+  const list = useCachedRead<IntegrationList>(id ? SHARED.integrations : null, readIntegrations, { minAgeMs: 5 * 60_000 })
+  const conn = id ? list.data?.items.find((i) => i.id === id) : undefined
+  const src = conn ? logoOfConnection(conn) : undefined
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) return null
+  return (
+    <span className={clsx('mt-0.5 flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line bg-white', !isConnectionIcon(src) && 'p-0.5')} data-testid="ask-connection-logo">
+      <img src={src} alt="" className={clsx('size-full', isConnectionIcon(src) ? 'object-cover' : 'object-contain')} onError={() => setFailed(true)} />
+    </span>
+  )
+}
 
 export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'request'> & { turnId?: string }; onAnswer?: (requestId: string, body: AnswerBody) => Promise<void> }) {
   const t = useT()
@@ -190,9 +208,12 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
         </p>
         {/* a share or a stop (AskUserRequest.share): the files and people as rows, the card its result card becomes */}
         {r.share ? <ShareAskRows ask={r.share} titleId={`${name}-q`} /> : (
-          <p id={`${name}-q`} className="mt-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
-            <QuestionText r={r} />
-          </p>
+          <div className="mt-1 flex items-start gap-2">
+            <ConnectionMark id={r.connection?.id} />
+            <p id={`${name}-q`} className="min-w-0 flex-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
+              <QuestionText r={r} />
+            </p>
+          </div>
         )}
         {r.preview && <div className="mt-2.5"><SkillPreview p={r.preview} /></div>}
         {!r.share && r.details?.length ? <Details items={r.details} plain full={full} /> : null}
@@ -248,9 +269,12 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
           <ShieldAlert size={14} aria-hidden /> {t('ask.serverTitle')}
         </p>
         {r.share ? <ShareAskRows ask={r.share} titleId={`${name}-q`} /> : (
-          <p id={`${name}-q`} className="mt-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
-            <QuestionText r={r} />
-          </p>
+          <div className="mt-1 flex items-start gap-2">
+            <ConnectionMark id={r.connection?.id} />
+            <p id={`${name}-q`} className="min-w-0 flex-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
+              <QuestionText r={r} />
+            </p>
+          </div>
         )}
         {/* a project skill whose name is taken elsewhere: another name, or the one that runs (docs/DECISIONS.md "Project skills") */}
         {r.preview && <div className="mt-2.5"><SkillPreview p={r.preview} /></div>}

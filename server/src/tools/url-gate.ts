@@ -153,6 +153,8 @@ export interface ConfirmExtra {
   /** auto mode (chat/always-allow.ts autoHere), with `always`: the call's own floor check passed, so an `auto-if` kind
    * may go without its card. Absent: such a card shows (an `auto` kind needs nothing) */
   auto?: { floorFree: boolean }
+  /** a connector's card: the connection it is about (its logo shows on the card, AskUserRequest.connection) */
+  connection?: { id: string }
 }
 
 /** The person behind a chat turn, as far as a tool needs them. */

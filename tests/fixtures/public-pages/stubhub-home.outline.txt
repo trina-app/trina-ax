@@ -1,0 +1,174 @@
+https://example.test/stubhub-home — Buy sports, concert and theater tickets on StubHub!
+- generic [ref_1]
+  - textbox "x-csrf-token" [ref_2] type=hidden value="fx5l0Kud-05BXbKlMUGEshHDYit_opACfTTumlICOQN2B3ozQD_vF4C6T8M8…" (hidden)
+  - banner [ref_3]
+    - generic "StubHub is the world's top destination for ticket buyers and resellers. Prices may be higher or lower than face value." [ref_4]
+    - link [ref_5] href="https://www.stubhub.com"
+    - heading "Buy sports, concert and theater tickets on StubHub!" [ref_6] level=1
+    - navigation [ref_7]
+      - list [ref_8]
+        - listitem "Sports" [ref_9] expanded=false
+        - listitem "Concerts" [ref_10] expanded=false
+        - listitem "Theater" [ref_11] expanded=false
+        - listitem "Festivals" [ref_12] expanded=false
+    - link "Gift Cards" [ref_13] href="/gift-cards"
+    - link "Explore" [ref_14] href="/explore"
+    - link "Sell" [ref_15] href="/selltickets"
+    - link "Sell Tickets" [ref_16] href="/selltickets"
+    - link "My Tickets" [ref_17] href="/secure/myaccount/listings"
+    - link "My Sales" [ref_18] href="/secure/myaccount/sales"
+    - link "Favorites" [ref_19] href="/favorites"
+    - link "My Tickets" [ref_20] href="/secure/myaccount"
+    - link "Orders" [ref_21] href="/secure/myaccount/purchases"
+    - link "My Listings" [ref_22] href="/secure/myaccount/listings"
+    - link "My Sales" [ref_23] href="/secure/myaccount/sales"
+    - link "Payments" [ref_24] href="/secure/myaccount/payments"
+    - link "Sign In" [ref_25] href="/secure/login?ReturnUrl=https%3A%2F%2Fwww.stubhub.com%2F"
+    - link "Sign in" [ref_26] href="/secure/login?ReturnUrl=https%3A%2F%2Fwww.stubhub.com%2F"
+    - button "Notifications, 1 unread" [ref_27] expanded=false
+    - generic "1 new notification" [ref_28]
+    - textbox "appname" [ref_29] type=hidden value="viagogo-home.js" (hidden)
+    - textbox "keyword" [ref_30] type=hidden (hidden)
+    - textbox "searchguid" [ref_31] type=hidden value="DA1B18A5-644E-3252-9D44-9B6B9C92CBC7" (hidden)
+    - button "Search" [ref_32] expanded=false
+  - main [ref_33]
+    - heading "Popular events" [ref_34] level=2
+    - button "Follow" [ref_35]
+    - img "Westlife" [ref_36]
+    - heading "Westlife" [ref_37] level=2
+    - paragraph "Jan 13 2027 - Jul 31 2027" [ref_38]
+    - link "Westlife" [ref_39] href="/westlife-tickets/performer/493291" (hidden)
+    - button "Follow" [ref_40]
+    - img "SEC Football Championship" [ref_41]
+    - heading "SEC Football Championship" [ref_42] level=2
+    - paragraph "Sat, Dec 05 • 4:00 PM" [ref_43]
+    - link "SEC Football Championship" [ref_44] href="/sec-football-championship-tickets/grouping/6766" (hidden)
+    - button "Follow" [ref_45]
+    - img "L'Arc-en-Ciel" [ref_46]
+    - heading "L'Arc-en-Ciel" [ref_47] level=2
+    - paragraph "Dec 12 - Dec 27" [ref_48]
+    - link "L'Arc-en-Ciel" [ref_49] href="/l-arc-en-ciel-tickets/category/138298551" (hidden)
+    - button "Follow" [ref_50]
+    - img "BTS" [ref_51]
+    - heading "BTS" [ref_52] level=2
+    - paragraph "Dec 03 - Mar 16 2027" [ref_53]
+    - link "BTS" [ref_54] href="/bts-tickets/performer/1503185" (hidden)
+    - button "Follow" [ref_55]
+    - img "U2" [ref_56]
+    - heading "U2" [ref_57] level=2
+    - paragraph "Feb 23 2027 - Oct 18 2027" [ref_58]
+    - link "U2" [ref_59] href="/u2-tickets/performer/602" (hidden)
+    - button "Follow" [ref_60]
+    - img "John Summit" [ref_61]
+    - heading "John Summit" [ref_62] level=2
+    - paragraph "Nov 29 - Nov 06 2027" [ref_63]
+    - link "John Summit" [ref_64] href="/john-summit-tickets/performer/101709325" (hidden)
+    - button "Follow" [ref_65]
+    - img "Olivia Rodrigo" [ref_66]
+    - heading "Olivia Rodrigo" [ref_67] level=2
+    - paragraph "Dec 01 - May 10 2027" [ref_68]
+    - link "Olivia Rodrigo" [ref_69] href="/olivia-rodrigo-tickets/performer/101864867" (hidden)
+    - button "Follow" [ref_70]
+    - img "Big Ten Football Championship" [ref_71]
+    - heading "Big Ten Football Championship" [ref_72] level=2
+    - paragraph "Sat, Dec 05 • 8:00 PM" [ref_73]
+    - link "Big Ten Football Championship" [ref_74] href="/big-ten-football-championship-tickets/grouping/495711" (hidden)
+    - button "Follow" [ref_75]
+    - img "Noah Kahan" [ref_76]
+    - heading "Noah Kahan" [ref_77] level=2
+    - paragraph "Nov 29 - Jul 25 2027" [ref_78]
+    - link "Noah Kahan" [ref_79] href="/noah-kahan-tickets/performer/100276660" (hidden)
+    - button "Follow" [ref_80]
+    - img "A Boogie Wit Da Hoodie" [ref_81]
+    - heading "A Boogie Wit Da Hoodie" [ref_82] level=2
+    - paragraph "Dec 05 - Feb 02 2027" [ref_83]
+    - link "A Boogie Wit Da Hoodie" [ref_84] href="/a-boogie-wit-da-hoodie-tickets/performer/1513026" (hidden)
+    - button "next page" [ref_85]
+    - region [ref_86]
+      - region [ref_87]
+        - button "Use my location" [ref_88]
+        - button "Filter by location" [ref_89] expanded=false
+        - button "Filter by date" [ref_90] expanded=false
+      - region [ref_91]
+        - button "All types" [ref_92]
+        - button "Sports" [ref_93]
+        - button "Concerts" [ref_94]
+        - button "Theater & Comedy" [ref_95]
+    - img "Spotify Logo" [ref_96]
+    - paragraph "Connect your Spotify account and sync your favorite artists" [ref_97]
+    - paragraph "Discover events from who you actually listen to" [ref_98]
+    - link "Connect Spotify" [ref_99] href="/secure/login?ReturnUrl=%2FBrowse%2FSpotify%2FRedirect"
+    - region [ref_100] (hidden)
+    - region [ref_101]
+      - heading "Popular categories" [ref_102] level=2
+      - img "Concert Tickets" [ref_103]
+      - heading "Concert Tickets" [ref_104] level=3
+      - link "Concert Tickets" [ref_105] href="/concert-tickets/category/1" (hidden)
+      - img "MLB" [ref_106]
+      - heading "MLB" [ref_107] level=3
+      - link "MLB" [ref_108] href="/mlb-tickets/grouping/81" (hidden)
+      - img "NBA" [ref_109]
+      - heading "NBA" [ref_110] level=3
+      - link "NBA" [ref_111] href="/nba-tickets/grouping/115" (hidden)
+      - img "NFL" [ref_112]
+      - heading "NFL" [ref_113] level=3
+      - link "NFL" [ref_114] href="/nfl-tickets/grouping/121" (hidden)
+      - img "NHL" [ref_115]
+      - heading "NHL" [ref_116] level=3
+      - link "NHL" [ref_117] href="/nhl-tickets/grouping/144" (hidden)
+      - img "MLS" [ref_118]
+      - heading "MLS" [ref_119] level=3
+      - link "MLS" [ref_120] href="/mls-tickets/grouping/142" (hidden)
+      - img "Theater Tickets" [ref_121]
+      - heading "Theater Tickets" [ref_122] level=3
+      - link "Theater Tickets" [ref_123] href="/theater-and-arts-tickets/category/174" (hidden)
+      - button "next page" [ref_124]
+    - region [ref_125]
+      - paragraph "Download the StubHub app" [ref_126]
+      - paragraph "Discover your favorite events with ease" [ref_127]
+      - link [ref_128] href="https://apps.apple.com/app/apple-store/id366562751?pt=346648&ct=CXWD1506&mt=8"
+        - img "Download on the App Store" [ref_129]
+      - link [ref_130] href="https://play.google.com/store/apps/details?id=com.stubhub&referrer=utm_source%3D…"
+        - img "Get it on Google Play" [ref_131]
+      - img "Scan this QR code with your phone to be sent to the app store to download the StubHub app" [ref_132]
+  - contentinfo [ref_133]
+    - paragraph "Live events all over the world" [ref_134]
+    - button "United States" [ref_135]
+    - button "English (US) Rp. Indonesian Rupiah" [ref_136]
+    - link "Learn more about our promise ›" [ref_137] href="/promise"
+    - list [ref_138]
+      - listitem "Buy and sell with confidence" [ref_139]
+        - paragraph "Buy and sell with confidence" [ref_140]
+      - listitem "Customer service all the way to your seat" [ref_141]
+        - paragraph "Customer service all the way to your seat" [ref_142]
+      - listitem "Every order is 100% guaranteed" [ref_143]
+        - paragraph "Every order is 100% guaranteed" [ref_144]
+    - paragraph "Our Company" [ref_145]
+    - list [ref_146]
+      - listitem "About Us" [ref_147]
+        - link "About Us" [ref_148] href="/about"
+      - listitem "Open Distribution" [ref_149]
+        - link "Open Distribution" [ref_150] href="/opendistribution"
+      - listitem "Affiliate Program" [ref_151]
+        - link "Affiliate Program" [ref_152] href="/affiliates"
+      - listitem "Investors" [ref_153]
+        - link "Investors" [ref_154] href="https://investors.stubhub.com"
+      - listitem "Newsroom" [ref_155]
+        - link "Newsroom" [ref_156] href="https://newsroom.stubhub.com/"
+      - listitem "Careers" [ref_157]
+        - link "Careers" [ref_158] href="/careers"
+    - paragraph "Have Questions?" [ref_159]
+    - list [ref_160]
+      - listitem "Help Center" [ref_161]
+        - link "Help Center" [ref_162] href="/helpCenter"
+      - listitem "Gift Cards" [ref_163]
+        - link "Gift Cards" [ref_164] href="/gift-cards"
+    - generic "© 2000-2026 StubHub. All Rights Reserved. Use of this website signifies your agreement to our , and . You are buying tickets from a third party; StubHub is not the ticket seller. Prices are set by sel…" [ref_165]
+      - link "User Agreement" [ref_166] href="/legal?section=ua"
+      - link "Privacy Notice" [ref_167] href="/legal?section=pp"
+      - link "Cookie Notice" [ref_168] href="/legal?section=cn"
+      - link "User Agreement change notifications" [ref_169] href="/legal?section=ua"
+    - button "Do Not Share My Personal Information/Your Privacy Choices" [ref_170]
+  - region "Notifications Alt+T" [ref_171] (hidden)
+  - region "Notifications" [ref_172] (hidden)
+  - img [ref_173] (hidden)
