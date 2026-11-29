@@ -18,14 +18,18 @@
   the rest keep their order). The stopped answer stays as it is.
 - **The mark** is in memory only. It names the running answer at the press, or, while the question is still on its
   way, the first answer after the newest one at the press. It lasts through the wait for the answer to end and through
-  every 409 (an answer still running; `earlier_answer_ending`, which it waits out while `Chat.ending` instead of pausing
-  with an error; `shared_chat_next`), and wins over a `stopped` pause another window wrote first. It ends when anything
-  comes after that answer (the send went through, someone else's question, another answer) or after 60 s
+  every 409 (an answer still running; `shared_chat_next`; `earlier_answer_ending`, which it waits out instead of pausing
+  with an error: it tries again once `Chat.ending` is seen to clear, or after 5 s, 10 s, then 20 s for a window that
+  never hears chat.updated), and wins over a `stopped` pause another window wrote first. A Stop that failed, or one
+  pressed while the question was on its way when that send failed, leaves no mark (`stopAndSendQueued`). It ends when
+  anything comes after that answer (the send went through, someone else's question, another answer) or after 60 s
   (`STOP_SENDS_MS`): a stop whose end stays unconfirmed for longer (up to ~45 min) falls back to "Send now".
 - **Unchanged:** Edit and Regenerate stop the answer without the mark (their own turn goes first; the waiting messages
   then wait for that answer). Stops the server makes (the asker removed, the project left or deleted, shutdown), a
   reload or another window after a Stop, and failed answers still pause with "Send now". Shared chats: only the person
   whose turn it is can stop it (API.stop), so only their queue is marked; the others' messages keep their place in line.
+- **Several windows:** a pause is written onto the stored copy, never this window's older copy: when another window
+  sent or removed the messages, nothing comes back.
 - **Left out:** no server change, no new UI or strings, no mid-turn delivery (Claude Code hands queued messages to the
   running turn between tool calls; Trina still waits for the turn to end).
 - **Tests:** web/test/unit/send-queue.test.ts (Stop sends; Stop while sending; another window's pause; 409 then ending

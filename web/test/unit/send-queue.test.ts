@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { MESSAGE_ATTACHMENTS_MAX, uuidv7, type Attachment, type Chat, type TurnStarted } from '@mycel/shared/api'
 import { combine, combinedClientId, declaredCount, nextStep, parseQueue, queueKey, restoredQueue, serializeQueue, QUEUE_CONTENT_MAX, QUEUE_ITEMS_MAX, type QueuedMessage } from '../../src/lib/sendQueue'
 import { useChats } from '../../src/store/chats'
-import { QueueFull, STOP_SENDS_MS, useSendQueue } from '../../src/store/sendQueue'
+import { QueueFull, STOP_SENDS_MS, stopAndSendQueued, stopMarkedForTest, useSendQueue } from '../../src/store/sendQueue'
 import { CHAT, msg } from './fixtures'
 
 const me = { id: 'olga', name: 'Olga' }
@@ -274,6 +274,41 @@ describe('the runner', () => {
       expect(sends().at(-1)!.body.content).toBe('redirect')
     }, 10_000)
 
+    test('an end not confirmed yet that this window never hears about: tried again after 5 s, not every 2 s', async () => {
+      const a = running()
+      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'again', attachments: [], author: me })
+      useSendQueue.getState().stopSends(CHAT)
+      let posts = 0
+      route = (m, p, body) => m === 'POST' ? (++posts < 3 ? json({ error: { code: 'conflict', message: 'The earlier answer is still ending.', params: { reason: 'earlier_answer_ending' } } }, 409) : json(started(a.id, body.content), 202))
+        : p.endsWith('/messages') ? json({ items: useChats.getState().threads[CHAT]!.messages.filter((x) => !x.local), nextCursor: null })
+        : p.endsWith('/queue') ? json({ state: 'idle', turnId: null, messageId: null, position: null, epoch: 'e', revision: 1 }) : json({ items: [] })
+      done(a, 'stopped')
+      await tick(30)
+      expect(posts).toBe(1)
+      await tick(4300)
+      expect(posts).toBe(1)
+      expect(useSendQueue.getState().queues[CHAT]!.paused).toBeNull()
+      await tick(1000)
+      expect(posts).toBe(2)
+    }, 10_000)
+
+    test('a stop that failed, or a question that was never sent, leaves no mark', async () => {
+      running()
+      route = () => json({ error: { code: 'forbidden', message: 'Not yours to stop' } }, 403)
+      await expect(stopAndSendQueued(CHAT)).rejects.toThrow()
+      expect(stopMarkedForTest(CHAT)).toBe(false)
+      // Stop while the question was on its way, and the send failed: nothing was stopped
+      const before = msg({ role: 'assistant', status: 'done' })
+      const failed = { ...msg({ role: 'user', content: 'x' }), local: { clientMessageId: 'c-12345678', state: 'failed' as const } }
+      useChats.setState({ threads: { [CHAT]: { messages: [msg({ role: 'user' }), before], nextCursor: null, stale: false } } })
+      useSendQueue.getState().stopSends(CHAT)
+      expect(stopMarkedForTest(CHAT)).toBe(true)
+      useChats.setState({ threads: { [CHAT]: { messages: [msg({ role: 'user' }), before, failed], nextCursor: null, stale: false } } })
+      useSendQueue.getState().enqueue(me.id, CHAT, { content: 'later', attachments: [], author: me })
+      await tick(10)
+      expect(stopMarkedForTest(CHAT)).toBe(false)
+    })
+
     test('the mark lasts a short while only: later, "Send now" as before', async () => {
       const a = running()
       useChats.setState({ chats: [plainChat({ ending: true } as Partial<Chat>)] })
@@ -288,6 +323,17 @@ describe('the runner', () => {
       expect(sends()).toHaveLength(0)
       expect(useSendQueue.getState().queues[CHAT]!.paused).toBe('stopped')
     })
+  })
+
+  test('another window sent them meanwhile: a pause here does not write them back', async () => {
+    const a = running()
+    useSendQueue.getState().enqueue(me.id, CHAT, { content: 'sent elsewhere', attachments: [], author: me })
+    expect(stored.has(queueKey(me.id, CHAT))).toBe(true)
+    stored.delete(queueKey(me.id, CHAT))
+    done(a, 'stopped')
+    await tick(10)
+    expect(stored.has(queueKey(me.id, CHAT))).toBe(false)
+    expect(sends()).toHaveLength(0)
   })
 
   test('a failed or stopped answer tried again: the pause no longer says it did not finish (QA TC-4930)', async () => {

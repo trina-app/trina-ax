@@ -45,7 +45,7 @@ import { GuestNoAi, useGuestNoAi } from '../GuestView'
 import { isGuestMe, meGuest } from '../../lib/guests'
 import { textOverLimit } from '../../lib/longPaste'
 import { useAiAccess } from '../../store/aiAccess'
-import { QueueFull, useSendQueue } from '../../store/sendQueue'
+import { QueueFull, stopAndSendQueued, useSendQueue } from '../../store/sendQueue'
 import { parseQueue, queueKey } from '../../lib/sendQueue'
 import { sideChatWasOpen } from '../../lib/sideChatOpenKeep'
 import QueuedMessages from '../chat/QueuedMessages'
@@ -988,7 +988,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
           }
           send={{ kind: question ? 'answer' : busy && queueing ? 'later' : 'send', can: canSend, onSend: () => void send(), label: sendLabel, testId: 'side-chat-send' }}
           // while my answer is on its way (running, queued or still sending), as in the full chat's box
-          stop={busy && chatId ? { onStop: () => { useSendQueue.getState().stopSends(chatId); return useChats.getState().stop(chatId) }, onError: fail, testId: 'side-chat-stop' } : null}
+          stop={busy && chatId ? { onStop: () => stopAndSendQueued(chatId), onError: fail, testId: 'side-chat-stop' } : null}
           footer={t('chat.footerAi')}
           footerTestId="side-chat-disclaimer"
           below={fileError && <p role="alert" className="pt-1.5 text-xs text-danger" data-testid="side-chat-file-error">{fileError}</p>}

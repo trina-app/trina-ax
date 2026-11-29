@@ -56,7 +56,7 @@ import { canChooseEngine, isAdmin, useMeStrict } from '../store/session'
 import { useRooms } from '../store/rooms'
 import { isGuestMe } from '../lib/guests'
 import { emptyThread, rowButtonsWait, runningMessage, savedFilesFrom, type ViewMessage } from '../store/thread'
-import { QueueFull, useSendQueue } from '../store/sendQueue'
+import { QueueFull, stopAndSendQueued, useSendQueue } from '../store/sendQueue'
 import { toast } from '../store/ui'
 import { LinkAskAccess } from '../components/LinkAskAccess'
 import Composer, { type ComposerHandle, type EngineChoice } from '../components/chat/Composer'
@@ -925,7 +925,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             onSend={onSend}
             answering={question ? { question: question.request.question, onAnswer: (text) => onAnswer(question.request.requestId, text) } : undefined}
             choiceWaiting={choosing}
-            onStop={() => { useSendQueue.getState().stopSends(chatId); return stop(chatId) }}
+            onStop={() => stopAndSendQueued(chatId)}
             engine={{ engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }}
             onEngine={choose && rights.creator ? onEngine : undefined}
             engines={engines}
