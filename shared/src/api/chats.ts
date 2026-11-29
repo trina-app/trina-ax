@@ -432,7 +432,8 @@ export const TurnConnectBody = z.discriminatedUnion('action', [
   /** add the connection. A key (bearer / header) comes sealed for 'integration.secret'; a sign-in service is added and
    * then signed in to (state 'sign_in'). A team connection: who may use it, the admin alone or everyone. Again after a
    * failed check: the same connection gets the new key, no second one is made. */
-  z.object({ action: z.literal('connect'), requestId: ConnectRequestId, sealed: SealedSecret.optional(), access: z.enum(['me', 'everyone']).optional() }),
+  /** saveAnyway: a key change whose new key could not be checked (`unchecked`), saved on the person's own click */
+  z.object({ action: z.literal('connect'), requestId: ConnectRequestId, sealed: SealedSecret.optional(), access: z.enum(['me', 'everyone']).optional(), saveAnyway: z.literal(true).optional() }),
   /** after signing in at the service, or after Google Drive: the server checks it is connected and tells the AI */
   z.object({ action: z.literal('done'), requestId: ConnectRequestId }),
   /** not now: the AI continues without it */
@@ -450,6 +451,8 @@ export const TurnConnectResult = z.object({
   integrationId: z.string().optional(),
   status: IntegrationStatus.optional(),
   lastError: z.string().nullable().optional(),
+  /** a key change: the new key got no clear answer and nothing was saved (the card offers saving it anyway) */
+  unchecked: z.literal(true).optional(),
 })
 export type TurnConnectResult = z.infer<typeof TurnConnectResult>
 /** Cards still waiting for an answer in this chat (after a reload / resync the client shows them again).

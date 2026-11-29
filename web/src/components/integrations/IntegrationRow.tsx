@@ -291,7 +291,8 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
       await api.call(API.deleteIntegration, { params: { id: i.id } })
       // an app on this computer: its program ends with it
       if (i.kind === 'local') desktop()?.localApps?.stop(i.id)
-      toast({ level: 'success', text: t('integrations.deleted') })
+      // a key stays valid at the service until it is deleted there
+      toast({ level: 'success', text: t(i.auth === 'bearer' || i.auth === 'header' ? 'integrations.deletedKey' : 'integrations.deleted') })
       reload()
     } catch (e) {
       if (gone(e)) return
