@@ -4,11 +4,12 @@
 // "Chrome profile 'Work' connected · Undo" when that profile linked. The code is made like the in-profile Connect's
 // (POST /api/chrome/pair, this page's own session; a guest or a limit: no code). Nothing here sees a link token.
 import { useEffect } from 'react'
-import { ChromeAppProfile, type ChromeComputerAnswer, type ChromeComputerAsk, type ClientFrame } from '@mycel/shared/api'
+import { ChromeAppProfile, type ChromeComputerAnswer, type ChromeLink, type ChromeComputerAsk, type ClientFrame } from '@mycel/shared/api'
 import { useT } from '../i18n'
 import { api, API, isApiError } from './api'
 import { desktop } from './desktop'
 import { toast } from '../store/ui'
+import { linkedNoticeOf } from './chromeLinkView'
 
 /** a link counts as "just linked" this long */
 const FRESH_MS = 5 * 60_000
@@ -35,16 +36,17 @@ export function useChromeAppLinking(userId: string | null) {
     const offLinked = cp.onLinked(async (l) => {
       // only a link of this person that was made or renewed just now gets the notice (Undo disconnects exactly it)
       let fresh = false
-      let browser: string | null = null
+      let got: ChromeLink | undefined
       try {
-        const got = (await api.call(API.chromeLinks)).links.find((x) => x.id === l.linkId)
+        got = (await api.call(API.chromeLinks)).links.find((x) => x.id === l.linkId)
         fresh = !!got && Date.parse(got.lastSeenAt ?? got.createdAt) > Date.now() - FRESH_MS
-        browser = got?.browser ?? null
       } catch { fresh = false }
-      if (!fresh) return
-      const label = l.label
+      if (!fresh || !got) return
+      // the name the row in Settings › Browser shows: the team server's, which tells same-named profiles apart ("Your
+      // Chrome (Brave)", server/src/chrome/store.ts distinctLabel) and keeps a name the person gave (QA run 3b, A-07)
+      const { label, browser } = linkedNoticeOf(got, l)
       // which browser, unless the name says it already: three profiles may all be "Your Chrome" (QA run 3, A-07)
-      const shown = linkedNotice(label, browser ?? l.browser)
+      const shown = linkedNotice(label, browser)
       toast({
         level: 'success',
         text: shown.browser ? t('settings.chrome.linkedByAppIn', { label, browser: shown.browser }) : t('settings.chrome.linkedByApp', { label }),
@@ -53,7 +55,7 @@ export function useChromeAppLinking(userId: string | null) {
           label: t('common.undo'),
           run: () => {
             void api.call(API.chromeUnlink, { params: { id: l.linkId } }).then(
-              () => toast({ level: 'info', text: t('settings.chrome.disconnected', { label: l.label }) }),
+              () => toast({ level: 'info', text: t('settings.chrome.disconnected', { label }) }),
               (e: unknown) => { if (!isApiError(e, 'not_found')) toast({ level: 'error', text: t('error.network') }) },
             )
           },
