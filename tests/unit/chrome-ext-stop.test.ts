@@ -176,7 +176,7 @@ describe('no debugger without a live run', () => {
   test('an attach that fails half way lets go of the debugger at once', async () => {
     const r = await runs.runFor('chat-half', 'Task')
     const tab = await runs.createRunTab(r, uuidv7(), false)
-    hang.fail = 'Runtime.enable'
+    hang.fail = 'Network.enable'
     detached.length = 0
     try {
       await expect(tabsMod.attach(tab, rules)).rejects.toThrow()
