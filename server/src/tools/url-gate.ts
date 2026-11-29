@@ -614,11 +614,11 @@ const CHAT_SITE = (userId: string, site: string) => `site:${userId}:${site}`
 /** ①f: the sites of this chat, for the person whose turn it is: typed by them (a link or a bare site name) or allowed on
  * a card here. None in a shared or confidential chat. `typed` false: only the ones allowed on a card (the person's Chrome
  * asks once per site even for a typed one: that card is about driving their signed-in browser, chat/tools.ts) */
-export function chatSites(db: Database, chatId: string | null, userId?: string | null, o: { typed?: boolean } = {}): Set<string> {
+export function chatSites(db: Database, chatId: string | null, userId?: string | null, o: { typed?: boolean; allowed?: boolean } = {}): Set<string> {
   const out = new Set<string>()
   if (!chatId || sharedChat(db, chatId) || isConfidentialChat(db, chatId)) return out
   if (o.typed !== false) for (const u of typedUrls(db, chatId, userId)) { const s = siteOf(u); if (s) out.add(s) }
-  if (!userId) return out
+  if (!userId || o.allowed === false) return out
   const head = CHAT_SITE(userId, '')
   for (const r of db.query("SELECT url FROM chat_seen_urls WHERE chat_id = ? AND source = 'allowed' AND url >= ? AND url < ?").all(chatId, head, `${head}\uffff`) as { url: string }[]) out.add(r.url.slice(head.length))
   return out
@@ -997,6 +997,9 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // lookup. Only a plain one (no random-looking part, no long name, no user name or password), never a long query
     // (above); in a run nobody watches only the person's own scheduled run, whose card listed it
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
+    // ...and, in a turn the person watches, a plain address on a site they typed in this chat (①f; the same risk they
+    // took by typing it)
+    if (!long && plain && !unattended && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
     if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   }
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened

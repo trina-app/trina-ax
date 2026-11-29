@@ -213,6 +213,8 @@ describe('the chat card', () => {
     h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'alice', '우리는 aipm.example.com 써', 'done')").run(uuidv7(), chat.id)
     const gate = (url: string, p: TurnPerson) => gateUrl(h.ctx.db, chat.id, url, p, { turnId: 't-site', userId: 'alice' })
     for (const u of ['https://aipm.example.com/settings', 'https://aipm.example.com/settings/integrations', 'https://app.aipm.example.com/ai-tools']) expect(await gate(u, person(null)), u).toBe('seen')
+    // also while this server's exit address is not known yet (a typed site, in a turn the person watches)
+    expect(await gateUrl(h.ctx.db, chat.id, 'https://aipm.example.com/api/mcp', person(null), { turnId: 't-site', userId: 'alice', egressKnown: false })).toBe('seen')
     expect(asked).toEqual([])
     // another site: one card; Open there covers that site's other pages for the rest of the chat
     expect(await gate('https://help.tixly.example/articles/a', person('allow'))).toBe('confirmed')
