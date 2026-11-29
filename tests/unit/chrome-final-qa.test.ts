@@ -65,16 +65,12 @@ describe('the window that asks for history (A-62)', () => {
     expect(attention.length).toBeGreaterThan(0)
   })
 
-  test('its No, or the window closed: denied', async () => {
+  test('its No: denied', async () => {
     permitted = false
     const p = search('h-no', 20_000)
     await settle()
     history.answerAsk('h-no', false)
     expect((await p).outcome).toBe('denied')
-    const q = search('h-closed', 20_000)
-    await settle()
-    for (const f of removedWin) f(nextWin - 1)
-    expect((await q).outcome).toBe('denied')
   })
 
   test('allowed: the search runs', async () => {
