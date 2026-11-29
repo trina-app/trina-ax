@@ -270,7 +270,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
             <form className="flex items-start gap-2" onSubmit={(e) => void add(e)}>
               <div className="min-w-0 flex-1 md:max-w-80">
                 <input
-                  className={`${inputCls} h-8 py-1`}
+                  className={inputCls}
                   aria-label={t('settings.chrome.addSite')}
                   aria-invalid={siteError || undefined}
                   placeholder="example.com"
@@ -283,7 +283,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
                 />
                 {siteError && <p role="alert" className="mt-1 text-xs text-danger" data-testid="chrome-link-site-error">{t('settings.chrome.badSite')}</p>}
               </div>
-              <Button size="sm" type="submit" disabled={saving || !site.trim()} data-testid="chrome-link-site-add">{t('settings.chrome.addSite')}</Button>
+              <Button type="submit" className="shrink-0" disabled={saving || !site.trim()} data-testid="chrome-link-site-add">{t('settings.chrome.addSite')}</Button>
             </form>
           ) : (
             <button type="button" className="touch-hit flex items-center gap-1 text-xs font-medium text-accent-text hover:underline" onClick={() => setAdding(true)} data-testid="chrome-link-site-open">

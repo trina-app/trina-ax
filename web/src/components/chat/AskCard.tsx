@@ -124,7 +124,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })}</span>
           </p>
           <div className="mt-1 space-y-2 text-sm">
-            <p className="truncate text-xs text-faint" title={r.url}>
+            <p className="line-clamp-2 break-all text-xs text-faint" title={r.url}>
               {r.url}
             </p>
             {choices}
