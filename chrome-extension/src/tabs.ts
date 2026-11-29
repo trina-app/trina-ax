@@ -231,7 +231,11 @@ export async function sweepDebugger(inRun: (tabId: number) => Promise<boolean>, 
   const targets = await chrome.debugger.getTargets().catch(() => [] as chrome.debugger.TargetInfo[])
   for (const t of targets) {
     if (t.type !== 'page' || !t.attached || t.tabId === undefined || states.has(t.tabId)) continue
-    await within(chrome.debugger.detach({ tabId: t.tabId }).catch(() => {}))
+    const tabId = t.tabId
+    // a live run's tab this worker does not know (it was stopped and started again): whether the AI's script runs there
+    // cannot be told, so the page goes to about:blank first and never keeps running unguarded
+    if (await inRun(tabId)) await within(cdp({ tabId }, 'Page.navigate', { url: 'about:blank' }).catch(() => {}))
+    await within(chrome.debugger.detach({ tabId }).catch(() => {}))
   }
 }
 

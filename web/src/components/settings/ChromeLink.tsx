@@ -125,7 +125,10 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
   // a link made from the extension's own icon has no tie to a folder of this computer (the browser never tells which
   // profile it was): when one matches no profile here, its profile may be among these, said plainly (released-app QA of
   // 0.22.0). Connect there renews that same link (one row, its sites kept) under the browser's own name for it.
-  const unmatched = links.some((l) => !profiles.some((p) => linkOfProfile(p, [l])))
+  // only a link that could be one of these: no account (an account that matches no profile is another person's or
+  // another computer's) and the browser of a profile still to connect
+  const sameBrowserAs = (l: ChromeLink, p: DesktopBrowserProfile) => !l.browser || l.browser.toLowerCase().startsWith(BROWSER_NAMES[p.browser].toLowerCase())
+  const unmatched = links.some((l) => !l.email && !profiles.some((p) => linkOfProfile(p, [l])) && open.some((p) => sameBrowserAs(l, p)))
   return (
     <div className="mb-6" data-testid="chrome-profiles">
       <div className="flex items-center justify-between gap-3">

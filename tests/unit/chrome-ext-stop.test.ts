@@ -9,6 +9,7 @@ import { uuidv7 } from '@mycel/shared/api'
 const removedWindows: number[] = []
 /** tabs the extension let go of (chrome.debugger.detach), Chrome's target list, and what the fake Chrome hangs on */
 const detached: number[] = []
+const navigated: [number, string][] = []
 let targets: { type: string; id: string; tabId?: number; url: string; title: string; attached: boolean }[] = []
 const hang: { detach?: boolean; navigate?: boolean; fail?: string } = {}
 let nextWin = 100, nextTab = 1000, nextGroup = 1
@@ -44,7 +45,8 @@ const area = {
     detach: async (t: { tabId: number }) => { detached.push(t.tabId); if (hang.detach) await new Promise(() => {}) },
     getTargets: async () => targets,
     onEvent: noop, onDetach: noop,
-    sendCommand: async (_t: unknown, m: string) => {
+    sendCommand: async (t: { tabId: number }, m: string, p?: { url?: string }) => {
+      if (m === 'Page.navigate') navigated.push([t.tabId, String(p?.url)])
       if (hang.fail === m) throw new Error('the tab did not answer')
       if (hang.navigate && m === 'Page.navigate') await new Promise(() => {})
       return m === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'f', url: 'about:blank' } } } : {}
@@ -155,6 +157,20 @@ describe('no debugger without a live run', () => {
     expect(detached).toContain(tab)
     expect(tabsMod.tabState(tab)).toBeUndefined()
     targets = []
+  })
+
+  test('a live run\'s tab this worker does not know (the worker started again) goes to about:blank before it is let go', async () => {
+    const r = await runs.runFor('chat-restart', 'Task')
+    const tab = await runs.createRunTab(r, uuidv7(), false)
+    targets = [{ type: 'page', id: 't3', tabId: tab, url: 'https://example.com/', title: '', attached: true }]
+    detached.length = 0
+    navigated.length = 0
+    await runs.sweepStray()
+    expect(navigated).toEqual([[tab, 'about:blank']])
+    expect(detached).toEqual([tab])
+    targets = []
+    calls.stopRun('chat-restart')
+    await settle()
   })
 
   test('an attach that fails half way lets go of the debugger at once', async () => {

@@ -78,6 +78,9 @@ describe('Settings › Browser › On this computer (desktop app links profiles 
     expect(withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example' })] }, [prof(), prof({ dir: 'Profile 2', name: 'Home', email: 'mina@home.example' })])).not.toContain('data-testid="chrome-profiles-unmatched"')
     // no links at all: no such line
     expect(withProfiles({ links: [] }, [prof()])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    // a link of another account, or of another browser than the profiles left: not one of these (review)
+    expect(withProfiles({ links: [link({ label: 'Laptop', browser: 'Chrome on Mac', email: 'other@else.example' })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    expect(withProfiles({ links: [link({ label: 'Edge on Windows', browser: 'Edge on Windows', email: undefined })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
   })
   test('the linked row names the account and the browser', () => {
     const html = withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac' })] }, [])

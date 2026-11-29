@@ -41,8 +41,10 @@ Four findings of the released-app QA of 0.22.0 (two Chrome profiles linked, Kore
 
 ## Result
 
-- Steps 1–4 done as planned; extension 0.3.4 (0.3.3 protocol file kept: origin could not be asked whether it shipped).
-- Checks: typecheck, check:prepush, tests/unit/chrome-* (110 pass), web chrome-link + i18n (55 pass).
+- Steps 1–4 done as planned; extension 0.3.4 (0.3.3 never shipped: its protocol file goes, as chrome:bump decided).
+- Checks: typecheck, check:prepush, tests/unit/chrome-* and protocol (144 pass), web chrome-link + i18n.
+- Review: a live run's tab the worker no longer knows (it started again) now goes to about:blank before its debugger is
+  let go; the Settings line shows only for a link with no account in the browser of a profile left to connect.
 - Hand test with Chrome for Testing: not finished. The Mac's file table was near its limit and Chrome for Testing
   crashed at launch (crashpad handshake, signal 6), so the Stop / prompt cases rest on the unit tests; worth a look on
   qa.trina.app with the store build once 0.3.4 is out.
