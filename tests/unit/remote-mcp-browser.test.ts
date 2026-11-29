@@ -7,8 +7,9 @@ import type { BrowserCall } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { remoteOAuthOf, type RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { remoteToolsOf } from '../../server/src/connectors/remote-mcp/tools'
-import { BROWSER_WAIT, remoteBrowserOf, RUNS_PER_CONNECTION, SESSIONS_PER_GRANT } from '../../server/src/connectors/remote-mcp/browser'
-import { BrowserAsks, cleanClientName, ASKS_OPEN_MAX } from '../../server/src/chrome/asks'
+import { BROWSER_WAIT, MCP_RUN_IDLE, remoteBrowserOf, runIdOf, RUNS_PER_CONNECTION, SESSIONS_PER_GRANT } from '../../server/src/connectors/remote-mcp/browser'
+import { scopeKey } from '../../server/src/connectors/remote-mcp/scope'
+import { BrowserAsks, cleanClientName, ASKS_HOUR_MAX, ASKS_OPEN_MAX } from '../../server/src/chrome/asks'
 import { plainBrowserAddress } from '../../server/src/tools/url-gate'
 import { updateTeamSettings } from '../../server/src/admin/settings'
 import { mcpBrowserKit } from '../lib/mcp-browser-kit'
@@ -131,6 +132,50 @@ describe('runs and Stop', () => {
       // another app of the same person still has room (Trina's own chats too)
       const other = connect('alice', true, 'Codex')
       expect((await call(other.token, 'tabs_context', {}, 's-x')).isError).toBeFalsy()
+    } finally { stop(); e.ws.close() }
+  })
+
+  test('a finished session\'s run frees its slot after a minute without a call (run.end close:false) and closes after two (close:true), on its own profile only', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Ends'), p = await link('alice', 'Untouched')
+    const e = await ext(w.token), ep = await ext(p.token)
+    const stop = serve(e), stopP = serve(ep)
+    const before = { ...MCP_RUN_IDLE }
+    MCP_RUN_IDLE.ms = 150; MCP_RUN_IDLE.closeMs = 600
+    try {
+      const c = connect('alice', true)
+      for (let i = 0; i < RUNS_PER_CONNECTION; i++) expect((await call(c.token, 'tabs_context', { profile: 'Ends' }, `end-${i}`)).isError).toBeFalsy()
+      const ids = [...new Set(e.calls().map((x) => x.run!.id))]
+      expect(ids).toEqual(Array.from({ length: RUNS_PER_CONNECTION }, (_, i) => runIdOf(c.grantId, scopeKey(`end-${i}`))))
+      // no run.end while calls keep coming
+      expect(e.frames.some((f) => f.type === 'run.end')).toBe(false)
+      const ends = () => e.frames.filter((f) => f.type === 'run.end')
+      for (let i = 0; i < 40 && ends().length < ids.length; i++) await Bun.sleep(25)
+      expect(ends()).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: false })))
+      // finished runs no longer count: a fourth session gets a run at once (no "already running 3 tasks")
+      expect((await call(c.token, 'tabs_context', { profile: 'Ends' }, 'end-new')).isError).toBeFalsy()
+      for (let i = 0; i < 60 && ends().filter((f) => (f as { close: boolean }).close).length < ids.length; i++) await Bun.sleep(25)
+      expect(ends().filter((f) => (f as { close: boolean }).close)).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: true })))
+      expect(ep.frames.some((f) => f.type === 'run.end')).toBe(false)
+    } finally { Object.assign(MCP_RUN_IDLE, before); stop(); stopP(); e.ws.close(); ep.ws.close() }
+  })
+
+  test('DELETE /mcp with the session id ends its run at once; another connection\'s DELETE does nothing', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Deletes')
+    const e = await ext(w.token)
+    const stop = serve(e)
+    try {
+      const c = connect('alice', true), other = connect('alice', true, 'Codex')
+      expect((await call(c.token, 'tabs_context', {}, 'tax_mcp_s_gone')).isError).toBeFalsy()
+      const runId = runIdOf(c.grantId, scopeKey('tax_mcp_s_gone'))
+      const del = (token: string) => fetch(`${h.url}/mcp`, { method: 'DELETE', headers: { authorization: `Bearer ${token}`, 'mcp-session-id': 'tax_mcp_s_gone' } })
+      expect((await del(other.token)).status).toBe(204)
+      await Bun.sleep(50)
+      expect(e.frames.some((f) => f.type === 'run.end')).toBe(false)
+      expect((await del(c.token)).status).toBe(204)
+      for (let i = 0; i < 40 && !e.frames.some((f) => f.type === 'run.end'); i++) await Bun.sleep(25)
+      expect(e.frames.filter((f) => f.type === 'run.end')).toEqual([{ type: 'run.end', runId, close: true }])
     } finally { stop(); e.ws.close() }
   })
 
@@ -273,6 +318,52 @@ describe('asks', () => {
     expect(asks.create({ ...base, host: 'over.example', url: 'https://over.example/' })).toContain('already waiting')
     expect(cleanClientName('x'.repeat(200)).length).toBe(30)
     expect(cleanClientName('\u0007')).toBe('An app')
+  })
+
+  test('only refused or unanswered asks count toward the hourly limit (Rule A: allowed ones are the person\'s own)', () => {
+    const asks = new BrowserAsks()
+    const base = { userId: 'u2', grantId: 'g2', client: { name: 'Claude Code', connectedAt: 'x' }, linkId: 'l2', profile: 'P', kind: 'site' as const, site: null }
+    // many more allowed asks than the limit: every one is asked
+    for (let i = 0; i < ASKS_HOUR_MAX + 10; i++) {
+      const a = asks.create({ ...base, host: `ok${i}.example`, url: `https://ok${i}.example/` })
+      expect(typeof a).toBe('object')
+      asks.decide((a as { id: string }).id, 'u2', i % 2 ? 'always' : 'once', () => {})
+    }
+    // refused ones count
+    for (let i = 0; i < ASKS_HOUR_MAX; i++) {
+      const a = asks.create({ ...base, host: `no${i}.example`, url: `https://no${i}.example/` })
+      expect(typeof a).toBe('object')
+      asks.decide((a as { id: string }).id, 'u2', 'no', () => {})
+    }
+    expect(asks.create({ ...base, host: 'over.example', url: 'https://over.example/' })).toContain(`refused or did not answer ${ASKS_HOUR_MAX}`)
+  })
+
+  test('a batch stopped by a site nobody allowed goes on from that step after the page allows it, in one answer', async () => {
+    // bob: alice has open asks of the tests above (at most 5 wait at once)
+    wipe('bob')
+    const w = await link('bob', 'Batchy')
+    const e = await ext(w.token)
+    const stop = serve(e, (c) => {
+      const acts = c.args.actions as { name: string }[]
+      if (acts.length === 3 && !(c.sites ?? []).includes('shop.example')) return { ok: false, content: [{ type: 'text', text: '[1/3] read_page:' }, { type: 'text', text: 'home page' }, { type: 'text', text: '[2/3] navigate failed:' }, { type: 'text', text: 'The user has not allowed shop.example for the AI yet; nothing was done there.' }, { type: 'text', text: 'Stopped at action 2; the remaining 1 were not run.' }], error: 'site_needed: shop.example', needSite: { host: 'shop.example' } }
+      return { content: acts.flatMap((a, i) => [{ type: 'text', text: `[${i + 1}/${acts.length}] ${a.name}:` }, { type: 'text', text: `did ${a.name}` }]) }
+    })
+    const asks = remoteBrowserOf(h.ctx).asks
+    const before = BROWSER_WAIT.noticeMs
+    BROWSER_WAIT.noticeMs = 5000
+    try {
+      const c = connect('bob', true)
+      const pending = call(c.token, 'browser_batch', { actions: [{ name: 'read_page', input: {} }, { name: 'navigate', input: { url: 'https://shop.example/' } }, { name: 'get_page_text', input: {} }] })
+      let id: string | null = null
+      for (let i = 0; i < 100 && !id; i++) { await Bun.sleep(30); id = ([...(asks as unknown as { asks: Map<string, { userId: string; host: string }> }).asks.entries()].find(([, a]) => a.userId === 'bob' && a.host === 'shop.example')?.[0]) ?? null }
+      asks.decide(id!, 'bob', 'once', () => {})
+      const r = await pending
+      expect({ id: !!id, err: r.isError ?? false, t: textOf(r) }).toEqual({ id: true, err: false, t: expect.any(String) })
+      expect(e.calls().map((x) => (x.args.actions as { name: string }[]).map((a) => a.name))).toEqual([['read_page', 'navigate', 'get_page_text'], ['navigate', 'get_page_text']])
+      const t = textOf(r)
+      for (const line of ['[1/3] read_page:', 'home page', '[2/3] navigate:', 'did navigate', '[3/3] get_page_text:']) expect(t).toContain(line)
+      expect(t).not.toContain('run the remaining steps again')
+    } finally { BROWSER_WAIT.noticeMs = before; stop(); e.ws.close() }
   })
 
   test('B-48b: an elicitation answer counts only from its own grant and id', () => {

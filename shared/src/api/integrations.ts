@@ -7,7 +7,8 @@
 import { z } from 'zod'
 import { RecommendedTools } from './team-tools'
 import { IsoTime } from './common'
-import { endpoint, empty } from './endpoint'
+import { binary, endpoint, empty, stream } from './endpoint'
+import { TEAM_ICON_MAX_BYTES, TEAM_ICON_VERSION_RE } from '../team-icon'
 import { LocalAppSpec, LocalIntegrationInput, LocalIntegrationPatch } from './local-apps'
 
 /** mcp: an MCP server over https; http: a plain HTTP API with a key; local: an app on the person's own computer that the
@@ -160,8 +161,16 @@ export const Integration = z.object({
   /** kind 'local': what runs on the computer, for its owner (never a setting's value: only their names). Older servers
    * omit it. */
   local: LocalAppSpec.optional(),
+  /** the service's icon of a connection that is not a listed service (docs/decisions/20261129-connector-icons.md): its
+   * version, for GET /api/integrations/:id/icon?v=<version>; null: none (the letter tile). Older servers omit it. */
+  iconVersion: z.string().regex(TEAM_ICON_VERSION_RE).nullable().optional(),
 })
 export type Integration = z.infer<typeof Integration>
+
+/** PUT /api/integrations/:id/icon: the picture's type (PNG, JPEG or WebP; checked against its bytes) */
+export const IntegrationIconQuery = z.object({ type: z.string().min(1).max(100) })
+/** GET /api/integrations/:id/icon: the version the page asks for (cached for good when it is the current one) */
+export const IntegrationIconGetQuery = z.object({ v: z.string().max(32).optional() })
 
 const Name = z.string().trim().min(1).max(60)
 const Notes = z.string().max(4000)
@@ -409,6 +418,10 @@ export const INTEGRATIONS = {
   // the sign-in goes through it (the app keeps it open, else closes it)
   authorizeIntegration: endpoint({ method: 'POST', path: '/api/integrations/:id/authorize', auth: 'user', owner: 'C', body: z.object({ loopbackPort: z.number().int().min(1024).max(65535).optional() }), response: z.union([z.object({ flowId: z.string(), authorizationUrl: z.string().url(), expiresAt: IsoTime, loopback: z.boolean().optional() }), z.object({ connected: z.literal(true) })]), summary: 'Start signing in at the service (OAuth with PKCE) in a browser window: an MCP server, or an API with your own app. From the desktop app, loopbackPort names its return address on this computer for services that take only that. `connected`: an MCP server that offers no sign-in and works without one; it is now a connection with no sign-in, and there is nothing to open.' }),
   stopAlwaysAllow: endpoint({ method: 'DELETE', path: '/api/integrations/:id/always-allow', auth: 'user', owner: 'C', response: Integration, summary: 'Ask again before the AI changes something at a team connection: ends my own Always allow there (never the team\'s rule).' }),
+  // the service icon of a connection that is not a listed service (server/src/integrations/connections/icon.ts)
+  integrationIcon: endpoint({ method: 'GET', path: '/api/integrations/:id/icon', auth: 'user', owner: 'C', query: IntegrationIconGetQuery, response: stream(false), summary: 'The connection\'s service icon (a PNG found on the service\'s own website when it was saved, or uploaded), for people who see the connection; 404 when it has none (show the letter tile). Never fetched from outside on this request.' }),
+  putIntegrationIcon: endpoint({ method: 'PUT', path: '/api/integrations/:id/icon', auth: 'user', owner: 'C', query: IntegrationIconQuery, body: binary(TEAM_ICON_MAX_BYTES), response: Integration, summary: 'Upload the connection\'s icon (whoever manages it): PNG, JPEG or WebP up to 1 MiB, 32–4096 px a side, stored as a square 256 px PNG; replaces a found one; audited.' }),
+  deleteIntegrationIcon: endpoint({ method: 'DELETE', path: '/api/integrations/:id/icon', auth: 'user', owner: 'C', response: Integration, summary: 'Remove the connection\'s icon (whoever manages it): the letter tile shows, and the icon is not looked for again; audited.' }),
   setIntegrationTool: endpoint({ method: 'POST', path: '/api/integrations/:id/tools', auth: 'user', owner: 'C', body: z.object({ name: z.string().min(1).max(200), enabled: z.boolean() }).strict(), response: Integration, summary: 'Turn one tool of an MCP connection on or off for the AI (whoever manages the connection). New tools are on.' }),
   integrationFlow: endpoint({ method: 'GET', path: '/api/integrations/flows/:id', auth: 'user', owner: 'C', response: IntegrationFlow, summary: 'Poll a sign-in started by this same session.' }),
   cancelIntegrationFlow: endpoint({ method: 'DELETE', path: '/api/integrations/flows/:id', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Cancel a sign-in started by this same session that is still waiting: the service\'s answer to it is refused afterwards.' }),

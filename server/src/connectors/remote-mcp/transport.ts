@@ -63,7 +63,14 @@ export async function mcpRequest(ctx: AppContext, request: Request, ip: string |
     // a signed-in person works through the connector: use of the team (system/activity.ts, the hosted sleep policy)
     touchActivity()
     const token = match[1]!
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...noStore, allow: 'POST' } })
+    // the app ends its session (Streamable HTTP DELETE with its Mcp-Session-Id): its browser run's window closes now
+    // (browser.ts endSession). An unknown or missing id changes nothing; nothing else is done on DELETE.
+    if (request.method === 'DELETE') {
+      const session = request.headers.get('mcp-session-id')
+      if (session !== null && SESSION_ID.test(session)) remoteBrowserOf(ctx).endSession(oauth.authenticate(token).id, session)
+      return new Response(null, { status: 204, headers: noStore })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...noStore, allow: 'POST, DELETE' } })
     const version = request.headers.get('mcp-protocol-version')
     if (version && !PROTOCOLS.includes(version)) throw new OAuthError('invalid_request')
     const accept = request.headers.get('accept') ?? ''

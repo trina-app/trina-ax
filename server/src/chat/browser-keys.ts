@@ -32,10 +32,10 @@ export interface MaskedResult {
 /** A text with the person's stored keys (every form: escaped, base64; redact.ts) and then every key-like value
  * (page-keys.ts) replaced by HIDDEN. A stored key on the page makes it a key screen. A withholding redactor (stored
  * keys that cannot be read now) is not used here: the browser keeps working and the shape layer still runs. */
-export function scanBrowserText(text: string, stored?: Redactor): { text: string; hidden: number; keyScreen: boolean } {
+export function scanBrowserText(text: string, stored?: Redactor, onKeyScreen = false): { text: string; hidden: number; keyScreen: boolean } {
   const known = stored && !stored.withheld && !nothingToHide(stored) ? stored.hide(text) : text
   const storedHits = known === text ? 0 : Math.max(1, known.split(HIDDEN).length - text.split(HIDDEN).length)
-  const s = scanPageText(known, HIDDEN)
+  const s = scanPageText(known, HIDDEN, onKeyScreen)
   return { text: s.text, hidden: s.hidden + storedHits, keyScreen: s.keyScreen || storedHits > 0 }
 }
 
@@ -143,11 +143,16 @@ export async function guardedBrowserCall(tool: BrowserToolName, args: Record<str
   if (check?.after && (pictures || check.script)) {
     const after = await readForKeys(call, check.tabs, stored)
     if (after.keyScreen || after.failed) {
-      // the pictures and the script's output (one text with the batch's other results) are left out
+      // the pictures are left out; a script's output too (one text with the batch's other results: it can carry a key
+      // in a form the masking does not know). Without a script the texts stay, their key-like spans hidden above: never
+      // the whole page (the 2026-11-29 benchmark)
+      const what = check.script ? 'screenshots and output were' : 'screenshots were'
       const why = after.keyScreen
-        ? `The page showed a key, token or other secret after this call, so its screenshots and output were left out. ${keyScreenNote(locale)}`
-        : `This call's screenshots and output were left out: the page could not be read afterwards to check that it shows no key (${after.failed}). Read the page again, or take a new screenshot.`
-      return { refused: false, result: { ...m.result, content: [], ...(m.result.error !== undefined ? { error: 'output left out (key check)' } : {}) }, hidden: m.hidden, keyScreen: after.keyScreen, withheld: true, notes: [why] }
+        ? `The page showed a key, token or other secret after this call, so its ${what} left out. ${keyScreenNote(locale)}`
+        : `This call's ${what} left out: the page could not be read afterwards to check that it shows no key (${after.failed}). Read the page again, or take a new screenshot.`
+      // on a key screen the texts are masked again as a key screen's (every generated-looking value, labelled or not)
+      const content = check.script ? [] : raw.content.flatMap((c) => (c.type === 'text' ? [{ type: 'text' as const, text: scanBrowserText(c.text, stored, after.keyScreen).text }] : []))
+      return { refused: false, result: { ...m.result, content, ...(check.script && m.result.error !== undefined ? { error: 'output left out (key check)' } : {}) }, hidden: m.hidden, keyScreen: after.keyScreen, withheld: true, notes: [why] }
     }
   }
   return { refused: false, result: m.result, hidden: m.hidden, keyScreen: false, withheld: false, notes }

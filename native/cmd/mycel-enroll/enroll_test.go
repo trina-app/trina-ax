@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -730,6 +731,35 @@ func TestVerifyMode(t *testing.T) {
 	}
 	if exists(filepath.Join(h.e.P.Base, "data", "relay", "team-key.pem")) || exists(filepath.Join(h.e.P.Base, "data", ".restore-verify")) {
 		t.Fatal("verify left a relay key or the scratch data")
+	}
+}
+
+func TestVerifyModeKeepsProblem(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		out  string
+		err  error
+		want string
+	}{
+		{"server text", `{"ok":false,"files":1,"bytes":4,"schemaVersion":105,"problem":"files 1, expected 2"}`, errors.New("exit status 1"), "files 1, expected 2"},
+		{"no answer", ``, errors.New("exit status 2: no such command"), "exit status 2: no such command"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			cp := newFakeCP(t)
+			cp.addObject("meta.json.age", []byte(`{"format":1,"id":"20261126T000000Z-full","kind":"daily","scope":"full"}`))
+			cp.addObject("db.sqlite.age", []byte("SQLITE-DB"))
+			cp.addObject("team.tar.zst.age", []byte("TEAM"))
+			h.useCP(cp)
+			h.writeEnroll("verify", cp.srv.URL)
+			h.mounted = true
+			h.run.adminFn = func(args []string) ([]byte, error) { return []byte(c.out), c.err }
+			must(t, h.e.Main())
+			st := h.status()
+			if st.Verify == nil || st.Verify.OK || !strings.Contains(st.Verify.Problem, c.want) {
+				t.Fatalf("verify status %+v", st.Verify)
+			}
+		})
 	}
 }
 

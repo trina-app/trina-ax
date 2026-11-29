@@ -5,6 +5,52 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.23.0 — 2026-11-29
+
+- Admin notes: 0.23.0 changes no root file, so a Linux server on 0.22.0 takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migration 466_b only adds a column ("Allow all sites" for a linked browser profile); the reader level stays 9: going back to 0.22.0 needs no backup.
+
+- Trina no longer says it can't do things that it can. Before, it said it could not change the words in a PDF, add speaker notes or tracked changes to a Word or PowerPoint file, open a .tar.xz archive or a password zip, or work with an app on your computer. Now it does these with the tools it has. When it does refuse to write a Word, Hangul or PDF file as plain text, it uses the right tool for that file instead of handing back a text file.
+- A browser step in your own Chrome now always says which profile it used, also when it stopped at a question card ("Open page · https://example.com · profile 'Work'").
+- Trina AX in Chrome (extension 0.3.4): Stop closes the task's window and Chrome's "started debugging" bar goes, even while Chrome waits on a system prompt; a stopped task never opens a new window, and no debugger stays on a tab of no task.
+- Trina AX in Chrome: the Connect screen no longer says "the browser did not allow access" while Chrome is still asking, and speaks the language your team used last in that profile (else the team page's).
+- Settings › Browser: when a profile you connected from the extension icon still shows under "Not connected yet", one line says why and that Connect there keeps the same connection.
+- The site card for the AI's work in your Chrome has a new answer, **이 프로필에서 모든 사이트 허용** (Allow all sites in this profile). After it the AI no longer asks about sites in that browser profile, in every chat and scheduled task, until you change it. Banking and payment sites still ask, and sign-in and password pages stay blocked.
+- **Settings › Browser** shows **사이트마다 묻기** (Ask for each site) for each browser profile, so you can turn the questions off or on there too.
+- Claude Code, Codex and Claude can now connect your Chrome, Edge or Brave profiles themselves: ask them to use a profile that is not connected yet and they call **connect_browser_profile**. With the Trina AX desktop app open, the profile connects with no click (or one **Add to Chrome** when the extension is missing there). Without the app they give you a link to open in that profile. `list_browser_profiles` now also shows your computer's profiles that are not connected yet.
+- Trina's own AI can connect another of your browser profiles from your chat in the same way.
+- The page `/connect-chrome` opened by hand now shows the two steps: add the extension, then its **Connect**.
+- Writing a new message instead of answering an approval card (send a mail, save, share, delete, post …) now closes that card without doing anything, as in Claude Code. The step under the earlier answer says it was not done, the "?" mark in the chat list goes away, and the AI no longer asks you to cancel old cards. In a shared chat only your own message closes your cards; someone else's message leaves them for you.
+- A mail card with an attached team file shows the file's name and folder on every line, not a "team-file:" code.
+
+## 0.22.0 — 2026-11-29
+
+- Admin notes: 0.22.0 changes a root file (`scripts/system/packages.sh`: on the Windows (WSL) setup apt's output goes to a log, and a failed package step names that log), so every Linux server takes it through the root update: the update timer installs it in the team's update window, or run `sudo mycel-ctl update`. The system package list is unchanged. There is no new migration and the reader level stays 9: going back to 0.21.0 needs no backup.
+
+- Trina can now attach a team file to a page in **Aside** (for example a quote PDF to a web mail you write there). The file goes to Aside through a one-time link that works once, for 10 minutes at most, and only for files you may open. Before, Trina said Aside could not attach files.
+- The Chrome extension names a browser profile after its Google account when you connect it (Chrome asks once to let the extension see the email address), so several profiles no longer all say "Chrome on Mac". You can still type any name. A profile without a Google account gets "Chrome on Mac", numbered when you already have one ("Chrome on Mac 2").
+- The extension's connect screen speaks plainly in every language ("이 브라우저를 팀에 연결해요").
+- **Settings › Browser › Connect** in the Mac app now links a Chrome profile again when the app runs from a folder with a long path, and when it cannot link it says so instead of opening a page that says "the desktop app is not running".
+- The pair page in Chrome now says the real reason it could not link: the desktop app is not running, did not answer, is missing or too old for this browser, or does not accept this copy of the extension.
+- The address card for the AI's work in your Chrome names the browser profile, and "Always allow" says it is saved for that profile. Chat steps in your Chrome end with the profile's name.
+- **Stop** in the Chrome extension now stops the answer: the AI does nothing more and asks what to do next, the task's window closes and Chrome's "debugging" bar goes away. Disconnect closes every task window.
+- Settings › Trina AX MCP shows a newly connected app without a reload.
+- The Chrome extension's popup follows your language in the team, and "Settings › Browser" uses the menu names you see.
+- The connect page now says the AI opens addresses you typed in the chat yourself without asking.
+- The AI now uses the browser profiles you linked (Trina AX in Chrome) from every chat, the desktop app included. Before, the desktop app used only its own browser unless you turned on "Use my Chrome", and the AI said no Chrome was connected. In the desktop app the app's own browser stays one more choice: the AI picks one per step, or the one you name. When a linked profile is not open, the AI says so and how to connect it. The "Use my Chrome" switch in Settings › Browser is gone.
+- A chat continued with **Continue in a new chat** now gets its own title from its first new message, as a new chat does from its first question. Until then it keeps "<title> (continued)", and a name you gave it yourself stays. The line at the top still says which chat it came from.
+- Disconnecting Google Drive, Gmail, Google Calendar, Google Docs or Google Sheets on a server that signs in through Trina's hosting service no longer removes "Trina AX" from your Google account. That removal used to end the same Google account's connections on your other Trina servers and teams too. Now only this server forgets the sign-in, and the page offers a link to Google's own page if you want to remove Trina's access everywhere.
+- Connecting your own Google Drive or Google app in a browser, with your own Google address, now finishes in the tab Google opened: it says "Connected", and you can close it. Before, it said to go back to "the app" and press "Connect this account" in the first tab. Another Google address, a team Drive or a team account still asks you to confirm the account, and that page now says to go back to the first tab.
+- Before the AI sends, submits or posts something on a web page (in the app's browser, your own Chrome, or an app such as Aside), it now reads each field back from the page itself: the recipients, the subject, the body editor and the attachments. If one is empty or wrong it stops and tells you, also when you already said to go ahead. After sending it checks the sent folder or the confirmation page and tells you only what it saw there.
+- The AI says a warning once instead of in every message, and keeps to the tool or app you told it to use for the rest of the task.
+- A right-click on a list row now opens that row's **···** menu at the pointer, with the same items in the same order: projects and their chats in the Projects panel, the Trina history, a project's chats, the Projects page's cards, rooms and DMs in Chats, files and folders, and the headers of your own sections. A long press does the same on a touch screen, and Shift+F10 or the menu key opens it from the keyboard. Text boxes keep the browser's own menu, and the desktop app no longer shows its own menu as well.
+- The chats under a project in the Projects panel now have their own **···** (the same items as in the Trina history).
+- Docs: a short page for running your team's server on a Windows PC, **Host it on a Windows PC** (Run and operate › Set up): what you need, four steps, using it on that PC alone with no setup, connecting your own domain with a Cloudflare Tunnel step by step for colleagues and phones, and what to keep in mind (the PC stays on and signed in; where the data is). The install page lists the Windows PC next to Linux and the office Mac, and the full Windows guide now gives the setup time measured on the test PC and points to the tunnel steps.
+- Windows PC (WSL) servers: the installer's last lines now say to open http://127.0.0.1:47820/setup on this PC, with the setup code on the clipboard or shown by `wsl -d TrinaAX --cd / -u root -- cat /var/lib/mycel/setup/code`, instead of an ssh tunnel and `sudo cat`.
+- Windows PC (WSL) servers: Admin › System › Connection names the mode without the relay **This PC only** (not "Office network only"), and says in one line that other computers on the office network cannot reach a WSL server.
+- Admin › System › Connected folders says "Folder path on this computer", with a Linux example, on a Linux or WSL server; "this Mac" and the Finder examples stay on a Mac. In all six languages.
+- The Windows setup window no longer fills with apt's output ("Reading database … 5%"): it goes to /var/log/trina-packages-apt.log, the window shows the "still installing" lines, and a failure names the log and its last lines.
+- Windows setup: when installing Debian stops on a new PC (wsl.exe exit code -1), the script tries once more by itself, after removing the half-made distro it left; if that fails too, it says to run the script again.
+
 ## 0.21.0 — 2026-11-28
 
 - Admin notes: 0.21.0 changes no root file, so a Linux server on 0.20.4 takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migration 135_a only adds a table (browser pauses of a Trina AX MCP connection); the reader level stays 9: going back to 0.20.4 needs no backup.

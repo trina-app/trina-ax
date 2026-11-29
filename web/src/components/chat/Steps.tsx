@@ -26,7 +26,12 @@
 // Search Engine · 12 calls") that opens to each call's input (docs/decisions/20261124-step-key-input.md).
 import clsx from 'clsx'
 import { AudioLines, Brain, Check, Lightbulb, ChevronDown, ChevronRight, CircleAlert, CircleDashed, CircleMinus, CirclePause, CircleStop, Clock, FileSearch, Film, Globe, Info, Loader2, MessageCircleQuestion, Monitor, Presentation, Shapes, Workflow, Wrench } from 'lucide-react'
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
+import type { IntegrationList } from '@mycel/shared/api'
+import { connectionKeyOf, connectionOfKey, logoOfConnection } from '../../lib/connectionLogo'
+import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
+import { useMe } from '../../store/session'
+import { meGuest } from '../../lib/guests'
 import { api, API, ApiError, errorText } from '../../lib/api'
 import { refreshQueue, useQueuePlace } from '../../lib/devEnvQueue'
 import { toast } from '../../store/ui'
@@ -298,6 +303,22 @@ export function outcomeWords(step: Step, mark: StepMark, t: TFunction): string {
 }
 const END_KEY = { declined: 'steps.endDeclined', unanswered: 'steps.endUnanswered', skipped: 'steps.endSkipped', refused: 'steps.endRefused', failed: 'steps.failed', moved_on: 'steps.endMovedOn' } as const
 
+/** A step's small icon: a connector's tool (my_<slug>__… / team_<slug>__…) shows the connection's logo (a listed
+ * service's, or its own service icon: lib/connectionLogo.ts) when it is in the person's own list; anything else, and a
+ * connection they do not see (someone else's in a shared chat), the tool kind's icon. The list is the one Settings ›
+ * Connectors reads (store/listCache.ts), read at most every few minutes and only for a chat with connector steps. */
+function StepIcon({ tool, fallback }: { tool: string | undefined; fallback: ReactNode }) {
+  // a guest has no connections of their own to read (and a signed-out reader none at all)
+  const me = useMe()
+  const key = me && !meGuest(me) ? connectionKeyOf(tool) : null
+  const list = useCachedRead<IntegrationList>(key ? SHARED.integrations : null, readIntegrations, { minAgeMs: 5 * 60_000 })
+  const conn = connectionOfKey(list.data?.items, key)
+  const src = conn ? logoOfConnection(conn) : undefined
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) return <>{fallback}</>
+  return <img src={src} alt="" width={13} height={13} className="size-[13px] shrink-0 rounded-[3px] object-contain" onError={() => setFailed(true)} data-testid="step-connection-icon" />
+}
+
 /** A call's line inside a folded run: what is left after the run's shared start ("Bright Data · Search Engine"), the
  * whole line when nothing is. */
 export function runRest(label: string, head: string): string {
@@ -380,7 +401,7 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
           <CircleMinus size={13} className="shrink-0 text-faint" aria-label={retried} role="img" data-testid="step-retried" />
         </Tooltip>
       ) : mark === 'failed' ? <CircleAlert size={13} className="shrink-0 text-danger" aria-label={t('steps.failed')} data-testid="step-failed" /> : <Check size={13} className="shrink-0 text-ok" aria-label={t('steps.done')} />}
-      <Icon size={13} className="shrink-0 text-faint" aria-hidden />
+      <StepIcon tool={step.kind === 'tool' ? step.tool : undefined} fallback={<Icon size={13} className="shrink-0 text-faint" aria-hidden />} />
       </span>
       {step.memory && !expandable ? (
         // a memory step: its words open Settings › Memory (docs/decisions/20261122-auto-memory.md)
@@ -576,7 +597,7 @@ function RunRow({ run, live, marks }: { run: Step[]; live: boolean; marks: Omit<
       <button type="button" aria-expanded={open} aria-label={`${head} · ${calls}${notDone ? ` · ${t('steps.runNotDone', { n: notDone })}` : ''} · ${t('steps.runShow')}`}
         onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-hover">
         {running ? <Loader2 size={13} className="shrink-0 animate-spin" aria-hidden /> : failed ? <CircleAlert size={13} className="shrink-0 text-danger" aria-hidden /> : notDone ? <CircleMinus size={13} className="shrink-0 text-faint" aria-hidden /> : <Check size={13} className="shrink-0 text-ok" aria-hidden />}
-        <Icon size={13} className="shrink-0 text-faint" aria-hidden />
+        <StepIcon tool={first.kind === 'tool' ? first.tool : undefined} fallback={<Icon size={13} className="shrink-0 text-faint" aria-hidden />} />
         <span className="min-w-0 flex-1 truncate">{head}</span>
         <span className="shrink-0 text-xs text-faint tabular-nums" data-testid="step-run-count">{calls}</span>
         {notDone ? <span className={clsx('shrink-0 text-xs tabular-nums', failed ? 'text-danger' : 'text-faint')} data-testid="step-run-notdone">{t('steps.runNotDone', { n: notDone })}</span> : null}
