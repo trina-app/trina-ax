@@ -4,7 +4,9 @@ import { urlsOf } from '../realtime/browser-tools'
 import { siteCovers } from './store'
 
 /** `app`: the desktop app's own browser next to the chat, one more choice in a desktop-app turn (id APP_PROFILE_ID) */
-export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; app?: boolean }
+/** `allSites`: "Allow all sites in this profile" holds (chrome/all-sites.ts linkAllowsAll; the chat's own rule is the
+ * caller's) */
+export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean }
 
 /** the id the AI names the desktop app's own browser by (`profile: "app"`); never a link id (those are uuids) */
 export const APP_PROFILE_ID = 'app'

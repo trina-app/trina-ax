@@ -5,6 +5,7 @@ import { api, API, renewWindowId, windowId } from '../lib/api'
 import { guestRemoval } from '../lib/signedOut'
 import { BrowserRelay } from '../lib/browserRelay'
 import { LocalRelay, watchLocalAsking } from '../lib/localRelay'
+import { answerComputerAsk } from '../lib/chromeAppLink'
 import { browserSettingsBridge, desktop } from '../lib/desktop'
 import { openTeamFile } from '../lib/sidePanel'
 import { conflictText, toldHere } from '../lib/conflictNotice'
@@ -312,6 +313,9 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
       return
     case 'local.cancel':
       localRelay?.cancel(ev.data.callId)
+      return
+    case 'chrome.computer':
+      void answerComputerAsk(ev.data.ask, ev.at, (f) => client?.send(f), meta.replay)
       return
     case 'navFolders.changed':
       navFoldersChanged.emit(ev.data.kind)
