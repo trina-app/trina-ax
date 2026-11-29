@@ -12,8 +12,9 @@
 // - Names are other people's words: one line, cut, our block tags neutralized, quoted.
 // - Offered where the read tools open a shared file (sharedWithMeOff; turn.ts grantReads): the person's own chat, a ✦
 //   side chat and a shared chat, where the list goes through the read card first when someone there cannot open what it
-//   names (docs/decisions/20261126-shared-chat-everything.md). Never a scheduled run, a guest, a confidential chat, a template or restricted run, a question from Slack, a
-//   sub-agent (subagents.ts PARENT_ONLY_TOOLS), or a call without a chat turn (the remote connector).
+//   names (docs/decisions/20261126-shared-chat-everything.md). Never a scheduled run, a guest, a confidential chat, a template or restricted run, a question from Slack,
+//   or a call without a chat turn (the remote connector). A sub-agent of a turn that has it has it too
+//   (docs/decisions/20261129-subagent-read-tools.md): the same person, the same gates, the same read card.
 import { SharedWithMeInput } from '@mycel/shared'
 import { FILE_SHARE_EVERYONE, fileLinkUrl } from '@mycel/shared/api'
 import { z } from 'zod'
@@ -25,7 +26,7 @@ import { zonedDay } from '../system/time-zone'
 import { neutralizeTags } from './prompt'
 import { sourceOf, type ReadSource } from './read-scope'
 import { SCREEN } from '../policy/refusal'
-import { fold, mainOnly } from './shared-actions'
+import { fold } from './shared-actions'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 
@@ -69,10 +70,9 @@ export function sharedWithMeTool(exec: TurnExec): Tool {
       if (!a.success) return text('Invalid input: ' + a.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '), true)
       const off = sharedWithMeOff(exec)
       if (off) return { ...text(`Not available here (${off}). Ask the user for the file's link.`, true), summary: 'shared_with_me -> refused: not here' }
-      const main = mainOnly(exec, files)
-      if (main === 'sub-agent') return { ...text('Not available to a sub-agent. The main assistant passes you the file\'s link.', true), summary: 'shared_with_me -> refused: sub-agent' }
-      if (main === 'disabled') return { ...text('Access denied: this account is disabled.', true), summary: 'shared_with_me -> denied: account disabled' }
-      const me = exec.livePrincipal()
+      const main = files === exec.files
+      let me
+      try { me = exec.livePrincipal() } catch { return { ...text('Access denied: this account is disabled.', true), summary: 'shared_with_me -> denied: account disabled' } }
       const shares = fileSharesOf(rt.ctx)
       // the day in the team's time zone, as Shared with me shows it (QA TC-4373: the UTC day said 16 November for Nov 17)
       const day = (at: string) => { try { return zonedDay(new Date(at), rt.timeZone) } catch { return at.slice(0, 10) } }
@@ -136,7 +136,8 @@ export function sharedWithMeTool(exec: TurnExec): Tool {
       // a shared chat: the list joins the chat only after the read card when someone here could not open what it names
       // (docs/decisions/20261126-shared-chat-everything.md); a no keeps it out
       if (exec.shared) {
-        const no = await exec.confirmSharedRead(SHARED_WITH_ME_TOOL, args, { sources: places })
+        // (a sub-agent's refused call keeps its own step: the "skipped" line patches the main AI's step by tool name)
+        const no = await exec.confirmSharedRead(SHARED_WITH_ME_TOOL, args, { sources: places, step: main })
         if (no) return { ...text(no, true), summary: 'shared_with_me -> not shown (shared chat)' }
       }
       return {
