@@ -14,7 +14,7 @@ import { markScripted } from './guard'
 import { checkUrl, normalizeUrl, originOf, type SiteRules } from './sites'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
-import { forgetTab, pageOutline } from './outline'
+import { forgetTab, pageOutline, rememberRead } from './outline'
 import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
@@ -585,6 +585,8 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
       const i = call.input
       const r = await page(st, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000, hidden: i.include_hidden === true })})`)
       if (r?.error) throw new ToolError(r.error)
+      // the whole page as an action's outline reads it, not cut: the next change list is against what the AI read here
+      if (r?.text && i.filter !== 'interactive' && !i.ref_id && !i.include_hidden && (i.depth ?? 30) === 30) rememberRead(outlineKey(ctx), st.tabId, r)
       return ok(`${pageUrl} — ${await title()}\n${r?.text || '(no elements)'}`)
     }
     case 'find': {

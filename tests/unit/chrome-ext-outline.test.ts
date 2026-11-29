@@ -2,7 +2,7 @@
 // on the same document only what changed, a whole new page with the site chrome the session already got folded, the
 // main content first when the outline is over the cap.
 import { describe, expect, test } from 'bun:test'
-import { DELTA_HEAD, FULL_HEAD, pageOutline, SAME_HEAD, forgetTab } from '../../chrome-extension/src/outline'
+import { DELTA_HEAD, FULL_HEAD, forgetRun, forgetTab, pageOutline, rememberRead, SAME_HEAD } from '../../chrome-extension/src/outline'
 
 const nav = (base: number) => [
   '  - navigation "Main" [ref_' + base + ']',
@@ -111,5 +111,72 @@ describe('outline after an action', () => {
     expect(r).toMatch(/… \d+ lines left out here/)
     expect(r).toContain('the outline was cut at 2500 characters, dialogs and the main content first')
     expect(r.length).toBeLessThan(2500 + 400)
+  })
+})
+
+describe('outline after an action: review cases', () => {
+  test('a list sorted again (the same elements in another order) is a change, never "no change"', () => {
+    const k = key()
+    const t = page(1, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])
+    pageOutline(k, 1, { text: t, doc: 'd1' }, 16_000)
+    const lines = t.split('\n')
+    const head = lines.slice(0, 14), items = lines.slice(14)
+    const pairs: string[][] = []
+    for (let i = 0; i < items.length; i += 2) pairs.push(items.slice(i, i + 2))
+    // the last two results swapped: the AI hears it
+    const swapped = [...head, ...pairs.slice(0, 6).flat(), ...pairs[7]!, ...pairs[6]!].join('\n')
+    const r = pageOutline(k, 1, { text: swapped, doc: 'd1' }, 16_000)
+    expect(r).toContain(DELTA_HEAD)
+    expect(r).toContain('link "H"')
+  })
+
+  test('a notice put in above the content moves nothing else: only the notice is listed', () => {
+    const k = key()
+    const t = page(1, ['A', 'B', 'C', 'D', 'E', 'F'])
+    pageOutline(k, 1, { text: t, doc: 'd1' }, 16_000)
+    const withNotice = t.replace('  - main [ref_21]', '  - status "Filters applied" [ref_300]\n  - main [ref_21]')
+    const r = pageOutline(k, 1, { text: withNotice, doc: 'd1' }, 16_000)
+    expect(r).toContain('status "Filters applied" [ref_300]')
+    expect(r).not.toContain('link "A"')
+    expect(r.trim().split('\n').length).toBe(2)
+  })
+
+  test('a menu cut off by the cap is not folded later as one already shown', () => {
+    const k = key()
+    const big = ['- generic [ref_1]', '  - navigation "Big" [ref_2]', ...Array.from({ length: 300 }, (_, i) => `    - link "Menu entry ${i}" [ref_${3 + i}] href="/e${i}"`), '  - main [ref_400]', '    - paragraph "Body" [ref_401]'].join('\n')
+    pageOutline(k, 1, { text: big, doc: 'd1' }, 4000)
+    const again = pageOutline(k, 1, { text: big.replace(/ref_(\d+)/g, (_, n) => `ref_${Number(n) + 1000}`), doc: 'd2' }, 4000)
+    expect(again).not.toContain('the same as on an earlier page')
+  })
+
+  test('"focused" inside a value is not the focus; a read cut at its limit counts nothing past it as gone', () => {
+    const k = key()
+    const t = page(1, ['A', 'B', 'C', 'D'])
+    pageOutline(k, 1, { text: t, doc: 'd1' }, 16_000)
+    const typed = t.replace('searchbox "Search" [ref_11]', 'searchbox "Search" [ref_11] value="stay focused now"')
+    const r = pageOutline(k, 1, { text: typed, doc: 'd1' }, 16_000)
+    expect(r).not.toContain('Focused:')
+    const cut = typed.split('\n').slice(0, -2).join('\n')
+    expect(pageOutline(k, 1, { text: cut, doc: 'd1', more: true }, 16_000)).not.toContain('Gone since')
+  })
+
+  test('read_page of the whole page is what the next change list compares with; a run that ended keeps nothing', () => {
+    const k = 'run-x|t1'
+    pageOutline(k, 1, { text: page(1, ['A', 'B', 'C', 'D']), doc: 'd1' }, 16_000)
+    // the page changed, and the AI read it itself
+    rememberRead(k, 1, { text: page(1, ['A', 'B', 'C', 'D2']), doc: 'd1' })
+    expect(pageOutline(k, 1, { text: page(1, ['A', 'B', 'C', 'D2']), doc: 'd1' }, 16_000).trim()).toBe(SAME_HEAD)
+    forgetRun('run-x')
+    expect(pageOutline(k, 1, { text: page(1, ['A', 'B', 'C', 'D2']), doc: 'd1' }, 16_000)).toContain(FULL_HEAD)
+  })
+
+  test('after many change lists in a row the whole outline comes again', () => {
+    const k = key()
+    const t = page(1, ['A', 'B', 'C', 'D'])
+    pageOutline(k, 1, { text: t, doc: 'd1' }, 16_000)
+    const heads: string[] = []
+    for (let i = 0; i < 16; i++) heads.push(pageOutline(k, 1, { text: t.replace('link "D"', `link "D${i}"`), doc: 'd1' }, 16_000).trim().split('\n')[0]!)
+    expect(heads.slice(0, 15).every((h) => h === DELTA_HEAD)).toBe(true)
+    expect(heads[15]).toBe(FULL_HEAD)
   })
 })

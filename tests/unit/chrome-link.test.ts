@@ -704,6 +704,9 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
     expect(pick([p('old', false, ['americanexpress.com']), p('a', true, ['americanexpress.com']), p('b', true)])).toMatchObject({ profile: { linkId: 'a' } })
     // two open profiles both keep it: asked once, never guessed
     expect(pick([p('a', true, ['americanexpress.com']), p('b', true, ['americanexpress.com'])])).toMatchObject({ why: 'which one' })
+    // the only open profile is limited to its own sites (it could not open this one): the closed one is named
+    expect(pick([p('old', false, ['americanexpress.com']), { ...p('only', true, ['bank.example']), onlyListed: true }])).toMatchObject({ why: 'pinned offline' })
+    expect(pick([p('old', false, ['americanexpress.com']), { ...p('only', true, ['bank.example']), onlyListed: true }, p('new', true)])).toMatchObject({ profile: { linkId: 'new' } })
     // no profile open at all: the closed one that keeps it is named
     expect(pick([p('old', false, ['americanexpress.com']), p('b', false)])).toMatchObject({ why: 'pinned offline' })
     // a profile named by the call and closed is still never swapped

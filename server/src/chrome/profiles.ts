@@ -61,13 +61,15 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
   const hosts = urlsOf(tool, args).map((u) => { try { return new URL(/^[a-z]+:\/\//i.test(u) ? u : `https://${u}`).hostname } catch { return '' } }).filter(Boolean)
   // a linked browser profile before the app's own browser: the person linked it to be used (the owner's bug: a desktop
   // turn never reached the Chrome that said "online")
-  const open = ps.filter((p) => !p.app && ready(p))
+  let open = ps.filter((p) => !p.app && ready(p))
   if (hosts.length) {
     const pinned = ps.filter((p) => !p.app && siteCovers(p.sites, hosts[0]!))
     const pinnedOpen = pinned.filter((p) => ready(p))
     if (pinnedOpen.length === 1) return { profile: pinnedOpen[0]!, args }
     if (pinnedOpen.length > 1) return { refused: `Several open browser profiles have ${hosts[0]} among their sites (${pinnedOpen.map((p) => `"${p.label}"`).join(', ')}): pass \`profile\` with the one whose account this step needs. If the task does not say which account, ${ask}.`, why: 'which one' }
-    // the profiles that kept the site are closed: an open one does the call (below); none open, the person opens it
+    // the profiles that kept the site are closed: an open one does the call (below), not one limited to its own sites
+    // (it could not open this one); none, the person opens the profile that kept it
+    if (pinned.length) open = open.filter((p) => !p.onlyListed)
     if (pinned.length && !open.length) {
       const app = ps.some((p) => p.app && ready(p)) ? ' If the user would rather use the app\'s own browser for it (not signed in there as in their profile), call again with profile "app" once they say so.' : ''
       return { refused: `The address belongs to the browser profile "${pinned[0]!.label}", which is not open now. Do not use another profile instead; tell the user to open it.${app}`, why: 'pinned offline' }
