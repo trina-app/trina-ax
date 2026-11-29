@@ -1,0 +1,7 @@
+seed=om2w-diag-final-20261129#0 pool=100 sites=75 final=40 (29 sites) sha256=e398be55aa058163cb08c18e37fe0dfe3def9a2aa8065b40435a8c4f5a309c12
+diag=40 (31 sites) sha256=f4e58fcabbbb88c7c868bab2640948493370a18dc0dc85685ec68ee7289ee21e
+drawn_at=2026-11-29T08:35:25Z (before any change or run on these sets; final/tasks.json not opened)
+run_started=2026-11-29T08:36:30Z
+e398be55aa058163cb08c18e37fe0dfe3def9a2aa8065b40435a8c4f5a309c12  tasks.json
+final run_started=2026-11-29T12:37:40Z dev=0486fc46f (product code = 33ca85f6a: #794 #796 #797), qa server 0.23.1-dev.20261129113132, extension 0.6.0 local build, Trina lane Chromium (fingerprint PR not included)
+final run_finished=2026-11-29T14:08:27Z
