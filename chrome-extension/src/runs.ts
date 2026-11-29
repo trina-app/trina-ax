@@ -2,9 +2,12 @@
 // tabs in one tab group named "<app> · <run title>". A run sees and drives only the tabs of its own group (the tabs it
 // opened, tabs those open, and tabs the person drags in); another run's tab ids are "no such tab". Windows open
 // without focus and are never raised; the person's own windows and tabs are not touched. At most MAX_RUNS runs have a
-// window at once; a further run's call is refused at once. A run's window closes after RUN_IDLE_MS without a call;
-// when the person closes it themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a
-// call acts on when it names none is kept per turn.
+// window at once, and only live runs count: a new run takes the window of a finished run (the server's run.end: an MCP
+// session that ended, a chat answer that finished) or of one idle RUN_YIELD_MS, else waits up to RUN_SLOT.waitMs for
+// one before it says busy (the 2026-11-29 benchmark: finished sessions held all four for minutes). A run's window
+// closes after RUN_IDLE_MS without a call, and at once when its MCP session ended; when the person closes it
+// themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it names
+// none is kept per turn.
 import { PRODUCT } from '../../shared/src/product'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
@@ -18,13 +21,20 @@ export interface Run {
   lastCall: number
   /** the tab each turn used last (sub-agents of one chat run side by side): turnId -> tab */
   lastTabs: Record<string, number>
+  /** the server said its work ended (run.end without close: a chat answer finished): its window stays for the next
+   * message but no longer holds one of the MAX_RUNS; its next call makes it live again */
+  finished?: boolean
 }
 
 export const MAX_RUNS = 4
 export const RUN_IDLE_MS = 10 * 60_000
 /** a run without a call for this long gives its window up when a new run needs one and all MAX_RUNS are taken (a
- * finished Claude Code session, or a chat that ended, must not hold the profile for 10 minutes) */
-export const RUN_YIELD_MS = 2 * 60_000
+ * finished Claude Code session, or a chat that ended, must not hold the profile for 10 minutes); the server ends an
+ * MCP session's run after as long (server/src/connectors/remote-mcp/browser.ts MCP_RUN_IDLE_MS) */
+export const RUN_YIELD_MS = 60_000
+/** a new run waits this long at most for a window when all MAX_RUNS are live, then says busy */
+export const RUN_SLOT = { waitMs: 45_000 }
+const SLOT_POLL_MS = 500
 /** the runs with a call running now (calls.ts; set by the worker, so runs.ts imports nothing from calls.ts) */
 let busyRuns: () => ReadonlySet<string> = () => new Set()
 export function setBusyRuns(f: () => ReadonlySet<string>) { busyRuns = f }
@@ -64,6 +74,7 @@ export async function runFor(id: string, title: string): Promise<Run> {
     runs.set(id, r)
   }
   r.lastCall = Date.now()
+  r.finished = false
   if (title && title !== r.title) {
     r.title = title
     if (r.groupId !== null) await chrome.tabGroups.update(r.groupId, { title: runTitle(title) }).catch(() => {})
@@ -114,19 +125,36 @@ export const RUN_ENDED = 'This task was stopped in the user\'s Chrome; nothing m
 /** The run is still kept (not ended by Stop, a closed window or Disconnect since the call took it). */
 const kept = (r: Run) => runs.get(r.id) === r
 
+/** The run whose window a new run may take: a finished one first, else the one idle longest past RUN_YIELD_MS (never
+ * one with a call running, never `r`). */
+function reclaimable(r: Run): Run | undefined {
+  const busy = busyRuns(), now = Date.now()
+  return [...runs.values()]
+    .filter((x) => x !== r && x.windowId !== null && !busy.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
+    .sort((a, b) => Number(!!b.finished) - Number(!!a.finished) || a.lastCall - b.lastCall)[0]
+}
+
+/** A window slot for `r`: free, taken from a finished or idle run, or waited for (RUN_SLOT.waitMs). */
+async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
+  const until = Date.now() + RUN_SLOT.waitMs
+  for (;;) {
+    if (openCount() < MAX_RUNS) return
+    const idle = reclaimable(r)
+    if (idle) { await closeRun(idle); continue }
+    if (Date.now() >= until || signal?.aborted) throw new ToolError(PROFILE_BUSY)
+    await new Promise((res) => setTimeout(res, SLOT_POLL_MS))
+    if (!kept(r)) throw new ToolError(RUN_ENDED)
+    for (const x of [...runs.values()]) if (x.windowId !== null) await windowAlive(x)
+  }
+}
+
 /** A new tab for the run: in its window (a new background window for the run's first tab). A run that ended meanwhile
  * gets none: a call still going after Stop never opens a window of nobody's (released-app QA of 0.22.0). */
-export async function createRunTab(r: Run, turnId: string, active: boolean): Promise<number> {
+export async function createRunTab(r: Run, turnId: string, active: boolean, signal?: AbortSignal): Promise<number> {
   await load()
   if (!kept(r)) throw new ToolError(RUN_ENDED)
   if (!(await windowAlive(r))) {
-    if (openCount() >= MAX_RUNS) {
-      // the run idle longest gives its window up (never one with a call running, never this one)
-      const busy = busyRuns(), now = Date.now()
-      const idle = [...runs.values()].filter((x) => x !== r && x.windowId !== null && !busy.has(x.id) && now - x.lastCall >= RUN_YIELD_MS).sort((a, b) => a.lastCall - b.lastCall)[0]
-      if (!idle) throw new ToolError(PROFILE_BUSY)
-      await closeRun(idle)
-    }
+    await slotFor(r, signal)
     const w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' })
     if (!kept(r)) {
       // the run ended while Chrome made the window: it goes again
@@ -215,6 +243,18 @@ export async function endRun(runId: string): Promise<void> {
     await closeRun(r)
   }
   await sweepStray()
+}
+
+/** The server says a run's work ended (run.end). `close`: its MCP session ended, so its tabs are let go and its
+ * window closes, as Stop does but without a stop (no hold, nothing told back). Else (a chat answer finished) it is
+ * only marked finished. A run with a call running now is left as it is: that call is newer than the server's word. */
+export async function finishRun(runId: string, close: boolean): Promise<void> {
+  await load()
+  const r = runs.get(runId)
+  if (!r || busyRuns().has(runId)) return
+  if (close) return endRun(runId)
+  r.finished = true
+  await save()
 }
 
 /** Every debugger of this extension on a tab of no live run goes (tabs.ts sweepDebugger). */

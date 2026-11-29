@@ -10,7 +10,7 @@ import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
 setRunStoppedHandler((runId) => { if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId }) })
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
-import { closeAllRuns } from './runs'
+import { closeAllRuns, finishRun } from './runs'
 
 const PING_MS = 20_000
 const MAX_BACKOFF_MS = 30_000
@@ -80,6 +80,10 @@ export async function connect(): Promise<void> {
         break
       case 'browser.cancel':
         cancelCall(frame.callId)
+        break
+      case 'run.end':
+        // the run's work ended on the server (an MCP session, a chat answer): its slot frees, its window may close
+        void finishRun(frame.runId, frame.close).catch(() => {})
         break
       case 'pong':
         break

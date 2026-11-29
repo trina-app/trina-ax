@@ -93,6 +93,9 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pong'), t: z.number() }),
   /** the person renamed this profile in Settings › Browser */
   z.object({ type: z.literal('label'), label: z.string() }),
+  /** a run's work ended: `close` its MCP session ended (no call for a minute, or the app said so), so its window closes;
+   * else a chat answer finished, so it no longer holds one of the profile's runs. An older extension ignores it. */
+  z.object({ type: z.literal('run.end'), runId: z.string().min(1).max(100), close: z.boolean() }),
 ])
 export type ChromeServerFrame = z.infer<typeof ChromeServerFrame>
 /** extension -> server */

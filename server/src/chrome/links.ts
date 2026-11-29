@@ -100,6 +100,14 @@ export class ChromeLinks implements WindowTransport {
     if (s) this.close(s, ChromeWsClose.revoked, 'link ended')
   }
 
+  /** A run's work ended (frame run.end): `close` an MCP session ended, so the extension closes its window; else a chat
+   * answer finished, so the run frees its slot. To `linkIds` (the profiles the run used), else to every profile of the
+   * person (an extension that does not know the run ignores it). */
+  endRun(userId: string, runId: string, close: boolean, linkIds?: Iterable<string>) {
+    const only = linkIds ? new Set(linkIds) : null
+    for (const s of [...this.byLink.values()]) if (!s.closed && s.userId === userId && (!only || only.has(s.linkId))) this.send(s, { type: 'run.end', runId: runId.slice(0, 100), close })
+  }
+
   /** The person renamed this profile in Settings: its popup shows the new name. */
   tellLabel(linkId: string, label: string) {
     const s = this.byLink.get(linkId)

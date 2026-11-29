@@ -3,6 +3,8 @@
 // ordinary pages (English and Korean text, ids, hashes, versions, token counts, documentation placeholders) stay as
 // they are. Also the server's guard around one browser call (server/src/chat/browser-keys.ts) with a fake window.
 import { describe, expect, test } from 'bun:test'
+import fs from 'node:fs'
+import path from 'node:path'
 import { findPageKeys, keyish, revealsKey, scanPageText } from '@mycel/shared/page-keys'
 import type { BrowserResult } from '@mycel/shared/api'
 import { guardedBrowserCall, keyScreenNote, maskBrowserResult, pageCheckOf, scanBrowserText, type BrowserCall } from '../../server/src/chat/browser-keys'
@@ -122,6 +124,49 @@ describe('ordinary pages are left alone', () => {
   })
 })
 
+const PUBLIC = path.join(import.meta.dir, '..', 'fixtures', 'public-pages')
+const outlineOf = (name: string) => fs.readFileSync(path.join(PUBLIC, `${name}.outline.txt`), 'utf8')
+
+describe('public pages are no key screen (the 2026-11-29 benchmark regression set)', () => {
+  // read_page outlines of saved public pages (tests/fixtures/public-pages: Cookpad search results, StubHub home): a
+  // form's CSRF token in a hidden field made the whole page a key screen, so its screenshot was refused
+  for (const [name, field, words] of [
+    ['cookpad-search', 'authenticity_token', ['Eggplant mushroom', 'AirFryer Eggplant with Veggies']],
+    ['stubhub-home', 'x-csrf-token', ['Buy sports, concert and theater tickets on StubHub!', 'Popular events']],
+  ] as const) {
+    test(`${name}: only the hidden token is hidden, the page's words stay, no key screen`, () => {
+      const text = outlineOf(name)
+      const token = new RegExp(`"${field}" \\[ref_\\d+\\] type=hidden value="([^"…]+)`).exec(text)![1]!
+      const s = scanPageText(text, HIDDEN)
+      expect(s.keyScreen).toBe(false)
+      expect(s.text).not.toContain(token)
+      for (const w of words) expect(s.text).toContain(w)
+      // only spans go: the text keeps its length but for the hidden values
+      expect(s.text.length).toBeGreaterThan(text.length * 0.8)
+    })
+  }
+
+  test('a hidden form field never makes a key screen; the same value in a visible field still does', () => {
+    const v = 'MPlFlPtJ9vBsDr_1ceieM0xBNU_3CrSMN0kUYmy3j0H27goyLCgsNqNgXjz7'
+    const hidden = scanPageText(`- textbox "authenticity_token" [ref_2] type=hidden value="${v}…" (hidden)\n- heading "Recipes" [ref_3]`, HIDDEN)
+    expect(hidden).toEqual({ text: `- textbox "authenticity_token" [ref_2] type=hidden value="${HIDDEN}…" (hidden)\n- heading "Recipes" [ref_3]`, hidden: 1, keyScreen: false })
+    expect(scanPageText(`- textbox "API token" [ref_2] type=text value="${v}"`, HIDDEN).keyScreen).toBe(true)
+    // a provider-shaped key outside a hidden field is still a key screen on the same page
+    const page = `${outlineOf('stubhub-home')}\n- code "${CANARIES['GitHub classic']!.value}" [ref_99]`
+    expect(scanPageText(page, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('a screenshot of the saved public pages goes through the guard (checked first, not refused)', async () => {
+    for (const name of ['cookpad-search', 'stubhub-home']) {
+      const calls: string[] = []
+      const call: BrowserCall = async (tool) => { calls.push(tool); return tool === 'read_page' ? { callId: 'c', ok: true, content: [{ type: 'text', text: outlineOf(name) }] } : { callId: 'c', ok: true, content: [{ type: 'image', mime: 'image/jpeg', data: 'AAAA' }] } }
+      const g = await guardedBrowserCall('computer', { action: 'screenshot' }, call, 'en')
+      expect({ name, refused: g.refused, keyScreen: !g.refused && g.keyScreen, images: !g.refused ? g.result.content.filter((c) => c.type === 'image').length : 0 }).toEqual({ name, refused: false, keyScreen: false, images: 1 })
+      expect(calls).toEqual(['read_page', 'computer'])
+    }
+  })
+})
+
 describe('the server guard around one browser call', () => {
   const ok = (text: string, image = false): BrowserResult => ({ callId: 'c', ok: true, content: [{ type: 'text', text }, ...(image ? [{ type: 'image' as const, mime: 'image/jpeg' as const, data: 'AAAA' }] : [])] })
   /** a window whose page is `page()`; records the calls it got */
@@ -174,7 +219,7 @@ describe('the server guard around one browser call', () => {
     expect(w.calls.map((c) => c.tool)).toEqual(['read_page', 'computer'])
   })
 
-  test('a batch that opens the key screen and photographs it: the pictures and output are left out', async () => {
+  test('a batch that opens the key screen and photographs it: the pictures are left out, its texts stay masked', async () => {
     let page = 'https://console.example.test — Console\n- button "Create key" [ref_1]'
     const w = windowOf(() => page, (tool) => {
       if (tool !== 'browser_batch') return null
@@ -186,8 +231,10 @@ describe('the server guard around one browser call', () => {
     if (!g.refused) {
       expect(g.withheld).toBe(true)
       expect(g.keyScreen).toBe(true)
-      expect(g.result.content).toEqual([])
-      expect(g.notes.join('\n')).toContain('left out')
+      // never the whole answer: the batch's own texts stay (masked as a key screen's), only the picture goes
+      expect(g.result.content.filter((c) => c.type === 'image')).toEqual([])
+      expect(g.result.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')).toContain('left click on "Create key"')
+      expect(g.notes.join('\n')).toContain('its screenshots were left out')
       expect(g.notes.join('\n')).toContain('Please take it from here. Copy the key and paste it into the connection card.')
     }
     expect(w.calls.map((c) => c.tool)).toEqual(['read_page', 'browser_batch', 'read_page'])

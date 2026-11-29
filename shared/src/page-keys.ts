@@ -13,7 +13,9 @@
 // A find outside an address, or such a sentence, makes the text a key screen: then every random-looking run, every
 // generated-looking value and every UUID is hidden too, labelled or not (find lists a field without its label), and the
 // caller stops the AI there. A find inside an address hides the value but makes no key screen (a screenshot does not
-// show the address; a sign-in return address carries a code).
+// show the address; a sign-in return address carries a code). Nor does one in a hidden form field (read_page's
+// `type=hidden` line): it is not on screen, and nearly every public page has one (a form's CSRF token,
+// `authenticity_token`); only the value is hidden, never the page (the 2026-11-29 benchmark: Cookpad, StubHub).
 // It errs towards not finding on ordinary pages: words, Korean text, numbers, dates, UUIDs, hashes in links, version
 // strings, token counts and documentation placeholders stay as they are (tests/unit/page-keys.test.ts).
 import { findLikelySecrets, findSecrets, looksRandom, secretValue, type SecretSpan } from './secrets'
@@ -89,6 +91,8 @@ const REVEAL_NEAR = 300
 const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi
 /** an attribute that holds an address in read_page's outline */
 const HREF = /\bhref="[^"]*"/g
+/** a hidden form field in read_page's outline (one line): its value is not on screen */
+const HIDDEN_FIELD = /^[^\n]*\btype=hidden\b[^\n]*$/gm
 /** a query or fragment value named like a key (the name ends so: access_token, client_secret, X-Amz-Signature) */
 const ADDRESS_VALUE = /[?&#;](?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|pwd|signature|sig|apikey|api_key|api-key|key|code|session|sessionid|sid|jwt|auth|authorization|credential))=([^&#\s"'<>`]+)/gi
 
@@ -255,15 +259,17 @@ export function revealsKey(text: string): boolean {
   return false
 }
 
-/** Every key-like part of page text (see above), sorted, overlaps merged, and whether the text is a key screen. */
-export function findPageKeys(text: string): { spans: SecretSpan[]; keyScreen: boolean } {
+/** Every key-like part of page text (see above), sorted, overlaps merged, and whether the text is a key screen.
+ * `keyScreen`: the caller knows the page is one (its read said so), so this text is scanned as a key screen's. */
+export function findPageKeys(text: string, onKeyScreen = false): { spans: SecretSpan[]; keyScreen: boolean } {
   if (!text) return { spans: [], keyScreen: false }
   const addresses = rangesOf(text, ADDRESS, HREF)
   const spans: SecretSpan[] = [...findLikelySecrets(text)]
   patternSpans(text, MORE_PREFIXES, spans)
   labelledNearby(text, addresses, spans)
   addressValues(text, spans)
-  const keyScreen = spans.some((s) => s.kind !== 'address' && !addresses.inside(s)) || revealsKey(text)
+  const hiddenFields = rangesOf(text, HIDDEN_FIELD)
+  const keyScreen = onKeyScreen || spans.some((s) => s.kind !== 'address' && !addresses.inside(s) && !hiddenFields.inside(s)) || revealsKey(text)
   // on a key screen a key may have no known shape and no label next to it (find lists a field without its label):
   // every random-looking run and every generated-looking value goes too
   if (keyScreen) {
@@ -285,8 +291,8 @@ function anyKeyish(text: string, skip: Ranges, spans: SecretSpan[]) {
 }
 
 /** The text with every key-like part replaced by `mark` (see findPageKeys). */
-export function scanPageText(text: string, mark: string): PageKeyScan {
-  const { spans, keyScreen } = findPageKeys(text)
+export function scanPageText(text: string, mark: string, onKeyScreen = false): PageKeyScan {
+  const { spans, keyScreen } = findPageKeys(text, onKeyScreen)
   if (!spans.length) return { text, hidden: 0, keyScreen }
   const parts: string[] = []
   let at = 0
