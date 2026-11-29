@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 06:18
 - Branch: `feat/lightsail-image-regions`
-- Status: in progress
+- Status: done
 - Where: `.github/workflows/team-image.yml` (job `lightsail`), `scripts/image/`, `docs/runbooks/`. Why: hostd of the
   paid team servers runs in ap-southeast-1 and us-east-1 too, and needs a Lightsail image in its own region.
 - Version impact: none. Release CI and docs only: no file of the product changes.
@@ -58,4 +58,8 @@ none
 
 ## Result
 
-Filled in at the end.
+Built as planned: https://github.com/trina-app/trina-ax/pull/785. Changes from the plan:
+- New Deny `LightsailBuildOnlyInSeoul`: with three regions allowed, builders stay in Seoul.
+- The copies get a second AWS session, and `timeout-minutes` is 360.
+- A dispatch runs its tag's workflow. So CI copies only for stable tags that contain this change. For an older
+  release, the owner copies and publishes by hand (README).
