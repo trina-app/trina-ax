@@ -72,7 +72,7 @@ function sites(pages: Record<string, Record<string, () => Response>>) {
   return { server, seen, at }
 }
 const html = (head: string) => () => new Response(`<!doctype html><html><head><title>x</title>${head}</head><body></body></html>`, { headers: { 'content-type': 'text/html' } })
-const png = (b: Uint8Array) => () => new Response(b, { headers: { 'content-type': 'image/png' } })
+const png = (b: Uint8Array<ArrayBuffer>) => () => new Response(b, { headers: { 'content-type': 'image/png' } })
 const ICON = pngOf(192, 192, (x, y) => (Math.hypot(x - 96, y - 96) < 60 ? [255, 255, 255] : [24, 92, 220]))
 const local = { testAllow: (ip: string) => ip === '127.0.0.1', lookup: async () => [{ address: '127.0.0.1', family: 4 }] }
 
@@ -132,7 +132,7 @@ describe('connections (a team server)', () => {
   const versionOf = async (as: Person, id: string) => (await list(as)).find((i) => i.id === id)?.iconVersion ?? null
   const idle = () => connectorIconsOf(A.ctx).idle()
   const icon = (as: Person, id: string, v?: string) => A.req(`/api/integrations/${id}/icon${v ? `?v=${v}` : ''}`, { as })
-  const put = (as: Person, id: string, body: Uint8Array, type = 'image/png') => A.json(`/api/integrations/${id}/icon?type=${encodeURIComponent(type)}`, { method: 'PUT', as, headers: { 'content-type': 'application/octet-stream' }, body })
+  const put = (as: Person, id: string, body: Uint8Array<ArrayBuffer>, type = 'image/png') => A.json(`/api/integrations/${id}/icon?type=${encodeURIComponent(type)}`, { method: 'PUT', as, headers: { 'content-type': 'application/octet-stream' }, body })
   const add = (as: Person, name: string, url: string, extra: Record<string, unknown> = {}) => post(as, '/api/integrations', { kind: 'mcp', name, url, auth: 'bearer', secret: 'sk-live-never-sent', writePolicy: 'ask', ...extra })
 
   beforeAll(async () => {

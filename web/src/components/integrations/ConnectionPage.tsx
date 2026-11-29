@@ -19,7 +19,8 @@ import { signsInOnComputer } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
 import { useLocale, useT } from '../../i18n'
 import { useMe } from '../../store/session'
-import { Badge, Button, Modal, Switch } from '../ui'
+import { Badge, Button, Modal, Switch, useMediaQuery } from '../ui'
+import { PhonePickSheet, useDevicePick } from '../DevicePick'
 import { AppDetail, Detail, ExtLink } from './AppDetail'
 import { CardMenu, type CardMenuItem } from './AppConnectorCard'
 import { Note } from './GoogleAppConnector'
@@ -183,13 +184,17 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   // (one was looked for on the service's website when it was saved)
   const ownIcon = manage && !c && !localAppOf(i) && i.kind !== 'local'
   const iconInput = useRef<HTMLInputElement>(null)
+  // a phone: our sheet's device rows (components/DevicePick.tsx), never iOS's raw menu; a computer: the file input
+  const phoneWidth = useMediaQuery('(max-width: 767.98px)')
+  const device = useDevicePick({ onFiles: (f) => { if (f[0]) void actions.setIcon(i, f[0]) }, accept: TEAM_ICON_TYPES.join(','), camera: false, testIds: 'integration-icon' })
+  const [iconSheet, setIconSheet] = useState(0)
   const items: CardMenuItem[] = [
     ...(manage ? [{ label: t('integrations.refresh'), onSelect: () => void actions.refresh(i), disabled: checking, testId: 'integration-refresh' }] : []),
     ...(signInHere && i.status !== 'needs_auth' && !flow ? [{ label: t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn'), onSelect: () => void actions.signIn.start(i.id), testId: 'integration-signin-again' }] : []),
     // an app on the computer has no address, key or sign-in to edit (LocalApp.tsx keeps what is its own)
     ...(manage && !phone && i.kind !== 'local' ? [{ label: t('common.edit'), onSelect: onEdit, testId: 'integration-edit' }] : []),
     ...(ownAllow && (i.alwaysAllowedByMe || manage) ? [{ label: t('integrations.alwaysAllow.stop'), onSelect: () => void actions.askAgain(i), testId: 'integration-always-allow-stop' }] : []),
-    ...(ownIcon ? [{ label: t(i.iconVersion ? 'connectors.icon.replace' : 'connectors.icon.upload'), onSelect: () => iconInput.current?.click(), testId: 'integration-icon-upload' }] : []),
+    ...(ownIcon ? [{ label: t(i.iconVersion ? 'connectors.icon.replace' : 'connectors.icon.upload'), onSelect: () => (phoneWidth ? setIconSheet((n) => n + 1) : iconInput.current?.click()), testId: 'integration-icon-upload' }] : []),
     ...(ownIcon && i.iconVersion ? [{ label: t('connectors.icon.remove'), onSelect: () => void actions.removeIcon(i), testId: 'integration-icon-remove' }] : []),
     ...(manage ? [{ label: t('common.delete'), onSelect: () => void actions.remove(i), danger: true, testId: 'integration-delete' }] : []),
   ]
@@ -259,7 +264,8 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             {status}
             {/* a phone: the header's actions are a line of their own, ⋯ at its right end so its menu opens inside the screen */}
             {items.length > 0 && <div className="max-sm:ml-auto"><CardMenu label={t('appConnectors.more', { name: i.name })} testId="connection-menu" items={items} /></div>}
-            {ownIcon && (
+            {ownIcon && phoneWidth && <PhonePickSheet pick={device} heading={t('connectors.icon.upload')} request={iconSheet} testId="integration-icon-sheet" />}
+            {ownIcon && !phoneWidth && (
               <input ref={iconInput} type="file" accept={TEAM_ICON_TYPES.join(',')} className="hidden" aria-hidden tabIndex={-1} data-testid="integration-icon-file"
                 onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void actions.setIcon(i, f) }} />
             )}

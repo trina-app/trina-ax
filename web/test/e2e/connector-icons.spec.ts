@@ -15,6 +15,13 @@ const add = async (page: Page, name: string, url: string, team = false) => {
   expect(r.status()).toBe(201)
   return (await r.json()) as { id: string }
 }
+/** ⋯ is open: 아이콘 올리기/바꾸기, then the picture (a computer's file input; a phone's sheet › 파일) */
+async function choose(page: Page, phone: boolean, file: { name: string; mimeType: string; buffer: Buffer }) {
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByTestId('integration-icon-upload').click()
+  if (phone) await page.getByRole('menu').getByTestId('integration-icon-files').click()
+  await (await chooser).setFiles(file)
+}
 const rowOf = (page: Page, id: string) => page.locator(`[data-testid="connected-app"][data-id="${id}"]`)
 
 for (const phone of [false, true]) {
@@ -50,12 +57,13 @@ for (const phone of [false, true]) {
       await detail.getByTestId('connection-menu').click()
       await expect(page.getByTestId('integration-icon-upload')).toHaveText('아이콘 올리기')
       await expect(page.getByTestId('integration-icon-remove')).toHaveCount(0)
-      await page.keyboard.press('Escape')
-      await detail.getByTestId('integration-icon-file').setInputFiles({ name: 'mark.png', mimeType: 'image/png', buffer: Buffer.from(makePng(128, 128, [200, 40, 40])) })
+      // a computer: the file input; a phone: our sheet's device rows (never iOS's raw menu)
+      await choose(page, phone, { name: 'mark.png', mimeType: 'image/png', buffer: Buffer.from(makePng(128, 128, [200, 40, 40])) })
       await expect(page.getByText('아이콘을 바꿨어요.')).toBeVisible()
       await expect(detail.getByTestId('connector-logo')).toHaveAttribute('src', new RegExp(`/api/integrations/${bright.id}/icon`))
       // a file that is no picture: the team logo's words, nothing changes
-      await detail.getByTestId('integration-icon-file').setInputFiles({ name: 'mark.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') })
+      await detail.getByTestId('connection-menu').click()
+      await choose(page, phone, { name: 'mark.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') })
       await expect(page.getByText('PNG, JPEG, WebP 이미지만 올릴 수 있어요.')).toBeVisible()
       expect(realErrors(errors)).toEqual([])
     })
