@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 01:29
 - Branch: `feat/mcp-connect-browser-profile`
-- Status: in progress
+- Status: done
 - Where: server (remote MCP, chrome), shared (ws contract), web (desktop page handler, /connect-chrome), docs. Why: the
   owner, 2026-11-29: "클로드나 코덱스로 바로 쓰더라도 프로필 연결 바로바로 할 수 있도록 해줘야 한다" and "클로드, 코덱스
   사용자도 편하게 사용할 수 있어야 해."
@@ -67,4 +67,10 @@ opening a browser window on the computer unasked (rate limited, audited, notice 
 
 ## Result
 
-(filled in at the end)
+Built as planned. The schemas live in `shared/src/api/chrome-computer.ts` (not chrome.ts / chrome-native.ts, which are
+in the extension's zip inputs: no extension bump). Independent security review: nothing blocking; fixed M1 (no
+app→profiles switch mid-answer), M2 (install wait does not spend the list limit), replayed connect asks, no-bridge
+lists, Stop for the in-app call, the chat's own window, guest re-check; the office-grant exception is written in the
+decision. Live e2e (`tests/e2e/mcp-connect-profile.test.ts`, real helper, two throwaway Chromium profiles): C0 Claude
+Code with no desktop app gives the /connect-chrome steps; C1 Claude Code lists, connects "Home" with no click and opens a
+page in it in the same session; C2 `codex exec` connects "Work" and uses it. 3/3 pass.
