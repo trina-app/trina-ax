@@ -12,7 +12,7 @@ import { ChevronDown, Pencil, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { PRODUCT } from '@mycel/shared'
 import { ChromeLinkLabel, ChromeSite, type ChromeLink } from '@mycel/shared/api'
-import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { chromeStoreUrl, linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { useLocale, useT } from '../../i18n'
 import { api, API, errorText, isApiError } from '../../lib/api'
@@ -66,13 +66,9 @@ export interface ChromeLinkViewProps {
 const BROWSER_NAMES: Record<DesktopBrowserProfile['browser'], string> = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave' }
 export const profileKey = (p: DesktopBrowserProfile) => `${p.browser}/${p.dir}`
 
-/** The link a profile of this computer already has: the same account, else the same name (what the app named it). */
+/** The link a profile of this computer already has (shared/src/chrome-native.ts). */
 export function linkOfProfile(p: DesktopBrowserProfile, links: ChromeLink[]): ChromeLink | undefined {
-  const name = BROWSER_NAMES[p.browser]
-  const label = chromeProfileLabel(p.name, name)
-  const sameBrowser = (l: ChromeLink) => !l.browser || l.browser.toLowerCase().startsWith(name.toLowerCase())
-  return (p.email ? links.find((l) => sameBrowser(l) && l.email?.toLowerCase() === p.email!.toLowerCase()) : undefined)
-    ?? links.find((l) => sameBrowser(l) && l.label === label)
+  return sharedLinkOfProfile(p, links)
 }
 
 export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, onConnectProfile, onConnectAll }: ChromeLinkViewProps) {

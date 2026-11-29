@@ -11,6 +11,8 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { ConnectChrome, chromeDoneHref, readChallenge } from '../../src/pages/ConnectChrome'
+import { answerComputerAsk } from '../../src/lib/chromeAppLink'
+import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'
 import { browserTabShown, chromeLinkHere, settingsTabs } from '../../src/pages/settingsTabs'
 import AskCard from '../../src/components/chat/AskCard'
 import { useSession } from '../../src/store/session'
@@ -258,10 +260,12 @@ describe('/connect-chrome', () => {
       await m.unmount()
     }
   })
-  test('no challenge (opened by hand): one line, no buttons, nothing sent', async () => {
+  test('no challenge (opened by hand, or the link an MCP app gave): the two steps, the store link, no buttons, nothing sent', async () => {
     const m = await mount(<MemoryRouter initialEntries={['/connect-chrome']}><ConnectChrome /></MemoryRouter>)
     try {
       expect(m.find('connect-chrome-missing')).not.toBeNull()
+      expect(m.find('connect-chrome-missing')!.textContent).toContain('Connect to ')
+      expect(m.find('connect-chrome-store')!.getAttribute('href')).toContain('chromewebstore.google.com')
       expect(m.find('connect-chrome-connect')).toBeNull()
       expect(m.find('connect-chrome-cancel')).toBeNull()
       expect(posted).toEqual([])
@@ -302,5 +306,31 @@ describe('the site card for Chrome', () => {
       await m.unmount()
       removeDom()
     }
+  })
+})
+
+describe('the server asks this desktop window about the computer\'s profiles (connect_browser_profile)', () => {
+  const at = () => Date.now()
+  afterEach(() => { delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] })
+  test('list and connect go to the app\'s chromeProfiles; once per ask; a stale ask is not run; no bridge: unsupported', async () => {
+    const opened: unknown[] = []
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: {
+      list: async () => [{ browser: 'chrome', dir: 'Default', name: 'Work', email: 'ann@x.example', installed: true }],
+      connect: async (p: unknown) => { opened.push(p); return 'pair' },
+      onPairRequest: () => noop, onLinked: () => noop,
+    } }
+    const sent: unknown[] = []
+    await answerComputerAsk({ id: 'a1', op: 'list' }, at(), (f) => sent.push(f))
+    await answerComputerAsk({ id: 'a2', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
+    await answerComputerAsk({ id: 'a2', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
+    await answerComputerAsk({ id: 'a3', op: 'connect', browser: 'chrome', dir: 'Default' }, at() - 120_000, (f) => sent.push(f))
+    expect(sent).toEqual([
+      { type: 'chrome.computer.answer', answer: { id: 'a1', profiles: [{ browser: 'chrome', dir: 'Default', name: 'Work', email: 'ann@x.example', installed: true }] } },
+      { type: 'chrome.computer.answer', answer: { id: 'a2', outcome: 'pair' } },
+    ])
+    expect(opened).toEqual([{ browser: 'chrome', dir: 'Default' }])
+    delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
+    await answerComputerAsk({ id: 'a4', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
+    expect(sent.at(-1)).toEqual({ type: 'chrome.computer.answer', answer: { id: 'a4', outcome: 'unsupported' } })
   })
 })

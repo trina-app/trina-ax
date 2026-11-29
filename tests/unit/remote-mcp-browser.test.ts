@@ -70,7 +70,7 @@ describe('profiles', () => {
     const stopW = serve(ew), stopP = serve(ep)
     try {
       const c = connect('alice', true)
-      const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles'))) as { name: string; id: string; open: boolean }[]
+      const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; id: string; open: boolean }[]
       expect(list.map((p) => [p.name, p.open])).toEqual([['Work', true], ['Personal', true], ['Closed one', false]])
       const r1 = await call(c.token, 'navigate', { url: 'https://example.com/', profile: 'work' })
       expect(textOf(r1)).toContain('[profile: Work]')
@@ -107,8 +107,10 @@ describe('profiles', () => {
     const stop = serve(ea)
     try {
       const bob = connect('bob', true)
-      expect(textOf(await call(bob.token, 'list_browser_profiles'))).toContain('has not linked a browser profile')
-      expect(textOf(await call(bob.token, 'navigate', { url: 'https://example.com/', profile: a.linkId }))).toContain('No browser profile named')
+      expect(textOf(await call(bob.token, 'list_browser_profiles'))).toContain('No browser profile is connected')
+      const other = textOf(await call(bob.token, 'navigate', { url: 'https://example.com/', profile: a.linkId }))
+      expect(other).toContain('No browser profile is connected')
+      expect(other).not.toContain('Alice only')
       expect(ea.calls().length).toBe(0)
     } finally { stop(); ea.ws.close() }
   })

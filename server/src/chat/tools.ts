@@ -94,6 +94,7 @@ import { shareFolderOff, shareFolderTool } from './share-folder'
 import { whoCanOpenOff, whoCanOpenTool } from './who-can-open'
 import { sharedWithMeOff, sharedWithMeTool } from './shared-with-me-tool'
 import { lookingAtOff, lookingAtTool } from './looking-at'
+import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
 import { hideUrls } from '../tools/audit-url'
@@ -320,6 +321,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // confidential, guest and draft chats too)
   if (!sharedWithMeOff(exec)) add(sharedWithMeTool(exec))
   if (!lookingAtOff(exec)) add(lookingAtTool(exec))
+  // another of the person's browser profiles, linked through their open desktop app (chat/connect-browser-profile.ts):
+  // their own chat from their own window only (not shared, guest, scheduled, Slack, confidential, restricted)
+  if (!connectProfileOff(exec)) add(connectProfileTool(exec))
   // the folders the person's AI can see, each with its access, as a card under the answer (chat/my-folders.ts): the
   // same places as looking_at (never a shared chat, a guest, a scheduled, Slack, confidential, template or restricted run)
   if (!myFoldersOff(exec)) add(myFoldersTool(exec))
