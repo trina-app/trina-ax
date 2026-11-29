@@ -29,10 +29,13 @@ export function withoutProfile(args: Record<string, unknown>): Record<string, un
 
 /**
  * The `profile` a call names (name, account email when only one profile has it, or id; a batch's own or its first
- * action's), else the profile this run used last, else the one whose sites hold the call's address (only when exactly
- * one does), else the only linked browser profile open (several: the AI asks), else the desktop app's own browser (in a
- * desktop-app turn, docs/decisions/20261128-browser-profiles-every-turn.md). A named or pinned profile that is not open
- * is refused, never swapped for another.
+ * action's), else the profile this run used last, else the open profile whose sites hold the call's address (several:
+ * the AI asks), else the only linked browser profile open (several: the AI asks), else the desktop app's own browser
+ * (in a desktop-app turn, docs/decisions/20261128-browser-profiles-every-turn.md). A named profile that is not open is
+ * refused, never swapped for another. A site kept in a profile that is closed does not hold the call back when another
+ * linked profile is open (the 2026-11-29 benchmark: an older closed profile's Always kept a task from the open one;
+ * docs/decisions/20261129-browser-outline-delta.md); with no linked profile open it is refused, as the app's own
+ * browser is not signed in as that profile.
  * `ready`: the profile is connected now.
  */
 export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: string | null, ready: (p: P) => boolean, tool: string, raw: Record<string, unknown>, ask = 'ask the user once (ask_user)'): { profile: P; args: Record<string, unknown> } | { refused: string; why: string } {
@@ -56,19 +59,20 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
   const last = current ? ps.find((x) => x.linkId === current) : undefined
   if (last && ready(last)) return { profile: last, args }
   const hosts = urlsOf(tool, args).map((u) => { try { return new URL(/^[a-z]+:\/\//i.test(u) ? u : `https://${u}`).hostname } catch { return '' } }).filter(Boolean)
-  if (hosts.length) {
-    const pinned = ps.filter((p) => siteCovers(p.sites, hosts[0]!))
-    if (pinned.length === 1) {
-      if (!ready(pinned[0]!)) {
-        const app = ps.some((p) => p.app && ready(p)) ? ' If the user would rather use the app\'s own browser for it (not signed in there as in their profile), call again with profile "app" once they say so.' : ''
-        return { refused: `The address belongs to the browser profile "${pinned[0]!.label}", which is not open now. Do not use another profile instead; tell the user to open it.${app}`, why: 'pinned offline' }
-      }
-      return { profile: pinned[0]!, args }
-    }
-  }
   // a linked browser profile before the app's own browser: the person linked it to be used (the owner's bug: a desktop
   // turn never reached the Chrome that said "online")
   const open = ps.filter((p) => !p.app && ready(p))
+  if (hosts.length) {
+    const pinned = ps.filter((p) => !p.app && siteCovers(p.sites, hosts[0]!))
+    const pinnedOpen = pinned.filter((p) => ready(p))
+    if (pinnedOpen.length === 1) return { profile: pinnedOpen[0]!, args }
+    if (pinnedOpen.length > 1) return { refused: `Several open browser profiles have ${hosts[0]} among their sites (${pinnedOpen.map((p) => `"${p.label}"`).join(', ')}): pass \`profile\` with the one whose account this step needs. If the task does not say which account, ${ask}.`, why: 'which one' }
+    // the profiles that kept the site are closed: an open one does the call (below); none open, the person opens it
+    if (pinned.length && !open.length) {
+      const app = ps.some((p) => p.app && ready(p)) ? ' If the user would rather use the app\'s own browser for it (not signed in there as in their profile), call again with profile "app" once they say so.' : ''
+      return { refused: `The address belongs to the browser profile "${pinned[0]!.label}", which is not open now. Do not use another profile instead; tell the user to open it.${app}`, why: 'pinned offline' }
+    }
+  }
   if (open.length === 1) return { profile: open[0]!, args }
   if (open.length > 1) return { refused: `Several browser profiles are open (${open.map((p) => `"${p.label}"`).join(', ')}): pass \`profile\` with the one whose account this step needs. If the task does not say which account, ${ask}.`, why: 'which one' }
   const app = ps.find((p) => p.app && ready(p))
