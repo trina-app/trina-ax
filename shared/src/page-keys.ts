@@ -65,6 +65,8 @@ const MORE_PREFIXES: Pattern[] = [
   { kind: 'new-relic', re: /NRAK-[A-Z0-9]{27}/g },
   { kind: 'square', re: /sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}/g },
   { kind: 'twilio', re: /SK[0-9a-f]{32}(?![A-Za-z0-9])/g },
+  // an Entra (Azure AD) client secret: 3 characters, a digit, "Q~", 31-34 more
+  { kind: 'azure', re: /[A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])/g, prev: /[A-Za-z0-9_~.-]/ },
   // a bot token: "<8-10 digits>:AA<33>" (Telegram), "<id>.<6>.<27+>" (Discord)
   { kind: 'telegram', re: /\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])/g },
   { kind: 'discord', re: /[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,40}(?![A-Za-z0-9_-])/g, prev: /[A-Za-z0-9_.-]/ },
@@ -74,9 +76,12 @@ const MORE_PREFIXES: Pattern[] = [
 // strengths: a word that only a credential has ("API key", "Client Secret", "Auth Token", "REST API 키", "인증키") and a
 // bare word ("key", "token", "secret", "password", "토큰") that pages use for much else (a citation key, a CSRF token).
 // "key" alone only where it is not a database's or a public one (NOT_A_KEY: "Primary key", "Public key").
-const EN_KEY_WORD = /(?:(?:api|access|secret|private|signing|license|app|admin|master|service|encryption|client)[\s_-]?keys?(?:[\s_-]?id)?|(?:client|app|api|signing|webhook|shared|consumer)[\s_-]?secrets?|secret|(?:auth|access|refresh|bearer|bot|api|personal[\s_-]access|integration|id|session)[\s_-]?tokens?|token|password|passcode|key)(?![A-Za-z])/gi
+const EN_KEY_WORD = /(?:(?:api|access|secret|private|signing|license|app|admin|master|service|encryption|client)[\s_-]?keys?(?:[\s_-]?id)?|(?:client|app|api|signing|webhook|shared|consumer)[\s_-]?secrets?|secret|(?:auth|access|refresh|bearer|bot|api|personal[\s_-]access|integration|id|session)[\s_-]?tokens?|token|(?:master|database|db|root|admin|generated|temporary|initial|user)[\s_-]?password|password|passcode|key)(?![A-Za-z])/gi
 /** a bare word: a value after it confirms a key only when it is long and random (strongValue) */
 const EN_WEAK = /^(?:secret|token|password|passcode|key)$/i
+/** a bare word for a password, in English and Korean: a generated password after it is often short (12+ characters, an
+ * RDS master password) */
+const KO_PASSWORD_WORD = /^(?:password|passcode|비밀번호|비번|패스워드|암호)$/i
 const NOT_A_KEY = /(?:primary|foreign|sort|partition|composite|unique|public|publishable|candidate|natural|surrogate)[\s_-]$/i
 // one alternation per line (tests/unit/i18n-languages.test.ts allows Korean here on these lines only)
 const KO_KEY_WORD = /(?:인증\s?키|비밀\s?키|보안\s?키|액세스\s?키|접근\s?키|시크릿\s?키|앱\s?키)/g
@@ -95,13 +100,17 @@ const OTHER_REVEAL = /(?:二度と表示されません|一度しか表示され
 const REVEAL_NEAR = 300
 
 // A sample in documentation: the value says so ("AKIAIOSFODNN7EXAMPLE", "sk-...your-key"), or the words just before it
-// do ("for example, AIza…", "such as wrkspc_01…", "e.g."). Hidden as text all the same; it only confirms no key.
+// on its line do ("for example, AIza…", "such as wrkspc_01…", "e.g."), or its sentence has a hole for it ("for example,
+// ." with the value on the next line: read_page lists inline code as a child). Help text elsewhere on a key page ("Keep
+// it somewhere safe, such as a password manager") does not make a key a sample. Hidden as text all the same; it only confirms no key.
 const SAMPLE_VALUE = /example|sample|dummy|placeholder|notreal|not-real|redacted|your[_-]?(?:api|key|token|secret)|xxxxx|0{8,}|1234567890|abcdef(?:12|gh)/i
 const EN_SAMPLE_BEFORE = /\b(?:for example|for instance|e\.g\.|such as|example:|sample:|an example|this example|the example|looks? like)/gi
 const KO_SAMPLE_BEFORE = /(?:예를\s?들어|예시|예:)/g
 const OTHER_SAMPLE_BEFORE = /(?:例えば|例如|示例|por ejemplo|contoh)/gi
 /** characters before a value where such words make it a sample (a paragraph's line and its child's in read_page) */
 const SAMPLE_NEAR = 280
+/** characters between such words and a value on the same line */
+const SAMPLE_SAME_LINE = 40
 
 /** an address in text (a link, the page's own address on read_page's first line), up to a space or a quote */
 const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi
@@ -109,7 +118,7 @@ const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi
 const HREF = /\b(?:href|src|url)="[^"]*"/g
 /** a hidden form field in read_page's outline (one line: `- textbox "name" [ref_3] type=hidden value="…" (hidden)`,
  * or `[ref=e3]` / `type="hidden"`): its value is not on screen */
-const HIDDEN_FIELD = /^[ \t]*- [a-z]+\b[^\n]*\[ref[_=][A-Za-z0-9]+\] type="?hidden\b[^\n]*$/gm
+const HIDDEN_FIELD = /^[ \t]*- [a-z]+\b[^\n]*(?:\[ref_\d+\] type=hidden\b[^\n]*\(hidden\)|\[ref=[A-Za-z0-9]+\] type="?hidden\b[^\n]*)$/gm
 /** a query or fragment value named like a key (the name ends so: access_token, client_secret, X-Amz-Signature) */
 const ADDRESS_VALUE = /[?&#;](?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|pwd|signature|sig|apikey|api_key|api-key|key|code|session|sessionid|sid|jwt|auth|authorization|credential))=([^&#\s"'<>`]+)/gi
 
@@ -204,43 +213,54 @@ const GAP_WORDS = 4
 const GAP_WORD = /[A-Za-z\u00C0-\u024F]{2,}|[\uAC00-\uD7A3]+|[\u3040-\u30FF\u4E00-\u9FFF]+/g
 
 /** Whether the text between a key word and a value is a label's gap, not a sentence that goes on to something else.
- * After a bare word at most one word ("Token  …", "Your token is …"; not "the secret. In this example, …"). */
-function labelGap(gap: string, weak = false): boolean {
+ * After a bare word at most one word ("Token  …", "Your token is …"; not "the secret. In this example, …"), after
+ * "password" three ("Your bot password is now …"). */
+function labelGap(gap: string, label: Label = 'strong'): boolean {
   const words = (gap.replace(MARKUP, ' ').match(GAP_WORD) ?? []).filter((w) => !OUTLINE_WORDS.has(w.toLowerCase()))
-  if (words.length > (weak ? 1 : GAP_WORDS)) return false
+  if (words.length > (label === 'bare' ? 1 : label === 'password' ? 3 : GAP_WORDS)) return false
   const last = words[words.length - 1]?.toLowerCase()
   return !last || !ID_WORDS.has(last)
 }
 
+/** what follows a bare word makes it part of a name in code: "(" or "_hex" / ".compare", not a generated run */
+function codeName(after: string): boolean {
+  if (after.startsWith('(')) return true
+  const m = /^[_.]([A-Za-z0-9]+)/.exec(after)
+  return !!m && m[1]!.length < 20 && !keyish(m[1]!)
+}
+
 /** where each key word ends, and whether it is a bare word: a whole word, and "key" alone not a database's or a public
  * one */
-function keyWords(text: string, first = false): { end: number; weak: boolean }[] {
-  const out: { end: number; weak: boolean }[] = []
+type Label = 'strong' | 'bare' | 'password'
+function keyWords(text: string, first = false): { end: number; label: Label }[] {
+  const out: { end: number; label: Label }[] = []
   EN_KEY_WORD.lastIndex = 0
   for (let m = EN_KEY_WORD.exec(text); m; m = EN_KEY_WORD.exec(text)) {
     if (m.index > 0 && /[A-Za-z]/.test(text[m.index - 1]!)) continue
     if (m[0].toLowerCase() === 'key' && NOT_A_KEY.test(text.slice(Math.max(0, m.index - 16), m.index))) continue
     const weak = EN_WEAK.test(m[0])
-    // a bare word inside a name in code ("token_hex(16)", "key_id", "secret.compare") labels nothing
-    if (weak && /^[_.(]?[A-Za-z(]/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 2)) && /[_.(]/.test(text[m.index + m[0].length] ?? '')) continue
-    out.push({ end: m.index + m[0].length, weak })
+    // a bare word inside a name in code ("token_hex(16)", "key_id", "secret.compare") labels nothing; a generated run
+    // after it ("token.Zq8Vt3Lm2R…") is a value all the same
+    if (weak && codeName(text.slice(m.index + m[0].length, m.index + m[0].length + 48))) continue
+    out.push({ end: m.index + m[0].length, label: !weak ? 'strong' : KO_PASSWORD_WORD.test(m[0]) ? 'password' : 'bare' })
     if (first) return out
   }
   for (const [re, weak] of [[KO_KEY_WORD, false], [KO_NAMED_KEY, false], [OTHER_KEY_WORD, false], [KO_WEAK_KEY_WORD, true], [OTHER_WEAK_KEY_WORD, true]] as const) {
     re.lastIndex = 0
     for (let m = re.exec(text); m; m = re.exec(text)) {
-      out.push({ end: m.index + m[0].length, weak })
+      out.push({ end: m.index + m[0].length, label: !weak ? 'strong' : KO_PASSWORD_WORD.test(m[0]) ? 'password' : 'bare' })
       if (first) return out
     }
   }
   return out
 }
 
+const RANK: Record<string, number> = { 'near-bare-word': 0, 'near-bare-password': 1, 'near-key-word': 2 }
 /** generated-looking values within VALUE_WINDOW characters after a key word, outside addresses; after a bare word a
- * value that is not long and random only gets hidden ('near-bare-word': it confirms no key) */
+ * value confirms a key only when it is long and random (confirms) */
 function labelledNearby(text: string, skip: Ranges, spans: SecretSpan[]) {
   const seen = new Map<number, SecretSpan>()
-  for (const { end: from, weak } of keyWords(text)) {
+  for (const { end: from, label } of keyWords(text)) {
     const window = text.slice(from, from + VALUE_WINDOW)
     VALUE_RUN.lastIndex = 0
     for (let v = VALUE_RUN.exec(window); v; v = VALUE_RUN.exec(window)) {
@@ -249,10 +269,10 @@ function labelledNearby(text: string, skip: Ranges, spans: SecretSpan[]) {
       let end = start + v[0].length
       if (v.index + v[0].length === window.length) while (end < text.length && /[A-Za-z0-9_+/=%~.-]/.test(text[end]!)) end++
       const run = text.slice(start, end).replace(/\.+$/, '')
-      const span = { start, end: start + run.length, kind: weak && !strongValue(run) ? 'near-bare-word' : 'near-key-word' }
+      const span = { start, end: start + run.length, kind: label === 'strong' ? 'near-key-word' : label === 'password' ? 'near-bare-password' : 'near-bare-word' }
       const had = seen.get(start)
-      if (skip.touches(span) || !keyish(run) || !labelGap(window.slice(0, v.index), weak)) continue
-      if (had) { if (span.kind === 'near-key-word') had.kind = 'near-key-word'; continue }
+      if (skip.touches(span) || !keyish(run) || !labelGap(window.slice(0, v.index), label)) continue
+      if (had) { if (RANK[span.kind]! > RANK[had.kind]!) had.kind = span.kind; continue }
       seen.set(start, span)
       spans.push(span)
     }
@@ -290,10 +310,18 @@ export const revealsKey = (text: string): boolean => revealAt(text).length > 0
 /** the value says it is a sample, or the words just before it do */
 function sample(text: string, s: { start: number; end: number }): boolean {
   if (SAMPLE_VALUE.test(text.slice(s.start, s.end))) return true
-  const before = text.slice(Math.max(0, s.start - SAMPLE_NEAR), s.start)
+  const from = Math.max(0, s.start - SAMPLE_NEAR)
+  const before = text.slice(from, s.start)
   for (const re of [EN_SAMPLE_BEFORE, KO_SAMPLE_BEFORE, OTHER_SAMPLE_BEFORE]) {
     re.lastIndex = 0
-    if (re.test(before)) return true
+    for (let m = re.exec(before); m; m = re.exec(before)) {
+      const after = before.slice(m.index + m[0].length)
+      // on the value's own line, just before it ("for example, AKIA…", "such as wrkspc_01…")
+      if (after.length <= SAMPLE_SAME_LINE && !after.includes('\n')) return true
+      // or a sentence with a hole where the value was: read_page lists inline code as a child of its sentence
+      // ("an encrypted string, for example, . When you use…")
+      if (/^,?\s*[.,;:)]/.test(after)) return true
+    }
   }
   return false
 }
@@ -305,14 +333,20 @@ const SIGNED_JWT = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16
 /** a JWT read_page cut at 60 characters ("eyJ….eyJ…" and "…"): its signature is there on the page */
 const CUT_JWT = /^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/
 const STALE_JWT_S = 5 * 365 * 86_400
+/** base64 or base64url as UTF-8 text, or null */
+function decodeBase64(v: string): string | null {
+  try {
+    const b64 = v.replace(/-/g, '+').replace(/_/g, '/')
+    const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))
+  } catch { return null }
+}
 /** what a JWT's middle part says, if it can be read */
 function jwtClaims(jwt: string): Record<string, unknown> | null {
   const part = jwt.split('.')[1]
   if (!part) return null
   try {
-    const b64 = part.replace(/-/g, '+').replace(/_/g, '/')
-    const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))
-    const json = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))))
+    const json = JSON.parse(decodeBase64(part) ?? '')
     return json && typeof json === 'object' ? json : null
   } catch { return null }
 }
@@ -325,7 +359,8 @@ function liveJwt(v: string, cut: boolean): boolean {
   if (!SIGNED_JWT.test(v) && !(cut && CUT_JWT.test(v))) return false
   const claims = jwtClaims(v)
   if (!claims) return true // a cut middle part cannot be read: a signed token all the same
-  if (SAMPLE_VALUE.test(JSON.stringify(claims)) || /john doe|jane doe/i.test(JSON.stringify(claims))) return false
+  const who = [claims.sub, claims.name, claims.email].filter((x) => typeof x === 'string').join(' ')
+  if (SAMPLE_VALUE.test(who) || /john doe|jane doe/i.test(who)) return false
   const now = Date.now() / 1000
   if (typeof claims.exp === 'number') return claims.exp > now
   return !(typeof claims.iat === 'number' && claims.iat < now - STALE_JWT_S)
@@ -366,13 +401,23 @@ function confirms(text: string, s: SecretSpan, addresses: Ranges, hiddenFields: 
     }
     case 'labelled':
     case 'assignment':
-    case 'near-key-word': {
+    case 'near-key-word':
+    case 'near-bare-word':
+    case 'near-bare-password': {
       // a value of a known format after a label is judged by its format (a docs sample "xoxp-111-222-…", an old JWT)
       if (v.startsWith('eyJ')) return liveJwt(v, text.startsWith('…', s.end))
       const kind = formatOf(v)
-      return kind ? confirms(text, { ...s, kind }, addresses, hiddenFields) : keyish(v)
+      if (kind) return confirms(text, { ...s, kind }, addresses, hiddenFields)
+      if (s.kind === 'near-bare-word') return strongValue(v)
+      // a generated password: 12+ characters mixing lower case, upper case and digits
+      if (s.kind === 'near-bare-password') return strongValue(v) || (v.length >= 12 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /[0-9]/.test(v))
+      return keyish(v)
     }
-    default: return false // near-bare-word, basic-auth
+    case 'basic-auth': {
+      const pass = decodeBase64(v.replace(/^.*Basic\s+/i, ''))?.split(':').slice(1).join(':') ?? ''
+      return keyish(pass)
+    }
+    default: return false
   }
 }
 
@@ -399,12 +444,13 @@ function revealsShownKey(text: string, addresses: Ranges, hiddenFields: Ranges):
     for (let v = VALUE_RUN.exec(near); v; v = VALUE_RUN.exec(near)) {
       const run = v[0].replace(/\.+$/, '')
       const span = { start: from + v.index, end: from + v.index + run.length }
-      if (keyish(run) && !addresses.touches(span) && !hiddenFields.inside(span) && !sample(text, span) && !afterIdWord(text, span.start)) return true
+      if (keyish(run) && !addresses.touches(span) && !hiddenFields.inside(span) && !sample(text, span) && !(/^[0-9a-f-]+$/i.test(run) && afterIdWord(text, span.start))) return true
     }
   }
   return false
 }
-/** the value comes right after a word that makes it an id ("id": "100bf38c…" in a sample response) */
+/** the value comes right after a word that makes it an id ("id": "100bf38c…" in a sample response); used for hex
+ * values only (an id is hex or a UUID; a generated secret under a "Secret ID" header is not) */
 function afterIdWord(text: string, at: number): boolean {
   const words = (text.slice(Math.max(0, at - 120), at).replace(MARKUP, ' ').match(GAP_WORD) ?? []).filter((w) => !OUTLINE_WORDS.has(w.toLowerCase()))
   const last = words[words.length - 1]?.toLowerCase()
@@ -412,13 +458,17 @@ function afterIdWord(text: string, at: number): boolean {
 }
 
 /** a known key prefix right after a letter: get_page_text joins inline elements ("Client secretGOCSPX-…",
- * "Secret keysk_live_…"), which the patterns above, made not to match inside a word, leave out */
-const GLUED = /[A-Za-z](?=sk-|sk_live_|sk_test_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|AKIA|ASIA|AIza|hf_|npm_|ntn_|lin_api_|gsk_|GOCSPX-|ya29\.|SG\.|xai-|pplx-|figd_|sbp_|whsec_|ATATT|PMAK-|NRAK-|sq0atp-|sq0csp-)/g
+ * "Secret keysk_live_…"), which the patterns above, made not to match inside a word, leave out. The look-ahead holds
+ * each prefix's least body, so "task-", "disk-" and "risk-" in ordinary text cost nothing */
+const GLUED = /[A-Za-z](?=sk-[A-Za-z0-9_-]{20}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10}|gh[pousr]_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}|glpat-[A-Za-z0-9_-]{16}|xox[abposr]-[A-Za-z0-9-]{10}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{20}|(?:hf|npm|ntn|gsk)_[A-Za-z0-9]{30}|lin_api_[A-Za-z0-9]{30}|GOCSPX-[A-Za-z0-9_-]{20}|ya29\.[A-Za-z0-9_-]{20}|SG\.[A-Za-z0-9_-]{16}\.|(?:xai|pplx)-[A-Za-z0-9]{32}|figd_[A-Za-z0-9_-]{30}|sbp_[a-f0-9]{30}|whsec_[A-Za-z0-9+/=]{24}|ATATT[A-Za-z0-9_=-]{30}|PMAK-[A-Za-z0-9-]{30}|NRAK-[A-Z0-9]{27}|sq0(?:atp|csp)-[A-Za-z0-9_-]{22})/g
+/** at most this many glued finds are looked at (a page made of prefixes would otherwise cost seconds) */
+const GLUED_MAX = 500
 function gluedKeys(text: string, spans: SecretSpan[]) {
   GLUED.lastIndex = 0
-  for (let m = GLUED.exec(text); m; m = GLUED.exec(text)) {
+  let left = GLUED_MAX
+  for (let m = GLUED.exec(text); m && left-- > 0; m = GLUED.exec(text)) {
     const at = m.index + 1
-    const piece = text.slice(at, at + 400)
+    const piece = text.slice(at, at + 300)
     const found: SecretSpan[] = [...findLikelySecrets(piece)]
     patternSpans(piece, MORE_PREFIXES, found)
     for (const s of found) if (s.start === 0 && FORMAT_KINDS.has(s.kind)) spans.push({ start: at, end: at + s.end, kind: s.kind })
@@ -429,7 +479,7 @@ function gluedKeys(text: string, spans: SecretSpan[]) {
 const placeholder = (v: string) => /^[<[{$]|:[<[{$]/.test(v)
 
 /** kinds a hidden form field keeps (see findPageKeys) */
-const HIDDEN_FIELD_KEEPS = new Set(['near-key-word', 'near-bare-word', 'labelled', 'assignment', 'bearer', 'basic-auth', 'address'])
+const HIDDEN_FIELD_KEEPS = new Set(['near-bare-word', 'near-bare-password'])
 
 /** Every key-like part of page text (see above), sorted, overlaps merged, and whether a key is confirmed on screen.
  * `onKeyScreen`: the caller knows the page is one (its read said so), so this text is scanned as a key screen's. */
@@ -443,8 +493,9 @@ export function findPageKeys(text: string, onKeyScreen = false): { spans: Secret
   labelledNearby(text, addresses, found)
   addressValues(text, found)
   const hiddenFields = rangesOf(text, HIDDEN_FIELD)
-  // a hidden form field keeps its value unless that is a key format (a copy button's full key, a JWT): a value there
-  // next to a key word is a form's CSRF token, and the page passes unchanged
+  // a hidden form field keeps a value after a bare word ("authenticity_token", "x-csrf-token": a form's CSRF token), so
+  // the page passes unchanged; any other find there is hidden but makes no key screen (only a key format does: a copy
+  // button's full key)
   const spans = found.filter((s) => (!HIDDEN_FIELD_KEEPS.has(s.kind) || !hiddenFields.inside(s)) && !(s.kind === 'url-credentials' && placeholder(text.slice(s.start, s.end))))
   const keyScreen = onKeyScreen || spans.some((s) => confirms(text, s, addresses, hiddenFields)) || revealsShownKey(text, addresses, hiddenFields)
   // on a key screen a key may have no known shape and no label next to it (find lists a field without its label):

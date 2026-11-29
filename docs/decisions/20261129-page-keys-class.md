@@ -18,8 +18,9 @@
   sign-in page, Python's `secrets` docs).
 - **Rule: spans.** What is hidden in a text is only what is shaped like a secret: a provider key format, a JWT, a private
   key block, a "label: value" secret, a generated value a few words after a credential label, a generated query value
-  named like a key in a link. A hidden form field keeps its value (it is not on screen; a key format there is still
-  hidden). A link keeps an offer or ship code (only generated-looking query values go). A certificate or a public key
+  named like a key in a link. A hidden form field keeps a value that follows a bare word (`authenticity_token`,
+  `x-csrf-token`: a form's CSRF token); anything else found there is still hidden but makes no key screen, except a key
+  format (a copy button's full key). A link keeps an offer or ship code (only generated-looking query values go). A certificate or a public key
   block is not hidden. A written-out placeholder (`<username>:<token>@`) is not hidden.
 - **Rule: a key screen** (screenshots and scripts refused, the AI hands over) only when a key is confirmed on screen:
   - a span in a key format outside an address and outside a hidden form field, except: a publishable key (`pk_live_`),
@@ -27,13 +28,17 @@
     that is unsigned, expired, issued more than five years ago without an expiry, or has sample claims (a JWT read_page
     cut right before its signature counts as signed), a private key block without its body, Basic credentials;
   - a generated value after a credential label ("API key", "Client Secret", "Auth Token", "REST API 키", "인증키", …);
-    after a bare "key" / "token" / "secret" / "password" only a long random value directly after it, and not when the
-    word is part of a name in code (`token_hex(16)`); a path of words ("conf/cvpr/Fu0YBY0LW022") is no value;
+    after a bare "key" / "token" / "secret" only a long random value directly after it; after "password" (or "Master /
+    database / root / admin password", which are credential labels) also a generated 12+ character password; not when
+    the word is part of a name in code (`token_hex(16)`); a path of words ("conf/cvpr/Fu0YBY0LW022") is no value; an
+    Entra client secret (`…8Q~…`) by its shape;
   - a "shown only once" sentence ("You won't be able to see it again", "cannot be viewed except immediately after
     creation", the same in five more languages) with a generated value within 1,200 characters of it, not after an id
     word (`"id": "100bf…"` in a sample response);
   - none of these counts when it is a documentation sample: the value says so (`…EXAMPLE`, `your_api_key`, `1234567890`)
-    or the words just before it do ("for example", "e.g.", "such as", "예를 들어", "例えば", "por ejemplo", …).
+    or the words just before it on its own line do ("for example", "e.g.", "such as", "예를 들어", "例えば",
+    "por ejemplo", …), or its sentence has a hole for it ("for example, ." with the value as read_page's child line).
+    Help text elsewhere on a key page ("Keep it somewhere safe, such as a password manager") demotes nothing.
   - A key glued to its label in get_page_text ("Client secretGOCSPX-…", inline elements joined) is found now; before it
     went through as text.
 - **Rule: screenshots.** Unchanged in mechanism (server/src/chat/browser-keys.ts reads the tab before a picture and
@@ -62,6 +67,11 @@
   pages are no key screen, 27 key pages are key screens with no fake value or its middle in any read, their screenshots
   refused) and tests/unit/page-keys.test.ts (each rule above). A new false positive or a missed key page is added to
   tests/fixtures/page-keys as a file.
+- **Security review** (independent, before the PR): found that help-text sample words demoted real keys, that the
+  glued-key pass cost 22 s on 2 MB of "task-…" text, that hidden fields leaked credential-labelled values, generated
+  database passwords, and Azure secrets after a "Secret ID" header; all fixed and tested. Accepted: a short generated
+  value (under 20 characters) right after a bare "token" or "secret" is hidden as text but makes no key screen (that
+  rule is what kept dblp and CSRF fields out); an old or expired JWT and Slack tokens with short ids likewise.
 - **Left out:** a key in no known format with no credential label and no "shown once" sentence still gets through as
   text, as before. Blurring screenshot regions (above).
 - **Version impact:** patch.

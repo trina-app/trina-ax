@@ -156,6 +156,38 @@ describe('a key screen only where a key is confirmed on screen (spans, not pages
     expect(scanPageText(`${said}\n- code "Lq8vT2nW5yH9cZ3pK7mR1xB4dF6gJ0sA2eU4iO7k" [ref_3]`, HIDDEN).keyScreen).toBe(true)
   })
 
+  test('help text on a key page ("such as a password manager", "e.g. in a request URL") does not make its key a sample', () => {
+    const ant = CANARIES['Anthropic']!.value
+    expect(scanPageText(`- paragraph "Keep it somewhere safe, such as a password manager." [ref_2]\n- textbox "API key" [ref_3] value="${ant}"`, HIDDEN).keyScreen).toBe(true)
+    const google = CANARIES['Google API']!.value
+    expect(scanPageText(`- paragraph "Pass it with the key=API_KEY parameter, e.g. in a request URL." [ref_2]\n- textbox [ref_3] value="${google}"`, HIDDEN).keyScreen).toBe(true)
+    expect(scanPageText(`예를 들어 서버에서 호출할 때 사용하세요.\nREST API 키\n7f3a9c2e1b8d4f6a0c5e9b2d7a1f4c8e`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('a hidden field keeps only a value after a bare word (CSRF); a credential label\'s value there is hidden', () => {
+    const v = 'Xy3Kp9QwZe7Lm2Rz9Wk1'
+    const s = scanPageText(`- textbox "client_secret" [ref_3] type=hidden value="${v}" (hidden)`, HIDDEN)
+    expect(s.text).not.toContain(v)
+    // a visible field whose markup says type=hidden (a textarea) is no hidden field
+    expect(scanPageText(`- textbox "Client secret" [ref_3] type=hidden value="${v}"`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('a generated password after "password" or a database label is a key; an Entra client secret by its shape', () => {
+    for (const t of ['Master username\tadmin\nMaster password\thG7kP2qL9xW4zT8m', '- generic "Password" [ref_2]\n- generic "hG7kP2qL9xW4zT8m" [ref_3]', 'Your bot password is now hG7kP2qL9xW4zT8mQ']) {
+      const s = scanPageText(t, HIDDEN)
+      expect({ t, keyScreen: s.keyScreen, leaked: s.text.includes('hG7kP2qL9xW4zT8m') }).toEqual({ t, keyScreen: true, leaked: false })
+    }
+    const azure = k('Xy3', '8Q~', 'Kp9QwZe7Lm2Rz9Wk1Yp4Hc7Nb6Xd0Fs5aB')
+    expect(scanPageText(`- columnheader "Secret ID" [ref_4]\n- cell "${azure}" [ref_5]`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('ordinary text full of "task-", "disk-" and "risk-" is scanned fast', () => {
+    const big = '<li class="task-item task-done">Fix disk-usage risk-check</li>\n'.repeat(35_000)
+    const t = performance.now()
+    findPageKeys(big)
+    expect(performance.now() - t).toBeLessThan(3_000)
+  })
+
   test('a link keeps an offer or ship code; a generated token in a link is hidden (no key screen)', () => {
     const t = '- link "Auto" [ref_1] href="/personal/auto?offercode=WDXDPXXX00&shipcode=BR,CQ"'
     expect(scanPageText(t, HIDDEN)).toEqual({ text: t, hidden: 0, keyScreen: false })
