@@ -46,7 +46,7 @@ export function graphErrorText(e: GraphError): string {
 const ODATA = new Set(['select', 'top', 'orderby', 'expand', 'search', 'filter', 'skip', 'count'])
 
 export interface GraphCall {
-  method?: 'GET' | 'POST' | 'PUT' | 'PATCH'
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   /** a path under /v1.0 ("/me/messages") or a full https address Graph gave (a next page) */
   path: string
   /** query parameters; OData's system options are written without their `$` (`select`, `top`: ODATA) */
@@ -56,10 +56,12 @@ export interface GraphCall {
   bytes?: { data: Buffer; type: string }
   headers?: [string, string][]
   maxBytes?: number
+  /** instead of the turn's signal: a cleanup that must still run after the turn stopped */
+  signal?: AbortSignal
 }
 
 export class Graph {
-  constructor(private token: string, private net: NetOptions, private signal?: AbortSignal) {}
+  constructor(private token: string, readonly net: NetOptions, readonly signal?: AbortSignal) {}
 
   private url(c: GraphCall): string {
     // a path this code built: no "." or ".." segment (an id like ".." would move the request to another Graph path) and
@@ -77,7 +79,7 @@ export class Graph {
     let body: Buffer | null = null
     if (c.json !== undefined) { headers.push(['Content-Type', 'application/json']); body = Buffer.from(JSON.stringify(c.json)) }
     else if (c.bytes) { headers.push(['Content-Type', c.bytes.type]); body = c.bytes.data }
-    const res = await serviceRequest(this.url(c), { method: c.method ?? 'GET', headers, body, maxBytes: c.maxBytes ?? JSON_MAX, signal: this.signal }, this.net)
+    const res = await serviceRequest(this.url(c), { method: c.method ?? 'GET', headers, body, maxBytes: c.maxBytes ?? JSON_MAX, signal: c.signal ?? this.signal }, this.net)
     if (res.status === 401) throw new GraphUnauthorized(res.body.subarray(0, 4096), res.headers['www-authenticate'] ?? '')
     if (res.status < 200 || res.status >= 300) throw graphErrorOf(res)
     if (res.truncated) throw new GraphError(413, 'tooLarge', 'the answer was too large; ask for fewer items')
@@ -92,6 +94,20 @@ export class Graph {
     if (res.truncated || res.body.length > max) throw new GraphError(413, 'tooLarge', 'the file is too large to read here')
     return res.body
   }
+}
+
+/** the hosts of the upload addresses Graph names for a mail's attachment (createUploadSession: Outlook's own API) */
+const UPLOAD_HOST = /^(outlook\.office\.com|outlook\.office365\.com|[a-z0-9-]+\.outlook\.office\.com|[a-z0-9-]+\.outlook\.office365\.com)$/i
+
+/** One part of a file sent to the pre-signed upload address Graph named (no token goes there: the address carries its
+ * own), as bytes `from` to `from + data.length - 1` of `total`. Only https at Outlook's own hosts. */
+export async function uploadPart(g: { net: NetOptions; signal?: AbortSignal }, url: string, data: Buffer, from: number, total: number): Promise<void> {
+  let u: URL
+  try { u = new URL(url) } catch { throw new GraphError(502, 'badUploadUrl', 'Microsoft named an upload address that could not be used') }
+  if (u.protocol !== 'https:' || !UPLOAD_HOST.test(u.hostname) || u.username || u.password) throw new GraphError(502, 'badUploadUrl', 'Microsoft named an upload address that could not be used')
+  const headers: [string, string][] = [['Content-Type', 'application/octet-stream'], ['Content-Range', `bytes ${from}-${from + data.length - 1}/${total}`]]
+  const res = await serviceRequest(u.href, { method: 'PUT', headers, body: data, maxBytes: 64 * 1024, signal: g.signal }, g.net)
+  if (res.status < 200 || res.status >= 300) throw graphErrorOf(res)
 }
 
 export const isNetError = (e: unknown): e is NetError => e instanceof NetError

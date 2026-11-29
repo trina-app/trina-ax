@@ -1,0 +1,322 @@
+[
+ {
+  "task_id": "bb314cb80f0f8489135cbf59074d11e2",
+  "dir": "bb314cb80f0f8489135cbf59074d11e2",
+  "level": "easy",
+  "task": "Open the page for the first Best Paper Award video recording of talks from ICLR 2016.",
+  "website": "https://iclr.cc/",
+  "n": 1
+ },
+ {
+  "task_id": "a11ecdff735b51372d536c866011af6f",
+  "dir": "a11ecdff735b51372d536c866011af6f",
+  "level": "easy",
+  "task": "Explore courses related to Psychology.",
+  "website": "https://www.coursera.org/",
+  "n": 2
+ },
+ {
+  "task_id": "bd1e3770b7181f6fce9c35e18caa9785",
+  "dir": "bd1e3770b7181f6fce9c35e18caa9785",
+  "level": "easy",
+  "task": "Browse service listings for a solar panel installer and hide duplicates.",
+  "website": "https://craigslist.org/",
+  "n": 3
+ },
+ {
+  "task_id": "96afb3c51146b0c2a9c55f039a5ea6d6",
+  "dir": "96afb3c51146b0c2a9c55f039a5ea6d6",
+  "level": "easy",
+  "task": "Find the most frequent word that rhymes with \"thought\" and has three syllables.",
+  "website": "https://www.merriam-webster.com/",
+  "n": 4
+ },
+ {
+  "task_id": "47186fac8e7c7277af01144644eb4e0b_121125",
+  "dir": "47186fac8e7c7277af01144644eb4e0b_121125",
+  "level": "easy",
+  "task": "What is the ownership cost of the first car in the list \"top buys\"?",
+  "website": "https://www.parkers.co.uk/",
+  "n": 5
+ },
+ {
+  "task_id": "6db4a0e346976f2729ba9afcd3208941",
+  "dir": "6db4a0e346976f2729ba9afcd3208941",
+  "level": "easy",
+  "task": "Look up tracking information for shipment #3023858502.",
+  "website": "https://www.fedex.com/en-us/home.html",
+  "n": 6
+ },
+ {
+  "task_id": "561693d6eec7bbfba3fefe9e4b26decb",
+  "dir": "561693d6eec7bbfba3fefe9e4b26decb",
+  "level": "easy",
+  "task": "Browse Marriott Bonvoy credit cards on Marriott.",
+  "website": "https://www.marriott.com/",
+  "n": 7
+ },
+ {
+  "task_id": "3621b099326c7aebd2e2dac6be3b52d1",
+  "dir": "3621b099326c7aebd2e2dac6be3b52d1",
+  "level": "easy",
+  "task": "Open the profile page of the leader of the Nvidia Learning and Perception Lab.",
+  "website": "https://www.nvidia.com/",
+  "n": 8
+ },
+ {
+  "task_id": "82eb3bfedd78456a0230b389f4e7a938",
+  "dir": "82eb3bfedd78456a0230b389f4e7a938",
+  "level": "easy",
+  "task": "Open the XRP yearly chart.",
+  "website": "https://coinmarketcap.com/",
+  "n": 9
+ },
+ {
+  "task_id": "4c572a627b53b0f9a734ab37f21819b8",
+  "dir": "4c572a627b53b0f9a734ab37f21819b8",
+  "level": "easy",
+  "task": "Browse apartments with at least 2 bedrooms and 2 bathrooms and a max price of $4000 per month.",
+  "website": "https://craigslist.org/",
+  "n": 10
+ },
+ {
+  "task_id": "bb518416a786fdb9b9bbf0c78515595e",
+  "dir": "bb518416a786fdb9b9bbf0c78515595e",
+  "level": "easy",
+  "task": "Browse the class schedule of graduate-level computer science courses.",
+  "website": "https://www.osu.edu/",
+  "n": 11
+ },
+ {
+  "task_id": "ba2a469af584f16da93ce6a7430cf7e5",
+  "dir": "ba2a469af584f16da93ce6a7430cf7e5",
+  "level": "medium",
+  "task": "Search for a beginner\u2019s course in computer science that includes advertisement skills.",
+  "website": "https://www.coursera.org/",
+  "n": 12
+ },
+ {
+  "task_id": "a8b9edd598561d2de901864d5f40fe67",
+  "dir": "a8b9edd598561d2de901864d5f40fe67",
+  "level": "medium",
+  "task": "Calculate the shipping cost for 4 pound package from Texas to New York.",
+  "website": "https://www.fedex.com/en-us/home.html",
+  "n": 13
+ },
+ {
+  "task_id": "330cd04c773ac498f51afa4665461ec8",
+  "dir": "330cd04c773ac498f51afa4665461ec8",
+  "level": "medium",
+  "task": "Browse couches for sale, sort by cheapest, and search in titles only.",
+  "website": "https://craigslist.org/",
+  "n": 14
+ },
+ {
+  "task_id": "323bd85e3559655d89e5496b951a25e8",
+  "dir": "323bd85e3559655d89e5496b951a25e8",
+  "level": "medium",
+  "task": "Tell me information about what identification I need to bring on my trip on Amtrak.",
+  "website": "https://www.amtrak.com/",
+  "n": 15
+ },
+ {
+  "task_id": "15be05973fba714e490cd9c884e4f072",
+  "dir": "15be05973fba714e490cd9c884e4f072",
+  "level": "medium",
+  "task": "Find the procedure to get the license for Athletic Trainer.",
+  "website": "https://ohio.gov/",
+  "n": 16
+ },
+ {
+  "task_id": "c00437fd76a7a83b57f3dc4e5dbc41f8",
+  "dir": "c00437fd76a7a83b57f3dc4e5dbc41f8",
+  "level": "medium",
+  "task": "Check the most recent full-time medical health and safety jobs, requiring 1-3 years of industry experience available in the US.",
+  "website": "https://www.amazon.jobs/",
+  "n": 17
+ },
+ {
+  "task_id": "f27b393bbd2082f92b566270c4b74fe6",
+  "dir": "f27b393bbd2082f92b566270c4b74fe6",
+  "level": "medium",
+  "task": "Find a large van for sale from the year 2024 or newer with up to 10,000 miles.",
+  "website": "https://www.parkers.co.uk/",
+  "n": 18
+ },
+ {
+  "task_id": "7211af65d266402f99499053924262e9",
+  "dir": "7211af65d266402f99499053924262e9",
+  "level": "medium",
+  "task": "View the most recent job posting for a full-time pharmacy position in the US.",
+  "website": "https://www.amazon.jobs/",
+  "n": 19
+ },
+ {
+  "task_id": "9f1cba613830ca1c6a58f9498c06e679_110325",
+  "dir": "9f1cba613830ca1c6a58f9498c06e679_110325",
+  "level": "medium",
+  "task": "Find the most experienced real estate agent in St Augustine, FL, and open his or her profile page.",
+  "website": "https://www.remax.com/",
+  "n": 20
+ },
+ {
+  "task_id": "2fc51dd3febd447f0fdcdabca8d944ce_110325",
+  "dir": "2fc51dd3febd447f0fdcdabca8d944ce_110325",
+  "level": "medium",
+  "task": "Locate a self-storage unit near zip code 60538 that can fit the contens of two small bedrooms and is climate-controlled.",
+  "website": "https://www.publicstorage.com/",
+  "n": 21
+ },
+ {
+  "task_id": "fb7b4f784cfde003e2548fdf4e8d6b4f",
+  "dir": "fb7b4f784cfde003e2548fdf4e8d6b4f",
+  "level": "medium",
+  "task": "Open the page with an overview of the submission of releases on Discogs.",
+  "website": "https://www.discogs.com/",
+  "n": 22
+ },
+ {
+  "task_id": "aa4b5cb7114fcc138ade82b4b9716d24",
+  "dir": "aa4b5cb7114fcc138ade82b4b9716d24",
+  "level": "medium",
+  "task": "Find an editor's choice review with a score of 10 in the boardgame category on ign.",
+  "website": "https://www.ign.com/",
+  "n": 23
+ },
+ {
+  "task_id": "62f1626ce249c31098854f8b38bdd6cf_110325",
+  "dir": "62f1626ce249c31098854f8b38bdd6cf_110325",
+  "level": "medium",
+  "task": "Show me the most helpful reviews of the PlayStation 5 Digital Edition on Micro Center.",
+  "website": "https://www.microcenter.com/",
+  "n": 24
+ },
+ {
+  "task_id": "d730f4ff450da1bd60a836163736ef6a_110325",
+  "dir": "d730f4ff450da1bd60a836163736ef6a_110325",
+  "level": "medium",
+  "task": "Find the GORE-TEX men's hiking shoe with the highest percentage discount, priced between $100.00 and $199.99, with a rating of 4 stars or higher.",
+  "website": "https://www.backcountry.com/",
+  "n": 25
+ },
+ {
+  "task_id": "b7258ee05d75e6c50673a59914db412e_110325",
+  "dir": "b7258ee05d75e6c50673a59914db412e_110325",
+  "level": "medium",
+  "task": "Find the store location and hours of the closest Trader Joe's to zip code 90028 and set it as my home store.",
+  "website": "https://www.traderjoes.com/",
+  "n": 26
+ },
+ {
+  "task_id": "b320c68bffc1f3c7f2a8dc9d5478fb27",
+  "dir": "b320c68bffc1f3c7f2a8dc9d5478fb27",
+  "level": "medium",
+  "task": "Find a walkthrough for the game \"The Legend of Zelda: Breath of the Wild\" on ign.",
+  "website": "https://www.ign.com/",
+  "n": 27
+ },
+ {
+  "task_id": "644a856c3897665e475e0dce50bf217d",
+  "dir": "644a856c3897665e475e0dce50bf217d",
+  "level": "medium",
+  "task": "Find a pair of wireless headphones on Amazon with active noise canceling for $100 or less and add them to the cart.",
+  "website": "https://www.amazon.com/",
+  "n": 28
+ },
+ {
+  "task_id": "8ea6c3a2ea3f59150619935261a76d19",
+  "dir": "8ea6c3a2ea3f59150619935261a76d19",
+  "level": "medium",
+  "task": "Find a staffed FedEx location near zip code 10019 to return a package.",
+  "website": "https://www.fedex.com/en-us/home.html",
+  "n": 29
+ },
+ {
+  "task_id": "b4aa7315e31dfcdc52baf7771be260c9",
+  "dir": "b4aa7315e31dfcdc52baf7771be260c9",
+  "level": "hard",
+  "task": "Find the HGX H100 driver for Ubuntu 22.04 on AMD64 CPU.",
+  "website": "https://www.nvidia.com/",
+  "n": 30
+ },
+ {
+  "task_id": "79f0bd7df6e685f30f20025cc6755c0a_110325",
+  "dir": "79f0bd7df6e685f30f20025cc6755c0a_110325",
+  "level": "hard",
+  "task": "Show me the list of external hard drives for Mac with a capacity greater than 2TB on Micro Center, sorted by price from lowest to highest.",
+  "website": "https://www.microcenter.com/",
+  "n": 31
+ },
+ {
+  "task_id": "27fa3ac20745d3d35e89fae157f63069",
+  "dir": "27fa3ac20745d3d35e89fae157f63069",
+  "level": "hard",
+  "task": "Browse the class schedule of graduate-level chemistry courses on Monday afternoons in the winter of 2023.",
+  "website": "https://www.stanford.edu/",
+  "n": 32
+ },
+ {
+  "task_id": "b3f8bd9198d9d157e0848109563c4b23",
+  "dir": "b3f8bd9198d9d157e0848109563c4b23",
+  "level": "hard",
+  "task": "Find a permanent job in Logistics within 20 miles of New York, zip 11005, in the middle-income range for a high school diploma holder.",
+  "website": "https://ohiomeansjobs.ohio.gov/",
+  "n": 33
+ },
+ {
+  "task_id": "b2f4fde2fce122a93c7b578086cb0585",
+  "dir": "b2f4fde2fce122a93c7b578086cb0585",
+  "level": "hard",
+  "task": "Find the cheapest hotel + flight + car package from New York to San Francisco, departing tomorrow and returning on the fourth day from departure, for two adults and a six-year-old child. The package should be one room with free breakfast and spa access.",
+  "website": "https://www.booking.com/",
+  "n": 34
+ },
+ {
+  "task_id": "33bd2cdcea4fcc42a09a8a1e4e5841c6_110325",
+  "dir": "33bd2cdcea4fcc42a09a8a1e4e5841c6_110325",
+  "level": "hard",
+  "task": "Add a Box Combo to my bag with Diet Coke as the drink, and a Kids Combo with milk as the drink. Select the store closest to ZIP 10001 for pickup tomorrow at 12:00 PM.",
+  "website": "https://raisingcanes.com/",
+  "n": 35
+ },
+ {
+  "task_id": "dd44c665cec1e9c929a4c5f074e7844a_110325",
+  "dir": "dd44c665cec1e9c929a4c5f074e7844a_110325",
+  "level": "hard",
+  "task": "Find parking near the San Francisco Museum of Modern Art for next Sunday from 1:00 PM to 5:00 PM. I'm driving a Ford F-150 and need a garage that allows in-and-out privileges. If there are multiple options, show me the details of the one with the lowest price.",
+  "website": "https://spothero.com/",
+  "n": 36
+ },
+ {
+  "task_id": "1c3b747ae12ccee895745f82e3f2ef8a",
+  "dir": "1c3b747ae12ccee895745f82e3f2ef8a",
+  "level": "hard",
+  "task": "Identify the ongoing competition that offers the highest prize and find the code that received the most votes in that competition.",
+  "website": "https://www.kaggle.com/",
+  "n": 37
+ },
+ {
+  "task_id": "b7a9a6b5d451164c09bbd27b670bc2ae",
+  "dir": "b7a9a6b5d451164c09bbd27b670bc2ae",
+  "level": "hard",
+  "task": "Show me the list of Men's Blazers, Black, Size M on Uniqlo.",
+  "website": "https://www.uniqlo.com/",
+  "n": 38
+ },
+ {
+  "task_id": "28e7574e7bd6d14f36d2988a5ef2bd23",
+  "dir": "28e7574e7bd6d14f36d2988a5ef2bd23",
+  "level": "hard",
+  "task": "Get a part-time job within 5 miles of Moscow, Idaho in the accommodation and food services industry, as a chef, and show jobs for corporate only.",
+  "website": "https://ohiomeansjobs.ohio.gov/",
+  "n": 39
+ },
+ {
+  "task_id": "59912927c1fddee6ded8a49986896bc2",
+  "dir": "59912927c1fddee6ded8a49986896bc2",
+  "level": "hard",
+  "task": "Look for the most useful reviews of the highest-rated anti-reflective TVs with screen sizes from 55\" to 64\" and prices ranging from $300 to $1500.",
+  "website": "https://www.samsung.com/",
+  "n": 40
+ }
+]

@@ -1,0 +1,74 @@
+{
+ "single": {
+  "run": "solo",
+  "ms": 20599,
+  "calls": 21,
+  "focus": "{\"hasFocus\":true,\"vis\":\"visible\",\"hidden\":false}",
+  "shot": 1
+ },
+ "par": [
+  {
+   "run": "p1",
+   "ms": 20155,
+   "calls": 21,
+   "focus": "{\"hasFocus\":true,\"vis\":\"visible\",\"hidden\":false}",
+   "shot": 1
+  },
+  {
+   "run": "p2",
+   "ms": 20162,
+   "calls": 21,
+   "focus": "{\"hasFocus\":true,\"vis\":\"visible\",\"hidden\":false}",
+   "shot": 1
+  },
+  {
+   "run": "p3",
+   "ms": 20625,
+   "calls": 21,
+   "focus": "{\"hasFocus\":true,\"vis\":\"visible\",\"hidden\":false}",
+   "shot": 1
+  },
+  {
+   "run": "p4",
+   "ms": 20636,
+   "calls": 21,
+   "focus": "{\"hasFocus\":true,\"vis\":\"visible\",\"hidden\":false}",
+   "shot": 1
+  }
+ ],
+ "parWall": 20636,
+ "serialEstimate": 82396,
+ "cursorSamples": 401,
+ "cursorDistinct": [
+  "860,365"
+ ],
+ "frontSamples": 207,
+ "frontDistinct": [
+  "73978 Finder"
+ ],
+ "personStates": [
+  "9560:PERSON-9560:visible",
+  "9561:PERSON-9561:visible"
+ ],
+ "personHasFocus": [
+  "9560:false",
+  "9561:false"
+ ],
+ "personEventLogs": [
+  "[]",
+  "[]"
+ ],
+ "windows": [
+  [
+   "probe | <test page>",
+   "probe | <test page>",
+   "probe | <test page>",
+   "PERSON-9560 | about:blank"
+  ],
+  [
+   "probe | <test page>",
+   "probe | <test page>",
+   "PERSON-9561 | about:blank"
+  ]
+ ]
+}

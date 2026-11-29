@@ -11,7 +11,8 @@
 //   - without a card (a connection that sends without asking for this person) only in a turn the person watches
 //     from their own app.
 // Nothing here decides whether the card is shown (tools.ts gate). Only a tool that changes something takes a handle,
-// and only in a turn where someone can answer a card (never a scheduled run).
+// and only in a turn where someone can answer a card, or in the person's own scheduled run under their Always allow for
+// that connection (docs/decisions/20261129-mail-attach-outlook-scheduled.md).
 import type { Locale } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import type { TurnToolContext } from '../../services'
@@ -196,7 +197,7 @@ export function withTeamFiles(args: unknown, files: AttachedFile[]): unknown {
 export const attachedSummary = (files: AttachedFile[]) => files.map((f) => `${f.rel.length > 160 ? '…' + f.rel.slice(-159) : f.rel} ${f.size} B sha256 ${f.sha256.slice(0, 16)}`).join(', ').slice(0, 700)
 
 /** How the AI attaches a team file: one line of its instructions about connected services (tools.ts). */
-export const ATTACH_HOW = `To attach a team file to what a service sends (a mail's attachment): where the tool takes the file's content as base64 text, give "${TEAM_FILE_PREFIX}<the file's path in the team folder>" as that whole value (for example {"filename": "quote.pdf", "content": "${TEAM_FILE_PREFIX}shared/quotes/quote.pdf"}), and the file's name where the tool takes one. The server puts the file itself there after the user's OK on the card; never read a file to write its base64 yourself. At most ${ATTACH_MAX_FILES} files and ${human(ATTACH_MAX_BYTES)} together in one call; if a file is larger, say so plainly and offer a link instead. Not in a scheduled run.`
+export const ATTACH_HOW = `To attach a team file to what a service sends (a mail's attachment): where the tool takes the file's content as base64 text, give "${TEAM_FILE_PREFIX}<the file's path in the team folder>" as that whole value (for example {"filename": "quote.pdf", "content": "${TEAM_FILE_PREFIX}shared/quotes/quote.pdf"}), and the file's name where the tool takes one. The server puts the file itself there after the user's OK on the card; never read a file to write its base64 yourself. At most ${ATTACH_MAX_FILES} files and ${human(ATTACH_MAX_BYTES)} together in one call; if a file is larger, say so plainly and offer a link instead. In a scheduled run only with a service the user chose Always allow for.`
 /** How an app on the user's computer (Aside, ego lite) attaches a team file to a page: added to ATTACH_HOW only where
  * such an app is offered in this answer (local-file-links.ts) */
 export const ATTACH_HOW_LOCAL = `An app on the user's computer (Aside, ego lite) can attach a team file to a page, a web mail included: in its code or task write "${TEAM_FILE_PREFIX}<path>" in quotes where it downloads the file, e.g. in Aside's repl const r = await fetch("${TEAM_FILE_PREFIX}shared/q.pdf"), then the file field's setInputFiles([{ name, mimeType, buffer: Buffer.from(await r.arrayBuffer()) }]) (a list); the server puts a one-time link there after the card. Never say it cannot.`

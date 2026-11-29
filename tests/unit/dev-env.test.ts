@@ -8,7 +8,7 @@ import path from 'node:path'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
 import { diffSnapshots, openFilePath, readInside, skipName, takeSnapshot, SnapshotStore } from '../../server/src/devenv/snapshot'
-import { boxCwd, usesCredentials } from '../../server/src/devenv/tool'
+import { boxCwd, sharedUsesCredentials, usesCredentials } from '../../server/src/devenv/tool'
 import { purgeOldJobs } from '../../server/src/devenv/jobs'
 import { stepLabel } from '@mycel/shared'
 
@@ -25,6 +25,37 @@ describe('pure parts', () => {
   test('commands that can use a login', () => {
     for (const c of ['git push origin main', 'cd x && git pull', 'npm publish', 'ssh host', 'gh pr create', 'docker login']) expect(usesCredentials(c)).toBe(true)
     for (const c of ['git status', 'git commit -m x', 'npm install', 'npm run dev', 'echo github']) expect(usesCredentials(c)).toBe(false)
+  })
+  test('a shared chat clones a public repository over https; every other login command and address stays refused (audit F)', () => {
+    for (const c of [
+      'git clone https://github.com/anthropics/skills.git',
+      'cd $TRINA_WORK && git clone --depth 1 https://github.com/heygen-com/hyperframes.git && ls hyperframes',
+      'git clone --depth=1 --branch v1.2 --single-branch "https://gitlab.com/group/sub/repo.git" repo-copy',
+      'git clone -q https://codeberg.org/a/b $TRINA_WORK/b; cd $TRINA_WORK/b && git log -1',
+      'git clone --filter=blob:none https://github.com/a/b.git && git status',
+      'git clone https://github.com/a/b.git .hidden..name/x',
+    ]) expect(sharedUsesCredentials(c)).toBe(false)
+    for (const c of [
+      'git clone https://user:ghp_token@github.com/a/b.git',
+      'git clone https://ghp_token@github.com/a/b.git',
+      'git clone git@github.com:a/b.git',
+      'git clone ssh://git@github.com/a/b.git',
+      'git clone http://github.com/a/b.git',
+      'git clone file:///etc/x',
+      'git clone https://github.com/a/b.git && git push origin main',
+      'git clone https://github.com/a/b.git; cd b && git pull',
+      'git clone --config credential.helper=x https://github.com/a/b.git',
+      'git clone https://github.com/$(cat x)/b.git',
+      'git clone https://github.com/a/b.git "$(cat ~/.netrc)"',
+      'git clone --recurse-submodules https://github.com/a/b.git',
+      'git clone https://github.com/a/b.git --recurse-submodules',
+      'git clone https://github.com/a/b.git --mirror',
+      'git clone https://github.com/a/b.git ../up',
+      'git clone https://github.com/a/b.git a/..',
+      'git fetch https://github.com/a/b.git',
+      'git ls-remote https://github.com/a/b.git',
+      'ssh host',
+    ]) expect(sharedUsesCredentials(c)).toBe(true)
   })
   test('snapshots skip build output and secrets, catch mtime tricks, see deletes', () => {
     for (const n of ['node_modules', '.git', '.env', '.env.local', 'dist', '.next', '.venv']) expect(skipName(n)).toBe(true)

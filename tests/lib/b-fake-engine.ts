@@ -89,6 +89,10 @@
 //                                            session says that call's result (a test reading what the child got; a
 //                                            child step's "sayResult" stays ignored, as before).
 //                                            "lateAgentLine": ms (next to "agents"): the Agent line comes that late.
+//                                            A child tool step's "lateCall": ms: the stream line first, the MCP call that
+//                                            much later (the child's step is running meanwhile).
+//                                            "alongside": [{"tool", "args", "delay": ms}] (next to "agents"): main-session
+//                                            team tool calls made while the children run, each after its delay.
 //                                            A child step {"webSearch": {"query", "hits", "wrote", "textLinks"}}: a WebSearch
 //                                            with its structured result (tool_use_result) like Claude Code's.
 //                                            A child step {"model": "prompt"}: the child calls the model through the proxy
@@ -470,6 +474,7 @@ async function childTool(parent: string, step: any): Promise<{ ok: boolean; text
   const id = `toolu_${++toolN}`
   const line = () => out({ type: 'assistant', parent_tool_use_id: parent, message: { content: [{ type: 'tool_use', id, name: `mcp__team__${step.tool}`, input: step.args ?? {} }] } })
   if (!step.lateLine) line()
+  if (step.lateCall) await Bun.sleep(Number(step.lateCall))
   const call = br ? rpc('tools/call', { name: step.tool, arguments: step.args ?? {}, _meta: { 'claudecode/toolUseId': id, progressToken: toolN } }) : Promise.resolve({ error: { message: 'no tools' } })
   if (step.lateLine) { await Bun.sleep(Number(step.lateLine)); line() }
   const r = await call
@@ -478,7 +483,7 @@ async function childTool(parent: string, step: any): Promise<{ ok: boolean; text
   out({ type: 'user', parent_tool_use_id: parent, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }] } })
   return { ok: !isError, text: content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n') }
 }
-async function runAgents(agents: any[], lateAgentLine = 0) {
+async function runAgents(agents: any[], lateAgentLine = 0, alongside: any[] = []) {
   if (maxTurns > 0 && turnsUsed >= maxTurns) { finish({ maxTurns: true }); return }
   turnsUsed++ // the Agent calls are one round of the main session; the children's rounds are their own
   closeBlock()
@@ -488,6 +493,7 @@ async function runAgents(agents: any[], lateAgentLine = 0) {
   // lateAgentLine: the main AI's Agent line reaches the server that long after the children started (a slow stream)
   if (lateAgentLine) setTimeout(agentLine, lateAgentLine)
   else agentLine()
+  const mainCalls = Promise.all(alongside.map(async (c) => { await Bun.sleep(Number(c.delay ?? 0)); await tool(String(c.tool), c.args ?? {}) }))
   await Promise.all(agents.map(async (a) => {
     out({ type: 'system', subtype: 'task_started', tool_use_id: a.id, description: a.description ?? 'part', subagent_type: a.type ?? 'general-purpose' })
     out({ type: 'user', parent_tool_use_id: a.id, message: { content: [{ type: 'text', text: a.prompt ?? 'do it' }] } })
@@ -526,6 +532,7 @@ async function runAgents(agents: any[], lateAgentLine = 0) {
         message: { content: [{ type: 'tool_result', tool_use_id: a.id, content: [{ type: 'text', text: `[Subagent hand-back] ${a.report ?? `report of ${a.id}`}` }] }] } })
     }
   }))
+  await mainCalls
   for (const t of childSaid) if (!stopped) await say(t)
 }
 
@@ -681,7 +688,7 @@ for (const d of directives) {
       c.on('close', () => res(b.split('\r\n')[0] || 'closed'))
     })
     await say(status)
-  } else if (d.agents) await runAgents(d.agents, Number(d.lateAgentLine ?? 0))
+  } else if (d.agents) await runAgents(d.agents, Number(d.lateAgentLine ?? 0), Array.isArray(d.alongside) ? d.alongside : [])
   else if (d.init) { /* reported in the init event above */ }
   else if (d.echo === 'agents') { const f = arg('--agents'); await sayEcho(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '(no --agents)') }
   else if (d.echo === 'subagentPrompt') { const f = arg('--append-subagent-system-prompt-file'); await sayEcho(f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '(none)') }
