@@ -30,6 +30,7 @@ import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
 import { CHROME_BROWSER_NAMES } from '@mycel/shared/api'
 import { BrowserAsks, cleanClientName, onceKey, type AskKind, type BrowserAsk } from '../../chrome/asks'
 import { guardedBrowserCall, guardSummary } from '../../chat/browser-keys'
+import { BROWSER_VERIFY_RULE } from '../../chat/prompt'
 import { teamAllowsAlways } from '../../chat/always-allow'
 import { redactorFor } from '../../integrations/connections/redact'
 import { readOutgoingTeamFiles, scanForStoredKeys } from '../../integrations/connections/team-attach'
@@ -88,7 +89,7 @@ const PROFILE_PROP = { type: 'string', description: 'Which of the user\'s browse
 
 /** what the extension does after an action (chrome-extension/src/tools.ts settle, passCheck): told so the app adds no
  * wait or screenshot step just to see that a page loaded */
-const SETTLED = 'Each click, key, typing, form value and scroll waits for the page to settle (a load it started, then until the page stops changing, about a second at most) and says the new address when the page moved; navigate waits for the page and lets a site\'s bot check ("Just a moment...") pass by itself. So add a wait step only for content that takes longer (wait ends early once the page stopped changing), and prefer find / read_page / get_page_text to a screenshot to see the result.'
+const SETTLED = 'Each click, key, typing, form value and scroll waits for the page to settle (a load it started and the requests it made, up to about 5 s, then until the page stops changing) and says the new address when the page moved; navigate waits for the page and lets a site\'s bot check ("Just a moment...") pass by itself. The result (of a batch: its last action) ends with the page\'s outline as read_page gives it, cut at 16000 characters: read the rest with read_page or get_page_text. So add a wait step only for content that takes longer (wait ends early once the page stopped changing), and check the result in that outline before another step or a screenshot.'
 const SETTLED_TOOLS = new Set(['computer', 'browser_batch', 'navigate', 'form_input'])
 const describe = (d: string) => d.replace(/the Browser pane|the browser pane/g, 'the browser').replace(/Browser pane/g, 'browser')
 const UPLOAD_DESCRIPTION = 'Attach team files to the page: files are team folder paths the user can read (as list or glob shows them; upload a local file first with upload_file). Give the ref of the file field, or of the button or area that opens the file picker ("Attach", "Add file"). The files are put into the page as if the user picked them; the page\'s own button sends them. Never click a file picker yourself. Not batchable.'
@@ -126,7 +127,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} A site the user has not allowed in that profile, or an address with a long or random-looking query, waits for the user in ${APP}: if a tool answers site_needed, give the user its link and call again after they answer.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query, waits for the user in ${APP}: if a tool answers site_needed, give the user its link and call again after they answer.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }

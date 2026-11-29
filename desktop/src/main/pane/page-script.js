@@ -1,6 +1,10 @@
 // Injected into every page the browser pane opens (plain JS, runs in the page; ported from Saram desktop).
 // Gives elements stable refs ("ref_N") and builds the accessibility-style outline used by read_page / find /
 // get_page_text. Password fields are refused here for form_input and at points for clicks (design tab 5).
+// The outline follows what a person (and a screen reader) is shown, the way Playwright's aria snapshot does
+// (github.com/microsoft/playwright, Apache-2.0; the rules, not its code): no element that is display:none, `hidden`,
+// inside a closed <details> or aria-hidden without a box; an element with visibility:hidden is left out but its
+// visible children are not; a <select>'s options stay; same-origin iframes are read in place (docs/decisions/20261129-browser-page-outline.md).
 (() => {
   if (window.__claude) return;
   const byRef = new Map();
@@ -41,13 +45,30 @@
     while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
     return el;
   };
-  /** the element drawn at a viewport point, through open shadow roots */
+  /** the element drawn at a viewport point, through open shadow roots and same-origin frames */
   const deepAt = (x, y) => {
-    let el = document.elementFromPoint(x, y);
-    while (el && el.shadowRoot) {
-      const inner = el.shadowRoot.elementFromPoint(x, y);
-      if (!inner || inner === el) break;
-      el = inner;
+    let doc = document;
+    let el = null;
+    for (let d = 0; d < 8; d++) {
+      el = doc.elementFromPoint(x, y);
+      while (el && el.shadowRoot) {
+        const inner = el.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === el) break;
+        el = inner;
+      }
+      if (!el || (el.tagName !== "IFRAME" && el.tagName !== "FRAME")) return el;
+      let inner = null;
+      try {
+        inner = el.contentDocument;
+      } catch {
+        inner = null;
+      }
+      if (!inner) return el;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      x -= r.left + el.clientLeft + parseFloat(cs.paddingLeft || "0");
+      y -= r.top + el.clientTop + parseFloat(cs.paddingTop || "0");
+      doc = inner;
     }
     return el;
   };
@@ -61,7 +82,7 @@
   };
   const passwordRef = (r) => isPw(get(r));
 
-  const clean = (s, max = 100) => {
+  const clean = (s, max = 250) => {
     const t = String(s ?? "").replace(/\s+/g, " ").trim();
     return t.length > max ? `${t.slice(0, max)}…` : t;
   };
@@ -130,10 +151,20 @@
     if (tag === "input" || tag === "textarea" || tag === "select") {
       const type = (el.getAttribute("type") ?? "").toLowerCase();
       if (type && !["submit", "button", "reset", "checkbox", "radio"].includes(type)) out.push(`type=${type}`);
-      if (el.value && !["submit", "button", "reset"].includes(type) && !isPw(el)) out.push(`value="${clean(el.value, 60)}"`);
+      if (tag === "select") {
+        const chosen = Array.from(el.selectedOptions ?? []).map((o) => o.text).join(", ");
+        if (chosen) out.push(`value="${clean(chosen, 120)}"`);
+      } else if (el.value && !["submit", "button", "reset"].includes(type) && !isPw(el)) out.push(`value="${clean(el.value, 200)}"`);
       if (el.getAttribute("placeholder")) out.push(`placeholder="${clean(el.getAttribute("placeholder"), 40)}"`);
     }
-    if (el.checked) out.push("checked");
+    const ariaChecked = el.getAttribute("aria-checked");
+    if (el.checked || ariaChecked === "true") out.push("checked");
+    else if (ariaChecked === "mixed") out.push("checked=mixed");
+    if (el.getAttribute("aria-pressed") === "true") out.push("pressed");
+    const current = el.getAttribute("aria-current");
+    if (current && current !== "false") out.push("current");
+    const now = el.getAttribute("aria-valuetext") || el.getAttribute("aria-valuenow");
+    if (now && tag !== "input") out.push(`value="${clean(now, 60)}"`);
     if (el.disabled || el.getAttribute("aria-disabled") === "true") out.push("disabled");
     if (el.getAttribute("aria-expanded")) out.push(`expanded=${el.getAttribute("aria-expanded")}`);
     if (el.selected || el.getAttribute("aria-selected") === "true") out.push("selected");
@@ -144,45 +175,107 @@
   const ownText = (el) => {
     let t = "";
     for (const n of el.childNodes) if (n.nodeType === 3) t += n.textContent;
-    return clean(t, 200);
+    return clean(t, 1000);
   };
 
   const MEANINGFUL = new Set(["heading", "img", "list", "listitem", "navigation", "main", "banner", "contentinfo", "form", "table", "row", "cell", "columnheader", "dialog", "region", "complementary", "article", "paragraph", "group", "label", "progressbar", "status", "alert", "iframe", "video"]);
 
-  /** Outline of the page. `all` includes hidden elements; `interactive` only visible controls. */
-  const tree = ({ filter = "all", depth = 15, refId, maxChars = 50000 } = {}) => {
+  /**
+   * How the outline treats an element: "gone" (it and everything inside it are not shown: display:none, `hidden`, the
+   * body of a closed <details>, aria-hidden with no box on the page), "skip" (not shown itself, its children may be:
+   * visibility:hidden) or "show". Like Playwright's snapshot for AI ("aria or visible"), an aria-hidden element that is
+   * drawn (a carousel's other slides) stays. A <select>'s options are shown (its choices are what a person picks from).
+   */
+  const shownAs = (el, inSelect) => {
+    if (inSelect) return "show";
+    const s = getComputedStyle(el);
+    if (s.display === "none") return "gone";
+    if (el.getAttribute("aria-hidden") === "true") {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return "gone";
+    }
+    if (s.visibility === "hidden" || s.visibility === "collapse") return "skip";
+    return "show";
+  };
+  /** the document of a same-origin iframe, or null (another site's frame, or not loaded) */
+  const frameDoc = (el) => {
+    try {
+      const d = el.contentDocument;
+      return d && d.body ? d : null;
+    } catch {
+      return null;
+    }
+  };
+  const hostOf = (src) => {
+    try {
+      return new URL(src, location.href).host;
+    } catch {
+      return "";
+    }
+  };
+
+  /** Outline of the page: `all` (default) what the page shows, hidden parts left out (see shownAs); `interactive`
+   * only the controls on screen. `hidden`: every element, the ones not drawn marked "(hidden)" (the server's key
+   * check reads it so: a key in a folded panel or a hidden field is on the page for a script). The walk stops once the
+   * text is past maxChars. */
+  const tree = ({ filter = "all", depth = 30, refId, maxChars = 50000, hidden = false } = {}) => {
     const root = refId ? get(refId) : document.body;
     if (!root) return { text: "", error: refId ? `No element ${refId}` : "Page has no body" };
     const lines = [];
-    const walk = (el, d) => {
-      if (SKIP.has(el.tagName)) return;
+    let size = 0;
+    let more = false;
+    const push = (line) => {
+      lines.push(line);
+      size += line.length + 1;
+      if (size > maxChars) more = true;
+    };
+    const walk = (el, d, inSelect) => {
+      if (more || SKIP.has(el.tagName)) return;
       const role = roleOf(el);
       const interactive = isInteractive(el, role);
-      const visible = isVisible(el);
       let emitted = false;
       if (filter === "interactive") {
-        if (interactive && visible) {
-          lines.push(`- ${role}${nameOf(el, role) ? ` "${nameOf(el, role)}"` : ""} [${ref(el)}]${attrs(el, role)}`);
+        if (interactive && isVisible(el)) {
+          push(`- ${role}${nameOf(el, role) ? ` "${nameOf(el, role)}"` : ""} [${ref(el)}]${attrs(el, role)}`);
         }
-      } else if (d <= depth) {
-        const name = nameOf(el, role);
-        const text = !name && !interactive ? ownText(el) : "";
-        if (interactive || MEANINGFUL.has(role) || text || el === root) {
-          const hidden = visible ? "" : " (hidden)";
-          lines.push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${attrs(el, role)}${hidden}`);
-          emitted = true;
+      } else {
+        const shown = el === root || hidden ? "show" : shownAs(el, inSelect);
+        if (shown === "gone") return;
+        if (shown === "show" && d <= depth) {
+          const name = nameOf(el, role);
+          const text = !name && !interactive ? ownText(el) : "";
+          const frame = el.tagName === "IFRAME" || el.tagName === "FRAME";
+          if (interactive || MEANINGFUL.has(role) || text || el === root || frame) {
+            const src = frame && !frameDoc(el) ? hostOf(el.getAttribute("src") || "") : "";
+            const other = frame && !frameDoc(el) ? ` (another site's frame${src ? ` ${src}` : ""}: not read here; a screenshot shows it)` : "";
+            const mark = hidden && !isVisible(el) ? " (hidden)" : "";
+            push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${attrs(el, role)}${other}${mark}`);
+            emitted = true;
+          }
+        }
+        // a closed <details> shows only its summary
+        if (el.tagName === "DETAILS" && !el.open && !hidden) {
+          const summary = Array.from(el.children).find((c) => c.tagName === "SUMMARY");
+          if (summary) walk(summary, emitted ? d + 1 : d, false);
+          return;
+        }
+        const doc = el.tagName === "IFRAME" || el.tagName === "FRAME" ? frameDoc(el) : null;
+        if (doc) {
+          for (const child of doc.body.children) walk(child, emitted ? d + 1 : d, false);
+          return;
         }
       }
       // controls with a name already say what is inside them
       if (filter !== "interactive" && interactive && nameOf(el, role) && el.tagName !== "SELECT") return;
-      for (const child of el.children) walk(child, emitted ? d + 1 : d);
-      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child, emitted ? d + 1 : d);
+      const sel = inSelect || el.tagName === "SELECT";
+      for (const child of el.children) walk(child, emitted ? d + 1 : d, sel);
+      if (el.shadowRoot) for (const child of el.shadowRoot.children) walk(child, emitted ? d + 1 : d, sel);
     };
-    walk(root, 0);
+    walk(root, 0, false);
     let text = lines.join("\n");
-    if (text.length > maxChars) {
+    if (more) {
       const cut = text.lastIndexOf("\n", maxChars);
-      text = `${text.slice(0, cut > 0 ? cut : maxChars)}\n… output truncated (${text.length} chars in full); pass a larger max_chars or use depth / ref_id.`;
+      text = `${text.slice(0, cut > 0 ? cut : maxChars)}\n… output truncated at ${maxChars} chars (the page has more); pass a larger max_chars or use depth / ref_id.`;
     }
     return { text };
   };
@@ -256,7 +349,18 @@
     if (!el) return null;
     el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     const b = el.getBoundingClientRect();
-    return { x: b.x + b.width / 2, y: b.y + b.height / 2, name: nameOf(el, roleOf(el)) || ownText(el) || el.tagName.toLowerCase() };
+    let x = b.x + b.width / 2;
+    let y = b.y + b.height / 2;
+    // an element of a same-origin iframe (the outline reads them in place): its box is in the frame's viewport
+    for (let w = el.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) {
+      const f = w.frameElement;
+      f.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      const r = f.getBoundingClientRect();
+      const cs = getComputedStyle(f);
+      x += r.left + f.clientLeft + parseFloat(cs.paddingLeft || "0");
+      y += r.top + f.clientTop + parseFloat(cs.paddingTop || "0");
+    }
+    return { x, y, name: nameOf(el, roleOf(el)) || ownText(el) || el.tagName.toLowerCase() };
   };
 
   const describe = (r) => {

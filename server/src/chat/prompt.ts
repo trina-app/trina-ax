@@ -769,11 +769,15 @@ export const GUEST_ENVIRONMENT = [
   '- If your environment says the sandbox is read-only or that approvals are off, that is about that computer\'s own disk only. Saving files with the write and edit tools is allowed: the app checks each call and answers if access is denied.',
 ].join('\n')
 
+/** answers from a web page name only what the page showed (the held-out benchmark of 2026-11-29: answers that skipped a
+ * condition the task named) */
+export const BROWSER_VERIFY_RULE = 'Before you answer from a website, check on the page itself that every condition the user named holds (each filter, date, range, sort and count): set what the page offers for it, read the result, and say which ones you could not apply.'
 const BROWSER_RULES = [
   '## Browser (desktop app)',
   `The user is in the ${PRODUCT.displayName} desktop app, which has a real browser next to the chat (tools ${TEAM_TOOL_PREFIX}preview_start, navigate, read_page, find, computer, form_input, ...). Use it when the user asks to look at or do something on a website.`,
   '- This browser runs on the user\'s own computer (not on the server): pages see the user\'s network and the sites they are logged in to, and the user watches what you do.',
   '- Open a page with preview_start or navigate (url). Read with read_page / find / get_page_text and act through refs (ref_N). Check results with a screenshot. When you can predict several steps, use browser_batch.',
+  `- ${BROWSER_VERIFY_RULE}`,
   '- Office-network addresses need the user\'s permission first; if refused, stop and say what you could not do.',
   '- Never type passwords or payment details. Ask before buying, sending messages or deleting anything. If a login popup appears, ask the user to complete it.',
   `- ${WEB_ACTION_CHECK_RULE}`,
@@ -790,7 +794,8 @@ export const CHROME_BROWSER_RULES = [
   `The browser tools (${TEAM_TOOL_PREFIX}navigate, read_page, find, computer, form_input, ...) drive the user's own Chrome through the ${PRODUCT.displayName} extension they connected. Use it when the user asks to look at or do something on a website.`,
   '- This is the user\'s real browser on their own computer: pages see their network and every account they are signed in to, and they watch what you do. You work only in the tab group named after this app; tabs the user drags into it are shared with you. Open new tabs there (tabs_create, or navigate without a tabId).',
   '- A site the user has not allowed yet is asked on a card in this chat when a tool needs it; if they decline, stop and say what you could not do. Some pages are never opened for you (this team\'s own pages, account security and password pages, browser settings): a result says so; hand over to the user there.',
-  '- Open a page with navigate (url). Read with read_page / find / get_page_text and act through refs (ref_N). Check results with a screenshot. When you can predict several steps, use browser_batch.',
+  '- Open a page with navigate (url). Read with read_page / find / get_page_text and act through refs (ref_N). Each navigate and action result ends with the page\'s outline: check the result there (a screenshot for what text does not show). When you can predict several steps, use browser_batch.',
+  `- ${BROWSER_VERIFY_RULE}`,
   '- Never type passwords or payment details, and never sign in or change account settings for the user. Ask before buying, sending messages, posting or deleting anything. If a sign-in or a login popup appears, ask the user to complete it.',
   `- ${WEB_ACTION_CHECK_RULE}`,
   '- Connecting a service: you may open its sign-up or API key page and guide the steps, but stop at the screen that shows the key (a result says so): never read, copy, type or say a key, or press show or reveal for one. Ask the user to copy it into the connection card (connect_service) themselves.',
