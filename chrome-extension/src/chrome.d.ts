@@ -48,6 +48,21 @@ declare namespace chrome {
     function contains(p: Permissions): Promise<boolean>
     function remove(p: Permissions): Promise<boolean>
     const onAdded: Event<(p: Permissions) => void>
+    const onRemoved: Event<(p: Permissions) => void>
+  }
+
+  /** optional permission `history` (docs/decisions/20261129-browser-history-search.md): undefined until granted */
+  export namespace history {
+    interface HistoryItem { id: string; url?: string; title?: string; lastVisitTime?: number; visitCount?: number; typedCount?: number }
+    interface VisitItem { id: string; visitId: string; visitTime?: number; transition: string }
+    function search(q: { text: string; startTime?: number; endTime?: number; maxResults?: number }): Promise<HistoryItem[]>
+    function getVisits(d: { url: string }): Promise<VisitItem[]>
+  }
+
+  /** optional permission `sessions`: the tabs and windows closed recently (undefined until granted) */
+  export namespace sessions {
+    interface Session { lastModified: number; tab?: { url?: string; title?: string }; window?: { tabs?: { url?: string; title?: string }[] } }
+    function getRecentlyClosed(f?: { maxResults?: number }): Promise<Session[]>
   }
 
   export namespace identity {
@@ -104,7 +119,7 @@ declare namespace chrome {
     interface Window { id?: number; type?: string; focused: boolean; state?: string }
     function getLastFocused(o?: { windowTypes?: string[] }): Promise<Window>
     function getAll(o?: { windowTypes?: string[] }): Promise<Window[]>
-    function create(o?: { url?: string; focused?: boolean; type?: string; state?: string }): Promise<Window & { tabs?: tabs.Tab[] }>
+    function create(o?: { url?: string; focused?: boolean; type?: string; state?: string; width?: number; height?: number }): Promise<Window & { tabs?: tabs.Tab[] }>
     function get(id: number): Promise<Window>
     function remove(id: number): Promise<void>
     const onRemoved: Event<(windowId: number) => void>

@@ -1423,7 +1423,7 @@ export const PARENT_ONLY_WORDS: Readonly<Record<string, string>> = {
   rooms: 'team chat rooms', room_read: 'team chat rooms', room_file: 'team chat rooms', save_room_file: 'team chat rooms', post_to_room: 'posting to a room',
   chat_file: 'files attached to this chat', save_chat_file: 'files attached to this chat', restore_chat_file: 'files attached to this chat', save_work_file: 'running commands in the dev environment', share_with_person: 'sharing with people', stop_sharing: 'sharing with people', share_folder: 'sharing with people',
   who_can_open: 'checking who can open something', shared_with_me: 'files shared with the user', looking_at: 'what the user has open', my_folders: 'the folders the user can open',
-  answer_comments: 'comments on answers', connect_browser_profile: 'connecting browser profiles',
+  answer_comments: 'comments on answers', connect_browser_profile: 'connecting browser profiles', search_browser_history: 'the user\'s browsing history',
 }
 /** the words for the browser's tools (realtime/browser-tools.ts BROWSER_TOOL_NAMES), which are many */
 const BROWSER_WORDS = 'the browser'
@@ -1685,6 +1685,9 @@ export const FOLDER_ACCESS_RULE = 'To give a person or group access to a team fo
 /** shared_with_me (chat/shared-with-me-tool.ts) and looking_at (chat/looking-at.ts): tools the AI calls when it needs
  * them, in place of a list or the screen in every turn (docs/decisions/20261116-ai-screen-and-shared-tools.md) */
 export const SHARED_WITH_ME_RULE = 'Files that teammates shared with the user one by one are in none of the user\'s folders, so list, glob and grep do not show them: when the user asks about a file someone shared with them ("the file Mina shared with me", "what did Jun send me") or names a file you cannot find, call shared_with_me, then read the file with read and its link (/f/…) as file_path. A file link the user gives (/f/…, also with the team\'s address in front) is read the same way. You cannot change a shared file (save a copy in the user\'s folder when they want changes).' + ' A folder someone shared with the user ("the folder Mina shared with me") is listed by shared_with_me too: look inside it with list and its link as path, then read the file you need.'
+/** search_browser_history (chat/browser-history.ts; docs/decisions/20261129-browser-history-search.md): the person's
+ * own history first for a page they saw before, the memories second; "remember this page" keeps it as a memory */
+export const HISTORY_RULE = 'When the user means a web page they saw before ("the page I saw last week", "that article from yesterday"), call search_browser_history first (words of its title or address, and the time they name), then look in the memories block. When they ask you to remember a page, keep its title and address with remember (asked: true). Never mention pages from the history that the user did not ask about.'
 export const LOOKING_AT_RULE = 'When the user refers to "this" or "that" file, thread, room, chat or page without naming it, call looking_at to see what they have open, then use that; when two of the items it lists are close, ask which one they mean. Do not call it when they named the thing.'
 /** my_folders (chat/my-folders.ts; docs/decisions/20261122-demo-permission-scene.md): the folders the person's AI can see,
  * as a card under the answer, after a folder or file they asked for is not found */
@@ -1768,6 +1771,7 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
     // files shared with the person (no list in every turn), and what the person has open now
     tools.has('shared_with_me') ? SHARED_WITH_ME_RULE : '',
     tools.has('looking_at') ? LOOKING_AT_RULE : '',
+    tools.has('search_browser_history') ? HISTORY_RULE : '',
     tools.has('my_folders') ? MY_FOLDERS_RULE : '',
     // the app's own docs (docs-help/tool.ts, docs/decisions/20261124-trina-docs-tool.md): how to use, set up or fix it, with
     // the page's link; the app map below keeps saying where a screen is

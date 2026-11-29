@@ -68,12 +68,20 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   task holds a tab), and the server is told (`run.stopped`, for a chat's run only when its hello said `runStops`): that
   chat's answer does nothing more and the AI asks what to do next. Only the stopped answer's calls are held, so the next
   message works at once. Disconnect closes every task's window. The chat's Stop cancels the call from the server.
+- **History.** `history` and `sessions` are optional permissions (no install warning). The AI's
+  `search_browser_history` sends `history.search` (only to a version whose auth frame said `features: ['history']`);
+  the first one opens `history.html`, whose Allow shows Chrome's prompt; a scheduled run's search answers `needed`
+  instead. Pages go back as title, address, last visit and visit count, without the team's, account, banking and
+  payment pages and with secret-looking query values removed (`src/history-filter.ts`, unit-tested). Settings ›
+  Browser's switch off (`history.access`, `historyOff` in hello) drops the permission. Design:
+  [docs/decisions/20261129-browser-history-search.md](../docs/decisions/20261129-browser-history-search.md).
 - **Language.** The popup and the pair page speak the person's language the server sends in hello (their own, else the
   team's), else the browser's (`src/i18n.ts`; the tables are `src/messages.ts`).
 
 Files: `worker.ts` (entry), `link.ts` (connection), `pairing.ts`, `calls.ts` (dedupe, deadline, stop), `runs.ts`
 (windows and groups per task), `tabs.ts` (debugger, events), `tools.ts` (the tools, ported from the desktop pane),
-`guard.ts`, `sites.ts`, `popup.*`, `messages.ts` (six languages).
+`guard.ts`, `sites.ts`, `history.ts` and `history-filter.ts` (history search), `history-page.ts` + `history.html`
+(the window that asks), `popup.*`, `messages.ts` (six languages).
 
 ## Limits
 

@@ -10,6 +10,7 @@ let renameFailed = false
 import { browserLabel } from './ids'
 import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
+import { answerAsk } from './history'
 
 export interface PopupStatus {
   linked: boolean
@@ -116,6 +117,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'disconnect':
         await unlink()
         break
+      case 'historyAnswer':
+        // the window that asks before the first history search (history-page.ts): its buttons' answer
+        if (typeof msg.id === 'string') answerAsk(msg.id, msg.ok === true)
+        reply({})
+        return
     }
     void connect()
     reply(await status(msg?.asking === true))

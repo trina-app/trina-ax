@@ -53,6 +53,15 @@ const en = {
   rename: 'Rename',
   save: 'Save',
   renameOffline: 'Could not rename: this browser was offline. Try again.',
+  historyTitle: "Let the AI look in this profile's history?",
+  historyBody: "You asked the {app} AI to find a page you visited. It searches the history of this browser profile and uses what it finds only for your request.",
+  historyLeftOut: "Banking, payment and account-security pages are left out. Incognito windows are never in the history.",
+  historyChrome: "Chrome asks once more. Its wording says \"read and change\", but {app} only reads and never deletes anything.",
+  historyAllow: "Allow",
+  historyNo: "Don't allow",
+  historyLater: "You can turn this off any time in Settings › Browser.",
+  historyAllowed: "Allowed. This window closes by itself.",
+  historyRefused: "Not allowed. This window closes by itself.",
 } as const
 
 export type MessageKey = keyof typeof en
@@ -105,6 +114,15 @@ const ko: Record<MessageKey, string> = {
   rename: '이름 바꾸기',
   save: '저장',
   renameOffline: '연결이 끊겨 있어 이름을 바꾸지 못했어요. 다시 해 주세요.',
+  historyTitle: "이 프로필의 방문 기록에서 찾아볼까요?",
+  historyBody: "{app} AI에게 전에 본 페이지를 찾아 달라고 하셨어요. 이 브라우저 프로필의 방문 기록에서 찾고, 찾은 내용은 이번 요청에만 써요.",
+  historyLeftOut: "은행, 결제, 계정 보안 페이지는 빼고 찾아요. 시크릿 창은 방문 기록에 남지 않아요.",
+  historyChrome: "허용하면 Chrome이 한 번 더 물어봐요. Chrome 문구에는 \"조회 및 변경\"이라고 나오지만, {app}는 읽기만 하고 아무것도 지우지 않아요.",
+  historyAllow: "허용",
+  historyNo: "허용 안 함",
+  historyLater: "설정 › 브라우저에서 언제든 끌 수 있어요.",
+  historyAllowed: "허용했어요. 이 창은 곧 닫혀요.",
+  historyRefused: "허용하지 않았어요. 이 창은 곧 닫혀요.",
 }
 
 const ja: Record<MessageKey, string> = {
@@ -155,6 +173,15 @@ const ja: Record<MessageKey, string> = {
   rename: '名前を変更',
   save: '保存',
   renameOffline: 'このブラウザがオフラインだったため、名前を変更できませんでした。もう一度お試しください。',
+  historyTitle: "このプロファイルの履歴から探しますか？",
+  historyBody: "以前に見たページを探すよう {app} の AI に頼みました。このブラウザープロファイルの履歴から探し、見つけた内容はこの依頼にだけ使います。",
+  historyLeftOut: "銀行、決済、アカウントのセキュリティのページは除きます。シークレット ウィンドウは履歴に残りません。",
+  historyChrome: "このあと Chrome がもう一度確認します。Chrome の表示は「閲覧と変更」ですが、{app} は読むだけで、何も削除しません。",
+  historyAllow: "許可",
+  historyNo: "許可しない",
+  historyLater: "あとから［設定］›［ブラウザー］でいつでもオフにできます。",
+  historyAllowed: "許可しました。このウィンドウは自動で閉じます。",
+  historyRefused: "許可しませんでした。このウィンドウは自動で閉じます。",
 }
 
 const zh_CN: Record<MessageKey, string> = {
@@ -205,6 +232,15 @@ const zh_CN: Record<MessageKey, string> = {
   rename: '重命名',
   save: '保存',
   renameOffline: '此浏览器离线，无法重命名。请再试一次。',
+  historyTitle: "要在此配置文件的历史记录中查找吗？",
+  historyBody: "你请 {app} AI 查找以前看过的网页。它会在此浏览器配置文件的历史记录中查找，找到的内容只用于这次请求。",
+  historyLeftOut: "银行、支付和账号安全页面不会包含在内。无痕窗口不会留下历史记录。",
+  historyChrome: "允许后 Chrome 还会再问一次。Chrome 的提示写着“读取和更改”，但 {app} 只读取，不会删除任何内容。",
+  historyAllow: "允许",
+  historyNo: "不允许",
+  historyLater: "之后可随时在“设置 › 浏览器”中关闭。",
+  historyAllowed: "已允许。此窗口会自动关闭。",
+  historyRefused: "未允许。此窗口会自动关闭。",
 }
 
 const es: Record<MessageKey, string> = {
@@ -255,6 +291,15 @@ const es: Record<MessageKey, string> = {
   rename: 'Cambiar nombre',
   save: 'Guardar',
   renameOffline: 'No se pudo cambiar el nombre: este navegador estaba sin conexión. Inténtalo de nuevo.',
+  historyTitle: "¿Buscar en el historial de este perfil?",
+  historyBody: "Pidió a la IA de {app} que encuentre una página que visitó. Busca en el historial de este perfil del navegador y usa lo que encuentra solo para su petición.",
+  historyLeftOut: "Se dejan fuera las páginas de bancos, pagos y seguridad de la cuenta. Las ventanas de incógnito nunca quedan en el historial.",
+  historyChrome: "Chrome preguntará una vez más. Su texto dice «leer y cambiar», pero {app} solo lee y nunca borra nada.",
+  historyAllow: "Permitir",
+  historyNo: "No permitir",
+  historyLater: "Puede desactivarlo cuando quiera en Configuración › Navegador.",
+  historyAllowed: "Permitido. Esta ventana se cierra sola.",
+  historyRefused: "No permitido. Esta ventana se cierra sola.",
 }
 
 const id: Record<MessageKey, string> = {
@@ -305,6 +350,15 @@ const id: Record<MessageKey, string> = {
   rename: 'Ganti nama',
   save: 'Simpan',
   renameOffline: 'Tidak dapat mengganti nama: browser ini sedang offline. Coba lagi.',
+  historyTitle: "Cari di riwayat profil ini?",
+  historyBody: "Anda meminta AI {app} mencari halaman yang pernah Anda buka. AI mencarinya di riwayat profil browser ini dan memakai hasilnya hanya untuk permintaan Anda.",
+  historyLeftOut: "Halaman bank, pembayaran, dan keamanan akun tidak ikut dicari. Jendela samaran tidak pernah tercatat di riwayat.",
+  historyChrome: "Chrome akan bertanya sekali lagi. Kata-katanya \"membaca dan mengubah\", tetapi {app} hanya membaca dan tidak pernah menghapus apa pun.",
+  historyAllow: "Izinkan",
+  historyNo: "Jangan izinkan",
+  historyLater: "Anda bisa mematikannya kapan saja di Pengaturan › Browser.",
+  historyAllowed: "Diizinkan. Jendela ini akan tertutup sendiri.",
+  historyRefused: "Tidak diizinkan. Jendela ini akan tertutup sendiri.",
 }
 
 export const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, ko, ja, zh_CN, es, id }

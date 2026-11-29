@@ -503,6 +503,10 @@ export class TurnExec {
   chromeCurrent: string | null = null
   /** public sites the person allowed once in this answer on the Chrome site card, per profile (chat/tools.ts) */
   readonly chromeOnce = new Map<string, Set<string>>()
+  /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
+   * again in this answer), and the addresses it found (a "remember this page" for one of them goes to the memory card) */
+  readonly historyDenied = new Set<string>()
+  readonly historyPages = new Set<string>()
   /** the person stopped this answer in their Chrome (the popup's Stop, the task's window or the debugging bar closed):
    * every further tool call of the answer is refused and the AI asks what to do next (chat/tools.ts CHROME_STOPPED) */
   chromeStopped = false

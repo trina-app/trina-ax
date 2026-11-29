@@ -11,6 +11,7 @@ setRunStoppedHandler((runId) => { if (runId.startsWith('mcp:') || live.link?.run
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
 import { closeAllRuns, finishRun } from './runs'
+import { searchHistory, setHistoryAccess } from './history'
 
 const PING_MS = 20_000
 const MAX_BACKOFF_MS = 30_000
@@ -50,7 +51,8 @@ export async function connect(): Promise<void> {
   const sock = new WebSocket(url, [CHROME_WS_PROTOCOL])
   ws = sock
   sock.onopen = () => {
-    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version} satisfies ChromeClientFrame))
+    // features: this version answers history.search (an older server ignores the field)
+    sock.send(JSON.stringify({ type: 'auth', token: link.token, version: chrome.runtime.getManifest().version, features: ['history'] } satisfies ChromeClientFrame))
   }
   sock.onmessage = (ev) => {
     let frame: ChromeServerFrame
@@ -71,6 +73,8 @@ export async function connect(): Promise<void> {
           void saveLink(live.link)
         }
         void rememberLocale(frame.locale)
+        // history search turned off for this profile while this browser was away: drop Chrome's permission now
+        if (frame.historyOff !== undefined) void setHistoryAccess(!frame.historyOff)
         clearInterval(pingTimer)
         pingTimer = setInterval(() => send({ type: 'ping', t: Date.now() }), Math.min(PING_MS, frame.pingIntervalMs))
         refreshBadge()
@@ -84,6 +88,16 @@ export async function connect(): Promise<void> {
       case 'run.end':
         // the run's work ended on the server (an MCP session, a chat answer): its slot frees, its window may close
         void finishRun(frame.runId, frame.close).catch(() => {})
+        break
+      case 'history.search': {
+        const l = live.link
+        // the team's own addresses never show (the address this browser linked through too)
+        const hosts = l ? [...l.teamHosts, new URL(l.origin).hostname] : []
+        void searchHistory(frame, hosts, live.clockOffset, send)
+        break
+      }
+      case 'history.access':
+        void setHistoryAccess(frame.on)
         break
       case 'pong':
         break

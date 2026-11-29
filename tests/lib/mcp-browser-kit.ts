@@ -24,11 +24,12 @@ class Ext {
   calls(): BrowserCall[] { return this.frames.filter((f) => f.type === 'browser.call').map((f) => (f as { call: BrowserCall }).call) }
   async hello() { const end = Date.now() + 5000; while (!this.frames.some((f) => f.type === 'hello')) { if (Date.now() > end) throw new Error('no hello'); await Bun.sleep(20) } }
 }
-async function ext(token: string): Promise<Ext> {
+/** `features`: what the extension says it can do (['history']: it answers history searches) */
+async function ext(token: string, features?: string[]): Promise<Ext> {
   const ws = new WebSocket(`${hh().url.replace('http', 'ws')}${CHROME_WS_PATH}`, { headers: { origin: EXT }, protocols: [CHROME_WS_PROTOCOL] } as unknown as string[])
   const e = new Ext(ws)
   await new Promise<void>((res) => { ws.addEventListener('open', () => res()); ws.addEventListener('close', () => res()) })
-  e.send({ type: 'auth', token, version: '0.1.0' })
+  e.send({ type: 'auth', token, version: '0.1.0', ...(features ? { features } : {}) })
   await e.hello()
   return e
 }
