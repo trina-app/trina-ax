@@ -1,0 +1,1232 @@
+{
+ "common_solved": [
+  1,
+  3,
+  5,
+  7,
+  8,
+  12,
+  16,
+  17,
+  20,
+  24,
+  25,
+  28,
+  29,
+  30,
+  34,
+  37
+ ],
+ "trina": {
+  "n": 40,
+  "success_both": 21,
+  "success_opus": 25,
+  "success_sonnet": 23,
+  "agree": 34,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "7/11",
+   "medium": "11/18",
+   "hard": "3/11"
+  },
+  "median_s": 50.2,
+  "median_s_solved": 47.6,
+  "median_s_common": 52.5,
+  "median_steps": 8.0,
+  "tool_errors": 9,
+  "timeouts": 0,
+  "blocked": 10,
+  "cost": 6.54,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 23.2,
+    "why": "The agent went to the Megabus Help FAQ and opened 'What do I do if I lost an item on the bus?'. It then correctly reported that a lost item inquiry must be filed through the linked form (/contact-us),"
+   },
+   "2": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 25.8,
+    "why": "Every attempt to load Fox Sports failed with net::ERR_CERT_COMMON_NAME_INVALID or 'Cannot attach to this target', so the agent never reached or showed the MLS standings. It correctly reported the fail"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 32.7,
+    "why": "The agent opened NBA.com's Season Leaders page with StatCategory=BLK and PerMode=Totals and read the top entry from the page: Victor Wembanyama with 71 total blocks in the 2026-27 regular season. That"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 9.5,
+    "why": "bbb.org returned a 'You have been blocked' access-denied page on the first navigation, so the agent never reached the accreditation information page. The agent reported this accurately."
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 47.1,
+    "why": "The agent searched 'electrician' with ZIP 10203 and reached Thumbtack's 'Best Electricians near 10203' results page. It then listed the matching pros from that page, and nothing blocked it."
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 13.4,
+    "why": "Healthgrades returned 'This page is not available in your area' when the agent loaded the homepage. The agent never searched or applied any filters, and no Columbus, OH telehealth optometrists were sh"
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 299.8,
+    "why": "The agent searched for New York, picked New York, NY US, and reached AccuWeather's daily forecast page (10-day-weather-forecast/349727), where the page text shows day-by-day entries starting SUN 11/29"
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 17.5,
+    "why": "The homepage redirect error was worked around by navigating directly to The Weather Network's Calgary current-conditions page, where the page text showed Wind 6 km/h SE with gusts of 9 km/h, matching "
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 24.3,
+    "why": "The agent opened Yahoo Finance's TSLA historical data page for a range that includes March 17, 2023, and the page text shows that row with a close of 180.13. The agent reported $180.13, which matches "
+   },
+   "10": {
+    "ok": false,
+    "o": true,
+    "s_": false,
+    "s": 128.6,
+    "why": "The agent reached the Rule 605 Reports page on the NYSE tab and found the 'July 2024' entry under Market Center Files. The link has no file address on the site itself, and the agent reported that hone"
+   },
+   "11": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 52.5,
+    "why": "The agent searched 'beef sirloin', opened 'Beef Sirloin Tip Roast with Mushrooms', and clicked the '33 Reviews' link, which jumped to the reviews section. The trace's find results show the review cont"
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 25.4,
+    "why": "The agent reached Apple Support's 'MacBook Pro (16-inch, Nov 2023) - Tech Specs' page (support.apple.com/en-us/117737) and read its text. The final answer gives the specs from that page for the correc"
+   },
+   "13": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 49.8,
+    "why": "The agent reached the DBLP CVPR 2022 page but never read its contents. Its citation lookup on Google Scholar ran into a Google verification page, so it stopped and gave only an unverified guess from m"
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 73.5,
+    "why": "The agent opened the site's Houston houses page filtered to 1 bedroom and then went to the 4916 Yale St, Houston listing. That listing shows 1 bed and a \"Single Family Detached Home\" label, so every c"
+   },
+   "15": {
+    "ok": false,
+    "o": true,
+    "s_": false,
+    "s": 50.7,
+    "why": "The agent entered 77449 and 77084 in the USPS Retail Postage Price Calculator and kept the site's preselected mailing date and time (Nov 28, 8:00\u20138:30 a.m.). That default is the current date and time "
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 60.9,
+    "why": "The agent went to the Steam Deck Top Played chart's past-year view (URL /pastyear) and opened the #1 game, Slay the Spire 2. In its reviews it applied the 'Over 100 hours' filter and then 'Played most"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 23.1,
+    "why": "The agent opened ESPN's 2023 F1 schedule and then the Abu Dhabi GP results page, which shows race winner Max Verstappen with a race time of 1:27:02.624. The answer matches the page."
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 47.6,
+    "why": "The agent ran a Care Compare nursing home search for ZIP 96817 with radius=25 (shown in the results URL) and opened Kuakini Geriatric Care, Inc, 0.7 miles away. The agent reports that the detail page "
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 46.6,
+    "why": "The agent went from Trip.com's things-to-do page to the Hong Kong results and picked Hong Kong Disneyland, the top result with heat score 10 and over 1M booked. It then opened Disneyland's page and re"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 57.8,
+    "why": "The agent opened AKC's Compare Breeds page, selected Afghan Hound, Akita and Azawakh, and clicked Compare. It then scrolled through the results, and its final answer gives detailed, breed-specific att"
+   },
+   "21": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 84.4,
+    "why": "The agent never reached any Leeds listing, never applied the WiFi/cleaning bill filters, and never viewed a cheapest apartment. The site currently appears to support only US/Canada locations, but that"
+   },
+   "22": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 263.4,
+    "why": "The agent briefly applied 4K and IPS filters and a low-to-high sort, but never applied a nearby filter. It then dropped the filtered view for ad-hoc model-specific searches, so the 'lowest' result was"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 31.8,
+    "why": "After the agent submitted its search, B&H showed a 'Press & Hold' security check that stayed in place. The agent saw no results, applied no filters, compared no discounts and added nothing to the cart"
+   },
+   "24": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 41.1,
+    "why": "The agent went to the Super Lawyers Dallas, TX divorce listings and opened Melinda H. Eitzen's Dallas profile. The profile text showed 'Top 50: Women Texas Super Lawyers: 2017, 2020 - 2024, 2026', so "
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 73.6,
+    "why": "The agent applied the Italy, Superbike and Upcoming filters on Red Bull's events calendar, and the URL confirms all three (filter.countryCode=IT, filter.disciplineId, filter.toggle.date=upcoming); the"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 14.2,
+    "why": "KBB returned 'Access Denied' on both attempts to load the home page, so the agent never reached the used-car listings and no Audi, pre-2015 year, or lowest-price sort was applied."
+   },
+   "27": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 75.2,
+    "why": "cars.com showed a Cloudflare bot check on every navigation, so the agent never reached any dealer listings. None of the key points were met, and the agent correctly reported that it found nothing inst"
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 67.4,
+    "why": "The agent filtered the search to port=LAX with the 8, 14 and 15-day durations (durdays=8,14,15) and sorted by lowest price (sort=fromprice). It then opened the top result, the 8-Day Mexican Riviera on"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 111.7,
+    "why": "The agent opened the US men's clogs page and sorted by Best Sellers (sort value confirmed as topSellers). It selected the first result, the Boston Soft Footbed in Mocha (brown), and the cart confirms "
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 46.2,
+    "why": "The agent reached BabyCenter's growth percentile calculator, selected male, entered both dates and all three measurements in the required units, ran the calculation, and reported the site's own result"
+   },
+   "31": {
+    "ok": false,
+    "o": true,
+    "s_": false,
+    "s": 46.5,
+    "why": "The agent used arXiv Advanced Search with 'reinforcement learning' in all fields, checked Computer Science and Mathematics, and set a date range from 2024-09 to 2025-01 on submitted_date (most recent)"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 64.5,
+    "why": "Carvana showed a Cloudflare block page on both attempts, so the agent never applied any filters and found no Honda Civic. It reported the block honestly, but the task was not completed."
+   },
+   "33": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 53.5,
+    "why": "After the home page loaded once, every later Petfinder request returned a 'This site is temporarily unavailable' error page, so the agent applied no filters and retrieved no dog list. The task was not"
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 92.0,
+    "why": "The final results URL confirms the Video category, type=mp4, duration_min=1200 (20+ min), medium size (10\u2013100 MB) and sort=time,desc were all applied. The agent opened the first result, a 22:23 MP4 of"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 117.6,
+    "why": "The agent applied the location, 10-mile radius, on-site and full-time filters, but it never got a Quick Apply filter to work: the URL parameters changed nothing and the result count stayed at 97. It t"
+   },
+   "36": {
+    "ok": false,
+    "o": false,
+    "s_": true,
+    "s": 152.1,
+    "why": "The agent added the FRIHETEN sleeper sofa, which is coated fabric (faux leather), not leather, and the agent acknowledged this itself. It never applied the seat-count or rating filters with the Leathe"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 180.9,
+    "why": "The agent reached YouTube Kids from YouTube's menu and stayed signed out. It entered 1992 at the parent check, chose Younger (ages 5\u20138) with search off, and opened an animal learning video ('Which Ani"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 15.2,
+    "why": "CVS.com showed a geo-restriction block page saying it is unavailable outside the U.S., so the agent could not search, apply filters or identify any product. It correctly reported that it could not fin"
+   },
+   "39": {
+    "ok": false,
+    "o": true,
+    "s_": false,
+    "s": 59.0,
+    "why": "The agent reached Chase's official 401(k)/403(b) calculator and adjusted the inputs to ages 22 to 65, a 3% return and $8,000 each in employee and employer contributions. It reported the calculator's r"
+   },
+   "40": {
+    "ok": false,
+    "o": false,
+    "s_": true,
+    "s": 37.9,
+    "why": "The agent searched only LHR\u2013JFK and LHR\u2013EWR, ignored FlightAware's suggested London-area and New York-area searches, and applied no airline filter even though the page showed only 38 of 61 (and 16 of "
+   }
+  }
+ },
+ "aside": {
+  "n": 40,
+  "success_both": 26,
+  "success_opus": 27,
+  "success_sonnet": 27,
+  "agree": 38,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "7/11",
+   "medium": "12/18",
+   "hard": "7/11"
+  },
+  "median_s": 68.3,
+  "median_s_solved": 68.3,
+  "median_s_common": 65.6,
+  "median_steps": 7.5,
+  "tool_errors": 11,
+  "timeouts": 1,
+  "blocked": 8,
+  "cost": 8.89,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 34.4,
+    "why": "The agent went to the Megabus Help/FAQ page and expanded 'What do I do if I lost an item on the bus?'. It then correctly reported the guidance, which is to file a lost item inquiry through the linked "
+   },
+   "2": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 23.9,
+    "why": "The site never loaded due to a certificate error (ERR_CERT_COMMON_NAME_INVALID, cert for *.ioh.co.id), indicating network interception/blocking, so the agent never reached the MLS standings; it correc"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 68.7,
+    "why": "The agent went to NBA.com player stats, set PerMode=Totals, and sorted by BLK. The table showed Victor Wembanyama first with 71 blocks, ahead of Myles Turner with 43, so the answer matches the page. T"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 18.7,
+    "why": "bbb.org returned a 'You have been blocked' security page on the first visit, and the block was still there after a retry, so the agent never reached the accreditation page. The agent reported this hon"
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 44.9,
+    "why": "The agent entered 'Electrician' and zip 10203, reached the 'Best Electricians near 10203' results page, and reported the electricians listed there. Every key point was met on the site."
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 13.0,
+    "why": "Healthgrades returned a 'This page is not available in your area' regional block, so the agent couldn't search for optometrists, set Columbus, OH, or apply a telehealth filter. It accurately reported "
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 62.5,
+    "why": "The agent searched for New York, picked New York, NY, and reached AccuWeather's daily (10-day) forecast page for that location. Its final answer gives the day-by-day forecast from that page."
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 54.8,
+    "why": "The root URL hit a redirect loop, but the agent worked around it through the /en homepage and reached Calgary's current-conditions page on The Weather Network. It reported a specific current wind read"
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 39.0,
+    "why": "The agent opened the TSLA historical data page on Yahoo Finance with a date range covering March 17, 2023, and reported a close of $180.13. That figure matches Tesla's actual close that day. The trace"
+   },
+   "10": {
+    "ok": false,
+    "o": true,
+    "s_": false,
+    "s": 155.2,
+    "why": "The agent reached https://www.nyse.com/trade/reports/rule-605 and found the 'July 2024' entry in the NYSE tab's Market Center Files column, which is the target the task names. The entry's link has an "
+   },
+   "11": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 68.0,
+    "why": "The agent searched 'beef sirloin', opened 'Sirloin Tips and Mushrooms' (a recipe made with beef sirloin), clicked the '525 Reviews' link and scrolled to the visible reviews, reporting specific review "
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 54.6,
+    "why": "The agent navigated from apple.com to Apple Support, searched, and opened the official 'MacBook Pro (16-inch, Nov 2023) - Tech Specs' page (support.apple.com/en-us/117737), confirmed by page title and"
+   },
+   "13": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent got past the Anubis check, but it searched dblp for a title it had guessed from memory and began an OpenAlex ranking without ever reading or verifying the results. It gave no final answer, s"
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 222.8,
+    "why": "The agent navigated to Houston houses for rent, applied an exact 1-bedroom filter (URL /houses/houston-tx/1-bedrooms/), and opened a listing explicitly labeled 'Single Family Detached Home' with 1 bed"
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 85.5,
+    "why": "The agent used the USPS Retail Postage Price Calculator with origin 77449 and destination 77084, kept the pre-filled first available date and current time slot (Nov 29, 2026, 2:30\u20133:00 p.m.), and open"
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 108.5,
+    "why": "The agent reached /charts/steamdecktopplayed/pastyear, opened the top-listed game (Slay the Spire 2), and applied both the 'Over 100 hours' and 'Played mostly on Steam Deck' review filters, which retu"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 37.0,
+    "why": "The agent navigated ESPN's F1 calendar, selected the 2023 season, and opened the 2023 Abu Dhabi GP results page (the season finale). That page shows Max Verstappen as race winner with a time of 1:27:0"
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 163.6,
+    "why": "The agent searched Care Compare for nursing homes at ZIP 96817, and the results URL shows radius=25. It then opened the 15 Craigside detail page, which lists the facility as participating in Medicare,"
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 111.0,
+    "why": "The agent went to Trip.com's Hong Kong attractions list and chose Hong Kong Disneyland, the top-listed item with 1M+ bookings and the most reviews. It then opened Disneyland's page and reported the 'N"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 101.6,
+    "why": "The agent opened AKC's Compare Breeds page and selected Afghan Hound, Akita and Azawakh. It then ran the comparison, and the extracted page text shows all three breeds side by side. The final answer r"
+   },
+   "21": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 89.9,
+    "why": "The agent never reached any University of Leeds listing, never applied the WiFi/cleaning bill filters, and never viewed a cheapest apartment. The site now appears to cover only the US and Canada, but "
+   },
+   "22": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 242.4,
+    "why": "The agent never applied a nearby or in-store filter, and its answer (LG 27U711B-B at Rp 3.290.000 from klikgalaxy.com) is an online offer; the agent itself says no qualifying monitor was marked nearby"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 141.8,
+    "why": "The agent searched used listings thoroughly and found no used Mac Studio, but it read the 'otherwise, add the cheapest one' fallback as applying only to used units and added nothing to the cart. It ne"
+   },
+   "24": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.9,
+    "why": "The agent went from the Texas Top Lists to the Top 50: 2026 Women Texas Super Lawyers list and opened Aubrey M. Connatser's profile. The profile shows a Dallas family law attorney whose practice inclu"
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 70.6,
+    "why": "The agent reached the Red Bull events page and applied the Upcoming, Italy (countryCode=IT) and Superbike discipline filters, which the final URL confirms. It reloaded the page and verified that the s"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 17.8,
+    "why": "KBB returned an Akamai 'Access Denied' page on the first load and on a retry, so the agent never reached the listings and could not apply the Audi, pre-2015, or price-sort steps."
+   },
+   "27": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 44.0,
+    "why": "A Cloudflare security check on cars.com never cleared, so the agent saw no dealer listings and applied no filters. It correctly reported 'Not found', but none of the key points were met."
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 71.7,
+    "why": "The agent filtered by Los Angeles (LAX) and durations of 8 days or more, sorted by lowest price, and opened the cheapest result ($413 8-Day Mexican Riviera on Carnival Panorama). It then read the 10 o"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 124.5,
+    "why": "The final listing URL confirms the US Men's Clogs page filtered to Brown and men's size 10-10.5 and sorted by top sellers. The agent opened the first result (Boston Soft Footbed in Mocha suede, brown)"
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 35.5,
+    "why": "The agent opened BabyCenter's growth percentile calculator, entered every input as specified (boy, both dates Dec 1, 2025, 7 lb 8 oz, 20 in, 35 cm), clicked Calculate, and reported the site's results:"
+   },
+   "31": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 38.3,
+    "why": "The agent used arXiv Advanced Search for \"reinforcement learning\" with Computer Science and Mathematics checked and a submitted-date range of 2024-09-01 to 2025-02-01. It moved the end date to 2025-02"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 9.1,
+    "why": "Cloudflare blocked the agent on its first visit to carvana.com, so it applied no filters, viewed no listings, and identified no vehicle. The agent reported the block honestly, but the task was not com"
+   },
+   "33": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 231.9,
+    "why": "The agent set location 94587 at 100 miles, applied the Short coat, Good with Kids and Good with Cats filters, and turned off out-of-town pets (final URL confirms all of these). The site's days filter "
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 93.0,
+    "why": "The agent applied the site's Video, MP4, 20+ minute and Medium (10-100 MB) filters and sorted newest first, which the URL parameters confirm. It then opened the top result, a 22:24 MP4 of 63,421 KB, w"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 82.8,
+    "why": "On-site, 10-mile and full-time filters were applied (97 results), but the Quick Apply filter was never confirmed: the agent set it by editing the URL and a Cloudflare security check blocked the page, "
+   },
+   "36": {
+    "ok": false,
+    "o": false,
+    "s_": true,
+    "s": 126.9,
+    "why": "The agent added the FRIHETEN sleeper sofa, which is black, 3-seat, 4.1 stars and $999, but its finish is coated fabric, not leather. The site offered a separate Leather filter, and the agent itself sa"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 209.3,
+    "why": "The agent reached YouTube Kids from YouTube, entered 1992, skipped sign-in, selected Younger (5\u20138) and turned search off. It then opened an Earth Rangers animal learning video from the Learning catego"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 8.5,
+    "why": "CVS.com showed a geo-restriction page saying it is not available outside the U.S., so the agent never reached any product listings. None of the filters or the sort were applied and no product was iden"
+   },
+   "39": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 54.6,
+    "why": "The agent opened Chase's 401(k)/403(b) calculator and entered ages 22\u201365, a 3% return, and $8,000 each for employee and employer contributions. The snapshot confirms those inputs and the result, an es"
+   },
+   "40": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 45.7,
+    "why": "The agent searched FlightAware's Flight Finder for the London area (ZLN) to the New York area (ZNY) and pulled the actual result rows, keeping only United and American flights. It correctly reported t"
+   }
+  }
+ },
+ "ego": {
+  "n": 40,
+  "success_both": 23,
+  "success_opus": 23,
+  "success_sonnet": 23,
+  "agree": 40,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "6/11",
+   "medium": "10/18",
+   "hard": "7/11"
+  },
+  "median_s": 97.8,
+  "median_s_solved": 141.8,
+  "median_s_common": 137.1,
+  "median_steps": 8.0,
+  "tool_errors": 49,
+  "timeouts": 0,
+  "blocked": 8,
+  "cost": 7.27,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.4,
+    "why": "The agent went to the Megabus Help page and opened the 'What do I do if I lost an item on the bus?' FAQ. It extracted the answer, which is to submit a lost item inquiry through the contact form to the"
+   },
+   "2": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 22.1,
+    "why": "Every attempt to load foxsports.com ended on a Chrome 'Your connection is not private' page (NET::ERR_CERT_COMMON_NAME_INVALID), so the agent never reached any MLS standings. It correctly chose not to"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.9,
+    "why": "The agent reached NBA.com's Season Leaders page with StatCategory=BLK and PerMode=Totals, and the table's first row shows Victor Wembanyama (SAS) ranked #1, which matches the final answer. The exact f"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 29.3,
+    "why": "bbb.org returned a 'You have been blocked' security page on the first load, so the agent never reached the accreditation page."
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 181.2,
+    "why": "The agent entered 'Electrician' and zip 10203 and reached Thumbtack's 'Best Electricians near 10203' results page, whose URL carries zip_code=10203. It then read the page text and reported the listed "
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 12.1,
+    "why": "Healthgrades returned a regional block page ('This page is not available in your area'), so the agent never searched for optometrists, set the Columbus, OH location, or applied a telehealth filter."
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 203.0,
+    "why": "The agent searched for New York, chose New York, NY US, and opened AccuWeather's daily forecast URL for it. The site redirected that URL to the 10-Day page, which listed the daily forecasts that the a"
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 63.8,
+    "why": "The homepage redirect failed, so the agent went straight to The Weather Network's Calgary current-conditions page. It read the live wind value there (6 km/h SE, gusts 9 km/h, dated today) and reported"
+   },
+   "9": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 35.0,
+    "why": "The agent stopped at a browser notification permission prompt and never retrieved or reported Tesla's March 17, 2023 closing price. A notification prompt is not a captcha or an access denial."
+   },
+   "10": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 142.9,
+    "why": "The agent reached the NYSE Rule 605 Reports page and found the July 2024 row under the Market Center Files column. That link's address was blank, so the agent fetched N_MC202407.zip from nyse.com usin"
+   },
+   "11": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 84.5,
+    "why": "The agent searched for 'beef sirloin' and clicked a recipe, but a notification permission prompt stopped execution. The recipe page load was never confirmed and the reviews were never opened, which th"
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 165.5,
+    "why": "The agent reached the official Apple Support Tech Specs page for 'MacBook Pro (16-inch, Nov 2023)' (support.apple.com/en-us/117737) and read its content. The specs it reported (M3 Pro/M3 Max chips, di"
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 410.0,
+    "why": "The agent waited out Anubis's automatic proof-of-work check, reached dblp's CVPR 2022 main-conference page (db/conf/cvpr/cvpr2022), and ran that page's own 'highly cited publications' SPARQL query, so"
+   },
+   "14": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 21.6,
+    "why": "apartments.com returned 'Access Denied' on the first load and again after a reload. The agent never reached the search page, so no location, property type or bedroom filters were applied and no listin"
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 115.4,
+    "why": "The agent entered origin 77449 and destination 77084 in the USPS calculator, kept the preselected date and time (11/29/2026, 2:30\u20133:00 p.m.), which matches the current time and so is the first availab"
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 380.9,
+    "why": "The agent loaded the past-year Steam Deck Top Played chart (/charts/steamdecktopplayed/pastyear, 30 Nov 2025 \u2013 29 Nov 2026), named Slay the Spire 2 as #1, and on its store page applied both 'Over 100 "
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 83.1,
+    "why": "The agent went from ESPN's 2023 F1 schedule to the 2023 Abu Dhabi Grand Prix final results page, and the page title confirms it is the right race. It reported Max Verstappen's winning time of 1:27:02."
+   },
+   "18": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 33.2,
+    "why": "The agent reached Care Compare but stopped at a browser location permission prompt without searching. No ZIP, distance filter or nursing home result was ever applied or shown. A location prompt is not"
+   },
+   "19": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 26.6,
+    "why": "The agent stopped at a browser location-permission prompt right after clicking Attractions & Tours. It never searched Hong Kong, never identified the most popular attraction, and gave no Nearby Attrac"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 145.6,
+    "why": "The agent opened AKC's Compare Breeds page and selected Afghan Hound, Akita and Azawakh. The extracted comparison table shows all three columns (117th/62nd/195th popularity, Hound/Working/Hound groups"
+   },
+   "21": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 263.9,
+    "why": "The agent never reached any University of Leeds listing, applied no filters, and viewed no apartment. The site appears to no longer offer UK listings, but that is unavailability, not a captcha or acce"
+   },
+   "22": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 228.8,
+    "why": "The agent never applied Google Shopping's Nearby, brand, size, resolution, panel-type or price-sort filters; it ran ad-hoc keyword searches and picked prices from listing titles. It admitted no qualif"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 184.6,
+    "why": "The agent found no used Mac Studio and added a new M5 Max Mac Studio ($2,299) instead, which breaks the task's 'used' constraint; neither branch of the task (a used M4 Max with the largest discount, o"
+   },
+   "24": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 49.6,
+    "why": "The agent opened the Top 50: 2026 Women Texas Super Lawyers list on the site and found Aubrey M. Connatser on it. It then opened their profile, which shows a Dallas, Texas family law attorney at Conna"
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 194.5,
+    "why": "The agent reached the Red Bull events page and applied the Upcoming, Superbike discipline and Italy location filters, which the final URL confirms (filter.toggle.date=upcoming, filter.disciplineId, fi"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 10.4,
+    "why": "KBB returned an 'Access Denied' page on the initial load and on reload, so the agent never reached used-car listings or applied the Audi, pre-2015, and lowest-price constraints."
+   },
+   "27": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 45.3,
+    "why": "A Cloudflare 'Verify you are human' challenge stopped the agent on the cars.com home page, so it never reached any dealer listings or ratings. It correctly declined to bypass the check and handed off,"
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 100.1,
+    "why": "The agent applied the LAX port and 8\u201330 day duration filters, sorted by lowest price, and opened the cheapest result ($413, 8-Day Mexican Riviera on Carnival Panorama). It then reported the onboard ac"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 188.2,
+    "why": "The agent opened the US men's clogs page, sorted by Best Sellers, and applied the Brown color filter and the men's US 10-10.5 (EU 43) size filter. It then added the top result, Boston Soft Footbed Sue"
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 95.4,
+    "why": "The agent opened BabyCenter's growth percentile calculator, selected boy, entered both dates, all three measurements with the correct units, and clicked Calculate. It reported the on-page results (55t"
+   },
+   "31": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.9,
+    "why": "The agent used arXiv advanced search with the term 'reinforcement learning', checked Computer Science and Mathematics, and set a submitted_date (most recent) range of 2024-09-01 to 2025-01-31. The fin"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 19.7,
+    "why": "Cloudflare blocked Carvana's homepage ('Sorry, you have been blocked'), and the block was still there after a reload. The agent never reached any listings, applied no filters, and named no vehicle."
+   },
+   "33": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 498.3,
+    "why": "The agent applied the dog, 94587 / 100 miles, short coat, good with cats and good with kids filters on the site (605 results). Petfinder's Days on Petfinder filter only selects recent listings, so the"
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 128.5,
+    "why": "The agent applied the site's MP4, long (20+ min) and medium size (10\u2013100 MB) filters, sorted by newest first (URL confirms type=mp4&duration_min=1200&size_min/size_max&sort=time,desc), and opened the "
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 128.1,
+    "why": "The location, 10-mile, on-site and full-time filters were applied. The Quick Apply constraint was never enforced: the agent added a URL parameter, but the count stayed at 97 and jobs without the Quick"
+   },
+   "36": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 501.9,
+    "why": "The agent added the KIVIK Grann/Bomstad black sofa ($1,299, 4.2 stars), but by its own account the FRIHETEN Bomstad black sofa ($999, 4.1 stars, three-seat) is cheaper, and a 'leather finish' reasonab"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 199.6,
+    "why": "The agent set up YouTube Kids signed out, entered birth year 1992, chose Younger (5\u20138), and turned search off. It then opened an animal learning video ('Which Animal Do These Strange Feet Belong To? |"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 20.3,
+    "why": "CVS.com returned a geo-restriction notice blocking access from outside the U.S., so the agent could not apply any filters or identify a product. The agent reported the block honestly, but the task was"
+   },
+   "39": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 44.0,
+    "why": "The agent opened Chase's 401(k)/403(b) calculator and the snapshot confirms the age range was set to 22\u201365. The reported results ($344,000 each in employee and employer contributions, which is 43 \u00d7 $8"
+   },
+   "40": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 141.8,
+    "why": "The agent used FlightAware's Flight Finder for Heathrow\u2013JFK, Heathrow\u2013Newark and other London\u2013NYC airport pairs, then filtered the real result tables by airline and arrival time. It reported UA921 (LH"
+   }
+  }
+ },
+ "playwright": {
+  "n": 40,
+  "success_both": 28,
+  "success_opus": 28,
+  "success_sonnet": 29,
+  "agree": 39,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "8/11",
+   "medium": "13/18",
+   "hard": "7/11"
+  },
+  "median_s": 62.3,
+  "median_s_solved": 65.7,
+  "median_s_common": 61.6,
+  "median_steps": 9.5,
+  "tool_errors": 19,
+  "timeouts": 0,
+  "blocked": 8,
+  "cost": 13.77,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 22.1,
+    "why": "The agent went to the Megabus help/FAQ page and expanded the 'What do I do if I lost an item on the bus?' entry. Its final answer gives the site's procedure: submit a lost item inquiry through the Con"
+   },
+   "2": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 31.7,
+    "why": "Every navigation attempt to foxsports.com failed with a certificate error (net::ERR_CERT_COMMON_NAME_INVALID), so the agent never reached the MLS standings page and retrieved no standings. The agent c"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 21.7,
+    "why": "The agent loaded the NBA.com Season Leaders page with StatCategory=BLK and PerMode=Totals (both shown as selected, Regular Season default). It correctly read the top row: Victor Wembanyama with 71 BLK"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 14.7,
+    "why": "bbb.org's security service blocked the first page load with a 'You have been blocked' page and 403 errors. The agent never reached the accreditation page."
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 50.3,
+    "why": "The agent searched 'Electricians' with ZIP 10203 and reached Thumbtack's 'Best Electricians near 10203' results page (URL includes zip_code=10203), then reported the listed pros. It closed a clarifyin"
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 18.3,
+    "why": "Healthgrades returned a 403 'This page is not available in your area' geo-block on the homepage, so the agent never searched for optometrists, set Columbus, OH, or applied a telehealth filter. It repo"
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 51.5,
+    "why": "The agent searched for New York, NY, opened the NYC location page, and navigated to the daily forecast URL, which redirected to AccuWeather's daily (10-day/15-day) forecast list for New York, NY. Its "
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 68.3,
+    "why": "After the homepage redirect error, the agent loaded The Weather Network's Calgary, AB current-conditions page and gave a specific current wind reading (6 km/h SE, gusts 9 km/h). The wind figures fall "
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 84.0,
+    "why": "The home page timed out, so the agent went straight to Yahoo Finance's TSLA historical prices page for Mar 15\u201321, 2023, which includes March 17. The visible grep output is truncated after the Mar 20 r"
+   },
+   "10": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 103.2,
+    "why": "The agent reached the NYSE Rule 605 Reports page and found that the July 2024 Market Center Files link had an empty href. It then fetched the file from NYSE's own document path (N_MC202407.zip), confi"
+   },
+   "11": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 67.7,
+    "why": "The agent searched for beef sirloin, opened the Sirloin Tips and Mushrooms recipe (which uses beef sirloin steak), and clicked the '525 Reviews' link. The snapshot afterward shows the 'Reviews (525)' "
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 37.2,
+    "why": "The agent reached Apple's official 'MacBook Pro (16-inch, Nov 2023) - Tech Specs' page (support.apple.com/en-us/117737), confirmed by the page title. Its summary of M3 Pro/M3 Max, the 16.2-inch XDR di"
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 45.0,
+    "why": "The agent got past dblp's Anubis bot check and searched dblp, then ran an OpenAlex query sorted by citation count, filtered on the CVPR 2022 main-conference DOI prefix, because dblp shows no citation "
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 84.1,
+    "why": "The agent reached the Houston houses-for-rent results with the 1-bedroom filter applied (/houses/houston-tx/1-bedrooms/, 108 homes). It then opened 4916 Yale St, a listing under the Houses category sh"
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 62.7,
+    "why": "The agent used the USPS postage calculator with origin 77449 and destination 77084, the current date (11/29) and the earliest time slot ('before 6:00 a.m.'), then opened Flat Rate Boxes and reported t"
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 129.5,
+    "why": "The agent opened the Steam Deck Top Played chart, switched it to 'past year' (URL /charts/steamdecktopplayed/pastyear), and opened the #1 game, Slay the Spire 2. On its review section, both 'Over 100 "
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 56.1,
+    "why": "The agent reached ESPN's 2023 Abu Dhabi Grand Prix final results page, which is the season's last race. It extracted Verstappen's winning race time of 1:27:02.624 directly from the page's results tabl"
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 61.9,
+    "why": "The agent searched Care Compare for nursing homes near 96817 with radius=25 (confirmed in the results URL). It then opened Maluhia's detail page, which shows it participates in Medicare and is 1.1 mil"
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 104.3,
+    "why": "The agent reached the Hong Kong attractions list on Trip.com and identified Hong Kong Disneyland as the top-ranked, most popular attraction (popularity score 10, over 1M bookings). It then opened the "
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 91.0,
+    "why": "The agent used AKC's Compare Breeds page and selected Afghan Hound, Akita and Azawakh; the evaluate check confirmed the first two, and the extracted comparison data covers all three. The final answer "
+   },
+   "21": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 124.7,
+    "why": "The agent never reached any University of Leeds listing, applied no bills, WIFI or cleaning filters, and viewed no apartment. It checked thoroughly and reported that the site appears to list only US, "
+   },
+   "22": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 127.7,
+    "why": "The agent never applied a nearby/local-store filter and itself states that neither recommended monitor is confirmed nearby. It also did not apply proper brand, size, 4K, or IPS filters, relying on key"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 50.1,
+    "why": "After the search, B&H showed a PerimeterX 'Press & Hold' human-verification challenge, so the agent never saw any results. No product was identified and nothing was added to the cart."
+   },
+   "24": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 33.6,
+    "why": "The agent went from the Texas Top Lists to the 2026 Top 50 Women Texas Super Lawyers list and opened the Super Lawyers profile of Aubrey M. Connatser, a Dallas family law attorney whose practice inclu"
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 106.0,
+    "why": "The agent went from redbull.com to the events calendar and applied the Superbike discipline, Italy location and Upcoming filters, which the final URL confirms (filter.countryCode=IT, the Superbike dis"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 36.4,
+    "why": "KBB returned an 'Access Denied' (HTTP 403) page on every load, so the agent never reached the used-car listings and applied none of the Audi, pre-2015 or lowest-price constraints."
+   },
+   "27": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 43.1,
+    "why": "A Cloudflare 'Performing security verification' challenge blocked the agent on the cars.com homepage, so it never reached the dealer search and no dealer was found. It reported this accurately and did"
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 65.5,
+    "why": "The agent filtered by the LAX port, selected every available duration of 8 days or more (8, 14 and 15), and sorted by lowest price. It then opened the top result, the 8-Day Mexican Riviera on Carnival"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 138.1,
+    "why": "The agent filtered men's clogs by Brown and men's size 10-10.5, sorted by Best Sellers, and picked the first result (Boston Soft Footbed Suede Leather in Mocha). It then selected size 10-10.5 on the p"
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 57.8,
+    "why": "The agent reached BabyCenter's growth percentile calculator, entered boy, both Dec 1, 2025 dates, 7 lb 8 oz, 20 in and 35 cm (confirmed by reading back the input values), clicked Calculate, and report"
+   },
+   "31": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 65.9,
+    "why": "The agent used arXiv advanced search with the term \"reinforcement learning\", checked both Computer Science and Mathematics, and set the submitted date range from 2024-09-01 to 2025-01 end (to_date 202"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 18.6,
+    "why": "Carvana's homepage returned a Cloudflare 'Sorry, you have been blocked' 403 page on the first load, so the agent never applied any filters or reached listings. No qualifying car was identified."
+   },
+   "33": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 202.8,
+    "why": "The final URL and the Apollo query confirm the dog search at 94587 with distance 100mi, coat_length Short, cats true and children_under_8 true (298 results). Petfinder's Days on Petfinder filter only "
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 72.0,
+    "why": "The agent searched 'doraemon' in the Video category, applied the 20+ minute duration filter, MP4 type and the medium (10\u2013100 MB) size range, then sorted by 'Terbaru pertama' (newest first); the URL re"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 86.1,
+    "why": "The agent applied the 14810 location, 10-mile radius, on-site, and full-time filters, but it could not apply a working Quick Apply filter. It admits the 97 results are not limited to Quick Apply, and "
+   },
+   "36": {
+    "ok": false,
+    "o": false,
+    "s_": true,
+    "s": 146.2,
+    "why": "The agent added the FRIHETEN sleeper sofa ($999, 4.1 stars), but its own check of the product details shows the finish is polyurethane coated fabric, not leather, so the leather-finish constraint isn'"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 157.8,
+    "why": "The agent opened YouTube Kids from the YouTube menu, entered birth year 1992, skipped sign-in, chose Younger (ages 5\u20138), turned search off, and opened an Earth Rangers animal-learning video from the L"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 17.3,
+    "why": "CVS.com returned a geo-restriction notice and 403 errors, so the agent never saw any products. None of the filters, price constraint or review-count comparison were applied."
+   },
+   "39": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 61.5,
+    "why": "The agent opened Chase's 401(k)/403(b) calculator and set age 22 to 65, a 3% return, and $8,000 each for employee and employer contributions. It reported the calculator's result of $1,239,722 after ta"
+   },
+   "40": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 54.4,
+    "why": "The agent searched FlightAware's Flight Finder for London Heathrow to JFK and to Newark, filtered the live results to United and American flights, and reported AAL141 (arriving 8:05 PM EST) and UAL921"
+   }
+  }
+ }
+}

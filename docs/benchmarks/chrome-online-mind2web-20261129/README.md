@@ -48,6 +48,8 @@ the **diagnosis set** (40 other tasks, other sites), two runs before and two aft
 
 Success is the same within run-to-run noise (that day some sites failed for everyone: a DNS error and regional or bot
 blocks). On the same set Aside cost $8.52 in its one run (30/40; [results/diagnosis-results-before-810.json](results/diagnosis-results-before-810.json)).
+That file is the first, separate run of all four tools on the diagnosis set (Trina there: 27/40, $7.50, an older build);
+the four before/after runs in the table are the ones in PR #810.
 We have not re-run the final set after #810.
 
 ## How we kept it honest
@@ -55,12 +57,15 @@ We have not re-run the final set after #810.
 1. **The first numbers were too good, so we threw them away.** On our first 30-task set Trina went from 10/30 to 24/30,
    ahead of Aside (23). But we had fixed Trina while looking at those same 30 tasks, and the last re-run was Trina alone.
    On 40 new tasks, all four tools at the same time, Trina came **last** (21/40; Playwright 28, Aside 26, ego 23).
+   Files: [results/first-30-summary.txt](results/first-30-summary.txt) (`trina` = before the fixes, `trina-v3` = the
+   24/30) and [results/unseen-40-results.json](results/unseen-40-results.json).
 2. **Find causes on one set, measure on another.** From the 100 tasks left we drew two site-disjoint sets with a fixed
    seed ([scripts/draw.py](scripts/draw.py)): a diagnosis set to look at, and a final set nobody opened. The final set's
    sha256 was written down before any change ([results/DRAW.txt](results/DRAW.txt)) and checked again before the run.
 3. **What we found and fixed** on the diagnosis set: the AI got about 8 times less page text than with Playwright MCP
-   (an action answered "clicked" without showing the page), the page outline was full of hidden menus, actions waited
-   only 1.5 s for results, and a secret-key detector hid public pages. Fixes: PRs #794 and #797. No code names a site
+   (our count of tool-result text over the 40 tasks: 0.64 M characters against 5.2 M; an action answered "clicked"
+   without showing the page), the page outline was full of hidden menus, actions waited
+   only 1.5 s for results, and a secret-key detector hid public pages. Fixes: PRs #794, #796 and #797. No code names a site
    or a task.
 4. **Then one run on the untouched final set:** 29/40, next to Aside (30) and Playwright MCP (28).
 
@@ -70,7 +75,7 @@ We have not re-run the final set after #810.
   "better".
 - **ego lite did not run properly on our Mac:** 18 timeouts and 135 tool errors, an hour later than the other lanes.
   Its numbers describe our setup that day, not ego's real performance.
-- **Aside reports 99%** on its own setup (its own agent, with GPT-5.5). That is a different agent, model and judge, so it
+- **Aside says it reaches 99%** on its own setup (its own agent, with GPT-5.5). That is a different agent, model and judge, so it
   cannot be compared with these numbers. Here every tool got the same model and prompt.
 - All four tools failed the same 10 tasks, mostly site blocks and very strict filters. Sites blocked by a bot check
   (judges' count): Trina 4, Aside 4, ego 4, Playwright 6.
