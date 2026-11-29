@@ -463,7 +463,8 @@ export class RemoteBrowser {
     const win = chromeWindowOf(profile.linkId)
     const keep = teamAllowsAlways(db)
     const officeOnce = this.asks.onceHosts(grant.id, profile.linkId, 'office')
-    const sites = new Set<string>([...profile.sites, ...this.asks.onceHosts(grant.id, profile.linkId, 'site'), ...officeOnce])
+    // a profile limited to its own list hears that list only (a once given before the limit was set does not reach it)
+    const sites = new Set<string>([...profile.sites, ...(profile.onlyListed ? [] : this.asks.onceHosts(grant.id, profile.linkId, 'site')), ...officeOnce])
     const office = new Set<string>(officeOnce)
     const connectedAt = iso(fresh.created_at)
     const ask = async (kind: AskKind, host: string, url: string): Promise<string | null> => {
@@ -505,9 +506,11 @@ export class RemoteBrowser {
       if (notListed) return done(text(notListed, true), false, { reason: 'own list', host: u.host })
       // the address first, from its text alone: a name is looked up in DNS only after that (the name itself can carry
       // data to the attacker's DNS server)
-      // (a plain office address, such as http://192.168.0.1/, has no site name: its question is the office one below,
-      // which shows it in full, not the address card's "long or random-looking part": QA run 2, A-27)
-      if (!plainBrowserAddress(url) && !plainOfficeAddress(url) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
+      // (a plain office address, such as http://192.168.0.1/, has no site name: when the office question below will be
+      // asked, that is its one question, which shows it in full, not the address card's "long or random-looking part":
+      // QA run 2, A-27. An office host already allowed asks no office question, so its address keeps the address card)
+      const officeAsks = plainOfficeAddress(url) && !(keep && rt.siteGranted(userId, u.host)) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', u.host, u.href))
+      if (!plainBrowserAddress(url) && !officeAsks && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
         const no = await ask('address', u.host, u.href)
         if (no) return done(text(no, true), false, { reason: 'address', host: u.host })
       }

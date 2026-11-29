@@ -167,10 +167,13 @@ export class ChromeProfilesHost {
 
   /** This computer's id for its browser profiles (32 random hex, kept in the app's folder; docs/decisions/
    * 20261130-browser-qa-run2.md): a link the app makes knows which profile of which computer it is. null: it cannot be
-   * kept (a read-only folder), and links are matched as before. */
+   * kept (a read-only folder), and links are matched as before. On Windows it is kept in the local (not roaming) app
+   * data: a roaming profile copies the app's folder to every computer the person signs in to, and two computers must
+   * never share one id (review). */
   computerId(): string | null {
     if (this.computer !== undefined) return this.computer
-    const file = path.join(this.d.userData, 'chrome', 'computer-id')
+    const local = this.env.platform === 'win32' && this.env.env.LOCALAPPDATA ? path.join(this.env.env.LOCALAPPDATA, this.d.dataDirName) : this.d.userData
+    const file = path.join(local, 'chrome', 'computer-id')
     try {
       const v = fs.readFileSync(file, 'utf8').trim()
       if (/^[0-9a-f]{32}$/.test(v)) return (this.computer = v)

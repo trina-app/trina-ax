@@ -5,7 +5,9 @@
 
 /** A phone or tablet browser: iPhone, iPad, iPod, Android (phones and tablets), Windows Phone, other "Mobile" browsers.
  * An iPad in desktop mode says "Macintosh" and counts as a computer (it cannot be told apart, as for Apple's banner). */
-export function mobileUserAgent(ua: string | null | undefined): boolean {
+export function mobileUserAgent(ua: string | null | undefined, chMobile?: string | null): boolean {
+  // Chromium's own client hint, where it is sent: "?1" on a phone (also one whose User-Agent says nothing)
+  if (chMobile?.trim() === '?1') return true
   if (!ua) return false
   return /\b(iPhone|iPad|iPod|Android|Windows Phone|webOS|BlackBerry|Opera Mini|IEMobile)\b/i.test(ua) || /\bMobile\b/.test(ua)
 }

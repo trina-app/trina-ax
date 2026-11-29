@@ -124,6 +124,9 @@ export async function probeTeam(origin: string, ms = PROBE_TIMEOUT_MS): Promise<
   const timer = setTimeout(() => ctl.abort(), ms)
   try {
     const res = await fetch(`${origin}/api/health`, { credentials: 'omit', cache: 'no-store', redirect: 'manual', signal: ctl.signal })
+    // a sign-in gate in front of the team (an access proxy redirects or refuses a caller with no cookies): the tab shows
+    // it, and the person signs in there
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || res.status === 401 || res.status === 403) return 'ok'
     if (res.status === 502 || res.status === 503 || res.status === 504) return 'unreachable'
     if (!res.ok) return 'notTeam'
     const body = (await res.json().catch(() => null)) as { ok?: unknown; time?: unknown } | null
@@ -151,12 +154,9 @@ let lastStart: { origin: string; at: number } | null = null
 export function startPairing(origin: string, label: string): Promise<void> {
   return oneAtATime(async () => {
     const old = await pending()
-    // the same start twice (the grant and the popup's own message): one tab, one check of the address
-    if (lastStart && lastStart.origin === origin && Date.now() - lastStart.at < 10_000) {
-      if (old?.origin === origin) return
-      const f = (await chrome.storage.session.get('pairFailed')).pairFailed
-      if (f === 'unreachable' || f === 'notTeam') return
-    }
+    // the same start twice (the grant and the popup's own message): one tab. A start after a failed check runs again
+    // (the person fixed the address or the network and pressed Connect again: review)
+    if (lastStart && lastStart.origin === origin && Date.now() - lastStart.at < 10_000 && old?.origin === origin) return
     lastStart = { origin, at: Date.now() }
     if (old) await drop(old, false)
     const probe = await probeTeam(origin)

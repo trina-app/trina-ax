@@ -9,6 +9,8 @@ import { appProfileKey } from '@mycel/shared/chrome-native'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { mobileUserAgent } from '../../server/src/realtime/device'
 import { ownListRefusal } from '../../server/src/chrome/profiles'
+import { ChromeComputers } from '../../server/src/chrome/computer'
+import type { LinkRow } from '../../server/src/chrome/store'
 
 setDefaultTimeout(40_000)
 const cm = () => 'cm-' + crypto.randomUUID()
@@ -153,6 +155,9 @@ describe('a phone never drives the person\'s Chrome (A-76)', () => {
     expect(mobileUserAgent(MAC)).toBe(false)
     expect(mobileUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0')).toBe(false)
     expect(mobileUserAgent(null)).toBe(false)
+    // Chromium's client hint says so where the User-Agent does not (a phone's "desktop site" mode sends it as ?1 too)
+    expect(mobileUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36', '?1')).toBe(true)
+    expect(mobileUserAgent(MAC, '?0')).toBe(false)
   })
 
   test('a web chat from an iPhone browser gets no browser profiles: nothing goes to the linked Chrome; the computer\'s window does', async () => {
@@ -214,5 +219,12 @@ describe('a link knows the profile the desktop app opened', () => {
     expect(linkOfProfile({ browser: 'chrome', dir: 'Profile 2', name: 'Work', installed: true, key: appProfileKey(COMPUTER, 'chrome', 'Profile 2') } as never, links)?.id).toBe('icon-made')
     // an older app (no key): only the icon-made links are guessed by name
     expect(linkOfProfile({ browser: 'chrome', name: 'Your Chrome' }, links)).toBeUndefined()
+  })
+
+  test('the server (MCP list, connect_browser_profile) matches its link rows by app_profile too: a same-named profile is not hidden (review)', () => {
+    const row = (o: Partial<LinkRow>): LinkRow => ({ id: 'l1', user_id: 'u', label: 'Your Chrome', version: null, only_listed: 0, all_sites: 0, history_off: 0, created_at: '', last_seen_at: null, email: null, browser: 'Chrome on Mac', app_profile: null, ...o })
+    const p = (dir: string) => ({ browser: 'chrome' as const, dir, name: 'Your Chrome', installed: true, key: appProfileKey(COMPUTER, 'chrome', dir), windowId: 'w' })
+    const left = ChromeComputers.unlinked([p('Default'), p('Profile 1')], [row({ app_profile: chromeDefault })])
+    expect(left.map((x) => x.dir)).toEqual(['Profile 1'])
   })
 })

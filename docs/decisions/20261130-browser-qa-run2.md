@@ -24,14 +24,15 @@
   *name* is not looked up first, so it is listed to be used. A listed site's plain address opens with no card.
 - **Rule, phones:** a turn whose window runs on a phone or tablet browser never uses the person's linked profiles. The
   device type decides (the window's User-Agent when it connected: iPhone, iPad, iPod, Android, other "Mobile"
-  browsers), never the window's width; the native phone app never did (its sessions are `mobile`). An iPad in desktop
+  browsers; or Chromium's `Sec-CH-UA-Mobile: ?1`), never the window's width; the native phone app never did (its sessions are `mobile`). An iPad in desktop
   mode reads as a computer, as for Apple's banner.
 - **Rule, a no in an MCP session:** "Don't allow" on the approval page is kept for the app's MCP session (an hour, or
   until the connection ends). The next call for the same site, address or office address there is told "the user
   refused …; do not ask for it again" with no new link. A new session (a new task) may ask once more; Settings › Browser
   can allow the site at any time.
 - **Rule, a link knows its profile:** the desktop app keeps a random id for the computer
-  (`<userData>/chrome/computer-id`) and names the profile it opened for a pair code: `<computer>:<browser>/<dir>`
+  (`<userData>/chrome/computer-id`; on Windows in the local, not roaming, app data, so a roaming profile never gives two
+  computers one id) and names the profile it opened for a pair code: `<computer>:<browser>/<dir>`
   (ChromeAppProfile). The page asks for the code with it (`POST /api/chrome/pair` `appProfile`); the link keeps it
   (`chrome_links.app_profile`, migration 469). Settings › Browser, list_browser_profiles and connect_browser_profile
   match a link to the computer's profile by it first; such a link is never matched to another profile by name. Links
@@ -45,4 +46,8 @@
   (anyone holding their session could link a browser anyway); it carries no path, only the folder name.
 - **Connect from the extension:** one Connect click starts one pairing (the worker serializes it); the team's Cancel ends
   it at once; an address that is not a Trina AX team (its `/api/health` does not answer as one) or does not answer gets
-  a plain error before any tab opens; a bare domain is accepted.
+  a plain error before any tab opens (a sign-in gate in front of a team, a redirect, 401 or 403, counts as a team: the
+  tab shows it); Connect pressed again after a failed check checks again; a bare domain is accepted.
+- **Office addresses over MCP:** a plain office address (an IP or a local name with no site name, no long or
+  random-looking part) asks only the office question when that question will be asked; one already allowed as an office
+  address keeps the address card, as before.

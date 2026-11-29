@@ -161,11 +161,23 @@ describe('an address that is not a team says so at once', () => {
     expect(await pairing.probeTeam('https://slow.example.com', 50)).toBe('unreachable')
   })
 
-  test('the same failed Connect twice in a row (grant + popup): one check, the error stays', async () => {
+  test('a failed Connect pressed again checks again (the network came back): the error stays only while it still fails', async () => {
     health = async () => { throw new TypeError('Failed to fetch') }
     await Promise.all([pairing.startPairing('https://i.example.com', ''), pairing.startPairing('https://i.example.com', '')])
-    expect(probed.length).toBe(1)
+    // no tab either way; each start checked (a repeat after a failure is never swallowed)
+    expect(probed.length).toBe(2)
     expect(await pairing.pairState()).toEqual({ state: 'failed', reason: 'unreachable' })
+    health = async () => Response.json({ ok: true, time: new Date().toISOString() })
+    await pairing.startPairing('https://i.example.com', '')
+    expect(await pairing.pairState()).toEqual({ state: 'waiting', origin: 'https://i.example.com' })
+    await pairing.cancelPairing()
+  })
+
+  test('a sign-in gate in front of the team (a redirect, 401 or 403 with no cookies) is not "not a team": the tab shows it', async () => {
+    for (const r of [new Response(null, { status: 302, headers: { location: 'https://sso.example.com/' } }), new Response('no', { status: 401 }), new Response('no', { status: 403 })]) {
+      health = async () => r
+      expect(await pairing.probeTeam('https://gated.example.com')).toBe('ok')
+    }
   })
 
   test('older failures keep their sentence', () => {

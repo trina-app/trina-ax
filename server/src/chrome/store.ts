@@ -125,7 +125,8 @@ export function profileIdsAsNames(db: Database, userId: string, text: string): s
       const has = named()
       return rest ? ` (${has ? '' : `${name}; `}${rest})` : has ? '' : ` (${name})`
     })
-    text = text.replace(new RegExp(`(?:\\bid\\b\\s*[:=]?\\s*)?${id}`, 'gi'), name)
+    // a function, so "$&" or "$'" in a profile's name is shown as written (a string replacement would expand them)
+    text = text.replace(new RegExp(`(?:\\bid\\b\\s*[:=]?\\s*)?${id}`, 'gi'), () => name)
   }
   return text
 }

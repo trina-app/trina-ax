@@ -872,3 +872,23 @@ describe('QA run 2: an office address asks the office question (A-27)', () => {
     } finally { stop(); e.ws.close() }
   })
 })
+
+describe('QA run 2 review: "Only these sites" and a once given before it', () => {
+  test('a site allowed once, then the profile limited to its list: the extension no longer hears that site', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Then limited')
+    const e = await ext(w.token)
+    const stop = serve(e, () => ({}))
+    const asks = remoteBrowserOf(h.ctx).asks
+    try {
+      const c = connect('alice', true)
+      asks.allowOnce(c.grantId, `${w.linkId}\0site\0once.example`)
+      await call(c.token, 'navigate', { url: 'https://kept.example/' }, 'sess-once')
+      expect(e.calls().at(-1)!.sites).toContain('once.example')
+      h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(w.linkId)
+      h.ctx.db.query("INSERT INTO chrome_link_sites (link_id, site, created_at) VALUES (?, 'kept.example', ?)").run(w.linkId, new Date().toISOString())
+      await call(c.token, 'navigate', { url: 'https://kept.example/' }, 'sess-once')
+      expect(e.calls().at(-1)!.sites).toEqual(['kept.example'])
+    } finally { stop(); e.ws.close() }
+  })
+})

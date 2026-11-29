@@ -27,6 +27,10 @@ test('the person\'s profile ids read as the profiles\' names; another person\'s 
   expect(named(`profile: ${HOME}`)).toBe('profile: "Home"')
   expect(named(`not mine: ${OTHER}`)).toBe(`not mine: ${OTHER}`)
   expect(named('Summarise #general every morning.')).toBe('Summarise #general every morning.')
+  // a "$" in a profile's name is shown as written (no replacement pattern: review)
+  const PAY = uuidv7()
+  link(PAY, 'alice', "Pay$'s")
+  expect(named(`Open ${PAY} and check the inbox daily`)).toBe(`Open "Pay$'s" and check the inbox daily`)
 })
 
 test('the Scheduled page shows the instruction with the profile by name; the stored instruction keeps the id', async () => {
