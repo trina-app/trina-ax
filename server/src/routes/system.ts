@@ -185,8 +185,10 @@ export const systemRoutes: RouteModule = {
       // turnAt: when the staged roll-out reaches this server (system/rollout.ts), while hold is 'rollout'
       const turnAt = ops().rolloutTurnAt()
       const hold = ops().updateHold()
+      // why each automatic updater did or did not install at its last check (Linux self-install)
+      const lastChecks = ops().lastAutoChecks()
       return { ...u.status(), auto: ops().autoUpdates, managed: !feature(ctx.config, 'selfUpdate'), ...ops().updateWindowStatus(), hold, ...(hold === 'failed' || hold === 'root_failed' ? { holdReason: ops().updateHoldReason() } : {}), ...(turnAt !== undefined ? { turnAt } : {}),
-        running: ops().queue().running, waiting: updateWaitingFor(ctx.config) }
+        running: ops().queue().running, waiting: updateWaitingFor(ctx.config), ...(lastChecks ? { lastChecks } : {}) }
     })
 
     // Admin › System › Health "Restart…" (system/restart.ts, docs/decisions/20261127-restart.md)
