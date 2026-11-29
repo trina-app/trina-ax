@@ -13,7 +13,7 @@ import clsx from 'clsx'
 import { settingDesc, settingName } from '../../components/settings/SettingRow'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom'
-import type { ConnectionMode, LastRestore, PlanStatus, RestartStatus, RestartWhat, StorageBreakdown } from '@mycel/shared/api'
+import type { ConnectionMode, LastRestore, PlanStatus, RestartStatus, RestartWhat, StorageBreakdown, UpdateStatus } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { formatDateTime, formatRelative, formatSize } from '../../lib/format'
 import { useLocale, useT, type MessageKey } from '../../i18n'
@@ -361,6 +361,21 @@ function Health({ rev }: { rev: number }) {
 }
 
 /** An admin's Health part: only the restart row, in its own card; nothing when this server offers no restart. */
+/** Why each automatic updater did or did not install at its last check (UpdateStatus.lastChecks; the English line its
+ * log has). root: the update timer's run when scheduled, else an administrator's or the hosting service's run. */
+export function LastUpdateChecks({ checks }: { checks: UpdateStatus['lastChecks'] }) {
+  const t = useT()
+  const locale = useLocale()
+  if (!checks) return null
+  const { app, root } = checks
+  return (
+    <>
+      {app && <span className="mt-1 block text-xs text-faint" data-testid="update-last-app">{t('system.lastCheckApp', { date: formatDateTime(app.at, locale), reason: app.reason })}</span>}
+      {root && <span className="mt-1 block text-xs text-faint" data-testid="update-last-root">{t(root.scheduled ? 'system.lastCheckRootTimer' : 'system.lastCheckRoot', { date: formatDateTime(root.at, locale), reason: root.reason })}</span>}
+    </>
+  )
+}
+
 export function AdminRestart() {
   const t = useT()
   const state = useRestartStatus()
@@ -1089,9 +1104,13 @@ function Update() {
               {u.auto && !u.managed && (
                 <Row label={t('system.row.auto')} long action={<Link to="/admin/settings#ts-time" className="text-xs font-medium text-accent-text underline-offset-2 hover:underline">{t('system.updateWindowLink')}</Link>}>
                   <span className="text-muted">{t('system.autoOn')}</span>
-                  {/* why each automatic updater did or did not install at its last check (the English line its log has) */}
-                  {u.lastChecks?.app && <span className="mt-1 block text-xs text-faint" data-testid="update-last-app">{t('system.lastCheckApp', { date: formatDateTime(u.lastChecks.app.at, locale), reason: u.lastChecks.app.reason })}</span>}
-                  {u.lastChecks?.root && <span className="mt-1 block text-xs text-faint" data-testid="update-last-root">{t('system.lastCheckRoot', { date: formatDateTime(u.lastChecks.root.at, locale), reason: u.lastChecks.root.reason })}</span>}
+                  <LastUpdateChecks checks={u.lastChecks} />
+                </Row>
+              )}
+              {/* the app's own automatic updates off: root's last run (an administrator's sudo mycel-ctl update, or the timer) still shows */}
+              {!u.auto && !u.managed && u.lastChecks?.root && (
+                <Row label={t('system.row.auto')} long>
+                  <LastUpdateChecks checks={{ app: null, root: u.lastChecks.root }} />
                 </Row>
               )}
               {u.previous && !u.managed && (

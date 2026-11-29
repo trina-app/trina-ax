@@ -320,7 +320,7 @@ func (u *updater) gate(onlyRoot bool) (bool, error) {
 	root := rootVersion(u.e)
 	why := notNewer(feed.Version, u.res.From, root)
 	if why == "" && onlyRoot && !rootJob(feed, root, u.res.From) && !heldHere(u.e, feed.Version) {
-		why = "release " + feed.Version + " does not change root files, so the app's own hourly check installs it (in the update window " + s.String() + ")"
+		why = "release " + feed.Version + " does not change root files, so it is left to the app's own hourly check (when its automatic updates are on; update window " + s.String() + ")"
 	}
 	if why == "" && feed.Version == u.res.From && root == feed.Version {
 		why = "already at " + feed.Version
@@ -508,7 +508,7 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 			}
 		}
 		if onlyRoot && !needsRoot {
-			return skip("release " + feed.Version + " does not change root files, so the app's own hourly check installs it in the update window")
+			return skip("release " + feed.Version + " does not change root files, so it is left to the app's own hourly check (when its automatic updates are on)")
 		}
 		if feed.Version == u.res.From && rootVersion(u.e) == feed.Version {
 			u.retireNow()

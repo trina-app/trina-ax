@@ -62,4 +62,4 @@ Built as planned. The app's check keeps `{ at, result, reason, code }` in `data/
 `mycel-ctl update` writes `root/update-last.json` at the end of every run that found an install (updatelast.go), and
 `mycel-ctl status` prints both records. `UpdateStatus.lastChecks` is optional; the hosted cloud has none. A health-check
 roll-back shows at the next app check as "on hold" with the bootstrap's recorded cause, and in root's record as
-`rolled_back`. Docs: docs/site/operate/updates-and-releases.md. PR: see the branch's pull request.
+`rolled_back`. Review changes: root's record says whether the timer ran it (`scheduled`) and the UI names it so; its line shows even with the app's own automatic updates off; URL queries and fragments are stripped from every recorded reason (a feed token never reaches the UI); the "does not change root files" reason no longer promises the app installs it. Docs: docs/site/operate/updates-and-releases.md. PR: see the branch's pull request.

@@ -195,7 +195,9 @@ export interface AutoCheckFacts {
   error?: string | null
 }
 
-const cut300 = (s: string) => (s.length > 300 ? `${s.slice(0, 299)}…` : s)
+/** A URL's query and fragment out of a recorded reason: a feed URL with ?token= must never reach the log line or the UI. */
+export const withoutUrlQueries = (s: string) => s.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1')
+const cut300 = (raw: string) => { const s = withoutUrlQueries(raw); return s.length > 300 ? `${s.slice(0, 299)}…` : s }
 
 /** One plain English line for an automatic check's outcome, for the log and UpdateStatus.lastChecks.app (pure). The
  * root update timer writes its own line (native/cmd/mycel-ctl, root/update-last.json). */

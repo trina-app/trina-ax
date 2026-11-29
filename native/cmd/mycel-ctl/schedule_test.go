@@ -419,7 +419,7 @@ func TestScheduledUpdateNothingToDo(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(tb.base, "root/update-deferred.json"), []byte(`{"version":"0.2.19","since":"2026-11-01T00:00:00Z","turns":1}`), 0o644))
 	r := &schedRun{clock: at("2026-11-01T18:10:00Z"), window: "03:00-05:00", zone: "Asia/Seoul", turns: func(int) int { return 5 }}
 	scheduledHooks(t, tb, r)
-	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || !strings.HasPrefix(res.Detail, "release 0.2.19 does not change root files, so the app's own hourly check installs it") || r.calls != 0 {
+	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || !strings.HasPrefix(res.Detail, "release 0.2.19 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on") || r.calls != 0 {
 		t.Fatalf("%d %+v", code, res)
 	}
 	if readDeferred(&env{base: tb.base}) != nil {
@@ -477,7 +477,7 @@ func TestRootSince(t *testing.T) {
 	f = newFeedServer(t)
 	publishSince(t, f, "/server/stable.json", "0.2.19", false, "0.2.18")
 	tb, switched = feedBase(t, f, "0.2.18", "0.2.18")
-	if code, r := tb.update(t, "--only-if-needs-root", "--pubkey", f.key); code != 0 || !r.Skipped || !strings.HasPrefix(r.Detail, "release 0.2.19 does not change root files, so the app's own hourly check installs it") || *switched != "" {
+	if code, r := tb.update(t, "--only-if-needs-root", "--pubkey", f.key); code != 0 || !r.Skipped || r.Detail != "release 0.2.19 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on)" || *switched != "" {
 		t.Fatalf("root at rootSince: %d %+v", code, r)
 	}
 	// root files that already match a newer release: root/VERSION moves up, so the next check does not come back
@@ -905,7 +905,7 @@ func TestScheduledUpdateRetriesWhatItHeld(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(tb.base, "root/mycel-ctl"), []byte("ctl"), 0o755))
 	r := &schedRun{clock: at("2026-11-01T18:10:00Z"), window: "03:00-05:00", zone: "Asia/Seoul"}
 	scheduledHooks(t, tb, r)
-	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || !strings.HasPrefix(res.Detail, "release 0.2.21 does not change root files, so the app's own hourly check installs it") || f.downloaded() != 0 {
+	if code, res := tb.scheduled(t, f); code != 0 || !res.Skipped || !strings.HasPrefix(res.Detail, "release 0.2.21 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on") || f.downloaded() != 0 {
 		t.Fatalf("no record: %d %+v", code, res)
 	}
 	b, _ := json.Marshal(failedUpdate{Version: "0.2.21", Result: "rolled_back", At: at("2026-10-31T18:10:00Z").t, Failures: 1, Until: at("2026-11-01T14:10:00Z").t, RootIn: true})

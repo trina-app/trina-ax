@@ -29,6 +29,11 @@ func TestLastOfSaysWhy(t *testing.T) {
 			t.Errorf("%+v -> %+v", c.res, l)
 		}
 	}
+	// a feed URL's query (a token) never reaches the record
+	q := lastOf(&UpdateResult{Result: "error", Detail: `feed: Get "https://releases.test/server/stable.json?token=s3cret#x": dial tcp: refused; also http://h/p?a=b`}, at, false, false)
+	if strings.Contains(q.Reason, "s3cret") || strings.Contains(q.Reason, "a=b") || q.Reason != `feed: Get "https://releases.test/server/stable.json": dial tcp: refused; also http://h/p` {
+		t.Fatalf("query left in: %q", q.Reason)
+	}
 	long := lastOf(&UpdateResult{Result: "error", Detail: strings.Repeat("x", 1000)}, at, false, false)
 	if len(long.Reason) > 300 {
 		t.Fatalf("reason not cut: %d", len(long.Reason))

@@ -41,7 +41,7 @@ import { absoluteFloor, cappedSnapshot, configureStorageGuard, levelOf, planView
 import { hostMessages, ML } from './messages-linux'
 import { runsOnWsl } from './wsl'
 import { audit } from '../admin/audit'
-import { autoCheckNote, autoUpdateDecision, DEFAULT_UPDATE_WINDOW, nextWindow, runUpdate, settleUpdateJob, updateWindowAnswer, type AutoCheckCode, type AutoCheckFacts } from './update-job'
+import { autoCheckNote, withoutUrlQueries, autoUpdateDecision, DEFAULT_UPDATE_WINDOW, nextWindow, runUpdate, settleUpdateJob, updateWindowAnswer, type AutoCheckCode, type AutoCheckFacts } from './update-job'
 import { zonedParts } from './time-zone'
 import { refreshWindowsApp, WINDOWS_EVERY_MS, WINDOWS_FIRST_MS, WINDOWS_TEXT, windowsAppFeedOf, windowsDiagnostic, type WindowsAppResult } from './windows-app'
 import { getChatRuntime } from '../chat/runtime'
@@ -320,7 +320,8 @@ export class OpsService {
         if (!st.isFile() || st.size > 16 << 10) return null
         const j = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
         const reason = typeof j.reason === 'string' ? j.reason : typeof j.detail === 'string' ? j.detail : ''
-        const r = UpdateCheckRecord.safeParse({ at: j.at, result: j.result, reason: reason.length > 300 ? `${reason.slice(0, 299)}…` : reason })
+        const clean = withoutUrlQueries(reason)
+        const r = UpdateCheckRecord.safeParse({ at: j.at, result: j.result, reason: clean.length > 300 ? `${clean.slice(0, 299)}…` : clean, ...(j.scheduled === true ? { scheduled: true } : {}) })
         return r.success ? r.data : null
       } catch { return null }
     }

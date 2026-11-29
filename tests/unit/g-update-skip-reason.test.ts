@@ -52,6 +52,8 @@ describe('the reason of each outcome', () => {
       expect(n.reason.length).toBeLessThanOrEqual(300)
     }
     expect(autoCheckNote('failed', { ...f, error: 'x'.repeat(1000) }).reason.length).toBe(300)
+    // a feed URL's query (a token) never reaches the log line or the UI
+    expect(autoCheckNote('no_feed', { current: '0.22.0', feedError: 'GET https://releases.test/stable.json?token=s3cret#a failed' }).reason).toBe('could not read the release feed: GET https://releases.test/stable.json failed')
   })
 })
 
@@ -112,11 +114,14 @@ describe('the server keeps the reasons and shows them in the update status', () 
 
   test("the root update timer's record (root/update-last.json) is read and checked; a bad one is left out", () => {
     const file = path.join(base, 'root', 'update-last.json')
-    fs.writeFileSync(file, JSON.stringify({ at: '2026-11-30T01:02:03Z', result: 'skipped', code: 'ok', from: '0.22.0', to: '0.23.0', reason: "release 0.23.0 does not change root files, so the app's own hourly check installs it (in the update window 03:00-05:00 Asia/Seoul)", scheduled: true, onlyIfNeedsRoot: true }))
+    fs.writeFileSync(file, JSON.stringify({ at: '2026-11-30T01:02:03Z', result: 'skipped', code: 'ok', from: '0.22.0', to: '0.23.0', reason: "release 0.23.0 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on; update window 03:00-05:00 Asia/Seoul)", scheduled: true, onlyIfNeedsRoot: true }))
     const lc = ops().lastAutoChecks()!
-    expect(lc.root).toEqual({ at: '2026-11-30T01:02:03Z', result: 'skipped', reason: "release 0.23.0 does not change root files, so the app's own hourly check installs it (in the update window 03:00-05:00 Asia/Seoul)" })
+    expect(lc.root).toEqual({ at: '2026-11-30T01:02:03Z', result: 'skipped', scheduled: true, reason: "release 0.23.0 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on; update window 03:00-05:00 Asia/Seoul)" })
     // the shape the API answers with
     expect(UpdateStatus.shape.lastChecks.safeParse(lc).success).toBe(true)
+    // a URL's query (a feed token) is never shown; an administrator's run is not the timer's
+    fs.writeFileSync(file, JSON.stringify({ at: '2026-11-30T01:02:03Z', result: 'failed', reason: 'feed: Get "https://releases.test/stable.json?token=s3cret": refused' }))
+    expect(ops().lastAutoChecks()!.root).toEqual({ at: '2026-11-30T01:02:03Z', result: 'failed', reason: 'feed: Get "https://releases.test/stable.json": refused' })
     fs.writeFileSync(file, JSON.stringify({ at: 'yesterday', result: 'skipped', reason: 'x' }))
     expect(ops().lastAutoChecks()!.root).toBeNull()
     fs.writeFileSync(file, JSON.stringify({ at: '2026-11-30T01:02:03Z', result: 'failed', reason: 'y'.repeat(2000) }))

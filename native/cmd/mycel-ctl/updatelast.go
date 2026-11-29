@@ -13,8 +13,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"time"
 )
+
+// urlQueryRe: a URL's query and fragment; a feed URL with ?token= must never reach the record (or the app's UI)
+var urlQueryRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^\s?#"'<>]*)[?#][^\s"'<>]*`)
+
+func withoutURLQueries(s string) string { return urlQueryRe.ReplaceAllString(s, "$1") }
 
 const updateLastFile = "update-last.json"
 
@@ -61,6 +67,7 @@ func lastOf(res *UpdateResult, at time.Time, scheduled, onlyRoot bool) updateLas
 			l.Reason += "; " + res.Detail
 		}
 	}
+	l.Reason = withoutURLQueries(l.Reason)
 	if len(l.Reason) > 300 {
 		l.Reason = l.Reason[:296] + "..."
 	}
