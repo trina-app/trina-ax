@@ -325,10 +325,17 @@ function composer(): HTMLElement {
   if (shot) chips.append(el('span', { cls: 'chip on' }, shot.name, el('button', { cls: 'x', ariaLabel: t('panelRemove'), textContent: '×', onclick: () => { shot = null; render() } })))
   const out = el('footer', {}, chips)
   if (aboutPage && chat?.shared) out.append(el('p', { cls: 'note', textContent: t('panelSharedNote') }))
-  const hint = engine instanceof LocalEngine ? engine.note() : null
-  if (hint) out.append(el('p', { cls: 'note', textContent: hint }))
   if (note) out.append(el('p', { cls: 'error', textContent: note }))
   out.append(el('div', { cls: 'row' }, box, el('div', { cls: 'act' }, sendBtn)))
+  // the person's own Claude Code or Codex without <app>: plain words and one Set up button (the desktop app does it)
+  const local = engine instanceof LocalEngine ? engine : null
+  const hint = local?.note() ?? null
+  if (local && hint) {
+    out.append(el('div', { cls: 'setup' },
+      el('p', { cls: 'note', textContent: hint.text, ...(hint.running ? { role: 'status' } : {}) }),
+      ...(hint.result ? [el('p', { cls: 'error', textContent: hint.result })] : []),
+      ...(hint.action ? [el('button', { cls: 'primary', textContent: hint.action, onclick: () => void local.setup() })] : [])))
+  }
   queueMicrotask(() => { if (document.activeElement === document.body) box.focus() })
   return out
 }
