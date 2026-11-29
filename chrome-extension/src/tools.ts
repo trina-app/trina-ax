@@ -12,7 +12,7 @@ import { aiTabId, sha256Hex } from './ids'
 import { markScripted } from './guard'
 import { checkUrl, normalizeUrl, originOf, type SiteRules } from './sites'
 import { live } from './state'
-import { createRunTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
+import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
 import { attach, hold, intercept, netBusy, release, tabInfo, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
@@ -198,8 +198,8 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
       case 'tabs_context': {
         const list = await runTabs(ctx.run)
         const urls = await tabUrls(list.map((t) => t.id!))
-        const tabs = list.map((t) => ({ tabId: aiTabId(t.id!), origin: originOf(urls.get(t.id!) ?? ''), isActive: t.active }))
-        return ok(`${JSON.stringify({ browserOpen: tabs.length > 0, tabs }, null, 2)}\nThese are the tabs of this task's own window in the user's Chrome; the AI sees no other tab.`)
+        const tabs = list.map((t) => ({ tabId: aiTabId(t.id!), origin: originOf(urls.get(t.id!) ?? ''), isActive: t.active, ...(isPersonTab(ctx.run, t.id!) ? { userIsOnIt: true } : {}) }))
+        return ok(`${JSON.stringify({ browserOpen: tabs.length > 0, tabs }, null, 2)}\n${ctx.run.personal ? 'These are this task\'s tabs in the user\'s own Chrome window (they asked from its side panel; userIsOnIt: the tab they were on); the AI sees no other tab.' : 'These are the tabs of this task\'s own window in the user\'s Chrome; the AI sees no other tab.'}`)
       }
       case 'tabs_create': {
         const id = await createRunTab(ctx.run, ctx.turnId, Boolean(call.input.foreground), ctx.abort.signal)
@@ -213,6 +213,8 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
       }
       case 'tabs_close': {
         const id = (await resolveRunTab(ctx.run, ctx.turnId, call.input.tabId, true))!
+        // the tab the person was on when they asked from the side panel stays theirs
+        if (isPersonTab(ctx.run, id)) return err('Not closed: this is the tab the user is on (they asked from the side panel). Close only tabs this task opened.')
         await chrome.tabs.remove(id)
         return ok(`Closed tab ${aiTabId(id)}.`)
       }
@@ -253,6 +255,9 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
     }
     // every other tool acts on a group tab whose page the person allowed
     const id = (await resolveRunTab(ctx.run, ctx.turnId, (call.input as { tabId?: string }).tabId, true))!
+    // the tab the person was on when they asked from the side panel: no script of the AI's there (letting go of a
+    // scripted page sends it to about:blank, which would take their page away; docs/decisions/20261129-chrome-side-panel.md)
+    if (call.tool === 'javascript_tool' && isPersonTab(ctx.run, id)) return err("Not run: scripts are not run in the tab the user is on. Use read_page, get_page_text, find, computer or form_input there, or open the page in a new tab of this task (navigate without tabId after tabs_create) and run the script there.")
     const beforeInfo = await tabInfo(id)
     const before = beforeInfo.url
     permit(before, ctx.rules, call.tool)

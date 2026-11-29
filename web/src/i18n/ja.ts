@@ -2166,6 +2166,8 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.askEach": "サイトごとに確認",
   "settings.chrome.askEachOn": "このプロフィールで新しいサイトを使う前に、AIが確認します。",
   "settings.chrome.askEachOff": "このプロフィールでは、AIが確認なしでどのサイトも使います。銀行・決済サイトは引き続き確認し、ログイン・パスワードのページは引き続きブロックします。",
+  "settings.chrome.history": "閲覧履歴を検索",
+  "settings.chrome.historyDesc": "頼むと、AIがこのプロフィールの閲覧履歴から以前に見たページを探します。最初の1回はブラウザーが確認します。",
   "settings.chrome.usesBoth": "AIはこれらのブラウザーとこのアプリ内のブラウザーを使い、手順ごとに1つを選びます。指定したいときはチャットで伝えてください（「仕事用のChromeで」「アプリのブラウザーで」）。",
   "settings.chrome.connectedTitle": "接続済みのブラウザ",
   "settings.chrome.linkedByApp": "{browser} のプロフィール「{label}」を接続しました。",

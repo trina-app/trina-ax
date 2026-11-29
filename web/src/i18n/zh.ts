@@ -2163,6 +2163,8 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.askEach": "逐个网站询问",
   "settings.chrome.askEachOn": "在此配置文件中使用新网站前，AI 会先询问。",
   "settings.chrome.askEachOff": "在此配置文件中，AI 不经询问即可使用任何网站。银行和支付网站仍会询问，登录和密码页面仍会被阻止。",
+  "settings.chrome.history": "搜索浏览记录",
+  "settings.chrome.historyDesc": "你提出请求时，AI 会在此配置文件的浏览记录中查找你以前看过的网页。第一次浏览器会询问你一次。",
   "settings.chrome.usesBoth": "AI 会使用这些浏览器和此应用内的浏览器，每一步选择其中一个。想指定时，在聊天中说明即可（“在我的工作 Chrome 里”“在应用内浏览器里”）。",
   "settings.chrome.connectedTitle": "已连接的浏览器",
   "settings.chrome.linkedByApp": "已连接你的 {browser} 个人资料“{label}”。",

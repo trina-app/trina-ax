@@ -2194,6 +2194,8 @@ export const ko = {
   "settings.chrome.askEach": "사이트마다 묻기",
   "settings.chrome.askEachOn": "이 프로필에서 새 사이트를 쓰기 전에 AI가 먼저 물어봐요.",
   "settings.chrome.askEachOff": "이 프로필에서는 AI가 묻지 않고 모든 사이트를 써요. 은행·결제 사이트는 계속 묻고, 로그인·비밀번호 페이지는 계속 막아요.",
+  "settings.chrome.history": "방문 기록에서 페이지 찾기",
+  "settings.chrome.historyDesc": "요청하면 AI가 이 프로필의 방문 기록에서 전에 본 페이지를 찾아요. 처음 한 번은 브라우저가 물어봐요.",
   "settings.chrome.usesBoth": "AI는 이 브라우저들과 이 앱 안 브라우저를 함께 써요. 단계마다 알맞은 걸 골라요. 정하고 싶으면 채팅에서 말하면 돼요(\"업무 Chrome에서\", \"앱 브라우저에서\").",
   "settings.chrome.connectedTitle": "연결된 브라우저",
   "settings.chrome.linkedByApp": "\"{label}\" {browser} 프로필이 연결됐어요.",

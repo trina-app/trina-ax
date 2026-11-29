@@ -7,7 +7,10 @@ import type { Attachment, ClientKind, ConfirmDetail, ConnectionStatus, JobKind, 
 export interface AuthInfo {
   user: { id: string; username: string; name: string; role: Role; locale: Locale; mustChangePassword: boolean }
   /** expiresAt (ISO): when the session ends; the realtime hub closes the session's sockets then (no expiry: never) */
-  session: { id: string; client: ClientKind; expiresAt?: string; tempLogin?: boolean }
+  session: { id: string; client: ClientKind; expiresAt?: string; tempLogin?: boolean
+    /** a linked browser profile's side panel (chrome/panel.ts): the link's id. Such a session reaches only the panel's
+     * endpoints (auth/panel-endpoints.ts) */
+    panel?: string }
   /** cookie: CSRF header required on state-changing requests; bearer: not */
   via: 'cookie' | 'bearer'
 }
@@ -29,8 +32,10 @@ export interface RequestInfo {
 
 /** Component A (server/src/auth/*). */
 export interface SessionService {
-  /** Read the session cookie / bearer token; null when absent, expired or revoked. Updates last_seen_at. */
-  resolve(req: Request, info: RequestInfo): Promise<AuthInfo | null>
+  /** Read the session cookie / bearer token; null when absent, expired or revoked. Updates last_seen_at. A browser
+   * profile's side-panel session (chrome/panel.ts) only with `panel` (deny by default: the contract routes the panel may
+   * call and the realtime socket pass it). */
+  resolve(req: Request, info: RequestInfo, o?: { panel?: boolean }): Promise<AuthInfo | null>
   /** owner-reauth endpoints: check the re-entered password (rate-limited like login) */
   verifyPassword(userId: string, password: string, info: RequestInfo): Promise<boolean>
   /** every re-check (auth/reauth.ts): the password, or, for an account without one, the id of a Google check this

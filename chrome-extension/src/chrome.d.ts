@@ -17,6 +17,10 @@ declare namespace chrome {
     /** one message to a native messaging host (Chrome starts it, for the ids its manifest allows only) */
     function sendNativeMessage(application: string, message: unknown): Promise<unknown>
     const onMessage: Event<(message: any, sender: MessageSender, sendResponse: (r?: unknown) => void) => boolean | void>
+    /** a long-lived channel from an extension page (the side panel) to the worker: its end tells the page closed */
+    interface Port { name: string; sender?: MessageSender; postMessage(m: unknown): void; disconnect(): void; onDisconnect: Event<(p: Port) => void>; onMessage: Event<(m: any, p: Port) => void> }
+    function connect(o?: { name?: string }): Port
+    const onConnect: Event<(p: Port) => void>
     const onStartup: Event<() => void>
     const onInstalled: Event<(details: { reason: string }) => void>
   }
@@ -48,6 +52,21 @@ declare namespace chrome {
     function contains(p: Permissions): Promise<boolean>
     function remove(p: Permissions): Promise<boolean>
     const onAdded: Event<(p: Permissions) => void>
+    const onRemoved: Event<(p: Permissions) => void>
+  }
+
+  /** optional permission `history` (docs/decisions/20261129-browser-history-search.md): undefined until granted */
+  export namespace history {
+    interface HistoryItem { id: string; url?: string; title?: string; lastVisitTime?: number; visitCount?: number; typedCount?: number }
+    interface VisitItem { id: string; visitId: string; visitTime?: number; transition: string }
+    function search(q: { text: string; startTime?: number; endTime?: number; maxResults?: number }): Promise<HistoryItem[]>
+    function getVisits(d: { url: string }): Promise<VisitItem[]>
+  }
+
+  /** optional permission `sessions`: the tabs and windows closed recently (undefined until granted) */
+  export namespace sessions {
+    interface Session { lastModified: number; tab?: { url?: string; title?: string; incognito?: boolean }; window?: { incognito?: boolean; tabs?: { url?: string; title?: string; incognito?: boolean }[] } }
+    function getRecentlyClosed(f?: { maxResults?: number }): Promise<Session[]>
   }
 
   export namespace identity {
@@ -59,6 +78,18 @@ declare namespace chrome {
     function setBadgeText(d: { text: string }): Promise<void>
     function setBadgeBackgroundColor(d: { color: string }): Promise<void>
     function setTitle(d: { title: string }): Promise<void>
+    function setPopup(d: { popup: string }): Promise<void>
+  }
+
+  /** Chrome's side panel (Chrome 114+; open() 116+) */
+  export namespace sidePanel {
+    function setPanelBehavior(b: { openPanelOnActionClick: boolean }): Promise<void>
+    function open(o: { windowId?: number; tabId?: number }): Promise<void>
+    function setOptions(o: { path?: string; enabled?: boolean; tabId?: number }): Promise<void>
+  }
+
+  export namespace commands {
+    const onCommand: Event<(command: string, tab?: tabs.Tab) => void>
   }
 
   export namespace tabs {
@@ -73,6 +104,8 @@ declare namespace chrome {
       url?: string
       pendingUrl?: string
       status?: string
+      pinned?: boolean
+      title?: string
     }
     const TAB_ID_NONE: number
     function get(id: number): Promise<Tab>
@@ -85,6 +118,9 @@ declare namespace chrome {
     function detectLanguage(tabId: number): Promise<string>
     function group(o: { tabIds: number | number[]; groupId?: number; createProperties?: { windowId?: number } }): Promise<number>
     function ungroup(tabIds: number | number[]): Promise<void>
+    /** a picture of a window's visible tab (needs activeTab or access to its site) */
+    function captureVisibleTab(windowId?: number, o?: { format?: 'png' | 'jpeg'; quality?: number }): Promise<string>
+    const onActivated: Event<(info: { tabId: number; windowId: number }) => void>
     const onCreated: Event<(tab: Tab) => void>
     const onRemoved: Event<(tabId: number, info: { windowId: number; isWindowClosing: boolean }) => void>
     const onUpdated: Event<(tabId: number, change: { url?: string; status?: string; groupId?: number }, tab: Tab) => void>
@@ -104,8 +140,9 @@ declare namespace chrome {
     interface Window { id?: number; type?: string; focused: boolean; state?: string }
     function getLastFocused(o?: { windowTypes?: string[] }): Promise<Window>
     function getAll(o?: { windowTypes?: string[] }): Promise<Window[]>
-    function create(o?: { url?: string; focused?: boolean; type?: string; state?: string }): Promise<Window & { tabs?: tabs.Tab[] }>
+    function create(o?: { url?: string; focused?: boolean; type?: string; state?: string; width?: number; height?: number }): Promise<Window & { tabs?: tabs.Tab[] }>
     function get(id: number): Promise<Window>
+    function getCurrent(): Promise<Window>
     function remove(id: number): Promise<void>
     const onRemoved: Event<(windowId: number) => void>
   }

@@ -24,7 +24,8 @@ import { chromeWindowOf } from '../../chrome/links'
 import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
 import { pickProfile, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, teamAllowsProfileAll } from '../../chrome/all-sites'
-import { coversTeam } from '../../chrome/team-hosts'
+import { coversTeam, teamHosts } from '../../chrome/team-hosts'
+import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
 import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
 import { CHROME_BROWSER_NAMES } from '@mycel/shared/api'
 import { BrowserAsks, cleanClientName, onceKey, type AskKind, type BrowserAsk } from '../../chrome/asks'
@@ -53,7 +54,11 @@ export const CONNECT_PROFILE = 'connect_browser_profile'
  * and the server cannot tell an app nobody watches (preview_start is the desktop pane's) */
 export const NOT_OVER_MCP = new Set(['javascript_tool', 'read_network_requests', 'preview_start'])
 export const MCP_BROWSER_TOOLS = new Set<string>(BrowserToolName.options.filter((n) => !NOT_OVER_MCP.has(n)))
-export const BROWSER_TOOL_NAMES = new Set<string>([...MCP_BROWSER_TOOLS, LIST_PROFILES, CONNECT_PROFILE])
+export const BROWSER_TOOL_NAMES = new Set<string>([...MCP_BROWSER_TOOLS, LIST_PROFILES, CONNECT_PROFILE, HISTORY_TOOL])
+/** a history search waits this long with the window that asks open (Codex's default tool timeout is 60 s), and without */
+export const MCP_HISTORY_WAIT = { ask: 50_000, quiet: 15_000 }
+/** after the person's no in a profile, an MCP app's search there does not ask again for this long */
+export const HISTORY_DENIED_MS = 10 * 60_000
 
 /** browser calls a person may have running at once (all their apps), and per minute */
 export const IN_FLIGHT_PER_PERSON = 8
@@ -102,6 +107,12 @@ export const browserTools = [
     inputSchema: { type: 'object', properties: { profile: { type: 'string', maxLength: 200, description: 'A name, account email or id (like "chrome/Profile 2") from list_browser_profiles. Omit: every profile not connected yet.' } }, additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: HISTORY_TOOL,
+    description: HISTORY_DESCRIPTION,
+    inputSchema: HISTORY_INPUT_SCHEMA,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
   ...PANE_TOOLS.filter((t) => MCP_BROWSER_TOOLS.has(t.name)).map((t) => {
     const schema = t.inputSchema as { type: string; properties?: Record<string, unknown>; required?: string[] }
     const base = t.name === 'file_upload' ? UPLOAD_DESCRIPTION : describe(t.description)
@@ -138,6 +149,8 @@ export class RemoteBrowser {
   /** grant -> session key -> its state; at most SESSIONS_PER_GRANT per grant (the least recently used idle one goes) */
   private sessions = new Map<string, Map<string, Session>>()
   private inFlight = new Map<string, number>()
+  /** `${userId}\0${linkId}` -> until when a history search there does not ask again (the person said no) */
+  private historyDenied = new Map<string, number>()
   /** grant -> session key -> its client opens URL elicitations (said at initialize); SESSIONS_PER_GRANT per grant */
   private caps = new Map<string, Map<string, boolean>>()
   /** `mcp:` run id -> its grant: a Stop the extension reports pauses that connection */
@@ -234,6 +247,7 @@ export class RemoteBrowser {
       if (isGuestUser(db, userId)) return text('Access changed during the call.', true)
       return text(r.text, !!r.isError)
     }
+    if (o.name === HISTORY_TOOL) return this.history(o, userId, args)
     if (!MCP_BROWSER_TOOLS.has(o.name)) return text('Unknown tool.', true)
     // one person: at most IN_FLIGHT_PER_PERSON calls at once, whatever session ids their apps send
     const busy = this.inFlight.get(userId) ?? 0
@@ -261,6 +275,32 @@ export class RemoteBrowser {
       if (n > 0) this.inFlight.set(userId, n); else this.inFlight.delete(userId)
       lr.done()
     }
+  }
+
+  /** search_browser_history (chrome/history.ts): the person's own history in their linked profiles. The window that asks
+   * may open in the profile (the person is at their app); the answer is this call's only. */
+  private async history(o: Parameters<RemoteBrowser['call']>[0], userId: string, args: Record<string, unknown>): Promise<BrowserOut> {
+    const db = this.ctx.db, rt = getChatRuntime(this.ctx)
+    // a profile where the person said no: not asked again for HISTORY_DENIED_MS (an app that keeps calling, or one a
+    // page talks into it, does not open the window again and again: security review)
+    const t = this.now()
+    for (const [k, until] of this.historyDenied) if (until <= t) this.historyDenied.delete(k)
+    const denied = new Set([...this.historyDenied.keys()].filter((k) => k.startsWith(`${userId}\0`)).map((k) => k.slice(userId.length + 1)))
+    const before = new Set(denied)
+    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: [], onlyListed: l.only_listed === 1 }))
+    if (!ps.length) return text(`No browser profile is connected to ${APP} yet. Call ${CONNECT_PROFILE} first, then call this tool again.`, true)
+    const r = await runHistorySearch({
+      db, chrome: rt.chrome, userId, profiles: ps, tz: rt.timeZone, now: this.now(),
+      teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: MCP_HISTORY_WAIT, ...(o.signal ? { signal: o.signal } : {}), denied,
+    }, args)
+    for (const linkId of denied) if (!before.has(linkId)) {
+      if (this.historyDenied.size >= SESSIONS_MAX) this.historyDenied.delete(this.historyDenied.keys().next().value!)
+      this.historyDenied.set(`${userId}\0${linkId}`, t + HISTORY_DENIED_MS)
+    }
+    // a connection that ended during the search gets nothing
+    try { o.oauth.authenticate(o.token) } catch { return text('Access changed during the call. Please retry.', true) }
+    audit(db, { actor: userId, action: 'remote_mcp.browser', target: o.grant.id, detail: { tool: HISTORY_TOOL, ok: !r.isError, found: r.hits.length } })
+    return text(r.text, r.isError)
   }
 
   /** list_browser_profiles: the linked profiles, and the computer's others while the desktop app is open */

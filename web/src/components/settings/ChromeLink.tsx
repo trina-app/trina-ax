@@ -30,7 +30,7 @@ export const CHROME_REFRESH_MS = 10_000
 
 export interface ChromeLinkData { links: ChromeLink[] }
 /** one change to a profile (PATCH /api/chrome/links/:id) */
-export type ChromeLinkPatch = { label?: string; onlyListed?: boolean; allSites?: boolean; addSite?: string; removeSite?: string }
+export type ChromeLinkPatch = { label?: string; onlyListed?: boolean; allSites?: boolean; addSite?: string; removeSite?: string; history?: boolean }
 
 /** What the person typed as a site, as the server keeps it: "https://www.naver.com/news" → "www.naver.com"; null when it
  * is no site name. */
@@ -235,6 +235,13 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
         <div className="mt-2">
           <SettingRow inline id={`chrome-ask-${l.id}`} title={t('settings.chrome.askEach')} desc={t(allOn ? 'settings.chrome.askEachOff' : 'settings.chrome.askEachOn')}
             control={<Switch id={`chrome-ask-${l.id}`} external describedBy={`chrome-ask-${l.id}-desc`} checked={!allOn} disabled={saving || (!allOn && l.allSitesOffered === false)} label={t('settings.chrome.askEach')} onChange={(v) => void onPatch(l, { allSites: !v })} testId="chrome-link-ask" />} />
+        </div>
+      )}
+      {/* the AI may search this profile's history (search_browser_history; an older server says nothing) */}
+      {l.history !== undefined && (
+        <div className="mt-2">
+          <SettingRow inline id={`chrome-history-${l.id}`} title={t('settings.chrome.history')} desc={t('settings.chrome.historyDesc')}
+            control={<Switch id={`chrome-history-${l.id}`} external describedBy={`chrome-history-${l.id}-desc`} checked={l.history} disabled={saving} label={t('settings.chrome.history')} onChange={(v) => void onPatch(l, { history: v })} testId="chrome-link-history" />} />
         </div>
       )}
       {open && (
