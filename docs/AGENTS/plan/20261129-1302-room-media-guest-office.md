@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 13:02
 - Branch: `fix/room-media-guest-office`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (room-tools.ts, guest-tools.ts), shared/src/tools.ts. Why: both are AI tool limits of the
   core (chat, files, rooms), see docs/REPOSITORY-RULES.md
 - Version impact: patch (two self-limits lifted inside existing tools, no new tool, no migration, no new UI)
@@ -62,4 +62,9 @@ media-read, guest tests, c-tools, i-wiring, edit-office tests), tests/security p
 
 ## Result
 
-Filled in at the end.
+Built as planned. room_file (chat/room-tools.ts readRoomMedia) reads a room recording through FileService.read with
+the room file bound as a sharedChild whose every open runs the room checks again; a binding that fails mid-read says
+"Access changed". RoomFileInput takes time, frames and transcript; the AI-app connector strips them and keeps the name
+only. GUEST_TURN_TOOLS has edit_office and comment_docx. Tests: tests/unit/room-file-media.test.ts, a guest case in
+tests/unit/c-edit-office-tool.test.ts, tests/unit/b-guests-turn.test.ts; engine prompt pins re-recorded. The PR link is
+in the pull request.
