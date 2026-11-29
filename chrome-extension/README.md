@@ -70,6 +70,12 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   message works at once. Disconnect closes every task's window. The chat's Stop cancels the call from the server.
 - **Language.** The popup and the pair page speak the person's language the server sends in hello (their own, else the
   team's), else the browser's (`src/i18n.ts`; the tables are `src/messages.ts`).
+- **Local engines (side panel).** `src/panel-local.ts` is an engine of the side panel that answers with the person's
+  own Claude Code or Codex: it talks to the desktop app (Mac) over the native helper (`engine.status`, then one
+  `connectNative` port per answer, Stop = `engine.cancel`, closing the port stops it too), and the app runs the CLI with
+  fixed arguments under its own sign-in and its own Trina AX MCP (`desktop/src/main/local-engines.ts`,
+  [decision](../docs/decisions/20261129-chrome-local-engines.md)). Its chats stay in this profile's storage; its words
+  are `src/local-messages.ts`. Live test: `tests/e2e/chrome-local-engine.test.ts`.
 
 Files: `worker.ts` (entry), `link.ts` (connection), `pairing.ts`, `calls.ts` (dedupe, deadline, stop), `runs.ts`
 (windows and groups per task), `tabs.ts` (debugger, events), `tools.ts` (the tools, ported from the desktop pane),
