@@ -5,7 +5,8 @@
 import type { PageContext } from './panel-worker'
 
 export interface PanelAttachment { id: string; name: string; kind: string }
-export interface PanelStep { id: string; label: string; status: 'running' | 'ok' | 'error' }
+/** `tool`: the team's step tool (its line names a team path: the panel says the folder in words, never the path) */
+export interface PanelStep { id: string; label: string; status: 'running' | 'ok' | 'error'; tool?: string }
 export interface PanelMessage {
   id: string
   chatId: string

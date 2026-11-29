@@ -165,11 +165,12 @@ export class RemoteBrowser {
     this.asks = new BrowserAsks(now)
     // a connection that ends takes its asks, once-answers and sessions with it
     onGrantEnded((id) => this.dropGrant(id))
-    try { getChatRuntime(ctx).chrome.onRunStopped((userId, runId) => this.runStopped(userId, runId)) } catch { /* no chat runtime (a bare test context): the result's stopped flag still pauses */ }
+    try { getChatRuntime(ctx).chrome.onRunStopped((userId, runId, closed) => { if (!closed) this.runStopped(userId, runId) }) } catch { /* no chat runtime (a bare test context): the result's stopped flag still pauses */ }
   }
 
   /** The person stopped a run in their browser (the extension's run.stopped, chrome/links.ts): an MCP run's connection
-   * pauses at once, whatever session it uses next. */
+   * pauses at once, whatever session it uses next. Only a Stop they pressed: a window that closed (the person closed it
+   * or quit the browser) pauses nothing; the next call opens a new window, or hears the profile is not open (QA A-74). */
   runStopped(userId: string, runId: string) {
     const grantId = this.runOwner.get(runId)
     if (!grantId) return
@@ -282,8 +283,9 @@ export class RemoteBrowser {
    * may open in the profile (the person is at their app); the answer is this call's only. */
   private async history(o: Parameters<RemoteBrowser['call']>[0], userId: string, args: Record<string, unknown>): Promise<BrowserOut> {
     const db = this.ctx.db, rt = getChatRuntime(this.ctx)
-    // a profile where the person said no: not asked again for HISTORY_DENIED_MS (an app that keeps calling, or one a
-    // page talks into it, does not open the window again and again: security review)
+    // a profile where the person said no: its window does not open again for HISTORY_DENIED_MS (an app that keeps
+    // calling, or one a page talks into it, does not open the window again and again: security review); the search
+    // still runs there without it, so a permission given since (in a chat, in Chrome) works at once
     const t = this.now()
     for (const [k, until] of this.historyDenied) if (until <= t) this.historyDenied.delete(k)
     const denied = new Set([...this.historyDenied.keys()].filter((k) => k.startsWith(`${userId}\0`)).map((k) => k.slice(userId.length + 1)))
@@ -294,6 +296,8 @@ export class RemoteBrowser {
       db, chrome: rt.chrome, userId, profiles: ps, tz: rt.timeZone, now: this.now(),
       teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: MCP_HISTORY_WAIT, ...(o.signal ? { signal: o.signal } : {}), denied,
     }, args)
+    // a profile whose history was read: the person allowed it (here, in a chat or in Chrome), so no earlier no holds there
+    for (const linkId of r.searched) this.historyDenied.delete(`${userId}\0${linkId}`)
     for (const linkId of denied) if (!before.has(linkId)) {
       if (this.historyDenied.size >= SESSIONS_MAX) this.historyDenied.delete(this.historyDenied.keys().next().value!)
       this.historyDenied.set(`${userId}\0${linkId}`, t + HISTORY_DENIED_MS)

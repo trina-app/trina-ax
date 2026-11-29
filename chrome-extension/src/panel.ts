@@ -9,7 +9,7 @@ import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, Pa
 import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
 import { t, uiLanguage, useLocale } from './i18n'
-import { parse, withoutImages, type Block, type Inline } from './panel-md'
+import { parse, stepLine, withoutImages, type Block, type Inline } from './panel-md'
 
 const app = document.getElementById('app')!
 const trina = new TrinaEngine()
@@ -224,7 +224,8 @@ function messageNode(m: PanelMessage): HTMLElement {
       ...(m.content ? [el('div', { cls: 'bubble', textContent: m.content })] : []),
       ...(m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => el('span', { cls: 'file', textContent: a.name })))] : []))
   }
-  const steps = m.steps.slice(-3).map((s) => el('div', { cls: `step ${s.status}`, textContent: s.label }))
+  // a team path in words, as the web app's step list says it ("파일 읽기 · 첨부한 파일 › page.txt", never users/<id>/.attachments/…)
+  const steps = m.steps.slice(-3).map((s) => el('div', { cls: `step ${s.status}`, textContent: stepLine(s, uiLanguage()) }))
   const more = m.steps.length > 3 ? [el('div', { cls: 'step more', textContent: t('panelMoreSteps', [String(m.steps.length - 3)]) })] : []
   const body = m.content ? blockNodes(parse(engine.id === 'trina' ? m.content : withoutImages(m.content))) : m.status === 'streaming' ? [el('p', { cls: 'dim', textContent: t('panelWorking') })] : []
   const end = m.status === 'error' ? [el('p', { cls: 'error', textContent: m.error?.message || t('panelError') })] : m.status === 'stopped' ? [el('p', { cls: 'dim', textContent: t('panelStopped') })] : []

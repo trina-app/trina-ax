@@ -182,13 +182,14 @@ export interface HistoryRun {
   signal?: AbortSignal
   /** the window that asks opened in this profile */
   asking?: (label: string) => void
-  /** profiles where the person already said no in this answer (not asked again) */
+  /** profiles where the person said no (in this answer, or an MCP app's recent call): searched without the window that
+   * asks, so a permission they gave since (in a chat, in Chrome) works at once and a no is never asked again */
   denied?: Set<string>
 }
 
 /** One search_browser_history call: which profiles, the searches, the words. */
-export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{ text: string; isError: boolean; summary: string; hits: HistoryHit[] }> {
-  const fail = (text: string, why: string) => ({ text, isError: true, summary: `${HISTORY_TOOL} -> not run (${why})`, hits: [] as HistoryHit[] })
+export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{ text: string; isError: boolean; summary: string; hits: HistoryHit[]; searched: string[] }> {
+  const fail = (text: string, why: string) => ({ text, isError: true, summary: `${HISTORY_TOOL} -> not run (${why})`, hits: [] as HistoryHit[], searched: [] as string[] })
   const a = HistoryInput.safeParse(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {})
   if (!a.success) return fail(`Invalid input: ${a.error.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, 'input')
   const range = historyRange(a.data, run.tz, run.now)
@@ -213,25 +214,33 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     if (row.history_off === 1) { notes.push(`The user turned history search off for the profile "${p.label}" (Settings › Browser › that profile). Do not ask them to turn it on unless they ask how.`); continue }
     if (!run.chrome.online(p.linkId)) { notes.push(`The profile "${p.label}" is not open now: tell the user to open that browser profile, or search another one.`); continue }
     if (!run.chrome.historyReady(p.linkId)) { notes.push(`The ${APP} extension in the profile "${p.label}" is too old to search history. It updates itself from the Chrome Web Store; the user can also press Update on chrome://extensions (Developer mode).`); continue }
-    if (run.denied?.has(p.linkId)) { notes.push(`The user did not allow history search in the profile "${p.label}" in this answer. Do not ask again now.`); continue }
     usable.push(p)
   }
   if (!targets.length) return fail(`None of the user's browser profiles is open now (${linked.map((x) => `"${x.label}"`).join(', ')}). Tell the user to open the browser with the ${APP} extension, then ask again.`, 'none open')
   const max = a.data.max_results ?? DEFAULT_MAX
   const query = (a.data.query ?? '').trim()
   const results: { label: string; r: ChromeHistoryResult }[] = []
+  /** the profiles whose history was read (the permission is there now) */
+  const searched: string[] = []
   // one profile at a time: at most one window that asks is in front of the person
   for (const p of usable) {
-    const r = await run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask: run.ask }, {
-      timeoutMs: run.ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(run.signal ? { signal: run.signal } : {}), asking: () => run.asking?.(p.label),
+    // where the person said no: no window, only what Chrome already allows (they may have allowed it since)
+    const saidNo = !!run.denied?.has(p.linkId)
+    const ask = run.ask && !saidNo
+    const r = await run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask }, {
+      timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(run.signal ? { signal: run.signal } : {}), asking: () => run.asking?.(p.label),
     })
     if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
     // turned off in Settings while the search ran: its result is not used
     if (linkOf(run.db, run.userId, p.linkId)?.history_off !== 0) { notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); continue }
-    if (!r) { notes.push(`The profile "${p.label}" did not answer in time${run.ask ? ' (the user may not have answered the window in their browser)' : ''}.`); continue }
+    if (!r) { notes.push(`The profile "${p.label}" did not answer in time${ask ? ' (the user may not have answered the window in their browser)' : ''}.`); continue }
     switch (r.outcome) {
-      case 'ok': results.push({ label: p.label, r }); break
-      case 'needed': notes.push(`History search is not allowed yet in the profile "${p.label}", and nobody can answer the browser's question during this run. Tell the user: ask for it once in a chat (the browser asks them there), and it works from then on.`); break
+      case 'ok': results.push({ label: p.label, r }); searched.push(p.linkId); break
+      case 'needed':
+        if (saidNo) { notes.push(`The user did not allow history search in the profile "${p.label}" a moment ago. Do not ask again now; they can allow it the next time they ask.`); break }
+        // the window was open and nobody answered it before the time ran out (an extension since 0.7.1 says so): not a no
+        if (ask) { notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }
+        notes.push(`History search is not allowed yet in the profile "${p.label}", and nobody can answer the browser's question during this run. Tell the user: ask for it once in a chat (the browser asks them there), and it works from then on.`); break
       case 'denied': run.denied?.add(p.linkId); notes.push(`The user did not allow history search in the profile "${p.label}". Do not call it again unless they ask; they can allow it the next time they ask.`); break
       case 'off': notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); break
       case 'failed': notes.push(`The browser of the profile "${p.label}" could not read its history now. Try again once.`); break
@@ -239,5 +248,5 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   }
   const { text, hits } = historyText({ results, notes, range, query, tz: run.tz, teamHosts: run.teamHosts, max })
   const isError = !results.length
-  return { text: text || 'No profile could be searched.', isError, summary: `${HISTORY_TOOL} -> ${isError ? 'no search' : `${hits.length} found in ${results.length} profile${results.length === 1 ? '' : 's'}`}`, hits }
+  return { text: text || 'No profile could be searched.', isError, summary: `${HISTORY_TOOL} -> ${isError ? 'no search' : `${hits.length} found in ${results.length} profile${results.length === 1 ? '' : 's'}`}`, hits, searched }
 }

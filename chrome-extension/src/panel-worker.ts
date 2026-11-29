@@ -4,7 +4,7 @@
 import { CHROME, ChromePanelSession } from '../../shared/src/api/chrome'
 import { cdp } from './cdp'
 import { hardBlock } from './sites'
-import { live, loadLink } from './state'
+import { live, loadLink, rememberedLocale } from './state'
 import { tabState } from './tabs'
 import { notePanelSend } from './panel-targets'
 
@@ -26,7 +26,8 @@ const SESSION_KEY = 'panelSession'
 
 export async function panelStatus(): Promise<PanelStatus> {
   const l = live.link ?? (await loadLink())
-  if (!l) return { linked: false, online: false }
+  // not linked (never, or after Disconnect): the language the last team told, as the Connect screen below it speaks
+  if (!l) { const locale = await rememberedLocale(); return { linked: false, online: false, ...(locale ? { locale } : {}) } }
   return { linked: true, online: live.online, origin: l.origin, team: l.team?.name, user: l.user?.name, label: l.label, ...(l.locale ? { locale: l.locale } : {}) }
 }
 
