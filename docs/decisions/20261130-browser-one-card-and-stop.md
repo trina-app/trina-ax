@@ -2,9 +2,9 @@
 
 - Date: 2026-11-30
 - Status: accepted
-- Changes: the address card for a call in a profile ([20261129-chrome-profile-allow-all](20261129-chrome-profile-allow-all.md),
+- Supersedes: none (changes: the address card for a call in a profile ([20261129-chrome-profile-allow-all](20261129-chrome-profile-allow-all.md),
   server/src/tools/url-gate.ts); what pauses an MCP app ([20261128-mcp-browser-tools](20261128-mcp-browser-tools.md));
-  the history no ([20261129-browser-history-search](20261129-browser-history-search.md))
+  the history no ([20261129-browser-history-search](20261129-browser-history-search.md)))
 - Branch: fix/chrome-final-qa (final QA 11-29: A-21, A-42, A-62, A-74)
 
 - **Ask:** one page asked twice in the web chat: an address card (the AI-chosen address, percent-encoded, a radio list)
