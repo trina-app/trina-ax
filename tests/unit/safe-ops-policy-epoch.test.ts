@@ -34,7 +34,8 @@ const bookkeeping: Record<string, string> = {
   // secret_enc, key_version: the sealed key or tokens (a refresh rotates them); status: whether the last call worked.
   // A new key, sign-in or sign-out also moves version, which is policy (344_c_policy_token_refresh.sql).
   // instructions: the service's own guide for its tools (452), words for the AI like a tool's description; no access
-  integrations: 'secret_enc key_version status created_by name notes last_error tools_updated_at tools_total tools_total_more tools_dropped tools_rev last_used_at created_at updated_at instructions',
+  // url_secret_enc, url_key_version: the sealed key parts of the address (369), like secret_enc; the address itself (url) is policy
+  integrations: 'secret_enc key_version status created_by name notes last_error tools_updated_at tools_total tools_total_more tools_dropped tools_rev last_used_at created_at updated_at instructions url_secret_enc url_key_version',
   integration_access: '', connected_folders: 'created_by created_at last_sync_at last_status last_error files bytes',
   // a template's name and note change no one's access
   integration_templates: 'created_by name notes created_at updated_at', integration_template_access: '',

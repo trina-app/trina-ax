@@ -302,6 +302,12 @@ export const ConnectServiceRequest = z.object({
   /** a key card: the page on the service's own site where the person gets the key (the AI found it; the server kept it
    * only on the service's site, plain, no query); older servers omit it */
   keyPage: z.string().optional(),
+  /** a reconnect card the person asked for to change a working key: the new key is checked before it replaces the old
+   * one (a key that fails leaves the old one working); older servers omit it */
+  replaceKey: z.literal(true).optional(),
+  /** the service's address carries its key (shown here with the mark): the person pastes the full address into the
+   * sealed field instead of a key; older servers omit it */
+  addressKey: z.literal(true).optional(),
   /** when the card closes by itself (the AI then continues without it) */
   expiresAt: z.string().optional(),
 })
