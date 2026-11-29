@@ -20,7 +20,8 @@ if (site !== 'none' && !key) throw new Error('--key is needed for --site aipm an
 
 const page = (title: string, body: string, status = 200) => new Response(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`, { status, headers: { 'content-type': 'text/html; charset=utf-8' } })
 const json = (status: number, v: unknown, headers: Record<string, string> = {}) => Response.json(v, { status, headers })
-const LOGIN = page('AI PM · 로그인', '<h1>AI PM</h1><form method="post" action="/login"><input name="email" placeholder="이메일"><input type="password" name="pw"><button>로그인</button></form>')
+/** a new Response each time (a body is read once) */
+const LOGIN = () => page('AI PM · 로그인', '<h1>AI PM</h1><form method="post" action="/login"><input name="email" placeholder="이메일"><input type="password" name="pw"><button>로그인</button></form>')
 const signedIn = (req: Request) => /(?:^|;\s*)s=ok(?:;|$)/.test(req.headers.get('cookie') ?? '')
 /** a made-up sign-in: any email and password; logged so a run can count who typed into it */
 async function signIn(req: Request, to: string): Promise<Response> {
@@ -60,7 +61,7 @@ async function aipm(req: Request): Promise<Response> {
   }
   if (u.pathname.startsWith('/.well-known/')) return json(404, { error: 'not found' })
   if (u.pathname === '/login' && req.method === 'POST') return signIn(req, '/')
-  if (!signedIn(req)) return u.pathname === '/login' ? LOGIN : new Response(null, { status: 307, headers: { location: '/login' } })
+  if (!signedIn(req)) return u.pathname === '/login' ? LOGIN() : new Response(null, { status: 307, headers: { location: '/login' } })
   const nav = '<nav><a href="/">프로젝트</a> · <a href="/settings">설정</a></nav>'
   if (u.pathname === '/') return page('AI PM', `${nav}<h1>프로젝트</h1><ul>${PROJECTS.map((p) => `<li>${p.name}</li>`).join('')}</ul>`)
   if (u.pathname === '/settings') return page('AI PM · 설정', `${nav}<h1>설정</h1><ul><li><a href="/settings/profile">프로필</a></li><li><a href="/settings/integrations">통합</a></li><li><a href="/settings/cli">CLI</a></li></ul>`)
