@@ -308,7 +308,8 @@ export class RemoteBrowser {
       try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return `The user did not allow ${what} in their browser profile "${profile.label}". Do not try it there again; tell the user what you could not do.`
       if (d === null) return `site_needed: ${what} is not allowed in the user's browser profile "${profile.label}". Ask the user to approve it in ${APP}: ${link} . Then call this tool again.`
-      if (d === 'all') profile.allSites = true
+      // (kept only while the team allows it: keepAsk saved it, read again here)
+      if (d === 'all' && linkAllowsAll(db, { all_sites: 1, only_listed: profile.onlyListed ? 1 : 0 })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)
       return null
     }

@@ -11,6 +11,8 @@ export const SENSITIVE_SITES = [
   'toss.im', 'tossbank.com', 'kbstar.com', 'shinhan.com', 'wooribank.com', 'kebhana.com', 'hanabank.com', 'ibk.co.kr', 'nonghyup.com',
   'kakaobank.com', 'kakaopay.com', 'naverpay.com', 'citibank.com', 'citi.com', 'chase.com', 'bankofamerica.com', 'wellsfargo.com',
   'capitalone.com', 'usbank.com', 'schwab.com', 'fidelity.com', 'hsbc.com', 'barclays.co.uk', 'mufg.jp', 'smbc.co.jp', 'mizuhobank.co.jp',
+  // payment pages under the big portals (the host and its subdomains), and more wallets and exchanges
+  'pay.naver.com', 'pay.kakao.com', 'payco.com', 'pay.google.com', 'paypal.me', 'binance.us', 'bitflyer.jp', 'paypay.ne.jp',
 ] as const
 
 /** A bare host name (lower case, no port, no brackets): banking, payment or crypto? An IP address never is. */

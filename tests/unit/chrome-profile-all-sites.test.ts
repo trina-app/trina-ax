@@ -219,10 +219,10 @@ describe('the address card and Settings', () => {
   })
 
   test('one list of banking and payment sites for the extension and the server', () => {
-    for (const host of ['kbstar.com', 'www.paypal.com', 'online.mybank.co.kr', 'pay.toss.im']) {
+    for (const host of ['kbstar.com', 'www.paypal.com', 'online.mybank.co.kr', 'pay.toss.im', 'pay.naver.com', 'order.pay.naver.com']) {
       expect(sensitiveName(host)).toBe(true)
       expect(sensitive(host)).toBe(true)
     }
-    for (const host of ['drive.google.com', 'naver.com', '10.0.0.1']) expect(sensitiveName(host)).toBe(false)
+    for (const host of ['drive.google.com', 'naver.com', 'mail.naver.com', '10.0.0.1']) expect(sensitiveName(host)).toBe(false)
   })
 })

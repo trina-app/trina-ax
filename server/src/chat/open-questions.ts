@@ -372,7 +372,7 @@ export function answerText(answers: AnsweredQuestion[], requests: readonly TurnR
   return answers.map((a, i) => `${a.question}\n${labels[i]}`).join('\n\n')
 }
 
-const decisionWords = (L: Locale) => ({ once: tr('siteOnce', L), always: tr('siteAlways', L), deny: tr('siteDeny', L) })
+const decisionWords = (L: Locale) => ({ once: tr('siteOnce', L), always: tr('siteAlways', L), all: tr('siteAllInProfile', L), deny: tr('siteDeny', L) })
 
 /** The visible message of an answer (answerText) in the person's words: Skip, and a site card's choices */
 export const answerWords = (answers: AnsweredQuestion[], requests: readonly TurnRequest[], L: Locale, hideLabels = false): string =>
