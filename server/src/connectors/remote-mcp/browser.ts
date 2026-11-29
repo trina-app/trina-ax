@@ -161,6 +161,9 @@ export class RemoteBrowser {
   private caps = new Map<string, Map<string, boolean>>()
   /** `mcp:` run id -> its grant: a Stop the extension reports pauses that connection */
   private runOwner = new Map<string, string>()
+  /** asks whose notice went to the person's Trina windows already (an app that calls again gets the same open ask: no
+   * second toast) */
+  private announced = new Set<string>()
   /** elicitations waiting for the client's answer: `${grant}\0${id}` */
   private elicits = new Map<string, () => void>()
   /** run id -> what ending it needs: its person, connection, the profiles it used, calls running, the idle timer */
@@ -463,7 +466,11 @@ export class RemoteBrowser {
       const link = `${oauth.enabled()}/browser-ask/${made.id}`
       const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
       // the notice's message is the app's name only (the web says the sentence in the person's language)
-      try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
+      if (!this.announced.has(made.id)) {
+        this.announced.add(made.id)
+        while (this.announced.size > SESSIONS_MAX) this.announced.delete(this.announced.values().next().value!)
+        try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
+      }
       const wait = o.elicit ? BROWSER_WAIT.elicitMs : BROWSER_WAIT.noticeMs
       const decided = wait > 0 ? this.asks.wait(made.id, wait, o.signal) : Promise.resolve(null)
       let shown: { complete(): void } | null = null
@@ -533,7 +540,8 @@ export class RemoteBrowser {
         if (byAll) sites.add(host)
         else if (known) { office.add(host); sites.add(host) } else {
           const no = await ask(r.needSite.office ? 'office' : 'site', host, `https://${host}/`)
-          if (no) return out({ ...r, error: no })
+          // a batch: the steps before the one that needed the site already ran (clicks, typing): never again
+          if (no) return out({ ...r, error: resume && no.startsWith('site_needed') ? `${no} The steps of this batch before the one that stopped already ran: after the user approved, send only that step and the ones after it.` : no })
         }
         if (resume) {
           const next = resume.next(cur, r)

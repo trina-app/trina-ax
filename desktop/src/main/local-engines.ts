@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type net from 'node:net'
 import { LOCAL_ENGINE_LINE_MAX, LocalEngineRequest, localEnginePrompt, type LocalEngineEvent, type LocalEngineId, type LocalEngineMcp, type LocalEngineStatus, type LocalRunError, type LocalSetupError, type LocalSetupResult } from '@mycel/shared/local-engine'
-import { claudeMcpFrom, codexApproveConfig, codexMcpFrom, CONNECTOR_NAME, ENGINE_PROGRAM, EngineReader, engineArgs, engineSearchDirs, setupArgs, setupNameOk, type ExplicitMcp } from '../common/local-engine'
+import { claudeMcpFrom, codexApproveConfig, codexMcpFrom, mcpNamesFrom, setupServerName, ENGINE_PROGRAM, EngineReader, engineArgs, engineSearchDirs, setupArgs, setupNameOk, type ExplicitMcp } from '../common/local-engine'
 import { defaultSearchPath, envFor } from '../common/local-apps'
 
 export interface LocalEnginesDeps {
@@ -42,7 +42,7 @@ const CHECK_MS = 20_000
 const KILL_GRACE_MS = 3000
 const TEXT_CHUNK = 16_000
 
-interface Found { status: LocalEngineStatus; bin?: string; mcpUrl?: string; others?: string[]; at: number }
+interface Found { status: LocalEngineStatus; bin?: string; mcpUrl?: string; others?: string[]; names?: string[]; at: number }
 
 const CACHE_MAX = 8
 const LOOKS_MAX = 2
@@ -173,6 +173,7 @@ export class LocalEngines {
     let mcp: LocalEngineMcp = { state: 'missing' }
     let mcpUrl: string | undefined
     let others: string[] | undefined
+    let names: string[] | undefined
     if (explicit) { mcp = { state: 'ready', name: 'trina' }; mcpUrl = explicit.url }
     else if (mcpOut) {
       if (engine === 'claude-code') {
@@ -181,11 +182,12 @@ export class LocalEngines {
         others = o
       } else mcp = codexMcpFrom(mcpOut.out, origin)
       if (mcp.state !== 'missing') mcpUrl = `${origin}/mcp`
+      names = mcpNamesFrom(engine, mcpOut.out)
     } else if (engine === 'claude-code') {
       // the list did not come (a timeout): no deny list, so no MCP server is allowed either (the panel says how to add it)
       mcp = { state: 'missing' }
     }
-    return { bin, mcpUrl, ...(others ? { others } : {}), status: { ...base, ready: true, ...(version ? { version } : {}), mcp }, at }
+    return { bin, mcpUrl, ...(others ? { others } : {}), ...(names ? { names } : {}), status: { ...base, ready: true, ...(version ? { version } : {}), mcp }, at }
   }
 
   /** a connection the pair socket handed over: its first request, then (a run) its further lines */
@@ -229,7 +231,9 @@ export class LocalEngines {
     const mcp = f.status.mcp ?? { state: 'missing' as const }
     if (mcp.state === 'ready') return { type: 'engine.setup.done', engine, ok: true, status: f.status }
     // the CLI's own name when it lists the team's server (another name than ours, a claude.ai connector), else ours
-    const name = mcp.state === 'missing' ? CONNECTOR_NAME : mcp.name
+    // (never a name the CLI already uses for another server: another team's "trina-ax" stays as it is)
+    const name = mcp.state === 'missing' ? (f.names ? setupServerName(origin, f.names) : null) : mcp.name
+    if (!name) return no('add_failed', 'another server already uses the name')
     if (!setupNameOk(engine, name)) return no('failed')
     const argv = setupArgs(engine, name, origin)
     if (mcp.state === 'missing') {

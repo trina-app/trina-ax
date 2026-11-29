@@ -408,6 +408,8 @@ describe('asks', () => {
       expect(sent.find((x) => x.data.code === 'browser_ask')).toEqual({ user: 'alice', data: { level: 'info', code: 'browser_ask', message: 'Claude Code', link: `/browser-ask/${id}` } })
       // a retry before the answer: the same open question, no second one
       expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(await call(c.token, 'navigate', { url: 'https://later.example/' })))![1]).toBe(id)
+      // ...and no second notice for it (an app that retries does not ring the person's windows each time)
+      expect(sent.filter((x) => x.data.code === 'browser_ask').length).toBe(1)
       // the person answers on the page after the call ended: the retry goes through, nothing kept for good
       const ok = await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'once' }) })
       expect(ok.status).toBe(204)

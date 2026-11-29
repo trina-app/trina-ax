@@ -290,6 +290,8 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         return
       }
       if (ev.data.code === 'browser_ask' && ev.data.link) {
+        // a notice sent again after a reconnect is old: no second toast
+        if (meta.replay) return
         // one of my own MCP apps waits for my OK to open a site in my browser (connectors/remote-mcp/browser.ts): the
         // message is the app's name only, the sentence is said here in my language
         const link = ev.data.link

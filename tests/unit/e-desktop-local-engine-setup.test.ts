@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { LocalEngineRequest, LocalSetupResult } from '@mycel/shared/local-engine'
-import { codexApproveConfig, CONNECTOR_NAME, setupArgs, setupNameOk } from '../../desktop/src/common/local-engine'
+import { codexApproveConfig, CONNECTOR_NAME, mcpNamesFrom, setupArgs, setupNameOk, setupServerName } from '../../desktop/src/common/local-engine'
 import { LocalEngines } from '../../desktop/src/main/local-engines'
 
 const TEAM = 'https://acme.trina.test'
@@ -78,6 +78,24 @@ describe("Codex's config.toml", () => {
     expect(codexApproveConfig(`mcp_servers.trina-ax.url = "${URL_}"\n`, 'trina-ax', URL_)).toBeNull()
     expect(codexApproveConfig(`mcp_servers = { trina-ax = { url = "${URL_}" } }\n`, 'trina-ax', URL_)).toBeNull()
     expect(codexApproveConfig(file, 'x"]\n[evil', URL_)).toBeNull()
+  })
+
+  test('a multi-line array line that starts with "[" does not end the table (no second key: Codex would not start)', () => {
+    const t = '[mcp_servers.trina-ax]\nurl = "x"\nscopes = [\n  ["a"],\n]\ndefault_tools_approval_mode = "approve"\n'
+    expect(codexApproveConfig(t, 'trina-ax', URL_)).toBeNull()
+  })
+})
+
+describe('the server name (review: never another server\'s)', () => {
+  test('ours, else with the team\'s host label, else none', () => {
+    expect(setupServerName('https://acme.trina.app', [])).toBe(CONNECTOR_NAME)
+    expect(setupServerName('https://acme.trina.app', [CONNECTOR_NAME, 'github'])).toBe(`${CONNECTOR_NAME}-acme`)
+    expect(setupServerName('https://acme.trina.app', [CONNECTOR_NAME, `${CONNECTOR_NAME}-acme`])).toBeNull()
+  })
+  test('every name the CLIs list', () => {
+    expect(mcpNamesFrom('codex', JSON.stringify([{ name: 'trina-ax' }, { name: 'gh' }]))).toEqual(['trina-ax', 'gh'])
+    expect(mcpNamesFrom('codex', 'not json')).toEqual([])
+    expect(mcpNamesFrom('claude-code', 'Checking MCP server health...\n\ntrina-ax: https://other.example/mcp (HTTP) - ✓ Connected\ngh: npx gh-mcp - ✗ Failed\n')).toEqual(['trina-ax', 'gh'])
   })
 })
 

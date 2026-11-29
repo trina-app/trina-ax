@@ -64,6 +64,29 @@ export function codexMcpFrom(out: string, teamOrigin: string): LocalEngineMcp {
   return { state: 'missing' }
 }
 
+/** Every server name the CLI lists (`claude mcp list` lines, `codex mcp list --json`): Set up never takes one of them
+ * for this team (a server of the same name pointing elsewhere, another team's, would be replaced or refused). */
+export function mcpNamesFrom(engine: 'claude-code' | 'codex', out: string): string[] {
+  if (engine === 'codex') {
+    try {
+      const list = JSON.parse(out) as unknown
+      return Array.isArray(list) ? list.map((s) => (s && typeof s === 'object' ? (s as { name?: unknown }).name : null)).filter((n): n is string => typeof n === 'string') : []
+    } catch { return [] }
+  }
+  return out.split('\n').map((l) => /^(.+?): (.+) - (.+)$/.exec(l.trim())?.[1]).filter((n): n is string => !!n)
+}
+
+/** The name Set up gives this team's server: ours ("trina-ax"), or with the team's first host label when that name is
+ * taken ("trina-ax-acme"); null when both are taken. */
+export function setupServerName(origin: string, taken: readonly string[]): string | null {
+  const have = new Set(taken.map((n) => n.toLowerCase()))
+  if (!have.has(CONNECTOR_NAME)) return CONNECTOR_NAME
+  let label = ''
+  try { label = new URL(origin).hostname.split('.')[0]!.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30) } catch { label = '' }
+  const alt = label ? `${CONNECTOR_NAME}-${label}` : ''
+  return alt && SAFE_NAME.test(alt) && !have.has(alt) ? alt : null
+}
+
 /** an MCP server a test names directly (tests only: main.ts never sets it): its address and a bearer token */
 export interface ExplicitMcp { url: string; token: string; configFile?: string }
 
@@ -149,7 +172,8 @@ export function codexApproveConfig(text: string | null, name: string, url: strin
     if (new RegExp(`mcp_servers[ \\t]*\\.[ \\t]*["']?${esc}["']?[ \\t]*[.=\\]]`).test(text) || /^[ \t]*(?:\[[ \t]*mcp_servers[ \t]*\]|mcp_servers[ \t]*=)/m.test(text)) return null
     return `${text}${text && !text.endsWith('\n') ? nl : ''}${text.trim() ? nl : ''}${table(nl)}`
   }
-  for (let i = at + 1; i < lines.length && !/^[ \t]*\[/.test(lines[i]!); i++) {
+  // the table ends at the next table header ([x] or [[x]]), not at a line of a multi-line array that starts with "["
+  for (let i = at + 1; i < lines.length && !/^[ \t]*\[\[?[ \t]*[A-Za-z0-9_"'-][^\]]*\]\]?[ \t]*(?:#.*)?\r?\n?$/.test(lines[i]!); i++) {
     if (/^[ \t]*["']?default_tools_approval_mode["']?[ \t]*=/.test(lines[i]!)) return null
   }
   const head = lines[at]!
