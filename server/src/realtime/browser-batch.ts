@@ -24,20 +24,26 @@ export class BatchResume {
   next(current: Record<string, unknown>, r: BrowserResult): Record<string, unknown> | null {
     const actions = Array.isArray(current.actions) ? current.actions : null
     if (!actions) return null
-    let at = -1, stopIdx = -1
-    for (let i = r.content.length - 1; i >= 0; i--) {
+    // the extension and the desktop pane send one text with every step's lines, then the screenshots (all of steps
+    // before the stop: the stopped step did not run); a stand-in may send a text per line
+    let at = -1, stopIdx = -1, stopPos = -1
+    for (let i = r.content.length - 1; i >= 0 && stopIdx < 0; i--) {
       const c = r.content[i]!
       const m = c.type === 'text' ? STOPPED_AT.exec(c.text) : null
-      if (m) { at = Number(m[1]); stopIdx = i; break }
+      if (m) { at = Number(m[1]); stopIdx = i; stopPos = m.index }
     }
     if (at < 1 || at > actions.length) return null
     // the stopped step's own lines ("[n/m] navigate failed:" and its error) go; the steps before it stay
-    let cut = stopIdx
+    const line = new RegExp(`(^|\\n)\\[${at}/${actions.length}\\] `)
+    let j = stopIdx, pos = stopPos
     for (let i = stopIdx; i >= 0; i--) {
       const c = r.content[i]!
-      if (c.type === 'text' && new RegExp(`^\\[${at}/${actions.length}\\] `).test(c.text)) { cut = i; break }
+      const m = c.type === 'text' ? line.exec(c.text) : null
+      if (m) { j = i; pos = m.index; break }
     }
-    this.before.push(...this.renumber(r.content.slice(0, cut)))
+    const cut = r.content[j]!
+    const head = cut.type === 'text' ? cut.text.slice(0, pos) : ''
+    this.before.push(...this.renumber([...r.content.slice(0, j), ...(head.trim() ? [{ type: 'text' as const, text: head }] : []), ...r.content.slice(j + 1).filter((c) => c.type === 'image')]))
     this.offset += at - 1
     return { ...current, actions: actions.slice(at - 1) }
   }
