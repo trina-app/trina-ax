@@ -23,6 +23,8 @@ export function connectProfileOff(exec: Pick<TurnExec, 'rt' | 'spec' | 'shared' 
   if (isGuestUser(exec.rt.db, exec.spec.userId)) return 'a guest'
   if (exec.spec.clientKind !== 'web' && exec.spec.clientKind !== 'desktop') return 'not from the app'
   if (!exec.spec.windowId || !exec.rt.hub.isWindowOpen(exec.spec.userId, exec.spec.windowId)) return 'no window'
+  // only while the person's desktop app is open somewhere (it does the linking; else Settings › Browser is the way)
+  if (!exec.rt.computers.desktopWindows(exec.spec.userId).length) return 'no desktop app'
   return null
 }
 

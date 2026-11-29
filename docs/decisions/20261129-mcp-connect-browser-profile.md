@@ -14,7 +14,7 @@
   no link of theirs matches (state `not connected`, `extensionInstalled`, id `<browser>/<folder>`), read now by their
   open desktop app; linked ones say `state: connected`. `connect_browser_profile` (`profile`: a name, account or id;
   none: every one not connected, at most 5 per call) links them. Trina's own AI has the same tool in the person's own
-  chat from their own window (never a shared chat, a guest, a scheduled run, Slack, a confidential, template or
+  chat from their own window while their desktop app is open somewhere (never a shared chat, a guest, a scheduled run, Slack, a confidential, template or
   restricted run, nor a sub-agent); a profile linked there is usable in the same answer when the answer already uses
   profiles, else from the next message.
 - **Rule, the path:** the server sends `chrome.computer` (list, or connect one profile) to one of the person's own open
