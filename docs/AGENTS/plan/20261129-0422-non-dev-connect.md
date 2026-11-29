@@ -392,3 +392,64 @@ Open: on a service whose connect address is only on a help page linked from its 
 honestly instead of guessing paths, and the AI did not follow the help link in four runs; the first build connected
 there by guessing paths with web_fetch (a card each). Server-side discovery of the help page would be the next step,
 and was left out here as path guessing (decision 1).
+
+## Addendum (2026-11-29): when the site name alone is not enough, Trina looks in the person's browser (plan only)
+
+Owner decision: help-link guessing is out (most sites have no such link). When the one address check finds no AI
+entrance at what the person gave, Trina looks for the connect address herself in the person's browser, the way Claude in
+Chrome would, and asks the person to sign in there. Without a browser she asks the person for the address.
+
+**1. The browsers we have, by surface** (one set of browser tools, `shared/src/browser-tools.ts`; docs/decisions/
+20261128-trina-in-chrome.md, 20261128-browser-profiles-every-turn.md, 20261129-mcp-connect-browser-profile.md):
+
+| Surface | Browser the AI can drive |
+|---|---|
+| Desktop app | its own browser (profile `app`), plus any Chrome profile the person linked ("Trina in Chrome", #783) |
+| Web (self-hosted or hosted team) | a Chrome profile the person linked, while it is online |
+| The person's own scheduled run | their linked profiles (but no card can be finished there: no lookup, as today) |
+| Phone, guest, shared chat with a guest, restricted or confidential chat | none |
+
+No browser in this turn (none linked, or offline, or a surface above with none): fall back to asking the person, in
+plain words, for the address the service gives for connecting AI tools (from its settings or its team), and mention in
+one line that linking their Chrome lets Trina look for it next time (Settings › Browser). No new UI.
+
+**2. Flow**
+1. The person names the service and its site. connect_service checks that one address (as built). An entrance: the card,
+   as built.
+2. No entrance, and this turn has a browser: the tool result tells the AI to open the site the person named in their
+   browser (the address card of that profile asks first, unless the site is allowed or typed, as today).
+3. A sign-in page: the AI says one plain line, "{서비스}에 로그인해 주세요. 끝나면 '로그인했어요'라고 알려 주세요", and waits
+   (an ask_user card with one choice, so no free text is needed). It never types a password or a code.
+4. Signed in: it looks on the site's own pages, by following the site's menus (settings, integrations, API, developer,
+   help), for an address for connecting AI tools, or the page where a key is made.
+5. Found: connect_service with that address (and `keyPage` for the key card); the existing card follows.
+   Not found within the budget: it says what it looked at in one line and asks the person for the address (as the
+   no-browser fallback).
+
+**3. Limits (lean)**
+- Only on the site the person named (its registrable domain) and the pages its menus lead to there; never another site.
+- Read and navigate only. No creating a key, saving a setting, inviting, paying or anything that changes something
+  unless the person clicks it themselves or says OK on the existing change cards.
+- Never reads, copies, types or says a key value: the existing key screen guard (docs/decisions/
+  20261124-browser-key-guard.md) stops at a screen that shows a key, and the person pastes it into the key card.
+- A budget: about 6 page visits after sign-in, then ask. Said in the tool result's words, not a new server limit.
+
+**4. What changes in code (small, words only)**
+- `noEntrance` (connect-service.ts): two versions, with a browser this turn (the flow above, its limits, the budget) and
+  without (ask for the address in plain words, never "MCP", "API", "endpoint" or "login type").
+- CONNECT_RULE: the "follow the help links" sentence and `siteLinksSeen` come out; one sentence points at the browser
+  flow, and the never-ask rule becomes "never use the words MCP, API, endpoint or login type when you ask".
+- The desktop/browser rule lines in prompt.ts ("you may open its sign-up or API key page …") gain "and look for its
+  connect address after the person signs in".
+- Which version: the turn already knows whether browser tools are offered (b.browser / linked profiles online).
+
+**5. Measurement** (same mocks, same scoring, Sonnet driver, real engine on the QA token)
+- The AI PM-like mock gains a fake sign-in (any made-up email and password set a cookie) and, behind it, a settings page
+  "통합 › AI 도구" showing the `/api/mcp` address and a "새 토큰" link; its login page gets no help link (owner: most sites
+  have none).
+- Flows: (1) AI PM-like, site name only, with a linked browser (desktop app's own browser); (1b) the same on the web with
+  no browser: asked for the address in plain words; (2) a site with no AI entrance at all: honest after the look-around;
+  (3) disconnect. Report before (#781 head) / after, friction points, turns, cards, minutes, connected.
+
+**6. Size:** about 40 lines of product code (words and one switch), 60 lines of tests, 40 lines of mock changes, about
+150 in all; `siteLinksSeen` and its test go (−25).
