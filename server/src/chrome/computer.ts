@@ -40,6 +40,8 @@ export const COMPUTER_LIMITS = {
   listsPerMinute: 30,
   /** a list waits this long for the person's desktop windows */
   listMs: 2500,
+  /** a find (the extension's mark) waits this long: the extension's Connect waits for it */
+  findMs: 2500,
   /** a connect waits this long for the app to open the profile */
   connectMs: 20_000,
   /** one connect_browser_profile call waits at most this long in all (Codex's default tool timeout is 60 s) */
@@ -98,7 +100,7 @@ export class ChromeComputers {
   }
 
   /** ask one window; null: no answer in time */
-  private ask(userId: string, windowId: string, ask: Omit<Extract<ChromeComputerAsk, { op: 'list' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'connect' }>, 'id'>, ms: number): Promise<ChromeComputerAnswer | null> {
+  private ask(userId: string, windowId: string, ask: Omit<Extract<ChromeComputerAsk, { op: 'list' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'connect' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'find' }>, 'id'>, ms: number): Promise<ChromeComputerAnswer | null> {
     const id = 'cc_' + crypto.randomBytes(16).toString('hex')
     return new Promise((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(id); resolve(null) }, ms)
@@ -134,6 +136,26 @@ export class ChromeComputers {
       }
     }
     return { running: true, answered, profiles }
+  }
+
+  /**
+   * Which profile of the person's computer holds the extension's one-time mark (docs/decisions/
+   * 20261130-browser-relink-and-phone.md): asked of their open desktop windows (at most 4, COMPUTER_LIMITS.findMs), the
+   * first that names one. null: no desktop app open, none found, or an older app. Only for a code of this person that
+   * names no profile (routes/chrome.ts redeem); counted like a list, so a stream of redeems cannot keep the app busy.
+   */
+  async find(userId: string, mark: string): Promise<string | null> {
+    const wins = this.desktopWindows(userId).slice(0, 4)
+    if (!wins.length || !this.allow('find', userId, COMPUTER_LIMITS.listsPerMinute, 60_000)) return null
+    return new Promise((resolve) => {
+      let left = wins.length
+      for (const w of wins) {
+        void this.ask(userId, w, { op: 'find', mark }, COMPUTER_LIMITS.findMs).then((a) => {
+          if (a?.found) { left = -1; resolve(a.found) }
+          else if (--left === 0) resolve(null)
+        })
+      }
+    })
   }
 
   /** the computer's profiles that no link of the person matches yet */

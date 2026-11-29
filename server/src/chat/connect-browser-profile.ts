@@ -11,6 +11,8 @@ import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 
 export const CONNECT_PROFILE_TOOL = 'connect_browser_profile'
+/** why the tool is off when the message came from a phone or tablet */
+const PHONE = 'a phone or tablet'
 const APP = PRODUCT.displayName
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }], ...(isError ? { isError: true } : {}) })
@@ -23,6 +25,8 @@ export function connectProfileOff(exec: Pick<TurnExec, 'rt' | 'spec' | 'shared' 
   if (isGuestUser(exec.rt.db, exec.spec.userId)) return 'a guest'
   if (exec.spec.clientKind !== 'web' && exec.spec.clientKind !== 'desktop') return 'not from the app'
   if (!exec.spec.windowId || !exec.rt.hub.isWindowOpen(exec.spec.userId, exec.spec.windowId)) return 'no window'
+  // a phone's or tablet's browser never uses the person's profiles (QA run 3, A-76)
+  if (exec.rt.hub.isMobileWindow(exec.spec.userId, exec.spec.windowId)) return PHONE
   // only while the person's desktop app is open somewhere (it does the linking; else Settings › Browser is the way)
   if (!exec.rt.computers.desktopWindows(exec.spec.userId).length) return 'no desktop app'
   return null
@@ -49,6 +53,7 @@ export function connectProfileTool(exec: TurnExec): Tool {
     inputSchema: { type: 'object', properties: { profile: { type: 'string', maxLength: 200, description: 'The profile\'s name, account email or id. Omit: every profile not connected yet.' } }, additionalProperties: false },
     async call(args, files) {
       const off = connectProfileOff(exec)
+      if (off === PHONE) return { ...text(`Not available here: this message was sent from a phone or tablet, and the user's browser profiles are only connected and used from their computer. Tell the user that in one sentence; do not say their browser is not connected.`, true), summary: `${CONNECT_PROFILE_TOOL} -> refused: ${off}` }
       if (off) return { ...text(`Not available here (${off}). The user can connect a browser profile in ${APP} › Settings › Browser.`, true), summary: `${CONNECT_PROFILE_TOOL} -> refused: ${off}` }
       const main = mainOnly(exec, files)
       if (main === 'sub-agent') return { ...text('Not available to a sub-agent.', true), summary: `${CONNECT_PROFILE_TOOL} -> refused: sub-agent` }

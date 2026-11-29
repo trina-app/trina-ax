@@ -12,10 +12,11 @@
 import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
-import { CHROME_CONNECT_DONE_PATH, ChromeSecret } from '@mycel/shared/api'
+import { CHROME_CONNECT_DONE_PATH, ChromeProfileTag, ChromeSecret } from '@mycel/shared/api'
 import { chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { useLocale, useT } from '../i18n'
 import { api, API, errorText } from '../lib/api'
+import { isDesktop } from '../lib/desktop'
 import { useMeStrict } from '../store/session'
 import { Button } from '../components/ui'
 import { AuthFrame } from './Auth'
@@ -24,6 +25,30 @@ import { AuthFrame } from './Auth'
 export function readChallenge(search: string): string | null {
   const c = new URLSearchParams(search).get('challenge')
   return c && ChromeSecret.safeParse(c).success ? c : null
+}
+
+/** where this browser profile keeps its tag for this team (never cleared at sign-out: it names the profile, not a person) */
+export const PROFILE_TAG_KEY = 'mycel.chromeProfileTag'
+type TagStore = Pick<Storage, 'getItem' | 'setItem'>
+
+/**
+ * This browser profile's own tag for this team (docs/decisions/20261130-browser-relink-and-phone.md), made once and kept
+ * in its storage for the team's address, which stays when the extension is removed: the next Connect from the
+ * extension's icon in this profile renews its one link instead of a second row (QA run 3, A-75). null: storage is
+ * blocked, or this page runs inside the desktop app (its storage is the app's, not a browser profile's).
+ */
+export function browserProfileTag(store: TagStore | null = (() => { try { return localStorage } catch { return null } })(), inApp = isDesktop()): string | null {
+  if (!store || inApp) return null
+  try {
+    const kept = store.getItem(PROFILE_TAG_KEY)
+    if (kept && ChromeProfileTag.safeParse(kept).success) return kept
+    const b = crypto.getRandomValues(new Uint8Array(32))
+    const tag = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    store.setItem(PROFILE_TAG_KEY, tag)
+    return store.getItem(PROFILE_TAG_KEY) === tag ? tag : null
+  } catch {
+    return null
+  }
 }
 
 /** Where the tab goes with the code: the done page, the code only in the fragment. */
@@ -59,7 +84,8 @@ export function ConnectChrome() {
     setBusy(true)
     setError(null)
     try {
-      const r = await api.call(API.chromePair, { body: { challenge } })
+      const profileTag = browserProfileTag()
+      const r = await api.call(API.chromePair, { body: { challenge, ...(profileTag ? { profileTag } : {}) } })
       // replace: Back never comes to this page again with a spent challenge
       window.location.replace(chromeDoneHref(r.code))
     } catch (e) {

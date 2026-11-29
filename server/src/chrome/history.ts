@@ -224,14 +224,30 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   const searched: string[] = []
   /** the profiles whose window nobody answered in time (not a no; the caller may hold the window a while) */
   const unanswered: string[] = []
+  const search = (p: ChromeProfile, ask: boolean) => run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask }, {
+    timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(run.signal ? { signal: run.signal } : {}), asking: () => run.asking?.(p.label),
+  })
+  // no profile named and several open: first only the ones that already allow it (quietly, no window); a window asks
+  // only when none of them does (QA run 3: a search opened a window in every profile)
+  const quietFirst = !asked && usable.length > 1 && run.ask
+  const early = new Map<string, Awaited<ReturnType<typeof search>>>()
+  if (quietFirst) {
+    for (const p of usable) {
+      const r = await search(p, false)
+      if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
+      early.set(p.linkId, r)
+    }
+  }
+  const someAllow = [...early.values()].some((r) => r?.outcome === 'ok')
   // one profile at a time: at most one window that asks is in front of the person
   for (const p of usable) {
     // where the person said no: no window, only what Chrome already allows (they may have allowed it since)
     const saidNo = !!run.denied?.has(p.linkId)
-    const ask = run.ask && !saidNo
-    const r = await run.chrome.searchHistory(run.userId, p.linkId, { text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: a.data.recently_closed === true, ask }, {
-      timeoutMs: ask ? run.timeoutMs.ask : run.timeoutMs.quiet, ...(run.signal ? { signal: run.signal } : {}), asking: () => run.asking?.(p.label),
-    })
+    const quiet = early.get(p.linkId)
+    // another profile already answered: this one, not allowed yet, is not asked now
+    if (quietFirst && quiet?.outcome === 'needed' && someAllow) continue
+    const ask = run.ask && !saidNo && !(quietFirst && quiet && quiet.outcome !== 'needed')
+    const r = quietFirst && quiet && quiet.outcome !== 'needed' ? quiet : await search(p, ask)
     if (run.signal?.aborted) return fail('Cancelled.', 'cancelled')
     // turned off in Settings while the search ran: its result is not used
     if (linkOf(run.db, run.userId, p.linkId)?.history_off !== 0) { notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); continue }
@@ -247,6 +263,10 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
       case 'off': notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); break
       case 'failed': notes.push(`The browser of the profile "${p.label}" could not read its history now. Try again once.`); break
     }
+  }
+  if (quietFirst && someAllow) {
+    const notAsked = usable.filter((p) => early.get(p.linkId)?.outcome === 'needed').map((p) => `"${p.label}"`)
+    if (notAsked.length) notes.push(`Not searched (history search not allowed there yet, so not asked now): ${notAsked.join(', ')}. If the page is not found, search one of them by \`profile\`; the browser asks the user there.`)
   }
   const { text, hits } = historyText({ results, notes, range, query, tz: run.tz, teamHosts: run.teamHosts, max })
   const isError = !results.length

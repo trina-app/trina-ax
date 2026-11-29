@@ -121,6 +121,9 @@ export interface PromptInput {
   /** the person's own chat on the web or a phone (not a room, a shared chat or a scheduled run): the browser is only in
    * the desktop app, and the AI says so when asked for it (NO_BROWSER_RULE) */
   browserInDesktopApp?: boolean
+  /** the turn comes from a phone or tablet and the person linked these browser profiles on a computer: not used from
+   * here, and the AI says why (phoneBrowserRule; QA run 3, A-76) */
+  browserOnPhone?: string[]
   /** extra tool names offered this turn (without prefix) */
   tools: string[]
   /** messages of this branch before the new one, oldest first (only when a new engine session starts) */
@@ -841,10 +844,17 @@ export const NO_BROWSER_RULE = [
   '## Browser',
   `There is no browser in this app (the web or a phone). When the user asks you to open a website or do something on one (click, sign in, fill in a form), say that the ${PRODUCT.displayName} desktop app has a browser next to the chat that can do it, or that on a computer they can connect their own Chrome in Settings › Browser, and read public pages with your web tools meanwhile where reading is enough. Do not just say you cannot.`,
 ].join('\n')
+/** A chat sent from a phone or tablet while the person's browser profiles are linked on a computer (QA run 3, A-76: the
+ * AI said Chrome "isn't connected to Trina AX yet" and sent them to Settings to connect it): the real reason, the
+ * phone, and where they work. */
+export const phoneBrowserRule = (names: readonly string[]) => [
+  '## Browser',
+  `The user's browser profiles are connected to ${PRODUCT.displayName} on their computer${names.length ? ` (${names.slice(0, 10).map((n) => `"${n.replace(/["\u0000-\u001f\u007f\u2028\u2029]/g, ' ')}"`).join(', ')})` : ''}, but this message was sent from a phone or tablet, and those browsers are only used for messages sent from the computer (the ${PRODUCT.displayName} app or website there). When the user asks you to open a website or use their browser or Chrome, say exactly that in one or two sentences: their browser is connected, it works when they send the message from their computer. Do not say it is not connected, and do not tell them to connect it in Settings. Read public pages with your web tools meanwhile where reading is enough.`,
+].join('\n')
 /** The browser section: its rules in the desktop app, where it is in the person's own chat on the web or a phone, else
  * nothing (a room, a shared or confidential chat and a scheduled run say why on their own). */
 const browserSection = (i: PromptInput) => {
-  const rules = i.guest ? '' : i.browser ? browserRules(i) : i.browserProfiles?.length && !i.confidential ? profilesOfflineRule(i) : i.browserInDesktopApp && !i.confidential ? NO_BROWSER_RULE : ''
+  const rules = i.guest ? '' : i.browser ? browserRules(i) : i.browserOnPhone?.length && !i.confidential ? phoneBrowserRule(i.browserOnPhone) : i.browserProfiles?.length && !i.confidential ? profilesOfflineRule(i) : i.browserInDesktopApp && !i.confidential ? NO_BROWSER_RULE : ''
   return rules && i.shared && i.browserProfiles?.length ? `${rules}\n${sharedHistoryRule(i.locale)}` : rules
 }
 /** search_browser_history is never offered in a shared chat (chat/browser-history.ts historyOff): the AI says why and

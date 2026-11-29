@@ -83,7 +83,10 @@ for (const decision of ['once', 'always', 'no'] as const)
     try {
       await m.click(await m.until(() => m.find(`browser-ask-${decision}`), 'the button'))
       await m.until(() => m.find('browser-ask-done'), 'done')
-      expect(m.get('browser-ask-done').textContent).toBe(en('browserAsk.done', { name: 'Claude Code' }))
+      // a heading and one line, like the question's page; a no says the site was not opened (QA run 3)
+      expect(m.get('browser-ask-done-title').textContent).toBe(en(decision === 'no' ? 'browserAsk.refusedTitle' : 'browserAsk.allowedTitle'))
+      const a = answer as { host: string; site: string | null; profile: string }
+      expect(m.get('browser-ask-done').textContent).toBe(decision === 'no' ? en('browserAsk.refused', { host: a.site ?? a.host, profile: a.profile, name: 'Claude Code' }) : en('browserAsk.done', { name: 'Claude Code' }))
       expect(calls.find((c) => c.method === 'POST')).toEqual({ method: 'POST', url: '/api/chrome/asks/ask-1', body: { decision } })
       expect(m.find('browser-ask-once')).toBeNull()
     } finally { await m.unmount() }

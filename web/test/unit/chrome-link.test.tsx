@@ -10,8 +10,8 @@ import { CHROME_CONNECT_DONE_PATH, type ChromeLink, type Me, type TurnRequest } 
 import { translate, useLocaleStore } from '../../src/i18n'
 import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
-import { ConnectChrome, ConnectChromeDone, chromeCancelHref, chromeDoneHref, readChallenge } from '../../src/pages/ConnectChrome'
-import { answerComputerAsk } from '../../src/lib/chromeAppLink'
+import { ConnectChrome, ConnectChromeDone, browserProfileTag, chromeCancelHref, chromeDoneHref, PROFILE_TAG_KEY, readChallenge } from '../../src/pages/ConnectChrome'
+import { answerComputerAsk, linkedNotice } from '../../src/lib/chromeAppLink'
 import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'
 import { browserTabShown, chromeLinkHere, settingsTabs } from '../../src/pages/settingsTabs'
 import AskCard from '../../src/components/chat/AskCard'
@@ -178,9 +178,28 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(siteOf('not a site')).toBeNull()
     expect(siteOf('')).toBeNull()
   })
-  test('linked, not online: when it was last used; never seen: "Not connected now"', () => {
-    expect(view({ links: [link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z' })] })).toContain('Last used 3 hours ago')
-    expect(view({ links: [link({ online: false })] })).toContain(translate('en', 'settings.chrome.offline'))
+  test('linked, not online: "Not reachable" with when it was last used, and what to do (QA run 3, A-75)', () => {
+    const html = view({ links: [link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z' })] })
+    expect(html).toContain('Not reachable · last used 3 hours ago')
+    expect(html).toContain(translate('en', 'settings.chrome.notReachableHint', { product: 'Trina AX' }).split('{')[0]!.slice(0, 30))
+    expect(html).not.toContain('data-testid="chrome-link-reopen"')
+    expect(view({ links: [link({ online: false })] })).toContain(translate('en', 'settings.chrome.notReachable'))
+    // online: none of it
+    expect(view({ links: [link()] })).not.toContain('chrome-link-unreachable')
+  })
+  test('inside the app, a linked profile that cannot be reached: its extension gone says so with Add again, a closed one says to open it; the profile stays out of "Not connected yet"', () => {
+    const key = 'c'.repeat(32) + ':chrome/Default'
+    const l = link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z', label: 'Your Chrome', appProfile: key })
+    const p = (installed: boolean): DesktopBrowserProfile => ({ browser: 'chrome', dir: 'Default', name: 'Your Chrome', installed, key })
+    const at = (installed: boolean) => renderToStaticMarkup(<ChromeLinkView data={{ links: [l] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(installed)]} onConnectProfile={noop} onConnectAll={noop} />)
+    const gone = at(false)
+    expect(gone).toContain('data-testid="chrome-link-reopen"')
+    expect(gone).toContain(translate('en', 'settings.chrome.addAgain'))
+    expect(gone).toContain('is no longer in this browser profile')
+    expect(gone).not.toContain('data-testid="chrome-profile-row"')
+    const closed = at(true)
+    expect(closed).toContain(translate('en', 'settings.chrome.openProfile'))
+    expect(closed).toContain(translate('en', 'settings.chrome.closedHint'))
   })
   test('the desktop app with a linked Chrome: no switch, one line that the AI uses both; not in a browser, not without a link', () => {
     const app = view({ links: [link()] }, true)
@@ -295,7 +314,10 @@ describe('/connect-chrome', () => {
       expect(m.get('connect-chrome-account').textContent).toContain('@mina')
       await m.click('connect-chrome-connect')
       await m.until(() => replaced.length > 0, 'the move to the done page')
-      expect(posted).toEqual([{ challenge: CHALLENGE }])
+      // with this browser profile's own tag (kept in its storage for the team: a relink from the icon renews its link)
+      const tag = (posted[0] as { profileTag?: string }).profileTag
+      expect(posted).toEqual([{ challenge: CHALLENGE, ...(tag ? { profileTag: tag } : {}) }])
+      if (tag) expect(tag).toMatch(/^[A-Za-z0-9_-]{43}$/)
       expect(replaced).toEqual([`${CHROME_CONNECT_DONE_PATH}#code=${'c'.repeat(43)}`])
     } finally {
       await m.unmount()
@@ -430,5 +452,42 @@ describe('the server asks this desktop window about the computer\'s profiles (co
     const n = sent.length
     await answerComputerAsk({ id: 'a6', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f), true)
     expect(sent.length).toBe(n)
+  })
+})
+
+describe('QA run 3: a profile\'s own tag, the app finds the mark, the Connected notice names the browser', () => {
+  test('the tag is made once per browser profile and kept; never inside the desktop app; blocked storage: none', () => {
+    const m = new Map<string, string>()
+    const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) } }
+    const a = browserProfileTag(store, false)
+    expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(browserProfileTag(store, false)).toBe(a)
+    expect(m.get(PROFILE_TAG_KEY)).toBe(a!)
+    expect(browserProfileTag(store, true)).toBeNull()
+    expect(browserProfileTag(null, false)).toBeNull()
+    expect(browserProfileTag({ getItem: () => { throw new Error('blocked') }, setItem: () => {} }, false)).toBeNull()
+  })
+  test('find goes to the app\'s chromeProfiles.find; an older app (no find) says nothing', async () => {
+    const key = 'd'.repeat(32) + ':edge/Default'
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: { list: async () => [], connect: async () => 'pair', find: async (m: string) => (m === 'M'.repeat(43) ? key : null), onPairRequest: () => noop, onLinked: () => noop } }
+    const sent: unknown[] = []
+    try {
+      await answerComputerAsk({ id: 'f1', op: 'find', mark: 'M'.repeat(43) }, Date.now(), (f) => sent.push(f))
+      await answerComputerAsk({ id: 'f2', op: 'find', mark: 'N'.repeat(43) }, Date.now(), (f) => sent.push(f))
+      ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: { list: async () => [], connect: async () => 'pair', onPairRequest: () => noop, onLinked: () => noop } }
+      await answerComputerAsk({ id: 'f3', op: 'find', mark: 'M'.repeat(43) }, Date.now(), (f) => sent.push(f))
+    } finally { delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] }
+    expect(sent).toEqual([
+      { type: 'chrome.computer.answer', answer: { id: 'f1', found: key } },
+      { type: 'chrome.computer.answer', answer: { id: 'f2', found: null } },
+      { type: 'chrome.computer.answer', answer: { id: 'f3' } },
+    ])
+  })
+  test('the Connected notice names the browser unless the name already is it', () => {
+    expect(linkedNotice('Your Chrome', 'Edge on Mac')).toEqual({ browser: 'Edge on Mac' })
+    expect(linkedNotice('Your Chrome', 'Chrome on Mac')).toEqual({ browser: 'Chrome on Mac' })
+    expect(linkedNotice('Chrome on Mac', 'Chrome on Mac')).toEqual({ browser: null })
+    expect(linkedNotice('Work', null)).toEqual({ browser: null })
+    expect(translate('en', 'settings.chrome.linkedByAppIn', { label: 'Your Chrome', browser: 'Edge on Mac' })).toBe('Connected the profile "Your Chrome" (Edge on Mac).')
   })
 })

@@ -96,6 +96,7 @@ function render(s: PopupStatus) {
   if (!s.linked) {
     app.append(el('h1', { textContent: t('notLinkedTitle') }), el('p', { textContent: t('notLinkedBody') }))
     if (s.pair.state === 'failed') app.append(el('p', { cls: 'error', textContent: t(connectFailureKey(s.pair)) }))
+    if (s.pair.state === 'cancelled') app.append(el('p', { textContent: t('pairCancelled') }))
     if (s.denied && !asking) note = t('permissionDenied')
     if (note && !asking) app.append(el('p', { cls: 'error', textContent: note }))
     // each browser profile is its own link, shown in the team's list: named after its Google account when the extension

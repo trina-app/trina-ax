@@ -19,7 +19,7 @@ import type net from 'node:net'
 import { appProfileKey, chromeExtensionIds, chromeProfileLabel } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared/desktop-bridge'
 import { chromePairSocketPath, listenForPairs, NonceStore, type PairServerDeps } from '../common/chrome-pair'
-import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, devHostScript, listProfiles, nativeHostDirs, openProfile, pairPageUrl, writeNativeHostManifests, type ChromeEnv, type Exec } from '../common/chrome-profiles'
+import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, devHostScript, findMark, listProfiles, nativeHostDirs, openProfile, pairPageUrl, writeNativeHostManifests, type ChromeEnv, type Exec } from '../common/chrome-profiles'
 
 /** the team page as this host needs it: Electron's WebContents fits */
 export interface PageLike { send(channel: string, payload: unknown): void; isDestroyed(): boolean }
@@ -163,6 +163,14 @@ export class ChromeProfilesHost {
   list(): DesktopBrowserProfile[] {
     const computer = this.computerId()
     return listProfiles(this.env, chromeExtensionIds(this.d.dev)).map(({ id: _id, ...p }) => ({ ...p, ...(computer ? { key: appProfileKey(computer, p.browser, p.dir) } : {}) }))
+  }
+
+  /** The key of the profile that holds the extension's one-time mark (common/chrome-profiles.ts findMark), or null */
+  find(mark: unknown): string | null {
+    const computer = this.computerId()
+    if (!computer || typeof mark !== 'string') return null
+    const p = findMark(this.env, chromeExtensionIds(this.d.dev), mark)
+    return p ? appProfileKey(computer, p.browser, p.dir) : null
   }
 
   /** This computer's id for its browser profiles (32 random hex, kept in the app's folder; docs/decisions/

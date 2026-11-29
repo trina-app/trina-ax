@@ -143,6 +143,45 @@ export function listProfiles(e: ChromeEnv, ids: string[]): FoundProfile[] {
   return out
 }
 
+/** the extension storage files of one profile are read at most this large (a log of a few KB is usual) */
+const MARK_FILE_MAX = 8 * 1024 * 1024
+/** at most this many files per profile's extension storage folder */
+const MARK_FILES_MAX = 20
+
+/**
+ * Which profile of this OS user holds the extension's one-time mark (docs/decisions/20261130-browser-relink-and-phone.md):
+ * the extension writes it into its own storage (chrome.storage.local) just before it spends a pair code from its own
+ * icon, and the browser keeps that storage in the profile's folder (`Local Extension Settings/<our id>/`, LevelDB: a
+ * fresh write is in its .log as written). Only our extension's folder of a profile where it is installed is read, only
+ * for the mark's bytes; nothing of it leaves the computer but the profile found. A mark is random (32 bytes), so a
+ * match is that profile.
+ */
+export function findMark(e: ChromeEnv, ids: string[], mark: string): { browser: BrowserId; dir: string } | null {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(mark)) return null
+  const needle = Buffer.from(mark, 'utf8')
+  const { dirs } = browserDataDirs(e)
+  for (const browser of BROWSERS) {
+    const root = dirs[browser]
+    if (!root) continue
+    for (const p of parseLocalState(readJson(path.join(root, 'Local State')))) {
+      const id = installedId(path.join(root, p.dir), ids)
+      if (!id) continue
+      const folder = path.join(root, p.dir, 'Local Extension Settings', id)
+      let names: string[] = []
+      try { names = fs.readdirSync(folder).filter((n) => /\.(log|ldb)$/.test(n)).slice(0, MARK_FILES_MAX) } catch { continue }
+      for (const n of names) {
+        try {
+          const f = path.join(folder, n)
+          const st = fs.statSync(f)
+          if (!st.isFile() || st.size > MARK_FILE_MAX) continue
+          if (fs.readFileSync(f).includes(needle)) return { browser, dir: p.dir }
+        } catch { /* a file the browser is writing or removed: the next one */ }
+      }
+    }
+  }
+  return null
+}
+
 // ---------------------------------------------------------------- native messaging host manifests
 
 /** The manifest Chrome reads to start the helper: our ids only (the dev id only in a development run), no wildcard. */

@@ -42,6 +42,7 @@ function desktopPage(win: TestSocket, profiles: ChromeComputerProfile[], onConne
       done.add(ask.id)
       asks.push(ask)
       if (ask.op === 'list') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, profiles } })
+      else if (ask.op === 'find') win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, found: null } })
       else void onConnect(ask).then((outcome) => win.send({ type: 'chrome.computer.answer', answer: { id: ask.id, outcome } }))
     }
   }, 10)
@@ -104,6 +105,24 @@ describe('with the desktop app open', () => {
       expect(page.asks.filter((a) => a.op === 'connect').length).toBe(1)
       // a name not on this computer lists what is there
       expect(textOf(await call(c.token, 'connect_browser_profile', { profile: 'Nope' }))).toContain('Profiles there: "Home"')
+    } finally { page.stop(); win.close() }
+  })
+
+  test('a profile still to connect whose name a connected one has keeps its folder in the list (QA run 3, B-04)', async () => {
+    const win = await h.ws('alice', { windowId: 'win-desk-cc09', client: 'desktop', pane: 3 })
+    await win.next('hello')
+    const key = 'e'.repeat(32) + ':chrome/Default'
+    const l = await link('alice', 'Your Chrome')
+    h.ctx.db.query('UPDATE chrome_links SET app_profile = ? WHERE user_id = ?').run(key, 'alice')
+    void l
+    const page = desktopPage(win, [
+      { browser: 'chrome', dir: 'Default', name: 'Your Chrome', installed: true, key },
+      { browser: 'brave', dir: 'Default', name: 'Your Chrome', installed: true, key: 'e'.repeat(32) + ':brave/Default' },
+    ], async () => 'pair')
+    try {
+      const c = connect('alice', true, 'Claude Code')
+      const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; state: string; browser: string }[]
+      expect(list.map((p) => [p.name, p.state])).toEqual([['Your Chrome', 'connected'], ['Your Chrome (Default)', 'not connected']])
     } finally { page.stop(); win.close() }
   })
 

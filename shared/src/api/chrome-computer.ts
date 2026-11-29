@@ -3,7 +3,7 @@
 import { z } from 'zod'
 import { chromeProfileLabel } from '../chrome-native'
 export { appProfileKey } from '../chrome-native'
-import { ChromeAppProfile } from './chrome'
+import { ChromeAppProfile, ChromeMark } from './chrome'
 
 // ---------------- the person's computer, asked by the server (docs/decisions/20261129-mcp-connect-browser-profile.md) --
 // The person's own MCP app (connect_browser_profile) or their own chat's AI asks their open desktop app to list this
@@ -16,6 +16,8 @@ export const ChromeProfileDir = z.string().min(1).max(120).regex(/^[^\u0000-\u00
 export const ChromeComputerAsk = z.discriminatedUnion('op', [
   z.object({ id: z.string().min(1).max(100), op: z.literal('list') }),
   z.object({ id: z.string().min(1).max(100), op: z.literal('connect'), browser: ChromeComputerBrowser, dir: ChromeProfileDir }),
+  /** which profile of this computer holds the extension's one-time mark (docs/decisions/20261130-browser-relink-and-phone.md) */
+  z.object({ id: z.string().min(1).max(100), op: z.literal('find'), mark: ChromeMark }),
 ])
 export type ChromeComputerAsk = z.infer<typeof ChromeComputerAsk>
 export const ChromeComputerProfile = z.object({
@@ -38,6 +40,8 @@ export const ChromeComputerAnswer = z.object({
   profiles: z.array(ChromeComputerProfile).max(60).optional(),
   /** `connect` */
   outcome: ChromeComputerOutcome.optional(),
+  /** `find`: the profile (its key) that holds the mark, null when none here does; absent: this app cannot look */
+  found: ChromeAppProfile.nullable().optional(),
 })
 export type ChromeComputerAnswer = z.infer<typeof ChromeComputerAnswer>
 
