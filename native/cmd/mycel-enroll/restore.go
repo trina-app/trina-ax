@@ -352,10 +352,11 @@ func (e *Enroller) verifyRestore(r *enrollResponse, ot *oneTimeIdentity) (*verif
 	out, err := e.adminJS(args...)
 	res := &verifyResult{OK: err == nil, Files: files, Bytes: total}
 	var rep struct {
-		OK            *bool  `json:"ok"`
-		Files         *int64 `json:"files"`
-		Bytes         *int64 `json:"bytes"`
-		SchemaVersion *int64 `json:"schemaVersion"`
+		OK            *bool   `json:"ok"`
+		Files         *int64  `json:"files"`
+		Bytes         *int64  `json:"bytes"`
+		SchemaVersion *int64  `json:"schemaVersion"`
+		Problem       *string `json:"problem"`
 	}
 	if json.Unmarshal(bytes.TrimSpace(out), &rep) == nil {
 		if rep.OK != nil {
@@ -368,7 +369,14 @@ func (e *Enroller) verifyRestore(r *enrollResponse, ot *oneTimeIdentity) (*verif
 			res.Bytes = *rep.Bytes
 		}
 		res.SchemaVersion = rep.SchemaVersion
+		if rep.Problem != nil {
+			res.Problem = *rep.Problem
+		}
 	}
+	if !res.OK && res.Problem == "" && err != nil {
+		res.Problem = err.Error()
+	}
+	res.Problem = truncate(res.Problem, 500)
 	res.Seconds = e.Now().Sub(t0).Seconds()
 	if err != nil {
 		if f, ok := err.(*failure); ok && f.Code == "restore_unsupported" {
@@ -505,4 +513,13 @@ func backupLocalID(metaFile string) (string, error) {
 		return "", fmt.Errorf("bad backup id %q", m.ID)
 	}
 	return m.ID, nil
+}
+
+// truncate keeps at most n runes of s (the status file and the control plane keep a short text)
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }

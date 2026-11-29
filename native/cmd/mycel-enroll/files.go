@@ -23,6 +23,8 @@ type verifyResult struct {
 	Bytes         int64   `json:"bytes"`
 	SchemaVersion *int64  `json:"schemaVersion"`
 	Seconds       float64 `json:"seconds"`
+	// why the check failed (the server's text, or the error of the check run); empty when it passed
+	Problem string `json:"problem,omitempty"`
 }
 
 type statusFile struct {
