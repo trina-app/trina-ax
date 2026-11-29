@@ -65,7 +65,7 @@ export class TrinaEngine implements PanelEngine {
   sendError(e: unknown) { return e instanceof Refused && e.code === 'shared_chat_next' ? t('panelSharedWait') : null }
 
   private async connect(fresh: boolean): Promise<boolean> {
-    const got = await ask<PanelSignIn | { error: string }>({ type: 'panel.signIn', fresh }).catch(() => null)
+    const got = await ask<PanelSignIn | { error: string }>({ type: 'panel.signIn', refused: fresh ? this.signIn?.token ?? null : null }).catch(() => null)
     if (!got || 'error' in got) {
       this.signIn = null
       this.problem = got && 'error' in got ? (got.error === 'old_server' ? 'old_server' : got.error === 'unauthorized' || got.error === 'not_linked' ? 'unlinked' : 'offline') : 'offline'
@@ -114,7 +114,8 @@ export class TrinaEngine implements PanelEngine {
     sock.onclose = (ev) => {
       if (this.ws !== sock) return
       this.ws = null
-      if (ev.code === 4401) { void this.connect(true); return }
+      // a moment's random wait first: panels in several windows do not all ask at once
+      if (ev.code === 4401) { setTimeout(() => void this.connect(true), 200 + Math.random() * 800); return }
       this.wsTimer = setTimeout(() => this.openSocket(), this.wsBackoff)
       this.wsBackoff = Math.min(10_000, this.wsBackoff * 2)
     }

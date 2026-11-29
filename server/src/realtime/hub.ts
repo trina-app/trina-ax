@@ -376,6 +376,8 @@ export class Hub implements RealtimeHub {
     if (!f.success) { this.sendFrame(s, { type: 'error', code: 'validation', message: 'unknown or invalid frame' }); return }
     for (const l of this.seenListeners) try { l(s.userId, s.windowId) } catch { /* the listener's own problem */ }
     if (f.data.type === 'ping') { this.sendFrame(s, { type: 'pong', t: f.data.t }); return }
+    // a browser profile's side panel only listens (no typing, looking or presence of its own): docs/decisions/20261129-chrome-side-panel.md
+    if (s.panel) return
     if (f.data.type === 'browser.ack') this.ackBrowserCall(s.userId, f.data.callId)
     for (const h of this.frameHandlers) try { h({ userId: s.userId, windowId: s.windowId }, f.data) } catch (e) { this.ctx.log.error('client frame handler failed', { err: e }) }
   }

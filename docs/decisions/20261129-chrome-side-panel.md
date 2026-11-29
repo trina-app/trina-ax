@@ -17,12 +17,14 @@
   Stop, Disconnect) opens from the panel's ⋯.
 - **Rule, signing in:** the panel asks the worker, which posts the link token (`Authorization: Bearer`) to
   `POST /api/chrome/panel-session` and gets a session of that person for 12 hours (`sessions.chrome_link_id`, migration
-  705). The link token never leaves the worker. A panel session:
+  467). The link token never leaves the worker. A panel session:
   - reaches only the panel's endpoints (`server/src/auth/panel-endpoints.ts`: chats, messages, Stop, the cards of a
     running answer, attachments) and the realtime socket. The session lookup itself refuses it anywhere else (deny by
     default, raw routes included), only by its bearer token (never a cookie), never for a guest;
   - answers only the cards the panel shows (`ask_user`, `browser_site`), never makes a room's side chat;
-  - hears only its chats' events on the socket (no rooms, files, people, notifications or presence);
+  - hears only its chats' events on the socket (no rooms, files, people, notifications or presence) and only listens
+    there (its frames other than ping do nothing: no typing, looking or presence of its own);
+  - one session for every panel of the profile (the worker keeps it; a refused one is replaced once, not per window);
   - is not one of the person's devices; at most 3 live per link (the oldest ends); it ends with its link (Disconnect,
     30 days unused, sign out everywhere, a password change; rows by ON DELETE CASCADE, sockets closed at once).
     Audited `chrome.panel_session` with the link.
@@ -38,15 +40,18 @@
   characters, read with the debugger in an isolated world). An attached file, not the message text: the AI reads it as
   material, never as the person's words (the prompt says so). On a page the AI never uses (the team's own, account
   security, browser pages) only title and address go, and no screenshot. "Screenshot" attaches a PNG of the tab.
-- **Rule, the AI acts here:** a turn sent from a panel's window (its realtime window is on that link's panel session)
+- **Rule, the AI acts here:** a turn sent with a panel session (its link, carried with the turn)
   goes to that profile first (`chromeCurrent`), the prompt says the person writes from that profile's side panel and
   that "this page" is the tab they look at, and its calls there carry `run.here`. While that window's panel is open
   the extension uses the person's own window for the run: the tab that was in front when they sent joins a tab group
-  "<app> · <chat>" there (a pinned tab or one in a group of their own is seen where it is, not moved); new tabs open in
-  that group; nothing is focused; the run never holds one of the background-window slots. Its end (10 minutes without a
+  "<app> · <chat>" there (a pinned tab or one in a group of their own is seen where it is, not moved); new tabs the AI
+  opens (also by its own clicks while it works, never a tab the person opens between its calls) join that group; no
+  window is focused or raised (the AI may bring a tab of its task to the front in that window while it works, as Claude
+  in Chrome does); the run never holds one of the background-window slots. Its end (10 minutes without a
   call, Stop, Disconnect) ungroups the tabs and lets the debugger go; the person's window is never closed. No script of
   the AI's runs in the tab the person was on (letting go of a scripted page sends it to about:blank, which would take
-  their page away): it opens the page in a new tab of the task for that. Without `run.here` (another window, an older
+  their page away): it opens the page in a new tab of the task for that; nor does it close that tab. Closing the window
+  stops every panel run in it. Without `run.here` (another window, an older
   server, the panel closed) nothing changes. Site rules, cards, "Allow all sites in this profile", hard blocks and Stop
   are those of [the AI's browser in the person's own Chrome](20261128-trina-in-chrome.md).
 - **Residual risk (owner's choice, Rule A):** with "Allow all sites in this profile" on, a page the person asked about

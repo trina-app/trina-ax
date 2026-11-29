@@ -70,10 +70,10 @@ async function panel(linkToken: string): Promise<string> {
   expect(r.status).toBe(200)
   return ((await r.json()) as { token: string }).token
 }
-const as = (token: string, path: string, init: RequestInit & { window?: string } = {}) => {
+const as = (token: string, path: string, init: RequestInit & { win?: string } = {}) => {
   const headers = new Headers(init.headers)
   headers.set('authorization', `Bearer ${token}`)
-  if (init.window) headers.set(WINDOW_HEADER, init.window)
+  if (init.win) headers.set(WINDOW_HEADER, init.win)
   return fetch(`${h.url}${path}`, { ...init, headers })
 }
 const json = (body: unknown) => ({ headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -186,7 +186,7 @@ describe('a turn from the panel', () => {
     const t1 = serve(eWork), t2 = serve(eHome)
     try {
       const chat = ((await (await as(p, API.createChat.path, { method: 'POST', ...json({}) })).json()) as { id: string }).id
-      const r = await as(p, API.sendMessage.path.replace(':id', chat), { method: 'POST', window: win, ...json({ content: fakeLines({ tool: 'tabs_context', args: {} }), clientMessageId: cm(), attachmentIds: [] }) })
+      const r = await as(p, API.sendMessage.path.replace(':id', chat), { method: 'POST', win, ...json({ content: fakeLines({ tool: 'tabs_context', args: {} }), clientMessageId: cm(), attachmentIds: [] }) })
       expect(r.status).toBe(202)
       const started = (await r.json()) as { assistantMessage: { id: string }; turnId: string }
       await sock.until(() => sock.frames.find((f) => f.type === 'message.done' && f.data?.messageId === started.assistantMessage.id), 25_000)

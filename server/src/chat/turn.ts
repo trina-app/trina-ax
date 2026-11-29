@@ -146,7 +146,6 @@ import { connectionRoute } from '../credentials/access'
 import { isGuestUser } from '../credentials/guest-ai'
 import { linkSites, linksOf } from '../chrome/store'
 import { linkAllowsAll } from '../chrome/all-sites'
-import { panelLinkOfSession } from '../chrome/panel'
 import { APP_PROFILE_ID, sharedChatLabel, type ChromeProfile } from '../chrome/profiles'
 import { mayAttachChatFile, mayWriteChatVersion, resolvePlace } from '../files/places'
 import { chatPlaces } from './place-ctx'
@@ -249,6 +248,8 @@ export interface TurnSpec extends QueueTiming {
   userMessageId: string
   windowId: string | null
   clientKind: string | null
+  /** sent from a linked browser profile's side panel (its panel session's link, chrome/panel.ts) */
+  panelLink?: string | null
   engine: EngineId
   model: string | null
   /** the depth chosen for this turn (Effort; null or absent = not chosen: no flag) */
@@ -1030,7 +1031,9 @@ export class TurnExec {
     // only the person's own links (another member's turn never reaches them). In the desktop app the app's own browser
     // is one more profile ('app'): the AI picks per call, nothing global decides
     const chromeWanted = !this.restricted && !isGuestUser(rt.db, spec.userId)
-      && (spec.clientKind === 'schedule' || (!!spec.windowId && (spec.clientKind === 'web' || spec.clientKind === 'desktop')
+      // sent from the person's own linked profile's side panel (its session is that link's: chrome/panel.ts), also while
+      // the panel's socket is reconnecting
+      && (spec.clientKind === 'schedule' || !!spec.panelLink || (!!spec.windowId && (spec.clientKind === 'web' || spec.clientKind === 'desktop')
         // a live window of the person's own (an app's or a script's token posting a message has none): security review
         && rt.hub.isWindowOpen(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
@@ -1045,7 +1048,7 @@ export class TurnExec {
     this.appWindow = this.desktop ? spec.windowId! : null
     // sent from a profile's side panel (its window's session is that link's panel session, chrome/panel.ts): that
     // profile first, on the tab the person is on (docs/decisions/20261129-chrome-side-panel.md)
-    const panelLink = chromeWanted && spec.windowId ? panelLinkOfSession(rt.ctx, rt.hub.sessionOfWindow(spec.userId, spec.windowId)) : null
+    const panelLink = chromeWanted ? spec.panelLink ?? null : null
     const panelOnline = panelLink ? online.find((o) => o.linkId === panelLink) : undefined
     if (panelOnline && viaProfiles) { this.chromePanel = panelLink; this.chromeCurrent = panelLink }
     this.browserWindow = this.appWindow ?? (viaProfiles ? (panelOnline ?? online[0]!).windowId : null)

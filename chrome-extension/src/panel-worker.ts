@@ -30,15 +30,22 @@ export async function panelStatus(): Promise<PanelStatus> {
   return { linked: true, online: live.online, origin: l.origin, team: l.team?.name, user: l.user?.name, label: l.label, ...(l.locale ? { locale: l.locale } : {}) }
 }
 
-/** The panel's session (made with the link token; `fresh`: the last one was refused). Errors: 'not_linked', 'old_server'
- * (the team server has no panel yet), 'unauthorized' (the link ended), 'offline'. */
-export async function panelSignIn(fresh: boolean): Promise<PanelSignIn | { error: string }> {
+/** The panel's session, one for every panel of this profile (made with the link token). `refused`: the session token the
+ * server just refused: a new one is made only when the kept one is still that one (panels in several windows never take
+ * turns ending each other's). Errors: 'not_linked', 'old_server' (the team server has no panel yet), 'unauthorized' (the
+ * link ended), 'offline'. */
+export async function panelSignIn(refused: string | null): Promise<PanelSignIn | { error: string }> {
   const l = live.link ?? (await loadLink())
   if (!l) return { error: 'not_linked' }
-  if (!fresh) {
-    const got = (await chrome.storage.session.get(SESSION_KEY).catch(() => ({} as Record<string, unknown>)))[SESSION_KEY] as (PanelSignIn & { linkToken: string }) | undefined
-    if (got && got.origin === l.origin && got.linkToken === tokenTag(l.token) && Date.parse(got.expiresAt) - Date.now() > 10 * 60_000) return { origin: got.origin, token: got.token, expiresAt: got.expiresAt }
-  }
+  const got = (await chrome.storage.session.get(SESSION_KEY).catch(() => ({} as Record<string, unknown>)))[SESSION_KEY] as (PanelSignIn & { linkToken: string }) | undefined
+  if (got && got.origin === l.origin && got.linkToken === tokenTag(l.token) && got.token !== refused && Date.parse(got.expiresAt) - Date.now() > 10 * 60_000) return { origin: got.origin, token: got.token, expiresAt: got.expiresAt }
+  // one mint at a time for every panel of this worker
+  minting ??= mint(l).finally(() => { minting = null })
+  return minting
+}
+let minting: Promise<PanelSignIn | { error: string }> | null = null
+
+async function mint(l: NonNullable<typeof live.link>): Promise<PanelSignIn | { error: string }> {
   let r: Response
   try {
     r = await fetch(`${l.origin}${CHROME.chromePanelSession.path}`, { method: 'POST', headers: { authorization: `Bearer ${l.token}` }, credentials: 'omit', cache: 'no-store' })
@@ -133,7 +140,7 @@ export const PANEL_COMMAND = 'open-panel'
 export async function panelMessage(msg: { type?: string; [k: string]: unknown }): Promise<unknown> {
   switch (msg.type) {
     case 'panel.status': return panelStatus()
-    case 'panel.signIn': return panelSignIn(msg.fresh === true)
+    case 'panel.signIn': return panelSignIn(typeof msg.refused === 'string' ? msg.refused : null)
     case 'panel.page': return Number.isInteger(msg.windowId) ? pageContext(msg.windowId as number, msg.selection === true) : null
     case 'panel.capture': return Number.isInteger(msg.windowId) ? captureTab(msg.windowId as number) : null
     case 'panel.send': return typeof msg.chatId === 'string' && Number.isInteger(msg.windowId) ? notePanelSend(msg.chatId, msg.windowId as number) : null

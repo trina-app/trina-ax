@@ -60,8 +60,8 @@ Also out: voice, a phone, Firefox/Safari, regenerate/edit/branches in the panel 
 
 ## Steps
 
-1. Migration `705_b_chrome_panel_sessions.sql`: `sessions.chrome_link_id TEXT REFERENCES chrome_links(id) ON DELETE
-   CASCADE` + index. Number checked against dev (703) and the open history-search branch (704).
+1. Migration `467_b_chrome_panel_sessions.sql`: `sessions.chrome_link_id TEXT REFERENCES chrome_links(id) ON DELETE
+   CASCADE` + index. Number checked against dev (B range, 466 the highest).
 2. Server: `chrome/panel.ts` (mint, end with link, close sockets), `auth/panel-endpoints.ts`, enforceAuth + session
    middleware path fence, CORS for extension origins with bearer on those paths, `AuthInfo.session.panel`, devices list
    leaves panel rows out. Contract `chromePanelSession` in `shared/src/api/chrome.ts`; `BrowserCall.run.here`.
@@ -85,7 +85,7 @@ session; it mints a panel session limited to the panel's endpoints. Takes "a cha
   list, short-lived, ends with the link, audited; no files, settings, admin, people or rooms endpoints.
 - The person's own tab is driven (not a background window): only on a turn they sent from the panel; Stop and closing
   the debugging bar stop it; the tab is never closed by us.
-- Migration number vs the parallel history-search PR (704): this one takes 705.
+- Migration number: 467 (component B's range; 466 is the highest b on dev).
 - Extension and server versions: an older server has no panel-session endpoint (the panel says to update the team);
   an older extension ignores `run.here`.
 

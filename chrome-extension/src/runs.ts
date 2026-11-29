@@ -121,6 +121,10 @@ async function windowAlive(r: Run): Promise<boolean> {
   if (w) return true
   r.windowId = null
   r.groupId = null
+  // a panel run whose window (the person's) went: its next tab is in a background window of its own, as any run's
+  delete r.personal
+  delete r.personTabs
+  delete r.adopted
   return false
 }
 
@@ -385,11 +389,12 @@ export function installRunListeners() {
     void (async () => {
       await load()
       const byUs = closingByUs.delete(windowId)
-      const r = [...runs.values()].find((x) => x.windowId === windowId)
-      if (!r) return
-      runs.delete(r.id)
+      // every run in that window (several chats' panel runs share the person's window)
+      const gone = [...runs.values()].filter((x) => x.windowId === windowId)
+      if (!gone.length) return
+      for (const r of gone) runs.delete(r.id)
       await save()
-      if (!byUs) onUserClosed?.(r.id)
+      if (!byUs) for (const r of gone) onUserClosed?.(r.id)
     })()
   })
   chrome.tabGroups.onRemoved.addListener((g) => {
@@ -407,7 +412,10 @@ export function installRunListeners() {
       const opener = await chrome.tabs.get(tab.openerTabId!).catch(() => null)
       if (!opener || opener.groupId < 0 || tab.groupId === opener.groupId || tab.windowId !== opener.windowId) return
       await load()
-      if ([...runs.values()].some((r) => r.groupId === opener.groupId)) await chrome.tabs.group({ groupId: opener.groupId, tabIds: [tab.id!] }).catch(() => {})
+      const r = [...runs.values()].find((x) => x.groupId === opener.groupId)
+      // in the person's own window (a panel run) only while a call of the run works (what the AI's click opened), never a
+      // tab the person opens from their own page between calls
+      if (r && (!r.personal || busyRuns().has(r.id))) await chrome.tabs.group({ groupId: opener.groupId, tabIds: [tab.id!] }).catch(() => {})
     })()
   })
 }

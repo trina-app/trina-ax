@@ -213,6 +213,8 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
       }
       case 'tabs_close': {
         const id = (await resolveRunTab(ctx.run, ctx.turnId, call.input.tabId, true))!
+        // the tab the person was on when they asked from the side panel stays theirs
+        if (isPersonTab(ctx.run, id)) return err('Not closed: this is the tab the user is on (they asked from the side panel). Close only tabs this task opened.')
         await chrome.tabs.remove(id)
         return ok(`Closed tab ${aiTabId(id)}.`)
       }

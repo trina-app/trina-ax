@@ -1,6 +1,6 @@
 // Trina in Chrome's side panel (docs/decisions/20261129-chrome-side-panel.md). A linked browser profile's panel signs in
 // with its link, so nobody signs in again per profile: POST /api/chrome/panel-session with the link token makes a short
-// session of the person (sessions.chrome_link_id = the link, migration 705). That session reaches only the panel's
+// session of the person (sessions.chrome_link_id = the link, migration 467). That session reaches only the panel's
 // endpoints (auth/panel-endpoints.ts; http/route.ts enforceAuth, http/middleware.ts session), only by its bearer token,
 // is not one of the person's devices, and ends with its link: the rows by ON DELETE CASCADE, the realtime sockets open
 // on it here (endPanelSessions, called by chrome/links.ts whenever a link's connection is dropped).
@@ -46,12 +46,4 @@ export function endPanelSessions(ctx: AppContext, linkId: string): void {
   try { ids = (ctx.db.query('DELETE FROM sessions WHERE chrome_link_id = ? RETURNING id').all(linkId) as { id: string }[]).map((r) => r.id) } catch { ids = [] }
   for (const [sid, l] of [...seen]) if (l === linkId) ids.push(sid)
   for (const sid of new Set(ids)) { seen.delete(sid); try { ctx.services.realtime.disconnectSession?.(sid, 'revoked') } catch { /* closed already */ } }
-}
-
-/** The link of a panel session, or null (any other session, or none). */
-export function panelLinkOfSession(ctx: AppContext, sessionId: string | undefined): string | null {
-  if (!sessionId) return null
-  const known = seen.get(sessionId)
-  if (known) return known
-  try { return (ctx.db.query('SELECT chrome_link_id AS l FROM sessions WHERE id = ?').get(sessionId) as { l: string | null } | null)?.l ?? null } catch { return null }
 }
