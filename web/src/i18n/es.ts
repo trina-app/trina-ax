@@ -967,6 +967,7 @@ export const es: Record<MessageKey, string> = {
   'connect.team': "Equipo",
   "connect.key": "Clave de {name}",
   "connect.keyPage": "Abrir la página para obtener la clave",
+  "connect.keyHelp": "Cómo obtener la clave",
   "connect.useKey": "Conectar con una clave",
   "connect.saveAnyway": "Guardar de todos modos",
   "connect.saved": "Se guardó la clave de {name}. La IA la comprueba con una solicitud real.",

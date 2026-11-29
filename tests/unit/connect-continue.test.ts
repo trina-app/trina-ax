@@ -78,9 +78,8 @@ describe('the same answer goes on after a connect', () => {
     const r = await post('alice', t.turnId, { action: 'connect', requestId: card.requestId })
     expect(r.body).toMatchObject({ state: 'connected', status: 'connected' })
     const m = await doneOf(t.messageId)
-    // the connect result tells the AI the answer goes on (Claude: end this step)
-    expect(resultOf(m.content)).toMatchObject({ connected: true, name: 'Nota', next: CONNECTED_NEXT.step })
-    expect(resultOf(m.content).tools).toContain('search_tasks')
+    // what the AI wrote after the card (here the connect result, said) is not in the answer: the continuation wrote it
+    expect(m.content).not.toContain('"connected":true')
     // then the same answer went on: the server's note (not the person's question again), and the new tool worked
     const after = m.content.slice(m.content.indexOf('CONTINUED '))
     expect(after).toContain(CONTINUE_NOTE_START)
@@ -95,6 +94,89 @@ describe('the same answer goes on after a connect', () => {
     expect(h.ctx.db.query('SELECT status FROM turns WHERE id = ?').get(t.turnId)).toEqual({ status: 'done' })
     // the steps of both parts are on the one answer
     expect(m.steps.filter((s) => s.tool === 'my_nota__search_tasks').map((s) => s.status)).toEqual(['error', 'ok'])
+  })
+
+  test('words written after the card, before the new tools: out of the answer when the continuation answers (QA 2026-11-29)', async () => {
+    const url = `${svc.base}/mcp-open?c=stale`
+    // the AI ignores "end your reply here" and guesses the list could not be loaded; the continuation then reads it
+    const t = await send('alice', { say: 'Let me connect it. ' }, ...connect('Stale', url, [
+      { say: 'LISTED ' }, { echo: 'message' }, { tool: 'my_stale__search_tasks', args: { q: 'x' }, sayLength: true },
+    ], [{ say: 'STALE: I could not load the list in this answer, ask again next message.' }]))
+    const card = await cardOf(t.turnId)
+    expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId })).body.state).toBe('connected')
+    const m = await doneOf(t.messageId)
+    expect(m.content).not.toContain('STALE')
+    expect(m.content).not.toContain('"connected":true')
+    // the words before the card stay, the continuation's answer follows them
+    expect(m.content.startsWith('Let me connect it. ')).toBe(true)
+    expect(m.content).toContain('LISTED ')
+    expect(m.content).toMatch(/length=\d+/)
+    // the continuation is told those words were not shown, and to write again what the person still needs
+    expect(m.content).toContain('was not shown to the person: anything in it they still need')
+    expect(m.content).not.toContain('Do not repeat what you already wrote')
+    // saved as streamed: the stored answer is the same
+    expect((h.ctx.db.query('SELECT content FROM messages WHERE id = ?').get(t.messageId) as { content: string }).content).toBe(m.content)
+  })
+
+  test('a two-part request: what the person still needs from the words after the card is written again by the continuation', async () => {
+    const url = `${svc.base}/mcp-open?c=twopart`
+    // "connect it and summarise this file": the summary came after the card, before the step ended
+    const t = await send('alice', ...connect('Twopart', url, [
+      { echo: 'message' }, { say: ' | SUMMARY: the file lists three launches.' },
+    ], [{ say: 'SUMMARY: the file lists three launches.' }]))
+    const card = await cardOf(t.turnId)
+    expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId })).body.state).toBe('connected')
+    const m = await doneOf(t.messageId)
+    expect(m.content).toContain('write again in this answer, without mentioning an earlier try')
+    expect(m.content).not.toContain('Do not repeat what you already wrote')
+    // the summary is in the answer once: the continuation's, not the one set aside
+    expect(m.content.split('SUMMARY: the file lists three launches.').length - 1).toBe(1)
+    expect(m.content).toContain(' | SUMMARY')
+  })
+
+  test('Korean (narration on): a continuation that ends on its call answers with its own piece, never the stale words', async () => {
+    const url = `${svc.base}/mcp-open?c=kostale`
+    const chat = await h.api('bob').call(API.createChat, { body: {} })
+    // (no English why line on the card: an English sentence in the message would turn the narration rule off)
+    const ds = [{ say: '연결할게요. ' }, { tool: 'connect_service', args: { name: 'Kostale', kind: 'mcp', url, auth: 'none' }, sayResult: true },
+      { say: '프로젝트 목록을 불러오지 못했어요. 다음 메시지에서 다시 물어봐 주세요.' },
+      { afterContinue: [{ say: '프로젝트 목록을 바로 가져와서 보여 드릴게요' }, { tool: 'my_kostale__search_tasks', args: { q: 'x' } }] }]
+    const r = await h.api('bob').call(API.sendMessage, { params: { id: chat.id }, body: { content: `내 프로젝트 목록 보여줘\n${fake(...ds)}`, clientMessageId: cm(), attachmentIds: [] } })
+    const card = await cardOf(r.turnId)
+    expect((await post('bob', r.turnId, { action: 'connect', requestId: card.requestId })).body.state).toBe('connected')
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).not.toContain('불러오지 못했어요')
+    expect(JSON.stringify(m.steps.filter((x) => x.interim))).not.toContain('불러오지 못했어요')
+    expect(events(r.turnId).map((e) => [e.tool, e.ok])).toEqual([['connect_service', 1], ['my_kostale__search_tasks', 1]])
+  })
+
+  test('a continuation that fails or is stopped before it writes: the words after the card come back', async () => {
+    // an engine error in the continuation
+    const failed = await send('alice', ...connect('Failcont', `${svc.base}/mcp-open?c=failcont`, [{ fail: 'the engine broke' }], [{ say: 'KEPT-AFTER-CARD' }]))
+    const c1 = await cardOf(failed.turnId)
+    expect((await post('alice', failed.turnId, { action: 'connect', requestId: c1.requestId })).body.state).toBe('connected')
+    expect((await doneOf(failed.messageId)).content).toContain('KEPT-AFTER-CARD')
+    // Stop while the continuation runs and before it wrote anything
+    const stopped = await send('alice', ...connect('Stopcont', `${svc.base}/mcp-open?c=stopcont`, [{ sleep: 8000 }, { say: 'LATE' }], [{ say: 'KEPT-ON-STOP' }]))
+    const c2 = await cardOf(stopped.turnId)
+    expect((await post('alice', stopped.turnId, { action: 'connect', requestId: c2.requestId })).body.state).toBe('connected')
+    // the words were set aside (the live message was reset) when the continuation started
+    await waitFor(() => published.some((p) => p.ev.type === 'message.delta' && p.ev.data.messageId === stopped.messageId && p.ev.data.reset), { timeoutMs: 20_000, what: 'the set-aside reset' })
+    await h.api('alice').call(API.stop, { params: { id: stopped.chatId } })
+    const m = await doneOf(stopped.messageId)
+    expect(m.content).toContain('KEPT-ON-STOP')
+    expect(m.content).not.toContain('LATE')
+  })
+
+  test('a continuation that writes nothing: the words after the card come back, so the answer is never blank', async () => {
+    const url = `${svc.base}/mcp-open?c=quiet`
+    const t = await send('alice', ...connect('Quiet', url, []))
+    const card = await cardOf(t.turnId)
+    expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId })).body.state).toBe('connected')
+    const m = await doneOf(t.messageId)
+    // the connect result tells the AI the answer goes on (Claude: end this step)
+    expect(resultOf(m.content)).toMatchObject({ connected: true, name: 'Quiet', next: CONNECTED_NEXT.step })
+    expect(resultOf(m.content).tools).toContain('search_tasks')
   })
 
   test('"not now" on the card: no continuation, the answer ends as before', async () => {
@@ -188,13 +270,22 @@ describe('the same answer goes on after a connect', () => {
     const sealed = await sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), API_KEY, 'integration.secret')
     expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, sealed })).body.state).toBe('connected')
     const m = await doneOf(t.messageId)
-    expect(resultOf(m.content)).toMatchObject({ connected: true, next: CONNECTED_NEXT.step })
+    expect(m.content).not.toContain('"connected":true')
     const after = m.content.slice(m.content.indexOf('CONTINUED '))
     expect(after).toContain('"New API" is connected now')
     expect(after).toContain('api_request')
     // the turn context of a resumed turn goes first, with the connections as they are now
     expect(after).toContain('<turn_context>')
     expect(after).toContain('New API')
+  })
+
+  test('a key (HTTP API) connected, quiet continuation: the result tells the AI the answer goes on', async () => {
+    const t = await send('alice', { tool: 'connect_service', args: { name: 'Quiet API', kind: 'http', url: `${svc.base}/api/v1?quiet=1`, auth: 'bearer' }, sayResult: true }, { afterContinue: [] })
+    const card = await cardOf(t.turnId)
+    const sealed = await sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), API_KEY, 'integration.secret')
+    expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, sealed })).body.state).toBe('connected')
+    const m = await doneOf(t.messageId)
+    expect(resultOf(m.content)).toMatchObject({ connected: true, next: CONNECTED_NEXT.step })
   })
 
   test('Stop during the continuation: the answer ends stopped, nothing goes on after it', async () => {

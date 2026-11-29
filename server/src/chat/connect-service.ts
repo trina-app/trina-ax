@@ -225,7 +225,7 @@ export function noEntrance(url: string, browser: { any: boolean; app: boolean; c
     browser.app ? `in this app's own browser (profile app) ask them to sign in right there` : '',
     browser.chrome ? `in their linked Chrome ask them in one line to open ${site} in their own Chrome window and sign in (it shares the sign-in with the tabs you use)` : '',
   ].filter(Boolean).join('; ')
-  return `${head} Look for the connect address yourself in the person's browser, only on ${site}: open it with your browser tools. If it shows a sign-in page (only then; being signed in already is usual): ${signIn}, then wait until they say they did (a card with one choice, or their own reply). Never type into an email, password or code field. Then follow ${site}'s own menus (settings, integrations, API, developer, help) for an address for connecting AI tools or the page where a key is made, about 6 pages at most. Read and navigate only: never create a key, save a setting, invite anyone or pay. Never read, copy or say a key; an address that holds one (shown as [hidden key]) is never passed on: call connect_service with the address without it and auth bearer, so the person pastes the key on the card. Found: call connect_service with that address (and keyPage). Not found: say in one line what you looked at, then ${ask}`
+  return `${head} Look for the connect address yourself in the person's browser, only on ${site}: open it with your browser tools. If it shows a sign-in page (only then; being signed in already is usual): ${signIn}, then wait until they say they did (a card with one choice, or their own reply). Never type into an email, password or code field. Then follow ${site}'s own menus (settings, integrations, API, developer, help) for an address for connecting AI tools or the page where a key is made, about 6 pages at most. Read and navigate only: never create a key, save a setting, invite anyone or pay. Never read, copy or say a key; an address that holds one (shown as [hidden key]) is never passed on: call connect_service with the address without it and auth bearer, so the person pastes the key on the card. The page that shows the address is not the key page unless the key is made right there: follow its link to where keys are made. Found: call connect_service with that address, and keyPage (the page where the key is made, if you opened it) or else keyHelp (a help page about getting the key). Not found: say in one line what you looked at, then ${ask}`
 }
 
 /** Before the card, the one address the AI gave is asked how it connects (entrance.ts), never other paths. That address
@@ -263,7 +263,38 @@ export function keyPageFor(page: string | undefined, serviceUrl: string): string
   let path: string
   try { path = decodeURI(u.pathname) } catch { return null }
   if (!site || site !== siteOf(serviceUrl) || opaqueParts(`${u.hostname}${path}`).length) return null
+  // the mark where an address's key goes (a sealed address card): never a page to link
+  let full: string
+  try { full = decodeURIComponent(u.pathname) } catch { return null }
+  if (full.includes(ADDRESS_KEY_MARK)) return null
   return `${u.origin}${u.pathname}`
+}
+
+/** what a help or docs page goes by: a host's first label (docs.example.com) or a part of its path (/docs/…, /help/…) */
+const HELP_PARTS = new Set(['docs', 'doc', 'documentation', 'developers-docs', 'help', 'support', 'guide', 'guides', 'manual', 'kb', 'knowledge-base', 'faq', 'faqs', 'reference', 'api-reference', 'tutorials', 'articles', 'hc'])
+const helpLike = (u: URL) => HELP_PARTS.has(u.hostname.split('.')[0]!.toLowerCase()) || u.pathname.split('/').some((p) => HELP_PARTS.has(p.toLowerCase()))
+
+/** The card's key links from the AI's keyPage and keyHelp (each first kept only as keyPageFor keeps a page): the key
+ * page only where it is no help page, never the front page or the connect address itself; else a help page, which the
+ * card names as help. One field once meant both, so the card called a docs page or the page that showed the address
+ * "the page to get the key" (QA 2026-11-29). `dropped`: what the AI gave that the card does not show, and why. */
+export function keyLinksFor(given: { keyPage?: string; keyHelp?: string }, serviceUrl: string): { keyPage?: string; keyHelp?: string; dropped: string[] } {
+  const dropped: string[] = []
+  const service = (() => { try { const u = new URL(serviceUrl); return `${u.origin}${u.pathname}`.replace(/\/+$/, '') } catch { return '' } })()
+  /** the page kept, or why not */
+  const kept = (raw: string | undefined, field: string): URL | null => {
+    if (!raw) return null
+    const page = keyPageFor(raw, serviceUrl)
+    if (!page) { dropped.push(`The ${field} you gave (${oneLine(raw).slice(0, 200)}) was not shown: the card links only a plain https page on the service's own site, without a query.`); return null }
+    const u = new URL(page)
+    if (u.pathname === '/' || page.replace(/\/+$/, '') === service) { dropped.push(`The ${field} you gave (${page}) was not shown: it is the site's front page or the connect address, not a page about the key.`); return null }
+    return u
+  }
+  const key = kept(given.keyPage, 'keyPage'), help = kept(given.keyHelp, 'keyHelp')
+  if (key && !helpLike(key)) return { keyPage: key.href, dropped }
+  // a keyPage that is a help or docs page is shown as what it is
+  const h = help ?? key
+  return { ...(h ? { keyHelp: h.href } : {}), dropped }
 }
 
 /** The tool: early answers without a card, else the card and the wait for the person. */
@@ -508,10 +539,11 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   // input (the host for an address that is not a listed service's official one); a step takes one patch per call
   // (TurnExec.patchToolStep), so the card's own name (a template's or a reconnect's) goes with the outcome below
   // the key page the AI found, on a key card only, when it is on the service's own site (else the AI is told)
-  if (card.service && (card.service.auth === 'bearer' || card.service.auth === 'header') && a.data.keyPage) {
-    const page = keyPageFor(a.data.keyPage, card.service.url)
-    if (page) card = { ...card, keyPage: page }
-    else note = [note, `The keyPage you gave (${oneLine(a.data.keyPage).slice(0, 200)}) was not shown: the card links only a plain https page on the service's own site, without a query. You may name it in words after the card.`].filter(Boolean).join(' ')
+  if (card.service && (card.service.auth === 'bearer' || card.service.auth === 'header') && (a.data.keyPage || a.data.keyHelp)) {
+    const links = keyLinksFor({ keyPage: a.data.keyPage, keyHelp: a.data.keyHelp }, card.service.url)
+    card = { ...card, ...(links.keyPage ? { keyPage: links.keyPage } : {}), ...(links.keyHelp ? { keyHelp: links.keyHelp } : {}) }
+    if (a.data.keyPage && !links.keyPage && links.keyHelp) links.dropped.push(`The card links ${links.keyHelp} as help about getting the key, not as the page where the key is made.`)
+    if (links.dropped.length) note = [note, ...links.dropped, 'You may name the page in words after the card, as what it is.'].filter(Boolean).join(' ')
   }
   const shownLabel = stepLabel(CONNECT_TOOL, { name: card.name, target: card.target }, L, NO_BROWSER_TOOLS)
   // a scheduled run: nobody is there to finish a card (waitForPerson would answer at once)
@@ -578,7 +610,7 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   if (made && unconfirmedRow(made) && !made.local_app) return unconfirmedResult(exec, made, shownLabel)
   exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
   const switchToKey = o.success && o.data.outcome === 'skipped' && !!o.data.switchToKey
-  const reason = switchToKey ? `The service offers no sign-in for apps, and the person pressed "connect with a key" on the card: call connect_service again now with the same url and auth bearer (and keyPage if you found it). Do not suggest signing in.`
+  const reason = switchToKey ? `The service offers no sign-in for apps, and the person pressed "connect with a key" on the card: call connect_service again now with the same url and auth bearer (and keyPage or keyHelp if you found one). Do not suggest signing in.`
     : made ? `"${made.name}" ${kept.created ? 'was added but is not working yet' : 'is still not working'} (${stateOf(made)}); ${made.scope === 'team' ? `an admin can fix it in ${SCREEN.adminMcp(L)}` : `the person can fix it in ${SCREEN.connectors(L)}`}`
     : kept.changed ? 'the connection this card made was changed or removed in Settings › Connectors or Admin while the card was open, so the card connected nothing; ask the person whether to connect it again' : undefined
   const lastProblem = made?.last_error ? codeOnly(made.last_error) : kept.lastProblem

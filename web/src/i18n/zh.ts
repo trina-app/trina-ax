@@ -966,6 +966,7 @@ export const zh: Record<MessageKey, string> = {
   "connect.team": "团队",
   "connect.key": "{name} 密钥",
   "connect.keyPage": "打开获取密钥的页面",
+  "connect.keyHelp": "查看如何获取密钥",
   "connect.useKey": "用密钥连接",
   "connect.saveAnyway": "仍然保存",
   "connect.saved": "已保存{name}的密钥。AI 会用真实请求确认。",

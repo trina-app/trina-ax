@@ -80,8 +80,12 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const name = trust.kind === 'unlisted' || trust.kind === 'template' ? trust.display : r.name
   /** the listed service this card's name claims at an address that is not its own (lib/connectCard.ts notOfficialOf) */
   const notOff = notOfficialOf(r, trust)
-  /** the page where the person gets the key (the server kept it only on the service's own site): its host in bold */
-  const keyPage = (() => { try { const u = r.keyPage ? new URL(r.keyPage) : null; return u && u.protocol === 'https:' ? { href: u.href, host: u.host, path: u.pathname === '/' ? '' : u.pathname } : null } catch { return null } })()
+  /** the page where the person gets the key, else a help page about it (the server kept each only on the service's own
+   * site; the label says which, never "the key page" for a help page): its host in bold */
+  const keyPage = (() => {
+    const raw = r.keyPage ?? r.keyHelp
+    try { const u = raw ? new URL(raw) : null; return u && u.protocol === 'https:' ? { href: u.href, host: u.host, path: u.pathname === '/' ? '' : u.pathname, help: !r.keyPage } : null } catch { return null }
+  })()
   const phone = !!mobileApp()
   const secure = canSeal()
   const flow = signIn.state
@@ -342,7 +346,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
               <p className="mt-1.5 text-xs" data-testid="connect-key-page">
                 <a href={keyPage.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-start gap-1 text-accent-text hover:underline">
                   <ExternalLink size={12} className="mt-0.5 shrink-0" aria-hidden />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.keyPage')} · <strong className="font-semibold">{keyPage.host}</strong>{keyPage.path}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{t(keyPage.help ? 'connect.keyHelp' : 'connect.keyPage')} · <strong className="font-semibold">{keyPage.host}</strong>{keyPage.path}</span>
                 </a>
               </p>
             )}
