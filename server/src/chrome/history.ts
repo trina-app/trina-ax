@@ -188,8 +188,8 @@ export interface HistoryRun {
 }
 
 /** One search_browser_history call: which profiles, the searches, the words. */
-export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{ text: string; isError: boolean; summary: string; hits: HistoryHit[]; searched: string[] }> {
-  const fail = (text: string, why: string) => ({ text, isError: true, summary: `${HISTORY_TOOL} -> not run (${why})`, hits: [] as HistoryHit[], searched: [] as string[] })
+export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{ text: string; isError: boolean; summary: string; hits: HistoryHit[]; searched: string[]; unanswered: string[] }> {
+  const fail = (text: string, why: string) => ({ text, isError: true, summary: `${HISTORY_TOOL} -> not run (${why})`, hits: [] as HistoryHit[], searched: [] as string[], unanswered: [] as string[] })
   const a = HistoryInput.safeParse(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {})
   if (!a.success) return fail(`Invalid input: ${a.error.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, 'input')
   const range = historyRange(a.data, run.tz, run.now)
@@ -222,6 +222,8 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   const results: { label: string; r: ChromeHistoryResult }[] = []
   /** the profiles whose history was read (the permission is there now) */
   const searched: string[] = []
+  /** the profiles whose window nobody answered in time (not a no; the caller may hold the window a while) */
+  const unanswered: string[] = []
   // one profile at a time: at most one window that asks is in front of the person
   for (const p of usable) {
     // where the person said no: no window, only what Chrome already allows (they may have allowed it since)
@@ -237,9 +239,9 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     switch (r.outcome) {
       case 'ok': results.push({ label: p.label, r }); searched.push(p.linkId); break
       case 'needed':
-        if (saidNo) { notes.push(`The user did not allow history search in the profile "${p.label}" a moment ago. Do not ask again now; they can allow it the next time they ask.`); break }
+        if (saidNo) { notes.push(`History search is not allowed in the profile "${p.label}": the user said no or did not answer its window a moment ago. Do not ask again now; they can allow it the next time they ask.`); break }
         // the window was open and nobody answered it before the time ran out (an extension since 0.7.1 says so): not a no
-        if (ask) { notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }
+        if (ask) { unanswered.push(p.linkId); notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }
         notes.push(`History search is not allowed yet in the profile "${p.label}", and nobody can answer the browser's question during this run. Tell the user: ask for it once in a chat (the browser asks them there), and it works from then on.`); break
       case 'denied': run.denied?.add(p.linkId); notes.push(`The user did not allow history search in the profile "${p.label}". Do not call it again unless they ask; they can allow it the next time they ask.`); break
       case 'off': notes.push(`History search is off in the profile "${p.label}" (Settings › Browser).`); break
@@ -248,5 +250,5 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
   }
   const { text, hits } = historyText({ results, notes, range, query, tz: run.tz, teamHosts: run.teamHosts, max })
   const isError = !results.length
-  return { text: text || 'No profile could be searched.', isError, summary: `${HISTORY_TOOL} -> ${isError ? 'no search' : `${hits.length} found in ${results.length} profile${results.length === 1 ? '' : 's'}`}`, hits, searched }
+  return { text: text || 'No profile could be searched.', isError, summary: `${HISTORY_TOOL} -> ${isError ? 'no search' : `${hits.length} found in ${results.length} profile${results.length === 1 ? '' : 's'}`}`, hits, searched, unanswered }
 }

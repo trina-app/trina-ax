@@ -515,7 +515,7 @@ export function siteLabel(site: string): string {
 /** The address with its %-escapes decoded (as written when they do not decode as UTF-8), for finding random-looking
  * parts and for showing them: control and direction characters it decodes to are shown as U+FFFD (the card's question
  * has the address as written). */
-function decodedUrl(url: string): string {
+export function decodedUrl(url: string): string {
   let d: string
   try { d = decodeURIComponent(url) } catch { return url }
   return d.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '\ufffd')
@@ -1021,7 +1021,9 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   // decide. Its own site list opens it, or its site card asks for the site (the site, four answers), so the person never
   // gets this address card and then that site card for one page (QA A-21). An address that can carry data out (a mark,
   // a long query, an echo of what the AI sent) still shows here in full first
-  if (o.profile?.siteCard && !unattended && (why === 'unseen' || why === 'budget') && plain && plainBrowserAddress(rawUrl)) return 'profile'
+  // (the site card then shows this address in words under the site: chat/tools.ts askChromeSite). Never in a
+  // confidential chat, where every address the AI chose shows here
+  if (o.profile?.siteCard && !unattended && (why === 'unseen' || why === 'budget') && plain && plainBrowserAddress(rawUrl) && !(chatId && isConfidentialChat(db, chatId))) return 'profile'
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened
   if (unattended) {
     const b = budgetFor(true)

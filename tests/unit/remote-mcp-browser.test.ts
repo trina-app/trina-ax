@@ -180,7 +180,7 @@ describe('search_browser_history: a no that lifts (Chrome QA A-62)', () => {
     } finally { clearInterval(t); e.ws.close() }
   })
 
-  test('a window nobody answered in time is not a no: the app is told to have the person look at the browser, and the next call asks again', async () => {
+  test('a window nobody answered in time is not a no: the app is told to have the person look at the browser; its window waits a short while before it opens again', async () => {
     wipe('alice')
     const c = connect('alice', true)
     const w = await link('alice', 'Quiet')
@@ -196,8 +196,9 @@ describe('search_browser_history: a no that lifts (Chrome QA A-62)', () => {
     }, 20)
     try {
       expect(textOf(await call(c.token, 'search_browser_history', { query: 'x' }))).toContain('did not answer the window')
+      // soon after: no window (the person may be away), but Chrome is still asked quietly
       await call(c.token, 'search_browser_history', { query: 'x' })
-      expect(asks).toEqual([true, true])
+      expect(asks).toEqual([true, false])
     } finally { clearInterval(t); e.ws.close() }
   })
 })

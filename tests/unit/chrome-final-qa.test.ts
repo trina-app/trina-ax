@@ -18,7 +18,6 @@ let permitted = false
 let nextWin = 500
 const removedWin: ((id: number) => void)[] = []
 const attention: number[] = []
-const tabUrls = new Map<number, string>()
 ;(globalThis as unknown as { chrome: unknown }).chrome = {
   storage: { local: area, session: area },
   permissions: { contains: async () => permitted, remove: async () => true },
@@ -28,7 +27,7 @@ const tabUrls = new Map<number, string>()
     remove: async () => {},
     onRemoved: { addListener: (f: (id: number) => void) => { removedWin.push(f) } },
   },
-  tabs: { get: async (id: number) => { const url = tabUrls.get(id); if (!url) throw new Error('no tab'); return { id, url } }, onCreated: noop, onRemoved: noop, onUpdated: noop },
+  tabs: { onCreated: noop, onRemoved: noop, onUpdated: noop },
   history: { search: async () => [{ url: 'https://quote.example.com/', title: 'Quote', lastVisitTime: Date.now() - 1000, visitCount: 1 }], getVisits: async () => [] },
   runtime: { id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.0.0' }) },
   i18n: { getMessage: (k: string) => k, getUILanguage: () => 'en' },
@@ -39,11 +38,13 @@ let history: typeof import('../../chrome-extension/src/history')
 let calls: typeof import('../../chrome-extension/src/calls')
 let state: typeof import('../../chrome-extension/src/state')
 let panelWorker: typeof import('../../chrome-extension/src/panel-worker')
+let sitesMod: typeof import('../../chrome-extension/src/sites')
 beforeAll(async () => {
   history = await import('../../chrome-extension/src/history')
   calls = await import('../../chrome-extension/src/calls')
   state = await import('../../chrome-extension/src/state')
   panelWorker = await import('../../chrome-extension/src/panel-worker')
+  sitesMod = await import('../../chrome-extension/src/sites')
 })
 
 /** one search the server sent, with `ms` until its deadline; its answer */
@@ -103,15 +104,19 @@ describe('the side panel', () => {
     expect(stepLine({ tool: 'navigate', label: '페이지 열기 · https://example.org/' }, 'ko')).toBe('페이지 열기 · https://example.org/')
   })
 
-  test('the page the person is on counts as allowed in their own tab; never an office, bank or team address (A-42)', async () => {
+  test('the page the person asked about counts as allowed, that host exactly; never an office, bank or team address (A-42)', async () => {
     state.live.link = { origin: 'https://acme.test', token: 't', linkId: 'l', user: { name: 'A', username: 'a' }, team: { name: 'Acme' }, teamHosts: ['acme.test'] }
-    tabUrls.set(7, 'https://www.example.org/docs?x=1')
-    expect(await calls.pageSite(7)).toEqual(['example.org'])
+    expect(calls.panelPageSite('https://www.example.org/docs?x=1')).toEqual(['example.org'])
     expect(calls.panelPageSite('http://192.168.0.10/admin')).toEqual([])
     expect(calls.panelPageSite('https://www.kbstar.com/')).toEqual([])
     expect(calls.panelPageSite('https://acme.test/chat')).toEqual([])
     expect(calls.panelPageSite('chrome://settings')).toEqual([])
-    expect(await calls.pageSite(999)).toEqual([])
+    expect(calls.panelPageSite(undefined)).toEqual([])
+    // exact: www.google.com allows google.com and www.google.com, never mail.google.com or accounts.google.com
+    const rules = { sites: [], exact: calls.panelPageSite('https://www.google.com/search?q=a') }
+    expect(sitesMod.allowed('google.com', rules)).toBe(true)
+    expect(sitesMod.allowed('mail.google.com', rules)).toBe(false)
+    expect(sitesMod.allowed('accounts.google.com', rules)).toBe(false)
   })
 })
 

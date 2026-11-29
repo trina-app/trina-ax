@@ -60,6 +60,9 @@ export const BROWSER_TOOL_NAMES = new Set<string>([...MCP_BROWSER_TOOLS, LIST_PR
 export const MCP_HISTORY_WAIT = { ask: 50_000, quiet: 15_000 }
 /** after the person's no in a profile, an MCP app's search there does not ask again for this long */
 export const HISTORY_DENIED_MS = 10 * 60_000
+/** ...and after a window nobody answered in time (not a no: shorter, but an app that keeps calling while the person is
+ * away does not open it again and again) */
+export const HISTORY_UNANSWERED_MS = 2 * 60_000
 
 /** browser calls a person may have running at once (all their apps), and per minute */
 export const IN_FLIGHT_PER_PERSON = 8
@@ -298,6 +301,10 @@ export class RemoteBrowser {
     }, args)
     // a profile whose history was read: the person allowed it (here, in a chat or in Chrome), so no earlier no holds there
     for (const linkId of r.searched) this.historyDenied.delete(`${userId}\0${linkId}`)
+    for (const linkId of r.unanswered) {
+      if (this.historyDenied.size >= SESSIONS_MAX) this.historyDenied.delete(this.historyDenied.keys().next().value!)
+      this.historyDenied.set(`${userId}\0${linkId}`, t + HISTORY_UNANSWERED_MS)
+    }
     for (const linkId of denied) if (!before.has(linkId)) {
       if (this.historyDenied.size >= SESSIONS_MAX) this.historyDenied.delete(this.historyDenied.keys().next().value!)
       this.historyDenied.set(`${userId}\0${linkId}`, t + HISTORY_DENIED_MS)

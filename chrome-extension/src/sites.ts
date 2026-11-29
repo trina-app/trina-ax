@@ -12,6 +12,8 @@ export interface SiteRules {
   sites?: readonly string[]
   office?: readonly string[]
   anySite?: boolean
+  /** hosts allowed exactly (not their subdomains): the page the person asked about from the side panel */
+  exact?: readonly string[]
 }
 
 export type SiteVerdict =
@@ -142,6 +144,7 @@ export function office(host: string): boolean {
 export function allowed(host: string, rules: SiteRules): boolean {
   if (office(host)) return anyMatch(rules.office, host)
   if (anyMatch(rules.sites, host)) return true
+  if (rules.exact?.includes(host)) return true
   return Boolean(rules.anySite) && !sensitive(host)
 }
 

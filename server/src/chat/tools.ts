@@ -63,7 +63,7 @@ import { pickProfile as pickChromeProfile } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
-import { allowChatSite, allowSiteFromDevice, chatSites, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
+import { allowChatSite, allowSiteFromDevice, chatSites, decodedUrl, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
 import { ToolError } from '../policy/errors'
 import { callKey } from './schedule-cover'
 import { visionText } from '../files/vision-text'
@@ -2030,6 +2030,9 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // (and the sites the person allowed on a card in this chat: url-gate ①f, one answer per site)
       const sites = new Set<string>(profile ? [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? []), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })] : [...personSites(rt.db, spec.chatId, spec.userId, person), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })])
       const officeHosts = new Set<string>()
+      /** host -> the plain address this call opens there that the profile's own site card decides (url-gate
+       * 'profile'): the card shows it in words under the site, so the person sees the whole address on the one card */
+      const shownOnCard = new Map<string, string>()
       const gate = async (href: string): Promise<string | null> => {
         try {
           const hadSite = profile ? new Set(personSites(rt.db, spec.chatId, spec.userId, person)) : null
@@ -2041,6 +2044,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
             const site = siteOf(href)
             if (site && !hadSite.has(site) && personSites(rt.db, spec.chatId, spec.userId, person).includes(site) && !coversTeam(rt.ctx, site) && addLinkSite(rt.db, profile.linkId, site)) profile.sites.push(site)
           }
+          if (how === 'profile') { try { shownOnCard.set(new URL(href).hostname.toLowerCase().replace(/^www\./, ''), href) } catch { /* a bad address was refused above */ } }
           // an address "Allow all websites" opened is named in the audit line (plan §3)
           if (how === 'all') allSites = true
           if (!profile && (how === 'site' || how === 'all')) { const site = siteOf(href); if (site) sites.add(site) }
@@ -2117,7 +2121,9 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         : undefined
       // each run its own window in the profile, named after the chat (the extension never mixes two runs' tabs)
       // a turn from this profile's side panel works on the person's own tab there (run.here; chrome/panel.ts)
-      const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const } : {}) } : null
+      // ...and the page the person asked about there counts as allowed (exactly that host), unless the profile is limited
+      // to its own list (Settings › Browser: the person's own limit holds)
+      const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const, ...(profile.onlyListed ? {} : { pageSite: true as const }) } : {}) } : null
       const call: BrowserCall = async (tool, a) => {
         // a batch ran its steps before the one that needed the site: once the person allows it, it goes on from that step
         // in this same call (realtime/browser-batch.ts), never again from the start
@@ -2136,7 +2142,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           // what a Chrome says it was allowed is never kept (its Always is the server's card, per profile)
           if (!profile) keepDeviceAlways(exec, person, r.always)
           if (!profile || !r.needSite || asked >= CHROME_SITE_ASKS) return tool === 'file_upload' ? oldAppResult(r) : out(r)
-          const no = await askChromeSite(exec, person, profile, r.needSite, sites, officeHosts)
+          const no = await askChromeSite(exec, person, profile, r.needSite, sites, officeHosts, shownOnCard.get(r.needSite.host.toLowerCase().replace(/^www\./, '')))
           if (no) return out({ ...r, error: no })
           if (resume) {
             const next = resume.next(cur, r)
@@ -2191,11 +2197,12 @@ const CHROME_SITE_ASKS = 3
  * the office card and its grant (browser_site_grants). null: allowed (added to `sites` / `office` for the call and the
  * rest of the answer); else what the AI is told.
  */
-async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnExec['chromeProfiles'][number], need: NonNullable<BrowserResult['needSite']>, sites: Set<string>, office: Set<string>): Promise<string | null> {
+async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnExec['chromeProfiles'][number], need: NonNullable<BrowserResult['needSite']>, sites: Set<string>, office: Set<string>, address?: string): Promise<string | null> {
   const { rt, spec } = exec
   const host = need.host.toLowerCase().replace(/^www\./, '')
   const keep = teamAllowsAlways(rt.db) && !confidentialChat(rt.db, spec.chatId)
-  const url = `https://${host}/`
+  // the address the call opens, in words, when no address card showed it (url-gate 'profile'); else the site
+  const url = address ? decodedUrl(address).slice(0, 2000) : `https://${host}/`
   const where = `the user's browser profile "${profile.label}"`
   // limited to its own list: nothing else is asked there
   if (profile.onlyListed && !need.office) return `Not opened: ${where} is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in Settings › Browser.`

@@ -147,7 +147,7 @@ async function runOnce(call: BrowserCall): Promise<BrowserResult> {
     callId: call.callId, turnId: call.turnId, run, abort: new AbortController(), cancelled: false, notes: [], tabs: new Set(),
     // the sites this profile may use (the server's list), and every public site when the person chose "Allow all sites
     // in this profile" (anySite: banking, payment and crypto still need their own Allow; hard blocks always apply)
-    rules: { sites: [...(call.sites ?? []), ...(here ? await pageSite(here.tabId) : [])], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}) },
+    rules: { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}), ...(here && call.run.pageSite ? { exact: panelPageSite(here.url) } : {}) },
   }
   running.set(call.callId, ctx)
   live.stoppedAt = 0
@@ -172,14 +172,9 @@ async function runOnce(call: BrowserCall): Promise<BrowserResult> {
   }
 }
 
-/** The site of the page the person is on and asked about from this profile's side panel: their own tab, which they opened
- * and asked about, needs no site card (the panel already sent the page with the question). Never an office address, a
- * banking or payment site (those always ask) or a hard-blocked page (checkUrl still refuses it). */
-export async function pageSite(tabId: number): Promise<string[]> {
-  const tab = await chrome.tabs.get(tabId).catch(() => null)
-  return panelPageSite(tab?.url)
-}
-
+/** The page the person asked about from this profile's side panel (its address when they sent): that host exactly
+ * needs no site card (they opened it and asked about it; the panel already sent the page with the question). Never an
+ * office address, a banking or payment site (those always ask), a team or hard-blocked page, or another subdomain. */
 export function panelPageSite(url: string | undefined): string[] {
   if (!url || !/^https?:/i.test(url)) return []
   let u: URL

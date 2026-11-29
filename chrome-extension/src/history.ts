@@ -30,8 +30,8 @@ export const hasHistory = () => chrome.permissions.contains({ permissions: ['his
 
 /** the ask windows open now: search id -> its answer; one window at a time (a second search waits for the same answer) */
 /** the window's answer: yes, no (its No, or closed), or none before the time ran out (not a no: the person may not have
- * seen it) */
-type AskAnswer = 'yes' | 'no' | 'none'
+ * seen it), or the window could not open */
+type AskAnswer = 'yes' | 'no' | 'none' | 'fail'
 interface Asking { windowId: number | undefined; answer: Promise<AskAnswer>; resolve(a: AskAnswer): void; ids: Set<string> }
 let asking: Asking | null = null
 
@@ -67,12 +67,12 @@ async function askPermission(id: string, untilMs: number): Promise<AskAnswer> {
       // icon or taskbar button calls for them
       if (w.id !== undefined) await chrome.windows.update(w.id, { focused: true, drawAttention: true }).catch(() => {})
     } catch {
-      me.resolve('none')
+      me.resolve('fail')
     }
   } else a.ids.add(id)
   const got = await a.answer
   if (await hasHistory()) return 'yes'
-  return got === 'none' ? 'none' : 'no'
+  return got === 'no' ? 'no' : got
 }
 
 /** One search the server sent: the answer goes back on the same socket, once. */
@@ -87,6 +87,7 @@ export async function searchHistory(f: ChromeHistorySearch, teamHosts: readonly 
       const got = await askPermission(f.id, f.deadline - clockOffset - 1500)
       // no answer in time is not a no: 'needed' (the server says to look at the browser), never a no that holds
       if (got === 'none') return done({ outcome: 'needed' })
+      if (got === 'fail') return done({ outcome: 'failed' })
       if (got === 'no') return done({ outcome: 'denied' })
     }
     const max = Math.min(CHROME_HISTORY_MAX, Math.max(1, f.max))

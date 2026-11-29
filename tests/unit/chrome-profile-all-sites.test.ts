@@ -194,6 +194,8 @@ describe('the address card and Settings', () => {
       const req = card.data.request as { kind: string; requestId: string; site?: string; allSites?: boolean }
       expect(req.kind).toBe('browser_site')
       expect(req).toMatchObject({ site: 'example.dev', allSites: true })
+      // the whole address, in words, is on that one card (a path can carry data: the person sees it)
+      expect((req as { url?: string }).url).toBe('https://guide.example.dev/wiki/서울')
       await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all' } })
       await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
       expect(win.frames.filter((f) => f.type === 'turn.request' && f.data.turnId === r.turnId).length).toBe(1)
