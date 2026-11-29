@@ -20,7 +20,7 @@
 // account. A member's google_app card has no `teamOffer`: only their own Connect, on the app's page (QA TC-8034). A team
 // connection the person may use is "connected", no card.
 import { z } from 'zod'
-import { addressHasSecret, CATALOG_AUTH, CATALOG_KIND, officialService, posesAsListed, teamAppOf, sameListedService, ConnectServiceInput, hasSecret, stepLabel, trustedServiceName, uuidv7, type CatalogService } from '@mycel/shared'
+import { ADDRESS_KEY_MARK, addressHasSecret, CATALOG_AUTH, splitAddressKeys, CATALOG_KIND, officialService, posesAsListed, teamAppOf, sameListedService, ConnectServiceInput, hasSecret, stepLabel, trustedServiceName, uuidv7, type CatalogService } from '@mycel/shared'
 import { GoogleAppId, IntegrationInput, type Integration, type IntegrationAccess, type IntegrationPatch, type Locale, type TurnConnectBody, type TurnConnectResult, type TurnRequest } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { AuthInfo } from '../services'
@@ -225,6 +225,16 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   for (const [field, v] of [['name', a.data.name], ['notes', a.data.notes], ['why', a.data.why]] as const) {
     if (v && hiddenText(v)) return early(`No card: the ${field} contains invisible or direction-changing characters (zero-width, bidi, tag or private-use characters, or variation selectors). The ${field} must be plain, visible text: call connect_service again without them.`, 'hidden text')
   }
+  // an address that carries the service's key (a query value or a path token), or the AI's address with the key written
+  // as the mark: the card shows it with the mark and the person pastes the full address into a sealed field, like a key;
+  // the key is never stored, shown or sent to the AI (docs/decisions/20261129-key-in-address-sealed.md)
+  let addressKey = false
+  if (a.data.url && !a.data.connection && !a.data.template) {
+    const split = splitAddressKeys(a.data.url)
+    if (split === 'host' || split === 'fragment') return early('No card: this address holds a key in its domain name or after "#", which cannot be kept safe. Look in the service\'s docs for an address that takes the key separately (as a header or a key field).', 'key in host')
+    if (split) { a.data.url = split.url; addressKey = true }
+    else { try { addressKey = decodeURIComponent(a.data.url).includes(ADDRESS_KEY_MARK) } catch { /* not an address: the checks below say so */ } }
+  }
   // the fields are shown on the card and saved with the connection: a key in one of them would end up there. The
   // address gets the stricter check (a known key prefix, a key-named query value): MCP addresses often carry a
   // generated instance id, which is no key.
@@ -371,7 +381,7 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
         const notes = input.data.kind === 'http' ? cleanNotes(input.data.notes) : null
         card = {
           kind: 'connect_service', requestId: uuidv7(), target: 'service', name: oneLine(input.data.name), scope,
-          service: { kind: input.data.kind, url: address, host: new URL(address).host, auth: input.data.auth, authHeader }, ...(why ? { why } : {}), ...(notes ? { notes } : {}),
+          service: { kind: input.data.kind, url: address, host: new URL(address).host, auth: input.data.auth, authHeader }, ...(why ? { why } : {}), ...(notes ? { notes } : {}), ...(addressKey ? { addressKey: true as const } : {}),
           ...(claimed ? { notOfficial: { name: claimed.name, url: claimed.url } } : {}), expiresAt: expiresAt(),
         }
       }
@@ -529,9 +539,10 @@ const stateOfView = (v: Integration, requestId: string, exec: TurnExec, oauth: b
 async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Extract<TurnConnectBody, { action: 'connect' }>, card: Card, kept: ConnectCard, L: Locale): Promise<TurnConnectResult> {
   const s = card.service
   if (card.target !== 'service' || !s) return fail('validation', undefined, { fields: { 'body.action': 'Google Drive is connected with its own sign-in, then done' } })
-  const keyed = s.auth === 'bearer' || s.auth === 'header'
-  if (keyed && !body.sealed) return fail('validation', tr('connectNeedsKey', L), { fields: { 'body.sealed': 'the key, sealed for integration.secret' } })
-  if (!keyed && body.sealed) return fail('validation', undefined, { fields: { 'body.sealed': 'this service takes no key' } })
+  // an address that carries the key: the sealed field holds the service's full address (not a key)
+  const keyed = !card.addressKey && (s.auth === 'bearer' || s.auth === 'header')
+  if ((keyed || card.addressKey) && !body.sealed) return fail('validation', tr('connectNeedsKey', L), { fields: { 'body.sealed': 'the key, sealed for integration.secret' } })
+  if (!keyed && !card.addressKey && body.sealed) return fail('validation', undefined, { fields: { 'body.sealed': 'this service takes no key' } })
   if (card.scope === 'personal' && body.access) return fail('validation', undefined, { fields: { 'body.access': 'only for a team connection' } })
   // what is saved is what the card showed (the tool refused hidden characters; checked again where it is saved)
   if ([card.name, card.notes, card.why].some((v) => v && hiddenText(v))) return fail('validation', tr('connectHidden', L))
@@ -541,6 +552,15 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
   const secret = keyed ? (await unsealOrFail(credentialsOf(ctx), body.sealed!, 'integration.secret', L)).trim() : undefined
   if (keyed && !secret) return fail('validation', tr('connectNeedsKey', L), { fields: { 'body.sealed': 'empty' } })
   if (secret && secret.length > KEY_MAX) return fail('validation', tr('connectKeyTooLong', L, { n: String(KEY_MAX) }), { fields: { 'body.sealed': `longer than ${KEY_MAX} characters` } })
+  // the full address: the same address as the card's apart from its key parts, else refused (nothing saved)
+  let fullUrl: string | undefined
+  if (card.addressKey) {
+    const full = (await unsealOrFail(credentialsOf(ctx), body.sealed!, 'integration.secret', L)).trim()
+    let split: ReturnType<typeof splitAddressKeys> = null
+    try { split = splitAddressKeys(normUrl(full)) } catch { split = null }
+    if (!split || typeof split !== 'object' || split.url !== s.url) return { state: 'retry', lastError: tr('connectAddressMismatch', L) }
+    fullUrl = full
+  }
   const svc = integrationsOf(ctx)
   // and again as it is now, after opening the key: nothing waits between this and the store's write
   const mine = current(ctx, card, kept, L)
@@ -571,7 +591,7 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
     }
   } else {
     v = await svc.create(viewer, {
-      kind: s.kind, name: card.name, url: s.url, auth: s.auth, authHeader: s.authHeader, notes: card.notes ?? null, writePolicy: 'ask',
+      kind: s.kind, name: card.name, url: fullUrl ?? s.url, auth: s.auth, authHeader: s.authHeader, notes: card.notes ?? null, writePolicy: 'ask',
       ...(secret !== undefined ? { secret } : {}), ...(access ? { access } : {}),
     // made by the AI's card: when the rules find no service icon, the AI may look for one (integrations/connections/icon.ts)
     }, card.scope, L, undefined, 'ai')

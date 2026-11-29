@@ -311,7 +311,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
         {kase === 'key' && (
           <div>
             <label className="block">
-              <span className="mb-1.5 block text-label font-medium text-ink">{t('connect.key', { name })}</span>
+              <span className="mb-1.5 block text-label font-medium text-ink">{t(r.addressKey ? 'connect.addressKey' : 'connect.key', { name })}</span>
               <input
                 className={inputCls}
                 type="password"
@@ -328,7 +328,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
             </label>
             <p id={`${id}-where`} className="mt-1.5 flex items-start gap-1.5 text-xs text-muted" data-testid="connect-where">
               <Lock size={12} className="mt-0.5 shrink-0" aria-hidden />
-              <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.keyWhere', { host })}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{t(r.addressKey ? 'connect.addressKeyWhere' : 'connect.keyWhere', { host })}</span>
             </p>
             {!secure && (
               <p className="mt-1.5 text-xs text-warn" data-testid="connect-https-only">

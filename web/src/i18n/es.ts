@@ -966,6 +966,8 @@ export const es: Record<MessageKey, string> = {
   "scheduled.reason.members_only": "En pausa: ahora solo los miembros del proyecto pueden usarlo. Añádase al proyecto en Proyectos y volverá a ejecutarse.",
   'connect.team': "Equipo",
   'connect.key': "Clave de API de {name}",
+  'connect.addressKey': "Dirección completa de {name} (con su clave)",
+  'connect.addressKeyWhere': "Pegue la dirección del servicio tal cual. La clave que lleva se guarda protegida y solo se envía a {host}. La IA nunca la ve.",
   'connect.keyWhere': "Solo se envía a {host}. La IA nunca la ve.",
   'connect.signIn': "Iniciar sesión en {name}",
   'connect.signInWhere': "Al iniciar sesión se abre una página de inicio de sesión en una ventana nueva. Compruebe que es el servicio que espera. La IA nunca ve su contraseña.",

@@ -275,6 +275,49 @@ export function keyInAddress(raw: string): boolean {
   return false
 }
 
+/** What stands for a key in a connection's address once the key is sealed (docs/decisions/20261129-key-in-address-sealed.md) */
+export const ADDRESS_KEY_MARK = '••••'
+/** A query value named like a key with a secret-looking value, or anything a known key pattern matches */
+const queryKey = (name: string, value: string) => ((secretLabel(name) || name.toLowerCase() === 'key') && secretValue(value)) || hasLikelySecret(value)
+/**
+ * A connection's address split into what may be shown and the key parts in it, in order: path segments that look like
+ * a key (keyPart, or a known key pattern), then query values named like a key (or matching one). `host`: a host label
+ * looks like a key (it reaches name servers before any request, so it cannot be sealed); `fragment`: a key after "#".
+ * null: no key part. fillAddressKeys puts them back.
+ */
+export function splitAddressKeys(raw: string): { url: string; keys: string[] } | 'host' | 'fragment' | null {
+  let u: URL
+  try { u = new URL(raw.trim()) } catch { return null }
+  const decoded = (part: string): string | null => { try { return decodeURIComponent(part) } catch { return null } }
+  for (const label of subLabels(u.hostname)) { const d = decoded(label); if (d && keyPart(d)) return 'host' }
+  if ([...new URLSearchParams(u.hash.replace(/^#/, ''))].some(([n, v]) => queryKey(n, v))) return 'fragment'
+  const keys: string[] = []
+  const segs = u.pathname.split('/').map((seg) => {
+    const d = seg ? decoded(seg) : null
+    if (d && d !== ADDRESS_KEY_MARK && (keyPart(d) || hasLikelySecret(d))) { keys.push(d); return encodeURIComponent(ADDRESS_KEY_MARK) }
+    return seg
+  })
+  const params = [...u.searchParams].map(([n, v]) => {
+    if (v !== ADDRESS_KEY_MARK && queryKey(n, v)) { keys.push(v); return [n, ADDRESS_KEY_MARK] as [string, string] }
+    return [n, v] as [string, string]
+  })
+  if (!keys.length) return null
+  u.pathname = segs.join('/')
+  u.search = params.length ? new URLSearchParams(params).toString() : ''
+  return { url: u.href, keys }
+}
+/** The address with its sealed key parts put back, in splitAddressKeys' order (path segments, then query values). An
+ * address with more marks than keys keeps the extra marks. */
+export function fillAddressKeys(masked: string, keys: readonly string[]): string {
+  const u = new URL(masked)
+  let i = 0
+  const mark = encodeURIComponent(ADDRESS_KEY_MARK)
+  u.pathname = u.pathname.split('/').map((seg) => (seg === mark && i < keys.length ? encodeURIComponent(keys[i++]!) : seg)).join('/')
+  const params = [...u.searchParams].map(([n, v]) => [n, v === ADDRESS_KEY_MARK && i < keys.length ? keys[i++]! : v] as [string, string])
+  if (params.length) u.search = new URLSearchParams(params).toString()
+  return u.href
+}
+
 export function hasLikelySecret(text: string): boolean {
   return findLikelySecrets(text).length > 0
 }

@@ -21,14 +21,14 @@ import { NetError, serviceRequest, TIMEOUT_MS, type NetOptions, type NetResponse
 import { codeParts, refusalCode, refusalOf, refusalReason, refusesToken } from './refusal'
 import { authorizationUrl, CALLBACK_PATH, canonicalResource, chooseClient, discover, documentOrigins, GrantError, issuerMatches, loopbackClient, loopbackPortOk, loopbackRedirect, manualServer, MAX_SCOPE_CHARS, needsHttpsAddress, NoSignInFound, ownClient, revoke, tokenRequest, type OAuthClient, type OAuthSecret, type OAuthServer, type OAuthTokens, type OwnClient } from './oauth'
 import {
-  accessOf, activeUser, clientAad, clientInfo, connectionAad, disabledTools, flowAad, getRow, isAdmin, MAX_DISABLED_TOOLS, mayUse, offByTeam, requestSignedIn, savedTools, SecretBox, secretHere, selectRows, setAccess, StoreError, templateClientAad, templateCovers, toolListsOf, usable, view,
+  accessOf, activeUser, addressAad, clientAad, clientInfo, connectionAad, disabledTools, flowAad, getRow, isAdmin, MAX_DISABLED_TOOLS, mayUse, offByTeam, requestSignedIn, savedTools, SecretBox, secretHere, selectRows, setAccess, StoreError, templateClientAad, templateCovers, toolListsOf, usable, view,
   microsoftAccountIn, type ClientInfo, type FlowRow, type MicrosoftAccount, type Row, type Viewer,
 } from './store'
 import { rebindAccount, sharedBind } from './tool-allow'
 import { say, type Reason, type TextKey } from './text'
 import { NOTIFICATION_RETENTION_MS, notifyConnectionReconnect, notifyTemplateLeft, notifyTemplateReconnect } from '../../notifications/service'
 import { refreshGoogleApp } from '../google-apps/tokens'
-import { officialService, serverAppAt, teamAppAt, type ServerApp } from '@mycel/shared'
+import { fillAddressKeys, officialService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
 import { CLAIM_MS, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from '../google-drive/app-return'
 import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, revokeGitHubToken } from '../github/app'
 import { MICROSOFT_SCOPE, microsoftAppOf, microsoftAppView, microsoftAuthorizeUrl, microsoftTokenUrl } from '../microsoft/app'
@@ -250,6 +250,8 @@ export class Integrations {
         else this.ctx.services.realtime.publishEach(() => INTEGRATIONS_CHANGED)
       } catch (err) { this.ctx.log.warn('connections notice failed', { err }) }
     }
+    // addresses saved with a key inside before migration 369: sealed once (idempotent; nothing to do afterwards)
+    try { this.sealSavedAddressKeys() } catch (err) { this.ctx.log.warn('address keys not sealed', { err: errorForLog(err) }) }
   }
   /** look for the service icons of these connections that have none yet (icon.ts; in the background, one at a time) */
   private lookForIcons(rows: Row[], locale: Locale) {
@@ -328,7 +330,9 @@ export class Integrations {
     const id = newId()
     if (input.secret !== undefined && input.auth !== 'bearer' && input.auth !== 'header') fieldError(L, 'secret', 'keyNeedsKeyAuth')
     if (input.secret !== undefined && /[\r\n\0]/.test(input.secret)) fieldError(L, 'secret', 'keyLineBreak')
-    const url = normUrl(input.url)
+    // a key inside the address is sealed like any other key; the address keeps a mark where it was
+    const split = this.splitAddress(normUrl(input.url), L)
+    const url = split.url
     if (obviouslyPrivate(url)) fieldError(L, 'url', 'private_address')
     const owner = scope === 'personal' ? viewer.id : null
     const slug = this.freeSlug(scope, owner, input.slug ?? null, input.name, input.kind, L)
@@ -346,17 +350,18 @@ export class Integrations {
       const sealed = this.sealFor(row, { type: 'key', key: input.secret } satisfies KeySecret, L)
       row.secret_enc = sealed.enc; row.key_version = sealed.keyVersion; row.last_error = null
     }
+    if (split.keys) { const sealed = this.sealAddress(row, split.keys, L); row.url_secret_enc = sealed.enc; row.url_key_version = sealed.keyVersion }
     let replaced: string[] = []
     this.db.transaction(() => {
       // every check passed: a waiting one may go to make room for this one, in the write's transaction (a write that
       // fails removes nothing)
       if (personal && input.auth === 'oauth') replaced = this.makeRoom(viewer.id, L)
       this.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, auth_header, secret_enc, key_version, account, notes,
-        write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, template_id, oauth_client, oauth_client_enc, oauth_client_key_version)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?,?,?,?,?,?)`)
+        write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, template_id, oauth_client, oauth_client_enc, oauth_client_key_version, url_secret_enc, url_key_version)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',?,?,?,?,?,?,?,?,?,?,?)`)
         .run(row.id, row.scope, row.owner_user_id, row.created_by, row.kind, row.name, row.slug, row.url, row.auth, row.auth_header, row.secret_enc, row.key_version,
           row.account, row.notes, row.write_policy, row.status, row.last_error, row.tools_updated_at, row.last_used_at, row.version, row.created_at, row.updated_at, row.template_id ?? null,
-          row.oauth_client ?? null, row.oauth_client_enc ?? null, row.oauth_client_key_version ?? 1)
+          row.oauth_client ?? null, row.oauth_client_enc ?? null, row.oauth_client_key_version ?? 1, row.url_secret_enc ?? null, row.url_key_version ?? 1)
       if (scope === 'team') setAccess(this.db, id, input.access ?? { everyone: false, groups: [], users: [] })
     })()
     for (const r of replaced) this.forget(r)
@@ -392,8 +397,12 @@ export class Integrations {
     // keepAlwaysAllow); a form that keeps it as it is still saves, and "ask" or "never" turns it back
     if (patch.writePolicy === 'allow' && row.scope === 'personal' && row.write_policy !== 'allow') fieldError(L, 'writePolicy', 'allowTeamOnly')
     if (patch.writePolicy !== undefined && patch.writePolicy !== row.write_policy) { next.write_policy = patch.writePolicy; changed.push('writePolicy') }
-    if (patch.url !== undefined && normUrl(patch.url) !== row.url) {
-      next.url = normUrl(patch.url)
+    // an address that comes back as shown (its key parts as marks) is the same address; a new one is split again
+    const newSplit = patch.url !== undefined && normUrl(patch.url) !== row.url ? this.splitAddress(normUrl(patch.url), L) : null
+    if (newSplit && newSplit.url !== row.url) {
+      next.url = newSplit.url
+      if (newSplit.keys) { const sealed = this.sealAddress(row, newSplit.keys, L); next.url_secret_enc = sealed.enc; next.url_key_version = sealed.keyVersion }
+      else { next.url_secret_enc = null; next.url_key_version = 1 }
       if (obviouslyPrivate(next.url)) fieldError(L, 'url', 'private_address')
       changed.push('url')
     }
@@ -438,10 +447,10 @@ export class Integrations {
     this.db.transaction(() => {
       // the oldest waiting one makes room in the write's transaction: a write that fails (conflict) removes nothing
       if (startsWaiting) replaced = this.makeRoom(row.owner_user_id!, L)
-      const r = this.db.query(`UPDATE integrations SET name=?, notes=?, write_policy=?, url=?, auth=?, auth_header=?, secret_enc=?, key_version=?, account=?,
+      const r = this.db.query(`UPDATE integrations SET name=?, notes=?, write_policy=?, url=?, url_secret_enc=?, url_key_version=?, auth=?, auth_header=?, secret_enc=?, key_version=?, account=?,
         tools_json=CASE WHEN ? THEN '[]' ELSE tools_json END, tools_dropped=CASE WHEN ? THEN 0 ELSE tools_dropped END, instructions=CASE WHEN ? THEN NULL ELSE instructions END, tools_updated_at=?, status=?, last_error=?, oauth_client=?, oauth_client_enc=?, oauth_client_key_version=?,
         version=version+1, updated_at=? WHERE id=? AND version=?`)
-        .run(next.name, next.notes, next.write_policy, next.url, next.auth, next.auth_header, next.secret_enc, next.key_version, next.account, moved ? 1 : 0, moved ? 1 : 0, moved ? 1 : 0,
+        .run(next.name, next.notes, next.write_policy, next.url, next.url_secret_enc ?? null, next.url_key_version ?? 1, next.auth, next.auth_header, next.secret_enc, next.key_version, next.account, moved ? 1 : 0, moved ? 1 : 0, moved ? 1 : 0,
           next.tools_updated_at, next.status, next.last_error, next.oauth_client ?? null, next.oauth_client_enc ?? null, next.oauth_client_key_version ?? 1, now, id, row.version)
       if (!r.changes) fail('conflict')
       if (patch.access) setAccess(this.db, id, patch.access)
@@ -893,6 +902,46 @@ export class Integrations {
   }
 
   // ---------------- secrets ----------------
+  /** A saved address split into what may be shown and its sealed key parts (shared splitAddressKeys); a key in a host
+   * label or after "#" is refused (it cannot be sealed: a host name reaches name servers before any request). */
+  private splitAddress(url: string, L: Locale): { url: string; keys: string[] | null } {
+    const s = splitAddressKeys(url)
+    if (s === 'host' || s === 'fragment') return fieldError(L, 'url', 'addressKeyHost')
+    return s ? { url: s.url, keys: s.keys } : { url, keys: null }
+  }
+  private sealAddress(row: Pick<Row, 'id' | 'scope' | 'owner_user_id'>, keys: string[], L: Locale) {
+    try { return this.box.seal(addressAad(row), { keys }) } catch { return fail('unavailable', say('key_unsafe', L)) }
+  }
+  /** The key parts of a connection's address, or [] (none, or unreadable: the marks stay and the service refuses) */
+  private addressKeys(row: Row): string[] {
+    if (!row.url_secret_enc) return []
+    try { return this.box.open<{ keys: string[] }>(addressAad(row), row.url_secret_enc, row.url_key_version ?? 1).keys ?? [] } catch { return [] }
+  }
+  /** The address a request goes to: the saved one with its sealed key parts put back, in memory only, on the way out.
+   * `url`: the saved address, or one made from it (an HTTP API's base and a path). */
+  realUrl(row: Row, url = row.url): string {
+    if (!row.url_secret_enc) return url
+    const keys = this.addressKeys(row)
+    if (!keys.length) return url
+    if (url === row.url) return fillAddressKeys(row.url, keys)
+    const base = row.url.replace(/[?#].*$/, '')
+    return url.startsWith(base) ? fillAddressKeys(row.url, keys).replace(/[?#].*$/, '') + url.slice(base.length) : url
+  }
+  /** Addresses saved before keys in them were sealed (migration 369): split and sealed once, by id in the log only */
+  sealSavedAddressKeys(): number {
+    let n = 0
+    for (const row of this.db.query(`${selectRows(this.db)} WHERE url_secret_enc IS NULL AND local_app IS NULL AND google_app IS NULL`).all() as Row[]) {
+      const s = splitAddressKeys(row.url)
+      if (!s || typeof s !== 'object') continue
+      try {
+        const sealed = this.box.seal(addressAad(row), { keys: s.keys })
+        this.db.query('UPDATE integrations SET url = ?, url_secret_enc = ?, url_key_version = ? WHERE id = ? AND url_secret_enc IS NULL').run(s.url, sealed.enc, sealed.keyVersion, row.id)
+        n++
+      } catch (e) { this.ctx.log.warn('an address key could not be sealed', { id: row.id, err: errorForLog(e) }) }
+    }
+    if (n) this.ctx.log.info('address keys sealed', { count: n })
+    return n
+  }
   private sealFor(row: Pick<Row, 'id' | 'scope' | 'owner_user_id'>, value: Secret, L: Locale) {
     try { return this.box.seal(connectionAad(row), value) } catch { return fail('unavailable', say('key_unsafe', L)) }
   }
@@ -979,6 +1028,8 @@ export class Integrations {
       if (!s) { unreadable = true; continue }
       for (const v of s.type === 'key' ? [s.key] : [s.tokens.accessToken, s.tokens.refreshToken, s.client.clientSecret]) if (v) seen.add(v)
     }
+    // the key parts of its address too (a service may repeat the address it was called at)
+    for (const k of this.addressKeys(getRow(this.db, row.id) ?? row)) seen.add(k)
     const all = [...seen].slice(-RECENT_SECRETS)
     if (all.length) this.recent.set(row.id, all)
     return unreadable && !partial ? null : all
@@ -1186,12 +1237,12 @@ export class Integrations {
     this.dropClient(row.id)
     const fresh = serverAppAt(row.url) === 'microsoft'
       // Microsoft 365: its MCP server is in this process (microsoft/mcp-server.ts); only Graph is reached, with the token
-      ? new McpClient(row.url, (deadline) => this.authHeaders(row, deadline), this.net, () => this.hider([row]), (_url, r) => answerMicrosoftMcp(r, { net: this.net, extract: this.extractText }))
+      ? new McpClient(this.realUrl(row), (deadline) => this.authHeaders(row, deadline), this.net, () => this.hider([row]), (_url, r) => answerMicrosoftMcp(r, { net: this.net, extract: this.extractText }))
       : library
       ? new McpClient(library, (deadline) => this.authHeaders(row, deadline), this.net, () => this.hider([row]), (url, r) => libraryRequest(library, url, r).catch((e) => {
         throw e instanceof LibraryDown ? new CallError(downMessage(APP_NAMES[row.google_app!]), 'service down') : e
       }))
-      : new McpClient(row.url, (deadline) => this.authHeaders(row, deadline), this.net, () => this.hider([row]))
+      : new McpClient(this.realUrl(row), (deadline) => this.authHeaders(row, deadline), this.net, () => this.hider([row]))
     this.clients.set(key, fresh)
     return fresh
   }
@@ -1307,6 +1358,7 @@ export class Integrations {
    * server's (withMcp), and a refused request did nothing. */
   private async send(row: Row, url: string, r: { method: string; headers: [string, string][]; body?: Buffer | null; signal?: AbortSignal }) {
     const auth = await this.authHeaders(row)
+    url = this.realUrl(row, url)
     const first = await serviceRequest(url, { ...r, headers: [...r.headers, ...auth] }, this.net)
     if (!refusesToken(first) || row.auth !== 'oauth' || r.signal?.aborted) return first
     // the token this request sent: another call may have refreshed it meanwhile, then that one is used as it is
@@ -1393,11 +1445,11 @@ export class Integrations {
       } else {
         // the server's 401 names its metadata (WWW-Authenticate); without one the well-known addresses are tried
         let header = ''
-        const bare = new McpClient(row.url, async () => [], this.net)
+        const bare = new McpClient(this.realUrl(row), async () => [], this.net)
         let open = false
         try { await bare.start(); open = true } catch (e) { if (e instanceof McpError && e.code === 'unauthorized') header = e.detail }
         let found: Awaited<ReturnType<typeof discover>>
-        try { found = await discover(row.url, this.net, header) } catch (e) {
+        try { found = await discover(this.realUrl(row), this.net, header) } catch (e) {
           // no sign-in at all (no metadata answered anywhere, and nothing was down: NoSignInFound), and the server let
           // us in and lists its tools without one (a public server such as DeepWiki, QA TC-4771): it is a connection
           // with no sign-in, as if chosen under Advanced. Only one never signed in, without its own app and not from a

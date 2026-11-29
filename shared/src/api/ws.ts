@@ -299,6 +299,9 @@ export const ConnectServiceRequest = z.object({
   /** an HTTP API's usage notes as the AI wrote them: saved with the connection exactly as here and given to the AI in
    * later chats (api_request's description), so the card shows them before the person connects */
   notes: z.string().optional(),
+  /** the service's address carries its key (shown here with the mark): the person pastes the full address into the
+   * sealed field instead of a key; older servers omit it */
+  addressKey: z.literal(true).optional(),
   /** when the card closes by itself (the AI then continues without it) */
   expiresAt: z.string().optional(),
 })

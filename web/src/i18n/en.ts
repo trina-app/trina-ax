@@ -985,6 +985,8 @@ export const en: Record<MessageKey, string> = {
   "scheduled.reason.members_only": "Paused: only the project's members can use it now. Add yourself to the project in Projects and it starts again.",
   'connect.team': "Team",
   'connect.key': "{name} API key",
+  'connect.addressKey': "{name} full address (with its key)",
+  'connect.addressKeyWhere': "Paste the address from the service as it is. The key in it is locked away and sent only to {host}. The AI never sees it.",
   'connect.keyWhere': "Goes only to {host}. The AI never sees it.",
   'connect.signIn': "Sign in to {name}",
   'connect.signInWhere': "Signing in opens a sign-in page in a new window. Check that it is the service you expect. The AI never sees your password.",
