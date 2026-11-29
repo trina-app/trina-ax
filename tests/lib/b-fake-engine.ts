@@ -541,8 +541,9 @@ async function runAgents(agents: any[], lateAgentLine = 0, alongside: any[] = []
 let directives = ownWords(message).split('\n').filter((l) => l.startsWith('@fake ')).map((l) => JSON.parse(l.slice(6)))
 // the server's note that continues an answer after a connect (chat/turn.ts continueAfterConnect): the person's message
 // in the session carries what this run does, {"afterContinue": [...]} (the n-th continuation runs the n-th such
-// directive). Ignored on any other run.
-if (!directives.length && resumed && message.includes('\n[The connect card is finished')) {
+// directive; none: it writes nothing). Ignored on any other run.
+const continuing = !directives.length && resumed && message.includes('\n[The connect card is finished')
+if (continuing) {
   const asked = [...history].reverse().find((h) => h.role === 'user' && !h.text.includes('\n[The connect card is finished'))
   const notes = history.slice(history.lastIndexOf(asked!) + 1).filter((h) => h.role === 'user').length
   const plan = (asked?.text ?? '').split('\n').filter((l) => l.startsWith('@fake ')).map((l) => { try { return JSON.parse(l.slice(6)) } catch { return {} } }).filter((d) => d.afterContinue)
@@ -552,7 +553,8 @@ if (!directives.length && resumed && message.includes('\n[The connect card is fi
 const fullMarker = path.join(process.cwd(), '.context-full-once')
 const fullAt = directives.findIndex((d) => d.contextFullOnce)
 if (fullAt >= 0 && fs.existsSync(fullMarker)) directives = directives.slice(fullAt + 1)
-if (!directives.length) await say('echo: ' + (message.split('\n')[0] ?? ''))
+// a continuation without its own directives writes nothing (the answer keeps what came before it)
+if (!directives.length && !continuing) await say('echo: ' + (message.split('\n')[0] ?? ''))
 for (const d of directives) {
   cliAuthText = d.cliAuthText === true
   if (stopped) break

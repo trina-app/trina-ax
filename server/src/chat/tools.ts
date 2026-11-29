@@ -63,7 +63,7 @@ import { pickProfile as pickChromeProfile } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
-import { allowChatSite, allowSiteFromDevice, chatSites, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
+import { allowChatSite, allowSiteFromDevice, chatSites, decodedUrl, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
 import { ToolError } from '../policy/errors'
 import { callKey } from './schedule-cover'
 import { visionText } from '../files/vision-text'
@@ -159,7 +159,7 @@ export const B_TOOL_DESCRIPTIONS = {
   forget: 'Forget one memory by its id (the ids are shown in the memories block of your instructions).',
   ask_user: 'Ask the user a question on a card, only when a clear request cannot just be done with sensible defaults (see the rule on acting first). When more than one thing is unclear (which file, and to whom or where), ask about all of them in this one question (options for the likeliest pairs, and allowText for the rest) rather than guessing the rest. Offer options when you can; allowText also shows a text box on the card. The user can always answer in their own words from the message box instead. In a chat the user watches the card waits as long as they need (minutes or days) and the call returns {"asked": true} at once: end your answer right after it; their answer comes as their next message in this chat (or {"skipped": true} for a skipped question), and you go on from there. Elsewhere (a scheduled run, a question from Slack) it waits for the answer and returns {"answer": ...} with an option value or the user\'s own text (a list of them when multiple), or {"skipped": true} when nobody answers in time.',
   todo_write: 'Keep a to-do list for this answer: the user sees it as a checklist under your answer that updates in place. Use it for work of 3 or more steps, or when the user gives several things to do: write the list before you start, mark an item in_progress just before you work on it (one at a time) and completed as soon as it is done, and add items you find on the way. Each call replaces the whole list. content: the task in the imperative ("Read the March invoices"); activeForm: the same while under way ("Reading the March invoices"). Skip it for a single or quick task, or a plain question.',
-  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http; for a key, also the service\'s own key page (keyPage). The user then pastes their key into the card or signs in there. The key never reaches you: never ask for it in the chat. Returns {"connected": true, "name", "status", "tools"} once it works, or {"skipped": true} when the user does not finish the card (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why (a field to fix, a connection that already exists, or what is not allowed). The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
+  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http; for a key, also the service\'s own page where the key is made (keyPage), or else a help page about getting it (keyHelp). The user then pastes their key into the card or signs in there. The key never reaches you: never ask for it in the chat. Returns {"connected": true, "name", "status", "tools"} once it works, or {"skipped": true} when the user does not finish the card (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why (a field to fix, a connection that already exists, or what is not allowed). The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
   set_title: 'Name this new chat: a short title in the user\'s language that says what the person wants (2-60 characters). Call it once, early in your answer. Never put keys, tokens, passwords, personal data or quotes of the message in it.',
   skill: 'Load one of the user\'s skills (a saved team or personal workflow) by its name as listed under Team skills in your instructions, and get its full steps. Call it when a request matches a skill, before you follow it; then follow the steps and say which skill you used. A folder skill\'s other files are read with read, relative to the folder the result names.',
   find_skills: 'Search the skills the user can use by words (their names, descriptions and folders), best first, at most 10; with no word in common it lists the skills the user uses most. Use it when no skill in your instructions\' list clearly fits but the request looks like a saved workflow (the list may be cut). Then load the one that fits with skill.',
@@ -2034,17 +2034,21 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // (and the sites the person allowed on a card in this chat: url-gate ①f, one answer per site)
       const sites = new Set<string>(profile ? [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? []), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })] : [...personSites(rt.db, spec.chatId, spec.userId, person), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })])
       const officeHosts = new Set<string>()
+      /** host -> the plain address this call opens there that the profile's own site card decides (url-gate
+       * 'profile'): the card shows it in words under the site, so the person sees the whole address on the one card */
+      const shownOnCard = new Map<string, string>()
       const gate = async (href: string): Promise<string | null> => {
         try {
           const hadSite = profile ? new Set(personSites(rt.db, spec.chatId, spec.userId, person)) : null
           const p = profile
-          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card') } } : {}) })
+          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), siteCard: !p.onlyListed && !p.app } } : {}) })
           // "Always allow this site" pressed on the address card now, for a call in a profile: kept for that profile too
           // (one answer, not a second card for the same site there; a profile limited to its list changes only in Settings)
           if (profile && !profile.onlyListed && hadSite && how === 'confirmed') {
             const site = siteOf(href)
             if (site && !hadSite.has(site) && personSites(rt.db, spec.chatId, spec.userId, person).includes(site) && !coversTeam(rt.ctx, site) && addLinkSite(rt.db, profile.linkId, site)) profile.sites.push(site)
           }
+          if (how === 'profile') { try { shownOnCard.set(new URL(href).hostname.toLowerCase().replace(/^www\./, ''), href) } catch { /* a bad address was refused above */ } }
           // an address "Allow all websites" opened is named in the audit line (plan §3)
           if (how === 'all') allSites = true
           if (!profile && (how === 'site' || how === 'all')) { const site = siteOf(href); if (site) sites.add(site) }
@@ -2121,7 +2125,9 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         : undefined
       // each run its own window in the profile, named after the chat (the extension never mixes two runs' tabs)
       // a turn from this profile's side panel works on the person's own tab there (run.here; chrome/panel.ts)
-      const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const } : {}) } : null
+      // ...and the page the person asked about there counts as allowed (exactly that host), unless the profile is limited
+      // to its own list (Settings › Browser: the person's own limit holds)
+      const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const, ...(profile.onlyListed ? {} : { pageSite: true as const }) } : {}) } : null
       const call: BrowserCall = async (tool, a) => {
         // a batch ran its steps before the one that needed the site: once the person allows it, it goes on from that step
         // in this same call (realtime/browser-batch.ts), never again from the start
@@ -2140,7 +2146,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           // what a Chrome says it was allowed is never kept (its Always is the server's card, per profile)
           if (!profile) keepDeviceAlways(exec, person, r.always)
           if (!profile || !r.needSite || asked >= CHROME_SITE_ASKS) return tool === 'file_upload' ? oldAppResult(r) : out(r)
-          const no = await askChromeSite(exec, person, profile, r.needSite, sites, officeHosts)
+          const no = await askChromeSite(exec, person, profile, r.needSite, sites, officeHosts, shownOnCard.get(r.needSite.host.toLowerCase().replace(/^www\./, '')))
           if (no) return out({ ...r, error: no })
           if (resume) {
             const next = resume.next(cur, r)
@@ -2195,11 +2201,12 @@ const CHROME_SITE_ASKS = 3
  * the office card and its grant (browser_site_grants). null: allowed (added to `sites` / `office` for the call and the
  * rest of the answer); else what the AI is told.
  */
-async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnExec['chromeProfiles'][number], need: NonNullable<BrowserResult['needSite']>, sites: Set<string>, office: Set<string>): Promise<string | null> {
+async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnExec['chromeProfiles'][number], need: NonNullable<BrowserResult['needSite']>, sites: Set<string>, office: Set<string>, address?: string): Promise<string | null> {
   const { rt, spec } = exec
   const host = need.host.toLowerCase().replace(/^www\./, '')
   const keep = teamAllowsAlways(rt.db) && !confidentialChat(rt.db, spec.chatId)
-  const url = `https://${host}/`
+  // the address the call opens, in words, when no address card showed it (url-gate 'profile'); else the site
+  const url = address ? decodedUrl(address).slice(0, 2000) : `https://${host}/`
   const where = `the user's browser profile "${profile.label}"`
   // limited to its own list: nothing else is asked there
   if (profile.onlyListed && !need.office) return `Not opened: ${where} is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in Settings › Browser.`

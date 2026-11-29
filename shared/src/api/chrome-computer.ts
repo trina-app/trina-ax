@@ -44,7 +44,7 @@ export const CHROME_BROWSER_NAMES = { chrome: 'Chrome', edge: 'Edge', brave: 'Br
  * the app named it). Settings › Browser and the server's connect_browser_profile use it alike. */
 export function linkOfProfile<L extends { label: string; email: string | null; browser: string | null }>(p: { browser: 'chrome' | 'edge' | 'brave'; name: string; email?: string }, links: readonly L[]): L | undefined {
   const name = CHROME_BROWSER_NAMES[p.browser]
-  const label = chromeProfileLabel(p.name, name)
+  const label = chromeProfileLabel(p.name, name, p.email)
   const sameBrowser = (l: L) => !l.browser || l.browser.toLowerCase().startsWith(name.toLowerCase())
   return (p.email ? links.find((l) => sameBrowser(l) && l.email?.toLowerCase() === p.email!.toLowerCase()) : undefined)
     ?? links.find((l) => sameBrowser(l) && l.label === label)

@@ -106,3 +106,29 @@ test('a server that does not offer it: no box and no browser field', async () =>
     expect(decided()).not.toHaveProperty('browser')
   } finally { await m.unmount() }
 })
+
+test('the app asked for the browser: its box comes first, above the files and the other boxes, still unticked', async () => {
+  answer = consent({ scopes: ['mcp:read', 'mcp:write', 'mcp:browser'] })
+  const m = await mount(page())
+  try {
+    await m.until(() => m.find('connector-browser'), 'the box')
+    expect(check(m).checked).toBe(false)
+    const text = m.get('connector-consent').textContent ?? ''
+    const at = (k: Parameters<typeof translate>[1]) => text.indexOf(en(k))
+    expect(at('connectors.browserOptIn')).toBeGreaterThan(-1)
+    expect(at('connectors.browserOptIn')).toBeLessThan(at('connectors.read'))
+    expect(at('connectors.browserOptIn')).toBeLessThan(at('connectors.writeOptIn'))
+    // the line says what it lets the app do, that each new site still asks, and that it can be stopped
+    expect(en('connectors.browser')).toMatch(/Each new site asks you in .+ first\. You can stop it any time\./)
+  } finally { await m.unmount() }
+})
+
+test('the app did not ask for the browser: its box stays last, after the files', async () => {
+  const m = await mount(page())
+  try {
+    await m.until(() => m.find('connector-browser'), 'the box')
+    const text = m.get('connector-consent').textContent ?? ''
+    expect(text.indexOf(en('connectors.browserOptIn'))).toBeGreaterThan(text.indexOf(en('connectors.roomsWriteOptIn')))
+    expect(text.indexOf(en('connectors.read'))).toBeLessThan(text.indexOf(en('connectors.browserOptIn')))
+  } finally { await m.unmount() }
+})

@@ -297,7 +297,7 @@ func TestScheduledSyncLeavesAppReleasesToTheApp(t *testing.T) {
 	r := &schedRun{clock: at("2026-11-01T18:10:00Z"), window: "03:00-05:00", zone: "Asia/Seoul"}
 	scheduledHooks(t, tb, r)
 	code, res := tb.scheduled(t, f)
-	if code != 0 || res.Result != "ok" || !res.Skipped || res.Detail != "release 0.2.19 does not change root files" || res.AppUpdated || res.RootUpdated ||
+	if code != 0 || res.Result != "ok" || !res.Skipped || !strings.HasPrefix(res.Detail, "release 0.2.19 does not change root files, so it is left to the app's own hourly check (when its automatic updates are on") || res.AppUpdated || res.RootUpdated ||
 		r.switched != "" || f.downloaded() != 0 || len(calls(marker)) != 1 {
 		t.Fatalf("%d %+v switched %q downloads %d calls %q", code, res, r.switched, f.downloaded(), calls(marker))
 	}

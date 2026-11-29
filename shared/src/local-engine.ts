@@ -55,6 +55,9 @@ export const LocalEngineRequest = z.discriminatedUnion('type', [
   }),
   /** on the run's own connection: stop it */
   z.strictObject({ type: z.literal('engine.cancel'), runId: RunId }),
+  /** connect the CLI to this team's <app> MCP: the app adds it when missing, then the CLI's own sign-in opens in the
+   * browser; the connection stays open (as a run's) until one `engine.setup.done` line */
+  z.strictObject({ type: z.literal('engine.setup'), engine: LocalEngineId, origin: Origin }),
 ])
 export type LocalEngineRequest = z.infer<typeof LocalEngineRequest>
 export const isLocalEngineRequest = (r: unknown): boolean =>
@@ -117,6 +120,32 @@ export const LocalEngineEvent = z.discriminatedUnion('type', [
   }),
 ])
 export type LocalEngineEvent = z.infer<typeof LocalEngineEvent>
+
+/** why a setup did not end connected */
+export const LocalSetupError = z.enum([
+  'not_installed',
+  'signed_out',
+  'unsupported',
+  /** the CLI could not add the server */
+  'add_failed',
+  /** the CLI's sign-in did not finish (closed, refused) */
+  'signin_failed',
+  /** the sign-in page was not finished in time */
+  'timeout',
+  'failed',
+])
+export type LocalSetupError = z.infer<typeof LocalSetupError>
+
+/** app -> extension, the one answer to `engine.setup` (with the fresh status when there is one) */
+export const LocalSetupResult = z.object({
+  type: z.literal('engine.setup.done'),
+  engine: LocalEngineId,
+  ok: z.boolean(),
+  error: LocalSetupError.optional(),
+  detail: z.string().max(300).optional(),
+  status: LocalEngineStatus.optional(),
+})
+export type LocalSetupResult = z.infer<typeof LocalSetupResult>
 
 /** an error line (as the pair helper's `{type:'error', reason}`) */
 export const LocalEngineRefusal = z.object({ type: z.literal('error'), reason: z.string().max(40) })

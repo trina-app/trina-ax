@@ -174,8 +174,9 @@ export const ChromeClientFrame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('unlink') }),
   /** the person stopped a run (the popup's Stop, closing its window or the debugging bar): an MCP app's connection pauses
    * its browser calls (docs/decisions/20261128-mcp-browser-tools.md); a chat's running answer stops and asks what next.
-   * Sent for `mcp:` runs (only a server that knows this frame makes them) and, when hello said `runStops`, for every run */
-  z.object({ type: z.literal('run.stopped'), runId: z.string().min(1).max(100) }),
+   * Sent for `mcp:` runs (only a server that knows this frame makes them) and, when hello said `runStops`, for every run.
+   * `closed`: its window closed (the person closed it, or quit the browser), not a Stop: an MCP app does not pause */
+  z.object({ type: z.literal('run.stopped'), runId: z.string().min(1).max(100), closed: z.literal(true).optional() }),
   /** a history search's answer (only to a search the server sent) */
   ChromeHistoryResult,
   /** the extension's window that asks Chrome's history permission opened for this search: the chat says to look there */

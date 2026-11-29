@@ -31,7 +31,7 @@ export interface ComputerProfile extends ChromeComputerProfile { windowId: strin
 /** `browser/dir`: the id a profile that is not linked has in list_browser_profiles */
 export const profileId = (p: Pick<ChromeComputerProfile, 'browser' | 'dir'>) => `${p.browser}/${p.dir}`
 /** the name it would get when linked (what Settings › Browser and the extension show) */
-export const profileName = (p: Pick<ChromeComputerProfile, 'browser' | 'name'>) => chromeProfileLabel(p.name, CHROME_BROWSER_NAMES[p.browser])
+export const profileName = (p: Pick<ChromeComputerProfile, 'browser' | 'name' | 'email'>) => chromeProfileLabel(p.name, CHROME_BROWSER_NAMES[p.browser], p.email)
 
 export const COMPUTER_LIMITS = {
   /** connect_browser_profile calls per person per 15 minutes (each opens browser windows on their computer) */
@@ -244,7 +244,7 @@ export class ChromeComputers {
       if (outcome !== 'pair') { note(outcome); return { line: this.failLine(name, outcome, origin) } }
     }
     const l = await waitLink(30_000)
-    if (l) { note('linked'); return { label: l.label, line: `${quote(l.label)} (${CHROME_BROWSER_NAMES[p.browser]}${p.email ? `, ${p.email}` : ''}): connected.` } }
+    if (l) { note('linked'); return { label: l.label, line: `${quote(l.label)} (${CHROME_BROWSER_NAMES[p.browser]}${p.email && !l.label.includes(p.email) ? `, ${p.email}` : ''}): connected.` } }
     note('waiting')
     return { line: `${quote(name)}: the profile opened but has not connected yet. If a ${APP} page in that browser window asks something, the user answers it there; then call connect_browser_profile again.` }
   }

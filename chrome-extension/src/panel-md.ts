@@ -1,6 +1,7 @@
 // The side panel's Markdown: the answers' common forms (paragraphs, headings, lists, quotes, code, bold, italics, inline
 // code, links) as a small tree the panel turns into DOM nodes with textContent only, never innerHTML: an answer can carry
 // a page's words, and nothing in it may become markup or a script. Links only to http(s). Pure (unit-tested).
+import { stepPlace } from '../../shared/src/step-labels'
 
 export type Inline =
   | { t: 'text'; v: string }
@@ -124,4 +125,13 @@ export function parse(md: string): Block[] {
   }
   endPara()
   return out
+}
+
+/** A team step's line with its team path in words, as the web app's step list says it ("파일 읽기 · 첨부한 파일 ›
+ * page.txt", never "users/<id>/.attachments/<chat>/page.txt"; shared/src/step-labels.ts stepPlace). `lang`: the
+ * panel's language (uiLanguage). A line that names no team path comes back as it is. */
+export function stepLine(s: { tool?: string; label: string }, lang: string): string {
+  const l = lang.slice(0, 2).toLowerCase()
+  const locale = (['ko', 'en', 'id', 'ja', 'es', 'zh'] as const).find((x) => x === l) ?? 'en'
+  try { return stepPlace(s.tool ? { tool: s.tool } : {}, s.label, locale).label } catch { return s.label }
 }

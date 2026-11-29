@@ -29,7 +29,7 @@ test('Settings › Browser on a computer: how to connect, then the linked Chrome
   expect(realErrors(errors)).toEqual([])
 })
 
-test('Settings › Browser: several profiles, each renamed in place, with its own sites and "Only these sites"', async ({ page }) => {
+test('Settings › Browser: several profiles, each renamed in place, with its own sites and one site choice', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   expect((await page.request.post('/__test/chrome', { data: { username: OWNER.username, links: [{ label: 'Chrome on Mac', online: true }, { label: 'Edge on Mac', sites: ['naver.com'] }] } })).ok()).toBe(true)
@@ -45,17 +45,16 @@ test('Settings › Browser: several profiles, each renamed in place, with its ow
   await first.getByTestId('chrome-link-name').press('Enter')
   await expect(first.getByTestId('chrome-link-label')).toHaveText('업무 메일')
   // its sites: add one (an address is kept as its site), then only these
-  await first.getByTestId('chrome-link-sites-toggle').click()
+  await first.getByTestId('chrome-link-site-open').click()
   await first.getByTestId('chrome-link-site-input').fill('https://mail.google.com/mail/u/0')
   await first.getByTestId('chrome-link-site-add').click()
   await expect(first.getByTestId('chrome-link-site')).toHaveText('mail.google.com')
-  await first.getByTestId('chrome-link-only').click({ force: true })
-  await expect(first.getByTestId('chrome-link-only')).toBeChecked()
+  await first.getByTestId('chrome-link-mode').selectOption('listed')
+  await expect(first.getByTestId('chrome-link-mode')).toHaveValue('listed')
   // the other profile keeps its own list; a chip's × removes its site
   const second = rows.nth(1)
-  await second.getByTestId('chrome-link-sites-toggle').click()
   await second.getByTestId('chrome-link-site-remove').click()
-  await expect(second.getByTestId('chrome-link-sites-none')).toBeVisible()
+  await expect(second.getByTestId('chrome-link-site')).toHaveCount(0)
   const saved = await (await page.request.get('/api/chrome/links')).json() as { links: { label: string; sites: string[]; onlyListed: boolean }[] }
   expect(saved.links.map((l) => [l.label, l.sites, l.onlyListed])).toEqual([['업무 메일', ['mail.google.com'], true], ['Edge on Mac', [], false]])
   expect(realErrors(errors)).toEqual([])

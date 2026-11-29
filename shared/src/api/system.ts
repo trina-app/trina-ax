@@ -55,6 +55,13 @@ export const Diagnostics = z.object({
 })
 export type Diagnostics = z.infer<typeof Diagnostics>
 
+/** One automatic-update check: when, what it did, and why (UpdateStatus.lastChecks). */
+export const UpdateCheckRecord = z.object({ at: IsoTime, result: z.enum(['installed', 'skipped', 'failed']), reason: z.string().max(300),
+  /** root only: the update timer's run (--scheduled); false/absent: an administrator's `sudo mycel-ctl update` or the
+   * hosting service's */
+  scheduled: z.boolean().optional() })
+export type UpdateCheckRecord = z.infer<typeof UpdateCheckRecord>
+
 export const UpdateStatus = z.object({
   current: z.string(),
   channel: z.enum(['stable', 'beta']),
@@ -110,6 +117,12 @@ export const UpdateStatus = z.object({
     /** what waits: an update, or a restart from Admin › System › Health (its own words; no "Update now anyway").
      * Absent from older servers (an update). */
     kind: z.enum(['update', 'restart']).optional() }).nullable().optional(),
+  /** what each automatic updater of a Linux self-install decided at its last check, and why, in one plain English line
+   * (the same line its log has): app = this server's hourly check (app-only releases, in the update window); root =
+   * root's last `mycel-ctl update` run (root/update-last.json): the update timer's (scheduled) or an administrator's. result: installed =
+   * it installed or is installing; skipped = it decided not to (the reason says why); failed = it tried and failed.
+   * null: that updater has not checked yet (or has no record here). Absent from older servers and without auto. */
+  lastChecks: z.object({ app: UpdateCheckRecord.nullable(), root: UpdateCheckRecord.nullable() }).optional(),
 })
 export type UpdateStatus = z.infer<typeof UpdateStatus>
 

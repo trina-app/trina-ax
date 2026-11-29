@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CheckStatus, ConnectionStatus, DiagnosticCheck, Diagnostics, Locale } from '@mycel/shared/api'
+import { UpdateCheckRecord } from '@mycel/shared/api'
 import { FirewallStatus, PfStatus, type StatusFile } from '@mycel/shared/install'
 import { PRODUCT, type LauncherStatus } from '@mycel/shared'
 import { getSetting, getTeamSettings, installId, setSetting, teamDefaultLocale, teamTimeZone } from '../admin/settings'
@@ -23,7 +24,7 @@ import { connectionStatus } from './connection'
 import { diskSpaceOrUnknown, primeDiskSpace, resolveLayout, type InstallLayout } from './layout'
 import { M as MAC_M, tr, uptimeText } from './messages'
 import { engineSockets, maxSocketPathBytes, probeSocket, tooLongSockets, underSandboxDeniedTmp } from './sockets'
-import { compareVersions, UpdateManager } from './update'
+import { compareVersions, UpdateManager, type ReleaseFeed } from './update'
 import { requiredReaderLevel } from '../db'
 import { rolloutTurn } from './rollout'
 import { lastPrune, PRUNE_FIRST_MS, pruneVersions, PRUNE_TEXT, type PruneResult } from './prune'
@@ -40,7 +41,7 @@ import { absoluteFloor, cappedSnapshot, configureStorageGuard, levelOf, planView
 import { hostMessages, ML } from './messages-linux'
 import { runsOnWsl } from './wsl'
 import { audit } from '../admin/audit'
-import { autoUpdateDecision, DEFAULT_UPDATE_WINDOW, nextWindow, runUpdate, settleUpdateJob, updateWindowAnswer } from './update-job'
+import { autoCheckNote, withoutUrlQueries, autoUpdateDecision, DEFAULT_UPDATE_WINDOW, nextWindow, runUpdate, settleUpdateJob, updateWindowAnswer, type AutoCheckCode, type AutoCheckFacts } from './update-job'
 import { zonedParts } from './time-zone'
 import { refreshWindowsApp, WINDOWS_EVERY_MS, WINDOWS_FIRST_MS, WINDOWS_TEXT, windowsAppFeedOf, windowsDiagnostic, type WindowsAppResult } from './windows-app'
 import { getChatRuntime } from '../chat/runtime'
@@ -212,11 +213,19 @@ export class OpsService {
   private autoFile() { return path.join(this.ctx.config.dataDir, 'update-auto.json') }
 
   /** One automatic-update check (hourly): the feed, the roll-out, the team's update window, no running answer; then the
-   * same run as "update now". Returns what it decided (tests, the log). */
+   * same run as "update now". Returns what it decided (tests, the log). Every outcome leaves one plain reason with its
+   * time in the log and in data/update-auto-check.json (UpdateStatus.lastChecks.app), so an admin can tell why a newer
+   * release did not install (autoCheckNote). */
   async autoUpdateTick(): Promise<string> {
-    if (!this.autoUpdates) return 'off'
-    if (!this.updates.feedUsable) return 'no_feed'
-    const feed = await this.updates.checkFeed()
+    let feed: ReleaseFeed | null = null
+    const note = (code: AutoCheckCode, extra: Partial<AutoCheckFacts> = {}): string => {
+      this.noteAutoCheck(code, feed, extra)
+      return code
+    }
+    if (!this.autoUpdates) return note('off')
+    if (!this.updates.feedUsable) return note('no_feed')
+    feed = await this.updates.checkFeed()
+    if (!feed) return note('no_feed', { feedError: this.updates.lastCheckError() })
     const decide = () => {
       let last: { version: string; at: string } | null = null
       try { last = JSON.parse(fs.readFileSync(this.autoFile(), 'utf8')) } catch {}
@@ -233,9 +242,10 @@ export class OpsService {
       this.pausedLogged = pausedKey
       log.info('automatic update: the publisher paused this release; not installing it', { version: feed.version, since: feed.rollout.hold.at, reason: feed.rollout.hold.reason })
     }
-    if (!first.go) return first.why
+    if (!first.go) return note(first.why)
     if (!await this.lockAfterPrune('update')) {
       log.info('automatic update: another operation runs, trying again in an hour', { to: first.version, holder: this.busy })
+      note('locked', { holder: this.busy })
       return 'busy'
     }
     // decided again with the lock held: waiting for a prune may have taken the clock past the team's window, or answers
@@ -244,7 +254,7 @@ export class OpsService {
     if (!d.go) {
       this.unlock()
       log.info('automatic update: not now after all', { to: first.version, why: d.why })
-      return d.why
+      return note(d.why)
     }
     log.info('automatic update', { to: d.version })
     try {
@@ -252,14 +262,70 @@ export class OpsService {
         restart: (why) => {
           // remembered before the restart: when the bootstrap rolls it back, this version waits 7 days (update-job.ts)
           fs.writeFileSync(this.autoFile(), JSON.stringify({ version: d.version, at: this.now().toISOString() }), { mode: 0o600 })
+          // the check's record too, before the restart (after it, the bootstrap's health check decides; a roll-back
+          // shows at the next check as held, with the bootstrap's reason)
+          note('updated')
           if (this.o.restart) this.o.restart(why)
           else setTimeout(() => process.kill(process.pid, 'SIGTERM'), 1500)
         } }, d.version, { staged: false, rollback: false })
       return 'updated'
     } catch (e) {
       log.warn('automatic update failed', { to: d.version, err: String(e).slice(0, 300) })
-      return 'failed'
+      return note('failed', { error: e instanceof Error ? e.message : String(e) })
     } finally { this.unlock() }
+  }
+
+  private autoCheckFile() { return path.join(this.ctx.config.dataDir, 'update-auto-check.json') }
+
+  /** Keep and log one automatic check's reason (autoUpdateTick). A record that cannot be written loses the status
+   * line only, never the check. */
+  private noteAutoCheck(code: AutoCheckCode, feed: ReleaseFeed | null, extra: Partial<AutoCheckFacts>) {
+    const facts: AutoCheckFacts = { current: this.ctx.version, version: feed?.version ?? null, ...extra }
+    try {
+      if (code === 'outside_window' || code === 'busy') {
+        const w = this.updateWindowStatus()
+        facts.window = w?.window ?? null
+        facts.timeZone = w?.timeZone
+        facts.nextWindowAt = w ? w.nextWindow?.at ?? null : undefined
+        facts.running = this.queue().running
+      }
+      if (code === 'rollout') facts.turnAt = this.rolloutTurnAt()
+      if (code === 'held') {
+        facts.rootHold = !!feed && this.rootUpdateFailure()?.version === feed.version
+        facts.holdReason = this.updateHoldReason()
+      }
+    } catch {}
+    const n = autoCheckNote(code, facts)
+    const rec: UpdateCheckRecord = { at: this.now().toISOString(), result: n.result, reason: n.reason }
+    const log = this.ctx.log.child({ c: 'update' })
+    if (n.result === 'failed') log.warn(`automatic update check: ${n.reason}`, { result: code })
+    else log.info(`automatic update check: ${n.reason}`, { result: code })
+    const tmp = `${this.autoCheckFile()}.tmp-${process.pid}`
+    try {
+      fs.mkdirSync(this.ctx.config.dataDir, { recursive: true, mode: 0o700 })
+      fs.writeFileSync(tmp, JSON.stringify({ ...rec, code }), { mode: 0o600 })
+      fs.renameSync(tmp, this.autoCheckFile())
+    } catch (e) { fs.rmSync(tmp, { force: true }); log.warn('automatic update check: its record could not be kept', { err: String(e).slice(0, 200) }) }
+  }
+
+  /** What each automatic updater decided at its last check, and why (UpdateStatus.lastChecks): this server's own hourly
+   * check (data/update-auto-check.json) and the root update timer's last run (root/update-last.json, root's file 0644,
+   * native/cmd/mycel-ctl update.go noteLast). undefined without automatic updates. */
+  lastAutoChecks(): { app: UpdateCheckRecord | null; root: UpdateCheckRecord | null } | undefined {
+    if (!feature(this.ctx.config, 'selfUpdate') || (!this.autoUpdates && !this.rootUpdateSettings())) return undefined
+    const read = (file: string | null): UpdateCheckRecord | null => {
+      if (!file) return null
+      try {
+        const st = fs.lstatSync(file)
+        if (!st.isFile() || st.size > 16 << 10) return null
+        const j = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+        const reason = typeof j.reason === 'string' ? j.reason : typeof j.detail === 'string' ? j.detail : ''
+        const clean = withoutUrlQueries(reason)
+        const r = UpdateCheckRecord.safeParse({ at: j.at, result: j.result, reason: clean.length > 300 ? `${clean.slice(0, 299)}…` : clean, ...(j.scheduled === true ? { scheduled: true } : {}) })
+        return r.success ? r.data : null
+      } catch { return null }
+    }
+    return { app: this.autoUpdates ? read(this.autoCheckFile()) : null, root: read(this.layout.rootDir ? path.join(this.layout.rootDir, 'update-last.json') : null) }
   }
 
   /** When the feed's newer release reaches this server's automatic updates in its staged roll-out (system/rollout.ts),
