@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 03:05
 - Branch: `feat/connector-icons`
-- Status: in progress
+- Status: done
 - Where: server/src/integrations/connections (component C), web connectors and chat. Why: the icon belongs to the
   connection, which component C owns (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, a new user-visible feature (connector icons, upload/remove) and three new API endpoints
@@ -64,4 +64,10 @@ Out:
 
 ## Result
 
-(filled in at the end)
+Built as planned. Migration 368 `integration_icons`; `server/src/integrations/connections/icon.ts` (sites, background
+look queue, lazy look on lists, upload checks, `setConnectorIconFinder` hook for #715); three endpoints; `iconVersion`
+on Integration; `AskUserRequest.connection` for connector cards; web `lib/connectionLogo.ts` used in Settings ›
+Connectors (list and page), Admin › Connected apps, template rows, connector cards and tool steps; the page's ⋯ has
+아이콘 올리기/바꾸기/지우기 (a phone through the device rows). QA on a private server copy with public MCP hosts:
+Bright Data, Context7, Exa and Hugging Face got their icons, DeepWiki (no raster icon on its site) and an unresolvable
+API kept the letter tile.
