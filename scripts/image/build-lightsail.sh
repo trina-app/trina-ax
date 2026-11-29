@@ -7,7 +7,10 @@
 #   scripts/image/build-lightsail.sh --template-version <kit>-d13-<yyyymmdd> --account ID \
 #       --kit <TeamAX-server-<v>-linux-amd64.tar.gz> --enroll-bin <mycel-enroll> --link-bin <mycel-link> [options]
 #   scripts/image/build-lightsail.sh --cleanup STATEFILE --account ID     remove the builder a failed run left
+#   scripts/image/build-lightsail.sh --copy-to REGION [--copy-to REGION …] --template-version V --account ID [options]
+#                                                                         the Seoul snapshot into more regions (below)
 #   scripts/image/build-lightsail.sh --prune --account ID [--keep 5] [--min-age-days 14] [--protect-template T] [--dry-run]
+#                                                                         one region (--region); run it once per region
 #
 # Options (defaults):
 #   --region ap-northeast-2      --profile P (AWS CLI profile)    --az ap-northeast-2a
@@ -22,6 +25,7 @@
 #                                its own step, where the key is)
 #   --out dist/image             --tag K=V (one more tag on the builder and the snapshot; repeat)
 #   --allow-missing-kit          pipeline dry run without the kit: NOT for production (no --sign-key with it)
+#   --copy-wait-minutes 90       for each copy to become "available"
 #   --dry-run                    print every aws command, run none, make nothing (no R2 upload either)
 #   --yes, -y                    no confirmation prompt
 #
@@ -42,6 +46,21 @@
 #      checks it, then reads the snapshot's state and tags.
 #   A re-run finds an "available" snapshot of the template with the right tags and only writes the manifest again.
 #
+#
+# --copy-to REGION (the job runs it once per region of LIGHTSAIL_COPY_TO, after the Seoul image is available):
+#   1. Read the snapshot teamax-<templateVersion> in --region (the source, ap-northeast-2). It must be "available",
+#      without attached disks, from --bundle, with ax:managed=image, ax:template, ax:built-by=release-ci and
+#      ax:blueprint-version.
+#   2. CopySnapshot from the source into REGION with the same name. CopySnapshot takes no tags, so the copy has none.
+#      Wait for "available" (an AMI copy took about 3 min; --copy-wait-minutes).
+#   3. TagResource on the copy with the four tags of the source (only these four: the CI role allows no other key).
+#   4. Check the copy as hostd does (tags, no attached disks, fromBundleId, fromBlueprintId) and write
+#      teamax-<templateVersion>.<REGION>.lightsail.json: the same fields, "region" = REGION, the copy's fromBundleId.
+#      It has its own .sha256 and (with --sign-key) .sig.
+#   A re-run reuses a copy that is "available" with the right tags, waits for a "pending" one, and tags an "available"
+#   copy without an ax:managed tag (a run that stopped between the copy and the tag). A copy in "error" or with other
+#   tags stops the run: check it by hand.
+#
 # The builder name and the R2 folder go into <out>/lightsail-build-<templateVersion>.state first. On failure the script
 # deletes only that builder, and only when it carries ax:managed=image-build, and the two R2 files. --prune deletes only snapshots with ax:managed=image
 # and ax:built-by=release-ci, by the rules of ami-prune.sh: the newest --keep releases, anything younger than
@@ -53,6 +72,7 @@ REPO="$(cd "$HERE/../.." && pwd)"
 KIT=""; ENROLL_BIN=""; LINK_BIN=""; REGION=ap-northeast-2; AZ=ap-northeast-2a; PROFILE=""; ACCOUNT_WANT=""
 TEMPLATE_VERSION=""; BUNDLE=medium_3_0; BLUEPRINT=debian_13; WAIT_MIN=180; SIGN_KEY=""; OUT="$REPO/dist/image"
 EXTRA_TAGS=(); ALLOW_MISSING_KIT=0; DRY=0; YES=0; CLEANUP_STATE=""; PRUNE=0; KEEP=5; MIN_AGE=14; PROTECT=()
+COPY_TO=(); COPY_WAIT_MIN=90
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --kit) KIT="$2"; shift 2 ;;
@@ -77,7 +97,9 @@ while [[ $# -gt 0 ]]; do
     --keep) KEEP="$2"; shift 2 ;;
     --min-age-days) MIN_AGE="$2"; shift 2 ;;
     --protect-template) PROTECT+=(--protect-template "$2"); shift 2 ;;
-    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
+    --copy-to) COPY_TO+=("$2"); shift 2 ;;
+    --copy-wait-minutes) COPY_WAIT_MIN="$2"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "build-lightsail: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -109,6 +131,32 @@ check_account() {
 }
 lstag() { # lstag JSON-TAGS KEY: the value of one Lightsail tag
   jq -r --arg k "$2" '(map(select(.key == $k))[0].value) // ""' <<<"$1"
+}
+# write_manifest FILE NAME REGION FROM_BUNDLE FROM_BLUEPRINT BLUEPRINT_VERSION KIT_VERSION: the manifest, written once,
+# then hashed and (with --sign-key) signed. The signature covers these exact bytes. NAME is the file name on the feed.
+write_manifest() {
+  local f="$1" name="$2" region="$3" bundle="$4" bp="$5" bpv="$6" kit="$7" sha w
+  jq -cn --arg tv "$TEMPLATE_VERSION" --arg r "$region" --arg s "teamax-$TEMPLATE_VERSION" --arg b "$bundle" --arg bp "$bp" \
+    --arg bpv "$bpv" --arg k "$kit" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{v:1,kind:"lightsail",templateVersion:$tv,region:$r,snapshotName:$s,fromBundleId:$b,blueprintId:$bp,blueprintVersion:$bpv,kitVersion:$k,builtAt:$at}' > "$f"
+  chmod 444 "$f"
+  sha="$(sha256 "$f")"
+  echo "$sha  $name" > "$f.sha256"
+  if [[ -n "$SIGN_KEY" ]]; then
+    w="$(mktemp -d "${TMPDIR:-/tmp}/ax-ls-sig.XXXXXX")"
+    printf 'ax-template-v1\n%s\n%s' "$TEMPLATE_VERSION" "$sha" > "$w/sigmsg"
+    openssl pkeyutl -sign -inkey "$SIGN_KEY" -rawin -in "$w/sigmsg" -out "$w/sig.bin"
+    openssl pkey -in "$SIGN_KEY" -pubout -out "$w/pub.pem"
+    openssl pkeyutl -verify -pubin -inkey "$w/pub.pem" -rawin -in "$w/sigmsg" -sigfile "$w/sig.bin" >/dev/null || { rm -rf "$w"; die "signature self-check failed"; }
+    base64 < "$w/sig.bin" | tr -d '\n' > "$f.sig"
+    rm -rf "$w"
+    say "signed $name"
+  else
+    say "no --sign-key: $name is not signed (hostd installTemplate refuses it unsigned)"
+  fi
+  say "  manifest $f"
+  say "  sha256   $sha"
+  cat "$f"
 }
 
 # ---- the builder: its state file names it; only a builder tagged image-build is ever deleted
@@ -161,6 +209,98 @@ if [[ $PRUNE == 1 ]]; then
     say "remove $name ($tv)"
     q - lightsail delete-instance-snapshot --instance-snapshot-name "$name" >/dev/null
   done < "$W/decide.tsv"
+  exit 0
+fi
+
+# ---- --copy-to: the Seoul snapshot into more regions, with the same name and tags, and one manifest per region
+if [[ ${#COPY_TO[@]} -gt 0 ]]; then
+  [[ "$TEMPLATE_VERSION" =~ $TV_RE ]] || die "--template-version is <kitVersion>-d13-<yyyymmdd> (the AMI's: team-image.json)"
+  [[ "$COPY_WAIT_MIN" =~ ^[0-9]+$ && $COPY_WAIT_MIN -ge 5 ]] || die "--copy-wait-minutes is a whole number, at least 5"
+  [[ -z "${EXTRA_TAGS[*]-}" ]] || die "--tag and --copy-to exclude each other: a copy gets only the four tags of the source"
+  for c in "${COPY_TO[@]}"; do
+    [[ "$c" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] || die "--copy-to $c is not an AWS region"
+    [[ "$c" != "$REGION" ]] || die "--copy-to $c is the source region (--region)"
+  done
+  have jq || die "missing jq"
+  [[ $DRY == 1 ]] || have aws || die "missing aws"
+  if [[ -n "$SIGN_KEY" ]]; then have openssl || die "missing openssl (for --sign-key)"; [[ -r "$SIGN_KEY" ]] || die "cannot read $SIGN_KEY"; fi
+  mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+  NAME="teamax-$TEMPLATE_VERSION"
+  KIT_VERSION="${TEMPLATE_VERSION%-d13-*}"
+  check_account
+  # the source: what hostd checks in Seoul, and the tags the copies get
+  SRC="$(r "$(jq -nc --arg b "$BUNDLE" --arg bp "$BLUEPRINT" --arg tv "$TEMPLATE_VERSION" '{state:"available",fromBundleId:$b,fromBlueprintId:$bp,fromAttachedDisks:[],tags:[{key:"ax:managed",value:"image"},{key:"ax:template",value:$tv},{key:"ax:built-by",value:"release-ci"},{key:"ax:blueprint-version",value:"13.7"}]}')" \
+    lightsail get-instance-snapshot --instance-snapshot-name "$NAME" --query instanceSnapshot --output json)" || die "no snapshot $NAME in $REGION: build it first (build-lightsail.sh without --copy-to)"
+  [[ "$(jq -r .state <<<"$SRC")" == available ]] || die "snapshot $NAME in $REGION is $(jq -r .state <<<"$SRC"), not available"
+  st="$(jq -c '.tags // []' <<<"$SRC")"
+  SRC_BPV="$(lstag "$st" ax:blueprint-version)"
+  [[ "$(lstag "$st" ax:managed)" == image && "$(lstag "$st" ax:template)" == "$TEMPLATE_VERSION" && "$(lstag "$st" ax:built-by)" == release-ci && -n "$SRC_BPV" ]] \
+    || die "snapshot $NAME in $REGION: tags $(jq -c . <<<"$st") (want ax:managed=image, ax:template=$TEMPLATE_VERSION, ax:built-by=release-ci, ax:blueprint-version)"
+  [[ "$(jq '.fromAttachedDisks // [] | length' <<<"$SRC")" == 0 ]] || die "snapshot $NAME in $REGION includes attached disks"
+  SRC_BUNDLE="$(jq -r '.fromBundleId // ""' <<<"$SRC")"; SRC_BP="$(jq -r '.fromBlueprintId // ""' <<<"$SRC")"
+  [[ "$SRC_BUNDLE" == "$BUNDLE" ]] || die "snapshot $NAME in $REGION is from bundle $SRC_BUNDLE, not $BUNDLE"
+  [[ "$SRC_BP" == "$BLUEPRINT" ]] || die "snapshot $NAME in $REGION is from blueprint $SRC_BP, not $BLUEPRINT"
+  # only these four keys: the CI role's TagResource allows no other (docs/runbooks/team-image-lightsail-iam-policy.json)
+  TAGS_COPY=("key=ax:managed,value=image" "key=ax:template,value=$TEMPLATE_VERSION" "key=ax:built-by,value=release-ci" "key=ax:blueprint-version,value=$SRC_BPV")
+  say "source $NAME in $REGION: available (from $SRC_BUNDLE, $SRC_BP $SRC_BPV)"
+  SRC_REGION="$REGION"; SRC_AWS=("${AWS[@]}")
+
+  copy_one() { # copy_one REGION: the copy, its tags, its manifest
+    local to="$1" m name snap state t mg i
+    name="$NAME.$to.lightsail.json"; m="$OUT/$name"
+    [[ $DRY == 1 || ! -e "$m" ]] || die "$m exists already: one manifest per template version and region"
+    AWS=(aws --region "$to"); [[ -n "$PROFILE" ]] && AWS+=(--profile "$PROFILE")
+    copy_json() { r '{"state":"none"}' lightsail get-instance-snapshot --instance-snapshot-name "$NAME" --query instanceSnapshot --output json 2>/dev/null || echo '{"state":"none"}'; }
+    snap="$(copy_json)"; state="$(jq -r .state <<<"$snap")"
+    if [[ "$state" != none ]]; then
+      t="$(jq -c '.tags // []' <<<"$snap")"; mg="$(lstag "$t" ax:managed)"
+      if [[ -n "$mg" ]] && [[ "$mg" != image || "$(lstag "$t" ax:template)" != "$TEMPLATE_VERSION" ]]; then
+        die "$to: snapshot $NAME exists with tags $(jq -c . <<<"$t"): not a copy of this run, check it by hand"
+      fi
+    fi
+    case "$state" in
+      none)
+        q - lightsail copy-snapshot --source-region "$SRC_REGION" --source-snapshot-name "$NAME" --target-snapshot-name "$NAME" >/dev/null
+        say "$to: copy of $NAME started (from $SRC_REGION)" ;;
+      pending) say "$to: a copy of $NAME is pending (an earlier run): waiting for it" ;;
+      available) say "$to: $NAME is there (an earlier run): reused" ;;
+      error) die "$to: the copy $NAME is in state error. Delete it by hand (aws lightsail delete-instance-snapshot --region $to --instance-snapshot-name $NAME), then run again" ;;
+      *) die "$to: snapshot $NAME is in state $state" ;;
+    esac
+    if [[ $DRY != 1 ]]; then
+      for ((i = 1; ; i++)); do
+        snap="$(copy_json)"; state="$(jq -r .state <<<"$snap")"
+        [[ "$state" == available ]] && break
+        [[ "$state" == error ]] && die "$to: the copy $NAME failed (state error): delete it by hand, then run again"
+        [[ "$state" == none && $i -le 4 ]] || [[ "$state" == pending ]] || die "$to: the copy $NAME is in state $state"
+        (( i * 30 < COPY_WAIT_MIN * 60 )) || die "$to: the copy $NAME is not available after $COPY_WAIT_MIN minutes (state $state): run again later, it reuses the copy"
+        (( i % 20 == 0 )) && say "… $to: copy $state after $(( i / 2 )) min"
+        sleep 30
+      done
+    else
+      snap="$(jq -nc --arg b "$SRC_BUNDLE" --arg bp "$SRC_BP" '{state:"available",fromBundleId:$b,fromBlueprintId:$bp,fromAttachedDisks:[],tags:[]}')"
+    fi
+    say "$to: copy $NAME available"
+    # CopySnapshot takes no tags: tag the copy now (again on a re-run that stopped in between)
+    t="$(jq -c '.tags // []' <<<"$snap")"
+    if [[ "$(lstag "$t" ax:managed)" != image || "$(lstag "$t" ax:template)" != "$TEMPLATE_VERSION" || "$(lstag "$t" ax:built-by)" != release-ci || "$(lstag "$t" ax:blueprint-version)" != "$SRC_BPV" ]]; then
+      q - lightsail tag-resource --resource-name "$NAME" --tags "${TAGS_COPY[@]}" >/dev/null
+      say "$to: tagged $NAME (ax:managed=image, ax:template, ax:built-by=release-ci, ax:blueprint-version=$SRC_BPV)"
+      if [[ $DRY != 1 ]]; then snap="$(copy_json)"; else snap="$(jq -c --argjson s "$SRC" '.tags = $s.tags' <<<"$snap")"; fi
+    fi
+    # what hostd installTemplate checks, on the copy
+    t="$(jq -c '.tags // []' <<<"$snap")"
+    [[ "$(jq -r .state <<<"$snap")" == available ]] || die "$to: $NAME is $(jq -r .state <<<"$snap") after tagging"
+    [[ "$(lstag "$t" ax:managed)" == image && "$(lstag "$t" ax:template)" == "$TEMPLATE_VERSION" && "$(lstag "$t" ax:built-by)" == release-ci ]] || die "$to: $NAME has tags $(jq -c . <<<"$t") after tagging"
+    [[ "$(jq '.fromAttachedDisks // [] | length' <<<"$snap")" == 0 ]] || die "$to: the copy $NAME includes attached disks"
+    [[ "$(jq -r '.fromBundleId // ""' <<<"$snap")" == "$SRC_BUNDLE" ]] || die "$to: the copy $NAME has fromBundleId '$(jq -r '.fromBundleId // ""' <<<"$snap")', not $SRC_BUNDLE (hostd checks it)"
+    [[ "$(jq -r '.fromBlueprintId // ""' <<<"$snap")" == "$SRC_BP" ]] || die "$to: the copy $NAME has fromBlueprintId '$(jq -r '.fromBlueprintId // ""' <<<"$snap")', not $SRC_BP"
+    if [[ $DRY == 1 ]]; then m="$m.dry-run"; rm -f "$m" "$m.sha256"; fi
+    say "done: $NAME in $to"
+    write_manifest "$m" "$name" "$to" "$SRC_BUNDLE" "$SRC_BP" "$SRC_BPV" "$KIT_VERSION"
+    AWS=("${SRC_AWS[@]}")
+  }
+  for c in "${COPY_TO[@]}"; do copy_one "$c"; done
   exit 0
 fi
 
@@ -404,24 +544,5 @@ fi
 
 # ---- 7. the manifest: written once, then hashed and signed (the signature covers these exact bytes)
 if [[ $DRY == 1 ]]; then MANIFEST="$OUT/$NAME.lightsail.json.dry-run"; rm -f "$MANIFEST" "$MANIFEST.sha256"; fi
-BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-jq -cn --arg tv "$TEMPLATE_VERSION" --arg r "$REGION" --arg s "$NAME" --arg b "$FROM_BUNDLE" --arg bp "$FROM_BP" \
-  --arg bpv "$BP_OF_IMAGE" --arg k "$KIT_VERSION" --arg at "$BUILT_AT" \
-  '{v:1,kind:"lightsail",templateVersion:$tv,region:$r,snapshotName:$s,fromBundleId:$b,blueprintId:$bp,blueprintVersion:$bpv,kitVersion:$k,builtAt:$at}' > "$MANIFEST"
-chmod 444 "$MANIFEST"
-SHA="$(sha256 "$MANIFEST")"
-echo "$SHA  $NAME.lightsail.json" > "$MANIFEST.sha256"
-if [[ -n "$SIGN_KEY" ]]; then
-  printf 'ax-template-v1\n%s\n%s' "$TEMPLATE_VERSION" "$SHA" > "$WORK/sigmsg"
-  openssl pkeyutl -sign -inkey "$SIGN_KEY" -rawin -in "$WORK/sigmsg" -out "$WORK/sig.bin"
-  openssl pkey -in "$SIGN_KEY" -pubout -out "$WORK/pub.pem"
-  openssl pkeyutl -verify -pubin -inkey "$WORK/pub.pem" -rawin -in "$WORK/sigmsg" -sigfile "$WORK/sig.bin" >/dev/null || die "signature self-check failed"
-  base64 < "$WORK/sig.bin" | tr -d '\n' > "$MANIFEST.sig"
-  say "signed"
-else
-  say "no --sign-key: the manifest is not signed (hostd installTemplate refuses it unsigned)"
-fi
 say "done: $NAME in $REGION"
-say "  manifest $MANIFEST"
-say "  sha256   $SHA"
-cat "$MANIFEST"
+write_manifest "$MANIFEST" "$NAME.lightsail.json" "$REGION" "$FROM_BUNDLE" "$FROM_BP" "$BP_OF_IMAGE" "$KIT_VERSION"

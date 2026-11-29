@@ -11,8 +11,9 @@
 #                           control plane's Proxmox hosts (scripts/image/snapshot-to-qcow2.ts, publish-qcow2.ts). Its
 #                           failure never fails the AMI
 #   lightsail (here)        after build-ami: the same image as a Lightsail instance snapshot in Seoul, built on Lightsail
-#                           (scripts/image/build-lightsail.sh), its signed .lightsail.json beside the AMI manifest, for
-#                           the hostd lightsail driver of the paid team servers. Its failure never fails the AMI
+#                           (scripts/image/build-lightsail.sh) and copied to each LIGHTSAIL_COPY_TO region, one signed
+#                           .lightsail.json per region beside the AMI manifest, for the hostd lightsail driver of the
+#                           paid team servers. Its failure never fails the AMI
 #
 # Its own workflow, not a job of release.yml: an image takes up to three hours, and release.yml's concurrency group is
 # also the one of feed.yml (hold, promote). A hold must never wait for an image. GitHub keeps one pending run per
@@ -409,9 +410,14 @@ jobs:
   # The Lightsail twin of the AMI (trina-cloud docs/research/lightsail-paid-teams.md §6.2): Lightsail cannot import an
   # AMI, so scripts/image/build-lightsail.sh makes the image again on a Lightsail builder from the same stage and the
   # same customize.sh, as an instance snapshot teamax-<templateVersion> in LIGHTSAIL_REGION, and writes its manifest
-  # teamax-<templateVersion>.lightsail.json; it is signed here and put on the feed beside the AMI manifest. The template
+  # teamax-<templateVersion>.lightsail.json. build-lightsail.sh --copy-to then copies the snapshot to each
+  # LIGHTSAIL_COPY_TO region with the same name, tags the copy (CopySnapshot takes no tags) and writes
+  # teamax-<templateVersion>.<region>.lightsail.json. Each manifest is signed here on its own sha256 and put on the feed
+  # beside the AMI manifest. The template
   # version is the AMI's (team-image.json), so hostd and the control plane see one version per release. Its own job: a
   # failure here never fails the AMI or the qcow2, and a re-run of a failed lightsail job makes only the Lightsail image.
+  # A new dispatch of the tag makes only the manifests that are not on the feed: with the Seoul one there, it skips the
+  # Seoul build and makes only the missing copies.
   # Settings: as build-ami, and the CI role needs the managed policy docs/runbooks/team-image-lightsail-iam-policy.json (its
   # own policy: the inline one of the role is near the IAM limit of 10,240 characters for all inline policies of a role).
   lightsail:
@@ -421,8 +427,10 @@ jobs:
     runs-on: ubuntu-24.04
     environment: release
     # stage ~5 min, builder up to LIGHTSAIL_WAIT_MIN (a new instance starts at about 0 % CPU burst, design R3), the
-    # snapshot up to 90 min. The AWS session below lasts 4 hours (the role's MaxSessionDuration).
-    timeout-minutes: 270
+    # snapshot up to 90 min, then each copy up to LIGHTSAIL_COPY_WAIT_MIN, one after the other (an AMI copy took ~3 min).
+    # An AWS session lasts 4 hours (the role's MaxSessionDuration): the copies get a new one. 360 is the limit of a
+    # hosted runner. When the time-out stops the job, dispatch the tag again: it reuses the snapshots and the copies.
+    timeout-minutes: 360
     permissions:
       contents: read
       id-token: write
@@ -430,7 +438,11 @@ jobs:
       TAG: ${{ inputs.tag }}
       AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
       LIGHTSAIL_REGION: ap-northeast-2
+      # the Seoul snapshot goes to these regions too, one manifest each (teamax-<tv>.<region>.lightsail.json). The CI
+      # role (docs/runbooks/team-image-lightsail-iam-policy.json) must allow a region before it is added here.
+      LIGHTSAIL_COPY_TO: ap-southeast-1 us-east-1
       LIGHTSAIL_WAIT_MIN: "140"
+      LIGHTSAIL_COPY_WAIT_MIN: "60"
     steps:
       - name: Settings
         id: go
@@ -461,8 +473,10 @@ jobs:
       # no package's install script runs in the job that holds the key
       - if: steps.go.outputs.run == 'true'
         run: bun install --frozen-lockfile --ignore-scripts
-      # the template version of the release's AMI; a Lightsail manifest on the feed already ends the run
-      - name: The template version and the Lightsail image on the feed
+      # the template version of the release's AMI, and which Lightsail manifests are not on the feed yet. The run ends
+      # only when all of them are there. With the Seoul one there, the Seoul build is skipped (its re-run would write a
+      # new builtAt, and the feed never replaces a file) and only the missing copies are made.
+      - name: The template version and the Lightsail images on the feed
         id: feed
         if: steps.go.outputs.run == 'true'
         run: |
@@ -473,10 +487,17 @@ jobs:
           if ! ptr=$(curl -sf "$dir/team-image.json?t=$(date +%s)"); then echo "::notice::$version has no team image on the feed: no Lightsail image"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           tv=$(jq -r .templateVersion <<<"$ptr")
           [[ "$tv" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?-d13-[0-9]{8}$ && "$tv" == "$version"-d13-* ]] || { echo "::error::team-image.json names template $tv"; exit 1; }
-          if curl -sf -o /dev/null "$dir/teamax-$tv.lightsail.json?t=$(date +%s)"; then echo "::notice::teamax-$tv.lightsail.json is on the feed already"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          { echo "build=true"; echo "version=$version"; echo "template=$tv"; } | tee -a "$GITHUB_OUTPUT"
+          seoul=true
+          if curl -sf -o /dev/null "$dir/teamax-$tv.lightsail.json?t=$(date +%s)"; then echo "::notice::teamax-$tv.lightsail.json is on the feed already: no Seoul build"; seoul=false; fi
+          copy=()
+          for r in $LIGHTSAIL_COPY_TO; do
+            [[ "$r" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ && "$r" != "$LIGHTSAIL_REGION" ]] || { echo "::error::LIGHTSAIL_COPY_TO has $r"; exit 1; }
+            if curl -sf -o /dev/null "$dir/teamax-$tv.$r.lightsail.json?t=$(date +%s)"; then echo "::notice::teamax-$tv.$r.lightsail.json is on the feed already"; else copy+=("$r"); fi
+          done
+          if [ "$seoul" = false ] && [ ${#copy[@]} -eq 0 ]; then echo "::notice::every Lightsail manifest of $tv is on the feed already"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          { echo "build=true"; echo "version=$version"; echo "template=$tv"; echo "seoul=$seoul"; echo "copy=${copy[*]}"; } | tee -a "$GITHUB_OUTPUT"
       - name: The release's signed linux-amd64 kit
-        if: steps.feed.outputs.build == 'true'
+        if: steps.feed.outputs.seoul == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -488,12 +509,12 @@ jobs:
           (cd kit && sha256sum -c --ignore-missing --status SHA256SUMS) || { echo "::error::$(basename "$k") does not match SHA256SUMS"; exit 1; }
           echo "KIT=$k" >> "$GITHUB_ENV"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        if: steps.feed.outputs.build == 'true'
+        if: steps.feed.outputs.seoul == 'true'
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - name: mycel-enroll and mycel-link (linux amd64)
-        if: steps.feed.outputs.build == 'true'
+        if: steps.feed.outputs.seoul == 'true'
         run: ARCHS=amd64 bash native/build.sh
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         if: steps.feed.outputs.build == 'true'
@@ -504,7 +525,7 @@ jobs:
           role-duration-seconds: 14400
       # a re-run reuses the snapshot an earlier attempt made (available, with the right tags) and writes only the manifest
       - name: Build the Lightsail image (${{ env.LIGHTSAIL_REGION }})
-        if: steps.feed.outputs.build == 'true'
+        if: steps.feed.outputs.seoul == 'true'
         env:
           # the stage and the builder's result go through R2 (ci/lightsail-build/, not served by the feed)
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -514,45 +535,106 @@ jobs:
           scripts/image/build-lightsail.sh --yes --account "$ACCOUNT" --region "$LIGHTSAIL_REGION" --template-version "$TEMPLATE" \
             --kit "$KIT" --enroll-bin native/bin/linux-amd64/mycel-enroll --link-bin native/bin/linux-amd64/mycel-link \
             --wait-minutes "$LIGHTSAIL_WAIT_MIN" --out dist/image
-      # the message of the AMI manifest and of hostd: "ax-template-v1\n<templateVersion>\n<sha256 hex>", base64 Ed25519
-      - name: Sign the manifest
+      # the build can take most of the first session's 4 hours
+      - name: A new AWS session for the copies
+        if: steps.feed.outputs.copy != ''
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.LIGHTSAIL_REGION }}
+          role-session-name: team-image-lightsail-copy-${{ github.run_id }}
+          role-duration-seconds: 14400
+      # CopySnapshot from Seoul, wait for "available", then TagResource (CopySnapshot takes no tags) and the manifest of
+      # that region. A failed region does not stop the others or the Seoul publish; the last step fails the job.
+      - name: Copy the Lightsail image to ${{ env.LIGHTSAIL_COPY_TO }}
+        id: copy
+        if: steps.feed.outputs.copy != ''
+        env:
+          ACCOUNT: ${{ steps.go.outputs.account }}
+          TEMPLATE: ${{ steps.feed.outputs.template }}
+          COPY: ${{ steps.feed.outputs.copy }}
+        run: |
+          ok=(); failed=()
+          for r in $COPY; do
+            if scripts/image/build-lightsail.sh --copy-to "$r" --yes --account "$ACCOUNT" --region "$LIGHTSAIL_REGION" \
+                --template-version "$TEMPLATE" --copy-wait-minutes "$LIGHTSAIL_COPY_WAIT_MIN" --out dist/image; then
+              ok+=("$r")
+            else
+              echo "::error::the Lightsail copy to $r failed: the other regions go on. Dispatch the tag again to finish it"
+              failed+=("$r")
+            fi
+          done
+          { echo "ok=${ok[*]}"; echo "failed=${failed[*]}"; } | tee -a "$GITHUB_OUTPUT"
+      # the message of the AMI manifest and of hostd: "ax-template-v1\n<templateVersion>\n<sha256 hex>", base64 Ed25519.
+      # Each manifest of this run is signed on its own sha256.
+      - name: Sign the manifests
+        id: sign
         if: steps.feed.outputs.build == 'true'
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
           TEMPLATE: ${{ steps.feed.outputs.template }}
+          SEOUL: ${{ steps.feed.outputs.seoul }}
+          COPIED: ${{ steps.copy.outputs.ok }}
         run: |
           key="$RUNNER_TEMP/release-key.pem"
           trap 'rm -f "$key"' EXIT
-          m="dist/image/teamax-$TEMPLATE.lightsail.json"
-          sha=$(sha256sum "$m" | cut -d' ' -f1)
-          [ "$(cat "$m.sha256")" = "$sha  $(basename "$m")" ] || { echo "::error::$m.sha256 does not match"; exit 1; }
+          list=()
+          if [ "$SEOUL" = true ]; then list+=("dist/image/teamax-$TEMPLATE.lightsail.json"); fi
+          for r in $COPIED; do list+=("dist/image/teamax-$TEMPLATE.$r.lightsail.json"); done
+          if [ ${#list[@]} -eq 0 ]; then echo "::warning::no Lightsail manifest to sign"; echo "manifests=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          for m in "${list[@]}"; do
+            sha=$(sha256sum "$m" | cut -d' ' -f1)
+            [ "$(cat "$m.sha256")" = "$sha  $(basename "$m")" ] || { echo "::error::$m.sha256 does not match"; exit 1; }
+          done
           umask 077
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
           bun scripts/release/release-ci.ts check-key "$key"
-          printf 'ax-template-v1\n%s\n%s' "$TEMPLATE" "$sha" > "$RUNNER_TEMP/sigmsg"
-          openssl pkeyutl -sign -inkey "$key" -rawin -in "$RUNNER_TEMP/sigmsg" -out "$RUNNER_TEMP/sig.bin"
+          for m in "${list[@]}"; do
+            sha=$(sha256sum "$m" | cut -d' ' -f1)
+            printf 'ax-template-v1\n%s\n%s' "$TEMPLATE" "$sha" > "$RUNNER_TEMP/sigmsg"
+            openssl pkeyutl -sign -inkey "$key" -rawin -in "$RUNNER_TEMP/sigmsg" -out "$RUNNER_TEMP/sig.bin"
+            (umask 022; base64 -w0 < "$RUNNER_TEMP/sig.bin" > "$m.sig")
+          done
           rm -f "$key"
-          umask 022
-          base64 -w0 < "$RUNNER_TEMP/sig.bin" > "$m.sig"
           rm -f "$RUNNER_TEMP/sigmsg" "$RUNNER_TEMP/sig.bin"
+          echo "manifests=${list[*]}" >> "$GITHUB_OUTPUT"
       - name: Remove the release key
         if: always()
         run: rm -f "$RUNNER_TEMP/release-key.pem"
-      # lightsail-feed.ts checks the manifest and its signature against this product's keys before anything goes up;
-      # the manifest goes last
-      - name: Publish the manifest on the feed
-        if: steps.feed.outputs.build == 'true'
+      # lightsail-feed.ts checks each manifest (its name and region agree) and its signature against this product's keys
+      # before anything goes up; each manifest goes after its .sha256 and .sig
+      - name: Publish the manifests on the feed
+        if: steps.sign.outputs.manifests != ''
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           VERSION: ${{ steps.feed.outputs.version }}
-          TEMPLATE: ${{ steps.feed.outputs.template }}
-        run: bun scripts/image/lightsail-feed.ts publish --version "$VERSION" --manifest "dist/image/teamax-$TEMPLATE.lightsail.json"
+          MANIFESTS: ${{ steps.sign.outputs.manifests }}
+        run: |
+          rc=0
+          for m in $MANIFESTS; do
+            bun scripts/image/lightsail-feed.ts publish --version "$VERSION" --manifest "$m" || { echo "::error::publish of $(basename "$m") failed"; rc=1; }
+          done
+          exit $rc
+      # per region: the copies count as images of that region
       - name: Remove old Lightsail images (keep the newest ${{ env.AMI_KEEP }} releases, younger than ${{ env.AMI_MIN_AGE_DAYS }} days, in use)
         if: steps.feed.outputs.build == 'true'
         env:
           ACCOUNT: ${{ steps.go.outputs.account }}
           TEMPLATE: ${{ steps.feed.outputs.template }}
-        run: scripts/image/build-lightsail.sh --prune --account "$ACCOUNT" --region "$LIGHTSAIL_REGION" --keep "$AMI_KEEP" --min-age-days "$AMI_MIN_AGE_DAYS" --protect-template "$TEMPLATE"
+        run: |
+          rc=0
+          for r in $LIGHTSAIL_REGION $LIGHTSAIL_COPY_TO; do
+            scripts/image/build-lightsail.sh --prune --account "$ACCOUNT" --region "$r" --keep "$AMI_KEEP" --min-age-days "$AMI_MIN_AGE_DAYS" --protect-template "$TEMPLATE" \
+              || { echo "::warning::Lightsail prune in $r failed: nothing more removed there"; rc=1; }
+          done
+          exit $rc
+      - name: Fail when a copy failed
+        if: steps.copy.outputs.failed != ''
+        env:
+          FAILED: ${{ steps.copy.outputs.failed }}
+        run: |
+          echo "::error::the Lightsail copy to $FAILED failed (see the copy step). Dispatch the tag again: it makes only the missing manifests"
+          exit 1
       # a cancel or a time-out can stop build-lightsail.sh before its own clean-up: remove exactly what its state file names
       - name: Remove what an interrupted build left behind
         if: (cancelled() || failure()) && steps.feed.outputs.build == 'true'
