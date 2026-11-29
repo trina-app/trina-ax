@@ -11,6 +11,10 @@ export const CHROME_SPECS: Record<string, Spec> = {
   // a made-up code links nothing, for anyone
   chromeRedeem: { skipPositive: true, build: (c) => c.post('/api/chrome/redeem', { code: 'A'.repeat(43), verifier: 'B'.repeat(43), label: 'x', version: '1' }), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a made-up Chrome code made a link: ${r.text}`) } },
+  // the side panel's sign-in (docs/decisions/20261129-chrome-side-panel.md): no link token, a session or a cookie makes
+  // nothing for anyone (401); a real link and the panel session's scope are in tests/unit/chrome-panel.test.ts
+  chromePanelSession: { skipPositive: true, build: (c) => c.post('/api/chrome/panel-session', {}), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 400) throw new Error(`${who}: a panel session without a link token: ${r.text}`) } },
   // a made-up ticket without a link token: 404 for anyone
   chromeUpload: { build: (c) => c.get(`/api/chrome/uploads/${'A'.repeat(43)}`), scope: 'nobody' },
   // an MCP app's question (docs/decisions/20261128-mcp-browser-tools.md): one that is not the caller's (or none) is the

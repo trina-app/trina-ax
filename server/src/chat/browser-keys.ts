@@ -19,8 +19,9 @@ import { tr } from './i18n'
 
 export type BrowserCall = (tool: BrowserToolName, args: Record<string, unknown>) => Promise<BrowserResult>
 
-/** what the server reads of a tab to decide whether it shows a key: the whole outline, deep (modals sit deep) */
-export const KEY_CHECK_READ = { filter: 'all', depth: 100, max_chars: 1_000_000 } as const
+/** what the server reads of a tab to decide whether it shows a key: the whole outline, deep (modals sit deep), hidden
+ * parts too (a script can read a folded panel or a hidden field) */
+export const KEY_CHECK_READ = { filter: 'all', depth: 100, max_chars: 1_000_000, include_hidden: true } as const
 
 export interface MaskedResult {
   result: BrowserResult

@@ -64,4 +64,17 @@ export function refreshBadge(): void {
   void chrome.action.setBadgeText({ text }).catch(() => {})
   if (text) void chrome.action.setBadgeBackgroundColor({ color: live.running > 0 ? '#D93025' : '#80868B' }).catch(() => {})
   void chrome.action.setTitle({ title: PRODUCT.displayName }).catch(() => {})
+  // the toolbar icon opens the side panel while this profile is linked, the popup (Connect) while it is not
+  // (docs/decisions/20261129-chrome-side-panel.md)
+  const linked = Boolean(live.link)
+  if (linked !== actionLinked) {
+    actionLinked = linked
+    try {
+      void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: linked }).catch(() => {})
+      void chrome.action.setPopup({ popup: linked ? '' : 'popup.html' }).catch(() => {})
+    } catch {
+      // a browser without the side panel keeps the popup
+    }
+  }
 }
+let actionLinked: boolean | null = null
