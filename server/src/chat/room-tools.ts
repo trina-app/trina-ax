@@ -473,6 +473,7 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
     const live = r.toolCtx()
     const now = roomFilesOf(ctx).open(userId, room.id, file.id, false)
     if (now.abs !== abs || now.sha256 !== file.sha256 || now.quarantined) throw new Denied('the room file changed')
+    if (!stillSeen(r, room, file)) throw new Denied('the room file changed')
     if (pixels && visionBlock(ctx.db, live.turnId)) throw new Denied('images are not sent to the AI now')
   }
   /** a result goes out only while the checks hold: now, and again right before the socket writes it */
@@ -524,6 +525,16 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
   }
 }
 
+/** The file's message as the reader (and a shared AI chat's people) see it now, by the call's own lookup: still found,
+ * and for a shared AI chat with its people as they are now (one of them taken out of the room or no longer able to open
+ * a project file meanwhile: not seen), never the people at the call's start. */
+function stillSeen(r: RoomFileReader, room: RoomRow, file: FileRow): boolean {
+  const audience = r.audienceIds ? audienceView(r.ctx.db, room.id, r.audienceIds) : r.audience
+  if ('text' in findRoomFile(r.ctx.db, r.userId, room.id, file.id, r.timeZone, { ...(r.only ? { only: r.only } : {}), ...(audience ? { audience } : {}) })) return false
+  const refs = roomFileRefsOf(r.ctx)
+  return !(r.audienceIds && refs.isRef(file.id) && !r.audienceIds.every((u) => refs.locate(u, file).state === 'ok'))
+}
+
 /**
  * A video or audio file sent in a room as a team-folder read gives it (files/service.ts readMedia, as chat_file reads a
  * chat's recording): frames with their times and a timed transcript, `time`, `frames` and `transcript` as for read, the
@@ -537,17 +548,13 @@ export async function readRoomFileFor(r: RoomFileReader, a: RoomFileArgs, named:
  */
 async function readRoomMedia(r: RoomFileReader, room: RoomRow, file: FileRow, a: RoomFileArgs, head: string): Promise<RoomFileOut> {
   const { ctx, userId } = r
-  const refs = roomFileRefsOf(ctx)
   const own = file.name.normalize('NFC').replace(/[/\\\u0000-\u001f]+/g, '_').trim()
   const rel = `.system/room-files/${room.id}/${file.id}/${own && own !== '.' && own !== '..' ? own : 'file'}`
   const shown = `"${file.name.replace(/[\r\n"]+/g, ' ').slice(0, 200)}"`
   /** the file as it is now, for the person (and the audience) as they are now */
   const open = (): Authorized | null => {
     try { r.toolCtx() } catch { return null }
-    // a shared AI chat's audience as it is now (one of them taken out of the room meanwhile: nothing), not the call's start
-    const audience = r.audienceIds ? audienceView(ctx.db, room.id, r.audienceIds) : r.audience
-    if ('text' in findRoomFile(ctx.db, userId, room.id, file.id, r.timeZone, { ...(r.only ? { only: r.only } : {}), ...(audience ? { audience } : {}) })) return null
-    if (r.audienceIds && refs.isRef(file.id) && !r.audienceIds.every((u) => refs.locate(u, file).state === 'ok')) return null
+    if (!stillSeen(r, room, file)) return null
     let o: ReturnType<ReturnType<typeof roomFilesOf>['open']>
     try { o = roomFilesOf(ctx).open(userId, room.id, file.id, false) } catch { return null }
     if (o.quarantined || o.sha256 !== file.sha256) return null
