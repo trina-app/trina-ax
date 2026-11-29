@@ -436,8 +436,9 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
   sets `connected` and clears `lastError`, never a needed sign-in.
 - Not checked yet (docs/decisions/20261129-connector-honest-status.md): only clear evidence reads as not connected (a
   401 or 403, a refused token, a DNS, TLS or blocked address, an MCP address that does not answer the handshake). An
-  HTTP API's check is one GET of its base address with the key: a 2xx is `connected`, a 401/403 as above, anything
-  else (a redirect, 404, 5xx) is `error` with `http_status:<n>`. That reason, a timeout or an answer too large
+  HTTP API's check is one GET of its base address with the key: a 2xx that is not a web page (`text/html`) is
+  `connected`, a 401/403 as above, anything else (a site's page, a redirect, 404, 5xx) is `error` with
+  `http_status:<n>`. That reason, a timeout or an answer too large
   (`text.ts UNCLEAR_REASONS`) makes the API's `unconfirmed: true`: Settings, the rows and Admin's home say "Not checked
   yet" quietly, never "Error". Such an HTTP API stays offered to the AI, whose turn instructions say to confirm it with
   one harmless read call; after a chat card saved its key the card closes as saved (`state: 'unconfirmed'`, step "Saved ·

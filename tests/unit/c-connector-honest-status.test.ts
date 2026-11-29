@@ -139,8 +139,8 @@ describe('the check and the real call (service)', () => {
     expect(getRow(A.ctx.db, id)).toMatchObject({ status: 'needs_auth', last_error: 'refused:403' })
   })
 
-  test('a base that answers 500 or nothing in time: not checked yet as well', async () => {
-    for (const base of [500, 'timeout'] as const) {
+  test('a base that answers 500, nothing in time, or its web page (200 HTML, no key needed): not checked yet as well', async () => {
+    for (const base of [500, 'timeout', 200] as const) {
       pm.base = base
       const r = (await send('alice', 'POST', `/api/integrations/${id}/refresh`, {})).body
       expect(r, String(base)).toMatchObject({ status: 'error', unconfirmed: true })

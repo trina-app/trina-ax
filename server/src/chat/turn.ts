@@ -370,7 +370,7 @@ export function continueAfterConnect(names: string[], added: string[], saved: Re
   names = names.filter((n) => !saved.has(n))
   if (!names.length) {
     return `${CONTINUE_NOTE_START}: the key of ${unsure.map(q).join(', ')} is saved but not confirmed yet, and its calls are reached as "Connected services" in the turn context above says (api_request). ` +
-      'First confirm it with one harmless read call (a who-am-I, profile or small list endpoint), say in one sentence what it showed, then go on with the person\'s request from before the card, in this same answer. ' +
+      'First confirm it with one harmless read call (a who-am-I, profile or small list endpoint; if you know none, say it is not checked yet instead of guessing), say in one sentence what it showed, then go on with the person\'s request from before the card, in this same answer. ' +
       'Never say it does not work unless that call is refused with 401 or 403. Do not ask the person to send the question again and do not repeat what you already wrote.]'
   }
   const quoted = names.map(q).join(', ')

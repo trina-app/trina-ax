@@ -1057,9 +1057,9 @@ export class Integrations {
           const code = refusalCode(res.status, refusalOf(res, this.hider([row])))
           this.logRefused(row, res.status, code)
           this.setStatus(row, codeParts(code).reason === 'no_access' ? 'error' : 'needs_auth', code)
-        } else if (res.status >= 200 && res.status < 300) this.setStatus(row, 'connected', null)
-        // anything else at the base address (a redirect to a login page, a 404, a 5xx) says nothing about the key: no API
-        // documents its base as an endpoint. "Not checked yet" (store.ts unconfirmedRow), still offered to the AI,
+        } else if (res.status >= 200 && res.status < 300 && !/^text\/html/i.test(res.headers['content-type'] ?? '')) this.setStatus(row, 'connected', null)
+        // anything else at the base address (a web page, a redirect to a login page, a 404, a 5xx) says nothing about the
+        // key: no API documents its base as an endpoint, and a site's page answers without one. "Not checked yet" (store.ts unconfirmedRow), still offered to the AI,
         // whose first real call decides (apiRequest; docs/decisions/20261129-connector-honest-status.md)
         else this.setStatus(row, 'error', `http_status:${res.status}`)
       }

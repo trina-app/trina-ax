@@ -18,7 +18,8 @@
   - Only clear evidence reads as not connected: a 401 or 403 (a refused token or missing scope needs a new key; any
     other 403 at the check: the account may not use it), a DNS, TLS or blocked address, an MCP address that does not
     answer the handshake.
-  - Anything unclear (`text.ts UNCLEAR_REASONS`: an unexpected HTTP status, no answer in time, an answer too large) is
+  - Anything unclear (`text.ts UNCLEAR_REASONS`: an unexpected HTTP status, a site's web page answering 2xx at an HTTP
+    API's base without needing the key, no answer in time, an answer too large) is
     "아직 확인 못 했어요" / "Not checked yet", quiet, never "오류". Stored as status `error` with that reason (no
     migration); the API adds `unconfirmed: true`. Such an HTTP API stays offered to the AI.
   - After a chat card saves a key whose check was unclear, the card closes as saved (step "저장됨 · 확인 전") and the AI
