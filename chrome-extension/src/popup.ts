@@ -4,6 +4,8 @@
 import type { PopupStatus } from './worker'
 import { extLocale, t, uiLanguage, useLocale } from './i18n'
 import type { Locale } from './messages'
+import { connectFailureKey } from './pair-errors'
+import { plainHost } from './pairing'
 const app = document.getElementById('app')!
 let activeOrigin: string | null = null
 let note = ''
@@ -37,6 +39,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 function origin(raw: string): string | null {
   try {
     const u = new URL(/^[a-z]+:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`)
+    // a typed "not an address" is no host name (Chrome would keep it as not%20an%20address)
+    if (!plainHost(u.hostname)) return null
     if (u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) return u.origin
   } catch {
     // not an address
@@ -91,7 +95,7 @@ function render(s: PopupStatus) {
   }
   if (!s.linked) {
     app.append(el('h1', { textContent: t('notLinkedTitle') }), el('p', { textContent: t('notLinkedBody') }))
-    if (s.pair.state === 'failed') app.append(el('p', { cls: 'error', textContent: s.pair.full ? t('linksFull') : t('pairFailed') }))
+    if (s.pair.state === 'failed') app.append(el('p', { cls: 'error', textContent: t(connectFailureKey(s.pair)) }))
     if (s.denied && !asking) note = t('permissionDenied')
     if (note && !asking) app.append(el('p', { cls: 'error', textContent: note }))
     // each browser profile is its own link, shown in the team's list: named after its Google account when the extension
@@ -109,9 +113,13 @@ function render(s: PopupStatus) {
     const heads = chromeAsksLine(s.askEmail && !label.trim(), !!activeOrigin && originGranted)
     if (heads) app.append(el('p', { cls: 'note', textContent: heads }))
     if (otherOpen || !activeOrigin) {
-      const input = el('input', { type: 'url', placeholder: t('addressPlaceholder'), spellcheck: false })
+      // a text field, not type=url: "qa.trina.app" without https:// is fine (origin() adds it), and Chrome's own
+      // "Please enter a URL" bubble would stop it before our plain sentence (QA run 2)
+      const input = el('input', { type: 'text', inputMode: 'url', autocomplete: 'off', placeholder: t('addressPlaceholder'), spellcheck: false })
+      input.setAttribute('autocapitalize', 'off')
       input.setAttribute('aria-label', t('otherAddress'))
       const form = el('form', {
+        noValidate: true,
         onsubmit: (e: Event) => {
           e.preventDefault()
           const o = origin(input.value)

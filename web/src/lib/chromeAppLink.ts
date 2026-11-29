@@ -4,7 +4,7 @@
 // "Chrome profile 'Work' connected · Undo" when that profile linked. The code is made like the in-profile Connect's
 // (POST /api/chrome/pair, this page's own session; a guest or a limit: no code). Nothing here sees a link token.
 import { useEffect } from 'react'
-import type { ChromeComputerAnswer, ChromeComputerAsk, ClientFrame } from '@mycel/shared/api'
+import { ChromeAppProfile, type ChromeComputerAnswer, type ChromeComputerAsk, type ClientFrame } from '@mycel/shared/api'
 import { useT } from '../i18n'
 import { api, API, isApiError } from './api'
 import { desktop } from './desktop'
@@ -14,9 +14,11 @@ import { toast } from '../store/ui'
 const FRESH_MS = 5 * 60_000
 
 /** One pair code for the app, or null when this person cannot link a browser (a guest, a limit, offline). */
-export async function pairCodeForApp(challenge: string): Promise<{ code: string } | null> {
+export async function pairCodeForApp(challenge: string, appProfile?: string): Promise<{ code: string } | null> {
   try {
-    const r = await api.call(API.chromePair, { body: { challenge } })
+    // the profile the app opened (its computer, browser and folder): the link keeps it (an invalid one is left out)
+    const named = appProfile && ChromeAppProfile.safeParse(appProfile).success ? { appProfile } : {}
+    const r = await api.call(API.chromePair, { body: { challenge, ...named } })
     return { code: r.code }
   } catch {
     return null
@@ -29,7 +31,7 @@ export function useChromeAppLinking(userId: string | null) {
   useEffect(() => {
     const cp = desktop()?.chromeProfiles
     if (!cp || !userId) return
-    const offPair = cp.onPairRequest((r) => pairCodeForApp(r.challenge))
+    const offPair = cp.onPairRequest((r) => pairCodeForApp(r.challenge, r.appProfile))
     const offLinked = cp.onLinked(async (l) => {
       // only a link of this person that was made or renewed just now gets the notice (Undo disconnects exactly it)
       let fresh = false
@@ -79,7 +81,7 @@ export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send
   let answer: ChromeComputerAnswer
   try {
     // no app bridge here (an older app, Windows and Linux for now): no list at all, so the server gives the by-hand way
-    if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed })) } : { id: ask.id }
+    if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed, ...(p.key && ChromeAppProfile.safeParse(p.key).success ? { key: p.key } : {}) })) } : { id: ask.id }
     else answer = { id: ask.id, outcome: cp ? await cp.connect({ browser: ask.browser, dir: ask.dir }) : 'unsupported' }
   } catch {
     answer = ask.op === 'list' ? { id: ask.id } : { id: ask.id, outcome: 'failed' }

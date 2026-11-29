@@ -74,6 +74,7 @@ import { ToolError } from '../policy/errors'
 import type { CardOutcome } from '../policy/refusal'
 import { withoutQuoteLines } from '../chat/read-rooms'
 import { isConfidentialChat } from '../safe-ops/confidential'
+import { staticPrivateHost } from '../realtime/private-net'
 import { usable } from '../integrations/connections/store'
 import { webEcho, type EchoCheck } from './connection-urls'
 import { SEE_SQL, seeArgs, type SeeMember } from '../rooms/store'
@@ -552,6 +553,21 @@ const MAX_FRAGMENT_PLAIN = 40, MAX_PLAIN_PATH = 400
  * password. Anything else is shown to the person in full first (it can carry data out to an allowed site).
  */
 export function plainBrowserAddress(rawUrl: string): boolean {
+  return plainBrowserAddressAs(rawUrl, false)
+}
+
+/**
+ * plainBrowserAddress for an address inside the office or home network that has no site name (an IP literal such as
+ * http://192.168.0.1, localhost, a one-word name): its host stands in for the site, every other limit stays. Such an
+ * address is not "not plain" for having no site name; the office card (which shows it in full) is the question it
+ * needs, not the address card, whose words are about a long or random-looking part. Only for a host
+ * staticPrivateHost knows from its text alone (no DNS lookup before the address check).
+ */
+export function plainOfficeAddress(rawUrl: string): boolean {
+  return plainBrowserAddressAs(rawUrl, true)
+}
+
+function plainBrowserAddressAs(rawUrl: string, office: boolean): boolean {
   const url = normUrl(rawUrl)
   if (!url) return false
   const parsed = new URL(url)
@@ -562,9 +578,15 @@ export function plainBrowserAddress(rawUrl: string): boolean {
   if (frag.length > MAX_FRAGMENT_PLAIN || opaqueParts(decodedUrl('https://x/' + frag).slice('https://x/'.length)).length) return false
   // a long path of readable words carries data as well as a query does
   if (decodedUrl(url).length - parsed.origin.length > MAX_PLAIN_PATH) return false
-  const site = siteOf(url)
-  const longName = longSubdomain(url, site)
-  const opaque = opaqueParts(decodedUrl(url).replace(/^https?:\/\//i, '')).filter((m) => !longName.some((n) => n.includes(m)))
+  let site = siteOf(url)
+  if (office) {
+    if (site || staticPrivateHost(parsed.hostname) !== true) return false
+    site = parsed.hostname
+  }
+  const longName = office ? [] : longSubdomain(url, site)
+  // (an office host is checked by its path, query and fragment only: an IP literal's digits are not a random part)
+  const rest = office ? decodedUrl(url).slice(parsed.origin.length) : decodedUrl(url).replace(/^https?:\/\//i, '')
+  const opaque = opaqueParts(rest).filter((m) => !longName.some((n) => n.includes(m)))
   return plainAddress(site, [...longName, ...opaque], !!(parsed.username || parsed.password), null)
 }
 
@@ -929,8 +951,9 @@ export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profi
 /** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
  * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
  * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
- * `allowAll` turns it on when the person picks it. `siteCard`: the profile asks for each site it lacks on its own site
- * card (not limited to its list): a plain address leaves the decision to it (GateResult 'profile'). */
+ * `allowAll` turns it on when the person picks it. `siteCard`: the profile decides a plain address by its own site list
+ * (GateResult 'profile'): its site card asks for a site it lacks, and a profile limited to its list refuses one outside
+ * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. */
 export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; siteCard?: boolean }
 
 /**
