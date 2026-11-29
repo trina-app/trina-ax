@@ -34,7 +34,18 @@
   `codex mcp list --json`. The panel tells the AI the profile name to pass (`profile`), so it acts in the profile the
   panel is in; approvals are Trina's: a site nobody allowed waits on `/browser-ask/<id>`, the app turns that link in a
   tool answer into "Allow in Trina AX" in the panel, and the person's open Trina windows get the notice. Not found: the
-  CLI still answers (no browser tools) and the panel shows the one command to add it; not signed in: the sign-in step.
+  CLI still answers (no browser tools) and the panel shows plain words and one **Set up** button; not signed in to it:
+  the same button.
+- **Rule, Set up (2026-11-29, QA):** the button sends `engine.setup` {engine, origin} (strict, the origin checked as
+  above; the helper streams it like a run, since the sign-in takes longer than one round trip). The app, with the found
+  program only, `shell: false` and fixed argv: adds the server when the CLI does not list it (`claude mcp add
+  --transport http --scope user <name> <origin>/mcp`, `codex mcp add <name> --url <origin>/mcp`, name `trina-ax`, or
+  the CLI's own name when it lists the team's server already), for Codex puts `default_tools_approval_mode = "approve"`
+  into `[mcp_servers.<name>]` of `config.toml` (only that line, only when absent; the file written whole next to itself
+  and renamed, mode kept; another form of the server is left alone), then runs the CLI's own `mcp login <name>`, which
+  opens the sign-in page in the browser, for at most 3 minutes (then its process group ends). It answers one
+  `engine.setup.done` line with the fresh status; one setup per engine at a time (a second press waits for it). An app
+  that refuses the request: the panel asks to update it.
 - **Rule, missing pieces:** no app at the helper's socket, an app too old for engines (`refused`), no CLI, a CLI signed
   out, Windows or Linux (no helper yet): the panel says which, with plain steps and Retry (Retry asks the CLI again).
 - **Rule, chats:** the panel keeps each local chat (title, the CLI's session id, its last 40 messages) in the profile's
@@ -51,9 +62,9 @@
   (Security review 2026-11-29: shell in Codex, the person's allow rules and other MCP servers in Claude Code, check
   limits, quit cleanup, foreign sessions, links from other tools, the MCP address's scheme: fixed.)
 - **Left out:** Windows and Linux, pictures and files to the local engines, a model picker, Claude Code's own permission
-  prompts in the panel, setting up the Trina AX MCP from the panel.
+  prompts in the panel.
 - **Tests:** `tests/unit/e-desktop-local-engine.test.ts` (arguments, readers, the runner on the real socket with fake
   CLIs, Stop, limits, refusals, the real helper's stream mode), `tests/unit/chrome-ext-local-engine.test.ts` (the
-  panel's engine), `tests/e2e/chrome-local-engine.test.ts` (live: the real `claude` and `codex`, the real helper, a
+  panel's engine and Set up), `tests/unit/e-desktop-local-engine-setup.test.ts` (Set up), `tests/e2e/chrome-local-engine.test.ts` (live: the real `claude` and `codex`, the real helper, a
   throwaway Chromium profile).
 - **Version impact:** minor (a new path through the desktop app and its helper).

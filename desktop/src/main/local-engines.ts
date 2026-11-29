@@ -11,8 +11,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type net from 'node:net'
-import { LOCAL_ENGINE_LINE_MAX, LocalEngineRequest, localEnginePrompt, type LocalEngineEvent, type LocalEngineId, type LocalEngineMcp, type LocalEngineStatus, type LocalRunError } from '@mycel/shared/local-engine'
-import { claudeMcpFrom, codexMcpFrom, ENGINE_PROGRAM, EngineReader, engineArgs, engineSearchDirs, type ExplicitMcp } from '../common/local-engine'
+import { LOCAL_ENGINE_LINE_MAX, LocalEngineRequest, localEnginePrompt, type LocalEngineEvent, type LocalEngineId, type LocalEngineMcp, type LocalEngineStatus, type LocalRunError, type LocalSetupError, type LocalSetupResult } from '@mycel/shared/local-engine'
+import { claudeMcpFrom, codexApproveConfig, codexMcpFrom, CONNECTOR_NAME, ENGINE_PROGRAM, EngineReader, engineArgs, engineSearchDirs, setupArgs, setupNameOk, type ExplicitMcp } from '../common/local-engine'
 import { defaultSearchPath, envFor } from '../common/local-apps'
 
 export interface LocalEnginesDeps {
@@ -30,6 +30,10 @@ export interface LocalEnginesDeps {
   maxRuns?: number
   /** a run ends after this long (default 15 minutes) */
   runMs?: number
+  /** the setup waits this long for the CLI's sign-in in the browser (default 3 minutes) */
+  signinMs?: number
+  /** Codex's folder (default CODEX_HOME, else ~/.codex) */
+  codexHome?: string
 }
 
 const STATUS_TTL_MS = 5 * 60_000
@@ -44,6 +48,7 @@ const CACHE_MAX = 8
 const LOOKS_MAX = 2
 const FRESH_MIN_MS = 10_000
 const SESSIONS_MAX = 500
+const SIGNIN_MS = 3 * 60_000
 
 /** run a CLI with fixed arguments, no shell, a time limit; its output (null: it did not start or timed out) */
 function check(bin: string, args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<{ code: number; out: string } | null> {
@@ -67,6 +72,9 @@ export class LocalEngines {
   private waiting: (() => void)[] = []
   private sessions: Set<string> | null = null
   private readonly home: string
+  /** one setup per engine at a time (a second request for the same team waits for it) */
+  private setups = new Map<LocalEngineId, { origin: string; done: Promise<LocalSetupResult> }>()
+  private setupKids = new Set<{ pid?: number; kill: (s?: NodeJS.Signals) => boolean }>()
 
   constructor(private d: LocalEnginesDeps) { this.home = d.home ?? os.homedir() }
 
@@ -191,7 +199,116 @@ export class LocalEngines {
       void this.status(q.engine, q.origin, q.fresh === true).then((f) => { send(f.status); sock.end() }, () => { send({ type: 'error', reason: 'refused' }); sock.end() })
       return
     }
+    if (r.data.type === 'engine.setup') {
+      sock.on('error', () => { /* the panel went away: the setup goes on, the next status shows it */ })
+      void this.setup(r.data.engine, r.data.origin).then((res) => { send(res); sock.end() })
+      return
+    }
     this.run(r.data, sock, c.rest)
+  }
+
+  /** connect the CLI to this team's <app> MCP: add it when the CLI's own list does not have it, (Codex) let its tools
+   * answer without asking, then the CLI's own sign-in in the browser; the answer carries the fresh status */
+  setup(engine: LocalEngineId, origin: string): Promise<LocalSetupResult> {
+    const cur = this.setups.get(engine)
+    if (cur) return cur.origin === origin ? cur.done : Promise.resolve({ type: 'engine.setup.done', engine, ok: false, error: 'failed', detail: 'another setup is running' })
+    const done = this.doSetup(engine, origin).catch((err): LocalSetupResult => {
+      this.d.log?.('local engine setup failed', { engine, err: String((err as Error)?.message ?? err) })
+      return { type: 'engine.setup.done', engine, ok: false, error: 'failed' }
+    }).finally(() => this.setups.delete(engine))
+    this.setups.set(engine, { origin, done })
+    return done
+  }
+
+  private async doSetup(engine: LocalEngineId, origin: string): Promise<LocalSetupResult> {
+    const no = (error: LocalSetupError, detail?: string): LocalSetupResult => ({ type: 'engine.setup.done', engine, ok: false, error, ...(detail ? { detail: detail.slice(0, 300) } : {}) })
+    const key = `${engine} ${origin}`
+    this.cache.delete(key)
+    const f = await this.status(engine, origin)
+    if (!f.status.ready || !f.bin) return no(f.status.block === 'signed_out' ? 'signed_out' : f.status.block === 'unsupported' ? 'unsupported' : 'not_installed')
+    const mcp = f.status.mcp ?? { state: 'missing' as const }
+    if (mcp.state === 'ready') return { type: 'engine.setup.done', engine, ok: true, status: f.status }
+    // the CLI's own name when it lists the team's server (another name than ours, a claude.ai connector), else ours
+    const name = mcp.state === 'missing' ? CONNECTOR_NAME : mcp.name
+    if (!setupNameOk(engine, name)) return no('failed')
+    const argv = setupArgs(engine, name, origin)
+    if (mcp.state === 'missing') {
+      const add = await this.cli(engine, f.bin, argv.add, CHECK_MS)
+      if (add.code !== 0) return no('add_failed', add.tail)
+    }
+    if (engine === 'codex') {
+      try { this.codexApprove(name, `${origin}/mcp`) } catch (err) {
+        // the run passes the same key with -c: the panel still works
+        this.d.log?.('codex config not changed', { err: String((err as Error)?.message ?? err) })
+      }
+    }
+    const login = await this.cli(engine, f.bin, argv.login, this.d.signinMs ?? SIGNIN_MS)
+    this.cache.delete(key)
+    const after = await this.status(engine, origin)
+    if (login.timedOut) return { ...no('timeout'), status: after.status }
+    if (login.code !== 0) return { ...no('signin_failed', login.tail), status: after.status }
+    if (after.status.mcp?.state !== 'ready') return { ...no('signin_failed'), status: after.status }
+    return { type: 'engine.setup.done', engine, ok: true, status: after.status }
+  }
+
+  /** a setup step: the found program with fixed arguments, no shell, its own process group (ended at the limit) */
+  private cli(engine: LocalEngineId, bin: string, args: string[], ms: number): Promise<{ code: number; tail: string; timedOut: boolean }> {
+    return new Promise((resolve) => {
+      let child: ChildProcessWithoutNullStreams
+      try {
+        child = (this.d.spawn ?? nodeSpawn)(bin, args, { cwd: this.workDir(engine), env: this.env(), stdio: 'pipe', detached: true, windowsHide: true, shell: false }) as ChildProcessWithoutNullStreams
+      } catch { return resolve({ code: -1, tail: '', timedOut: false }) }
+      this.setupKids.add(child)
+      let tail = ''
+      let timedOut = false
+      const keep = (s: Buffer | string) => { tail = (tail + String(s)).slice(-2000) }
+      child.stdout?.on('data', keep)
+      child.stderr?.on('data', keep)
+      child.stdin?.on('error', () => { /* closed */ })
+      child.stdin?.end()
+      const timer = setTimeout(() => { timedOut = true; killGroup(child, 'SIGTERM'); setTimeout(() => killGroup(child, 'SIGKILL'), KILL_GRACE_MS).unref?.() }, ms)
+      timer.unref?.()
+      let settled = false
+      const done = (code: number) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        this.setupKids.delete(child)
+        resolve({ code, timedOut, tail: tail.trim().split('\n').slice(-3).join('\n') })
+      }
+      child.on('error', () => done(-1))
+      child.on('close', (code) => done(typeof code === 'number' ? code : -1))
+    })
+  }
+
+  /** Codex's config.toml with the approval key in this server's table (codexApproveConfig): the real file behind a
+   * link, its bytes otherwise kept, written whole to a new file next to it with the same mode and renamed over it */
+  private codexApprove(name: string, url: string): boolean {
+    const file = path.join(this.d.codexHome ?? (process.env.CODEX_HOME || path.join(this.home, '.codex')), 'config.toml')
+    let real = file
+    let text: string | null = null
+    let mode = 0o600
+    try {
+      real = fs.realpathSync(file)
+      const raw = fs.readFileSync(real)
+      text = raw.toString('utf8')
+      // a file that is not plain UTF-8 would not come back byte for byte
+      if (!Buffer.from(text, 'utf8').equals(raw)) return false
+      mode = fs.statSync(real).mode & 0o777
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
+    }
+    const next = codexApproveConfig(text, name, url)
+    if (next === null) return false
+    const dir = path.dirname(real)
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const tmp = path.join(dir, `.config.toml.${process.pid}.${Date.now().toString(36)}.tmp`)
+    try {
+      fs.writeFileSync(tmp, next, { mode, flag: 'wx' })
+      fs.chmodSync(tmp, mode)
+      fs.renameSync(tmp, real)
+    } catch (err) { fs.rmSync(tmp, { force: true }); throw err }
+    return true
   }
 
   private run(q: Extract<LocalEngineRequest, { type: 'engine.run' }>, sock: net.Socket, rest: Buffer): void {
@@ -317,5 +434,13 @@ export class LocalEngines {
   }
 
   /** the app quits: every run ends */
-  stopAll(): void { for (const r of this.runs.values()) r.stop('stopped', true) }
+  stopAll(): void {
+    for (const r of this.runs.values()) r.stop('stopped', true)
+    for (const k of this.setupKids) killGroup(k, 'SIGKILL')
+  }
+}
+
+/** the child's whole process group (a sign-in may start helpers of its own) */
+function killGroup(child: { pid?: number; kill: (s?: NodeJS.Signals) => boolean }, sig: NodeJS.Signals) {
+  try { if (child.pid) process.kill(-child.pid, sig); else child.kill(sig) } catch { try { child.kill(sig) } catch { /* gone */ } }
 }

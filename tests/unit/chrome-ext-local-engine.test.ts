@@ -75,14 +75,66 @@ describe('state', () => {
     await so.start()
     expect(out.asked.at(-1)).toEqual({ type: 'engine.status', engine: 'claude-code', origin: TEAM, fresh: true })
   })
-  test('no Trina AX MCP in the CLI: ready, with the one command to add it', async () => {
+  test('no Trina AX MCP in the CLI: ready, plain words and one Set up button, no command', async () => {
     const e = new mod.LocalEngine('claude-code', deps({ ...ready, mcp: { state: 'missing' } }).d)
     await e.start()
     expect(e.state()).toEqual({ ready: true })
-    expect(e.note()).toContain(`claude mcp add --transport http --scope user trina-ax ${TEAM}/mcp`)
+    expect(e.note()).toEqual({ text: 'To use this browser, connect Claude Code to Trina AX.', action: 'Set up' })
     const c = new mod.LocalEngine('codex', deps({ ...ready, engine: 'codex', mcp: { state: 'signin', name: 'trina-ax' } }).d)
     await c.start()
-    expect(c.note()).toContain('codex mcp login trina-ax')
+    expect(c.note()).toEqual({ text: 'To use this browser, Codex needs to sign in to Trina AX.', action: 'Set up' })
+    // no terminal command, no MCP jargon in any language
+    for (const k of ['localMcpMissing', 'localMcpSignin', 'localSetupRunning'] as const) {
+      for (const l of LOCALES) expect(LOCAL_MESSAGES[l][k]).not.toMatch(/mcp add|mcp login|Terminal|터미널|MCP/)
+    }
+  })
+})
+
+describe('Set up', () => {
+  test('one request to the app on its own port; while it runs, the sign-in words and no button; connected: the note goes', async () => {
+    let status: unknown = { ...ready, mcp: { state: 'missing' } }
+    const f = deps(null)
+    f.d.sendNative = async (m) => { f.asked.push(m); return status }
+    const e = new mod.LocalEngine('claude-code', f.d)
+    await e.start()
+    const states: (ReturnType<typeof e.note>)[] = []
+    e.subscribe((x) => { if (x.type === 'state') states.push(e.note()) })
+    const done = e.setup()
+    expect(e.note()).toEqual({ text: 'Connecting… A sign-in page opens in your browser: finish it there.', running: true })
+    const port = f.ports[0]!
+    expect(port.sent).toEqual([{ type: 'engine.setup', engine: 'claude-code', origin: TEAM }])
+    // a second press while it runs: nothing new
+    await e.setup()
+    expect(f.ports).toHaveLength(1)
+    status = ready
+    port.emit({ type: 'engine.setup.done', engine: 'claude-code', ok: true, status: ready })
+    await done
+    expect(port.closed).toBe(true)
+    expect(f.asked.at(-1)).toMatchObject({ type: 'engine.status', engine: 'claude-code', origin: TEAM })
+    expect(e.note()).toBeNull()
+    expect(states[0]).toMatchObject({ running: true })
+  })
+  test('not connected: a plain line and the button again; an older app: update it; no app: open it', async () => {
+    const f = deps({ ...ready, engine: 'codex', mcp: { state: 'signin', name: 'trina-ax' } })
+    const e = new mod.LocalEngine('codex', f.d)
+    await e.start()
+    let p = e.setup()
+    f.ports[0]!.emit({ type: 'engine.setup.done', engine: 'codex', ok: false, error: 'timeout' })
+    await p
+    expect(e.note()).toEqual({ text: 'To use this browser, Codex needs to sign in to Trina AX.', action: 'Set up', result: 'The sign-in was not finished in time. Press Set up to try again.' })
+    p = e.setup()
+    expect(e.note()?.result).toBeUndefined()
+    f.ports[1]!.emit({ type: 'engine.setup.done', engine: 'codex', ok: false, error: 'signin_failed', detail: 'x' })
+    await p
+    expect(e.note()?.result).toBe('Codex could not be connected to Trina AX. Press Set up to try again.')
+    p = e.setup()
+    f.ports[2]!.emit({ type: 'error', reason: 'refused' })
+    await p
+    expect(e.note()?.result).toBe('Update the Trina AX desktop app to set this up from here (its menu › Check for updates).')
+    p = e.setup()
+    f.ports[3]!.drop()
+    await p
+    expect(e.note()).toMatchObject({ action: 'Set up', result: 'The Trina AX desktop app did not answer. Open it, then press Set up again.' })
   })
 })
 

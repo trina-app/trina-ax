@@ -7,6 +7,7 @@
 import path from 'node:path'
 import type { LocalEngineEvent, LocalEngineId, LocalEngineMcp } from '@mycel/shared/local-engine'
 import { SessionId } from '@mycel/shared/local-engine'
+import { PRODUCT } from '@mycel/shared/product'
 
 export const ENGINE_PROGRAM: Record<LocalEngineId, string> = { 'claude-code': 'claude', codex: 'codex' }
 
@@ -108,6 +109,53 @@ export function engineArgs(engine: LocalEngineId, o: { resume?: string; server?:
   if (server) args.push('-c', `mcp_servers.${server}.default_tools_approval_mode="approve"`)
   args.push('-')
   return { args, env }
+}
+
+/** the CLI's name for this team's <app> MCP when the setup adds it (Settings › App connectors and the panel's older
+ * steps gave the same) */
+export const CONNECTOR_NAME = PRODUCT.artifactBase.toLowerCase()
+
+/** a server name the setup may put in argv: the CLI's own list gave it (Claude Code also names its claude.ai
+ * connectors with spaces), never an option and no control characters */
+export const setupNameOk = (engine: LocalEngineId, name: string): boolean =>
+  engine === 'codex' ? SAFE_NAME.test(name) : /^[^\u0000-\u001f\u007f-][^\u0000-\u001f\u007f]{0,99}$/.test(name)
+
+/** The setup's fixed argument lists (`engine.setup`): add the team's server (only when the CLI does not list it), then
+ * the CLI's own sign-in, which opens the browser. The address is the team's origin (checked by the request schema). */
+export function setupArgs(engine: LocalEngineId, name: string, origin: string): { add: string[]; login: string[] } {
+  const url = `${origin}/mcp`
+  return engine === 'claude-code'
+    ? { add: ['mcp', 'add', '--transport', 'http', '--scope', 'user', name, url], login: ['mcp', 'login', name] }
+    : { add: ['mcp', 'add', name, '--url', url], login: ['mcp', 'login', name] }
+}
+
+/** `~/.codex/config.toml` with `default_tools_approval_mode = "approve"` in `[mcp_servers.<name>]` (without it `codex
+ * exec` refuses the server's tools: "approval policy is never"). Only that one line is added, right under the table's
+ * header, and only when the table has no such key; every other byte stays. No file: the table as `codex mcp add`
+ * writes it, with the key. A server written some other way (dotted keys, an inline table): left alone (null), as is a
+ * file that already has the key. */
+export function codexApproveConfig(text: string | null, name: string, url: string): string | null {
+  if (!SAFE_NAME.test(name)) return null
+  const KEY = 'default_tools_approval_mode = "approve"'
+  const table = (nl: string) => `[mcp_servers.${name}]${nl}url = ${JSON.stringify(url)}${nl}${KEY}${nl}`
+  if (text === null) return table('\n')
+  const esc = name // [A-Za-z0-9_-] only: nothing to escape
+  const header = new RegExp(`^[ \\t]*\\[[ \\t]*mcp_servers[ \\t]*\\.[ \\t]*(?:${esc}|"${esc}"|'${esc}')[ \\t]*\\][ \\t]*(?:#.*)?$`)
+  const lines = text.split(/(?<=\n)/)
+  const at = lines.findIndex((l) => header.test(l.replace(/\r?\n$/, '')))
+  const nl = /\r\n/.test(text) ? '\r\n' : '\n'
+  if (at < 0) {
+    // the server some other way: not ours to rewrite
+    if (new RegExp(`mcp_servers[ \\t]*\\.[ \\t]*["']?${esc}["']?[ \\t]*[.=\\]]`).test(text) || /^[ \t]*(?:\[[ \t]*mcp_servers[ \t]*\]|mcp_servers[ \t]*=)/m.test(text)) return null
+    return `${text}${text && !text.endsWith('\n') ? nl : ''}${text.trim() ? nl : ''}${table(nl)}`
+  }
+  for (let i = at + 1; i < lines.length && !/^[ \t]*\[/.test(lines[i]!); i++) {
+    if (/^[ \t]*["']?default_tools_approval_mode["']?[ \t]*=/.test(lines[i]!)) return null
+  }
+  const head = lines[at]!
+  const out = [...lines]
+  out[at] = head.endsWith('\n') ? `${head}${KEY}${nl}` : `${head}${nl}${KEY}${nl}`
+  return out.join('')
 }
 
 /** a tool's name for the panel's step line: `mcp__trina__navigate` -> "navigate" */
