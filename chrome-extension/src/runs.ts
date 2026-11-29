@@ -2,13 +2,13 @@
 // tabs in one tab group named "<app> · <run title>". A run sees and drives only the tabs of its own group (the tabs it
 // opened, tabs those open, and tabs the person drags in); another run's tab ids are "no such tab". Windows open
 // without focus and are never raised; the person's own windows and tabs are not touched. At most MAX_RUNS runs have a
-// window at once, and only a run with a call running holds one: a new run takes the window of a finished run (the
-// server's run.end: an MCP session that ended, a chat answer that finished) first, else of the run idle longest, and
-// waits up to RUN_SLOT.waitMs only while every window has a call running (the 2026-11-29 benchmarks: finished sessions
-// held the windows for a minute and new ones waited). A run whose window went that way opens a new one on its next
-// call. A run's window closes after RUN_IDLE_MS without a call, and at once when its MCP session ended; when the
-// person closes it themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it names
-// none is kept per turn.
+// window at once. A new run takes the window of a finished run (the server's run.end: an MCP session that ended, a
+// chat answer that finished) at once, else of the run idle longest past RUN_YIELD_MS (never one with a call running or
+// starting), else waits up to RUN_SLOT.waitMs (the 2026-11-29 benchmarks: finished sessions held the windows for a
+// minute and new ones waited). A run whose window went that way is told so, and opens a new one on its next navigate.
+// A run's window closes after RUN_IDLE_MS without a call, and at once when its MCP session ended; when the person
+// closes it themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it
+// names none is kept per turn.
 import { PRODUCT } from '../../shared/src/product'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
@@ -30,8 +30,13 @@ export interface Run {
 /** windows of runs at once (background windows: a page each, mostly; the server keeps an MCP app to fewer) */
 export const MAX_RUNS = 8
 export const RUN_IDLE_MS = 10 * 60_000
-/** a new run waits this long at most for a window when all MAX_RUNS have a call running, then says busy */
+/** a new run waits this long at most for a window when no run may give one up, then says busy */
 export const RUN_SLOT = { waitMs: 45_000 }
+/** an unfinished run gives its window up only after this long without a call (a session thinking between two steps
+ * keeps it; a finished one, which Claude Code never says, gives it up after this): finished runs give it up at once */
+export const RUN_YIELD_MS = 15_000
+/** runs whose call is starting (between runFor and the call counting as running): never reclaimed */
+const starting = new Map<string, number>()
 const SLOT_POLL_MS = 500
 /** the runs with a call running now (calls.ts; set by the worker, so runs.ts imports nothing from calls.ts) */
 let busyRuns: () => ReadonlySet<string> = () => new Set()
@@ -65,6 +70,16 @@ export function setRunClosedHandler(f: (runId: string) => void) {
 
 /** The run of a call (made on its first call; no window until a call needs a tab). */
 export async function runFor(id: string, title: string): Promise<Run> {
+  starting.set(id, (starting.get(id) ?? 0) + 1)
+  try {
+    return await claimRun(id, title)
+  } finally {
+    const n = (starting.get(id) ?? 1) - 1
+    if (n > 0) starting.set(id, n); else starting.delete(id)
+  }
+}
+
+async function claimRun(id: string, title: string): Promise<Run> {
   await load()
   let r = runs.get(id)
   if (!r) {
@@ -126,13 +141,13 @@ export const RUN_ENDED = 'This task was stopped in the user\'s Chrome; nothing m
 /** The run is still kept (not ended by Stop, a closed window or Disconnect since the call took it). */
 const kept = (r: Run) => runs.get(r.id) === r
 
-/** The run whose window a new run may take: a finished one first, else the one idle longest (never one with a call
- * running, never `r`). A run between two calls holds no slot: a finished Claude Code session says nothing, and its
- * window must not keep a new task waiting. */
+/** The run whose window a new run may take: a finished one at once, else the one idle longest past RUN_YIELD_MS (never
+ * one with a call running or starting, never `r`). A finished Claude Code session says nothing, and its window must not
+ * keep a new task waiting for a minute; a session thinking between two steps keeps its page. */
 function reclaimable(r: Run): Run | undefined {
-  const busy = busyRuns()
+  const busy = busyRuns(), now = Date.now()
   return [...runs.values()]
-    .filter((x) => x !== r && x.windowId !== null && !busy.has(x.id))
+    .filter((x) => x !== r && x.windowId !== null && !busy.has(x.id) && !starting.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
     .sort((a, b) => Number(!!b.finished) - Number(!!a.finished) || a.lastCall - b.lastCall)[0]
 }
 
@@ -165,6 +180,8 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
  * gets none: a call still going after Stop never opens a window of nobody's (released-app QA of 0.22.0). */
 export async function createRunTab(r: Run, turnId: string, active: boolean, signal?: AbortSignal): Promise<number> {
   await load()
+  // its window went to another run while this call was starting: the run is kept again, with a new window
+  if (!kept(r) && wasYielded(r.id) && !runs.has(r.id)) { r.windowId = null; r.groupId = null; runs.set(r.id, r) }
   if (!kept(r)) throw new ToolError(RUN_ENDED)
   if (!(await windowAlive(r))) {
     await slotFor(r, signal)

@@ -253,7 +253,8 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
     }
     // every other tool acts on a group tab whose page the person allowed
     const id = (await resolveRunTab(ctx.run, ctx.turnId, (call.input as { tabId?: string }).tabId, true))!
-    const before = (await tabInfo(id)).url
+    const beforeInfo = await tabInfo(id)
+    const before = beforeInfo.url
     permit(before, ctx.rules, call.tool)
     // Chrome slows background tabs down to seconds per command: the tab the AI acts on is the active tab of its own
     // task window (never the person's window, and the window is not raised)
@@ -269,10 +270,11 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
     }
     if (changesPage(call)) {
       await settle(st, ctx.abort.signal)
-      const check = await passCheck(st, ctx.abort.signal)
+      // a bot check the action led to (not one the page already was: the AI was told about that one)
+      const check = isCheckTitle(beforeInfo.title) ? '' : await passCheck(st, ctx.abort.signal)
       // where the action took the page, so no screenshot is needed to find out (only a page the person allowed)
       const now = await tabInfo(id).catch(() => null)
-      if (now && now.url !== before && allowed(now.url, ctx.rules)) result.content.push({ type: 'text', text: `The page is now ${now.url} — ${now.title}${check}` })
+      if (now && now.url !== before && allowed(now.url, ctx.rules)) result.content.push({ type: 'text', text: `The page is now ${redactUrl(now.url)} — ${now.title}${check}` })
       else if (check) result.content.push({ type: 'text', text: check.trim() })
     }
     const moved = takeBlocked(st)
@@ -359,7 +361,8 @@ const allowed = (url: string, rules: SiteRules) => {
  * benchmark: wait steps were a third of the browser time). */
 async function settle(st: TabState, signal?: AbortSignal) {
   await sleep(60, signal)
-  if (st.attached && st.loading) await waitReady(st, NAV_MS, signal)
+  // a new document the action started (not a page whose ads are still loading: its DOM is ready)
+  if (st.attached && !st.domReady) await waitReady(st, NAV_MS, signal)
   if (st.attached) await quiet(st, QUIET_MS, SETTLE_MAX_MS, signal)
 }
 
@@ -388,35 +391,45 @@ async function quiet(st: TabState, quietMs: number, maxMs: number, signal?: Abor
     while (netBusy(st, NET_PENDING_MS) && Date.now() < until && !signal?.aborted) await sleep(50, signal)
     const left = until - Date.now()
     if (left <= 0) return false
-    const r = await inWorld(st, `new Promise((res) => {
+    const navs = st.navs
+    // bounded here too: a page's timers can be slowed or its renderer stuck
+    const r = await Promise.race([inWorld(st, `new Promise((res) => {
       let t = 0; const end = (v) => { o.disconnect(); clearTimeout(t); clearTimeout(cap); res(v) };
       const o = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => end(true), ${quietMs}) });
       o.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
       t = setTimeout(() => end(true), ${quietMs}); const cap = setTimeout(() => end(false), ${Math.round(left)});
-    })`).catch(() => null)
-    // the document went (a load began): wait for the new one, then look again
-    if (st.loading) { await waitReady(st, Math.max(0, until - Date.now()), signal); continue }
-    if (!r || typeof r.value !== 'boolean') continue
+    })`).catch(() => null), sleep(left + 300, signal).then(() => null)])
+    // the document went (a new one is loading or came): wait for it, then look again
+    if (st.navs !== navs || !st.domReady) { await waitReady(st, Math.max(0, until - Date.now()), signal); continue }
+    if (!r || typeof r.value !== 'boolean') return false
     if (!r.value) return false
     if (!netBusy(st, NET_PENDING_MS)) return true
   }
   return false
 }
 
-/** A bot check page of the site's protection service (Cloudflare's "Just a moment...", "Checking your browser") */
-const CHECK_TITLE = /^(just a moment|attention required|checking your browser|please wait|one moment, please|un instant|einen moment|un momento|請稍候|잠시만 기다리)/i
-const isCheckPage = (title: string) => CHECK_TITLE.test(title.trim())
+/** A bot check page of the site's protection service (Cloudflare's "Just a moment...", "Checking your browser"): its
+ * title, and the check's own words on the page or its challenge scripts (a real page titled "Just a moment" is not one) */
+const CHECK_TITLE = /^(just a moment|attention required|checking your browser|un instant|einen moment|un momento|請稍候|잠시만 기다리)/i
+const CHECK_WORDS = /security verification|verify you are human|checking (if the site connection is secure|your browser)|enable javascript and cookies to continue/i
+const isCheckTitle = (title: string) => CHECK_TITLE.test(title.trim())
+async function isCheckPage(st: TabState, title: string): Promise<boolean> {
+  if (!isCheckTitle(title)) return false
+  for (const r of st.network.values()) if (/challenges\.cloudflare\.com|\/cdn-cgi\/challenge-platform\//.test(r.url)) return true
+  const words = await Promise.race([inWorld(st, `(document.body ? document.body.innerText : '').slice(0, 3000)`).catch(() => null), sleep(1000).then(() => null)])
+  return typeof words?.value === 'string' && CHECK_WORDS.test(words.value)
+}
 
 /** A bot check page lets a real browser through by itself after a few seconds: wait for that (CHECK_WAIT_MS at
  * most) instead of handing back the check page. What the AI is told about it, or ''. */
 async function passCheck(st: TabState, signal?: AbortSignal): Promise<string> {
   const first = await tabInfo(st.tabId).catch(() => null)
-  if (!first || !isCheckPage(first.title)) return ''
+  if (!first || !(await isCheckPage(st, first.title))) return ''
   const t0 = Date.now()
   while (Date.now() - t0 < CHECK_WAIT_MS && !signal?.aborted && st.attached) {
     await Promise.race([waitReady(st, 1000, signal), sleep(1000, signal)])
     const now = await tabInfo(st.tabId).catch(() => null)
-    if (now && !isCheckPage(now.title)) {
+    if (now && !isCheckTitle(now.title)) {
       await quiet(st, QUIET_MS, SETTLE_MAX_MS, signal)
       return `\n(The site showed a bot check first; it let the browser through after ${Math.round((Date.now() - t0) / 1000)}s.)`
     }
@@ -724,18 +737,23 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
       return ok(`Dragged from (${from.x}, ${from.y}) to (${to.x}, ${to.y})`)
     }
     case 'wait': {
-      // up to `duration`: it ends once the page has loaded and stopped changing for a second (and is no bot check page)
+      // up to `duration`: it ends once the page's document is ready and has not changed for a second (and it is no bot
+      // check page); a page that cannot be watched (no page script there) gets the whole time
       const sec = input.duration ?? 1
       const t0 = Date.now(), until = t0 + sec * 1000
+      let early = false
       while (Date.now() < until && !ctx.cancelled) {
         const settled = await quiet(st, WAIT_QUIET_MS, until - Date.now(), ctx.abort.signal)
-        if (settled && !st.loading && !isCheckPage((await tabInfo(st.tabId).catch(() => ({ title: '' }))).title)) break
         if (!settled) break
+        const title = (await tabInfo(st.tabId).catch(() => ({ title: '' }))).title
+        if (st.domReady && !(await isCheckPage(st, title))) { early = true; break }
         await sleep(Math.min(500, Math.max(0, until - Date.now())), ctx.abort.signal)
       }
+      if (!early) await sleep(Math.max(0, until - Date.now()), ctx.abort.signal)
       const took = Math.round((Date.now() - t0) / 100) / 10
-      return ok(took < sec - 0.2 ? `Waited ${took}s: the page had loaded and stopped changing (asked for up to ${sec}s)` : `Waited ${sec}s`)
+      return ok(early && took < sec - 0.2 ? `Waited ${took}s: the page had loaded and stopped changing (asked for up to ${sec}s)` : `Waited ${sec}s`)
     }
+
   }
 }
 

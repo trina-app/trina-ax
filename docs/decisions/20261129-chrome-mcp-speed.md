@@ -1,4 +1,4 @@
-# Trina in Chrome: a session between calls holds no window; actions wait for the page, never a fixed sleep
+# Trina in Chrome: a finished session gives its window up in 15 s; actions wait for the page, never a fixed sleep
 
 - Date: 2026-11-29
 - Status: accepted
@@ -8,9 +8,11 @@
 
 - **Ask:** be the fastest of the four browser tools and at least as successful as Aside: free a run's slot as soon as
   its call returns, raise the cap, remove waste per step.
-- **Rule (runs):** the extension keeps 8 task windows (was 4). Only a run with a call running holds one: a new run
-  takes a finished run's window (`run.end`) first, else the one idle longest, and waits up to 45 s only while every
-  window has a call running. A run whose window went that way is told on its next call to open the page again. The
+- **Rule (runs):** the extension keeps 8 task windows (was 4). A new run takes a finished run's window (`run.end`) at
+  once, else the window of the run idle longest past 15 s (was 60 s; never one with a call running or starting), else
+  waits up to 45 s. A session thinking between two steps keeps its page; a finished Claude Code session (it never
+  says) gives its window up after 15 s. A run whose window went that way is told on its next call to open the page
+  again. The
   server's `RUNS_PER_CONNECTION` (6, was 3) counts the connection's runs with a call running in that profile, not the
   runs used in the last minute. The MCP idle end (`run.end` after 60 s, close after 120 s) stays, for the windows.
 - **Rule (settling):** no fixed sleep after a call. Reads and screenshots return at once. After an action (click,

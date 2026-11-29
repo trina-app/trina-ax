@@ -241,25 +241,65 @@ describe('finished runs free their slot (the 2026-11-29 benchmarks)', () => {
     busy.clear()
   })
 
-  test('a run between two calls holds no slot: a new run takes the window of the one idle longest at once, and that run is told why', async () => {
+  test('a run idle past RUN_YIELD_MS gives its window to a new run at once, and is told why; one thinking between two steps keeps it', async () => {
     await runs.closeAllRuns()
     busy.clear()
     const all = await fill('between', runs.MAX_RUNS)
-    // all were used a moment ago; one has a call running now
+    // all were used a moment ago; one has a call running now, one has been idle longer than RUN_YIELD_MS
     busy.add('between-0')
-    all[3]!.lastCall = Date.now() - 5_000
+    all[3]!.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
     const fresh = await runs.runFor('between-new', 'New')
     const t0 = Date.now()
     await runs.createRunTab(fresh, uuidv7(), false)
     expect(Date.now() - t0).toBeLessThan(1000)
     expect(wins.has(all[0]!.windowId!)).toBe(true)
     expect(wins.has(all[3]!.windowId!)).toBe(false)
-    // its next call that needs its tab hears why it is gone; navigate opens a new window for it
+    // its next call that needs its tab hears why it is gone; navigate opens a new window for it (the one that just
+    // got a window is between steps now, but not long enough to give it up: the yielded run waits instead)
     const back = await runs.runFor('between-3', 'T')
     await expect(runs.resolveRunTab(back, uuidv7(), undefined, true)).rejects.toThrow(runs.WINDOW_YIELDED)
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 300
+    try {
+      await expect(runs.createRunTab(back, uuidv7(), false)).rejects.toThrow(runs.PROFILE_BUSY)
+      // the others went quiet long ago: one of them gives its window up
+      for (const r of await runs.allRuns()) if (r.id !== 'between-0' && r.id !== 'between-3') r.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
+      expect(typeof (await runs.createRunTab(back, uuidv7(), false))).toBe('number')
+      await expect(runs.resolveRunTab(back, uuidv7(), undefined, true)).resolves.toBeNumber()
+    } finally { runs.RUN_SLOT.waitMs = before; busy.clear() }
+  })
+
+  test('more runs than windows, all taking turns: no run loses its window while it thinks between steps', async () => {
+    await runs.closeAllRuns()
     busy.clear()
-    expect(typeof (await runs.createRunTab(back, uuidv7(), false))).toBe('number')
-    await expect(runs.resolveRunTab(back, uuidv7(), undefined, true)).resolves.toBeNumber()
+    const all = await fill('turns', runs.MAX_RUNS)
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 200
+    try {
+      const extra = await runs.runFor('turns-extra', 'X')
+      await expect(runs.createRunTab(extra, uuidv7(), false)).rejects.toThrow(runs.PROFILE_BUSY)
+      for (const r of all) expect(wins.has(r.windowId!)).toBe(true)
+    } finally { runs.RUN_SLOT.waitMs = before }
+  })
+
+  test('a run whose call is starting is never taken, even when idle', async () => {
+    await runs.closeAllRuns()
+    busy.clear()
+    const all = await fill('start', runs.MAX_RUNS)
+    for (const r of all) r.lastCall = Date.now() - runs.RUN_YIELD_MS - 1000
+    for (const r of all.slice(1)) busy.add(r.id)
+    // start-0's next call is inside runFor (its storage write) when a new run asks for a window
+    const starting = runs.runFor('start-0', 'T')
+    const fresh = await runs.runFor('start-new', 'New')
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 300
+    try {
+      const got = runs.createRunTab(fresh, uuidv7(), false).then(() => 'window', (e) => String(e))
+      const r0 = await starting
+      // runFor made start-0 recent again: it is not idle, so it keeps its window and the new run waits
+      expect(r0.windowId).not.toBeNull()
+      expect(await got).toContain('busy')
+    } finally { runs.RUN_SLOT.waitMs = before; busy.clear() }
   })
 
   test('every run working: a new run waits for a slot and gets one when a run finishes; else it says busy', async () => {

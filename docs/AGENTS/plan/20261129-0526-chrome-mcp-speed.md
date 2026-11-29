@@ -1,4 +1,4 @@
-# Trina in Chrome over MCP: no fixed delays, actions wait for the page, a session between calls holds no window
+# Trina in Chrome over MCP: no fixed delays, actions wait for the page, a finished session frees its window fast
 
 - Date (UTC): 2026-11-29 05:26
 - Branch: `perf/chrome-mcp-speed`
@@ -20,8 +20,8 @@ fixed 150 ms sleep after every call, reads included), a scroll 415 ms, a screens
 
 ## Steps
 
-1. Runs (extension): 8 task windows; a run with no call running holds no slot. A new run takes a finished run's
-   window first, else the one idle longest, and waits (45 s) only while every window has a call running. A run whose
+1. Runs (extension): 8 task windows. A new run takes a finished run's window at once, else the one idle longest past
+   15 s (was 60 s; never one with a call running or starting), else waits (45 s). A run whose
    window went is told so on its next call ("open the page again with navigate").
 2. Runs (server): `RUNS_PER_CONNECTION` (now 6) counts runs of the connection with a call running, not runs used in
    the last minute: sessions one after another never fill it.

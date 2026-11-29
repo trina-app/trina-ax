@@ -45,9 +45,8 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   revoked in Settings) forgets the token.
 - **Tasks.** Every call names its run (a chat or a scheduled run). Each run gets its own background window (never
   focused) with one tab group "<app> · <task>"; it sees and drives only that group's tabs. At most 8 runs have a
-  window at once, and only a run with a call running holds one: a new run takes the window of a finished run (the
-  server's `run.end`) first, else of the run idle longest (that run is told on its next call), and waits up to 45 s,
-  then says busy, only while every window has a call running. An MCP app's run closes when the server says its session
+  window at once: a new run takes the window of a finished run (the server's `run.end`) at once, else of the run idle
+  longest past 15 s (that run is told on its next call), else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
   ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
   stops that task.
 - **Settling.** No call sleeps a fixed time. After an action (click, keys, typing, a form value, a scroll) the call

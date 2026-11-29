@@ -49,6 +49,10 @@ export interface TabState {
   readyWaiters: Set<() => void>
   /** requests of the page not finished yet: id -> when it started (an action waits for them: tools.ts quiet) */
   pending: Map<string, number>
+  /** the main document reached DOMContentLoaded (cleared when a new main-frame load starts) */
+  domReady: boolean
+  /** main-frame documents so far (quiet() sees a document replaced while it watched) */
+  navs: number
 }
 
 const MAX_LOG = 500
@@ -128,7 +132,7 @@ export async function attach(tabId: number, rules: SiteRules): Promise<TabState>
   }
   st = {
     tabId, target: { tabId }, attached: false, mainFrameId: '', host: '', scripted: false, rules, loading: false, forceLeave: false,
-    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), notices: [],
+    console: [], network: new Map(), children: new Map(), intercepting: false, busy: 0, waiters: new Set(), readyWaiters: new Set(), pending: new Map(), domReady: true, navs: 0, notices: [],
   }
   states.set(tabId, st)
   try {
@@ -256,26 +260,30 @@ export function netBusy(st: TabState, ms: number): boolean {
 
 /** Wait until the main frame stops loading (or `ms` passed). */
 export function waitLoaded(st: TabState, ms: number, signal?: AbortSignal): Promise<void> {
-  return waitOn(st.waiters, ms, signal)
+  return waitOn([st.waiters], ms, signal)
 }
 
-/** Wait until the main document's DOM is ready (DOMContentLoaded), the load stops, or `ms` passed. */
+/** Wait until the main document's DOM is ready (DOMContentLoaded: at once when it already is), the load stops, or
+ * `ms` passed. */
 export function waitReady(st: TabState, ms: number, signal?: AbortSignal): Promise<void> {
-  return Promise.race([waitOn(st.readyWaiters, ms, signal), waitLoaded(st, ms, signal)])
+  if (st.domReady) return Promise.resolve()
+  return waitOn([st.readyWaiters, st.waiters], ms, signal)
 }
 
-function waitOn(set: Set<() => void>, ms: number, signal?: AbortSignal): Promise<void> {
+/** One waiter in each set; whichever fires first (or the time, or the abort) removes it from all of them. */
+function waitOn(sets: Set<() => void>[], ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     let done = false
     const finish = () => {
       if (done) return
       done = true
       clearTimeout(t)
-      set.delete(finish)
+      for (const s of sets) s.delete(finish)
+      signal?.removeEventListener('abort', finish)
       resolve()
     }
     const t = setTimeout(finish, ms)
-    set.add(finish)
+    for (const s of sets) s.add(finish)
     signal?.addEventListener('abort', finish, { once: true })
   })
 }
@@ -333,6 +341,7 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       if (!params.frame?.parentId) {
         st.mainFrameId = params.frame.id
         st.world = undefined
+        st.navs++
         // a new document: the AI's script (and its timers) did not survive the navigation
         if (st.scripted) {
           st.scripted = false
@@ -350,17 +359,19 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       }
       break
     case 'Page.frameStartedLoading':
-      if (params.frameId === st.mainFrameId) st.loading = true
+      if (params.frameId === st.mainFrameId) { st.loading = true; st.domReady = false }
       break
     case 'Page.frameStoppedLoading':
     case 'Page.loadEventFired':
       if (method === 'Page.loadEventFired' || params.frameId === st.mainFrameId) {
         st.loading = false
+        st.domReady = true
         for (const w of [...st.waiters]) w()
         for (const w of [...st.readyWaiters]) w()
       }
       break
     case 'Page.domContentEventFired':
+      st.domReady = true
       for (const w of [...st.readyWaiters]) w()
       break
     case 'Runtime.executionContextDestroyed':
