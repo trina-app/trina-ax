@@ -37,7 +37,7 @@ import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
 import { approved, approvalsFor, dropApprovals, noteApproval } from '../../chat/card-approvals'
 import { HIDDEN } from './hide'
-import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, say, type TextKey } from './text'
+import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, say, type TextKey } from './text'
 import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, toolTitle, type CardLine, type ChangeAction, type FieldWords, type ToolKind, type ValueWords } from './card-lines'
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
@@ -1946,15 +1946,18 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
       /** the connections offered in this answer that have a guide of their own (their server's instructions) */
       const guides: Row[] = []
       let count = 0, chars = 0
+      /** a listed connection is not usable now: the AI fixes that one before any other way in (FIX_LISTED_FIRST) */
+      let stopped = false
       for (const row of rows) {
         const who = row.scope === 'personal' ? 'personal' : 'team'
         const key = connectionKey(row)
         if (row.status === 'needs_auth' || (row.auth !== 'none' && !row.secret_enc)) {
+          stopped = true
           // made from an admin's template: the person connects their own key again on a card in the chat
-          if (row.template_id) lines.push(`- ${row.name} (team template, the user's own key${row.status === 'needs_auth' ? ' stopped working' : ' is not connected yet'}): when they ask for ${row.name}, call connect_service with template "${row.template_id}" and name "${row.name}" so they can connect their own key (not in a scheduled run)`)
+          if (row.template_id) { const own = methodOf(row.auth) ?? 'key'; lines.push(`- ${row.name} (team template, the user's own ${own}${row.status === 'needs_auth' ? ' stopped working' : ' is not connected yet'}): when they ask for ${row.name}, call connect_service with template "${row.template_id}" and name "${row.name}" so they can connect with their own ${own} (not in a scheduled run)`) }
           // the person's own connection: they sign in again (or give a new key) on a card in the chat (QA TC-127)
-          else if (row.scope === 'personal' && !row.google_app) lines.push(`- ${row.name} (personal connection): not usable now, it needs ${row.auth === 'oauth' ? 'a new sign-in' : 'its key'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${row.auth === 'oauth' ? 'sign in again' : 'give the key'} on a card in this chat (not in a scheduled run)`)
-          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${row.auth === 'oauth' ? 'a new sign-in' : 'its key'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
+          else if (row.scope === 'personal' && !row.google_app) lines.push(`- ${row.name} (personal connection): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${methodOf(row.auth) === 'sign-in' ? 'sign in again' : methodOf(row.auth) === 'key' ? 'give the key' : 'fix it'} on a card in this chat (not in a scheduled run)`)
+          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
           continue
         }
         // an app on the person's computer (local.ts): only in a turn sent from the person's own desktop window, connected
@@ -2048,6 +2051,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         '## Connected services',
         'Services connected for this user (checked by the server for this answer), with tools you can use when the user asks for something there:',
         ...lines,
+        ...(stopped && !b.scheduled ? [FIX_LISTED_FIRST] : []),
         how,
         CONNECTION_CLAIM_RULE,
         ...(pages.length ? [`Disconnect/change: you can't; link [Settings › Connectors › <name>](/settings/connectors/mcp/<id>) in the user's language. Ids: ${pages.join('; ')}`] : []),
@@ -2080,6 +2084,10 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
  * person had to repeat the request three times). "Only reads" is the read tiers' mark (read-mark.ts: the description of
  * a change tool says so, find_tools says "reads only"); a tool that changes something still asks on its card, and in a
  * shared chat the one-time connection notice is the only guard. General words only: no service is named. */
+/** A service already listed here is reached through its connection: the owner asked to connect Higgsfield, whose team
+ * connection (a sign-in) had stopped, and the AI went to the service's API key pages and then installed its command-line
+ * tool instead of offering the connection's own sign-in (2026-11-29). General words only: no service is named. */
+export const FIX_LISTED_FIRST = 'A service listed above that is not usable now is still the way to that service: when the user asks for it, fix that connection the way its line says (its own sign-in or key), before you look for any other way in to the same service (an API key page, a command-line tool, another address). Use another way only when the user asks for that way, or when its line says only someone else can fix it and the user wants to go on now.'
 /** A connection works only when its own call did (docs/decisions/20261129-connector-honest-status.md): the owner was
  * told "I checked it, your account is Dion …" while the connection's own key had been refused; the account came from
  * another way in. */

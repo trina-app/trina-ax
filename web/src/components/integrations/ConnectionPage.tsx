@@ -14,7 +14,7 @@ import type { Integration, IntegrationList } from '@mycel/shared/api'
 import { CONNECTOR_DOCS, connectorFor, connectorLogo, type Connector } from '../../lib/connectors'
 import { connectionIconUrl } from '../../lib/connectionLogo'
 import { formatDateTime } from '../../lib/format'
-import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, toolsShortfall } from '../../lib/integrations'
+import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, statusWord, toolsShortfall } from '../../lib/integrations'
 import { signsInOnComputer } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
 import { useLocale, useT } from '../../i18n'
@@ -74,7 +74,11 @@ export function errorLine(t: ReturnType<typeof useT>, i: Pick<Integration, 'last
     : i.auth === 'oauth' && who.signIn ? (kind === 'notSignedIn' ? 'signInFirst' : kind === 'scope' ? 'signInAllow' : 'signIn')
     // a key without an access the service needs: a key that has it, not the same key again
     : kind === 'scope' ? 'editKeyAccess' : 'editKey'
-  return `${t(`connectors.err.${kind}`)} ${t(`connectors.step.${step}`)}`
+  // a refused key or a sign-in, or one without an access, in the words of how this connection signs in: a key one never
+  // reads "sign-in", a sign-in one never "key" (docs/decisions/20261129-connect-address-honest.md)
+  const how = i.auth === 'oauth' ? 'signIn' : i.auth === 'bearer' || i.auth === 'header' ? 'key' : null
+  const said = kind === 'key' && how ? (how === 'key' ? 'keyOnly' : 'signInOnly') : kind === 'scope' && how ? (how === 'key' ? 'scopeKey' : 'scopeSignIn') : kind
+  return `${t(`connectors.err.${said}`)} ${t(`connectors.step.${step}`)}`
 }
 
 /** Reasons of an app on the computer whose words end "press Check again" (server text.ts): checking again is the fix. */
@@ -216,7 +220,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   ) : i.status === 'needs_auth' && signInHere ? (
     flow ? null : <Button variant="primary" onClick={() => void actions.signIn.start(i.id)} data-testid="integration-signin-start">{t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn')}</Button>
   ) : (
-    <span className={clsx('text-xs', i.status === 'error' ? 'text-danger' : 'text-warn')} data-testid="connection-status" data-state={i.status}>{t(`integrations.status.${i.status}`)}</span>
+    <span className={clsx('text-xs', i.status === 'error' ? 'text-danger' : 'text-warn')} data-testid="connection-status" data-state={i.status}>{t(statusWord(i))}</span>
   )
   // what happened and the one thing to do, in one line: whoever manages it here checks, edits or signs in again; an
   // admin reading a team connection in Settings manages it in Admin; anyone else asks an admin
