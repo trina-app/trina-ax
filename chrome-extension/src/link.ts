@@ -11,6 +11,7 @@ setRunStoppedHandler((runId) => { if (runId.startsWith('mcp:') || live.link?.run
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
 import { closeAllRuns, finishRun } from './runs'
+import { forgetPanelSession } from './panel-worker'
 
 const PING_MS = 20_000
 const MAX_BACKOFF_MS = 30_000
@@ -134,6 +135,7 @@ export async function forgetLocally(): Promise<void> {
     // already closed
   }
   await forgetLink()
+  await forgetPanelSession()
   // every task's window closes (its tabs' debugger goes with them), then any tab still held is let go
   await closeAllRuns()
   await detachAll()

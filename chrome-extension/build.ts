@@ -10,15 +10,15 @@ import { chromeMessages, LOCALES } from './src/messages'
 /** The extension's own version (semver; the Web Store wants plain numbers). Never edit it by hand: `bun run chrome:bump
  * patch|minor|major` sets it and records chrome-extension/shipped.json (the store never gets one version twice;
  * docs/RELEASE-CI.md "Chrome extension releases"). */
-export const EXTENSION_VERSION = '0.5.0'
+export const EXTENSION_VERSION = '0.6.0'
 
 const HERE = import.meta.dir
 const ROOT = join(HERE, '..')
 const DIST = join(HERE, 'dist')
 // What the zip is built from, besides the code the entry points import (chrome-extension/inputs.ts fingerprints the same
 // lists, repository-relative)
-export const ENTRYPOINTS = ['chrome-extension/src/worker.ts', 'chrome-extension/src/popup.ts', 'chrome-extension/src/pair.ts'] as const
-export const PAGES = ['popup.html', 'popup.css', 'pair.html'] as const
+export const ENTRYPOINTS = ['chrome-extension/src/worker.ts', 'chrome-extension/src/popup.ts', 'chrome-extension/src/pair.ts', 'chrome-extension/src/panel.ts'] as const
+export const PAGES = ['popup.html', 'popup.css', 'pair.html', 'panel.html', 'panel.css'] as const
 export const ICON_SIZES = [16, 32, 48, 128] as const
 export const ICONS_DIR = 'editions/trina/branding/chrome'
 export const PAGE_SCRIPT_FILE = 'desktop/src/main/pane/page-script.js'
@@ -50,7 +50,11 @@ export function manifest(version: string, o: { dev?: boolean } = {}) {
     // "Communicate with cooperating native applications" at install
     // identity: no install warning; identity.email (optional, "Know your email address") is asked only at Connect, so
     // the profile is named after its Google account (chrome.identity.getProfileUserInfo)
-    permissions: ['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity'],
+    // sidePanel: the chat with the team's AI next to the page (panel.html; docs/decisions/20261129-chrome-side-panel.md),
+    // no install warning. The toolbar icon opens it while the profile is linked (state.ts), the popup while it is not
+    permissions: ['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity', 'sidePanel'],
+    side_panel: { default_path: 'panel.html' },
+    commands: { 'open-panel': { suggested_key: { default: 'Alt+Shift+T', mac: 'Alt+Shift+T' }, description: '__MSG_panelCommand__' } },
     optional_permissions: ['identity.email'],
     optional_host_permissions: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
     content_security_policy: { extension_pages: "script-src 'self'; object-src 'self'" },

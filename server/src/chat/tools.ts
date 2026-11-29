@@ -2107,7 +2107,8 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         }
         : undefined
       // each run its own window in the profile, named after the chat (the extension never mixes two runs' tabs)
-      const run = profile ? { id: spec.chatId, title: runTitle(exec) } : null
+      // a turn from this profile's side panel works on the person's own tab there (run.here; chrome/panel.ts)
+      const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const } : {}) } : null
       const call: BrowserCall = async (tool, a) => {
         // a batch ran its steps before the one that needed the site: once the person allows it, it goes on from that step
         // in this same call (realtime/browser-batch.ts), never again from the start

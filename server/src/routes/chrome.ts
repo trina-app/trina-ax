@@ -21,6 +21,7 @@ import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
 import { teamAllowsAlways } from '../chat/always-allow'
 import { teamAllowsProfileAll } from '../chrome/all-sites'
+import { mintPanelSession } from '../chrome/panel'
 
 interface WsData {
   events: {
@@ -129,6 +130,19 @@ export const chromeRoutes: RouteModule = {
         status: 200,
         headers: { 'content-type': 'application/octet-stream', 'content-length': String(got.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'attachment' },
       })
+    })
+
+    // the side panel of a linked profile signs in with its link (chrome/panel.ts): its link token, a member's live link;
+    // every failure is the same 401 and counts against the address (as a wrong redeem does)
+    kit.handle(API.chromePanelSession, ({ c }) => {
+      const info = c.get('info')
+      const guard = tokenGuard(ctx, info.ip)
+      const m = /^Bearer\s+([A-Za-z0-9_-]{43})\s*$/.exec(c.req.header('authorization') ?? '')
+      const link = m ? linkByToken(ctx.db, m[1]!) : null
+      if (!link || isGuestUser(ctx.db, link.user_id)) { guard.fail(); return fail('unauthorized') }
+      const made = mintPanelSession(ctx, link, c.req.header('user-agent') ?? null)
+      audit(ctx.db, { actor: link.user_id, action: 'chrome.panel_session', target: link.id, detail: { ip: info.ip, session: made.id, expiresAt: made.expiresAt } })
+      return { token: made.token, expiresAt: made.expiresAt }
     })
 
     // the extension's live connection: the token comes in the first frame (chrome/links.ts), never in a header or address

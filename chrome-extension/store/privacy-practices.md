@@ -34,6 +34,11 @@ the user can see and stop.
   `identity.email` is asked at the user's Connect click, in the same prompt as the team address and only once, and only
   when the user left the name empty. The email (`chrome.identity.getProfileUserInfo`) is sent to the user's own team
   server once, at linking. No sign-in, no tokens: the extension never uses `getAuthToken` or any Google API.
+- **sidePanel:** The extension's chat with the user's team AI opens in Chrome's side panel when the user clicks the
+  extension's icon or presses its shortcut (0.6.0). It signs in with this profile's existing link to the team (no new
+  sign-in) and talks only to the team server. Only when the user leaves "This page" on (or presses Screenshot), the tab
+  in front's title, address (without its query) and selected text (or a screenshot of it) are attached to that message
+  for the user's team.
 - **Host permissions (optional, one origin):** Asked at Connect for the user's own team address only (the
   `optional_host_permissions` patterns let the user grant that one https address, or localhost for developers). Used
   to read the team's connect page address (for the one-time code), to talk to the team server (link, WebSocket, file
@@ -48,9 +53,11 @@ the user can see and stop.
 Check these types in the form:
 
 - **Website content:** Yes. Text, structure and screenshots of pages in the AI's task tabs are sent to the user's own
-  team server, only as the answer to the user's own AI request in their chat.
-- **Web history:** Yes, limited: the addresses of the tabs the AI drives (its task windows) are sent with the AI's
-  results. The user's other tabs and browsing history are never read.
+  team server, only as the answer to the user's own AI request in their chat; from the side panel also the text the
+  user selected on the page or a screenshot they took, only with that message.
+- **Web history:** Yes, limited: the addresses of the tabs the AI drives (its task windows, or the tab the user asked
+  about from the side panel) are sent with the AI's results, and the title and address of the tab in front when the
+  user sends a side-panel message with "This page" on. The user's other tabs and browsing history are never read.
 - **User activity:** No (the extension does not monitor clicks, keys or scrolling of the user; it only sends the AI's
   own input events to its task tabs).
 - **Personal communications:** No collection by the extension itself. If the user asks the AI to read a web mail page,

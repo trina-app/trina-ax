@@ -25,6 +25,15 @@ export interface Run {
   /** the server said its work ended (run.end without close: a chat answer finished): its window stays for the next
    * message but no longer holds one of the MAX_RUNS; its next call makes it live again */
   finished?: boolean
+  /** a turn from this profile's side panel (BrowserCall.run.here, docs/decisions/20261129-chrome-side-panel.md): the run
+   * works in the person's own window (windowId is theirs: never closed by us, never one of the MAX_RUNS), its group
+   * there holds the tab they were on and the tabs the AI opens */
+  personal?: true
+  /** the tabs the person was on when they asked from the panel (no script runs in them: tools.ts) */
+  personTabs?: number[]
+  /** of those, the ones kept outside the run's group (pinned, or in a group of the person's own): the run sees them
+   * without moving them */
+  adopted?: number[]
 }
 
 /** windows of runs at once (background windows: a page each, mostly; the server keeps an MCP app to fewer) */
@@ -104,7 +113,7 @@ export async function allRuns(): Promise<Run[]> {
 /** windows a run is making now (between its slot and windows.create): they count, so two waiting runs never open a
  * fifth */
 let reserved = 0
-const openCount = () => [...runs.values()].filter((r) => r.windowId !== null).length + reserved
+const openCount = () => [...runs.values()].filter((r) => r.windowId !== null && !r.personal).length + reserved
 
 async function windowAlive(r: Run): Promise<boolean> {
   if (r.windowId === null) return false
@@ -147,7 +156,7 @@ const kept = (r: Run) => runs.get(r.id) === r
 function reclaimable(r: Run): Run | undefined {
   const busy = busyRuns(), now = Date.now()
   return [...runs.values()]
-    .filter((x) => x !== r && x.windowId !== null && !busy.has(x.id) && !starting.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
+    .filter((x) => x !== r && x.windowId !== null && !x.personal && !busy.has(x.id) && !starting.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
     .sort((a, b) => Number(!!b.finished) - Number(!!a.finished) || a.lastCall - b.lastCall)[0]
 }
 
@@ -212,16 +221,69 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
   return t.id!
 }
 
-/** The tabs of the run: its group's (the person may drag tabs in or out). */
+/** The tabs of the run: its group's (the person may drag tabs in or out), and a panel run's adopted tabs. */
 export async function runTabs(r: Run): Promise<chrome.tabs.Tab[]> {
-  if (!(await windowAlive(r)) || r.groupId === null) return []
-  return chrome.tabs.query({ groupId: r.groupId }).catch(() => [])
+  if (!(await windowAlive(r))) return []
+  const grouped = r.groupId === null ? [] : await chrome.tabs.query({ groupId: r.groupId }).catch(() => [] as chrome.tabs.Tab[])
+  const extra: chrome.tabs.Tab[] = []
+  for (const id of r.adopted ?? []) {
+    const t = await chrome.tabs.get(id).catch(() => null)
+    if (t && t.windowId === r.windowId && !grouped.some((g) => g.id === id)) extra.push(t)
+  }
+  return [...grouped, ...extra]
 }
 
 async function owns(r: Run, tabId: number): Promise<chrome.tabs.Tab | null> {
-  if (r.groupId === null) return null
   const t = await chrome.tabs.get(tabId).catch(() => null)
-  return t && t.groupId === r.groupId ? t : null
+  if (!t) return null
+  if (r.groupId !== null && t.groupId === r.groupId) return t
+  return r.adopted?.includes(tabId) && t.windowId === r.windowId ? t : null
+}
+
+/** A tab the person was on when they asked from the side panel (tools.ts runs no script there: letting go of a scripted
+ * page sends it to about:blank, which would take the person's page away). */
+export const isPersonTab = (r: Run, tabId: number) => !!r.personTabs?.includes(tabId)
+
+/**
+ * A turn from this profile's side panel (BrowserCall.run.here): the run works in the person's own window, on the tab
+ * they were on when they sent it (`target`, from the panel: chrome-extension/src/panel-targets.ts). That tab joins the
+ * run's group in their window ("<app> · <chat>", as Claude in Chrome does), unless it is pinned or in a group of their
+ * own: then the run sees it where it is. A run that had a background window gives it up first. Nothing is focused.
+ * The first call of each turn acts on that tab when it names none.
+ */
+export async function hereRun(r: Run, target: { windowId: number; tabId: number }, turnId: string): Promise<void> {
+  await load()
+  if (!kept(r)) return
+  const t = await chrome.tabs.get(target.tabId).catch(() => null)
+  if (!t || t.windowId !== target.windowId) return
+  if (r.windowId !== null && (!r.personal || r.windowId !== target.windowId)) {
+    // its tabs elsewhere (a background window, or the panel's other window) are let go
+    const old = { ...r }
+    if (!r.personal) { closingByUs.add(r.windowId); await chrome.windows.remove(r.windowId).catch(() => closingByUs.delete(old.windowId!)) }
+    else await ungroupRun(old)
+    r.groupId = null
+    r.adopted = []
+    r.personTabs = []
+  }
+  r.windowId = target.windowId
+  r.personal = true
+  r.finished = false
+  r.personTabs = [...new Set([...(r.personTabs ?? []), target.tabId])].slice(-MAX_TABS)
+  if (!(await owns(r, target.tabId))) {
+    const mine = t.groupId >= 0 && t.groupId === r.groupId
+    if (t.pinned || (t.groupId >= 0 && !mine)) r.adopted = [...new Set([...(r.adopted ?? []), target.tabId])].slice(-MAX_TABS)
+    else await ensureGroup(r, target.tabId)
+  }
+  if (r.lastTabs[turnId] === undefined) useTab(r, turnId, target.tabId)
+  await save()
+}
+
+/** A panel run ends: its group goes (the tabs stay where they are, the person's own and the ones the AI opened). */
+async function ungroupRun(r: Run): Promise<void> {
+  if (r.groupId === null) return
+  const tabs = await chrome.tabs.query({ groupId: r.groupId }).catch(() => [] as chrome.tabs.Tab[])
+  const ids = tabs.flatMap((t) => (t.id !== undefined ? [t.id] : []))
+  if (ids.length) await chrome.tabs.ungroup(ids).catch(() => {})
 }
 
 /** The tab a call acts on: its tabId (must be the run's), else the tab this turn used last, else the active tab of the
@@ -247,8 +309,8 @@ export async function resolveRunTab(r: Run, turnId: string, raw: string | undefi
 export async function runOfTab(tabId: number): Promise<Run | null> {
   await load()
   const t = await chrome.tabs.get(tabId).catch(() => null)
-  if (!t || t.groupId < 0) return null
-  return [...runs.values()].find((r) => r.groupId === t.groupId) ?? null
+  if (!t) return null
+  return [...runs.values()].find((r) => (t.groupId >= 0 && r.groupId === t.groupId) || (r.adopted?.includes(tabId) && r.windowId === t.windowId)) ?? null
 }
 
 export const describeTab = (tabId: number) => aiTabId(tabId)
@@ -258,6 +320,8 @@ export async function closeRun(r: Run): Promise<void> {
   const w = r.windowId
   runs.delete(r.id)
   await save()
+  // a panel run is in the person's own window: only its group goes, never the window
+  if (r.personal) { await ungroupRun(r); return }
   if (w !== null) {
     closingByUs.add(w)
     await chrome.windows.remove(w).catch(() => closingByUs.delete(w))

@@ -50,7 +50,14 @@ interface Socket {
   /** set while replaying; live events are queued behind the replay */
   ready: boolean
   closed: boolean
+  /** a browser profile's side panel (chrome/panel.ts): it gets only its chats' events (PANEL_EVENTS), no control frame */
+  panel?: boolean
 }
+
+/** What a side panel's window hears: its chats, their answers and cards (docs/decisions/20261129-chrome-side-panel.md).
+ * Never rooms, files, people, notifications or presence. */
+const PANEL_EVENTS: ReadonlySet<string> = new Set(['message.created', 'message.delta', 'message.step', 'message.done', 'message.attachments', 'turn.busy', 'queue.position', 'chat.updated', 'turn.request', 'turn.request.closed'])
+const panelHears = (s: Socket, type: string) => !s.panel || PANEL_EVENTS.has(type)
 
 interface UserState {
   seq: number
@@ -172,6 +179,7 @@ export class Hub implements RealtimeHub {
     for (const s of u.sockets.values()) {
       if (!s.ready || s.closed) continue
       if (window && s.windowId !== window) continue
+      if (!panelHears(s, input.type)) continue
       this.send(s, json)
     }
     return seq
@@ -222,7 +230,8 @@ export class Hub implements RealtimeHub {
     try {
       if (bearer) {
         const h = new Headers({ authorization: `Bearer ${bearer}` })
-        auth = await this.ctx.services.sessions.resolve(new Request(req.url, { headers: h }), info)
+        // a browser profile's side panel (chrome/panel.ts) opens its window by its bearer token too
+        auth = await this.ctx.services.sessions.resolve(new Request(req.url, { headers: h }), info, { panel: true })
         if (auth && auth.via !== 'bearer') auth = null
       } else {
         // cookie sessions: the Origin must be this server or a configured public origin (cross-site WebSocket hijacking)
@@ -249,7 +258,7 @@ export class Hub implements RealtimeHub {
     const prev = u.sockets.get(windowId)
     if (prev) { prev.closed = true; u.sockets.delete(windowId); try { prev.conn.close(WsClose.replaced, 'replaced by a newer connection') } catch {} }
     const exp = auth.session.expiresAt ? Date.parse(auth.session.expiresAt) : NaN
-    const s: Socket = { conn, userId, windowId, sessionId: auth.session.id, pane: q.data.pane ?? 0, origin: pageOrigin, expiresAt: Number.isFinite(exp) ? exp : Infinity, ready: false, closed: false }
+    const s: Socket = { conn, userId, windowId, sessionId: auth.session.id, pane: q.data.pane ?? 0, origin: pageOrigin, expiresAt: Number.isFinite(exp) ? exp : Infinity, ready: false, closed: false, ...(auth.session.panel ? { panel: true } : {}) }
     u.sockets.set(windowId, s)
     while (u.sockets.size > MAX_SOCKETS_PER_USER) {
       const [, oldest] = u.sockets.entries().next().value as [string, Socket]
@@ -273,7 +282,7 @@ export class Hub implements RealtimeHub {
       const after = q.data.after ?? 0
       const oldest = u.buffer[0]?.firstSeq ?? u.seq + 1
       const replay = after > u.seq || after < oldest - 1 ? null
-        : u.buffer.filter((e) => e.seq > after && (!e.window || e.window === windowId) && !e.acked)
+        : u.buffer.filter((e) => e.seq > after && (!e.window || e.window === windowId) && !e.acked && panelHears(s, e.ev.type))
       if (!replay || !this.stillVisible(userId, replay)) {
         this.sendFrame(s, hello(false))
         this.sendFrame(s, { type: 'resync', epoch, seq: u.seq, reason: 'buffer_overflow' })
@@ -445,6 +454,7 @@ export class Hub implements RealtimeHub {
     for (const s of [...u.sockets.values()]) {
       if (!s.ready || s.closed) continue
       if (windowId && s.windowId !== windowId) continue
+      if (s.panel) continue
       this.send(s, json)
     }
   }

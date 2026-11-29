@@ -561,6 +561,8 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.chatEngines, ({ c, auth }) => chatEnginesFor(ctx, auth.user, rt.engines.get().problems, c.get('locale')))
 
     kit.handle(API.createChat, ({ c, body, auth }) => {
+      // a browser profile's side panel makes ordinary chats only (never a room's side chat)
+      if (auth.session.panel && body.sideRoomId) fail('forbidden')
       // a used-up block limit: no new chat either, so a refused first question (Home) leaves no empty chat behind;
       // the composer keeps the text and shows the refusal (QA TC-215)
       checkBudget(ctx, auth.user.id, c.get('locale'))
@@ -1074,7 +1076,11 @@ export const chatsRoutes: RouteModule = {
     }
 
     kit.handle(API.answerTurn, ({ c, params, body, auth }) => {
+      // a browser profile's side panel (chrome/panel.ts) answers only the cards it shows: ask_user and the browser site
+      // card; every other card (a dev-environment site, a connection, anything newer) is answered in the app
+      if (auth.session.panel && (body.kind !== 'ask_user' && body.kind !== 'browser_site')) fail('forbidden')
       const exec = ownTurn(params.id, auth)
+      if (auth.session.panel && exec?.openRequest(body.requestId) && exec.openRequest(body.requestId)!.kind !== body.kind) fail('forbidden')
       // a connect_service card is finished only through /connect: what comes here reaches the AI
       if (exec?.openRequest(body.requestId)?.kind === 'connect_service') fail('conflict', tr('requestClosed', c.get('locale')))
       const value = body.kind === 'ask_user' ? body.answer : body.decision
