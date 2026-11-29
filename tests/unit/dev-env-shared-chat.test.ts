@@ -315,8 +315,20 @@ describe('a shared project chat', () => {
     const s = sharedRun(['alice', 'bob'], P.folderPath)
     expect(out(await shell('alice', s).call({ command: 'git push origin main' }))).toContain('do not run in a shared chat')
     expect(out(await shell('alice', s).call({ command: 'git push origin main', job: true }))).toContain('do not run in a shared chat')
+    expect(out(await shell('alice', s).call({ command: 'git clone https://ghp_x@github.com/a/b.git' }))).toContain('do not run in a shared chat')
+    expect(out(await shell('alice', s).call({ command: 'git clone https://github.com/a/b.git && git push' }))).toContain('A public repository clones here')
     expect(confirms).toEqual([])
     expect(runs.size).toBe(0)
+    // a public repository over https needs no login (self-limit audit F): it reaches the run, with no card
+    runs.clear()
+    const clone = 'git clone --depth 1 https://github.com/anthropics/skills.git $TRINA_WORK/skills; echo cloned'
+    const call = shell('alice', s).call({ command: clone })
+    for (let i = 0; i < 200 && runs.size === 0; i++) await Bun.sleep(25)
+    expect(last().spec.command.split('\n').pop()).toBe(clone)
+    { const r = last(); fs.writeFileSync(r.spec.exitFile, '0\n'); r.state = 'gone'; r.resolve({ code: 0, signal: null }) }
+    expect(out(await call)).not.toContain('do not run in a shared chat')
+    expect(confirms).toEqual([])
+    runs.clear()
     // a job alice ran in her own chat earlier: its result is not told here
     const own = (await h.api('alice').call(API.createChat, { body: {} })).id
     h.ctx.db.query("INSERT INTO dev_env_runs (id, user_id, chat_id, project_id, turn_id, kind, name, command, root, cwd, state, started_at, ended_at, exit_code, log_tail) VALUES (?, 'alice', ?, NULL, 't0', 'job', 'render', 'x', ?, '', 'ended', ?, ?, 0, 'PRIVATE-JOB-TAIL')")
@@ -328,6 +340,7 @@ describe('a shared project chat', () => {
     const t = shell('alice', sharedRun(['alice', 'bob'], P.folderPath))
     expect(t.description).toContain('This is a shared chat')
     expect(t.description).toContain('not even the person\'s own')
+    expect(t.description).toContain('A public repository clones here: git clone')
     expect(t.description).not.toContain('person\'s own folder users/<id>')
   })
 })

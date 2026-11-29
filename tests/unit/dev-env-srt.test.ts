@@ -26,7 +26,7 @@ import { cgroupDir, slicePath, type SpawnSpec, type SrtSystem, type UnitInfo } f
 import { JOB_DONE, JOB_DONE_NO_CHAT, JOB_FAILED, JOB_FAILED_NO_CHAT, JOB_UNKNOWN, pollSrt, REQUEST_DONE, REQUEST_SOURCE, REQUEST_WHY, requestNoticeText, runResultsForAI, tellHeldJobs, type RequestStop } from '../../server/src/devenv/jobs'
 import { closeChatQuestions } from '../../server/src/chat/open-questions'
 import { commandMode, mayUseDevEnv, newConsent, saveTeamSetting, TEAM_SETTING_KEY, teamInForce, teamSetting } from '../../server/src/devenv/setting'
-import { BOX_TEXT_KEPT, boxBrowserText, boxLibsText, boxShellTool, sharedShellDescription, srtShellDescription } from '../../server/src/devenv/tool'
+import { BOX_TEXT_KEPT, boxBrowserText, boxLibsText, boxShellTool, documentsLibsText, sharedShellDescription, srtShellDescription } from '../../server/src/devenv/tool'
 import { _resetUpdateWait, beginUpdateWait, endUpdateWait } from '../../server/src/system/update-wait'
 import { fullInternet, grantUserSite, setFullInternet, userSites } from '../../server/src/devenv/sites'
 import { configureStorageGuard } from '../../server/src/system/storage'
@@ -685,6 +685,11 @@ describe('the srt settings file', () => {
     expect(boxLibsText('darwin')).not.toContain('pandas') // a Mac team server's Python has none of them yet
     expect(boxLibsText('darwin')).not.toContain('so pip install') // Trina's python3 there is read-only too: a venv
     for (const t of [boxLibsText('linux'), boxLibsText('darwin')]) expect(t).toContain('python3 -m venv .venv')
+    // documents mode (an office Mac's kit, or Linux's box Python): the libraries it has, and nothing to install (audit G)
+    for (const n of [...BOX_PYTHON_LIBS, ...BOX_NODE_LIB_NAMES]) for (const p of ['darwin', 'linux'] as const) expect(documentsLibsText(p, true)).toContain(n)
+    for (const p of ['darwin', 'linux'] as const) expect(documentsLibsText(p, true)).not.toContain('no extra libraries')
+    expect(documentsLibsText('darwin', false)).not.toContain('pandas')
+    for (const t of [documentsLibsText('darwin', true), documentsLibsText('linux', false)]) expect(t).toContain('Nothing else can be installed here (no network)')
     expect(srtShellDescription(false)).toContain(boxLibsText())
     expect(sharedShellDescription(false)).toContain(boxLibsText())
   })
@@ -1156,6 +1161,10 @@ describe('the team setting', () => {
     offerRow()
     expect(commandMode(h.ctx.db, h.ctx.files, 'alice')).toBe('documents')
     const before = runs.size
+    // what is installed, said in the tool text (audit G: the office Mac's AI said its libraries were missing)
+    const docs = boxShellTool({ ctx: h.ctx, project: null, userId: 'alice', turnId: 't-docs', chatId: chatFalcon, signal: new AbortController().signal, redact: (s) => s, documents: true } as Parameters<typeof boxShellTool>[0]).description
+    expect(docs).toContain(documentsLibsText())
+    expect(docs).toContain('Nothing else can be installed here (no network)')
     // a project chat too: never the project folder
     const r = await alice().call({ command: 'echo built' })
     expect(r.isError).toBeFalsy()
