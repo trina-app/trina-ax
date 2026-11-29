@@ -1166,7 +1166,7 @@ export class BrowserPane {
       case 'read_page': {
         const t = need()
         const i = call.input
-        const r = await this.page(t, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000 })})`)
+        const r = await this.page(t, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000, hidden: i.include_hidden === true })})`)
         if (r.error) throw new ToolError(r.error)
         return ok(`${t.wc.getURL()} — ${t.wc.getTitle()}\n${r.text || '(no elements)'}`)
       }

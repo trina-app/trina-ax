@@ -45,13 +45,30 @@
     while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
     return el;
   };
-  /** the element drawn at a viewport point, through open shadow roots */
+  /** the element drawn at a viewport point, through open shadow roots and same-origin frames */
   const deepAt = (x, y) => {
-    let el = document.elementFromPoint(x, y);
-    while (el && el.shadowRoot) {
-      const inner = el.shadowRoot.elementFromPoint(x, y);
-      if (!inner || inner === el) break;
-      el = inner;
+    let doc = document;
+    let el = null;
+    for (let d = 0; d < 8; d++) {
+      el = doc.elementFromPoint(x, y);
+      while (el && el.shadowRoot) {
+        const inner = el.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === el) break;
+        el = inner;
+      }
+      if (!el || (el.tagName !== "IFRAME" && el.tagName !== "FRAME")) return el;
+      let inner = null;
+      try {
+        inner = el.contentDocument;
+      } catch {
+        inner = null;
+      }
+      if (!inner) return el;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      x -= r.left + el.clientLeft + parseFloat(cs.paddingLeft || "0");
+      y -= r.top + el.clientTop + parseFloat(cs.paddingTop || "0");
+      doc = inner;
     }
     return el;
   };
@@ -198,22 +215,31 @@
   };
 
   /** Outline of the page: `all` (default) what the page shows, hidden parts left out (see shownAs); `interactive`
-   * only the controls on screen. */
-  const tree = ({ filter = "all", depth = 30, refId, maxChars = 50000 } = {}) => {
+   * only the controls on screen. `hidden`: every element, the ones not drawn marked "(hidden)" (the server's key
+   * check reads it so: a key in a folded panel or a hidden field is on the page for a script). The walk stops once the
+   * text is past maxChars. */
+  const tree = ({ filter = "all", depth = 30, refId, maxChars = 50000, hidden = false } = {}) => {
     const root = refId ? get(refId) : document.body;
     if (!root) return { text: "", error: refId ? `No element ${refId}` : "Page has no body" };
     const lines = [];
+    let size = 0;
+    let more = false;
+    const push = (line) => {
+      lines.push(line);
+      size += line.length + 1;
+      if (size > maxChars) more = true;
+    };
     const walk = (el, d, inSelect) => {
-      if (SKIP.has(el.tagName)) return;
+      if (more || SKIP.has(el.tagName)) return;
       const role = roleOf(el);
       const interactive = isInteractive(el, role);
       let emitted = false;
       if (filter === "interactive") {
         if (interactive && isVisible(el)) {
-          lines.push(`- ${role}${nameOf(el, role) ? ` "${nameOf(el, role)}"` : ""} [${ref(el)}]${attrs(el, role)}`);
+          push(`- ${role}${nameOf(el, role) ? ` "${nameOf(el, role)}"` : ""} [${ref(el)}]${attrs(el, role)}`);
         }
       } else {
-        const shown = el === root ? "show" : shownAs(el, inSelect);
+        const shown = el === root || hidden ? "show" : shownAs(el, inSelect);
         if (shown === "gone") return;
         if (shown === "show" && d <= depth) {
           const name = nameOf(el, role);
@@ -222,12 +248,13 @@
           if (interactive || MEANINGFUL.has(role) || text || el === root || frame) {
             const src = frame && !frameDoc(el) ? hostOf(el.getAttribute("src") || "") : "";
             const other = frame && !frameDoc(el) ? ` (another site's frame${src ? ` ${src}` : ""}: not read here; a screenshot shows it)` : "";
-            lines.push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${attrs(el, role)}${other}`);
+            const mark = hidden && !isVisible(el) ? " (hidden)" : "";
+            push(`${"  ".repeat(d)}- ${role}${name ? ` "${name}"` : ""}${text ? ` "${text}"` : ""} [${ref(el)}]${attrs(el, role)}${other}${mark}`);
             emitted = true;
           }
         }
         // a closed <details> shows only its summary
-        if (el.tagName === "DETAILS" && !el.open) {
+        if (el.tagName === "DETAILS" && !el.open && !hidden) {
           const summary = Array.from(el.children).find((c) => c.tagName === "SUMMARY");
           if (summary) walk(summary, emitted ? d + 1 : d, false);
           return;
@@ -246,9 +273,9 @@
     };
     walk(root, 0, false);
     let text = lines.join("\n");
-    if (text.length > maxChars) {
+    if (more) {
       const cut = text.lastIndexOf("\n", maxChars);
-      text = `${text.slice(0, cut > 0 ? cut : maxChars)}\n… output truncated (${text.length} chars in full); pass a larger max_chars or use depth / ref_id.`;
+      text = `${text.slice(0, cut > 0 ? cut : maxChars)}\n… output truncated at ${maxChars} chars (the page has more); pass a larger max_chars or use depth / ref_id.`;
     }
     return { text };
   };
@@ -322,7 +349,18 @@
     if (!el) return null;
     el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     const b = el.getBoundingClientRect();
-    return { x: b.x + b.width / 2, y: b.y + b.height / 2, name: nameOf(el, roleOf(el)) || ownText(el) || el.tagName.toLowerCase() };
+    let x = b.x + b.width / 2;
+    let y = b.y + b.height / 2;
+    // an element of a same-origin iframe (the outline reads them in place): its box is in the frame's viewport
+    for (let w = el.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) {
+      const f = w.frameElement;
+      f.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      const r = f.getBoundingClientRect();
+      const cs = getComputedStyle(f);
+      x += r.left + f.clientLeft + parseFloat(cs.paddingLeft || "0");
+      y += r.top + f.clientTop + parseFloat(cs.paddingTop || "0");
+    }
+    return { x, y, name: nameOf(el, roleOf(el)) || ownText(el) || el.tagName.toLowerCase() };
   };
 
   const describe = (r) => {

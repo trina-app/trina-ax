@@ -35,6 +35,7 @@ export const ReadPageInput = z.object({
   depth: z.number().int().min(1).max(100).optional().describe('Maximum tree depth (default 30).'),
   ref_id: z.string().max(40).optional().describe('Only descendants of this ref_N.'),
   max_chars: z.number().int().min(100).max(1_000_000).optional().describe('Maximum characters of output (default 50000).'),
+  include_hidden: z.boolean().optional().describe('Also list what the page does not show (closed menus, hidden fields), marked (hidden). Rarely needed.'),
 })
 export const FindInput = z.object({ ...tabIdField, query: z.string().min(1).max(500).describe('Text to look for, e.g. "Sign in", "search", "Add to cart".') })
 export const GetPageTextInput = z.object({ ...tabIdField, max_chars: z.number().int().min(100).max(1_000_000).optional().describe('Maximum characters (default 50000).') })
@@ -145,7 +146,7 @@ export const BROWSER_TOOLS: Record<BrowserToolName, BrowserToolSpec> = {
     input: ReadPageInput,
     description:
       'Read the current page in the browser pane as a YAML-style accessibility tree of what the page shows (hidden menus and ' +
-      'closed panels are left out; same-site frames are read in place). Each element is tagged [ref_N] for computer / ' +
+      'closed panels are left out; same-site frames are read in place; filter interactive lists only the controls on screen). Each element is tagged [ref_N] for computer / ' +
       'form_input / find. Prefer this over screenshots for text and structure. Output is cut at max_chars (default 50000); ' +
       'use ref_id or depth to focus.',
   },

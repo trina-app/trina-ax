@@ -40,7 +40,7 @@ const PAGES: Record<string, string> = {
     '<label>Sort <select><option value="r">Relevance</option><option value="p" selected>Price: low to high</option></select></label>' +
     '<details><summary>More filters</summary><p>Folded filter</p></details><p>' + 'Long paragraph '.repeat(30) + 'end of paragraph</p>' +
     '<iframe src="/framed" title="Framed"></iframe>',
-  framed: '<!doctype html><title>Framed</title><p>Text inside the frame</p>',
+  framed: '<!doctype html><title>Framed</title><p>Text inside the frame</p><button onclick="this.textContent = \'Frame button pressed\'">Frame button</button>',
 }
 
 function lanIp(): string {
@@ -132,8 +132,12 @@ test('an action waits for what it started and says where the page went: no wait 
   expect(moved.t).toContain(`The page is now ${url(SITE, 'second')} — Second`)
 })
 
+// one connection for the two outline tests (a connection per test would reach the OAuth rate limit of the last test)
+let outlineApp: ReturnType<ReturnType<typeof kit>['connect']> | undefined
+const outlineConn = () => (outlineApp ??= kit().connect('alice', true, 'Claude Code'))
+
 test('an action and navigate end with the page outline; an action waits for the request it started', async () => {
-  const c = kit().connect('alice', true, 'Claude Code')
+  const c = outlineConn()
   const s = 'tax_mcp_s_outline'
   const nav = await run(c.token, s, 'navigate', { url: url(SITE, 'slower') })
   expect(nav.t).toContain('The page now (outline as read_page gives it')
@@ -150,16 +154,24 @@ test('an action and navigate end with the page outline; an action waits for the 
 })
 
 test('read_page shows what the page shows: no hidden menus, a select\'s chosen text, same-origin frames, whole paragraphs', async () => {
-  const c = kit().connect('alice', true, 'Claude Code')
+  const c = outlineConn()
   const s = 'tax_mcp_s_tree'
   await run(c.token, s, 'navigate', { url: url(SITE, 'outline') })
-  await Bun.sleep(300)
-  const t = (await run(c.token, s, 'read_page', {})).t
+  // the frame loads on its own: read until it is in (3 s at most)
+  let t = ''
+  for (let i = 0; i < 30 && !t.includes('Text inside the frame'); i++) { t = (await run(c.token, s, 'read_page', {})).t; if (!t.includes('Text inside the frame')) await Bun.sleep(100) }
   expect(t).not.toContain('Hidden menu item')
   expect(t).not.toContain('Invisible box')
   expect(t).not.toContain('Folded filter')
   expect(t).not.toContain('(hidden)')
   for (const shown of ['Other slide text', 'Shown inside invisible', 'value="Price: low to high"', 'More filters', 'end of paragraph', 'Text inside the frame']) expect(t).toContain(shown)
+  // a ref inside the frame is clicked where it is drawn (its box is in the frame's own viewport)
+  const ref = /button "Frame button" \[(ref_\d+)\]/.exec(t)![1]
+  expect((await run(c.token, s, 'computer', { action: 'left_click', ref })).t).toContain('Frame button pressed')
+  // the key check's read still sees what is not shown, marked
+  const all = (await run(c.token, s, 'read_page', { include_hidden: true })).t
+  expect(all).toMatch(/Hidden menu item.*\(hidden\)/)
+  expect(all).toContain('Folded filter')
 })
 
 test('wait ends once the page is ready; reads carry no fixed delay', async () => {

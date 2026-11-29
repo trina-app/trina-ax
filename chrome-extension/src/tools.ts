@@ -70,7 +70,23 @@ const PW_CHECK = `(() => {
     return '';
   };
   const deep = (el) => { while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el; };
-  const at = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; } return el; };
+  // followed into same-origin frames (the outline gives refs inside them): a password field there is one too
+  const at = (x, y) => {
+    let doc = document, el = null;
+    for (let d = 0; d < 8; d++) {
+      el = doc.elementFromPoint(x, y);
+      while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; }
+      if (!el || (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME')) return el;
+      let inner = null;
+      try { inner = el.contentDocument; } catch (e) { inner = null; }
+      if (!inner) return el;
+      const r = el.getBoundingClientRect(), cs = el.ownerDocument.defaultView.getComputedStyle(el);
+      x -= r.left + parseFloat(cs.borderLeftWidth || '0') + parseFloat(cs.paddingLeft || '0');
+      y -= r.top + parseFloat(cs.borderTopWidth || '0') + parseFloat(cs.paddingTop || '0');
+      doc = inner;
+    }
+    return el;
+  };
   return {
     focused: () => { const el = deep(document.activeElement); return { pw: isPw(el), inFrame: !!el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME') }; },
     point: (x, y) => { const el = at(x, y); const label = el && el.closest ? el.closest('label') : null; return isPw(el) || (label ? isPw(label.control) : ''); },
@@ -359,7 +375,8 @@ async function pageAfter(ctx: CallCtx, st: TabState, url: string): Promise<strin
   if (ctx.cancelled || !st.attached || !allowed(url, ctx.rules)) return ''
   try {
     const r = await page(st, `tree(${JSON.stringify({ filter: 'all', depth: 30, maxChars: PAGE_AFTER_CHARS })})`)
-    if (!r?.text) return ''
+    // the page went on to another address while it was read: nothing of it (that one may not be allowed)
+    if (!r?.text || (await tabInfo(st.tabId)).url !== url) return ''
     return `\n\nThe page now (outline as read_page gives it; refs work for computer / form_input):\n${r.text}`
   } catch {
     return ''
@@ -391,9 +408,12 @@ async function settle(st: TabState, signal?: AbortSignal, since = Date.now()) {
   await sleep(60, signal)
   // a new document the action started (not a page whose ads are still loading: its DOM is ready)
   if (st.attached && !st.domReady) await waitReady(st, NAV_MS, signal)
-  // what the action asked the site for (search results, a filter's update): up to ACTION_NET_MS for requests that
-  // started since the action, as Playwright MCP waits for an action's requests (up to 10 s there)
-  while (st.attached && netBusy(st, Date.now() - since + 50) && Date.now() - t0 < ACTION_NET_MS && !signal?.aborted) await sleep(50, signal)
+  // what the action asked the site for (search results, a filter's update): the requests that started from the action
+  // until ACTION_START_MS after it are waited for, ACTION_NET_MS at most, as Playwright MCP waits for an action's
+  // requests (up to 10 s there). Later ones (a page's polling, its ads) do not hold the action.
+  if (st.attached) await sleep(Math.max(0, since + ACTION_START_MS - Date.now()), signal)
+  const own = [...st.pending].filter(([, at]) => at >= since && at <= since + ACTION_START_MS + 60).map(([id]) => id)
+  while (st.attached && own.some((id) => st.pending.has(id)) && Date.now() - t0 < ACTION_NET_MS && !signal?.aborted) await sleep(50, signal)
   if (st.attached) await quiet(st, QUIET_MS, SETTLE_MAX_MS, signal)
 }
 
@@ -405,6 +425,8 @@ const QUIET_MS = 250
 const SETTLE_MAX_MS = 1500
 /** an action waits at most this long for the requests it started (search results that take a few seconds) */
 const ACTION_NET_MS = 5000
+/** requests that start this soon after an action are the action's (a click's handler fetching results) */
+const ACTION_START_MS = 300
 /** after its document is ready, a new page waits at most this long to stop changing (else for its load event) */
 const NAV_QUIET_MAX_MS = 4000
 /** wait ends early after this long without a change (a page still filling in keeps it waiting) */
@@ -547,7 +569,7 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
   switch (call.tool) {
     case 'read_page': {
       const i = call.input
-      const r = await page(st, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000 })})`)
+      const r = await page(st, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000, hidden: i.include_hidden === true })})`)
       if (r?.error) throw new ToolError(r.error)
       return ok(`${pageUrl} — ${await title()}\n${r?.text || '(no elements)'}`)
     }
