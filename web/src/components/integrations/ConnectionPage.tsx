@@ -8,9 +8,11 @@
 // tools opens their switches. The caller adds what is its own: Settings' ask-an-admin line, Admin's Team settings.
 import clsx from 'clsx'
 import { Check, RefreshCw } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import { TEAM_ICON_TYPES } from '@mycel/shared'
 import type { Integration, IntegrationList } from '@mycel/shared/api'
 import { CONNECTOR_DOCS, connectorFor, connectorLogo, type Connector } from '../../lib/connectors'
+import { connectionIconUrl } from '../../lib/connectionLogo'
 import { formatDateTime } from '../../lib/format'
 import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, toolsShortfall } from '../../lib/integrations'
 import { signsInOnComputer } from '../../lib/desktop'
@@ -177,12 +179,18 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   const teamOff = !!i.personalOff
   const computer = signsInOnComputer()
   const signInHere = signInOffered(i, { readOnly, phone, computer })
+  // a connection that is not a listed service or an app with a logo of its own: whoever manages it may choose its icon
+  // (one was looked for on the service's website when it was saved)
+  const ownIcon = manage && !c && !localAppOf(i) && i.kind !== 'local'
+  const iconInput = useRef<HTMLInputElement>(null)
   const items: CardMenuItem[] = [
     ...(manage ? [{ label: t('integrations.refresh'), onSelect: () => void actions.refresh(i), disabled: checking, testId: 'integration-refresh' }] : []),
     ...(signInHere && i.status !== 'needs_auth' && !flow ? [{ label: t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn'), onSelect: () => void actions.signIn.start(i.id), testId: 'integration-signin-again' }] : []),
     // an app on the computer has no address, key or sign-in to edit (LocalApp.tsx keeps what is its own)
     ...(manage && !phone && i.kind !== 'local' ? [{ label: t('common.edit'), onSelect: onEdit, testId: 'integration-edit' }] : []),
     ...(ownAllow && (i.alwaysAllowedByMe || manage) ? [{ label: t('integrations.alwaysAllow.stop'), onSelect: () => void actions.askAgain(i), testId: 'integration-always-allow-stop' }] : []),
+    ...(ownIcon ? [{ label: t(i.iconVersion ? 'connectors.icon.replace' : 'connectors.icon.upload'), onSelect: () => iconInput.current?.click(), testId: 'integration-icon-upload' }] : []),
+    ...(ownIcon && i.iconVersion ? [{ label: t('connectors.icon.remove'), onSelect: () => void actions.removeIcon(i), testId: 'integration-icon-remove' }] : []),
     ...(manage ? [{ label: t('common.delete'), onSelect: () => void actions.remove(i), danger: true, testId: 'integration-delete' }] : []),
   ]
   const status = checking ? (
@@ -243,7 +251,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   return (
     <>
       <AppDetail embedded inSettings={place.inSettings} list={place.list} testId="connector-detail" state={flow ? `flow-${flow.state}` : i.status}
-        logo={c ? connectorLogo(c) : app ? localAppLogo(app) : '/favicon.svg'} name={i.name}
+        logo={c ? connectorLogo(c) : app ? localAppLogo(app) : connectionIconUrl(i) ?? null} name={i.name}
         byLine={c ? t('connectors.byLine', { name: c.name, line: t(`integrations.catalog.${c.id}`) }) : app ? t('connectors.byLine', { name: app.name, line: t(app.line) })
           : i.kind === 'local' ? t('localApps.title') : hostOf(i.url)}
         actions={(status || items.length > 0) && (
@@ -251,6 +259,10 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             {status}
             {/* a phone: the header's actions are a line of their own, ⋯ at its right end so its menu opens inside the screen */}
             {items.length > 0 && <div className="max-sm:ml-auto"><CardMenu label={t('appConnectors.more', { name: i.name })} testId="connection-menu" items={items} /></div>}
+            {ownIcon && (
+              <input ref={iconInput} type="file" accept={TEAM_ICON_TYPES.join(',')} className="hidden" aria-hidden tabIndex={-1} data-testid="integration-icon-file"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void actions.setIcon(i, f) }} />
+            )}
           </>
         )}
         status={(flow || failing || note || alert || teamOff || i.kind === 'local') ? (

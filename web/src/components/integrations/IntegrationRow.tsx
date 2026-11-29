@@ -18,6 +18,7 @@ import { useLocale, useT } from '../../i18n'
 import { SIGN_IN_WAIT_MINUTES, useWaitLimit } from '../../lib/signInWait'
 import { optimistic, optimisticPending, optimisticPendingKeys } from '../../lib/optimistic'
 import { toast } from '../../store/ui'
+import { checkIconFile } from '../../lib/team-icon'
 import { Badge, Button, LinkButton, WaitLine, buttonClass, confirmDialog } from '../ui'
 
 /** A blank window opened during the click (a window opened later, after the server answers, is blocked as a popup).
@@ -316,7 +317,30 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   useEffect(() => desktop()?.localApps?.onConfirmed?.((c) => { if (c && typeof c.id === 'string') void refreshRef.current({ id: c.id }) }), [])
-  return { checking, refresh, remove, signIn, saved, setTool, askAgain }
+  /** the connection's own icon (a connection that is not a listed service, docs/decisions/20261129-connector-icons.md):
+   * a picture the person chose (the team logo's checks first, the server's are the ones that count), or Remove (the
+   * letter, and the server does not look for one again) */
+  const setIcon = async (i: Integration, file: File) => {
+    const ok = await checkIconFile(file)
+    if (!ok.ok) return void toast({ level: 'error', text: t(`teamIcon.problem.${ok.problem}`) })
+    try {
+      replace(await api.call(API.putIntegrationIcon, { params: { id: i.id }, query: { type: ok.type }, body: file }))
+      toast({ level: 'success', text: t('connectors.icon.saved') })
+    } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    }
+  }
+  const removeIcon = async (i: Integration) => {
+    try {
+      replace(await api.call(API.deleteIntegrationIcon, { params: { id: i.id } }))
+      toast({ level: 'success', text: t('connectors.icon.removed') })
+    } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    }
+  }
+  return { checking, refresh, remove, signIn, saved, setTool, askAgain, setIcon, removeIcon }
 }
 
 export type IntegrationActions = ReturnType<typeof useIntegrationActions>
