@@ -207,6 +207,6 @@ describe('disconnecting from the chat, and the AI\'s rule', () => {
       }
     } finally { await A.close() }
     // the rule: the website, never path guessing with web_fetch, the key page, lastProblem
-    for (const w of ['never try addresses one by one with web_fetch', 'pass it as keyPage', 'Say what its lastProblem says', 'Never ask the person for an MCP address']) expect(CONNECT_RULE).toContain(w)
+    for (const w of ['follow the links you see there', 'Never make up addresses to try', 'pass it as keyPage', 'Say what its lastProblem says', 'Never ask the person for an MCP address']) expect(CONNECT_RULE).toContain(w)
   })
 })
