@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 09:47
 - Branch: `feat/cancel-sends-queued`
-- Status: draft
+- Status: done
 - Where: `web/` (the queue runner in the browser; desktop and phone apps load the same web app). Why: the waiting
   messages live in the browser only (docs/DECISIONS.md "Messages typed during an answer wait and go when it ends")
 - Version impact: minor. Visible behaviour change: Stop no longer holds the waiting messages behind "Send now".
@@ -26,9 +26,16 @@ one message, like Claude Code; the rest keep their order for the next answer).
 In:
 - Only a **Stop press in this window** sends the queue: the chat page's Stop (`web/src/pages/Chat.tsx` `onStop`) and
   the room side chat's Stop (`web/src/components/rooms/SideChatPanel.tsx`). One in-memory mark per chat in
-  `web/src/store/sendQueue.ts` (`stopSends(chatId, answerId)`): when `nextStep` says `{ pause: 'stopped' }` for that
-  same answer, the runner sends instead of pausing. The mark is dropped once used, on any other step, or after a reload.
-- Other stops keep today's pause: Edit and Regenerate stop the answer before their own new turn (`stopIfRunning`; the
+  `web/src/store/sendQueue.ts` (`stopSends(chatId)`): when that answer is the newest message and stopped, the runner
+  sends instead of pausing. Review (#798) rules for the mark:
+  - it survives the 'wait' step while the marked answer still runs;
+  - it survives every 409 (plain `turnInProgress`, `earlier_answer_ending`, `shared_chat_next`); it ends only when
+    something comes after the answer (the send went through, another answer, someone else's question);
+  - Stop pressed while the question is still sending has no answer id yet: the mark takes the first answer after the
+    newest one at the press;
+  - it also wins over a `stopped` pause another window wrote first;
+  - it lasts 60 s (`STOP_SENDS_MS`): an end still unconfirmed after that (up to ~45 min) falls back to "Send now".
+- Other stops get no mark: Edit and Regenerate stop the answer before their own new turn (`stopIfRunning`; the
   queue must not jump in between), and server-side stops (requester removed, project left or deleted, shutdown).
 - `Chat.ending` after Stop (engine end not yet confirmed, 409 `earlier_answer_ending`): with the mark, the runner waits
   while `chat.ending` is set and sends when it clears, instead of pausing with "error" (today's `takeBack(..., ending)`).
@@ -39,8 +46,8 @@ A queue restored after a reload still waits for "Send now" when its answer was s
 
 ## Edge cases
 
-- **Several waiting:** same as a finished answer: `combine` sends what fits as one message, the rest wait for that
-  answer, in order.
+- **Several waiting:** same as a finished answer and as Claude Code: everything waiting goes as one message (`combine`;
+  only what would pass the attachment or length limit waits for that answer, in order).
 - **One being edited / removed:** a queue under edit is skipped today (`editing[chatId]`); the mark stays until the
   edit ends, then it sends. Removed items are simply not there; an empty queue drops the mark.
 - **Shared chat, stop by another member:** the server lets only the person whose turn it is stop it
@@ -78,12 +85,22 @@ change. Race with Edit/Regenerate avoided by marking only on the Stop buttons.
 - `bun run typecheck`, `bun run check:docs`, `bun run check:prepush`.
 - Unit (`web/test/unit/send-queue.test.ts`): marked stop sends; unmarked stop pauses; mark dropped after a newer
   answer; `ending` waits then sends.
-- e2e (`web/test/e2e/send-queue.spec.ts`, `shared-project-chats.spec.ts`): queue two messages, Stop → one combined message goes, no
-  "Send now"; Edit while running keeps the queue paused; shared chat: my Stop sends mine, the other person's queue
-  keeps its place. 1440 and 390.
+- e2e (`web/test/e2e/send-queue.spec.ts`): queue two messages, Stop → one combined message goes, no "Send now", at
+  1440 and 390; Edit while running does not send the queue first. Shared chats in unit tests, not e2e.
 
 Size: small, about 60 lines of code + tests, half a day.
 
 ## Result
 
-Filled in at the end.
+Built as planned in `web/src/store/sendQueue.ts` (`stopSends`, `stopMark`, the pump rule, `takeBack` keeps the mark on
+`earlier_answer_ending`), called from the Stop of `web/src/pages/Chat.tsx` and
+`web/src/components/rooms/SideChatPanel.tsx`. Decision:
+[20261129-cancel-sends-queued](../../decisions/20261129-cancel-sends-queued.md); note: `changes/cancel-sends-queued.md`.
+
+Differs from the plan: an Edit during an answer never showed "Send now" on dev either. Its new answer starts before
+the queue can pause, so the waiting messages go after the edited answer. The e2e checks that they do not jump in
+first. The a11y spec now audits the waiting message before Stop, because Stop no longer leaves a paused one.
+
+Tests: `bun run typecheck`; `web/test/unit/send-queue.test.ts` 25 pass (6 new; all 6 fail with `stopSends` disabled);
+`web/test/e2e/send-queue.spec.ts` 8 pass; `a11y.spec.ts` "no serious accessibility problems" set 10 pass.
+PR: https://github.com/trina-app/trina-ax/pull/798

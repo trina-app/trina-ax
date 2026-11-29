@@ -925,7 +925,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             onSend={onSend}
             answering={question ? { question: question.request.question, onAnswer: (text) => onAnswer(question.request.requestId, text) } : undefined}
             choiceWaiting={choosing}
-            onStop={() => stop(chatId)}
+            onStop={() => { useSendQueue.getState().stopSends(chatId); return stop(chatId) }}
             engine={{ engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }}
             onEngine={choose && rights.creator ? onEngine : undefined}
             engines={engines}
