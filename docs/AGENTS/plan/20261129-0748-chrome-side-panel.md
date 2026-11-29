@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 07:48
 - Branch: `feat/chrome-side-panel`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/ (the panel), server/src/chrome/ and server/src/auth/ (the panel's sign-in from the link),
   server/src/chat/turn.ts + tools.ts (the panel's turn acts in that profile's tab). Why: the owner wants what Aside and
   Claude in Chrome have: talk to Trina right inside Chrome about the page you are on, with no sign-in per profile.
@@ -96,4 +96,15 @@ session; it mints a panel session limited to the panel's endpoints. Takes "a cha
 
 ## Result
 
-Filled in at the end.
+Built as planned, with the two review rounds' changes:
+- The panel session is refused by the session lookup itself outside the panel's endpoints (deny by default, raw routes
+  included), only by its bearer token; the panel answers only `ask_user` and `browser_site` cards; its socket hears only
+  its chats' events and only listens; one session is shared by every panel of the profile (no minting loop).
+- "This page" is an attached file (`page-<host>.txt`, address without query), not the message text; screenshot kept,
+  "attach this page" as its own button cut (the chip covers it).
+- The person's tab: no script and no close there; a pinned tab or one in the person's own group is seen where it is;
+  closing the window stops every panel run in it.
+- The panel's screen talks to an engine interface (`panel-engine.ts`) so the local Claude Code / Codex engines (their
+  own PR) plug in; the picker shows once there is more than one engine.
+- Migration 467 (B range), extension 0.6.0. Checked end to end in the unpacked extension (e2e) and in Chromium's real
+  side panel with a throwaway profile (Korean). PR: see the branch's pull request.
