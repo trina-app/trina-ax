@@ -212,8 +212,23 @@ function blockNodes(list: Block[]): Node[] {
       case 'quote': return el('blockquote', {}, ...inlineNodes(b.c))
       case 'pre': return el('pre', {}, el('code', { textContent: b.v }))
       case 'hr': return el('hr')
+      case 'table': return tableNode(b)
     }
   })
+}
+
+/** A Markdown table inside its own scroller: a wide table scrolls sideways in the narrow panel, the page stays put. */
+function tableNode(b: Extract<Block, { t: 'table' }>): HTMLElement {
+  const cell = (tag: 'th' | 'td', c: Inline[], k: number) => {
+    const e = el(tag, {}, ...inlineNodes(c))
+    const a = b.align[k]
+    if (a) e.style.textAlign = a
+    return e
+  }
+  return el('div', { cls: 'table-wrap' }, el('table', {},
+    el('thead', {}, el('tr', {}, ...b.head.map((c, k) => cell('th', c, k)))),
+    el('tbody', {}, ...b.rows.map((r) => el('tr', {}, ...r.map((c, k) => cell('td', c, k))))),
+  ))
 }
 
 const appUrl = (chatId?: string) => engine.appUrl(chatId) ?? '#'

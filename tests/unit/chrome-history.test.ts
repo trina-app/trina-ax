@@ -8,7 +8,7 @@ import { startHarness, type Harness } from '../lib/b-harness'
 import { historyRange, historyText, keepUrl, shownTime } from '../../server/src/chrome/history'
 import { historyOff } from '../../server/src/chat/browser-history'
 import { pageFromHistory } from '../../server/src/chat/auto-memory'
-import { HISTORY_RULE } from '../../server/src/chat/prompt'
+import { buildTurnPrompt, HISTORY_RULE, sharedHistoryRule, type PromptInput } from '../../server/src/chat/prompt'
 
 setDefaultTimeout(40_000)
 const TZ = 'Asia/Seoul'
@@ -102,6 +102,27 @@ const fakeLines = (...steps: Record<string, unknown>[]) => steps.map((x) => '@fa
 let h: Harness
 beforeAll(async () => { h = await startHarness({ name: 'chrome-history', askUserTimeoutMs: 8000 }) })
 afterAll(async () => { await h.close() })
+
+// QA A-63: in a shared project chat the tool is not offered, and the AI tried chrome://history instead of saying why
+describe('a shared chat: the AI is told why history search is off and where it works', () => {
+  const input = (extra: Partial<PromptInput> = {}): PromptInput => ({
+    user: h.ctx.files.principal('alice'), groupNames: [], locale: 'en', timeZone: TZ, memories: [], project: null,
+    browser: false, tools: [], history: null, browserProfiles: [{ name: 'Work', id: 'p1', online: true }], ...extra,
+  })
+  const shared = { project: 'Atlas', audience: 3, asker: 'Alice Kim' }
+  test('a shared chat with linked profiles says it, in both browser cases; no other chat does', () => {
+    const rule = sharedHistoryRule('en')
+    expect(rule).toContain('off in this shared chat, because everyone who sees this chat would see the pages it finds')
+    expect(rule).toContain('a chat only they see')
+    expect(rule).toContain('chrome://history')
+    expect(buildTurnPrompt(h.ctx.files, input({ shared }))).toContain(rule)
+    expect(buildTurnPrompt(h.ctx.files, input({ shared, browser: true, browserVia: 'chrome' }))).toContain(rule)
+    // the person's own chat (the tool is there), a shared chat without a linked profile, a guest
+    expect(buildTurnPrompt(h.ctx.files, input({ tools: ['search_browser_history'] }))).not.toContain(rule)
+    expect(buildTurnPrompt(h.ctx.files, input({ shared, browserProfiles: [] }))).not.toContain(rule)
+    expect(buildTurnPrompt(h.ctx.files, input({ shared, guest: { places: [{ kind: 'project' as const, id: 'p1', name: 'Atlas', folder: 'projects/atlas' }], inviter: 'Alice Kim' } }))).not.toContain(rule)
+  })
+})
 
 class Ext {
   frames: ChromeServerFrame[] = []

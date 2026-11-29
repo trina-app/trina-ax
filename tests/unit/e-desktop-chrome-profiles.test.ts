@@ -167,7 +167,11 @@ describe('opening a profile', () => {
     fs.writeFileSync(path.join(app, 'native-build', 'chrome-host'), '', { mode: 0o755 })
     const host = new ChromeProfilesHost({ userData: ud, dataDirName: 'Team AX', dev: true, execPath: '/x', appPath: app, tempDir: () => ud, team: () => ({ origin: 'https://acme.test', name: 'Acme', page }), env: env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome}`, MYCEL_CHROME_BINARIES: `chrome=${bin}` }), exec: async (_f, a) => { urls.push(a[a.length - 1]!); return true } })
     host.start()
-    expect(host.list()).toEqual([{ browser: 'chrome', dir: 'Default', name: 'Person 1', email: 'me@acme.test', installed: true }, { browser: 'chrome', dir: 'Profile 2', name: 'Home', installed: false }])
+    // each with this computer's key (a random id kept in the app's folder: the same on every read)
+    const computer = host.computerId()!
+    expect(computer).toMatch(/^[0-9a-f]{32}$/)
+    expect(host.list()).toEqual([{ browser: 'chrome', dir: 'Default', name: 'Person 1', email: 'me@acme.test', installed: true, key: `${computer}:chrome/Default` }, { browser: 'chrome', dir: 'Profile 2', name: 'Home', installed: false, key: `${computer}:chrome/Profile 2` }])
+    expect(fs.readFileSync(path.join(ud, 'chrome', 'computer-id'), 'utf8').trim()).toBe(computer)
     expect(await host.connect({ browser: 'chrome', dir: 'Default' })).toBe('pair')
     host.stop()
     expect(JSON.parse(fs.readFileSync(path.join(chrome, 'NativeMessagingHosts', 'com.mycel.chrome_host.json'), 'utf8')).path).toBe(path.join(ud, 'chrome', 'chrome-host.sh'))

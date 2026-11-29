@@ -75,6 +75,10 @@ export const ChromeNativeReply = z.discriminatedUnion('type', [
 ])
 export type ChromeNativeReply = z.infer<typeof ChromeNativeReply>
 
+/** The key of one browser profile of one computer (shared/src/api/chrome.ts ChromeAppProfile): the computer's random id,
+ * the browser and the profile's folder. */
+export const appProfileKey = (computer: string, browser: 'chrome' | 'edge' | 'brave', dir: string) => `${computer}:${browser}/${dir}`
+
 /** At most `max` UTF-16 units (what zod's .max counts), never a broken surrogate pair, trimmed. */
 export function cutLabel(v: string, max = 60): string {
   let out = ''

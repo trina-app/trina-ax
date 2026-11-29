@@ -29,6 +29,7 @@ import type { Database } from 'bun:sqlite'
 import { MAX_EVERY_MINUTES, REPEATS, timingOf, type TimingSource } from '../chat/schedule-timing'
 import { Audiences, isSharedRow } from '../chat/shared'
 import type { ChatRow } from '../chat/store'
+import { profileIdsAsNames } from '../chrome/store'
 
 export const SCHEDULE_TOOL_NAMES = ['schedule_create', 'schedule_list', 'schedule_delete'] as const
 
@@ -628,7 +629,7 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       // a run of this person in this chat opens a plain address under their own "Allow all websites" (AB4)
       const allSites = runOpensUnderAllSites(ctx, shared?.id ?? null, t.user.id)
       const timing = inputTiming(parsed.data, new Date(), rt.timeZone)
-      const card = scheduleCard({ ...parsed.data, ...timing }, offered.map((r) => r.name), L, 'create', { urlsOpen, allSites, scope: cardScope(ctx.db, t.user.id, L, scope.save, scope.sources, scope.sends),
+      const card = scheduleCard({ ...parsed.data, ...timing, prompt: profileIdsAsNames(ctx.db, t.user.id, parsed.data.prompt) }, offered.map((r) => r.name), L, 'create', { urlsOpen, allSites, scope: cardScope(ctx.db, t.user.id, L, scope.save, scope.sources, scope.sends),
         ...(shared ? { sharedWith: new Audiences(ctx.db, ctx.files).ofChat(shared).length } : {}) })
       const options = scheduleOptions(L, offered.length > 0 || scope.sends.length > 0)
       // the person's own words asked for it and it sends nowhere: made without the card, undone from its step

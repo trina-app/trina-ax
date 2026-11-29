@@ -789,3 +789,86 @@ describe('every tool reaches the profile; sites and guards', () => {
     } finally { flip = false; h.ctx.db.query('UPDATE users SET guest = 0 WHERE id = ?').run('alice'); stop(); e.ws.close() }
   })
 })
+
+describe('QA run 2 (docs/decisions/20261130-browser-qa-run2.md)', () => {
+  test('B-08: "Don\'t allow" on the page holds for that MCP session: the next call is told the user refused, with no new link; another session may ask', async () => {
+    expect(BROWSER_WAIT.noticeMs).toBe(0)
+    wipe('alice')
+    const w = await link('alice', 'Refuser')
+    const e = await ext(w.token)
+    const stop = serve(e, (c) => ((c.sites ?? []).includes('nope.example') ? {} : { ok: false, needSite: { host: 'nope.example' } }))
+    const asks = remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, unknown> }
+    try {
+      const c = connect('alice', true)
+      const first = await call(c.token, 'navigate', { url: 'https://nope.example/' }, 'sess-no')
+      const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(first))![1]!
+      expect((await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'no' }) })).status).toBe(204)
+      const before = asks.asks.size
+      const again = await call(c.token, 'navigate', { url: 'https://nope.example/other' }, 'sess-no')
+      expect(again.isError).toBe(true)
+      expect(textOf(again)).toContain('The user refused nope.example')
+      expect(textOf(again)).toContain('do not ask for it again')
+      expect(textOf(again)).not.toContain('browser-ask/')
+      expect(asks.asks.size).toBe(before)
+      // a new session of the app is a new task: it may ask the person once more
+      expect(textOf(await call(c.token, 'navigate', { url: 'https://nope.example/' }, 'sess-new'))).toMatch(/browser-ask\/[0-9a-f]{32}/)
+    } finally { stop(); e.ws.close() }
+  })
+
+  test('A-26: "Only these sites" refuses an address that is not plain before any ask, and opens a listed site', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Listed')
+    h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(w.linkId)
+    h.ctx.db.query("INSERT INTO chrome_link_sites (link_id, site, created_at) VALUES (?, 'example.org', ?)").run(w.linkId, new Date().toISOString())
+    const e = await ext(w.token)
+    const stop = serve(e, (c) => ((c.sites ?? []).includes('example.org') && String((c.args as { url?: string }).url).includes('example.org') ? {} : { ok: false, needSite: { host: new URL(String((c.args as { url?: string }).url)).hostname } }))
+    const asks = remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, unknown> }
+    try {
+      const c = connect('alice', true)
+      const before = asks.asks.size
+      const r = await call(c.token, 'navigate', { url: 'https://en.wikipedia.org/wiki/Busan?x=aGVsbG8td29ybGQtdGhpcy1pcy1yYW5kb20tbG9va2luZy1kYXRh' }, 'sess-l')
+      expect(textOf(r)).toContain('limited to its own sites')
+      expect(asks.asks.size).toBe(before)
+      expect(e.calls().length).toBe(0)
+      expect((await call(c.token, 'navigate', { url: 'https://example.org/' }, 'sess-l')).isError).toBeFalsy()
+    } finally { stop(); e.ws.close() }
+  })
+
+  test('BrowserAsks: a refusal is kept per session, ends with the connection', () => {
+    let now = 1_000_000
+    const a = new BrowserAsks(() => now)
+    const made = a.create({ userId: 'u', grantId: 'g', client: { name: 'App', connectedAt: '' }, linkId: 'l', profile: 'P', host: 'x.example', url: 'https://x.example/', kind: 'site', site: 'x.example', session: 's1' })
+    if (typeof made === 'string') throw new Error(made)
+    a.decide(made.id, 'u', 'no', () => {})
+    const key = 'l\0site\0x.example'
+    expect(a.refusedIn('g', 's1', key)).toBe(true)
+    expect(a.refusedIn('g', 's2', key)).toBe(false)
+    now += 61 * 60_000
+    expect(a.refusedIn('g', 's1', key)).toBe(false)
+    const m2 = a.create({ userId: 'u', grantId: 'g', client: { name: 'App', connectedAt: '' }, linkId: 'l', profile: 'P', host: 'x.example', url: 'https://x.example/', kind: 'site', site: null, session: 's1' })
+    if (typeof m2 === 'string') throw new Error(m2)
+    a.decide(m2.id, 'u', 'no', () => {})
+    a.dropGrant('g')
+    expect(a.refusedIn('g', 's1', key)).toBe(false)
+  })
+})
+
+describe('QA run 2: an office address asks the office question (A-27)', () => {
+  test('http://192.168.0.1/ gets one office ask, never the address ask', async () => {
+    expect(BROWSER_WAIT.noticeMs).toBe(0)
+    wipe('alice')
+    const w = await link('alice', 'Router')
+    const e = await ext(w.token)
+    const stop = serve(e, () => ({}))
+    const asks = remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, { kind: string; host: string; decision: unknown }> }
+    // the questions earlier tests left open count toward ASKS_OPEN_MAX: a clean start
+    asks.asks.clear()
+    try {
+      const c = connect('alice', true)
+      const r = await call(c.token, 'navigate', { url: 'http://192.168.0.1/' }, 'sess-office')
+      expect(textOf(r)).toContain('office-network address')
+      const open = [...asks.asks.values()].filter((a) => a.host === '192.168.0.1' && a.decision === null)
+      expect(open.map((a) => a.kind)).toEqual(['office'])
+    } finally { stop(); e.ws.close() }
+  })
+})

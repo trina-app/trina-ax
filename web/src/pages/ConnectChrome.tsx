@@ -4,11 +4,13 @@
 // account in large type and asks. Connect makes a one-time code bound to the challenge (POST /api/chrome/pair) and moves
 // the tab to /connect-chrome/done#code=…; the extension reads that address, closes the tab and spends the code with its
 // secret. Neither page reads location.hash, and nothing the app runs on every page keeps or sends it (problem reports
-// name only the first part of the path, lib/problemReport.ts), so the code never reaches a server or a log. Cancel goes Home. Not for guests (App.tsx).
+// name only the first part of the path, lib/problemReport.ts), so the code never reaches a server or a log. Cancel moves
+// the tab to /connect-chrome/done#cancelled: the extension closes it and its popup is back on Connect (it used to wait 5
+// minutes after a Cancel that went Home). Not for guests (App.tsx).
 // Opened without a challenge (the link an MCP app gives when the desktop app is not open, connect_browser_profile): the
 // two steps, add the extension and choose its "Connect to <this team>" (the popup offers the active tab's team).
 import { useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
 import { CHROME_CONNECT_DONE_PATH, ChromeSecret } from '@mycel/shared/api'
 import { chromeStoreUrl } from '@mycel/shared/chrome-native'
@@ -26,12 +28,14 @@ export function readChallenge(search: string): string | null {
 
 /** Where the tab goes with the code: the done page, the code only in the fragment. */
 export const chromeDoneHref = (code: string) => `${CHROME_CONNECT_DONE_PATH}#code=${encodeURIComponent(code)}`
+/** Where the tab goes on Cancel: the done page with this mark and no code (the extension's pairing.ts CANCEL_HASH). */
+export const CHROME_CANCEL_HASH = '#cancelled'
+export const chromeCancelHref = () => `${CHROME_CONNECT_DONE_PATH}${CHROME_CANCEL_HASH}`
 
 export function ConnectChrome() {
   const t = useT()
   const locale = useLocale()
   const me = useMeStrict()
-  const navigate = useNavigate()
   const challenge = readChallenge(useLocation().search)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -84,19 +88,21 @@ export function ConnectChrome() {
       </ul>
       {error && <p role="alert" className="mb-3 text-sm text-danger" data-testid="connect-chrome-error">{error}</p>}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button variant="ghost" disabled={busy} onClick={() => navigate('/', { replace: true })} data-testid="connect-chrome-cancel">{t('common.cancel')}</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => window.location.replace(chromeCancelHref())} data-testid="connect-chrome-cancel">{t('common.cancel')}</Button>
         <Button variant="primary" busy={busy} onClick={() => void connect()} data-testid="connect-chrome-connect">{t('connectChrome.connect')}</Button>
       </div>
     </AuthFrame>
   )
 }
 
-/** /connect-chrome/done: the extension takes the code from this tab's address and closes it. */
+/** /connect-chrome/done: the extension takes the code from this tab's address and closes it. After Cancel
+ * (#cancelled, the only fragment this page looks at: never the code) it says nothing was connected. */
 export function ConnectChromeDone() {
   const t = useT()
+  const cancelled = window.location.hash === CHROME_CANCEL_HASH
   return (
-    <AuthFrame title={t('connectChrome.done')} switcher={false}>
-      <p className="text-sm text-muted" data-testid="connect-chrome-done">{t('connectChrome.doneHint')}</p>
+    <AuthFrame title={t(cancelled ? 'connectChrome.cancelled' : 'connectChrome.done')} switcher={false}>
+      <p className="text-sm text-muted" data-testid={cancelled ? 'connect-chrome-cancelled' : 'connect-chrome-done'}>{t('connectChrome.doneHint')}</p>
     </AuthFrame>
   )
 }

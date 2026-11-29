@@ -2,6 +2,7 @@
 // a memory ring buffer for resume, merged text deltas, window-targeted events (browser.call), slow-client and
 // keep-alive handling. Transport-agnostic: Bun WebSockets (routes/ws.ts) and the relay client's virtual sockets
 // both come in through attach().
+import { mobileUserAgent } from './device'
 import {
   ClientFrame, WS_BEARER_PREFIX, WS_MAX_BUFFERED_BYTES, WS_PING_INTERVAL_MS, WS_REPLAY_MIN_EVENTS, WS_REPLAY_MIN_MS,
   WsClose, WsConnectQuery, type ControlFrame, type ServerEvent, type ServerEventInput,
@@ -52,6 +53,8 @@ interface Socket {
   closed: boolean
   /** a browser profile's side panel (chrome/panel.ts): it gets only its chats' events (PANEL_EVENTS), no control frame */
   panel?: boolean
+  /** a phone or tablet browser (its User-Agent, realtime/device.ts): its turns never use the person's linked profiles */
+  mobile?: boolean
 }
 
 /** What a side panel's window hears: its chats, their answers and cards (docs/decisions/20261129-chrome-side-panel.md).
@@ -258,7 +261,7 @@ export class Hub implements RealtimeHub {
     const prev = u.sockets.get(windowId)
     if (prev) { prev.closed = true; u.sockets.delete(windowId); try { prev.conn.close(WsClose.replaced, 'replaced by a newer connection') } catch {} }
     const exp = auth.session.expiresAt ? Date.parse(auth.session.expiresAt) : NaN
-    const s: Socket = { conn, userId, windowId, sessionId: auth.session.id, pane: q.data.pane ?? 0, origin: pageOrigin, expiresAt: Number.isFinite(exp) ? exp : Infinity, ready: false, closed: false, ...(auth.session.panel ? { panel: true } : {}) }
+    const s: Socket = { conn, userId, windowId, sessionId: auth.session.id, pane: q.data.pane ?? 0, origin: pageOrigin, expiresAt: Number.isFinite(exp) ? exp : Infinity, ready: false, closed: false, ...(auth.session.panel ? { panel: true } : {}), ...(mobileUserAgent(req.headers.get('user-agent')) ? { mobile: true } : {}) }
     u.sockets.set(windowId, s)
     while (u.sockets.size > MAX_SOCKETS_PER_USER) {
       const [, oldest] = u.sockets.entries().next().value as [string, Socket]
@@ -472,6 +475,10 @@ export class Hub implements RealtimeHub {
   isWindowOpen(userId: string, windowId: string): boolean {
     const s = this.users.get(userId)?.sockets.get(windowId)
     return !!s && !s.closed
+  }
+  /** the window runs on a phone or tablet browser (its User-Agent when it connected) */
+  isMobileWindow(userId: string, windowId: string): boolean {
+    return !!this.users.get(userId)?.sockets.get(windowId)?.mobile
   }
   /** the in-app browser version the window's page said when it connected (BROWSER_BRIDGE_VERSION; 0: none), or
    * undefined when the window has no open WebSocket */

@@ -3,12 +3,16 @@
 // an office-network address. The person decides on one <app> page (/browser-ask/<id>, web/src/pages/BrowserAsk.tsx);
 // the app never decides (an MCP client can answer its own elicitation). Asks live in memory for ASK_MS: a restart
 // drops them, and the app's next call asks again. A "once" answer is kept for the connection for ONCE_MS: a plain
-// address covers its host, an address that is not plain only itself.
+// address covers its host, an address that is not plain only itself. A "Don't allow" is kept for the app's MCP session
+// (REFUSED_MS): its next call for the same site or address is told the person refused it, never handed a new link
+// (QA run 2, B-08: the AI kept asking).
 import crypto from 'node:crypto'
 import { PRODUCT } from '@mycel/shared'
 
 export const ASK_MS = 10 * 60_000
 export const ONCE_MS = 10 * 60_000
+/** a refusal holds this long for the session it was asked in (an idle MCP session is forgotten after an hour too) */
+export const REFUSED_MS = 60 * 60_000
 /** open asks at once, per connection and per person */
 export const ASKS_OPEN_MAX = 5
 /** asks per hour, per connection and per person, that the person refused or left unanswered: an allowed ask is their
@@ -35,6 +39,8 @@ export interface BrowserAsk {
   site: string | null
   /** "Allow all sites in this profile" is offered (a site ask in a profile that asks per site, while the team allows it) */
   allSites?: boolean
+  /** the app's MCP session the ask came from (its hash): a "Don't allow" holds for it */
+  session?: string
   createdAt: number
   expiresAt: number
   decision: AskDecision | null
@@ -55,6 +61,8 @@ export class BrowserAsks {
   /** asks made in the last hour that were not allowed (yet): an allowed one leaves this list */
   private made: { id: string; userId: string; grantId: string; at: number }[] = []
   private once = new Map<string, Map<string, number>>()
+  /** grant -> "session\0onceKey" -> until: what the person refused in that session */
+  private refused = new Map<string, Map<string, number>>()
   /** told when a page decides (the MCP side ends its wait, sends elicitation/complete) */
   private listeners: ((ask: BrowserAsk) => void)[] = []
 
@@ -66,7 +74,7 @@ export class BrowserAsks {
     const t = this.now()
     for (const [id, a] of this.asks) if (a.expiresAt <= t) { this.asks.delete(id); this.wake(id, null) }
     this.made = this.made.filter((m) => m.at > t - 3600_000)
-    for (const [g, m] of this.once) { for (const [k, until] of m) if (until <= t) m.delete(k); if (!m.size) this.once.delete(g) }
+    for (const store of [this.once, this.refused]) for (const [g, m] of store) { for (const [k, until] of m) if (until <= t) m.delete(k); if (!m.size) store.delete(g) }
   }
 
   private wake(id: string, d: AskDecision | null) {
@@ -111,6 +119,7 @@ export class BrowserAsks {
     a.decision = d
     if (d !== 'no') { keep(a); this.made = this.made.filter((m) => m.id !== id) }
     if (d === 'once' || (d === 'always' && !a.site)) this.allowOnce(a.grantId, onceKey(a.linkId, a.kind, a.host, a.url))
+    if (d === 'no' && a.session !== undefined) this.refuse(a.grantId, a.session, onceKey(a.linkId, a.kind, a.host, a.url))
     this.asks.delete(id)
     this.wake(id, d)
     for (const l of this.listeners) try { l(a) } catch { /* a listener that throws changes nothing */ }
@@ -121,6 +130,18 @@ export class BrowserAsks {
     const m = this.once.get(grantId) ?? new Map<string, number>()
     m.set(key, this.now() + ONCE_MS)
     this.once.set(grantId, m)
+  }
+
+  private refuse(grantId: string, session: string, key: string) {
+    const m = this.refused.get(grantId) ?? new Map<string, number>()
+    m.set(`${session}\0${key}`, this.now() + REFUSED_MS)
+    this.refused.set(grantId, m)
+  }
+
+  /** The person pressed "Don't allow" for this site or address in this MCP session (and it still holds). */
+  refusedIn(grantId: string, session: string, key: string): boolean {
+    const until = this.refused.get(grantId)?.get(`${session}\0${key}`)
+    return until !== undefined && until > this.now()
   }
 
   allowedOnce(grantId: string, key: string): boolean {
@@ -158,5 +179,6 @@ export class BrowserAsks {
   dropGrant(grantId: string) {
     for (const [id, a] of this.asks) if (a.grantId === grantId) { this.asks.delete(id); this.wake(id, null) }
     this.once.delete(grantId)
+    this.refused.delete(grantId)
   }
 }

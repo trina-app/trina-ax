@@ -1052,7 +1052,10 @@ export class TurnExec {
       // the panel's socket is reconnecting
       && (spec.clientKind === 'schedule' || !!spec.panelLink || (!!spec.windowId && (spec.clientKind === 'web' || spec.clientKind === 'desktop')
         // a live window of the person's own (an app's or a script's token posting a message has none): security review
-        && rt.hub.isWindowOpen(spec.userId, spec.windowId)))
+        && rt.hub.isWindowOpen(spec.userId, spec.windowId)
+        // ...on a computer: a web chat from a phone's or tablet's browser never drives the person's Chrome (its device
+        // type, realtime/device.ts; never the window's width: QA run 2, A-76)
+        && !rt.hub.isMobileWindow(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
     const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
     const up = new Set(online.map((o) => o.linkId))

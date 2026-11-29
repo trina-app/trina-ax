@@ -22,6 +22,19 @@ export function sharedChatLabel(label: string): string {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? `${v.slice(0, v.indexOf('@'))}@…` : label
 }
 
+/**
+ * "Only these sites" (Settings › Browser): a profile limited to its own list opens nothing else, on every path (an
+ * address the person typed, one the AI chose, a page's link, an MCP app), except an office-network address the person
+ * allows on the office card. The refusal for the AI when `host` is outside the list, else null. Checked before any card:
+ * no card asks for a site the profile would refuse anyway (QA run 2, A-26: a typed address opened, an AI-chosen one
+ * got the normal card).
+ */
+export function ownListRefusal(profile: Pick<ChromeProfile, 'label' | 'sites' | 'onlyListed' | 'app'>, host: string, settings = 'Settings › Browser'): string | null {
+  if (!profile.onlyListed || profile.app) return null
+  if (siteCovers(profile.sites, host)) return null
+  return `Not opened: the user's browser profile "${profile.label}" is limited to its own sites, and ${host.toLowerCase().replace(/^www\./, '')} is not one of them. Do not try it there again; use another profile, or tell the user they can add the site to that profile in ${settings}.`
+}
+
 /** Strip `profile` from a call's input (and a batch's actions): what the extension gets has none. */
 export function withoutProfile(args: Record<string, unknown>): Record<string, unknown> {
   const { profile: _p, ...rest } = args

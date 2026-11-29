@@ -151,12 +151,13 @@ const bridge: DesktopBridge = {
         chromeProfiles: {
           list: () => ipcRenderer.invoke('bridge:chrome-profiles-list'),
           connect: (p: { browser: string; dir: string }) => ipcRenderer.invoke('bridge:chrome-profiles-connect', { browser: String(p?.browser ?? ''), dir: String(p?.dir ?? '') }),
-          onPairRequest: (cb: (r: { challenge: string }) => Promise<{ code: string } | null>) =>
-            on('bridge:chrome-pair-request')((q: { id?: unknown; challenge?: unknown }) => {
+          onPairRequest: (cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>) =>
+            on('bridge:chrome-pair-request')((q: { id?: unknown; challenge?: unknown; appProfile?: unknown }) => {
               if (!q || typeof q.id !== 'string' || typeof q.challenge !== 'string') return
               const id = q.id
+              const appProfile = typeof q.appProfile === 'string' ? q.appProfile : undefined
               void Promise.resolve()
-                .then(() => cb({ challenge: String(q.challenge) }))
+                .then(() => cb({ challenge: String(q.challenge), ...(appProfile ? { appProfile } : {}) }))
                 .then((r) => ipcRenderer.send('bridge:chrome-pair-answer', id, r && typeof r.code === 'string' ? { code: r.code } : null), () => ipcRenderer.send('bridge:chrome-pair-answer', id, null))
             }),
           onLinked: on('bridge:chrome-linked'),

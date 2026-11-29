@@ -843,7 +843,14 @@ export const NO_BROWSER_RULE = [
 ].join('\n')
 /** The browser section: its rules in the desktop app, where it is in the person's own chat on the web or a phone, else
  * nothing (a room, a shared or confidential chat and a scheduled run say why on their own). */
-const browserSection = (i: PromptInput) => i.guest ? '' : i.browser ? browserRules(i) : i.browserProfiles?.length && !i.confidential ? profilesOfflineRule(i) : i.browserInDesktopApp && !i.confidential ? NO_BROWSER_RULE : ''
+const browserSection = (i: PromptInput) => {
+  const rules = i.guest ? '' : i.browser ? browserRules(i) : i.browserProfiles?.length && !i.confidential ? profilesOfflineRule(i) : i.browserInDesktopApp && !i.confidential ? NO_BROWSER_RULE : ''
+  return rules && i.shared && i.browserProfiles?.length ? `${rules}\n${sharedHistoryRule(i.locale)}` : rules
+}
+/** search_browser_history is never offered in a shared chat (chat/browser-history.ts historyOff): the AI says why and
+ * where it works, instead of trying chrome://history or another way (QA A-63). Only in a shared chat of a person with
+ * linked profiles, phrased like the other shared-chat limits (sharedSection). */
+export const sharedHistoryRule = (locale: Locale) => `- Searching the user's browsing history (search_browser_history) is off in this shared chat, because everyone who sees this chat would see the pages it finds. When the user asks for a page they visited before, say that in one or two sentences and that they can ask again in a chat only they see: ${privatelyMenu(locale)}. Do not look for it another way (chrome://history, the browser's history page, a profile's settings).`
 /** a guest's turn has no browser (chat/guest-tools.ts) and guestSection says so: none of the browser's words */
 
 /**
