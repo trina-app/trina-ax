@@ -2,7 +2,7 @@
 
 - Date (UTC): see the file name
 - Branch: `fix/key-in-address-sealed` (off origin/dev; split out of #808)
-- Status: in progress
+- Status: done
 - Where: shared/src/secrets.ts (split an address into its visible part and its key parts), server/src/integrations/
   connections (store, service: save, check, calls, hider, a one-time pass over existing rows), server/src/chat/
   connect-service.ts (the chat card), shared (card and connect body fields), web (chat card), server/migrations 369.
@@ -39,3 +39,9 @@ shared split unit; save and update in Settings (masked url stored, the key never
 check and a call reach the real address; the hider; the one-time pass for an old row; the chat card (sealed full
 address, a different address refused, the AI result without the key); tests/security; typecheck, check:i18n,
 check:prepush under Bun 1.3.12.
+
+## Result
+
+Built as planned. The address key columns are bookkeeping for the safe-ops policy epoch (like secret_enc; the address
+itself stays policy). Rollback: an older server reads the address with its marks and the service refuses it; nothing
+leaks. Tests: tests/unit/c-address-keys.test.ts (7), the chat card web unit, connect-service and safe-ops epoch updated.
