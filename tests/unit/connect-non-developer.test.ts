@@ -20,6 +20,8 @@ import { keyPageFor } from '../../server/src/chat/connect-service'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
 import { reasonText, TEXT } from '../../server/src/integrations/connections/text'
 import { typedHosts } from '../../server/src/tools/url-gate'
+import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
+import { CONNECT_RULE } from '../../server/src/chat/prompt'
 
 setDefaultTimeout(60_000)
 
@@ -187,5 +189,24 @@ describe('the chat card', () => {
     expect(m.content).toContain('call connect_service again now with the same url and auth bearer')
     // the connection that never worked is gone, as after any Not now
     expect(h.ctx.db.query('SELECT count(*) AS n FROM integrations WHERE id = ?').get(made.integrationId)).toEqual({ n: 0 })
+  })
+})
+
+describe('disconnecting from the chat, and the AI\'s rule', () => {
+  test('each connection\'s Settings page is in the instructions and in the context sent with every message', async () => {
+    const { makeCApp } = await import('../lib/c-app')
+    const A = await makeCApp('connect-non-developer-pages')
+    try {
+      integrationsOf(A.ctx, { net })
+      const made = (await A.json('/api/integrations', { method: 'POST', as: 'alice', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'mcp', name: 'AI PM', url: 'https://aipm.example.com/api/mcp', auth: 'bearer', secret: KEY }) })).body
+      const chat = A.chat('alice')
+      const b = integrationToolProvider(A.ctx).build({ userId: 'alice', chatId: chat, turnId: A.turn('alice', chat), browser: false, scheduled: false })
+      for (const text of [b.prompt ?? '', b.context ?? '']) {
+        expect(text).toContain(`AI PM: /settings/connectors/mcp/${made.id}`)
+        expect(text).toContain('[Settings › Connectors › <name>](<path>)')
+      }
+    } finally { await A.close() }
+    // the rule: the website, never path guessing with web_fetch, the key page, lastProblem
+    for (const w of ['never try addresses one by one with web_fetch', 'pass it as keyPage', 'Say what its lastProblem says', 'Never ask the person for an MCP address']) expect(CONNECT_RULE).toContain(w)
   })
 })
