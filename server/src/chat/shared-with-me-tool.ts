@@ -27,6 +27,7 @@ import { neutralizeTags } from './prompt'
 import { sourceOf, type ReadSource } from './read-scope'
 import { SCREEN } from '../policy/refusal'
 import { fold } from './shared-actions'
+import { callerOf } from '../devenv/tool'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 
@@ -70,7 +71,7 @@ export function sharedWithMeTool(exec: TurnExec): Tool {
       if (!a.success) return text('Invalid input: ' + a.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '), true)
       const off = sharedWithMeOff(exec)
       if (off) return { ...text(`Not available here (${off}). Ask the user for the file's link.`, true), summary: 'shared_with_me -> refused: not here' }
-      const main = files === exec.files
+      const main = !callerOf(files, exec.files).helper
       let me
       try { me = exec.livePrincipal() } catch { return { ...text('Access denied: this account is disabled.', true), summary: 'shared_with_me -> denied: account disabled' } }
       const shares = fileSharesOf(rt.ctx)

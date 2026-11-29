@@ -15,6 +15,7 @@ import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
 import { SHARED_MEMBER_ONLY_TOOLS, SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
 import { sharedSection } from '../../server/src/chat/prompt'
+import { tr } from '../../server/src/chat/i18n'
 import { browserWarnSeen, dropBrowserWarned, keepBrowserWarnSeen, listBrowserWarned } from '../../server/src/chat/browser-notice'
 import type { TurnToolProvider } from '../../server/src/services'
 
@@ -134,6 +135,19 @@ describe('team chat rooms (item 7)', () => {
     const yes = await askCards('alice', chat2.id, fake({ tool: 'room_read', args: { room }, sayResult: true }), () => 'share')
     expect(yes.cards).toHaveLength(1)
     expect(textOf(yes.done)).toContain('PINEAPPLE-42')
+  })
+
+  test('a no on the read card marks the main AI\'s step even while a sub-agent\'s room_read is still running; the sub-agent is refused without a second card', async () => {
+    const room = await teamRoom(['alice', 'dana'], 'Budget line: KIWI-9')
+    const chat = await newShared()
+    const r = await askCards('alice', chat.id, fake({ agents: [{ id: 'toolu_SE1', type: 'Explore', steps: [{ tool: 'room_read', args: { room }, lateCall: 1500, sayChildResult: true }] }], alongside: [{ tool: 'room_read', args: { room }, delay: 300 }] }), () => 'skip')
+    expect(r.cards).toHaveLength(1)
+    expect(textOf(r.done)).not.toContain('KIWI-9')
+    const steps = r.done.steps!.filter((s) => s.tool === 'room_read')
+    expect(steps).toHaveLength(2)
+    expect(steps.find((s) => !s.parentId)!.label).toBe(tr('sharedReadSkipped', 'en'))
+    expect(steps.find((s) => s.parentId)!.label).not.toBe(tr('sharedReadSkipped', 'en'))
+    expect(events(r.started.turnId).filter((e) => e.tool === 'room_read').every((e) => e.summary.includes('not read (shared chat)'))).toBe(true)
   })
 
   test('a room everyone here is in reads with no card; the list of rooms too', async () => {

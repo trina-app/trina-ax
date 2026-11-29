@@ -171,6 +171,18 @@ describe('a sub-agent reads rooms as the person (self-limit audit H)', () => {
     expect(steps.find((s) => !s.parentId)!.label).toBe(`Read conversation · sub${tag}`)
     expect(steps.find((s) => s.parentId)!.label).toBe('Read conversation')
   })
+
+  test("the main AI's call while a sub-agent's room_read of the same tool is still running: the room's name lands on the main AI's step", async () => {
+    const tag = uuidv7().slice(-6)
+    const mine = await teamRoom(['alice', 'erin'], `run${tag}`)
+    put(mine, 'erin', `hello ${tag}`)
+    // the child's step starts first and stays running (its call comes 1.5 s later); the main AI reads meanwhile
+    const r = await turn('alice', await newChat('alice'), fake({ agents: [{ id: 'toolu_SR3', type: 'Explore', steps: [{ tool: 'room_read', args: { room: mine }, lateCall: 1500 }] }], alongside: [{ tool: 'room_read', args: { room: mine }, delay: 300 }] }, { say: 'done' }))
+    const steps = r.done.steps!.filter((s) => s.tool === 'room_read')
+    expect(steps).toHaveLength(2)
+    expect(steps.find((s) => !s.parentId)!.label).toBe(`Read conversation · run${tag}`)
+    expect(steps.find((s) => s.parentId)!.label).toBe('Read conversation')
+  })
 })
 
 describe('exactly my view', () => {
