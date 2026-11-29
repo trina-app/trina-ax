@@ -137,8 +137,9 @@ async function runOnce(call: BrowserCall): Promise<BrowserResult> {
   const run = await runFor(runId, call.run.title)
   const ctx: CallCtx = {
     callId: call.callId, turnId: call.turnId, run, abort: new AbortController(), cancelled: false, notes: [], tabs: new Set(),
-    // only the sites this profile may use (the server's list); "all websites" is never sent for Chrome
-    rules: { sites: call.sites ?? [], office: call.office ?? [] },
+    // the sites this profile may use (the server's list), and every public site when the person chose "Allow all sites
+    // in this profile" (anySite: banking, payment and crypto still need their own Allow; hard blocks always apply)
+    rules: { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}) },
   }
   running.set(call.callId, ctx)
   live.stoppedAt = 0

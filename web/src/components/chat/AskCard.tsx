@@ -105,10 +105,15 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
         busy={busy}
         error={error}
         // the team's "Always allow" switch is off (Admin › Team AI settings): no Always on this card
-        choices={withAlways(
-          { label: t('browser.allowOnce'), onClick: () => void run({ kind: 'browser_site', decision: 'once' }) },
-          r.noAlways || (chromeSite && !r.site) ? null : { label: chromeSite ? t('ask.chromeAlways', { site: r.site! }) : t('browser.allowAlways'), onClick: () => void run({ kind: 'browser_site', decision: 'always' }), testId: 'site-card-always' },
-          { label: t('devEnvSite.deny'), onClick: () => void run({ kind: 'browser_site', decision: 'deny' }) },
+        choices={withAll(
+          withAlways(
+            { label: t('browser.allowOnce'), onClick: () => void run({ kind: 'browser_site', decision: 'once' }) },
+            r.noAlways || (chromeSite && !r.site) ? null : { label: chromeSite ? t('ask.chromeAlways', { site: r.site! }) : t('browser.allowAlways'), onClick: () => void run({ kind: 'browser_site', decision: 'always' }), testId: 'site-card-always' },
+            { label: t('devEnvSite.deny'), onClick: () => void run({ kind: 'browser_site', decision: 'deny' }) },
+          ),
+          // "이 프로필에서 모든 사이트 허용" (docs/decisions/20261129-chrome-profile-allow-all.md): the server offers it on a
+          // Chrome site card where the team allows it; kept for that profile, changed in Settings › Browser
+          chromeSite && r.allSites ? { label: t('ask.chromeAllSites'), onClick: () => void run({ kind: 'browser_site', decision: 'all' }), testId: 'site-card-all' } : null,
         )}
       />
     )
@@ -606,6 +611,8 @@ function QuestionText({ r }: { r: { question: string; placeTip?: { text: string;
 const CHOICE_LOOKS = { 2: ['primary', 'ghost'], 3: ['primary', 'secondary', 'ghost'], 4: ['primary', 'secondary', 'secondary', 'ghost'] } as const
 /** the three choices, or two when "always" is not offered */
 const withAlways = (main: Choice, always: Choice | null, no: Choice): Choice[] => (always ? [main, always, no] : [main, no])
+/** one more yes before the no (the no stays last) */
+const withAll = (choices: Choice[], all: Choice | null): Choice[] => (all ? [...choices.slice(0, -1), all, choices.at(-1)!] : choices)
 function ChoiceRow({ choices, busy, error, className }: { choices: Choice[]; busy: boolean; error: string | null; className?: string }) {
   const looks: readonly ('primary' | 'secondary' | 'ghost')[] = CHOICE_LOOKS[choices.length === 2 ? 2 : choices.length === 4 ? 4 : 3]
   return (

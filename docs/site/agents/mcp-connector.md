@@ -9,6 +9,30 @@ A person can connect their own AI app (Claude Code, Claude Desktop, claude.ai, C
 This is the opposite direction from [MCP connections](../use/mcp.md), where Trina's AI uses outside services.
 :::
 
+## Quick start: Claude Code or Codex
+
+:::steps
+#### Add Trina AX (one line)
+Copy the connection address from **Settings › Trina AX MCP** (it ends in `/mcp`), then in a terminal:
+
+- Claude Code: `claude mcp add --transport http --scope user trina <address>`, then type `/mcp` in Claude Code and pick
+  **trina**.
+- Codex: `codex mcp add trina --url <address>` (the sign-in opens by itself; else `codex mcp login trina`).
+
+#### Sign in and tick what it may do
+On the Trina AX page that opens, sign in, tick **Write files** if it should save files and **Use my browser profiles**
+if it should work in your Chrome, Edge or Brave, then choose **Allow**.
+
+#### Ask
+Ask for the work as you would in Trina: "list my team folder", "open my order page in my Work profile". The first time
+it needs a browser profile it connects one by itself (`connect_browser_profile`, below); new sites ask you once on a
+Trina page whose link it gives you.
+:::
+
+Codex asks before each Trina AX tool in its own window. In `codex exec` (nobody to ask) add
+`-c mcp_servers.trina.default_tools_approval_mode="approve"` to the command, or that line under `[mcp_servers.trina]` in
+`~/.codex/config.toml`.
+
 ## Turn it on (operator)
 
 The connector is off until the server has a public HTTPS address for it. Use one of:
@@ -74,12 +98,32 @@ team files. It is the same browser Trina's own AI uses, with the same rules.
 - **What it never does:** type passwords or card numbers, run its own scripts, read cookies or saved data, open your
   account-security pages or Trina itself. Sites' own terms on automation are yours to follow.
 
+### Connect a profile from Claude Code / Codex
+
+You do not need to open Trina's Settings to connect a browser profile. Ask the app to use a profile ("in my Home
+profile …") and it calls `connect_browser_profile`:
+
+- **Trina AX desktop app open:** `list_browser_profiles` shows every Chrome, Edge and Brave profile of your computer,
+  connected or not. The app opens the profile you named and it connects with no click. When the Trina AX extension is
+  not in that profile yet, its store page opens there: click **Add to Chrome** once and it connects by itself. The call
+  waits up to about 50 seconds; if you were slower, the app calls it again. The desktop app shows "Chrome profile
+  'Home' connected" with **Undo**.
+- **Desktop app not open (or on Windows and Linux, where the app cannot connect profiles itself yet):** the app gives
+  you a link to your team's `/connect-chrome` page. Open it in the profile you want: it shows the two steps (add the
+  extension, then its icon › **Connect to** your team).
+- Without a profile name it connects every profile not connected yet (up to 5 at once).
+- A newly connected profile allows no site yet: each new site asks you once on the Trina page.
+- Only your own profiles, only with **Use my browser profiles**, at most 6 connect requests in 15 minutes, and every
+  request is in the audit log (without the account or folder).
+
+Trina's own AI can do the same in your own chat ("connect my Home profile and …").
+
 Set up:
 
 | App | Steps |
 |---|---|
 | Claude Code | `claude mcp add --transport http --scope user trina <address>`, then `/mcp` to sign in. Tick **Use my browser profiles** on the Trina page. |
-| Codex | `codex mcp add trina --url <address>`, then `codex mcp login trina` if the sign-in does not open. Tick the box. Codex asks before each browser step; in `codex exec` (no one to ask) it refuses them unless you add `default_tools_approval_mode = "approve"` under `[mcp_servers.trina]` in `~/.codex/config.toml`. New sites still ask you on the Trina page. |
+| Codex | `codex mcp add trina --url <address>`, then `codex mcp login trina` if the sign-in does not open. Tick the box. Codex asks before each browser step; in `codex exec` (no one to ask) it refuses them unless you add `default_tools_approval_mode = "approve"` under `[mcp_servers.trina]` in `~/.codex/config.toml`. New sites still ask you on the Trina page. The same `-c mcp_servers.trina.default_tools_approval_mode="approve"` works on one `codex exec` command. |
 | Claude (desktop and web) | Claude's Settings › Connectors › Add custom connector with the address. Tick the box. |
 
 `<address>` is the connection address in **Settings › Trina AX MCP** (it ends in `/mcp`). A connection made before
@@ -93,7 +137,7 @@ this needs to be disconnected and connected again to get the box.
 | OAuth discovery | `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource` |
 | OAuth endpoints | `/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/revoke` |
 | Client registration | Dynamic (RFC 7591), public clients, PKCE `S256` |
-| Scopes | `mcp:read`, `mcp:write`, `mcp:rooms`, `mcp:rooms.write`, `mcp:admin`, `offline_access` |
+| Scopes | `mcp:read`, `mcp:write`, `mcp:rooms`, `mcp:rooms.write`, `mcp:browser`, `mcp:admin`, `offline_access` |
 | Authorization responses | always carry `iss` (RFC 9207), and the metadata says so |
 
 ## Tools
@@ -105,6 +149,7 @@ this needs to be disconnected and connected again to get the box.
 | `mcp:rooms` | also `rooms`, `room_read`, `room_file` |
 | `mcp:rooms.write` | also `room_send` |
 | `mcp:admin` | also `people_list`, `groups_list`, `group_create`, `group_update`, `group_delete` (owners and admins only) |
+| `mcp:browser` | also `list_browser_profiles`, `connect_browser_profile` and the browser tools (see [Your browser profiles](#your-browser-profiles)) |
 
 - `upload_file` takes base64 bytes in the call. Use it for small files, up to about 50 KB.
 - `create_upload_link` returns a one-time `PUT <origin>/connector-uploads/<token>` address for a larger file: at most 50 MiB, valid 10 minutes, one path. Upload with `curl -T "<local file>" "<url>"`.

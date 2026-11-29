@@ -15,8 +15,8 @@ export const challengeOf = (verifier: string) => crypto.createHash('sha256').upd
 export const newSecret = () => crypto.randomBytes(32).toString('base64url')
 const iso = (ms: number) => new Date(ms).toISOString()
 
-export interface LinkRow { id: string; user_id: string; label: string; version: string | null; only_listed: number; created_at: string; last_seen_at: string | null; email: string | null; browser: string | null }
-const COLS = 'id, user_id, label, version, only_listed, created_at, last_seen_at, email, browser'
+export interface LinkRow { id: string; user_id: string; label: string; version: string | null; only_listed: number; all_sites: number; created_at: string; last_seen_at: string | null; email: string | null; browser: string | null }
+const COLS = 'id, user_id, label, version, only_listed, all_sites, created_at, last_seen_at, email, browser'
 
 /** live codes a person holds at once: the desktop app links several profiles one after the other ("모두 연결") */
 export const LIVE_CODES_MAX = 5
@@ -58,7 +58,7 @@ export function redeemCode(db: Database, o: { code: string; verifier: string; la
       db.query('UPDATE chrome_links SET token_hash = ?, label = ?, version = ?, last_seen_at = ?, email = COALESCE(?, email), browser = COALESCE(?, browser) WHERE id = ?').run(sha256hex(token), label, o.version, iso(now), o.email ?? null, o.browser ?? null, prev.id)
       return { link: linkOf(db, row.user_id, prev.id)!, token, replaced: prev.id }
     }
-    const link: LinkRow = { id: newId(), user_id: row.user_id, label, version: o.version, only_listed: 0, created_at: iso(now), last_seen_at: iso(now), email: o.email ?? null, browser: o.browser ?? null }
+    const link: LinkRow = { id: newId(), user_id: row.user_id, label, version: o.version, only_listed: 0, all_sites: 0, created_at: iso(now), last_seen_at: iso(now), email: o.email ?? null, browser: o.browser ?? null }
     db.query('INSERT INTO chrome_links (id, user_id, token_hash, label, version, created_at, last_seen_at, email, browser) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(link.id, link.user_id, sha256hex(token), link.label, link.version, link.created_at, link.last_seen_at, link.email, link.browser)
     return { link, token, replaced: null }
@@ -81,7 +81,7 @@ export function distinctLabel(db: Database, userId: string, label: string, excep
 
 /** The live link a token belongs to, for an active member (not a guest), or null. */
 export function linkByToken(db: Database, token: string, now = Date.now()): LinkRow | null {
-  const row = db.query(`SELECT l.id, l.user_id, l.label, l.version, l.only_listed, l.created_at, l.last_seen_at, l.email, l.browser FROM chrome_links l JOIN users u ON u.id = l.user_id
+  const row = db.query(`SELECT l.id, l.user_id, l.label, l.version, l.only_listed, l.all_sites, l.created_at, l.last_seen_at, l.email, l.browser FROM chrome_links l JOIN users u ON u.id = l.user_id
     WHERE l.token_hash = ? AND u.status = 'active' AND u.deleted_at IS NULL AND u.guest = 0`).get(sha256hex(token)) as LinkRow | null
   if (!row) return null
   if (Date.parse(row.last_seen_at ?? row.created_at) < now - CHROME_LINK_IDLE_DAYS * 86_400_000) return null
@@ -145,12 +145,27 @@ export function removeLinkSite(db: Database, linkId: string, site: string): bool
   return db.query('DELETE FROM chrome_link_sites WHERE link_id = ? AND site = ?').run(linkId, site).changes > 0
 }
 
-export function updateLink(db: Database, userId: string, linkId: string, o: { label?: string; onlyListed?: boolean }): boolean {
+/** How the AI treats a site nobody allowed yet in a profile: `ask` (the site card; the default), `all` ("Allow all sites
+ * in this profile": no site card, Rule A) or `listed` ("Only these sites": refused). */
+export type LinkSiteMode = 'ask' | 'all' | 'listed'
+export const siteModeOf = (l: Pick<LinkRow, 'only_listed' | 'all_sites'>): LinkSiteMode => (l.only_listed === 1 ? 'listed' : l.all_sites === 1 ? 'all' : 'ask')
+
+/** `onlyListed` and `allSites` exclude each other: turning one on turns the other off (one row, one transaction). */
+export function updateLink(db: Database, userId: string, linkId: string, o: { label?: string; onlyListed?: boolean; allSites?: boolean }): boolean {
   const l = linkOf(db, userId, linkId)
   if (!l) return false
-  if (o.label !== undefined) db.query('UPDATE chrome_links SET label = ? WHERE id = ?').run(o.label, linkId)
-  if (o.onlyListed !== undefined) db.query('UPDATE chrome_links SET only_listed = ? WHERE id = ?').run(o.onlyListed ? 1 : 0, linkId)
+  db.transaction(() => {
+    if (o.label !== undefined) db.query('UPDATE chrome_links SET label = ? WHERE id = ?').run(o.label, linkId)
+    if (o.onlyListed !== undefined) db.query('UPDATE chrome_links SET only_listed = ?, all_sites = CASE WHEN ? THEN 0 ELSE all_sites END WHERE id = ?').run(o.onlyListed ? 1 : 0, o.onlyListed ? 1 : 0, linkId)
+    if (o.allSites !== undefined) db.query('UPDATE chrome_links SET all_sites = ?, only_listed = CASE WHEN ? THEN 0 ELSE only_listed END WHERE id = ?').run(o.allSites ? 1 : 0, o.allSites ? 1 : 0, linkId)
+  })()
   return true
+}
+
+/** "이 프로필에서 모든 사이트 허용" pressed on a card (the chat's site card, the address card, an MCP app's ask page):
+ * on for this profile of this person. false: not theirs, or already on. */
+export function allowAllInLink(db: Database, userId: string, linkId: string): boolean {
+  return db.query('UPDATE chrome_links SET all_sites = 1, only_listed = 0 WHERE id = ? AND user_id = ? AND all_sites = 0').run(linkId, userId).changes > 0
 }
 
 /** Does `host` fall under one of these sites (the site itself or a subdomain; a key with a port matches only it)? */

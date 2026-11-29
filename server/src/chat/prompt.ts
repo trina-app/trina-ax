@@ -1423,7 +1423,7 @@ export const PARENT_ONLY_WORDS: Readonly<Record<string, string>> = {
   rooms: 'team chat rooms', room_read: 'team chat rooms', room_file: 'team chat rooms', save_room_file: 'team chat rooms', post_to_room: 'posting to a room',
   chat_file: 'files attached to this chat', save_chat_file: 'files attached to this chat', restore_chat_file: 'files attached to this chat', save_work_file: 'running commands in the dev environment', share_with_person: 'sharing with people', stop_sharing: 'sharing with people', share_folder: 'sharing with people',
   who_can_open: 'checking who can open something', shared_with_me: 'files shared with the user', looking_at: 'what the user has open', my_folders: 'the folders the user can open',
-  answer_comments: 'comments on answers',
+  answer_comments: 'comments on answers', connect_browser_profile: 'connecting browser profiles',
 }
 /** the words for the browser's tools (realtime/browser-tools.ts BROWSER_TOOL_NAMES), which are many */
 const BROWSER_WORDS = 'the browser'

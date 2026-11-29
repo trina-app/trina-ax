@@ -19,6 +19,7 @@ import { Schedules } from './schedules'
 import { Hub, type HubOptions } from '../realtime/hub'
 import { BrowserRelay, type BrowserRelayOptions } from '../realtime/browser-relay'
 import { ChromeLinks } from '../chrome/links'
+import { ChromeComputers } from '../chrome/computer'
 import { onLinksEnded, sweepChrome, unlink as unlinkChrome, unlinkAll as unlinkAllChrome } from '../chrome/store'
 import { LocalRelay } from '../realtime/local-relay'
 import { startPresence, type Presence, type PresenceOptions } from '../realtime/presence'
@@ -255,6 +256,8 @@ export class ChatRuntime {
   readonly relay: BrowserRelay
   /** the Chromes people linked: their live connections (chrome/links.ts), windows `chrome:<linkId>` of the relay */
   readonly chrome: ChromeLinks
+  /** the browser profiles of the person's computer, through their open desktop app (chrome/computer.ts) */
+  readonly computers: ChromeComputers
   private offChromeEnded: () => void
   private chromeSweeper: ReturnType<typeof setInterval>
   /** apps on the person's computer (realtime/local-relay.ts; integrations/connections/local.ts) */
@@ -365,6 +368,7 @@ export class ChatRuntime {
     this.hub = new Hub(ctx, o.hub)
     this.hub.onWindow((userId, windowId) => { try { this.windowCardsChanged(userId, windowId) } catch (e) { ctx.log.warn('chat update after a window change failed', { err: e }) } })
     this.chrome = new ChromeLinks(ctx, (userId, linkId) => { unlinkChrome(ctx.db, userId, linkId) })
+    this.computers = new ChromeComputers(ctx.db, this.hub)
     // every session of a person ended (sign out everywhere, password changed, disabled, deleted): their Chrome too
     this.hub.onUserEnded((userId) => {
       try { unlinkAllChrome(ctx.db, userId) } catch (e) { ctx.log.warn('ending chrome links failed', { err: e }) }

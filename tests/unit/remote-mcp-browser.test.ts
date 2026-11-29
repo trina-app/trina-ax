@@ -70,7 +70,7 @@ describe('profiles', () => {
     const stopW = serve(ew), stopP = serve(ep)
     try {
       const c = connect('alice', true)
-      const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles'))) as { name: string; id: string; open: boolean }[]
+      const list = JSON.parse(textOf(await call(c.token, 'list_browser_profiles')).split('\n')[0]!) as { name: string; id: string; open: boolean }[]
       expect(list.map((p) => [p.name, p.open])).toEqual([['Work', true], ['Personal', true], ['Closed one', false]])
       const r1 = await call(c.token, 'navigate', { url: 'https://example.com/', profile: 'work' })
       expect(textOf(r1)).toContain('[profile: Work]')
@@ -107,8 +107,10 @@ describe('profiles', () => {
     const stop = serve(ea)
     try {
       const bob = connect('bob', true)
-      expect(textOf(await call(bob.token, 'list_browser_profiles'))).toContain('has not linked a browser profile')
-      expect(textOf(await call(bob.token, 'navigate', { url: 'https://example.com/', profile: a.linkId }))).toContain('No browser profile named')
+      expect(textOf(await call(bob.token, 'list_browser_profiles'))).toContain('No browser profile is connected')
+      const other = textOf(await call(bob.token, 'navigate', { url: 'https://example.com/', profile: a.linkId }))
+      expect(other).toContain('No browser profile is connected')
+      expect(other).not.toContain('Alice only')
       expect(ea.calls().length).toBe(0)
     } finally { stop(); ea.ws.close() }
   })
@@ -479,6 +481,38 @@ describe('every tool reaches the profile; sites and guards', () => {
         expect((await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'always' }) })).status).toBe(204)
         expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_link_sites WHERE link_id = ?').get(w.linkId)).toEqual({ n: 0 })
       } finally { updateTeamSettings(h.ctx.db, { roomAlwaysAllow: true } as never) }
+    } finally { stop(); e.ws.close() }
+  })
+
+  test('"Allow all sites in this profile": no ask, anySite sent; offered on a site ask and kept from the page; banks still ask', async () => {
+    wipe('alice')
+    const w = await link('alice', 'All')
+    const e = await ext(w.token)
+    // an older extension that does not read anySite: it asks for each site, the server answers without a question
+    const stop = serve(e, (c) => {
+      const host = String((c.args as { url?: string }).url ?? '').replace(/^https:\/\/|\/.*$/g, '')
+      return (c.sites ?? []).includes(host) ? {} : { ok: false, needSite: { host } }
+    })
+    const asks = remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, unknown> }
+    try {
+      const c = connect('alice', true)
+      // asking per site: the ask page offers it
+      const r1 = await call(c.token, 'navigate', { url: 'https://first.example/' }, 'a1')
+      const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(r1))![1]!
+      const view = await (await h.req('alice', `/api/chrome/asks/${id}`)).json() as { allSites?: boolean }
+      expect(view.allSites).toBe(true)
+      expect((await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'all' }) })).status).toBe(204)
+      expect(h.ctx.db.query('SELECT all_sites FROM chrome_links WHERE id = ?').get(w.linkId)).toEqual({ all_sites: 1 })
+      const before = asks.asks.size
+      const r2 = await call(c.token, 'navigate', { url: 'https://second.example/' }, 'a2')
+      expect(r2.isError).toBeFalsy()
+      expect(asks.asks.size).toBe(before)
+      const sent = e.calls().filter((x) => (x.args as { url?: string }).url === 'https://second.example/')
+      expect(sent.every((x) => x.anySite === true)).toBe(true)
+      // a bank is not covered: it still asks (with no "all sites" on it)
+      const r3 = await call(c.token, 'navigate', { url: 'https://kbstar.com/' }, 'a3')
+      const id3 = /browser-ask\/([0-9a-f]{32})/.exec(textOf(r3))![1]!
+      expect(((await (await h.req('alice', `/api/chrome/asks/${id3}`)).json()) as { allSites?: boolean }).allSites).toBe(false)
     } finally { stop(); e.ws.close() }
   })
 

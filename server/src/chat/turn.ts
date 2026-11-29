@@ -145,6 +145,7 @@ import { hasCredentialFor, resolveCredential, SOON_MS, type CredEngine } from '.
 import { connectionRoute } from '../credentials/access'
 import { isGuestUser } from '../credentials/guest-ai'
 import { linkSites, linksOf } from '../chrome/store'
+import { linkAllowsAll } from '../chrome/all-sites'
 import { APP_PROFILE_ID, sharedChatLabel, type ChromeProfile } from '../chrome/profiles'
 import { mayAttachChatFile, mayWriteChatVersion, resolvePlace } from '../files/places'
 import { chatPlaces } from './place-ctx'
@@ -1032,7 +1033,7 @@ export class TurnExec {
     const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
     const up = new Set(online.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
-    this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1 }))
+    this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId) }))
     // profiles are offered when one is open now, or in the desktop app (its own browser is open; a closed profile is
     // listed as not open, and a call naming it is refused with how to open it)
     const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || this.desktop)
