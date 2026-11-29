@@ -16,6 +16,9 @@ export const APP_PROFILE_ID = 'app'
  * recognises it, the chat's other members do not get the address (docs/decisions/20261128-chrome-default-browser-name.md). */
 export function sharedChatLabel(label: string): string {
   const v = label.trim()
+  // "Work (ann@acme.com)" (chromeProfileLabel adds the account in parentheses): "Work (ann@…)"
+  const named = /^(.+?) \(([^\s@()]+)@[^\s@()]+\.[^\s@()]+\)( \d+)?$/.exec(v)
+  if (named) return `${named[1]} (${named[2]}@…)${named[3] ?? ''}`
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? `${v.slice(0, v.indexOf('@'))}@…` : label
 }
 
