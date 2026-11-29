@@ -43,7 +43,7 @@ export const chromeRoutes: RouteModule = {
     const rt = getChatRuntime(ctx)
 
     const view = (l: LinkRow): ChromeLink => ({
-      id: l.id, label: l.label, email: l.email, browser: l.browser, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
+      id: l.id, label: l.label, email: l.email, browser: l.browser, appProfile: l.app_profile, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
       sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
       history: l.history_off !== 1,
     })
@@ -103,7 +103,7 @@ export const chromeRoutes: RouteModule = {
       if (isGuestUser(ctx.db, auth.user.id)) fail('forbidden')
       const hold = authOf(ctx).limiter.hold([pairKey(auth.user.id)])
       if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
-      const made = mintCode(ctx.db, auth.user.id, body.challenge)
+      const made = mintCode(ctx.db, auth.user.id, body.challenge, Date.now(), body.appProfile ?? null)
       audit(ctx.db, { actor: auth.user.id, action: 'chrome.pair_code', target: auth.user.id, detail: { ip: c.get('info').ip, expiresAt: made.expiresAt } })
       return made
     })

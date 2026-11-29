@@ -25,3 +25,12 @@ export const FAILURE_TEXT: Record<PairFailure, MessageKey> = {
   not_accepted: 'pairAppNotAccepted',
   helper_failed: 'pairAppHelperFailed',
 }
+
+/** Why the last Connect from the popup did not work, as the sentence to show: too many browsers linked, an address that
+ * did not answer, an address that is not a team (pairing.ts probeTeam), or anything else. */
+export function connectFailureKey(p: { full?: true; reason?: 'unreachable' | 'notTeam' }): MessageKey {
+  if (p.full) return 'linksFull'
+  if (p.reason === 'unreachable') return 'pairUnreachable'
+  if (p.reason === 'notTeam') return 'pairNotTeam'
+  return 'pairFailed'
+}

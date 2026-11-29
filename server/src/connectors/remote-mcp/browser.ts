@@ -22,7 +22,7 @@ import { BatchResume } from '../../realtime/browser-batch'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
 import { chromeWindowOf } from '../../chrome/links'
 import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
-import { pickProfile, type ChromeProfile } from '../../chrome/profiles'
+import { ownListRefusal, pickProfile, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
@@ -36,7 +36,7 @@ import { redactorFor } from '../../integrations/connections/redact'
 import { readOutgoingTeamFiles, scanForStoredKeys } from '../../integrations/connections/team-attach'
 import { CallError } from '../../integrations/connections/service'
 import { UPLOAD_WORDS, BUSY_TEXT } from '../../chat/browser-upload'
-import { plainBrowserAddress } from '../../tools/url-gate'
+import { plainBrowserAddress, plainOfficeAddress } from '../../tools/url-gate'
 import { visionOn } from '../../files/vision'
 import { visionText } from '../../files/vision-text'
 import { isGuestUser } from '../../credentials/guest-ai'
@@ -149,6 +149,10 @@ export const runIdOf = (grantId: string, scopeKey: string) => 'mcp:' + hash(`mcp
 
 const text = (t: string, isError = false): BrowserOut => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) })
 const iso = (ms: number) => new Date(ms).toISOString()
+
+/** What the AI is told when the person pressed "Don't allow" (now, or earlier in this session): a refusal, final for the
+ * session, never a new link to ask again (QA run 2, B-08). */
+export const refusedText = (what: string, profile: string) => `The user refused ${what} in their browser profile "${profile}" (they pressed "Don't allow"). Do not try it again in this session and do not ask for it again; tell the user what you could not do without it.`
 
 export class RemoteBrowser {
   readonly asks: BrowserAsks
@@ -326,7 +330,11 @@ export class RemoteBrowser {
     const links = linksOf(db, userId)
     const ps: Record<string, unknown>[] = links.map((l) => ({ name: l.label, state: 'connected', ...(l.email ? { account: l.email } : {}), ...(l.browser ? { browser: l.browser } : {}), id: l.id, open: rt.chrome.online(l.id), allowedSites: linkSites(db, l.id).length, onlyThoseSites: l.only_listed === 1 }))
     const computer = await rt.computers.list(userId)
-    for (const p of ChromeComputers.unlinked(computer.profiles, links)) ps.push({ name: profileName(p), state: 'not connected', ...(p.email ? { account: p.email } : {}), browser: CHROME_BROWSER_NAMES[p.browser], id: profileId(p), extensionInstalled: p.installed })
+    const unlinked = ChromeComputers.unlinked(computer.profiles, links)
+    // several with one name ("Your Chrome" in three profiles): each says its folder, so the AI and the person tell them apart
+    const named = new Map<string, number>()
+    for (const p of unlinked) named.set(profileName(p).toLowerCase(), (named.get(profileName(p).toLowerCase()) ?? 0) + 1)
+    for (const p of unlinked) ps.push({ name: (named.get(profileName(p).toLowerCase()) ?? 0) > 1 ? `${profileName(p)} (${p.dir})` : profileName(p), state: 'not connected', ...(p.email ? { account: p.email } : {}), browser: CHROME_BROWSER_NAMES[p.browser], id: profileId(p), extensionInstalled: p.installed })
     let origin: string | null = null
     try { origin = oauth.enabled() } catch { origin = null }
     const waiting = ps.filter((p) => p.state === 'not connected').length
@@ -455,16 +463,19 @@ export class RemoteBrowser {
     const win = chromeWindowOf(profile.linkId)
     const keep = teamAllowsAlways(db)
     const officeOnce = this.asks.onceHosts(grant.id, profile.linkId, 'office')
-    const sites = new Set<string>([...profile.sites, ...this.asks.onceHosts(grant.id, profile.linkId, 'site'), ...officeOnce])
+    // a profile limited to its own list hears that list only (a once given before the limit was set does not reach it)
+    const sites = new Set<string>([...profile.sites, ...(profile.onlyListed ? [] : this.asks.onceHosts(grant.id, profile.linkId, 'site')), ...officeOnce])
     const office = new Set<string>(officeOnce)
     const connectedAt = iso(fresh.created_at)
     const ask = async (kind: AskKind, host: string, url: string): Promise<string | null> => {
       const site = kind === 'site' && keep ? siteToKeep(host) : null
       const offerAll = kind === 'site' && !profile.onlyListed && !profile.allSites && teamAllowsProfileAll(db) && coveredByAll(host)
-      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null, ...(offerAll ? { allSites: true } : {}) })
+      const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
+      // the person already said no to it in this session: the same no, never a new link (the AI would keep asking)
+      if (this.asks.refusedIn(grant.id, o.scope.key, onceKey(profile.linkId, kind, host, url))) return refusedText(what, profile.label)
+      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null, session: o.scope.key, ...(offerAll ? { allSites: true } : {}) })
       if (typeof made === 'string') return made
       const link = `${oauth.enabled()}/browser-ask/${made.id}`
-      const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
       // the notice's message is the app's name only (the web says the sentence in the person's language)
       if (!this.announced.has(made.id)) {
         this.announced.add(made.id)
@@ -477,7 +488,7 @@ export class RemoteBrowser {
       try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
       const d = await decided
       try { shown?.complete() } catch { /* the stream ended */ }
-      if (d === 'no') return `The user did not allow ${what} in their browser profile "${profile.label}". Do not try it there again; tell the user what you could not do.`
+      if (d === 'no') return refusedText(what, profile.label)
       if (d === null) return `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . When they say they approved it, call this tool again.`
       // (kept only while the team allows it: keepAsk saved it, read again here)
       if (d === 'all' && linkAllowsAll(db, { all_sites: 1, only_listed: profile.onlyListed ? 1 : 0 })) profile.allSites = true
@@ -490,9 +501,16 @@ export class RemoteBrowser {
       if (!u.ok) return done(text(`Cannot open ${url.slice(0, 200)}: ${u.reason}.`, true), false, { reason: 'url' })
       if (!u.host || !u.href) continue
       if (coversTeam(this.ctx, u.host)) return done(text(`Not opened: ${u.host} is this team's own address or the hosting service's, which is never used in the user's browser. Use the team's own tools instead.`, true), false, { reason: 'team host', host: u.host })
+      // "Only these sites": refused before any ask (an office-network address still gets its own ask below)
+      const notListed = staticPrivateHost(u.host) !== true ? ownListRefusal(profile, u.host, `${APP}, Settings › Browser`) : null
+      if (notListed) return done(text(notListed, true), false, { reason: 'own list', host: u.host })
       // the address first, from its text alone: a name is looked up in DNS only after that (the name itself can carry
       // data to the attacker's DNS server)
-      if (!plainBrowserAddress(url) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
+      // (a plain office address, such as http://192.168.0.1/, has no site name: when the office question below will be
+      // asked, that is its one question, which shows it in full, not the address card's "long or random-looking part":
+      // QA run 2, A-27. An office host already allowed asks no office question, so its address keeps the address card)
+      const officeAsks = plainOfficeAddress(url) && !(keep && rt.siteGranted(userId, u.host)) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', u.host, u.href))
+      if (!plainBrowserAddress(url) && !officeAsks && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
         const no = await ask('address', u.host, u.href)
         if (no) return done(text(no, true), false, { reason: 'address', host: u.host })
       }
@@ -534,7 +552,8 @@ export class RemoteBrowser {
         if (coversTeam(this.ctx, host)) return out({ ...r, error: `Not opened: ${host} is this team's own address or the hosting service's, which is never used in the user's browser.` })
         // "Allow all sites in this profile": no ask (an older extension that does not read anySite asks for each site)
         const byAll = profile.allSites && !r.needSite.office && coveredByAll(host) && !sites.has(host)
-        if (!byAll && profile.onlyListed && !r.needSite.office) return out({ ...r, error: `Not opened: the user's browser profile "${profile.label}" is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in ${APP}, Settings › Browser.` })
+        const notListed = !byAll && !r.needSite.office ? ownListRefusal(profile, host, `${APP}, Settings › Browser`) : null
+        if (notListed) return out({ ...r, error: notListed })
         // an office address the person already allowed for good (their office grant, as the in-app card keeps it)
         const known = r.needSite.office && ((keep && rt.siteGranted(userId, host)) || this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', host, '')))
         if (byAll) sites.add(host)

@@ -10,7 +10,7 @@ import { CHROME_CONNECT_DONE_PATH, type ChromeLink, type Me, type TurnRequest } 
 import { translate, useLocaleStore } from '../../src/i18n'
 import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
-import { ConnectChrome, chromeDoneHref, readChallenge } from '../../src/pages/ConnectChrome'
+import { ConnectChrome, ConnectChromeDone, chromeCancelHref, chromeDoneHref, readChallenge } from '../../src/pages/ConnectChrome'
 import { answerComputerAsk } from '../../src/lib/chromeAppLink'
 import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'
 import { browserTabShown, chromeLinkHere, settingsTabs } from '../../src/pages/settingsTabs'
@@ -83,6 +83,18 @@ describe('Settings › Browser › On this computer (desktop app links profiles 
     // a link of another account, or of another browser than the profiles left: not one of these (review)
     expect(withProfiles({ links: [link({ label: 'Laptop', browser: 'Chrome on Mac', email: 'other@else.example' })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
     expect(withProfiles({ links: [link({ label: 'Edge on Windows', browser: 'Edge on Windows', email: undefined })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+  })
+  test('a link the desktop app made hides its own profile\'s row only, whatever the names (QA run 2: the Chrome row vanished, the linked Edge row stayed)', () => {
+    const pc = 'b'.repeat(32)
+    const chrome = prof({ name: 'Your Chrome', email: undefined, key: `${pc}:chrome/Default` })
+    const edge = prof({ browser: 'edge', name: 'Your Chrome', email: undefined, key: `${pc}:edge/Default` })
+    // the Edge profile was linked by the app (its extension said "Chrome on Mac")
+    const html = withProfiles({ links: [link({ label: 'Your Chrome', browser: 'Chrome on Mac', appProfile: `${pc}:edge/Default` })] }, [chrome, edge])
+    expect(html.match(/data-testid="chrome-profile-row"/g)?.length).toBe(1)
+    expect(html).toContain(`${translate('en', 'settings.chrome.connect')} Your Chrome (Chrome)`)
+    expect(html).not.toContain('(Edge)')
+    // it never makes the "may be among these" line: it knows its profile
+    expect(html).not.toContain('data-testid="chrome-profiles-unmatched"')
   })
   test('the linked row names the account and the browser', () => {
     const html = withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac' })] }, [])
@@ -287,6 +299,38 @@ describe('/connect-chrome', () => {
       expect(replaced).toEqual([`${CHROME_CONNECT_DONE_PATH}#code=${'c'.repeat(43)}`])
     } finally {
       await m.unmount()
+    }
+  })
+  test('Cancel moves the tab to the done page with #cancelled and no code (the extension ends its wait; QA run 2), nothing sent', async () => {
+    expect(chromeCancelHref()).toBe(`${CHROME_CONNECT_DONE_PATH}#cancelled`)
+    const m = await mount(<MemoryRouter initialEntries={[`/connect-chrome?challenge=${CHALLENGE}`]}><ConnectChrome /></MemoryRouter>)
+    try {
+      await m.click('connect-chrome-cancel')
+      await m.until(() => replaced.length > 0, 'the move to the done page')
+      expect(replaced).toEqual([`${CHROME_CONNECT_DONE_PATH}#cancelled`])
+      expect(posted).toEqual([])
+    } finally {
+      await m.unmount()
+    }
+  })
+  test('the done page after Cancel says nothing was connected; with a code it says Connected', async () => {
+    const loc = globalThis.location as unknown as { hash: string }
+    loc.hash = '#cancelled'
+    const a = await mount(<MemoryRouter initialEntries={['/connect-chrome/done']}><ConnectChromeDone /></MemoryRouter>)
+    try {
+      expect(a.find('connect-chrome-cancelled')).not.toBeNull()
+      expect(a.find('connect-chrome-done')).toBeNull()
+      expect(document.body.textContent).toContain('Not connected')
+    } finally {
+      await a.unmount()
+      loc.hash = ''
+    }
+    const b = await mount(<MemoryRouter initialEntries={['/connect-chrome/done']}><ConnectChromeDone /></MemoryRouter>)
+    try {
+      expect(b.find('connect-chrome-done')).not.toBeNull()
+      expect(document.body.textContent).toContain('Connected')
+    } finally {
+      await b.unmount()
     }
   })
   test('no challenge (opened by hand, or the link an MCP app gave): the two steps, the store link, no buttons, nothing sent', async () => {

@@ -39,9 +39,12 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
 
 - **Connect (pairing, PKCE).** Open the team in a tab and click the extension's icon. The popup offers "Connect to
   <that address>" (or another address) and a name for this browser profile ("Work mail"); each profile is its own
-  link. Chrome asks to allow that one address (optional host access). The extension makes a secret verifier and opens
+  link; a typed address may leave out `https://`. Chrome asks to allow that one address (optional host access). The
+  extension first asks `<team>/api/health` whether a team answers there (no answer, or another website: the popup says
+  so at once and opens no tab), then makes a secret verifier and opens
   `<team>/connect-chrome?challenge=<sha256(verifier)>`. The signed-in team page shows the team and the account and
-  asks Connect / Cancel; Connect moves that tab to `/connect-chrome/done#code=…`. The extension reads the code from
+  asks Connect / Cancel; Cancel moves that tab to `/connect-chrome/done#cancelled` (the extension closes it and the
+  popup is back on Connect, as when the tab is closed); Connect moves it to `/connect-chrome/done#code=…`. The extension reads the code from
   that tab's address, closes the tab and spends it with the verifier (`POST /api/chrome/redeem`). The link token is kept
   only in `chrome.storage.local`. A copied address or code is useless without the verifier.
 - **Connection.** One WebSocket to `<team>/api/chrome/ws`; the token goes in the first frame. A ping every 20 s keeps

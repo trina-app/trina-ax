@@ -35,6 +35,7 @@ import { awaitingReview, confirmReview, reviewCard } from '../chat/schedule-revi
 import { editCard, saveTask, saveTemplate } from '../chat/schedule-edit'
 import { approveSuggestion, contributeSkills, createSuggestion, getSuggestion, listSuggestions, rejectSuggestion, skillsOverview, CONTRIBUTE_BODY_MAX } from '../skills/suggestions'
 import { suggestersOf } from '../skills/author'
+import { profileIdsAsNames } from '../chrome/store'
 
 type Row = { id: string; text: string; source_chat_id: string | null; created_at: string }
 
@@ -115,7 +116,8 @@ export const memoriesRoutes: RouteModule = {
       if (r.changes) audit(ctx.db, { actor: auth.user.id, action: 'memory.clear', target: null, detail: { count: r.changes } })
       rt.hub.publish(auth.user.id, { type: 'memory.changed', data: { change: 'cleared', memory: null } })
     })
-    const scheduleOut = (s: ScheduleRow) => ({ id: s.id, title: s.title, prompt: s.prompt, ...timingOut(s),
+    // the instruction as people read it: their browser profiles by name, never by id (QA A-77; the stored text keeps it)
+    const scheduleOut = (s: ScheduleRow) => ({ id: s.id, title: s.title, prompt: profileIdsAsNames(ctx.db, s.user_id, s.prompt), ...timingOut(s),
       projectId: s.project_id, postsIn: postsIn(s), enabled: !!s.enabled, resumeBlockedReason: rt.schedules.resumeBlockedReason(s), nextRunAt: s.next_run_at, lastRunAt: s.last_run_at, lastChatId: s.last_chat_id,
       templateId: s.template_id, templateVersion: s.template_version, sourcePath: s.template_source_path, outputPath: s.template_output_path,
       pendingDueAt: s.pending_due_at, retryAt: s.retry_at, deferredCount: s.deferred_count, ...lastOf(s),

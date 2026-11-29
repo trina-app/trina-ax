@@ -2,7 +2,9 @@
 // extension keeps a secret verifier and opens the team's /connect-chrome page with its sha256 (the challenge). The
 // signed-in team page asks the person and moves its tab to /connect-chrome/done#code=…; the extension reads that tab's
 // address (it has access to the team origin only), closes the tab and spends the code with the verifier. A copied
-// address or code is useless anywhere else. A pending pairing ends after 5 minutes or when its tab closes.
+// address or code is useless anywhere else. A pending pairing ends after 5 minutes, when its tab closes or when the
+// person chooses Cancel on that page (/connect-chrome/done#cancelled). Before the tab opens, the address is asked whether
+// it is a team at all (/api/health): a wrong or unknown address says so at once instead of waiting 5 minutes.
 import { CHROME_CONNECT_DONE_PATH, CHROME_CONNECT_PATH, ChromeLinkEmail, ChromeRedeemed } from '../../shared/src/api/chrome'
 import { browserLabel, codeFromDoneUrl, pkcePair } from './ids'
 import { cutLabel } from '../../shared/src/chrome-native'
@@ -20,7 +22,13 @@ interface Pending {
   tabId: number
   startedAt: number
 }
-export type PairState = { state: 'none' } | { state: 'waiting'; origin: string } | { state: 'failed'; full?: true }
+/** why a Connect never opened its tab: the address did not answer (no such name, offline, timed out), or it answered
+ * as something other than a team */
+export type PairProbeFailure = 'unreachable' | 'notTeam'
+/** `reason` is absent for the failures older popups knew (a used or expired code, no answer at redeem) */
+export type PairState = { state: 'none' } | { state: 'waiting'; origin: string } | { state: 'failed'; full?: true; reason?: PairProbeFailure }
+/** what `pairFailed` in session storage holds: false (none), true (failed), 'full', or a probe reason */
+type PairFailed = boolean | 'full' | PairProbeFailure
 
 async function pending(): Promise<Pending | null> {
   const p = (await chrome.storage.session.get('pair')).pair as Pending | undefined
@@ -41,8 +49,10 @@ async function drop(p: Pending | null, failed: boolean) {
 export async function pairState(): Promise<PairState> {
   const p = await pending()
   if (p) return { state: 'waiting', origin: p.origin }
-  const f = (await chrome.storage.session.get('pairFailed')).pairFailed
-  return f === 'full' ? { state: 'failed', full: true } : f ? { state: 'failed' } : { state: 'none' }
+  const f = (await chrome.storage.session.get('pairFailed')).pairFailed as PairFailed | undefined
+  if (f === 'full') return { state: 'failed', full: true }
+  if (f === 'unreachable' || f === 'notTeam') return { state: 'failed', reason: f }
+  return f ? { state: 'failed' } : { state: 'none' }
 }
 
 /** The name of this browser profile as the team lists it: 1 to 60 characters, the browser and system when left empty. */
@@ -83,6 +93,10 @@ export async function shouldAskEmail(): Promise<boolean> {
   }
 }
 
+/** A host name as a team address can have: letters, digits, hyphens and dots (an international name arrives as xn--…),
+ * or an IPv6 address in brackets. Chrome's URL parser keeps "not an address" as `not%20an%20address`: not a name. */
+export const plainHost = (host: string): boolean => /^([a-z0-9-]+\.)*[a-z0-9-]+$/i.test(host) || /^\[[0-9a-f:.]+\]$/i.test(host)
+
 /** A team origin the extension may connect to: https, or a developer's http://localhost. */
 export function teamOrigin(raw: string): string | null {
   let u: URL
@@ -91,36 +105,98 @@ export function teamOrigin(raw: string): string | null {
   } catch {
     return null
   }
-  if (u.username || u.password) return null
+  if (u.username || u.password || !plainHost(u.hostname)) return null
   if (u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) return u.origin
   return null
 }
 
-/** Start pairing with a team (the popup already got the host permission for it). An empty `label`: the profile's Google
- * account, else "Chrome on Mac" (the team numbers a name the person already uses). */
-export async function startPairing(origin: string, label: string): Promise<void> {
-  const old = await pending()
-  // the same start twice (the grant and the popup's own message): one tab
-  if (old && old.origin === origin && Date.now() - old.startedAt < 10_000) return
-  if (old) await drop(old, false)
-  const { verifier, challenge } = await pkcePair()
-  const email = await profileEmail()
-  const tab = await chrome.tabs.create({ url: `${origin}${CHROME_CONNECT_PATH}?challenge=${encodeURIComponent(challenge)}`, active: true })
-  await chrome.storage.session.set({ pair: { origin, label: cleanLabel(label.trim() ? label : email ?? ''), ...(email ? { email } : {}), verifier, tabId: tab.id!, startedAt: Date.now() } satisfies Pending, pairFailed: false })
+/** How long the address may take to answer whether it is a team before Connect says it did not answer. */
+export const PROBE_TIMEOUT_MS = 8000
+
+/**
+ * Is there a team at this address? Its public /api/health answers JSON with `ok` and `time` (shared/src/api/system.ts
+ * Health). No cookies, nothing cached, no redirects followed (a team answers it itself). 'unreachable': no answer (a name
+ * that does not exist, offline, too slow, or a gateway saying the server behind it is down); 'notTeam': an answer, but
+ * not a team's (any other website).
+ */
+export async function probeTeam(origin: string, ms = PROBE_TIMEOUT_MS): Promise<'ok' | PairProbeFailure> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), ms)
+  try {
+    const res = await fetch(`${origin}/api/health`, { credentials: 'omit', cache: 'no-store', redirect: 'manual', signal: ctl.signal })
+    // a sign-in gate in front of the team (an access proxy redirects or refuses a caller with no cookies): the tab shows
+    // it, and the person signs in there
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || res.status === 401 || res.status === 403) return 'ok'
+    if (res.status === 502 || res.status === 503 || res.status === 504) return 'unreachable'
+    if (!res.ok) return 'notTeam'
+    const body = (await res.json().catch(() => null)) as { ok?: unknown; time?: unknown } | null
+    return body && typeof body === 'object' && typeof body.ok === 'boolean' && typeof body.time === 'string' ? 'ok' : 'notTeam'
+  } catch {
+    return 'unreachable'
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
-export async function cancelPairing(): Promise<void> {
-  const p = await pending()
-  await chrome.storage.session.remove('pair')
-  await chrome.storage.session.set({ pairFailed: false })
-  if (p) await chrome.tabs.remove(p.tabId).catch(() => {})
+/** Starting and cancelling run one at a time: the grant (permissions.onAdded) and the popup's own message both start the
+ * same Connect, and each awaits several things before it writes `pair`; run side by side, both opened a tab (QA run 2). */
+let queue: Promise<unknown> = Promise.resolve()
+function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+  const run = queue.then(job, job)
+  queue = run.catch(() => {})
+  return run
 }
+/** the last start: the second start of the same Connect (within 10 s) does nothing, also when the first one failed */
+let lastStart: { origin: string; at: number } | null = null
+
+/** Start pairing with a team (the popup already got the host permission for it). An empty `label`: the profile's Google
+ * account, else "Chrome on Mac" (the team numbers a name the person already uses). */
+export function startPairing(origin: string, label: string): Promise<void> {
+  return oneAtATime(async () => {
+    const old = await pending()
+    // the same start twice (the grant and the popup's own message): one tab. A start after a failed check runs again
+    // (the person fixed the address or the network and pressed Connect again: review)
+    if (lastStart && lastStart.origin === origin && Date.now() - lastStart.at < 10_000 && old?.origin === origin) return
+    lastStart = { origin, at: Date.now() }
+    if (old) await drop(old, false)
+    const probe = await probeTeam(origin)
+    if (probe !== 'ok') {
+      await chrome.storage.session.set({ pairFailed: probe satisfies PairFailed })
+      return
+    }
+    const { verifier, challenge } = await pkcePair()
+    const email = await profileEmail()
+    const tab = await chrome.tabs.create({ url: `${origin}${CHROME_CONNECT_PATH}?challenge=${encodeURIComponent(challenge)}`, active: true })
+    await chrome.storage.session.set({ pair: { origin, label: cleanLabel(label.trim() ? label : email ?? ''), ...(email ? { email } : {}), verifier, tabId: tab.id!, startedAt: Date.now() } satisfies Pending, pairFailed: false })
+  })
+}
+
+export function cancelPairing(): Promise<void> {
+  return oneAtATime(async () => {
+    lastStart = null
+    const p = await pending()
+    await chrome.storage.session.remove('pair')
+    await chrome.storage.session.set({ pairFailed: false })
+    if (p) await chrome.tabs.remove(p.tabId).catch(() => {})
+  })
+}
+
+/** The team's Connect page sends its Cancel here (web ConnectChrome.tsx): the done page with this instead of a code. */
+export const CANCEL_HASH = '#cancelled'
 
 /** The pairing tab's address changed: on the done page, spend the code. */
 async function onTabUrl(tabId: number, url: string, onLinked: () => Promise<void>) {
   const p = await pending()
   if (!p || p.tabId !== tabId) return
   if (!url.startsWith(`${p.origin}${CHROME_CONNECT_DONE_PATH}`)) return
+  // Cancel on the team's page: nothing failed; the tab goes, no result page, the popup is back on Connect
+  if (url === `${p.origin}${CHROME_CONNECT_DONE_PATH}${CANCEL_HASH}`) {
+    lastStart = null
+    await chrome.storage.session.remove('pair')
+    await chrome.storage.session.set({ pairFailed: false })
+    await chrome.tabs.remove(tabId).catch(() => {})
+    return
+  }
   const code = codeFromDoneUrl(url, p.origin, CHROME_CONNECT_DONE_PATH)
   await chrome.storage.session.remove('pair')
   // the tab with the code in its address goes; the extension's own page takes its place and says how it went (the tab
@@ -211,9 +287,12 @@ export function installPairingListeners(onLinked: () => Promise<void>) {
   chrome.tabs.onUpdated.addListener((tabId, change) => {
     if (change.url) void onTabUrl(tabId, change.url, onLinked)
   })
+  // the person closed the pairing tab: the popup is back on Connect (no error: closing it is a choice)
   chrome.tabs.onRemoved.addListener((tabId) => {
-    void pending().then((p) => {
-      if (p?.tabId === tabId) void chrome.storage.session.remove('pair')
+    void pending().then(async (p) => {
+      if (p?.tabId !== tabId) return
+      lastStart = null
+      await chrome.storage.session.remove('pair')
     })
   })
 }

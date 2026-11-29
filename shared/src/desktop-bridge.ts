@@ -507,7 +507,7 @@ export interface DesktopBridge {
     connect(p: { browser: DesktopBrowserProfile['browser']; dir: string }): Promise<'store' | 'pair' | 'failed' | 'unavailable'>
     /** the app needs a one-time pair code for an extension it opened (bound to its PKCE challenge): the page answers
      * with POST /api/chrome/pair as itself (its cookie session), or null when it cannot (a guest, a limit) */
-    onPairRequest(cb: (r: { challenge: string }) => Promise<{ code: string } | null>): () => void
+    onPairRequest(cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>): () => void
     /** a profile linked through the app: the page's quiet notice with Undo (Undo = Disconnect that link) */
     onLinked(cb: (l: { linkId: string; label: string; browser: string }) => void): () => void
   }
@@ -524,6 +524,9 @@ export interface DesktopBrowserProfile {
   email?: string
   /** the extension is installed in it (its Preferences list our id) */
   installed: boolean
+  /** this computer's key for it (`<computer>:<browser>/<dir>`, ChromeAppProfile): a link the app made keeps the same
+   * key, so Settings › Browser matches it exactly. An older app sends none. */
+  key?: string
 }
 
 export function getDesktopBridge(): DesktopBridge | null {

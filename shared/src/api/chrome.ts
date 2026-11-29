@@ -27,6 +27,13 @@ export const ChromeLinkLabel = z.string().trim().min(1).max(60).regex(/^[^\u0000
 export const ChromeLinkEmail = z.string().trim().max(254).regex(/^[^\s@<>"]+@[^\s@<>"]+$/)
 /** what the extension runs in: "Chrome on Mac", "Edge on Windows" */
 export const ChromeBrowserName = z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f\u007f<>"]+$/)
+/**
+ * Which profile of which computer a link made through the desktop app is (docs/decisions/20261130-browser-qa-run2.md):
+ * `<computer>:<browser>/<dir>`, the computer a random id the app keeps (32 hex), the browser and the profile's folder.
+ * The app knows the profile it opened; the page asks for the pair code with it and the link keeps it. Matching a link
+ * to a profile by it never guesses by name (QA run 2: two profiles named "Your Chrome", the wrong row hidden).
+ */
+export const ChromeAppProfile = z.string().max(160).regex(/^[0-9a-f]{32}:(chrome|edge|brave)\/[^\u0000-\u001f\u007f/\\]{1,120}$/)
 export const ChromeLink = z.object({
   id: z.string(),
   /** the profile's name (the person's, else its account's email, else "Chrome on Mac") */
@@ -35,6 +42,9 @@ export const ChromeLink = z.object({
   email: z.string().nullable(),
   /** "Chrome on Mac" */
   browser: z.string().nullable(),
+  /** the profile of the computer the desktop app linked (ChromeAppProfile), null when it was linked from the extension's
+   * own icon; an older server leaves it out */
+  appProfile: z.string().nullable().optional(),
   createdAt: z.string(),
   lastSeenAt: z.string().nullable(),
   /** connected now */
@@ -228,7 +238,7 @@ export const CHROME = {
   chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink) }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
   chromeUnlink: endpoint({ method: 'DELETE', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Disconnect one of this person\'s Chromes: its token stops working and its connection closes at once. 404: not theirs.' }),
   chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), allSites: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional(), history: z.boolean().optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, limit it to its site list, let the AI use all sites there without asking (allSites; 403 while the team does not allow it), add or remove a site the AI may use there without asking, or let the AI search that profile\'s browsing history or not (history; off also drops the extension\'s Chrome permission). 404: not theirs.' }),
-  chromePair: endpoint({ method: 'POST', path: '/api/chrome/pair', auth: 'user', owner: 'B', body: z.strictObject({ challenge: ChromeSecret }), response: z.object({ code: ChromeSecret, expiresAt: z.string() }), summary: 'The signed-in team page in Chrome (/connect-chrome) makes a one-time code for the extension that opened it (bound to its challenge, 5 minutes); the page puts it only in the fragment of /connect-chrome/done. Cookie sessions only; a guest: 403.' }),
+  chromePair: endpoint({ method: 'POST', path: '/api/chrome/pair', auth: 'user', owner: 'B', body: z.strictObject({ challenge: ChromeSecret, appProfile: ChromeAppProfile.optional() }), response: z.object({ code: ChromeSecret, expiresAt: z.string() }), summary: 'The signed-in team page in Chrome (/connect-chrome) makes a one-time code for the extension that opened it (bound to its challenge, 5 minutes); the page puts it only in the fragment of /connect-chrome/done. The desktop app\'s page names the profile it opened (appProfile: its computer, browser and folder): the link keeps it, and a link of that same profile is renewed instead of a second row. Cookie sessions only; a guest: 403.' }),
   chromeRedeem: endpoint({ method: 'POST', path: '/api/chrome/redeem', auth: 'public', owner: 'B', body: ChromeRedeemBody, response: ChromeRedeemed, summary: 'The extension spends a code with its verifier for a link token (only its sha256 is kept): one more browser profile of the person (`previous`: the one this install held is replaced). Past CHROME_LINKS_MAX: 409 links_full, nothing removed. Wrong, used or expired: 410; failures are counted per address.' }),
   browserAsk: endpoint({ method: 'GET', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', response: BrowserAskView, summary: 'A question one of this person\'s own MCP apps needs answered in their browser profile (a site, an address, an office address). Only the person it is for; another person\'s, an answered or an expired one: 404.' }),
   browserAskDecide: endpoint({ method: 'POST', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', body: z.strictObject({ decision: BrowserAskDecision }), response: empty, status: 204, summary: 'Answer it: once (this app, 10 minutes), always (kept for that profile, as the site card\'s Always) or no. 404 as for GET.' }),

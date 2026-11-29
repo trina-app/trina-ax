@@ -59,7 +59,7 @@ import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, teamAllowsProfileAll } from '../chrome/all-sites'
-import { pickProfile as pickChromeProfile } from '../chrome/profiles'
+import { ownListRefusal, pickProfile as pickChromeProfile } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
@@ -2028,16 +2028,21 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // an address the server's card or their own message approved, and office addresses they allowed
       // in the person's Chrome only that profile's own sites count (an Always given in one profile never opens another)
       // (and the sites the person allowed on a card in this chat: url-gate ①f, one answer per site)
-      const sites = new Set<string>(profile ? [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? []), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })] : [...personSites(rt.db, spec.chatId, spec.userId, person), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })])
+      // a profile limited to its own list hears only that list (and the office addresses allowed on the office card):
+      // nothing this chat allowed or typed reaches it (QA run 2, A-26)
+      const ownList = !!profile?.onlyListed && !profile.app
+      const sites = new Set<string>(profile ? (ownList ? [...profile.sites] : [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? []), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })]) : [...personSites(rt.db, spec.chatId, spec.userId, person), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })])
       const officeHosts = new Set<string>()
       /** host -> the plain address this call opens there that the profile's own site card decides (url-gate
        * 'profile'): the card shows it in words under the site, so the person sees the whole address on the one card */
       const shownOnCard = new Map<string, string>()
+      // (a profile limited to its own list reaches the gate only for a listed site, which the profile itself allows: its
+      // plain address is the profile's to decide too, no address card)
       const gate = async (href: string): Promise<string | null> => {
         try {
           const hadSite = profile ? new Set(personSites(rt.db, spec.chatId, spec.userId, person)) : null
           const p = profile
-          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), siteCard: !p.onlyListed && !p.app } } : {}) })
+          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), siteCard: !p.app } } : {}) })
           // "Always allow this site" pressed on the address card now, for a call in a profile: kept for that profile too
           // (one answer, not a second card for the same site there; a profile limited to its list changes only in Settings)
           if (profile && !profile.onlyListed && hadSite && how === 'confirmed') {
@@ -2049,7 +2054,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           if (how === 'all') allSites = true
           if (!profile && (how === 'site' || how === 'all')) { const site = siteOf(href); if (site) sites.add(site) }
           // a profile: only an address the person confirmed on the card now or named themselves
-          if (how === 'confirmed' || (!profile && (how === 'site' || how === 'all')) || namedByPerson(rt.db, spec.chatId, href, person, spec.userId)) {
+          if (!ownList && (how === 'confirmed' || (!profile && (how === 'site' || how === 'all')) || namedByPerson(rt.db, spec.chatId, href, person, spec.userId))) {
             const k = paneSiteKey(href)
             if (k) {
               sites.add(k)
@@ -2085,6 +2090,10 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           // the office-network card showed the full address (up to 2000 characters)
           return url.length <= 2000 ? 'shown' : 'ok'
         }
+        // "Only these sites": anything outside the profile's list is refused here, before any card (an office-network
+        // address still gets the office card below; a name is not looked up first, so an office name must be listed)
+        const notListed = profile && staticPrivateHost(host) !== true ? ownListRefusal(profile, host) : null
+        if (notListed) return { ...text(notListed, true), summary: `${name} -> ${host} refused (profile limited to its own sites)` }
         // an IP literal or a local name: the office-network card first (no DNS), and no second card for the address
         if (staticPrivateHost(host) === true) {
           const r = await office()
@@ -2101,6 +2110,10 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       }
       for (const code of scriptsOf(name, args)) {
         for (const href of new Set(extractUrls(code))) {
+          let scriptHost = ''
+          try { scriptHost = new URL(href).hostname } catch { /* the gate refuses it */ }
+          const notListed = profile && scriptHost && staticPrivateHost(scriptHost) !== true ? ownListRefusal(profile, scriptHost) : null
+          if (notListed) return { ...text(`The script was not run: it contains the address ${href.slice(0, 200)}. ${notListed}`, true), summary: `${name} -> script address ${scriptHost} refused (profile limited to its own sites)` }
           const refusal = await gate(href)
           if (refusal) return { ...text(`The script was not run: it contains the address ${href.slice(0, 200)}, and ${refusal}.`, true), summary: `${name} -> script address ${href.slice(0, 300)} not allowed (address check)` }
         }
@@ -2204,8 +2217,8 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   // the address the call opens, in words, when no address card showed it (url-gate 'profile'); else the site
   const url = address ? decodedUrl(address).slice(0, 2000) : `https://${host}/`
   const where = `the user's browser profile "${profile.label}"`
-  // limited to its own list: nothing else is asked there
-  if (profile.onlyListed && !need.office) return `Not opened: ${where} is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in Settings › Browser.`
+  // limited to its own list: nothing else is asked there (a page's link to another site lands here)
+  if (!need.office) { const no = ownListRefusal(profile, host); if (no) return no }
   // "Allow all sites in this profile" (Rule A, also in a scheduled run): no card, for this call and the rest of the
   // answer; an older extension that does not read anySite asks for each site, and is answered here (a site it still
   // refuses after that goes to the card below)
