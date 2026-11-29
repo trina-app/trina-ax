@@ -3159,6 +3159,8 @@ export const ja: Record<MessageKey, string> = {
   'system.row.auto': "自動アップデート",
   'system.row.previous': "以前のバージョン",
   'system.autoOn': "オン：アプリだけが変わるアップデートは、チームのアップデート時間帯にインストールされます。",
+  "system.lastCheckApp": "このサーバーの最後の確認（{date}）: {reason}",
+  "system.lastCheckRoot": "アップデートタイマーの最後の確認（{date}）: {reason}",
   'system.updateWindowLink': "アップデート時間帯",
   'system.rollbackShort': "戻す",
   'system.noFeedShort': "このサーバーはオンラインで新しいバージョンを探しません。",

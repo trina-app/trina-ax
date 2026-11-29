@@ -3198,6 +3198,8 @@ export const ko = {
   'system.row.auto': '자동 업데이트',
   'system.row.previous': '이전 버전',
   'system.autoOn': '켜짐: 앱만 바뀌는 업데이트는 팀의 업데이트 시간에 설치돼요.',
+  "system.lastCheckApp": "이 서버의 마지막 확인({date}): {reason}",
+  "system.lastCheckRoot": "업데이트 타이머의 마지막 확인({date}): {reason}",
   'system.updateWindowLink': '업데이트 시간',
   'system.rollbackShort': '되돌리기',
   'system.noFeedShort': '이 서버는 새 버전을 온라인에서 찾지 않아요.',

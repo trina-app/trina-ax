@@ -3154,6 +3154,8 @@ export const zh: Record<MessageKey, string> = {
   "system.row.auto": "自动更新",
   "system.row.previous": "上一版本",
   "system.autoOn": "开启：仅应用的更新会在团队更新时段内安装。",
+  "system.lastCheckApp": "此服务器的上次检查（{date}）：{reason}",
+  "system.lastCheckRoot": "更新定时器的上次检查（{date}）：{reason}",
   "system.updateWindowLink": "更新时段",
   "system.rollbackShort": "回退",
   "system.noFeedShort": "这台服务器不会在线查找新版本。",

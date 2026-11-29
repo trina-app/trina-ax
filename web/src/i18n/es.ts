@@ -3159,6 +3159,8 @@ export const es: Record<MessageKey, string> = {
   'system.row.auto': "Actualizaciones automáticas",
   'system.row.previous': "Versión anterior",
   'system.autoOn': "Activadas: las actualizaciones que solo cambian la aplicación se instalan en el horario de actualización del equipo.",
+  "system.lastCheckApp": "Última comprobación de este servidor, {date}: {reason}",
+  "system.lastCheckRoot": "Última comprobación del temporizador de actualizaciones, {date}: {reason}",
   'system.updateWindowLink': "Horario de actualización",
   'system.rollbackShort': "Volver",
   'system.noFeedShort': "Este servidor no busca versiones nuevas en línea.",

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 18:12
 - Branch: `fix/update-skip-reason`
-- Status: in progress
+- Status: done
 - Where: server/src/system (the app's hourly updater), native/cmd/mycel-ctl (the root update timer), shared/src/api
   (UpdateStatus), web Admin › System. Why: both updaters live there (see docs/REPOSITORY-RULES.md)
 - Version impact: patch — a fix to what an admin can see; no setting, API removal or migration
@@ -57,4 +57,9 @@ characters. Six app languages for one new label. Phone and desktop: one text lin
 
 ## Result
 
-(at the end)
+Built as planned. The app's check keeps `{ at, result, reason, code }` in `data/update-auto-check.json`
+(`autoCheckNote` in server/src/system/update-job.ts writes the line; `autoUpdateTick`'s return codes are unchanged).
+`mycel-ctl update` writes `root/update-last.json` at the end of every run that found an install (updatelast.go), and
+`mycel-ctl status` prints both records. `UpdateStatus.lastChecks` is optional; the hosted cloud has none. A health-check
+roll-back shows at the next app check as "on hold" with the bootstrap's recorded cause, and in root's record as
+`rolled_back`. Docs: docs/site/operate/updates-and-releases.md. PR: see the branch's pull request.

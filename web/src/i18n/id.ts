@@ -3198,6 +3198,8 @@ export const id: Record<MessageKey, string> = {
   'system.row.auto': 'Pembaruan otomatis',
   'system.row.previous': 'Versi sebelumnya',
   'system.autoOn': 'Aktif: pembaruan yang hanya mengubah aplikasi dipasang di jendela pembaruan tim.',
+  "system.lastCheckApp": "Pemeriksaan terakhir server ini, {date}: {reason}",
+  "system.lastCheckRoot": "Pemeriksaan terakhir pengatur waktu pembaruan, {date}: {reason}",
   'system.updateWindowLink': 'Jendela pembaruan',
   'system.rollbackShort': 'Kembali',
   'system.noFeedShort': 'Server ini tidak mencari versi baru secara online.',

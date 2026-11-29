@@ -1089,6 +1089,9 @@ function Update() {
               {u.auto && !u.managed && (
                 <Row label={t('system.row.auto')} long action={<Link to="/admin/settings#ts-time" className="text-xs font-medium text-accent-text underline-offset-2 hover:underline">{t('system.updateWindowLink')}</Link>}>
                   <span className="text-muted">{t('system.autoOn')}</span>
+                  {/* why each automatic updater did or did not install at its last check (the English line its log has) */}
+                  {u.lastChecks?.app && <span className="mt-1 block text-xs text-faint" data-testid="update-last-app">{t('system.lastCheckApp', { date: formatDateTime(u.lastChecks.app.at, locale), reason: u.lastChecks.app.reason })}</span>}
+                  {u.lastChecks?.root && <span className="mt-1 block text-xs text-faint" data-testid="update-last-root">{t('system.lastCheckRoot', { date: formatDateTime(u.lastChecks.root.at, locale), reason: u.lastChecks.root.reason })}</span>}
                 </Row>
               )}
               {u.previous && !u.managed && (

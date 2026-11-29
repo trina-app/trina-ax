@@ -3200,6 +3200,8 @@ export const en: Record<MessageKey, string> = {
   'system.row.auto': 'Automatic updates',
   'system.row.previous': 'Previous version',
   'system.autoOn': 'On: app-only updates install in the team\'s update window.',
+  "system.lastCheckApp": "This server's last check, {date}: {reason}",
+  "system.lastCheckRoot": "Update timer's last check, {date}: {reason}",
   'system.updateWindowLink': 'Update window',
   'system.rollbackShort': 'Go back',
   'system.noFeedShort': 'This server does not look for new versions online.',
