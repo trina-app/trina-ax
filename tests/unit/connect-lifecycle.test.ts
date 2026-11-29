@@ -22,6 +22,9 @@ const LOCALES: Locale[] = ['ko', 'en', 'id', 'ja', 'es', 'zh']
 const KEY = 'svc_CANARY-key-1111', NEW_KEY = 'svc_CANARY-key-2222'
 /** which keys the fake MCP service takes now */
 const good = new Set([KEY, NEW_KEY])
+/** runs once when the fake service is asked with this key (a change in Settings while a new key is tried) */
+const RACE_KEY = 'svc_CANARY-key-race'
+let onRace: (() => void) | null = null
 
 const net: NetOptions = {
   timeoutMs: 2000,
@@ -39,8 +42,9 @@ const net: NetOptions = {
     if (u.host === 'html.svc.example.com') return { status: 404, headers: { 'content-type': 'text/html' }, body: '<html>not found</html>' }
     if (u.host === 'boom.svc.example.com' && auth.includes('svc_boom')) throw new Error('boom')
     if (u.host === 'boom.svc.example.com') return json(200, { ok: true })
+    if (u.host === 'mcp.svc.example.com' && auth === `Bearer ${RACE_KEY}` && onRace) { const f = onRace; onRace = null; f() }
     if (u.host === 'mcp.svc.example.com') {
-      if (!good.has(auth.replace(/^Bearer /, ''))) return json(401, { error: 'invalid token' }, { 'www-authenticate': 'Bearer' })
+      if (!good.has(auth.replace(/^Bearer /, '')) && auth !== `Bearer ${RACE_KEY}`) return json(401, { error: 'invalid token' }, { 'www-authenticate': 'Bearer' })
       if (body.method === 'initialize') return json(200, { jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } } })
       if (body.method === 'tools/list') return json(200, { jsonrpc: '2.0', id: body.id, result: { tools: [{ name: 'whoami', description: 'who', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] } })
       return { status: 202, headers: {}, body: '' }
@@ -209,5 +213,19 @@ describe('the chat card through a connection\'s life', () => {
       expect(published.some((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === g.turnId)).toBe(false)
       expect(m.content).not.toContain('"connected":true')
     } finally { h.ctx.db.query("UPDATE users SET guest = 0 WHERE id = 'erin'").run() }
+  })
+
+  test('the connection changed in Settings while the new key was tried: nothing is written, the card says it changed', async () => {
+    const made = await create('alice', 'personal', 'Race')
+    const before = getRow(h.ctx.db, made.id)!
+    const t = await send('alice', { name: 'Race', connection: made.id, replaceKey: true })
+    const card = await cardOf(t.turnId)
+    // Settings saves another name meanwhile (a new version of the connection)
+    onRace = () => { h.ctx.db.query('UPDATE integrations SET name = ?, version = version + 1 WHERE id = ?').run('Race 2', made.id) }
+    const r = await h.req('alice', `/api/turns/${t.turnId}/connect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'connect', requestId: card.requestId, sealed: await sealed(RACE_KEY) }) })
+    expect(r.status).toBe(409)
+    expect(getRow(h.ctx.db, made.id)!.secret_enc).toBe(before.secret_enc)
+    await post('alice', t.turnId, { action: 'skip', requestId: card.requestId })
+    await doneOf(t.assistantMessage.id)
   })
 })

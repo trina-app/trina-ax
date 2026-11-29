@@ -711,6 +711,10 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
       const tried = await svc.probeKey(mine, secret)
       if (tried === 'refused') return { state: 'retry', integrationId: mine.id, status: 'connected', lastError: `${reasonText('refused:401', L, undefined, mine.name, true)} ${tr('connectOldKeyKept', L)}` }
       if (tried === 'unclear') return { state: 'retry', integrationId: mine.id, status: 'connected', unchecked: true, lastError: `${tr('connectNewKeyUnchecked', L)} ${tr('connectOldKeyKept', L)}` }
+      // changed in Settings while the key was tried (another address, sign-in or key): the key was checked against what
+      // is no longer there, so nothing is written
+      const now = current(ctx, card, kept, L)
+      if (!now || now.version !== mine.version) { kept.integrationId = null; kept.changed = true; return fail('conflict', tr('connectChanged', L)) }
     }
     if (secret !== undefined) v = await svc.update(viewer, mine.id, patch, L)
     else {
