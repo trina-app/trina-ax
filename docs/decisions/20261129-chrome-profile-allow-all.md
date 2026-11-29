@@ -37,4 +37,4 @@
 - **Tests:** `tests/unit/chrome-profile-all-sites.test.ts`, `tests/unit/remote-mcp-browser.test.ts` ("Allow all sites
   in this profile"), `web/test/unit/chrome-link.test.tsx`, `tests/e2e/chrome-extension.test.ts` (the real extension in
   throwaway Chromium profiles).
-- **Version impact:** minor (a new per-profile setting and card answer, a migration; the extension 0.3.3 → 0.4.0).
+- **Version impact:** minor (a new per-profile setting and card answer, a migration; the extension 0.3.4 → 0.4.0).

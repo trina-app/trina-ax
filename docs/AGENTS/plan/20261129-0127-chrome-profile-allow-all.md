@@ -7,7 +7,7 @@
   server/src/connectors/remote-mcp/browser.ts (MCP apps), server/src/chrome/ (store, routes), shared/src/api (chrome,
   chats, ws), chrome-extension/src/calls.ts + sites.ts, web (site card, Settings › Browser). Why: the owner, about the
   Chrome site card: "이걸 진짜 매번 매번 띄울꺼야???".
-- Version impact: minor (a new per-profile setting, a new card answer, a migration; extension 0.3.x → 0.4.0: it reads
+- Version impact: minor (a new per-profile setting, a new card answer, a migration; extension 0.3.4 → 0.4.0: it reads
   `anySite` for a profile)
 
 ## Goal
