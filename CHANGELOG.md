@@ -5,6 +5,23 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.23.0 — 2026-11-29
+
+- Admin notes: 0.23.0 changes no root file, so a Linux server on 0.22.0 takes it as an app update in the team's update window (or `sudo mycel-ctl update`). Migration 466_b only adds a column ("Allow all sites" for a linked browser profile); the reader level stays 9: going back to 0.22.0 needs no backup.
+
+- Trina no longer says it can't do things that it can. Before, it said it could not change the words in a PDF, add speaker notes or tracked changes to a Word or PowerPoint file, open a .tar.xz archive or a password zip, or work with an app on your computer. Now it does these with the tools it has. When it does refuse to write a Word, Hangul or PDF file as plain text, it uses the right tool for that file instead of handing back a text file.
+- A browser step in your own Chrome now always says which profile it used, also when it stopped at a question card ("Open page · https://example.com · profile 'Work'").
+- Trina AX in Chrome (extension 0.3.4): Stop closes the task's window and Chrome's "started debugging" bar goes, even while Chrome waits on a system prompt; a stopped task never opens a new window, and no debugger stays on a tab of no task.
+- Trina AX in Chrome: the Connect screen no longer says "the browser did not allow access" while Chrome is still asking, and speaks the language your team used last in that profile (else the team page's).
+- Settings › Browser: when a profile you connected from the extension icon still shows under "Not connected yet", one line says why and that Connect there keeps the same connection.
+- The site card for the AI's work in your Chrome has a new answer, **이 프로필에서 모든 사이트 허용** (Allow all sites in this profile). After it the AI no longer asks about sites in that browser profile, in every chat and scheduled task, until you change it. Banking and payment sites still ask, and sign-in and password pages stay blocked.
+- **Settings › Browser** shows **사이트마다 묻기** (Ask for each site) for each browser profile, so you can turn the questions off or on there too.
+- Claude Code, Codex and Claude can now connect your Chrome, Edge or Brave profiles themselves: ask them to use a profile that is not connected yet and they call **connect_browser_profile**. With the Trina AX desktop app open, the profile connects with no click (or one **Add to Chrome** when the extension is missing there). Without the app they give you a link to open in that profile. `list_browser_profiles` now also shows your computer's profiles that are not connected yet.
+- Trina's own AI can connect another of your browser profiles from your chat in the same way.
+- The page `/connect-chrome` opened by hand now shows the two steps: add the extension, then its **Connect**.
+- Writing a new message instead of answering an approval card (send a mail, save, share, delete, post …) now closes that card without doing anything, as in Claude Code. The step under the earlier answer says it was not done, the "?" mark in the chat list goes away, and the AI no longer asks you to cancel old cards. In a shared chat only your own message closes your cards; someone else's message leaves them for you.
+- A mail card with an attached team file shows the file's name and folder on every line, not a "team-file:" code.
+
 ## 0.22.0 — 2026-11-29
 
 - Admin notes: 0.22.0 changes a root file (`scripts/system/packages.sh`: on the Windows (WSL) setup apt's output goes to a log, and a failed package step names that log), so every Linux server takes it through the root update: the update timer installs it in the team's update window, or run `sudo mycel-ctl update`. The system package list is unchanged. There is no new migration and the reader level stays 9: going back to 0.21.0 needs no backup.
