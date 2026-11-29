@@ -7,6 +7,8 @@ import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { BrowserUploads } from '../../server/src/realtime/browser-uploads'
 import { CHROME_WINDOW_PREFIX } from '../../server/src/realtime/call-relay'
 
+/** an address that is not plain (plainBrowserAddress: a fragment over 40 characters): the address card shows it */
+const LONG_FRAGMENT = 'https://docs.example.net/guide#' + 'section-'.repeat(8)
 setDefaultTimeout(30_000)
 const cm = () => 'cm-' + crypto.randomUUID()
 const step = (tool: string, args: Record<string, unknown>) => '@fake ' + JSON.stringify({ tool, args, sayResult: true }).replace(/\//g, '\\u002f')
@@ -500,12 +502,13 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
     const s1 = serve(ea, () => ({})), s2 = serve(eb, () => ({}))
     try {
       const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
-      // an address the person did not type: its card waits, and the call ends having done nothing
-      const r = await h.api('alice', { window: 'win-web-qa283', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: step('navigate', { url: 'https://docs.example.net/guide', profile: 'Home' }), clientMessageId: cm(), attachmentIds: [] } })
+      // an address the person did not type that is not plain (a long fragment: the address card shows it in full; a plain
+      // one goes to the profile's own site card): its card waits, and the call ends having done nothing
+      const r = await h.api('alice', { window: 'win-web-qa283', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: step('navigate', { url: LONG_FRAGMENT, profile: 'Home' }), clientMessageId: cm(), attachmentIds: [] } })
       await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
       const d = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
       const steps = (d.data.message as { steps: { tool?: string; label: string }[] }).steps
-      expect(steps.find((s) => s.tool === 'navigate')?.label).toBe("Open page · https://docs.example.net/guide · profile 'Home'")
+      expect(steps.find((s) => s.tool === 'navigate')?.label).toEndWith(" · profile 'Home'")
       expect([...ea.calls(), ...eb.calls()].filter((c) => c.turnId === r.turnId).length).toBe(0)
     } finally { s1(); s2(); win.close(); ea.ws.close(); eb.ws.close() }
   })
@@ -520,8 +523,9 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
     const stop = serve(e, () => ({}))
     try {
       const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
-      // an address the person did not type (written with /, so the message has no address in it)
-      const r = await h.api('alice', { window: 'win-web-qa282', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: step('navigate', { url: 'https://docs.example.net/guide' }), clientMessageId: cm(), attachmentIds: [] } })
+      // an address the person did not type (written with /, so the message has no address in it), not plain (a long
+      // fragment), so the address card shows it in full
+      const r = await h.api('alice', { window: 'win-web-qa282', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: step('navigate', { url: LONG_FRAGMENT }), clientMessageId: cm(), attachmentIds: [] } })
       const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
       const words = JSON.stringify(card.data.request)
       expect(words).toContain("It opens in your browser profile 'Work'.")

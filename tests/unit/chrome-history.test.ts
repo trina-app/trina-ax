@@ -194,17 +194,18 @@ describe('a search in the person\'s own chat', () => {
     expect(again.frames.find((f) => f.type === 'hello')).toMatchObject({ historyOff: true })
   })
 
-  test('the person says no in the browser: the AI is told not to ask again; a second call in the answer does not reach the browser', async () => {
+  test('the person says no in the browser: the AI is told not to ask again; a second call in the answer opens no window there (it searches only what Chrome already allows)', async () => {
     h.ctx.db.query("DELETE FROM chrome_links WHERE user_id = 'alice'").run()
     const { token } = await link('alice', 'Work')
     const e = await ext(token, ['history'])
-    const stop = serve(e, () => ({ outcome: 'denied' }))
+    // the extension: its window says no; without the window (ask false) Chrome has no permission: needed
+    const stop = serve(e, (f) => ({ outcome: f.ask ? 'denied' : 'needed' }))
     try {
       const t = await turn('win-web-hist04', fakeLines({ tool: 'search_browser_history', args: { query: 'a' } }, { tool: 'search_browser_history', args: { query: 'b' } }))
       const said = await t.done()
       expect(said).toContain('did not allow history search in the profile "Work"')
       expect(said).toContain('Do not ask again now')
-      expect(e.searches().length).toBe(1)
+      expect(e.searches().map((f) => f.ask)).toEqual([true, false])
     } finally { stop() }
   })
 

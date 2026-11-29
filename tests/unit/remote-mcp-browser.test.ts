@@ -147,7 +147,81 @@ describe('search_browser_history (docs/decisions/20261129-browser-history-search
   })
 })
 
+describe('search_browser_history: a no that lifts (Chrome QA A-62)', () => {
+  test('after a no, the next call searches without the window; once the person allowed it (in a chat), it works at once', async () => {
+    wipe('alice')
+    const c = connect('alice', true)
+    const w = await link('alice', 'Hist')
+    const e = await ext(w.token, ['history'])
+    // the browser: no permission until `granted`; the window's answer is no
+    let granted = false
+    const seen: { ask: boolean }[] = []
+    const t = setInterval(() => {
+      for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        const ask = (f as { ask: boolean }).ask
+        seen.push({ ask })
+        if (granted) e.send({ type: 'history.result', id: f.id, outcome: 'ok', items: [{ title: 'Quote', url: 'https://quote.example.com/', lastVisitTime: Date.now() - 60_000, visitCount: 1 }] })
+        else e.send({ type: 'history.result', id: f.id, outcome: ask ? 'denied' : 'needed' })
+      }
+    }, 20)
+    try {
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'quote' }))).toContain('did not allow history search')
+      // asked again soon: no window (ask false), and still the plain no
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'quote' }))).toContain('a moment ago')
+      expect(seen.map((x) => x.ask)).toEqual([true, false])
+      // the person allows it in a Trina chat (Chrome has the permission now): the app's next call finds the page
+      granted = true
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'quote' }))).toContain('https://quote.example.com/')
+      // ...and the no is gone: a later search asks normally again
+      granted = false
+      await call(c.token, 'search_browser_history', { query: 'quote' })
+      expect(seen.map((x) => x.ask)).toEqual([true, false, false, true])
+    } finally { clearInterval(t); e.ws.close() }
+  })
+
+  test('a window nobody answered in time is not a no: the app is told to have the person look at the browser, and the next call asks again', async () => {
+    wipe('alice')
+    const c = connect('alice', true)
+    const w = await link('alice', 'Quiet')
+    const e = await ext(w.token, ['history'])
+    const asks: boolean[] = []
+    const t = setInterval(() => {
+      for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        asks.push((f as { ask: boolean }).ask)
+        // an extension since 0.7.1: the window timed out -> needed
+        e.send({ type: 'history.result', id: f.id, outcome: 'needed' })
+      }
+    }, 20)
+    try {
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'x' }))).toContain('did not answer the window')
+      await call(c.token, 'search_browser_history', { query: 'x' })
+      expect(asks).toEqual([true, true])
+    } finally { clearInterval(t); e.ws.close() }
+  })
+})
+
 describe('runs and Stop', () => {
+  test('a run whose window closed (the person quit the browser) does not pause the app; a Stop does (Chrome QA A-74)', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Quit')
+    const e = await ext(w.token)
+    const stop = serve(e)
+    try {
+      const c = connect('alice', true)
+      expect((await call(c.token, 'tabs_context', {})).isError).toBeFalsy()
+      const runId = e.calls()[0]!.run!.id
+      e.send({ type: 'run.stopped', runId, closed: true })
+      await Bun.sleep(150)
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM remote_mcp_browser_pauses WHERE grant_id = ?').get(c.grantId)).toEqual({ n: 0 })
+      expect(textOf(await call(c.token, 'tabs_context', {}))).not.toContain('stopped this app')
+      e.send({ type: 'run.stopped', runId })
+      await Bun.sleep(150)
+      expect(textOf(await call(c.token, 'tabs_context', {}))).toContain('stopped this app\'s browser work')
+    } finally { stop(); e.ws.close() }
+  })
+
   test('B-42/B-43: each session is its own run; a connection has at most RUNS_PER_CONNECTION runs working at once in one profile, and a session between calls holds none', async () => {
     wipe('alice')
     const w = await link('alice', 'Solo')
