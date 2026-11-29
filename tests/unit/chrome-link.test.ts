@@ -691,6 +691,28 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
     expect(pick([p('work', true)])).toMatchObject({ profile: { linkId: 'work' } })
   })
 
+  test('pickProfile: a site kept in a closed profile does not hold back the open one (the 2026-11-29 benchmark)', async () => {
+    const { pickProfile } = await import('../../server/src/chrome/profiles')
+    const p = (linkId: string, online: boolean, sites: string[] = []) => ({ linkId, label: linkId, email: null, online, sites, onlyListed: false })
+    const ready = (x: { online: boolean }) => x.online
+    const pick = (ps: ReturnType<typeof p>[], raw: Record<string, unknown> = { url: 'https://www.americanexpress.com/' }) => pickProfile(ps, null, ready, 'navigate', raw)
+    // an older profile kept the site and is closed now; one other profile is open: that one, no refusal
+    expect(pick([p('old', false, ['americanexpress.com']), p('new', true)])).toMatchObject({ profile: { linkId: 'new' } })
+    // two open profiles and the site in neither: which one (as before)
+    expect(pick([p('old', false, ['americanexpress.com']), p('a', true), p('b', true)])).toMatchObject({ why: 'which one' })
+    // the site in an open profile: that one, also next to other open profiles
+    expect(pick([p('old', false, ['americanexpress.com']), p('a', true, ['americanexpress.com']), p('b', true)])).toMatchObject({ profile: { linkId: 'a' } })
+    // two open profiles both keep it: asked once, never guessed
+    expect(pick([p('a', true, ['americanexpress.com']), p('b', true, ['americanexpress.com'])])).toMatchObject({ why: 'which one' })
+    // the only open profile is limited to its own sites (it could not open this one): the closed one is named
+    expect(pick([p('old', false, ['americanexpress.com']), { ...p('only', true, ['bank.example']), onlyListed: true }])).toMatchObject({ why: 'pinned offline' })
+    expect(pick([p('old', false, ['americanexpress.com']), { ...p('only', true, ['bank.example']), onlyListed: true }, p('new', true)])).toMatchObject({ profile: { linkId: 'new' } })
+    // no profile open at all: the closed one that keeps it is named
+    expect(pick([p('old', false, ['americanexpress.com']), p('b', false)])).toMatchObject({ why: 'pinned offline' })
+    // a profile named by the call and closed is still never swapped
+    expect(pick([p('old', false, ['americanexpress.com']), p('new', true)], { url: 'https://www.americanexpress.com/', profile: 'old' })).toMatchObject({ why: 'offline' })
+  })
+
   test('Settings › Browser has no "Use my Chrome" switch any more (PUT /api/chrome/target is gone)', async () => {
     const r = await h.req('alice', '/api/chrome/target', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: 'chrome' }) })
     expect(r.status).toBe(404)

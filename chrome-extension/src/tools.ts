@@ -14,6 +14,7 @@ import { markScripted } from './guard'
 import { checkUrl, normalizeUrl, originOf, type SiteRules } from './sites'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
+import { forgetTab, pageOutline, rememberRead } from './outline'
 import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
@@ -235,6 +236,7 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall, withPage = true): P
         // the tab the person was on when they asked from the side panel stays theirs
         if (isPersonTab(ctx.run, id)) return err('Not closed: this is the tab the user is on (they asked from the side panel). Close only tabs this task opened.')
         await chrome.tabs.remove(id)
+        forgetTab(outlineKey(ctx), id)
         return ok(`Closed tab ${aiTabId(id)}.`)
       }
       case 'preview_start': {
@@ -370,24 +372,30 @@ async function history(ctx: CallCtx, st: TabState, dir: 'back' | 'forward', with
 
 /** how much of the page's outline an action's result carries (read_page gives the rest) */
 export const PAGE_AFTER_CHARS = 16_000
+/** how much of the page an action reads to compare it with the last outline (outline.ts): the whole page, mostly */
+const PAGE_READ_CHARS = 400_000
 
 /**
  * What the page shows after a call that opened or changed it, so the AI checks the result without another call: the
- * outline read_page gives (hidden parts left out), up to PAGE_AFTER_CHARS. Playwright MCP's actions end with the page
+ * outline read_page gives (hidden parts left out), up to PAGE_AFTER_CHARS, or on the same document as the last
+ * outline this session got for the tab only what changed (outline.ts). Playwright MCP's actions end with the page
  * snapshot the same way (github.com/microsoft/playwright-mcp, Apache-2.0: the idea, not its code). '' for a page
  * the person did not allow, a blank tab or a page that cannot be read now (the call itself still worked).
  */
 async function pageAfter(ctx: CallCtx, st: TabState, url: string): Promise<string> {
   if (ctx.cancelled || !st.attached || !allowed(url, ctx.rules)) return ''
   try {
-    const r = await page(st, `tree(${JSON.stringify({ filter: 'all', depth: 30, maxChars: PAGE_AFTER_CHARS })})`)
+    const r = await page(st, `tree(${JSON.stringify({ filter: 'all', depth: 30, maxChars: PAGE_READ_CHARS })})`)
     // the page went on to another address while it was read: nothing of it (that one may not be allowed)
     if (!r?.text || (await tabInfo(st.tabId)).url !== url) return ''
-    return `\n\nThe page now (outline as read_page gives it; refs work for computer / form_input):\n${r.text}`
+    return pageOutline(outlineKey(ctx), st.tabId, r, PAGE_AFTER_CHARS)
   } catch {
     return ''
   }
 }
+
+/** whose outlines outline.ts compares: one chat turn or MCP session (its turn) of one run */
+const outlineKey = (ctx: CallCtx) => `${ctx.run.id}|${ctx.turnId}`
 
 /** A call that may change the page (a click, keys, a form value, a scroll): the tools that only read or photograph
  * the page, and wait (it waits itself), leave it as it is. */
@@ -577,6 +585,8 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
       const i = call.input
       const r = await page(st, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000, hidden: i.include_hidden === true })})`)
       if (r?.error) throw new ToolError(r.error)
+      // the whole page as an action's outline reads it, not cut: the next change list is against what the AI read here
+      if (r?.text && i.filter !== 'interactive' && !i.ref_id && !i.include_hidden && (i.depth ?? 30) === 30) rememberRead(outlineKey(ctx), st.tabId, r)
       return ok(`${pageUrl} — ${await title()}\n${r?.text || '(no elements)'}`)
     }
     case 'find': {
