@@ -236,6 +236,18 @@ async function entranceAt(exec: TurnExec, url: string): Promise<{ found: Entranc
   return { found: await checkEntrance(url, integrationsOf(rt.ctx).net) }
 }
 
+/** A connection or an admin's template at this address that this person already has or may use (the checks after it
+ * decide: already connected, a reconnect, a template card, a team one to fix): no need to ask the service first. */
+function priorAt(db: Database, userId: string, scope: 'personal' | 'team', url: string): { kind: 'mcp' | 'http'; auth: Row['auth'] } | null {
+  let address: string
+  try { address = normUrl(url) } catch { return null }
+  const row = connectRows(db, userId, scope).rows.find((r) => sameAddress(r.url, address))
+  if (row) return { kind: row.kind, auth: row.auth }
+  const t = (db.query('SELECT id FROM integration_templates ORDER BY name, id').all() as { id: string }[])
+    .map((r) => getTemplate(db, r.id)).find((x) => x && sameAddress(x.url, address) && templateCovers(db, x.id, userId))
+  return t ? { kind: t.kind, auth: t.auth } : null
+}
+
 /** A key page the card may link: https on the service's own site (the same registrable domain as its address), no user
  * name, no query, nothing long and random-looking (the host is shown in bold on the card). */
 export function keyPageFor(page: string | undefined, serviceUrl: string): string | null {
@@ -244,7 +256,9 @@ export function keyPageFor(page: string | undefined, serviceUrl: string): string
   try { u = new URL(page) } catch { return null }
   if (u.protocol !== 'https:' || u.username || u.password || u.search || u.port) return null
   const site = siteOf(u.href)
-  if (!site || site !== siteOf(serviceUrl) || opaqueParts(`${u.hostname}${decodeURI(u.pathname)}`).length) return null
+  let path: string
+  try { path = decodeURI(u.pathname) } catch { return null }
+  if (!site || site !== siteOf(serviceUrl) || opaqueParts(`${u.hostname}${path}`).length) return null
   return `${u.origin}${u.pathname}`
 }
 
@@ -355,25 +369,32 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     let kind = listed ? CATALOG_KIND : a.data.kind
     const url = listed ? listed.url : a.data.url
     let auth = listed ? CATALOG_AUTH : a.data.auth
-    // an unlisted MCP address whose kind or sign-in the AI did not know (or guessed as a sign-in): the service is asked
-    // first, so the card offers what it really takes (no dead-end sign-in button) or there is no card at all
-    if (!listed && url && kind !== 'http' && (!kind || !auth || auth === 'oauth')) {
-      if (spec.clientKind === 'schedule') return { content: json({ skipped: true, reason: 'a scheduled run: nobody is there to finish a card. Say in the result that the person can ask you to connect it in a chat.' }), summary: `${CONNECT_TOOL} -> skipped (scheduled run)` }
-      const asked = await entranceAt(exec, url)
-      if ('refused' in asked) return early(asked.refused, 'not checked')
-      const found = asked.found
-      if (found === 'none') return early(noEntrance(url, { any: exec.browser, app: !!exec.appWindow, chrome: exec.chromeProfiles.some((p) => !p.app && p.online) }), 'no AI entrance')
-      kind = 'mcp'
-      auth = found === 'open' ? 'none' : found === 'sign_in' ? 'oauth' : auth === 'header' ? 'header' : 'bearer'
-    }
-    const missing = [!kind && 'kind', !url && 'url', !auth && 'auth'].filter(Boolean)
-    if (missing.length) return early(`Invalid input: a service needs ${missing.join(', ')}. Find them in the service's documentation (its MCP endpoint or API base, and how it signs in).`, 'invalid input')
     const scope = a.data.scope ?? 'personal'
     // who can do it instead, by name, and where (docs/DECISIONS.md "Refusals say why, who and what next"). First, so a
-    // member never learns anything about the team's connections from a team request.
+    // member never learns anything about the team's connections from a team request (nor is anything asked first).
     if (scope === 'team' && !isAdmin(viewer.role)) {
       return early(`Only an admin can add a team connection, and this person is not one. ${refusal({ done: 'No card was shown.', why: { kind: 'permission', what: 'team connections are added by admins', grant: ['an admin'], how: SCREEN.adminMcp(L) }, next: 'offer a personal connection instead (scope personal), or tell them an admin can add it for the team' })}`, 'team needs an admin')
     }
+    // an unlisted MCP address whose kind or sign-in the AI did not know (or guessed as a sign-in): the service is asked
+    // first, so the card offers what it really takes (no dead-end sign-in button) or there is no card at all. Not when a
+    // connection or a template at that address is already there: its own kind and sign-in, and the checks below decide
+    if (!listed && url && kind !== 'http' && (!kind || !auth || auth === 'oauth')) {
+      const prior = priorAt(db, viewer.id, scope, url)
+      if (prior) { kind = prior.kind; auth = prior.auth }
+      else {
+        if (spec.clientKind === 'schedule') return { content: json({ skipped: true, reason: 'a scheduled run: nobody is there to finish a card. Say in the result that the person can ask you to connect it in a chat.' }), summary: `${CONNECT_TOOL} -> skipped (scheduled run)` }
+        if (scope === 'personal' && !getTeamSettings(db).personalIntegrations) return early(`This team does not allow personal connections now (an admin turned them off). ${isAdmin(viewer.role) ? 'This person is an admin and can add it for the team instead (scope team).' : refusal({ done: 'No card was shown.', why: { kind: 'permission', what: 'personal connections are off for the team', grant: ['an admin'], how: `in ${SCREEN.adminSettings(L)}` }, next: 'tell the person to ask an admin, or to ask for a team connection' })}`, 'personal connections off')
+        const asked = await entranceAt(exec, url)
+        if ('refused' in asked) return early(asked.refused, 'not checked')
+        const found = asked.found
+        if (found === 'unreachable') return early(`${url} did not answer just now (no answer, or its name did not resolve), so it was not checked and no card was shown. This says nothing about whether it can be connected: tell the person in one sentence and offer to try again in a moment; never say it cannot be connected.`, 'not reachable now')
+        if (found === 'none') return early(noEntrance(url, { any: exec.browser, app: !!exec.appWindow, chrome: exec.chromeProfiles.some((p) => !p.app && p.online) }), 'no AI entrance')
+        kind = 'mcp'
+        auth = found === 'open' ? 'none' : found === 'sign_in' ? 'oauth' : auth === 'header' ? 'header' : 'bearer'
+      }
+    }
+    const missing = [!kind && 'kind', !url && 'url', !auth && 'auth'].filter(Boolean)
+    if (missing.length) return early(`Invalid input: a service needs ${missing.join(', ')}. Find them in the service's documentation (its MCP endpoint or API base, and how it signs in).`, 'invalid input')
     // the same field checks as a connection added in Settings (https only, no user name or password, the header's name)
     const input = IntegrationInput.safeParse({ kind, name: listed ? listed.name : posing ?? a.data.name, url, auth, authHeader: auth === 'header' ? a.data.authHeader ?? null : null, notes: kind === 'http' ? a.data.notes ?? null : null, writePolicy: 'ask' })
     if (!input.success) return early(zodText(input.error), 'invalid input')

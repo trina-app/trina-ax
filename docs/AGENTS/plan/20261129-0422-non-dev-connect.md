@@ -487,3 +487,10 @@ Sign-ins typed by Trina: 0 in every flow (the mock's sign-in log has only the ha
 friction: one site card per page Trina opens in Chrome (the profile's existing site rule; "Allow all sites in this
 profile" removes them). Seen, not fixed here (out of scope or prompt wording): "개인 토큰" in replies, an unrequested
 memory write, one contradictory sentence after connecting.
+
+**Independent review of 2f528d532 (approve with fixes), done:** one answer per site for the rest of the chat in the
+address check and the Chrome site card (url-gate ①f, the 16-minute friction); a 401/403 with a JSON body and a 200
+JSON-RPC error read as an entrance, no answer now as "try again"; an existing connection or template at the address skips
+the question to the service; a malformed key page address is dropped; the AI calls a key just a key. Not changed: a bare
+typed site name counts as typed everywhere, not only in the connect flow (limiting it there needs the flow in the gate,
+more than a few lines). Not in this PR's path: the unasked memory write and one contradictory sentence after connecting.

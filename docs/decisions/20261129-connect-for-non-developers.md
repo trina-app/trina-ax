@@ -28,8 +28,17 @@
   - **Plain words.** A refused key of a key connection: "키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요." No status
     code in the refused and scope words, no "MCP" in "no AI entrance" words. The key field reads "{name} 키". The card
     has no "MCP 서버 / API" line. A refused key stays in the field.
-  - **A typed site name.** "ai.jdrtour.com" typed without https:// counts as the typed address `https://<host>/`, its
-    first page only (a real domain, not a file name or an e-mail); its links follow the link budget.
+  - **A typed site name.** "ai.jdrtour.com" typed without https:// counts as the typed address `https://<host>/` (a
+    real domain, not a file name or an e-mail).
+  - **One answer per site, for the rest of the chat (url-gate ①f, like Claude in Chrome).** A site the person typed, or
+    allowed on an address card or a Chrome site card, covers its plain addresses and subdomains in that chat, in both
+    the address check and the person's browser. Never an echo, an address with a long random-looking part or a long
+    name before the site; not in a shared or confidential chat.
+  - **When the address is not enough.** No AI entrance at the address: the AI looks in the person's browser on the site
+    they named (sign-in asked only when a sign-in page shows, read and navigate only, about 6 pages, never typing into
+    sign-in fields, never passing a key on), else asks in plain words. An address that does not answer now is "try
+    again", never "cannot be connected". A connection or template already at the address is used as it is, with no
+    question to the service first.
   - **Small.** "연결 끊어줘": the AI links the connection's page in Settings (no disconnect tool). The AI names a state
     with the words Settings shows. The add form says "로그인" and "AI 연결 주소(MCP)".
 - **Why general:** MCP's own handshake and auth hint at the address the AI gave; the sign-in discovery the app already

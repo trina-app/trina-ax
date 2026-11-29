@@ -17,9 +17,9 @@ import { credentialsOf } from '../../server/src/credentials/store'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { checkEntrance } from '../../server/src/integrations/connections/entrance'
 import { keyPageFor, noEntrance } from '../../server/src/chat/connect-service'
-import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
+import { NetError, type NetOptions, type NetRequest } from '../../server/src/integrations/connections/net'
 import { reasonText, TEXT } from '../../server/src/integrations/connections/text'
-import { typedHosts } from '../../server/src/tools/url-gate'
+import { chatSites, gateUrl, typedHosts, type TurnPerson } from '../../server/src/tools/url-gate'
 import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
 import { CONNECT_RULE } from '../../server/src/chat/prompt'
 
@@ -55,6 +55,9 @@ const net: NetOptions = {
     if (u.host === 'open.example.com' && u.pathname === '/mcp') return rpc({ protocolVersion: '2025-06-18', capabilities: {} })
     if (u.host === 'wall.example.com') return { status: 401, headers: { 'content-type': 'text/html' }, body: '<form>login</form>' }
     if (u.host === 'site.example.com') return html(200)
+    if (u.host === 'jsonwall.example.com') return json(401, { error: 'missing token' })
+    if (u.host === 'rpcerr.example.com') return json(200, { jsonrpc: '2.0', id: body.id, error: { code: -32001, message: 'auth required' } })
+    if (u.host === 'slow.example.com') throw new NetError('timeout')
     return null
   },
 }
@@ -70,7 +73,13 @@ describe('the one address, asked before the card (entrance.ts)', () => {
     expect(await checkEntrance('https://site.example.com/api/mcp', net)).toBe('none')
     expect(await checkEntrance('https://aipm.example.com/', net)).toBe('none')
     expect(await checkEntrance('https://aipm.example.com/mcp', net)).toBe('none')
-    expect(await checkEntrance('https://nowhere.example.com/mcp', net)).toBe('none')
+    expect(await checkEntrance('https://nowhere.example.com/mcp', net)).toBe('unreachable')
+    // a 401 with a JSON answer and no header, or a JSON-RPC error with 200: an entrance that wants a key
+    expect(await checkEntrance('https://jsonwall.example.com/mcp', net)).toBe('key')
+    expect(await checkEntrance('https://rpcerr.example.com/mcp', net)).toBe('key')
+    // no answer now (a timeout, a name that does not resolve): unreachable, never "no entrance"
+    expect(await checkEntrance('https://slow.example.com/mcp', net)).toBe('unreachable')
+    tried.splice(tried.indexOf('jsonwall.example.com/mcp'))
     // never a guessed path: each check is one POST to exactly the address given
     expect(tried).toEqual(['aipm.example.com/api/mcp', 'signin.example.com/mcp', 'open.example.com/mcp', 'wall.example.com/', 'site.example.com/api/mcp', 'aipm.example.com/', 'aipm.example.com/mcp', 'nowhere.example.com/mcp'])
   })
@@ -79,7 +88,7 @@ describe('the one address, asked before the card (entrance.ts)', () => {
     const svc = 'https://aipm.example.com/api/mcp'
     expect(keyPageFor('https://aipm.example.com/settings/cli', svc)).toBe('https://aipm.example.com/settings/cli')
     expect(keyPageFor('https://app.example.com/account/keys', svc)).toBe('https://app.example.com/account/keys')
-    for (const bad of ['https://evil.test/settings/cli', 'http://aipm.example.com/settings/cli', 'https://aipm.example.com/k?next=x', 'https://u:p@aipm.example.com/k', 'https://aipm.example.com/k/a1B2c3D4e5F6g7H8i9J0kLmN', 'not a url', undefined]) {
+    for (const bad of ['https://aipm.example.com/keys%E0%A4%A', 'https://evil.test/settings/cli', 'http://aipm.example.com/settings/cli', 'https://aipm.example.com/k?next=x', 'https://u:p@aipm.example.com/k', 'https://aipm.example.com/k/a1B2c3D4e5F6g7H8i9J0kLmN', 'not a url', undefined]) {
       expect(keyPageFor(bad, svc), String(bad)).toBeNull()
     }
   })
@@ -163,6 +172,60 @@ describe('the chat card', () => {
     expect(h.ctx.db.query("SELECT count(*) AS n FROM integrations WHERE name = 'Site'").get()).toEqual({ n: 0 })
   })
 
+
+  test('an address that does not answer now: "try again", never "cannot be connected"', async () => {
+    const r = await send('slow.example.com', { tool: 'connect_service', args: { name: 'Slow', url: 'https://slow.example.com/mcp' }, sayResult: true })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('did not answer just now')
+    expect(m.content).toContain('never say it cannot be connected')
+  })
+
+  test('an address the person did not type: the address card asks before the service is asked; declined, nothing is sent', async () => {
+    tried.length = 0
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    // the address written with JSON's "\/" so it is not an address the person typed
+    const content = '@fake {"tool":"connect_service","args":{"name":"Open","url":"https:\\/\\/open.example.com\\/mcp"},"sayResult":true}'
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+    const card = await cardOf(r.turnId)
+    expect(card.kind).not.toBe('connect_service')
+    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: card.kind, requestId: card.requestId, answer: 'deny' } as never })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('The service was not asked how it connects')
+    expect(tried).toEqual([])
+  })
+
+  test('a connection already at the address: the service is not asked first, the existing one is said', async () => {
+    const { activeUser } = await import('../../server/src/integrations/connections/store')
+    await integrationsOf(h.ctx).create(activeUser(h.ctx.db, 'alice')!, { kind: 'mcp', name: 'Tixly', url: 'https://aipm.example.com/api/mcp', auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY }, 'personal', 'en')
+    tried.length = 0
+    const r = await send('aipm.example.com', { tool: 'connect_service', args: { name: 'AI PM C', url: 'https://aipm.example.com/api/mcp' }, sayResult: true })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('is already connected to this service')
+    expect(tried).toEqual([])
+    h.ctx.db.query("DELETE FROM integrations WHERE name = 'Tixly'").run()
+  })
+
+  test('one answer per site for the rest of the chat: a typed site\'s pages and subdomains, and a site allowed on a card, ask no second card', async () => {
+    const { uuidv7 } = await import('@mycel/shared')
+    const asked: string[] = []
+    const person = (answer: 'allow' | null): TurnPerson => ({ locale: 'en', async confirm(q) { asked.push(q); return answer === 'allow' }, async choose(q) { asked.push(q); return answer }, turnUrls: () => [], allSitesHere: () => false, sitesForGood: () => false })
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'alice', '우리는 aipm.example.com 써', 'done')").run(uuidv7(), chat.id)
+    const gate = (url: string, p: TurnPerson) => gateUrl(h.ctx.db, chat.id, url, p, { turnId: 't-site', userId: 'alice' })
+    for (const u of ['https://aipm.example.com/settings', 'https://aipm.example.com/settings/integrations', 'https://app.aipm.example.com/ai-tools']) expect(await gate(u, person(null)), u).toBe('seen')
+    expect(asked).toEqual([])
+    // another site: one card; Open there covers that site's other pages for the rest of the chat
+    expect(await gate('https://help.tixly.example/articles/a', person('allow'))).toBe('confirmed')
+    expect(asked).toHaveLength(1)
+    expect(await gate('https://help.tixly.example/articles/b', person(null))).toBe('seen')
+    expect(await gate('https://account.tixly.example/security', person(null))).toBe('seen')
+    expect(asked).toHaveLength(1)
+    expect([...chatSites(h.ctx.db, chat.id, 'alice')].sort()).toEqual(['example.com', 'tixly.example'])
+    // never an address with a long random-looking part, which can carry data
+    asked.length = 0
+    await gate('https://aipm.example.com/x/a1B2c3D4e5F6g7H8i9J0kLmNoP', person(null)).catch(() => null)
+    expect(asked).toHaveLength(1)
+  })
 
   test('a sign-in the AI guessed where the service takes only a key: the card asks for the key; a key page on another site is dropped and said', async () => {
     // (the connection the first card made is removed, so this is a new one)

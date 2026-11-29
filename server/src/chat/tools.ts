@@ -55,7 +55,7 @@ import { fromAsker, othersWordsIn, sameBytesAsEvent } from './shared-actions'
 import type { CardAnswer, TurnExec, WidenOf } from './turn'
 import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchLeftOutNote, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { StoredStep } from './store'
-import { siteToKeep } from '@mycel/shared/web-site'
+import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, teamAllowsProfileAll } from '../chrome/all-sites'
@@ -63,7 +63,7 @@ import { pickProfile as pickChromeProfile } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
-import { allowSiteFromDevice, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
+import { allowChatSite, allowSiteFromDevice, chatSites, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
 import { ToolError } from '../policy/errors'
 import { callKey } from './schedule-cover'
 import { visionText } from '../files/vision-text'
@@ -2019,7 +2019,8 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // again (one Always per person: docs/decisions/20261125-one-site-always-desktop-browser.md): their sites for good,
       // an address the server's card or their own message approved, and office addresses they allowed
       // in the person's Chrome only that profile's own sites count (an Always given in one profile never opens another)
-      const sites = new Set<string>(profile ? [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? [])] : personSites(rt.db, spec.chatId, spec.userId, person))
+      // (and the sites the person allowed on a card in this chat: url-gate ①f, one answer per site)
+      const sites = new Set<string>(profile ? [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? []), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })] : [...personSites(rt.db, spec.chatId, spec.userId, person), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })])
       const officeHosts = new Set<string>()
       const gate = async (href: string): Promise<string | null> => {
         try {
@@ -2212,6 +2213,10 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   }
   // the team's own address or the hosting service: never (the extension blocks them too)
   if (coversTeam(rt.ctx, host)) return `Not opened: ${host} is this team's own address or the hosting service's, which the AI never uses in the user's browser. Use the team's own tools instead.`
+  // a site the person already allowed on a card in this chat (url-gate ①f): no second card for its pages or subdomains,
+  // in this answer or the next
+  const chatSite = siteOfHost(host)
+  if (chatSite && !coversTeam(rt.ctx, chatSite) && chatSites(rt.db, spec.chatId, spec.userId, { typed: false }).has(chatSite)) { sites.add(chatSite); return null }
   const kept = keep ? siteToKeep(host) : null
   const site = kept && !coversTeam(rt.ctx, kept) ? kept : null
   // "이 프로필에서 모든 사이트 허용" on the card (not for a banking or payment site, which it would not cover)
@@ -2233,10 +2238,13 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
     sites.add(site)
     return null
   }
+  // "Allow" holds for the site (its subdomains too) for the rest of this chat, like Claude in Chrome (url-gate ①f)
+  const covered = chatSite && !coversTeam(rt.ctx, chatSite) ? chatSite : host
   const once = exec.chromeOnce.get(profile.linkId) ?? new Set<string>()
-  once.add(host)
+  once.add(covered)
   exec.chromeOnce.set(profile.linkId, once)
-  sites.add(host)
+  allowChatSite(rt.db, spec.chatId, spec.userId, chatSite && covered === chatSite ? chatSite : null)
+  sites.add(covered)
   return null
 }
 
