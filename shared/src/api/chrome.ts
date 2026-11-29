@@ -210,6 +210,19 @@ export type BrowserAskView = z.infer<typeof BrowserAskView>
 /** all: "Allow all sites in this profile" (only on a site ask that offers it: BrowserAskView.allSites) */
 export const BrowserAskDecision = z.enum(['once', 'always', 'all', 'no'])
 
+/** Trina in Chrome's side panel (docs/decisions/20261129-chrome-side-panel.md): the panel of a linked profile signs in
+ * with its link, no sign-in in the profile. A panel session reaches only the panel's endpoints
+ * (server/src/auth/panel-endpoints.ts) and the realtime socket, and ends with its link. */
+export const CHROME_PANEL_SESSION_HOURS = 12
+/** live panel sessions per link (panels in several windows of one profile): past it the oldest ends */
+export const CHROME_PANEL_SESSIONS_MAX = 3
+export const ChromePanelSession = z.object({
+  /** the session's bearer token (REST `Authorization: Bearer`, the realtime socket's bearer subprotocol) */
+  token: z.string().regex(/^[A-Za-z0-9_-]{20,200}$/),
+  expiresAt: z.string(),
+})
+export type ChromePanelSession = z.infer<typeof ChromePanelSession>
+
 export const CHROME = {
   chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink) }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
   chromeUnlink: endpoint({ method: 'DELETE', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Disconnect one of this person\'s Chromes: its token stops working and its connection closes at once. 404: not theirs.' }),
@@ -218,6 +231,7 @@ export const CHROME = {
   chromeRedeem: endpoint({ method: 'POST', path: '/api/chrome/redeem', auth: 'public', owner: 'B', body: ChromeRedeemBody, response: ChromeRedeemed, summary: 'The extension spends a code with its verifier for a link token (only its sha256 is kept): one more browser profile of the person (`previous`: the one this install held is replaced). Past CHROME_LINKS_MAX: 409 links_full, nothing removed. Wrong, used or expired: 410; failures are counted per address.' }),
   browserAsk: endpoint({ method: 'GET', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', response: BrowserAskView, summary: 'A question one of this person\'s own MCP apps needs answered in their browser profile (a site, an address, an office address). Only the person it is for; another person\'s, an answered or an expired one: 404.' }),
   browserAskDecide: endpoint({ method: 'POST', path: '/api/chrome/asks/:id', auth: 'user', owner: 'B', body: z.strictObject({ decision: BrowserAskDecision }), response: empty, status: 204, summary: 'Answer it: once (this app, 10 minutes), always (kept for that profile, as the site card\'s Always) or no. 404 as for GET.' }),
+  chromePanelSession: endpoint({ method: 'POST', path: '/api/chrome/panel-session', auth: 'public', owner: 'B', response: ChromePanelSession, summary: 'The side panel of a linked browser profile signs in with its link (Authorization: Bearer <link token>; no sign-in in the profile): a session of the person for CHROME_PANEL_SESSION_HOURS that reaches only the panel\'s endpoints (chats, messages, cards, attachments) and the realtime socket, is not listed among their devices and ends with the link. A guest, an unknown or ended link: 401. At most CHROME_PANEL_SESSIONS_MAX per link (the oldest ends). Audited.' }),
   chromeUpload: endpoint({ method: 'GET', path: '/api/chrome/uploads/:ticket', auth: 'public', owner: 'B', response: stream(false), summary: 'One file of a file_upload call for the person\'s linked Chrome (Authorization: Bearer <link token>; single use, the person\'s own ticket; every failure is 404).' }),
 } as const
 

@@ -186,6 +186,10 @@
                     "title": {
                       "type": "string",
                       "maxLength": 80
+                    },
+                    "here": {
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [

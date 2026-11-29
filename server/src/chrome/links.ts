@@ -14,6 +14,7 @@ import { CHROME_WINDOW_PREFIX, isChromeWindow, type WindowTransport } from '../r
 import { linkByToken, touchLink, updateLink } from './store'
 import { audit } from '../admin/audit'
 import { teamHosts } from './team-hosts'
+import { endPanelSessions } from './panel'
 
 export const PING_INTERVAL_MS = 20_000
 /** last_seen_at is written at most this often per link */
@@ -92,7 +93,7 @@ export class ChromeLinks implements WindowTransport {
   private stillLinked(s: LinkSocket): boolean {
     let ok = false
     try { ok = !!this.ctx.db.query('SELECT 1 FROM chrome_links WHERE id = ? AND user_id = ?').get(s.linkId, s.userId) } catch { ok = false }
-    if (!ok) this.close(s, ChromeWsClose.revoked, 'link ended')
+    if (!ok) { this.close(s, ChromeWsClose.revoked, 'link ended'); endPanelSessions(this.ctx, s.linkId) }
     return ok
   }
 
@@ -105,6 +106,8 @@ export class ChromeLinks implements WindowTransport {
   drop(linkId: string) {
     const s = this.byLink.get(linkId)
     if (s) this.close(s, ChromeWsClose.revoked, 'link ended')
+    // its side panel's sessions and their sockets too (chrome/panel.ts)
+    endPanelSessions(this.ctx, linkId)
   }
 
   /** A run's work ended (frame run.end): `close` an MCP session ended, so the extension closes its window; else a chat
@@ -253,6 +256,7 @@ export class ChromeLinks implements WindowTransport {
         case 'unlink': {
           try { this.unlinkHook(me.userId, me.linkId) } catch (e) { this.ctx.log.warn('chrome unlink failed', { err: e }) }
           this.close(me, ChromeWsClose.revoked, 'unlinked')
+          endPanelSessions(this.ctx, me.linkId)
           return
         }
         case 'history.result':

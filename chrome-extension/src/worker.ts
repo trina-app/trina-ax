@@ -11,6 +11,8 @@ import { browserLabel } from './ids'
 import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
+import { PANEL_COMMAND, panelMessage } from './panel-worker'
+import { installPanelPorts } from './panel-targets'
 
 export interface PopupStatus {
   linked: boolean
@@ -41,6 +43,13 @@ export interface PopupStatus {
 installTabListeners()
 installPairingListeners(linked)
 installRunListeners()
+installPanelPorts()
+// the shortcut opens the side panel of the window it was pressed in (a user gesture, as Chrome requires)
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== PANEL_COMMAND) return
+  // at once (an await first would lose the gesture)
+  if (tab?.windowId !== undefined) void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {})
+})
 setUserStopHandler(stopAllRuns)
 setRunClosedHandler((runId) => stopRun(runId, WINDOW_CLOSED))
 setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
@@ -84,6 +93,11 @@ async function status(asking = false): Promise<PopupStatus> {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // only the extension's own pages (the popup) talk to the worker: it has no content scripts and no external pages
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) return false
+  // the side panel's own requests (panel-worker.ts): answered without touching the popup's state
+  if (typeof msg?.type === 'string' && msg.type.startsWith('panel.')) {
+    void panelMessage(msg).then((r) => reply(r ?? null), () => reply(null))
+    return true
+  }
   void (async () => {
     switch (msg?.type) {
       case 'pair': {

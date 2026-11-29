@@ -17,8 +17,8 @@ const ROOT = join(HERE, '..')
 const DIST = join(HERE, 'dist')
 // What the zip is built from, besides the code the entry points import (chrome-extension/inputs.ts fingerprints the same
 // lists, repository-relative)
-export const ENTRYPOINTS = ['chrome-extension/src/worker.ts', 'chrome-extension/src/popup.ts', 'chrome-extension/src/pair.ts', 'chrome-extension/src/history-page.ts'] as const
-export const PAGES = ['popup.html', 'popup.css', 'pair.html', 'history.html'] as const
+export const ENTRYPOINTS = ['chrome-extension/src/worker.ts', 'chrome-extension/src/popup.ts', 'chrome-extension/src/pair.ts', 'chrome-extension/src/panel.ts', 'chrome-extension/src/history-page.ts'] as const
+export const PAGES = ['popup.html', 'popup.css', 'pair.html', 'panel.html', 'panel.css', 'history.html'] as const
 export const ICON_SIZES = [16, 32, 48, 128] as const
 export const ICONS_DIR = 'editions/trina/branding/chrome'
 export const PAGE_SCRIPT_FILE = 'desktop/src/main/pane/page-script.js'
@@ -50,7 +50,11 @@ export function manifest(version: string, o: { dev?: boolean } = {}) {
     // "Communicate with cooperating native applications" at install
     // identity: no install warning; identity.email (optional, "Know your email address") is asked only at Connect, so
     // the profile is named after its Google account (chrome.identity.getProfileUserInfo)
-    permissions: ['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity'],
+    // sidePanel: the chat with the team's AI next to the page (panel.html; docs/decisions/20261129-chrome-side-panel.md),
+    // no install warning. The toolbar icon opens it while the profile is linked (state.ts), the popup while it is not
+    permissions: ['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity', 'sidePanel'],
+    side_panel: { default_path: 'panel.html' },
+    commands: { 'open-panel': { suggested_key: { default: 'Alt+Shift+T', mac: 'Alt+Shift+T' }, description: '__MSG_panelCommand__' } },
     // history + sessions (optional, no install warning: Chrome 158 getPermissionWarningsByManifest): asked the first time
     // the person has the AI search their history (history.html, then Chrome's "Read and change your browsing history on
     // all your signed-in devices"); sessions (recently closed tabs) adds no line of its own

@@ -181,6 +181,8 @@ async function refresh() {
 
 async function start() {
   document.documentElement.lang = uiLanguage()
+  // shown inside the side panel (its ⋯, or its Connect screen): as wide as the panel
+  if (new URLSearchParams(location.search).get('in') === 'panel') document.body.classList.add('in-panel')
   // activeTab: the address of the page in front, given for this click only
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
   activeOrigin = tab?.url ? origin(tab.url) : null

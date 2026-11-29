@@ -248,6 +248,8 @@ export interface TurnSpec extends QueueTiming {
   userMessageId: string
   windowId: string | null
   clientKind: string | null
+  /** sent from a linked browser profile's side panel (its panel session's link, chrome/panel.ts) */
+  panelLink?: string | null
   engine: EngineId
   model: string | null
   /** the depth chosen for this turn (Effort; null or absent = not chosen: no flag) */
@@ -501,6 +503,9 @@ export class TurnExec {
   chromeProfiles: ChromeProfile[] = []
   /** the profile this run used last (a call without `profile` goes there) */
   chromeCurrent: string | null = null
+  /** the turn was sent from this linked profile's side panel (chrome/panel.ts): its calls there work on the person's own
+   * tab in that window (BrowserCall.run.here), and it is the profile a call goes to first */
+  chromePanel: string | null = null
   /** public sites the person allowed once in this answer on the Chrome site card, per profile (chat/tools.ts) */
   readonly chromeOnce = new Map<string, Set<string>>()
   /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
@@ -1030,7 +1035,9 @@ export class TurnExec {
     // only the person's own links (another member's turn never reaches them). In the desktop app the app's own browser
     // is one more profile ('app'): the AI picks per call, nothing global decides
     const chromeWanted = !this.restricted && !isGuestUser(rt.db, spec.userId)
-      && (spec.clientKind === 'schedule' || (!!spec.windowId && (spec.clientKind === 'web' || spec.clientKind === 'desktop')
+      // sent from the person's own linked profile's side panel (its session is that link's: chrome/panel.ts), also while
+      // the panel's socket is reconnecting
+      && (spec.clientKind === 'schedule' || !!spec.panelLink || (!!spec.windowId && (spec.clientKind === 'web' || spec.clientKind === 'desktop')
         // a live window of the person's own (an app's or a script's token posting a message has none): security review
         && rt.hub.isWindowOpen(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
@@ -1043,7 +1050,12 @@ export class TurnExec {
     const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || this.desktop)
     if (viaProfiles && this.desktop) this.chromeProfiles.push({ linkId: APP_PROFILE_ID, label: APP_PROFILE_ID, email: null, online: true, sites: [], onlyListed: false, app: true })
     this.appWindow = this.desktop ? spec.windowId! : null
-    this.browserWindow = this.appWindow ?? (viaProfiles ? online[0]!.windowId : null)
+    // sent from a profile's side panel (its window's session is that link's panel session, chrome/panel.ts): that
+    // profile first, on the tab the person is on (docs/decisions/20261129-chrome-side-panel.md)
+    const panelLink = chromeWanted ? spec.panelLink ?? null : null
+    const panelOnline = panelLink ? online.find((o) => o.linkId === panelLink) : undefined
+    if (panelOnline && viaProfiles) { this.chromePanel = panelLink; this.chromeCurrent = panelLink }
+    this.browserWindow = this.appWindow ?? (viaProfiles ? (panelOnline ?? online[0]!).windowId : null)
     this.browserVia = viaProfiles ? 'chrome' : this.desktop ? 'app' : null
     this.browser = !!this.browserWindow
     // file_upload where any of this turn's browsers runs it (an older desktop app's own browser refuses it per call)
@@ -1402,7 +1414,7 @@ export class TurnExec {
       user: this.principal!, groupNames: rt.groupNames(this.principal!), locale: spec.locale, timeZone: rt.timeZone, personTimeZone: spec.timeZone,
       // a shared chat: only the asker's memories kept in this very chat (their words are in its transcript), never their
       // private ones; a guest's none (docs/decisions/20261125-auto-memory-shared-chats.md; prompt.ts promptMemories)
-      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
+      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)

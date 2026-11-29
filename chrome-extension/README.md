@@ -75,13 +75,24 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   payment pages and with secret-looking query values removed (`src/history-filter.ts`, unit-tested). Settings ›
   Browser's switch off (`history.access`, `historyOff` in hello) drops the permission. Design:
   [docs/decisions/20261129-browser-history-search.md](../docs/decisions/20261129-browser-history-search.md).
+- **Side panel.** While the profile is linked the toolbar icon (and Alt+Shift+T) opens Chrome's side panel
+  (`panel.html`): a chat with the team's AI as that person, the same chats as the app. The worker signs it in with the
+  link token (`POST /api/chrome/panel-session`: a 12-hour session that reaches only the chat endpoints and ends with
+  the link; the token never leaves the worker), and the panel uses the team's chat API and `/api/ws` with it. "This
+  page" attaches the tab's title, address (no query) and selected text as a file; Screenshot attaches a PNG. A turn
+  sent from the panel works on the tab the person is on (`run.here`: that tab joins the task's group in their own
+  window; no script runs in it; the window is never closed). The screen talks to an engine interface
+  (`panel-engine.ts`; the Trina engine is `panel-trina.ts`). Design:
+  [docs/decisions/20261129-chrome-side-panel.md](../docs/decisions/20261129-chrome-side-panel.md).
 - **Language.** The popup and the pair page speak the person's language the server sends in hello (their own, else the
   team's), else the browser's (`src/i18n.ts`; the tables are `src/messages.ts`).
 
 Files: `worker.ts` (entry), `link.ts` (connection), `pairing.ts`, `calls.ts` (dedupe, deadline, stop), `runs.ts`
 (windows and groups per task), `tabs.ts` (debugger, events), `tools.ts` (the tools, ported from the desktop pane),
-`guard.ts`, `sites.ts`, `history.ts` and `history-filter.ts` (history search), `history-page.ts` + `history.html`
-(the window that asks), `popup.*`, `messages.ts` (six languages).
+`guard.ts`, `sites.ts`, `popup.*`, `panel.*` (the side panel), `panel-worker.ts` (its sign-in, the page, a
+screenshot), `panel-targets.ts` (which tab a panel turn uses), `panel-engine.ts` / `panel-trina.ts`, `panel-md.ts`
+(safe Markdown), `history.ts` and `history-filter.ts` (history search), `history-page.ts` + `history.html` (the window
+that asks), `messages.ts` (six languages).
 
 ## Limits
 
