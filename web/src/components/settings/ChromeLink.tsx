@@ -122,6 +122,10 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
   const open = profiles.filter((p) => !linkOfProfile(p, links))
   if (!open.length) return null
   const ready = open.filter((p) => p.installed)
+  // a link made from the extension's own icon has no tie to a folder of this computer (the browser never tells which
+  // profile it was): when one matches no profile here, its profile may be among these, said plainly (released-app QA of
+  // 0.22.0). Connect there renews that same link (one row, its sites kept) under the browser's own name for it.
+  const unmatched = links.some((l) => !profiles.some((p) => linkOfProfile(p, [l])))
   return (
     <div className="mb-6" data-testid="chrome-profiles">
       <div className="flex items-center justify-between gap-3">
@@ -131,6 +135,7 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
         )}
       </div>
       <p className="mt-0.5 mb-2 text-xs text-muted" data-testid="chrome-profiles-hint">{t('settings.chrome.appHint')}</p>
+      {unmatched && <p className="mb-2 text-xs text-muted" data-testid="chrome-profiles-unmatched">{t('settings.chrome.unmatched', { product: PRODUCT.displayName })}</p>}
       <ul className="divide-y divide-line md:rounded-xl md:border md:border-line">
         {open.map((p) => {
           const name = BROWSER_NAMES[p.browser]

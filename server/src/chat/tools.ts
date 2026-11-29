@@ -1937,9 +1937,21 @@ function bTools(exec: TurnExec): Tool[] {
 // An IP literal or a local name needs no lookup and gets the office-network card at once.
 function browserTool(exec: TurnExec, name: BrowserToolName, description: string, inputSchema: Record<string, unknown>): Tool {
   const { rt, spec } = exec
+  /** where the call runs, for its step ("· 'Work' 프로필", "· 앱 브라우저"): `labelled` once the call's end put it on
+   * the step with its one patch; a call that ends sooner (a refusal, a card that waits after the answer: QA of 0.22.0, a
+   * step without its profile) gets it on the way out, so every step in the person's Chrome says where it ran */
+  type At = { ranIn: string; labelled: boolean }
   return {
     name, description, inputSchema,
     async call(rawArgs) {
+      const at: At = { ranIn: '', labelled: false }
+      try { return await run(rawArgs, at) } finally {
+        const said = at.ranIn
+        if (said && !at.labelled) exec.patchToolStep(name, (s) => ({ label: s.label.endsWith(said) ? s.label : `${s.label} · ${said}` }))
+      }
+    },
+  }
+  async function run(rawArgs: unknown, at: At): ReturnType<Tool['call']> {
       let args = (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}) as Record<string, unknown>
       // the person's own browser profiles: the one this call names (`profile`), else the run's last, else the one whose
       // sites hold the address, else the only one open (docs/decisions/20261128-trina-in-chrome.md)
@@ -1958,7 +1970,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           // the desktop app's own browser (the profile "app", docs/decisions/20261128-browser-profiles-every-turn.md):
           // the call runs as in a desktop turn without profiles (its sites, its cards, its Always)
           win = exec.appWindow!
-          ranIn = exec.redact(tr('chromeStepApp', spec.locale))
+          ranIn = at.ranIn = exec.redact(tr('chromeStepApp', spec.locale))
           if (name === 'file_upload' && rt.relay.paneVersion(spec.userId, win) < BROWSER_BRIDGE_VERSION) {
             return { ...text('Not run: the desktop app on this computer is too old to attach files in its own browser. Use one of the user\'s browser profiles for this step, or tell the user to update the desktop app (it updates itself when restarted).', true), summary: `${name} -> not run (app browser too old for file_upload)` }
           }
@@ -1966,7 +1978,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           profile = picked.profile
           win = chromeWindowOf(profile.linkId)
           // the step says which profile it ran in (two profiles of one person look the same otherwise)
-          ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profile.label }))
+          ranIn = at.ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profile.label }))
         }
         // a scheduled run: no script of the AI's own in the person's signed-in pages (nobody watches it)
         if (profile && spec.clientKind === 'schedule' && (name === 'javascript_tool' || (name === 'browser_batch' && Array.isArray(args.actions) && args.actions.some((a) => (a as { name?: unknown })?.name === 'javascript_tool')))) {
@@ -2128,10 +2140,12 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // the files are in the page: the step says how many and where ("파일 2개 첨부함: mail.daum.net · …")
       const attached = files ? attachedStepLabel(r, files, spec.locale) : null
       const inProfile = ranIn ? ` · ${ranIn}` : ''
-      if (shared.length || attached || ranIn) exec.patchToolStep(name, (s) => ({ ...(shared.length ? { images: [...(s.images ?? []), ...shared] } : {}), ...(attached ? { label: exec.redact(attached + inProfile) } : ranIn ? { label: s.label.endsWith(ranIn) ? s.label : `${s.label}${inProfile}` } : {}) }))
+      if (shared.length || attached || ranIn) {
+        exec.patchToolStep(name, (s) => ({ ...(shared.length ? { images: [...(s.images ?? []), ...shared] } : {}), ...(attached ? { label: exec.redact(attached + inProfile) } : ranIn ? { label: s.label.endsWith(ranIn) ? s.label : `${s.label}${inProfile}` } : {}) }))
+        at.labelled = true
+      }
       if (!content.length) content.push({ type: 'text', text: r.ok ? 'OK' : 'Error' })
       return { content, isError: !r.ok, summary: `${name} -> ${r.ok ? 'ok' : 'error: ' + (r.error ?? '').slice(0, 200)}${guardSummary(g)}${allSites ? ' (all websites allowed)' : ''}${files ? ` (${files.length} file${files.length === 1 ? '' : 's'} ${r.ok ? 'attached' : 'offered'}: ${uploadSummary(files)})` : ''}` }
-    },
   }
 }
 

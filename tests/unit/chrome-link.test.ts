@@ -455,6 +455,27 @@ describe('QA 2026-11-28: profile names, Stop, language', () => {
     } finally { stop(); win.close(); e.ws.close() }
   })
 
+  test('a call that ends before it runs (its card waits after the answer) still names its profile on the step (QA 0.22.0)', async () => {
+    unlinkAllOf('alice')
+    const a = await link('alice', 'Work'), b = await link('alice', 'Home')
+    const ea = await ext(a.token), eb = await ext(b.token)
+    await ea.until(() => ea.frames.find((f) => f.type === 'hello'))
+    await eb.until(() => eb.frames.find((f) => f.type === 'hello'))
+    const win = await h.ws('alice', { windowId: 'win-web-qa283' })
+    await win.next('hello')
+    const s1 = serve(ea, () => ({})), s2 = serve(eb, () => ({}))
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      // an address the person did not type: its card waits, and the call ends having done nothing
+      const r = await h.api('alice', { window: 'win-web-qa283', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: step('navigate', { url: 'https://docs.example.net/guide', profile: 'Home' }), clientMessageId: cm(), attachmentIds: [] } })
+      await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
+      const d = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      const steps = (d.data.message as { steps: { tool?: string; label: string }[] }).steps
+      expect(steps.find((s) => s.tool === 'navigate')?.label).toBe("Open page · https://docs.example.net/guide · profile 'Home'")
+      expect([...ea.calls(), ...eb.calls()].filter((c) => c.turnId === r.turnId).length).toBe(0)
+    } finally { s1(); s2(); win.close(); ea.ws.close(); eb.ws.close() }
+  })
+
   test('the address card of a Chrome call names the profile, and its Always says it is kept for that profile (C)', async () => {
     unlinkAllOf('alice')
     const { token } = await link('alice', 'Work')

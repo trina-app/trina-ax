@@ -20,6 +20,17 @@ export interface LinkInfo {
 }
 
 const KEY = 'link'
+/** the person's language as the last team told it: kept after Disconnect, so a Connect screen of this profile speaks it */
+const LOCALE_KEY = 'uiLocale'
+
+export async function rememberLocale(locale: string | undefined): Promise<void> {
+  if (locale) await chrome.storage.local.set({ [LOCALE_KEY]: locale }).catch(() => {})
+}
+
+export async function rememberedLocale(): Promise<string | undefined> {
+  const v = (await chrome.storage.local.get(LOCALE_KEY).catch(() => ({} as Record<string, unknown>)))[LOCALE_KEY]
+  return typeof v === 'string' && v ? v : undefined
+}
 
 export async function loadLink(): Promise<LinkInfo | null> {
   const v = (await chrome.storage.local.get(KEY))[KEY]
