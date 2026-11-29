@@ -48,6 +48,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .dim { color: var(--dim); }
 .error { color: var(--stop); margin: 0; font-size: 13px; }
 .note { color: var(--dim); margin: 0; font-size: 12.5px; }
+.setup { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .banner { margin: 0; padding: 6px 14px; background: var(--field); color: var(--dim); font-size: 13px; border-bottom: 1px solid var(--line); }
 .card { border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); }
 .card-q { font-weight: 600; white-space: pre-wrap; }

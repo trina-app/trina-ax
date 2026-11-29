@@ -86,6 +86,17 @@ function ConnectorConsentForm() {
       if (consentExpired(e)) { setRequest(null); setError(t('connectors.expired')) } else setError(errorText(e, locale, t('error.network')))
     } finally { if (generation === life.current) { writing.current = false; setBusy(false) } }
   }
+  // the browser box: the strongest, unticked at first; when the app asked for it, it comes first (above the files)
+  const browserBox = request && offers(BROWSER_SCOPE) ? <Choice testId="connector-browser" checked={browser} disabled={busy} onChange={setBrowser} title={t('connectors.browserOptIn')} hint={request.browserProfiles === 0 ? `${t('connectors.browser')} ${t('connectors.browserNoProfile')}` : t('connectors.browser')} /> : null
+  const browserFirst = !!request && offers(BROWSER_SCOPE) && request.scopes.includes(BROWSER_SCOPE)
+  const choices = request && request.optional.length > 0 ? <fieldset className="space-y-2 text-sm" data-testid="connector-optional">
+    <legend className="mb-2 text-xs font-medium text-muted">{t('connectors.choose')}</legend>
+    {browserFirst && browserBox}
+    {offers(WRITE_SCOPE) && <Choice testId="connector-write" checked={write} disabled={busy} onChange={setWrite} title={t('connectors.writeOptIn')} hint={t('connectors.write')} />}
+    {offers(ROOMS_SCOPE) && <Choice testId="connector-rooms" checked={rooms} disabled={busy} onChange={(v) => { setRooms(v); if (!v) setRoomsWrite(false) }} title={t('connectors.roomsOptIn')} hint={t('connectors.rooms')} />}
+    {offers(ROOMS_SCOPE) && offers(ROOMS_WRITE_SCOPE) && <Choice testId="connector-rooms-write" checked={rooms && roomsWrite} disabled={busy || !rooms} onChange={setRoomsWrite} title={t('connectors.roomsWriteOptIn')} hint={t('connectors.roomsWrite')} />}
+    {!browserFirst && browserBox}
+  </fieldset> : null
   // its own scroll inside the app shell (which does not scroll), with Allow / Deny kept in view at the bottom: the page
   // is longer than a 1280x720 window or a phone (QA TC-168)
   return <div className="flex h-full flex-col overflow-y-auto [scroll-padding-bottom:6rem]" data-testid="connector-consent-scroll">
@@ -99,6 +110,7 @@ function ConnectorConsentForm() {
         <div><dt className="text-muted">{t('connectors.callback')}</dt><dd className="break-all">{request.redirectOrigin}</dd></div>
         <div><dt className="text-muted">{t('connectors.address')}</dt><dd className="break-all">{request.resource}</dd></div>
       </dl>
+      {browserFirst && choices}
       <div className="space-y-2 text-sm">
         <p className="text-xs font-medium text-muted">{t('connectors.always')}</p>
         <ul className="list-disc space-y-2 pl-5" data-testid="connector-granted">
@@ -106,13 +118,7 @@ function ConnectorConsentForm() {
           <li>{t('connectors.offline')}</li>
         </ul>
       </div>
-      {request.optional.length > 0 && <fieldset className="space-y-2 text-sm" data-testid="connector-optional">
-        <legend className="mb-2 text-xs font-medium text-muted">{t('connectors.choose')}</legend>
-        {offers(WRITE_SCOPE) && <Choice testId="connector-write" checked={write} disabled={busy} onChange={setWrite} title={t('connectors.writeOptIn')} hint={t('connectors.write')} />}
-        {offers(ROOMS_SCOPE) && <Choice testId="connector-rooms" checked={rooms} disabled={busy} onChange={(v) => { setRooms(v); if (!v) setRoomsWrite(false) }} title={t('connectors.roomsOptIn')} hint={t('connectors.rooms')} />}
-        {offers(ROOMS_SCOPE) && offers(ROOMS_WRITE_SCOPE) && <Choice testId="connector-rooms-write" checked={rooms && roomsWrite} disabled={busy || !rooms} onChange={setRoomsWrite} title={t('connectors.roomsWriteOptIn')} hint={t('connectors.roomsWrite')} />}
-        {offers(BROWSER_SCOPE) && <Choice testId="connector-browser" checked={browser} disabled={busy} onChange={setBrowser} title={t('connectors.browserOptIn')} hint={request.browserProfiles === 0 ? `${t('connectors.browser')} ${t('connectors.browserNoProfile')}` : t('connectors.browser')} />}
-      </fieldset>}
+      {!browserFirst && choices}
       {request.admin && <p className="text-sm" data-testid="connector-admin">{t('connectors.adminIncluded')}</p>}
       <p className="text-sm text-muted">{t('connectors.sessionBound')}</p><p className="text-sm text-muted">{t('connectors.scopeLimit')}</p>
       <div className="sticky bottom-0 z-20 -mx-6 flex gap-3 border-t border-line bg-[var(--sticky-bg)] px-6 py-4" data-testid="connector-actions"><Button variant="primary" busy={busy} disabled={busy} onClick={() => void decide(true)} data-testid="connector-allow">{t('connectors.allow')}</Button><Button disabled={busy} onClick={() => void decide(false)} data-testid="connector-deny">{t('connectors.deny')}</Button></div>

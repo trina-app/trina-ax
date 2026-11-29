@@ -14,6 +14,12 @@ so your mouse, your keyboard and the tab you are reading stay yours.
 
 <br>
 
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="100%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise.">
+
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="100%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1.">
+
+<p align="center"><sub>Same AI, same prompt, same time, tasks we had never seen. <a href="#benchmarks">How we measured, and what to read with care</a></sub></p>
+
 ## Why people use it
 
 Your work lives in the browser: the CRM you are signed in to, the supplier portal, the shared inbox, the
@@ -28,7 +34,7 @@ Trina AX in Chrome does neither. It works **in the Chrome you already have**, si
 
 **Every profile, in one conversation.** Work account in one profile, personal in another, a client's in a third?
 The AI picks the profile for each step, in the same conversation: "check the order in my Work profile, then
-reply from Support". Claude in Chrome works inside the one profile it is installed in.
+reply from Support".
 
 **Many tasks at once, in the background.** Each task gets its own window that never comes to the front.
 We measured it: four tasks at once finished in the same time as one (20.6 s each, against about 82 s one after
@@ -55,12 +61,75 @@ Deny. Always allow holds for that profile, for Trina and every connected app ali
 never opens sign-in or account-security pages. Banking and payment sites need your explicit OK. Connections and
 "always allow" choices are recorded in the team's audit log, and a Stop button ends any task.
 
+## How it compares
+
+Four ways to let an AI use a browser, side by side. Sources were read on 2026-11-30; "?" means the vendor does not say,
+not that it can't. Products change: check the linked pages.
+
+| | **Trina AX in Chrome** | **Aside** | **ego lite** | **Claude in Chrome** |
+|---|---|---|---|---|
+| **Best for** | Teams who want any AI app to work in their own Chrome profiles, with shared approvals | People who want an all-in-one AI browser with its own agent | Developers driving a separate browser from a coding agent, for free | Claude subscribers who want Claude in their own Chrome |
+| ***Where it runs*** | | | | |
+| Your own Chrome, already signed in | ✓ Chrome, Edge, Brave | – its own browser app [A1] | – its own browser app; imports your Chrome setup [E1] | ✓ [C2] |
+| Install | Chrome Web Store (in review) | Download, Mac and Windows [A1] | Download, Mac and Windows [E2] | Chrome Web Store [C3] |
+| The AI can run on a server | ✓ [T1] | Partly: a Linux host can drive Aside on your Mac [A7] | ? | ? |
+| ***Working beside you*** | | | | |
+| Several profiles, picked per step in one task | ✓ [T1] | Partly: one profile per session [A5] | Partly: a profile is set when a space starts [E1] | ? [C2] |
+| Works in the background, mouse and screen untouched | ✓ measured [B] | ✓ vendor says [A4] | ✓ vendor says [E1] | Partly: works in a visible Chrome window [C2] |
+| Several tasks at once | ✓ measured: 4 at once took as long as 1 [B] | ? | ✓ vendor says [E1] | Partly: several tabs in one task [C1] |
+| ***Which AI*** | | | | |
+| From Claude Code | ✓ [T1] | ✓ through `aside mcp` (we used it) [A5] | ✓ [E1] | ✓ `claude --chrome` [C2] |
+| From Codex | ✓ [T1] | ? any MCP app; Codex not named [A5] | ✓ [E1] | ? |
+| Its own chat and side panel | ✓ Trina, plus Claude Code or Codex in the panel (Mac) [T2] | ✓ [A3] | – no own agent [E1] | ✓ [C1] |
+| Finds pages from your browsing history | ✓ after you allow it [T2] | ✓ with memory on [A6] | Partly: memory "coming soon" [E1] | ? |
+| ***Team and cost*** | | | | |
+| Team approvals and audit log | ✓ per-profile site approvals, audit log [T1] | Partly: Enterprise controls who runs agents; credential use is logged [A2] | ? | Partly: admins turn it on or off and set site lists [C1] |
+| Price | Extension free; needs a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
+| AI model | Your team's: Claude Code, Codex or an API key | Your ChatGPT or Claude plan, or an API key [A2] | Any agent you bring [E1] | Claude [C1] |
+| ***Measured*** | | | | |
+| Our 40-task test (same AI for all) | 29/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
+| Vendor's own published number | – | 99%: 297/300 Online-Mind2Web, GPT-5.5 [A4] [A8] | 93.5% on its own benchmark [E1] | None found |
+
+✓ yes · Partly: with a limit · – no · ? the vendor does not say. \* ego lite timed out on 18 of 40 tasks on our Mac.
+Claude in Chrome was not part of this test round: we compared tools an agent drives in separate lanes at the same time,
+and did not run Claude in Chrome alongside them. Vendor numbers come from each vendor's own setup and cannot be compared
+with ours.
+
+**Where the others are better**
+
+- **Aside:** it solved one more task than we did in our test (30 against 29) and publishes the best number on this
+  benchmark. It is a complete AI browser with its own agent, memory, password vault and a Windows app, and it works with
+  the ChatGPT or Claude plan you already pay for. No team server needed.
+- **ego lite:** free, no team server, and it runs many tasks at once in isolated spaces from any coding agent.
+- **Claude in Chrome:** made by Anthropic, already in the Chrome Web Store, nothing else to set up if you have a Claude
+  plan, and built into Claude Code (`claude --chrome`). It adds scheduled tasks and recorded workflows.
+- **Trina AX in Chrome needs a Trina AX team**, its store listing is still in review, Chrome shows its "debugging" bar
+  while it works, and linking profiles from the app is Mac-only for now.
+
+<sub>Sources, read 2026-11-30.
+[A1] [aside.com](https://aside.com) ·
+[A2] [aside.com/pricing](https://aside.com/pricing) ·
+[A3] [docs.aside.com](https://docs.aside.com/) ·
+[A4] [Aside blog, 2026-06-25](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable) ·
+[A5] [Aside developer docs](https://docs.aside.com/help/developers) and `aside mcp --help` ·
+[A6] [Aside memory](https://docs.aside.com/help/memory) ·
+[A7] [Aside devices](https://docs.aside.com/help/devices) ·
+[A8] [at-inc/aside-benchmarks](https://github.com/at-inc/aside-benchmarks) ·
+[E1] [lite.ego.app](https://lite.ego.app) and `ego-browser skill` ·
+[E2] [citrolabs/ego-lite README](https://github.com/citrolabs/ego-lite) ·
+[C1] [Getting started with Claude in Chrome](https://support.claude.com/en/articles/12012173-getting-started-with-claude-in-chrome) ·
+[C2] [Claude Code: Chrome](https://code.claude.com/docs/en/chrome) ·
+[C3] [Chrome Web Store: Claude](https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn) ·
+[T1] [Trina AX MCP: your browser profiles](../docs/site/agents/mcp-connector.md#your-browser-profiles) ·
+[T2] [DEVELOPING.md](DEVELOPING.md) ·
+[B] [our benchmark](../docs/benchmarks/chrome-online-mind2web-20261129/README.md)</sub>
+
 ## Benchmarks
 
 We tested it the way you would want a vendor to: on tasks we had never seen, against the tools people actually compare
 it with, and with the bad results left in.
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/chart.svg" width="100%" alt="On 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15 solved. Median time on the 14 tasks all four solved: Trina 42.9 s, Playwright MCP 51.8 s, Aside 58.7 s, ego lite 257.1 s.">
+The charts at the top, as numbers:
 
 | 40 unseen tasks, 2026-11-29 | Solved | Median time, 14 tasks all solved | Cost (API prices) |
 |---|---|---|---|
@@ -70,10 +139,6 @@ it with, and with the bad results left in.
 | ego lite* | 15/40 | 257.1 s | $2.96 |
 
 **In plain words:** as successful as the best browser tools we tried, and the fastest when they all succeed.
-
-**And now cheaper.** After this run, [PR #810](https://github.com/trina-app/trina-ax/pull/810) made a click on the same
-page return only what changed. On the diagnosis set (40 other tasks, two runs each) Trina's cost fell **30%, from $9.00
-to $6.31**, with success unchanged within run noise. Aside cost $8.52 on that same set.
 
 **How we measured.** 40 tasks from the public benchmark [Online-Mind2Web](https://huggingface.co/datasets/osunlp/Online-Mind2Web),
 29 real websites, easy to hard. All four tools got the same AI (Claude Sonnet in Claude Code), the same prompt, the same
@@ -89,9 +154,8 @@ which nobody had opened. Its fingerprint was written down before the first chang
 **Read with care.**
 - 40 tasks is a small sample: a gap of 1–2 tasks is noise. Aside, Trina and Playwright MCP are on the same level.
 - \* ego lite did not run properly on our Mac (18 of 40 tasks timed out). Treat its row as our setup, not ego's best.
-- Aside reports 99% on its own setup, with its own agent and GPT-5.5. That is a different test; it cannot be compared
+- Aside reports 99% (297/300 Online-Mind2Web tasks) on its own setup, with its own agent and GPT-5.5 ([blog](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable), [benchmark repo](https://github.com/at-inc/aside-benchmarks)). That is a different test; it cannot be compared
   with these numbers.
-- The final set ran before PR #810; the cost drop was measured on the diagnosis set.
 
 Every task, judge's reason, script and result file: [docs/benchmarks/chrome-online-mind2web-20261129](../docs/benchmarks/chrome-online-mind2web-20261129/README.md).
 

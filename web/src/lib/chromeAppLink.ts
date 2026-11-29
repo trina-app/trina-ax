@@ -40,7 +40,7 @@ export function useChromeAppLinking(userId: string | null) {
       if (!fresh) return
       toast({
         level: 'success',
-        text: t('settings.chrome.linkedByApp', { browser: l.browser, label: l.label }),
+        text: t('settings.chrome.linkedByApp', { label: l.label }),
         ms: 12_000,
         action: {
           label: t('common.undo'),

@@ -44,7 +44,10 @@ export const BrowserCall = z.object({
     /** the turn was sent from this profile's side panel (docs/decisions/20261129-chrome-side-panel.md): the run works in
      * the person's own window, on the tab they are on (its tab group there), not in a background window. An older
      * extension ignores it */
-    here: z.literal(true).optional() }).optional(),
+    here: z.literal(true).optional(),
+    /** with `here`: the site of the page the person asked about there counts as allowed for the call (exactly that host,
+     * not its subdomains); not sent for a profile limited to its own sites. An older extension ignores it */
+    pageSite: z.literal(true).optional() }).optional(),
 })
 export type BrowserCall = z.infer<typeof BrowserCall>
 

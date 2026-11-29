@@ -11,6 +11,7 @@ import { live, refreshBadge } from './state'
 import { allRuns, endRun, hereRun, runFor } from './runs'
 import { panelTargetOf } from './panel-targets'
 import { takeNotices } from './tabs'
+import { hardBlock, hostKey, office, sensitive } from './sites'
 import { runTool, type CallCtx, type ToolOut } from './tools'
 
 export const STOPPED = 'The user stopped the AI in Chrome. Do not retry; ask the user what to do.'
@@ -61,21 +62,24 @@ export function cancelCall(callId: string): void {
 
 /** Stop one run: its running calls end, and its calls for the next two minutes are refused with `why`. */
 /** told when the person stops a run (link.ts tells the server about an MCP app's run) */
-let onStopped: ((runId: string) => void) | null = null
-export function setRunStoppedHandler(f: (runId: string) => void) { onStopped = f }
+let onStopped: ((runId: string, closed: boolean) => void) | null = null
+export function setRunStoppedHandler(f: (runId: string, closed: boolean) => void) { onStopped = f }
 
-export function stopRun(runId: string, why = STOPPED): void {
+/** `closed`: the run's window closed (the person closed it, or quit the browser), not a Stop they pressed: an MCP app's
+ * run is not held and its connection does not pause (its next call opens a new window, or hears the profile is closed) */
+export function stopRun(runId: string, why = STOPPED, closed = false): void {
   live.stoppedAt = Date.now()
-  try { onStopped?.(runId) } catch { /* the server learns it from the next result */ }
+  try { onStopped?.(runId, closed) } catch { /* the server learns it from the next result */ }
+  const mcp = runId.startsWith('mcp:')
   const turns = new Set([...running.values()].filter((c) => c.run.id === runId).map((c) => c.turnId))
   const last = lastTurn.get(runId)
   if (last && Date.now() - last.at < LAST_TURN_MS) turns.add(last.turnId)
   // an MCP app's run, or a server that does not stop the chat's answer itself: the whole run waits; else the answers
   // that were running or made the run's last call (the server also stops that answer on run.stopped; the next message
   // is a new answer and works at once)
-  stoppedRuns.set(runId, { until: Date.now() + STOP_HOLD_MS, why, turns: runId.startsWith('mcp:') || !live.link?.runStops ? null : turns })
+  if (!(closed && mcp)) stoppedRuns.set(runId, { until: Date.now() + STOP_HOLD_MS, why, turns: mcp || !live.link?.runStops ? null : turns })
   while (stoppedRuns.size > 200) stoppedRuns.delete(stoppedRuns.keys().next().value!)
-  for (const c of running.values()) if (c.run.id === runId) { stoppedCalls.add(c.callId); cancel(c, why) }
+  for (const c of running.values()) if (c.run.id === runId) { if (!(closed && mcp)) stoppedCalls.add(c.callId); cancel(c, why) }
   // its window and tabs go, and with them Chrome's "debugging" bar (unless another task still holds a tab)
   void endRun(runId).catch(() => {})
 }
@@ -143,7 +147,7 @@ async function runOnce(call: BrowserCall): Promise<BrowserResult> {
     callId: call.callId, turnId: call.turnId, run, abort: new AbortController(), cancelled: false, notes: [], tabs: new Set(),
     // the sites this profile may use (the server's list), and every public site when the person chose "Allow all sites
     // in this profile" (anySite: banking, payment and crypto still need their own Allow; hard blocks always apply)
-    rules: { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}) },
+    rules: { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}), ...(here && call.run.pageSite ? { exact: panelPageSite(here.url) } : {}) },
   }
   running.set(call.callId, ctx)
   live.stoppedAt = 0
@@ -166,6 +170,17 @@ async function runOnce(call: BrowserCall): Promise<BrowserResult> {
     stoppedCalls.delete(call.callId)
     changed()
   }
+}
+
+/** The page the person asked about from this profile's side panel (its address when they sent): that host exactly
+ * needs no site card (they opened it and asked about it; the panel already sent the page with the question). Never an
+ * office address, a banking or payment site (those always ask), a team or hard-blocked page, or another subdomain. */
+export function panelPageSite(url: string | undefined): string[] {
+  if (!url || !/^https?:/i.test(url)) return []
+  let u: URL
+  try { u = new URL(url) } catch { return [] }
+  const host = hostKey(u)
+  return host && !office(host) && !sensitive(host) && !hardBlock(u, live.link?.teamHosts ?? []) ? [host] : []
 }
 
 /** The wire shape, checked against the contract before it goes out. */

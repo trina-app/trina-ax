@@ -15,8 +15,13 @@ describe('the formal register for es and id', () => {
     expect(ADDRESS_RULE.id).toContain('When you answer in Indonesian')
   })
 
+  test('ko: 해요체, never 합니다체 (Chrome QA A-20: "Chrome에서 페이지를 열었습니다")', () => {
+    for (const subagent of [false, true]) expect(answerLanguageLine('ko', subagent)).toContain('use the polite 해요체')
+    expect(ADDRESS_RULE.ko).toContain('never 합니다체')
+  })
+
   test('the other languages get no register line, and LANGUAGE stays the language name only', () => {
-    for (const l of ['en', 'ko', 'ja', 'zh'] as const) {
+    for (const l of ['en', 'ja', 'zh'] as const) {
       expect(answerLanguageLine(l)).not.toContain('address the user')
       expect(ADDRESS_RULE[l]).toBeUndefined()
     }

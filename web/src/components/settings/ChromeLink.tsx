@@ -2,20 +2,21 @@
 // Chrome, Edge or Brave through the <app> extension. On computers only (never a phone: settingsTabs.ts chromeLinkHere).
 // Each browser profile the person linked is one row (a person may link several, one per identity: work mail, personal):
 // its name (the pencil renames it in place), online or when it was last used, and Disconnect (no question: Connect again
-// is one click in that profile). "Sites" under a row opens what the AI may use there without asking, as removable chips,
-// a field to add one, and one switch "Only these sites" (anything else is refused in that profile, never asked). Each row
-// also shows "Ask for each site" (on by default): off is "Allow all sites in this profile" (docs/decisions/
-// 20261129-chrome-profile-allow-all.md), the same choice the site card offers; not shown while "Only these sites" is on.
+// is one click in that profile). Each row has one site choice, "Sites": ask for each site (the default), allow all sites
+// (docs/decisions/20261129-chrome-profile-allow-all.md; not offered, with one line, while the team does not allow it),
+// only listed sites. Under it, unless all sites are allowed, the profile's sites as removable chips and "Add site" (the
+// only ones, or the ones the AI uses without asking). It replaced a "Sites (n)" fold, an "Ask for each site" switch and
+// an "Only these sites" switch that said the same thing three ways (QA 11-29).
 // No link:
 // how to connect; with links, one line on connecting another profile. Inside the desktop app, while one is linked: one
 // line that the AI uses these and the app's own browser, picking one per step (no switch: docs/decisions/
 // 20261128-browser-profiles-every-turn.md). The list is read again every 10 s while the page is
 // visible and when the window gets focus. The extension's own Connect opens /connect-chrome (pages/ConnectChrome.tsx).
-import { ChevronDown, Pencil, X } from 'lucide-react'
+import { Pencil, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { PRODUCT } from '@mycel/shared'
 import { ChromeLinkLabel, ChromeSite, type ChromeLink } from '@mycel/shared/api'
-import { chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/api'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { useLocale, useT } from '../../i18n'
@@ -56,7 +57,7 @@ export interface ChromeLinkViewProps {
   onDisconnect(link: ChromeLink): void
   /** resolves true when the change was kept */
   onPatch(link: ChromeLink, patch: ChromeLinkPatch): Promise<boolean>
-  /** rows whose sites start open (tests, screenshots) */
+  /** rows whose "Add site" field starts open (tests, screenshots) */
   openIds?: string[]
   now?: number
   /** inside a desktop app that links profiles itself: this computer's browser profiles (null while read), else undefined */
@@ -142,12 +143,13 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
       <ul className="divide-y divide-line md:rounded-xl md:border md:border-line">
         {open.map((p) => {
           const name = BROWSER_NAMES[p.browser]
-          const shown = p.name || p.email || name
+          // the name it gets when linked (the same on every way of linking)
+          const shown = chromeProfileLabel(p.name, name, p.email)
           return (
             <li key={profileKey(p)} className="flex items-center gap-3 py-2.5 text-sm md:px-4" data-testid="chrome-profile-row">
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium text-ink" title={shown} data-testid="chrome-profile-name">{shown}</div>
-                <div className="truncate text-xs text-muted">{[name, p.email && p.email !== shown ? p.email : null].filter(Boolean).join(' · ')}</div>
+                <div className="truncate text-xs text-muted">{[name, p.email && !shown.includes(p.email) ? p.email : null].filter(Boolean).join(' · ')}</div>
               </div>
               <Button size="sm" variant="secondary" className="shrink-0" busy={connecting === profileKey(p)} disabled={!!connecting} onClick={() => onConnect(p)} aria-label={`${p.installed ? t('settings.chrome.connect') : t('settings.chrome.install')} ${shown} (${name})`} data-testid="chrome-profile-connect">
                 {p.installed ? t('settings.chrome.connect') : t('settings.chrome.install')}
@@ -160,20 +162,29 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
   )
 }
 
-/** One linked profile: its name (renamed in place), its state, Disconnect, and its sites behind "Sites". */
+/** a profile's site choice: ask for each new site, all sites, only the listed ones */
+export type SiteMode = 'ask' | 'all' | 'listed'
+export const siteModeOf = (l: Pick<ChromeLink, 'onlyListed' | 'allSites' | 'allSitesOffered'>): SiteMode =>
+  l.onlyListed ? 'listed' : l.allSites && l.allSitesOffered !== false ? 'all' : 'ask'
+/** the one change that sets a mode (the server keeps "all" and "listed" apart) */
+export const siteModePatch = (m: SiteMode): ChromeLinkPatch => (m === 'all' ? { allSites: true } : m === 'listed' ? { onlyListed: true } : { allSites: false, onlyListed: false })
+
+/** One linked profile: its name (renamed in place), its state, Disconnect, its one site choice with the sites under it,
+ * and history search. */
 function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { link: ChromeLink; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean> }) {
   const t = useT()
   const locale = useLocale()
-  const [open, setOpen] = useState(startOpen)
+  const [adding, setAdding] = useState(startOpen)
   const [name, setName] = useState<string | null>(null)
   const [site, setSite] = useState('')
   const [siteError, setSiteError] = useState(false)
   const saving = busy === l.id || busy === `unlink:${l.id}`
-  // the profile's account and browser, each once (not when the name says it already)
-  const extras = [l.email && l.email !== l.label ? l.email : null, l.browser && l.browser !== l.label ? l.browser : null].filter((x): x is string => !!x)
-  const sitesId = `chrome-sites-${l.id}`
-  // "Allow all sites in this profile" holds (the team's switches allow it)
-  const allOn = !!l.allSites && l.allSitesOffered !== false
+  // the profile's account and browser, each once (not when the name says it already: "Work (ann@x.com)")
+  const extras = [l.email && !l.label.includes(l.email) ? l.email : null, l.browser && l.browser !== l.label ? l.browser : null].filter((x): x is string => !!x)
+  const mode = siteModeOf(l)
+  // the team does not let people allow all sites in a profile: that choice is not offered (one line says so)
+  const allOffered = l.allSitesOffered !== false
+  const modeId = `chrome-mode-${l.id}`
   const rename = async (e?: FormEvent) => {
     e?.preventDefault()
     if (name === null) return
@@ -188,6 +199,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
     setSiteError(false)
     if (l.sites.includes(s) || (await onPatch(l, { addSite: s }))) setSite('')
   }
+  const hint = mode === 'all' ? t('settings.chrome.askEachOff') : mode === 'listed' ? t('settings.chrome.onlyListedHint') : t('settings.chrome.askEachOn')
   return (
     <li className="py-3 text-sm md:px-4" data-testid="chrome-link-row">
       <div className="flex items-center gap-3">
@@ -223,29 +235,23 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
             {extras.length > 0 && <span className="min-w-0 truncate" title={extras.join(' · ')} data-testid="chrome-link-account">· {extras.join(' · ')}</span>}
           </span>
         </div>
-        <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={open} aria-controls={sitesId} onClick={() => setOpen(!open)} data-testid="chrome-link-sites-toggle">
-          {t('settings.chrome.sites', { n: l.sites.length })}
-          <ChevronDown size={14} aria-hidden className={open ? 'rotate-180 transition' : 'transition'} />
-        </Button>
         <Button size="sm" variant="secondary" className="shrink-0" busy={busy === `unlink:${l.id}`} disabled={!!busy} onClick={() => onDisconnect(l)} aria-label={`${t('settings.chrome.disconnect')} ${l.label}`} data-testid="chrome-link-disconnect">
           {t('settings.chrome.disconnect')}
         </Button>
       </div>
-      {!l.onlyListed && (
-        <div className="mt-2">
-          <SettingRow inline id={`chrome-ask-${l.id}`} title={t('settings.chrome.askEach')} desc={t(allOn ? 'settings.chrome.askEachOff' : 'settings.chrome.askEachOn')}
-            control={<Switch id={`chrome-ask-${l.id}`} external describedBy={`chrome-ask-${l.id}-desc`} checked={!allOn} disabled={saving || (!allOn && l.allSitesOffered === false)} label={t('settings.chrome.askEach')} onChange={(v) => void onPatch(l, { allSites: !v })} testId="chrome-link-ask" />} />
-        </div>
-      )}
-      {/* the AI may search this profile's history (search_browser_history; an older server says nothing) */}
-      {l.history !== undefined && (
-        <div className="mt-2">
-          <SettingRow inline id={`chrome-history-${l.id}`} title={t('settings.chrome.history')} desc={t('settings.chrome.historyDesc')}
-            control={<Switch id={`chrome-history-${l.id}`} external describedBy={`chrome-history-${l.id}-desc`} checked={l.history} disabled={saving} label={t('settings.chrome.history')} onChange={(v) => void onPatch(l, { history: v })} testId="chrome-link-history" />} />
-        </div>
-      )}
-      {open && (
-        <div id={sitesId} className="mt-3 space-y-3 rounded-lg bg-subtle px-3 py-3" data-testid="chrome-link-sites">
+      {/* the one site choice of this profile; the sites under it (what the AI uses without asking, or the only ones) */}
+      <SettingRow id={modeId} title={t('settings.chrome.siteMode')} desc={hint}
+        below={!allOffered && <p className="mt-1 text-meta text-muted" data-testid="chrome-link-all-off">{t('settings.chrome.allOffByTeam')}</p>}
+        control={
+          <select id={modeId} aria-describedby={`${modeId}-desc`} className={`${inputCls} md:w-56`} value={mode} disabled={saving}
+            onChange={(e) => void onPatch(l, siteModePatch(e.target.value as SiteMode))} data-testid="chrome-link-mode">
+            <option value="ask">{t('settings.chrome.askEach')}</option>
+            {(allOffered || mode === 'all') && <option value="all">{t('settings.chrome.modeAll')}</option>}
+            <option value="listed">{t('settings.chrome.modeListed')}</option>
+          </select>
+        } />
+      {mode !== 'all' && (
+        <div className="space-y-2 pb-1" data-testid="chrome-link-sites">
           {l.sites.length ? (
             <ul className="flex flex-wrap gap-1.5" aria-label={t('settings.chrome.sitesLabel', { name: l.label })}>
               {l.sites.map((s) => (
@@ -257,28 +263,39 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
                 </li>
               ))}
             </ul>
+          ) : mode === 'listed' ? (
+            <p className="text-xs text-muted" data-testid="chrome-link-sites-none">{t('settings.chrome.sitesNoneOnly')}</p>
+          ) : null}
+          {adding || mode === 'listed' ? (
+            <form className="flex items-start gap-2" onSubmit={(e) => void add(e)}>
+              <div className="min-w-0 flex-1 md:max-w-80">
+                <input
+                  className={inputCls}
+                  aria-label={t('settings.chrome.addSite')}
+                  aria-invalid={siteError || undefined}
+                  placeholder="example.com"
+                  value={site}
+                  disabled={saving}
+                  autoFocus={adding && mode !== 'listed'}
+                  onChange={(e) => { setSite(e.target.value); setSiteError(false) }}
+                  onKeyDown={(e) => { if (e.key === 'Escape' && !site) { e.preventDefault(); setAdding(false) } }}
+                  data-testid="chrome-link-site-input"
+                />
+                {siteError && <p role="alert" className="mt-1 text-xs text-danger" data-testid="chrome-link-site-error">{t('settings.chrome.badSite')}</p>}
+              </div>
+              <Button type="submit" className="shrink-0" disabled={saving || !site.trim()} data-testid="chrome-link-site-add">{t('settings.chrome.addSite')}</Button>
+            </form>
           ) : (
-            <p className="text-xs text-muted" data-testid="chrome-link-sites-none">{t(l.onlyListed ? 'settings.chrome.sitesNoneOnly' : allOn ? 'settings.chrome.sitesNoneAll' : 'settings.chrome.sitesNone')}</p>
+            <button type="button" className="touch-hit flex items-center gap-1 text-xs font-medium text-accent-text hover:underline" onClick={() => setAdding(true)} data-testid="chrome-link-site-open">
+              <Plus size={12} aria-hidden /> {t('settings.chrome.addSite')}
+            </button>
           )}
-          <form className="flex items-start gap-2" onSubmit={(e) => void add(e)}>
-            <div className="min-w-0 flex-1">
-              <input
-                className={`${inputCls} h-8 py-1`}
-                aria-label={t('settings.chrome.addSite')}
-                aria-invalid={siteError || undefined}
-                placeholder="example.com"
-                value={site}
-                disabled={saving}
-                onChange={(e) => { setSite(e.target.value); setSiteError(false) }}
-                data-testid="chrome-link-site-input"
-              />
-              {siteError && <p role="alert" className="mt-1 text-xs text-danger" data-testid="chrome-link-site-error">{t('settings.chrome.badSite')}</p>}
-            </div>
-            <Button size="sm" type="submit" disabled={saving || !site.trim()} data-testid="chrome-link-site-add">{t('settings.chrome.addSite')}</Button>
-          </form>
-          <SettingRow inline id={`chrome-only-${l.id}`} title={t('settings.chrome.onlyListed')} desc={t('settings.chrome.onlyListedHint')}
-            control={<Switch id={`chrome-only-${l.id}`} external describedBy={`chrome-only-${l.id}-desc`} checked={l.onlyListed} disabled={saving} label={t('settings.chrome.onlyListed')} onChange={(v) => void onPatch(l, { onlyListed: v })} testId="chrome-link-only" />} />
         </div>
+      )}
+      {/* the AI may search this profile's history (search_browser_history; an older server says nothing) */}
+      {l.history !== undefined && (
+        <SettingRow inline id={`chrome-history-${l.id}`} title={t('settings.chrome.history')} desc={t('settings.chrome.historyDesc')}
+          control={<Switch id={`chrome-history-${l.id}`} external describedBy={`chrome-history-${l.id}-desc`} checked={l.history} disabled={saving} label={t('settings.chrome.history')} onChange={(v) => void onPatch(l, { history: v })} testId="chrome-link-history" />} />
       )}
     </li>
   )

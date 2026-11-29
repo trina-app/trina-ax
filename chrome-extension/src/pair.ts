@@ -2,7 +2,8 @@
 // chrome-extension://<id>/pair.html#nonce=<nonce>. It makes a PKCE pair, hands the nonce and the challenge to the app's
 // native helper (Chrome starts it for our extension ids only), gets a one-time code for the team on the app's screen,
 // spends it with the verifier as the in-profile Connect does, tells the app (its notice with Undo) and closes itself.
-// No click. The nonce leaves the address at once; the verifier never leaves this page.
+// No click. The nonce leaves the address at once; the verifier never leaves this page. The same page shows the
+// in-profile Connect's result (`#linked`, `#full`, `#failed`: pairing.ts) with a close button.
 import { CHROME_NATIVE_HOST, ChromeNativeReply, ChromePairNonce } from '../../shared/src/chrome-native'
 import { pkcePair } from './ids'
 import { t, uiLanguage, useLocale } from './i18n'
@@ -34,6 +35,22 @@ async function ask(msg: unknown): Promise<ChromeNativeReply | { type: 'failed'; 
   }
 }
 
+/** "Connected to <team> (<address>)", the profile's name and a close button; or why it did not work */
+async function showResult(r: 'linked' | 'full' | 'failed') {
+  history.replaceState(null, '', location.pathname)
+  const link = r === 'linked' ? await loadLink().catch(() => null) : null
+  if (link) show(t('pairAppDone', [`${link.team.name} (${new URL(link.origin).host})`]), t('linkedBody', [link.label ?? '']))
+  else show(t('pairAppTitle'), r === 'full' ? t('linksFull') : t('pairFailed'), true)
+  const close = document.createElement('button')
+  close.textContent = t('closeTab')
+  close.onclick = async () => {
+    const tab = await chrome.tabs.getCurrent().catch(() => undefined)
+    if (tab?.id !== undefined) void chrome.tabs.remove(tab.id).catch(() => {})
+    else window.close()
+  }
+  app.append(close)
+}
+
 async function closeSoon() {
   const tab = await chrome.tabs.getCurrent().catch(() => undefined)
   setTimeout(() => { if (tab?.id !== undefined) void chrome.tabs.remove(tab.id).catch(() => {}); else window.close() }, 2500)
@@ -44,6 +61,9 @@ async function start() {
   useLocale((await loadLink().catch(() => null))?.locale ?? (await rememberedLocale()))
   document.documentElement.lang = uiLanguage()
   document.title = t('extName')
+  // the in-profile Connect's result (pairing.ts onTabUrl): it stays with a close button
+  const result = location.hash.replace(/^#/, '')
+  if (result === 'linked' || result === 'full' || result === 'failed') return showResult(result)
   const nonce = new URLSearchParams(location.hash.replace(/^#/, '')).get('nonce')
   // out of the address (history, a copied link) before anything else
   history.replaceState(null, '', location.pathname)

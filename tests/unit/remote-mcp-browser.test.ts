@@ -22,7 +22,6 @@ let oauth: RemoteOAuth
 beforeAll(async () => {
   h = await startHarness({ name: 'remote-mcp-browser', askUserTimeoutMs: 5000, relay: { windowGoneMs: 600, sweepMs: 100 } })
   oauth = remoteOAuthOf(h.ctx, { origin: ORIGIN })
-  BROWSER_WAIT.noticeMs = 300
   BROWSER_WAIT.elicitMs = 2000
 })
 afterAll(async () => { await h.close() })
@@ -147,7 +146,82 @@ describe('search_browser_history (docs/decisions/20261129-browser-history-search
   })
 })
 
+describe('search_browser_history: a no that lifts (Chrome QA A-62)', () => {
+  test('after a no, the next call searches without the window; once the person allowed it (in a chat), it works at once', async () => {
+    wipe('alice')
+    const c = connect('alice', true)
+    const w = await link('alice', 'Hist')
+    const e = await ext(w.token, ['history'])
+    // the browser: no permission until `granted`; the window's answer is no
+    let granted = false
+    const seen: { ask: boolean }[] = []
+    const t = setInterval(() => {
+      for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        const ask = (f as { ask: boolean }).ask
+        seen.push({ ask })
+        if (granted) e.send({ type: 'history.result', id: f.id, outcome: 'ok', items: [{ title: 'Quote', url: 'https://quote.example.com/', lastVisitTime: Date.now() - 60_000, visitCount: 1 }] })
+        else e.send({ type: 'history.result', id: f.id, outcome: ask ? 'denied' : 'needed' })
+      }
+    }, 20)
+    try {
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'quote' }))).toContain('did not allow history search')
+      // asked again soon: no window (ask false), and still the plain no
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'quote' }))).toContain('a moment ago')
+      expect(seen.map((x) => x.ask)).toEqual([true, false])
+      // the person allows it in a Trina chat (Chrome has the permission now): the app's next call finds the page
+      granted = true
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'quote' }))).toContain('https://quote.example.com/')
+      // ...and the no is gone: a later search asks normally again
+      granted = false
+      await call(c.token, 'search_browser_history', { query: 'quote' })
+      expect(seen.map((x) => x.ask)).toEqual([true, false, false, true])
+    } finally { clearInterval(t); e.ws.close() }
+  })
+
+  test('a window nobody answered in time is not a no: the app is told to have the person look at the browser; its window waits a short while before it opens again', async () => {
+    wipe('alice')
+    const c = connect('alice', true)
+    const w = await link('alice', 'Quiet')
+    const e = await ext(w.token, ['history'])
+    const asks: boolean[] = []
+    const t = setInterval(() => {
+      for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        asks.push((f as { ask: boolean }).ask)
+        // an extension since 0.7.1: the window timed out -> needed
+        e.send({ type: 'history.result', id: f.id, outcome: 'needed' })
+      }
+    }, 20)
+    try {
+      expect(textOf(await call(c.token, 'search_browser_history', { query: 'x' }))).toContain('did not answer the window')
+      // soon after: no window (the person may be away), but Chrome is still asked quietly
+      await call(c.token, 'search_browser_history', { query: 'x' })
+      expect(asks).toEqual([true, false])
+    } finally { clearInterval(t); e.ws.close() }
+  })
+})
+
 describe('runs and Stop', () => {
+  test('a run whose window closed (the person quit the browser) does not pause the app; a Stop does (Chrome QA A-74)', async () => {
+    wipe('alice')
+    const w = await link('alice', 'Quit')
+    const e = await ext(w.token)
+    const stop = serve(e)
+    try {
+      const c = connect('alice', true)
+      expect((await call(c.token, 'tabs_context', {})).isError).toBeFalsy()
+      const runId = e.calls()[0]!.run!.id
+      e.send({ type: 'run.stopped', runId, closed: true })
+      await Bun.sleep(150)
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM remote_mcp_browser_pauses WHERE grant_id = ?').get(c.grantId)).toEqual({ n: 0 })
+      expect(textOf(await call(c.token, 'tabs_context', {}))).not.toContain('stopped this app')
+      e.send({ type: 'run.stopped', runId })
+      await Bun.sleep(150)
+      expect(textOf(await call(c.token, 'tabs_context', {}))).toContain('stopped this app\'s browser work')
+    } finally { stop(); e.ws.close() }
+  })
+
   test('B-42/B-43: each session is its own run; a connection has at most RUNS_PER_CONNECTION runs working at once in one profile, and a session between calls holds none', async () => {
     wipe('alice')
     const w = await link('alice', 'Solo')
@@ -311,6 +385,37 @@ describe('asks', () => {
       expect(r.isError).toBeFalsy()
       expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_link_sites WHERE link_id = ?').get(w.linkId)).toEqual({ n: 0 })
     } finally { BROWSER_WAIT.noticeMs = before; stop(); e.ws.close() }
+  })
+
+  test('B-46c: without URL elicitation the call answers at once with the link; a once given after it counts for the retry', async () => {
+    expect(BROWSER_WAIT.noticeMs).toBe(0)
+    wipe('alice')
+    const w = await link('alice', 'Later')
+    const e = await ext(w.token)
+    const stop = serve(e, (c) => ((c.sites ?? []).includes('later.example') ? {} : { ok: false, needSite: { host: 'later.example' } }))
+    const rt = h.ctx.services.realtime as unknown as { publish: (u: string, ev: { type: string; data: Record<string, unknown> }) => void }
+    const publish = rt.publish, sent: { user: string; data: Record<string, unknown> }[] = []
+    rt.publish = (u, ev) => { if (ev.type === 'notice') sent.push({ user: u, data: ev.data }); return publish.call(rt, u, ev) }
+    try {
+      const c = connect('alice', true)
+      const t0 = Date.now()
+      const first = await call(c.token, 'navigate', { url: 'https://later.example/' })
+      expect(Date.now() - t0).toBeLessThan(2000)
+      expect(first.isError).toBe(true)
+      expect(textOf(first)).toMatch(/site_needed: .*Give the user this link .*https:\/\/team\.example\/browser-ask\/[0-9a-f]{32} \. When they say they approved it, call this tool again\./)
+      const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(first))![1]!
+      // the notice in the person's open windows: the app's name only (the web says the sentence) and the page
+      expect(sent.find((x) => x.data.code === 'browser_ask')).toEqual({ user: 'alice', data: { level: 'info', code: 'browser_ask', message: 'Claude Code', link: `/browser-ask/${id}` } })
+      // a retry before the answer: the same open question, no second one
+      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(await call(c.token, 'navigate', { url: 'https://later.example/' })))![1]).toBe(id)
+      // ...and no second notice for it (an app that retries does not ring the person's windows each time)
+      expect(sent.filter((x) => x.data.code === 'browser_ask').length).toBe(1)
+      // the person answers on the page after the call ended: the retry goes through, nothing kept for good
+      const ok = await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'once' }) })
+      expect(ok.status).toBe(204)
+      expect((await call(c.token, 'navigate', { url: 'https://later.example/' })).isError).toBeFalsy()
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_link_sites WHERE link_id = ?').get(w.linkId)).toEqual({ n: 0 })
+    } finally { rt.publish = publish; stop(); e.ws.close() }
   })
 
   test('B-55b: an address that is not plain asks with the full address, and a once covers only that address', async () => {

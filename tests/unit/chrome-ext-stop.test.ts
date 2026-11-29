@@ -126,6 +126,23 @@ describe('Stop in the person\'s Chrome', () => {
     calls.stopRun('mcp:grant-1')
     expect((await call('mcp:grant-1')).stopped).toBe(true)
   })
+
+  test('an MCP app\'s run whose window closed (the person quit Chrome): told as closed, not held, no pause (Chrome QA A-74)', async () => {
+    state.live.link = link(true)
+    const told: [string, boolean][] = []
+    calls.setRunStoppedHandler((id, closed) => told.push([id, closed]))
+    try {
+      calls.stopRun('mcp:grant-quit', calls.WINDOW_CLOSED, true)
+      expect(told).toEqual([['mcp:grant-quit', true]])
+      const r = await call('mcp:grant-quit')
+      expect(r.ok).toBe(true)
+      expect(r.stopped).toBeUndefined()
+      // a Stop the person pressed still holds the run and says so
+      calls.stopRun('mcp:grant-quit')
+      expect(told.at(-1)).toEqual(['mcp:grant-quit', false])
+      expect((await call('mcp:grant-quit')).stopped).toBe(true)
+    } finally { calls.setRunStoppedHandler(() => {}) }
+  })
 })
 
 // Released-app QA of 0.22.0: after Stop, Chrome's "started debugging this browser" bar stayed on the task's window, and
