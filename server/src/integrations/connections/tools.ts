@@ -31,7 +31,7 @@ import { askConfirm, carriesAddress, opaqueParts } from '../../tools/url-gate'
 import { parse as parseHost } from 'tldts'
 import { MAX_BODY, type NetResponse } from './net'
 import { CallError, integrationsOf } from './service'
-import { accountKey, bareUrl, isAdmin, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
+import { accountKey, activeUser, bareUrl, isAdmin, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
 import { getTeamSettings } from '../../admin/settings'
 import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
@@ -1901,7 +1901,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
       const guestHere = !!sh?.guestHere()
       const all = integrationsOf(ctx).usable(b.userId)
       /** the asker is an owner or admin now: a team connection that does not work is theirs to fix on a card */
-      const adminHere = isAdmin((ctx.db.query('SELECT role FROM users WHERE id = ?').get(b.userId) as { role: Parameters<typeof isAdmin>[0] } | null)?.role ?? 'member')
+      const adminHere = isAdmin(activeUser(ctx.db, b.userId)?.role ?? 'member')
       /** who added a team connection, so the AI never guesses (a name, never an e-mail) */
       const addedBy = (row: Row) => {
         if (row.scope !== 'team' || !row.created_by || row.google_app) return ''
