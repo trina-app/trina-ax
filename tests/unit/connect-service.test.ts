@@ -337,7 +337,7 @@ describe('the card', () => {
     // removed the way Settings removes one: audited as alice
     expect(h.ctx.db.query("SELECT actor_id, action FROM audit_log WHERE target = ? AND action = 'integration.delete'").get(first.body.integrationId)).toEqual({ actor_id: 'alice', action: 'integration.delete' })
     const m = await doneOf(t.messageId)
-    expect(m.content).toContain('{"skipped":true}')
+    expect(m.content).toContain('{"skipped":true,"lastProblem":"refused:401"}')
     expect(m.content).not.toContain('was added')
   })
 
@@ -888,10 +888,12 @@ describe('a service in the app\'s list (QA TC-135; editions: owner decision 2026
       { name: 'GitLab', url: 'https://gitlab.acme.com/api/v4/mcp' },
     ]
     for (const c of cases) {
-      const t = await start('erin', { ...c, kind: 'mcp', auth: 'oauth' })
+      // (a key, so the card is shown without asking these made-up hosts first: an unlisted sign-in is asked first,
+      // docs/decisions/20261129-connect-for-non-developers.md)
+      const t = await start('erin', { ...c, kind: 'mcp', auth: 'bearer' })
       const card = await cardOf(t.turnId)
       const host = new URL(c.url).host
-      expect(card, c.name).toMatchObject({ name: host, service: { kind: 'mcp', url: c.url, host, auth: 'oauth' } })
+      expect(card, c.name).toMatchObject({ name: host, service: { kind: 'mcp', url: c.url, host, auth: 'bearer' } })
       // the card says whose official address this is not, and which one is (QA TC-135 retest)
       const claimed = c.url === made ? { name: 'Notion', url: 'https://mcp.notion.com/mcp' } : { name: 'GitLab', url: 'https://gitlab.com/api/v4/mcp' }
       expect(card.notOfficial, c.name).toEqual(claimed)
@@ -961,7 +963,7 @@ describe('look-alike names, mixed alphabets and connections saved before the lis
   test('Greek capitals and a mixed-alphabet name that imitates nothing listed: titled by the host', async () => {
     const made = 'https://notion-mcp.example.com/mcp'
     for (const name of ['\u039d\u039f\u03a4\u0399\u039f\u039d', 'Ac\u043ce Tools', 'N\u0585tion']) {
-      const t = await start('erin', { name, kind: 'mcp', url: made, auth: 'oauth' })
+      const t = await start('erin', { name, kind: 'mcp', url: made, auth: 'bearer' })
       const card = await cardOf(t.turnId)
       expect(card, name).toMatchObject({ name: 'notion-mcp.example.com', service: { url: made } })
       await post('erin', t.turnId, { action: 'skip', requestId: card.requestId })

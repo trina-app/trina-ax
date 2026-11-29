@@ -1446,8 +1446,9 @@ export class Integrations {
       // never locks anyone out of signing in
       if (reason === 'oauth_approved_apps_only' || reason === 'oauth_desktop_only' || reason === 'oauth_needs_https') this.db.query(`INSERT INTO integration_oauth_flows (id, integration_id, integration_version, user_id, session_id, state_hash, state, secret_enc, key_version, reason, expires_at, created_at)
         VALUES (?,?,?,?,?,?,'failed',NULL,1,'refused',?,?)`).run(flowId, id, row.version, viewer.id, session, hash(state), iso(this.now()), iso(this.now()))
-      // the desktop sentence names the service, and its code lets the page link the desktop app's download
-      return fail('validation', say(reason as Reason, L, { status: e instanceof NetError ? e.status ?? '?' : '?', name: row.name }), reason === 'oauth_desktop_only' ? { params: { reason } } : undefined)
+      // the desktop sentence names the service, and its code lets the page link the desktop app's download; a service
+      // that offers no sign-in for apps: its code lets the chat card offer 키로 연결하기 (connect-service.ts)
+      return fail('validation', say(reason as Reason, L, { status: e instanceof NetError ? e.status ?? '?' : '?', name: row.name }), reason === 'oauth_desktop_only' || reason === 'oauth_unsupported' || reason === 'oauth_no_registration' ? { params: { reason } } : undefined)
     }
     // no token address remembered yet: this one is, once this sign-in worked (callback)
     const pinOnto = app?.clientSecret && !app.tokenUrl && !app.foundTokenUrl ? { json: app.stored.json, enc: app.stored.enc } : null

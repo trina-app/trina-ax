@@ -118,7 +118,7 @@ describe('the card and the allowance', () => {
     // another site under the same public suffix is not this site
     await expect(gate(chat, 'https://other.co.kr/', no)).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(2)
-    // "open once" allows that address only
+    // "open once" allows that address only (a card never adds a site for the chat: url-gate ①f)
     const chat2 = await chatOf()
     expect(await gate(chat2, 'https://once.example/a', person('allow'))).toBe('confirmed')
     expect(sites(chat2)).toEqual([])

@@ -436,7 +436,8 @@ export const TurnConnectBody = z.discriminatedUnion('action', [
   /** after signing in at the service, or after Google Drive: the server checks it is connected and tells the AI */
   z.object({ action: z.literal('done'), requestId: ConnectRequestId }),
   /** not now: the AI continues without it */
-  z.object({ action: z.literal('skip'), requestId: ConnectRequestId }),
+  /** switchToKey: the service offers no sign-in for apps, and the person pressed 키로 연결하기 (the AI raises a key card) */
+  z.object({ action: z.literal('skip'), requestId: ConnectRequestId, switchToKey: z.literal(true).optional() }),
 ])
 export type TurnConnectBody = z.infer<typeof TurnConnectBody>
 export const TurnConnectResult = z.object({
