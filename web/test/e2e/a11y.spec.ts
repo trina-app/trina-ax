@@ -212,9 +212,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await input.fill('and then the next step')
     await expect(page.getByTestId('send-later')).toBeVisible()
     await input.press('Enter')
+    await expect(page.getByTestId('outbox-item')).toHaveCount(1)
+    await audit(page, 'waiting message')
+    // Stop sends it at once (like Claude Code's Esc)
     await page.getByTestId('stop').click()
-    await expect(page.getByTestId('outbox')).toHaveAttribute('data-paused', 'stopped')
-    await audit(page, 'waiting message (paused)')
+    await expect(page.getByTestId('outbox')).toHaveCount(0)
   })
 }
 

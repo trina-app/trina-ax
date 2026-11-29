@@ -86,7 +86,8 @@ describe('personal connections', () => {
     expect(ok.body).toMatchObject({ slug: 'aipm', status: 'connected', notes: 'GET /tasks lists tasks', tools: [] })
     const wrong = await post('alice', '/api/integrations', { kind: 'http', name: 'AI PM', url: `${fake.base}/api/v1`, auth: 'bearer', secret: 'nope' })
     expect(wrong.body).toMatchObject({ slug: 'aipm2', status: 'needs_auth' })
-    expect(wrong.body.lastError).toContain('HTTP 401')
+    // a key connection's refused key: one plain sentence, no status code (docs/decisions/20261129-connect-for-non-developers.md)
+    expect(wrong.body.lastError).toBe('The key is not right. Check that you copied the whole key.')
     expect((await del('alice', wrong.body.id)).status).toBe(204)
     expect(dbText()).not.toContain(API_KEY)
     expect((await post('alice', '/api/integrations', { kind: 'http', name: 'x', url: `${fake.base}/api/v1`, auth: 'oauth' })).status).toBe(400)
@@ -196,9 +197,11 @@ describe('team connections', () => {
       A.ctx.db.query("UPDATE integrations SET last_error = 'refused:401' WHERE id = ?").run(team.id)
       expect(await lastError('alice')).toBe(TEXT.keyMember.en)
       expect(await lastError('carol')).toBe(TEXT.refused.en.replace('{status}', '401'))
-      // what needs nobody's fix stays as it is
+      // what needs nobody's fix is "not checked yet", never a failure (docs/decisions/20261129-connector-honest-status.md);
+      // nothing for the member to press
       A.ctx.db.query("UPDATE integrations SET last_error = 'timeout' WHERE id = ?").run(team.id)
-      expect(await lastError('alice')).toBe(TEXT.timeout.en)
+      expect(await lastError('alice')).toBe(TEXT.unconfirmedMember.en.replace('{why}', TEXT.timeout.en))
+      expect(await lastError('carol')).toBe(TEXT.unconfirmedMcp.en.replace('{why}', TEXT.timeout.en))
     } finally {
       A.ctx.db.query("UPDATE integrations SET status = 'connected', last_error = NULL WHERE id = ?").run(team.id)
     }

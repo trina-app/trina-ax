@@ -8,12 +8,13 @@ import { MOD_BITS, parseKeyCombo, redactUrl, ToolError } from '../../desktop/src
 import type { PaneContent, PaneResult } from '../../desktop/src/common/browser-result'
 import { cleanUploadName, uploadOrder, type UploadHow } from './upload-names'
 import { cdp } from './cdp'
+import { clickAt, movePointer, typeText, wheel, type Point } from './input-events'
 import { aiTabId, sha256Hex } from './ids'
 import { markScripted } from './guard'
 import { checkUrl, normalizeUrl, originOf, type SiteRules } from './sites'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
-import { attach, hold, intercept, netBusy, release, tabInfo, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
+import { attach, hold, intercept, netBusy, release, replayConsole, tabInfo, tabUrls, waitLoaded, waitReady, type TabState } from './tabs'
 
 declare const __PAGE_SCRIPT__: string
 
@@ -608,6 +609,7 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
     }
     case 'read_console_messages': {
       const i = call.input
+      await replayConsole(st)
       let rows = st.console.filter((m) => m.host === st.host)
       if (i.onlyErrors) rows = rows.filter((m) => m.level === 'error')
       if (i.pattern) rows = rows.filter((m) => m.text.includes(i.pattern!))
@@ -694,12 +696,13 @@ async function point(st: TabState, input: BrowserToolInput['computer']): Promise
 const mouse = (st: TabState, type: string, x: number, y: number, extra: Record<string, unknown> = {}) =>
   cdp(st.target, 'Input.dispatchMouseEvent', { type, x, y, ...extra })
 
+/** where the pointer last was on each tab: the next move starts there, as a hand's would */
+const pointers = new WeakMap<TabState, Point>()
+const wire = (st: TabState) => (method: string, params: Record<string, unknown>) =>
+  method === 'Input.insertText' ? cdp(st.target, 'Input.insertText', params) : method === 'Input.dispatchKeyEvent' ? cdp(st.target, 'Input.dispatchKeyEvent', params) : cdp(st.target, 'Input.dispatchMouseEvent', params)
+
 async function click(st: TabState, p: { x: number; y: number }, button: 'left' | 'right', clickCount: number, modifiers: number) {
-  await mouse(st, 'mouseMoved', p.x, p.y, { modifiers })
-  for (let i = 1; i <= clickCount; i++) {
-    await mouse(st, 'mousePressed', p.x, p.y, { button, clickCount: i, modifiers, buttons: button === 'left' ? 1 : 2 })
-    await mouse(st, 'mouseReleased', p.x, p.y, { button, clickCount: i, modifiers })
-  }
+  pointers.set(st, await clickAt(wire(st), (ms) => sleep(ms), Math.random, pointers.get(st), p, button, clickCount, modifiers))
 }
 
 async function key(st: TabState, combo: string) {
@@ -739,14 +742,14 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
     }
     case 'hover': {
       const p = await point(st, input)
-      await mouse(st, 'mouseMoved', p.x, p.y)
+      pointers.set(st, await movePointer(wire(st), (ms) => sleep(ms), Math.random, pointers.get(st), p))
       return ok(`Hovered at (${Math.round(p.x)}, ${Math.round(p.y)})${p.name ? ` over "${p.name}"` : ''}`)
     }
     case 'type': {
       if (typeof input.text !== 'string') throw new ToolError('type needs text.')
       const secret = await passwordFocused(st)
       if (secret) refusePassword(secret)
-      await cdp(st.target, 'Input.insertText', { text: input.text })
+      await typeText(wire(st), (ms) => sleep(ms, ctx.abort.signal), Math.random, input.text)
       return ok(`Typed ${JSON.stringify(input.text)}`)
     }
     case 'key': {
@@ -775,7 +778,7 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
       const ticks = input.scroll_amount ?? 3
       const dir = input.scroll_direction ?? 'down'
       const px = ticks * 100
-      await mouse(st, 'mouseWheel', c[0], c[1], { deltaX: dir === 'left' ? -px : dir === 'right' ? px : 0, deltaY: dir === 'up' ? -px : dir === 'down' ? px : 0 })
+      await wheel(wire(st), (ms) => sleep(ms, ctx.abort.signal), Math.random, { x: c[0], y: c[1] }, dir === 'left' ? -px : dir === 'right' ? px : 0, dir === 'up' ? -px : dir === 'down' ? px : 0)
       await sleep(100, ctx.abort.signal) // the scroll lands; settle() waits for what it loads
       return ok(`Scrolled ${dir} ${ticks} ticks at (${Math.round(c[0])}, ${Math.round(c[1])})`)
     }

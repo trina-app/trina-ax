@@ -164,7 +164,10 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   const phone = !!mobileApp()
   const flow = actions.signIn.state?.id === i.id ? actions.signIn.state : null
   const checking = actions.checking === i.id
-  const failing = !!i.lastError && i.status !== 'connected' && !i.personalOff
+  // its check got no clear answer (an unexpected HTTP status, a timeout): "not checked yet" in quiet words, never "Error"
+  // (docs/decisions/20261129-connector-honest-status.md); the server's words say how it gets checked
+  const unsure = !!i.unconfirmed && !i.personalOff
+  const failing = !!i.lastError && i.status !== 'connected' && !i.personalOff && !unsure
   // off by the team: not used, so a failed check is not news (QA TC-2930)
   const note = i.personalOff ? null : lastCheckNote(i)
   const short = toolsShortfall(i)
@@ -206,6 +209,8 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   ) : awayFromComputer(i) ? (
     // checked from somewhere other than its computer: where it works, never a red "Error" (that is for a real failure)
     <span className="text-xs text-muted" data-testid="connection-status" data-state="elsewhere">{t(localAppsBridge() ? 'localApps.status.otherComputer' : 'localApps.status.desktopOnly')}</span>
+  ) : unsure ? (
+    <span className="text-xs text-muted" data-testid="connection-status" data-state="unconfirmed">{t('integrations.status.unconfirmed')}</span>
   ) : i.status === 'connected' ? (
     <span className="flex items-center gap-1 text-xs text-ok" data-testid="connection-status" data-state="connected"><Check size={14} aria-hidden />{t('integrations.status.connected')}</span>
   ) : i.status === 'needs_auth' && signInHere ? (
@@ -235,7 +240,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   const canChange = i.writePolicy !== 'deny' && (!i.tools.length || i.tools.some((x) => !x.readOnly && x.enabled !== false))
   const toolsNote = i.kind === 'http' ? null : (
     <>
-      {!i.tools.length && <span className="block">{t(i.status === 'connected' ? (i.toolsTooLarge ? 'integrations.toolsTooLarge' : 'integrations.noTools') : i.status === 'error' ? 'connectors.page.toolsWhenWorks' : 'connectors.toolsAfter')}</span>}
+      {!i.tools.length && <span className="block">{t(i.status === 'connected' ? (i.toolsTooLarge ? 'integrations.toolsTooLarge' : 'integrations.noTools') : i.status === 'error' && !unsure ? 'connectors.page.toolsWhenWorks' : 'connectors.toolsAfter')}</span>}
       {short && <span className="block" data-testid="integration-tools-capped">{t(short, { n: i.tools.length, total: i.toolsTotal! })}</span>}
       {i.tools.length > 0 && (
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -271,7 +276,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             )}
           </>
         )}
-        status={(flow || failing || note || alert || teamOff || i.kind === 'local') ? (
+        status={(flow || failing || unsure || note || alert || teamOff || i.kind === 'local') ? (
           <>
             {i.kind === 'local' && <LocalAppWhere />}
             {teamOff && <Note tone="warn" testId="integration-personal-off">{t('connectors.page.personalOff')}</Note>}
@@ -283,6 +288,13 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
                 <Button size="sm" busy={checking} onClick={() => void actions.refresh(i)} data-testid="integration-error-refresh">{t('integrations.refresh')}</Button>
               </div>
             ) : <Note tone="warn" testId="integration-error">{trouble}</Note>)}
+            {unsure && !flow && i.lastError && (
+              // not a failure: quiet words, and Check again by them for whoever manages it
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <Note testId="integration-unconfirmed">{i.lastError}</Note>
+                {manage && <Button size="sm" busy={checking} onClick={() => void actions.refresh(i)} data-testid="integration-error-refresh">{t('integrations.refresh')}</Button>}
+              </div>
+            )}
             {note && <Note tone="warn" testId="integration-check-failed">{t(note.key, { reason: note.reason, date: note.date ? formatDateTime(note.date, locale) : '' })}</Note>}
             {alert}
           </>

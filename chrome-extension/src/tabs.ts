@@ -163,7 +163,10 @@ async function setUp(st: TabState, tabId: number): Promise<void> {
     await chrome.tabs.update(tabId, { active: true }).catch(() => {})
     await Promise.race([first, new Promise((_, j) => setTimeout(() => j(new ToolError('The tab did not answer. Close it with tabs_close and open the page in a new tab.')), 10_000))])
   }
-  await cdp(st.target, 'Runtime.enable')
+  // the task window is never focused, and Chrome treats a page in a window nobody looks at as hidden (visibilityState
+  // "hidden", document.hasFocus() false, timers and animation frames throttled): bot checks that need the page awake never
+  // finish, and every call takes seconds. The page is told it is focused and visible, as in a person's front window.
+  await cdp(st.target, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
   // bodies stay readable for read_network_requests, within bounds
   await cdp(st.target, 'Network.enable', { maxTotalBufferSize: 32 * 1024 * 1024, maxResourceBufferSize: 4 * 1024 * 1024 })
   const tree = await cdp<{ frameTree: { frame: { id: string; url: string } } }>(st.target, 'Page.getFrameTree')
@@ -177,6 +180,19 @@ async function setUp(st: TabState, tabId: number): Promise<void> {
   // other sites' frames and the page's workers: their requests are guarded and their file pickers taken over too.
   // They wait for the debugger until their guard is on (attachedToTarget below).
   await cdp(st.target, 'Target.setAutoAttach', autoAttachParams(false)).catch(() => {})
+}
+
+/**
+ * The page's console lines, read on demand. The Runtime domain stays off while the AI works: with it on, a page can tell a
+ * debugger is attached (console.debug(error) makes the Runtime client read the error's name and stack). Turning it on
+ * replays what the document logged so far (consoleAPICalled, exceptionThrown); it goes off again at once.
+ */
+export async function replayConsole(st: TabState): Promise<void> {
+  if (!st.attached) return
+  st.console.length = 0
+  await cdp(st.target, 'Runtime.enable').catch(() => {})
+  await new Promise((r) => setTimeout(r, 250))
+  await cdp(st.target, 'Runtime.disable').catch(() => {})
 }
 
 /** A call starts on this tab: no idle detach while it runs, and its page loads are checked (guard.ts). */
@@ -326,6 +342,7 @@ function onEvent(source: chrome.debugger.DebuggerSession, method: string, params
       void (async () => {
         await applyFetch(st, child).catch(() => {})
         if (type === 'iframe') {
+          await cdp(child, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
           await cdp(child, 'Page.enable').catch(() => {})
           if (st.intercepting) await cdp(child, 'Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {})
           await cdp(child, 'Target.setAutoAttach', autoAttachParams(st.scripted)).catch(() => {})

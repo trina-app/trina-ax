@@ -55,7 +55,7 @@ import { fromAsker, othersWordsIn, sameBytesAsEvent } from './shared-actions'
 import type { CardAnswer, TurnExec, WidenOf } from './turn'
 import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchLeftOutNote, SKIP_OWN, wholeTeamPath } from './search-path'
 import type { StoredStep } from './store'
-import { siteToKeep } from '@mycel/shared/web-site'
+import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, teamAllowsProfileAll } from '../chrome/all-sites'
@@ -63,7 +63,7 @@ import { pickProfile as pickChromeProfile } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
-import { allowSiteFromDevice, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
+import { allowChatSite, allowSiteFromDevice, chatSites, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
 import { ToolError } from '../policy/errors'
 import { callKey } from './schedule-cover'
 import { visionText } from '../files/vision-text'
@@ -159,7 +159,7 @@ export const B_TOOL_DESCRIPTIONS = {
   forget: 'Forget one memory by its id (the ids are shown in the memories block of your instructions).',
   ask_user: 'Ask the user a question on a card, only when a clear request cannot just be done with sensible defaults (see the rule on acting first). When more than one thing is unclear (which file, and to whom or where), ask about all of them in this one question (options for the likeliest pairs, and allowText for the rest) rather than guessing the rest. Offer options when you can; allowText also shows a text box on the card. The user can always answer in their own words from the message box instead. In a chat the user watches the card waits as long as they need (minutes or days) and the call returns {"asked": true} at once: end your answer right after it; their answer comes as their next message in this chat (or {"skipped": true} for a skipped question), and you go on from there. Elsewhere (a scheduled run, a question from Slack) it waits for the answer and returns {"answer": ...} with an option value or the user\'s own text (a list of them when multiple), or {"skipped": true} when nobody answers in time.',
   todo_write: 'Keep a to-do list for this answer: the user sees it as a checklist under your answer that updates in place. Use it for work of 3 or more steps, or when the user gives several things to do: write the list before you start, mark an item in_progress just before you work on it (one at a time) and completed as soon as it is done, and add items you find on the way. Each call replaces the whole list. content: the task in the imperative ("Read the March invoices"); activeForm: the same while under way ("Reading the March invoices"). Skip it for a single or quick task, or a plain question.',
-  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, fill in the service\'s official address from its documentation (prefer its MCP endpoint, and oauth when it offers sign-in); the user then pastes their key into the card or signs in there. The key never reaches you: never ask for it in the chat. Returns {"connected": true, "name", "status", "tools"} once it works, or {"skipped": true} when the user does not finish the card; without a card, a text says why (a field to fix, a connection that already exists, or what is not allowed). The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
+  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http; for a key, also the service\'s own key page (keyPage). The user then pastes their key into the card or signs in there. The key never reaches you: never ask for it in the chat. Returns {"connected": true, "name", "status", "tools"} once it works, or {"skipped": true} when the user does not finish the card (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why (a field to fix, a connection that already exists, or what is not allowed). The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
   set_title: 'Name this new chat: a short title in the user\'s language that says what the person wants (2-60 characters). Call it once, early in your answer. Never put keys, tokens, passwords, personal data or quotes of the message in it.',
   skill: 'Load one of the user\'s skills (a saved team or personal workflow) by its name as listed under Team skills in your instructions, and get its full steps. Call it when a request matches a skill, before you follow it; then follow the steps and say which skill you used. A folder skill\'s other files are read with read, relative to the folder the result names.',
   find_skills: 'Search the skills the user can use by words (their names, descriptions and folders), best first, at most 10; with no word in common it lists the skills the user uses most. Use it when no skill in your instructions\' list clearly fits but the request looks like a saved workflow (the list may be cut). Then load the one that fits with skill.',
@@ -2027,7 +2027,8 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // again (one Always per person: docs/decisions/20261125-one-site-always-desktop-browser.md): their sites for good,
       // an address the server's card or their own message approved, and office addresses they allowed
       // in the person's Chrome only that profile's own sites count (an Always given in one profile never opens another)
-      const sites = new Set<string>(profile ? [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? [])] : personSites(rt.db, spec.chatId, spec.userId, person))
+      // (and the sites the person allowed on a card in this chat: url-gate ①f, one answer per site)
+      const sites = new Set<string>(profile ? [...profile.sites, ...(exec.chromeOnce.get(profile.linkId) ?? []), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })] : [...personSites(rt.db, spec.chatId, spec.userId, person), ...chatSites(rt.db, spec.chatId, spec.userId, { typed: false })])
       const officeHosts = new Set<string>()
       const gate = async (href: string): Promise<string | null> => {
         try {
@@ -2221,6 +2222,10 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   }
   // the team's own address or the hosting service: never (the extension blocks them too)
   if (coversTeam(rt.ctx, host)) return `Not opened: ${host} is this team's own address or the hosting service's, which the AI never uses in the user's browser. Use the team's own tools instead.`
+  // a site the person already allowed on a card in this chat (url-gate ①f): no second card for its pages or subdomains,
+  // in this answer or the next
+  const chatSite = siteOfHost(host)
+  if (chatSite && !coversTeam(rt.ctx, chatSite) && chatSites(rt.db, spec.chatId, spec.userId, { typed: false }).has(chatSite)) { sites.add(chatSite); return null }
   const kept = keep ? siteToKeep(host) : null
   const site = kept && !coversTeam(rt.ctx, kept) ? kept : null
   // "이 프로필에서 모든 사이트 허용" on the card (not for a banking or payment site, which it would not cover)
@@ -2242,10 +2247,13 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
     sites.add(site)
     return null
   }
+  // "Allow" holds for the site (its subdomains too) for the rest of this chat, like Claude in Chrome (url-gate ①f)
+  const covered = chatSite && !coversTeam(rt.ctx, chatSite) ? chatSite : host
   const once = exec.chromeOnce.get(profile.linkId) ?? new Set<string>()
-  once.add(host)
+  once.add(covered)
   exec.chromeOnce.set(profile.linkId, once)
-  sites.add(host)
+  allowChatSite(rt.db, spec.chatId, spec.userId, chatSite && covered === chatSite ? chatSite : null)
+  sites.add(covered)
   return null
 }
 

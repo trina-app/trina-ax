@@ -123,7 +123,7 @@ describe('a slow tool', () => {
     })
     expect(stored()).toEqual({ status: 'error', last_error: 'call_idle' })
     // Settings words, and a call that goes through clears it
-    expect((await A.json('/api/admin/integrations', { as: 'carol' })).body.items.find((i: any) => i.id === id).lastError).toBe(TEXT.call_idle.en)
+    expect((await A.json('/api/admin/integrations', { as: 'carol' })).body.items.find((i: any) => i.id === id).lastError).toBe(TEXT.unconfirmedMcp.en.replace('{why}', TEXT.call_idle.en))
     await svc().callTool(row(), 'scrape_as_markdown', {})
     expect(stored()).toEqual({ status: 'connected', last_error: null })
   })
