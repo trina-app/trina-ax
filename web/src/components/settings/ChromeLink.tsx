@@ -336,6 +336,8 @@ export function ChromeLinkSettings() {
   const [now, setNow] = useState(() => Date.now())
   const live = useRef(true)
   const offlineSince = useRef(new Map<string, number>())
+  /** the links the rows show now (holdOnline compares a new read with them) */
+  const shownLinks = useRef<ChromeLink[] | undefined>(undefined)
   const cp = desktop()?.chromeProfiles
   const [profiles, setProfiles] = useState<DesktopBrowserProfile[] | null>(null)
   const [connecting, setConnecting] = useState<string | null>(null)
@@ -347,7 +349,9 @@ export function ChromeLinkSettings() {
       if (!live.current) return
       // a profile whose extension is reloading reads Connected for a few seconds more, not "Not reachable" (QA run 3b)
       const at = Date.now()
-      setData((shown) => ({ ...r, links: holdOnline(shown?.links, r.links, offlineSince.current, at) }))
+      const next = { ...r, links: holdOnline(shownLinks.current, r.links, offlineSince.current, at) }
+      shownLinks.current = next.links
+      setData(next)
       setNow(at)
     } catch (e) {
       // an older server without browser links: no section. Anything else (offline, a restart): what is shown stays, and
