@@ -84,7 +84,7 @@ Claude in Chrome은 설치된 프로필 하나 안에서만 일해요.
 **읽을 때 주의할 점**
 - 과제 40개는 작은 표본이라 1–2개 차이는 잡음이에요. Aside, 트리나, Playwright MCP는 같은 수준이에요.
 - \* ego lite는 우리 맥에서 제대로 돌지 않았어요(40개 중 18개 시간 초과). ego의 실력이 아니라 우리 환경의 결과로 봐 주세요.
-- Aside는 자기 환경(자체 에이전트와 GPT-5.5)에서 99%라고 밝혀요. 시험이 달라서 이 숫자와 비교할 수 없어요.
+- Aside는 자기 환경(자체 에이전트와 GPT-5.5)에서 Online-Mind2Web 300개 중 297개, 99%라고 밝혀요([블로그](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable), [벤치마크 저장소](https://github.com/at-inc/aside-benchmarks)). 시험이 달라서 이 숫자와 비교할 수 없어요.
 - 최종 세트는 PR #810 전에 돌렸고, 비용이 줄어든 건 진단 세트에서 잰 값이에요.
 
 과제별 결과, 채점 이유, 스크립트와 결과 파일: [docs/benchmarks/chrome-online-mind2web-20261129](../docs/benchmarks/chrome-online-mind2web-20261129/README.md) (영어)

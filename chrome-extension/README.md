@@ -89,7 +89,7 @@ which nobody had opened. Its fingerprint was written down before the first chang
 **Read with care.**
 - 40 tasks is a small sample: a gap of 1–2 tasks is noise. Aside, Trina and Playwright MCP are on the same level.
 - \* ego lite did not run properly on our Mac (18 of 40 tasks timed out). Treat its row as our setup, not ego's best.
-- Aside reports 99% on its own setup, with its own agent and GPT-5.5. That is a different test; it cannot be compared
+- Aside reports 99% (297/300 Online-Mind2Web tasks) on its own setup, with its own agent and GPT-5.5 ([blog](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable), [benchmark repo](https://github.com/at-inc/aside-benchmarks)). That is a different test; it cannot be compared
   with these numbers.
 - The final set ran before PR #810; the cost drop was measured on the diagnosis set.
 

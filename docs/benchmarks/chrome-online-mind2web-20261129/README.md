@@ -75,7 +75,7 @@ We have not re-run the final set after #810.
   "better".
 - **ego lite did not run properly on our Mac:** 18 timeouts and 135 tool errors, an hour later than the other lanes.
   Its numbers describe our setup that day, not ego's real performance.
-- **Aside says it reaches 99%** on its own setup (its own agent, with GPT-5.5). That is a different agent, model and judge, so it
+- **Aside says it reaches 99%** (297/300 Online-Mind2Web tasks) on its own setup (its own agent, with GPT-5.5) ([blog](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable), [benchmark repo](https://github.com/at-inc/aside-benchmarks)). That is a different agent, model and judge, so it
   cannot be compared with these numbers. Here every tool got the same model and prompt.
 - All four tools failed the same 10 tasks, mostly site blocks and very strict filters. Sites blocked by a bot check
   (judges' count): Trina 4, Aside 4, ego 4, Playwright 6.
