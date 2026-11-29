@@ -362,13 +362,24 @@ export const CONTINUE_NOTE_START = '[The connect card is finished'
  * (owner decision 2026-11-12, docs/INTEGRATIONS.md "Connecting from a chat"). The service names are what the card
  * showed (connect-service.ts refuses hidden characters); the tool names are the turn's own. The message puts the turn
  * context (with "Connected services" as it is now, tags neutralized as for any resumed turn: buildTurnContext) before it. */
-export function continueAfterConnect(names: string[], added: string[]): string {
-  const quoted = names.map((n) => `"${neutralizeTags(n).replace(/[\r\n]+/g, ' ').slice(0, 120)}"`).join(', ')
+export function continueAfterConnect(names: string[], added: string[], saved: ReadonlySet<string> = new Set()): string {
+  const q = (n: string) => `"${neutralizeTags(n).replace(/[\r\n]+/g, ' ').slice(0, 120)}"`
+  // a key saved whose quick check could not tell (connect-service.ts unconfirmedResult): never "connected" here, the AI
+  // confirms it first with a real call (docs/decisions/20261129-connector-honest-status.md)
+  const unsure = names.filter((n) => saved.has(n))
+  names = names.filter((n) => !saved.has(n))
+  if (!names.length) {
+    return `${CONTINUE_NOTE_START}: the key of ${unsure.map(q).join(', ')} is saved but not confirmed yet, and its calls are reached as "Connected services" in the turn context above says (api_request). ` +
+      'First confirm it with one harmless read call (a who-am-I, profile or small list endpoint), say in one sentence what it showed, then go on with the person\'s request from before the card, in this same answer. ' +
+      'Never say it does not work unless that call is refused with 401 or 403. Do not ask the person to send the question again and do not repeat what you already wrote.]'
+  }
+  const quoted = names.map(q).join(', ')
   const tools = added.length
     ? `these tools are offered to you from here on: ${added.slice(0, 60).join(', ')}${added.length > 60 ? ', …' : ''}`
     : 'its tools are reached as "Connected services" in the turn context above says (find_tools and call_tool, or api_request)'
   return `${CONTINUE_NOTE_START}: ${quoted} ${names.length === 1 ? 'is' : 'are'} connected now, and ${tools}. ` +
     'Go on with the person\'s request from before the card, in this same answer: use the new tools now where the request needs them. ' +
+    (unsure.length ? `The key of ${unsure.map(q).join(', ')} is saved but not confirmed yet: confirm it first with one harmless read call. ` : '') +
     'Do not ask the person to send the question again and do not repeat what you already wrote.]'
 }
 
@@ -724,6 +735,8 @@ export class TurnExec {
   private continueMode: 'step' | 'round' | null = null
   /** the services connected on this answer's cards since the tool set was last built (their names, for the note) */
   private connectedSince: string[] = []
+  /** of those, the ones whose key was saved but not confirmed yet (connect-service.ts unconfirmedResult) */
+  private savedSince = new Set<string>()
   /** what this Claude attempt was started with (the init check, docs/DECISIONS.md "Sub-agents") */
   private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string> } = { webSearch: true, subagents: false }
   /** the folder of the chat's project (loose files saved there get no placement note), null: none */
@@ -1878,7 +1891,7 @@ export class TurnExec {
           continuations++
           turnsLeft -= used
           toolsNow()
-          continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added)}`
+          continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added, this.savedSince)}`
           resume = true
           rt.log.info('answer goes on after a connect', { turn: this.id, tools: added.length, continuations })
           if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
@@ -1913,7 +1926,7 @@ export class TurnExec {
           maxSteps: answerStepCap(rt.maxEngineTurns, { guest: isGuestUser(rt.db, spec.userId), unattended: spec.clientKind === 'schedule' || this.slackChat }),
           beforeRound: () => this.checkBudget(), toolsChanged: () => this.toolsChanged(), activity: () => this.sign(), toolBudget: apiToolBudget,
           images, onImagesRefused: () => setApiVisionTurn(spec.turnId, false) })
-      } finally { this.continueMode = null; this.connectedSince = []; setApiVisionTurn(spec.turnId, false) }
+      } finally { this.continueMode = null; this.connectedSince = []; this.savedSince.clear(); setApiVisionTurn(spec.turnId, false) }
       this.closeThinking()
       const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
       if (err && !this.stopReason) {
@@ -2221,8 +2234,8 @@ export class TurnExec {
   /** connect_service connected a service on its card (chat/connect-service.ts): noted for the engine that runs now;
    * returns how its tools reach the AI (continueMode). Only this answer's own card calls it, and only for its person's
    * connection: nothing is built here (refreshTools builds the person's tool set again, as at the start). */
-  noteConnected(name: string): 'step' | 'round' | null {
-    if (this.continueMode) this.connectedSince.push(name)
+  noteConnected(name: string, saved = false): 'step' | 'round' | null {
+    if (this.continueMode) { this.connectedSince.push(name); if (saved) this.savedSince.add(name) }
     return this.continueMode
   }
 

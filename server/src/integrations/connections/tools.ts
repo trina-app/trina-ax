@@ -31,7 +31,7 @@ import { askConfirm, carriesAddress, opaqueParts } from '../../tools/url-gate'
 import { parse as parseHost } from 'tldts'
 import { MAX_BODY, type NetResponse } from './net'
 import { CallError, integrationsOf } from './service'
-import { accountKey, bareUrl, disabledTools, savedTools, templateCovers, toolsOffered, type Row } from './store'
+import { accountKey, bareUrl, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
 import { getTeamSettings } from '../../admin/settings'
 import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
@@ -1942,7 +1942,14 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
           lines.push(`- ${row.name} (an app on the user's own computer, personal connection): ${notReadyWords(row, localSpecOf(row), SCREEN.connectors(b.shared?.locale ?? 'en', row.name))}`)
           continue
         }
-        if (row.kind === 'http') { http.push(row); lines.push(`- ${row.name} (${who} connection, HTTP API): api_request with connection "${key}"${sharedNote(row)}`); continue }
+        if (row.kind === 'http') {
+          http.push(row)
+          // its quick check got no clear answer (store.ts unconfirmedRow): the AI's first real call confirms it, and the
+          // status follows that call (docs/decisions/20261129-connector-honest-status.md)
+          const unsure = unconfirmedRow(row) ? `; its key is saved but not confirmed yet (the quick check got ${row.last_error}, which says nothing about the key): when you use it, start with one harmless read call (a who-am-I, profile or small list endpoint from its notes or documentation), and never tell the user it does not work unless a real call is refused with 401 or 403` : ''
+          lines.push(`- ${row.name} (${who} connection, HTTP API): api_request with connection "${key}"${unsure}${sharedNote(row)}`)
+          continue
+        }
         const saved = savedTools(ctx.db, row)
         const off = disabledTools(row)
         const entries: TurnEntry[] = []

@@ -30,7 +30,7 @@ import { getTeamSettings } from '../admin/settings'
 import { unsealOrFail } from '../credentials/service'
 import { credentialsOf } from '../credentials/store'
 import { cleanNotes, hiddenText, integrationsOf, MAX_PERSONAL, MAX_PERSONAL_WAITING, MAX_TEAM, normUrl, obviouslyPrivate, oneLine } from '../integrations/connections/service'
-import { activeUser, disabledTools, getRow, isAdmin, mayUse, offByTeam, savedTools, selectRows, templateCovers, view, type Row, type Viewer } from '../integrations/connections/store'
+import { activeUser, disabledTools, getRow, isAdmin, mayUse, offByTeam, savedTools, selectRows, templateCovers, unconfirmedRow, view, type Row, type Viewer } from '../integrations/connections/store'
 import type { Database } from 'bun:sqlite'
 import { say } from '../integrations/connections/text'
 import { codeOnly } from '../integrations/connections/refusal'
@@ -76,6 +76,9 @@ export const ConnectOutcome = z.union([
   // for do not include them, so it is not theirs to use
   z.strictObject({ outcome: z.literal('connected'), drive: z.literal(true), teamOnly: z.literal(true).optional() }),
   z.strictObject({ outcome: z.literal('connected'), googleApp: GoogleAppId, teamOnly: z.literal(true).optional() }),
+  // the key was saved, its quick check got no clear answer (store.ts unconfirmedRow): the card closes as saved and the AI
+  // confirms it with a real call (docs/decisions/20261129-connector-honest-status.md)
+  z.strictObject({ outcome: z.literal('unconfirmed'), integrationId: z.string().min(1) }),
   z.strictObject({ outcome: z.literal('skipped') }),
 ])
 export type ConnectOutcome = z.infer<typeof ConnectOutcome>
@@ -106,7 +109,7 @@ const zodText = (e: z.ZodError) => 'Invalid input: ' + e.issues.map((i) => `${i.
  * v2, shared/src/service-catalog.ts otherUrls): a connection saved at the older one is that service, never a second */
 export const sameAddress = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '') || sameListedService(a, b)
 /** a connection's state for the AI, as words and the stored reason code (never the service's own words) */
-const stateOf = (r: Row) => { const why = r.last_error ? ` (${codeOnly(r.last_error)})` : ''; return r.status === 'connected' ? 'connected' : r.status === 'needs_auth' ? `needs a sign-in or a new key${why}` : `not working${why}` }
+const stateOf = (r: Row) => { const why = r.last_error ? ` (${codeOnly(r.last_error)})` : ''; return r.status === 'connected' ? 'connected' : r.status === 'needs_auth' ? `needs a sign-in or a new key${why}` : unconfirmedRow(r) ? `saved, not confirmed yet: its quick check got no clear answer${why}, which says nothing about the key` : `not working${why}` }
 const accessFor = (a: 'me' | 'everyone', me: string): IntegrationAccess => a === 'everyone' ? { everyone: true, groups: [], users: [] } : { everyone: false, groups: [], users: [me] }
 
 /** what happens next after a service was connected on the card, for the AI (TurnExec.noteConnected: owner decision
@@ -122,6 +125,18 @@ function connectedResult(exec: TurnExec, out: { name: string; status: string; to
   exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectConnected', exec.spec.locale), ...(label ? relabel(st.label, label) : {}) }))
   const next = drive ? null : CONNECTED_NEXT[exec.noteConnected(out.name) ?? 'next']
   return { content: json({ connected: true, ...out, ...(next ? { next } : {}) }), summary: `${CONNECT_TOOL} -> connected` }
+}
+/** The tool result when the card saved the key but its quick check got no clear answer (store.ts unconfirmedRow): never
+ * "not connected". An HTTP API: the AI confirms it now with one harmless read call, whose answer sets the status
+ * (service.ts apiRequest). An MCP server: its tools are not known yet, so the AI says it is saved and not checked yet. */
+function unconfirmedResult(exec: TurnExec, row: Row, label: string): ToolOut {
+  exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectUnconfirmed', exec.spec.locale), ...relabel(st.label, label) }))
+  const http = row.kind === 'http'
+  const next = http ? CONNECTED_NEXT[exec.noteConnected(row.name, true) ?? 'next'] : undefined
+  const verify = http
+    ? `The key is saved. The quick check of the base address got ${codeOnly(row.last_error ?? '')}, which says nothing about whether the key works. Confirm it yourself before anything else: one harmless read call with api_request (a who-am-I, profile, account or small list endpoint from the service's documentation or the notes), then tell the person in one sentence what it showed. A 2xx means it works; only a 401 or 403 that refuses the key means it does not. Never say it does not work before that call.`
+    : `The key is saved, but the service did not answer the check clearly (${codeOnly(row.last_error ?? '')}), so its tools are not known yet. Tell the person in one sentence that it is saved and not checked yet, and that ${SCREEN.connectors(exec.spec.locale, row.name)} › Check again checks it again. Never say the key is wrong.`
+  return { content: json({ saved: true, connected: false, name: row.name, status: stateOf(row), verify, ...(next ? { next } : {}) }), summary: `${CONNECT_TOOL} -> saved, not confirmed yet` }
 }
 /** the card's Connect for the team made a team connection that the person who made it is not among the users of */
 const teamOnlyNote = (name: string, L: Locale) => `${name} is connected for the team, but this person is not among the people who may use it, so its tools are not theirs. Say so in one sentence: they can add themselves in ${SCREEN.adminMcp(L)} › ${name} (who may use it), or connect their own in ${SCREEN.connectors(L, name)}.`
@@ -222,16 +237,19 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   }
   // the person approves what the card shows, and the name and notes reach the AI in later chats: no character they
   // cannot see or that turns the text around (hiddenText)
-  for (const [field, v] of [['name', a.data.name], ['notes', a.data.notes], ['why', a.data.why]] as const) {
+  for (const [field, v] of [['name', a.data.name], ['notes', a.data.notes], ['why', a.data.why], ['keyName', a.data.keyName], ['keyHelp', a.data.keyHelp]] as const) {
     if (v && hiddenText(v)) return early(`No card: the ${field} contains invisible or direction-changing characters (zero-width, bidi, tag or private-use characters, or variation selectors). The ${field} must be plain, visible text: call connect_service again without them.`, 'hidden text')
   }
   // the fields are shown on the card and saved with the connection: a key in one of them would end up there. The
   // address gets the stricter check (a known key prefix, a key-named query value): MCP addresses often carry a
   // generated instance id, which is no key.
-  for (const [field, v] of [['name', a.data.name], ['url', a.data.url], ['authHeader', a.data.authHeader], ['notes', a.data.notes], ['why', a.data.why]] as const) {
+  for (const [field, v] of [['name', a.data.name], ['url', a.data.url], ['authHeader', a.data.authHeader], ['notes', a.data.notes], ['why', a.data.why], ['keyName', a.data.keyName], ['keyHelp', a.data.keyHelp]] as const) {
     if (v && ((field === 'url' ? addressHasSecret(v) : hasSecret(v)) || exec.redact(v) !== v)) return early(`No card: the ${field} looks like it contains a key, token or password. Never put one in connect_service: the person pastes the key into the card, which keeps it from you. Call connect_service again without it.`, 'secret in input')
   }
   const why = a.data.why?.trim() ? oneLine(a.data.why) : undefined
+  // the key's own name at the service and where to get it, for the card's key field (docs/decisions/
+  // 20261129-connector-honest-status.md): one line each, only on a card that takes a key (below)
+  const keyWords = { ...(a.data.keyName?.trim() ? { keyName: oneLine(a.data.keyName) } : {}), ...(a.data.keyHelp?.trim() ? { keyHelp: oneLine(a.data.keyHelp) } : {}) }
   const expiresAt = () => new Date(Date.now() + rt.askUserTimeoutMs()).toISOString()
   let card: Extract<TurnRequest, { kind: 'connect_service' }>
   /** the person's own connection a reconnect card is for (the card signs in again or takes a new key for it) */
@@ -378,6 +396,7 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     }
   }
 
+  if (card.target === 'service' && (card.service?.auth === 'bearer' || card.service?.auth === 'header')) card = { ...card, ...keyWords }
   // the step line names what the card names (QA TC-135 retest). stepLabel already gives the trusted name from the AI's
   // input (the host for an address that is not a listed service's official one); a step takes one patch per call
   // (TurnExec.patchToolStep), so the card's own name (a template's or a reconnect's) goes with the outcome below
@@ -437,6 +456,8 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   // through it
   if (kept.integrationId && (!made || (card.target === 'service' && !asShown(made, card)))) { made = null; kept.changed = true }
   if (made?.status === 'connected') { const tools = toolNames(exec, made); return connectedResult(exec, { name: made.name, status: made.status, ...(tools ? { tools } : {}), ...(note ? { note } : {}) }, false, shownLabel) }
+  // saved, checked without a clear answer (the card's outcome, or a card that closed while it read so): the AI confirms it
+  if (made && unconfirmedRow(made) && !made.local_app) return unconfirmedResult(exec, made, shownLabel)
   exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
   const reason = made ? `"${made.name}" ${kept.created ? 'was added but is not working yet' : 'is still not working'} (${stateOf(made)}); ${made.scope === 'team' ? `an admin can fix it in ${SCREEN.adminMcp(L)}` : `the person can fix it in ${SCREEN.connectors(L)}`}`
     : kept.changed ? 'the connection this card made was changed or removed in Settings › Connectors or Admin while the card was open, so the card connected nothing; ask the person whether to connect it again' : undefined
@@ -521,6 +542,12 @@ const stateOfView = (v: Integration, requestId: string, exec: TurnExec, oauth: b
   if (v.status === 'connected') {
     closeConnected(exec, requestId, { outcome: 'connected', integrationId: v.id })
     return { state: 'connected', integrationId: v.id, status: v.status }
+  }
+  // saved, but the quick check got no clear answer: never "could not connect", the card closes and the AI confirms it
+  // with a real call (an OAuth service still to sign in to is signed in to first: it has no key yet)
+  if (v.unconfirmed && (!oauth || v.hasSecret)) {
+    closeConnected(exec, requestId, { outcome: 'unconfirmed', integrationId: v.id })
+    return { state: 'unconfirmed', integrationId: v.id, status: v.status, lastError: v.lastError }
   }
   // a sign-in service is added first and signed in to next; a failed check keeps the card for another key
   return oauth ? { state: 'sign_in', integrationId: v.id, status: v.status } : { state: 'retry', integrationId: v.id, status: v.status, lastError: v.lastError }
@@ -614,7 +641,7 @@ async function done(ctx: AppContext, exec: TurnExec, viewer: Viewer, requestId: 
   // the sign-in's callback checks the connection after it says "completed": a stored sign-in not yet checked is checked
   // now (refresh also checks again that this person manages it)
   const v = row.status === 'connected' || !row.secret_enc ? view(ctx.db, row, viewer, L) : await integrationsOf(ctx).refresh(viewer, row.id, L)
-  if (v.status !== 'connected') return { state: 'retry', integrationId: v.id, status: v.status, lastError: v.lastError ?? tr('connectNotYet', L) }
+  if (v.status !== 'connected' && !v.unconfirmed) return { state: 'retry', integrationId: v.id, status: v.status, lastError: v.lastError ?? tr('connectNotYet', L) }
   return stateOfView(v, requestId, exec, row.auth === 'oauth')
 }
 

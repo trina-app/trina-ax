@@ -245,6 +245,15 @@ export const TEXT = {
   sign_in: t('서비스에 로그인해 주세요.', 'Sign in at the service.', 'Silakan login di layanan.', "サービスにログインしてください。", "Inicie sesión en el servicio.", "请在服务上登录。"),
   redirect: t('서비스가 다른 주소로 넘기려고 했어요(HTTP {status}). 넘어가는 주소를 직접 넣어 주세요.', 'The service tried to send us to another address (HTTP {status}). Enter that address instead.', 'Layanan mencoba mengalihkan ke alamat lain (HTTP {status}). Masukkan alamat itu langsung.', "サービスが別のアドレスに転送しようとしました（HTTP {status}）。そのアドレスを代わりに入力してください。", "El servicio intentó redirigir a otra dirección (HTTP {status}). Introduzca esa dirección en su lugar.", "服务想把我们转到另一个地址（HTTP {status}）。请改为输入那个地址。"),
   http_status: t('서비스가 오류로 답했어요(HTTP {status}).', 'The service answered with an error (HTTP {status}).', 'Layanan menjawab dengan galat (HTTP {status}).', "サービスがエラーを返しました（HTTP {status}）。", "El servicio respondió con un error (HTTP {status}).", "服务返回了错误（HTTP {status}）。"),
+  // a check whose answer says nothing clear about the key (UNCLEAR_REASONS: an unexpected HTTP status, a timeout): never
+  // "not connected" (docs/decisions/20261129-connector-honest-status.md). {why}: what the check got. An HTTP API is
+  // confirmed by the AI's first real call; an MCP server by the next check
+  unconfirmed: t('아직 확인 못 했어요. {why} 키가 틀렸다는 뜻은 아니에요. AI가 처음 쓸 때 실제 요청으로 확인하고, 그 결과를 여기에 보여 줘요.', 'Not checked yet. {why} This does not mean the key is wrong. The AI checks it with a real request the first time it uses it, and this shows that result.', 'Belum dicek. {why} Ini tidak berarti kuncinya salah. AI mengeceknya dengan permintaan sungguhan saat pertama kali memakainya, dan hasilnya tampil di sini.', "まだ確認できていません。{why} キーが間違っているという意味ではありません。AIが初めて使うときに実際のリクエストで確認し、その結果をここに表示します。", "Todavía no se ha comprobado. {why} No significa que la clave sea incorrecta. La IA la comprueba con una solicitud real la primera vez que la usa, y aquí se muestra ese resultado.", "还没有确认。{why} 这并不表示密钥有误。AI 第一次使用时会用真实请求确认，并在这里显示结果。"),
+  unconfirmedMcp: t('아직 확인 못 했어요. {why} 키가 틀렸다는 뜻은 아니에요. 다시 확인을 누르면 다시 확인해요.', 'Not checked yet. {why} This does not mean the key is wrong. Press Check again to try again.', 'Belum dicek. {why} Ini tidak berarti kuncinya salah. Tekan Periksa lagi untuk mencoba lagi.', "まだ確認できていません。{why} キーが間違っているという意味ではありません。「再確認」を押すともう一度確認します。", "Todavía no se ha comprobado. {why} No significa que la clave sea incorrecta. Pulse Comprobar de nuevo para volver a intentarlo.", "还没有确认。{why} 这并不表示密钥有误。按“重新检查”再试一次。"),
+  // an MCP server read by someone who cannot check it again (a member on a team connection): nothing to press
+  unconfirmedMember: t('아직 확인 못 했어요. {why} 키가 틀렸다는 뜻은 아니에요.', 'Not checked yet. {why} This does not mean the key is wrong.', 'Belum dicek. {why} Ini tidak berarti kuncinya salah.', "まだ確認できていません。{why} キーが間違っているという意味ではありません。", "Todavía no se ha comprobado. {why} No significa que la clave sea incorrecta.", "还没有确认。{why} 这并不表示密钥有误。"),
+  // what an HTTP API's quick check got at its base address (an address no API documents as an endpoint), inside unconfirmed
+  http_check: t('빠른 확인에서 서비스가 HTTP {status}(으)로 답했어요.', 'The quick check got HTTP {status} from the service.', 'Pengecekan cepat mendapat HTTP {status} dari layanan.', "簡易確認でサービスからHTTP {status}が返りました。", "La comprobación rápida recibió HTTP {status} del servicio.", "快速检查收到了服务的 HTTP {status}。"),
   not_mcp: t('이 주소는 MCP 서버처럼 답하지 않았어요.', 'This address did not answer like an MCP server.', 'Alamat ini tidak menjawab seperti server MCP.', "このアドレスはMCPサーバーとして応答しませんでした。", "Esta dirección no respondió como un servidor MCP.", "这个地址的回应不像 MCP 服务器。"),
   too_large: t('서비스의 답이 너무 커요(1MB 넘음).', 'The service’s answer is too large (over 1 MB).', 'Jawaban layanan terlalu besar (lebih dari 1 MB).', "サービスの応答が大きすぎます（1 MB超）。", "La respuesta del servicio es demasiado grande (más de 1 MB).", "服务的回答太大了（超过1 MB）。"),
   oauth_unsupported: t('이 서비스는 이런 앱의 로그인을 받지 않아요. API 키로 연결해 보세요.', 'This service does not offer sign-in to apps like this one. Try an API key instead.', 'Layanan ini tidak menyediakan login untuk aplikasi seperti ini. Coba pakai kunci API.', "このサービスはこの種類のアプリ向けログインを提供していません。代わりにAPIキーをお試しください。", "Este servicio no ofrece inicio de sesión para aplicaciones como esta. Pruebe con una clave de API.", "这个服务不支持像这样的应用登录。请改用 API 密钥试试。"),
@@ -537,6 +546,14 @@ export const say = (key: TextKey, locale: Locale, vars: Record<string, string | 
     return v + (mark ? (locale === 'ko' ? koParticle(v, mark) : mark) : '')
   })
 
+/** Reasons that say nothing clear about the key or the address (docs/decisions/20261129-connector-honest-status.md): an
+ * unexpected HTTP status (a 3xx, 404 or 5xx at an HTTP API's base address, which no API documents as an endpoint), no
+ * answer in time, an answer too large. A connection whose check stopped on one is "not checked yet", never "not
+ * connected": only a 401/403, a refused token, or a DNS, TLS or blocked address is clear evidence. */
+export const UNCLEAR_REASONS: ReadonlySet<string> = new Set<Reason>(['http_status', 'timeout', 'list_timeout', 'call_idle', 'too_large'])
+/** a stored code ("http_status:404") that is one of UNCLEAR_REASONS */
+export const unclearCode = (code: string | null | undefined): boolean => !!code && UNCLEAR_REASONS.has(code.split(':')[0]!)
+
 /** Reasons whose fix is the connection's address (or that read as such: a reason this server does not know). */
 const ADDRESS_REASONS: ReadonlySet<string> = new Set<Reason>(['unreachable', 'private_address', 'blocked_port', 'redirect', 'not_mcp'])
 /** Reasons whose fix is the connection's key or sign-in. */
@@ -559,4 +576,13 @@ export function reasonText(code: string | null, locale: Locale, can: { address: 
   if (!known) return say('unreachable', locale)
   const key = reason === 'no_access' && !said ? 'no_access_bare' : reason as TextKey
   return say(key, locale, { status: status || '?', ...(said ? { said } : {}), ...(name ? { name } : {}), ...(reason === 'local_unsafe' ? { chars: BATCH_REFUSED.join(' ') } : {}) })
+}
+
+/** A check that stopped on an unclear reason (unclearCode), in words: "not checked yet", what the check got, and how it
+ * gets confirmed (an HTTP API by the AI's first real call, an MCP server by the next check). Never "not connected". */
+export function unconfirmedText(code: string, kind: 'mcp' | 'http', locale: Locale, manage = true): string {
+  const [reason, status] = code.split(':')
+  const why = reason === 'http_status' && kind === 'http' ? say('http_check', locale, { status: status || '?' }) : reasonText(code, locale) ?? ''
+  // an HTTP API is confirmed by whoever uses it next (the AI's call); an MCP server by Check again, whoever manages it
+  return say(kind === 'http' ? 'unconfirmed' : manage ? 'unconfirmedMcp' : 'unconfirmedMember', locale, { why })
 }

@@ -89,6 +89,8 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const outcome = (res: TurnConnectResult | null) => {
     if (!res) return
     if (res.state === 'connected') toast({ level: 'success', text: t('connect.done', { name }) })
+    // saved, its quick check got no clear answer: never "could not connect"; the AI checks it with a real call next
+    else if (res.state === 'unconfirmed') toast({ level: 'info', text: t('connect.saved', { name }) })
     else if (res.state === 'retry') setLastError(res.lastError || t('connect.failed'))
     else if (res.state === 'sign_in') {
       // to sign in at the service (next click); after a sign-in that did not take, the server says why
@@ -311,7 +313,8 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
         {kase === 'key' && (
           <div>
             <label className="block">
-              <span className="mb-1.5 block text-label font-medium text-ink">{t('connect.key', { name })}</span>
+              {/* the service's own word for its key (PAT, token) when the AI gave it, else "API key (token)" */}
+              <span className="mb-1.5 block text-label font-medium text-ink" data-testid="connect-key-label">{r.keyName ? t('connect.keyNamed', { name, key: r.keyName }) : t('connect.key', { name })}</span>
               <input
                 className={inputCls}
                 type="password"
@@ -326,6 +329,9 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
                 data-testid="connect-key"
               />
             </label>
+            {r.keyHelp && (
+              <p className="mt-1.5 text-xs text-muted [overflow-wrap:anywhere]" data-testid="connect-key-help">{t('connect.keyHelp', { help: r.keyHelp })}</p>
+            )}
             <p id={`${id}-where`} className="mt-1.5 flex items-start gap-1.5 text-xs text-muted" data-testid="connect-where">
               <Lock size={12} className="mt-0.5 shrink-0" aria-hidden />
               <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.keyWhere', { host })}</span>

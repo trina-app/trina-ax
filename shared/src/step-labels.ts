@@ -189,6 +189,9 @@ export const STEP_TEXT = {
   /** detail of a connect_service step: the person finished the card (or it was connected already), or did not */
   connectConnected: t('연결됨', 'Connected', 'Terhubung', "接続済み", "Conectado", "已连接"),
   connectNotConnected: t('연결 안 됨', 'Not connected', 'Tidak terhubung', "未接続", "No conectado", "未连接"),
+  // the key is saved, its quick check got no clear answer: the AI confirms it with a real call next, never "not connected"
+  // (docs/decisions/20261129-connector-honest-status.md)
+  connectUnconfirmed: t('저장됨 · 확인 전', 'Saved · not checked yet', 'Tersimpan · belum dicek', "保存済み · 未確認", "Guardado · sin comprobar", "已保存 · 尚未确认"),
   webSearch: t('웹 검색: {q}', 'Web search: {q}', 'Cari di web: {q}', "Web検索：{q}", "Búsqueda web: {q}", "网页搜索：{q}"),
   /** a search still running whose query is not known yet (Codex names it only at the end) */
   webSearchRunning: t('웹 검색 중…', 'Searching the web…', 'Mencari di web…', "Web検索中…", "Buscando en la web…", "正在搜索网页…"),

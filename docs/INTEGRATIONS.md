@@ -243,7 +243,10 @@ the page says "Request sent" (also when opened again while the request is open),
 A person says in a chat "connect Higgsfield" (or Notion, Linear, GitHub, any MCP server or HTTP API, or their Google
 Drive). The AI looks up the service's official address itself, fills in the connection with the `connect_service`
 tool, and the chat shows a card. The person does one thing on the card: paste the key, sign in, or press Connect. They
-never have to open Settings. The AI calls the tool before it writes anything about connecting and never announces a
+never have to open Settings. The key field is labelled with the service's own word for it when the AI gives one
+(`keyName`: "PAT", "API token") with one line on where to get it (`keyHelp`), else "{name} API key (token)". A key whose
+check could not tell closes the card as saved and the AI confirms it with a real read call (see "Not checked yet"
+below). The AI calls the tool before it writes anything about connecting and never announces a
 connect card: the card shows itself when there is one, and only the result says what happened (a refusal says "No card
 was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the tool and the card's endpoint),
 `POST /api/turns/:id/connect` (`server/src/routes/chats.ts`), the card in the web app. Contract: `ConnectServiceInput`
@@ -433,6 +436,15 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
   keeps using the tool list from …" instead of "Error". Any other failure is `error` or `needs_auth`, and a sign-in a
   call found needed during the check stays. A call that goes through (an MCP call, or an `api_request` answered 2xx)
   sets `connected` and clears `lastError`, never a needed sign-in.
+- Not checked yet (docs/decisions/20261129-connector-honest-status.md): only clear evidence reads as not connected (a
+  401 or 403, a refused token, a DNS, TLS or blocked address, an MCP address that does not answer the handshake). An
+  HTTP API's check is one GET of its base address with the key: a 2xx is `connected`, a 401/403 as above, anything
+  else (a redirect, 404, 5xx) is `error` with `http_status:<n>`. That reason, a timeout or an answer too large
+  (`text.ts UNCLEAR_REASONS`) makes the API's `unconfirmed: true`: Settings, the rows and Admin's home say "Not checked
+  yet" quietly, never "Error". Such an HTTP API stays offered to the AI, whose turn instructions say to confirm it with
+  one harmless read call; after a chat card saved its key the card closes as saved (`state: 'unconfirmed'`, step "Saved ·
+  not checked yet") and the tool result tells the AI to make that call at once. A real `api_request` answered 2xx makes
+  it `connected`; a 401, or a 403 `invalid_token`, makes it `needs_auth`; any other 403 of one call changes nothing.
 
 ## Network rules
 

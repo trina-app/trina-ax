@@ -1057,8 +1057,11 @@ export class Integrations {
           const code = refusalCode(res.status, refusalOf(res, this.hider([row])))
           this.logRefused(row, res.status, code)
           this.setStatus(row, codeParts(code).reason === 'no_access' ? 'error' : 'needs_auth', code)
-        } else if (res.status >= 500) this.setStatus(row, 'error', `http_status:${res.status}`)
-        else this.setStatus(row, 'connected', null)
+        } else if (res.status >= 200 && res.status < 300) this.setStatus(row, 'connected', null)
+        // anything else at the base address (a redirect to a login page, a 404, a 5xx) says nothing about the key: no API
+        // documents its base as an endpoint. "Not checked yet" (store.ts unconfirmedRow), still offered to the AI,
+        // whose first real call decides (apiRequest; docs/decisions/20261129-connector-honest-status.md)
+        else this.setStatus(row, 'error', `http_status:${res.status}`)
       }
     } catch (e) {
       // a Google app whose library cannot be reached now: nothing about the connection changed (it comes back by itself)
@@ -1230,8 +1233,15 @@ export class Integrations {
   async apiRequest(row: Row, url: string, req: { method: string; body: Buffer | null; contentType: string | null }, signal?: AbortSignal): Promise<NetResponse> {
     try {
       const res = await this.send(row, url, { method: req.method, headers: [['Accept', 'application/json, text/plain;q=0.9, */*;q=0.5'], ...(req.contentType ? [['Content-Type', req.contentType] as [string, string]] : [])], body: req.body, signal })
-      if (res.status === 401) this.setStatus(row, 'needs_auth', 'refused:401')
-      // only a 2xx says the API works (a 4xx may be the AI's path, a 5xx the service's trouble)
+      // the key refused on a real call (a 401, or a 403 that names the token invalid, RFC 6750 3.1): clear evidence, it
+      // needs a new key. Any other 403 may be this one path's permission, not the key's: it changes nothing
+      if (refusesToken(res)) {
+        const code = refusalCode(res.status, refusalOf(res, this.hider([row])))
+        this.logRefused(row, res.status, code)
+        this.setStatus(row, 'needs_auth', code)
+      }
+      // only a 2xx says the API works (a 4xx may be the AI's path, a 5xx the service's trouble); it also confirms a
+      // connection whose check was unclear (store.ts unconfirmedRow)
       this.used(row, res.status >= 200 && res.status < 300)
       return res
     } catch (e) {
