@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 00:12
 - Branch: `fix/browser-profile-run-cleanup`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (step label), chrome-extension/src (runs, debugger, popup), web Settings › Browser. Why: released-app
   QA of 0.22.0 with extension 0.3.2 (docs/REPOSITORY-RULES.md)
 - Version impact: patch (fixes in the server, the web page and the extension; extension 0.3.3 → 0.3.4)
@@ -41,4 +41,8 @@ Four findings of the released-app QA of 0.22.0 (two Chrome profiles linked, Kore
 
 ## Result
 
-(filled in at the end)
+- Steps 1–4 done as planned; extension 0.3.4 (0.3.3 protocol file kept: origin could not be asked whether it shipped).
+- Checks: typecheck, check:prepush, tests/unit/chrome-* (110 pass), web chrome-link + i18n (55 pass).
+- Hand test with Chrome for Testing: not finished. The Mac's file table was near its limit and Chrome for Testing
+  crashed at launch (crashpad handshake, signal 6), so the Stop / prompt cases rest on the unit tests; worth a look on
+  qa.trina.app with the store build once 0.3.4 is out.
