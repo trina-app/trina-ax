@@ -168,6 +168,61 @@ export function autoUpdateDecision(o: {
   return { go: true, version: f.version }
 }
 
+/** What an automatic check ended in (OpsService.autoUpdateTick's answer): a decision of autoUpdateDecision, or what
+ * happened around it. */
+export type AutoCheckCode = Extract<AutoDecision, { go: false }>['why'] | 'off' | 'locked' | 'updated' | 'failed'
+
+/** The facts a check's reason names (all optional: a reason leaves out what it does not know). */
+export interface AutoCheckFacts {
+  current: string
+  /** the feed's newest release */
+  version?: string | null
+  /** why the feed could not be read (UpdateManager.lastCheckError) */
+  feedError?: string | null
+  window?: string | null
+  timeZone?: string
+  /** when the window opens next (ISO), null: never */
+  nextWindowAt?: string | null
+  running?: number
+  /** the staged roll-out's turn for this server (ISO), null: it leaves this server out */
+  turnAt?: string | null
+  /** the root update timer holds this release after its own failed try */
+  rootHold?: boolean
+  /** what the last failed try recorded (OpsService.updateHoldReason) */
+  holdReason?: string | null
+  /** the operation that holds the maintenance lock */
+  holder?: string | null
+  error?: string | null
+}
+
+/** A URL's query and fragment out of a recorded reason: a feed URL with ?token= must never reach the log line or the UI. */
+export const withoutUrlQueries = (s: string) => s.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1')
+const cut300 = (raw: string) => { const s = withoutUrlQueries(raw); return s.length > 300 ? `${s.slice(0, 299)}…` : s }
+
+/** One plain English line for an automatic check's outcome, for the log and UpdateStatus.lastChecks.app (pure). The
+ * root update timer writes its own line (native/cmd/mycel-ctl, root/update-last.json). */
+export function autoCheckNote(code: AutoCheckCode, f: AutoCheckFacts): { result: 'installed' | 'skipped' | 'failed'; reason: string } {
+  const v = f.version ?? 'the new release'
+  const skip = (reason: string) => ({ result: 'skipped' as const, reason: cut300(reason) })
+  switch (code) {
+    case 'off': return skip('automatic updates are off on this server (server.json update.auto)')
+    case 'no_feed': return skip(f.feedError ? `could not read the release feed: ${f.feedError}` : 'this server has no release feed or release key, so it does not look for new versions')
+    case 'up_to_date': return skip(f.version && f.version !== f.current ? `already up to date: ${f.current} runs, the feed's newest is ${f.version}` : `already up to date: ${f.current} is the newest release`)
+    case 'cannot_read': return skip(`release ${v} cannot open this server's data (a newer build already updated the database); waiting for a newer release`)
+    case 'paused': return skip(`the publisher paused release ${v}; it is not installed until the roll-out resumes`)
+    case 'needs_root': return skip(`release ${v} also changes root-owned parts, so this check leaves it to the root update timer (in the update window), or run: sudo mycel-ctl update`)
+    case 'rollout': return skip(f.turnAt ? `release ${v} reaches this server in its staged roll-out at ${f.turnAt}` : f.turnAt === null ? `the staged roll-out of release ${v} leaves this server out` : `release ${v} has not reached this server in its staged roll-out yet`)
+    case 'held': return skip(f.rootHold
+      ? `the root update of release ${v} failed here; the root update timer tries it again after its hold${f.holdReason ? ` (${f.holdReason})` : ''}`
+      : `release ${v} failed or was rolled back here in the last 7 days, so it is on hold${f.holdReason ? ` (${f.holdReason})` : ''}; "Try this version again" in Admin › System installs it now`)
+    case 'outside_window': return skip(`release ${v} waits for the update window ${f.window ?? DEFAULT_UPDATE_WINDOW}${f.timeZone ? ` (${f.timeZone})` : ''}${f.nextWindowAt ? `, next open at ${f.nextWindowAt}` : f.nextWindowAt === null ? ', which never opens (equal start and end)' : ''}`)
+    case 'busy': return skip(`release ${v} waits: ${enPlural(f.running ?? 0, 'answer was', 'answers were')} running; the next hourly check in the window tries again`)
+    case 'locked': return skip(`release ${v} waits: another operation was running (${f.holder ?? 'maintenance'}); the next hourly check tries again`)
+    case 'updated': return { result: 'installed', reason: cut300(`installing release ${v} (from ${f.current}); the server restarts and checks the new version's health`) }
+    case 'failed': return { result: 'failed', reason: cut300(`the update to ${v} failed: ${f.error ?? 'unknown error'}`) }
+  }
+}
+
 // ---------------- an update job whose version did not stay (QA TC-336) ----------------
 type Msg = Record<Locale, string>
 const UPDATE_NOT_KEPT = {

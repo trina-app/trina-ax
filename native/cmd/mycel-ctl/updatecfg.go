@@ -57,9 +57,13 @@ type UpdateSettings struct {
 	Held *failedUpdate `json:"held,omitempty"`
 	// Rollout: a newer release the app found on the feed (its last check) waits for this server's turn in its staged
 	// roll-out (rollout.go); only while it waits
-	Rollout  *rolloutStatus `json:"rollout,omitempty"`
-	Warnings []string       `json:"warnings,omitempty"`
-	Notes    []string       `json:"notes,omitempty"`
+	Rollout *rolloutStatus `json:"rollout,omitempty"`
+	// LastRoot / LastApp: the last check of the update timer (root/update-last.json) and of the app's own hourly check
+	// (data/update-auto-check.json), each with why it did or did not install (updatelast.go)
+	LastRoot *updateLast `json:"lastRoot,omitempty"`
+	LastApp  *updateLast `json:"lastApp,omitempty"`
+	Warnings []string    `json:"warnings,omitempty"`
+	Notes    []string    `json:"notes,omitempty"`
 }
 
 type rolloutStatus struct {
@@ -76,7 +80,10 @@ func (s *UpdateSettings) autoUpdatesOn(systemd bool) bool {
 }
 
 func collectUpdateSettings(e *env, in *Install) *UpdateSettings {
-	s := &UpdateSettings{AutoUpdate: in.AutoUpdate, AllowUnsigned: in.AllowUnsigned, Deferred: readDeferred(e)}
+	s := &UpdateSettings{AutoUpdate: in.AutoUpdate, AllowUnsigned: in.AllowUnsigned, Deferred: readDeferred(e), LastRoot: readLast(e)}
+	if !in.Hosted {
+		s.LastApp = readAppLast(in.Base)
+	}
 	// a hold of the release that runs here and answers is not shown: that update went through (QA TC-334)
 	h, note := readHold(e, in)
 	if h != nil && h.active(e.now()) {
@@ -401,6 +408,12 @@ func printUpdateSettings(w io.Writer, s *UpdateSettings, in *Install, systemd bo
 	}
 	if h := s.Held; h != nil {
 		fmt.Fprintf(w, "  HELD: %s\n", h.String())
+	}
+	if l := s.LastRoot; l != nil {
+		fmt.Fprintf(w, "  last root update check: %s\n", l.String())
+	}
+	if l := s.LastApp; l != nil {
+		fmt.Fprintf(w, "  last app update check: %s\n", l.String())
 	}
 	if r := s.Rollout; r != nil {
 		loc, ok := loadZone(s.TimeZone)
