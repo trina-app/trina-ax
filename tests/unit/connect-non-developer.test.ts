@@ -215,9 +215,12 @@ describe('the chat card', () => {
     const gate = (chatId: string, url: string, p: TurnPerson, o: { egressKnown?: boolean } = {}) => gateUrl(h.ctx.db, chatId, url, p, { turnId: 't-site', userId: 'alice', ...o })
     const chat = await newChat()
     for (const u of ['https://aipm.example.com/settings', 'https://aipm.example.com/settings/integrations', 'https://app.aipm.example.com/ai-tools']) expect(await gate(chat, u, person(null)), u).toBe('seen')
-    // also while the exit address is not known yet (a turn the person watches)
-    expect(await gate(chat, 'https://aipm.example.com/api/mcp', person(null), { egressKnown: false })).toBe('seen')
     expect(asked).toEqual([])
+    // not while the exit address is not known yet: only the exact typed address opens then (the fail-safe of
+    // p0-webfetch-gate.test.ts and egress-learn.test.ts), another address on the site asks
+    await gate(chat, 'https://aipm.example.com/api/mcp', person(null), { egressKnown: false }).catch(() => null)
+    expect(asked).toHaveLength(1)
+    asked.length = 0
     expect([...chatSites(h.ctx.db, chat, 'alice')]).toEqual(['example.com'])
     // a long name before the site (20+ characters, or two of 19 with a dot) and a random-looking part still ask
     for (const u of [`https://${'a'.repeat(20)}.example.com/`, `https://${'b'.repeat(19)}.${'c'.repeat(19)}.example.com/`, 'https://aipm.example.com/x/a1B2c3D4e5F6g7H8i9J0kLmNoP']) {

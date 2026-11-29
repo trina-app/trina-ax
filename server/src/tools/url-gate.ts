@@ -28,8 +28,8 @@
 //   ①f a site the person typed themselves in a short message of this chat, as a link or a bare name ("ai.jdrtour.com"),
 //     not pasted text (docs/decisions/20261129-connect-for-non-developers.md): its plain addresses (the ①b rules: no
 //     random-looking part, no long name before the site, no user name, never an echo), on that site and its subdomains,
-//     open with no card for the rest of this chat, in a turn the person watches; a learned link there still spends the
-//     link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
+//     open with no card for the rest of this chat, in a turn the person watches, while this server knows its exit
+//     address (else only the typed address itself: ①); a learned link there still spends the link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
 //     address could be steered); the person's Chrome keeps its own per-chat site answers (chat/tools.ts askChromeSite);
 //   ①d "Allow all websites" for the AI's web reads (tools/web-allow-all.ts; docs/DECISIONS.md "Allow all websites covers
 //     the AI's web reads"): the person's own switch, while the team allows it, opens the same plain addresses as ①b on
@@ -1009,9 +1009,8 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // lookup. Only a plain one (no random-looking part, no long name, no user name or password), never a long query
     // (above); in a run nobody watches only the person's own scheduled run, whose card listed it
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
-    // ...and, in a turn the person watches, a plain address on a site they typed in this chat (①f; the same risk they
-    // took by typing it)
-    if (!long && plain && !unattended && from?.origin !== 'learned' && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
+    // not ①f here: while the exit address is unknown only the exact address the person typed opens, never another
+    // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
     if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   }
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened
