@@ -2174,6 +2174,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.chrome.appCannotLink": "現在、このアプリからブラウザーを接続できません。アプリを終了して開き直してから、もう一度「接続」を押してください。または、ブラウザーのアドレスバーの横にある {product} アイコンをクリックして、そこから接続してください。",
   "settings.chrome.noProfiles": "このコンピュータに Chrome、Edge、Brave が見つかりません。いずれかをインストールしてから、もう一度開いてください。",
   "settings.chrome.appHint": "「接続」を押すとそのプロフィールが開いて接続されます。サインインは不要です。",
+  "settings.chrome.unmatched": "{product} のアイコンから接続したプロフィールも、ここに表示されることがあります。どのプロフィールかをブラウザーがアプリに伝えないためです。そのプロフィールで「接続」を一度押すと、接続は一つのまま、サイトもそのまま残ります。",
   "settings.chrome.install": "インストール",
   "settings.chrome.connect": "接続",
   "settings.chrome.connected": "接続済み",

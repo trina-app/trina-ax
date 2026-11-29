@@ -1,6 +1,8 @@
 // The debugger side of the AI's tabs (which tabs belong to which run: runs.ts). The debugger attaches to a tab on its
-// first call and detaches after a minute without calls, so Chrome's "started debugging this browser" bar shows while
-// the AI works.
+// first call and detaches after a minute without calls (a page the AI ran script in: after a few minutes, or when its
+// run ends), so Chrome's "started debugging this browser" bar shows while the AI works and goes after. No debugger is
+// ever left on a tab of no run: sweepDebugger lets go of any (released-app QA of 0.22.0: a bar on an idle about:blank
+// window, and on a stopped task's window).
 import { ToolError } from '../../desktop/src/common/input'
 import { cdp, type Target } from './cdp'
 import { aiTabId } from './ids'
@@ -48,6 +50,11 @@ export interface TabState {
 const MAX_LOG = 500
 const MAX_ENTRY_CHARS = 10_000
 const IDLE_DETACH_MS = 60_000
+/** a page the AI ran script in keeps its guard this long without a call (its run ending lets go of it at once) */
+export const SCRIPTED_IDLE_DETACH_MS = 3 * 60_000
+/** a step of letting go (a page going to about:blank, the detach) waits at most this long: Chrome may hang on a system
+ * prompt (QA: the macOS keychain asking while Stop was pressed), and a stopped task's window closes anyway */
+export const LET_GO_MS = 2000
 export const CHOOSER_SUPPRESSED = 'A file picker opened and was closed: to attach files call file_upload with the ref of that button or field.'
 
 const states = new Map<number, TabState>()
@@ -129,6 +136,17 @@ export async function attach(tabId: number, rules: SiteRules): Promise<TabState>
     throw new ToolError(`The AI cannot use this tab (${msg.split('\n')[0]}). Open the page in a new tab with navigate.`)
   }
   st.attached = true
+  try {
+    await setUp(st, tabId)
+  } catch (e) {
+    // attached but not set up (the tab did not answer, a command failed): let go now, never a debugger nobody holds
+    await detach(tabId)
+    throw e
+  }
+  return st
+}
+
+async function setUp(st: TabState, tabId: number): Promise<void> {
   // a background tab that was never shown may have no page process yet: its first command waits for one. Shown in its
   // own task window (never the person's window), it gets one.
   const first = cdp(st.target, 'Page.enable')
@@ -151,7 +169,6 @@ export async function attach(tabId: number, rules: SiteRules): Promise<TabState>
   // other sites' frames and the page's workers: their requests are guarded and their file pickers taken over too.
   // They wait for the debugger until their guard is on (attachedToTarget below).
   await cdp(st.target, 'Target.setAutoAttach', autoAttachParams(false)).catch(() => {})
-  return st
 }
 
 /** A call starts on this tab: no idle detach while it runs, and its page loads are checked (guard.ts). */
@@ -175,20 +192,51 @@ export async function release(st: TabState) {
 function scheduleIdle(st: TabState) {
   clearTimeout(st.idle)
   if (st.busy > 0 || !st.attached) return
+  // a scripted page goes to about:blank when it lets go: it keeps its guard a little longer between calls
   st.idle = setTimeout(() => {
     if (st.busy > 0 || !st.attached) return
-    if (st.scripted) return scheduleIdle(st)
     void detach(st.tabId)
-  }, IDLE_DETACH_MS)
+  }, st.scripted ? SCRIPTED_IDLE_DETACH_MS : IDLE_DETACH_MS)
 }
+
+/** `p`, or undefined after `ms` (a step of letting go never hangs the rest) */
+const within = <T>(p: Promise<T>, ms = LET_GO_MS): Promise<T | undefined> =>
+  Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), ms))])
 
 export async function detach(tabId: number) {
   const st = states.get(tabId)
   states.delete(tabId)
   if (st) clearTimeout(st.idle)
-  // a document the AI ran script in never keeps running without its guard: it goes first
-  if (st?.attached && st.scripted) await cdp(st.target, 'Page.navigate', { url: 'about:blank' }).catch(() => {})
-  if (st?.attached) await chrome.debugger.detach({ tabId }).catch(() => {})
+  // a document the AI ran script in never keeps running without its guard: it goes first (a tab that does not go to
+  // about:blank in time is closed: it is the AI's tab of a task)
+  if (st?.attached && st.scripted) {
+    const gone = await within(cdp(st.target, 'Page.navigate', { url: 'about:blank' }).then(() => true, () => true))
+    if (!gone) await within(chrome.tabs.remove(tabId).catch(() => {}))
+  }
+  if (st?.attached) await within(chrome.debugger.detach({ tabId }).catch(() => {}))
+}
+
+/**
+ * Let go of every debugger of this extension that no run holds now (an alarm every minute, a run's end, the worker's
+ * start): a tab this worker attached whose run is gone, and a tab Chrome still shows attached that this worker does not
+ * know (attached by a worker that was stopped, or an attach that failed half way). `inRun`: the tab is in a live run's
+ * group. chrome.debugger.detach only ends this extension's own session, so DevTools or another extension are never
+ * touched.
+ */
+export async function sweepDebugger(inRun: (tabId: number) => Promise<boolean>, busy: (tabId: number) => boolean = (id) => (states.get(id)?.busy ?? 0) > 0): Promise<void> {
+  for (const [tabId, st] of [...states]) {
+    if (!st.attached || busy(tabId)) continue
+    if (!(await inRun(tabId))) await detach(tabId)
+  }
+  const targets = await chrome.debugger.getTargets().catch(() => [] as chrome.debugger.TargetInfo[])
+  for (const t of targets) {
+    if (t.type !== 'page' || !t.attached || t.tabId === undefined || states.has(t.tabId)) continue
+    const tabId = t.tabId
+    // a live run's tab this worker does not know (it was stopped and started again): whether the AI's script runs there
+    // cannot be told, so the page goes to about:blank first and never keeps running unguarded
+    if (await inRun(tabId)) await within(cdp({ tabId }, 'Page.navigate', { url: 'about:blank' }).catch(() => {}))
+    await within(chrome.debugger.detach({ tabId }).catch(() => {}))
+  }
 }
 
 export async function detachAll() {

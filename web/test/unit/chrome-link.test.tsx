@@ -68,6 +68,20 @@ describe('Settings › Browser › On this computer (desktop app links profiles 
     // an Edge profile is not matched by a Chrome link of the same account
     expect(linkOfProfile(prof({ browser: 'edge' }), [link({ email: 'mina@work.example', browser: 'Chrome on Mac' })])).toBeUndefined()
   })
+  test('a link made from the extension\'s icon that matches no profile here: the list says plainly that its profile may be among these (QA 0.22.0)', () => {
+    // QA: two profiles linked from the icon ("Chrome on Mac", "Chrome on Mac 2"); the browser names them "Your Chrome" and "Person 1"
+    const icon = { links: [link({ label: 'Chrome on Mac', browser: 'Chrome on Mac' }), link({ id: 'l2', label: 'Chrome on Mac 2', browser: 'Chrome on Mac' })] }
+    const html = withProfiles(icon, [prof({ name: 'Your Chrome', email: undefined }), prof({ dir: 'Profile 1', name: 'Person 1', email: undefined })])
+    expect(html.match(/data-testid="chrome-profile-row"/g)?.length).toBe(2)
+    expect(html).toContain('data-testid="chrome-profiles-unmatched"')
+    // every link tied to a profile here: no such line
+    expect(withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example' })] }, [prof(), prof({ dir: 'Profile 2', name: 'Home', email: 'mina@home.example' })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    // no links at all: no such line
+    expect(withProfiles({ links: [] }, [prof()])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    // a link of another account, or of another browser than the profiles left: not one of these (review)
+    expect(withProfiles({ links: [link({ label: 'Laptop', browser: 'Chrome on Mac', email: 'other@else.example' })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    expect(withProfiles({ links: [link({ label: 'Edge on Windows', browser: 'Edge on Windows', email: undefined })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+  })
   test('the linked row names the account and the browser', () => {
     const html = withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac' })] }, [])
     expect(html).toContain('data-testid="chrome-link-account"')

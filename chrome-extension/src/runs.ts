@@ -8,7 +8,7 @@
 import { PRODUCT } from '../../shared/src/product'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
-import { detach, tabState } from './tabs'
+import { detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
 
 export interface Run {
   id: string
@@ -108,8 +108,17 @@ async function ensureGroup(r: Run, tabId: number): Promise<void> {
   await chrome.tabGroups.update(r.groupId, { title: runTitle(r.title), color: 'green' }).catch(() => {})
 }
 
-/** A new tab for the run: in its window (a new background window for the run's first tab). */
+/** what a call of a run that ended meanwhile (Stop, its window closed, Disconnect) is told: nothing more opens for it */
+export const RUN_ENDED = 'This task was stopped in the user\'s Chrome; nothing more is opened for it. Do not retry; ask the user what to do.'
+
+/** The run is still kept (not ended by Stop, a closed window or Disconnect since the call took it). */
+const kept = (r: Run) => runs.get(r.id) === r
+
+/** A new tab for the run: in its window (a new background window for the run's first tab). A run that ended meanwhile
+ * gets none: a call still going after Stop never opens a window of nobody's (released-app QA of 0.22.0). */
 export async function createRunTab(r: Run, turnId: string, active: boolean): Promise<number> {
+  await load()
+  if (!kept(r)) throw new ToolError(RUN_ENDED)
   if (!(await windowAlive(r))) {
     if (openCount() >= MAX_RUNS) {
       // the run idle longest gives its window up (never one with a call running, never this one)
@@ -119,6 +128,11 @@ export async function createRunTab(r: Run, turnId: string, active: boolean): Pro
       await closeRun(idle)
     }
     const w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' })
+    if (!kept(r)) {
+      // the run ended while Chrome made the window: it goes again
+      await chrome.windows.remove(w.id!).catch(() => {})
+      throw new ToolError(RUN_ENDED)
+    }
     r.windowId = w.id!
     const first = w.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: r.windowId }))[0]?.id
     if (first === undefined) throw new ToolError('Chrome did not open a window for this task. Ask the user to check Chrome.')
@@ -189,13 +203,24 @@ export async function closeRun(r: Run): Promise<void> {
 }
 
 /** A run the person stopped (or a link that ended): its tabs let go first (a scripted page goes to about:blank, the
- * debugger detaches, so Chrome's "debugging" bar goes once no other task holds a tab), then its window closes. */
+ * debugger detaches, so Chrome's "debugging" bar goes once no other task holds a tab), then its window closes, and any
+ * debugger no run holds is let go. Letting go waits a moment at most: the window closes even when Chrome hangs (a
+ * system prompt), and closing it ends its pages and their debugger with them. */
 export async function endRun(runId: string): Promise<void> {
   await load()
   const r = runs.get(runId)
-  if (!r) return
-  for (const t of await runTabs(r)) if (t.id !== undefined) await detach(t.id)
-  await closeRun(r)
+  if (r) {
+    const tabs = (await runTabs(r)).flatMap((t) => (t.id !== undefined ? [t.id] : []))
+    await Promise.race([Promise.all(tabs.map((id) => detach(id))), new Promise((res) => setTimeout(res, LET_GO_MS + 500))])
+    await closeRun(r)
+  }
+  await sweepStray()
+}
+
+/** Every debugger of this extension on a tab of no live run goes (tabs.ts sweepDebugger). */
+export async function sweepStray(): Promise<void> {
+  await load()
+  await sweepDebugger(async (tabId) => (await runOfTab(tabId)) !== null).catch(() => {})
 }
 
 /** Every run's window (Disconnect, the link revoked). */
@@ -212,6 +237,7 @@ export async function sweepRuns(busy: ReadonlySet<string>): Promise<void> {
     if (busy.has(r.id) || now - r.lastCall < RUN_IDLE_MS) continue
     await closeRun(r)
   }
+  await sweepStray()
 }
 
 export function installRunListeners() {

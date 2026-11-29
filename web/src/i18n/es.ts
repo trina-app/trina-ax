@@ -2174,6 +2174,7 @@ export const es: Record<MessageKey, string> = {
   "settings.chrome.appCannotLink": "Esta aplicación no puede conectar navegadores ahora. Cierre la aplicación, vuelva a abrirla y pulse Conectar otra vez. O haga clic en el icono de {product} junto a la barra de direcciones del navegador y conéctelo desde allí.",
   "settings.chrome.noProfiles": "No se encontró Chrome, Edge ni Brave en este equipo. Instale uno y vuelva aquí.",
   "settings.chrome.appHint": "Conectar abre ese perfil y lo vincula, sin iniciar sesión.",
+  "settings.chrome.unmatched": "¿Conectó antes un perfil desde el icono de {product}? Puede seguir apareciendo aquí, porque el navegador no le dice a la app qué perfil era. Pulse Conectar en él una vez: sigue siendo una sola conexión y conserva sus sitios.",
   "settings.chrome.install": "Instalar",
   "settings.chrome.connect": "Conectar",
   "settings.chrome.connected": "Conectado",

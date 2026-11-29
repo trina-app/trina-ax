@@ -88,6 +88,10 @@ What the guards cannot cover from an extension (`chrome.debugger` sees one tab's
   AI cannot use it. While the AI's script lives in the opener, such windows are closed at once.
 - When Chrome takes the debugger away (the person closes the "debugging" bar, or opens DevTools on the tab), a scripted
   page is sent to about:blank so it never keeps running unguarded.
+- The debugger lets go of a tab a minute after the AI's last call there (a scripted page: three minutes, then it goes to
+  about:blank), at once when the task stops or its window closes, and any debugger of this extension on a tab of no
+  task is let go every minute and when the extension starts. Chrome keeps its "debugging" bar a few seconds after the
+  last one lets go.
 - The office-network check after a page loads skips a response whose server port differs from the address's (a proxy);
   a proxy listening on exactly 80 or 443 would see its pages stopped.
 

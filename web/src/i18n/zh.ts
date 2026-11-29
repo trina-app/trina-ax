@@ -2171,6 +2171,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.chrome.appCannotLink": "此应用现在无法连接浏览器。请退出并重新打开应用，然后再次点按“连接”。也可以点按浏览器地址栏旁的 {product} 图标，在那里连接。",
   "settings.chrome.noProfiles": "这台电脑上没有找到 Chrome、Edge 或 Brave。请先安装一个，再回到这里。",
   "settings.chrome.appHint": "点击“连接”会打开该个人资料并完成连接，无需登录。",
+  "settings.chrome.unmatched": "之前通过 {product} 图标连接的个人资料也可能显示在这里，因为浏览器不会告诉应用那是哪个个人资料。在它上面点一次“连接”即可：仍然只有一个连接，网站也会保留。",
   "settings.chrome.install": "安装",
   "settings.chrome.connect": "连接",
   "settings.chrome.connected": "已连接",

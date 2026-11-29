@@ -2202,6 +2202,7 @@ export const ko = {
   "settings.chrome.appCannotLink": "지금은 이 앱에서 브라우저를 연결할 수 없어요. 앱을 완전히 끄고 다시 연 뒤 연결을 다시 눌러 주세요. 아니면 브라우저 주소창 옆 {product} 아이콘을 눌러 거기서 연결해 주세요.",
   "settings.chrome.noProfiles": "이 컴퓨터에서 Chrome, Edge, Brave를 찾지 못했어요. 하나를 설치한 뒤 다시 와 주세요.",
   "settings.chrome.appHint": "연결을 누르면 그 프로필이 열리면서 바로 연결돼요. 로그인은 필요 없어요.",
+  "settings.chrome.unmatched": "{product} 아이콘에서 이미 연결한 프로필도 여기 보일 수 있어요. 어느 프로필인지 브라우저가 앱에 알려 주지 않아서예요. 그 프로필에서 연결을 한 번 누르면 연결은 하나 그대로이고 사이트도 그대로 남아요.",
   "settings.chrome.install": "설치",
   "settings.chrome.connect": "연결",
   "settings.chrome.connected": "연결됨",

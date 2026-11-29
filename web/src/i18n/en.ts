@@ -2203,6 +2203,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.appCannotLink": "This app can't link browsers right now. Quit and reopen the app, then press Connect again. Or click the {product} icon next to the browser's address bar and connect there.",
   "settings.chrome.noProfiles": "No Chrome, Edge or Brave found on this computer. Install one, then come back here.",
   "settings.chrome.appHint": "Connect opens that profile and links it. No sign-in needed.",
+  "settings.chrome.unmatched": "Connected a profile from the {product} icon before? It can still show here, because the browser does not tell the app which profile that was. Press Connect on it once: it stays one connection and keeps its sites.",
   "settings.chrome.install": "Install",
   "settings.chrome.connect": "Connect",
   "settings.chrome.connected": "Connected",
