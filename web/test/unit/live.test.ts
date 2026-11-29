@@ -66,6 +66,22 @@ describe('skill_changed', () => {
   })
 })
 
+describe('browser_ask', () => {
+  test('an MCP app waiting for my OK: the sentence in my language with the app name, and Open goes to its page', () => {
+    const went: string[] = []
+    setNavigator((to) => went.push(to))
+    useUi.setState({ toasts: [] })
+    try {
+      dispatch({ type: 'notice', seq: 10, at: Date.now(), data: { level: 'info', code: 'browser_ask', message: 'Claude Code', link: '/browser-ask/' + 'a'.repeat(32) } })
+      const [toast] = useUi.getState().toasts
+      expect(toast!.text).toBe(t('notice.browserAsk', { name: 'Claude Code' }))
+      expect(toast!.action!.label).toBe(t('notice.open'))
+      toast!.action!.run()
+      expect(went).toEqual(['/browser-ask/' + 'a'.repeat(32)])
+    } finally { setNavigator(null); useUi.setState({ toasts: [] }) }
+  })
+})
+
 describe('server hello', () => {
   test('a newer server version says "a new version is ready" once, however often the socket reconnects (QA TC-273)', () => {
     useUi.setState({ toasts: [], updateReady: false })

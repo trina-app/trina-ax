@@ -15,7 +15,6 @@ let oauth: RemoteOAuth
 beforeAll(async () => {
   h = await startHarness({ name: 'sec-remote-mcp-browser', askUserTimeoutMs: 5000, relay: { windowGoneMs: 600, sweepMs: 100 } })
   oauth = remoteOAuthOf(h.ctx, { origin: ORIGIN })
-  BROWSER_WAIT.noticeMs = 300
   BROWSER_WAIT.elicitMs = 8000
 })
 afterAll(async () => { await h.close() })

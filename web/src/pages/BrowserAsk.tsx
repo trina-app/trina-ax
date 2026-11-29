@@ -66,8 +66,8 @@ export default function BrowserAsk() {
         <p className="text-sm text-muted break-words" data-testid="browser-ask-app">{t('browserAsk.app', { name: ask.client.name, date: formatDate(ask.client.connectedAt, locale) })}</p>
         <div className="flex flex-wrap gap-3" data-testid="browser-ask-actions">
           <Button variant="primary" busy={busy === 'once'} disabled={busy !== null} onClick={() => decide('once')} data-testid="browser-ask-once">{t('browserAsk.once')}</Button>
-          {/* a long profile name is cut in the button (the Profile row above has it whole) */}
-          {ask.always && <Button className="min-w-0 max-w-full" busy={busy === 'always'} disabled={busy !== null} onClick={() => decide('always')} data-testid="browser-ask-always"><span className="truncate">{t('browserAsk.always', { profile: ask.profile })}</span></Button>}
+          {/* names the site it keeps, as the chat's site card does (a long name is cut in the button) */}
+          {ask.always && <Button className="min-w-0 max-w-full" busy={busy === 'always'} disabled={busy !== null} onClick={() => decide('always')} data-testid="browser-ask-always"><span className="truncate">{t('ask.chromeAlways', { site: ask.site ?? ask.host })}</span></Button>}
           {ask.allSites && <Button className="min-w-0 max-w-full" busy={busy === 'all'} disabled={busy !== null} onClick={() => decide('all')} data-testid="browser-ask-all"><span className="truncate">{t('browserAsk.all')}</span></Button>}
           <Button variant="ghost" busy={busy === 'no'} disabled={busy !== null} onClick={() => decide('no')} data-testid="browser-ask-no">{t('browserAsk.no')}</Button>
         </div>
