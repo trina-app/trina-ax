@@ -118,13 +118,11 @@ describe('the card and the allowance', () => {
     // another site under the same public suffix is not this site
     await expect(gate(chat, 'https://other.co.kr/', no)).rejects.toThrow(/did not allow/)
     expect(asked).toHaveLength(2)
-    // "open once" keeps the site for this chat only (url-gate ①f, docs/decisions/20261129-connect-for-non-developers.md):
-    // its other plain addresses open here, never in another chat, and nothing is kept for good
+    // "open once" allows that address only (a card never adds a site for the chat: url-gate ①f)
     const chat2 = await chatOf()
     expect(await gate(chat2, 'https://once.example/a', person('allow'))).toBe('confirmed')
     expect(sites(chat2)).toEqual([])
-    expect(await gate(chat2, 'https://once.example/b', null)).toBe('seen')
-    await expect(gate(await chatOf(), 'https://once.example/b', null)).rejects.toThrow(/nobody can confirm/)
+    await expect(gate(chat2, 'https://once.example/b', null)).rejects.toThrow(/nobody can confirm/)
     // where it cannot be kept for good (a Slack question, a draft): no site choice at all, never one for this chat
     const slack: Asked[] = []
     await gate(chat2, 'https://slack-turn.example/a', { ...person('allow', slack), sitesForGood: () => false })

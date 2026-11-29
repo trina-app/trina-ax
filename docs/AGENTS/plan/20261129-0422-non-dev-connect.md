@@ -494,3 +494,9 @@ JSON-RPC error read as an entrance, no answer now as "try again"; an existing co
 the question to the service; a malformed key page address is dropped; the AI calls a key just a key. Not changed: a bare
 typed site name counts as typed everywhere, not only in the connect flow (limiting it there needs the flow in the gate,
 more than a few lines). Not in this PR's path: the unasked memory write and one contradictory sentence after connecting.
+
+**Security review of c22d67bf6 (approve with fixes), done:** the address card no longer adds a site for the chat (a
+page-learned link could have opened a whole site with no budget); a learned link on a typed site still spends the link
+budget; ①f needs a turn the person watches; the typed form counts only the person's own short messages (not pasted
+text). Threat tests: a long name before the site, two 19-character labels, a page-learned link spends budget, one Open
+covers one address, shared, confidential and unattended chats ask, pasted text names no site.

@@ -25,11 +25,12 @@
 //     names have no case to tell random labels by, and they reach the name servers on the way in the clear), never for
 //     one with a user name or password, never in a confidential chat, never for an echo (below). Like Claude Code's
 //     "don't ask again for this domain";
-//   ①f a site the person typed or allowed on a card in this chat (docs/decisions/20261129-connect-for-non-developers.md,
-//     like Claude in Chrome's per-site answer): its plain addresses (the ①b rules: no random-looking part, no long name
-//     before the site, no user name, never an echo), on that site and its subdomains, open with no card for the rest of
-//     this chat. Not in a shared chat (another person's answer) or a confidential chat. The person's Chrome uses the same
-//     chat sites (chat/tools.ts askChromeSite);
+//   ①f a site the person typed themselves in a short message of this chat, as a link or a bare name ("ai.jdrtour.com"),
+//     not pasted text (docs/decisions/20261129-connect-for-non-developers.md): its plain addresses (the ①b rules: no
+//     random-looking part, no long name before the site, no user name, never an echo), on that site and its subdomains,
+//     open with no card for the rest of this chat, in a turn the person watches; a learned link there still spends the
+//     link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
+//     address could be steered); the person's Chrome keeps its own per-chat site answers (chat/tools.ts askChromeSite);
 //   ①d "Allow all websites" for the AI's web reads (tools/web-allow-all.ts; docs/DECISIONS.md "Allow all websites covers
 //     the AI's web reads"): the person's own switch, while the team allows it, opens the same plain addresses as ①b on
 //     any site, with no budget (the owner's call, 2026-11-11: "always allow" means no more cards for plain addresses).
@@ -611,19 +612,29 @@ export function allowSite(db: Database, chatId: string, userId: string, site: st
 
 /** The row that keeps a site one person answered in this chat (①f): beside the chat's addresses, never an address */
 const CHAT_SITE = (userId: string, site: string) => `site:${userId}:${site}`
-/** ①f: the sites of this chat, for the person whose turn it is: typed by them (a link or a bare site name) or allowed on
- * a card here. None in a shared or confidential chat. `typed` false: only the ones allowed on a card (the person's Chrome
- * asks once per site even for a typed one: that card is about driving their signed-in browser, chat/tools.ts) */
+/** a message of at most this many characters is the person's own typing; a longer one may be pasted text (an e-mail,
+ * a page), whose links are not sites they chose (①f) */
+const SHORT_MESSAGE = 300
+/** The sites of this chat, for the person whose turn it is. `typed` (url-gate ①f): the sites they typed themselves in a
+ * short message (a link or a bare site name). `allowed`: the sites they allowed on their Chrome's site card in this chat
+ * (chat/tools.ts askChromeSite; never the address card). None in a shared or confidential chat. */
 export function chatSites(db: Database, chatId: string | null, userId?: string | null, o: { typed?: boolean; allowed?: boolean } = {}): Set<string> {
   const out = new Set<string>()
   if (!chatId || sharedChat(db, chatId) || isConfidentialChat(db, chatId)) return out
-  if (o.typed !== false) for (const u of typedUrls(db, chatId, userId)) { const s = siteOf(u); if (s) out.add(s) }
+  if (o.typed !== false) {
+    for (const m of db.query(`SELECT content FROM messages WHERE chat_id = ? AND role = 'user' AND auto_sent = 0 AND length(content) <= ${SHORT_MESSAGE}
+      AND id NOT IN (SELECT user_message_id FROM turns WHERE chat_id = ? AND client_kind = 'schedule' AND user_message_id IS NOT NULL)`).all(chatId, chatId) as { content: string }[]) {
+      const text = withoutQuoteLines(m.content).replace(ROOM_REF_RE, ' ')
+      for (const u of [...extractUrls(text), ...typedHosts(text)]) { const s = siteOf(u); if (s) out.add(s) }
+    }
+  }
   if (!userId || o.allowed === false) return out
   const head = CHAT_SITE(userId, '')
   for (const r of db.query("SELECT url FROM chat_seen_urls WHERE chat_id = ? AND source = 'allowed' AND url >= ? AND url < ?").all(chatId, head, `${head}\uffff`) as { url: string }[]) out.add(r.url.slice(head.length))
   return out
 }
-/** Keep a site the person allowed on a card for the rest of this chat (①f); not in a shared or confidential chat. */
+/** Keep a site the person allowed on their Chrome's site card for the rest of this chat; not in a shared or confidential
+ * chat. Never from the address card (url-gate ①f). */
 export function allowChatSite(db: Database, chatId: string | null, userId: string | null | undefined, site: string | null): void {
   if (!chatId || !userId || !site || sharedChat(db, chatId) || isConfidentialChat(db, chatId)) return
   db.query("INSERT INTO chat_seen_urls (chat_id, url, source) VALUES (?, ?, 'allowed') ON CONFLICT(chat_id, url) DO UPDATE SET source = 'allowed'").run(chatId, CHAT_SITE(userId, site))
@@ -971,8 +982,9 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     plain = plainAddress(site, marks, userinfo, from)
     // ①b: a site the person allowed for good, outside the link budget (never for an echo)
     if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
-    // ①f: a site the person typed or allowed on a card in this chat
-    if (plain && chatSites(db, chatId, o.userId).has(site!)) return 'seen'
+    // ①f: a site the person typed in a short message of this chat, in a turn they watch; a learned link there still
+    // spends the link budget below (a page could otherwise lead any number of addresses there)
+    if (plain && !unattended && from?.origin !== 'learned' && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
     if (from?.origin === 'learned') {
       if (chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'seen'
       why = 'budget'
@@ -999,7 +1011,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
     // ...and, in a turn the person watches, a plain address on a site they typed in this chat (①f; the same risk they
     // took by typing it)
-    if (!long && plain && !unattended && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
+    if (!long && plain && !unattended && from?.origin !== 'learned' && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
     if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   }
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened
@@ -1065,8 +1077,6 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     throw new ToolError('the user did not allow opening this address. Do not try other addresses to get around this; tell the user what you could not do')
   }
   if (chatId && !long && !noEgress) rememberUrls(db, chatId, [url], 'allowed')
-  // ①f: a plain address's site holds for the rest of this chat (one answer per site, not per page)
-  if (!long && !noEgress && site && !marks.length && !userinfo && why !== 'echo' && why !== 'echoWeb') allowChatSite(db, chatId, o.userId, site)
   if (answer === 'site' && offerSite) allowSite(db, chatId!, o.userId!, site!, o.turnId ?? null)
   if (answer === ALL_SITES_ANSWER && offerAll && setWebAllowAll(db, o.userId!, true, { via: 'card', turnId: o.turnId ?? null })) person.webAccessChanged?.()
   if (answer === PROFILE_ALL_ANSWER && offerProfileAll) o.profile!.allowAll!()

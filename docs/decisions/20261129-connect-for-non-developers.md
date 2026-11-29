@@ -30,10 +30,12 @@
     has no "MCP 서버 / API" line. A refused key stays in the field.
   - **A typed site name.** "ai.jdrtour.com" typed without https:// counts as the typed address `https://<host>/` (a
     real domain, not a file name or an e-mail).
-  - **One answer per site, for the rest of the chat (url-gate ①f, like Claude in Chrome).** A site the person typed, or
-    allowed on an address card or a Chrome site card, covers its plain addresses and subdomains in that chat, in both
-    the address check and the person's browser. Never an echo, an address with a long random-looking part or a long
-    name before the site; not in a shared or confidential chat.
+  - **A site the person typed covers its pages (url-gate ①f).** A site the person typed themselves in a short message
+    of the chat (a link or a bare name; not pasted text over 300 characters) covers its plain addresses and subdomains
+    for the rest of that chat, in a turn they watch. A link a page carried there still spends the link budget. Never an
+    echo, a random-looking part or a long name before the site; not in a shared or confidential chat or an unattended
+    run. A card never adds a site (an AI-chosen or page-learned address could be steered: security review). The
+    person's Chrome site card keeps its own answer per site for the chat, so its pages and subdomains do not ask again.
   - **When the address is not enough.** No AI entrance at the address: the AI looks in the person's browser on the site
     they named (sign-in asked only when a sign-in page shows, read and navigate only, about 6 pages, never typing into
     sign-in fields, never passing a key on), else asks in plain words. An address that does not answer now is "try

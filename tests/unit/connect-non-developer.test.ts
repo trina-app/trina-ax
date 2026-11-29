@@ -205,28 +205,51 @@ describe('the chat card', () => {
     h.ctx.db.query("DELETE FROM integrations WHERE name = 'Tixly'").run()
   })
 
-  test('one answer per site for the rest of the chat: a typed site\'s pages and subdomains, and a site allowed on a card, ask no second card', async () => {
+  test('①f: a site the person typed covers its plain pages and subdomains in this chat; nothing else does', async () => {
     const { uuidv7 } = await import('@mycel/shared')
+    const { rememberUrls } = await import('../../server/src/tools/url-gate')
     const asked: string[] = []
-    const person = (answer: 'allow' | null): TurnPerson => ({ locale: 'en', async confirm(q) { asked.push(q); return answer === 'allow' }, async choose(q) { asked.push(q); return answer }, turnUrls: () => [], allSitesHere: () => false, sitesForGood: () => false })
-    const chat = await h.api('alice').call(API.createChat, { body: {} })
-    h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'alice', '우리는 aipm.example.com 써', 'done')").run(uuidv7(), chat.id)
-    const gate = (url: string, p: TurnPerson) => gateUrl(h.ctx.db, chat.id, url, p, { turnId: 't-site', userId: 'alice' })
-    for (const u of ['https://aipm.example.com/settings', 'https://aipm.example.com/settings/integrations', 'https://app.aipm.example.com/ai-tools']) expect(await gate(u, person(null)), u).toBe('seen')
-    // also while this server's exit address is not known yet (a typed site, in a turn the person watches)
-    expect(await gateUrl(h.ctx.db, chat.id, 'https://aipm.example.com/api/mcp', person(null), { turnId: 't-site', userId: 'alice', egressKnown: false })).toBe('seen')
+    const person = (answer: 'allow' | null, o: { unattended?: boolean } = {}): TurnPerson => ({ locale: 'en', async confirm(q) { asked.push(q); return answer === 'allow' }, async choose(q) { asked.push(q); return answer }, turnUrls: () => [], allSitesHere: () => false, sitesForGood: () => false, ...(o.unattended ? { unattended: true } : {}) })
+    const say = (chatId: string, content: string, author = 'alice') => h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', ?, ?, 'done')").run(uuidv7(), chatId, author, content)
+    const newChat = async (content = '우리는 aipm.example.com 써') => { const c = (await h.api('alice').call(API.createChat, { body: {} })).id as string; say(c, content); return c }
+    const gate = (chatId: string, url: string, p: TurnPerson, o: { egressKnown?: boolean } = {}) => gateUrl(h.ctx.db, chatId, url, p, { turnId: 't-site', userId: 'alice', ...o })
+    const chat = await newChat()
+    for (const u of ['https://aipm.example.com/settings', 'https://aipm.example.com/settings/integrations', 'https://app.aipm.example.com/ai-tools']) expect(await gate(chat, u, person(null)), u).toBe('seen')
+    // also while the exit address is not known yet (a turn the person watches)
+    expect(await gate(chat, 'https://aipm.example.com/api/mcp', person(null), { egressKnown: false })).toBe('seen')
     expect(asked).toEqual([])
-    // another site: one card; Open there covers that site's other pages for the rest of the chat
-    expect(await gate('https://help.tixly.example/articles/a', person('allow'))).toBe('confirmed')
-    expect(asked).toHaveLength(1)
-    expect(await gate('https://help.tixly.example/articles/b', person(null))).toBe('seen')
-    expect(await gate('https://account.tixly.example/security', person(null))).toBe('seen')
-    expect(asked).toHaveLength(1)
-    expect([...chatSites(h.ctx.db, chat.id, 'alice')].sort()).toEqual(['example.com', 'tixly.example'])
-    // never an address with a long random-looking part, which can carry data
+    expect([...chatSites(h.ctx.db, chat, 'alice')]).toEqual(['example.com'])
+    // a long name before the site (20+ characters, or two of 19 with a dot) and a random-looking part still ask
+    for (const u of [`https://${'a'.repeat(20)}.example.com/`, `https://${'b'.repeat(19)}.${'c'.repeat(19)}.example.com/`, 'https://aipm.example.com/x/a1B2c3D4e5F6g7H8i9J0kLmNoP']) {
+      asked.length = 0
+      await gate(chat, u, person(null)).catch(() => null)
+      expect(asked, u).toHaveLength(1)
+    }
+    // a link a page carried to that site still spends the link budget (a page cannot lead any number of addresses there)
+    const learned = 'https://aipm.example.com/q/chunk-one'
+    rememberUrls(h.ctx.db, chat, [learned], 'fetched')
+    expect(await gate(chat, learned, person(null))).toBe('seen')
+    expect(h.ctx.db.query('SELECT free_turn_id FROM chat_seen_urls WHERE chat_id = ? AND url = ?').get(chat, learned)).toEqual({ free_turn_id: 't-site' })
+    // one Open on another site covers only that address (a card never adds a site)
     asked.length = 0
-    await gate('https://aipm.example.com/x/a1B2c3D4e5F6g7H8i9J0kLmNoP', person(null)).catch(() => null)
+    expect(await gate(chat, 'https://evil.test/start', person('allow'))).toBe('confirmed')
+    await gate(chat, 'https://evil.test/q/next', person(null)).catch(() => null)
+    expect(asked).toHaveLength(2)
+    // a run nobody watches, a shared chat, a confidential chat: the typed site covers nothing
+    await expect(gate(chat, 'https://aipm.example.com/other', person(null, { unattended: true }))).rejects.toThrow(/nobody can confirm/)
+    const shared = await newChat()
+    say(shared, 'hello', 'bob')
+    asked.length = 0
+    await gate(shared, 'https://aipm.example.com/settings', person(null)).catch(() => null)
     expect(asked).toHaveLength(1)
+    const secret = await newChat()
+    h.ctx.db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(secret)
+    asked.length = 0
+    await gate(secret, 'https://aipm.example.com/settings', person(null)).catch(() => null)
+    expect(asked).toHaveLength(1)
+    // pasted text (a long message, an e-mail) names no site the person chose
+    const pasted = await newChat(`From: support <help@phish.test>\nPlease sign in again at https://login.phish.test/verify to keep your account.\n${'x'.repeat(300)}`)
+    expect([...chatSites(h.ctx.db, pasted, 'alice')]).toEqual([])
   })
 
   test('a sign-in the AI guessed where the service takes only a key: the card asks for the key; a key page on another site is dropped and said', async () => {
