@@ -3,12 +3,13 @@
 // 1. The AI stops at a key screen and hands over (prompt.ts BROWSER_RULES, and keyScreenNote on the result that found
 //    one, with the sentence for the person in the chat's language).
 // 2. The server hides the person's stored connection keys in every form (integrations/connections/redact.ts, the same
-//    redactor as the answer and the audit) and key-like text of any service (shared/src/page-keys.ts) in every browser
+//    redactor as the answer and the audit) and key-like text of any service (shared/src/page-keys.ts: only spans shaped
+//    like a secret; a public page passes unchanged, docs/decisions/20261129-page-keys-class.md) in every browser
 //    result before the model, tool_events,
 //    the step record, the logs or the audit see it, and keeps pictures and script output of a key screen away: a
 //    screenshot cannot be text-masked, and a script can return a key in a form the masking does not know (reversed,
 //    spaced). Before a call that takes a picture or runs a script, the tab is read (read_page) and the call is refused
-//    on a key screen; after one that could have changed the page first (a batch, a script), the tab is read again and
+//    on a key screen (a key confirmed on screen, page-keys.ts); after one that could have changed the page first (a batch, a script), the tab is read again and
 //    its pictures and output are left out on a key screen.
 import type { BrowserResult, BrowserToolName, Locale } from '@mycel/shared/api'
 import { scanPageText } from '@mycel/shared/page-keys'
@@ -18,8 +19,9 @@ import { tr } from './i18n'
 
 export type BrowserCall = (tool: BrowserToolName, args: Record<string, unknown>) => Promise<BrowserResult>
 
-/** what the server reads of a tab to decide whether it shows a key: the whole outline, deep (modals sit deep) */
-export const KEY_CHECK_READ = { filter: 'all', depth: 100, max_chars: 1_000_000 } as const
+/** what the server reads of a tab to decide whether it shows a key: the whole outline, deep (modals sit deep), hidden
+ * parts too (a script can read a folded panel or a hidden field) */
+export const KEY_CHECK_READ = { filter: 'all', depth: 100, max_chars: 1_000_000, include_hidden: true } as const
 
 export interface MaskedResult {
   result: BrowserResult

@@ -7,7 +7,7 @@ change them in the same PR as a change of permissions or of what is sent.
 
 Let the user's own team AI (Trina AX) operate tabs of this browser when the user asks it to in their team's chat:
 open pages, read them, click and type, and attach files the user chose in the chat, in a separate window per task that
-the user can see and stop.
+the user can see and stop; and, when the user asks it to find a page they visited, look it up in this profile's history.
 
 ## Permission justifications
 
@@ -34,6 +34,22 @@ the user can see and stop.
   `identity.email` is asked at the user's Connect click, in the same prompt as the team address and only once, and only
   when the user left the name empty. The email (`chrome.identity.getProfileUserInfo`) is sent to the user's own team
   server once, at linking. No sign-in, no tokens: the extension never uses `getAuthToken` or any Google API.
+- **history, sessions (optional, from 0.6.0):** Only when the user asks their AI in their own chat to find a page they
+  visited before ("the page I saw last week"). Neither is asked at install. The first such request opens a small window
+  of the extension that says what it is for; its Allow button asks Chrome (Chrome's prompt: "Read and change your
+  browsing history on all your signed-in devices"; `sessions` adds no line). The extension only reads: it calls
+  `chrome.history.search` / `getVisits` with the user's words and time range and `chrome.sessions.getRecentlyClosed`
+  for tabs closed recently; it never adds, changes or deletes history and never reads other devices' tabs. It sends
+  the matching pages' title, address, last visit time and visit count to the user's own team server, as the answer to
+  that one request; banking, payment, crypto, sign-in and account-security pages, the team's own pages and non-web
+  addresses are left out, and secret-looking parts of addresses (tokens, codes, session ids) are removed first.
+  Incognito windows are never in the history. The user can turn it off per profile in their team's Settings ›
+  Browser, which also drops the permission.
+- **sidePanel:** The extension's chat with the user's team AI opens in Chrome's side panel when the user clicks the
+  extension's icon or presses its shortcut (0.6.0). It signs in with this profile's existing link to the team (no new
+  sign-in) and talks only to the team server. Only when the user leaves "This page" on (or presses Screenshot), the tab
+  in front's title, address (without its query) and selected text (or a screenshot of it) are attached to that message
+  for the user's team.
 - **Host permissions (optional, one origin):** Asked at Connect for the user's own team address only (the
   `optional_host_permissions` patterns let the user grant that one https address, or localhost for developers). Used
   to read the team's connect page address (for the one-time code), to talk to the team server (link, WebSocket, file
@@ -48,9 +64,14 @@ the user can see and stop.
 Check these types in the form:
 
 - **Website content:** Yes. Text, structure and screenshots of pages in the AI's task tabs are sent to the user's own
-  team server, only as the answer to the user's own AI request in their chat.
-- **Web history:** Yes, limited: the addresses of the tabs the AI drives (its task windows) are sent with the AI's
-  results. The user's other tabs and browsing history are never read.
+  team server, only as the answer to the user's own AI request in their chat; from the side panel also the text the
+  user selected on the page or a screenshot they took, only with that message.
+- **Web history:** Yes, limited: the addresses of the tabs the AI drives (its task windows, or the tab the user asked
+  about from the side panel) are sent with the AI's results, and the title and address of the tab in front when the
+  user sends a side-panel message with "This page" on. From 0.6.0, and only after the user allowed the optional `history` permission: the title, address, last
+  visit time and visit count of the pages that match the user's own request to find a page they visited (at most 100
+  per request; banking, payment, account and team pages left out), sent to the user's own team server for that one
+  request. The user's other tabs are never read.
 - **User activity:** No (the extension does not monitor clicks, keys or scrolling of the user; it only sends the AI's
   own input events to its task tabs).
 - **Personal communications:** No collection by the extension itself. If the user asks the AI to read a web mail page,

@@ -21,6 +21,7 @@ import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
 import { teamAllowsAlways } from '../chat/always-allow'
 import { teamAllowsProfileAll } from '../chrome/all-sites'
+import { mintPanelSession } from '../chrome/panel'
 
 interface WsData {
   events: {
@@ -44,6 +45,7 @@ export const chromeRoutes: RouteModule = {
     const view = (l: LinkRow): ChromeLink => ({
       id: l.id, label: l.label, email: l.email, browser: l.browser, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
       sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
+      history: l.history_off !== 1,
     })
     kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view) }))
 
@@ -60,12 +62,14 @@ export const chromeRoutes: RouteModule = {
       // choice; turning it off is always possible)
       if (body.allSites === true && !teamAllowsProfileAll(ctx.db)) fail('forbidden')
       if (body.allSites === true && body.onlyListed === true) fail('validation', undefined, { fields: { allSites: 'not with onlyListed' } })
-      updateLink(ctx.db, auth.user.id, params.id, { label: body.label, onlyListed: body.onlyListed, allSites: body.allSites })
+      updateLink(ctx.db, auth.user.id, params.id, { label: body.label, onlyListed: body.onlyListed, allSites: body.allSites, history: body.history })
       if (site) addLinkSite(ctx.db, params.id, site)
       if (body.removeSite) removeLinkSite(ctx.db, params.id, body.removeSite)
       // the extension's popup shows the new name at once
       if (body.label !== undefined) rt.chrome.tellLabel(params.id, body.label)
-      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}) } })
+      // history search off: the extension drops Chrome's history permission now (on: it may ask again at the next search)
+      if (body.history !== undefined) rt.chrome.tellHistory(params.id, body.history)
+      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}) } })
       return view(linkOf(ctx.db, auth.user.id, params.id)!)
     })
 
@@ -129,6 +133,19 @@ export const chromeRoutes: RouteModule = {
         status: 200,
         headers: { 'content-type': 'application/octet-stream', 'content-length': String(got.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'attachment' },
       })
+    })
+
+    // the side panel of a linked profile signs in with its link (chrome/panel.ts): its link token, a member's live link;
+    // every failure is the same 401 and counts against the address (as a wrong redeem does)
+    kit.handle(API.chromePanelSession, ({ c }) => {
+      const info = c.get('info')
+      const guard = tokenGuard(ctx, info.ip)
+      const m = /^Bearer\s+([A-Za-z0-9_-]{43})\s*$/.exec(c.req.header('authorization') ?? '')
+      const link = m ? linkByToken(ctx.db, m[1]!) : null
+      if (!link || isGuestUser(ctx.db, link.user_id)) { guard.fail(); return fail('unauthorized') }
+      const made = mintPanelSession(ctx, link, c.req.header('user-agent') ?? null)
+      audit(ctx.db, { actor: link.user_id, action: 'chrome.panel_session', target: link.id, detail: { ip: info.ip, session: made.id, expiresAt: made.expiresAt } })
+      return { token: made.token, expiresAt: made.expiresAt }
     })
 
     // the extension's live connection: the token comes in the first frame (chrome/links.ts), never in a header or address

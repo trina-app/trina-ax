@@ -201,6 +201,7 @@ export const FREE_ROAM_REFUSED_TOOLS: Readonly<Record<string, string>> = {
   generate_video: 'heavy work, and it costs the team credits',
   promo_video_versions: 'the promo video tools are off, so it has nothing to list',
   connect_browser_profile: 'it opens browser profiles on the computer of the person who asks',
+  search_browser_history: 'the browsing history of the person who asks',
 }
 /**
  * The turn tools a free-roam demo may offer: an allow-list, so a tool added later is closed here until someone decides

@@ -30,7 +30,7 @@ import { guardedBrowserCall, guardSummary, type BrowserCall } from './browser-ke
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
-import { addressesIn, asksToRemember, AUTO_PER_ANSWER, AUTO_TEXT_MAX, autoCapReached, autoMemoryOn, chatMemories, contactNotOwn, copiedFromOutside, firstAutoMemory, fold, FORGET_PER_ANSWER, nearDuplicate, othersWords, outsideAddress, ownWords, resultText, secretIn } from './auto-memory'
+import { addressesIn, asksToRemember, pageFromHistory, AUTO_PER_ANSWER, AUTO_TEXT_MAX, autoCapReached, autoMemoryOn, chatMemories, contactNotOwn, copiedFromOutside, firstAutoMemory, fold, FORGET_PER_ANSWER, nearDuplicate, othersWords, outsideAddress, ownWords, resultText, secretIn } from './auto-memory'
 import { isGroupSkill, isPersonalSkill, isProjectSkill, listSkills, ownPersonalSkill, readSkill, sameSkillName, skillAlias, skillFolder, skillIssues, type Skill, otherGroupSkills } from './skills'
 import { changeLine, editorsLine, levelFor, levelLabel, levelRef, levelsOf, MOVE_MAX_BYTES, MOVE_MAX_FILES, MOVE_TEXT_MAX, peopleNames, peopleText, planMove, raisesTrust, runCopy, runMove, seesWho, skillAt, type Level, type MovePlan } from '../skills/move'
 import { st as skillText } from '../skills/text'
@@ -97,6 +97,7 @@ import { whoCanOpenOff, whoCanOpenTool } from './who-can-open'
 import { sharedWithMeOff, sharedWithMeTool } from './shared-with-me-tool'
 import { lookingAtOff, lookingAtTool } from './looking-at'
 import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
+import { historyOff, historyTool } from './browser-history'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
 import { hideUrls } from '../tools/audit-url'
@@ -326,6 +327,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // another of the person's browser profiles, linked through their open desktop app (chat/connect-browser-profile.ts):
   // their own chat from their own window only (not shared, guest, scheduled, Slack, confidential, restricted)
   if (!connectProfileOff(exec)) add(connectProfileTool(exec))
+  // the person's own browsing history in their linked profiles (chat/browser-history.ts): their own private chat only
+  // (never a scheduled run, a shared or project chat, a guest, Slack, confidential, restricted)
+  if (!historyOff(exec)) add(historyTool(exec))
   // the folders the person's AI can see, each with its access, as a card under the answer (chat/my-folders.ts): the
   // same places as looking_at (never a shared chat, a guest, a scheduled, Slack, confidential, template or restricted run)
   if (!myFoldersOff(exec)) add(myFoldersTool(exec))
@@ -1696,7 +1700,11 @@ function bTools(exec: TurnExec): Tool[] {
         // model's `asked` never stands in for them (QA TC-7737). Nothing asks: the call is skipped quietly
         if (!switchOn && !asksToRemember(withoutQuoteLines(rt.store.messageRow(askerMessageId(exec))?.content ?? '')))
           return skip('Not kept: the user turned automatic memory off, so memories are kept only when they ask in their own words. Do not call remember unless they do; they can say "remember this" or add it in Settings › Memory. Do not mention this unless they ask about memory.', 'auto memory off, not asked')
-        const auto = switchOn && exec.autoMemoryPlace
+        // a page search_browser_history found in this answer, kept because the person's own message asks for it
+        // ("remember this page"): its title and address came from the history, so never silently, always on the memory
+        // card with the exact words (docs/decisions/20261129-browser-history-search.md); a private chat only
+        const pageCard = !exec.shared && exec.historyPages.size > 0 && pageFromHistory(value, [...exec.historyPages], rt.store.messageRow(askerMessageId(exec))?.content ?? '')
+        const auto = switchOn && exec.autoMemoryPlace && !pageCard
         // a shared or project chat (docs/decisions/20261125-auto-memory-shared-chats.md): the memory is the asker's own;
         // only the memories kept in this very chat are seen or changed here, so no step ("before", "already kept")
         // ever shows a private one to the people in the chat
@@ -1773,8 +1781,8 @@ function bTools(exec: TurnExec): Tool[] {
             // (a shared chat shows only this chat's memories: the person makes room in Settings › Memory)
             if (after < before + 1) return skip(sharedChat ? 'Not kept: the user\'s memory is full. Tell them in one short line that they can make room in Settings › Memory; do not try again here.' : 'Not kept: memory is full. Merge this into a related memory with replaces, or forget one that no longer matters, then call remember again.', 'memory full')
           }
-        } else if (exec.tainted || readRooms(exec)) {
-          // the switch off, or a place without auto memory (a scheduled run, rooms read): as before 2026-11-22, this
+        } else if (pageCard || exec.tainted || readRooms(exec)) {
+          // a page from the history (above), or the switch off, or a place without auto memory (a scheduled run, rooms read): as before 2026-11-22, this
           // conversation has seen outside content, or has read rooms: the person confirms before anything is kept
           let stepId: string | null = null, final: Partial<StoredStep> | null = null
           exec.patchToolStep('remember', (st) => { stepId = st.id; return final ?? { label: tr('rememberAsking', L, { text: value }).slice(0, 500) } })
@@ -2107,7 +2115,8 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         }
         : undefined
       // each run its own window in the profile, named after the chat (the extension never mixes two runs' tabs)
-      const run = profile ? { id: spec.chatId, title: runTitle(exec) } : null
+      // a turn from this profile's side panel works on the person's own tab there (run.here; chrome/panel.ts)
+      const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const } : {}) } : null
       const call: BrowserCall = async (tool, a) => {
         // a batch ran its steps before the one that needed the site: once the person allows it, it goes on from that step
         // in this same call (realtime/browser-batch.ts), never again from the start

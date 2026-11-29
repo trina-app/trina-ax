@@ -1,1 +1,1 @@
-- Trina in Chrome works faster and is blocked less often by sites' bot checks: its task window is no longer treated as hidden by Chrome, the browser's debugging channel is less visible to pages, and clicks, typing and scrolling arrive like a person's (extension 0.5.1).
+- Trina in Chrome works faster and is blocked less often by sites' bot checks: its task window is no longer treated as hidden by Chrome, the browser's debugging channel is less visible to pages, and clicks, typing and scrolling arrive like a person's (extension 0.6.1).
