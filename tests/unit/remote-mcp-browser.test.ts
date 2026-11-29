@@ -135,13 +135,13 @@ describe('runs and Stop', () => {
     } finally { stop(); e.ws.close() }
   })
 
-  test('a finished session\'s run ends after a minute without a call: run.end closes its window, on its own profile only, and frees its slot', async () => {
+  test('a finished session\'s run frees its slot after a minute without a call (run.end close:false) and closes after two (close:true), on its own profile only', async () => {
     wipe('alice')
     const w = await link('alice', 'Ends'), p = await link('alice', 'Untouched')
     const e = await ext(w.token), ep = await ext(p.token)
     const stop = serve(e), stopP = serve(ep)
-    const before = MCP_RUN_IDLE.ms
-    MCP_RUN_IDLE.ms = 150
+    const before = { ...MCP_RUN_IDLE }
+    MCP_RUN_IDLE.ms = 150; MCP_RUN_IDLE.closeMs = 600
     try {
       const c = connect('alice', true)
       for (let i = 0; i < RUNS_PER_CONNECTION; i++) expect((await call(c.token, 'tabs_context', { profile: 'Ends' }, `end-${i}`)).isError).toBeFalsy()
@@ -149,12 +149,15 @@ describe('runs and Stop', () => {
       expect(ids).toEqual(Array.from({ length: RUNS_PER_CONNECTION }, (_, i) => runIdOf(c.grantId, scopeKey(`end-${i}`))))
       // no run.end while calls keep coming
       expect(e.frames.some((f) => f.type === 'run.end')).toBe(false)
-      for (let i = 0; i < 40 && e.frames.filter((f) => f.type === 'run.end').length < ids.length; i++) await Bun.sleep(25)
-      expect(e.frames.filter((f) => f.type === 'run.end')).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: true })))
-      expect(ep.frames.some((f) => f.type === 'run.end')).toBe(false)
-      // ended runs no longer count: a fourth session gets a run at once (no "already running 3 tasks")
+      const ends = () => e.frames.filter((f) => f.type === 'run.end')
+      for (let i = 0; i < 40 && ends().length < ids.length; i++) await Bun.sleep(25)
+      expect(ends()).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: false })))
+      // finished runs no longer count: a fourth session gets a run at once (no "already running 3 tasks")
       expect((await call(c.token, 'tabs_context', { profile: 'Ends' }, 'end-new')).isError).toBeFalsy()
-    } finally { MCP_RUN_IDLE.ms = before; stop(); stopP(); e.ws.close(); ep.ws.close() }
+      for (let i = 0; i < 60 && ends().filter((f) => (f as { close: boolean }).close).length < ids.length; i++) await Bun.sleep(25)
+      expect(ends().filter((f) => (f as { close: boolean }).close)).toEqual(ids.map((runId) => ({ type: 'run.end', runId, close: true })))
+      expect(ep.frames.some((f) => f.type === 'run.end')).toBe(false)
+    } finally { Object.assign(MCP_RUN_IDLE, before); stop(); stopP(); e.ws.close(); ep.ws.close() }
   })
 
   test('DELETE /mcp with the session id ends its run at once; another connection\'s DELETE does nothing', async () => {

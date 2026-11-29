@@ -151,6 +151,11 @@ describe('public pages are no key screen (the 2026-11-29 benchmark regression se
     const hidden = scanPageText(`- textbox "authenticity_token" [ref_2] type=hidden value="${v}…" (hidden)\n- heading "Recipes" [ref_3]`, HIDDEN)
     expect(hidden).toEqual({ text: `- textbox "authenticity_token" [ref_2] type=hidden value="${HIDDEN}…" (hidden)\n- heading "Recipes" [ref_3]`, hidden: 1, keyScreen: false })
     expect(scanPageText(`- textbox "API token" [ref_2] type=text value="${v}"`, HIDDEN).keyScreen).toBe(true)
+    // a provider-shaped key in a hidden field (a copy button's full key) is still a key screen, and so is a line that
+    // only says "type=hidden" in its text
+    const gh = CANARIES['GitHub classic']!.value
+    expect(scanPageText(`- textbox "copy" [ref_2] type=hidden value="${gh}" (hidden)`, HIDDEN).keyScreen).toBe(true)
+    expect(scanPageText(`- paragraph "token type=hidden ${v}" [ref_4]`, HIDDEN).keyScreen).toBe(true)
     // a provider-shaped key outside a hidden field is still a key screen on the same page
     const page = `${outlineOf('stubhub-home')}\n- code "${CANARIES['GitHub classic']!.value}" [ref_99]`
     expect(scanPageText(page, HIDDEN).keyScreen).toBe(true)

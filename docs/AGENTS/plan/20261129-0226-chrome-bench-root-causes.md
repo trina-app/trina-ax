@@ -33,14 +33,16 @@ Fix the three root causes the benchmark logs show, and re-check a fourth:
      (a chat answer finished): the run is marked finished, so it no longer counts against the profile's runs; its window
      stays for the next message until the idle close or until a new run needs the slot. An older extension ignores the
      frame (it drops frames it cannot parse).
-   - MCP: a session's run ends after `MCP_RUN_IDLE_MS` (60 s) without a call, and at once on `DELETE /mcp` with its
-     session id (clients that send it). Ended runs stop counting against `RUNS_PER_CONNECTION`.
+   - MCP: a session's run is finished after 60 s without a call (`close: false`) and ends after 120 s (`MCP_RUN_IDLE`),
+     and at once on `DELETE /mcp` with its session id (clients that send it). Finished runs stop counting against
+     `RUNS_PER_CONNECTION`.
    - Chats: when an answer that used a linked profile finishes, its run gets `run.end` with `close: false`.
    - Extension cap: counts only live runs (a call running, or a call within `RUN_YIELD_MS`, now 60 s, and not finished).
      A new run takes the slot of a finished or idle run first; when all four are live it waits up to 45 s for one to
      free before it says busy.
-2. Key guard: a value in a hidden form field (`type=hidden` in the outline) is still hidden, but never makes the page a
-   key screen (it is not on screen, so a screenshot cannot show it). After a batch without a script whose page turns out
+2. Key guard: a generated value next to a key word in a hidden form field (`type=hidden … (hidden)` in the outline) is
+   still hidden, but never makes the page a key screen (it is not on screen; a form's CSRF token). A provider-shaped key
+   there still does. After a batch without a script whose page turns out
    to be a key screen, only its pictures are left out; its texts stay, with the key-like spans hidden. Real key pages
    (a provider-shaped key, a labelled generated value in a visible field, "shown only once") stay key screens.
    Regression set: the saved Cookpad search and StubHub home pages (tests/fixtures/public-pages), scripts removed and

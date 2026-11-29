@@ -62,11 +62,12 @@ export const CALLS_PER_MINUTE = 120
 export const SESSION_QUEUE = 2
 /** runs (MCP sessions) one connection may have in one profile at once: the extension keeps 4, one stays free */
 export const RUNS_PER_CONNECTION = 3
-/** an MCP session's run ends after this long without a call: Claude Code sends no DELETE when it exits, and a finished
- * session must not hold a window and one of the profile's runs (the 2026-11-29 benchmark). The extension closes its
- * window (run.end); a later call of the same session opens a new one. The extension also gives up an idle run's window
- * after as long (chrome-extension/src/runs.ts RUN_YIELD_MS), for a server that never said. */
-export const MCP_RUN_IDLE = { ms: 60_000 }
+/** an MCP session's run is finished after `ms` without a call (run.end close:false: it frees its slot, a new run may
+ * take its window, its page stays for a session that only paused) and ends after `closeMs` (close:true: its window
+ * closes; a later call of the same session opens a new one). Claude Code sends no DELETE when it exits, and a finished
+ * session must not hold a window and one of the profile's runs (the 2026-11-29 benchmark). The extension also gives up
+ * an idle run's window after `ms` (chrome-extension/src/runs.ts RUN_YIELD_MS), for a server that never said. */
+export const MCP_RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
 /** a run counts against RUNS_PER_CONNECTION while it had a call this recently and did not end */
 const RUN_ACTIVE_MS = 60_000
 /** a call asks about at most this many sites in a row */
@@ -142,7 +143,7 @@ export class RemoteBrowser {
   /** elicitations waiting for the client's answer: `${grant}\0${id}` */
   private elicits = new Map<string, () => void>()
   /** run id -> what ending it needs: its person, connection, the profiles it used, calls running, the idle timer */
-  private live = new Map<string, { userId: string; grantId: string; links: Set<string>; busy: number; timer: ReturnType<typeof setTimeout> | null; endSoon: boolean }>()
+  private live = new Map<string, { userId: string; grantId: string; links: Set<string>; busy: number; timer: ReturnType<typeof setTimeout> | null; endSoon: boolean; finished: boolean }>()
 
   constructor(readonly ctx: AppContext, private now: () => number = Date.now) {
     this.asks = new BrowserAsks(now)
@@ -284,12 +285,17 @@ export class RemoteBrowser {
   private liveRun(runId: string, userId: string, grantId: string): { done(): void } {
     let r = this.live.get(runId)
     if (!r) {
-      if (this.live.size >= SESSIONS_MAX) { const [k, old] = this.live.entries().next().value!; if (old.timer) clearTimeout(old.timer); this.live.delete(k) }
-      r = { userId, grantId, links: new Set(), busy: 0, timer: null, endSoon: false }
+      if (this.live.size >= SESSIONS_MAX) {
+        // the oldest idle one goes (a busy one would never be told its end); the extension yields its window anyway
+        const idle = [...this.live].find(([, x]) => x.busy === 0)
+        if (idle) { if (idle[1].timer) clearTimeout(idle[1].timer); this.live.delete(idle[0]) }
+      }
+      r = { userId, grantId, links: new Set(), busy: 0, timer: null, endSoon: false, finished: false }
       this.live.set(runId, r)
     }
     const me = r
     me.busy++
+    me.finished = false
     if (me.timer) { clearTimeout(me.timer); me.timer = null }
     let once = false
     return {
@@ -301,10 +307,22 @@ export class RemoteBrowser {
         // a call that never reached a profile leaves nothing to end
         if (!me.links.size) { this.live.delete(runId); return }
         if (me.endSoon) { this.endRun(runId); return }
-        me.timer = setTimeout(() => this.endRun(runId), MCP_RUN_IDLE.ms)
+        me.timer = setTimeout(() => this.finishRun(runId), MCP_RUN_IDLE.ms)
         ;(me.timer as { unref?: () => void }).unref?.()
       },
     }
+  }
+
+  /** A minute without a call: the run frees its slot (run.end close:false), its window stays; it ends after
+   * MCP_RUN_IDLE.closeMs in all. */
+  private finishRun(runId: string) {
+    const r = this.live.get(runId)
+    if (!r || r.busy > 0) return
+    r.finished = true
+    for (const [k, used] of this.runs) if (k.startsWith(r.grantId + '\0')) used.delete(runId)
+    try { getChatRuntime(this.ctx).chrome.endRun(r.userId, runId, false, r.links) } catch (e) { this.ctx.log.warn('mcp run end failed', { err: e }) }
+    r.timer = setTimeout(() => this.endRun(runId), Math.max(0, MCP_RUN_IDLE.closeMs - MCP_RUN_IDLE.ms))
+    ;(r.timer as { unref?: () => void }).unref?.()
   }
 
   /** The run's work ended (idle, the app ended its session, the connection ended): the extension closes its window and

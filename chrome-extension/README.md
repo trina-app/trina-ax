@@ -47,7 +47,7 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   focused) with one tab group "<app> · <task>"; it sees and drives only that group's tabs. At most 4 runs have a
   window at once, and only live ones count: a new run takes the window of a finished run (the server's `run.end`) or
   of one idle a minute, else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
-  ended (a minute without a call); any run's window closes after 10 minutes without a call. Closing a task's window
+  ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
   stops that task.
 - **Sites.** The server sends with each call the sites this profile may use. A call on any other site does nothing and
   answers `site_needed`; the server asks the person in the chat and sends the call again. Hard blocks no server value

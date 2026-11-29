@@ -88,7 +88,10 @@ export async function allRuns(): Promise<Run[]> {
   return [...runs.values()]
 }
 
-const openCount = () => [...runs.values()].filter((r) => r.windowId !== null).length
+/** windows a run is making now (between its slot and windows.create): they count, so two waiting runs never open a
+ * fifth */
+let reserved = 0
+const openCount = () => [...runs.values()].filter((r) => r.windowId !== null).length + reserved
 
 async function windowAlive(r: Run): Promise<boolean> {
   if (r.windowId === null) return false
@@ -134,11 +137,12 @@ function reclaimable(r: Run): Run | undefined {
     .sort((a, b) => Number(!!b.finished) - Number(!!a.finished) || a.lastCall - b.lastCall)[0]
 }
 
-/** A window slot for `r`: free, taken from a finished or idle run, or waited for (RUN_SLOT.waitMs). */
+/** A window slot for `r`: free, taken from a finished or idle run, or waited for (RUN_SLOT.waitMs). Reserved when
+ * it returns (the caller lets it go once its window is made or failed). */
 async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
   const until = Date.now() + RUN_SLOT.waitMs
   for (;;) {
-    if (openCount() < MAX_RUNS) return
+    if (openCount() < MAX_RUNS) { reserved++; return }
     const idle = reclaimable(r)
     if (idle) { await closeRun(idle); continue }
     if (Date.now() >= until || signal?.aborted) throw new ToolError(PROFILE_BUSY)
@@ -155,7 +159,8 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
   if (!kept(r)) throw new ToolError(RUN_ENDED)
   if (!(await windowAlive(r))) {
     await slotFor(r, signal)
-    const w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' })
+    let w: Awaited<ReturnType<typeof chrome.windows.create>>
+    try { w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' }) } finally { reserved-- }
     if (!kept(r)) {
       // the run ended while Chrome made the window: it goes again
       await chrome.windows.remove(w.id!).catch(() => {})

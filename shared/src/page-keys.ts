@@ -13,9 +13,10 @@
 // A find outside an address, or such a sentence, makes the text a key screen: then every random-looking run, every
 // generated-looking value and every UUID is hidden too, labelled or not (find lists a field without its label), and the
 // caller stops the AI there. A find inside an address hides the value but makes no key screen (a screenshot does not
-// show the address; a sign-in return address carries a code). Nor does one in a hidden form field (read_page's
-// `type=hidden` line): it is not on screen, and nearly every public page has one (a form's CSRF token,
-// `authenticity_token`); only the value is hidden, never the page (the 2026-11-29 benchmark: Cookpad, StubHub).
+// show the address; a sign-in return address carries a code). Nor does a generated value next to a key word in a
+// hidden form field (read_page's `type=hidden … (hidden)` line): it is not on screen, and nearly every public page has
+// one (a form's CSRF token, `authenticity_token`); only the value is hidden, never the page (the 2026-11-29 benchmark:
+// Cookpad, StubHub). A provider-shaped key there still makes a key screen (a copy button's full key).
 // It errs towards not finding on ordinary pages: words, Korean text, numbers, dates, UUIDs, hashes in links, version
 // strings, token counts and documentation placeholders stay as they are (tests/unit/page-keys.test.ts).
 import { findLikelySecrets, findSecrets, looksRandom, secretValue, type SecretSpan } from './secrets'
@@ -91,8 +92,9 @@ const REVEAL_NEAR = 300
 const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi
 /** an attribute that holds an address in read_page's outline */
 const HREF = /\bhref="[^"]*"/g
-/** a hidden form field in read_page's outline (one line): its value is not on screen */
-const HIDDEN_FIELD = /^[^\n]*\btype=hidden\b[^\n]*$/gm
+/** a hidden form field in read_page's outline (one line, as page-script.js writes it: `- textbox "name" [ref_3]
+ * type=hidden value="…" (hidden)`): its value is not on screen */
+const HIDDEN_FIELD = /^[ \t]*- [a-z]+\b[^\n]*\[ref_\d+\] type=hidden\b[^\n]*\(hidden\)$/gm
 /** a query or fragment value named like a key (the name ends so: access_token, client_secret, X-Amz-Signature) */
 const ADDRESS_VALUE = /[?&#;](?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|pwd|signature|sig|apikey|api_key|api-key|key|code|session|sessionid|sid|jwt|auth|authorization|credential))=([^&#\s"'<>`]+)/gi
 
@@ -269,7 +271,9 @@ export function findPageKeys(text: string, onKeyScreen = false): { spans: Secret
   labelledNearby(text, addresses, spans)
   addressValues(text, spans)
   const hiddenFields = rangesOf(text, HIDDEN_FIELD)
-  const keyScreen = onKeyScreen || spans.some((s) => s.kind !== 'address' && !addresses.inside(s) && !hiddenFields.inside(s)) || revealsKey(text)
+  // a hidden field's value goes, but only a provider-shaped key there makes a key screen (a copy button's full key); a
+  // generated value next to a key word there is a form's CSRF token
+  const keyScreen = onKeyScreen || spans.some((s) => s.kind !== 'address' && !addresses.inside(s) && !(s.kind === 'near-key-word' && hiddenFields.inside(s))) || revealsKey(text)
   // on a key screen a key may have no known shape and no label next to it (find lists a field without its label):
   // every random-looking run and every generated-looking value goes too
   if (keyScreen) {

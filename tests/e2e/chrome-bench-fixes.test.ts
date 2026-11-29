@@ -91,8 +91,8 @@ afterAll(async () => {
 })
 
 test('a finished session\'s window closes by itself; eight sessions in a row never find the profile busy', async () => {
-  const before = MCP_RUN_IDLE.ms
-  MCP_RUN_IDLE.ms = 1500
+  const before = { ...MCP_RUN_IDLE }
+  MCP_RUN_IDLE.ms = 800; MCP_RUN_IDLE.closeMs = 1500
   try {
     const c = kit().connect('alice', true, 'Claude Code')
     expect(textOf(await tool(c.token, 'navigate', { url: url(SITE, 'first') }, 'tax_mcp_s_first'))).toContain('Navigated')
@@ -109,7 +109,7 @@ test('a finished session\'s window closes by itself; eight sessions in a row nev
     }
     for (let i = 0; i < 8; i += 3) await Promise.all([i, i + 1, i + 2].filter((n) => n < 8).map(one))
     expect(errors).toEqual([])
-  } finally { MCP_RUN_IDLE.ms = before }
+  } finally { Object.assign(MCP_RUN_IDLE, before) }
 })
 
 test('the saved public pages are read and photographed: their hidden tokens are hidden, no key screen', async () => {

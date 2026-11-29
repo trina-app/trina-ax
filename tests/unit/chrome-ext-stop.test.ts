@@ -251,4 +251,19 @@ describe('finished runs free their slot (the 2026-11-29 benchmark)', () => {
       await expect(runs.createRunTab(late, uuidv7(), false)).rejects.toThrow(runs.PROFILE_BUSY)
     } finally { runs.RUN_SLOT.waitMs = before }
   })
+
+  test('two runs waiting for one freed slot: only one opens a window, never a fifth', async () => {
+    await runs.closeAllRuns()
+    await fill('race', runs.MAX_RUNS)
+    const before = runs.RUN_SLOT.waitMs
+    runs.RUN_SLOT.waitMs = 1500
+    try {
+      const a = await runs.runFor('race-a', 'A'), b = await runs.runFor('race-b', 'B')
+      const both = Promise.allSettled([runs.createRunTab(a, uuidv7(), false), runs.createRunTab(b, uuidv7(), false)])
+      setTimeout(() => { void runs.finishRun('race-0', true) }, 200)
+      const got = await both
+      expect(got.map((g) => g.status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect((await runs.allRuns()).filter((r) => r.windowId !== null).length).toBe(runs.MAX_RUNS)
+    } finally { runs.RUN_SLOT.waitMs = before }
+  })
 })

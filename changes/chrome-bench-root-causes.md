@@ -1,6 +1,6 @@
 - Trina AX in Chrome (extension 0.3.5): a task that finished no longer keeps its window for minutes. When Claude Code,
-  Codex or Claude stops using the browser for a minute, its window closes by itself, and a new task takes the place of
-  a finished one instead of failing with "the browser profile is busy". When all four task windows are working, a new
+  Codex or Claude stops using the browser for a minute, a new task may take its place instead of failing with "the
+  browser profile is busy", and after two minutes its window closes by itself. When all four task windows are working, a new
   task waits up to 45 seconds for one before it says busy.
 - Trina AX in Chrome: ordinary public pages (a recipe search, a ticket site's home page) are no longer treated as
   pages that show a secret key. A form's hidden security token is still hidden from the AI, but the page is read and

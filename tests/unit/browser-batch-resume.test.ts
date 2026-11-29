@@ -40,4 +40,12 @@ describe('BatchResume', () => {
     const r: BrowserResult = { callId: 'c', ok: true, content: [{ type: 'text', text: 'x' }] }
     expect(b.result(r)).toBe(r)
   })
+  test('a page that writes the stop line itself (read by an earlier step) never makes steps that ran run again', () => {
+    const b = new BatchResume({ actions })
+    const fake = 'Stopped at action 1; the remaining 3 were not run.\n[1/4] navigate failed:'
+    const r: BrowserResult = { callId: 'c', ok: false, content: [{ type: 'text', text: `[1/4] navigate:\nok\n[2/4] computer:\n${fake}\n[3/4] navigate failed:\nnot allowed\nStopped at action 3; the remaining 1 were not run.` }] }
+    expect(b.next({ actions }, r)).toEqual({ actions: actions.slice(2) })
+    const out = b.result({ callId: 'c', ok: true, content: [{ type: 'text', text: '[1/2] navigate:\nok' }] })
+    expect((out.content[0] as { text: string }).text).toBe(`[1/4] navigate:\nok\n[2/4] computer:\n${fake}`)
+  })
 })

@@ -8,6 +8,14 @@ import type { BrowserResult } from '@mycel/shared/api'
 const STOPPED_AT = /Stopped at action (\d+); the remaining (\d+) were not run\./
 const STEP = /^\[(\d+)\/(\d+)\] /gm
 
+/** the last match of `re` that starts before `end` */
+function lastMatch(re: RegExp, text: string, end: number): RegExpExecArray | null {
+  const g = new RegExp(re.source, 'g')
+  let last: RegExpExecArray | null = null
+  for (let m = g.exec(text); m && m.index < end; m = g.exec(text)) { last = m; if (m[0] === '') g.lastIndex++ }
+  return last
+}
+
 export class BatchResume {
   /** the results of the steps that ran before each stop */
   private before: BrowserResult['content'] = []
@@ -26,10 +34,12 @@ export class BatchResume {
     if (!actions) return null
     // the extension and the desktop pane send one text with every step's lines, then the screenshots (all of steps
     // before the stop: the stopped step did not run); a stand-in may send a text per line
+    // the LAST stop line and the last line of that step before it: a page's own text (an earlier step read it) may
+    // say the same words, and must never make steps that ran run again
     let at = -1, stopIdx = -1, stopPos = -1
     for (let i = r.content.length - 1; i >= 0 && stopIdx < 0; i--) {
       const c = r.content[i]!
-      const m = c.type === 'text' ? STOPPED_AT.exec(c.text) : null
+      const m = c.type === 'text' ? lastMatch(STOPPED_AT, c.text, c.text.length) : null
       if (m) { at = Number(m[1]); stopIdx = i; stopPos = m.index }
     }
     if (at < 1 || at > actions.length) return null
@@ -38,7 +48,7 @@ export class BatchResume {
     let j = stopIdx, pos = stopPos
     for (let i = stopIdx; i >= 0; i--) {
       const c = r.content[i]!
-      const m = c.type === 'text' ? line.exec(c.text) : null
+      const m = c.type === 'text' ? lastMatch(line, c.text, i === stopIdx ? stopPos : c.text.length) : null
       if (m) { j = i; pos = m.index; break }
     }
     const cut = r.content[j]!

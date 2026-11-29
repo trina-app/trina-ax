@@ -9,7 +9,8 @@
 - **Ask:** fix the three root causes the benchmark logs show (250 of 330 tool errors were "profile is busy"; two
   public pages were taken as key screens; every first "allow" ended the step batch), and re-check the bot checks.
 - **Rule (runs):** a run's work ending is told to the extension (server frame `run.end { runId, close }`). An MCP
-  session's run ends after 60 s without a call (`MCP_RUN_IDLE`), and at once on `DELETE /mcp` with its session id;
+  session's run is finished after 60 s without a call (`close: false`: it frees its slot, its page stays for a session
+  that only paused) and ends after 120 s (`MCP_RUN_IDLE`), or at once on `DELETE /mcp` with its session id;
   `close: true` lets its tabs go and closes its window, without a stop (no hold, no `run.stopped`). A chat answer that
   finished sends `close: false`: the run stops counting against the profile's four runs but keeps its window for the
   next message. The extension counts only live runs (a call running or one in the last 60 s, not finished); a new run
@@ -18,8 +19,8 @@
 - **Rule (key guard):** a value in a hidden form field (read_page's `type=hidden` line) is hidden but never makes the
   page a key screen: it is not on screen, and nearly every public page has one (a form's CSRF token). After a batch
   without a script whose page turns out to be a key screen, only its pictures are left out; its texts stay, masked as a
-  key screen's. A script's output is still left out whole. Real key pages (a provider-shaped key or a labelled
-  generated value in a visible field, "shown only once") are key screens as before (docs/decisions archive
+  key screen's. A script's output is still left out whole. Real key pages (a provider-shaped key anywhere, a hidden
+  field included, or a labelled generated value in a visible field, "shown only once") are key screens as before (docs/decisions archive
   20261124-browser-key-guard). Regression set: tests/fixtures/public-pages (saved Cookpad search and StubHub home,
   scripts removed, form values replaced).
 - **Rule (asks):** only refused and unanswered asks count toward the hourly limit of 30 (Rule A: an allowed ask is the
