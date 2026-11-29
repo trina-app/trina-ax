@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 02:26
 - Branch: `fix/chrome-bench-root-causes`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/src (runs, link), server/src/connectors/remote-mcp (browser, transport), server/src/chrome
   (links, asks), server/src/chat (tools, runtime, browser-keys), shared/src (chrome frames, page-keys). Why: a 30-task
   Online-Mind2Web benchmark (same model, same judges) put Trina in Chrome last, 10/30, against Aside 23, Playwright MCP 21
@@ -60,4 +60,12 @@ Fix the three root causes the benchmark logs show, and re-check a fourth:
 
 ## Result
 
-(filled in at the end)
+- Steps 1–5 done; rebased on #775 (allow all sites per profile: its no-ask path now resumes the batch too); extension
+  0.4.0 → 0.4.1.
+- Step 4: BoardGameGeek showed Cloudflare's check in every setup (Chromium and Google Chrome via Playwright, with and
+  without the extension, and the extension driving the page); Fandom loaded in all. Not the extension: no CDP change.
+- Checks: typecheck, check:prepush, area unit tests (476 pass), e2e with the real extension (8 pass).
+- Review: six findings fixed (provider key in a hidden field still a key screen, stricter hidden-line match, idle end
+  in two stages 60 s / 120 s, no fifth window from two waiting runs, evict idle entries only, last stop line). Second
+  pass after the rebase: no problems.
+- Step 6 (benchmark re-run) follows the merge; results on the benchmark page.
