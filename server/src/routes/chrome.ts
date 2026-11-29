@@ -20,6 +20,7 @@ import { siteToKeep } from '@mycel/shared/web-site'
 import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
 import { teamAllowsAlways } from '../chat/always-allow'
+import { teamAllowsProfileAll } from '../chrome/all-sites'
 
 interface WsData {
   events: {
@@ -42,7 +43,7 @@ export const chromeRoutes: RouteModule = {
 
     const view = (l: LinkRow): ChromeLink => ({
       id: l.id, label: l.label, email: l.email, browser: l.browser, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
-      sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1,
+      sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
     })
     kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view) }))
 
@@ -55,12 +56,16 @@ export const chromeRoutes: RouteModule = {
         site = siteToKeep(body.addSite)
         if (!site || coversTeam(ctx, site, [new URL(c.req.url).hostname])) fail('validation', undefined, { fields: { addSite: 'not a site that can be allowed' } })
       }
-      updateLink(ctx.db, auth.user.id, params.id, { label: body.label, onlyListed: body.onlyListed })
+      // "Allow all sites in this profile": only while the team lets people allow things for good (Rule A, the person's own
+      // choice; turning it off is always possible)
+      if (body.allSites === true && !teamAllowsProfileAll(ctx.db)) fail('forbidden')
+      if (body.allSites === true && body.onlyListed === true) fail('validation', undefined, { fields: { allSites: 'not with onlyListed' } })
+      updateLink(ctx.db, auth.user.id, params.id, { label: body.label, onlyListed: body.onlyListed, allSites: body.allSites })
       if (site) addLinkSite(ctx.db, params.id, site)
       if (body.removeSite) removeLinkSite(ctx.db, params.id, body.removeSite)
       // the extension's popup shows the new name at once
       if (body.label !== undefined) rt.chrome.tellLabel(params.id, body.label)
-      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}) } })
+      audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}) } })
       return view(linkOf(ctx.db, auth.user.id, params.id)!)
     })
 
@@ -78,7 +83,7 @@ export const chromeRoutes: RouteModule = {
       if (auth.via !== 'cookie') fail('not_found')
       const a = asks().view(params.id, auth.user.id)
       if (!a) return fail('not_found')
-      return { id: a.id, client: { name: a.client.name, connectedAt: a.client.connectedAt, connectionId: a.grantId }, profile: a.profile, host: a.host, url: a.url, kind: a.kind, always: a.kind === 'office' ? teamAllowsAlways(ctx.db) : !!a.site, site: a.site, expiresAt: new Date(a.expiresAt).toISOString() }
+      return { id: a.id, client: { name: a.client.name, connectedAt: a.client.connectedAt, connectionId: a.grantId }, profile: a.profile, host: a.host, url: a.url, kind: a.kind, always: a.kind === 'office' ? teamAllowsAlways(ctx.db) : !!a.site, site: a.site, allSites: !!a.allSites && teamAllowsProfileAll(ctx.db), expiresAt: new Date(a.expiresAt).toISOString() }
     })
     kit.handle(API.browserAskDecide, ({ auth, params, body }) => {
       if (auth.via !== 'cookie') fail('not_found')

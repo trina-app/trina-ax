@@ -5,6 +5,7 @@
 // need the person's own Allow for that site. Office addresses (private IPs, local names) need the office card.
 // Pure: unit-tested in tests/unit/chrome-ext-sites.test.ts.
 import { classifyIp, isIpLiteral, isLocalName, isLoopbackName } from '../../desktop/src/common/netaddr'
+import { sensitiveName } from '../../shared/src/sensitive-sites'
 
 /** What the person allowed for one call (BrowserCall sites / office / anySite). */
 export interface SiteRules {
@@ -124,22 +125,10 @@ export function hardBlock(url: URL, teamHosts: readonly string[]): string | null
 
 // ------------------------------------------------------------------ sensitive and office
 
-/** Banking, payment and crypto sites (registrable names; subdomains count). "Allow all websites" never covers them. */
-const SENSITIVE = [
-  'paypal.com', 'wise.com', 'stripe.com', 'venmo.com', 'revolut.com', 'payoneer.com', 'americanexpress.com',
-  'coinbase.com', 'binance.com', 'kraken.com', 'crypto.com', 'upbit.com', 'bithumb.com', 'korbit.co.kr', 'coinone.co.kr',
-  'toss.im', 'tossbank.com', 'kbstar.com', 'shinhan.com', 'wooribank.com', 'kebhana.com', 'hanabank.com', 'ibk.co.kr', 'nonghyup.com',
-  'kakaobank.com', 'kakaopay.com', 'naverpay.com', 'citibank.com', 'citi.com', 'chase.com', 'bankofamerica.com', 'wellsfargo.com',
-  'capitalone.com', 'usbank.com', 'schwab.com', 'fidelity.com', 'hsbc.com', 'barclays.co.uk', 'mufg.jp', 'smbc.co.jp', 'mizuhobank.co.jp',
-]
-
-/** Banking, payment or crypto: needs the person's own Allow for this site (call.sites), never covered by anySite. */
+/** Banking, payment or crypto: needs the person's own Allow for this site (call.sites), never covered by anySite
+ * (one list with the server: shared/src/sensitive-sites.ts). */
 export function sensitive(host: string): boolean {
-  const { name } = splitHost(host)
-  if (SENSITIVE.some((s) => name === s || name.endsWith(`.${s}`))) return true
-  if (isIpLiteral(name)) return false
-  // every label but the last (the top-level domain): mybank.com, online.kbbank.co.kr
-  return name.split('.').slice(0, -1).some((l) => l.includes('bank'))
+  return sensitiveName(splitHost(host).name)
 }
 
 /** An office-network address: a private IP literal or a name that only resolves inside the office. */

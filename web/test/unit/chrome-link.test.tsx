@@ -113,6 +113,18 @@ describe('Settings › Browser › Your Chrome', () => {
     const none = view({ links: [link({ onlyListed: true })] }, false, undefined, ['l1'])
     expect(none).toContain(translate('en', 'settings.chrome.sitesNoneOnly'))
   })
+  test('each profile shows "Ask for each site" (on by default); off says the AI uses any site; hidden with "Only these sites"', () => {
+    const ask = view({ links: [link()] })
+    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(ask)?.[0]).toContain('checked')
+    expect(ask).toContain(translate('en', 'settings.chrome.askEachOn'))
+    const all = view({ links: [link({ allSites: true, allSitesOffered: true })] }, false, undefined, ['l1'])
+    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(all)?.[0]).not.toContain('checked')
+    expect(all).toContain(translate('en', 'settings.chrome.askEachOff'))
+    expect(all).toContain(translate('en', 'settings.chrome.sitesNoneAll'))
+    expect(view({ links: [link({ onlyListed: true })] })).not.toContain('data-testid="chrome-link-ask"')
+    // the team does not allow it: the switch cannot be turned off
+    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(view({ links: [link({ allSitesOffered: false })] }))?.[0]).toContain('disabled')
+  })
   test('a typed site as the server keeps it', () => {
     expect(siteOf('https://www.Naver.com/news?x=1')).toBe('www.naver.com')
     expect(siteOf(' mail.google.com/mail ')).toBe('mail.google.com')
@@ -276,6 +288,25 @@ describe('the site card for Chrome', () => {
     const html = card(site({ chrome: undefined }))
     expect(html).toContain(tr('ask.siteTitle'))
     expect(html).not.toContain('data-chrome')
+  })
+  test('"Allow all sites in this profile" only where the server offers it, before the no; its answer is `all`', async () => {
+    expect(card(site())).not.toContain('data-testid="site-card-all"')
+    const html = card(site({ allSites: true, profile: 'Work' }))
+    expect(html).toContain(tr('ask.chromeAllSites'))
+    // the no stays last
+    const buttons = html.match(/<button[^>]*>/g) ?? []
+    expect(buttons.length).toBe(4)
+    expect(buttons[2]).toContain('site-card-all')
+    installDom()
+    const answers: unknown[] = []
+    const m = await mount(<AskCard req={{ request: site({ allSites: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
+    try {
+      await m.click('site-card-all')
+      expect(answers).toEqual([{ kind: 'browser_site', decision: 'all' }])
+    } finally {
+      await m.unmount()
+      removeDom()
+    }
   })
   test('the answers are the same as the office card\'s', async () => {
     installDom()

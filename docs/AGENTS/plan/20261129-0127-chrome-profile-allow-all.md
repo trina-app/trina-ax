@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 01:27
 - Branch: `fix/chrome-profile-allow-all`
-- Status: in progress
+- Status: done
 - Where: server/src/chat/tools.ts (browser calls in a profile), server/src/tools/url-gate.ts (the address card),
   server/src/connectors/remote-mcp/browser.ts (MCP apps), server/src/chrome/ (store, routes), shared/src/api (chrome,
   chats, ws), chrome-extension/src/calls.ts + sites.ts, web (site card, Settings › Browser). Why: the owner, about the

@@ -3,7 +3,10 @@
 // Each browser profile the person linked is one row (a person may link several, one per identity: work mail, personal):
 // its name (the pencil renames it in place), online or when it was last used, and Disconnect (no question: Connect again
 // is one click in that profile). "Sites" under a row opens what the AI may use there without asking, as removable chips,
-// a field to add one, and one switch "Only these sites" (anything else is refused in that profile, never asked). No link:
+// a field to add one, and one switch "Only these sites" (anything else is refused in that profile, never asked). Each row
+// also shows "Ask for each site" (on by default): off is "Allow all sites in this profile" (docs/decisions/
+// 20261129-chrome-profile-allow-all.md), the same choice the site card offers; not shown while "Only these sites" is on.
+// No link:
 // how to connect; with links, one line on connecting another profile. Inside the desktop app, while one is linked: one
 // line that the AI uses these and the app's own browser, picking one per step (no switch: docs/decisions/
 // 20261128-browser-profiles-every-turn.md). The list is read again every 10 s while the page is
@@ -26,7 +29,7 @@ export const CHROME_REFRESH_MS = 10_000
 
 export interface ChromeLinkData { links: ChromeLink[] }
 /** one change to a profile (PATCH /api/chrome/links/:id) */
-export type ChromeLinkPatch = { label?: string; onlyListed?: boolean; addSite?: string; removeSite?: string }
+export type ChromeLinkPatch = { label?: string; onlyListed?: boolean; allSites?: boolean; addSite?: string; removeSite?: string }
 
 /** What the person typed as a site, as the server keeps it: "https://www.naver.com/news" → "www.naver.com"; null when it
  * is no site name. */
@@ -164,6 +167,8 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
   // the profile's account and browser, each once (not when the name says it already)
   const extras = [l.email && l.email !== l.label ? l.email : null, l.browser && l.browser !== l.label ? l.browser : null].filter((x): x is string => !!x)
   const sitesId = `chrome-sites-${l.id}`
+  // "Allow all sites in this profile" holds (the team's switches allow it)
+  const allOn = !!l.allSites && l.allSitesOffered !== false
   const rename = async (e?: FormEvent) => {
     e?.preventDefault()
     if (name === null) return
@@ -221,6 +226,12 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
           {t('settings.chrome.disconnect')}
         </Button>
       </div>
+      {!l.onlyListed && (
+        <div className="mt-2">
+          <SettingRow inline id={`chrome-ask-${l.id}`} title={t('settings.chrome.askEach')} desc={t(allOn ? 'settings.chrome.askEachOff' : 'settings.chrome.askEachOn')}
+            control={<Switch id={`chrome-ask-${l.id}`} external describedBy={`chrome-ask-${l.id}-desc`} checked={!allOn} disabled={saving || (!allOn && l.allSitesOffered === false)} label={t('settings.chrome.askEach')} onChange={(v) => void onPatch(l, { allSites: !v })} testId="chrome-link-ask" />} />
+        </div>
+      )}
       {open && (
         <div id={sitesId} className="mt-3 space-y-3 rounded-lg bg-subtle px-3 py-3" data-testid="chrome-link-sites">
           {l.sites.length ? (
@@ -235,7 +246,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-muted" data-testid="chrome-link-sites-none">{t(l.onlyListed ? 'settings.chrome.sitesNoneOnly' : 'settings.chrome.sitesNone')}</p>
+            <p className="text-xs text-muted" data-testid="chrome-link-sites-none">{t(l.onlyListed ? 'settings.chrome.sitesNoneOnly' : allOn ? 'settings.chrome.sitesNoneAll' : 'settings.chrome.sitesNone')}</p>
           )}
           <form className="flex items-start gap-2" onSubmit={(e) => void add(e)}>
             <div className="min-w-0 flex-1">

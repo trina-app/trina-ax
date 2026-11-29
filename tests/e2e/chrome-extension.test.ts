@@ -1,7 +1,7 @@
 // End to end: the real server (scripted engine) and the unpacked extension in two Chromium profiles of one person
 // (docs/decisions/20261128-trina-in-chrome.md). One answer switches profiles per call (`profile`), types and clicks on
-// a local test page in each, each run gets its own window there, Stop in the popup ends the run, and Disconnect in
-// Settings ends that profile's link only.
+// a local test page in each, each run gets its own window there, "Allow all sites in this profile" stops the site
+// cards there, Stop in the popup ends the run, and Disconnect in Settings ends that profile's link only.
 // Run: bun chrome-extension/build.ts && bun test ./tests/e2e/chrome-extension.test.ts (needs Playwright's Chromium:
 // `bunx playwright install chromium` in tests/).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
@@ -28,7 +28,8 @@ function lanIp(): string {
 let PORT_OF_SITE = 0
 const PAGE = (who: string) => `<!doctype html><title>Shop ${who}</title><h1>Hello ${who}</h1>
 <label>Name <input id=name></label><button id=go onclick="document.getElementById('out').textContent='ordered by '+document.getElementById('name').value">Order</button>
-<p id=out>not yet</p><a id=away href="http://news.example:${PORT_OF_SITE}/news">News</a>`
+<p id=out>not yet</p><a id=away href="http://news.example:${PORT_OF_SITE}/news">News</a>
+<a id=blog href="http://blog.example:${PORT_OF_SITE}/blog">Blog</a> <a id=mall href="http://mall.example:${PORT_OF_SITE}/mall">Mall</a>`
 
 let h: Harness
 let win: TestSocket
@@ -45,7 +46,7 @@ async function openProfile(name: string, ip: string, port: number) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-e2e-'))
   const ctx = await chromium.launchPersistentContext(dir, {
     channel: 'chromium', headless: true,
-    args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, `--host-resolver-rules=MAP ${SITE} ${ip},MAP news.example ${ip}`],
+    args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, `--host-resolver-rules=MAP ${SITE} ${ip},MAP news.example ${ip},MAP blog.example ${ip},MAP mall.example ${ip}`],
   })
   let [sw] = ctx.serviceWorkers()
   if (!sw) sw = await ctx.waitForEvent('serviceworker')
@@ -89,6 +90,9 @@ beforeAll(async () => {
   // the test page's name points at a LAN address: allowed as an office address for alice, and as a site in both profiles
   h.rt().grantSite('alice', SITE)
   h.rt().grantSite('alice', 'news.example')
+  // (a LAN address: the office grant only; neither is a site of either profile)
+  h.rt().grantSite('alice', 'blog.example')
+  h.rt().grantSite('alice', 'mall.example')
   for (const p of profiles) h.ctx.db.query('INSERT OR IGNORE INTO chrome_link_sites (link_id, site, created_at) VALUES (?, ?, ?)').run(p.linkId, SITE, new Date().toISOString())
 })
 afterAll(async () => {
@@ -140,6 +144,36 @@ test('a site the profile does not allow yet (a link the AI followed): the card n
   const l = await h.api('alice').call(API.chromeLinks, {})
   expect(l.links.find((x) => x.id === profiles[0]!.linkId)!.sites).toContain('news.example')
   expect(l.links.find((x) => x.id === profiles[1]!.linkId)!.sites).not.toContain('news.example')
+})
+
+// docs/decisions/20261129-chrome-profile-allow-all.md (the owner: "이걸 진짜 매번 매번 띄울꺼야???")
+test('"Allow all sites in this profile" on the card: the link opens; in the next chat another new site gets no card at all', async () => {
+  const start = `http://${SITE}:${site.port}/start`
+  const follow = (link: string) => `${start}\n${lines({ tool: 'navigate', args: { url: start, profile: 'Personal' } }, { tool: 'find', args: { query: link } }, { tool: 'computer', args: { action: 'left_click', ref: 'ref_1' } }, { tool: 'get_page_text', args: {} })}`
+  const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: follow('Blog'), clientMessageId: cm(), attachmentIds: [] } })
+  const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 60_000)
+  const req = card.data.request as { requestId: string; allSites?: boolean; host?: string }
+  expect(req).toMatchObject({ allSites: true, site: 'blog.example' })
+  await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all' } })
+  await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 60_000)
+  const l = await h.api('alice').call(API.chromeLinks, {})
+  expect(l.links.find((x) => x.id === profiles[1]!.linkId)).toMatchObject({ allSites: true })
+  expect(l.links.find((x) => x.id === profiles[0]!.linkId)!.allSites).toBe(false)
+
+  const chat2 = (await h.api('alice').call(API.createChat, { body: {} })).id
+  const r2 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: follow('Mall'), clientMessageId: cm(), attachmentIds: [] } })
+  const done = await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 60_000)
+  if (process.env.E2E_DEBUG) console.log(done.data.message.content)
+  expect(win.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r2.turnId)).toBe(false)
+  // the extension let the AI onto the new site (no "not allowed"); this test's sites answer from a LAN address, which
+  // is the office check's own business (the person's office grant goes with a call that names the address)
+  expect(done.data.message.content).not.toContain('which the user has not allowed')
+  expect(done.data.message.content).toMatch(/Hello mall|mall\.example:\d+\/mall answered from an office-network address/)
+  // the person's account page is still off limits there
+  const r3 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: `https://myaccount.google.com/\n${lines({ tool: 'navigate', args: { url: 'https://myaccount.google.com/', profile: 'Personal' } })}`, clientMessageId: cm(), attachmentIds: [] } })
+  const d3 = await win.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 60_000)
+  expect(d3.data.message.content).toContain('account-security or password page')
 })
 
 test('Stop in the popup ends that run; Disconnect ends only that profile', async () => {
