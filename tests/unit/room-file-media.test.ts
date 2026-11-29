@@ -13,6 +13,7 @@ import { TurnFiles } from '../../server/src/files/service'
 import * as media from '../../server/src/files/media'
 import { updateTeamSettings } from '../../server/src/admin/settings'
 import { roomFilesOf } from '../../server/src/rooms/files'
+import { audienceView } from '../../server/src/rooms/reader'
 import { PROJECT_ROOM_TOOL_DESCRIPTIONS, readRoomFileFor, ROOM_TOOL_DESCRIPTIONS, type RoomFileArgs, type RoomFileReader } from '../../server/src/chat/room-tools'
 import { RoomFileInput } from '@mycel/shared'
 import type { McpContent } from '../../server/src/turns'
@@ -162,5 +163,56 @@ describe('room_file reads a recording', () => {
     const bad = await read(reader('alice'), { file: doc.id, frames: 2 })
     expect(bad.isError).toBe(true)
     expect(texts(bad)).toContain('only for video and audio files')
+  })
+
+  test('a shared AI chat: a recording one of its people cannot see in the room is not read, nothing converted', async () => {
+    const shared = (ids: Person[]) => ({ only: roomId, audience: audienceView(A.ctx.db, roomId, ids), audienceIds: ids })
+    // someone here who is not in the room
+    const f = await sendFile('bob', roomId, 'audience-outsider.mp4')
+    const missing = await read(reader('alice', shared(['alice', 'dana'])), { file: f.id })
+    expect(images(missing)).toEqual([])
+    expect(texts(missing)).toContain('Not everyone who sees this chat')
+    // someone here who is in the room but sees it only from a later message on
+    const g = await sendFile('bob', roomId, 'audience-before.mp4')
+    const seq = (A.ctx.db.query('SELECT seq FROM room_messages WHERE id = ?').get(g.message) as { seq: number }).seq
+    A.ctx.db.query("UPDATE room_members SET history_from_seq = ? WHERE room_id = ? AND user_id = 'carol'").run(seq + 1, roomId)
+    try {
+      const before = await read(reader('alice', shared(['alice', 'carol'])), { file: g.id })
+      expect(images(before)).toEqual([])
+      expect(texts(before)).toContain(`No file "${g.id}" in that room`)
+      expect(F().mediaProbe).not.toHaveBeenCalled()
+    } finally { A.ctx.db.query("UPDATE room_members SET history_from_seq = NULL WHERE room_id = ? AND user_id = 'carol'").run(roomId) }
+    // one of them taken out of the room while the frames are made: nothing goes
+    const h = await sendFile('bob', roomId, 'audience-leaves.mp4')
+    duringFrame = () => { A.ctx.db.query("DELETE FROM room_members WHERE room_id = ? AND user_id = 'carol'").run(roomId) }
+    try {
+      const out = await read(reader('alice', shared(['alice', 'carol'])), { file: h.id, frames: 1, transcript: false })
+      expect(out.isError).toBe(true)
+      expect(texts(out)).toContain('Access changed during the call. Please retry.')
+      expect(images(out)).toEqual([])
+    } finally {
+      duringFrame = () => {}
+      A.ctx.db.query("INSERT INTO room_members (room_id, user_id, joined_at, last_read_seq, visible_from_seq) VALUES (?, 'carol', '2026-01-01T00:00:00.000Z', 0, 0)").run(roomId)
+    }
+  })
+
+  test('the bytes changed or the file put on the safety hold while the frames are made: nothing goes', async () => {
+    const changed = await sendFile('bob', roomId, 'changed-during.mp4')
+    const abs = roomFilesOf(A.ctx).open('bob', roomId, changed.id, false).abs
+    duringFrame = () => { fs.writeFileSync(abs, 'other bytes, written while the read runs') }
+    try {
+      const out = await read(reader('carol'), { file: changed.id, frames: 1, transcript: false })
+      expect(out.isError).toBe(true)
+      expect(texts(out)).toContain('Access changed during the call. Please retry.')
+      expect(images(out)).toEqual([])
+    } finally { duringFrame = () => {} }
+    const held = await sendFile('bob', roomId, 'held-during.mp4')
+    duringFrame = () => { F().quarantine.add(held.bytes, 'image') }
+    try {
+      const out = await read(reader('carol'), { file: held.id, frames: 1, transcript: false })
+      expect(out.isError).toBe(true)
+      expect(texts(out)).toContain('Access changed during the call. Please retry.')
+      expect(images(out)).toEqual([])
+    } finally { duringFrame = () => {} }
   })
 })

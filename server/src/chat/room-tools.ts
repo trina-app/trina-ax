@@ -544,7 +544,9 @@ async function readRoomMedia(r: RoomFileReader, room: RoomRow, file: FileRow, a:
   /** the file as it is now, for the person (and the audience) as they are now */
   const open = (): Authorized | null => {
     try { r.toolCtx() } catch { return null }
-    if ('text' in findRoomFile(ctx.db, userId, room.id, file.id, r.timeZone, { ...(r.only ? { only: r.only } : {}), ...(r.audience ? { audience: r.audience } : {}) })) return null
+    // a shared AI chat's audience as it is now (one of them taken out of the room meanwhile: nothing), not the call's start
+    const audience = r.audienceIds ? audienceView(ctx.db, room.id, r.audienceIds) : r.audience
+    if ('text' in findRoomFile(ctx.db, userId, room.id, file.id, r.timeZone, { ...(r.only ? { only: r.only } : {}), ...(audience ? { audience } : {}) })) return null
     if (r.audienceIds && refs.isRef(file.id) && !r.audienceIds.every((u) => refs.locate(u, file).state === 'ok')) return null
     let o: ReturnType<ReturnType<typeof roomFilesOf>['open']>
     try { o = roomFilesOf(ctx).open(userId, room.id, file.id, false) } catch { return null }
