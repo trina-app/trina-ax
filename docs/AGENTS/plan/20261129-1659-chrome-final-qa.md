@@ -4,7 +4,7 @@
 - Branch: `fix/chrome-final-qa`
 - Status: in progress
 - Where: server (chat tools, url-gate, chrome, remote MCP), chrome-extension, desktop (local engines), web (Settings › Browser, MCP pages). Why: the final QA run of Trina AX in Chrome found bugs and rough edges on every path (web chat, side panel, Claude Code, Codex).
-- Version impact: minor: new desktop setup for local engines and a new extension release (0.7.1); the rest are fixes.
+- Version impact: minor: new desktop setup for local engines and a new extension version (0.8.0); the rest are fixes.
 
 ## Goal
 
@@ -39,7 +39,7 @@ Out: an extension store release (separate, release owner).
 ## Steps
 
 1. Server: url-gate 'profile' result, history, run.stopped closed, MCP approval link.
-2. Extension 0.7.1: history ask answer, closed runs, panel locale, panel step words, current page site, Connect
+2. Extension 0.8.0: history ask answer, closed runs, panel locale, panel step words, current page site, Connect
    confirmation, setup button.
 3. Desktop: engine.setup (claude/codex mcp add + login, Codex approval mode).
 4. Web: Settings › Browser one control, ask page, consent page, naming.

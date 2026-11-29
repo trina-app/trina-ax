@@ -240,7 +240,7 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
       case 'ok': results.push({ label: p.label, r }); searched.push(p.linkId); break
       case 'needed':
         if (saidNo) { notes.push(`History search is not allowed in the profile "${p.label}": the user said no or did not answer its window a moment ago. Do not ask again now; they can allow it the next time they ask.`); break }
-        // the window was open and nobody answered it before the time ran out (an extension since 0.7.1 says so): not a no
+        // the window was open and nobody answered it before the time ran out (an extension since 0.8.0 says so): not a no
         if (ask) { unanswered.push(p.linkId); notes.push(`The user did not answer the window in their browser profile "${p.label}" in time. Tell them to look at that browser and press Allow there, then ask again.`); break }
         notes.push(`History search is not allowed yet in the profile "${p.label}", and nobody can answer the browser's question during this run. Tell the user: ask for it once in a chat (the browser asks them there), and it works from then on.`); break
       case 'denied': run.denied?.add(p.linkId); notes.push(`The user did not allow history search in the profile "${p.label}". Do not call it again unless they ask; they can allow it the next time they ask.`); break

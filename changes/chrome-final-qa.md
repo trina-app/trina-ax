@@ -17,3 +17,10 @@
 - On the app sign-in page, "Use my browser profiles" comes first when the app asks for it, and says in plain words what
   it lets the app do, that each new site still asks you, and that you can stop it any time.
 - In Trina's Chrome side panel, Claude Code and Codex no longer ask you to type commands in Terminal to use the browser: press **Set up**, sign in on the page that opens, and the desktop app connects them to Trina AX.
+- Settings › Browser: each connected browser profile has one "Sites" choice (ask for each site, allow all sites, or only
+  listed sites) with its sites right under it, instead of three separate switches.
+- A browser profile connected from the desktop app is named after the profile and its Google account ("Work
+  (ann@acme.com)"), or the account alone when the browser named it "Your Chrome"; the notice reads "'Work' 프로필을
+  연결했어요".
+- Connecting from the extension now shows "connected" in a tab you can close, and the extension says beforehand what
+  Chrome will ask and why.
