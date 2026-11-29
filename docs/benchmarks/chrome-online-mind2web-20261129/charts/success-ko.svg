@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="742" viewBox="0 0 1200 742" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Apple SD Gothic Neo,Noto Sans KR,Helvetica,Arial,sans-serif">
+<rect width="1200" height="742" rx="22" fill="#070807"/>
+<text x="48" y="78" fill="#ECF3ED" font-size="46" font-weight="800">처음 보는 과제 40개 성공 수</text>
+<text x="48" y="126" fill="#93A695" font-size="28">Online-Mind2Web, 실제 웹사이트 · 높을수록 좋아요</text>
+<text x="48" y="200" fill="#93A695" font-size="36" font-weight="500">Aside</text>
+<rect x="48" y="218" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="218" width="645.0" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="254" fill="#ECF3ED" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">30/40</text>
+<text x="48" y="318" fill="#ECF3ED" font-size="36" font-weight="800">Trina AX in Chrome</text>
+<rect x="48" y="336" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="336" width="623.5" height="42" rx="10" fill="#37EE6A"/>
+<text x="932" y="372" fill="#37EE6A" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">29/40</text>
+<text x="48" y="436" fill="#93A695" font-size="36" font-weight="500">Playwright MCP</text>
+<rect x="48" y="454" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="454" width="602.0" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="490" fill="#ECF3ED" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">28/40</text>
+<text x="48" y="554" fill="#93A695" font-size="36" font-weight="500">ego lite*</text>
+<rect x="48" y="572" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="572" width="322.5" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="608" fill="#ECF3ED" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">15/40</text>
+<text x="48" y="702" fill="#5C6B5E" font-size="26">같은 AI(Claude Sonnet), 같은 지시문, 같은 시각. 1–2개 차이는 잡음이에요.</text>
+</svg>

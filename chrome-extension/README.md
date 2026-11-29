@@ -14,6 +14,12 @@ so your mouse, your keyboard and the tab you are reading stay yours.
 
 <br>
 
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="100%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise.">
+
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="100%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1.">
+
+<p align="center"><sub>Same AI, same prompt, same time, tasks we had never seen. <a href="#benchmarks">How we measured, and what to read with care</a></sub></p>
+
 ## Why people use it
 
 Your work lives in the browser: the CRM you are signed in to, the supplier portal, the shared inbox, the
@@ -60,7 +66,7 @@ never opens sign-in or account-security pages. Banking and payment sites need yo
 We tested it the way you would want a vendor to: on tasks we had never seen, against the tools people actually compare
 it with, and with the bad results left in.
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/chart.svg" width="100%" alt="On 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15 solved. Median time on the 14 tasks all four solved: Trina 42.9 s, Playwright MCP 51.8 s, Aside 58.7 s, ego lite 257.1 s.">
+The charts at the top, as numbers:
 
 | 40 unseen tasks, 2026-11-29 | Solved | Median time, 14 tasks all solved | Cost (API prices) |
 |---|---|---|---|
@@ -74,6 +80,8 @@ it with, and with the bad results left in.
 **And now cheaper.** After this run, [PR #810](https://github.com/trina-app/trina-ax/pull/810) made a click on the same
 page return only what changed. On the diagnosis set (40 other tasks, two runs each) Trina's cost fell **30%, from $9.00
 to $6.31**, with success unchanged within run noise. Aside cost $8.52 on that same set.
+
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/cost-en.svg" width="100%" alt="Cost per 40 tasks on the diagnosis set: Trina before PR #810 $9.00, after $6.31, Aside $8.52.">
 
 **How we measured.** 40 tasks from the public benchmark [Online-Mind2Web](https://huggingface.co/datasets/osunlp/Online-Mind2Web),
 29 real websites, easy to hard. All four tools got the same AI (Claude Sonnet in Claude Code), the same prompt, the same

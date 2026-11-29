@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="742" viewBox="0 0 1200 742" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Apple SD Gothic Neo,Noto Sans KR,Helvetica,Arial,sans-serif">
+<rect width="1200" height="742" rx="22" fill="#070807"/>
+<text x="48" y="78" fill="#ECF3ED" font-size="46" font-weight="800">속도: 과제당 중앙 시간(초)</text>
+<text x="48" y="126" fill="#93A695" font-size="28">네 도구 모두 성공한 14개 기준 · 낮을수록 좋아요</text>
+<text x="48" y="200" fill="#ECF3ED" font-size="36" font-weight="800">Trina AX in Chrome</text>
+<rect x="48" y="218" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="218" width="141.9" height="42" rx="10" fill="#37EE6A"/>
+<text x="932" y="254" fill="#37EE6A" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">42.9초</text>
+<text x="48" y="318" fill="#93A695" font-size="36" font-weight="500">Playwright MCP</text>
+<rect x="48" y="336" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="336" width="171.3" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="372" fill="#ECF3ED" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">51.8초</text>
+<text x="48" y="436" fill="#93A695" font-size="36" font-weight="500">Aside</text>
+<rect x="48" y="454" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="454" width="194.2" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="490" fill="#ECF3ED" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">58.7초</text>
+<text x="48" y="554" fill="#93A695" font-size="36" font-weight="500">ego lite*</text>
+<rect x="48" y="572" width="860" height="42" rx="10" fill="#191F16"/>
+<rect x="48" y="572" width="850.4" height="42" rx="10" fill="#C9D1CA"/>
+<text x="932" y="608" fill="#ECF3ED" font-size="44" font-weight="800" font-family="ui-monospace,SF Mono,Menlo,Consolas,monospace">257.1초</text>
+<text x="48" y="702" fill="#5C6B5E" font-size="26">* ego lite는 우리 맥에서 40개 중 18개가 시간 초과였어요.</text>
+</svg>
