@@ -19,7 +19,7 @@ import { steerableRun } from '../../chat/shared-run'
 import { isConfidentialChat } from '../../safe-ops/confidential'
 import crypto from 'node:crypto'
 import { z } from 'zod'
-import { keyInputSuffix, opaqueValue, stepValue, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX } from '@mycel/shared'
+import { ADDRESS_KEY_MARK, ADDRESS_KEY_MARK_ENCODED, keyInputSuffix, opaqueValue, stepValue, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX } from '@mycel/shared'
 import { INTEGRATION_TOOLS_OLD_MAX, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import type { TurnTool, TurnToolContext, TurnToolProvider, TurnToolResult } from '../../services'
@@ -1495,6 +1495,9 @@ export function buildUrl(base: string, rawPath: string, query?: Record<string, u
     p = u.pathname + u.search
   }
   if (/[\u0000-\u001f\u007f\\#]/.test(p) || /\s/.test(p)) throw bad('has characters that are not allowed')
+  // the mark a sealed key part of the address stands for (service.ts realUrl) is the base's alone, never the call's
+  const mark = (v: string) => { try { return decodeURIComponent(v).includes(ADDRESS_KEY_MARK) } catch { return v.includes(ADDRESS_KEY_MARK_ENCODED) } }
+  if (mark(p) || Object.entries(query ?? {}).some(([k, v]) => mark(k) || (Array.isArray(v) ? v : [v]).some((x) => mark(String(x))))) throw bad('may not contain the key mark ••••')
   const q = p.indexOf('?')
   const pathPart = q >= 0 ? p.slice(0, q) : p
   if (pathPart.includes('//')) throw bad('may not contain //')

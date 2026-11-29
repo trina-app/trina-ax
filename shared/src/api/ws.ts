@@ -305,6 +305,9 @@ export const ConnectServiceRequest = z.object({
   /** a reconnect card the person asked for to change a working key: the new key is checked before it replaces the old
    * one (a key that fails leaves the old one working); older servers omit it */
   replaceKey: z.literal(true).optional(),
+  /** the service's address carries its key (shown here with the mark): the person pastes the full address into the
+   * sealed field instead of a key; older servers omit it */
+  addressKey: z.literal(true).optional(),
   /** when the card closes by itself (the AI then continues without it) */
   expiresAt: z.string().optional(),
 })

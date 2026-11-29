@@ -350,6 +350,15 @@ describe('what the card shows', () => {
     expect(html(card())).not.toContain('data-reconnect')
   })
 
+  test('an address that carries its key: the sealed field asks for the full address, never a key', () => {
+    const r = card({ addressKey: true, service: { kind: 'mcp', url: 'https://mcp.example.com/s/%E2%80%A2%E2%80%A2%E2%80%A2%E2%80%A2/mcp', host: 'mcp.example.com', auth: 'none', authHeader: null } })
+    expect(connectCase(r)).toBe('key')
+    const out = html(r)
+    expect(out).toContain('data-testid="connect-key"')
+    expect(out).toContain(esc(translate('en', 'connect.addressKey', { name: r.name })))
+    expect(out).toContain(esc(translate('en', 'connect.addressKeyWhere', { host: 'mcp.example.com' })))
+  })
+
   test('no "MCP server / API" line; the header a key goes in when it is not Authorization', () => {
     for (const locale of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
       setLocale(locale)

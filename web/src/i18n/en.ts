@@ -989,6 +989,8 @@ export const en: Record<MessageKey, string> = {
   "connect.useKey": "Connect with a key",
   "connect.saveAnyway": "Save it anyway",
   "connect.saved": "Saved the {name} key. The AI checks it with a real request.",
+  'connect.addressKey': "{name} full address (with its key)",
+  'connect.addressKeyWhere': "Paste the address from the service as it is. The key in it is locked away and sent only to {host}. The AI never sees it.",
   'connect.keyWhere': "Goes only to {host}. The AI never sees it.",
   'connect.signIn': "Sign in to {name}",
   'connect.signInWhere': "Signing in opens a sign-in page in a new window. Check that it is the service you expect. The AI never sees your password.",

@@ -18,7 +18,10 @@ import { kindOf, localOn, localSpecOf } from './local'
 export interface Row {
   id: string; scope: 'personal' | 'team'; owner_user_id: string | null; created_by: string | null
   kind: 'mcp' | 'http'; name: string; slug: string; url: string; auth: 'none' | 'bearer' | 'header' | 'oauth'; auth_header: string | null
-  secret_enc: string | null; key_version: number; account: string | null; notes: string | null; write_policy: 'ask' | 'allow' | 'deny'
+  secret_enc: string | null; key_version: number;
+  /** the key parts of its address, sealed with addressAad (migration 369; the address keeps ADDRESS_KEY_MARK there) */
+  url_secret_enc?: string | null; url_key_version?: number
+  account: string | null; notes: string | null; write_policy: 'ask' | 'allow' | 'deny'
   status: 'connected' | 'needs_auth' | 'error'; last_error: string | null; tools_updated_at: string | null
   /** moves on whenever the saved tool list (tools_json) changes (migration 330). tools_json itself is not part of a
    * row (it can be 4,000,000 characters): savedTools reads it, parsed once per tools_rev. */
@@ -423,6 +426,8 @@ export class SecretBox {
 }
 
 export const connectionAad = (r: Pick<Row, 'id' | 'scope' | 'owner_user_id'>) => `${r.scope}:${r.owner_user_id ?? 'team'}:${r.id}`
+/** the key parts of a connection's address */
+export const addressAad = (r: Pick<Row, 'id' | 'scope' | 'owner_user_id'>) => `${connectionAad(r)}:address`
 export const flowAad = (f: Pick<FlowRow, 'id' | 'user_id'>) => `flow:${f.user_id}:${f.id}`
 /** an own app's client secret: bound to its connection, or to its template */
 export const clientAad = (r: Pick<Row, 'id' | 'scope' | 'owner_user_id'>) => `${connectionAad(r)}:client`

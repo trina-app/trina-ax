@@ -970,6 +970,8 @@ export const ja: Record<MessageKey, string> = {
   "connect.useKey": "キーで接続する",
   "connect.saveAnyway": "それでも保存",
   "connect.saved": "{name}のキーを保存しました。AIが実際のリクエストで確認します。",
+  'connect.addressKey': "{name}の完全なアドレス（キーを含む）",
+  'connect.addressKeyWhere': "サービスから受け取ったアドレスをそのまま貼り付けてください。中のキーは保護され、{host}にだけ送られます。AIはこのキーを見られません。",
   'connect.keyWhere': "{host}にだけ送られます。AIがこのキーを見ることはありません。",
   'connect.signIn': "{name}にログイン",
   'connect.signInWhere': "ログインすると新しいウィンドウでログインページが開きます。接続しようとしているサービスか確認してください。AIがパスワードを見ることはありません。",

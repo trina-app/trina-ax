@@ -989,6 +989,8 @@ export const ko = {
   "connect.useKey": "키로 연결하기",
   "connect.saveAnyway": "그래도 저장",
   "connect.saved": "{name} 키를 저장했어요. AI가 실제 요청으로 확인해요.",
+  'connect.addressKey': "{name} 전체 주소 (키 포함)",
+  'connect.addressKeyWhere': "서비스에서 받은 주소를 그대로 붙여 넣어 주세요. 주소 안의 키는 잠가서 {host}에만 보내요. AI는 이 키를 볼 수 없어요.",
   'connect.keyWhere': "{host}에만 보내요. AI는 이 키를 볼 수 없어요.",
   'connect.signIn': "{name}에 로그인",
   'connect.signInWhere': "로그인하면 새 창에 로그인 페이지가 열려요. 연결하려던 서비스가 맞는지 확인해 주세요. AI는 비밀번호를 볼 수 없어요.",

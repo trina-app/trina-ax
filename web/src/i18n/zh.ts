@@ -969,6 +969,8 @@ export const zh: Record<MessageKey, string> = {
   "connect.useKey": "用密钥连接",
   "connect.saveAnyway": "仍然保存",
   "connect.saved": "已保存{name}的密钥。AI 会用真实请求确认。",
+  "connect.addressKey": "{name} 的完整地址（含密钥）",
+  "connect.addressKeyWhere": "请原样粘贴服务提供的地址。其中的密钥会被保护，只发送到 {host}。AI 看不到它。",
   "connect.keyWhere": "只发送到{host}。AI 永远看不到它。",
   "connect.signIn": "登录{name}",
   "connect.signInWhere": "登录会在新窗口中打开登录页面。请确认是你预期的服务。AI 永远看不到你的密码。",

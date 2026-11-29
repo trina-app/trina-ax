@@ -19,6 +19,8 @@ export type ConnectAccess = 'me' | 'everyone'
 export function connectCase(r: ConnectServiceRequest): ConnectCase {
   if (r.target === 'google_drive') return 'google_drive'
   if (r.target === 'google_app') return 'google_app'
+  // an address that carries its key: the person pastes the full address into the sealed field, like a key
+  if (r.addressKey) return 'key'
   const auth = r.service?.auth
   return auth === 'bearer' || auth === 'header' ? 'key' : auth === 'oauth' ? 'sign_in' : 'none'
 }
