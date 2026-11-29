@@ -1,0 +1,1 @@
+- The desktop browser no longer stops on ordinary public pages (recipe searches, ticket sites, paper listings, help pages about API keys) as if they showed a key: their screenshots come through and nothing on them is hidden. Pages that really show a key, such as a new API key or token screen, are still stopped and handed over to you, and keys on them are still hidden.

@@ -1,0 +1,6 @@
+{
+ "page": "telegram-botfather",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - generic \"BotFather\" [ref_3]\n    - paragraph \"Done! Congratulations on your new bot. You will find it at t.me/trina_test_bot. Use this token to access the HTTP API:\" [ref_4]\n    - paragraph [ref_5]\n      - generic \"{{TELEGRAM}}\" [ref_6]\n    - paragraph \"Keep your token secure and store it safely, it can be used by anyone to control your bot.\" [ref_7]",
+ "text": "BotFather\n\nDone! Congratulations on your new bot. You will find it at t.me/trina_test_bot. Use this token to access the HTTP API:\n\n{{TELEGRAM}}\n\nKeep your token secure and store it safely, it can be used by anyone to control your bot.",
+ "interactive": ""
+}

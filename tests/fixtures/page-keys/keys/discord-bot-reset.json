@@ -1,0 +1,6 @@
+{
+ "page": "discord-bot-reset",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - heading \"Bot\" [ref_3] level=1\n    - heading \"Token\" [ref_4] level=2\n    - paragraph \"For security purposes, tokens can only be viewed once, when created. If you forgot or lost access to your token, please regenerate a new one.\" [ref_5]\n    - generic \"{{DISCORD}}\" [ref_6]\n    - button \"Copy\" [ref_7]\n    - button \"Reset Token\" [ref_8]",
+ "text": "Bot\nToken\n\nFor security purposes, tokens can only be viewed once, when created. If you forgot or lost access to your token, please regenerate a new one.\n\n{{DISCORD}}\nCopyReset Token",
+ "interactive": "- button \"Copy\" [ref_7]\n- button \"Reset Token\" [ref_8]"
+}
