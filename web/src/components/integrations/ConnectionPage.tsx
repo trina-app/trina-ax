@@ -74,7 +74,11 @@ export function errorLine(t: ReturnType<typeof useT>, i: Pick<Integration, 'last
     : i.auth === 'oauth' && who.signIn ? (kind === 'notSignedIn' ? 'signInFirst' : kind === 'scope' ? 'signInAllow' : 'signIn')
     // a key without an access the service needs: a key that has it, not the same key again
     : kind === 'scope' ? 'editKeyAccess' : 'editKey'
-  return `${t(`connectors.err.${kind}`)} ${t(`connectors.step.${step}`)}`
+  // a refused key or a sign-in, or one without an access, in the words of how this connection signs in: a key one never
+  // reads "sign-in", a sign-in one never "key" (docs/decisions/20261129-connect-address-honest.md)
+  const how = i.auth === 'oauth' ? 'signIn' : i.auth === 'bearer' || i.auth === 'header' ? 'key' : null
+  const said = kind === 'key' && how ? (how === 'key' ? 'keyOnly' : 'signInOnly') : kind === 'scope' && how ? (how === 'key' ? 'scopeKey' : 'scopeSignIn') : kind
+  return `${t(`connectors.err.${said}`)} ${t(`connectors.step.${step}`)}`
 }
 
 /** Reasons of an app on the computer whose words end "press Check again" (server text.ts): checking again is the fix. */

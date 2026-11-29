@@ -1917,7 +1917,7 @@ function callMessage(e: unknown, row: Row): string {
       // what the service said leads; one 403 can be the address, the key's permissions or the account (never assumed)
       if (why === 'no_access') return `${row.name} did not accept this request (HTTP ${e.status}).${said} Judge from its words whether the address, the ${row.auth === 'oauth' ? 'sign-in' : 'key'}'s permissions or the account is the problem, and tell the user what it said; do not assert one cause. A wrong address is fixed with connect_service (the address it names); a key or sign-in with too little access, or another account, with connect_service and connection "${row.id}" and replaceKey true`
       if (why === 'scope') return `${row.name} needs more access than the sign-in gave (HTTP ${e.status}).${said} The user can sign in again and allow the access it asks for in ${fixWhere(row)}`
-      return `${row.name} refused the stored key or sign-in (HTTP ${e.status}); the user can fix it in ${fixWhere(row)}`
+      return `${row.name} refused the stored ${row.auth === 'oauth' ? 'sign-in' : 'key'} (HTTP ${e.status}); the user can fix it in ${fixWhere(row)}`
     }
     if (e.code === 'not_mcp') return `${row.name} did not answer like an MCP server`
     return `${row.name} answered HTTP ${e.status}`

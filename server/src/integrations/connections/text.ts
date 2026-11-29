@@ -236,6 +236,9 @@ export const TEXT = {
   blocked_port: t('https 기본 포트(443)만 쓸 수 있어요.', 'Only the standard https port (443) can be used.', 'Hanya port https standar (443) yang bisa dipakai.', "標準のhttpsポート（443）のみ使用できます。", "Solo se puede usar el puerto https estándar (443).", "只能使用标准 https 端口（443）。"),
   tls: t('서비스의 보안 인증서를 확인하지 못했어요.', 'The service’s security certificate could not be verified.', 'Sertifikat keamanan layanan tidak dapat diverifikasi.', "サービスのセキュリティ証明書を確認できませんでした。", "No se pudo verificar el certificado de seguridad del servicio.", "无法验证服务的安全证书。"),
   refused: t('서비스가 키나 로그인을 받아 주지 않았어요. 키를 다시 넣거나 다시 로그인해 주세요.', 'The service did not accept the key or sign-in. Enter the key again or sign in again.', 'Layanan tidak menerima kunci atau login. Masukkan kunci lagi atau login ulang.', "サービスがキーまたはログインを受け付けませんでした。キーを再入力するか、再ログインしてください。", "El servicio no aceptó la clave o el inicio de sesión. Introduzca la clave de nuevo o vuelva a iniciar sesión.", "服务没有接受密钥或登录。请重新输入密钥或重新登录。"),
+  // `refused` / `scope` of a sign-in connection: no "key" for a sign-in (reasonText's method 'sign_in')
+  signin_refused: t('서비스가 로그인을 받아 주지 않았어요. 다시 로그인해 주세요.', 'The service did not accept the sign-in. Sign in again.', 'Layanan tidak menerima login. Login ulang.', "サービスがログインを受け付けませんでした。再ログインしてください。", "El servicio no aceptó el inicio de sesión. Vuelva a iniciar sesión.", "服务没有接受登录。请重新登录。"),
+  signin_scope: t('로그인에 서비스가 필요로 하는 권한이 모두 들어 있지 않아요. 다시 로그인하고 요청하는 권한을 허용해 주세요.', 'The sign-in does not have all the access the service needs. Sign in again and allow the access it asks for.', 'Login ini tidak punya semua akses yang dibutuhkan layanan. Login ulang dan izinkan akses yang diminta.', "このログインには、サービスが必要とするアクセス権がすべて含まれていません。再ログインして求められるアクセスを許可してください。", "El inicio de sesión no tiene todo el acceso que necesita el servicio. Vuelva a iniciar sesión y permita el acceso que solicita.", "这次登录没有服务需要的全部权限。请重新登录并允许它请求的权限。"),
   // `refused` for a connection that uses a key (reasonText keyed): one plain sentence, no status, never the address
   key_wrong: t('키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.', 'The key is not right. Check that you copied the whole key.', 'Kuncinya tidak cocok. Pastikan Anda menyalin seluruh kunci.', "キーが正しくありません。キー全体をコピーしたか確認してください。", "La clave no es correcta. Compruebe que copió la clave completa.", "密钥不对。请确认复制了完整的密钥。"),
   // `scope` for a connection that uses a key: no "sign in" for a key
@@ -343,6 +346,9 @@ export const TEXT = {
   // the same reasons for someone who cannot fix them (reasonText): a member on a team connection, or on a connection made
   // from a team template for its address (QA TC-235). No admin is named (members never see who the admins are)
   addressMember: t('서비스에 연결하지 못했어요. 관리자에게 알려 주세요.', 'Could not reach the service. Tell your admin.', 'Tidak dapat menghubungi layanan. Beri tahu admin Anda.', "サービスに接続できませんでした。管理者に知らせてください。", "No se pudo conectar con el servicio. Avise a su administrador.", "无法连接到服务。请告诉你的管理员。"),
+  // keyMember for a reader who knows how the connection signs in: only the key, or only the sign-in
+  keyMemberKey: t('이 서비스에 쓰는 팀의 키가 안 돼요. 관리자에게 알려 주세요.', "The team's key for this service is not working. Tell your admin.", 'Kunci tim untuk layanan ini tidak berfungsi. Beri tahu admin Anda.', "このサービスに使うチームのキーが機能していません。管理者に知らせてください。", "La clave del equipo para este servicio no funciona. Avise a su administrador.", "团队用于这个服务的密钥无法使用。请告诉你的管理员。"),
+  signInMember: t('이 서비스에 쓰는 팀의 로그인이 안 돼요. 관리자에게 알려 주세요.', "The team's sign-in for this service is not working. Tell your admin.", 'Login tim untuk layanan ini tidak berfungsi. Beri tahu admin Anda.', "このサービスに使うチームのログインが機能していません。管理者に知らせてください。", "El inicio de sesión del equipo para este servicio no funciona. Avise a su administrador.", "团队用于这个服务的登录无法使用。请告诉你的管理员。"),
   keyMember: t('이 서비스에 쓰는 팀의 키나 로그인이 안 돼요. 관리자에게 알려 주세요.', "The team's key or sign-in for this service is not working. Tell your admin.", 'Kunci atau login tim untuk layanan ini tidak berfungsi. Beri tahu admin Anda.', "このサービスに使うチームのキーまたはログインが機能していません。管理者に知らせてください。", "La clave o el inicio de sesión del equipo para este servicio no funciona. Avise a su administrador.", "团队用于这个服务的密钥或登录无法使用。请告诉你的管理员。"),
   key_unsafe: t('서버의 키 보관 폴더를 쓸 수 없어요. 관리자에게 알려 주세요.', 'The server’s key folder cannot be used. Tell your admin.', 'Folder kunci server tidak bisa dipakai. Beri tahu admin Anda.', "サーバーのキーフォルダーを使用できません。管理者に知らせてください。", "No se puede usar la carpeta de claves del servidor. Avise a su administrador.", "服务器的密钥文件夹无法使用。请告诉你的管理员。"),
 }
@@ -578,17 +584,20 @@ const KEY_REASONS: ReadonlySet<string> = new Set<Reason>(['refused', 'scope', 'n
  * made from a team template) and the key or sign-in (whoever manages it). A reason only someone else can fix says what
  * happened and "Tell your admin." instead of "Check the address" (QA TC-235).
  */
-export function reasonText(code: string | null, locale: Locale, can: { address: boolean; key: boolean } = { address: true, key: true }, name?: string, keyed = false): string | null {
+export function reasonText(code: string | null, locale: Locale, can: { address: boolean; key: boolean } = { address: true, key: true }, name?: string, keyed: boolean | 'sign_in' = false): string | null {
   if (!code) return null
   // as refusal.ts codeParts (not imported: the web app's mock server reads this file, and refusal.ts reaches the chat code)
   const [reason, status, ...rest] = code.split(':')
   const said = rest.join(':')
   const known = !!reason && reason in TEXT
   if (!can.address && (!known || ADDRESS_REASONS.has(reason!))) return say('addressMember', locale)
-  if (!can.key && KEY_REASONS.has(reason!)) return say('keyMember', locale)
+  // `keyed`: true for a connection that uses a key, 'sign_in' for one that signs in: a key one never reads "sign in" and
+  // a sign-in one never reads "key" (docs/decisions/20261129-connect-address-honest.md); false: not known, both words
+  const signIn = keyed === 'sign_in'
+  if (!can.key && KEY_REASONS.has(reason!)) return say(signIn ? 'signInMember' : keyed ? 'keyMemberKey' : 'keyMember', locale)
   if (!known) return say('unreachable', locale)
   // a refused key of a connection that uses one: the one plain sentence (docs/decisions/20261129-connect-for-non-developers.md)
-  const key = reason === 'refused' && keyed ? 'key_wrong' : reason === 'scope' && keyed ? 'key_scope' : reason === 'no_access' && !said ? 'no_access_bare' : reason === 'wrong_base' ? (said ? 'wrong_base' : 'wrong_base_bare') : reason as TextKey
+  const key = reason === 'refused' && keyed ? (signIn ? 'signin_refused' : 'key_wrong') : reason === 'scope' && keyed ? (signIn ? 'signin_scope' : 'key_scope') : reason === 'no_access' && !said ? 'no_access_bare' : reason === 'wrong_base' ? (said ? 'wrong_base' : 'wrong_base_bare') : reason as TextKey
   return say(key, locale, { status: status || '?', ...(said ? { said, path: said } : {}), ...(name ? { name } : {}), ...(reason === 'local_unsafe' ? { chars: BATCH_REFUSED.join(' ') } : {}) })
 }
 

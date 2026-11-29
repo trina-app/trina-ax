@@ -189,7 +189,7 @@ export function useAdminOverview() {
       ? t('adminHome.noAiLimit', { count: noAi.length, names: names(noAi), time: formatShortDateTime(noAiEnd, locale) })
       : t('adminHome.noAi', { count: noAi.length, names: names(noAi) }) }] : []),
     ...badCredentials.map((c) => ({ key: `credential-${c.id}`, text: item(c.label, t(`credentials.state.${c.state}`)), to: '/admin/providers?engine=claude-code' })),
-    ...badServices.map((s) => ({ key: `service-${s.id}`, text: item(s.name, t(`integrations.status.${s.status}`)), to: '/admin/connectors' })),
+    ...badServices.map((s) => ({ key: `service-${s.id}`, text: item(s.name, t(s.status === 'needs_auth' && (s.auth === 'bearer' || s.auth === 'header') ? 'integrations.status.needs_key' : `integrations.status.${s.status}`)), to: '/admin/connectors' })),
     ...(storageBad && storage.data ? [{ key: 'storage', text: t('adminHome.storage', { percent: Math.round(storage.data.percent) }), to: '/admin/system/storage' }] : []),
     ...failedChecks.map((c) => ({ key: `check-${c.id}`, text: c.label, to: '/admin/system/health' })),
     ...(newVersion && upd ? [{

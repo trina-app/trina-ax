@@ -376,7 +376,7 @@ export function view(db: Database, row: Row, viewer: Viewer, locale: Locale): In
     // in words this reader can act on: a member on a team connection, or on the address of one made from a team template
     // (an admin changes it there), is told to tell an admin (QA TC-235)
     // a check that got no clear answer: "not checked yet" and how it gets checked, never a failure
-    lastError: unsure ? unconfirmedText(row.last_error!, row.kind, locale, manage) : reasonText(row.last_error, locale, { address: manage && (!row.template_id || isAdmin(viewer.role)), key: manage }, row.name, row.auth === 'bearer' || row.auth === 'header'),
+    lastError: unsure ? unconfirmedText(row.last_error!, row.kind, locale, manage) : reasonText(row.last_error, locale, { address: manage && (!row.template_id || isAdmin(viewer.role)), key: manage }, row.name, row.auth === 'oauth' ? 'sign_in' : row.auth === 'bearer' || row.auth === 'header'),
     ...(unsure ? { unconfirmed: true as const } : {}),
     // its code without the HTTP status ("refused:401" -> "refused"), for the page's own one line (ConnectionPage.tsx)
     lastErrorReason: row.last_error ? row.last_error.split(':')[0] || null : null,

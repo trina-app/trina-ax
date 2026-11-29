@@ -14,7 +14,7 @@ import { accessOf, activeUser, getRow } from '../../server/src/integrations/conn
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
 import { wrongBase } from '../../server/src/integrations/connections/refusal'
 import { reasonText, TEXT } from '../../server/src/integrations/connections/text'
-import { integrationToolProvider } from '../../server/src/integrations/connections/tools'
+import { FIX_LISTED_FIRST, integrationToolProvider } from '../../server/src/integrations/connections/tools'
 import { CONNECT_RULE } from '../../server/src/chat/prompt'
 
 setDefaultTimeout(60_000)
@@ -79,6 +79,21 @@ describe('a wrong address said as the address (refusal.ts wrongBase)', () => {
     expect(TEXT.no_access.ko).toContain('서비스의 답')
     expect(TEXT.unreachable.ko).toContain('지금 서비스가 응답하지 않아요')
     for (const L of LOCALES) expect(TEXT.oauth_unsupported[L]).not.toMatch(/API/)
+  })
+
+  test('a sign-in connection never reads "key", a key one never "sign in" (the owner\'s Higgsfield case, 2026-11-29)', () => {
+    for (const L of LOCALES) {
+      expect(reasonText('refused:401', L, undefined, 'X', 'sign_in')).toBe(TEXT.signin_refused[L])
+      expect(reasonText('scope:403', L, undefined, 'X', 'sign_in')).toBe(TEXT.signin_scope[L])
+      // a reader who cannot fix it: the team's sign-in, or the team's key
+      expect(reasonText('refused:401', L, { address: true, key: false }, 'X', 'sign_in')).toBe(TEXT.signInMember[L])
+      expect(reasonText('sign_in', L, { address: true, key: false }, 'X', 'sign_in')).toBe(TEXT.signInMember[L])
+      expect(reasonText('refused:401', L, { address: true, key: false }, 'X', true)).toBe(TEXT.keyMemberKey[L])
+      // not known how it signs in: both, as before
+      expect(reasonText('refused:401', L, { address: true, key: false })).toBe(TEXT.keyMember[L])
+    }
+    for (const w of [TEXT.signin_refused, TEXT.signin_scope, TEXT.signInMember]) { expect(w.ko).not.toContain('키'); expect(w.en).not.toMatch(/\bkey\b/i) }
+    for (const w of [TEXT.key_wrong, TEXT.key_scope, TEXT.keyMemberKey]) { expect(w.ko).not.toContain('로그인'); expect(w.en).not.toMatch(/sign.?in/i) }
   })
 })
 
@@ -163,6 +178,36 @@ describe('the chat card through a connection\'s life', () => {
     expect((await post('carol', t.turnId, { action: 'connect', requestId: card.requestId, sealed: await sealed(KEY) })).state).toBe('connected')
     expect(accessOf(h.ctx.db, team.id)).toEqual(before)
     await doneOf(t.assistantMessage.id)
+  })
+
+  test('a sign-in team connection that stopped: the AI reads "a new sign-in", never "a key", and fixes that one before another way in', async () => {
+    const svc = integrationsOf(h.ctx)
+    const team = await svc.create(activeUser(h.ctx.db, 'carol')!, { kind: 'mcp', name: 'Sign svc', url: 'https://mcp.sign.example.com/mcp', auth: 'oauth', authHeader: null, notes: null, writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } }, 'team', 'en')
+    expect(getRow(h.ctx.db, team.id)).toMatchObject({ status: 'needs_auth', last_error: 'sign_in' })
+    try {
+      // the instructions: a member and an admin both read "a new sign-in", and the rule to fix the listed one first
+      for (const who of ['alice', 'carol']) {
+        const chat = await h.api(who).call(API.createChat, { body: {} })
+        const b = integrationToolProvider(h.ctx).build({ userId: who, chatId: chat.id, turnId: `t-sign-${who}`, browser: false, scheduled: false })
+        const line = (b.prompt ?? '').split('\n').find((l) => l.startsWith('- Sign svc')) ?? `NO LINE: ${b.prompt}`
+        expect(line).toContain('it needs a new sign-in')
+        expect(line).not.toMatch(/\bkey\b/)
+        expect(b.prompt).toContain(FIX_LISTED_FIRST)
+        expect(b.context).toContain(FIX_LISTED_FIRST)
+      }
+      expect(FIX_LISTED_FIRST).toMatch(/an API key page, a command-line tool, another address/)
+      // asked for by its address, a member is told what it needs in the words of how it signs in (stateOf)
+      const t = await send('alice', { name: 'Sign svc', url: 'https://mcp.sign.example.com/mcp' })
+      const said = (await doneOf(t.assistantMessage.id)).content
+      expect(said).toContain('needs a new sign-in')
+      expect(said).not.toMatch(/new key|its key/)
+      // the page's words for the member: the team's sign-in, not "key or sign-in"
+      const view = (await h.api('alice').call(API.listIntegrations)).items.find((i: { id: string }) => i.id === team.id)
+      if (view?.lastError) expect(view.lastError).not.toMatch(/\bkey\b/i)
+    } finally { await svc.remove(activeUser(h.ctx.db, 'carol')!, team.id) }
+    // no connection stopped: no such line
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    expect(integrationToolProvider(h.ctx).build({ userId: 'alice', chatId: chat.id, turnId: 't-sign-none', browser: false, scheduled: false }).prompt ?? '').not.toContain(FIX_LISTED_FIRST)
   })
 
   test('the AI\'s rule: change a key on the card whatever the state, plain words on the card, never read a key', () => {
