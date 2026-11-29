@@ -336,8 +336,8 @@ hostd `lightsail` driver (trina-cloud `docs/research/lightsail-paid-teams.md` §
 ```sh
 scripts/image/build-lightsail.sh --account <id> --template-version <tv> --kit <kit.tar.gz> \
   --enroll-bin native/bin/linux-amd64/mycel-enroll --link-bin native/bin/linux-amd64/mycel-link --out dist/image
-scripts/image/build-lightsail.sh --copy-to ap-southeast-1 --account <id> --template-version <tv> --out dist/image
-scripts/image/build-lightsail.sh --copy-to us-east-1 --account <id> --template-version <tv> --out dist/image
+scripts/image/build-lightsail.sh --copy-to ap-southeast-1 --account <id> --template-version <tv> --sign-key <release-key.pem> --out dist/image
+scripts/image/build-lightsail.sh --copy-to us-east-1 --account <id> --template-version <tv> --sign-key <release-key.pem> --out dist/image
 bun scripts/image/lightsail-feed.ts publish --version <v> --manifest dist/image/teamax-<tv>.lightsail.json
 bun scripts/image/lightsail-feed.ts publish --version <v> --manifest dist/image/teamax-<tv>.ap-southeast-1.lightsail.json
 scripts/image/build-lightsail.sh --prune --account <id> --region <r> --protect-template <tv>   # once per region
@@ -373,7 +373,10 @@ scripts/image/build-lightsail.sh --prune --account <id> --region <r> --protect-t
 - The job ends only when all region manifests are on the feed. With the Seoul manifest there (a new dispatch of an
   older release), it skips the Seoul build (a new `builtAt` would make other bytes, and the feed never replaces a file)
   and makes only the missing copies. The copies get a new AWS session (the build can use most of the first 4 hours).
-  When the time-out stops the job, dispatch the tag again.
+  When the time-out stops the job, dispatch the tag again. A dispatch runs the workflow and the scripts of that tag
+  (the AWS role trusts only `team-image.yml@refs/tags/v*`). So the first stable tag that contains `--copy-to` is the
+  first release that CI copies. For an older release, the owner runs the copy commands above (with `--sign-key`:
+  `publish` refuses a manifest without a `.sig`) and `lightsail-feed.ts publish` for each region file.
 - A re-run reuses an `available` snapshot with the right tags. A failure deletes only the builder of its state file
   (`lightsail-build-<tv>.state`), and only when it carries `ax:managed=image-build`.
 - Prune: the rules of `ami-prune.sh` (`ami-prune-select.ts`), for snapshots with `ax:managed=image` and
