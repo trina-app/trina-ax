@@ -202,7 +202,10 @@ describe('no debugger without a live run', () => {
   }, 15_000)
 })
 
-describe('finished runs free their slot (the 2026-11-29 benchmark)', () => {
+describe('finished runs free their slot (the 2026-11-29 benchmarks)', () => {
+  /** the runs with a call running (the worker's runningCalls) */
+  const busy = new Set<string>()
+  beforeAll(() => runs.setBusyRuns(() => busy))
   const fill = async (prefix: string, n: number) => {
     const out = []
     for (let i = 0; i < n; i++) { const r = await runs.runFor(`${prefix}-${i}`, 'T'); await runs.createRunTab(r, uuidv7(), false); out.push(r) }
@@ -223,47 +226,77 @@ describe('finished runs free their slot (the 2026-11-29 benchmark)', () => {
     expect((await call('mcp:end-0')).ok).toBe(true)
   })
 
-  test('a finished chat run keeps its window but a new run takes it when all are taken; a live one is never taken', async () => {
+  test('a finished chat run keeps its window but a new run takes it when all are taken; a working one is never taken', async () => {
     await runs.closeAllRuns()
+    busy.clear()
     const all = await fill('chat-full', runs.MAX_RUNS)
+    for (const r of all) if (r.id !== 'chat-full-2') busy.add(r.id)
     await runs.finishRun('chat-full-2', false)
     expect(wins.has(all[2]!.windowId!)).toBe(true)
     const fresh = await runs.runFor('chat-new', 'New')
     const w2 = all[2]!.windowId!
     await runs.createRunTab(fresh, uuidv7(), false)
     expect(removedWindows).toContain(w2)
-    for (const i of [0, 1, 3]) expect(wins.has(all[i]!.windowId!)).toBe(true)
+    for (const r of all) if (r.id !== 'chat-full-2') expect(wins.has(r.windowId!)).toBe(true)
+    busy.clear()
   })
 
-  test('all runs live: a new run waits for a slot and gets one when a run finishes; else it says busy', async () => {
+  test('a run between two calls holds no slot: a new run takes the window of the one idle longest at once, and that run is told why', async () => {
     await runs.closeAllRuns()
+    busy.clear()
+    const all = await fill('between', runs.MAX_RUNS)
+    // all were used a moment ago; one has a call running now
+    busy.add('between-0')
+    all[3]!.lastCall = Date.now() - 5_000
+    const fresh = await runs.runFor('between-new', 'New')
+    const t0 = Date.now()
+    await runs.createRunTab(fresh, uuidv7(), false)
+    expect(Date.now() - t0).toBeLessThan(1000)
+    expect(wins.has(all[0]!.windowId!)).toBe(true)
+    expect(wins.has(all[3]!.windowId!)).toBe(false)
+    // its next call that needs its tab hears why it is gone; navigate opens a new window for it
+    const back = await runs.runFor('between-3', 'T')
+    await expect(runs.resolveRunTab(back, uuidv7(), undefined, true)).rejects.toThrow(runs.WINDOW_YIELDED)
+    busy.clear()
+    expect(typeof (await runs.createRunTab(back, uuidv7(), false))).toBe('number')
+    await expect(runs.resolveRunTab(back, uuidv7(), undefined, true)).resolves.toBeNumber()
+  })
+
+  test('every run working: a new run waits for a slot and gets one when a run finishes; else it says busy', async () => {
+    await runs.closeAllRuns()
+    busy.clear()
     const all = await fill('live', runs.MAX_RUNS)
+    for (const r of all) busy.add(r.id)
     const before = runs.RUN_SLOT.waitMs
     runs.RUN_SLOT.waitMs = 3000
     try {
       const fresh = await runs.runFor('live-new', 'New')
       const got = runs.createRunTab(fresh, uuidv7(), false)
-      setTimeout(() => { void runs.finishRun('live-1', true) }, 300)
+      setTimeout(() => { busy.delete('live-1'); void runs.finishRun('live-1', true) }, 300)
       expect(typeof (await got)).toBe('number')
       expect(wins.has(all[1]!.windowId!)).toBe(false)
       runs.RUN_SLOT.waitMs = 200
       const late = await runs.runFor('live-late', 'Late')
+      busy.add('live-new')
       await expect(runs.createRunTab(late, uuidv7(), false)).rejects.toThrow(runs.PROFILE_BUSY)
-    } finally { runs.RUN_SLOT.waitMs = before }
+    } finally { runs.RUN_SLOT.waitMs = before; busy.clear() }
   })
 
-  test('two runs waiting for one freed slot: only one opens a window, never a fifth', async () => {
+  test('two runs waiting for one freed slot: only one opens a window, never one too many', async () => {
     await runs.closeAllRuns()
-    await fill('race', runs.MAX_RUNS)
+    busy.clear()
+    for (const r of await fill('race', runs.MAX_RUNS)) busy.add(r.id)
     const before = runs.RUN_SLOT.waitMs
     runs.RUN_SLOT.waitMs = 1500
     try {
       const a = await runs.runFor('race-a', 'A'), b = await runs.runFor('race-b', 'B')
+      // both are working (their calls wait for a window): neither may take the other's
+      busy.add('race-a'); busy.add('race-b')
       const both = Promise.allSettled([runs.createRunTab(a, uuidv7(), false), runs.createRunTab(b, uuidv7(), false)])
-      setTimeout(() => { void runs.finishRun('race-0', true) }, 200)
+      setTimeout(() => { busy.delete('race-0'); void runs.finishRun('race-0', true) }, 200)
       const got = await both
       expect(got.map((g) => g.status).sort()).toEqual(['fulfilled', 'rejected'])
       expect((await runs.allRuns()).filter((r) => r.windowId !== null).length).toBe(runs.MAX_RUNS)
-    } finally { runs.RUN_SLOT.waitMs = before }
+    } finally { runs.RUN_SLOT.waitMs = before; busy.clear() }
   })
 })
