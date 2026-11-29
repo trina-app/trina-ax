@@ -1,6 +1,6 @@
 // A database as a build before folder access added up left it (every migration but 121_a_folder_limited.sql and the
 // later reader-level raises, 122_a_guests.sql, and the guest migrations that change its table: 123_a_guest_place_return.sql,
-// 125_a_guest_left_themselves.sql, 126_a_guest_two_places.sql, and 432_b_chat_file_versions.sql, reader 9, and 369_c_address_keys.sql, reader 10; reader level 6), for the conversion tests: rows are written raw, "no access" and role rows included, then migrate() with this
+// 125_a_guest_left_themselves.sql, 126_a_guest_two_places.sql, and 432_b_chat_file_versions.sql, reader 9; reader level 6), for the conversion tests: rows are written raw, "no access" and role rows included, then migrate() with this
 // build's migrations converts it (server/src/db-steps.ts folderAccessAdditive).
 import fs from 'node:fs'
 import os from 'node:os'
@@ -10,13 +10,12 @@ import { MIGRATIONS_DIR, migrate } from '../../server/src/db'
 import { LegacyRuleSet, type LegacyRow } from '../../server/src/policy/legacy-deepest'
 
 let oldDir: string | null = null
-/** The migrations folder without 121, 122, the guests migrations on top of 122 (123, 125, 126), 432 (reader 9) and 369
- * (reader 10) (made
+/** The migrations folder without 121, 122, the guests migrations on top of 122 (123, 125, 126) and 432 (reader 9) (made
  * once per process). */
 export function oldMigrations(): string {
   if (oldDir) return oldDir
   oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-old-migrations-'))
-  for (const f of fs.readdirSync(MIGRATIONS_DIR)) if (!['121_', '122_', '123_', '125_', '126_', '432_', '369_'].some((n) => f.startsWith(n))) fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(oldDir, f))
+  for (const f of fs.readdirSync(MIGRATIONS_DIR)) if (!['121_', '122_', '123_', '125_', '126_', '432_'].some((n) => f.startsWith(n))) fs.copyFileSync(path.join(MIGRATIONS_DIR, f), path.join(oldDir, f))
   process.on('exit', () => { try { fs.rmSync(oldDir!, { recursive: true, force: true }) } catch {} })
   return oldDir
 }
