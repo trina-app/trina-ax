@@ -37,7 +37,7 @@ import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
 import { approved, approvalsFor, dropApprovals, noteApproval } from '../../chat/card-approvals'
 import { HIDDEN } from './hide'
-import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, say, type TextKey } from './text'
+import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, say, type TextKey } from './text'
 import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, toolTitle, type CardLine, type ChangeAction, type FieldWords, type ToolKind, type ValueWords } from './card-lines'
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
@@ -1954,10 +1954,10 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         if (row.status === 'needs_auth' || (row.auth !== 'none' && !row.secret_enc)) {
           stopped = true
           // made from an admin's template: the person connects their own key again on a card in the chat
-          if (row.template_id) { const own = row.auth === 'oauth' ? 'sign-in' : 'key'; lines.push(`- ${row.name} (team template, the user's own ${own}${row.status === 'needs_auth' ? ' stopped working' : ' is not connected yet'}): when they ask for ${row.name}, call connect_service with template "${row.template_id}" and name "${row.name}" so they can connect with their own ${own} (not in a scheduled run)`) }
+          if (row.template_id) { const own = methodOf(row.auth) ?? 'key'; lines.push(`- ${row.name} (team template, the user's own ${own}${row.status === 'needs_auth' ? ' stopped working' : ' is not connected yet'}): when they ask for ${row.name}, call connect_service with template "${row.template_id}" and name "${row.name}" so they can connect with their own ${own} (not in a scheduled run)`) }
           // the person's own connection: they sign in again (or give a new key) on a card in the chat (QA TC-127)
-          else if (row.scope === 'personal' && !row.google_app) lines.push(`- ${row.name} (personal connection): not usable now, it needs ${row.auth === 'oauth' ? 'a new sign-in' : 'its key'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${row.auth === 'oauth' ? 'sign in again' : 'give the key'} on a card in this chat (not in a scheduled run)`)
-          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${row.auth === 'oauth' ? 'a new sign-in' : 'its key'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
+          else if (row.scope === 'personal' && !row.google_app) lines.push(`- ${row.name} (personal connection): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${methodOf(row.auth) === 'sign-in' ? 'sign in again' : methodOf(row.auth) === 'key' ? 'give the key' : 'fix it'} on a card in this chat (not in a scheduled run)`)
+          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
           continue
         }
         // an app on the person's computer (local.ts): only in a turn sent from the person's own desktop window, connected
@@ -2051,7 +2051,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         '## Connected services',
         'Services connected for this user (checked by the server for this answer), with tools you can use when the user asks for something there:',
         ...lines,
-        ...(stopped ? [FIX_LISTED_FIRST] : []),
+        ...(stopped && !b.scheduled ? [FIX_LISTED_FIRST] : []),
         how,
         CONNECTION_CLAIM_RULE,
         ...(pages.length ? [`Disconnect/change: you can't; link [Settings › Connectors › <name>](/settings/connectors/mcp/<id>) in the user's language. Ids: ${pages.join('; ')}`] : []),

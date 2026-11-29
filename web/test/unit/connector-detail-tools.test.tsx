@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom'
 import type { Integration } from '@mycel/shared/api'
 import { t, translate, useLocaleStore } from '../../src/i18n'
 import { ConnectionPage, errorLine, LISTED_TOOLS, ListedServicePage } from '../../src/components/integrations/ConnectionPage'
+import { statusWord } from '../../src/lib/integrations'
 import { useIntegrationActions } from '../../src/components/integrations/IntegrationRow'
 import { CONNECTOR_DOCS, CONNECTORS } from '../../src/lib/connectors'
 import { installDom, mount, removeDom } from './dom-host'
@@ -123,6 +124,14 @@ test('the one next step fits the reader and the reason; a reason the page does n
     expect(line(r, 'oauth', {})).not.toMatch(/\bkey\b/i)
     expect(line(r, 'bearer', { manage: false })).not.toMatch(/sign.?in/i)
   }
+})
+
+test('the status chip: a key connection that stopped reads "New key needed", a sign-in one "Sign-in needed"', () => {
+  expect(statusWord({ status: 'needs_auth', auth: 'bearer' })).toBe('integrations.status.needs_key')
+  expect(statusWord({ status: 'needs_auth', auth: 'header' })).toBe('integrations.status.needs_key')
+  expect(statusWord({ status: 'needs_auth', auth: 'oauth' })).toBe('integrations.status.needs_auth')
+  expect(statusWord({ status: 'error', auth: 'bearer' })).toBe('integrations.status.error')
+  expect(translate('ko', statusWord({ status: 'needs_auth', auth: 'bearer' }))).not.toContain('로그인')
 })
 
 test('Check again under way shows on the page until it answers', async () => {

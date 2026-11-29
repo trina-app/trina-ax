@@ -9,7 +9,8 @@ import { startHarness, type Harness } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { sealSecret } from '../../web/src/lib/seal'
 import { credentialsOf } from '../../server/src/credentials/store'
-import { integrationsOf } from '../../server/src/integrations/connections/service'
+import { callMessage, integrationsOf } from '../../server/src/integrations/connections/service'
+import { McpError } from '../../server/src/integrations/connections/mcp'
 import { accessOf, activeUser, getRow } from '../../server/src/integrations/connections/store'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
 import { wrongBase } from '../../server/src/integrations/connections/refusal'
@@ -94,6 +95,21 @@ describe('a wrong address said as the address (refusal.ts wrongBase)', () => {
     }
     for (const w of [TEXT.signin_refused, TEXT.signin_scope, TEXT.signInMember]) { expect(w.ko).not.toContain('키'); expect(w.en).not.toMatch(/\bkey\b/i) }
     for (const w of [TEXT.key_wrong, TEXT.key_scope, TEXT.keyMemberKey]) { expect(w.ko).not.toContain('로그인'); expect(w.en).not.toMatch(/sign.?in/i) }
+  })
+
+  test('a refused call, in the words of how the connection gets in (key, sign-in or neither)', () => {
+    const row = (auth: 'bearer' | 'header' | 'oauth' | 'none') => ({ auth, name: 'Svc', id: 'c1', google_app: null, scope: 'personal' as const, template_id: null })
+    const err = (status: number, error = '') => new McpError(status === 401 ? 'unauthorized' : 'forbidden', status, '', { error, said: '' })
+    for (const auth of ['bearer', 'header'] as const) {
+      for (const e of [err(401), err(403, 'insufficient_scope'), err(403)]) expect(callMessage(e, row(auth))).not.toMatch(/sign.?in/i)
+      expect(callMessage(err(403, 'insufficient_scope'), row(auth))).toContain('gives a key that has it')
+      expect(callMessage(err(401), row(auth))).toContain('refused the stored key')
+    }
+    for (const e of [err(401), err(403, 'insufficient_scope'), err(403)]) expect(callMessage(e, row('oauth'))).not.toMatch(/\bkey\b/)
+    expect(callMessage(err(401), row('oauth'))).toContain('refused the stored sign-in')
+    // neither: never "the stored key"
+    expect(callMessage(err(401), row('none'))).not.toContain('stored key')
+    expect(callMessage(err(401), row('none'))).toContain('no key or sign-in here')
   })
 })
 
@@ -196,6 +212,9 @@ describe('the chat card through a connection\'s life', () => {
         expect(b.context).toContain(FIX_LISTED_FIRST)
       }
       expect(FIX_LISTED_FIRST).toMatch(/an API key page, a command-line tool, another address/)
+      // a scheduled run: nobody to ask, so no "fix it first" line
+      const sc = await h.api('alice').call(API.createChat, { body: {} })
+      expect(integrationToolProvider(h.ctx).build({ userId: 'alice', chatId: sc.id, turnId: 't-sign-sched', browser: false, scheduled: true }).prompt ?? '').not.toContain(FIX_LISTED_FIRST)
       // asked for by its address, a member is told what it needs in the words of how it signs in (stateOf)
       const t = await send('alice', { name: 'Sign svc', url: 'https://mcp.sign.example.com/mcp' })
       const said = (await doneOf(t.assistantMessage.id)).content

@@ -14,7 +14,7 @@ import type { Integration, IntegrationList } from '@mycel/shared/api'
 import { CONNECTOR_DOCS, connectorFor, connectorLogo, type Connector } from '../../lib/connectors'
 import { connectionIconUrl } from '../../lib/connectionLogo'
 import { formatDateTime } from '../../lib/format'
-import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, toolsShortfall } from '../../lib/integrations'
+import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, statusWord, toolsShortfall } from '../../lib/integrations'
 import { signsInOnComputer } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
 import { useLocale, useT } from '../../i18n'
@@ -220,7 +220,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   ) : i.status === 'needs_auth' && signInHere ? (
     flow ? null : <Button variant="primary" onClick={() => void actions.signIn.start(i.id)} data-testid="integration-signin-start">{t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn')}</Button>
   ) : (
-    <span className={clsx('text-xs', i.status === 'error' ? 'text-danger' : 'text-warn')} data-testid="connection-status" data-state={i.status}>{t(`integrations.status.${i.status}`)}</span>
+    <span className={clsx('text-xs', i.status === 'error' ? 'text-danger' : 'text-warn')} data-testid="connection-status" data-state={i.status}>{t(statusWord(i))}</span>
   )
   // what happened and the one thing to do, in one line: whoever manages it here checks, edits or signs in again; an
   // admin reading a team connection in Settings manages it in Admin; anyone else asks an admin

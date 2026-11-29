@@ -32,7 +32,7 @@ import { credentialsOf } from '../credentials/store'
 import { cleanNotes, hiddenText, integrationsOf, MAX_PERSONAL, MAX_PERSONAL_WAITING, MAX_TEAM, normUrl, obviouslyPrivate, oneLine } from '../integrations/connections/service'
 import { activeUser, disabledTools, getRow, isAdmin, mayUse, offByTeam, savedTools, selectRows, templateCovers, unconfirmedRow, view, type Row, type Viewer } from '../integrations/connections/store'
 import type { Database } from 'bun:sqlite'
-import { reasonText, say } from '../integrations/connections/text'
+import { methodOf, needsWhat, reasonText, say } from '../integrations/connections/text'
 import { codeOnly } from '../integrations/connections/refusal'
 import { googleDriveOf } from '../integrations/google-drive/oauth'
 import { googleAppsOf } from '../integrations/google-apps/service'
@@ -119,9 +119,6 @@ const zodText = (e: z.ZodError) => 'Invalid input: ' + e.issues.map((i) => `${i.
  * v2, shared/src/service-catalog.ts otherUrls): a connection saved at the older one is that service, never a second */
 export const sameAddress = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '') || sameListedService(a, b)
 /** a connection's state for the AI, as words and the stored reason code (never the service's own words) */
-/** what a connection that stopped needs, by how it signs in: a sign-in one never "a key", a key one never "a sign-in"
- * (the AI repeats it: "키 필요" for a sign-in connection, 2026-11-29) */
-const needsWhat = (r: Pick<Row, 'auth'>) => r.auth === 'oauth' ? 'needs a new sign-in' : keyedAuth(r.auth) ? 'needs a new key' : 'needs a look'
 const stateOf = (r: Row) => { const why = r.last_error ? ` (${codeOnly(r.last_error)})` : ''; if (/^wrong_base\b/.test(r.last_error ?? '')) return `the address is wrong, not the key${why}: the service named the path its key is for (after the status), or the address is a site's first page. Call connect_service again with the address under that path on the same host (for an HTTP API, its API base there), never another host and never the site's front page`; return r.status === 'connected' ? 'connected' : r.status === 'needs_auth' ? `${needsWhat(r)}${why}` : unconfirmedRow(r) ? `saved, not confirmed yet: its quick check got no clear answer${why}, which says nothing about the key` : `not working${why}` }
 const accessFor = (a: 'me' | 'everyone', me: string): IntegrationAccess => a === 'everyone' ? { everyone: true, groups: [], users: [] } : { everyone: false, groups: [], users: [me] }
 
@@ -523,7 +520,7 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
         // one that does not work and is not this person's to fix (a team connection): an admin fixes it
         const dup = same[0]
         if (dup) {
-          const fix = `It needs attention: ${dup.scope === 'team' ? `an admin can fix it in ${SCREEN.adminMcp(L)}` : `the person can fix its ${dup.auth === 'oauth' ? 'sign-in' : 'key'} in ${SCREEN.connectors(L)}`}.`
+          const fix = `It needs attention: ${dup.scope === 'team' ? `an admin can fix it in ${SCREEN.adminMcp(L)}` : `the person can fix ${methodOf(dup.auth) ? `its ${methodOf(dup.auth)}` : 'it'} in ${SCREEN.connectors(L)}`}.`
           return early(`${dup.scope === 'team' ? 'A team connection' : 'A connection of this person'} to this address already exists${usable(dup) ? `: "${dup.name}", ${stateOf(dup)}` : ''}. ${fix} No card was shown.`, 'already exists')
         }
         // an HTTP API's usage notes go into api_request's description in later chats: the card shows them, and the

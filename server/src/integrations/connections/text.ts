@@ -584,6 +584,12 @@ const KEY_REASONS: ReadonlySet<string> = new Set<Reason>(['refused', 'scope', 'n
  * made from a team template) and the key or sign-in (whoever manages it). A reason only someone else can fix says what
  * happened and "Tell your admin." instead of "Check the address" (QA TC-235).
  */
+/** How a connection gets in, in the AI's words: a sign-in, a key, or neither (auth 'none'). A sign-in connection is never
+ * told "key" and a key one never "sign-in" (docs/decisions/20261129-connect-address-honest.md) */
+export const methodOf = (auth: string): 'sign-in' | 'key' | null => auth === 'oauth' ? 'sign-in' : auth === 'bearer' || auth === 'header' ? 'key' : null
+/** what a connection that stopped needs, by methodOf */
+export const needsWhat = (r: { auth: string }) => { const m = methodOf(r.auth); return m ? `needs a new ${m}` : 'needs a look' }
+
 export function reasonText(code: string | null, locale: Locale, can: { address: boolean; key: boolean } = { address: true, key: true }, name?: string, keyed: boolean | 'sign_in' = false): string | null {
   if (!code) return null
   // as refusal.ts codeParts (not imported: the web app's mock server reads this file, and refusal.ts reaches the chat code)
