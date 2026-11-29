@@ -36,6 +36,9 @@ const NAMED_KEYS: Record<string, KeyDef> = {
   pagedown: { key: "PageDown", code: "PageDown", keyCode: 34 },
 };
 
+/** the key names an error lists (one spelling each) */
+const KEY_NAMES = "Enter, Tab, Backspace, Delete, Escape, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp, PageDown";
+
 /** Editing shortcuts Chromium only runs from synthetic events when told the command. */
 const COMMANDS: Record<string, string> = { a: "selectAll", c: "copy", v: "paste", x: "cut", z: "undo" };
 
@@ -44,7 +47,12 @@ export function parseKeyCombo(combo: string): { def: KeyDef; modifiers: number; 
   const parts = combo.split("+");
   const main = parts.pop() ?? "";
   let modifiers = 0;
-  for (const m of parts) modifiers |= MOD_BITS[m.toLowerCase()] ?? 0;
+  for (const m of parts) {
+    const bit = MOD_BITS[m.toLowerCase()];
+    // an unknown modifier is never dropped silently (the key would go without it and do something else)
+    if (bit === undefined) throw new ToolError(`Unknown modifier "${m}" in "${combo}". Use ctrl, shift, alt or cmd, joined with + (e.g. "cmd+a"). Nothing was pressed.`);
+    modifiers |= bit;
+  }
   const lower = main.toLowerCase();
   let def = NAMED_KEYS[lower];
   if (!def && /^f([1-9]|1[0-2])$/.test(lower)) def = { key: main.toUpperCase(), code: main.toUpperCase(), keyCode: 111 + Number(lower.slice(1)) };
@@ -54,7 +62,7 @@ export function parseKeyCombo(combo: string): { def: KeyDef; modifiers: number; 
     const isDigit = /[0-9]/.test(main);
     def = { key: main, code: isLetter ? `Key${upper}` : isDigit ? `Digit${main}` : "", keyCode: isLetter || isDigit ? upper.charCodeAt(0) : 0, text: main };
   }
-  if (!def) throw new ToolError(`Unknown key "${main}".`);
+  if (!def) throw new ToolError(`Unknown key "${main}"${main === combo ? "" : ` in "${combo}"`}. Use one character, F1 to F12, or one of: ${KEY_NAMES}. Nothing was pressed.`);
   // with ctrl/cmd held the key types nothing
   if (modifiers & (2 | 4)) def = { ...def, text: undefined };
   const command = modifiers & (2 | 4) ? COMMANDS[lower] : undefined;

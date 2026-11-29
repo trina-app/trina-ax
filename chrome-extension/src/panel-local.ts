@@ -5,8 +5,7 @@
 // and the app stops the answer. The chats (title, the CLI's session id, the last messages) live in this profile's
 // chrome.storage.local only; the team server never sees them.
 import { CHROME_NATIVE_HOST } from '../../shared/src/chrome-native'
-import { LOCAL_ENGINE_LIMITS, LocalEngineEvent, LocalEngineStatus, type LocalEngineId, type LocalEngineMcp, type LocalEnginePage } from '../../shared/src/local-engine'
-import { PRODUCT } from '../../shared/src/product'
+import { LOCAL_ENGINE_LIMITS, LocalEngineEvent, LocalEngineStatus, LocalSetupResult, type LocalEngineId, type LocalEngineMcp, type LocalEnginePage } from '../../shared/src/local-engine'
 import { fill, uiLanguage } from './i18n'
 import { LOCAL_MESSAGES, type LocalMessageKey } from './local-messages'
 import { LOCALES, type Locale } from './messages'
@@ -34,6 +33,9 @@ export type LocalEvent =
   | { type: 'chat'; chatId: string; chat: LocalChat | null }
   | { type: 'state' }
 export type LocalEngineState = { ready: true } | { ready: false; title: string; body?: string; steps?: string[]; retry?: boolean }
+/** the line under the composer while browser tools are off: plain words, the Set up button (none while it runs), and
+ * the last setup's result when it did not connect */
+export interface LocalNote { text: string; action?: string; running?: true; result?: string }
 export interface LocalSend { text: string; page?: { title: string; url: string; selection?: string; blocked?: true } | null; screenshot?: Blob | null; beforeSend?: (chatId: string) => Promise<void> }
 
 // ---------------------------------------------------------------- what it uses (tests give their own)
@@ -63,8 +65,8 @@ const CHATS_MAX = 30
 const MESSAGES_MAX = 40
 const CONTENT_MAX = 40_000
 const CANCEL_GRACE_MS = 3000
-/** the CLI's name for this team's server in the command the panel shows (Settings › App connectors gives the same) */
-const CONNECTOR_NAME = PRODUCT.artifactBase.toLowerCase()
+/** the app waits 3 minutes for the sign-in page; a little more here, then the panel gives up waiting */
+const SETUP_WAIT_MS = 4 * 60_000
 
 interface StoredChat { id: string; title: string; updatedAt: string; sessionId?: string; messages: LocalMessage[] }
 
@@ -91,6 +93,8 @@ export class LocalEngine {
   private runs = new Map<string, { port: NativePort; runId: string; message: LocalMessage; ended: boolean }>()
   private d: LocalDeps
   private origin: string | null = null
+  private setupRunning = false
+  private setupError: string | null = null
 
   constructor(readonly id: LocalEngineId, deps?: Partial<LocalDeps>) {
     this.d = { ...chromeDeps(), ...deps } as LocalDeps
@@ -102,13 +106,48 @@ export class LocalEngine {
   private emit(e: LocalEvent) { for (const f of this.listeners) try { f(e) } catch { /* one screen's error */ } }
   subscribe(f: (e: LocalEvent) => void): () => void { this.listeners.add(f); return () => { this.listeners.delete(f) } }
 
-  /** a line under the composer while browser tools are off (null: they are on), with the one command to add them */
-  note(): string | null {
+  /** the line under the composer while browser tools are off (null: they are on): plain words and one Set up button;
+   * the desktop app does the rest (adds <app> to the CLI, opens the CLI's sign-in page in the browser) */
+  note(): LocalNote | null {
+    if (this.setupRunning) return { text: lt('localSetupRunning'), running: true }
     if (!this.mcp || this.mcp.state === 'ready' || !this.origin) return null
     const name = NAMES[this.id]
-    if (this.mcp.state === 'signin') return lt('localMcpSignin', [name, this.id === 'codex' ? `codex mcp login ${this.mcp.name}` : `claude › /mcp › ${this.mcp.name}`])
-    const cmd = this.id === 'codex' ? `codex mcp add ${CONNECTOR_NAME} --url ${this.origin}/mcp && codex mcp login ${CONNECTOR_NAME}` : `claude mcp add --transport http --scope user ${CONNECTOR_NAME} ${this.origin}/mcp`
-    return lt('localMcpMissing', [name, cmd])
+    return {
+      text: lt(this.mcp.state === 'signin' ? 'localMcpSignin' : 'localMcpMissing', [name]),
+      action: lt('localSetupButton'),
+      ...(this.setupError ? { result: this.setupError } : {}),
+    }
+  }
+
+  /** Set up: one request to the desktop app on its own port (it waits on the sign-in in the browser), then the status
+   * again so the note goes away; a refusal (an older app), no app, or a setup that did not connect: one plain line */
+  async setup(): Promise<void> {
+    if (this.setupRunning || !this.origin) return
+    this.setupRunning = true
+    this.setupError = null
+    this.emit({ type: 'state' })
+    const name = NAMES[this.id]
+    const reply = await new Promise<unknown>((resolve) => {
+      let port: NativePort
+      try { port = this.d.connectNative() } catch { return resolve(null) }
+      let done = false
+      const end = (m: unknown) => { if (done) return; done = true; clearTimeout(t); try { port.disconnect() } catch { /* gone */ } resolve(m) }
+      const t = setTimeout(() => end(null), SETUP_WAIT_MS)
+      port.onMessage.addListener((m) => end(m))
+      port.onDisconnect.addListener(() => end(null))
+      try { port.postMessage({ type: 'engine.setup', engine: this.id, origin: this.origin }) } catch { end(null) }
+    })
+    const r = LocalSetupResult.safeParse(reply)
+    const reason = (reply as { type?: unknown; reason?: unknown } | null)?.type === 'error' ? (reply as { reason?: unknown }).reason : null
+    this.setupRunning = false
+    if (r.success && r.data.ok) this.setupError = null
+    else if (r.success) {
+      const e = r.data.error
+      this.setupError = e === 'timeout' ? lt('localSetupTimeout') : e === 'not_installed' || e === 'signed_out' || e === 'unsupported' ? null : lt('localSetupFailed', [name])
+    } else this.setupError = reason === 'refused' ? lt('localSetupOldApp') : lt('localSetupNoApp')
+    // the app asked the CLI again after the setup: the note goes (connected) or stays with the button
+    if (r.success || reason !== 'refused') await this.start()
+    this.emit({ type: 'state' })
   }
 
   /** ask the desktop app whether this CLI can answer here (retry: ask the CLI again, not the app's cache) */

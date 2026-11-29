@@ -1055,9 +1055,12 @@ export const answerLanguageLine = (locale: Locale, subagent = false) => (subagen
   (ADDRESS_RULE[locale] ? ` ${ADDRESS_RULE[locale]}` : '')
 
 /** How to address the person, by app language (owner decision 11-22, demo QA F17): Spanish and Indonesian answers use
- * the formal register, as the app's own words do (usted, Anda). Every es/id team gets it, not only the demo. Said only
- * for those two languages, so the other languages' instructions do not grow. */
+ * the formal register, as the app's own words do (usted, Anda); Korean answers the app's own 해요체. Every team of
+ * those languages gets it, not only the demo. Said only for those languages, so the others' instructions do not grow. */
 export const ADDRESS_RULE: Partial<Record<Locale, string>> = {
+  // the app's own Korean is 해요체; answers drifted to 합니다체 after English tool results ("Chrome에서 페이지를
+  // 열었습니다", Chrome QA A-20, 2026-11-29)
+  ko: 'When you answer in Korean, use the polite 해요체 (…해요, …했어요), never 합니다체 (…합니다, …했습니다).',
   es: 'When you answer in Spanish, address the user formally as usted (never tú).',
   id: 'When you answer in Indonesian, address the user formally as Anda (never kamu or aku).',
 }

@@ -354,6 +354,18 @@ describe.skipIf(!helperBuilt)('the native helper streams a run', () => {
       { type: 'engine.end', runId: 'run-0002', status: 'done', sessionId: SID },
     ])
   })
+  test('a setup streams too (it waits on the sign-in): its one answer comes back as a message', async () => {
+    const s = await serve()
+    const child = spawn(HELPER, [ORIGIN], { env: { ...process.env, MYCEL_CHROME_PAIR_SOCKET: s.socket }, stdio: ['pipe', 'pipe', 'ignore'] })
+    const lines: unknown[] = []
+    let o = Buffer.alloc(0)
+    child.stdout.on('data', (d: Buffer) => { o = Buffer.concat([o, d]); while (o.length >= 4 && o.length >= 4 + o.readUInt32LE(0)) { const n = o.readUInt32LE(0); lines.push(JSON.parse(o.subarray(4, 4 + n).toString())); o = o.subarray(4 + n) } })
+    const exited = new Promise<void>((r) => child.on('exit', () => r()))
+    child.stdin.write(frame({ type: 'engine.setup', engine: 'claude-code', origin: TEAM }))
+    await exited
+    // the fake claude lists the team's server as connected: nothing to add or sign in
+    expect(lines).toEqual([{ type: 'engine.setup.done', engine: 'claude-code', ok: true, status: { type: 'engine.status', engine: 'claude-code', ready: true, version: '9.9.9 (Claude Code)', mcp: { state: 'ready', name: 'trina-ax' } } }])
+  })
   test('no app: the run gets app_not_running', async () => {
     const child = spawn(HELPER, [ORIGIN], { env: { ...process.env, MYCEL_CHROME_PAIR_SOCKET: path.join(tmp(), 'none.sock') }, stdio: ['pipe', 'pipe', 'ignore'] })
     let out = Buffer.alloc(0)

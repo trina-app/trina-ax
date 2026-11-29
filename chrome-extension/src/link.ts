@@ -7,7 +7,7 @@ import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
 // a stopped run goes to the server: a person's own MCP app's run (its ids start with mcp:, made only by a server that
 // knows run.stopped) pauses that app's browser calls at once; a chat's run (only to a server whose hello said runStops:
 // an older one closes the socket on a frame it does not know) stops that chat's answer, and the AI asks what next
-setRunStoppedHandler((runId) => { if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId }) })
+setRunStoppedHandler((runId, closed) => { if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
 import { closeAllRuns, finishRun } from './runs'

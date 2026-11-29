@@ -81,17 +81,17 @@ describe('with the desktop app open', () => {
     const page = desktopPage(win, [
       { browser: 'chrome', dir: 'Default', name: 'Home', installed: true },
       { browser: 'chrome', dir: 'Profile 2', name: 'Work', email: 'ann@work.example', installed: true },
-    ], async () => { await link('alice', 'Work'); return 'pair' })
+    ], async () => { await link('alice', 'Work (ann@work.example)'); return 'pair' })
     try {
       const c = connect('alice', true, 'Claude Code')
       const raw = textOf(await call(c.token, 'list_browser_profiles'))
       const list = JSON.parse(raw.split('\n')[0]!) as { name: string; state: string; id: string; account?: string; extensionInstalled?: boolean }[]
-      expect(list.map((p) => [p.name, p.state])).toEqual([['Home', 'connected'], ['Work', 'not connected']])
+      expect(list.map((p) => [p.name, p.state])).toEqual([['Home', 'connected'], ['Work (ann@work.example)', 'not connected']])
       expect(list[1]).toMatchObject({ id: 'chrome/Profile 2', account: 'ann@work.example', extensionInstalled: true })
       expect(raw).toContain('call connect_browser_profile')
       const r = await call(c.token, 'connect_browser_profile', { profile: 'Work' })
       expect(r.isError).toBeFalsy()
-      expect(textOf(r)).toContain('"Work" (Chrome, ann@work.example): connected.')
+      expect(textOf(r)).toContain('"Work (ann@work.example)" (Chrome): connected.')
       expect(textOf(r)).toContain('pass `profile`')
       expect(page.asks.filter((a) => a.op === 'connect')).toEqual([expect.objectContaining({ browser: 'chrome', dir: 'Profile 2' })])
       expect(audits().at(-1)).toMatchObject({ via: 'mcp', browser: 'chrome', outcome: 'linked' })
@@ -114,7 +114,7 @@ describe('with the desktop app open', () => {
     const outcomes: string[] = []
     const page = desktopPage(win, profiles, async () => {
       if (!profiles[0]!.installed) { outcomes.push('store'); setTimeout(() => { profiles[0]!.installed = true }, 1500); return 'store' }
-      outcomes.push('pair'); await link('alice', 'Person 1'); return 'pair'
+      outcomes.push('pair'); await link('alice', 'kim@home.example'); return 'pair'
     })
     try {
       const c = connect('alice', true, 'Codex')

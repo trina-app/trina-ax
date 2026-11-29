@@ -10,7 +10,7 @@
 // A local engine's run (`engine.run`, shared/src/local-engine.ts, the side panel's Claude Code or Codex) keeps its socket
 // open instead: every line the app sends goes to the extension as a message until the app closes it, and every further
 // message goes to the app as a line on that same socket; the extension closing its port closes the socket (the app
-// stops the run). One run per helper process (Chrome starts one per connectNative port).
+// stops the run). A setup (`engine.setup`) streams the same way: it waits on the CLI's sign-in. One run per helper process (Chrome starts one per connectNative port).
 // A release build (build.sh with CHROME_HOST_TEAM_ID, the Developer ID team) talks only to a socket served by a program
 // signed by that team (the socket's peer pid, checked with the Security framework) and ignores MYCEL_CHROME_PAIR_SOCKET:
 // another program of this user that took the socket's place, or pointed the helper elsewhere, gets nothing to answer.
@@ -147,7 +147,11 @@ func lineFor(_ body: Data) -> (line: Data, request: Any)? {
   return (line, request)
 }
 
-func isRun(_ request: Any) -> Bool { ((request as? [String: Any])?["type"] as? String) == "engine.run" }
+/// a run, or a setup (it waits on the CLI's sign-in in the browser, longer than one round trip may take)
+func isRun(_ request: Any) -> Bool {
+  let type = (request as? [String: Any])?["type"] as? String
+  return type == "engine.run" || type == "engine.setup"
+}
 
 /// a run: the socket stays open both ways until either side closes it; never returns
 func stream(_ first: Data) -> Never {

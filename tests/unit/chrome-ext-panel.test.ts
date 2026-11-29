@@ -68,11 +68,13 @@ describe('a local engine answer', () => {
     expect(links).toEqual(['https://a.example/'])
     expect(inline(out).some((n) => (n as { t: string }).t === 'img')).toBe(false)
   })
-  test('the panel lists Trina, Claude Code and Codex and shows the engine hint', async () => {
+  test('the panel lists Trina, Claude Code and Codex and shows the engine hint with its Set up button', async () => {
     const src = await Bun.file('chrome-extension/src/panel.ts').text()
     expect(src).toContain("new LocalEngine('claude-code')")
     expect(src).toContain("new LocalEngine('codex')")
-    expect(src).toContain('engine.note()')
+    expect(src).toContain('local?.note()')
+    // the hint's one button: the desktop app sets it up (no command to type)
+    expect(src).toContain('local.setup()')
   })
 })
 

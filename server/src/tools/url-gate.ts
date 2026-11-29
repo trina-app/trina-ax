@@ -515,7 +515,7 @@ export function siteLabel(site: string): string {
 /** The address with its %-escapes decoded (as written when they do not decode as UTF-8), for finding random-looking
  * parts and for showing them: control and direction characters it decodes to are shown as U+FFFD (the card's question
  * has the address as written). */
-function decodedUrl(url: string): string {
+export function decodedUrl(url: string): string {
   let d: string
   try { d = decodeURIComponent(url) } catch { return url }
   return d.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '\ufffd')
@@ -922,13 +922,16 @@ export const TEXT = {
 } satisfies Record<string, Record<Locale, string>>
 
 /** 'seen', 'site', 'all' and 'docs' opened without a card (①, ①b, ①d and ①e), 'confirmed' after one. */
-export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed'
+/** 'profile': a plain address in one of the person's browser profiles that no rule here opens: the profile's own site
+ * list decides, and its site card asks for a site it lacks (one card, the site only), never this address card first */
+export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile'
 
 /** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
  * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
  * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
- * `allowAll` turns it on when the person picks it. */
-export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void }
+ * `allowAll` turns it on when the person picks it. `siteCard`: the profile asks for each site it lacks on its own site
+ * card (not limited to its list): a plain address leaves the decision to it (GateResult 'profile'). */
+export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; siteCard?: boolean }
 
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
@@ -1013,6 +1016,14 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
     if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   }
+  // a call in the person's own browser profile, in a turn they watch: a plain address (as an MCP app's call has it,
+  // plainBrowserAddress: no random-looking part, no long query, path or fragment, no user name) is the profile's to
+  // decide. Its own site list opens it, or its site card asks for the site (the site, four answers), so the person never
+  // gets this address card and then that site card for one page (QA A-21). An address that can carry data out (a mark,
+  // a long query, an echo of what the AI sent) still shows here in full first
+  // (the site card then shows this address in words under the site: chat/tools.ts askChromeSite). Never in a
+  // confidential chat, where every address the AI chose shows here
+  if (o.profile?.siteCard && !unattended && (why === 'unseen' || why === 'budget') && plain && plainBrowserAddress(rawUrl) && !(chatId && isConfidentialChat(db, chatId))) return 'profile'
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened
   if (unattended) {
     const b = budgetFor(true)

@@ -51,7 +51,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (tab?.windowId !== undefined) void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {})
 })
 setUserStopHandler(stopAllRuns)
-setRunClosedHandler((runId) => stopRun(runId, WINDOW_CLOSED))
+setRunClosedHandler((runId) => stopRun(runId, WINDOW_CLOSED, true))
 setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
 
 chrome.alarms.onAlarm.addListener((a) => {
