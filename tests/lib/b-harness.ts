@@ -244,7 +244,8 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
   const modules = [...ROUTE_MODULES]
   if (o.fetch) modules.splice(modules.findIndex((m) => m.name === 'files'), 0, { name: 'test-fetch', owner: 'C', init(c) { registerCTools(c, { fetch: o.fetch }) }, register() {} })
   const app = await buildApp(ctx, [...modules, sessionModule])
-  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', websocket, maxRequestBodySize: 60 * 1024 * 1024, fetch: (req, s) => app.fetch(req, { ip: '127.0.0.1', via: 'test', server: s }) })
+  // idleTimeout as production's (server/src/main.ts): Bun's 10 s default cut long browser calls (ECONNRESET)
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', websocket, maxRequestBodySize: 60 * 1024 * 1024, idleTimeout: 120, fetch: (req, s) => app.fetch(req, { ip: '127.0.0.1', via: 'test', server: s }) })
   const url = `http://127.0.0.1:${server.port}`
   const headers = (user: string | null, w?: string, client?: ClientKind) => {
     const h: Record<string, string> = {}

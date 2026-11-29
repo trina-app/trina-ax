@@ -174,7 +174,7 @@ describe('browser key guard (canary)', () => {
       const said = await ask({ tool: 'browser_batch', args: { actions: [{ name: 'computer', input: { action: 'left_click', ref: 'ref_4' } }, { name: 'computer', input: { action: 'screenshot' } }] }, inspectImages: true, sayResult: true })
       const got = JSON.parse(said.content)
       expect(got.images).toEqual([])
-      expect(got.text).toContain('The page showed a key, token or other secret after this call, so its screenshots and output were left out.')
+      expect(got.text).toContain('The page showed a key, token or other secret after this call, so its screenshots were left out.')
       expect(w.seen.map((s) => s.tool)).toEqual(['read_page', 'browser_batch', 'read_page'])
       expect(leaks(said.content + JSON.stringify(h.ctx.db.query("SELECT summary FROM tool_events WHERE tool = 'browser_batch'").all()))).toEqual([])
     } finally { w.stop(); page = 'normal' }
