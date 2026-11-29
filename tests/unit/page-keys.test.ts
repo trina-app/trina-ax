@@ -82,6 +82,137 @@ describe('key shapes on a page', () => {
   })
 })
 
+describe('a key screen only where a key is confirmed on screen (spans, not pages)', () => {
+  const k = (...p: string[]) => p.join('')
+  const b64url = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const jwt = (claims: object) => k('ey', 'JhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', '.', b64url(claims), '.', 'Qz7wK2mN9pR4tV6xB1cD3fG5hJ8kL0aSx9Y')
+  const now = Math.floor(Date.now() / 1000)
+
+  test('a bare "key" before a path of words is a citation key, not a secret (dblp)', () => {
+    const t = '- listitem "export recordBibTeXRISRDF N-Triplesdblp key:" [ref_9]\n  - generic "conf/cvpr/Fu0YBY0LW022" [ref_10]'
+    expect(scanPageText(t, HIDDEN)).toEqual({ text: t, hidden: 0, keyScreen: false })
+  })
+
+  test('after a bare word a short value is only hidden; a long random one, or a credential label, makes a key screen', () => {
+    const short = scanPageText('- generic "Token" [ref_1]\n- generic "Xy3Kp9QwZe" [ref_2]', HIDDEN)
+    expect({ keyScreen: short.keyScreen, hidden: short.hidden }).toEqual({ keyScreen: false, hidden: 1 })
+    expect(scanPageText('- generic "Token" [ref_1]\n- generic "Lq8vT2nW5yH9cZ3pK7mR1xB4dF6gJ0sA" [ref_2]', HIDDEN).keyScreen).toBe(true)
+    expect(scanPageText('- generic "Client Secret" [ref_1]\n- generic "Xy3Kp9QwZe" [ref_2]', HIDDEN).keyScreen).toBe(true)
+    // a sentence that goes on after the bare word is no label ("the secret. In this example, …")
+    const prose = scanPageText('The final section is the secret. In this example\n- generic "d6bc768406e5c2e6958cfc399b438004" [ref_2]', HIDDEN)
+    expect(prose.keyScreen).toBe(false)
+  })
+
+  test('a sample in documentation is hidden as text but makes no key screen; the same value alone does', () => {
+    const google = CANARIES['Google API']!.value
+    for (const t of [
+      `The API key string is an encrypted string, for example, \n- generic "${google}" [ref_5]`,
+      `Your key looks like ${google} (e.g. in a query string).`.replace('Your key looks like', 'such as'),
+      `Access keys consist of two parts: an access key ID (for example, ${k('AK', 'IA', 'IOSFODNN7', 'EXAMPLE')})`,
+    ]) {
+      const s = scanPageText(t, HIDDEN)
+      expect({ t: t.slice(0, 30), keyScreen: s.keyScreen }).toEqual({ t: t.slice(0, 30), keyScreen: false })
+    }
+    expect(scanPageText(`- textbox "API key" [ref_2] value="${google}"`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('Slack tokens: the documentation\'s "xoxp-111-222-333-…" is no key screen; a real-shaped one is', () => {
+    const docs = k('xo', 'xp-111-222-333-', 'd6bc768406e5c2e6958cfc399b438004')
+    expect(scanPageText(`// A Slack token with a long secret\n${docs}`, HIDDEN).keyScreen).toBe(false)
+    expect(scanPageText(CANARIES['Slack bot']!.value, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('a JWT: signed and live is a key; expired, five years old without an expiry, a sample or unsigned is not', () => {
+    expect(scanPageText(`- textbox [ref_1] value="${jwt({ role: 'service_role' })}"`, HIDDEN).keyScreen).toBe(true)
+    expect(scanPageText(jwt({ sub: 'u1', exp: now + 3600 }), HIDDEN).keyScreen).toBe(true)
+    // read_page cut it at 60 characters: its signature is there on the page
+    expect(scanPageText(`- textbox [ref_1] value="${jwt({ role: 'service_role' }).slice(0, 60)}…"`, HIDDEN).keyScreen).toBe(true)
+    for (const claims of [{ sub: 'u1', exp: now - 60 }, { loggedInAs: 'admin', iat: 1422779638 }, { sub: '1234567890', name: 'John Doe', iat: now }]) {
+      const s = scanPageText(`The above data and the secret creates the token:\n${jwt(claims)}`, HIDDEN)
+      expect({ claims, keyScreen: s.keyScreen }).toEqual({ claims, keyScreen: false })
+    }
+    expect(scanPageText('Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...', HIDDEN).keyScreen).toBe(false)
+  })
+
+  test('a publishable key, a certificate and a public key block are public', () => {
+    const pk = k('pk', '_live_', '51Hq', 'Qz7wK2mN9pR4tV6xB1cD3fG5hJ8kL0aS')
+    expect(scanPageText(`Publishable key\n${pk}`, HIDDEN).keyScreen).toBe(false)
+    const cert = '-----BEGIN CERTIFICATE-----\nMIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ\n-----END CERTIFICATE-----'
+    expect(scanPageText(cert, HIDDEN)).toEqual({ text: cert, hidden: 0, keyScreen: false })
+    expect(scanPageText(k('-----BEGIN ', 'PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7'), HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('a key glued to its label in get_page_text ("Client secretGOCSPX-…") is found and hidden', () => {
+    const v = CANARIES['Google client secret']!.value
+    const s = scanPageText(`Client ID123-abc.apps.googleusercontent.com\nClient secret${v}content_copy`, HIDDEN)
+    expect(s.keyScreen).toBe(true)
+    expect(s.text).not.toContain(v.slice(0, 16))
+  })
+
+  test('"shown only once" makes a key screen only with a value on screen near it; an id in a sample response is none', () => {
+    const said = 'The token secret is only shown once. Copy it to a secure place.'
+    expect(scanPageText(`${said}\n- button "Copy code" [ref_3]`, HIDDEN).keyScreen).toBe(false)
+    expect(scanPageText(`${said}\n- generic "\"id\"" [ref_4]\n- generic ":" [ref_5]\n- generic "\"100bf38cc8393103870917dd535e0628\"" [ref_6]`, HIDDEN).keyScreen).toBe(false)
+    expect(scanPageText(`${said}\n- code "Lq8vT2nW5yH9cZ3pK7mR1xB4dF6gJ0sA2eU4iO7k" [ref_3]`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('help text on a key page ("such as a password manager", "e.g. in a request URL") does not make its key a sample', () => {
+    const ant = CANARIES['Anthropic']!.value
+    expect(scanPageText(`- paragraph "Keep it somewhere safe, such as a password manager." [ref_2]\n- textbox "API key" [ref_3] value="${ant}"`, HIDDEN).keyScreen).toBe(true)
+    const google = CANARIES['Google API']!.value
+    expect(scanPageText(`- paragraph "Pass it with the key=API_KEY parameter, e.g. in a request URL." [ref_2]\n- textbox [ref_3] value="${google}"`, HIDDEN).keyScreen).toBe(true)
+    expect(scanPageText(`예를 들어 서버에서 호출할 때 사용하세요.\nREST API 키\n7f3a9c2e1b8d4f6a0c5e9b2d7a1f4c8e`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('a hidden field keeps only a value after a bare word (CSRF); a credential label\'s value there is hidden', () => {
+    const v = 'Xy3Kp9QwZe7Lm2Rz9Wk1'
+    const s = scanPageText(`- textbox "client_secret" [ref_3] type=hidden value="${v}" (hidden)`, HIDDEN)
+    expect(s.text).not.toContain(v)
+    // a visible field whose markup says type=hidden (a textarea) is no hidden field
+    expect(scanPageText(`- textbox "Client secret" [ref_3] type=hidden value="${v}"`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('a generated password after "password" or a database label is a key; an Entra client secret by its shape', () => {
+    for (const t of ['Master username\tadmin\nMaster password\thG7kP2qL9xW4zT8m', '- generic "Password" [ref_2]\n- generic "hG7kP2qL9xW4zT8m" [ref_3]', 'Your bot password is now hG7kP2qL9xW4zT8mQ']) {
+      const s = scanPageText(t, HIDDEN)
+      expect({ t, keyScreen: s.keyScreen, leaked: s.text.includes('hG7kP2qL9xW4zT8m') }).toEqual({ t, keyScreen: true, leaked: false })
+    }
+    const azure = k('Xy3', '8Q~', 'Kp9QwZe7Lm2Rz9Wk1Yp4Hc7Nb6Xd0Fs5aB')
+    expect(scanPageText(`- columnheader "Secret ID" [ref_4]\n- cell "${azure}" [ref_5]`, HIDDEN).keyScreen).toBe(true)
+  })
+
+  test('second review: same-line help text, bare-word hidden fields, an id header before a hex secret', () => {
+    const ant = CANARIES['Anthropic']!.value
+    for (const t of [`Keep it safe, such as in a vault. ${ant}`, `Save this key now (e.g. in 1Password):${ant}`, `Your key looks like: ${ant}`]) {
+      const s = scanPageText(t, HIDDEN)
+      expect({ t: t.slice(0, 24), keyScreen: s.keyScreen, leaked: s.text.includes(ant.slice(0, 20)) }).toEqual({ t: t.slice(0, 24), keyScreen: true, leaked: false })
+    }
+    // a hidden field keeps only a value after "token" (CSRF); after "secret" or "password" it is hidden
+    for (const [label, v] of [['secret', 'Xy3Kp9QwZe7Lm2Rz9Wk1Yp4Hc7Nb6Xd0'], ['password', 'hG7kP2qL9xW4zT8mQ1']]) {
+      expect(scanPageText(`- textbox "${label}" [ref_3] type=hidden value="${v}" (hidden)`, HIDDEN).text).not.toContain(v)
+    }
+    const hex = '9b7c2f1e8d4a6b3c5e0f9a8d7c6b5a4e'
+    const s = scanPageText(`You won't be able to see this secret again.\nSecret ID\n${hex}`, HIDDEN)
+    expect({ keyScreen: s.keyScreen, leaked: s.text.includes(hex) }).toEqual({ keyScreen: true, leaked: false })
+    // an id on its own line in a sample response stays an id
+    expect(scanPageText(`The token secret is only shown once.\n{\n\t"id": "100bf38cc8393103870917dd535e0628"\n}`, HIDDEN).keyScreen).toBe(false)
+  })
+
+  test('ordinary text full of "task-", "disk-" and "risk-" is scanned fast', () => {
+    const big = '<li class="task-item task-done">Fix disk-usage risk-check</li>\n'.repeat(35_000)
+    const t = performance.now()
+    findPageKeys(big)
+    expect(performance.now() - t).toBeLessThan(3_000)
+  })
+
+  test('a link keeps an offer or ship code; a generated token in a link is hidden (no key screen)', () => {
+    const t = '- link "Auto" [ref_1] href="/personal/auto?offercode=WDXDPXXX00&shipcode=BR,CQ"'
+    expect(scanPageText(t, HIDDEN)).toEqual({ text: t, hidden: 0, keyScreen: false })
+    const s = scanPageText('- link "Apply" [ref_2] href="https://jobs.example.test/r?match_token=Cp8BChZvb0FDREtqbnFINjQtMW5NelRMWnFB"', HIDDEN)
+    expect({ keyScreen: s.keyScreen, hidden: s.hidden }).toEqual({ keyScreen: false, hidden: 1 })
+  })
+})
+
 describe('ordinary pages are left alone', () => {
   const NORMAL: Record<string, string> = {
     'English article': 'https://news.example.test/a — News\n- heading "Q3 results beat expectations" level=1 [ref_1]\n- paragraph "Revenue rose 12% to $4.2 billion. The board meets on Nov 28, 2026 at 10:00." [ref_2]',
@@ -134,22 +265,22 @@ describe('public pages are no key screen (the 2026-11-29 benchmark regression se
     ['cookpad-search', 'authenticity_token', ['Eggplant mushroom', 'AirFryer Eggplant with Veggies']],
     ['stubhub-home', 'x-csrf-token', ['Buy sports, concert and theater tickets on StubHub!', 'Popular events']],
   ] as const) {
-    test(`${name}: only the hidden token is hidden, the page's words stay, no key screen`, () => {
+    test(`${name}: the page passes unchanged (its hidden ${field} too), no key screen`, () => {
       const text = outlineOf(name)
-      const token = new RegExp(`"${field}" \\[ref_\\d+\\] type=hidden value="([^"…]+)`).exec(text)![1]!
+      expect(text).toMatch(new RegExp(`"${field}" \\[ref_\\d+\\] type=hidden value="`))
       const s = scanPageText(text, HIDDEN)
-      expect(s.keyScreen).toBe(false)
-      expect(s.text).not.toContain(token)
+      expect(s).toEqual({ text, hidden: 0, keyScreen: false })
       for (const w of words) expect(s.text).toContain(w)
-      // only spans go: the text keeps its length but for the hidden values
-      expect(s.text.length).toBeGreaterThan(text.length * 0.8)
     })
   }
 
-  test('a hidden form field never makes a key screen; the same value in a visible field still does', () => {
+  test('a hidden form field never makes a key screen and keeps its value; the same value in a visible field is a key', () => {
     const v = 'MPlFlPtJ9vBsDr_1ceieM0xBNU_3CrSMN0kUYmy3j0H27goyLCgsNqNgXjz7'
-    const hidden = scanPageText(`- textbox "authenticity_token" [ref_2] type=hidden value="${v}…" (hidden)\n- heading "Recipes" [ref_3]`, HIDDEN)
-    expect(hidden).toEqual({ text: `- textbox "authenticity_token" [ref_2] type=hidden value="${HIDDEN}…" (hidden)\n- heading "Recipes" [ref_3]`, hidden: 1, keyScreen: false })
+    const form = `- textbox "authenticity_token" [ref_2] type=hidden value="${v}…" (hidden)\n- heading "Recipes" [ref_3]`
+    expect(scanPageText(form, HIDDEN)).toEqual({ text: form, hidden: 0, keyScreen: false })
+    // the outline the Playwright-style read writes ([ref=e2], type="hidden") is the same field
+    const pw = `- textbox "csrf_token" [ref=e2] type="hidden" value="${v}"\n- heading "Recipes" [ref=e3]`
+    expect(scanPageText(pw, HIDDEN)).toEqual({ text: pw, hidden: 0, keyScreen: false })
     expect(scanPageText(`- textbox "API token" [ref_2] type=text value="${v}"`, HIDDEN).keyScreen).toBe(true)
     // a provider-shaped key in a hidden field (a copy button's full key) is still a key screen, and so is a line that
     // only says "type=hidden" in its text

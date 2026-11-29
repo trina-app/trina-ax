@@ -1,0 +1,6 @@
+{
+ "page": "twilio-console",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"Console\" [ref_3] href=\"/console\"\n    - link \"Account Dashboard\" [ref_4] href=\"#\"\n  - main [ref_5]\n    - heading \"Account Info\" [ref_6] level=1\n    - generic \"Account SID\" [ref_7]\n    - generic \"AC{{TWILIO_TOKEN}}\" [ref_8]\n    - generic \"Auth Token\" [ref_9]\n    - generic \"{{TWILIO_TOKEN}}\" [ref_10]\n    - generic \"My Twilio phone number\" [ref_11]\n    - generic \"+1 555 010 0199\" [ref_12]\n    - button \"Show\" [ref_13]",
+ "text": "ConsoleAccount Dashboard\nAccount Info\nAccount SID\nAC{{TWILIO_TOKEN}}\nAuth Token\n{{TWILIO_TOKEN}}\nMy Twilio phone number\n+1 555 010 0199\nShow",
+ "interactive": "- link \"Console\" [ref_3] href=\"/console\"\n- link \"Account Dashboard\" [ref_4] href=\"#\"\n- button \"Show\" [ref_13]"
+}

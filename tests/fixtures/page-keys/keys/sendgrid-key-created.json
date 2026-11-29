@@ -1,0 +1,6 @@
+{
+ "page": "sendgrid-key-created",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"Settings\" [ref_3] href=\"/settings\"\n    - link \"API Keys\" [ref_4] href=\"/settings/api_keys\"\n  - main [ref_5]\n    - heading \"API Key Created\" [ref_6] level=1\n    - paragraph \"Please copy this key and save it somewhere safe. For security reasons, we cannot show it to you again.\" [ref_7]\n    - generic \"{{SENDGRID}}\" [ref_8]\n    - button \"Done\" [ref_9]",
+ "text": "SettingsAPI Keys\nAPI Key Created\n\nPlease copy this key and save it somewhere safe. For security reasons, we cannot show it to you again.\n\n{{SENDGRID}}\nDone",
+ "interactive": "- link \"Settings\" [ref_3] href=\"/settings\"\n- link \"API Keys\" [ref_4] href=\"/settings/api_keys\"\n- button \"Done\" [ref_9]"
+}
