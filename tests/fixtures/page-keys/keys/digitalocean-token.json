@@ -1,0 +1,6 @@
+{
+ "page": "digitalocean-token",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - heading \"Applications & API\" [ref_3] level=1\n    - heading \"Personal access tokens\" [ref_4] level=2\n    - table [ref_5]\n      - row [ref_6]\n        - cell \"trina-dns\" [ref_7]\n        - cell \"{{DO}}\" [ref_8]\n          - generic \"{{DO}}\" [ref_9]\n        - cell \"Copy\" [ref_10]\n    - paragraph \"Be sure to copy your new token. It will not be shown again for your security.\" [ref_11]",
+ "text": "Applications & API\nPersonal access tokens\ntrina-dns\t{{DO}}\tCopy\n\nBe sure to copy your new token. It will not be shown again for your security.",
+ "interactive": ""
+}

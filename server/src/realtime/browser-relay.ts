@@ -53,7 +53,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
 
   /** Run one browser tool on the window's pane. Never throws: failures come back as ok:false results. `prepare`: the
    * call's arguments made with its callId and deadline (file_upload's tickets), or a refusal (nothing is sent). */
-  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserToolName; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; run?: { id: string; title: string }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string }): Promise<BrowserResult> {
+  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserToolName; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; run?: { id: string; title: string; here?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string }): Promise<BrowserResult> {
     const callId = uuidv7()
     // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
@@ -78,7 +78,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       // "Allow all sites in this profile" (chrome/all-sites.ts): only ever to a linked Chrome (the desktop app's own
       // browser keeps its own "Allow all websites")
       ...(o.anySite && isChromeWindow(o.windowId) ? { anySite: true as const } : {}),
-      ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80) } } : {}),
+      ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80), ...(o.run.here ? { here: true as const } : {}) } } : {}),
     }
     const r = await this.open({ userId: o.userId, windowId: o.windowId, call, timeoutError: `browser tool ${o.tool} timed out`, signal: o.signal })
     return { ...r, callId }

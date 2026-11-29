@@ -27,7 +27,7 @@ beforeAll(async () => {
 })
 afterAll(async () => { await h.close() })
 
-const { ext, link, serve, authOf, connect } = mcpBrowserKit(() => h, () => oauth)
+const { Ext, ext, link, serve, authOf, connect } = mcpBrowserKit(() => h, () => oauth)
 const tools = () => remoteToolsOf(h.ctx)
 const call = (token: string, name: string, args: unknown = {}, session: string | null = 'sess-a') => tools().browser(token, name, args, undefined, session)
 const textOf = (r: { content: { type: string; text?: string }[] }) => r.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n')
@@ -114,6 +114,36 @@ describe('profiles', () => {
       expect(other).not.toContain('Alice only')
       expect(ea.calls().length).toBe(0)
     } finally { stop(); ea.ws.close() }
+  })
+})
+
+describe('search_browser_history (docs/decisions/20261129-browser-history-search.md)', () => {
+  test('listed with mcp:browser only; searches every open profile of the token\'s person, the window that asks may open', async () => {
+    wipe('alice')
+    const off = connect('alice', false), on = connect('alice', true)
+    const names = (t: string) => tools().list(oauth.authenticate(t)).map((x) => x.name)
+    expect(names(off.token)).not.toContain('search_browser_history')
+    expect(names(on.token)).toContain('search_browser_history')
+    const work = await link('alice', 'Work'), home = await link('alice', 'Home')
+    const ew = await ext(work.token, ['history']), eh = await ext(home.token, ['history'])
+    const answer = (e: InstanceType<typeof Ext>, title: string) => setInterval(() => {
+      for (const f of e.frames) if (f.type === 'history.search' && !(f as { answered?: boolean }).answered) {
+        (f as { answered?: boolean }).answered = true
+        e.send({ type: 'history.result', id: f.id, outcome: 'ok', items: [{ title, url: `https://${title.toLowerCase()}.example.com/`, lastVisitTime: Date.now() - 60_000, visitCount: 1 }] })
+      }
+    }, 20)
+    const tw = answer(ew, 'Alpha'), th = answer(eh, 'Beta')
+    try {
+      const r = await call(on.token, 'search_browser_history', { query: '', when: 'today' })
+      const said = textOf(r)
+      expect(said).toContain('Browsing history of 2 profiles')
+      expect(said).toContain('https://alpha.example.com/')
+      expect(said).toContain('profile "Home"')
+      const sent = [...ew.frames, ...eh.frames].filter((f) => f.type === 'history.search') as { ask: boolean }[]
+      expect(sent.map((f) => f.ask)).toEqual([true, true])
+      // bob's token never reaches alice's profiles
+      expect(textOf(await call(connect('bob', true).token, 'search_browser_history', { profile: work.linkId }))).toContain('No browser profile is connected')
+    } finally { clearInterval(tw); clearInterval(th); ew.ws.close(); eh.ws.close() }
   })
 })
 

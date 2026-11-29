@@ -21,9 +21,10 @@ let onMessage: Listener | null = null
   storage: { local: area(store.local), session: area(store.session) },
   runtime: {
     id: 'ext', getURL: (p: string) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0.0.0', name: 'x' }),
-    onMessage: { addListener: (f: Listener) => { onMessage = f } }, onStartup: noop, onInstalled: noop,
+    onMessage: { addListener: (f: Listener) => { onMessage = f } }, onStartup: noop, onInstalled: noop, onConnect: noop,
   },
   alarms: { onAlarm: noop, create: async () => {} },
+  commands: { onCommand: noop },
   permissions: { contains: async () => false, onAdded: noop },
   windows: { onRemoved: noop, getAll: async () => [] },
   tabGroups: { onRemoved: noop },

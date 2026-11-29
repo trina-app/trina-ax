@@ -22,6 +22,10 @@ How it works
   Chrome's "started debugging this browser" bar is shown while it works. Stop any task from the extension's icon or
   from the chat; closing the debugging bar stops everything.
 
+• Or ask right next to the page: click the icon (or Alt+Shift+T) and Trina opens in Chrome's side panel, signed in
+  with the connection you already made. Ask about the page you are on, add a screenshot, and the AI can work in that
+  very tab. The same chats as in the app.
+
 Safety built in
 • The AI never types passwords or payment card details; it asks you to.
 • It cannot open your team's own pages, sign-in and account-security pages (Google, Microsoft, Apple, GitHub, password

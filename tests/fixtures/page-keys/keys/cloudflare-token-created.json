@@ -1,0 +1,6 @@
+{
+ "page": "cloudflare-token-created",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"My Profile\" [ref_3] href=\"/profile\"\n    - link \"API Tokens\" [ref_4] href=\"/profile/api-tokens\"\n  - main [ref_5]\n    - heading \"trina-dns token was successfully created\" [ref_6] level=1\n    - paragraph \"Copy this token to access the Cloudflare API. For security this will not be shown again.\" [ref_7]\n    - generic \"{{CLOUDFLARE}}\" [ref_8]\n    - button \"Copy\" [ref_9]\n    - paragraph \"Test this token\" [ref_10]\n    - generic \"curl \"https://api.cloudflare.com/client/v4/user/tokens/verify\" -H \"Authorization: Bearer {{CLOUDFLARE}}\"\" [ref_11]\n    - link \"View all API tokens\" [ref_12] href=\"/profile/api-tokens\"",
+ "text": "trina-dns token was successfully created\n\nCopy this token to access the Cloudflare API. For security this will not be shown again.\n\n{{CLOUDFLARE}}Copy\n\nTest this token\n\ncurl \"https://api.cloudflare.com/client/v4/user/tokens/verify\" -H \"Authorization: Bearer {{CLOUDFLARE}}\"\nView all API tokens",
+ "interactive": "- link \"My Profile\" [ref_3] href=\"/profile\"\n- link \"API Tokens\" [ref_4] href=\"/profile/api-tokens\"\n- button \"Copy\" [ref_9]\n- link \"View all API tokens\" [ref_12] href=\"/profile/api-tokens\""
+}

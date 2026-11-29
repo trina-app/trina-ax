@@ -1,0 +1,6 @@
+{
+ "page": "vercel-token",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - heading \"Tokens\" [ref_3] level=1\n    - dialog [ref_4]\n      - heading \"Token Created\" [ref_5] level=2\n      - paragraph \"Copy your token now. For security reasons, it will not be shown again.\" [ref_6]\n      - generic \"{{VERCEL}}\" [ref_7]\n      - button \"Copy\" [ref_8]",
+ "text": "Tokens\nToken Created\n\nCopy your token now. For security reasons, it will not be shown again.\n\n{{VERCEL}}Copy",
+ "interactive": "- button \"Copy\" [ref_8]"
+}

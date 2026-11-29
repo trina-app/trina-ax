@@ -1,0 +1,6 @@
+{
+ "page": "huggingface-token",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"Profile\" [ref_3] href=\"/settings/profile\"\n    - link \"Access Tokens\" [ref_4] href=\"/settings/tokens\"\n  - main [ref_5]\n    - heading \"Access Tokens\" [ref_6] level=1\n    - dialog [ref_7]\n      - heading \"Save your Access Token\" [ref_8] level=2\n      - paragraph \"Save your token value somewhere safe. You will not be able to see it again after you close this modal. If you lose it, you'll have to create a new one.\" [ref_9]\n      - textbox [ref_10] value=\"{{HF}}\"\n      - button \"Copy\" [ref_11]\n      - button \"Done\" [ref_12]",
+ "text": "ProfileAccess Tokens\nAccess Tokens\nSave your Access Token\n\nSave your token value somewhere safe. You will not be able to see it again after you close this modal. If you lose it, you'll have to create a new one.\n\nCopyDone",
+ "interactive": "- link \"Profile\" [ref_3] href=\"/settings/profile\"\n- link \"Access Tokens\" [ref_4] href=\"/settings/tokens\"\n- textbox [ref_10] value=\"{{HF}}\"\n- button \"Copy\" [ref_11]\n- button \"Done\" [ref_12]"
+}

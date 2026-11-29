@@ -1,0 +1,6 @@
+{
+ "page": "gcp-oauth-client-created",
+ "outline": "about:blank\n- generic [ref_1]\n  - banner [ref_2]\n    - generic \"Google Cloud\" [ref_3]\n    - generic \"trina-ax-prod\" [ref_4]\n  - main [ref_5]\n    - heading \"Credentials\" [ref_6] level=1\n    - dialog [ref_7]\n      - heading \"OAuth client created\" [ref_8] level=2\n      - paragraph \"The client ID and secret can always be accessed from Credentials in APIs & Services\" [ref_9]\n      - label \"Client ID\" [ref_10]\n      - generic \"123456789012-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6.apps.googleusercontent.com\" [ref_11]\n      - button \"Copy client ID\" [ref_12]\n      - label \"Client secret\" [ref_13]\n      - generic \"{{GOOGLE_CLIENT_SECRET}}\" [ref_14]\n      - button \"Copy client secret\" [ref_15]\n      - button \"Download JSON\" [ref_16]\n      - button \"OK\" [ref_17]",
+ "text": "Google Cloudtrina-ax-prod\nCredentials\nOAuth client created\n\nThe client ID and secret can always be accessed from Credentials in APIs & Services\n\nClient ID123456789012-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6.apps.googleusercontent.comcontent_copy\nClient secret{{GOOGLE_CLIENT_SECRET}}content_copy\nDownload JSONOK",
+ "interactive": "- button \"Copy client ID\" [ref_12]\n- button \"Copy client secret\" [ref_15]\n- button \"Download JSON\" [ref_16]\n- button \"OK\" [ref_17]"
+}
