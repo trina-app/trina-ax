@@ -1701,7 +1701,7 @@ function bTools(exec: TurnExec): Tool[] {
         if (!switchOn && !asksToRemember(withoutQuoteLines(rt.store.messageRow(askerMessageId(exec))?.content ?? '')))
           return skip('Not kept: the user turned automatic memory off, so memories are kept only when they ask in their own words. Do not call remember unless they do; they can say "remember this" or add it in Settings › Memory. Do not mention this unless they ask about memory.', 'auto memory off, not asked')
         // a page search_browser_history found in this answer, kept because the person's own message asks for it
-        // ("이 페이지 기억해줘"): its title and address came from the history, so never silently, always on the memory
+        // ("remember this page"): its title and address came from the history, so never silently, always on the memory
         // card with the exact words (docs/decisions/20261129-browser-history-search.md); a private chat only
         const pageCard = !exec.shared && exec.historyPages.size > 0 && pageFromHistory(value, [...exec.historyPages], rt.store.messageRow(askerMessageId(exec))?.content ?? '')
         const auto = switchOn && exec.autoMemoryPlace && !pageCard
