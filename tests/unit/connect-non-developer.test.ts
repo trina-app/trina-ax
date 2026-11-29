@@ -114,6 +114,11 @@ describe('the one address, asked before the card (entrance.ts)', () => {
     expect(keyLinksFor({ keyPage: 'https://aipm.example.com/settings/cli', keyHelp: 'https://aipm.example.com/docs/keys' }, svc).keyHelp).toBeUndefined()
     expect(keyLinksFor({ keyPage: 'https://aipm.example.com/docs/keys', keyHelp: 'https://aipm.example.com/help/start' }, svc)).toEqual({ keyHelp: 'https://aipm.example.com/help/start', dropped: [] })
     expect(keyLinksFor({ keyHelp: 'https://aipm.example.com/' }, svc).keyHelp).toBeUndefined()
+    // the mark where an address's key goes, encoded or not: never a page to link
+    for (const marked of ['https://aipm.example.com/s/%E2%80%A2%E2%80%A2%E2%80%A2%E2%80%A2/keys', 'https://aipm.example.com/s/••••/keys']) {
+      expect(keyPageFor(marked, svc), marked).toBeNull()
+      expect(keyLinksFor({ keyPage: marked, keyHelp: marked }, svc)).toMatchObject({ dropped: [expect.any(String), expect.any(String)] })
+    }
     // off the service's site: dropped with the reason, as before
     const off = keyLinksFor({ keyPage: 'https://evil.test/settings/cli', keyHelp: 'https://evil.test/docs' }, svc)
     expect(off).toMatchObject({ dropped: [expect.stringContaining('keyPage'), expect.stringContaining('keyHelp')] })

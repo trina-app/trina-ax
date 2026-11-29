@@ -263,6 +263,10 @@ export function keyPageFor(page: string | undefined, serviceUrl: string): string
   let path: string
   try { path = decodeURI(u.pathname) } catch { return null }
   if (!site || site !== siteOf(serviceUrl) || opaqueParts(`${u.hostname}${path}`).length) return null
+  // the mark where an address's key goes (a sealed address card): never a page to link
+  let full: string
+  try { full = decodeURIComponent(u.pathname) } catch { return null }
+  if (full.includes(ADDRESS_KEY_MARK)) return null
   return `${u.origin}${u.pathname}`
 }
 

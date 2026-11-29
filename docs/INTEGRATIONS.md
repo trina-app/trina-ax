@@ -350,7 +350,9 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
     new set; the text goes on in the same answer message. Words the AI wrote after the card connected and before its
     step ended (it is told to write none; they were written without the new tools, e.g. "I couldn't load the list in
     this answer") leave the answer while the continuation answers, and come back only if it writes nothing
-    (`setAsideStale` / `restoreStale`); the note tells the AI they were not shown. At most `CONTINUE_MAX` (2) times per answer: a third card's
+    (`setAsideStale` / `restoreStale`; not when the continuation's words became an interim step, which then answers;
+    also after an error or a stop); the note tells the AI they were not shown and to write again what the person
+    still needs from them (a two-part request). At most `CONTINUE_MAX` (2) times per answer: a third card's
     result says "from the next message". Each continuation gets only the tool rounds the answer has left; with fewer
     than two the answer pauses at the round limit (`tool_limit`, "continue" goes on). The budget, the answer's time and
     Stop apply as to any attempt (`launch`); an error, a stop or a refusal: no continuation. A retry that starts a
