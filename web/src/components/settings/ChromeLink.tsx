@@ -23,6 +23,7 @@ import { useLocale, useT } from '../../i18n'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { desktop, isDesktop } from '../../lib/desktop'
 import { formatRelative } from '../../lib/format'
+import { holdOnline } from '../../lib/chromeLinkView'
 import { toast } from '../../store/ui'
 import { Button, IconButton, Skeleton, Switch, inputCls } from '../ui'
 import { SettingRow } from './SettingRow'
@@ -334,6 +335,9 @@ export function ChromeLinkSettings() {
   const [busy, setBusy] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const live = useRef(true)
+  const offlineSince = useRef(new Map<string, number>())
+  /** the links the rows show now (holdOnline compares a new read with them) */
+  const shownLinks = useRef<ChromeLink[] | undefined>(undefined)
   const cp = desktop()?.chromeProfiles
   const [profiles, setProfiles] = useState<DesktopBrowserProfile[] | null>(null)
   const [connecting, setConnecting] = useState<string | null>(null)
@@ -343,8 +347,12 @@ export function ChromeLinkSettings() {
     try {
       const r = await api.call(API.chromeLinks)
       if (!live.current) return
-      setData(r)
-      setNow(Date.now())
+      // a profile whose extension is reloading reads Connected for a few seconds more, not "Not reachable" (QA run 3b)
+      const at = Date.now()
+      const next = { ...r, links: holdOnline(shownLinks.current, r.links, offlineSince.current, at) }
+      shownLinks.current = next.links
+      setData(next)
+      setNow(at)
     } catch (e) {
       // an older server without browser links: no section. Anything else (offline, a restart): what is shown stays, and
       // the next read tries again
@@ -384,7 +392,7 @@ export function ChromeLinkSettings() {
     setBusy(l.id)
     try {
       const next = await api.call(API.chromeUpdateLink, { params: { id: l.id }, body: patch })
-      setData((d) => (d ? { ...d, links: d.links.map((x) => (x.id === next.id ? next : x)) } : d))
+      setData((d) => (d ? { ...d, links: d.links.map((x) => (x.id === next.id ? { ...next, online: next.online || x.online } : x)) } : d))
       return true
     } catch (e) {
       if (isApiError(e, 'not_found')) void read()

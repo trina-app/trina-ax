@@ -114,13 +114,24 @@ export function installedId(profileFolder: string, ids: string[]): string | null
   for (const f of ['Secure Preferences', 'Preferences']) {
     const settings = obj(obj(obj(readJson(path.join(profileFolder, f)))?.extensions)?.settings)
     if (!settings) continue
-    for (const id of ids) {
-      const s = obj(settings[id])
-      // state 0 = disabled by the person; an uninstalled extension's entry is gone. A disabled one cannot pair either.
-      if (s && s.state !== 0 && !(Array.isArray(s.disable_reasons) && s.disable_reasons.length) && !(typeof s.disable_reasons === 'number' && s.disable_reasons !== 0)) return id
-    }
+    for (const id of ids) if (isInstalledEntry(settings[id])) return id
   }
   return null
+}
+
+/**
+ * One `extensions.settings` entry of a browser's (Secure) Preferences is an extension that is there and on: the browser
+ * writes where it lives (`path`: "<id>/<version>" from the store, the folder of an unpacked one) and when it came
+ * (`first_install_time` / `install_time`) on every install. After a removal the browser can leave the id behind with
+ * nothing of that (an empty `{}`, QA run 3b A-75): not installed, so Settings › Browser offers Add again. State 0 is
+ * turned off by the person and 2 removed (an external one); either, or a disable reason, cannot pair.
+ */
+export function isInstalledEntry(v: unknown): boolean {
+  const s = obj(v)
+  if (!s) return false
+  const placed = (typeof s.path === 'string' && s.path.length > 0) || s.first_install_time !== undefined || s.install_time !== undefined
+  if (!placed || s.state === 0 || s.state === 2) return false
+  return !(Array.isArray(s.disable_reasons) && s.disable_reasons.length) && !(typeof s.disable_reasons === 'number' && s.disable_reasons !== 0)
 }
 
 export interface FoundProfile extends DesktopBrowserProfile {

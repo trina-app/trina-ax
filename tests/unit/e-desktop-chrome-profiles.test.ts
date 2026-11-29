@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS, CHROME_NATIVE_HOST, chromeExtensionIds } from '@mycel/shared/chrome-native'
-import { browserBinary, browserDataDirs, browserLabel, findMark, installedId, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
+import { browserBinary, browserDataDirs, browserLabel, findMark, installedId, isInstalledEntry, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
 import { ChromeProfilesHost } from '../../desktop/src/main/chrome-profiles'
 
 const DEV = CHROME_EXTENSION_IDS.dev
@@ -23,7 +23,7 @@ function browserDir(profiles: Record<string, { name?: string; user_name?: string
   for (const [dir, p] of Object.entries(profiles)) {
     info_cache[dir] = { name: p.name, user_name: p.user_name ?? '' }
     fs.mkdirSync(path.join(root, dir), { recursive: true })
-    const settings = Object.fromEntries((p.ext ?? []).map((id) => [id, { state: p.state ?? 1, location: 4 }]))
+    const settings = Object.fromEntries((p.ext ?? []).map((id) => [id, { state: p.state ?? 1, location: 4, path: `/Users/x/dev/chrome-extension`, first_install_time: '13380000000000000' }]))
     fs.writeFileSync(path.join(root, dir, p.secure ? 'Secure Preferences' : 'Preferences'), JSON.stringify({ extensions: { settings } }))
   }
   fs.writeFileSync(path.join(root, 'Local State'), JSON.stringify({ profile: { info_cache } }))
@@ -52,6 +52,25 @@ describe('profiles', () => {
     expect(installedId(path.join(root, 'Nope'), [DEV])).toBeNull()
     // the dev id counts only where the app allows it (a dev run)
     expect(installedId(path.join(root, 'Default'), chromeExtensionIds(false))).toBeNull()
+  })
+
+  test('a removed extension\'s leftover entry is not installed (QA run 3b, A-75); a store or unpacked install is', () => {
+    const store = { path: `${DEV}/0.8.2_0`, location: 1, first_install_time: '13380000000000000', install_time: '13380000000000000', state: 1 }
+    const unpacked = { path: '/Users/x/dev/chrome-extension', location: 4, first_install_time: '13380000000000000' }
+    expect(isInstalledEntry(store)).toBe(true)
+    expect(isInstalledEntry(unpacked)).toBe(true)
+    expect(isInstalledEntry({ install_time: '13380000000000000' })).toBe(true)
+    for (const gone of [{}, { state: 1 }, { path: '' }, { ...store, state: 0 }, { ...store, state: 2 }, { ...store, disable_reasons: [1] }, { ...store, disable_reasons: 1 }, null, 'x', []]) expect(isInstalledEntry(gone)).toBe(false)
+    // Chrome left `{}` in Secure Preferences after Remove: not installed, in either file, unless the other has a real one
+    const root = tmp()
+    for (const [dir, sec, pref] of [['Default', {}, undefined], ['Profile 2', undefined, {}], ['Profile 3', {}, unpacked]] as const) {
+      fs.mkdirSync(path.join(root, dir))
+      if (sec) fs.writeFileSync(path.join(root, dir, 'Secure Preferences'), JSON.stringify({ extensions: { settings: { [DEV]: sec } } }))
+      if (pref) fs.writeFileSync(path.join(root, dir, 'Preferences'), JSON.stringify({ extensions: { settings: { [DEV]: pref } } }))
+    }
+    expect(installedId(path.join(root, 'Default'), [DEV])).toBeNull()
+    expect(installedId(path.join(root, 'Profile 2'), [DEV])).toBeNull()
+    expect(installedId(path.join(root, 'Profile 3'), [DEV])).toBe(DEV)
   })
 
   test('list: every browser listed in the override, in its own order, with installed', () => {
