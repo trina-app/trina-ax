@@ -11,6 +11,8 @@ import { translate, useLocaleStore } from '../../src/i18n'
 import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { ConnectChrome, chromeDoneHref, readChallenge } from '../../src/pages/ConnectChrome'
+import { answerComputerAsk } from '../../src/lib/chromeAppLink'
+import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'
 import { browserTabShown, chromeLinkHere, settingsTabs } from '../../src/pages/settingsTabs'
 import AskCard from '../../src/components/chat/AskCard'
 import { useSession } from '../../src/store/session'
@@ -68,6 +70,20 @@ describe('Settings › Browser › On this computer (desktop app links profiles 
     // an Edge profile is not matched by a Chrome link of the same account
     expect(linkOfProfile(prof({ browser: 'edge' }), [link({ email: 'mina@work.example', browser: 'Chrome on Mac' })])).toBeUndefined()
   })
+  test('a link made from the extension\'s icon that matches no profile here: the list says plainly that its profile may be among these (QA 0.22.0)', () => {
+    // QA: two profiles linked from the icon ("Chrome on Mac", "Chrome on Mac 2"); the browser names them "Your Chrome" and "Person 1"
+    const icon = { links: [link({ label: 'Chrome on Mac', browser: 'Chrome on Mac' }), link({ id: 'l2', label: 'Chrome on Mac 2', browser: 'Chrome on Mac' })] }
+    const html = withProfiles(icon, [prof({ name: 'Your Chrome', email: undefined }), prof({ dir: 'Profile 1', name: 'Person 1', email: undefined })])
+    expect(html.match(/data-testid="chrome-profile-row"/g)?.length).toBe(2)
+    expect(html).toContain('data-testid="chrome-profiles-unmatched"')
+    // every link tied to a profile here: no such line
+    expect(withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example' })] }, [prof(), prof({ dir: 'Profile 2', name: 'Home', email: 'mina@home.example' })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    // no links at all: no such line
+    expect(withProfiles({ links: [] }, [prof()])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    // a link of another account, or of another browser than the profiles left: not one of these (review)
+    expect(withProfiles({ links: [link({ label: 'Laptop', browser: 'Chrome on Mac', email: 'other@else.example' })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+    expect(withProfiles({ links: [link({ label: 'Edge on Windows', browser: 'Edge on Windows', email: undefined })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
+  })
   test('the linked row names the account and the browser', () => {
     const html = withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac' })] }, [])
     expect(html).toContain('data-testid="chrome-link-account"')
@@ -112,6 +128,18 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(html).toContain(translate('en', 'settings.chrome.onlyListedHint'))
     const none = view({ links: [link({ onlyListed: true })] }, false, undefined, ['l1'])
     expect(none).toContain(translate('en', 'settings.chrome.sitesNoneOnly'))
+  })
+  test('each profile shows "Ask for each site" (on by default); off says the AI uses any site; hidden with "Only these sites"', () => {
+    const ask = view({ links: [link()] })
+    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(ask)?.[0]).toContain('checked')
+    expect(ask).toContain(translate('en', 'settings.chrome.askEachOn'))
+    const all = view({ links: [link({ allSites: true, allSitesOffered: true })] }, false, undefined, ['l1'])
+    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(all)?.[0]).not.toContain('checked')
+    expect(all).toContain(translate('en', 'settings.chrome.askEachOff'))
+    expect(all).toContain(translate('en', 'settings.chrome.sitesNoneAll'))
+    expect(view({ links: [link({ onlyListed: true })] })).not.toContain('data-testid="chrome-link-ask"')
+    // the team does not allow it: the switch cannot be turned off
+    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(view({ links: [link({ allSitesOffered: false })] }))?.[0]).toContain('disabled')
   })
   test('a typed site as the server keeps it', () => {
     expect(siteOf('https://www.Naver.com/news?x=1')).toBe('www.naver.com')
@@ -244,10 +272,12 @@ describe('/connect-chrome', () => {
       await m.unmount()
     }
   })
-  test('no challenge (opened by hand): one line, no buttons, nothing sent', async () => {
+  test('no challenge (opened by hand, or the link an MCP app gave): the two steps, the store link, no buttons, nothing sent', async () => {
     const m = await mount(<MemoryRouter initialEntries={['/connect-chrome']}><ConnectChrome /></MemoryRouter>)
     try {
       expect(m.find('connect-chrome-missing')).not.toBeNull()
+      expect(m.find('connect-chrome-missing')!.textContent).toContain('Connect to ')
+      expect(m.find('connect-chrome-store')!.getAttribute('href')).toContain('chromewebstore.google.com')
       expect(m.find('connect-chrome-connect')).toBeNull()
       expect(m.find('connect-chrome-cancel')).toBeNull()
       expect(posted).toEqual([])
@@ -277,6 +307,25 @@ describe('the site card for Chrome', () => {
     expect(html).toContain(tr('ask.siteTitle'))
     expect(html).not.toContain('data-chrome')
   })
+  test('"Allow all sites in this profile" only where the server offers it, before the no; its answer is `all`', async () => {
+    expect(card(site())).not.toContain('data-testid="site-card-all"')
+    const html = card(site({ allSites: true, profile: 'Work' }))
+    expect(html).toContain(tr('ask.chromeAllSites'))
+    // the no stays last
+    const buttons = html.match(/<button[^>]*>/g) ?? []
+    expect(buttons.length).toBe(4)
+    expect(buttons[2]).toContain('site-card-all')
+    installDom()
+    const answers: unknown[] = []
+    const m = await mount(<AskCard req={{ request: site({ allSites: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
+    try {
+      await m.click('site-card-all')
+      expect(answers).toEqual([{ kind: 'browser_site', decision: 'all' }])
+    } finally {
+      await m.unmount()
+      removeDom()
+    }
+  })
   test('the answers are the same as the office card\'s', async () => {
     installDom()
     const answers: unknown[] = []
@@ -288,5 +337,37 @@ describe('the site card for Chrome', () => {
       await m.unmount()
       removeDom()
     }
+  })
+})
+
+describe('the server asks this desktop window about the computer\'s profiles (connect_browser_profile)', () => {
+  const at = () => Date.now()
+  afterEach(() => { delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] })
+  test('list and connect go to the app\'s chromeProfiles; once per ask; a stale ask is not run; no bridge: unsupported', async () => {
+    const opened: unknown[] = []
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: {
+      list: async () => [{ browser: 'chrome', dir: 'Default', name: 'Work', email: 'ann@x.example', installed: true }],
+      connect: async (p: unknown) => { opened.push(p); return 'pair' },
+      onPairRequest: () => noop, onLinked: () => noop,
+    } }
+    const sent: unknown[] = []
+    await answerComputerAsk({ id: 'a1', op: 'list' }, at(), (f) => sent.push(f))
+    await answerComputerAsk({ id: 'a2', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
+    await answerComputerAsk({ id: 'a2', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
+    await answerComputerAsk({ id: 'a3', op: 'connect', browser: 'chrome', dir: 'Default' }, at() - 20 * 60_000, (f) => sent.push(f))
+    expect(sent).toEqual([
+      { type: 'chrome.computer.answer', answer: { id: 'a1', profiles: [{ browser: 'chrome', dir: 'Default', name: 'Work', email: 'ann@x.example', installed: true }] } },
+      { type: 'chrome.computer.answer', answer: { id: 'a2', outcome: 'pair' } },
+    ])
+    expect(opened).toEqual([{ browser: 'chrome', dir: 'Default' }])
+    delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
+    await answerComputerAsk({ id: 'a4', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f))
+    expect(sent.at(-1)).toEqual({ type: 'chrome.computer.answer', answer: { id: 'a4', outcome: 'unsupported' } })
+    // no bridge: a list says nothing (the server then gives the by-hand way), and a replayed connect never runs
+    await answerComputerAsk({ id: 'a5', op: 'list' }, at(), (f) => sent.push(f))
+    expect(sent.at(-1)).toEqual({ type: 'chrome.computer.answer', answer: { id: 'a5' } })
+    const n = sent.length
+    await answerComputerAsk({ id: 'a6', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f), true)
+    expect(sent.length).toBe(n)
   })
 })

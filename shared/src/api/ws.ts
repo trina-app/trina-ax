@@ -17,6 +17,7 @@ import { UserId, Uuid7 } from '../ids'
 import { ApiErrorBody, ErrorCode, RelPath } from './common'
 import { BrowserCall, BrowserResult } from './browser'
 import { LocalCall, LocalResult } from './local-apps'
+import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
 import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, Step, UserRef } from './entities'
 import { CredentialLogin } from './credentials'
 import { IntegrationAuth, IntegrationScope, RemoteIntegrationKind } from './integrations'
@@ -251,7 +252,9 @@ export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), re
    * here (an IP address, a public suffix, a random-looking name) */
   site: z.string().max(260).optional(),
   /** the name of the person's browser profile the site would open in (`chrome`) */
-  profile: z.string().max(60).optional() })
+  profile: z.string().max(60).optional(),
+  /** "Allow all sites in this profile" is offered (decision `all`; docs/decisions/20261129-chrome-profile-allow-all.md) */
+  allSites: z.literal(true).optional() })
 /** The AI filled in a connection for the person to finish (connect_service, docs/INTEGRATIONS.md "Connecting from a chat").
  * The card shows where a key or sign-in goes (`service.host`). The person pastes the key into the card or signs in; the
  * key goes from the card to POST /api/turns/:id/connect sealed in the browser ('integration.secret'), never through
@@ -388,6 +391,10 @@ export const ServerEvent = z.discriminatedUnion('type', [
   ev('local.call', z.object({ windowId: z.string(), call: LocalCall })),
   /** the turn stopped; abandon this call */
   ev('local.cancel', z.object({ windowId: z.string(), callId: z.string() })),
+  /** list or link this computer's browser profiles (docs/decisions/20261129-mcp-connect-browser-profile.md): only to one
+   * desktop window of the person; answered by the chrome.computer.answer client frame on that window's socket. An older
+   * page ignores it (the server then says the app did not answer). */
+  ev('chrome.computer', z.object({ windowId: z.string(), ask: ChromeComputerAsk })),
   ev('memory.changed', z.object({ change: z.enum(['created', 'updated', 'deleted', 'cleared']), memory: Memory.nullable() })),
   /** an intro deck being built in a chat turn (docs/DECISIONS.md "D2", round 2): the outline, each finished slide, the
    * review and the end (only to the chat's owner) */
@@ -448,6 +455,8 @@ export const ClientFrame = z.discriminatedUnion('type', [
   /** the window received local.call and handed it to the desktop app (no re-send after a reconnect) */
   z.object({ type: z.literal('local.ack'), callId: z.string().min(1).max(100) }),
   z.object({ type: z.literal('local.result'), result: LocalResult }),
+  /** this window's answer to chrome.computer (only counted from the window it was sent to) */
+  z.object({ type: z.literal('chrome.computer.answer'), answer: ChromeComputerAnswer }),
   /** this window is in use or idle (docs/DECISIONS.md "접속 상태"): sent when it changes and after each `hello` (the
    * server takes a newly connected window as active until it says otherwise); never queued while disconnected */
   z.object({ type: z.literal('presence'), state: WindowActivity }),

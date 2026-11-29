@@ -60,6 +60,9 @@ import { parse } from 'tldts'
 import { longSubdomainOf, MAX_SITE_SUBDOMAIN, opaqueParts, siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { ROOM_REF_RE, type CardAlwaysKind, type ConfirmDetail, type Locale, type PictureAlwaysKey } from '@mycel/shared/api'
 import { ALL_SITES_ANSWER, WEB_ALLOW_ALL_RISK } from '@mycel/shared'
+
+/** The address card's "이 프로필에서 모든 사이트 허용" answer (a call in one of the person's browser profiles). */
+export const PROFILE_ALL_ANSWER = 'profile_all_sites'
 import { ToolError } from '../policy/errors'
 import type { CardOutcome } from '../policy/refusal'
 import { withoutQuoteLines } from '../chat/read-rooms'
@@ -836,6 +839,19 @@ export const TEXT = {
     en: 'Allow all websites (turn off in Settings)', ko: '모든 사이트 허용 (설정에서 끌 수 있어요)', id: 'Izinkan semua situs web (matikan di Pengaturan)',
     ja: 'すべてのサイトを許可（設定でオフにできます）', es: 'Permitir todos los sitios web (desactívelo en Configuración)', zh: '允许所有网站（可在设置中关闭）',
   },
+  /** the line of "이 프로필에서 모든 사이트 허용" on the card of a call in a browser profile; the risk sentence follows */
+  profileAll: {
+    en: "If you allow all sites in this profile, the AI stops asking about sites in your browser profile '{profile}', in all your chats and scheduled tasks, until you change it in Settings › Browser. Banking and payment sites still ask, and sign-in and password pages stay off limits.",
+    ko: "이 프로필에서 모든 사이트를 허용하면, 설정 › 브라우저에서 바꿀 때까지 브라우저 프로필 '{profile}'에서는 모든 대화와 예약 작업에서 사이트마다 묻지 않아요. 은행·결제 사이트는 계속 묻고, 로그인·비밀번호 페이지는 계속 막아요.",
+    id: "Jika semua situs diizinkan di profil ini, AI tidak lagi bertanya soal situs di profil browser Anda '{profile}', di semua obrolan dan tugas terjadwal, sampai Anda mengubahnya di Pengaturan › Browser. Situs bank dan pembayaran tetap ditanyakan, dan halaman masuk serta kata sandi tetap diblokir.",
+    ja: "このプロフィールですべてのサイトを許可すると、設定 › ブラウザー で変えるまで、ブラウザープロフィール「{profile}」ではすべての会話と予約タスクでサイトごとに確認しません。銀行・決済サイトは引き続き確認し、ログイン・パスワードのページは引き続きブロックします。",
+    es: "Si permite todos los sitios en este perfil, la IA deja de preguntar por los sitios en su perfil de navegador «{profile}», en todos sus chats y tareas programadas, hasta que lo cambie en Configuración › Navegador. Los sitios de bancos y pagos siguen preguntando, y las páginas de inicio de sesión y contraseñas siguen bloqueadas.",
+    zh: "如果在此配置文件中允许所有网站，在你于设置 › 浏览器中更改之前，AI 在你的浏览器配置文件“{profile}”中、在所有对话和定时任务里都不再逐个询问网站。银行和支付网站仍会询问，登录和密码页面仍会被阻止。",
+  },
+  allowProfileAll: {
+    en: 'Allow all sites in this profile', ko: '이 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di profil ini',
+    ja: 'このプロフィールですべてのサイトを許可', es: 'Permitir todos los sitios en este perfil', zh: '在此配置文件中允许所有网站',
+  },
   labelUrl: { ko: '주소', en: 'Address', id: 'Alamat', ja: 'アドレス', es: 'Dirección', zh: '地址' },
   allow: { ko: '열기', en: 'Open', id: 'Buka', ja: "開く", es: "Abrir", zh: "打开" },
   allowSiteAlways: {
@@ -848,13 +864,19 @@ export const TEXT = {
 /** 'seen', 'site', 'all' and 'docs' opened without a card (①, ①b, ①d and ①e), 'confirmed' after one. */
 export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed'
 
+/** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
+ * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
+ * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
+ * `allowAll` turns it on when the person picks it. */
+export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void }
+
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
  * URLs pass (learned ones within the link budget). `turnId`: the answer the link budget counts for. `userId`: the
  * person of the turn; the sites they allowed (①b: for good) and their "Allow all websites" (①d) count only for them
  * (none without it). `docs`: web_fetch, where a page of the app's own docs opens with no card (①e). Decides from the address text and the database alone: the caller looks the name up only after a yes.
  */
-export async function gateUrl(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, o: { egressKnown?: boolean; turnId?: string | null; userId?: string | null; connection?: boolean; docs?: boolean; profile?: { label: string; keepsSites: boolean } } = {}): Promise<GateResult> {
+export async function gateUrl(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, o: { egressKnown?: boolean; turnId?: string | null; userId?: string | null; connection?: boolean; docs?: boolean; profile?: GateProfile } = {}): Promise<GateResult> {
   const url = normUrl(rawUrl)
   if (!url) throw new ToolError('only http and https URLs can be fetched')
   const outOfScope = person?.scope?.(url)
@@ -893,7 +915,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     plain = plainAddress(site, marks, userinfo, from)
     if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
-    else if (plain && allSitesTurn() && webAllowAll(db, o.userId)) return 'all'
+    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (!long && !noEgress) {
     const from = originOf(db, chatId, url, person, o)
     if (from?.origin === 'typed' || from?.origin === 'allowed') return 'seen'
@@ -908,7 +930,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // page / search result: their own wording)
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
     // ①d: the "Allow all websites" of the person whose turn it is (no budget: the owner's call, 2026-11-11)
-    else if (plain && allSitesTurn() && webAllowAll(db, o.userId)) return 'all'
+    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (noEgress && (!long || !unattended)) {
     // the exit address not known yet (tools/egress.ts): only ①d, the person's own switch, opens a plain address without
     // the card (docs/decisions/20261116-always-allow-more-cards.md). A plain address has a site name, never a number
@@ -924,7 +946,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // lookup. Only a plain one (no random-looking part, no long name, no user name or password), never a long query
     // (above); in a run nobody watches only the person's own scheduled run, whose card listed it
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
-    if (plain && allSitesTurn() && webAllowAll(db, o.userId)) return 'all'
+    if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   }
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened
   if (unattended) {
@@ -970,21 +992,27 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   // (never on a card for the person's own Chrome: "all websites" is not sent to a browser profile, whose sites are its own)
   const offerAll = !!(!o.profile && person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn() && teamAllowsWebAll(db) && !webAllowAll(db, o.userId))
   if (offerAll) lines.push(`${TEXT.all[L]} ${WEB_ALLOW_ALL_RISK[L]}`)
+  // ...and its own "이 프로필에서 모든 사이트 허용" on a card for a call in a profile (the owner, 2026-11-29: "이걸 진짜
+  // 매번 매번 띄울꺼야???"): where ①d could open this address next time, the profile asking per site
+  const offerProfileAll = !!(o.profile?.offerAll && o.profile.allowAll && !o.profile.allSites && person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn())
+  if (offerProfileAll) lines.push(`${TEXT.profileAll[L].replace('{profile}', () => o.profile!.label)} ${WEB_ALLOW_ALL_RISK[L]}`)
   const extra: ConfirmExtra | undefined = marks.length ? { details: [{ label: TEXT.labelUrl[L], text: readable, marks }] } : undefined
   const question = lines.join('\n\n')
-  const answer = offerSite || offerAll
+  const answer = offerSite || offerAll || offerProfileAll
     ? await person.choose!(question, [
       { label: TEXT.allow[L], value: 'allow' },
       ...(offerSite ? [{ label: TEXT.allowSiteAlways[L].replace('{site}', () => siteLabel(site!)), value: 'site' }] : []),
       ...(offerAll ? [{ label: TEXT.allowAll[L], value: ALL_SITES_ANSWER }] : []),
+      ...(offerProfileAll ? [{ label: TEXT.allowProfileAll[L], value: PROFILE_ALL_ANSWER }] : []),
       { label: TEXT.deny[L], value: 'deny' },
     ], extra)
     : (await person.confirm(question, TEXT.allow[L], TEXT.deny[L], extra)) ? 'allow' : null
-  if (answer !== 'allow' && answer !== 'site' && answer !== ALL_SITES_ANSWER) {
+  if (answer !== 'allow' && answer !== 'site' && answer !== ALL_SITES_ANSWER && !(answer === PROFILE_ALL_ANSWER && offerProfileAll)) {
     throw new ToolError('the user did not allow opening this address. Do not try other addresses to get around this; tell the user what you could not do')
   }
   if (chatId && !long && !noEgress) rememberUrls(db, chatId, [url], 'allowed')
   if (answer === 'site' && offerSite) allowSite(db, chatId!, o.userId!, site!, o.turnId ?? null)
   if (answer === ALL_SITES_ANSWER && offerAll && setWebAllowAll(db, o.userId!, true, { via: 'card', turnId: o.turnId ?? null })) person.webAccessChanged?.()
+  if (answer === PROFILE_ALL_ANSWER && offerProfileAll) o.profile!.allowAll!()
   return 'confirmed'
 }

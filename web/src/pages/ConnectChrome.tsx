@@ -5,10 +5,13 @@
 // the tab to /connect-chrome/done#code=…; the extension reads that address, closes the tab and spends the code with its
 // secret. Neither page reads location.hash, and nothing the app runs on every page keeps or sends it (problem reports
 // name only the first part of the path, lib/problemReport.ts), so the code never reaches a server or a log. Cancel goes Home. Not for guests (App.tsx).
+// Opened without a challenge (the link an MCP app gives when the desktop app is not open, connect_browser_profile): the
+// two steps, add the extension and choose its "Connect to <this team>" (the popup offers the active tab's team).
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { PRODUCT } from '@mycel/shared'
 import { CHROME_CONNECT_DONE_PATH, ChromeSecret } from '@mycel/shared/api'
+import { chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { useLocale, useT } from '../i18n'
 import { api, API, errorText } from '../lib/api'
 import { useMeStrict } from '../store/session'
@@ -36,7 +39,16 @@ export function ConnectChrome() {
   if (!challenge)
     return (
       <AuthFrame title={t('connectChrome.missingTitle')} switcher={false}>
-        <p className="text-sm text-muted" data-testid="connect-chrome-missing">{t('connectChrome.missing', { product })}</p>
+        <div className="text-sm text-muted" data-testid="connect-chrome-missing">
+          <p className="mb-3">{t('connectChrome.missing', { product })}</p>
+          <ol className="list-decimal space-y-3 ps-5">
+            <li>
+              {t('connectChrome.step1', { product })}{' '}
+              <a className="text-accent underline" href={chromeStoreUrl('chrome')} target="_blank" rel="noreferrer" data-testid="connect-chrome-store">{t('settings.chrome.store')}</a>
+            </li>
+            <li>{t('connectChrome.step2', { product, host: window.location.host })}</li>
+          </ol>
+        </div>
       </AuthFrame>
     )
   const connect = async () => {

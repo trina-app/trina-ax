@@ -3,12 +3,12 @@
 import { runningCalls, stopAllRuns, stopRun, WINDOW_CLOSED, workingRuns } from './calls'
 import { connect, linked, rename, unlink } from './link'
 import { cancelPairing, cleanLabel, deniedConnect, installPairingListeners, pairState, profileEmail, shouldAskEmail, startPairing, teamOrigin, wantPairing } from './pairing'
-import { live, loadLink, refreshBadge, saveLink } from './state'
+import { live, loadLink, refreshBadge, rememberedLocale, saveLink } from './state'
 
 /** the popup's last rename could not be kept (offline): it says so once */
 let renameFailed = false
 import { browserLabel } from './ids'
-import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns } from './runs'
+import { installRunListeners, setBusyRuns, setRunClosedHandler, sweepRuns, sweepStray } from './runs'
 import { installTabListeners, setUserStopHandler } from './tabs'
 
 export interface PopupStatus {
@@ -32,7 +32,8 @@ export interface PopupStatus {
   stopped: boolean
   renameFailed: boolean
   pair: Awaited<ReturnType<typeof pairState>>
-  /** the person's language as the team told it: the popup speaks it (else the browser's) */
+  /** the person's language as the team told it (also the last team's, after Disconnect): the popup speaks it (else
+   * the language of the team page in front at Connect, else the browser's) */
   locale?: string
 }
 
@@ -53,11 +54,13 @@ chrome.runtime.onStartup.addListener(() => void connect())
 chrome.runtime.onInstalled.addListener(() => void connect())
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
-async function status(): Promise<PopupStatus> {
+/** `asking`: the popup that asks is waiting on Chrome's prompt now: no "not allowed" before the prompt was answered */
+async function status(asking = false): Promise<PopupStatus> {
   if (!live.link) live.link = await loadLink()
   const l = live.link
   // only the Connect screen needs the account
   const email = l ? null : await profileEmail()
+  const locale = l?.locale ?? (await rememberedLocale())
   return {
     linked: Boolean(l),
     origin: l?.origin,
@@ -67,13 +70,13 @@ async function status(): Promise<PopupStatus> {
     suggestedLabel: browserLabel(navigator.userAgent, navigator.userAgentData, Boolean(navigator.brave)),
     ...(email ? { email } : {}),
     askEmail: l ? false : await shouldAskEmail(),
-    ...(!l && (await deniedConnect()) ? { denied: true as const } : {}),
+    ...(!l && !asking && (await deniedConnect()) ? { denied: true as const } : {}),
     online: live.online,
     runs: workingRuns(),
     stopped: live.stoppedAt > 0 && Date.now() - live.stoppedAt < 60_000,
     pair: await pairState(),
     renameFailed: (() => { const f = renameFailed; renameFailed = false; return f })(),
-    ...(l?.locale ? { locale: l.locale } : {}),
+    ...(locale ? { locale } : {}),
   }
 }
 
@@ -115,10 +118,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         break
     }
     void connect()
-    reply(await status())
+    reply(await status(msg?.asking === true))
   })()
   return true
 })
 
 refreshBadge()
 void connect()
+// a worker that starts again holds no debugger: any this extension still has from before goes (the Chrome bar too)
+void sweepStray()

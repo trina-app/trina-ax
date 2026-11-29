@@ -20,9 +20,12 @@ import { getChatRuntime } from '../../chat/runtime'
 import { PANE_TOOLS, scriptsOf, urlsOf } from '../../realtime/browser-tools'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
 import { chromeWindowOf } from '../../chrome/links'
-import { addLinkSite, linkSites, linksOf } from '../../chrome/store'
+import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
 import { pickProfile, type ChromeProfile } from '../../chrome/profiles'
+import { coveredByAll, linkAllowsAll, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam } from '../../chrome/team-hosts'
+import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
+import { CHROME_BROWSER_NAMES } from '@mycel/shared/api'
 import { BrowserAsks, cleanClientName, onceKey, type AskKind, type BrowserAsk } from '../../chrome/asks'
 import { guardedBrowserCall, guardSummary } from '../../chat/browser-keys'
 import { teamAllowsAlways } from '../../chat/always-allow'
@@ -44,11 +47,12 @@ import { saveScope, scopeFull, scopeSources, SCOPE_SOURCES_MAX, type ConnectorSc
 import { sourceKey, type ReadSource } from '../../chat/read-scope'
 
 export const LIST_PROFILES = 'list_browser_profiles'
+export const CONNECT_PROFILE = 'connect_browser_profile'
 /** not offered over MCP: a script or a response body can read a site's storage and cookies for whoever holds the token,
  * and the server cannot tell an app nobody watches (preview_start is the desktop pane's) */
 export const NOT_OVER_MCP = new Set(['javascript_tool', 'read_network_requests', 'preview_start'])
 export const MCP_BROWSER_TOOLS = new Set<string>(BrowserToolName.options.filter((n) => !NOT_OVER_MCP.has(n)))
-export const BROWSER_TOOL_NAMES = new Set<string>([...MCP_BROWSER_TOOLS, LIST_PROFILES])
+export const BROWSER_TOOL_NAMES = new Set<string>([...MCP_BROWSER_TOOLS, LIST_PROFILES, CONNECT_PROFILE])
 
 /** browser calls a person may have running at once (all their apps), and per minute */
 export const IN_FLIGHT_PER_PERSON = 8
@@ -78,9 +82,15 @@ const UPLOAD_DESCRIPTION = 'Attach team files to the page: files are team folder
 export const browserTools = [
   {
     name: LIST_PROFILES,
-    description: `List the user's browser profiles linked to ${APP} (Chrome, Edge, Brave): name, account, id, whether it is open now, how many sites it allows without asking, and whether it is limited to those. Pass a name as \`profile\` to the browser tools.`,
+    description: `List the user's browser profiles (Chrome, Edge, Brave): the ones connected to ${APP} (state "connected": name, account, id, whether it is open now, how many sites it allows without asking, whether it is limited to those) and, while the user's ${APP} desktop app is open, the other profiles of their computer (state "not connected", whether the ${APP} extension is installed there). Pass a connected profile's name as \`profile\` to the browser tools; connect another one with ${CONNECT_PROFILE}.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: CONNECT_PROFILE,
+    description: `Connect one of the user's browser profiles to ${APP} so the browser tools can use it, right from here. Give \`profile\` (a name, account or id of a "not connected" profile from ${LIST_PROFILES}), or nothing to connect every profile not connected yet. The user's ${APP} desktop app opens that profile and connects it with no click; when the extension is missing there, it opens the extension's store page and the user clicks Add to Chrome once. Waits up to about 50 seconds and says what happened; tell the user any step it names. Without the desktop app it returns a link for the user to open in the profile they want.`,
+    inputSchema: { type: 'object', properties: { profile: { type: 'string', maxLength: 200, description: 'A name, account email or id (like "chrome/Profile 2") from list_browser_profiles. Omit: every profile not connected yet.' } }, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   ...PANE_TOOLS.filter((t) => MCP_BROWSER_TOOLS.has(t.name)).map((t) => {
     const schema = t.inputSchema as { type: string; properties?: Record<string, unknown>; required?: string[] }
@@ -95,7 +105,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. ${SAFETY} A site the user has not allowed in that profile, or an address with a long or random-looking query, waits for the user in ${APP}: if a tool answers site_needed, give the user its link and call again after they answer.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} A site the user has not allowed in that profile, or an address with a long or random-looking query, waits for the user in ${APP}: if a tool answers site_needed, give the user its link and call again after they answer.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }
@@ -201,10 +211,15 @@ export class RemoteBrowser {
     const rt = getChatRuntime(this.ctx)
     const userId = grant.user_id
     const args = (o.args && typeof o.args === 'object' && !Array.isArray(o.args) ? o.args : {}) as Record<string, unknown>
-    if (o.name === LIST_PROFILES) {
-      const ps = linksOf(db, userId).map((l) => ({ name: l.label, ...(l.email ? { account: l.email } : {}), ...(l.browser ? { browser: l.browser } : {}), id: l.id, open: rt.chrome.online(l.id), allowedSites: linkSites(db, l.id).length, onlyThoseSites: l.only_listed === 1 }))
-      if (!ps.length) return text(`The user has not linked a browser profile to ${APP} yet. Tell them: in ${APP}, Settings › Browser, connect their Chrome, Edge or Brave profiles.`)
-      return text(JSON.stringify(ps))
+    if (o.name === LIST_PROFILES) return this.listProfiles(oauth, userId)
+    if (o.name === CONNECT_PROFILE) {
+      const target = typeof args.profile === 'string' ? args.profile.slice(0, 200) : undefined
+      let origin: string | null = null
+      try { origin = oauth.enabled() } catch { origin = null }
+      const r = await rt.computers.connect({ userId, ...(target ? { target } : {}), via: { kind: 'mcp', grantId: grant.id, client: cleanClientName(o.clientName) }, origin, ...(o.signal ? { signal: o.signal } : {}) })
+      try { oauth.authenticate(o.token) } catch { return text('Access changed during the call. Please retry.', true) }
+      if (isGuestUser(db, userId)) return text('Access changed during the call.', true)
+      return text(r.text, !!r.isError)
     }
     if (!MCP_BROWSER_TOOLS.has(o.name)) return text('Unknown tool.', true)
     // one person: at most IN_FLIGHT_PER_PERSON calls at once, whatever session ids their apps send
@@ -233,6 +248,25 @@ export class RemoteBrowser {
     }
   }
 
+  /** list_browser_profiles: the linked profiles, and the computer's others while the desktop app is open */
+  private async listProfiles(oauth: RemoteOAuth, userId: string): Promise<BrowserOut> {
+    const db = this.ctx.db, rt = getChatRuntime(this.ctx)
+    const links = linksOf(db, userId)
+    const ps: Record<string, unknown>[] = links.map((l) => ({ name: l.label, state: 'connected', ...(l.email ? { account: l.email } : {}), ...(l.browser ? { browser: l.browser } : {}), id: l.id, open: rt.chrome.online(l.id), allowedSites: linkSites(db, l.id).length, onlyThoseSites: l.only_listed === 1 }))
+    const computer = await rt.computers.list(userId)
+    for (const p of ChromeComputers.unlinked(computer.profiles, links)) ps.push({ name: profileName(p), state: 'not connected', ...(p.email ? { account: p.email } : {}), browser: CHROME_BROWSER_NAMES[p.browser], id: profileId(p), extensionInstalled: p.installed })
+    let origin: string | null = null
+    try { origin = oauth.enabled() } catch { origin = null }
+    const waiting = ps.filter((p) => p.state === 'not connected').length
+    if (!ps.length) {
+      if (computer.running && computer.answered) return text(`No Chrome, Edge or Brave profile was found on the user's computer. Tell the user to install Chrome (or Edge or Brave) and open it once, then call ${CONNECT_PROFILE}.`)
+      if (computer.running) return text(`No browser profile is connected to ${APP} yet. Call ${CONNECT_PROFILE} (no arguments) to connect the user's profiles through their ${APP} desktop app.`)
+      return text(`No browser profile is connected to ${APP} yet. ${ChromeComputers.byHand(origin, `The user's ${APP} desktop app is not open, so ${CONNECT_PROFILE} cannot connect one by itself.`)}`)
+    }
+    const next = waiting ? `\n${waiting} profile${waiting > 1 ? 's are' : ' is'} not connected: call ${CONNECT_PROFILE} with its id (or with nothing for all) when the task needs ${waiting > 1 ? 'one of them' : 'it'}.` : computer.running ? '' : `\nOther profiles of the user's computer show here while the ${APP} desktop app is open.`
+    return text(JSON.stringify(ps) + next)
+  }
+
   /** this grant's session state, made on first use; past SESSIONS_PER_GRANT the least recently used idle one goes (one
    * connection cannot crowd out others); null: all of them are working */
   private sessionOf(grantId: string, key: string): Session | null {
@@ -256,13 +290,14 @@ export class RemoteBrowser {
     const { oauth, grant, name } = o
     const db = this.ctx.db, userId = grant.user_id
     const fresh = oauth.authenticate(o.token)
-    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: linkSites(db, l.id), onlyListed: l.only_listed === 1 }))
+    const ps: ChromeProfile[] = linksOf(db, userId).map((l) => ({ linkId: l.id, label: l.label, email: l.email, online: rt.chrome.online(l.id), sites: linkSites(db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(db, l) }))
     const picked = pickProfile(ps, sess.current, (p) => rt.chrome.online(p.linkId), name, raw, 'ask the user which one')
     const done = (out: BrowserOut, ok: boolean, detail: Record<string, unknown> = {}) => {
       audit(db, { actor: userId, action: 'remote_mcp.browser', target: fresh.id, detail: { tool: name, ok, ...detail } })
       return out
     }
-    if ('refused' in picked) return done(text(picked.refused, true), false, { reason: `profile: ${picked.why}` })
+    if (!ps.length) return done(text(`No browser profile is connected to ${APP} yet. Call ${CONNECT_PROFILE} first (no arguments: it connects the user's profiles through their ${APP} desktop app, or says what the user should do), then call this tool again.`, true), false, { reason: 'profile: none linked' })
+    if ('refused' in picked) return done(text(picked.why === 'unknown' ? `${picked.refused} If it is a profile of the user's computer that is not connected yet, call ${CONNECT_PROFILE} with its name first.` : picked.refused, true), false, { reason: `profile: ${picked.why}` })
     const profile = picked.profile
     let args = picked.args
     sess.current = profile.linkId
@@ -293,7 +328,8 @@ export class RemoteBrowser {
     const connectedAt = iso(fresh.created_at)
     const ask = async (kind: AskKind, host: string, url: string): Promise<string | null> => {
       const site = kind === 'site' && keep ? siteToKeep(host) : null
-      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null })
+      const offerAll = kind === 'site' && !profile.onlyListed && !profile.allSites && teamAllowsProfileAll(db) && coveredByAll(host)
+      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null, ...(offerAll ? { allSites: true } : {}) })
       if (typeof made === 'string') return made
       const link = `${oauth.enabled()}/browser-ask/${made.id}`
       const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
@@ -306,6 +342,8 @@ export class RemoteBrowser {
       try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return `The user did not allow ${what} in their browser profile "${profile.label}". Do not try it there again; tell the user what you could not do.`
       if (d === null) return `site_needed: ${what} is not allowed in the user's browser profile "${profile.label}". Ask the user to approve it in ${APP}: ${link} . Then call this tool again.`
+      // (kept only while the team allows it: keepAsk saved it, read again here)
+      if (d === 'all' && linkAllowsAll(db, { all_sites: 1, only_listed: profile.onlyListed ? 1 : 0 })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)
       return null
     }
@@ -348,11 +386,13 @@ export class RemoteBrowser {
     let stopped = false
     const call = async (tool: BrowserToolName, a: Record<string, unknown>): Promise<BrowserResult> => {
       for (let asked = 0; ; asked++) {
-        const r = await rt.relay.call({ userId, windowId: win, turnId: sess.turn, chatId: sess.turn, tool, args: a, signal: o.signal, sites: [...sites], office: [...office], run, ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
+        const r = await rt.relay.call({ userId, windowId: win, turnId: sess.turn, chatId: sess.turn, tool, args: a, signal: o.signal, sites: [...sites], office: [...office], ...(profile.allSites ? { anySite: true as const } : {}), run, ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
         if (r.stopped) stopped = true
         if (!r.needSite || asked >= SITE_ASKS) return r
         const host = r.needSite.host.toLowerCase().replace(/^www\./, '')
         if (coversTeam(this.ctx, host)) return { ...r, error: `Not opened: ${host} is this team's own address or the hosting service's, which is never used in the user's browser.` }
+        // "Allow all sites in this profile": no ask (an older extension that does not read anySite asks for each site)
+        if (profile.allSites && !r.needSite.office && coveredByAll(host) && !sites.has(host)) { sites.add(host); continue }
         if (profile.onlyListed && !r.needSite.office) return { ...r, error: `Not opened: the user's browser profile "${profile.label}" is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in ${APP}, Settings › Browser.` }
         // an office address the person already allowed for good (their office grant, as the in-app card keeps it)
         if (r.needSite.office && ((keep && rt.siteGranted(userId, host)) || this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', host, '')))) { office.add(host); sites.add(host); continue }
@@ -429,7 +469,14 @@ export class RemoteBrowser {
 
 /** What an Always or a once on the ask page keeps (routes/chrome.ts): an Always is the profile's own site (Rule A, the
  * site card's), an office Always the person's office grant; a once is kept by the asks themselves. */
-export function keepAsk(ctx: AppContext, a: BrowserAsk, decision: 'once' | 'always') {
+export function keepAsk(ctx: AppContext, a: BrowserAsk, decision: 'once' | 'always' | 'all') {
+  // "Allow all sites in this profile" on the ask page: kept for that profile (Rule A), as the chat's card keeps it
+  if (decision === 'all') {
+    if (a.kind === 'site' && a.allSites && teamAllowsProfileAll(ctx.db) && allowAllInLink(ctx.db, a.userId, a.linkId)) {
+      audit(ctx.db, { actor: a.userId, action: 'ai.always_allow', target: a.userId, detail: { kind: 'chrome_all_sites', profile: a.linkId, on: true, via: 'mcp-ask', grant: a.grantId } })
+    }
+    return
+  }
   if (decision !== 'always' || !teamAllowsAlways(ctx.db)) return
   const rt = getChatRuntime(ctx)
   if (a.kind === 'office') { if (teamAllowsAlways(ctx.db)) rt.grantSite(a.userId, a.host); return }

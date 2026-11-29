@@ -56,7 +56,8 @@ import { globFolderPrefix, inProjectOnly, noSearchPath, SEARCH_LEFT_OUT, searchL
 import type { StoredStep } from './store'
 import { siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
-import { addLinkSite } from '../chrome/store'
+import { addLinkSite, allowAllInLink } from '../chrome/store'
+import { coveredByAll, teamAllowsProfileAll } from '../chrome/all-sites'
 import { pickProfile as pickChromeProfile } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
@@ -94,6 +95,7 @@ import { shareFolderOff, shareFolderTool } from './share-folder'
 import { whoCanOpenOff, whoCanOpenTool } from './who-can-open'
 import { sharedWithMeOff, sharedWithMeTool } from './shared-with-me-tool'
 import { lookingAtOff, lookingAtTool } from './looking-at'
+import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
 import { hideUrls } from '../tools/audit-url'
@@ -141,10 +143,10 @@ const text = (t: string, isError = false) => ({ content: [{ type: 'text' as cons
 const zodText = (e: z.ZodError) => 'Invalid input: ' + e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
 
 /** a safety card's call result when the card waits after the answer ends */
-export const CARD_LATER_NOTE = 'Nothing was done yet: this needs the user\'s answer on the card that is now open for them, and the card waits until they answer. End your answer now: write at most one short line, call no more tools, and do not try another way. When they answer, this same call runs again with their answer and you get its result with their next message.'
+export const CARD_LATER_NOTE = 'Nothing was done yet: this needs the user\'s answer on the card that is now open for them, and the card waits until they answer. End your answer now: write at most one short line, call no more tools, and do not try another way. When they answer, this same call runs again with their answer and you get its result with their next message. If they write a new message instead, the card closes by itself as not done: never ask them to cancel it.'
 
 /** The same for a save of a file or skill: separate saves the request still needs join this card, so one press covers them */
-export const CARD_LATER_SAVE_NOTE = 'Nothing was done yet: this needs the user\'s answer on the card that is now open for them, and the card waits until they answer. If the request needs more separate saves of other files or skills that do not depend on this one, make them now: their cards join this one, so the user answers once. Then end your answer: write at most one short line, call no other tools, and do not try another way. When they answer, this same call runs again with their answer and you get its result with their next message.'
+export const CARD_LATER_SAVE_NOTE = 'Nothing was done yet: this needs the user\'s answer on the card that is now open for them, and the card waits until they answer. If the request needs more separate saves of other files or skills that do not depend on this one, make them now: their cards join this one, so the user answers once. Then end your answer: write at most one short line, call no other tools, and do not try another way. When they answer, this same call runs again with their answer and you get its result with their next message. If they write a new message instead, the card closes by itself as not done: never ask them to cancel it.'
 const cardLaterNote = (tool: string) => (tool === 'write' || tool === 'edit' || tool === 'make_file' || tool === 'skill_files' ? CARD_LATER_SAVE_NOTE : CARD_LATER_NOTE)
 
 /** ask_user's result when its card waits after the answer ends (chat/open-questions.ts) */
@@ -320,6 +322,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // confidential, guest and draft chats too)
   if (!sharedWithMeOff(exec)) add(sharedWithMeTool(exec))
   if (!lookingAtOff(exec)) add(lookingAtTool(exec))
+  // another of the person's browser profiles, linked through their open desktop app (chat/connect-browser-profile.ts):
+  // their own chat from their own window only (not shared, guest, scheduled, Slack, confidential, restricted)
+  if (!connectProfileOff(exec)) add(connectProfileTool(exec))
   // the folders the person's AI can see, each with its access, as a card under the answer (chat/my-folders.ts): the
   // same places as looking_at (never a shared chat, a guest, a scheduled, Slack, confidential, template or restricted run)
   if (!myFoldersOff(exec)) add(myFoldersTool(exec))
@@ -1937,9 +1942,21 @@ function bTools(exec: TurnExec): Tool[] {
 // An IP literal or a local name needs no lookup and gets the office-network card at once.
 function browserTool(exec: TurnExec, name: BrowserToolName, description: string, inputSchema: Record<string, unknown>): Tool {
   const { rt, spec } = exec
+  /** where the call runs, for its step ("· 'Work' 프로필", "· 앱 브라우저"): `labelled` once the call's end put it on
+   * the step with its one patch; a call that ends sooner (a refusal, a card that waits after the answer: QA of 0.22.0, a
+   * step without its profile) gets it on the way out, so every step in the person's Chrome says where it ran */
+  type At = { ranIn: string; labelled: boolean }
   return {
     name, description, inputSchema,
     async call(rawArgs) {
+      const at: At = { ranIn: '', labelled: false }
+      try { return await run(rawArgs, at) } finally {
+        const said = at.ranIn
+        if (said && !at.labelled) exec.patchToolStep(name, (s) => ({ label: s.label.endsWith(said) ? s.label : `${s.label} · ${said}` }))
+      }
+    },
+  }
+  async function run(rawArgs: unknown, at: At): ReturnType<Tool['call']> {
       let args = (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}) as Record<string, unknown>
       // the person's own browser profiles: the one this call names (`profile`), else the run's last, else the one whose
       // sites hold the address, else the only one open (docs/decisions/20261128-trina-in-chrome.md)
@@ -1958,7 +1975,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           // the desktop app's own browser (the profile "app", docs/decisions/20261128-browser-profiles-every-turn.md):
           // the call runs as in a desktop turn without profiles (its sites, its cards, its Always)
           win = exec.appWindow!
-          ranIn = exec.redact(tr('chromeStepApp', spec.locale))
+          ranIn = at.ranIn = exec.redact(tr('chromeStepApp', spec.locale))
           if (name === 'file_upload' && rt.relay.paneVersion(spec.userId, win) < BROWSER_BRIDGE_VERSION) {
             return { ...text('Not run: the desktop app on this computer is too old to attach files in its own browser. Use one of the user\'s browser profiles for this step, or tell the user to update the desktop app (it updates itself when restarted).', true), summary: `${name} -> not run (app browser too old for file_upload)` }
           }
@@ -1966,7 +1983,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           profile = picked.profile
           win = chromeWindowOf(profile.linkId)
           // the step says which profile it ran in (two profiles of one person look the same otherwise)
-          ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profile.label }))
+          ranIn = at.ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profile.label }))
         }
         // a scheduled run: no script of the AI's own in the person's signed-in pages (nobody watches it)
         if (profile && spec.clientKind === 'schedule' && (name === 'javascript_tool' || (name === 'browser_batch' && Array.isArray(args.actions) && args.actions.some((a) => (a as { name?: unknown })?.name === 'javascript_tool')))) {
@@ -2005,7 +2022,8 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       const gate = async (href: string): Promise<string | null> => {
         try {
           const hadSite = profile ? new Set(personSites(rt.db, spec.chatId, spec.userId, person)) : null
-          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(profile ? { profile: { label: profile.label, keepsSites: !profile.onlyListed } } : {}) })
+          const p = profile
+          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card') } } : {}) })
           // "Always allow this site" pressed on the address card now, for a call in a profile: kept for that profile too
           // (one answer, not a second card for the same site there; a profile limited to its list changes only in Settings)
           if (profile && !profile.onlyListed && hadSite && how === 'confirmed') {
@@ -2093,7 +2111,9 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         for (let asked = 0; ; asked++) {
           // stopped meanwhile (run.stopped between two relay calls of one tool call: its key check, a site card): no more
           if (profile && exec.chromeStopped) return { callId: '', ok: false, content: [], error: CHROME_STOPPED, stopped: true }
-          const r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool, args: a, signal: exec.abort.signal, sites: [...sites], office: [...officeHosts], ...(run ? { run } : {}), ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
+          // "Allow all sites in this profile": the extension uses any public site there (banking, payment and crypto still
+          // come back as site_needed; its hard blocks stay)
+          const r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool, args: a, signal: exec.abort.signal, sites: [...sites], office: [...officeHosts], ...(profile?.allSites ? { anySite: true as const } : {}), ...(run ? { run } : {}), ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
           // the person stopped it in their Chrome: the rest of this answer uses no tool, and the AI asks what next
           if (profile && r.stopped) { exec.chromeStopped = true; return { ...r, ok: false, error: CHROME_STOPPED } }
           // what a Chrome says it was allowed is never kept (its Always is the server's card, per profile)
@@ -2128,10 +2148,12 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // the files are in the page: the step says how many and where ("파일 2개 첨부함: mail.daum.net · …")
       const attached = files ? attachedStepLabel(r, files, spec.locale) : null
       const inProfile = ranIn ? ` · ${ranIn}` : ''
-      if (shared.length || attached || ranIn) exec.patchToolStep(name, (s) => ({ ...(shared.length ? { images: [...(s.images ?? []), ...shared] } : {}), ...(attached ? { label: exec.redact(attached + inProfile) } : ranIn ? { label: s.label.endsWith(ranIn) ? s.label : `${s.label}${inProfile}` } : {}) }))
+      if (shared.length || attached || ranIn) {
+        exec.patchToolStep(name, (s) => ({ ...(shared.length ? { images: [...(s.images ?? []), ...shared] } : {}), ...(attached ? { label: exec.redact(attached + inProfile) } : ranIn ? { label: s.label.endsWith(ranIn) ? s.label : `${s.label}${inProfile}` } : {}) }))
+        at.labelled = true
+      }
       if (!content.length) content.push({ type: 'text', text: r.ok ? 'OK' : 'Error' })
       return { content, isError: !r.ok, summary: `${name} -> ${r.ok ? 'ok' : 'error: ' + (r.error ?? '').slice(0, 200)}${guardSummary(g)}${allSites ? ' (all websites allowed)' : ''}${files ? ` (${files.length} file${files.length === 1 ? '' : 's'} ${r.ok ? 'attached' : 'offered'}: ${uploadSummary(files)})` : ''}` }
-    },
   }
 }
 
@@ -2157,6 +2179,16 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   const where = `the user's browser profile "${profile.label}"`
   // limited to its own list: nothing else is asked there
   if (profile.onlyListed && !need.office) return `Not opened: ${where} is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in Settings › Browser.`
+  // "Allow all sites in this profile" (Rule A, also in a scheduled run): no card, for this call and the rest of the
+  // answer; an older extension that does not read anySite asks for each site, and is answered here (a site it still
+  // refuses after that goes to the card below)
+  if (profile.allSites && !need.office && coveredByAll(host) && !coversTeam(rt.ctx, host) && !sites.has(host)) {
+    sites.add(host)
+    const once = exec.chromeOnce.get(profile.linkId) ?? new Set<string>()
+    once.add(host)
+    exec.chromeOnce.set(profile.linkId, once)
+    return null
+  }
   // nobody watches a scheduled run: only what the profile already allows
   if (spec.clientKind === 'schedule') return `Not opened: ${host} is not allowed in ${where}, and nobody can answer a question during a scheduled run. Tell the user: open it once in a chat and press "Always allow" for that profile (or add it in Settings › Browser), and the task can use it from then on.`
   if (need.office) {
@@ -2172,8 +2204,15 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   if (coversTeam(rt.ctx, host)) return `Not opened: ${host} is this team's own address or the hosting service's, which the AI never uses in the user's browser. Use the team's own tools instead.`
   const kept = keep ? siteToKeep(host) : null
   const site = kept && !coversTeam(rt.ctx, kept) ? kept : null
-  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
-  if (d !== 'once' && d !== 'always') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
+  // "이 프로필에서 모든 사이트 허용" on the card (not for a banking or payment site, which it would not cover)
+  const offerAll = mayOfferProfileAll(exec, profile) && !profile.allSites && coveredByAll(host)
+  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+  if (d === 'all' && offerAll) {
+    allowAllInProfile(exec, profile, 'site card')
+    sites.add(host)
+    return null
+  }
+  if (d !== 'once' && d !== 'always' && d !== 'all') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
   // an Always is kept for this profile and site only (Rule A: it holds in every chat and the person's scheduled runs)
   if (d === 'always' && site) {
     // ...and as the person's own site for the address check, so its next plain address asks no second card (it never
@@ -2189,6 +2228,21 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   exec.chromeOnce.set(profile.linkId, once)
   sites.add(host)
   return null
+}
+
+/** A card for a call in this profile may offer "이 프로필에서 모든 사이트 허용": the profile asks per site (not limited
+ * to its list), the team allows it (chrome/all-sites.ts), not a confidential chat, and someone can answer. */
+function mayOfferProfileAll(exec: TurnExec, profile: TurnExec['chromeProfiles'][number]): boolean {
+  if (profile.app || profile.onlyListed || exec.spec.clientKind === 'schedule' || !teamAllowsProfileAll(exec.rt.db)) return false
+  return !confidentialChat(exec.rt.db, exec.spec.chatId)
+}
+
+/** The person picked "이 프로필에서 모든 사이트 허용" on a card: kept for that profile (Rule A: every chat, scheduled
+ * runs and MCP apps, until Settings › Browser), audited; the rest of this answer uses it at once. */
+function allowAllInProfile(exec: TurnExec, profile: TurnExec['chromeProfiles'][number], via: 'site card' | 'address card') {
+  const { rt, spec } = exec
+  if (allowAllInLink(rt.db, spec.userId, profile.linkId)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_sites', profile: profile.linkId, on: true, via: via === 'site card' ? 'card' : 'address_card', turnId: spec.turnId } })
+  profile.allSites = true
 }
 
 /** The run's window title in the person's Chrome: the chat's name (the person's or the AI's title), short. */

@@ -8,7 +8,7 @@ import { pkcePair } from './ids'
 import { t, uiLanguage, useLocale } from './i18n'
 import { FAILURE_TEXT, nativeFailure, type PairFailure } from './pair-errors'
 import { profileEmail, redeem, teamOrigin } from './pairing'
-import { loadLink } from './state'
+import { loadLink, rememberedLocale } from './state'
 
 const app = document.getElementById('app')!
 
@@ -40,8 +40,8 @@ async function closeSoon() {
 }
 
 async function start() {
-  // the language of the team this browser answered before, if any (else the browser's)
-  useLocale((await loadLink().catch(() => null))?.locale)
+  // the language of the team this browser answers (or answered before Disconnect), if any (else the browser's)
+  useLocale((await loadLink().catch(() => null))?.locale ?? (await rememberedLocale()))
   document.documentElement.lang = uiLanguage()
   document.title = t('extName')
   const nonce = new URLSearchParams(location.hash.replace(/^#/, '')).get('nonce')

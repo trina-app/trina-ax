@@ -280,6 +280,8 @@ async function single(ctx: CallCtx, call: ParsedBrowserCall): Promise<ToolOut> {
 
 /** Attach (lazily), hold the tab for this call, remember it as the AI's last tab. */
 async function use(ctx: CallCtx, tabId: number): Promise<TabState> {
+  // a call that was stopped (or ran out of time) attaches to nothing more: its answer is already sent
+  if (ctx.cancelled) throw new ToolError(String((ctx.abort.signal.reason as Error)?.message ?? 'Stopped.'))
   const st = await attach(tabId, ctx.rules)
   await hold(st)
   ctx.tabs.add(tabId)

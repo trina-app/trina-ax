@@ -3,7 +3,10 @@
 // Each browser profile the person linked is one row (a person may link several, one per identity: work mail, personal):
 // its name (the pencil renames it in place), online or when it was last used, and Disconnect (no question: Connect again
 // is one click in that profile). "Sites" under a row opens what the AI may use there without asking, as removable chips,
-// a field to add one, and one switch "Only these sites" (anything else is refused in that profile, never asked). No link:
+// a field to add one, and one switch "Only these sites" (anything else is refused in that profile, never asked). Each row
+// also shows "Ask for each site" (on by default): off is "Allow all sites in this profile" (docs/decisions/
+// 20261129-chrome-profile-allow-all.md), the same choice the site card offers; not shown while "Only these sites" is on.
+// No link:
 // how to connect; with links, one line on connecting another profile. Inside the desktop app, while one is linked: one
 // line that the AI uses these and the app's own browser, picking one per step (no switch: docs/decisions/
 // 20261128-browser-profiles-every-turn.md). The list is read again every 10 s while the page is
@@ -12,7 +15,8 @@ import { ChevronDown, Pencil, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { PRODUCT } from '@mycel/shared'
 import { ChromeLinkLabel, ChromeSite, type ChromeLink } from '@mycel/shared/api'
-import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/api'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { useLocale, useT } from '../../i18n'
 import { api, API, errorText, isApiError } from '../../lib/api'
@@ -26,7 +30,7 @@ export const CHROME_REFRESH_MS = 10_000
 
 export interface ChromeLinkData { links: ChromeLink[] }
 /** one change to a profile (PATCH /api/chrome/links/:id) */
-export type ChromeLinkPatch = { label?: string; onlyListed?: boolean; addSite?: string; removeSite?: string }
+export type ChromeLinkPatch = { label?: string; onlyListed?: boolean; allSites?: boolean; addSite?: string; removeSite?: string }
 
 /** What the person typed as a site, as the server keeps it: "https://www.naver.com/news" → "www.naver.com"; null when it
  * is no site name. */
@@ -66,13 +70,9 @@ export interface ChromeLinkViewProps {
 const BROWSER_NAMES: Record<DesktopBrowserProfile['browser'], string> = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave' }
 export const profileKey = (p: DesktopBrowserProfile) => `${p.browser}/${p.dir}`
 
-/** The link a profile of this computer already has: the same account, else the same name (what the app named it). */
+/** The link a profile of this computer already has (shared/src/chrome-native.ts). */
 export function linkOfProfile(p: DesktopBrowserProfile, links: ChromeLink[]): ChromeLink | undefined {
-  const name = BROWSER_NAMES[p.browser]
-  const label = chromeProfileLabel(p.name, name)
-  const sameBrowser = (l: ChromeLink) => !l.browser || l.browser.toLowerCase().startsWith(name.toLowerCase())
-  return (p.email ? links.find((l) => sameBrowser(l) && l.email?.toLowerCase() === p.email!.toLowerCase()) : undefined)
-    ?? links.find((l) => sameBrowser(l) && l.label === label)
+  return sharedLinkOfProfile(p, links)
 }
 
 export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, onConnectProfile, onConnectAll }: ChromeLinkViewProps) {
@@ -122,6 +122,13 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
   const open = profiles.filter((p) => !linkOfProfile(p, links))
   if (!open.length) return null
   const ready = open.filter((p) => p.installed)
+  // a link made from the extension's own icon has no tie to a folder of this computer (the browser never tells which
+  // profile it was): when one matches no profile here, its profile may be among these, said plainly (released-app QA of
+  // 0.22.0). Connect there renews that same link (one row, its sites kept) under the browser's own name for it.
+  // only a link that could be one of these: no account (an account that matches no profile is another person's or
+  // another computer's) and the browser of a profile still to connect
+  const sameBrowserAs = (l: ChromeLink, p: DesktopBrowserProfile) => !l.browser || l.browser.toLowerCase().startsWith(BROWSER_NAMES[p.browser].toLowerCase())
+  const unmatched = links.some((l) => !l.email && !profiles.some((p) => linkOfProfile(p, [l])) && open.some((p) => sameBrowserAs(l, p)))
   return (
     <div className="mb-6" data-testid="chrome-profiles">
       <div className="flex items-center justify-between gap-3">
@@ -131,6 +138,7 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
         )}
       </div>
       <p className="mt-0.5 mb-2 text-xs text-muted" data-testid="chrome-profiles-hint">{t('settings.chrome.appHint')}</p>
+      {unmatched && <p className="mb-2 text-xs text-muted" data-testid="chrome-profiles-unmatched">{t('settings.chrome.unmatched', { product: PRODUCT.displayName })}</p>}
       <ul className="divide-y divide-line md:rounded-xl md:border md:border-line">
         {open.map((p) => {
           const name = BROWSER_NAMES[p.browser]
@@ -164,6 +172,8 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
   // the profile's account and browser, each once (not when the name says it already)
   const extras = [l.email && l.email !== l.label ? l.email : null, l.browser && l.browser !== l.label ? l.browser : null].filter((x): x is string => !!x)
   const sitesId = `chrome-sites-${l.id}`
+  // "Allow all sites in this profile" holds (the team's switches allow it)
+  const allOn = !!l.allSites && l.allSitesOffered !== false
   const rename = async (e?: FormEvent) => {
     e?.preventDefault()
     if (name === null) return
@@ -221,6 +231,12 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
           {t('settings.chrome.disconnect')}
         </Button>
       </div>
+      {!l.onlyListed && (
+        <div className="mt-2">
+          <SettingRow inline id={`chrome-ask-${l.id}`} title={t('settings.chrome.askEach')} desc={t(allOn ? 'settings.chrome.askEachOff' : 'settings.chrome.askEachOn')}
+            control={<Switch id={`chrome-ask-${l.id}`} external describedBy={`chrome-ask-${l.id}-desc`} checked={!allOn} disabled={saving || (!allOn && l.allSitesOffered === false)} label={t('settings.chrome.askEach')} onChange={(v) => void onPatch(l, { allSites: !v })} testId="chrome-link-ask" />} />
+        </div>
+      )}
       {open && (
         <div id={sitesId} className="mt-3 space-y-3 rounded-lg bg-subtle px-3 py-3" data-testid="chrome-link-sites">
           {l.sites.length ? (
@@ -235,7 +251,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch }: { lin
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-muted" data-testid="chrome-link-sites-none">{t(l.onlyListed ? 'settings.chrome.sitesNoneOnly' : 'settings.chrome.sitesNone')}</p>
+            <p className="text-xs text-muted" data-testid="chrome-link-sites-none">{t(l.onlyListed ? 'settings.chrome.sitesNoneOnly' : allOn ? 'settings.chrome.sitesNoneAll' : 'settings.chrome.sitesNone')}</p>
           )}
           <form className="flex items-start gap-2" onSubmit={(e) => void add(e)}>
             <div className="min-w-0 flex-1">
