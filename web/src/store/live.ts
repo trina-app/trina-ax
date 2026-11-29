@@ -289,6 +289,13 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         void useChats.getState().loadChats(true).catch(() => {})
         return
       }
+      if (ev.data.code === 'browser_ask' && ev.data.link) {
+        // one of my own MCP apps waits for my OK to open a site in my browser (connectors/remote-mcp/browser.ts): the
+        // message is the app's name only, the sentence is said here in my language
+        const link = ev.data.link
+        toast({ level: 'info', text: t('notice.browserAsk', { name: ev.data.message }), action: { label: t('notice.open'), run: () => navigateTo(link) } })
+        return
+      }
       if (ev.data.link) {
         // team skills: a change (owner and admins: open its version history; a deleted file: open 파일 › 휴지통, or
         // the chats' /trash in a notice from before), a suggestion to review, a review result

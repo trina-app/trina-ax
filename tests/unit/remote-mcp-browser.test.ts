@@ -22,7 +22,6 @@ let oauth: RemoteOAuth
 beforeAll(async () => {
   h = await startHarness({ name: 'remote-mcp-browser', askUserTimeoutMs: 5000, relay: { windowGoneMs: 600, sweepMs: 100 } })
   oauth = remoteOAuthOf(h.ctx, { origin: ORIGIN })
-  BROWSER_WAIT.noticeMs = 300
   BROWSER_WAIT.elicitMs = 2000
 })
 afterAll(async () => { await h.close() })
@@ -386,6 +385,35 @@ describe('asks', () => {
       expect(r.isError).toBeFalsy()
       expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_link_sites WHERE link_id = ?').get(w.linkId)).toEqual({ n: 0 })
     } finally { BROWSER_WAIT.noticeMs = before; stop(); e.ws.close() }
+  })
+
+  test('B-46c: without URL elicitation the call answers at once with the link; a once given after it counts for the retry', async () => {
+    expect(BROWSER_WAIT.noticeMs).toBe(0)
+    wipe('alice')
+    const w = await link('alice', 'Later')
+    const e = await ext(w.token)
+    const stop = serve(e, (c) => ((c.sites ?? []).includes('later.example') ? {} : { ok: false, needSite: { host: 'later.example' } }))
+    const rt = h.ctx.services.realtime as unknown as { publish: (u: string, ev: { type: string; data: Record<string, unknown> }) => void }
+    const publish = rt.publish, sent: { user: string; data: Record<string, unknown> }[] = []
+    rt.publish = (u, ev) => { if (ev.type === 'notice') sent.push({ user: u, data: ev.data }); return publish.call(rt, u, ev) }
+    try {
+      const c = connect('alice', true)
+      const t0 = Date.now()
+      const first = await call(c.token, 'navigate', { url: 'https://later.example/' })
+      expect(Date.now() - t0).toBeLessThan(2000)
+      expect(first.isError).toBe(true)
+      expect(textOf(first)).toMatch(/site_needed: .*Give the user this link .*https:\/\/team\.example\/browser-ask\/[0-9a-f]{32} \. When they say they approved it, call this tool again\./)
+      const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(first))![1]!
+      // the notice in the person's open windows: the app's name only (the web says the sentence) and the page
+      expect(sent.find((x) => x.data.code === 'browser_ask')).toEqual({ user: 'alice', data: { level: 'info', code: 'browser_ask', message: 'Claude Code', link: `/browser-ask/${id}` } })
+      // a retry before the answer: the same open question, no second one
+      expect(/browser-ask\/([0-9a-f]{32})/.exec(textOf(await call(c.token, 'navigate', { url: 'https://later.example/' })))![1]).toBe(id)
+      // the person answers on the page after the call ended: the retry goes through, nothing kept for good
+      const ok = await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'once' }) })
+      expect(ok.status).toBe(204)
+      expect((await call(c.token, 'navigate', { url: 'https://later.example/' })).isError).toBeFalsy()
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_link_sites WHERE link_id = ?').get(w.linkId)).toEqual({ n: 0 })
+    } finally { rt.publish = publish; stop(); e.ws.close() }
   })
 
   test('B-55b: an address that is not plain asks with the full address, and a once covers only that address', async () => {

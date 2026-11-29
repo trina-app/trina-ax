@@ -81,8 +81,10 @@ export const RUNS_PER_CONNECTION = 6
 export const MCP_RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
 /** a call asks about at most this many sites in a row */
 const SITE_ASKS = 3
-/** how long a call waits for the person: with URL elicitation (the app shows the link) and without */
-export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 45_000 }
+/** how long a call waits for the person: with URL elicitation (the app shows the link) and without. Without it the
+ * person needs the link from the app's answer to act, so the call answers at once (0) with the link; the ask stays open
+ * (ASK_MS) and what they decide counts for the app's next call (a once for the connection, an Always for the profile). */
+export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 0 }
 const SESSIONS_MAX = 4096
 /** sessions (and their clients' capabilities) kept per connection */
 export const SESSIONS_PER_GRANT = 32
@@ -130,7 +132,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query, waits for the user in ${APP}: if a tool answers site_needed, give the user its link and call again after they answer.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call again after they approved it.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }
@@ -460,15 +462,16 @@ export class RemoteBrowser {
       if (typeof made === 'string') return made
       const link = `${oauth.enabled()}/browser-ask/${made.id}`
       const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
-      try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}".`, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
+      // the notice's message is the app's name only (the web says the sentence in the person's language)
+      try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
       const wait = o.elicit ? BROWSER_WAIT.elicitMs : BROWSER_WAIT.noticeMs
-      const decided = this.asks.wait(made.id, wait, o.signal)
+      const decided = wait > 0 ? this.asks.wait(made.id, wait, o.signal) : Promise.resolve(null)
       let shown: { complete(): void } | null = null
       try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
       const d = await decided
       try { shown?.complete() } catch { /* the stream ended */ }
       if (d === 'no') return `The user did not allow ${what} in their browser profile "${profile.label}". Do not try it there again; tell the user what you could not do.`
-      if (d === null) return `site_needed: ${what} is not allowed in the user's browser profile "${profile.label}". Ask the user to approve it in ${APP}: ${link} . Then call this tool again.`
+      if (d === null) return `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . When they say they approved it, call this tool again.`
       // (kept only while the team allows it: keepAsk saved it, read again here)
       if (d === 'all' && linkAllowsAll(db, { all_sites: 1, only_listed: profile.onlyListed ? 1 : 0 })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)
