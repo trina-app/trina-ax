@@ -385,6 +385,21 @@ describe('what the card shows', () => {
     expect(html(card({ keyPage: 'https://higgsfield.example/k', service: { ...card().service!, auth: 'oauth' } }))).not.toContain('connect-key-page')
   })
 
+  test('a help page about the key: named as help, never as the key page; the key page wins when both come', () => {
+    for (const locale of ['en', 'ko'] as const) {
+      setLocale(locale)
+      const a = part(html(card({ keyHelp: 'https://higgsfield.example/docs/keys' })), 'p', 'connect-key-page')![1]
+      expect(a).toContain(esc(translate(locale, 'connect.keyHelp')))
+      expect(a).not.toContain(esc(translate(locale, 'connect.keyPage')))
+      expect(a).toContain('<strong class="font-semibold">higgsfield.example</strong>/docs/keys')
+      const both = part(html(card({ keyPage: 'https://higgsfield.example/settings/api', keyHelp: 'https://higgsfield.example/docs/keys' })), 'p', 'connect-key-page')![1]
+      expect(both).toContain(esc(translate(locale, 'connect.keyPage')))
+      expect(both).toContain('/settings/api')
+    }
+    setLocale('en')
+    expect(html(card({ keyHelp: 'http://higgsfield.example/docs' }))).not.toContain('connect-key-page')
+  })
+
   // QA TC-135: the card vouches for an address only from the app's list (shared/src/service-catalog.ts)
   const notion = (url: string, o: Partial<ConnectServiceRequest> = {}) => card({ name: 'Notion', why: undefined, service: { kind: 'mcp', url, host: new URL(url).host, auth: 'oauth', authHeader: null }, ...o })
   test('TC-135: Notion at its official address says so, and offers the sign-in', () => {

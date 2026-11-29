@@ -986,6 +986,7 @@ export const id: Record<MessageKey, string> = {
   'connect.team': "Tim",
   "connect.key": "Kunci {name}",
   "connect.keyPage": "Buka halaman untuk mendapatkan kunci",
+  "connect.keyHelp": "Cara mendapatkan kunci",
   "connect.useKey": "Hubungkan dengan kunci",
   "connect.saveAnyway": "Tetap simpan",
   "connect.saved": "Kunci {name} tersimpan. AI mengeceknya dengan permintaan sungguhan.",

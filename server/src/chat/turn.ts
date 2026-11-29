@@ -373,7 +373,7 @@ export function continueAfterConnect(names: string[], added: string[], saved: Re
   if (!names.length) {
     return `${CONTINUE_NOTE_START}: the key of ${unsure.map(q).join(', ')} is saved but not confirmed yet, and its calls are reached as "Connected services" in the turn context above says (api_request). ` +
       'First confirm it with one harmless read call (a who-am-I, profile or small list endpoint; if you know none, say it is not checked yet instead of guessing), say in one sentence what it showed, then go on with the person\'s request from before the card, in this same answer. ' +
-      'Never say it does not work unless that call is refused with 401 or 403. Do not ask the person to send the question again and do not repeat what you already wrote.]'
+      'Never say it does not work unless that call is refused with 401 or 403. What you wrote after the card, before these calls were there, is not shown to the person: never refer to it. Do not ask the person to send the question again and do not repeat what you already wrote.]'
   }
   const quoted = names.map(q).join(', ')
   const tools = added.length
@@ -381,6 +381,7 @@ export function continueAfterConnect(names: string[], added: string[], saved: Re
     : 'its tools are reached as "Connected services" in the turn context above says (find_tools and call_tool, or api_request)'
   return `${CONTINUE_NOTE_START}: ${quoted} ${names.length === 1 ? 'is' : 'are'} connected now, and ${tools}. ` +
     'Go on with the person\'s request from before the card, in this same answer: use the new tools now where the request needs them. ' +
+    'What you wrote after the card connected, before these tools were there, is not shown to the person: never refer to it or to a try before now. ' +
     (unsure.length ? `The key of ${unsure.map(q).join(', ')} is saved but not confirmed yet: confirm it first with one harmless read call. ` : '') +
     'Do not ask the person to send the question again and do not repeat what you already wrote.]'
 }
@@ -746,6 +747,12 @@ export class TurnExec {
   private connectedSince: string[] = []
   /** of those, the ones whose key was saved but not confirmed yet (connect-service.ts unconfirmedResult) */
   private savedSince = new Set<string>()
+  /** where the answer was (its text, its steps) when this Claude attempt's first card connected ('step'): what the AI
+   * writes after that, before the attempt ends, was written without the new tools (QA 2026-11-29: "I couldn't load the
+   * list in this answer" above the list the continuation then read) */
+  private connectAt: { text: number; steps: number } | null = null
+  /** that stretch, taken out of the answer while a continuation writes the answer; put back if it writes nothing */
+  private staleText: { at: number; text: string } | null = null
   /** what this Claude attempt was started with (the init check, docs/DECISIONS.md "Sub-agents") */
   private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string> } = { webSearch: true, subagents: false }
   /** the folder of the chat's project (loose files saved there get no placement note), null: none */
@@ -1773,6 +1780,7 @@ export class TurnExec {
         }
         // a third card in one answer: its tools come with the next message (connect-service.ts CONNECTED_NEXT)
         this.continueMode = continuations < CONTINUE_MAX ? 'step' : null
+        this.connectAt = null
         const parser = new ClaudeStreamParser()
         const errors: EngineEvent[] = []
         this.attemptHadOutput = false
@@ -1913,6 +1921,7 @@ export class TurnExec {
           if (!added) { this.connectedSince = []; if (!this.stopReason && !this.budgetHit) this.limitReason = 'tool_limit'; break }
           continuations++
           turnsLeft -= used
+          this.setAsideStale()
           toolsNow()
           continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added, this.savedSince)}`
           resume = true
@@ -1925,6 +1934,8 @@ export class TurnExec {
       }
       this.continueMode = null
       this.connectedSince = []
+      this.connectAt = null
+      this.restoreStale()
     } else if (codex) {
       const model = chosenModel && rt.engines.get().codexModels.includes(chosenModel) ? chosenModel : undefined
       await this.runCodex(core, codex, { chatDir, token, systemPrompt: prompt(true), message, extraTools, model })
@@ -2259,6 +2270,7 @@ export class TurnExec {
    * connection: nothing is built here (refreshTools builds the person's tool set again, as at the start). */
   noteConnected(name: string, saved = false): 'step' | 'round' | null {
     if (this.continueMode) { this.connectedSince.push(name); if (saved) this.savedSince.add(name) }
+    if (this.continueMode === 'step') this.connectAt ??= { text: this.writtenText.length, steps: this.steps.length }
     return this.continueMode
   }
 
@@ -2274,6 +2286,35 @@ export class TurnExec {
     try { next = buildToolSet(this) } catch (e) { this.rt.log.warn('tool set refresh failed', { err: e, turn: this.id }); return null }
     Object.assign(set, next)
     return set.list().map((t) => t.name).filter((n) => !before.has(n))
+  }
+
+  /** Before a continuation after a connect: the words the AI wrote after the card connected (told to write none: the
+   * tools were not there yet) leave the answer, streamed and saved, and its interim pieces from then fold under the
+   * thinking label; the continuation writes the answer with the tools. Kept aside, not dropped: an answer whose
+   * continuation writes nothing gets them back (restoreStale), so it is never blank. */
+  private setAsideStale() {
+    const c = this.connectAt
+    this.connectAt = null
+    if (!c) return
+    this.flushText()
+    for (const st of this.steps.slice(c.steps)) if (st.interim) { delete st.interim; this.dirty = true; this.publishStep(st) }
+    // an earlier continuation that wrote words of its own before this card: its own stretch stays out for good
+    if (this.staleText && this.content.slice(this.staleText.at, c.text).trim()) this.staleText = null
+    const from = this.staleText?.at ?? c.text
+    const after = this.content.slice(c.text)
+    if (!after.trim()) return
+    this.staleText = { at: from, text: (this.staleText?.text ?? '') + this.content.slice(from) }
+    this.discardTextFrom(from)
+  }
+  /** The end of a Claude answer: the stretch set aside comes back only when nothing was written after it. */
+  private restoreStale() {
+    const s = this.staleText
+    this.staleText = null
+    if (!s) return
+    this.flushText()
+    if (this.content.slice(s.at).trim()) return
+    this.discardTextFrom(s.at)
+    this.emitText(s.text)
   }
 
   /** the API engine's hook before each round: a service connected meanwhile is offered from this round on */

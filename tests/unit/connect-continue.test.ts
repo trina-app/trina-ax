@@ -78,9 +78,8 @@ describe('the same answer goes on after a connect', () => {
     const r = await post('alice', t.turnId, { action: 'connect', requestId: card.requestId })
     expect(r.body).toMatchObject({ state: 'connected', status: 'connected' })
     const m = await doneOf(t.messageId)
-    // the connect result tells the AI the answer goes on (Claude: end this step)
-    expect(resultOf(m.content)).toMatchObject({ connected: true, name: 'Nota', next: CONNECTED_NEXT.step })
-    expect(resultOf(m.content).tools).toContain('search_tasks')
+    // what the AI wrote after the card (here the connect result, said) is not in the answer: the continuation wrote it
+    expect(m.content).not.toContain('"connected":true')
     // then the same answer went on: the server's note (not the person's question again), and the new tool worked
     const after = m.content.slice(m.content.indexOf('CONTINUED '))
     expect(after).toContain(CONTINUE_NOTE_START)
@@ -95,6 +94,38 @@ describe('the same answer goes on after a connect', () => {
     expect(h.ctx.db.query('SELECT status FROM turns WHERE id = ?').get(t.turnId)).toEqual({ status: 'done' })
     // the steps of both parts are on the one answer
     expect(m.steps.filter((s) => s.tool === 'my_nota__search_tasks').map((s) => s.status)).toEqual(['error', 'ok'])
+  })
+
+  test('words written after the card, before the new tools: out of the answer when the continuation answers (QA 2026-11-29)', async () => {
+    const url = `${svc.base}/mcp-open?c=stale`
+    // the AI ignores "end your reply here" and guesses the list could not be loaded; the continuation then reads it
+    const t = await send('alice', { say: 'Let me connect it. ' }, ...connect('Stale', url, [
+      { say: 'LISTED ' }, { echo: 'message' }, { tool: 'my_stale__search_tasks', args: { q: 'x' }, sayLength: true },
+    ], [{ say: 'STALE: I could not load the list in this answer, ask again next message.' }]))
+    const card = await cardOf(t.turnId)
+    expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId })).body.state).toBe('connected')
+    const m = await doneOf(t.messageId)
+    expect(m.content).not.toContain('STALE')
+    expect(m.content).not.toContain('"connected":true')
+    // the words before the card stay, the continuation's answer follows them
+    expect(m.content.startsWith('Let me connect it. ')).toBe(true)
+    expect(m.content).toContain('LISTED ')
+    expect(m.content).toMatch(/length=\d+/)
+    // the continuation is told those words were not shown
+    expect(m.content).toContain('is not shown to the person: never refer to it')
+    // saved as streamed: the stored answer is the same
+    expect((h.ctx.db.query('SELECT content FROM messages WHERE id = ?').get(t.messageId) as { content: string }).content).toBe(m.content)
+  })
+
+  test('a continuation that writes nothing: the words after the card come back, so the answer is never blank', async () => {
+    const url = `${svc.base}/mcp-open?c=quiet`
+    const t = await send('alice', ...connect('Quiet', url, []))
+    const card = await cardOf(t.turnId)
+    expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId })).body.state).toBe('connected')
+    const m = await doneOf(t.messageId)
+    // the connect result tells the AI the answer goes on (Claude: end this step)
+    expect(resultOf(m.content)).toMatchObject({ connected: true, name: 'Quiet', next: CONNECTED_NEXT.step })
+    expect(resultOf(m.content).tools).toContain('search_tasks')
   })
 
   test('"not now" on the card: no continuation, the answer ends as before', async () => {
@@ -188,7 +219,7 @@ describe('the same answer goes on after a connect', () => {
     const sealed = await sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), API_KEY, 'integration.secret')
     expect((await post('alice', t.turnId, { action: 'connect', requestId: card.requestId, sealed })).body.state).toBe('connected')
     const m = await doneOf(t.messageId)
-    expect(resultOf(m.content)).toMatchObject({ connected: true, next: CONNECTED_NEXT.step })
+    expect(m.content).not.toContain('"connected":true')
     const after = m.content.slice(m.content.indexOf('CONTINUED '))
     expect(after).toContain('"New API" is connected now')
     expect(after).toContain('api_request')

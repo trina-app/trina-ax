@@ -199,6 +199,22 @@ describe('the chat card: the AI checks the key, the status follows its call', ()
     return r.json() as Promise<any>
   }
 
+  test('after an unclear check the tool result says saved, not connected, and what to do', async () => {
+    pm.base = 404
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    // the continuation writes nothing, so the words after the card (the result, said) stay in the answer
+    const content = fake({ tool: 'connect_service', args: { name: 'AI PM Quiet', kind: 'http', url: `${BASE}/quiet`, auth: 'bearer' }, sayResult: true }, { afterContinue: [] })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
+    const card = await cardOf(r.turnId)
+    const sealed = await sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), PAT, 'integration.secret')
+    expect(await post(r.turnId, { action: 'connect', requestId: card.requestId, sealed })).toMatchObject({ state: 'unconfirmed' })
+    const m = await doneOf(r.assistantMessage.id)
+    expect(m.content).toContain('"saved":true')
+    expect(m.content).toContain('"connected":false')
+    expect(m.content).toContain('one harmless read call with api_request')
+    expect(m.content).toContain('Never say it does not work before that call')
+  })
+
   test('after an unclear check the card closes as saved, and the AI\'s who-am-I call connects it', async () => {
     pm.base = 404
     const chat = await h.api('alice').call(API.createChat, { body: {} })
@@ -215,11 +231,8 @@ describe('the chat card: the AI checks the key, the status follows its call', ()
     expect(res).toMatchObject({ state: 'unconfirmed', status: 'error' })
     expect(res.lastError).toContain('Not checked yet.')
     const m = await doneOf(r.assistantMessage.id)
-    // the tool result: saved, not connected, and what to do
-    expect(m.content).toContain('"saved":true')
-    expect(m.content).toContain('"connected":false')
-    expect(m.content).toContain('one harmless read call with api_request')
-    expect(m.content).toContain('Never say it does not work before that call')
+    // what the AI said after the card (the tool result) is not in the answer: the continuation answered
+    expect(m.content).not.toContain('"saved":true')
     // the step: "Saved · not checked yet", never "Not connected"
     const step = m.steps.find((s) => s.tool === 'connect_service')
     expect(step.detail).toBe(STEP_TEXT.connectUnconfirmed.en)

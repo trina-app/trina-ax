@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-29 18:16
 - Branch: `fix/connect-key-link-false-error`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (connect-service.ts, turn.ts), shared/src (tools.ts, api/ws.ts), web (ConnectCard, i18n).
   Why: the connect flow for non-developers (docs/decisions/20261129-connect-for-non-developers.md) is server + card.
 - Version impact: patch. Two fixes to an existing flow; one optional card field older apps ignore.
@@ -62,4 +62,9 @@ connect-card unit, engine-prompt-pin.
 
 ## Result
 
-Filled in at the end.
+Built as planned. Key link: `keyLinksFor` in connect-service.ts; `keyHelp` in the tool input and the card; the card's
+help label in six languages; the tool, rule and browser-search wording. Stale words: `connectAt` / `setAsideStale` /
+`restoreStale` in turn.ts and one sentence in `continueAfterConnect`. The fake engine's continuation without
+directives now writes nothing (it echoed the note), so tests that read a connect result in the answer still see it
+(the stale stretch comes back when nothing follows); tests that read it with a continuation that answers now check
+it is gone, and one new test per area reads the result with a quiet continuation. Engine prompt pins re-recorded.
