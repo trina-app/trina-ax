@@ -23,6 +23,9 @@
   - The sign-in lookup uses the address with its marks: the resource it names goes to the sign-in server and the
     browser, which never see the key part. An HTTP API's calls (the base's query copied in) get the key parts back.
   - Templates and requests still refuse a key in the address (each person adds their own).
-- **Rollback:** migration 369 raises the schema reader level to 10, so an older build refuses to start on this database
-  (restore the backup made before the update) instead of calling marked addresses.
+- **Rollback (no reader level, as migration 338 / store.ts secretHere):** the sealed value names the marked address it
+  belongs to (`boundUrl`), and the keys are used only while the saved address is exactly that. An older build still
+  opens the database: it calls a marked address and that connection fails (nothing leaks), and an address it edits to
+  another host or path never gets the key when the new build runs again. A call built on the address (an HTTP API's)
+  gets only the base address's own marks filled, and api_request refuses the mark in a path or query the AI wrote.
 - **Version impact:** patch (a security fix; one migration, one optional card field).

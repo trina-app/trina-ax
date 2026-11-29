@@ -28,7 +28,7 @@ import { rebindAccount, sharedBind } from './tool-allow'
 import { say, type Reason, type TextKey } from './text'
 import { NOTIFICATION_RETENTION_MS, notifyConnectionReconnect, notifyTemplateLeft, notifyTemplateReconnect } from '../../notifications/service'
 import { refreshGoogleApp } from '../google-apps/tokens'
-import { fillAddressKeys, officialService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
+import { ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, officialService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
 import { CLAIM_MS, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from '../google-drive/app-return'
 import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, revokeGitHubToken } from '../github/app'
 import { MICROSOFT_SCOPE, microsoftAppOf, microsoftAppView, microsoftAuthorizeUrl, microsoftTokenUrl } from '../microsoft/app'
@@ -350,7 +350,7 @@ export class Integrations {
       const sealed = this.sealFor(row, { type: 'key', key: input.secret } satisfies KeySecret, L)
       row.secret_enc = sealed.enc; row.key_version = sealed.keyVersion; row.last_error = null
     }
-    if (split.keys) { const sealed = this.sealAddress(row, split.keys, L); row.url_secret_enc = sealed.enc; row.url_key_version = sealed.keyVersion }
+    if (split.keys) { const sealed = this.sealAddress(row, split.keys, split.url, L); row.url_secret_enc = sealed.enc; row.url_key_version = sealed.keyVersion }
     let replaced: string[] = []
     this.db.transaction(() => {
       // every check passed: a waiting one may go to make room for this one, in the write's transaction (a write that
@@ -401,7 +401,7 @@ export class Integrations {
     const newSplit = patch.url !== undefined && normUrl(patch.url) !== row.url ? this.splitAddress(normUrl(patch.url), L) : null
     if (newSplit && newSplit.url !== row.url) {
       next.url = newSplit.url
-      if (newSplit.keys) { const sealed = this.sealAddress(row, newSplit.keys, L); next.url_secret_enc = sealed.enc; next.url_key_version = sealed.keyVersion }
+      if (newSplit.keys) { const sealed = this.sealAddress(row, newSplit.keys, newSplit.url, L); next.url_secret_enc = sealed.enc; next.url_key_version = sealed.keyVersion }
       else { next.url_secret_enc = null; next.url_key_version = 1 }
       if (obviouslyPrivate(next.url)) fieldError(L, 'url', 'private_address')
       changed.push('url')
@@ -909,13 +909,19 @@ export class Integrations {
     if (s === 'host' || s === 'fragment') return fieldError(L, 'url', 'addressKeyHost')
     return s ? { url: s.url, keys: s.keys } : { url, keys: null }
   }
-  private sealAddress(row: Pick<Row, 'id' | 'scope' | 'owner_user_id'>, keys: string[], L: Locale) {
-    try { return this.box.seal(addressAad(row), { keys }) } catch { return fail('unavailable', say('key_unsafe', L)) }
+  /** `boundUrl`: the marked address the keys belong to (as store.ts secretHere binds an own app's secret): an address
+   * changed by anything that does not seal again (an older build) never gets them */
+  private sealAddress(row: Pick<Row, 'id' | 'scope' | 'owner_user_id'>, keys: string[], boundUrl: string, L: Locale) {
+    try { return this.box.seal(addressAad(row), { keys, boundUrl }) } catch { return fail('unavailable', say('key_unsafe', L)) }
   }
-  /** The key parts of a connection's address, or [] (none, or unreadable: the marks stay and the service refuses) */
+  /** The key parts of a connection's address, or [] (none, unreadable, or sealed for another address: the marks stay
+   * and the service refuses) */
   private addressKeys(row: Row): string[] {
     if (!row.url_secret_enc) return []
-    try { return this.box.open<{ keys: string[] }>(addressAad(row), row.url_secret_enc, row.url_key_version ?? 1).keys ?? [] } catch { return [] }
+    try {
+      const v = this.box.open<{ keys: string[]; boundUrl?: string }>(addressAad(row), row.url_secret_enc, row.url_key_version ?? 1)
+      return v.boundUrl === row.url ? v.keys ?? [] : []
+    } catch { return [] }
   }
   /** The address a request goes to: the saved one with its sealed key parts put back, in memory only, on the way out.
    * `url`: the saved address, or one made from it (an HTTP API's base and a path). */
@@ -923,10 +929,28 @@ export class Integrations {
     if (!row.url_secret_enc) return url
     const keys = this.addressKeys(row)
     if (!keys.length) return url
-    // the marks of an address made from this one (an HTTP API's call keeps the base's query): only on its own site
-    let origin: string
-    try { origin = new URL(row.url).origin } catch { return url }
-    return url === origin || url.startsWith(`${origin}/`) || url.startsWith(`${origin}?`) ? fillAddressKeys(url, keys) : url
+    if (url === row.url) return fillAddressKeys(row.url, keys)
+    // a call built on it (tools.ts buildUrl: the base's path, then the call's, then the base's query and the call's):
+    // only the base's own marks, its path ones in its path and its query ones in the parameters it named
+    let base: URL
+    try { base = new URL(row.url) } catch { return url }
+    const M = ADDRESS_KEY_MARK_ENCODED
+    const basePath = base.origin + base.pathname
+    if (!url.startsWith(basePath)) return url
+    const pathMarks = base.pathname.split(M).length - 1
+    const queryKeys = keys.slice(pathMarks)
+    let out = fillAddressKeys(basePath, keys.slice(0, pathMarks)) + url.slice(basePath.length)
+    const names = base.search.slice(1).split('&').filter((p) => p.endsWith(`=${M}`)).map((p) => p.slice(0, -(M.length + 1)))
+    const q = out.indexOf('?')
+    if (q < 0 || !names.length) return out
+    const used = new Set<number>()
+    out = out.slice(0, q + 1) + out.slice(q + 1).split('&').map((pair) => {
+      const n = names.indexOf(pair.slice(0, pair.indexOf('=')))
+      if (n < 0 || used.has(n) || !pair.endsWith(`=${M}`) || queryKeys[n] === undefined) return pair
+      used.add(n)
+      return pair.slice(0, -M.length) + queryKeys[n]
+    }).join('&')
+    return out
   }
   /** Addresses saved before keys in them were sealed (migration 369): split and sealed once, by id in the log only */
   sealSavedAddressKeys(): number {
@@ -935,7 +959,7 @@ export class Integrations {
       const s = splitAddressKeys(row.url)
       if (!s || typeof s !== 'object') continue
       try {
-        const sealed = this.box.seal(addressAad(row), { keys: s.keys })
+        const sealed = this.box.seal(addressAad(row), { keys: s.keys, boundUrl: s.url })
         // only the row as it was read (its version and address), and a new version: a change meanwhile wins
         const done = this.db.query('UPDATE integrations SET url = ?, url_secret_enc = ?, url_key_version = ?, version = version + 1 WHERE id = ? AND version = ? AND url = ? AND url_secret_enc IS NULL').run(s.url, sealed.enc, sealed.keyVersion, row.id, row.version, row.url)
         if (done.changes) n++

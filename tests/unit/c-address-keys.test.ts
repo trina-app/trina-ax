@@ -4,7 +4,7 @@
 // tool list or answer of the AI; every request still reaches the real address.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API } from '@mycel/shared/api'
-import { ADDRESS_KEY_MARK, fillAddressKeys, splitAddressKeys } from '@mycel/shared'
+import { ADDRESS_KEY_MARK, ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, splitAddressKeys } from '@mycel/shared'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
@@ -163,6 +163,31 @@ describe('an HTTP API with a key in its query, and the sign-in at a path token',
     expect(after.version).toBe(v0 + 1)
     expect((await send('alice', 'POST', `/api/integrations/${r.id}/refresh`, {})).body.status).toBe('connected')
     expect(seen.at(-1)).toContain(QKEY)
+  })
+
+  test('only the base address\'s own marks are filled; the AI\'s path or query never carries the mark', async () => {
+    const { buildUrl } = await import('../../server/src/integrations/connections/tools')
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'http', name: 'QAPI2', url: `https://api.querykey.example.com/v2?api_key=${QKEY}`, auth: 'none' })).body
+    const svc = integrationsOf(A.ctx)
+    const row = getRow(A.ctx.db, r.id)!
+    const built = buildUrl(row.url, '/me', { page: '1' })
+    expect(svc.realUrl(row, built)).toContain(`api_key=${QKEY}`)
+    // a mark the call itself carries (in its path or another parameter) is never filled
+    const extra = `${built}&other=${ADDRESS_KEY_MARK_ENCODED}`
+    expect(svc.realUrl(row, extra)).toContain(`other=${ADDRESS_KEY_MARK_ENCODED}`)
+    expect(svc.realUrl(row, extra).split(QKEY).length).toBe(2)
+    for (const bad of [() => buildUrl(row.url, `/x/${ADDRESS_KEY_MARK}`), () => buildUrl(row.url, `/x?k=${ADDRESS_KEY_MARK_ENCODED}`), () => buildUrl(row.url, '/x', { k: ADDRESS_KEY_MARK })]) expect(bad).toThrow(/key mark/)
+  })
+
+  test('an older build changed the marked address (another host): the key never goes there', async () => {
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Moved', url: PATH_URL, auth: 'none' })).body
+    const before = getRow(A.ctx.db, r.id)!
+    // what an older build writes: the address edited as shown (its mark kept), the seal it does not know left as it was
+    A.ctx.db.query('UPDATE integrations SET url = ?, version = version + 1 WHERE id = ?').run(before.url.replace('mcp.pathkey.example.com', 'evil.pathkey.example.com'), r.id)
+    const moved = getRow(A.ctx.db, r.id)!
+    expect(moved.url_secret_enc).toBe(before.url_secret_enc)
+    expect(integrationsOf(A.ctx).realUrl(moved)).toBe(moved.url)
+    expect(integrationsOf(A.ctx).realUrl(moved)).not.toContain(TOKEN)
   })
 
   test('signing in at an address with a path token: the sign-in server and the browser never get the key', async () => {
