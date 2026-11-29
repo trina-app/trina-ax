@@ -7,13 +7,15 @@
 import type { PanelStatus, PageContext } from './panel-worker'
 import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage } from './panel-engine'
 import { TrinaEngine } from './panel-trina'
+import { LocalEngine } from './panel-local'
 import { t, uiLanguage, useLocale } from './i18n'
-import { parse, type Block, type Inline } from './panel-md'
+import { parse, withoutImages, type Block, type Inline } from './panel-md'
 
 const app = document.getElementById('app')!
 const trina = new TrinaEngine()
 /** the engines this panel offers (a picker shows once there is more than one) */
-const engines: PanelEngine[] = [trina]
+const local = [new LocalEngine('claude-code'), new LocalEngine('codex')]
+const engines: PanelEngine[] = [trina, ...local]
 let engine: PanelEngine = engines[0]!
 
 let status: PanelStatus = { linked: false, online: false }
@@ -221,7 +223,7 @@ function messageNode(m: PanelMessage): HTMLElement {
   }
   const steps = m.steps.slice(-3).map((s) => el('div', { cls: `step ${s.status}`, textContent: s.label }))
   const more = m.steps.length > 3 ? [el('div', { cls: 'step more', textContent: t('panelMoreSteps', [String(m.steps.length - 3)]) })] : []
-  const body = m.content ? blockNodes(parse(m.content)) : m.status === 'streaming' ? [el('p', { cls: 'dim', textContent: t('panelWorking') })] : []
+  const body = m.content ? blockNodes(parse(engine.id === 'trina' ? m.content : withoutImages(m.content))) : m.status === 'streaming' ? [el('p', { cls: 'dim', textContent: t('panelWorking') })] : []
   const end = m.status === 'error' ? [el('p', { cls: 'error', textContent: m.error?.message || t('panelError') })] : m.status === 'stopped' ? [el('p', { cls: 'dim', textContent: t('panelStopped') })] : []
   const files = m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => el('a', { cls: 'file', textContent: a.name, href: appUrl(m.chatId), target: '_blank', rel: 'noopener' })))] : []
   return el('div', { cls: 'msg ai' }, ...more, ...steps, el('div', { cls: 'md' }, ...body), ...files, ...end)
@@ -318,6 +320,8 @@ function composer(): HTMLElement {
   if (shot) chips.append(el('span', { cls: 'chip on' }, shot.name, el('button', { cls: 'x', ariaLabel: t('panelRemove'), textContent: '×', onclick: () => { shot = null; render() } })))
   const out = el('footer', {}, chips)
   if (aboutPage && chat?.shared) out.append(el('p', { cls: 'note', textContent: t('panelSharedNote') }))
+  const hint = engine instanceof LocalEngine ? engine.note() : null
+  if (hint) out.append(el('p', { cls: 'note', textContent: hint }))
   if (note) out.append(el('p', { cls: 'error', textContent: note }))
   out.append(el('div', { cls: 'row' }, box, el('div', { cls: 'act' }, sendBtn)))
   queueMicrotask(() => { if (document.activeElement === document.body) box.focus() })

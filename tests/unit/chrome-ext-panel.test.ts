@@ -56,6 +56,26 @@ describe('panel Markdown', () => {
   })
 })
 
+describe('a local engine answer', () => {
+  test('no image, http(s) links only', async () => {
+    const { parse, inline, withoutImages } = await import('../../chrome-extension/src/panel-md')
+    const md = 'see ![chart](https://evil.example/p.png?x=1) and ![](javascript:alert(1)) and [ok](https://a.example/) [bad](javascript:alert(1))'
+    const out = withoutImages(md)
+    expect(out).not.toContain('![')
+    expect(out).not.toContain('evil.example')
+    expect(out).toContain('chart')
+    const links = (parse(out)[0] as { c: { t: string; href?: string }[] }).c.filter((n) => n.t === 'link').map((n) => n.href)
+    expect(links).toEqual(['https://a.example/'])
+    expect(inline(out).some((n) => (n as { t: string }).t === 'img')).toBe(false)
+  })
+  test('the panel lists Trina, Claude Code and Codex and shows the engine hint', async () => {
+    const src = await Bun.file('chrome-extension/src/panel.ts').text()
+    expect(src).toContain("new LocalEngine('claude-code')")
+    expect(src).toContain("new LocalEngine('codex')")
+    expect(src).toContain('engine.note()')
+  })
+})
+
 describe('this page', () => {
   test('the address goes without its query and fragment; the page file says it is material', async () => {
     const { plainAddress } = await import('../../chrome-extension/src/panel-worker')

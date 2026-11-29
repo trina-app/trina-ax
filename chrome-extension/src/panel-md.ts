@@ -69,6 +69,13 @@ export function inline(src: string): Inline[] {
   return out
 }
 
+/** A local engine's answer (the person's own Claude Code or Codex) can carry anything a page or a tool printed: no image
+ * is ever shown for it, `![alt](url)` becomes its alt text (an image address would be a request to any server). Links
+ * stay http(s) only (safeHref). */
+export function withoutImages(md: string): string {
+  return md.replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, (_m, alt: string) => alt)
+}
+
 export function parse(md: string): Block[] {
   const lines = md.replace(/\r\n?/g, '\n').split('\n')
   const out: Block[] = []
