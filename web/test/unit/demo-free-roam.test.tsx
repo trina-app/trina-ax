@@ -611,6 +611,18 @@ describe('what a free-roam visitor is not offered', () => {
     }
   })
 
+  test('a member\'s menu says Edit or Suggest edit as the server says (QA TC-9551: a team skill manager on a group skill)', async () => {
+    asFreeRoam(false)
+    for (const [mayChange, label] of [[true, 'Edit'], [false, 'Suggest edit']] as const) {
+      const items = [{ path: 'groups/brand/skills/proposal/SKILL.md', name: 'proposal', description: 'Proposals', group: { id: 'g1', name: 'Brand' }, mayChange }]
+      const m = await mount(<MemoryRouter><AvailableSkillsList items={items} /></MemoryRouter>)
+      try {
+        await m.click('skill-more')
+        expect(m.get('skill-edit-open').textContent?.trim()).toBe(label)
+      } finally { await m.unmount() }
+    }
+  })
+
   test('no sign-out in the account menu (QA TC-5623); a normal server keeps it', async () => {
     for (const on of [false, true]) {
       asFreeRoam(on)
