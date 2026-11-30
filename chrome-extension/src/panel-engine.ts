@@ -30,11 +30,11 @@ export interface PanelChat {
 /** a card the AI waits on; the screen shows ask_user and browser_site, anything else opens the engine's own app */
 export type PanelCard =
   | { kind: 'ask_user'; requestId: string; turnId: string; question: string; options?: { label: string; value: string }[]; multiple?: boolean; allowText?: boolean }
-  | { kind: 'browser_site'; requestId: string; turnId: string; host: string; site?: string; profile?: string; noAlways?: true; allSites?: true }
+  | { kind: 'browser_site'; requestId: string; turnId: string; host: string; site?: string; profile?: string; noAlways?: true; allSites?: true; allProfiles?: true }
   | { kind: string; requestId: string; turnId: string }
 export type PanelCardAnswer =
   | { kind: 'ask_user'; answer: string | string[] | null }
-  | { kind: 'browser_site'; decision: 'once' | 'always' | 'all' | 'deny' }
+  | { kind: 'browser_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'deny' }
 
 /** What an engine tells the screen, for any of its chats (the screen keeps only the open chat's). */
 export type PanelEvent =

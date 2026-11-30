@@ -13,9 +13,23 @@ import type { LinkRow } from './store'
 /** The team lets a person allow every site in a profile (and offer it on a card). */
 export const teamAllowsProfileAll = (db: Database): boolean => teamAllowsAlways(db) && teamAllowsWebAll(db)
 
-/** The profile's "all sites" holds now (its row, the team's switches); `chatId`: the chat of the call, if any. */
-export function linkAllowsAll(db: Database, l: Pick<LinkRow, 'all_sites' | 'only_listed'>, chatId?: string | null): boolean {
-  if (l.all_sites !== 1 || l.only_listed === 1 || !teamAllowsProfileAll(db)) return false
+/** "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's own row
+ * (user_chrome_all_profiles), on for every profile of theirs, linked now or later, unless one is limited to its list. */
+export function allProfilesOn(db: Database, userId: string): boolean {
+  return !!db.query('SELECT 1 FROM user_chrome_all_profiles WHERE user_id = ?').get(userId)
+}
+
+/** Turn it on or off for this person. true: it changed. Audited by the caller (one action per surface). */
+export function setAllProfiles(db: Database, userId: string, on: boolean, via: 'settings' | 'card' | 'address_card' | 'mcp-ask' | 'panel'): boolean {
+  if (on) return db.query('INSERT OR IGNORE INTO user_chrome_all_profiles (user_id, via, created_at) VALUES (?, ?, ?)').run(userId, via, new Date().toISOString()).changes > 0
+  return db.query('DELETE FROM user_chrome_all_profiles WHERE user_id = ?').run(userId).changes > 0
+}
+
+/** The profile's "all sites" holds now (its row or the person's "any profile" row, the team's switches); `chatId`: the
+ * chat of the call, if any. A profile limited to its own list never (that is how one profile is narrowed). */
+export function linkAllowsAll(db: Database, l: Pick<LinkRow, 'all_sites' | 'only_listed' | 'user_id'>, chatId?: string | null): boolean {
+  if (l.only_listed === 1 || !teamAllowsProfileAll(db)) return false
+  if (l.all_sites !== 1 && !allProfilesOn(db, l.user_id)) return false
   return !(chatId && confidentialChat(db, chatId))
 }
 

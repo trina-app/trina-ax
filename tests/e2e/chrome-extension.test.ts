@@ -1,7 +1,8 @@
 // End to end: the real server (scripted engine) and the unpacked extension in two Chromium profiles of one person
 // (docs/decisions/20261128-trina-in-chrome.md). One answer switches profiles per call (`profile`), types and clicks on
 // a local test page in each, each run gets its own window there, "Allow all sites in this profile" stops the site
-// cards there, Stop in the popup ends the run, and Disconnect in Settings ends that profile's link only.
+// cards there, "모든 프로필에 적용" stops them in every profile (one linked later too), Stop in the popup ends the run, and
+// Disconnect in Settings ends that profile's link only.
 // Run: bun chrome-extension/build.ts && bun test ./tests/e2e/chrome-extension.test.ts (needs Playwright's Chromium:
 // `bunx playwright install chromium` in tests/).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
@@ -29,13 +30,16 @@ let PORT_OF_SITE = 0
 const PAGE = (who: string) => `<!doctype html><title>Shop ${who}</title><h1>Hello ${who}</h1>
 <label>Name <input id=name></label><button id=go onclick="document.getElementById('out').textContent='ordered by '+document.getElementById('name').value">Order</button>
 <p id=out>not yet</p><a id=away href="http://news.example:${PORT_OF_SITE}/news">News</a>
-<a id=blog href="http://blog.example:${PORT_OF_SITE}/blog">Blog</a> <a id=mall href="http://mall.example:${PORT_OF_SITE}/mall">Mall</a>`
+<a id=blog href="http://blog.example:${PORT_OF_SITE}/blog">Blog</a> <a id=mall href="http://mall.example:${PORT_OF_SITE}/mall">Mall</a>
+<a id=docs href="http://docs.example:${PORT_OF_SITE}/docs">Docs</a> <a id=wiki href="http://wiki.example:${PORT_OF_SITE}/wiki">Wiki</a>`
 
 let h: Harness
 let win: TestSocket
 let site: ReturnType<typeof Bun.serve>
 const profiles: { name: string; ctx: BrowserContext; id: string; linkId: string; dir: string }[] = []
 const SITE = 'shop.example'
+/** the test page's refs as read_page and find give them (the page's outline, in document order) */
+const REF = { name: 'ref_4', order: 'ref_5', News: 'ref_7', Blog: 'ref_8', Mall: 'ref_9', Docs: 'ref_10', Wiki: 'ref_11' } as const
 
 async function openProfile(name: string, ip: string, port: number) {
   h.ctx.db.query('DELETE FROM login_attempts').run()
@@ -46,7 +50,7 @@ async function openProfile(name: string, ip: string, port: number) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-e2e-'))
   const ctx = await chromium.launchPersistentContext(dir, {
     channel: 'chromium', headless: true,
-    args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, `--host-resolver-rules=MAP ${SITE} ${ip},MAP news.example ${ip},MAP blog.example ${ip},MAP mall.example ${ip}`],
+    args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, `--host-resolver-rules=MAP ${SITE} ${ip},MAP news.example ${ip},MAP blog.example ${ip},MAP mall.example ${ip},MAP docs.example ${ip},MAP wiki.example ${ip}`],
   })
   let [sw] = ctx.serviceWorkers()
   if (!sw) sw = await ctx.waitForEvent('serviceworker')
@@ -93,6 +97,8 @@ beforeAll(async () => {
   // (a LAN address: the office grant only; neither is a site of either profile)
   h.rt().grantSite('alice', 'blog.example')
   h.rt().grantSite('alice', 'mall.example')
+  h.rt().grantSite('alice', 'docs.example')
+  h.rt().grantSite('alice', 'wiki.example')
   for (const p of profiles) h.ctx.db.query('INSERT OR IGNORE INTO chrome_link_sites (link_id, site, created_at) VALUES (?, ?, ?)').run(p.linkId, SITE, new Date().toISOString())
 })
 afterAll(async () => {
@@ -109,9 +115,9 @@ test('one answer works in two profiles back to back: each gets its own window, t
     { tool: 'find', args: { query: 'Name' } },
     { tool: 'navigate', args: { url: url('personal'), profile: 'Personal' } },
     { tool: 'read_page', args: { filter: 'interactive' } },
-    { tool: 'computer', args: { action: 'left_click', ref: 'ref_1' } },
+    { tool: 'computer', args: { action: 'left_click', ref: REF.name } },
     { tool: 'computer', args: { action: 'type', text: 'Mina' } },
-    { tool: 'computer', args: { action: 'left_click', ref: 'ref_2' } },
+    { tool: 'computer', args: { action: 'left_click', ref: REF.order } },
     { tool: 'get_page_text', args: {} },
     { tool: 'get_page_text', args: { profile: 'Work mail' } },
   )
@@ -132,7 +138,7 @@ test('one answer works in two profiles back to back: each gets its own window, t
 test('a site the profile does not allow yet (a link the AI followed): the card names the profile; Always keeps it there only', async () => {
   const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
   const start = `http://${SITE}:${site.port}/start`
-  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: `${start}\n${lines({ tool: 'navigate', args: { url: start, profile: 'Work mail' } }, { tool: 'find', args: { query: 'News' } }, { tool: 'computer', args: { action: 'left_click', ref: 'ref_1' } }, { tool: 'get_page_text', args: {} })}`, clientMessageId: cm(), attachmentIds: [] } })
+  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: `${start}\n${lines({ tool: 'navigate', args: { url: start, profile: 'Work mail' } }, { tool: 'find', args: { query: 'News' } }, { tool: 'computer', args: { action: 'left_click', ref: REF.News } }, { tool: 'get_page_text', args: {} })}`, clientMessageId: cm(), attachmentIds: [] } })
   const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 60_000)
   const req = card.data.request as { requestId: string; chrome?: boolean; profile?: string }
   expect(req).toMatchObject({ chrome: true, profile: 'Work mail' })
@@ -156,7 +162,7 @@ test('Stop in the popup ends that run; Disconnect ends only that profile', async
   await stop.waitFor({ timeout: 30_000 })
   await stop.click()
   const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 60_000)
-  expect(done.data.message.content).toContain('stopped')
+  expect(done.data.message.content).toMatch(/stopped|pressed Stop/)
   await h.api('alice').call(API.chromeUnlink, { params: { id: pers.linkId } })
   for (let i = 0; i < 100; i++) {
     const l = await h.api('alice').call(API.chromeLinks, {})
@@ -206,7 +212,7 @@ test('a desktop-app turn, nothing toggled: an unnamed call lands in the linked C
 // (the only profile still linked).
 test('"Allow all sites in this profile" on the card: the link opens; then another new site gets no card at all', async () => {
   const start = `http://${SITE}:${site.port}/start`
-  const follow = (link: string) => `${start}\n${lines({ tool: 'navigate', args: { url: start, profile: 'Work mail' } }, { tool: 'find', args: { query: link } }, { tool: 'computer', args: { action: 'left_click', ref: 'ref_1' } }, { tool: 'get_page_text', args: {} })}`
+  const follow = (link: keyof typeof REF) => `${start}\n${lines({ tool: 'navigate', args: { url: start, profile: 'Work mail' } }, { tool: 'find', args: { query: link } }, { tool: 'computer', args: { action: 'left_click', ref: REF[link] } }, { tool: 'get_page_text', args: {} })}`
   const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
   const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: follow('Blog'), clientMessageId: cm(), attachmentIds: [] } })
   const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 60_000)
@@ -232,4 +238,37 @@ test('"Allow all sites in this profile" on the card: the link opens; then anothe
   const r3 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: `https://myaccount.google.com/\n${lines({ tool: 'navigate', args: { url: 'https://myaccount.google.com/', profile: 'Work mail' } })}`, clientMessageId: cm(), attachmentIds: [] } })
   const d3 = await win.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 60_000)
   expect(d3.data.message.content).toContain('account-security or password page')
+})
+
+// docs/decisions/20261130-browser-all-profiles.md (the owner: "모든 프로필 모두 허용도 있는 거지? 어사이드처럼?"). Runs after
+// the test above: "Work mail" is the only profile linked; a second one is linked after the choice.
+test('"모든 프로필에 적용" on the card: every profile, and a new site in a profile linked later opens with no card', async () => {
+  const start = `http://${SITE}:${site.port}/start`
+  const follow = (profile: string, link: keyof typeof REF) => `${start}\n${lines({ tool: 'navigate', args: { url: start, profile } }, { tool: 'find', args: { query: link } }, { tool: 'computer', args: { action: 'left_click', ref: REF[link] } }, { tool: 'get_page_text', args: {} })}`
+  // "Work mail" asks per site again (the test above turned its own "all sites" on)
+  await h.api('alice').call(API.chromeUpdateLink, { params: { id: profiles[0]!.linkId }, body: { allSites: false } })
+  const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: follow('Work mail', 'Docs'), clientMessageId: cm(), attachmentIds: [] } })
+  const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 60_000)
+  const req = card.data.request as { requestId: string; allSites?: boolean }
+  expect(req.allSites).toBe(true)
+  await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all_profiles' } })
+  await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 60_000)
+  expect((await h.api('alice').call(API.chromeLinks, {})).allProfiles).toEqual({ on: true, offered: true })
+
+  // a second profile, linked after the choice, with nothing allowed in it: a new site there opens with no card
+  await openProfile('Home', lanIp(), site.port!)
+  await online(2)
+  const home = profiles.at(-1)!
+  const chat2 = (await h.api('alice').call(API.createChat, { body: {} })).id
+  const r2 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: follow('Home', 'Wiki'), clientMessageId: cm(), attachmentIds: [] } })
+  const done = await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 90_000)
+  if (process.env.E2E_DEBUG) console.log(done.data.message.content)
+  expect(win.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r2.turnId)).toBe(false)
+  expect(done.data.message.content).not.toContain('which the user has not allowed')
+  expect(done.data.message.content).toMatch(/Hello wiki|wiki\.example:\d+\/wiki answered from an office-network address/)
+  // it ran in that profile
+  const steps = done.data.message.steps as { tool: string; label: string }[]
+  expect(steps.find((x) => x.tool === 'navigate')!.label).toContain("profile 'Home'")
+  expect(home.linkId).not.toBe(profiles[0]!.linkId)
 })

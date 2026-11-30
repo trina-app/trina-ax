@@ -160,6 +160,29 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(off).toContain('data-testid="chrome-link-all-off"')
     expect(view({ links: [link()] })).not.toContain('data-testid="chrome-link-all-off"')
   })
+  test('"Don\'t ask for sites in any profile": one switch above the profiles; on, each profile is all sites or only listed (no "ask"), and "all" only lifts the limit', () => {
+    const off = view({ links: [link()], allProfiles: { on: false, offered: true } })
+    expect(off).toContain('data-testid="chrome-all-profiles-switch"')
+    expect(off).toContain(translate('en', 'settings.chrome.allProfilesOff'))
+    expect(/<option value="ask" selected=""/.test(off)).toBe(true)
+    const on = view({ links: [link({ allSitesOffered: true }), link({ id: 'l2', onlyListed: true, allSitesOffered: true })], allProfiles: { on: true, offered: true } })
+    expect(on).toContain(translate('en', 'settings.chrome.allProfilesOn').split('"')[0]!)
+    expect(on).not.toContain('<option value="ask"')
+    expect(on.match(/<option value="all" selected=""/g)?.length).toBe(1)
+    expect(on.match(/<option value="listed" selected=""/g)?.length).toBe(1)
+    expect(on).toContain('Follows &quot;Don&#x27;t ask for sites in any profile&quot; above.')
+    expect(siteModeOf({ onlyListed: false, allSites: false, allSitesOffered: true }, true)).toBe('all')
+    expect(siteModeOf({ onlyListed: true, allSites: false, allSitesOffered: true }, true)).toBe('listed')
+    expect(siteModePatch('all', true)).toEqual({ onlyListed: false })
+    // the team does not allow it: no switch while off; while on, it stays so it can be turned off
+    expect(view({ links: [link()], allProfiles: { on: false, offered: false } })).not.toContain('chrome-all-profiles-switch')
+    const teamOff = view({ links: [link()], allProfiles: { on: true, offered: false } })
+    expect(teamOff).toContain('chrome-all-profiles-switch')
+    expect(teamOff).toContain('data-testid="chrome-all-profiles-off"')
+    // no link yet, or an older server: no switch
+    expect(view({ links: [], allProfiles: { on: false, offered: true } })).not.toContain('chrome-all-profiles-switch')
+    expect(view({ links: [link()] })).not.toContain('chrome-all-profiles-switch')
+  })
   test('the mode maps to one PATCH the server keeps apart', () => {
     expect(siteModePatch('ask')).toEqual({ allSites: false, onlyListed: false })
     expect(siteModePatch('all')).toEqual({ allSites: true })
@@ -396,20 +419,36 @@ describe('the site card for Chrome', () => {
   })
   test('"Allow all sites in this profile" only where the server offers it, before the no; its answer is `all`', async () => {
     expect(card(site())).not.toContain('data-testid="site-card-all"')
-    const html = card(site({ allSites: true, profile: 'Work' }))
+    const html = card(site({ allSites: true, allProfiles: true, profile: 'Work' }))
     expect(html).toContain(tr('ask.chromeAllSites'))
     // the no stays last
     const buttons = html.match(/<button[^>]*>/g) ?? []
-    expect(buttons.length).toBe(4)
+    // four buttons, then "모든 프로필에 적용" as a link under them (docs/decisions/20261130-browser-all-profiles.md)
+    expect(buttons.length).toBe(5)
     expect(buttons[2]).toContain('site-card-all')
+    expect(buttons[4]).toContain('site-card-all-profiles')
+    expect(html).toContain(tr('ask.chromeAllProfiles'))
     installDom()
     const answers: unknown[] = []
-    const m = await mount(<AskCard req={{ request: site({ allSites: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
+    const m = await mount(<AskCard req={{ request: site({ allSites: true, allProfiles: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
     try {
       await m.click('site-card-all')
       expect(answers).toEqual([{ kind: 'browser_site', decision: 'all' }])
     } finally {
       await m.unmount()
+      removeDom()
+    }
+    expect(card(site())).not.toContain('site-card-all-profiles')
+    // an older server (allSites, no allProfiles): no link, so the answer it would refuse is never sent
+    expect(card(site({ allSites: true }))).not.toContain('site-card-all-profiles')
+    installDom()
+    const every: unknown[] = []
+    const m2 = await mount(<AskCard req={{ request: site({ allSites: true, allProfiles: true }) }} onAnswer={async (_id, body) => void every.push(body)} />)
+    try {
+      await m2.click('site-card-all-profiles')
+      expect(every).toEqual([{ kind: 'browser_site', decision: 'all_profiles' }])
+    } finally {
+      await m2.unmount()
       removeDom()
     }
   })

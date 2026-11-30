@@ -20,8 +20,9 @@ export const ASKS_OPEN_MAX = 5
 export const ASKS_HOUR_MAX = 30
 
 export type AskKind = 'site' | 'address' | 'office'
-/** all: "Allow all sites in this profile" (only where the ask offers it, `allSites`; else it counts as once) */
-export type AskDecision = 'once' | 'always' | 'all' | 'no'
+/** all: "Allow all sites in this profile"; all_profiles: the same for every profile of the person (only where the ask
+ * offers it, `allSites`; else either counts as once) */
+export type AskDecision = 'once' | 'always' | 'all' | 'all_profiles' | 'no'
 
 export interface BrowserAsk {
   id: string
@@ -115,7 +116,7 @@ export class BrowserAsks {
   decide(id: string, userId: string, d: AskDecision, keep: (a: BrowserAsk) => void): BrowserAsk | null {
     const a = this.view(id, userId)
     if (!a) return null
-    if (d === 'all' && !a.allSites) d = 'once'
+    if ((d === 'all' || d === 'all_profiles') && !a.allSites) d = 'once'
     a.decision = d
     if (d !== 'no') { keep(a); this.made = this.made.filter((m) => m.id !== id) }
     if (d === 'once' || (d === 'always' && !a.site)) this.allowOnce(a.grantId, onceKey(a.linkId, a.kind, a.host, a.url))

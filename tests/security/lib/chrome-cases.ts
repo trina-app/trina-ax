@@ -4,6 +4,8 @@ import type { Spec } from './cases'
 const challenge = 'C'.repeat(43)
 export const CHROME_SPECS: Record<string, Spec> = {
   chromeLinks: { build: (c) => c.get('/api/chrome/links'), scope: 'self' },
+  // "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): only the caller's own row
+  chromeSetAllProfiles: { build: (c) => c.put('/api/chrome/all-profiles', { on: false }), scope: 'self' },
   // a link that is not the caller's (or none): the same 404 for everyone
   chromeUnlink: { build: (c) => c.del('/api/chrome/links/no-such-link'), scope: 'nobody' },
   chromeUpdateLink: { build: (c) => c.patch('/api/chrome/links/no-such-link', { label: 'x' }), scope: 'nobody' },
