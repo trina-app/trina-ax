@@ -164,6 +164,7 @@ import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
 import { shareJudgeOf, shareJudgeSystemPrompt, type ShareJudgeScope } from '../skills/share-judge'
+import { proposeFromChat } from '../skills/suggestions'
 import { fileRankOf, fileRankSystemPrompt, type FileRankScope } from '../onboarding/file-rank'
 import { shareMergeOf, shareMergeSystemPrompt, type ShareMergeScope } from '../skills/share-merge'
 import { backdateChat, DEMO_REPLAY_TOOL, demoReplayFor, runReplay } from '../demo/replay'
@@ -5860,6 +5861,19 @@ export class TurnExec {
     if (typeof target !== 'string') return null
     const fs_ = this.rt.files
     const me = this.livePrincipal()
+    // a change to an existing team or group skill by someone who does not approve them (a group member who may write
+    // the folder too): sent as their suggested edit, never saved (skills/suggestions.ts proposeFromChat)
+    if (tool === 'write' || tool === 'edit') {
+      let seen: string | null = null
+      try { seen = authorize(fs_.fx, fs_.rules(), me, target, 'read').rel } catch { seen = null }
+      const proposal = seen ? proposeFromChat(this.rt.ctx, me, seen, (now) => {
+        if (tool === 'write') return typeof a.content === 'string' ? a.content : null
+        if (typeof a.old_string !== 'string' || typeof a.new_string !== 'string' || !a.old_string) return null
+        const n = now.split(a.old_string).length - 1
+        return n === 0 || (n > 1 && a.replace_all !== true) ? null : editedText(now, a.old_string, a.new_string, a.replace_all === true)
+      }, this.spec.locale) : null
+      if (proposal) return proposal
+    }
     let r
     try { r = authorize(fs_.fx, fs_.rules(), me, target, 'write', { createDirs: true, mustExist: tool === 'edit' }) } catch { return null }
     const root = skillRootOf(r.rel)

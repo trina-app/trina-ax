@@ -3543,6 +3543,8 @@ export const ko = {
   "skillVersions.fileAdded": "추가됨",
   "skillVersions.fileRemoved": "삭제됨",
   "skillVersions.notText": "글이 아닌 파일이라 바뀐 내용을 보여 주지 않아요.",
+  "skillVersions.lineAdded": "추가",
+  "skillVersions.lineRemoved": "삭제",
   "skills.status.applied": "반영됨",
   "skills.editOf": "{name} 수정",
   "skills.editReason": "이유: {reason}",

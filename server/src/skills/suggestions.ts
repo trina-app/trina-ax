@@ -36,8 +36,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { SKILLS_DIR } from './guard'
 import { buildSkillList, descriptionOrder, usageScores } from '../chat/skill-list'
+import { HttpError } from '../http/errors'
 import { lineDiff } from './diff'
-import { asOneVersion, canChange, currentVersion, isText, readableInside, readableSkill, recordVersion, skillAtPath, skillNameOf, snapshot, versionOut, type SkillRef } from './versions'
+import { asOneVersion, skillOfFile, currentVersion, mayChangeSkill, skillHome, isText, readableInside, readableSkill, recordVersion, skillAtPath, skillNameOf, snapshot, versionOut, type SkillRef } from './versions'
 import { severalAuthors } from '../chat/shared'
 import { neutralizeTags, teamRuleFiles } from '../chat/prompt'
 
@@ -69,6 +70,8 @@ const staff = (p: Principal) => p.role === 'owner' || p.role === 'admin'
 /** May register or turn it down: a manager of its target folder; a skill folder from a member's computer only an owner
  * or admin (docs/DECISIONS.md "MC": what a member's own folder holds is untrusted until one of them read it). */
 function reviews(ctx: AppContext, p: Principal, r: Row, rules: RuleSet): boolean {
+  // an edit: who approves changes to that skill (versions.ts approvesSkill), never a group member by their folder write
+  if (isEdit(r)) { const s = r.edit_of ? skillAtPath(ctx, r.edit_of) : null; return s ? mayChangeSkill(ctx, p, s) : staff(p) }
   return managesSkillFolder(ctx, p, r.target_folder, rules) && (!isFolder(r) || staff(p))
 }
 /** A skill folder's name: lowercase words in any language joined by hyphens, at most 64 (shared isSkillName, as
@@ -560,7 +563,7 @@ function removeEmptyDirs(dir: string): void {
 // ---------------------------------------------------------------- edit suggestions (docs/decisions/20261130-team-skill-edit-suggestions.md)
 
 /** The folder that holds a skill (its SKILL.md folder's parent, or the one file's folder): its managers review edits. */
-export const skillHome = (s: SkillRef): string => { const at = s.dir ?? s.path; return at.slice(0, at.lastIndexOf('/')) }
+export { skillHome }
 /** Someone reviews edits to it: a team or group skills folder (a project's skills change only by who writes them). */
 const suggestable = (s: SkillRef) => { const home = skillHome(s); return isSkillFolder(home) || isGroupSkillFolder(home) }
 const fileOf = (s: SkillRef, inside: string) => (s.dir ? `${s.dir}/${inside}` : s.path)
@@ -578,7 +581,7 @@ export function editDraft(ctx: AppContext, userId: string, rel: string): SkillEd
   const p = person(ctx, userId)
   const s = readableSkill(ctx, p, rel)
   const { name, title } = skillNameOf(ctx, s)
-  return { path: s.path, name, title, version: currentVersion(ctx, s), files: textsNow(ctx, s, p), canChange: canChange(ctx, p, s), canSuggest: p.role !== 'guest' && suggestable(s) }
+  return { path: s.path, name, title, version: currentVersion(ctx, s), files: textsNow(ctx, s, p), canChange: mayChangeSkill(ctx, p, s), canSuggest: p.role !== 'guest' && suggestable(s) }
 }
 
 /** The files an edit changes: only text files the skill has (`add`: new ones too, a converted suggestion's), each
@@ -662,7 +665,13 @@ export function suggestEdit(ctx: AppContext, userId: string, b: { path: string; 
 }
 
 function tellEditReviewers(ctx: AppContext, row: Row, from: Principal, title: string): void {
-  for (const m of managersOf(ctx, row.target_folder)) {
+  const rules = RuleSet.load(ctx.db)
+  const def = teamDefaultLocale(ctx.db)
+  const people = (ctx.db.query("SELECT id, locale FROM users WHERE status = 'active' AND deleted_at IS NULL").all() as { id: string; locale: string }[]).filter((u) => {
+    const q = loadPrincipal(ctx.db, u.id)
+    return !!q && reviews(ctx, q, row, rules)
+  }).map((u) => ({ id: u.id, locale: Locale.safeParse(u.locale).success ? (u.locale as Locale) : def }))
+  for (const m of people) {
     if (m.id === from.id) { tellSkillsChanged(ctx, [from.id]); continue }
     notify(ctx, m.id, 'skill_suggested', st('editSuggested', m.locale, { who: from.name, name: title }), `/skills?review=${row.id}`, row.id)
   }
@@ -672,7 +681,7 @@ function tellEditReviewers(ctx: AppContext, row: Row, from: Principal, title: st
 export function saveEdit(ctx: AppContext, userId: string, b: { path: string; baseVersion: number | null; files: { path: string; text: string }[]; note: string }, locale: Locale) {
   const p = person(ctx, userId)
   const s = readableSkill(ctx, p, b.path)
-  if (!canChange(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
+  if (!mayChangeSkill(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
   const current = currentVersion(ctx, s)
   // someone saved it meanwhile: their change is not overwritten without a look
   if (b.baseVersion !== null && current !== null && b.baseVersion !== current) fail('conflict', st('editChanged', locale), { params: { reason: 'skill_changed', current } })
@@ -713,7 +722,7 @@ function writeEdit(ctx: AppContext, p: Principal, s: SkillRef, files: readonly {
 function approveEdit(ctx: AppContext, p: Principal, r: Row, locale: Locale): SkillSuggestion {
   const s = r.edit_of ? skillAtPath(ctx, r.edit_of) : null
   if (!s) return fail('conflict', st('editGone', locale))
-  if (!canChange(ctx, p, s)) fail('forbidden', st('notManager', locale))
+  if (!mayChangeSkill(ctx, p, s)) fail('forbidden', st('notManager', locale))
   const proposed = (ctx.db.query('SELECT path, data FROM skill_suggestion_files WHERE suggestion_id = ? ORDER BY path').all(r.id) as { path: string; data: Uint8Array }[])
     .map((f) => ({ path: f.path, text: Buffer.from(f.data).toString('utf8') }))
   const now = new Map(textsNow(ctx, s).map((f) => [f.path, f.text]))
@@ -753,7 +762,7 @@ export function suggestionAsEdit(ctx: AppContext, userId: string, id: string, b:
   const s = readableSkill(ctx, p, b.path)
   if (!suggestable(s)) fail('forbidden', st('editNotSuggestable', locale))
   // the reviewer manages that skill's folder too: the suggestion stays theirs to review
-  if (!managesSkillFolder(ctx, p, skillHome(s))) fail('forbidden', st('notManager', locale))
+  if (!mayChangeSkill(ctx, p, s)) fail('forbidden', st('notManager', locale))
   const suggester = loadPrincipal(ctx.db, r.suggester_id)
   if (!suggester) return fail('not_found')
   try { readableSkill(ctx, suggester, s.path) } catch { fail('forbidden', st('editSuggesterCannotRead', locale)) }
@@ -782,4 +791,32 @@ export function suggestionAsEdit(ctx: AppContext, userId: string, id: string, b:
 /** Is suggestion `id` an edit to a skill? (the Inbox line says "an edit") */
 export function isEditSuggestion(db: Database, id: string): boolean {
   try { return (db.query('SELECT source_detail FROM skill_suggestions WHERE id = ?').get(id) as { source_detail: string | null } | null)?.source_detail === 'edit' } catch { return false }
+}
+
+/**
+ * The AI asked to change a file of an existing team or group skill for someone who does not approve changes to it
+ * (versions.ts mayChangeSkill; a group member who may write the folder included): nothing is saved, the change goes as
+ * the person's suggested edit (the same as Suggest edit), and the AI reads that it was sent. `change` makes the new text
+ * from the text now (null: the tool's own error explains). null: not such a change (the usual skill card follows).
+ */
+export function proposeFromChat(ctx: AppContext, p: Principal, rel: string, change: (now: string) => string | null, locale: Locale): { refusal: string; summary: string } | null {
+  if (p.role === 'guest') return null
+  const s = skillOfFile(ctx, rel)
+  if (!s || !suggestable(s) || mayChangeSkill(ctx, p, s)) return null
+  const inside = s.dir ? rel.slice(s.dir.length + 1) : mainOf(s)
+  const cur = textsNow(ctx, s, p).find((f) => f.path === inside)
+  if (!cur || cur.text === null) return null
+  const after = change(cur.text)
+  if (after === null || after === cur.text) return null
+  // the same change already waits (the AI tried again): not sent twice
+  const waiting = ctx.db.query("SELECT f.data FROM skill_suggestions s JOIN skill_suggestion_files f ON f.suggestion_id = s.id WHERE s.suggester_id = ? AND s.status = 'pending' AND s.source_detail = 'edit' AND s.edit_of = ? AND f.path = ?").all(p.id, s.path, inside) as { data: Uint8Array }[]
+  const sent = `Nothing was saved to '${rel}': it is a team skill, and this user does not approve changes to team skills (only the owner, admins and the team's skill managers do). The change was sent as their suggested edit, with its before and after, to the people who approve it; they apply or decline it and the user hears back. Tell the user so in plain words (they can see it in Team skills › My suggestions). Do not write it again.`
+  if (waiting.some((w) => Buffer.from(w.data).toString('utf8') === after)) return { refusal: sent, summary: 'skill change -> already suggested (not saved)' }
+  try {
+    suggestEdit(ctx, p.id, { path: s.path, baseVersion: null, files: [{ path: inside, text: after }], note: st('editFromChat', localeOf(ctx, p.id)) }, locale)
+  } catch (e) {
+    if (e instanceof HttpError) return { refusal: `Nothing was saved to '${rel}', and the change could not be sent as a suggested edit: ${e.message}`, summary: 'skill change -> not saved, not suggested' }
+    throw e
+  }
+  return { refusal: sent, summary: 'skill change -> sent as a suggested edit (not saved)' }
 }
