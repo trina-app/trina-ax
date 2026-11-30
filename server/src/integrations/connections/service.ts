@@ -137,6 +137,21 @@ export interface SealedClientSecret { clientSecret: string }
 
 /** A call the AI made could not run. The message is for the AI (never a secret); `kind` is the audit summary's word, and
  * `answered`: the service did answer (a JSON-RPC error), so the answer counts as external data. */
+/** Every key place of an address in order: its key, or null where the address already holds the mark (a shown address
+ * saved again with one key changed: the update fills the marks from the keys it keeps, by place). Each mark is stood in
+ * for by a stand-in the split takes as a key, so the places come out in the split's own order; null when the address
+ * has no mark. (Here rather than in shared/: the browser extension builds from shared/src/secrets.ts.) */
+const SLOT_STAND_IN = (i: number) => `sk_live_MYCELMARKSLOT${String(i).padStart(4, '0')}x`
+function addressSlots(url: string): (string | null)[] | null {
+  let i = 0
+  const marked = url.split(ADDRESS_KEY_MARK_ENCODED).reduce((out, part, n) => (n === 0 ? part : `${out}${SLOT_STAND_IN(i++)}${part}`), '')
+  if (!i) return null
+  const s = splitAddressKeys(marked)
+  if (!s || typeof s !== 'object') return null
+  const stand = /^sk_live_MYCELMARKSLOT\d{4}x$/
+  return s.keys.map((k) => (stand.test(k) ? null : k))
+}
+
 export class CallError extends Error {
   name = 'CallError'
   constructor(message: string, readonly kind = 'error', readonly answered = false) { super(message) }
@@ -921,7 +936,8 @@ export class Integrations {
   private splitAddress(url: string, L: Locale): { url: string; keys: string[] | null; slots?: (string | null)[] } {
     const s = splitAddressKeys(url)
     if (s === 'host' || s === 'fragment') return fieldError(L, 'url', 'addressKeyHost')
-    return s ? { url: s.url, keys: s.keys, slots: s.slots } : { url, keys: null }
+    if (!s) return { url, keys: null }
+    return { url: s.url, keys: s.keys, slots: addressSlots(url) ?? s.keys }
   }
   /** `boundUrl`: the marked address the keys belong to (as store.ts secretHere binds an own app's secret): an address
    * changed by anything that does not seal again (an older build) never gets them */

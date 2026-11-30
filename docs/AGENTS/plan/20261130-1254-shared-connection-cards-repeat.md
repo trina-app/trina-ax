@@ -97,7 +97,9 @@ The owner chose both changes: [decisions/20261130-shared-notice-once-team-change
 - No wipe on upgrade. Rows bound as `<address>#<account>` (from before the key hash) count and are rewritten to the new
   binding in `boundRow`, `warnSeen` and `listToolAllows` (`legacyBind`). The start-up sealing pass from #809 also moves
   rows bound to the unsealed address, and members' send Always rows, to the sealed address.
-- Partial key swap: `splitAddressKeys` now returns every key place, with null where the address already had the mark.
+- Partial key swap: the server finds every key place, with null where the address already had the mark
+  (`service.ts` addressSlots: each mark stands in as a key for the split; kept out of `shared/`, because the browser
+  extension builds from it).
   An update to the same marked address fills those places from the stored keys, by place. A mark that cannot be
   filled (a new key place, another address, or an address with only marks) is refused with `addressKeyMissing`.
 - `TEAM_DELIVERS` now also covers post, ping, output, upload, sink and push addresses, and buckets.
