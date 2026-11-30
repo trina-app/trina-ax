@@ -180,11 +180,12 @@ import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
-import { audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
+import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
 import { forkCopiesOnly, forkOfOwn } from './fork'
 import { LiveAnswer, publishDoneToOthers } from './live-answer'
+import { personLocale } from '../files/media-text'
 import { mapCopyText } from './copy-paths'
-import { afterCutover, answerHiddenFrom, answerRecord, answerRecords, hiddenAnswersCutover, setAnswerReads, setLeftOut, withheldFrom, type ReadGroup } from './shared-answers'
+import { AnswerSight, afterCutover, answerHiddenFrom, answerRecord, answerRecords, hiddenAnswersCutover, setAnswerReads, setLeftOut, withheldFrom, type ReadGroup } from './shared-answers'
 import { missingReaders, readScope, viewersOf } from './read-scope'
 import { clearChatFolder } from './forget'
 import { publicStep, SHARED_LATER, type ChatRow, type ProjectRow, type StoredStep } from './store'
@@ -463,7 +464,7 @@ const NO_OWN_SKIP: ReadonlySet<string> = new Set(['copy_files', 'make_zip', 'mov
  * that answer's step of the call stops waiting, and says how it ended (`end`: "Declined" for a no, "moved_on" when the
  * person wrote a new message instead, docs/decisions/20261128-stale-approval-cards.md). The newest waiting step of the
  * tool in that message; nothing when it is gone. Told to `userId` (the asker: a card's step is theirs). */
-export function settleWaitingStep(rt: Pick<ChatRuntime, 'db' | 'hub' | 'log'>, userId: string, messageId: string | undefined, tool: string, end: 'declined' | 'moved_on' | null): void {
+export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: string | undefined, tool: string, end: 'declined' | 'moved_on' | null): void {
   if (!messageId) return
   try {
     const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(messageId) as { chat_id: string; steps: string | null } | null
@@ -477,7 +478,27 @@ export function settleWaitingStep(rt: Pick<ChatRuntime, 'db' | 'hub' | 'log'>, u
     rt.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), messageId)
     const step: Step = st.sv ? { ...publicStep(st), label: st.sv.label } : { ...st }
     rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId, step } })
+    stepToOthers(rt, row.chat_id, messageId, userId, st)
   } catch (e) { rt.log.warn('settling a waiting step failed', { err: e, messageId }) }
+}
+
+/** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
+ * each sees it (LiveAnswer.step): its waiting row goes for them too (docs/decisions/20261130-shared-chat-waiting-card.md). */
+function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
+  const chat = rt.store.chatRow(chatId)
+  if (!chat || chat.deleted_at || !isSharedRow(chat)) return
+  const turnId = (rt.db.query('SELECT turn_id FROM messages WHERE id = ?').get(messageId) as { turn_id: string | null } | null)?.turn_id ?? null
+  const sight = new AnswerSight(rt.db, rt.files)
+  for (const id of new Set(new Audiences(rt.db, rt.files).ofChat(chat))) {
+    if (id === asker || !rt.hub.hasOpenWindow(id)) continue
+    try {
+      // an answer hidden from them: nothing of it
+      if (sight.withheld(chatId, id).has(messageId)) continue
+      const view = messageView(rt, chat, id, personLocale(rt.db, id))
+      const step = rt.store.viewSteps({ chat_id: chatId, turn_id: turnId }, [st], view ? { ...view, runner: false } : view)[0]
+      if (step) rt.hub.publishOpen([id], { type: 'message.step', data: { chatId, messageId, step } })
+    } catch (e) { rt.log.warn('a settled step not sent to a viewer', { err: e, chat: chatId }) }
+  }
 }
 
 export class TurnExec {
@@ -1602,7 +1623,7 @@ export class TurnExec {
     const nameOf = (id: string) => labelName(rt.store, id)
     const closedC = this.shared ? closedCardNote(spec.closedCards ?? []) : ''
     let othersQ = ''
-    if (this.shared && !this.restricted) { try { othersQ = othersCardNote(rt.db, spec.chatId, spec.userId, nameOf) } catch (e) { rt.log.warn('reading the others\' waiting cards failed', { err: e, turn: this.id }) } }
+    if (this.shared && !this.restricted) { try { othersQ = othersCardNote(rt.db, spec.chatId, spec.userId, userMsg.id, nameOf) } catch (e) { rt.log.warn('reading the others\' waiting cards failed', { err: e, turn: this.id }) } }
     // a press after other people wrote here: the chat went on since the card was asked (one line of work, not two)
     let sinceQ = ''
     if (this.shared && waited.calls.length) {

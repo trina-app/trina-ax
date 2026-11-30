@@ -59,3 +59,5 @@ tests/unit/b-shared-chat-others-cards.test.ts; b-late-card-answer, b-shared-chat
 Built as planned. Before the fix (same test, fake engine): the teammate's message left the web page card open and
 the teammate's turn heard nothing about whose card waited. After: tests/unit/b-shared-chat-others-cards.test.ts 4/4;
 the shared-chat, late-card, safety-card and url-gate area (298 tests) green; typecheck and check:prepush OK.
+Review fixes: the settled step goes to every other viewer (turn.ts stepToOthers), `<others_card>` only for cards of
+the turn's branch, the late press's `<since_card>` checked in the engine message, a guest's message stated.

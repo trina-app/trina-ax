@@ -15,7 +15,7 @@ import path from 'node:path'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
-import { othersSince } from '../../server/src/chat/open-questions'
+import { othersCardNote, othersSince } from '../../server/src/chat/open-questions'
 import { labelName } from '../../server/src/chat/shared'
 
 setDefaultTimeout(90_000)
@@ -84,6 +84,11 @@ describe('another person\'s web page card (the owner\'s GeekNews case)', () => {
     // the card is gone for the asker, her step settled with the quiet "moved on" words, a press after it runs nothing
     expect(openCards(chatId)).toEqual([])
     expect(closedFor('alice', w.card.requestId)).toBe(true)
+    // Bob, who sees her answer, sees its waiting row go too (the settled step as he sees it: the generic line, no card
+    // words; LiveAnswer.step)
+    const lastStep = () => (ws.bob!.frames.filter((f) => f.type === 'message.step' && (f as { data: { messageId?: string } }).data.messageId === w.answerId).at(-1) as { data: { step: { tool?: string; waiting?: true } } } | undefined)?.data.step
+    expect(await waitFor(() => !!lastStep() && !lastStep()!.waiting, { timeoutMs: 5_000 })).toBe(true)
+    expect(lastStep()!.tool).toBe('web_fetch')
     const st = stepOf(w.answerId, 'web_fetch')!
     expect(st.waiting).toBeUndefined()
     expect(st.outcome?.end).toBe('moved_on')
@@ -111,6 +116,11 @@ describe('another person\'s web page card (the owner\'s GeekNews case)', () => {
     expect(bob.content).toContain('"person":"Alice Kim"')
     expect(bob.content).toContain('only they can answer')
     expect(bob.content).not.toContain('<closed_card>')
+    // only cards of the branch the turn goes on from: from her asking message's parent (before the card) there is none
+    const nameOf = (id: string) => id
+    expect(othersCardNote(db(), chatId, 'bob', r.userMessage!.id, nameOf)).toContain('alice')
+    const asking = (db().query('SELECT parent_id FROM messages WHERE id = ?').get(w.answerId) as { parent_id: string }).parent_id
+    expect(othersCardNote(db(), chatId, 'bob', asking, nameOf)).toBe('')
   })
 })
 
@@ -133,7 +143,16 @@ describe('a send card of another person stays theirs (20261128-stale-approval-ca
     // the press still decides the card, once
     expect((await press('alice', w.turnId, w.card.requestId, w.card.options!.at(-1)!.value)).status).toBe(204)
     await waitFor(() => openCards(chatId).length === 0, { timeoutMs: 10_000 })
+    const u = await ws.alice!.next('message.created', (f) => f.data.chatId === chatId && f.data.message.role === 'user' && f.data.message.parentId === r.assistantMessage.id, 20_000)
+    const a = await ws.alice!.next('message.created', (f) => f.data.chatId === chatId && f.data.message.parentId === u.data.message.id, 20_000)
+    await doneOf('alice', a.data.message.id)
     await idle(chatId)
     expect(fs.existsSync(path.join(h.ctx.files.fx.root, 'users/alice/QA-oc/late.txt'))).toBe(true)
+    // the press turn's engine message, as the fake engine kept it in its session: <since_card> names Bob
+    const dir = path.join(h.ctx.config.dataDir, 'sessions', chatId)
+    const kept = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8'))
+    const said = kept.find((t) => t.includes('<since_card>'))
+    expect(said).toBeDefined()
+    expect(said!).toMatch(/<since_card>[^]*Bob Lee/)
   })
 })

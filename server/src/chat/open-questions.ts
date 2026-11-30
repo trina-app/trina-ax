@@ -323,8 +323,11 @@ export function closedCardNote(closed: readonly { name: string }[]): string {
 /** The engine message's block when a waiting card of another person is still open in this shared chat (or ''): who it
  * waits for, never what it asks. Only they can answer it (a send or a write is their consent alone,
  * docs/decisions/20261128-stale-approval-cards.md). `nameOf`: a person's label name (chat/shared.ts labelName). */
-export function othersCardNote(db: Database, chatId: string, userId: string, nameOf: (id: string) => string): string {
-  const ids = (db.query('SELECT DISTINCT user_id FROM open_questions WHERE chat_id = ? AND user_id != ? AND answer IS NULL AND call_tool IS NOT NULL ORDER BY created_at').all(chatId, userId) as { user_id: string }[]).map((r) => r.user_id)
+export function othersCardNote(db: Database, chatId: string, userId: string, under: string, nameOf: (id: string) => string): string {
+  // only cards asked on the branch this turn goes on from (`under`: its user message): a card of another branch is not
+  // in this conversation
+  const rows = db.query('SELECT user_id, message_id FROM open_questions WHERE chat_id = ? AND user_id != ? AND answer IS NULL AND call_tool IS NOT NULL ORDER BY created_at').all(chatId, userId) as { user_id: string; message_id: string }[]
+  const ids = [...new Set(rows.filter((r) => descends(db, under, r.message_id)).map((r) => r.user_id))]
   if (!ids.length) return ''
   const json = JSON.stringify(ids.slice(0, 10).map((id) => ({ person: nameOf(id) }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
   return `<others_card>\nAn earlier request of another person here still waits on their own card: ${json}; only they can answer it, on their screen. Never ask the user who wrote this message to press, allow or decline it, and never say it waits for this user. When that request comes up, name that person as the one it waits for. Do not do that request again for this user unless this message asks for it; then say in one line that the earlier card still waits for its person.\n</others_card>`

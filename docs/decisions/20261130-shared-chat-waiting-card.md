@@ -24,10 +24,21 @@ Plan: docs/AGENTS/plan/20261130-1134-shared-chat-waiting-card.md.
 - **Send and write cards are unchanged:** a send, write, delete, share, post or any connector call card (and every card
   of an answer that has one) stays the asker's alone, as decided on 11-28. A teammate's turn is now told whose card
   still waits and that only they can answer it (`<others_card>`): the AI never sends this person to press it.
-- **A late press after others wrote:** its turn's engine message says who wrote since the card was asked
-  (`<since_card>`), so the AI checks what was done meanwhile before it goes on and does not do the work a second time.
+  Only cards asked on the branch the turn goes on from count (a card of another branch is not in this conversation).
+- **A late press after others wrote:** the pressed call itself still runs first, exactly once, as the asker approved it
+  (replayCalls; the asker's consent, 20261128-stale-approval-cards.md). After it, the turn's engine message says who
+  wrote since the card was asked (`<since_card>`), so the AI checks what was done meanwhile and does not repeat the
+  follow-up work. It cannot undo or skip the approved call; it only keeps the rest of the work from running twice.
+- **A guest's message:** a guest in the chat is another person like any other: their own typed message also closes a
+  member's waiting read card, as it already closes the AI's questions. That is only ever a no (nothing opened, nothing
+  of the member's approved), so it gives a guest no reach into the member's access. Not gated by `restricted`: those
+  are the server's own draft and judge turns, which have no typed message and never close a card
+  (`questionsWaitInCall`); `<others_card>` skips them only because they say nothing to a person.
+- **Everyone sees the card go:** the settled step is sent to every other viewer with an open window who sees that answer,
+  as each sees it (LiveAnswer.step), not only to the asker: the waiting row does not stay until a reload.
 - **Left out:** browser site cards (the asker's own desktop browser, whose call may click or type) stay the asker's.
   Who the AI waits for (Chat.waitsFor) is unchanged.
 - **Tests:** tests/unit/b-shared-chat-others-cards.test.ts (fake engine through the real launcher and gate);
-  b-late-card-answer and b-shared-chat-opposite-requests unchanged.
+  the late press's engine message holds `<since_card>` (the fake engine's session); another viewer gets the settled
+  step; b-late-card-answer and b-shared-chat-opposite-requests unchanged.
 - **Version impact:** patch.
