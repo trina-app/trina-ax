@@ -1,22 +1,21 @@
 // The company's own Google app for the whole Google family (server/src/integrations/google-drive/own-app.ts,
-// docs/AGENTS/plan/20261113-0917-google-own-app.md). Covered: set on a hosted server → Google Drive and the four apps
-// sign in directly with it and never call the hosting service; removed → all five back to the hosting service at once,
-// also after a restart while it was set; refused where the operator set a client, where the hosting service is not the
-// sign-in, without a public address, and for a file missing a return address; members get 403; no client ID or secret
-// in answers, the audit log or the log; old sign-ins and the team's shared account ask to reconnect; a non-Google
-// connection is unchanged; the team's public host (system/deployment.ts publicHostOf) leaves the hosting service's
-// sign-in on hosted and on served self-installed servers as it was. Removal: an app's earlier setting comes back, a card
-// changed since is left alone, a client someone wrote over it is left alone with the cards on it; restore from a backup
-// (row without file); nothing is revoked at Google or the hosting service either way; canGoBack false turns Google off.
-// A team address change marks it stale; while set, no card has a setup of its own (also served self-installed); the
-// operator's file on disk counts even before a reload. Fake Google, broker and library only.
+// docs/AGENTS/plan/20261113-0917-google-own-app.md): the one way a team connects Google Drive, Gmail, Calendar, Docs and
+// Sheets (docs/decisions/20261130-google-broker-removed.md). Covered: without a client Google is off on hosted and
+// self-installed servers alike, the cards can be set up and the company's app can be set, and the hosting service is
+// never called (also with MYCEL_GOOGLE_DRIVE_BROKER_URL set); set → Google Drive and the four apps sign in directly with
+// it; removed → Google off for all five, also after a restart while it was set; refused where the operator set a
+// client, where a card has a client of its own, without a public address, and for a file missing a return address;
+// members get 403; no client ID or secret in answers, the audit log or the log; old sign-ins (also ones made through
+// the hosting service's retired data broker) and the team's shared account ask to reconnect and never crash; a
+// non-Google connection is unchanged. Removal: an app's earlier setting comes back, a card changed since is left alone,
+// a client someone wrote over it is left alone with the cards on it; restore from a backup (row without file). A team
+// address change marks it stale; while set, no card has a setup of its own; the operator's file on disk counts even
+// before a reload. Fake Google and library only.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import { makeCApp, PEOPLE, type CApp, type Person } from '../lib/c-app'
 import { APP_CLIENT, FakeGoogle, FakeLibrary, sessionRow } from '../lib/fake-google-apps'
 import { FakeGoogleDrive } from '../lib/fake-google-drive'
-import { BROKER_ORIGIN, FakeDriveBroker } from '../lib/fake-drive-broker'
-import { loadOrCreateKey } from '../../server/src/relay-client/registration'
 import { googleAppsOf, type GoogleApps } from '../../server/src/integrations/google-apps/service'
 import { clientSettingKey, setupOf } from '../../server/src/integrations/google-apps/config'
 import { setSetting } from '../../server/src/admin/settings'
@@ -25,7 +24,10 @@ import { OWN_APP_SETTING } from '../../server/src/integrations/google-drive/conf
 import { ownAppStatus, probeGoogleClient, setOwnAppClientProbe } from '../../server/src/integrations/google-drive/own-app'
 import { getSetting } from '../../server/src/admin/settings'
 import { publicHostOf } from '../../server/src/system/deployment'
-import { DRIVE_BROKER_PATHS } from '../../shared/src/cloud-protocol/drive-broker'
+import { newId } from '../../server/src/db'
+import { integrationsOf } from '../../server/src/integrations/connections/service'
+import { connectionAad } from '../../server/src/integrations/connections/store'
+import { refreshGoogleApp } from '../../server/src/integrations/google-apps/tokens'
 
 setDefaultTimeout(60_000)
 
@@ -35,7 +37,11 @@ const APPS_BACK = `https://${HOST}/api/integrations/google-apps/callback`
 const APPS = ['gmail', 'calendar', 'docs', 'sheets'] as const
 const webFile = (uris: string[]) => JSON.stringify({ web: { client_id: APP_CLIENT.clientId, client_secret: APP_CLIENT.clientSecret, project_id: 'acme', redirect_uris: uris } })
 
-let A: CApp, lib: FakeLibrary, google: FakeGoogle, gd: FakeGoogleDrive, broker: FakeDriveBroker, drive: GoogleDrive, apps: GoogleApps, i = 0
+/** a console origin an operator may still have set: Google data apps never call it */
+const CONSOLE = 'https://account.console.test'
+let A: CApp, lib: FakeLibrary, google: FakeGoogle, gd: FakeGoogleDrive, drive: GoogleDrive, apps: GoogleApps, i = 0
+/** every address the Google services asked */
+const asked: string[] = []
 const logs: string[] = []
 const answers: string[] = []
 
@@ -47,23 +53,23 @@ beforeEach(async () => {
   cfg.deployment = 'hosted'; cfg.publicOrigins = [`https://${HOST}`]; cfg.tunnel = null
   const log = A.ctx.log as any
   for (const level of ['debug', 'info', 'warn', 'error']) { const orig = log[level]?.bind(log); log[level] = (m: string, d?: unknown) => { logs.push(`${m} ${JSON.stringify(d ?? null)}`); orig?.(m, d) } }
-  google = new FakeGoogle(lib); gd = new FakeGoogleDrive(); broker = new FakeDriveBroker(gd)
-  broker.onAccess = (token, who) => lib.tokens.set(token, who)
-  broker.trusted = loadOrCreateKey(A.ctx.config.dataDir).publicKey
+  google = new FakeGoogle(lib); gd = new FakeGoogleDrive(); asked.length = 0
   for (const p of PEOPLE) sessionRow(A.ctx.db, p)
   start()
 })
 afterEach(async () => { setOwnAppClientProbe(null); await A?.close() })
 
 const fetcher = async (raw: string, init: RequestInit = {}) => {
-  if (raw.startsWith(BROKER_ORIGIN)) return broker.fetch(raw, init)
+  asked.push(raw)
+  if (raw.startsWith(CONSOLE)) return new Response(JSON.stringify({ ok: true }), { status: 200 })
   if (raw.startsWith('https://oauth2.googleapis.com/') || raw.startsWith('https://openidconnect.googleapis.com/') || raw.includes('/userinfo')) return google.fetch(raw, init)
   return gd.fetch(raw, init)
 }
-/** (Re)start the Google services as the server does: the broker from MYCEL_GOOGLE_DRIVE_BROKER_URL, the client from disk */
+/** (Re)start the Google services as the server does: the client from disk. MYCEL_GOOGLE_DRIVE_BROKER_URL names a
+ * console, as an operator may still have it: Drive and the apps never use it */
 function start() {
   const saved = process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL
-  process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL = BROKER_ORIGIN
+  process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL = CONSOLE
   try { drive = googleDriveOf(A.ctx, { fetch: fetcher }) } finally { if (saved === undefined) delete process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL; else process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL = saved }
   apps = googleAppsOf(A.ctx, { fetch: fetcher })
 }
@@ -73,7 +79,32 @@ const call = async (as: Person, method: string, body?: unknown) => {
   return r
 }
 const browser = (who: string) => ({ userId: who, sessionId: `${who}-session` })
-const starts = () => broker.requests.filter((r) => r.path === DRIVE_BROKER_PATHS.start).length
+/** nothing went to the hosting service's console */
+const noConsole = () => expect(asked.filter((u) => u.startsWith(CONSOLE))).toEqual([])
+/** a refresh token the hosting service's retired data broker sealed (opaque here) */
+const SEALED = 'ev1.k1.' + 'A'.repeat(16) + '.' + 'B'.repeat(40)
+/** Google connections an earlier client made, as rows: alice's own Drive (config_key `key`), bob's own Gmail and the
+ * team's shared Gmail account (key `key:gmail`, or `drive:key` for one that followed Drive's). Returns bob's secret. */
+function seed(key: string, refreshToken: string, mode: 'direct' | 'broker' = 'direct') {
+  const now = new Date().toISOString(), later = new Date(Date.now() + 3600_000).toISOString()
+  const dId = newId(), d = drive.store.seal('alice', dId, { accessToken: 'old-access', refreshToken, expiresAt: Date.now() - 1000 })
+  A.ctx.db.query("INSERT INTO drive_connections(id,user_id,config_key,account,scopes,secret_enc,key_version,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'connected',?,?,?)")
+    .run(dId, 'alice', key, JSON.stringify({ subject: 's', name: 'Alice', email: 'alice@acme.test' }), JSON.stringify(['https://www.googleapis.com/auth/drive.readonly']), d.enc, d.keyVersion, later, now, now)
+  const secretOf = () => ({
+    type: 'oauth', server: { issuer: null, authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth', tokenEndpoint: 'https://oauth2.googleapis.com/token', registrationEndpoint: null, revocationEndpoint: null },
+    client: { clientId: mode === 'broker' ? 'hosting-service' : 'earlier.apps.googleusercontent.com', clientSecret: null, authMethod: 'none', redirectUri: APPS_BACK }, resource: null, scope: null,
+    tokens: { accessToken: 'old-access', refreshToken, expiresAt: Date.now() - 1000 },
+    google: { app: 'gmail', key: mode === 'broker' ? `${key}:gmail` : `drive:${key}`, mode },
+  })
+  for (const [scope, owner, slug] of [['personal', 'bob', 'gmail'], ['team', null, 'gmail']] as const) {
+    const id = newId(), sealed = integrationsOf(A.ctx).box.seal(connectionAad({ id, scope, owner_user_id: owner }), secretOf())
+    A.ctx.db.query(`INSERT INTO integrations (id, scope, owner_user_id, created_by, kind, name, slug, url, auth, auth_header, secret_enc, key_version, account, notes,
+      write_policy, status, last_error, tools_json, tools_updated_at, last_used_at, version, created_at, updated_at, google_app)
+      VALUES (?, ?, ?, 'carol', 'mcp', 'Gmail', ?, 'https://gmail.invalid/mcp', 'oauth', NULL, ?, ?, ?, NULL, 'ask', 'connected', NULL, '[]', NULL, NULL, 1, ?, ?, 'gmail')`)
+      .run(id, scope, owner, slug, sealed.enc, sealed.keyVersion, JSON.stringify({ name: owner ?? 'Team', email: `${owner ?? 'team'}@acme.test` }), now, now)
+  }
+  return secretOf()
+}
 const noClient = () => {
   const text = answers.join('\n') + logs.join('\n') + JSON.stringify(A.ctx.db.query('SELECT * FROM audit_log').all())
   expect(text).not.toContain(APP_CLIENT.clientSecret)
@@ -90,26 +121,31 @@ test('the team public host: tunnel.host, else a hosted server\'s first https tea
   expect(publicHostOf({ publicOrigins: [], deployment: 'hosted' })).toBeNull()
 })
 
-test('hosted and served self-installed: the hosting service\'s sign-in is unchanged by the public host (cards blocked "hosted", no address shown)', async () => {
+test('no client, hosted and self-installed alike: Google is off, the cards and the company\'s app can be set up, nothing goes to the hosting service', async () => {
   for (const kind of ['hosted', 'self'] as const) {
     if (kind === 'self') { const cfg = A.ctx.config as any; cfg.deployment = 'self'; cfg.publicOrigins = []; cfg.tunnel = { host: HOST, allowFrom: [], countries: [] }; start() }
-    expect(await drive.checkBroker()).toBe(true)
-    expect((await A.json('/api/admin/google-drive', { as: 'carol' })).body).toMatchObject({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null })
-    for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null })
-    const n = starts()
-    await drive.begin('alice', 'alice-session')
-    const f = await apps.authorize('bob', 'bob-session', 'gmail')
-    expect(starts()).toBe(n + 2)
-    expect(JSON.parse(broker.requests.filter((r) => r.path === DRIVE_BROKER_PATHS.start).at(-1)!.body)).toMatchObject({ purpose: 'personal', app: 'gmail' })
-    expect(await apps.callback(broker.browserReturn(f.authorizationUrl, 'bob'), browser('bob'))).toBe(true)
+    expect(drive.enabled).toBe(false)
+    expect(drive.mode).toBe('off')
+    expect((await A.json('/api/admin/google-drive', { as: 'carol' })).body).toMatchObject({ configured: false, source: 'none', canSetUp: true, blocked: null, redirectUri: DRIVE_BACK })
+    for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ configured: false, source: 'none', canSetUp: true, blocked: null, redirectUri: APPS_BACK })
+    expect((await call('carol', 'GET')).body).toEqual({ available: true, blocked: null, active: false, stale: false, setBy: null, setAt: null, people: 0, shared: 0, returnAddresses: { drive: DRIVE_BACK, apps: APPS_BACK } })
+    // a member's view: not set up, and no sign-in starts
+    expect(drive.status('alice')).toMatchObject({ configured: false })
+    expect(drive.status('alice')).not.toHaveProperty('hostedApp')
+    for (const app of APPS) expect(apps.view('bob', app)).toMatchObject({ available: false, reason: 'not_set_up' })
+    expect(apps.view('bob', 'gmail')).not.toHaveProperty('hostedApp')
+    await expect(drive.begin('alice', 'alice-session')).rejects.toThrow('drive_not_configured')
+    await expect(apps.authorize('bob', 'bob-session', 'gmail')).rejects.toThrow('google_app_not_set_up')
+    // the old callback with a hosting service handoff is just an invalid return
+    expect((await apps.callbackOutcome({ state: 'A'.repeat(43), handoff: 'B'.repeat(43) } as never, browser('bob'))).ok).toBe(false)
   }
+  noConsole()
 })
 
-test('hosted: set once → Drive and the four apps sign in directly with it and never call the hosting service; members 403; no client anywhere', async () => {
+test('hosted: set once → Drive and the four apps sign in directly with it; members 403; no client anywhere', async () => {
   for (const m of ['GET', 'PUT', 'DELETE']) expect((await call('alice', m, m === 'PUT' ? { clientId: 'x', clientSecret: 'y' } : undefined)).status).toBe(403)
-  // available on a hosted server before the hosting service answered (the way around one that does not serve it yet)
   const before = await call('carol', 'GET')
-  expect(before.body).toEqual({ available: true, blocked: null, active: false, stale: false, canGoBack: true, setBy: null, setAt: null, people: 0, shared: 0, returnAddresses: { drive: DRIVE_BACK, apps: APPS_BACK } })
+  expect(before.body).toEqual({ available: true, blocked: null, active: false, stale: false, setBy: null, setAt: null, people: 0, shared: 0, returnAddresses: { drive: DRIVE_BACK, apps: APPS_BACK } })
   // the downloaded file must list both return addresses
   expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK]) })).body.error.params.reason).toBe('client_redirect_apps')
   expect((await call('carol', 'PUT', { file: webFile([APPS_BACK]) })).body.error.params.reason).toBe('client_redirect_drive')
@@ -119,14 +155,14 @@ test('hosted: set once → Drive and the four apps sign in directly with it and 
 
   const set = await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })
   expect(set.status).toBe(200)
-  expect(set.body).toMatchObject({ available: true, active: true, canGoBack: true, setBy: { id: 'carol', name: 'Carol Park' }, people: 0, shared: 0 })
+  expect(set.body).toMatchObject({ available: true, active: true, setBy: { id: 'carol', name: 'Carol Park' }, people: 0, shared: 0 })
+  expect(set.body).not.toHaveProperty('canGoBack')
   expect(set.body.setAt).toBeString()
   expect(fs.statSync(drive.clientFile).mode & 0o777).toBe(0o600)
   for (const app of APPS) expect(getSetting<{ by: string }>(A.ctx.db, clientSettingKey(app))).toEqual({ by: 'drive' })
   expect(A.ctx.db.query("SELECT detail FROM audit_log WHERE action='google.own_app_set'").all()).toEqual([{ detail: JSON.stringify({ replaced: false }) }])
 
-  // all five sign in directly with the company's app; the hosting service is never asked
-  const calls = broker.requests.length
+  // all five sign in directly with the company's app
   expect(drive.mode).toBe('direct')
   const d = new URL((await drive.begin('alice', 'alice-session')).authorizationUrl)
   expect(d.hostname).toBe('accounts.google.com')
@@ -143,25 +179,24 @@ test('hosted: set once → Drive and the four apps sign in directly with it and 
   expect(await apps.callback(google.authorize(f.authorizationUrl, 'erin'), browser('erin'))).toBe(true)
   expect(await apps.complete('erin', 'erin-session', 'gmail', f.flowId)).toMatchObject({ status: 'connected' })
   expect(google.tokenCalls.at(-1)!.get('redirect_uri')).toBe(APPS_BACK)
-  expect(broker.requests.length).toBe(calls)
-  // the cards stay as they are: the hosting service's setup on a hosted server, no address shown
-  expect((await A.json('/api/admin/google-drive', { as: 'carol' })).body).toMatchObject({ canSetUp: false, blocked: 'hosted', redirectUri: null })
-  for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ canSetUp: false, blocked: 'hosted', redirectUri: null })
+  // the cards keep no setup of their own while it is set, no address shown
+  expect((await A.json('/api/admin/google-drive', { as: 'carol' })).body).toMatchObject({ configured: true, canSetUp: false, blocked: 'own_app', redirectUri: null })
+  for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ configured: true, canSetUp: false, blocked: 'own_app', redirectUri: null })
 
   // replaced with the ID and secret: still the company's app, audited as a replacement
   const again = await call('dana', 'PUT', { clientId: APP_CLIENT.clientId, clientSecret: APP_CLIENT.clientSecret })
   expect(again.body).toMatchObject({ active: true, setBy: { id: 'dana', name: 'Dana Choi' }, people: 1 })
   expect((A.ctx.db.query("SELECT detail FROM audit_log WHERE action='google.own_app_set' ORDER BY id").all() as { detail: string }[]).map((r) => r.detail)).toEqual([JSON.stringify({ replaced: false }), JSON.stringify({ replaced: true })])
   noClient()
+  noConsole()
 })
 
-test('removed → all five back to the hosting service at once, also after a restart while it was set', async () => {
+test('removed → Google off for all five at once, also after a restart while it was set', async () => {
   expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).status).toBe(200)
-  // a restart while the company's app is set: its client wins, the hosting service's sign-in stays ready behind it
+  // a restart while the company's app is set: its client is read again
   start()
   expect(drive.mode).toBe('direct')
-  expect(drive.broker).not.toBeNull()
-  expect((await call('carol', 'GET')).body).toMatchObject({ available: true, active: true, canGoBack: true })
+  expect((await call('carol', 'GET')).body).toMatchObject({ available: true, active: true })
 
   const removed = await call('carol', 'DELETE')
   expect(removed.status).toBe(200)
@@ -169,21 +204,21 @@ test('removed → all five back to the hosting service at once, also after a res
   expect(fs.existsSync(drive.clientFile)).toBe(false)
   expect(getSetting(A.ctx.db, OWN_APP_SETTING)).toBeUndefined()
   for (const app of APPS) expect(getSetting<unknown>(A.ctx.db, clientSettingKey(app))).toBeUndefined()
-  // the hosting service was asked right away: no restart, no wait for the next check
-  expect(drive.mode).toBe('broker')
-  for (const app of APPS) expect(setupOf(A.ctx, app)).toMatchObject({ source: 'service', mode: 'broker' })
-  const n = starts()
-  expect(new URL((await drive.begin('alice', 'alice-session')).authorizationUrl).searchParams.get('client_id')).not.toBe(APP_CLIENT.clientId)
-  await apps.authorize('bob', 'bob-session', 'calendar')
-  expect(starts()).toBe(n + 2)
+  // there is nothing to go back to: Google is off until a company app is added again
+  expect(drive.mode).toBe('off')
+  expect(drive.enabled).toBe(false)
+  for (const app of APPS) expect(setupOf(A.ctx, app)).toMatchObject({ source: 'none', mode: 'off' })
+  await expect(drive.begin('alice', 'alice-session')).rejects.toThrow('drive_not_configured')
+  await expect(apps.authorize('bob', 'bob-session', 'calendar')).rejects.toThrow('google_app_not_set_up')
   expect(A.ctx.db.query("SELECT detail FROM audit_log WHERE action='google.own_app_removed'").all()).toEqual([{ detail: '{}' }])
   // removing again changes nothing
   expect((await call('carol', 'DELETE')).body).toMatchObject({ active: false })
   expect(A.ctx.db.query("SELECT count(*) n FROM audit_log WHERE action='google.own_app_removed'").get()).toEqual({ n: 1 })
   noClient()
+  noConsole()
 })
 
-test('refused where the operator set a client, where the hosting service is not the sign-in, and without a public address', async () => {
+test('refused where the operator set a client, where a card has a client of its own, and without a public address', async () => {
   // a Google client the operator set for one app (environment): not the page's to change
   process.env.MYCEL_GOOGLE_GMAIL_CLIENT_FILE = '/nonexistent/gmail.json'
   try {
@@ -203,62 +238,73 @@ test('refused where the operator set a client, where the hosting service is not 
   // no public address on the hosted server
   ;(A.ctx.config as any).publicOrigins = []
   expect(ownAppStatus(A.ctx, {})).toMatchObject({ available: false, blocked: 'public_host', returnAddresses: null })
-  // self-installed that the hosting service does not serve: the per-card setup stays, nothing here
+  // a self-installed server with a public address: offered, as on a hosted one (no hosting service needed)
   const cfg = A.ctx.config as any
   cfg.deployment = 'self'; cfg.tunnel = { host: HOST, allowFrom: [], countries: [] }
-  broker.trusted = 'not-registered'
   start()
-  expect(await drive.checkBroker()).toBe(false)
-  expect((await call('carol', 'GET')).body).toMatchObject({ available: false, blocked: 'not_service' })
-  expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).body.error.params.reason).toBe('not_service')
-  // once it serves this server, it is offered
-  broker.trusted = loadOrCreateKey(A.ctx.config.dataDir).publicKey
-  expect(await drive.checkBroker()).toBe(true)
-  expect((await call('carol', 'GET')).body).toMatchObject({ available: true, blocked: null, canGoBack: true })
-  // without a hosting service behind it (no broker URL), removal cannot go back: canGoBack false
-  drive = googleDriveOf(A.ctx, { fetch: fetcher })
-  expect(ownAppStatus(A.ctx, {})).toMatchObject({ canGoBack: false })
+  expect((await call('carol', 'GET')).body).toMatchObject({ available: true, blocked: null })
+  // a card with a client of its own (set on its page): the company's app would not reach it, so it is not offered
+  const own = JSON.stringify({ web: { client_id: 'card.apps.googleusercontent.com', client_secret: 'card-secret', redirect_uris: [APPS_BACK] } })
+  expect((await A.json('/api/admin/google-apps/gmail/client', { method: 'PUT', as: 'carol', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: own }) })).status).toBe(200)
+  expect((await call('carol', 'GET')).body).toMatchObject({ available: false, blocked: 'server' })
+  expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).body.error.params.reason).toBe('server')
   noClient()
+  noConsole()
 })
 
 test('old sign-ins and the shared team account ask to reconnect; a non-Google connection is unchanged', async () => {
-  expect(await drive.checkBroker()).toBe(true)
-  // through the hosting service: alice's own Drive, bob's Gmail, and the team's shared Gmail account (carol)
-  const fd = await drive.begin('alice', 'alice-session')
-  expect(await drive.callback(broker.browserReturn(fd.authorizationUrl, 'alice'), browser('alice'))).toBe(true)
-  drive.complete('alice', 'alice-session', fd.flowId)
-  const fg = await apps.authorize('bob', 'bob-session', 'gmail')
-  expect(await apps.callback(broker.browserReturn(fg.authorizationUrl, 'bob'), browser('bob'))).toBe(true)
-  await apps.complete('bob', 'bob-session', 'gmail', fg.flowId)
-  const ft = await apps.authorize('carol', 'carol-session', 'gmail', 'team')
-  expect(await apps.callback(broker.browserReturn(ft.authorizationUrl, 'teambox'), browser('carol'))).toBe(true)
-  await apps.completeTeam('carol', 'carol-session', 'gmail', ft.flowId)
-  expect(drive.status('alice').status).toBe('connected')
-  expect(apps.view('bob', 'gmail').status).toBe('connected')
-  expect(apps.teamView('gmail')!.status).toBe('connected')
+  // made with an earlier client (its key): alice's own Drive, bob's Gmail, and the team's shared Gmail account
+  seed('earlier', 'CANARY-refresh:alice')
+  expect(drive.status('alice').status).toBe('disabled')
   // a connection that is not Google's
   A.ctx.db.query("INSERT INTO integrations (id, scope, owner_user_id, kind, name, slug, url, auth, write_policy, status, tools_json, version, created_at, updated_at) VALUES ('notion1','personal','alice','mcp','Notion','notion','https://mcp.notion.test/mcp','oauth','ask','connected','[]',1,'t','t')").run()
   const other = () => JSON.stringify(A.ctx.db.query("SELECT * FROM integrations WHERE id='notion1'").get())
   const snapshot = other()
 
-  expect((await call('carol', 'GET')).body).toMatchObject({ people: 2, shared: 1 })
-  const revokes = () => ({ google: google.revoked.length, service: broker.revoked.length, revokeCalls: broker.requests.filter((r) => r.path === DRIVE_BROKER_PATHS.revoke).length })
-  expect(revokes()).toEqual({ google: 0, service: 0, revokeCalls: 0 })
+  expect((await call('carol', 'GET')).body).toMatchObject({ available: true, people: 2, shared: 1 })
+  const revoked = google.revoked.length
   expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).status).toBe(200)
-  expect(revokes()).toEqual({ google: 0, service: 0, revokeCalls: 0 })
+  expect(google.revoked.length).toBe(revoked)
   expect(drive.status('alice').status).toBe('needs_reconnect')
   expect(apps.view('bob', 'gmail').status).toBe('needs_reconnect')
   expect(apps.teamView('gmail')!.status).toBe('needs_reconnect')
   expect(other()).toBe(snapshot)
-  // and back to the hosting service: the other connection is still untouched, and still nothing revoked anywhere
   await call('carol', 'DELETE')
   expect(other()).toBe(snapshot)
-  expect(revokes()).toEqual({ google: 0, service: 0, revokeCalls: 0 })
+  expect(google.revoked.length).toBe(revoked)
   noClient()
+  noConsole()
+})
+
+test('connections made through the hosting service\'s retired data broker: never a crash; reconnect once the company\'s app is set; never sent to Google', async () => {
+  // alice's Drive, bob's Gmail and the team's Gmail, as an older server left them (the broker's key, a sealed token)
+  const secret = seed('broker:' + 'c'.repeat(64), SEALED, 'broker')
+  start()
+  // no client yet: Google is off; the old rows are read without a crash and are not usable
+  expect(drive.status('alice')).toMatchObject({ configured: false })
+  expect(apps.view('bob', 'gmail')).toMatchObject({ available: false, reason: 'not_set_up', status: 'needs_reconnect' })
+  await expect(refreshGoogleApp(A.ctx, secret as never, Date.now())).rejects.toThrow()
+  expect((await call('carol', 'GET')).body).toMatchObject({ available: true, people: 2, shared: 1 })
+  // the company's app is set: they ask for a new sign-in (another client: "a new app ends old sign-ins")
+  expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).status).toBe(200)
+  expect(drive.status('alice').status).toBe('needs_reconnect')
+  await expect(drive.api('alice', 'about', {}, 1000)).rejects.toThrow('drive_needs_reconnect')
+  expect(apps.view('bob', 'gmail')).toMatchObject({ available: true, status: 'needs_reconnect' })
+  expect(apps.teamView('gmail')!.status).toBe('needs_reconnect')
+  await expect(refreshGoogleApp(A.ctx, secret as never, Date.now())).rejects.toThrow()
+  // disconnect: removed here; the sealed token is never sent to Google ('kept': the grant stays until removed there)
+  const revoked = google.revoked.length
+  expect(await drive.disconnect('alice')).toEqual({ disconnected: true, revocation: 'kept' })
+  expect(await apps.disconnect('bob', 'gmail')).toEqual({ disconnected: true, revocation: 'kept' })
+  expect(google.revoked.length).toBe(revoked)
+  expect(asked.filter((u) => u.includes('revoke'))).toEqual([])
+  expect(drive.status('alice').status).toBe('disconnected')
+  expect(apps.view('bob', 'gmail').status).toBe('disconnected')
+  noConsole()
 })
 
 test('removal: an app\'s earlier setting comes back; a card changed since is left alone', async () => {
-  // Gmail had a setting before (a page's own client whose file is gone: the hosting service signs it in)
+  // Gmail had a setting before (a page's own client whose file is gone: off until set again)
   setSetting(A.ctx.db, clientSettingKey('gmail'), { by: 'app', key: 'earlier' })
   expect((await call('carol', 'GET')).body).toMatchObject({ available: true })
   expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).status).toBe(200)
@@ -279,18 +325,18 @@ test('restore from a backup: the settings row without its file shows as not set;
   start()
   expect(getSetting(A.ctx.db, OWN_APP_SETTING)).toBeDefined()
   expect((await call('carol', 'GET')).body).toMatchObject({ available: true, blocked: null, active: false, stale: false, setBy: null, setAt: null })
-  // the cards still work: Drive has no client, so they sign in through the hosting service
-  expect(drive.mode).toBe('broker')
-  for (const app of APPS) expect(setupOf(A.ctx, app)).toMatchObject({ source: 'service', mode: 'broker' })
+  // Drive has no client, so Google is off (the cards on "same as Drive" have nothing to follow)
+  expect(drive.mode).toBe('off')
+  for (const app of APPS) expect(setupOf(A.ctx, app)).toMatchObject({ source: 'none', mode: 'off' })
   // set again
   expect((await call('dana', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).body).toMatchObject({ active: true, setBy: { id: 'dana' } })
   for (const app of APPS) expect(setupOf(A.ctx, app)).toMatchObject({ source: 'drive', mode: 'direct' })
-  // remove: the cards go back to how they were before the first set (no setting), all five back to the hosting service
+  // remove: the cards go back to how they were before the first set (no setting), Google off
   expect((await call('carol', 'DELETE')).body).toMatchObject({ active: false })
   expect(fs.existsSync(drive.clientFile)).toBe(false)
   expect(getSetting(A.ctx.db, OWN_APP_SETTING)).toBeUndefined()
   for (const app of APPS) expect(getSetting<unknown>(A.ctx.db, clientSettingKey(app))).toBeUndefined()
-  expect(drive.mode).toBe('broker')
+  expect(drive.mode).toBe('off')
   noClient()
 })
 
@@ -316,19 +362,6 @@ test('a client someone wrote over it: shown as the server\'s (on disk, before an
   noClient()
 })
 
-test('hosted, the hosting service not serving this team: canGoBack false, and removal turns Google off', async () => {
-  broker.trusted = 'not-registered'
-  expect(await drive.checkBroker()).toBe(false)
-  expect((await call('carol', 'GET')).body).toMatchObject({ available: true, canGoBack: false }) // the way around it
-  expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).body).toMatchObject({ active: true, canGoBack: false })
-  expect(drive.mode).toBe('direct')
-  expect((await call('carol', 'DELETE')).body).toMatchObject({ active: false, canGoBack: false })
-  expect(drive.mode).toBe('off')
-  expect(drive.enabled).toBe(false)
-  for (const app of APPS) expect(setupOf(A.ctx, app)).toMatchObject({ mode: 'off' })
-  noClient()
-})
-
 test('the team\'s address changes after it was set: stale, never rewritten; Replace with the new addresses clears it', async () => {
   expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).body).toMatchObject({ active: true, stale: false })
   const NEW = 'acme-co.trina.test'
@@ -346,28 +379,28 @@ test('the team\'s address changes after it was set: stale, never rewritten; Repl
   noClient()
 })
 
-test('while it is set, no card has a setup of its own: hosted, and a self-installed server the hosting service serves', async () => {
+test('while it is set, no card has a setup of its own: hosted and self-installed alike', async () => {
   for (const kind of ['hosted', 'self'] as const) {
     if (kind === 'self') {
       await call('carol', 'DELETE')
       const cfg = A.ctx.config as any; cfg.deployment = 'self'; cfg.publicOrigins = []; cfg.tunnel = { host: HOST, allowFrom: [], countries: [] }
       start()
     }
-    expect(await drive.checkBroker()).toBe(true)
     expect((await call('carol', 'PUT', { file: webFile([DRIVE_BACK, APPS_BACK]) })).body).toMatchObject({ active: true })
     expect(drive.mode).toBe('direct')
-    expect((await A.json('/api/admin/google-drive', { as: 'carol' })).body).toMatchObject({ canSetUp: false, blocked: 'hosted', redirectUri: null })
-    for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ source: 'drive', canSetUp: false, blocked: 'hosted', redirectUri: null })
+    expect((await A.json('/api/admin/google-drive', { as: 'carol' })).body).toMatchObject({ canSetUp: false, blocked: 'own_app', redirectUri: null })
+    for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ source: 'drive', canSetUp: false, blocked: 'own_app', redirectUri: null })
     const r = await A.json('/api/admin/google-apps/gmail/client', { method: 'PUT', as: 'carol', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: JSON.stringify({ web: { client_id: 'other.apps.googleusercontent.com', client_secret: 'other', redirect_uris: [APPS_BACK] } }) }) })
     expect(r.status).toBe(409)
     const d = await A.json('/api/admin/google-drive/client', { method: 'PUT', as: 'carol', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId: 'other.apps.googleusercontent.com', clientSecret: 'other' }) })
     expect(d.status).toBe(409)
     expect(JSON.parse(fs.readFileSync(drive.clientFile, 'utf8')).clientId).toBe(APP_CLIENT.clientId)
   }
-  // removed on the served self-installed server: the cards are the hosting service's again, as before
+  // removed: the cards can be set up again on their own pages
   await call('carol', 'DELETE')
-  for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ source: 'service', blocked: 'hosted' })
+  for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ source: 'none', canSetUp: true, blocked: null })
   noClient()
+  noConsole()
 })
 
 test('a client ID Google does not know is refused at save and nothing is written; a probe that cannot tell never blocks', async () => {
@@ -395,8 +428,7 @@ test('the Google probe: only a redirect to the error page saying invalid_client 
 })
 
 test('members\' asks for a Google app close once the save is written, after Google was asked; a refused save leaves them open', async () => {
-  broker.trusted = 'not-registered' // the hosting service does not serve this team: Gmail is not available before the save
-  expect(await drive.checkBroker()).toBe(false)
+  // no client yet: Gmail is not available before the save
   A.ctx.db.query("INSERT INTO service_requests (id, user_id, service, created_at) VALUES ('ask-1', 'alice', 'gmail', ?)").run(new Date().toISOString())
   const open = () => (A.ctx.db.query("SELECT closed_reason FROM service_requests WHERE id = 'ask-1'").get() as { closed_reason: string | null }).closed_reason
   setOwnAppClientProbe(async (id) => { await new Promise((r) => setTimeout(r, 20)); return id === 'unknown-client' })

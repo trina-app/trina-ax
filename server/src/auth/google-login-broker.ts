@@ -4,15 +4,16 @@
 // registration at Google.
 //
 // When it is used (google-login.ts googleLoginMode): the server has no Google client of its own
-// (googleDriveOf(ctx).config is null and no MYCEL_GOOGLE_DRIVE_CLIENT_FILE), the console is the one the Drive broker
-// uses (MYCEL_GOOGLE_DRIVE_BROKER_URL, or SERVICE_HOSTS.accountHost when the environment names none; google-drive/
-// broker.ts brokerOrigin), and the console's `status` answered that it serves this server. A HOSTED server is served by
+// (googleDriveOf(ctx).config is null and no MYCEL_GOOGLE_DRIVE_CLIENT_FILE), the console is the hosting service's
+// (MYCEL_GOOGLE_DRIVE_BROKER_URL, or SERVICE_HOSTS.accountHost when the environment names none; hosting-service.ts
+// brokerOrigin), and the console's `status` answered that it serves this server. A HOSTED server is served by
 // the relay key the console recorded at enroll. A SELF-INSTALLED server (selfhost or office, not dev) with a public
 // address and the variable left out uses the same console since 2026-11-27 (docs/decisions/
-// 20261127-google-signin-selfhost.md), as Drive does (selfInstalledDefault): while the console answers `not_hosted` it
-// registers its own address there with Drive's signed `register` (one registration serves both brokers; the console
-// opens it while either CP_DRIVE_BROKER_SELF_REGISTER or CP_GOOGLE_SIGNIN_SELF is on), backing off 1, 2, 4, 8, 16, then
-// 30 minutes. The console serves it only while its own CP_GOOGLE_SIGNIN_SELF says so, and sends the browser only to the
+// 20261127-google-signin-selfhost.md; selfInstalledDefault): while the console answers `not_hosted` it registers its own
+// address there with the signed `register` of shared/src/cloud-protocol/drive-broker.ts (hosting-service.ts
+// registerAtConsole; the console opens it while either CP_DRIVE_BROKER_SELF_REGISTER or CP_GOOGLE_SIGNIN_SELF is on),
+// backing off 1, 2, 4, 8, 16, then 30 minutes. Google Drive and the Google apps no longer go through the hosting
+// service at all (docs/decisions/20261130-google-broker-removed.md): this is the only Google call left there. The console serves it only while its own CP_GOOGLE_SIGNIN_SELF says so, and sends the browser only to the
 // address it proved.
 //
 // Trust boundaries:
@@ -29,14 +30,14 @@ import {
 import type { AppContext } from '../context'
 import { isHosted } from '../system/deployment'
 import { loadOrCreateKey } from '../relay-client/registration'
-import { brokerOrigin, DriveBroker, selfInstalledDefault } from '../integrations/google-drive/broker'
+import { brokerOrigin, registerAtConsole, selfInstalledDefault } from './hosting-service'
 import { GoogleTransport, type DriveFetch } from '../integrations/google-drive/client'
 import { googleDriveOf } from '../integrations/google-drive/oauth'
 import { GoogleKeys } from './google-id-token'
 
 /** how often the console is asked whether it serves this team (a yes, then a no) */
 const CHECK_OK_MS = 10 * 60_000, CHECK_RETRY_MS = 60_000
-/** a self-installed server's longest wait after a "no" (1, 2, 4, 8, 16, then 30 minutes), as Drive's (oauth.ts) */
+/** a self-installed server's longest wait after a "no" (1, 2, 4, 8, 16, then 30 minutes) */
 const REGISTER_MAX_MS = 30 * 60_000, REGISTER_TRIES_MAX = 6
 /** while the console cannot be asked at all, a self-installed server asks again within 5 minutes at most: people
  * without a password wait on it */
@@ -63,7 +64,7 @@ export class SigninBrokerError extends Error {
 }
 
 export interface SigninBrokerDeps {
-  /** the console origin; left out: the Drive broker's (brokerOrigin), or a self-installed server's default
+  /** the console origin; left out: the hosting service's (brokerOrigin), or a self-installed server's default
    * (selfInstalledDefault); null: none */
   origin?: string | null
   /** with `origin`: a self-installed server's own address, registered at the console while it answers `not_hosted`
@@ -91,7 +92,7 @@ export class GoogleSigninBroker {
   /** `selfOrigin`: a self-installed server's own address, which it registers at the console (null on a hosted server
    * and when an operator set the console's address by hand). `idle`: true while this self-installed server has a Google
    * client of its own (googleDriveOf(ctx).config, MYCEL_GOOGLE_DRIVE_CLIENT_FILE): sign-in uses that one, so the console
-   * is neither asked nor registered with, as driveBrokerFor does for Drive */
+   * is neither asked nor registered with */
   constructor(readonly origin: string, readonly identity: () => { key: KeyObject; publicKey: string }, private readonly fetcher: DriveFetch, readonly now: () => number, readonly selfOrigin: string | null = null, private readonly idle: () => boolean = () => false) {
     this.keys = new GoogleKeys(new GoogleTransport(fetcher), now)
   }
@@ -137,15 +138,16 @@ export class GoogleSigninBroker {
     return !!parseGoogleSigninStatusAnswer(await this.call('status', { v: 1 }))
   }
 
-  /** Register this self-installed server's address at the console with Drive's signed `register`
-   * (shared/src/cloud-protocol/drive-broker.ts; the console fetches this server's public key at GOOGLE_BROKER_KEY_PATH
-   * on that address, routes/drive.ts), at most once per back-off wait. true: the console said yes. */
+  /** Register this self-installed server's address at the console with the signed `register`
+   * (shared/src/cloud-protocol/drive-broker.ts, hosting-service.ts registerAtConsole; the console fetches this server's
+   * public key at GOOGLE_BROKER_KEY_PATH on that address, routes/drive.ts), at most once per back-off wait. true: the
+   * console said yes. */
   private async register(): Promise<boolean> {
     if (!this.selfOrigin) return false
     if (this.registeredAt !== null && this.now() - this.registeredAt < this.retryMs()) return false
     this.registeredAt = this.now()
     this.registerTries = Math.min(this.registerTries + 1, REGISTER_TRIES_MAX)
-    return new DriveBroker({ origin: this.origin, identity: this.identity, selfOrigin: this.selfOrigin }, this.fetcher, this.now).register()
+    return registerAtConsole({ origin: this.origin, identity: this.identity, selfOrigin: this.selfOrigin }, this.fetcher, this.now)
   }
 
   /** the wait after a "no": a minute on a hosted server; on a self-installed one 1, 2, 4, 8, 16, then 30 minutes, so
@@ -217,7 +219,7 @@ export function googleSigninBrokerOf(ctx: AppContext, deps?: SigninBrokerDeps): 
   return b
 }
 
-/** Where this server asks, as google-drive/broker.ts driveBrokerFor decides for Drive. A hosted server: the variable's
+/** Where this server asks (hosting-service.ts). A hosted server: the variable's
  * console or the edition's, never registering (the console knows its key from enroll). A self-installed one: the
  * variable's console when an operator set it (registered by hand, `admin.js google-broker-key`), else the edition's
  * console and its own public address to register there (selfInstalledDefault: selfhost or office, not dev). */

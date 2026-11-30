@@ -15,7 +15,7 @@ import { CALLBACK_PATH } from '../integrations/google-apps/config'
 import { startedFrom } from './drive'
 import { googleAppsOf, GoogleAppError } from '../integrations/google-apps/service'
 import { googleDriveOf } from '../integrations/google-drive/oauth'
-import { GoogleOwnAppError, ownAppStatusFresh, removeOwnApp, setOwnApp } from '../integrations/google-drive/own-app'
+import { GoogleOwnAppError, ownAppStatus, removeOwnApp, setOwnApp } from '../integrations/google-drive/own-app'
 import { afterServiceSetup, askService, dismissServiceRequests, myServiceRequests, teamServiceRequests, withdrawService } from '../integrations/service-requests'
 
 /** the app in the path, or not found */
@@ -46,16 +46,14 @@ export function registerGoogleAppsRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.updateGoogleApp, ({ auth, params, body }) => safe(() => svc().setWritePolicy(auth.user.id, appOf(params.app), body.writePolicy)))
   kit.handle(API.disconnectGoogleApp, ({ auth, params }) => safe(() => svc().disconnect(auth.user.id, appOf(params.app))))
   // Admin › Connectors: one card per app (the route checks the admin role)
-  // the hosting service's answer fresh first (oauth.ts brokerFresh, shared with Drive's status and the company's app
-  // row), so a card the list shows as On is not Not set up on its page
-  kit.handle(API.googleAppsAdminStatus, () => safe(async () => { try { await googleDriveOf(ctx).brokerFresh() } catch {} return svc().adminList() }))
+  kit.handle(API.googleAppsAdminStatus, () => safe(() => svc().adminList()))
   kit.handle(API.setGoogleAppClient, ({ auth, params, body }) => safe(() => {
     const app = appOf(params.app), st = svc().setClient(auth.user.id, app, body)
     afterServiceSetup(ctx, app)
     return st
   }))
   // the company's own Google app for all five Google apps (integrations/google-drive/own-app.ts); owners and admins
-  kit.handle(API.googleOwnApp, () => safe(() => ownAppStatusFresh(ctx)))
+  kit.handle(API.googleOwnApp, () => safe(() => ownAppStatus(ctx)))
   kit.handle(API.setGoogleOwnApp, ({ c, auth, body }) => safe(() => refuseClientInUse(c.get('locale'), async () => {
     // awaited: Google is asked first, and members' asks close only once the app is saved (never on a refusal)
     const st = await setOwnApp(ctx, auth.user.id, body)
@@ -82,12 +80,12 @@ export function registerGoogleAppsRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.withdrawService, ({ auth, params }) => { withdrawService(ctx, auth.user.id, params.service) })
   kit.handle(API.teamServiceRequests, () => teamServiceRequests(ctx))
   kit.handle(API.dismissServiceRequests, ({ auth, params }) => { dismissServiceRequests(ctx, auth.user.id, params.service) })
-  // Google (or the hosting service) sends the browser back here; which app is in the flow its state names
+  // Google sends the browser back here; which app is in the flow its state names
   kit.raw('GET', CALLBACK_PATH, async (c) => {
     let r: CallbackOutcome = { ok: false, reason: 'provider_unavailable' }
     const cc = c as unknown as AppContextC
     const auth = cc.get('auth')
-    try { r = await svc().callbackOutcome({ state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error'), handoff: c.req.query('handoff') }, auth ? { userId: auth.user.id, sessionId: auth.session.id } : undefined, { finish: true }) } catch {}
+    try { r = await svc().callbackOutcome({ state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error') }, auth ? { userId: auth.user.id, sessionId: auth.session.id } : undefined, { finish: true }) } catch {}
     c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer')
     c.header('Content-Security-Policy', GOOGLE_RETURN_CSP)
     // in the person's language, with why it did not work (google-drive/callback-page.ts); static words and same-origin

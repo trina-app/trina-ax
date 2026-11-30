@@ -52,13 +52,12 @@ export function unavailableKeys(reason: GoogleAppView['reason'], admin: boolean)
   switch (reason) {
     case 'not_set_up': return { short: 'gapps.off.notSetUp', long: admin ? 'gapps.off.notSetUpAdmin' : 'gapps.off.notSetUpMember' }
     case 'unsupported': return { short: 'gapps.off.unsupported', long: 'gapps.off.unsupportedLong' }
-    case 'service_limited': return { short: 'gapps.off.serviceLimited', long: 'gapps.off.serviceLimitedLong' }
     default: return null
   }
 }
 
 /** A Google sign-in that did not finish, in words (Drive and the Google apps, the person's own and the team's): cancelled
- * at Google, Google refused it (the hosting service's app: Cancel, or only some accounts for now), a permission not
+ * at Google, a permission not
  * ticked, too many sign-ins started this hour (QA TC-3034), else the general line. "timeout" is worded by the caller. */
 export function signInFailedKey(reason: string | null | undefined): MessageKey {
   // 20 sign-ins started in an hour (the server's own limit). Not the hosting service's or Google's "rate_limited": those
@@ -66,16 +65,14 @@ export function signInFailedKey(reason: string | null | undefined): MessageKey {
   if (reason === 'drive_signin_limit' || reason === 'google_app_signin_limit') return 'gapps.tooManySignIns'
   switch (reason) {
     case 'consent_denied': return 'gapps.cancelled'
-    case 'consent_denied_service': return 'gapps.deniedService'
     case 'scope_denied': return 'gapps.scopeDenied'
     default: return 'drive.failed'
   }
 }
 
-/** Before Google opens: the line that Google may call the app unverified, only where Trina's shared Google app (the
- * hosting service's) signs in, never a company's own. While Google's review is pending (QA TC-2957); once it is
- * verified, delete this, its key `google.unverifiedHint` and GoogleUnverifiedNote. */
-export const showUnverifiedHint = (v: { hostedApp?: boolean } | null | undefined) => !!v?.hostedApp
+/** The guide to the company's own Google app in the public docs (docs/site/use/google-own-app.md): the one way to
+ * connect Google Drive, Gmail, Calendar, Docs and Sheets (docs/decisions/20261130-google-broker-removed.md). */
+export const GOOGLE_OWN_APP_GUIDE = 'https://ax.trina.app/docs/use/google-own-app/'
 
 /** Google Drive's card state, from its connection (DriveConnector.tsx keeps the details of its own flow). Once it is
  * set up everyone may connect their own (docs/DECISIONS.md "No members' switch for connectors"). */

@@ -29,7 +29,7 @@ describe('which call is a built-in Google app', () => {
 })
 
 describe('what the AI is told', () => {
-  const app = (status: 'connected' | 'disconnected' | 'needs_reconnect', reason: 'not_set_up' | 'unsupported' | 'service_limited' | null = null) => ({ name: 'Google Calendar', status, reason } as const)
+  const app = (status: 'connected' | 'disconnected' | 'needs_reconnect', reason: 'not_set_up' | 'unsupported' | null = null) => ({ name: 'Google Calendar', status, reason } as const)
   test('available: its own page, Connect and Google sign-in; nothing asked first; no technical words', () => {
     const w = googleAppWay(app('disconnected'), false, 'en')
     expect(w.connected).toBe(false)
@@ -51,7 +51,6 @@ describe('what the AI is told', () => {
   })
   test('not on this kind of install, or not open yet: nobody can connect it now', () => {
     expect(googleAppWay(app('disconnected', 'unsupported'), true, 'en').text).toContain("not available on this team's app yet, so nobody can connect it now")
-    expect(googleAppWay(app('disconnected', 'service_limited'), false, 'en').text).toContain('once Google has approved it')
   })
   test('the team\'s shared account: connected through it; one that needs a sign-in is an admin\'s to fix', () => {
     expect(googleAppWay({ ...app('disconnected', 'not_set_up'), shared: { status: 'connected' } }, false, 'en')).toEqual({ connected: true, text: expect.stringContaining("through the team's shared account") })
@@ -72,7 +71,7 @@ describe('what the AI is told', () => {
 // #253: an owner or admin gets a card with Connect for the team (the team's shared Google account) where the app can be
 // connected and is not connected for them; a member keeps the words above
 describe('who gets the card with Connect for the team', () => {
-  const app = (status: 'connected' | 'disconnected' | 'needs_reconnect', reason: 'not_set_up' | 'unsupported' | 'service_limited' | null = null, shared: 'connected' | 'needs_reconnect' | null = null) => ({ status, reason, shared: shared ? { status: shared } : null })
+  const app = (status: 'connected' | 'disconnected' | 'needs_reconnect', reason: 'not_set_up' | 'unsupported' | null = null, shared: 'connected' | 'needs_reconnect' | null = null) => ({ status, reason, shared: shared ? { status: shared } : null })
   test('an owner or admin, the app set up and not connected for them: the card; a member never', () => {
     expect(googleAppTeamCard(app('disconnected'), true)).toBe(true)
     expect(googleAppTeamCard(app('disconnected'), false)).toBe(false)
@@ -84,13 +83,13 @@ describe('who gets the card with Connect for the team', () => {
     expect(googleAppTeamCard(app('connected'), true)).toBe(false)
     expect(googleAppTeamCard(app('disconnected', null, 'connected'), true)).toBe(false)
     expect(googleAppTeamCard(app('needs_reconnect'), true)).toBe(false)
-    for (const r of ['not_set_up', 'unsupported', 'service_limited'] as const) expect(googleAppTeamCard(app('disconnected', r), true)).toBe(false)
+    for (const r of ['not_set_up', 'unsupported'] as const) expect(googleAppTeamCard(app('disconnected', r), true)).toBe(false)
   })
 })
 
 // QA TC-8034: a member who can connect it themselves gets a card with their own Connect, never the team's way
 describe('who gets the card with only their own Connect', () => {
-  const app = (status: 'connected' | 'disconnected' | 'needs_reconnect', reason: 'not_set_up' | 'unsupported' | 'service_limited' | null = null, shared: 'connected' | 'needs_reconnect' | null = null) => ({ status, reason, shared: shared ? { status: shared } : null })
+  const app = (status: 'connected' | 'disconnected' | 'needs_reconnect', reason: 'not_set_up' | 'unsupported' | null = null, shared: 'connected' | 'needs_reconnect' | null = null) => ({ status, reason, shared: shared ? { status: shared } : null })
   test('a member, the app set up and not connected: the card', () => {
     expect(googleAppOwnCard(app('disconnected'), 'member')).toBe(true)
   })
@@ -100,7 +99,7 @@ describe('who gets the card with only their own Connect', () => {
   test('connected, needing their own sign-in, not available, or covered by a team account: the words', () => {
     expect(googleAppOwnCard(app('connected'), 'member')).toBe(false)
     expect(googleAppOwnCard(app('needs_reconnect'), 'member')).toBe(false)
-    for (const r of ['not_set_up', 'unsupported', 'service_limited'] as const) expect(googleAppOwnCard(app('disconnected', r), 'member')).toBe(false)
+    for (const r of ['not_set_up', 'unsupported'] as const) expect(googleAppOwnCard(app('disconnected', r), 'member')).toBe(false)
     expect(googleAppOwnCard(app('disconnected', null, 'connected'), 'member')).toBe(false)
     expect(googleAppOwnCard(app('disconnected', null, 'needs_reconnect'), 'member')).toBe(false)
   })

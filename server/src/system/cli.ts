@@ -33,9 +33,9 @@
 //                                                (credentials.key.<N>) and remove the older one; JSON {rekeyed}
 //   drive-rekey                                  rotate personal Drive secrets in their dedicated key directory;
 //                                                retain older keys for backups/in-flight readers; JSON {rekeyed}
-//   google-broker-key [--json]                   for a self-installed server that signs in to Google through the hosting
-//                                                service: the relay public key (SPKI base64) and this server's public
-//                                                address, to register there (integrations/google-drive/broker.ts).
+//   google-broker-key [--json]                   for a self-installed server that uses Sign in with Google through the
+//                                                hosting service: the relay public key (SPKI base64) and this server's
+//                                                public address, to register there (auth/hosting-service.ts).
 //                                                Never the private key, and never makes one: exit 1 "start the
 //                                                server first" (JSON { error: "no_key" }) before the server made it.
 //                                                Plain text, or JSON { publicKey, address }
@@ -96,7 +96,7 @@ import { archiveUpload, cloudBackupPrepare, cloudBackupUpload, relayKeyCommand, 
 import { makeCredCtx } from '../credentials/store'
 import { DriveStore } from '../integrations/google-drive/store'
 import { rekeyDrive } from '../integrations/google-drive/rekey'
-import { googleBrokerKey } from '../integrations/google-drive/broker'
+import { googleBrokerKey } from '../auth/hosting-service'
 import { rekeyCredentials } from '../credentials/rekey'
 import { cloudIdle, cloudStatus, credentialsEscrowOut, resetLinkBase, setHostedSpeechKey } from './cloud-tenant'
 import { createResetLink } from '../auth/accounts'

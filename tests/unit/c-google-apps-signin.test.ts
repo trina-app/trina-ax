@@ -2,9 +2,9 @@
 // google-apps/, docs/GOOGLE-APPS.md). Covered: the admin status and its checklist, a card's own client (written private,
 // never shown) and "the same Google app as Drive", the sign-in (PKCE, the app's fixed scopes, the same person in the
 // browser, the account confirmed), the connection hidden from the generic list with only its own app's tools, no team
-// switch (the old call changes nothing), Always allow from the page, disconnect and when Google is asked to revoke, the hosting
-// service's sign-in with the `app` field (and an older one that refuses it), on a hosted server and on a self-installed
-// one the hosting service registered (a card's own client still wins there), Google Drive open to members even on a
+// switch (the old call changes nothing), Always allow from the page, disconnect and when Google is asked to revoke, a
+// hosted server set up like a self-installed one (no hosting service sign-in: docs/decisions/
+// 20261130-google-broker-removed.md, also with MYCEL_GOOGLE_DRIVE_BROKER_URL set), Google Drive open to members even on a
 // team that kept "off" from migration 341, and canaries: no token or client secret in an answer, the database outside sealed
 // columns, the audit log or the server's log. Fake Google and a fake library on 127.0.0.1 only.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
@@ -14,8 +14,6 @@ import { makeCApp, PEOPLE, type CApp, type Person } from '../lib/c-app'
 import { WORK } from '../lib/env'
 import { APP_CLIENT, FakeGoogle, FakeLibrary, sessionRow, ALL_SCOPES } from '../lib/fake-google-apps'
 import { FakeGoogleDrive, DRIVE_CONFIG } from '../lib/fake-google-drive'
-import { BROKER_ORIGIN, FakeDriveBroker } from '../lib/fake-drive-broker'
-import { loadOrCreateKey } from '../../server/src/relay-client/registration'
 import { googleAppsOf, type GoogleApps } from '../../server/src/integrations/google-apps/service'
 import { GOOGLE_APP_BROKER_SCOPES, GOOGLE_CONSOLE_SCOPES, googleScopesCover as scopesCover } from '../../shared/src/cloud-protocol/drive-broker'
 import { appsSecretsDir } from '../../server/src/integrations/google-apps/config'
@@ -24,7 +22,6 @@ import { integrationToolProvider } from '../../server/src/integrations/connectio
 import { getRow, savedTools } from '../../server/src/integrations/connections/store'
 import { GOOGLE_USERINFO } from '../../server/src/integrations/google-drive/client'
 import { migrate, MIGRATIONS_DIR, openDb } from '../../server/src/db'
-import { DRIVE_BROKER_PATHS } from '../../shared/src/cloud-protocol/drive-broker'
 
 setDefaultTimeout(30_000)
 
@@ -153,9 +150,8 @@ test('a sign-in without every scope the app needs is refused', async () => {
   await expect(apps.complete('alice', 'alice-session', 'gmail', f.flowId)).rejects.toThrow()
 })
 
-test('the return page\'s reason (QA TC-2956, TC-2979): cancelled, a permission not ticked, another browser, used or expired; hostedApp off for a card\'s own client', async () => {
+test('the return page\'s reason (QA TC-2956, TC-2979): cancelled, a permission not ticked, another browser, used or expired', async () => {
   await setUp('gmail')
-  expect(apps.view('alice', 'gmail').hostedApp).toBe(false)
   let f = await apps.authorize('alice', 'alice-session', 'gmail')
   let q = google.authorize(f.authorizationUrl, 'alice')
   // nobody or someone else signed in in this browser: the flow stays open for the right browser
@@ -287,101 +283,39 @@ test('disconnect does not revoke a grant that backs a live team Drive share of t
   expect(google.revoked).toHaveLength(2)
 })
 
-test('hosted: signs in through the hosting service with the app; an older one that refuses the app says "not available yet"', async () => {
-  ;(A.ctx.config as any).deployment = 'hosted'
-  const gd = new FakeGoogleDrive(), broker = new FakeDriveBroker(gd)
-  broker.onAccess = (token, who) => lib.tokens.set(token, who)
-  const fetcher = async (raw: string, init: RequestInit = {}) => {
-    if (raw === GOOGLE_USERINFO) {
-      const who = lib.tokens.get(new Headers(init.headers).get('authorization')?.replace('Bearer ', '') ?? '')
-      return who ? Response.json({ sub: `sub-${who}`, name: who, email: `${who}@acme.example` }) : Response.json({}, { status: 401 })
-    }
-    return broker.fetch(raw, init)
-  }
-  const drive = googleDriveOf(A.ctx, { config: null, fetch: fetcher, broker: broker.options() })
-  apps = googleAppsOf(A.ctx, { fetch: fetcher })
-  // nothing before the hosting service answered; the admin page's read asks it first (oauth.ts brokerFresh), so the
-  // list and a card's page say the same (WSL QA 2026-11-28)
-  expect(apps.adminStatus('gmail')).toMatchObject({ configured: false, source: 'none', blocked: 'hosted', redirectUri: null })
-  expect((await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps[0]).toMatchObject({ configured: true, source: 'service', blocked: 'hosted', redirectUri: null })
-  expect(await drive.checkBroker()).toBe(true)
-  expect((await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps[0]).toMatchObject({ configured: true, source: 'service', canSetUp: false })
-  expect((await put('carol', '/api/admin/google-apps/gmail/client', { clientId: 'x', clientSecret: 'y' })).body.error.params.reason).toBe('setup_hosted')
-  const f = await apps.authorize('alice', 'alice-session', 'gmail')
-  const start = broker.requests.find((r) => r.path === DRIVE_BROKER_PATHS.start)!
-  expect(JSON.parse(start.body)).toMatchObject({ v: 1, purpose: 'personal', app: 'gmail' })
-  // Trina's shared Google app signs in: the page says Google may call it unverified (QA TC-2957)
-  expect(apps.view('alice', 'gmail').hostedApp).toBe(true)
-  expect(drive.status('alice').hostedApp).toBe(true)
-  // a refusal at Google through the hosting service: Cancel, or only some accounts allowed for now
-  const denied = await apps.authorize('bob', 'bob-session', 'gmail')
-  const back = broker.browserReturn(denied.authorizationUrl, 'bob')
-  expect(await apps.callbackOutcome({ state: back.state, error: 'consent_denied' }, browser('bob'))).toEqual({ ok: false, reason: 'consent_denied_service' })
-  // Google Drive through the same shared app: the same reason, never "you cancelled"
-  const dflow = await drive.begin('bob', 'bob-session')
-  const dback = broker.browserReturn(dflow.authorizationUrl, 'bob')
-  expect(await drive.callbackOutcome({ state: dback.state, error: 'consent_denied' }, browser('bob'))).toEqual({ ok: false, reason: 'consent_denied_service' })
-  expect(await apps.callback(broker.browserReturn(f.authorizationUrl, 'alice'), browser('alice'))).toBe(true)
-  const view = await apps.complete('alice', 'alice-session', 'gmail', f.flowId)
-  expect(view).toMatchObject({ status: 'connected' })
-  // the library refuses the token (it ran out): one refresh through the hosting service, for Gmail
-  lib.tokens.clear()
-  broker.onAccess = (token, who) => lib.tokens.set(token, who)
-  const row = getRow(A.ctx.db, (A.ctx.db.query("SELECT id FROM integrations WHERE google_app='gmail'").get() as { id: string }).id)!
-  const { integrationsOf } = await import('../../server/src/integrations/connections/service')
-  const r = await integrationsOf(A.ctx).callTool(row, 'search_gmail_messages', { query: 'lunch' })
-  expect(JSON.stringify(r)).toContain('Lunch on Friday')
-  expect(broker.refreshApps).toEqual(['gmail'])
-  // disconnecting the last sign-in forgets it here and keeps the grant at Google: the hosting service's one app also
-  // serves the person's other Trina servers (docs/decisions/20261128-google-broker-grant-kept.md)
-  expect((await apps.disconnect('alice', 'gmail')).revocation).toBe('kept')
-  expect(broker.revoked).toHaveLength(1) // forgotten at the hosting service (no Google revoke there)
-  // an older control plane refuses the app field: the card says it is not available yet
-  broker.appsSupported = false
-  await expect(apps.authorize('bob', 'bob-session', 'calendar')).rejects.toMatchObject({ reason: 'service_limited' })
-  expect(apps.view('bob', 'calendar')).toMatchObject({ available: false, reason: 'service_limited' })
-  expect(apps.view('bob', 'gmail')).toMatchObject({ available: true })
-})
-
-test('self-installed with the broker URL and no client of its own: the hosting service\'s sign-in once it serves it, shown as on a hosted team', async () => {
-  ;(A.ctx.config as any).deployment = 'self'
-  const gd = new FakeGoogleDrive(), broker = new FakeDriveBroker(gd)
-  broker.onAccess = (token, who) => lib.tokens.set(token, who)
-  broker.trusted = 'not-registered-yet'
-  const fetcher = async (raw: string, init: RequestInit = {}) => {
-    if (raw === GOOGLE_USERINFO) {
-      const who = lib.tokens.get(new Headers(init.headers).get('authorization')?.replace('Bearer ', '') ?? '')
-      return who ? Response.json({ sub: `sub-${who}`, name: who, email: `${who}@acme.example` }) : Response.json({}, { status: 401 })
-    }
-    return broker.fetch(raw, init)
-  }
+test('hosted and self-installed alike: no client, the card is the admin\'s to set up; its own client signs in directly; the hosting service is never asked', async () => {
+  const asked: string[] = []
+  const fetcher = async (raw: string, init: RequestInit = {}) => { asked.push(raw); return google.fetch(raw, init) }
   const saved = process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL
-  process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL = BROKER_ORIGIN
-  let drive: ReturnType<typeof googleDriveOf>
-  try { drive = googleDriveOf(A.ctx, { config: null, fetch: fetcher }) } finally { if (saved === undefined) delete process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL; else process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL = saved }
-  apps = googleAppsOf(A.ctx, { fetch: fetcher })
-  // not served (not registered yet): the card is the admin's to set up, as on any self-installed server
-  expect(await drive.checkBroker()).toBe(false)
-  expect((await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps[0]).toMatchObject({ configured: false, source: 'none', blocked: null, redirectUri: REDIRECT })
-  // registered: the same as a hosted team ("set up by the hosting service", no address shown)
-  broker.trusted = loadOrCreateKey(A.ctx.config.dataDir).publicKey
-  expect(await drive.checkBroker()).toBe(true)
-  expect((await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps[0]).toMatchObject({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null })
-  expect((await put('carol', '/api/admin/google-apps/gmail/client', { clientId: 'x', clientSecret: 'y' })).body.error.params.reason).toBe('setup_hosted')
-  const f = await apps.authorize('alice', 'alice-session', 'gmail')
-  expect(JSON.parse(broker.requests.find((r) => r.path === DRIVE_BROKER_PATHS.start)!.body)).toMatchObject({ purpose: 'personal', app: 'gmail' })
-  expect(await apps.callback(broker.browserReturn(f.authorizationUrl, 'alice'), browser('alice'))).toBe(true)
-  expect(await apps.complete('alice', 'alice-session', 'gmail', f.flowId)).toMatchObject({ status: 'connected' })
-  // a card with a client of its own (written before the broker URL was set) signs in directly; its page stays open
-  const dir = appsSecretsDir(A.ctx)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.chmodSync(path.dirname(dir), 0o700); fs.chmodSync(path.dirname(path.dirname(dir)), 0o700)
-  fs.writeFileSync(path.join(dir, 'calendar.json'), JSON.stringify({ ...APP_CLIENT, redirectUri: REDIRECT }), { mode: 0o600 })
-  const cal = (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps.find((x: { id: string }) => x.id === 'calendar')
-  expect(cal).toMatchObject({ configured: true, source: 'server', blocked: 'server' })
-  const before = broker.requests.length
-  const fc = await apps.authorize('bob', 'bob-session', 'calendar')
-  expect(new URL(fc.authorizationUrl).searchParams.get('client_id')).toBe(APP_CLIENT.clientId)
-  expect(broker.requests.length).toBe(before)
+  for (const kind of ['hosted', 'self'] as const) {
+    ;(A.ctx.config as any).deployment = kind
+    // an operator's console address left from before: Drive and the apps ignore it
+    process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL = 'https://account.console.test'
+    let drive: ReturnType<typeof googleDriveOf>
+    try { drive = googleDriveOf(A.ctx, { config: null, fetch: fetcher }) } finally { if (saved === undefined) delete process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL; else process.env.MYCEL_GOOGLE_DRIVE_BROKER_URL = saved }
+    apps = googleAppsOf(A.ctx, { fetch: fetcher })
+    expect(drive.mode).toBe('off')
+    for (const card of (await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps) expect(card).toMatchObject({ configured: false, source: 'none', canSetUp: true, blocked: null, redirectUri: REDIRECT })
+    expect(apps.view('alice', 'gmail')).toMatchObject({ available: false, reason: 'not_set_up' })
+    await expect(apps.authorize('alice', 'alice-session', 'gmail')).rejects.toMatchObject({ reason: 'not_set_up' })
+    if (kind === 'hosted') {
+      await setUp('gmail')
+      const f = await apps.authorize('alice', 'alice-session', 'gmail')
+      expect(new URL(f.authorizationUrl).hostname).toBe('accounts.google.com')
+      expect(new URL(f.authorizationUrl).searchParams.get('client_id')).toBe(APP_CLIENT.clientId)
+      expect(f).not.toHaveProperty('connectUrl')
+      // a refusal at Google is the person's Cancel (no "only some accounts for now" of the hosting service's app)
+      const denied = await apps.authorize('bob', 'bob-session', 'gmail')
+      expect(await apps.callbackOutcome({ state: google.authorize(denied.authorizationUrl, 'bob').state, error: 'access_denied' }, browser('bob'))).toEqual({ ok: false, reason: 'consent_denied' })
+      expect(await apps.callback(google.authorize(f.authorizationUrl, 'alice'), browser('alice'))).toBe(true)
+      expect(await apps.complete('alice', 'alice-session', 'gmail', f.flowId)).toMatchObject({ status: 'connected' })
+      expect(apps.view('alice', 'gmail')).not.toHaveProperty('hostedApp')
+      expect((await apps.disconnect('alice', 'gmail')).revocation).toBe('revoked')
+      fs.rmSync(path.join(appsSecretsDir(A.ctx), 'gmail.json'))
+      A.ctx.db.query("DELETE FROM settings WHERE key='integrations.googleApps.gmail.client'").run()
+    }
+  }
+  expect(asked.filter((u) => u.startsWith('https://account.console.test'))).toEqual([])
 })
 
 test('Google Drive: members may connect their own even on a team that existed before migration 341 (its stored "off" is ignored)', () => {

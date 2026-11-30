@@ -4,7 +4,7 @@
 // hand a victim). Instead (RFC 8252's idea: the answer goes to the app on the computer that signed in):
 //
 //  1. Google's return in a browser WITHOUT a session, for a flow a desktop session started: the server takes the
-//     hosting service's handoff (it lives 2 minutes) and keeps the result sealed in the flow, still "waiting"
+//     Google code and keeps the result sealed in the flow, still "waiting"
 //     (state 'exchanging', no account shown to anyone), with a one-time completion code (32 random bytes, its hash in
 //     the sealed secret, CLAIM_MS).
 //  2. The page gives the code only to the app on THIS computer: the "Back to the app" link

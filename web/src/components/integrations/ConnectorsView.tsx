@@ -90,9 +90,6 @@ export const DISCOVER_FIRST = 10
 export interface DiscoverItem { id: string; name: string; line: string; logo: string; state: 'added' | 'reconnect' | 'available' | 'off'; setUp?: boolean; asked?: boolean;
   /** where an owner's or admin's "Set up" goes (default: Admin › Connected apps) */
   setUpTo?: string;
-  /** off, and nothing an owner or admin can set up either (a hosted team's Google Drive and Google apps: the hosting
-   * service turns them on): "Not ready yet" for everyone, never "Set up"; its page says why */
-  noSetUp?: boolean
   /** off, with this short line on its right for everyone (why it cannot be connected now, or "Ask admin to add it") */
   offLine?: string; onOpen: () => void; onAdd: () => void }
 
@@ -108,8 +105,8 @@ export function DiscoverCard({ c, admin, linkState }: { c: DiscoverItem; admin: 
       children={<RoomAppEntry catalogId={c.id} />}
       end={c.state === 'off' && c.offLine ? (
         <span className="max-w-28 text-right text-xs text-faint" data-testid="connector-off">{c.offLine}</span>
-      ) : c.state === 'off' && (!admin || c.noSetUp) ? (
-        <span className="max-w-28 text-right text-xs text-faint" data-testid="connector-off">{t(c.asked ? 'serviceRequest.asked' : c.noSetUp ? 'drive.notReadyShort' : 'gapps.off.notSetUp')}</span>
+      ) : c.state === 'off' && !admin ? (
+        <span className="max-w-28 text-right text-xs text-faint" data-testid="connector-off">{t(c.asked ? 'serviceRequest.asked' : 'gapps.off.notSetUp')}</span>
       ) : c.state === 'off' ? (
         <Link to={c.setUpTo ?? '/admin/connectors'} state={linkState} className="touch-hit rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink max-md:inline-flex max-md:min-h-11 max-md:items-center" data-testid="connector-set-up">{t('connectors.setUp')}</Link>
       ) : (

@@ -162,7 +162,7 @@ describe('Sign in with Google through the hosting service', () => {
     owner = h.client({ base: TEAM })
     await owner.login('olga', OWNER_PW)
     cp.now = () => h.auth.now()
-    googleDriveOf(h.ctx, { config: null, broker: null, fetch: cp.fetch })
+    googleDriveOf(h.ctx, { config: null, fetch: cp.fetch })
     const broker = googleSigninBrokerOf(h.ctx, { origin: ORIGIN, identity: () => ({ key: cp.key, publicKey: cp.publicKey }), fetch: cp.fetch, now: () => h.auth.now() })!
     await broker.check()
   })
@@ -408,7 +408,7 @@ describe('a self-installed server signs in through the hosting service (docs/dec
     await owner.login('olga', OWNER_PW)
   })
   afterAll(() => h.close())
-  /** a new console that does not know this server yet; Drive has no broker of its own here (registration does not
+  /** a new console that does not know this server yet; Drive never uses the hosting service (registration does not
    * depend on it) */
   const fresh = async (o: Partial<Pick<FakeConsole, 'registerOpen' | 'down'>> = {}) => {
     cp = new FakeConsole()
@@ -416,7 +416,7 @@ describe('a self-installed server signs in through the hosting service (docs/dec
     Object.assign(cp, o)
     cp.now = () => h.auth.now()
     cp.proof = async (url) => h.fetch(new URL(url).pathname, { base: TEAM })
-    googleDriveOf(h.ctx, { config: null, broker: null, fetch: cp.fetch })
+    googleDriveOf(h.ctx, { config: null, fetch: cp.fetch })
     const b = googleSigninBrokerOf(h.ctx, { origin: ORIGIN, selfOrigin: TEAM, identity: () => ({ key: cp.key, publicKey: cp.publicKey }), fetch: cp.fetch, now: () => t })!
     // the first one asks the console at once (googleSigninBrokerOf): let that check end before a test asks itself
     let seen = -1
@@ -429,7 +429,7 @@ describe('a self-installed server signs in through the hosting service (docs/dec
     const b = await fresh()
     expect(await b.check()).toBe(true)
     expect(cp.registered).toEqual([TEAM])
-    // the key route answers for sign-in although Drive has no broker here: the public key only, not cached
+    // the key route answers for sign-in (Drive never uses the hosting service): the public key only, not cached
     const r = await h.fetch(GOOGLE_BROKER_KEY_PATH, { base: TEAM })
     expect(r.status).toBe(200)
     expect(r.headers.get('cache-control')).toBe('no-store')
@@ -485,7 +485,7 @@ describe('a self-installed server signs in through the hosting service (docs/dec
     const before = h.ctx.config.tunnel
     ;(h.ctx.config as { tunnel?: unknown }).tunnel = undefined
     try {
-      googleDriveOf(h.ctx, { config: null, broker: null })
+      googleDriveOf(h.ctx, { config: null })
       // the default needs a public address (selfInstalledDefault): with none there is nothing to register
       expect(googleSigninBrokerOf(h.ctx, { env: { MYCEL_GOOGLE_DRIVE_BROKER_URL: undefined } })).toBeNull()
       expect(await owner.call('GET', '/api/admin/google-login')).toEqual({ client: false, reason: 'no_address', tryable: false })
@@ -518,7 +518,7 @@ describe('a self-installed server signs in through the hosting service (docs/dec
   test('a Google client of its own: the console is neither asked nor registered with, and the key route stays closed for sign-in', async () => {
     const b = await fresh()
     const before = cp.calls.length
-    const drive = googleDriveOf(h.ctx, { config: { clientId: 'own.apps.googleusercontent.com', clientSecret: 's', redirectUri: `${TEAM}/api/integrations/google-drive/callback` }, broker: null, fetch: cp.fetch })
+    const drive = googleDriveOf(h.ctx, { config: { clientId: 'own.apps.googleusercontent.com', clientSecret: 's', redirectUri: `${TEAM}/api/integrations/google-drive/callback` }, fetch: cp.fetch })
     try {
       t += 60 * 60_000
       expect(await b.check()).toBe(false)
@@ -530,7 +530,7 @@ describe('a self-installed server signs in through the hosting service (docs/dec
       expect((await h.fetch(GOOGLE_BROKER_KEY_PATH, { base: TEAM })).status).toBe(404)
       // sign-in uses the server's own client
       expect(await owner.call('GET', '/api/admin/google-login')).toMatchObject({ client: true, via: 'own' })
-    } finally { void drive; googleDriveOf(h.ctx, { config: null, broker: null, fetch: cp.fetch }) }
+    } finally { void drive; googleDriveOf(h.ctx, { config: null, fetch: cp.fetch }) }
   })
 
   test('the console down: a self-installed server asks again within 5 minutes at most, however long it lasts', async () => {
@@ -548,7 +548,7 @@ describe('a self-installed server signs in through the hosting service (docs/dec
     const hosted = await harness('google-login-broker-hosted-noreg', { deployment: 'hosted', publicOrigins: [TEAM] } as Partial<AppConfig>)
     try {
       const c = new FakeConsole()
-      googleDriveOf(hosted.ctx, { config: null, broker: null, fetch: c.fetch })
+      googleDriveOf(hosted.ctx, { config: null, fetch: c.fetch })
       const b = googleSigninBrokerOf(hosted.ctx, { origin: ORIGIN, selfOrigin: TEAM, identity: () => ({ key: c.key, publicKey: c.publicKey }), fetch: c.fetch })!
       expect(b.selfOrigin).toBeNull()
       c.served = false

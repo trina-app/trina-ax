@@ -29,9 +29,8 @@ import { connectionLogo } from './ConnectionRow'
 import { GoogleAccountBlock } from './GoogleAccount'
 import { BrowserWait } from './BrowserWait'
 import { googleLink } from './googleLink'
-import { GoogleUnverifiedNote } from './GoogleUnverifiedNote'
-import { showUnverifiedHint, signInFailedKey } from '../../lib/googleApps'
-import { mobileApp } from '../../lib/mobile'
+import { ExtLink } from './AppDetail'
+import { GOOGLE_OWN_APP_GUIDE, signInFailedKey } from '../../lib/googleApps'
 import { Tooltip } from '../Tooltip'
 import { dropOverCls } from '../FileDropZone'
 import { useFileDrop } from '../chat/ComposerFiles'
@@ -57,8 +56,6 @@ export function useDriveParts(s: DriveConnectionState) {
   const t = useT()
   const me = useMe()
   const admin = isAdmin(me)
-  // a hosted team's admin has nothing to set up (the hosting service signs in to Google): never sent to a setup page
-  const hosted = me?.server.deployment === 'hosted'
   const navigate = useNavigate()
   const c = s.connection
   const { d } = s
@@ -67,20 +64,19 @@ export function useDriveParts(s: DriveConnectionState) {
   const unavailable = !!c && !c.configured
   const shares = c?.teamShares ?? []
   const flow = d.inProgress ? d.flow : null
-  // not in the phone app: signing in to Google is done on a computer there (QA TC-262)
-  const unverified = showUnverifiedHint(c) && !!c?.configured && !flow && (!linked || reconnect) && !mobileApp()
 
   let line: string = t('drive.cardDesc')
   if (!c && s.loadFailed) line = t('drive.loadFailed')
-  // not set up on this server: a member waits for an admin; an owner or admin is the one to set it up (QA TC-196)
-  else if (unavailable) line = t(hosted ? 'drive.notReadyHosted' : admin ? 'drive.setUpFirst' : 'connectors.adminNeeded')
+  // not set up on this server: a member waits for an admin; an owner or admin adds the company's Google app (QA TC-196),
+  // hosted or self-installed alike (docs/decisions/20261130-google-broker-removed.md)
+  else if (unavailable) line = t(admin ? 'drive.setUpFirst' : 'connectors.adminNeeded')
   else if (reconnect) line = t('drive.status.needs_reconnect')
   else if (linked && c?.account) line = c.account.email ?? c.account.name ?? t('drive.status.connected')
 
   const action = !c
     ? (s.loadFailed ? <Button size="sm" onClick={s.load} data-testid="drive-retry">{t('common.retry')}</Button> : null)
     : unavailable
-      ? admin && !hosted
+      ? admin
         ? <Button size="sm" variant="primary" onClick={() => navigate('/admin/connectors?drive=1')} data-testid="drive-set-up">{t('drive.goSetUp')}</Button>
         : <Button size="sm" disabled data-testid="drive-connect">{t('aiApps.connect')}</Button>
       : flow
@@ -113,8 +109,8 @@ export function useDriveParts(s: DriveConnectionState) {
           </div>
         </div>
       )}
-      {/* before Google opens: Google may call Trina's shared app unverified (QA TC-2957) */}
-      {unverified && <GoogleUnverifiedNote />}
+      {/* not set up: an owner or admin adds the company's Google app; the guide says how */}
+      {unavailable && admin && <p className="text-sm"><ExtLink href={GOOGLE_OWN_APP_GUIDE} name={t('gsign.start.guide')} testId="drive-own-app-guide">{t('gsign.start.guide')}</ExtLink></p>}
       {d.error && !flow && <p className="text-sm text-danger" role="alert" data-testid="drive-error">{t(d.reason === 'timeout' ? 'connect.wait.timedOut' : signInFailedKey(d.reason))}</p>}
       {s.revokeWarning === 'unavailable' && <p className="text-xs text-muted" role="status" data-testid="drive-revoke-warning">{t('drive.revokeWarning')}</p>}
       {s.revokeWarning === 'kept' && <p className="text-xs text-muted" role="status" data-testid="drive-revoke-kept">{t('drive.keptAtGoogle')}{' '}
@@ -122,7 +118,7 @@ export function useDriveParts(s: DriveConnectionState) {
     </>
   )
   const state = !c ? 'loading' : unavailable ? 'disabled' : flow ? `flow-${flow.state}` : c.status
-  return { line, action, steps, state, linked, reconnect, unavailable, shares, busy: !!flow, unverified }
+  return { line, action, steps, state, linked, reconnect, unavailable, shares, busy: !!flow }
 }
 
 /** The Drives the team shares with this person: nothing to connect, the AI can use them in their chats. */
@@ -159,7 +155,7 @@ export function DriveCard({ s }: { s: DriveConnectionState }) {
 /** One line for Google Drive in Admin › Connectors: what is on, or why nothing is. */
 export function driveAdminLine(t: ReturnType<typeof useT>, status: DriveAdminStatus) {
   if (!status.configured) {
-    return status.blocked === 'hosted' ? t('appConnectors.blocked.hosted')
+    return status.blocked === 'own_app' ? t('gsign.company')
       : status.blocked === 'public_host' ? t('appConnectors.blocked.publicHost')
         : t('connectors.setUpOnceLine')
   }

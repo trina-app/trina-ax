@@ -17,7 +17,7 @@ export const googleAppAdminOn = (s: GoogleAppAdminStatus) => s.configured
 /** One line for the card and the page: what is on, or why not. */
 export function googleAppAdminLine(t: ReturnType<typeof useT>, s: GoogleAppAdminStatus) {
   if (!s.configured) {
-    return s.blocked === 'hosted' ? t('appConnectors.blocked.hosted')
+    return s.blocked === 'own_app' ? t('gsign.company')
       : s.blocked === 'public_host' ? t('appConnectors.blocked.publicHost')
         : s.blocked === 'unsupported' ? t('gapps.admin.unsupported')
           : s.blocked === 'server' ? t('appConnectors.byServer')

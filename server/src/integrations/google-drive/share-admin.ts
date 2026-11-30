@@ -12,7 +12,7 @@ import { audit } from '../../admin/audit'
 import { setSetting } from '../../admin/settings'
 import { googleDriveOf, type DriveConn } from './oauth'
 import { DriveError } from './store'
-import { isBrokerToken } from './broker'
+import { isBrokerToken } from '../../auth/hosting-service'
 import { googleAccountInUse, googleEmailOf } from '../connections/store'
 import { notifyDriveShareReconnect } from '../../notifications/service'
 import { foldersOf, shareByName, shareRow, shareRows, setShareAccess, shareAccess, shareView, shareWorks } from './shares'
@@ -145,7 +145,7 @@ export async function stopShare(ctx: AppContext, actor: string, id: string) {
   })()
   svc.abort(`share:${id}`)
   audit(ctx.db, { actor, action: 'drive.share_stopped', target: id })
-  // the hosting service's shared Google app: kept at Google (its grant serves the person's other Trina servers too)
+  // made through the hosting service's retired data broker: its sealed token is never sent to Google ('kept')
   if (token && isBrokerToken(token)) return { stopped: true as const, revocation: await svc.revoke(token) }
   // Google revokes the whole grant: not while anyone's sign-in here uses the same Google account
   if (googleAccountInUse(ctx.db, googleEmailOf(r.account), { share: id })) return { stopped: true as const, revocation: 'not_needed' as const }
@@ -157,7 +157,7 @@ export async function stopShare(ctx: AppContext, actor: string, id: string) {
  * Google account. The share keeps its name, folders and rule; its tokens are deleted, calls under way stop, every admin
  * is told to sign in again (as when its admin leaves), and then Google is asked to revoke the token (twice at most).
  * Only a share whose sign-in is `actor`'s own and still there; null otherwise (nothing changed). Never throws for
- * Google: what it said comes back ('revoked', 'unavailable', 'not_needed', or 'kept' for the hosting service's app).
+ * Google: what it said comes back ('revoked', 'unavailable', 'not_needed', or 'kept' for a token of the hosting service's retired data broker).
  */
 export async function endShareSignIn(ctx: AppContext, actor: string, id: string): Promise<Revocation | null> {
   const svc = googleDriveOf(ctx), r = shareRow(ctx.db, id)

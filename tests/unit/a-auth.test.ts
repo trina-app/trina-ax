@@ -9,7 +9,7 @@ import { OWNER_PW, SETUP_TOKEN, addMember, harness, withOwner, type Client, type
 import { resolveLayout } from '../../server/src/system/layout'
 import { installId, updateTeamSettings } from '../../server/src/admin/settings'
 import { ownerRecoveryUrl } from '../../server/src/auth/accounts'
-import { HOSTED_BROKER_ORIGIN } from '../../server/src/integrations/google-drive/broker'
+import { HOSTED_BROKER_ORIGIN } from '../../server/src/auth/hosting-service'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import type { AppConfig } from '../../server/src/app-config'
 import { FIELD_MESSAGES, type Locale } from '@mycel/shared/api'

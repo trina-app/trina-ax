@@ -8,9 +8,10 @@
 //
 // Sign-in: like Google Drive's (google-drive/oauth.ts): bound to the person and the session that started it, PKCE S256
 // and a hashed state, Google's answer needs the same signed-in person in the browser, then the person confirms the
-// account shown. Directly with the card's Google app (config.ts), or through the hosting service's (the Drive broker
-// with the `app` field) on a hosted server. Scopes: the app's fixed set (shared/src/cloud-protocol/drive-broker.ts
-// GOOGLE_APP_BROKER_SCOPES), identity scopes included (the library checks each token with Google's userinfo).
+// account shown. Only with the card's Google app (config.ts: the company's own Google app, or a card's own client),
+// never through the hosting service (docs/decisions/20261130-google-broker-removed.md). Scopes: the app's fixed set
+// (shared/src/cloud-protocol/drive-broker.ts GOOGLE_APP_BROKER_SCOPES), identity scopes included (the library checks
+// each token with Google's userinfo).
 //
 // Disconnect removes the app's tokens at once; Google is asked to revoke only when it was the person's last Google
 // sign-in here (these four and their Google Drive): a revoked grant can end the others made with the same Google app.
@@ -31,11 +32,10 @@ import type { AppContext } from '../../context'
 import { newId } from '../../db'
 import { audit } from '../../admin/audit'
 import { setSetting } from '../../admin/settings'
-import { isHosted } from '../../system/deployment'
 import { GOOGLE_AUTH, GOOGLE_REVOKE, GOOGLE_TOKEN, GOOGLE_USERINFO, type DriveFetch } from '../google-drive/client'
 import { googleDriveOf, ownsLiveDriveShare } from '../google-drive/oauth'
 import { DriveError } from '../google-drive/store'
-import { BrokerRequestRefused, isBrokerToken } from '../google-drive/broker'
+import { isBrokerToken } from '../../auth/hosting-service'
 import { integrationsOf } from '../connections/service'
 import { memberAllows } from '../connections/tools'
 import { accessOf, activeUser, connectionAad, getRow, isAdmin, mayUse, savedTools, selectRows, setAccess, signsTeamGoogleApp, googleAccountInUse, googleEmailOf, usersOf, type Row } from '../connections/store'
@@ -44,11 +44,11 @@ import { clientFromBody, clientSettingKey, driveAppAvailable, redirectUriOf, saf
 import { googleTransport, isGoogleAppSecret, setGoogleFetch, tokensOf, type GoogleAppSecret } from './tokens'
 import { workspaceLibraryOf } from './library'
 import { googleLoginHint, isExpectedGoogleEmail } from '../../auth/login-identities'
-import { personLocale } from '../../files/media-text'
 import type { AppClient, CallbackOutcome } from '../google-drive/callback-page'
 import { CLAIM_MS, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from '../google-drive/app-return'
 
-/** The sign-in was made with the hosting service's shared Google app (its grant is never revoked from here). */
+/** The sign-in was made through the hosting service's retired data broker: its sealed token is useless to Google and is
+ * never sent there (docs/decisions/20261130-google-broker-removed.md). */
 const viaBroker = (secret: GoogleAppSecret, token: string) => secret.google.mode === 'broker' || isBrokerToken(token)
 
 /** The key of a Google app connection the demo's snapshot builder makes (routes/demo-builder.ts): no Google app made it. */
@@ -79,8 +79,6 @@ const TTL = 10 * 60_000
  * request) before it says how that one ended */
 export const SETTLE_MS = 15_000
 const FLOWS_PER_HOUR = 20
-/** how long a card says "not available yet" after the hosting service refused the app (then it is tried again) */
-const LIMITED_MS = 10 * 60_000
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 const challengeOf = (verifier: string) => crypto.createHash('sha256').update(verifier).digest('base64url')
 const clean = (s: unknown, max: number) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max) : null)
@@ -91,7 +89,6 @@ export interface GoogleAppsDeps { fetch?: DriveFetch; now?: () => number }
 
 export class GoogleApps {
   readonly now: () => number
-  private limited = new Map<GoogleAppId, number>()
   /** connections whose tool list is being read now (one check at a time each) */
   private checking = new Set<string>()
   /** flows a return is waiting on now (answered(): one waiter each) */
@@ -113,11 +110,11 @@ export class GoogleApps {
   private library() { return workspaceLibraryOf(this.ctx) }
 
   // ---------------- the library ----------------
-  /** The library runs while at least one app is set up (with one configured client's ID; the hosting service's sign-in
-   * has none here). Told again only when that changes. */
+  /** The library runs while at least one app is set up (with one configured client's ID). Told again only when that
+   * changes. */
   syncLibrary() {
     const setups = APP_IDS.map((a) => setupOf(this.ctx, a)).filter((s) => s.mode !== 'off')
-    const id = setups.length ? setups.find((s) => s.client)?.client?.clientId ?? 'hosting-service' : null
+    const id = setups.find((s) => s.client)?.client?.clientId ?? null
     if (id === this.wanted) return
     this.wanted = id
     this.library().want(id)
@@ -164,14 +161,12 @@ export class GoogleApps {
     if (!row.secret_enc) return null
     try { const s = this.box.open<unknown>(connectionAad(row), row.secret_enc, row.key_version); return isGoogleAppSecret(s) ? s : null } catch { return null }
   }
-  private isLimited(app: GoogleAppId) { const at = this.limited.get(app); return at !== undefined && this.now() - at < LIMITED_MS }
 
   /** Why nobody but an admin's setup can make the app connectable now (null: members can connect it). The same for
    * every member (integrations/service-requests.ts reads it too). */
   reasonOf(app: GoogleAppId): GoogleAppView['reason'] {
     const setup = setupOf(this.ctx, app), lib = this.library().state()
-    return lib === 'unsupported' ? 'unsupported' : setup.mode === 'off' ? 'not_set_up'
-      : setup.mode === 'broker' && this.isLimited(app) ? 'service_limited' : null
+    return lib === 'unsupported' ? 'unsupported' : setup.mode === 'off' ? 'not_set_up' : null
   }
 
   view(user: string, app: GoogleAppId): GoogleAppView {
@@ -195,8 +190,6 @@ export class GoogleApps {
       serviceDown: status === 'connected' && lib !== 'ready' && lib !== 'unsupported',
       tools: catalog(app),
       shared,
-      // the hosting service's shared Google app signs in (not a company's own): Google may call it unverified
-      hostedApp: setup.mode === 'broker',
     }
   }
   list(user: string): { apps: GoogleAppView[] } { return { apps: APP_IDS.map((a) => this.view(user, a)) } }
@@ -224,7 +217,7 @@ export class GoogleApps {
   }
 
   /** `scope` 'team': the sign-in of the account shared with the team (owners and admins only). */
-  async authorize(user: string, session: string, app: GoogleAppId, scope: Scope = 'personal', from?: 'desktop'): Promise<{ flowId: string; authorizationUrl: string; connectUrl?: string; expiresAt: string }> {
+  async authorize(user: string, session: string, app: GoogleAppId, scope: Scope = 'personal', from?: 'desktop'): Promise<{ flowId: string; authorizationUrl: string; expiresAt: string }> {
     this.session(user, session, scope)
     const setup = this.usable(app)
     this.sweep()
@@ -245,18 +238,6 @@ export class GoogleApps {
       this.db.query(`INSERT INTO google_app_flows (id, app, scope, user_id, session_id, state_hash, config_key, state, secret_enc, key_version, expires_at, created_at)
         VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?)`).run(id, app, scope, user, session, hash(state), setup.key, sealed.enc, sealed.keyVersion, expiresAt, new Date(now).toISOString())
     })()
-    if (setup.mode === 'broker') {
-      try {
-        const urls = await this.brokerStart(scope, state, challengeOf(verifier), app, personLocale(this.db, user))
-        this.limited.delete(app)
-        return { flowId: id, ...urls, expiresAt }
-      } catch (e) {
-        const reason = e instanceof DriveError ? e.reason : 'broker_unavailable'
-        if (reason === 'service_limited') this.limited.set(app, this.now())
-        this.db.query("UPDATE google_app_flows SET state='failed', reason=?, secret_enc=NULL WHERE id=? AND state='pending'").run(reason, id)
-        throw new GoogleAppError(reason, reason === 'service_limited' ? 409 : 503)
-      }
-    }
     const c = setup.client!
     const url = new URL(GOOGLE_AUTH)
     for (const [k, v] of Object.entries({
@@ -268,21 +249,6 @@ export class GoogleApps {
     const hint = scope === 'personal' ? googleLoginHint(this.db, user) : null
     if (hint) url.searchParams.set('login_hint', hint)
     return { flowId: id, authorizationUrl: url.href, expiresAt }
-  }
-
-  /** The hosting service's sign-in for this app: a team connection says so on its start page (purpose "share"). An
-   * older control plane takes an app only with "personal" and refuses "share" as a bad request (invalid_request:
-   * BrokerRequestRefused): only then start again with "personal", which signs in the same way and only words the page
-   * as one person's (QA TC-6065). Any other refusal (the app closed: app_unavailable, rate limits, ...) is final, never
-   * downgraded. This holds only while `purpose` is wording only on the broker (the same scopes, the same tokens, the
-   * same team binding): if the broker ever treats "share" differently, this fallback must go. */
-  private async brokerStart(scope: Scope, state: string, challenge: string, app: GoogleAppId, locale: string) {
-    const broker = googleDriveOf(this.ctx).broker!
-    if (scope !== 'team') return broker.start('personal', state, challenge, app, locale)
-    try { return await broker.start('share', state, challenge, app, locale) } catch (e) {
-      if (!(e instanceof BrokerRequestRefused)) throw e
-      return broker.start('personal', state, challenge, app, locale)
-    }
   }
 
   /** A flow of this person and session for this app and scope: a personal sign-in never completes the team's, nor the
@@ -321,9 +287,9 @@ export class GoogleApps {
     this.db.query("UPDATE google_app_flows SET state='failed', reason='cancelled', secret_enc=NULL, account=NULL WHERE id=? AND state!='completed'").run(id)
   }
 
-  /** Google's (direct) or the hosting service's (`handoff` instead of `code`) return to this server. The browser must be
-   * signed in as the person who started it: a leaked sign-in address cannot attach someone else's Google consent. */
-  async callback(input: { state?: string; code?: string; error?: string; handoff?: string }, browser?: { userId: string; sessionId: string }): Promise<boolean> {
+  /** Google's return to this server. The browser must be signed in as the person who started it: a leaked sign-in
+   * address cannot attach someone else's Google consent. */
+  async callback(input: { state?: string; code?: string; error?: string }, browser?: { userId: string; sessionId: string }): Promise<boolean> {
     return (await this.callbackOutcome(input, browser)).ok
   }
   /** The same, with why it did not work for the return page (routes/google-apps.ts, google-drive/callback-page.ts).
@@ -333,7 +299,7 @@ export class GoogleApps {
    * is already answered says how it ended, never "expired or already used" for one that worked (answered()). `finish`
    * (the return page, routes/google-apps.ts): a personal sign-in whose browser holds its very session is connected at
    * once (finish()), done 'connected'. */
-  async callbackOutcome(input: { state?: string; code?: string; error?: string; handoff?: string }, browser?: { userId: string; sessionId: string }, o: { finish?: boolean } = {}): Promise<CallbackOutcome> {
+  async callbackOutcome(input: { state?: string; code?: string; error?: string }, browser?: { userId: string; sessionId: string }, o: { finish?: boolean } = {}): Promise<CallbackOutcome> {
     this.sweep()
     const no = (reason: string, app?: AppClient | null): CallbackOutcome => ({ ok: false, reason, ...(app ? { app } : {}) })
     if (!input.state || !/^[A-Za-z0-9_-]{43}$/.test(input.state)) return no('invalid_flow')
@@ -355,14 +321,11 @@ export class GoogleApps {
     }
     const failed = (reason: string) => { this.db.query("UPDATE google_app_flows SET state='failed', reason=?, secret_enc=NULL, account=NULL WHERE id=? AND state='exchanging'").run(reason, f.id); return no(reason, app) }
     try {
-      if (input.error) return failed(input.error === 'provider_error' ? 'provider_unavailable' : setup.mode === 'broker' ? 'consent_denied_service' : 'consent_denied')
-      const broker = setup.mode === 'broker'
-      if (broker ? !input.handoff || !/^[A-Za-z0-9_-]{43}$/.test(input.handoff) : !input.code || input.code.length > 4096) return failed('invalid_flow')
+      if (input.error) return failed(input.error === 'provider_error' ? 'provider_unavailable' : 'consent_denied')
+      if (!input.code || input.code.length > 4096) return failed('invalid_flow')
       const s = this.box.open<FlowSecret>(flowAad(f), f.secret_enc, f.key_version)
       const t = googleTransport(this.ctx)
-      const json = broker
-        ? await googleDriveOf(this.ctx).broker!.redeem(input.handoff!, s.verifier)
-        : await t.json(GOOGLE_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: input.code!, redirect_uri: setup.client!.redirectUri, code_verifier: s.verifier, client_id: setup.client!.clientId, client_secret: setup.client!.clientSecret }) }, 32_768)
+      const json = await t.json(GOOGLE_TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: input.code!, redirect_uri: setup.client!.redirectUri, code_verifier: s.verifier, client_id: setup.client!.clientId, client_secret: setup.client!.clientSecret }) }, 32_768)
       const granted = typeof json.scope === 'string' ? json.scope.split(/\s+/) : []
       // every scope the app needs: a person who unticks one on Google's page would get tools that fail
       if (!googleScopesCover(granted, required(f.app))) return failed('scope_denied')
@@ -479,9 +442,9 @@ export class GoogleApps {
       // no revocation address: only disconnect (below) asks Google, and only for the last sign-in
       server: { issuer: null, authorizationEndpoint: GOOGLE_AUTH, tokenEndpoint: GOOGLE_TOKEN, registrationEndpoint: null, revocationEndpoint: null },
       // the client's secret stays in its file (tokens.ts uses the card's client as set up now)
-      client: { clientId: setup.client?.clientId ?? 'hosting-service', clientSecret: null, authMethod: 'none', redirectUri: setup.client?.redirectUri ?? redirectUriOf(this.ctx) ?? '' },
+      client: { clientId: setup.client?.clientId ?? '', clientSecret: null, authMethod: 'none', redirectUri: setup.client?.redirectUri ?? redirectUriOf(this.ctx) ?? '' },
       resource: null, scope: s.scope ?? null, tokens: s.tokens,
-      google: { app, key: setup.key, mode: setup.mode === 'broker' ? 'broker' : 'direct' },
+      google: { app, key: setup.key, mode: 'direct' },
     }
   }
 
@@ -567,7 +530,7 @@ export class GoogleApps {
     }
     const token = secret?.tokens.refreshToken ?? null
     if (!token) return { disconnected: true, revocation: 'not_needed' }
-    // the hosting service's shared Google app: its grant serves this person's other Trina servers too, never revoked
+    // made through the hosting service's retired data broker: never sent to Google ('kept')
     if (viaBroker(secret!, token)) return { disconnected: true, revocation: await this.revoke(secret!, token) }
     // another sign-in of this person, or anyone's sign-in here with the same Google account (a shared one too)
     if (this.otherSignIns(user) || googleAccountInUse(this.db, googleEmailOf(row?.account), { integration: row?.id })) return { disconnected: true, revocation: 'not_needed' }
@@ -583,9 +546,10 @@ export class GoogleApps {
       try { s = this.box.open<FlowSecret>(flowAad(f), f.secret_enc, f.key_version) } catch { continue }
       const token = s.tokens?.refreshToken
       if (!token) continue
-      // the hosting service's shared Google app: never revoked from here (revokeToken)
-      if (!isBrokerToken(token) && (this.otherSignIns(f.user_id) || googleAccountInUse(this.db, s.account?.email?.toLowerCase() ?? null))) continue
-      void this.revokeToken(isBrokerToken(token), token).catch(() => 'unavailable')
+      // a token of the hosting service's retired data broker: never sent to Google
+      if (isBrokerToken(token)) continue
+      if ((this.otherSignIns(f.user_id) || googleAccountInUse(this.db, s.account?.email?.toLowerCase() ?? null))) continue
+      void this.revokeToken(false, token).catch(() => 'unavailable')
     }
   }
   /** Another Google sign-in of this person is left here (their own apps, their Drive, a Drive they share with the team, an
@@ -599,16 +563,11 @@ export class GoogleApps {
   private async revoke(secret: GoogleAppSecret, token: string): Promise<Revocation> {
     return this.revokeToken(secret.google.mode === 'broker', token)
   }
-  /** Revoke at Google, only for the company's own Google app (direct mode). A token the hosting service sealed is kept:
-   * Google would end the person's whole grant of its one shared app, which their other Trina servers and teams use
-   * too (docs/decisions/20261128-google-broker-grant-kept.md); the hosting service only forgets that one token. */
+  /** Revoke at Google, only for this server's own Google app (direct mode). A sign-in made through the hosting service's
+   * retired data broker holds a sealed token that is useless to Google: 'kept', never sent there (the person's grant of
+   * that shared app stays at Google until they remove it there; docs/decisions/20261130-google-broker-removed.md). */
   private async revokeToken(broker: boolean, token: string): Promise<Revocation> {
-    if (broker || isBrokerToken(token)) {
-      // the hosting service forgets that one token (never refreshes it again); the grant at Google stays
-      const b = googleDriveOf(this.ctx).broker
-      if (b) await b.forget(token)
-      return 'kept'
-    }
+    if (broker || isBrokerToken(token)) return 'kept'
     try {
       const r = await googleTransport(this.ctx).request(GOOGLE_REVOKE, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }) }, 16_384)
       return r.status === 200 ? 'revoked' : 'unavailable'
@@ -729,17 +688,15 @@ export class GoogleApps {
   adminStatus(app: GoogleAppId): GoogleAppAdminStatus {
     const setup = setupOf(this.ctx, app)
     const redirectUri = redirectUriOf(this.ctx)
-    // the hosting service's setup: always on a hosted server; on a self-installed one only while this card signs in
-    // through the broker (it serves this server, the card has no client of its own). Not served: the page may set one.
-    // and while the company's own Google app is set (google-drive/own-app.ts): it sets all five at once, so no card has a
-    // setup of its own then, as on a hosted server (also on a self-installed server the hosting service serves)
-    const hosted = isHosted(this.ctx.config) || setup.mode === 'broker' || googleDriveOf(this.ctx).ownAppActive
-    const blocked: GoogleAppAdminStatus['blocked'] = hosted ? 'hosted' : setup.byOperator ? 'server' : !redirectUri ? 'public_host' : this.library().state() === 'unsupported' ? 'unsupported' : null
+    // while the company's own Google app is set (google-drive/own-app.ts): it sets all five at once, so no card has a
+    // setup of its own then. Hosted and self-installed servers alike: there is no hosting service setup any more.
+    const ownApp = googleDriveOf(this.ctx).ownAppActive
+    const blocked: GoogleAppAdminStatus['blocked'] = ownApp ? 'own_app' : setup.byOperator ? 'server' : !redirectUri ? 'public_host' : this.library().state() === 'unsupported' ? 'unsupported' : null
     const connectedMembers = (this.db.query(`SELECT count(*) n FROM integrations i JOIN users u ON u.id = i.owner_user_id
       WHERE i.google_app = ? AND i.secret_enc IS NOT NULL AND i.status != 'needs_auth' AND u.status = 'active' AND u.deleted_at IS NULL`).get(app) as { n: number }).n
     return {
       id: app, configured: setup.mode !== 'off', source: setup.source, canSetUp: blocked === null, blocked,
-      redirectUri: hosted ? null : redirectUri, driveAppAvailable: driveAppAvailable(this.ctx), apis: APIS[app],
+      redirectUri: ownApp ? null : redirectUri, driveAppAvailable: driveAppAvailable(this.ctx), apis: APIS[app],
       membersCanConnect: true, connectedMembers, team: this.teamView(app),
     }
   }

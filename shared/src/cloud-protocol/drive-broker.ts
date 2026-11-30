@@ -3,6 +3,22 @@
 // Google accepts only exact return addresses, so per-team addresses would each need their own registration.
 // MIT (see LICENSE in this folder).
 //
+// RETIRED FOR TEAM SERVERS (2026-11-30, docs/decisions/20261130-google-broker-removed.md): a team server no longer reaches
+// Google Drive, Gmail, Calendar, Docs or Sheets through this broker. The shared client asked for restricted scopes
+// (gmail.modify, gmail.settings.basic, drive.readonly), which need Google's paid yearly CASA assessment; each company now
+// connects Google with its own Google app. Nothing here is deleted: the control plane loads this file too, and older team
+// servers still call it until the control plane turns its data broker off.
+//  - Still used by team servers: `register` (DRIVE_BROKER_PATHS.register, DriveBrokerRegister, parseDriveBrokerRegister,
+//    brokerSelfOrigin, GOOGLE_BROKER_KEY_PATH, parseBrokerKeyAnswer) for Sign in with Google's self-registration; the
+//    signed header (driveBrokerSigningString, driveBrokerAuthorization, parseDriveBrokerAuthorization,
+//    DRIVE_BROKER_MAX_BODY_BYTES, DRIVE_BROKER_MAX_SKEW_MS), which team-name.ts, problem-report.ts, owner-claim.ts and the
+//    setup console sign with; and the scope lists every Google sign-in checks (GOOGLE_APP_BROKER_SCOPES,
+//    GOOGLE_CONSOLE_SCOPES, googleScopesCover, DRIVE_BROKER_SCOPE) and the return paths the team server's own callbacks
+//    live at (DRIVE_BROKER_TEAM_RETURN_PATH, GOOGLE_APPS_BROKER_TEAM_RETURN_PATH).
+//  - Retired for team servers (kept for the control plane): `status`, `start`, `redeem`, `refresh`, `revoke`, their bodies
+//    and answers, the handoff, the locales, the start page (DRIVE_BROKER_CONNECT_PATH, driveBrokerConnectPage,
+//    driveBrokerConnectUrl) and driveBrokerReturnUrl. Do not change their wire format: older team servers may still send it.
+//
 // NO imports at all, erasable TypeScript only: the team server and the control plane (Bun) load this file as it is.
 // The caller computes sha256 itself (node:crypto).
 //

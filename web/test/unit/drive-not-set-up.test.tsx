@@ -57,46 +57,47 @@ describe('연결한 서비스: Google Drive not set up', () => {
   }
 })
 
-// fix/hosted-drive-broker-default: a hosted team has nothing to set up (the hosting service turns Drive on), so no one
-// is sent to Admin for it; the plain line says it turns on by itself
-describe('a hosted team: Google Drive not ready yet', () => {
-  for (const role of ['owner', 'admin', 'member'] as const) {
-    test(`the ${role} reads that it turns on by itself, with Connect off and no Set up`, async () => {
+// docs/decisions/20261130-google-broker-removed.md: a hosted team connects Google with the company's own Google app, like
+// a self-installed one. There is no "turns on by itself": an owner or admin is sent to set it up, with the guide
+describe('a hosted team: Google Drive not set up', () => {
+  for (const role of ['owner', 'admin'] as const) {
+    test(`the ${role} reads that the company's Google app is added in Admin, with Set up and the guide`, async () => {
       as(role, 'hosted')
       const { text, html } = await card()
-      expect(text).toContain(ko('drive.notReadyHosted'))
-      expect(text).not.toContain(ko('drive.setUpFirst'))
-      expect(html).not.toContain('data-testid="drive-set-up"')
-      expect(html).toMatch(/disabled=""[^>]*data-testid="drive-connect"|data-testid="drive-connect"[^>]*disabled=""/)
+      expect(text).toContain(ko('drive.setUpFirst'))
+      expect(html).toContain('data-testid="drive-set-up"')
+      expect(html).toContain('data-testid="drive-own-app-guide"')
+      expect(html).toContain('href="https://ax.trina.app/docs/use/google-own-app/"')
     })
   }
-  // Windows QA 2026-11-28: a disconnect through the hosting service keeps the grant at Google (the person's other Trina
-  // servers use it); the line says so and links to Google's own page to remove it everywhere
+  test('a member reads that an admin must turn it on, with Connect off and no guide', async () => {
+    as('member', 'hosted')
+    const { text, html } = await card()
+    expect(text).toContain(ko('connectors.adminNeeded'))
+    expect(html).not.toContain('data-testid="drive-set-up"')
+    expect(html).not.toContain('data-testid="drive-own-app-guide"')
+    expect(html).toMatch(/disabled=""[^>]*data-testid="drive-connect"|data-testid="drive-connect"[^>]*disabled=""/)
+  })
+  // a disconnect of a connection made through the hosting service's retired data broker keeps the grant at Google (its
+  // sealed token is never sent there); the line says so and links to Google's own page to remove it everywhere
   test('after a disconnect that kept the grant: only this server let go, with Google’s third-party connections page', async () => {
     as('member', 'hosted')
-    const kept = { ...notSetUp, connection: { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, hostedApp: true }, revokeWarning: 'kept' } as unknown as DriveConnectionState
+    const kept = { ...notSetUp, connection: { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null }, revokeWarning: 'kept' } as unknown as DriveConnectionState
     const { text, html } = await shown(<DriveCard s={kept} />)
     expect(text).toContain(ko('drive.keptAtGoogle'))
     expect(html).toContain('data-testid="drive-remove-at-google"')
     expect(html).toContain('href="https://myaccount.google.com/connections"')
     expect(text).not.toContain(ko('drive.revokeWarning'))
   })
-  test('Discover\'s card: "not ready yet" for an owner too, never a Set up link to Admin (Drive and the Google apps)', async () => {
+  test('Discover\'s card: an owner gets Set up on a hosted team too (Drive and the Google apps)', async () => {
     as('owner', 'hosted')
     const c = { id: 'google-drive', name: 'Google Drive', line: 'x', logo: '/x.svg', state: 'off' as const, setUp: true, onOpen: () => {}, onAdd: () => {} }
-    const hosted = await shown(<ul><DiscoverCard c={{ ...c, noSetUp: true }} admin /></ul>)
-    expect(hosted.html).toContain('data-testid="connector-off"')
-    // the card says what its page says: not ready yet (it turns on by itself), not "not set up"
-    expect(hosted.text).toContain(ko('drive.notReadyShort'))
-    expect(hosted.text).not.toContain(ko('gapps.off.notSetUp'))
-    // a Google app (Gmail) on a hosted team: the same
-    const gmail = await shown(<ul><DiscoverCard c={{ ...c, id: 'gmail', name: 'Gmail', noSetUp: true }} admin /></ul>)
-    expect(gmail.html).not.toContain('data-testid="connector-set-up"')
-    expect(gmail.text).toContain(ko('drive.notReadyShort'))
-    expect(hosted.html).not.toContain('data-testid="connector-set-up"')
-    // a self-installed server's owner still gets Set up
     const own = await shown(<ul><DiscoverCard c={c} admin /></ul>)
     expect(own.html).toContain('data-testid="connector-set-up"')
+    const gmail = await shown(<ul><DiscoverCard c={{ ...c, id: 'gmail', name: 'Gmail' }} admin /></ul>)
+    expect(gmail.html).toContain('data-testid="connector-set-up"')
+    const member = await shown(<ul><DiscoverCard c={c} admin={false} /></ul>)
+    expect(member.text).toContain(ko('gapps.off.notSetUp'))
   })
 })
 
@@ -120,7 +121,7 @@ describe('관리자 › 연결한 서비스 › Google Drive without a public ad
   })
   test('set up, or blocked for another reason: no such paragraph', async () => {
     as('owner')
-    expect((await page({ ...admin, blocked: 'hosted' })).html).not.toContain('data-testid="drive-public-host"')
+    expect((await page({ ...admin, blocked: 'own_app' })).html).not.toContain('data-testid="drive-public-host"')
     expect((await page({ ...admin, configured: true, blocked: null, canSetUp: true, source: 'app' })).html).not.toContain('data-testid="drive-public-host"')
   })
 })
@@ -148,11 +149,11 @@ describe('관리자 › 연결한 서비스 › Gmail without a public address',
   })
   test('blocked for another reason or set up: no such paragraph', async () => {
     as('owner')
-    expect((await gpage({ ...gmail, blocked: 'hosted' })).html).not.toContain('data-testid="gapp-public-host"')
+    expect((await gpage({ ...gmail, blocked: 'own_app' })).html).not.toContain('data-testid="gapp-public-host"')
     expect((await gpage({ ...gmail, configured: true, blocked: null, canSetUp: true, source: 'app' })).html).not.toContain('data-testid="gapp-public-host"')
   })
-  test('the guide is the docs page for admins of a server they run', () => {
-    expect(GOOGLE_APPS_GUIDE).toBe('https://ax.trina.app/docs/use/google-apps/#set-up-the-google-apps-admins-of-a-server-you-run-yourself')
+  test('the guide is the docs page for admins', () => {
+    expect(GOOGLE_APPS_GUIDE).toBe('https://ax.trina.app/docs/use/google-apps/#set-up-the-google-apps-admins')
   })
 })
 
@@ -165,21 +166,18 @@ test('Admin › Google Drive lists its tools in words, not drive_search / drive_
   expect(html).not.toContain('font-mono')
 })
 
-// The owner's decision (11-12): a server whose Google sign-in comes from the hosting service says so plainly, needs no
-// setup, and still has the team settings
-describe('관리자 › 연결한 서비스 › Google Drive from the hosting service', () => {
-  test('the hosting service line, no Set up and no ⋯; Team settings with who can use it once it is set up (no members\' switch)', async () => {
+// The company's own Google app is set: it sets all five, so the page has no setup of its own (blocked 'own_app'), and
+// there is no "from the hosting service" line any more (docs/decisions/20261130-google-broker-removed.md)
+describe('관리자 › 연결한 서비스 › Google Drive with the company\'s own Google app', () => {
+  test('no Set up and no ⋯; Team settings with who can use it (no members\' switch); no hosting service line', async () => {
     as('owner')
-    for (const [s, set] of [[{ ...admin, configured: true, source: 'service' as const, blocked: 'hosted' as const }, true], [{ ...admin, configured: false, source: 'none' as const, blocked: 'hosted' as const }, false]] as const) {
-      const { text, html } = await page(s)
-      expect(html).toContain('data-testid="drive-by-service"')
-      expect(text).toContain(ko('appConnectors.byService'))
-      expect(html).not.toContain('data-testid="drive-setup"')
-      expect(html).not.toContain('data-testid="drive-setup-menu"')
-      expect(html.includes('data-testid="team-settings"')).toBe(set)
-      expect(html.includes('data-testid="team-who"')).toBe(set)
-      expect(html).not.toContain('switch')
-    }
+    const { html } = await page({ ...admin, configured: true, source: 'server', blocked: 'own_app' })
+    expect(html).not.toContain('data-testid="drive-by-service"')
+    expect(html).not.toContain('data-testid="drive-setup"')
+    expect(html).not.toContain('data-testid="drive-setup-menu"')
+    expect(html).toContain('data-testid="team-settings"')
+    expect(html).toContain('data-testid="team-who"')
+    expect(html).not.toContain('switch')
   })
   test('its own setup: Set up while not set up, Change setup in ⋯ once it is', async () => {
     as('owner')

@@ -48,7 +48,7 @@ test("a person's own Google app picks the Google account they sign in with; the 
 })
 
 test('Google Drive: the own Drive gets the hint, a Drive shared with the team does not', async () => {
-  const drive = googleDriveOf(A.ctx, { config: DRIVE_CONFIG, fetch: new FakeGoogleDrive().fetch, broker: null })
+  const drive = googleDriveOf(A.ctx, { config: DRIVE_CONFIG, fetch: new FakeGoogleDrive().fetch })
   linked('carol', 'carol@acme.example')
   expect(hint(drive.authorize('carol', 'carol-session').authorizationUrl)).toBe('carol@acme.example')
   expect(hint(drive.authorize('carol', 'carol-session', {}).authorizationUrl)).toBeNull()

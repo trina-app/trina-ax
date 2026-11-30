@@ -33,7 +33,7 @@ const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
   return new Response(JSON.stringify({ access_token: 'at', expires_in: 3600, token_type: 'Bearer', id_token }), { status: 200, headers: { 'content-type': 'application/json' } })
 }) as unknown as typeof fetch
 
-const useGoogle = (h: Harness) => googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+const useGoogle = (h: Harness) => googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch })
 
 /** A start's Google address and binding cookie; Google will sign in as `who` */
 async function started(res: Response, who: { sub: string; email: string; name?: string; hd?: string }) {

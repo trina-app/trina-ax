@@ -1,14 +1,15 @@
 // Gmail, Google Calendar, Google Docs and Google Sheets for the mock team server: an in-memory version of the server's
 // Google apps (shared/src/api/google-apps.ts) with the same contract. Nothing is set up on a fresh server ("not_set_up");
 // tests set things up through Admin › Connectors or POST /__test/google-apps {app?, client?: 'none' | 'app' | 'drive',
-// members?: boolean, reason?: 'unsupported' | 'service_limited' | null, blocked?, connect?: {userId, status?, serviceDown?,
+// members?: boolean, reason?: 'unsupported' | null, blocked?, connect?: {userId, status?, serviceDown?,
 // writePolicy?}, team?: {email, access?} | null}. A sign-in is pending once, then ready with the person's synthetic
 // account. The account shared with the team (owners and admins): its own sign-in, its people, Remove. Never a token.
-// `hosted` / `ownApp` (server.ts POST /__test/google-own-app): the hosting service is the Google sign-in (every card set
-// up, nothing to set up here), and the company's own Google app is used instead (each card follows Drive's).
+// `ownApp` (server.ts POST /__test/google-own-app, or the dialog): the company's own Google app is set (each card follows
+// Drive's, nothing to set up on a card). There is no hosting service's Google app (docs/decisions/
+// 20261130-google-broker-removed.md).
 import type { GoogleAppAdminStatus, GoogleAppId, GoogleAppTeam, GoogleAppTool, GoogleAppView, IntegrationAccess } from '@mycel/shared/api'
 
-type Reason = 'unsupported' | 'service_limited'
+type Reason = 'unsupported'
 type Blocked = GoogleAppAdminStatus['blocked']
 interface Conn { status: 'connected' | 'needs_reconnect'; account: { name: string | null; email: string | null }; writePolicy: 'ask' | 'allow'; serviceDown: boolean }
 interface Team { account: Conn['account']; access: IntegrationAccess; by: { id: string; name: string }; alwaysAllowed: Set<string>; status: GoogleAppTeam['status'] }
@@ -60,15 +61,12 @@ export class MockGoogleApps {
   /** whom a rule includes, and how many active people (the mock server's users and groups) */
   covers: Covers = (a) => a.everyone
   countOf: (a: IntegrationAccess) => number = () => 0
-  /** the hosting service is the Google sign-in (a hosted team): every card is set up by it */
-  hosted = false
-  /** the company's own Google app signs in instead (each card the same as Drive) */
+  /** the company's own Google app signs in (each card the same as Drive) */
   ownApp = false
 
   reset() {
     this.apps = new Map(GOOGLE_APP_IDS.map((id) => [id, fresh()]))
     this.flows.clear()
-    this.hosted = false
     this.ownApp = false
   }
   /** the company's Google app was set or removed: every sign-in made with the other app needs a new one */
@@ -88,7 +86,7 @@ export class MockGoogleApps {
 
   reasonOf(a: App): GoogleAppView['reason'] {
     if (a.reason) return a.reason
-    if (this.hosted) return null
+    if (this.ownApp) return null
     if (a.client === 'none') return 'not_set_up'
     return null
   }
@@ -97,14 +95,14 @@ export class MockGoogleApps {
     const c = a.conns.get(userId)
     const reason = this.reasonOf(a)
     const shared = a.team && this.covers(a.team.access, userId) ? { id: `team-${id}`, account: a.team.account, status: 'connected' as const, alwaysAllowed: a.team.alwaysAllowed.has(userId) } : null
-    return { id, available: reason === null, reason, status: c?.status ?? 'disconnected', account: c?.account ?? null, writePolicy: c?.writePolicy ?? 'ask', serviceDown: !!c?.serviceDown, tools: MOCK_GOOGLE_TOOLS[id], shared, hostedApp: this.hosted && !this.ownApp }
+    return { id, available: reason === null, reason, status: c?.status ?? 'disconnected', account: c?.account ?? null, writePolicy: c?.writePolicy ?? 'ask', serviceDown: !!c?.serviceDown, tools: MOCK_GOOGLE_TOOLS[id], shared }
   }
   list(userId: string) { return { apps: GOOGLE_APP_IDS.map((id) => this.view(id, userId)) } }
   adminStatus(id: GoogleAppId, driveAppAvailable: boolean): GoogleAppAdminStatus {
     const a = this.apps.get(id)!
-    if (this.hosted) {
+    if (this.ownApp) {
       return {
-        id, configured: true, source: this.ownApp ? 'drive' : 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: true,
+        id, configured: true, source: 'drive', canSetUp: false, blocked: 'own_app', redirectUri: null, driveAppAvailable: true,
         apis: APIS[id], membersCanConnect: true, connectedMembers: [...a.conns.values()].filter((c) => c.status === 'connected').length, team: this.teamView(a),
       }
     }
@@ -122,7 +120,7 @@ export class MockGoogleApps {
   }
   /** the shared account's sign-in (the server checks the admin role) */
   authorizeTeam(id: GoogleAppId, userId: string) {
-    if (this.apps.get(id)!.client === 'none' && !this.hosted) return null
+    if (this.apps.get(id)!.client === 'none' && !this.ownApp) return null
     const flowId = `gapp-team-${id}-${crypto.randomUUID()}`
     this.flows.set(flowId, { app: id, userId, polls: 0, account: { name: 'Team mailbox', email: `team-${id}@example.test` }, team: true })
     return { flowId, authorizationUrl: `https://accounts.google.com/o/oauth2/v2/auth?state=synthetic-team-${id}`, expiresAt: new Date(Date.now() + 600_000).toISOString() }

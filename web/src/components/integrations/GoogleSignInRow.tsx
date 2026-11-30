@@ -1,10 +1,10 @@
 // Admin › Connectors, the five Google pages (GoogleAdminPage.tsx): "Google sign-in", the first row of Team settings
 // (docs/AGENTS/plan/20261113-0917-google-own-app.md "UI and UX"; the guide docs/site/use/google-own-app.md). Owners and
 // admins only, and only where the company's own Google app can be set or is set (GoogleOwnAppStatus available or active).
-//  - Trina's app: one line and Use your company's app.
-//  - The company's app: one line with who set it and when, and ⋯ with Replace and Use Trina's Google sign-in again (or,
-//    without a Trina sign-in to go back to, a Remove that says it turns Google off for everyone). Both ask first with
-//    the numbers of the dialog's last step. When the team's address changed since (`stale`), a second line says to add
+//  - Not set: one line (Google is not connected yet: add the company's own app) and Use your company's app.
+//  - The company's app: one line with who set it and when, and ⋯ with Replace and a Remove that says it turns Google
+//    off for everyone (there is no hosting service's Google app to go back to: docs/decisions/
+//    20261130-google-broker-removed.md). Replace asks first with the numbers of the dialog's last step. When the team's address changed since (`stale`), a second line says to add
 //    the new return addresses in Google Cloud and then Replace, and Replace opens at In Google Cloud to show them.
 // The dialog, "Use your company's Google app" (also Replace), in four steps: Before you start (who it is for, the guide),
 // In Google Cloud (DriveConnector.tsx DriveCloudSteps with the five APIs, both return addresses with Copy), Add it here
@@ -21,14 +21,16 @@ import { Button, confirmDialog, Modal } from '../ui'
 import { SettingRow } from '../../pages/admin/common'
 import { CardMenu } from './AppConnectorCard'
 import { ExtLink } from './AppDetail'
+import { GOOGLE_OWN_APP_GUIDE } from '../../lib/googleApps'
 import { clientBody, clientReady, DriveCloudSteps, emptyClient, GoogleClientFields, ReturnAddress, type ClientInput, type CloudStep } from './DriveConnector'
 
 type T = ReturnType<typeof useT>
 
 /** The guide in the public docs (docs/site/use/google-own-app.md), opened in a new tab like the plugin guide. */
-export const GOOGLE_OWN_APP_GUIDE = 'https://ax.trina.app/docs/use/google-own-app/'
+export { GOOGLE_OWN_APP_GUIDE }
 
-/** The Google Cloud steps for the company's app: the five APIs, Internal, the permissions, a web client, its file. */
+/** The Google Cloud steps for the company's app: the five APIs, Internal or External, the permissions, a web client,
+ * its file. */
 export const OWN_APP_CLOUD_STEPS: readonly CloudStep[] = [
   { key: 'gsign.cloud.project', link: 'gsign.link.project', href: 'https://console.cloud.google.com/projectcreate' },
   { key: 'gsign.cloud.apis', link: null, href: null, links: [
@@ -56,7 +58,6 @@ export function ownAppErrorText(t: T, reason: string | undefined, addresses: Goo
     case 'client_redirect_apps': return t('gsign.error.redirectApps', { address: addresses?.apps ?? '' })
     case 'client_unknown': return t('gsign.error.unknown')
     case 'server': return t('gsign.error.server')
-    case 'not_service': return t('gsign.error.notService')
     case 'public_host': return t('gsign.noAddress')
     case 'key_unsafe': return t('gsign.error.unsafe')
     default: return t('driveSetup.error.failed')
@@ -105,24 +106,23 @@ export function GoogleSignInRow({ status, onChange }: { status: GoogleOwnAppStat
   const date = formatDate(status.setAt, locale)
   const setLine = !active || !date ? '' : status.setBy ? t('gsign.setBy', { name: status.setBy.name, date }) : t('gsign.setOn', { date })
   const remove = async () => {
-    const off = !status.canGoBack
     const ok = await confirmDialog({
-      title: t(off ? 'gsign.offTitle' : 'gsign.goBackTitle'),
-      body: <div className="space-y-2" data-testid="gsign-remove-body"><p>{t(off ? 'gsign.offBody' : 'gsign.goBackBody')}</p>{!off && <Counts status={status} />}</div>,
-      confirm: t(off ? 'gsign.offConfirm' : 'gsign.goBack'),
-      danger: off,
+      title: t('gsign.offTitle'),
+      body: <div className="space-y-2" data-testid="gsign-remove-body"><p>{t('gsign.offBody')}</p></div>,
+      confirm: t('gsign.offConfirm'),
+      danger: true,
     })
     if (!ok) return
     try {
       onChange(await api.call(API.removeGoogleOwnApp))
-      toast({ level: 'success', text: t(off ? 'gsign.goneOff' : 'gsign.goneBack') })
+      toast({ level: 'success', text: t('gsign.goneOff') })
     } catch (e) { toast({ level: 'error', text: ownAppErrorText(t, reasonOf(e), status.returnAddresses) }) }
   }
   return (
     <>
       {/* the company's app: ⋯ stays beside the title on a phone too (inline, as a phone's settings row), and the line
           stays narrower than the open menu leaves free (the page column caps the row), so the menu never covers it */}
-      <SettingRow heading inline={active} title={t('gsign.title')} testId="gsign-row" attrs={{ 'data-state': active ? 'company' : 'trina' }}
+      <SettingRow heading inline={active} title={t('gsign.title')} testId="gsign-row" attrs={{ 'data-state': active ? 'company' : 'none' }}
         desc={active
           ? <>
               <span className="block max-w-md">{[t('gsign.company'), setLine].filter(Boolean).join(' ')}</span>
@@ -133,7 +133,7 @@ export function GoogleSignInRow({ status, onChange }: { status: GoogleOwnAppStat
         control={active
           ? <CardMenu label={t('gsign.more')} testId="gsign-menu" items={[
               ...(status.available ? [{ label: t('gsign.replace'), onSelect: () => setDialog('replace'), testId: 'gsign-replace' }] : []),
-              { label: t(status.canGoBack ? 'gsign.goBack' : 'gsign.remove'), onSelect: () => void remove(), danger: !status.canGoBack, testId: 'gsign-remove' },
+              { label: t('gsign.remove'), onSelect: () => void remove(), danger: true, testId: 'gsign-remove' },
             ]} />
           : <Button onClick={() => setDialog('new')} data-testid="gsign-use">{t('gsign.use')}</Button>} />
       {dialog && (

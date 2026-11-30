@@ -133,8 +133,7 @@ Google Cloud project to make and nothing to paste:
 - **A public web address** is all it needs, such as `trina.acme.com` (the installer's `--public-host`, or `tunnel.host`
   in [Configuration](../operate/configuration.md)). Google comes back to Trina AX's sign-in service, which sends the
   browser on to your server's address, and only to an address it checked belongs to your server.
-- **It registers itself.** Your server proves its address to the service once, as it does for Google Drive, and checks
-  again every few minutes. **Admin › Sign-in methods** shows **Through Trina AX's sign-in service** once it works.
+- **It registers itself.** Your server proves its address to the service once, and checks again every few minutes. **Admin › Sign-in methods** shows **Through Trina AX's sign-in service** once it works.
 - **What the service sees.** When someone signs in, Trina AX's sign-in service passes Google's answer to your server. In
   passing it sees the Google account's name and e-mail address. It keeps none of it after the sign-in finishes (at most
   2 minutes), only that your server used Google sign-in, and when.
@@ -144,7 +143,7 @@ Google Cloud project to make and nothing to paste:
 - **The office, LAN or Tailscale address** keeps the password sign-in: Google comes back only to the public address.
 
 **Your company's own Google app instead.** If your server already has a Google app (the one Google Drive uses: see
-[Google with your own Google app](../operate/google-own-app-self-installed.md)), sign-in uses that app and nothing goes
+[Connect Google with your company's own Google app](google-own-app.md)), sign-in uses that app and nothing goes
 through Trina. Google comes back to the address Google Drive already uses:
 
 ```
@@ -155,4 +154,5 @@ A Google Workspace company can make that app **Internal**: only your company's a
 review it. Signing in asks Google only for the person's name, e-mail address and account id.
 
 A team hosted by Trina can use its company's own Google app too:
-[Use your company's own Google app](google-own-app.md).
+[Connect Google with your company's own Google app](google-own-app.md). Signing in to Trina AX with Google needs no app
+of your own; connecting Google Drive, Gmail, Calendar, Docs or Sheets does.

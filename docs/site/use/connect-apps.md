@@ -25,7 +25,7 @@ in a picture.
 | Let the AI answer at all | The owner or an admin | **Admin › AI providers** | [AI providers](ai-accounts.md) |
 | Use your own Claude or ChatGPT account for your own questions | You (when the team allows it) | **Settings › AI providers** | [AI providers](ai-accounts.md#your-own-account) |
 | Let the AI read your Google Drive, Gmail, Calendar, Docs or Sheets | You | **Settings › Connectors** | [Google apps](google-apps.md) |
-| Show your company's name on Google's sign-in screen | An admin of a company on Google Workspace | **Admin › Connected apps** › a Google app | [Your company's own Google app](google-own-app.md) |
+| Turn on Google Drive, Gmail, Calendar, Docs and Sheets for the team | An admin, once | **Admin › Connected apps** › a Google app › **Google sign-in** | [Your company's own Google app](google-own-app.md) |
 | Ask Trina AX from Slack | An admin once, then each person once | **Admin › Connected apps › Slack** | [Slack](slack.md) |
 | Let the AI use Notion, Linear, Atlassian, Figma, GitHub and other apps | You for yourself, an admin for the team | **Settings › Connectors** or **Admin › Connected apps** | [Notion, Linear and other apps](mcp.md) |
 | Let the AI use your company's own system (an API) or an app that needs your own sign-in app, such as NAVER WORKS | An admin | **Admin › Connected apps** › **Add one by its address** | [Your company's API](api-connections.md) |
