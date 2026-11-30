@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 10:41
 - Branch: `feat/desktop-terminal` (PR 1), `feat/desktop-terminal-ai` (PR 2)
-- Status: in progress
+- Status: done
 - Where: `desktop/` (E), a small Go helper in `desktop/native/term/`, PR 2 also `shared/` and `server/`. Why: the
   terminal is the person's own computer, so only the desktop app has it (docs/REPOSITORY-RULES.md).
 - Version impact: minor. A new feature in the desktop app; nothing changes for the server or the web app in PR 1.
@@ -88,4 +88,9 @@ Out: tabs restored after restart, dragging the pane itself to a new place (the p
 
 ## Result
 
-Filled in at the end.
+PR 1: https://github.com/trina-app/trina-ax/pull/847. Built as planned, with the owner's changes of the same day: the
+pane sits under the page, on its right or in its own window (place menu), and its place, sizes and open state are kept;
+the folder is linked per project (a chat without a project opens in the home folder), not chosen per chat. Found in CI:
+on Linux a kill of the app's process group killed the helpers, and a write to the app's closed pipe ended a helper
+(SIGPIPE) before it killed a process that ignores SIGHUP. The helper now runs in a session of its own and ignores
+SIGPIPE (`TestAppGoneEndsTab`). Windows is compiled and vetted, not run. The AI tools are PR 2 (#850).
