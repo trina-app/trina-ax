@@ -5,8 +5,8 @@
 //
 //   APPLE_API_KEY=<AuthKey .p8 file> APPLE_API_KEY_ID=… APPLE_API_ISSUER=… bun scripts/release/mac-app.ts [desktop/release]
 //
-//   1. the app: codesign --verify --deep --strict, its Team ID, hardened runtime, Gatekeeper (spctl -a -vv) and the
-//      stapled ticket (stapler validate); the app in the update zip the same, and the same code (cdhash) as in the dmg
+//   1. the app: codesign --verify --deep --strict, its Team ID, hardened runtime, the share menu's extension (signed by
+//      the team, sandboxed, in the app's App Group), Gatekeeper (spctl -a -vv) and the stapled ticket (stapler validate); the app in the update zip the same, and the same code (cdhash) as in the dmg
 //   2. the dmg: notarized by Apple itself (notarytool submit --wait with the API key), the ticket stapled to it, then
 //      stapler validate and Gatekeeper as a download (spctl -a -t install, and -t open with the primary signature)
 //   3. latest-mac.yml: stapling changes the dmg's bytes, so its entry's sha512 and size are written again (the update
@@ -18,6 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PRODUCT } from '../../shared/src/product'
 import { checkLatestMacYml } from '../../server/src/office/update'
+import { macShareExtension } from '../../desktop/src/common/share-in'
 
 export const TEAM_ID = 'YWW96288YY'
 
@@ -43,9 +44,27 @@ export function checkApp(app: string): { cdhash: string } {
   if (!cdhash) throw new Error(`${app}: no CDHash`)
   const ent = run(['/usr/bin/codesign', '-d', '--entitlements', ':-', app], { quiet: true })
   if (/com\.apple\.security\.app-sandbox/.test(ent)) throw new Error(`${app} is sandboxed: that is the Mac App Store build`)
+  checkShareExtension(app)
   run(['/usr/sbin/spctl', '-a', '-vv', app])
   run(['/usr/bin/xcrun', 'stapler', 'validate', app])
   return { cdhash }
+}
+
+/** The share menu's extension (desktop/native/share-extension): in Contents/PlugIns, signed by the same team with the
+ * hardened runtime, sandboxed, and in the app's App Group (docs/decisions/20261130-mac-share-extension.md). */
+function checkShareExtension(app: string) {
+  const { executable, group, bundleId } = macShareExtension()
+  const appex = path.join(app, 'Contents', 'PlugIns', `${executable}.appex`)
+  if (!fs.existsSync(appex)) throw new Error(`${app} has no share extension (${executable}.appex)`)
+  const info = run(['/usr/bin/codesign', '-dvvv', appex], { quiet: true })
+  if (!new RegExp(`^Identifier=${bundleId.replace(/\./g, '\\.')}$`, 'm').test(info)) throw new Error(`${appex} is not ${bundleId}`)
+  if (!new RegExp(`^TeamIdentifier=${TEAM_ID}$`, 'm').test(info)) throw new Error(`${appex} is not signed by team ${TEAM_ID}`)
+  if (!/flags=0x10000\(runtime\)/.test(info)) throw new Error(`${appex} has no hardened runtime`)
+  const ent = run(['/usr/bin/codesign', '-d', '--entitlements', ':-', appex], { quiet: true })
+  if (!/com\.apple\.security\.app-sandbox/.test(ent)) throw new Error(`${appex} is not sandboxed`)
+  if (!ent.includes(`<string>${group}</string>`)) throw new Error(`${appex} is not in the App Group ${group}`)
+  const appEnt = run(['/usr/bin/codesign', '-d', '--entitlements', ':-', app], { quiet: true })
+  if (!appEnt.includes(`<string>${group}</string>`)) throw new Error(`${app} is not in the App Group ${group}`)
 }
 
 function notaryAuth(): string[] {

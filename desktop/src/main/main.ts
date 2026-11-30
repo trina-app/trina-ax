@@ -28,6 +28,7 @@
  *                              your computer" refuses to seal settings with)
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { app, clipboard, ClipboardItem, dialog, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { APP_DOWNLOADS } from '@mycel/shared/app-downloads'
@@ -46,6 +47,7 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
 import { windowsAppUserModelId } from '../common/app-id'
+import { macShareGroupDir, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
@@ -188,12 +190,42 @@ if (primary && app.isPackaged && process.platform === 'darwin' && !process.mas) 
   const bundle = resolve(process.execPath, '../../..')
   if (bundle.endsWith('.app')) execFile(LSREGISTER, ['-f', bundle], { timeout: 15_000 }, (e) => handoffLog(`registered this copy for ${LINK_SCHEME}: links: ${e ? 'failed' : 'ok'}`))
 }
+// What another Mac app shared through the share menu (common/share-in.ts; desktop/native/share-extension): the
+// extension's link names a folder in the App Group container, which comes into this app's data folder and waits for the
+// team page (bridge:share-take). Not in the Mac App Store build (no extension there). A development run may point it at
+// a folder of its own (MYCEL_DESKTOP_TEST_SHARE_GROUP) to try it without the signed extension.
+const shareInbox = primary && process.platform === 'darwin' && !process.mas
+  ? new ShareInbox({ groupDir: (!app.isPackaged && process.env.MYCEL_DESKTOP_TEST_SHARE_GROUP) || macShareGroupDir(homedir()), dataDir: join(app.getPath('userData'), 'share-in') })
+  : null
+const shareInboxReady = shareInbox?.start() ?? Promise.resolve()
+/** the first window was made (whenReady): a later share with no window opens one */
+let windowStarted = false
+async function receiveShare(id: string) {
+  await shareInboxReady
+  const ok = await shareInbox!.receive(id)
+  handoffLog(`share-in: ${ok ? 'a share came in' : 'nothing to take'}`)
+  if (!ok) return
+  // no window: the team page takes it when it is up (still starting), or a window opens for it (the window was closed
+  // and the app kept running, as the Dock's click does)
+  if (!win || win.win.isDestroyed()) {
+    if (windowStarted && !win) void createWindow()
+    return
+  }
+  win.app?.webContents.send('bridge:share-in')
+  if (win.win.isMinimized()) win.win.restore()
+  win.win.show()
+  win.win.focus()
+}
+
 /** a link that started the app (Windows, Linux: its command line; macOS: open-url before the window exists) */
 let launchLink: string | null = linkFromArgv(process.argv)
 /** Every link goes to screen ④ (AppWindow.offerLink), never straight to a team. `trina-ax://finish-setup` (the console's
  * and the team pages' way back to a lost owner claim, contract appFinishSetupLink) carries nothing: it runs this app's
  * own create flow (CreateTeam.finishSetup), which asks the console for the person's own team's claim. */
 function onLink(url: string) {
+  // the share menu's hand-off (above): never an address for screen ④
+  const shared = shareInbox ? shareLinkId(url, LINK_SCHEME) : null
+  if (shared) return void receiveShare(shared)
   if (!win || win.win.isDestroyed()) {
     linkLog('link kept until the window is up', url)
     launchLink = url
@@ -498,7 +530,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale() } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0 } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -602,6 +634,15 @@ function registerIpc() {
   // the team page draws the address and "Switch team" under its sign-in card: no strip above it there
   ipcMain.on('bridge:host-line', (e, drawn: unknown) => fromApp(e) && win?.setPageHostLine(drawn === true))
   ipcMain.on('bridge:set-locale', (e, l: unknown) => fromApp(e) && setUiLocale(asUiLocale(l)))
+  // the Mac's share menu (common/share-in.ts): the team page's top frame takes what waits, whole, and says when it is done
+  ipcMain.handle('bridge:share-take', async (e) => {
+    if (!fromApp(e) || !shareInbox) return null
+    await shareInboxReady
+    return shareInbox.take()
+  })
+  ipcMain.on('bridge:share-done', (e, id: unknown) => {
+    if (fromApp(e) && shareInbox && typeof id === 'string') void shareInbox.done(id)
+  })
   // 이미지 복사 (the image viewer, a picture's right-click menu): the PNG the page read through its own file routes goes on
   // the computer's clipboard as a picture; nothing is fetched here. Bytes that are no PNG the system can draw: false
   ipcMain.handle('bridge:copy-image', async (e, bytes: unknown) => {
@@ -872,6 +913,7 @@ if (primary) {
     })
     registerIpc()
     chromeProfiles?.start()
+    windowStarted = true
     await createWindow()
     updater.start()
     // still the old version after the update was installed twice on quit: one plain line with the download page

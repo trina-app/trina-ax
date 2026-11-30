@@ -246,6 +246,7 @@ Apple 실리콘(M1 이상) 사무실 맥은 키 없이 음성 입력과 녹음·
 
 1. 이 job만의 키체인에 인증서를 넣는다(electron-builder의 `CSC_LINK` 임시 키체인은 지금 macOS에서 `set-key-partition-list`가 실패한다).
 2. `bun run --cwd desktop dist:mac:release`: `desktop/electron-builder.devid.config.ts`. hardened runtime, `build-resources/entitlements.mac*.plist`(JIT, 마이크), 샌드박스 없음. electron-builder가 앱을 공증하고 staple한 뒤 dmg(서명)와 업데이트 zip, `latest-mac.yml`을 만든다. appId는 기본 `com.treesoop.mycel`(Mac App Store판 `app.trina.ax`와 다르다).
+   그 전에 `native/share-extension/build.sh`가 공유 메뉴 확장(Finder·사진·Safari의 공유 → Trina AX)을 만들어 같은 Developer ID로 서명한다(샌드박스, hardened runtime, timestamp, App Group `YWW96288YY.com.treesoop.mycel`). electron-builder는 `Contents/PlugIns`를 서명하지 않으므로 확장은 미리 서명된 채 들어가고, 앱의 서명이 그것을 봉인하며 공증도 함께 받는다. App Group은 팀 id로 시작하므로 프로비저닝 프로파일도 developer.apple.com 등록도 필요 없다(docs/decisions/20261130-mac-share-extension.md). 서명 없는 dmg(`dist:mac`, 오피스 키트, PR의 dmg 검사)에는 확장이 없다.
 3. `bun scripts/release/mac-app.ts desktop/release`: 앱과 zip 안의 앱을 검사(codesign --strict, 팀, hardened runtime, 샌드박스 아님, `spctl -a -vv`, `stapler validate`, 같은 cdhash), dmg를 `notarytool submit --wait`로 공증하고 staple, `spctl -a -vvv -t install`, `stapler validate`, 그리고 staple로 바뀐 dmg의 sha512·크기를 `latest-mac.yml`에 다시 쓴다.
 
 비밀값(레포 비밀값, build-mac-app과 build-mac-whisper만 본다). 값은 화면에 내지 않고 파일에서 바로 넣는다:

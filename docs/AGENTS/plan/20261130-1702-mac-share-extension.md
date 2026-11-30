@@ -45,7 +45,7 @@ opening the app.
 
 ## Decisions
 
-docs/decisions/20261201-mac-share-extension.md (new): App Group with the team prefix (no portal step, no profile),
+docs/decisions/20261130-mac-share-extension.md (new): App Group with the team prefix (no portal step, no profile),
 numbered names on disk, the app's own re-check, the dmg only.
 
 ## Risks
