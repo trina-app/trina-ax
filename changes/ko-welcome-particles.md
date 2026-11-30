@@ -1,0 +1,1 @@
+- Korean Home welcome card: the "Bring work files from this computer" step no longer reads "Trina AX이(가)" or "이 컴퓨터에서에서"; the product name now takes its own particle everywhere.

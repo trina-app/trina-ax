@@ -38,6 +38,8 @@ const NAMES: Record<string, KoEnding> = {
   zoom: C, outlook: C, kakaotalk: C, line: C, telegram: C, whatsapp: C,
   // 인스타그램 페이스북 링크드인 크롬 룸 피그잼 옵시디언 한컴 스윗 노트북LM 워드프레스닷컴
   instagram: C, facebook: C, linkedin: C, chrome: C, loom: C, figjam: C, obsidian: C, hancom: C, swit: C, notebooklm: C,
+  // 트리나 에이엑스 (the product name, read by its last word ax) 마이셀 (mycel, the code name)
+  ax: V, trina: V, mycel: L,
   'wordpress.com': C,
 }
 
@@ -50,7 +52,7 @@ const DIGIT: Record<string, KoEnding> = { 0: C, 1: L, 2: V, 3: C, 4: V, 5: V, 6:
 /** A letter read on its own (an abbreviation like MCP or SQL): L 엘 and R 알 end in ㄹ, M 엠 and N 엔 in a consonant, the
  * others (에이, 비, 씨, 피, 엑스 …) in a vowel. */
 /** Abbreviations with a vowel letter that are still read letter by letter. */
-const SPELLED = new Set(['AI', 'API', 'URL', 'AWS', 'IBM', 'UI', 'UX', 'OS', 'IT', 'HR', 'PR', 'QA', 'AX', 'CEO', 'CTO', 'CFO', 'ERP', 'OCR', 'SEO', 'EOD'])
+const SPELLED = new Set(['AI', 'API', 'URL', 'AWS', 'IBM', 'UI', 'UX', 'OS', 'IT', 'HR', 'PR', 'QA', 'CEO', 'CTO', 'CFO', 'ERP', 'OCR', 'SEO', 'EOD'])
 const letterEnding = (ch: string): KoEnding => ('LR'.includes(ch) ? L : 'MN'.includes(ch) ? C : V)
 
 /** How a value ends when read aloud in Korean, or null when that cannot be told (an unknown Latin name, a sign). A
