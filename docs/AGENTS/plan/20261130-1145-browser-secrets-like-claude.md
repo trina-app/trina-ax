@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 11:45
 - Branch: `fix/browser-secrets-like-claude`
-- Status: in progress
+- Status: done
 - Where: chrome-extension/, desktop/src/main/pane/, server/src/chat/ (prompt, browser key guard, tools),
   server/src/connectors/remote-mcp/browser.ts, shared/src/browser-tools.ts. Why: the rules for the AI's browser live in
   these places (docs/REPOSITORY-RULES.md).
@@ -73,4 +73,11 @@ tests/e2e/chrome-secrets.test.ts (real extension), the MCP browser tests.
 
 ## Result
 
-(at the end)
+Built as planned, plus two classes the owner added during the work: one principle "work like Claude"
+(`LIKE_CLAUDE_WEB_RULE`) replaces every special case, and "the browser the person named is the one used"
+(`NAMED_BROWSER_RULE`) in the Chrome, desktop, MCP and local-app texts. Differences from the plan: the secrets the
+person gave are found in their own messages each turn (`givenSecrets`, strong words only: password, PIN, OTP, 인증번호 …;
+bare code/key/token left out so error codes and paths stay), so a later answer of the chat hides them too; a file the
+person asks for may hold what they gave (stored connection keys stay hidden there). Real-extension e2e
+(tests/e2e/chrome-secrets.test.ts) and the MCP path (live L5 direct, L5b real Claude Code) pass. Extension 0.9.2, not
+submitted.
