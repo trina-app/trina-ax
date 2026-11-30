@@ -3,6 +3,7 @@
 // is the source; Slack's own terms where a service's screen is named (owner decision 3 of plan 20261114-1522: "Webhook
 // URL", a vendor's "Reveal secret").
 import type { Locale } from '@mycel/shared/api'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 
 type T = Record<Locale, string>
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): T => ({ ko, en, id, ja, es, zh })
@@ -160,5 +161,5 @@ export const appNumber = (n: number, locale: Locale) => new Intl.NumberFormat(TA
 /** A text in the locale with {name} filled in (the values are plain text already). */
 export function appText(key: AppTextKey, locale: Locale, vars: Record<string, string | number> = {}): string {
   const s = APP_TEXT[key][locale] ?? APP_TEXT[key].en
-  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m))
+  return koResolveMarks(s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)))
 }

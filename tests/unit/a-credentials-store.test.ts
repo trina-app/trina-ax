@@ -130,7 +130,7 @@ describe('notices about a person\'s own connection (QA 2026-11-13)', () => {
     t.notices.length = 0
     markNeedsReconnect(t.cc, carols, 'refresh_invalid_grant')
     expect(t.notices.map((x) => [x.to, x.n.link])).toEqual([[['dana'], '/admin/credentials'], [['carol'], OWN_CONNECTIONS_LINK]])
-    expect(t.notices[1]!.n.message.ko).toBe("내 AI 계정 'Carol plan'을(를) 다시 연결해야 해요(설정 › AI 제공사).")
+    expect(t.notices[1]!.n.message.ko).toBe("내 AI 계정 'Carol plan'을 다시 연결해야 해요(설정 › AI 제공사).")
     // a team connection: the owner and admins, as before
     const team = addCred(t.cc, 'openai-api-key', 'sk-proj-' + 'T'.repeat(48), { label: 'Team key' })
     t.notices.length = 0

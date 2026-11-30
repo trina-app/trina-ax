@@ -2,6 +2,7 @@
 import type { Locale } from '@mycel/shared/api'
 import { dropDoubleHonorifics } from '@mycel/shared/honorific'
 import { fillPlurals } from '@mycel/shared/plural'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 
 type T = Record<Locale, string>
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): T => ({ ko, en, id, ja, es, zh })
@@ -195,5 +196,5 @@ export function st(key: keyof typeof SKILL_TEXT, locale: Locale, vars: Record<st
   // counts first ("{n, plural, one {# person} other {# people}}", shared/src/plural.ts), then the plain values
   let s = fillPlurals(dropDoubleHonorifics(SKILL_TEXT[key][locale] ?? SKILL_TEXT[key].en, vars), vars, locale)
   for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(v)
-  return s
+  return koResolveMarks(s)
 }

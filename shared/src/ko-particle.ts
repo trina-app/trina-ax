@@ -58,7 +58,7 @@ const letterEnding = (ch: string): KoEnding => ('LR'.includes(ch) ? L : 'MN'.inc
 /** How a value ends when read aloud in Korean, or null when that cannot be told (an unknown Latin name, a sign). A
  * closing quote or bracket, and a full stop after the value, are not read. */
 export function koEnding(value: string): KoEnding | null {
-  const v = value.normalize('NFC').trim().replace(/[\s'"’”」』»)\].,!?]+$/u, '')
+  const v = value.normalize('NFC').trim().replace(/[\s'"’”」』»)\].,!?*_~`]+$/u, '')
   const last = [...v].pop() ?? ''
   const c = last.codePointAt(0) ?? 0
   if (c >= 0xac00 && c <= 0xd7a3) {
@@ -81,7 +81,20 @@ export function koEnding(value: string): KoEnding | null {
   // an abbreviation in capitals is read letter by letter only when it has no vowel letter (MCP, HWP, SQL, CRM, PDF) or
   // is a known one (AI, API, URL, AWS, IBM); other capital words (WEB, HOME, FILE) are read as words: not told
   if (/^[A-Z][A-Z0-9]{1,4}$/.test(word) && (!/[AEIOU]/.test(word) || SPELLED.has(word))) return letterEnding(last)
-  return null
+  return latinEnding(word)
+}
+
+/** A Latin word that is in no table: the sound its last letters take in a Korean loan reading, the rule a Korean reader
+ * applies by eye. -l is ㄹ (mail 메일, tool 툴); -m, -n, -ng are a final consonant (team 팀, Notion 노션, Spring 스프링);
+ * -ck is ㄱ (Slack 슬랙, Block 블록); a stop after one short vowel letter (-ap -op -ab -at -et -it -og …: app 앱, shop 샵,
+ * web 웹, net 넷, Git 깃, Mac 맥) is a final consonant too; every other ending is read with a vowel: a vowel letter or y (Canva 캔바, Trina 트리나,
+ * archive 아카이브), h or w that is silent, r after a vowel (Server 서버), and a stop or fricative that takes 으 (Disk 디스크,
+ * Git 깃, Box 박스, Hub 허브, Wiki 위키). It is a guess for a name we do not know; the tables above come first. */
+function latinEnding(word: string): KoEnding {
+  const w = word.toLowerCase()
+  if (/ck$/.test(w) || /(m|n|ng)$/.test(w) || /(^|[^aeiou])[aeiou]([pbtdkgc])\2?$/.test(w)) return C
+  if (/l$/.test(w)) return L
+  return V
 }
 
 /** The particle marks a Korean text may put after a placeholder, with their forms: [after a consonant, after a vowel].
@@ -111,4 +124,21 @@ export function koParticle(value: string, mark: string): string {
   if (end === null) return mark
   if (end === V || (end === L && mark === RO)) return forms[1]
   return forms[0]
+}
+
+/** Marks in a text that is already filled in ("Acme Pro이(가)", "v3(으)로"): each takes the form its word before it reads
+ * with, as format() does for a placeholder. The word is the run of characters before the mark (after an optional closing
+ * quote), so "Acme Pro이(가)" reads the last word AX. A mark after a word that cannot be told stays as written. For the
+ * places that build a Korean sentence with a template literal or a plain replace, not through a template. Text without a
+ * mark is returned as it is. */
+export function koResolveMarks(text: string): string {
+  if (!text.includes('(') ) return text
+  const re = new RegExp(`(\\S+?)(['"\u2019\u201d\u300d\u300f)\\]]?)(${KO_PARTICLE_PATTERN})`, 'g')
+  return text.replace(re, (_all, word: string, close: string, mark: string) => word + close + koParticle(word, mark))
+}
+
+/** A message in several languages whose Korean text has marks after filled-in values: the Korean one resolved, the rest as
+ * they are (for a table entry built by a function, where the Korean slot must stay a plain template). */
+export function koText<T extends { ko: string }>(m: T): T {
+  return { ...m, ko: koResolveMarks(m.ko) }
 }

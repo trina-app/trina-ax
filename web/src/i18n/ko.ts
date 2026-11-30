@@ -7070,7 +7070,7 @@ export const ko = {
   "roomApps.vendorLabel.githubDeliveries": "Recent Deliveries",
   "roomApps.vendorLabel.formsPath": "⋮ › Apps Script",
   "roomApps.vendorLabel.formsUnverified": "Google에서 확인하지 않은 앱",
-  "roomApps.vendorLabel.formsAdvanced": "고급 › …(으)로 이동(안전하지 않음)",
+  "roomApps.vendorLabel.formsAdvanced": "고급 › 이동 (안전하지 않음)",
   "roomApps.vendorLabel.otherTerm": "webhook",
   "roomApps.leaverKnows": "나간 멤버가 이 Webhook URL을 알고 있어요",
   "roomApps.leaverNotice": "나간 멤버가 {app} Webhook URL을 알고 있어요. 다시 만드세요.",

@@ -1,7 +1,7 @@
 // Korean particles after a filled-in value (shared/src/ko-particle.ts): the form follows how the value ends when read
 // aloud, a Latin service name as Korean speakers say it; an unknown name keeps the written-out form (QA tracking TC-3042).
 import { describe, expect, test } from 'bun:test'
-import { KO_PARTICLE_MARKS, koEnding, koParticle } from '../../shared/src/ko-particle'
+import { KO_PARTICLE_MARKS, koEnding, koParticle, koResolveMarks } from '../../shared/src/ko-particle'
 import { PRODUCT } from '../../shared/src/product'
 import { DICTS, translate, type MessageKey } from '../../web/src/i18n'
 import { SERVICE_CATALOG } from '../../shared/src/service-catalog'
@@ -54,8 +54,15 @@ describe('koParticle after service names', () => {
     expect(['PDF', 'API', 'URL', 'AWS', 'IBM'].map(obj)).toEqual(['PDF를', 'API를', 'URL을', 'AWS를', 'IBM을'])
   })
 
-  test('a capital word with a vowel letter that is not a known abbreviation is a word, not letters: keeps 을(를)', () => {
-    for (const w of ['WEB', 'APP', 'HOME', 'FILE', 'MAC', 'ACME', 'TEAM']) expect(obj(w)).toBe(`${w}을(를)`)
+  test('a capital word with a vowel letter that is not a known abbreviation is a word, read by its last letter', () => {
+    expect(['WEB', 'APP', 'HOME', 'FILE', 'MAC', 'ACME', 'TEAM'].map(obj)).toEqual(['WEB을', 'APP을', 'HOME를', 'FILE를', 'MAC을', 'ACME를', 'TEAM을'])
+  })
+
+  test('the product name: Trina AX reads by AX (에이엑스): 가, 를, 는, 로', () => {
+    expect(koParticle('Trina AX', '이(가)')).toBe('가')
+    expect(koParticle('Trina AX', '을(를)')).toBe('를')
+    expect(koParticle('Trina AX', '은(는)')).toBe('는')
+    expect(koParticle('Trina AX', '(으)로')).toBe('로')
   })
 
   test('a closing quote or bracket after the value is not read', () => {
@@ -64,8 +71,13 @@ describe('koParticle after service names', () => {
     expect(obj('「Slack」')).toBe('「Slack」을')
   })
 
-  test('an unknown Latin name, a sign or an empty value keeps the written-out form', () => {
-    for (const name of ['Acmewidget', 'quote maker', 'Zqxv', 'marketing/archive', '', '…', 'https://example.com/']) {
+  test('an unknown Latin name is read by its last letters: -l ㄹ, -m -n -ng -ck consonant, anything else a vowel', () => {
+    expect(['Acmewidget', 'quote maker', 'Zqxv', 'marketing/archive', 'Quarterly'].map(obj)).toEqual(['Acmewidget을', 'quote maker를', 'Zqxv를', 'marketing/archive를', 'Quarterly를'])
+    expect(['Gizmo', 'Foobar', 'Zorin', 'Spring', 'Wireless', 'Blueprint', 'Roadblock', 'Tool', 'Phantom', 'acme-corp.trina.app', 'Webshop', 'Disk'].map((n) => koParticle(n, '(으)로'))).toEqual(['로', '로', '으로', '으로', '로', '로', '으로', '로', '으로', '으로', '으로', '로'])
+  })
+
+  test('a sign or an empty value keeps the written-out form', () => {
+    for (const name of ['', '…', 'https://example.com/']) {
       expect(koParticle(name, '을(를)')).toBe('을(를)')
       expect(koParticle(name, '(으)로')).toBe('(으)로')
     }
@@ -94,7 +106,7 @@ describe('koParticle after file names and numbers', () => {
     expect(koParticle('page.html', '(\uc73c)\ub85c')).toBe('\ub85c')
     expect(koParticle('data.json', '\uc744(\ub97c)')).toBe('\uc744')
     expect(koParticle('a.docx', '\uc744(\ub97c)')).toBe('\ub97c')
-    expect(koParticle('example.com', '\uc744(\ub97c)')).toBe('\uc744(\ub97c)')
+    expect(koParticle('example.com', '\uc744(\ub97c)')).toBe('\uc744')
     expect(koParticle('2', '\uc744(\ub97c)')).toBe('\ub97c')
     expect(koParticle('3', '(\uc73c)\ub85c')).toBe('\uc73c\ub85c')
   })
@@ -129,5 +141,15 @@ describe('Korean texts filled with the product name and the place label', () => 
     const out = translate('ko', 'memberWelcome.filesHint', { app: PRODUCT.displayName, place: translate('ko', 'files.findWork.myPlace') })
     expect(out).not.toMatch(/\(가\)|에서에서/)
     expect(out).toContain(`${PRODUCT.displayName}가 `)
+  })
+})
+
+describe('koResolveMarks: a text that is already filled in', () => {
+  test('each mark takes the form of the word before it; the last word of a name decides', () => {
+    expect(koResolveMarks('Trina AX이(가) 업무 파일로 보이는 것을 골라요')).toBe('Trina AX가 업무 파일로 보이는 것을 골라요')
+    expect(koResolveMarks('v3(으)로 되돌렸어요. v1(으)로도요.')).toBe('v3으로 되돌렸어요. v1로도요.')
+    expect(koResolveMarks("AI 연결 '개인 키'을(를) 다시 연결해 주세요")).toBe("AI 연결 '개인 키'를 다시 연결해 주세요")
+    expect(koResolveMarks('Notion은(는) 팀 앱이에요, Canva은(는) 아니에요')).toBe('Notion은 팀 앱이에요, Canva는 아니에요')
+    expect(koResolveMarks('이 문장에는 표시가 없어요 (괄호)')).toBe('이 문장에는 표시가 없어요 (괄호)')
   })
 })
