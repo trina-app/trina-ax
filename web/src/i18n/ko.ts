@@ -6658,6 +6658,8 @@ export const ko = {
   "trinaList.recentMenu": "{name} 기록 더 보기 메뉴",
   "projectsPanel.chats": "대화 {n}개",
   "projectsPanel.noChats": "대화 없음",
+  "projectsPanel.newChat": "새 대화",
+  "projectsPanel.newChatIn": "'{name}'에서 새 대화",
   "projectsPanel.fold.open": "{name} 대화 펼치기",
   "projectsPanel.fold.close": "{name} 대화 접기",
   "projectsPanel.fold.more": "대화 전체 보기",

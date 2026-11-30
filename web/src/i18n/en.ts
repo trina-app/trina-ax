@@ -6659,6 +6659,8 @@ export const en: Record<MessageKey, string> = {
   "trinaList.recentMenu": "More for {name} history",
   "projectsPanel.chats": "{n, plural, one {# chat} other {# chats}}",
   "projectsPanel.noChats": "No chats yet",
+  "projectsPanel.newChat": "New chat",
+  "projectsPanel.newChatIn": "New chat in {name}",
   "projectsPanel.fold.open": "Show chats of {name}",
   "projectsPanel.fold.close": "Hide chats of {name}",
   "projectsPanel.fold.more": "All chats",

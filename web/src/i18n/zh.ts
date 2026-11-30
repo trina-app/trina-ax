@@ -6584,6 +6584,8 @@ export const zh: Record<MessageKey, string> = {
   "trinaList.recentMenu": "{name}历史记录的更多操作",
   "projectsPanel.chats": "{n, plural, one {#个对话} other {#个对话}}",
   "projectsPanel.noChats": "还没有对话",
+  "projectsPanel.newChat": "新对话",
+  "projectsPanel.newChatIn": "在“{name}”中新建对话",
   "projectsPanel.fold.open": "展开 {name} 的对话",
   "projectsPanel.fold.close": "收起 {name} 的对话",
   "projectsPanel.fold.more": "全部对话",

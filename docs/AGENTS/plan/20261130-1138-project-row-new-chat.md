@@ -36,8 +36,8 @@ Out: removing project rooms; any change to the room itself.
 
 ## Decisions
 
-docs/decisions/20261130-project-row-new-chat.md (changes D5 of docs/decisions/20261120-project-is-room.md: the row's
-way into the room is now its ⋯ menu).
+docs/decisions/20261130-project-row-new-chat.md (the Projects row's way into the room, from
+docs/decisions/20261120-project-is-room.md, is now its ⋯ menu).
 
 ## Risks
 
