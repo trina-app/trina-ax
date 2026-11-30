@@ -46,6 +46,8 @@ import { DirectDownloads } from './downloads'
 import { PAGE_BUSY_GLOBAL, resumePage, type Resume, type ResumeWindow } from '../common/update-guard'
 import { findTarget } from '../common/find-bar'
 import { FindBar } from './find-bar'
+import type { TerminalHost } from './terminal'
+import { chatOfUrl, termHeight, TERM_HEIGHT } from '../common/terminal'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -90,6 +92,8 @@ export type AllowAllOutcome = 'changed' | 'unchanged' | 'cancelled' | 'not-allow
 
 export interface AppWindowOptions {
   store: TeamsStore
+  /** the terminal dock's tabs (main/terminal.ts); kept by main.ts across windows */
+  terminal?: TerminalHost
   /** language of the app's own screens right now (it can change while the window is open) */
   locale: () => UiLocale
   distDir: string
@@ -133,6 +137,8 @@ export class AppWindow {
   readonly chrome: WebContentsView
   /** the team address above the team's sign-in pages, drawn by the app (hostbar.html): a page cannot fake it */
   readonly hostbar: WebContentsView
+  /** the terminal dock under the team page (ui/terminal.ts) */
+  readonly term: WebContentsView
   /** Cmd/Ctrl+F: the find bar over the view it searches (main/find-bar.ts) */
   readonly findBar: FindBar
   app?: WebContentsView
@@ -310,7 +316,8 @@ export class AppWindow {
     this.shell = new WebContentsView({ webPreferences: uiPrefs })
     this.chrome = new WebContentsView({ webPreferences: uiPrefs })
     this.hostbar = new WebContentsView({ webPreferences: uiPrefs })
-    for (const v of [this.shell, this.chrome, this.hostbar]) {
+    this.term = new WebContentsView({ webPreferences: uiPrefs })
+    for (const v of [this.shell, this.chrome, this.hostbar, this.term]) {
       guardUiView(v.webContents)
       // a right-click in the app's own text fields (the invite link box, the browser's address): the edit items
       attachContextMenu(v.webContents, { window: this.win, locale: o.locale, allowedOrigins: () => [] })
@@ -397,6 +404,7 @@ export class AppWindow {
     })
     this.win.on('closed', () => clearTimeout(this.chromeRetry))
     void this.hostbar.webContents.loadURL(`${UI_ORIGIN}/hostbar.html`)
+    void this.term.webContents.loadURL(`${UI_ORIGIN}/terminal.html`)
     this.win.on('resize', () => this.layout())
     this.win.on('focus', () => {
       void this.recheck(false)
@@ -411,7 +419,7 @@ export class AppWindow {
       this.saveWindow()
       // close the views while the window still exists (WebContentsView contents are not closed with it)
       this.disposeTeam()
-      for (const v of [this.shell, this.chrome, this.hostbar]) if (!v.webContents.isDestroyed()) v.webContents.close()
+      for (const v of [this.shell, this.chrome, this.hostbar, this.term]) if (!v.webContents.isDestroyed()) v.webContents.close()
       this.findBar.dispose()
       debug('window closed, team disposed')
     })
@@ -831,6 +839,12 @@ export class AppWindow {
     // a press on another team's page never counts for this one (Find work files: WorkFilesController.add)
     this.appInputAt = 0
     this.watchKeys(app, false)
+    // the terminal dock shows the tabs of the AI chat the page shows (/c/<id>)
+    const chatNow = (url: string) => {
+      if (this.app === app && this.team) this.o.terminal?.setContext(this.team.id, chatOfUrl(url))
+    }
+    app.webContents.on('did-navigate', (_e, url) => chatNow(url))
+    app.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && chatNow(url))
     // a right-click: copy a photo, a link or text (Electron shows no menu of its own)
     attachContextMenu(app.webContents, { window: this.win, locale: this.o.locale, allowedOrigins: () => this.allowedOrigins() })
     const failedNavigation = (url: string) => {
@@ -1683,6 +1697,7 @@ export class AppWindow {
     if (this.mode !== 'team' || !this.app) {
       hide(this.app)
       hide(this.hostbar)
+      hide(this.term)
       this.pane?.setBounds(null)
       show(this.shell, { x: 0, y: 0, width: w, height: h })
       this.placeFind()
@@ -1699,11 +1714,55 @@ export class AppWindow {
     const top = this.hostLine() || this.reading ? HOSTBAR_HEIGHT : 0
     if (top) show(this.hostbar, { x: 0, y: 0, width: Math.max(0, w - pw), height: top })
     else hide(this.hostbar)
-    show(this.app, { x: 0, y: top, width: Math.max(0, w - pw), height: Math.max(0, h - top) })
+    // the terminal dock under the team page, in the page's column
+    const th = this.o.terminal?.open ? termHeight(this.termHeightNow, h - top) : 0
+    show(this.app, { x: 0, y: top, width: Math.max(0, w - pw), height: Math.max(0, h - top - th) })
+    if (th) show(this.term, { x: 0, y: h - th, width: Math.max(0, w - pw), height: th })
+    else hide(this.term)
     this.pane?.setBounds(pw ? { x: w - pw, y: 0, width: pw, height: h } : null)
     this.placeFind()
     this.sendPaneWidth()
     this.sendFocus()
+  }
+
+  // --------------------------------------------------------------- terminal
+
+  /** the dock's height while it is dragged or set by keys (null: the saved one) */
+  private termHeightNow: number | null = null
+  private termDragStart = false
+
+  /** Ctrl+` (View menu, the dock's ✕): open or close the terminal dock; open gives it the keyboard. */
+  toggleTerminal(open?: boolean) {
+    const term = this.o.terminal
+    if (!term || this.mode !== 'team' || !this.app) return
+    const next = open ?? !term.open
+    if (this.termHeightNow === null) this.termHeightNow = term.savedHeight
+    term.setOpen(next)
+    this.layout()
+    if (next) this.keysTo(this.term, 'terminal opened')
+    else if (this.term.webContents.isFocused() && this.app) this.keysTo(this.app, 'terminal closed')
+  }
+
+  /** The dock's drag edge (ui/terminal.ts): start / move (screen y) / end / reset / key (pixels taller). */
+  termDrag(phase: string, value?: number) {
+    const term = this.o.terminal
+    if (!term?.open || this.win.isDestroyed()) return
+    const b = this.win.getContentBounds()
+    const now = termHeight(this.termHeightNow ?? term.savedHeight, b.height)
+    if (phase === 'start') this.termDragStart = true
+    else if (phase === 'move' && this.termDragStart && typeof value === 'number' && Number.isFinite(value)) this.termHeightNow = termHeight(b.y + b.height - value, b.height)
+    else if (phase === 'key' && typeof value === 'number' && Number.isFinite(value)) this.termHeightNow = termHeight(now + value, b.height)
+    else if (phase === 'reset') this.termHeightNow = TERM_HEIGHT.default
+    if (phase === 'end' || phase === 'reset' || phase === 'key') {
+      this.termDragStart = false
+      term.saveHeight(termHeight(this.termHeightNow ?? now, b.height))
+    }
+    this.layout()
+  }
+
+  /** Send to the dock's page (it may be loading or gone). */
+  sendTerm(channel: string, payload: unknown) {
+    this.send(this.term, channel, payload)
   }
 
   // ------------------------------------------------------------------- find
@@ -1837,7 +1896,7 @@ export class AppWindow {
   /** the window's views on screen that could have the keyboard */
   private shownViews(): WebContentsView[] {
     const children = this.win.contentView.children
-    return [this.shell, this.chrome, this.hostbar, this.app, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
+    return [this.shell, this.chrome, this.hostbar, this.app, this.term, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
   }
 
   /** the window has the focus and no dialog or right-click menu of the app is open over it */
@@ -1846,7 +1905,7 @@ export class AppWindow {
   }
 
   private keysTo(view: WebContentsView, why: string) {
-    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : 'browser tab'
+    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : view === this.term ? 'terminal' : 'browser tab'
     debug('keyboard to', name, why)
     this.giving = view
     try {

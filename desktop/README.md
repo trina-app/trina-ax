@@ -19,12 +19,14 @@ desktop/
     file-chooser.ts        the store build's own open dialog for the team page's file input (multiple, folder, accept)
     i18n.ts                ko / en / id / ja / es strings of the desktop's own screens
     find-bar.ts            Cmd/Ctrl+F: which view the find bar searches, where it sits, its keys and count
+    terminal.ts            the terminal dock: the chat of a page, the shell and its environment, helper frames
   src/main/
     main.ts                lifecycle, mycel-ui:// protocol, IPC (sender checks), menu
     app-window.ts          window layout (the browser's edge: drag, keys, window.json), teams, team page view,
                            direct-connection switching, file chooser (store build)
     security.ts            webPreferences, navigation / frame guards, permissions, WebRTC, RTCPeerConnection removal
     find-bar.ts            the find bar's own view over the searched view (findInPage, found-in-page)
+    terminal.ts            the terminal dock's tabs per AI chat, one mycel-term helper per tab
     direct.ts              /api/connect-info, pinned LAN probe, certificate pinning, session cookie mirroring
     pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, password and card-field refusal, cancel
     pane/net-guard.ts      office-network guard on the pane session (prompts, blocks, DNS rebinding stop)
@@ -32,7 +34,8 @@ desktop/
     pane/page-script.js    refs / read_page / find / form helpers injected into pages
   src/preload/app.ts       window.mycelDesktop for the team page (shared/src/desktop-bridge.ts)
   src/preload/ui.ts        window.mycelUi for the desktop's own screens
-  src/ui/                  welcome / team list, pane toolbar (plain TS + CSS, CSP 'self')
+  src/ui/                  welcome / team list, pane toolbar, terminal dock (plain TS + CSS, CSP 'self')
+  native/term/             mycel-term: the terminal's pty helper (Go; build.sh host|mac|win|linux)
   e2e/                     Playwright-Electron tests, fake team servers, fixture site
 ```
 
@@ -109,3 +112,14 @@ thread, and on pages with no text of their own to find; in an AI chat, the file 
 panel open it leaves the key alone, so the find bar opens there as before, and Edit › Find… always opens it. The web
 app never takes Cmd/Ctrl+G (Find Next). The bar closes when its view leaves the window
 (the team list, the browser closed, another tab). Tests: `tests/unit/e-find-bar.test.ts`, `e2e/find-bar.spec.ts`.
+
+## Terminal
+
+View › Terminal (Ctrl+`) opens the terminal dock under the team page (docs/decisions/20261130-desktop-terminal.md): the
+person's login shell (Windows: PowerShell) in the folder chosen for the open AI chat, else the home folder. Each AI chat
+(`/c/<id>`) has its own tabs; switching chats stops nothing; closing a tab or quitting the app ends every process of it.
+The pty is `mycel-term` (`native/term/`, Go, one process per tab), next to the app's program in a packaged build and in
+`native-build/term/<os>-<arch>/` for dev runs (`bun build.ts` builds it when Go is there). Only the dock's own page
+(`terminal.html`, `fromTerm` in main.ts) reaches it. Off in the store builds. `MYCEL_DESKTOP_TEST_SHELL` (unpackaged
+builds only) sets the shell for e2e. Tests: `tests/unit/e-terminal.test.ts`, `e2e/terminal.spec.ts`,
+`cd native/term && go test ./...`.

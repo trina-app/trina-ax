@@ -1,4 +1,4 @@
-// Preload of the desktop app's own screens (welcome / team list, the host strip and the browser pane toolbar), served from the
+// Preload of the desktop app's own screens (welcome / team list, the host strip, the browser pane toolbar and the terminal dock), served from the
 // mycel-ui:// scheme. The main process answers each channel only for the view it belongs to (main/main.ts registerIpc).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
@@ -78,5 +78,22 @@ contextBridge.exposeInMainWorld('mycelUi', {
     removeSite: (host: string) => ipcRenderer.send('ui:pane-site-remove', String(host)),
     clearSites: () => ipcRenderer.send('ui:pane-sites-clear'),
     setSiteAccess: (v: 'ask' | 'all') => ipcRenderer.send('ui:pane-site-access', v === 'all' ? 'all' : 'ask'),
+  },
+  // the terminal dock (ui/terminal.ts, main/terminal.ts)
+  term: {
+    state: () => ipcRenderer.invoke('ui:term-state'),
+    onState: on('term:state'),
+    onData: on('term:data'),
+    replay: (id: string) => ipcRenderer.invoke('ui:term-replay', String(id)),
+    newTab: () => ipcRenderer.send('ui:term-new'),
+    select: (id: string) => ipcRenderer.send('ui:term-select', String(id)),
+    close: (id: string) => ipcRenderer.send('ui:term-close', String(id)),
+    input: (id: string, data: string) => ipcRenderer.send('ui:term-input', String(id), String(data)),
+    resize: (id: string, cols: number, rows: number) => ipcRenderer.send('ui:term-resize', String(id), Number(cols), Number(rows)),
+    toggle: () => ipcRenderer.send('ui:term-toggle'),
+    chooseFolder: () => ipcRenderer.send('ui:term-folder'),
+    copy: (text: string) => ipcRenderer.send('ui:term-copy', String(text)),
+    clipboard: () => ipcRenderer.invoke('ui:term-clipboard'),
+    drag: (phase: string, value?: number) => ipcRenderer.send('ui:term-drag', String(phase), value === undefined ? undefined : Number(value)),
   },
 })

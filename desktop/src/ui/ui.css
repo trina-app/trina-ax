@@ -1446,3 +1446,104 @@ body.driving .driving-bar {
   /* Korean wraps by word; Japanese and Chinese wrap anywhere, as usual */
   word-break: keep-all;
 }
+
+/* The terminal dock (ui/terminal.ts, docs/decisions/20261130-desktop-terminal.md): a bar with the tabs, the terminal under it */
+html:has(> body.term),
+body.term {
+  overflow: hidden;
+  background: var(--panel);
+}
+.term #root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.term-edge {
+  flex: 0 0 5px;
+  cursor: row-resize;
+  border-top: 1px solid var(--line);
+}
+.term-edge:hover,
+.term-edge:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+.term-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 4px;
+  min-width: 0;
+}
+.term-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  min-width: 0;
+}
+.term-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 4px 2px 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.term-tab[aria-selected='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+.term-tab[data-by='ai'] .term-tab-name::before {
+  content: '✦ ';
+  color: var(--accent-text);
+}
+.term-tab[data-exited='true'] .term-tab-name {
+  text-decoration: line-through;
+}
+.term-x,
+.term-btn {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.term-x:hover,
+.term-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.term-space {
+  flex: 1;
+}
+.term-folder {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0 0 0 8px;
+}
+.term-screen {
+  position: absolute;
+  inset: 0 0 0 8px;
+}
+.term-screen[hidden] {
+  display: none;
+}
+.term-empty {
+  padding: 16px;
+  color: var(--muted);
+}
