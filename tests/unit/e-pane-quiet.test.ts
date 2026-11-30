@@ -200,8 +200,6 @@ describe('quiet browsing: log, one notice at most', () => {
     expect(isNotice('forbidden', false)).toBe(false)
     expect(isNotice('blocked', true)).toBe(true)
     expect(isNotice('forbidden', true)).toBe(true)
-    expect(isNotice('password', false)).toBe(true)
-    expect(isNotice('payment', false)).toBe(true)
   })
 
   const ev = (id: number, kind: ActivityKind, notice = isNotice(kind, true)): PaneActivity => ({ id, kind, host: `h${id}`, at: id, notice })
@@ -243,7 +241,7 @@ describe('quiet browsing: log, one notice at most', () => {
   test('never more than one notice: a newer one replaces it; dismissing an old id keeps the newer', () => {
     let v = emptyActivity()
     v = addActivity(v, ev(1, 'forbidden'), false)
-    v = addActivity(v, ev(2, 'password'), false)
+    v = addActivity(v, ev(2, 'blocked'), false)
     expect(v.notice?.id).toBe(2)
     v = addActivity(v, ev(3, 'script'), false)
     expect(v.notice?.id).toBe(2)

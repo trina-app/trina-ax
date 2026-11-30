@@ -76,9 +76,11 @@ Check these types in the form:
   own input events to its task tabs).
 - **Personal communications:** No collection by the extension itself. If the user asks the AI to read a web mail page,
   that page's content is website content sent to the user's own team, as above.
-- **Authentication information:** No. The extension never reads passwords, cookies or site storage, refuses to type
-  into password and payment-card fields, and blocks sign-in and account-security pages. Its own link token is kept
-  locally and sent only to the user's team.
+- **Authentication information:** Yes, limited: when the user gives a password, a one-time code or an API key in their
+  team's chat and asks the AI to sign in or enter it, the extension types it into the page the user named (it comes
+  from the user's own team server, for that one action). It never reads passwords, cookies or site storage, never
+  reads a password field's value back, and keeps nothing of what it typed. Its own link token is kept locally and sent
+  only to the user's team.
 - **Personally identifiable information:** Yes, limited: the name and the Google account email address of this
   browser profile are sent to the user's own team server once, at linking, so the user and their AI can tell the
   profiles apart. Linked through the desktop app, the app reads them from the browser's own profile list; linked in

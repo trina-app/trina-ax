@@ -12,7 +12,7 @@
 // something at the service (writePolicy), wraps the answer as external data and adds where it came from to the chat's
 // read scope (so saving it somewhere more people can see asks first). Every result leaves through `hiding`, which hides
 // the stored secrets of the connections the call used, in case the service echoed them (hide.ts).
-import { WEB_ACTION_CHECK_RULE } from '../../chat/web-action-rule'
+import { LOCAL_APP_WEB_RULE, WEB_ACTION_CHECK_RULE } from '../../chat/web-action-rule'
 import { quietRun } from '../../chat/explicit-send'
 import { LIVE_CLIENTS, teamAllowsAlways } from '../../chat/always-allow'
 import { steerableRun } from '../../chat/shared-run'
@@ -2100,6 +2100,8 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         ...(index.size ? [ATTACH_HOW] : []),
         // an app on the computer offered here: how its code or task attaches a team file (local-file-links.ts)
         ...(!b.scheduled && [...index.values()].some((e) => e.row.local_app) ? [ATTACH_HOW_LOCAL] : []),
+        // an app on the computer that drives the browser: the web rule like Claude's (web-action-rule.ts)
+        ...([...index.values()].some((e) => e.row.local_app) ? [LOCAL_APP_WEB_RULE] : []),
       ].join('\n')
       // the fallback rule and the web read-back rule (an app that drives the person's browser, Aside and the like, is a
       // connection) go with the instructions once, never in the context sent with every message (its budget; a resumed

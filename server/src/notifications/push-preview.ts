@@ -13,6 +13,7 @@ import type { AppContext } from '../context'
 import { secretIn } from '../chat/auto-memory'
 import type { Database } from 'bun:sqlite'
 import { holdsKey, redactorFor } from '../integrations/connections/redact'
+import { givenSecrets } from '../chat/typed-secrets'
 import { safeOpsEnabled } from '../safe-ops/runner'
 import { confidentialChat } from '../safe-ops/confidential'
 import { PUSH_FILE_WORDS, SHARED_CHAT } from './text'
@@ -34,6 +35,8 @@ export function previewOf(text: string, max = PUSH_PREVIEW_MAX): string {
  * secrets are looked for (null: nobody's, e.g. Trina's answer has no writer). */
 export function unsafeForPush(ctx: AppContext, text: string, writer: string | null, reader: string): boolean {
   if (secretIn(text)) return true
+  // a password, PIN or one-time code given in the message (typed-secrets.ts): never on a lock screen
+  if (givenSecrets([text]).length) return true
   for (const who of new Set([writer, reader])) if (who && holdsKey(redactorFor(ctx, who), text)) return true
   return false
 }

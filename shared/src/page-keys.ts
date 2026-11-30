@@ -9,7 +9,7 @@
 //     a "password: …" / "API_KEY=…" value, a generated-looking value a few words after a word that names a key
 //     ("REST API 키  1a2b…", "Client Secret  Xy3Kp9QwZe"), a secret query value in an address (?token=…, &sig=…). The
 //     rest of the page stays as it is, word for word.
-//  2. A key screen (the caller then refuses screenshots and scripts and tells the AI to hand over). Only when a key is
+//  2. A key screen (the caller notes it and does not save a shared screenshot; nothing is refused: 20261130-browser-like-claude.md). Only when a key is
 //     confirmed on screen: a span that is a real key (confirms below) outside an address and outside a hidden form
 //     field, or a sentence that says a key is shown only once ("You won't be able to see it again") on a page that
 //     also shows a generated-looking value. What does not confirm a key, and is only hidden: a value in an address (a
