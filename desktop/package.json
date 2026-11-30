@@ -24,7 +24,7 @@
     "@mycel/shared": "workspace:*",
     "@playwright/test": "1.64.1",
     "@types/node": "24.13.3",
-    "electron": "44.7.2",
+    "electron": "44.11.6",
     "electron-builder": "26.15.3",
     "electron-updater": "6.8.10",
     "tldts": "7.0.30",

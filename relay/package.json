@@ -7,7 +7,7 @@
   "description": "Relay server (runs on Node 26 LTS, 24+; protocol v2). Component F.",
   "dependencies": {
     "@mycel/shared": "workspace:*",
-    "ws": "8.18.0"
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@types/ws": "8.18.1"

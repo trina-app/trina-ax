@@ -7,7 +7,7 @@
   "dependencies": {
     "@mycel/server": "workspace:*",
     "@mycel/shared": "workspace:*",
-    "hono": "4.13.13",
+    "hono": "4.13.23",
     "pdf-lib": "1.17.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "4.6.7"
