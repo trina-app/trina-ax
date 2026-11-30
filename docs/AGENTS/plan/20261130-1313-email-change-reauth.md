@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 13:13
 - Branch: `fix/email-change-reauth`
-- Status: in progress
+- Status: done
 - Where: server (`routes/auth.ts` PATCH /api/me), shared (`UpdateMeBody`), web (Settings › Profile). Why: the e-mail is
   a sign-in name (users.ts signInUser), so changing it is an account-security change like the password.
 - Version impact: patch (a security fix: PATCH /api/me refuses an e-mail change without the re-check; older apps never
@@ -56,4 +56,9 @@ a-google-reauth, new a-email-change-reauth), tests/security (new email-change-re
 
 ## Result
 
-Filled in at the end.
+Built as planned. PATCH /api/me runs `requireReauth` when the e-mail differs from the stored one, before the
+guest/taken/hourly checks; the web Profile asks in `ReauthDialog` (Ask registry entry `ui.settings.profile.emailReauth`
+in docs/ASKS.md). Also: the b-harness test sessions check a password a test gives (its people have none), so the two
+Slack tests that change an e-mail through Settings › Profile can send one. Tests: tests/unit/a-email-change-reauth,
+a Google-check case in a-google-reauth, tests/security/email-change-reauth, web/test/unit/profile-email-reauth;
+existing e-mail tests send the password.
