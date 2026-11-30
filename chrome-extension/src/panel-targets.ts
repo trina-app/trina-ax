@@ -3,7 +3,7 @@
 // closed); every send tells the worker the chat and that tab. A call with run.here goes there only while that window's
 // panel is still open (else it gets the run's own background window, as before).
 
-interface Target { windowId: number; tabId: number; at: number }
+interface Target { windowId: number; tabId: number; at: number; url?: string }
 
 /** open panels: port -> its window */
 const panels = new Map<chrome.runtime.Port, number>()
@@ -32,16 +32,17 @@ export async function notePanelSend(chatId: string, windowId: number): Promise<n
   const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => [] as chrome.tabs.Tab[])
   if (tab?.id === undefined) return null
   targets.delete(chatId)
-  targets.set(chatId, { windowId, tabId: tab.id, at: Date.now() })
+  // the page they asked about (the call's page site is this one, not wherever the tab went since)
+  targets.set(chatId, { windowId, tabId: tab.id, at: Date.now(), ...(tab.url ? { url: tab.url } : {}) })
   while (targets.size > 50) targets.delete(targets.keys().next().value!)
   return tab.id
 }
 
 /** The panel's tab for a call of this chat with run.here, while that window's panel is open; else null. */
-export function panelTargetOf(chatId: string): { windowId: number; tabId: number } | null {
+export function panelTargetOf(chatId: string): { windowId: number; tabId: number; url?: string } | null {
   const t = targets.get(chatId)
   if (!t || !panelOpenIn(t.windowId)) return null
-  return { windowId: t.windowId, tabId: t.tabId }
+  return { windowId: t.windowId, tabId: t.tabId, ...(t.url ? { url: t.url } : {}) }
 }
 
 /** for tests */

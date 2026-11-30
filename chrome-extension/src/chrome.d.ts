@@ -152,6 +152,7 @@ declare namespace chrome {
     function get(id: number): Promise<Window>
     function getCurrent(): Promise<Window>
     function remove(id: number): Promise<void>
+    function update(id: number, o: { focused?: boolean; drawAttention?: boolean; state?: string }): Promise<Window>
     const onRemoved: Event<(windowId: number) => void>
   }
 

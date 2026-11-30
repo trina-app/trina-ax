@@ -1,6 +1,6 @@
 // The page one of my own MCP apps sends me to when it wants a site in my linked browser profile (pages/BrowserAsk.tsx,
 // server/src/chrome/asks.ts): who asks, the profile, the full address, a note for a not-plain or an office address;
-// Allow once / Always allow in that profile (only when offered) / Don't allow; Disconnect this app after a confirm; and
+// Allow once / Always allow this site (named as the chat's site card names it; only when offered) / Don't allow; Disconnect this app after a confirm; and
 // a plain line when the question is no longer open (the server's 404).
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -50,7 +50,8 @@ test('a new site: who asks, the profile, the full address, the app line and the 
     expect(m.get('browser-ask-url').textContent).toBe('https://example.com/')
     expect(m.find('browser-ask-note')).toBeNull()
     expect(m.get('browser-ask-app').textContent).toContain('Claude Code · ')
-    expect(m.get('browser-ask-always').textContent).toBe(en('browserAsk.always', { profile: 'Work' }))
+    expect(m.get('browser-ask-always').textContent).toBe(en('ask.chromeAlways', { site: 'example.com' }))
+    expect(m.get('browser-ask-always').textContent).toBe('Always allow this site (example.com)')
     expect(m.get('browser-ask-once').textContent).toBe(en('browserAsk.once'))
     expect(m.get('browser-ask-no').textContent).toBe(en('browserAsk.no'))
   } finally { await m.unmount() }
@@ -82,7 +83,10 @@ for (const decision of ['once', 'always', 'no'] as const)
     try {
       await m.click(await m.until(() => m.find(`browser-ask-${decision}`), 'the button'))
       await m.until(() => m.find('browser-ask-done'), 'done')
-      expect(m.get('browser-ask-done').textContent).toBe(en('browserAsk.done', { name: 'Claude Code' }))
+      // a heading and one line, like the question's page; a no says the site was not opened (QA run 3)
+      expect(m.get('browser-ask-done-title').textContent).toBe(en(decision === 'no' ? 'browserAsk.refusedTitle' : 'browserAsk.allowedTitle'))
+      const a = answer as { host: string; site: string | null; profile: string }
+      expect(m.get('browser-ask-done').textContent).toBe(decision === 'no' ? en('browserAsk.refused', { host: a.site ?? a.host, profile: a.profile, name: 'Claude Code' }) : en('browserAsk.done', { name: 'Claude Code' }))
       expect(calls.find((c) => c.method === 'POST')).toEqual({ method: 'POST', url: '/api/chrome/asks/ask-1', body: { decision } })
       expect(m.find('browser-ask-once')).toBeNull()
     } finally { await m.unmount() }

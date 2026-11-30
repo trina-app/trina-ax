@@ -179,7 +179,7 @@ describe('the site card', () => {
 })
 
 describe('the address card and Settings', () => {
-  test('an address the person did not type: the card offers "all sites in this profile", and after it the next one opens with no card', async () => {
+  test('an address the person did not type: one card only, the site card (no address card first: Chrome QA A-21); "all sites in this profile" there, and after it the next one opens with no card', async () => {
     wipe('alice')
     const { token, linkId } = await link('alice', 'Addr')
     const e = await ext(token)
@@ -188,14 +188,17 @@ describe('the address card and Settings', () => {
     const stop = serve(e, { readsAnySite: true })
     try {
       const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
-      const r = await h.api('alice', { window: 'win-web-all05', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: unseen('https://guide.example.dev/start'), clientMessageId: cm(), attachmentIds: [] } })
+      // a plain address the AI chose (percent-encoded words, as a Wikipedia page's): the profile's site card decides
+      const r = await h.api('alice', { window: 'win-web-all05', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: unseen('https://guide.example.dev/wiki/%EC%84%9C%EC%9A%B8'), clientMessageId: cm(), attachmentIds: [] } })
       const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
-      const req = card.data.request as { kind: string; requestId: string; options?: { label: string; value: string }[]; question?: string }
-      expect(req.kind).toBe('ask_user')
-      expect(req.options!.map((o) => o.label)).toContain('Allow all sites in this profile')
-      expect(req.question).toContain("browser profile 'Addr'")
-      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: req.requestId, answer: 'profile_all_sites' } })
+      const req = card.data.request as { kind: string; requestId: string; site?: string; allSites?: boolean }
+      expect(req.kind).toBe('browser_site')
+      expect(req).toMatchObject({ site: 'example.dev', allSites: true })
+      // the whole address, in words, is on that one card (a path can carry data: the person sees it)
+      expect((req as { url?: string }).url).toBe('https://guide.example.dev/wiki/서울')
+      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all' } })
       await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(win.frames.filter((f) => f.type === 'turn.request' && f.data.turnId === r.turnId).length).toBe(1)
       expect(h.ctx.db.query('SELECT all_sites FROM chrome_links WHERE id = ?').get(linkId)).toEqual({ all_sites: 1 })
       const r2 = await h.api('alice', { window: 'win-web-all05', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: unseen('https://other.example.dev/page'), clientMessageId: cm(), attachmentIds: [] } })
       await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 20_000)

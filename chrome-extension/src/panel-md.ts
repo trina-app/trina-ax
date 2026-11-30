@@ -1,6 +1,7 @@
-// The side panel's Markdown: the answers' common forms (paragraphs, headings, lists, quotes, code, bold, italics, inline
-// code, links) as a small tree the panel turns into DOM nodes with textContent only, never innerHTML: an answer can carry
+// The side panel's Markdown: the answers' common forms (paragraphs, headings, lists, quotes, code, tables, bold, italics,
+// inline code, links) as a small tree the panel turns into DOM nodes with textContent only, never innerHTML: an answer can carry
 // a page's words, and nothing in it may become markup or a script. Links only to http(s). Pure (unit-tested).
+import { stepPlace } from '../../shared/src/step-labels'
 
 export type Inline =
   | { t: 'text'; v: string }
@@ -15,6 +16,10 @@ export type Block =
   | { t: 'quote'; c: Inline[] }
   | { t: 'pre'; v: string }
   | { t: 'hr' }
+  | { t: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] }
+
+/** a table column's alignment from its separator cell (`:--`, `:-:`, `--:`), null: the default */
+export type Align = 'left' | 'center' | 'right' | null
 
 /** An http(s) address as a link may open it, or null. */
 export function safeHref(raw: string): string | null {
@@ -76,6 +81,37 @@ export function withoutImages(md: string): string {
   return md.replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, (_m, alt: string) => alt)
 }
 
+/** The cells of a table row (GFM): the outer pipes are optional, `\|` is a pipe inside a cell, a pipe inside `code`
+ * does not split. */
+export function tableCells(line: string): string[] {
+  let src = line.trim()
+  if (src.startsWith('|')) src = src.slice(1)
+  if (src.endsWith('|') && !src.endsWith('\\|')) src = src.slice(0, -1)
+  const cells: string[] = []
+  let cur = ''
+  let inCode = false
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!
+    if (ch === '\\' && src[i + 1] === '|') { cur += '|'; i++; continue }
+    if (ch === '`') inCode = !inCode
+    if (ch === '|' && !inCode) { cells.push(cur.trim()); cur = ''; continue }
+    cur += ch
+  }
+  cells.push(cur.trim())
+  return cells
+}
+
+/** a table's second line: dashes per column, colons for alignment, at least one pipe (`---|---`, `| :-- | --: |`) */
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$/
+
+/** A table starts at `i`: a row with a pipe, then the separator with as many columns. */
+function tableAt(lines: string[], i: number): boolean {
+  const head = lines[i]!
+  const sep = lines[i + 1]
+  if (!head.includes('|') || sep === undefined || !TABLE_SEP.test(sep)) return false
+  return tableCells(head).length === tableCells(sep).length
+}
+
 export function parse(md: string): Block[] {
   const lines = md.replace(/\r\n?/g, '\n').split('\n')
   const out: Block[] = []
@@ -119,9 +155,32 @@ export function parse(md: string): Block[] {
       out.push({ t: ordered ? 'ol' : 'ul', items })
       continue
     }
-    // a table row stays as text (the app shows tables)
+    if (tableAt(lines, i)) {
+      endPara()
+      const head = tableCells(line)
+      const align: Align[] = tableCells(lines[i + 1]!).map((c) => (c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : null))
+      const rows: Inline[][][] = []
+      i += 2
+      // body rows until a blank line or a line without a pipe; each as wide as the header (missing cells empty, extra dropped)
+      while (i < lines.length && lines[i]!.trim() && lines[i]!.includes('|')) {
+        const cells = tableCells(lines[i++]!)
+        rows.push(head.map((_, k) => inline(cells[k] ?? '')))
+      }
+      i--
+      out.push({ t: 'table', align, head: head.map((c) => inline(c)), rows })
+      continue
+    }
     para.push(line)
   }
   endPara()
   return out
+}
+
+/** A team step's line with its team path in words, as the web app's step list says it ("파일 읽기 · 첨부한 파일 ›
+ * page.txt", never "users/<id>/.attachments/<chat>/page.txt"; shared/src/step-labels.ts stepPlace). `lang`: the
+ * panel's language (uiLanguage). A line that names no team path comes back as it is. */
+export function stepLine(s: { tool?: string; label: string }, lang: string): string {
+  const l = lang.slice(0, 2).toLowerCase()
+  const locale = (['ko', 'en', 'id', 'ja', 'es', 'zh'] as const).find((x) => x === l) ?? 'en'
+  try { return stepPlace(s.tool ? { tool: s.tool } : {}, s.label, locale).label } catch { return s.label }
 }

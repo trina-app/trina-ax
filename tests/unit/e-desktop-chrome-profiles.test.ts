@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS, CHROME_NATIVE_HOST, chromeExtensionIds } from '@mycel/shared/chrome-native'
-import { browserBinary, browserDataDirs, browserLabel, installedId, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
+import { browserBinary, browserDataDirs, browserLabel, findMark, installedId, isInstalledEntry, listProfiles, nativeHostDirs, nativeHostManifest, openProfile, parseLocalState, writeNativeHostManifests, type ChromeEnv } from '../../desktop/src/common/chrome-profiles'
 import { ChromeProfilesHost } from '../../desktop/src/main/chrome-profiles'
 
 const DEV = CHROME_EXTENSION_IDS.dev
@@ -23,7 +23,7 @@ function browserDir(profiles: Record<string, { name?: string; user_name?: string
   for (const [dir, p] of Object.entries(profiles)) {
     info_cache[dir] = { name: p.name, user_name: p.user_name ?? '' }
     fs.mkdirSync(path.join(root, dir), { recursive: true })
-    const settings = Object.fromEntries((p.ext ?? []).map((id) => [id, { state: p.state ?? 1, location: 4 }]))
+    const settings = Object.fromEntries((p.ext ?? []).map((id) => [id, { state: p.state ?? 1, location: 4, path: `/Users/x/dev/chrome-extension`, first_install_time: '13380000000000000' }]))
     fs.writeFileSync(path.join(root, dir, p.secure ? 'Secure Preferences' : 'Preferences'), JSON.stringify({ extensions: { settings } }))
   }
   fs.writeFileSync(path.join(root, 'Local State'), JSON.stringify({ profile: { info_cache } }))
@@ -38,7 +38,8 @@ describe('profiles', () => {
       'Profile 3': { name: 'Guest', is_ephemeral: true },
       '../evil': { name: 'x' },
       'Profile 4': 'not an object',
-    } } })).toEqual([{ dir: 'Default', name: 'Work', email: 'mina@acme.test' }, { dir: 'Profile 2', name: 'Person 2' }])
+      'Profile 5': { name: 'Your Chrome', is_using_default_name: true, user_name: 'ann@acme.test' },
+    } } })).toEqual([{ dir: 'Default', name: 'Work', email: 'mina@acme.test' }, { dir: 'Profile 2', name: 'Person 2' }, { dir: 'Profile 5', name: '', email: 'ann@acme.test' }])
     for (const bad of [null, 1, 'x', {}, { profile: {} }, { profile: { info_cache: [] } }]) expect(parseLocalState(bad)).toEqual([])
   })
 
@@ -51,6 +52,25 @@ describe('profiles', () => {
     expect(installedId(path.join(root, 'Nope'), [DEV])).toBeNull()
     // the dev id counts only where the app allows it (a dev run)
     expect(installedId(path.join(root, 'Default'), chromeExtensionIds(false))).toBeNull()
+  })
+
+  test('a removed extension\'s leftover entry is not installed (QA run 3b, A-75); a store or unpacked install is', () => {
+    const store = { path: `${DEV}/0.8.2_0`, location: 1, first_install_time: '13380000000000000', install_time: '13380000000000000', state: 1 }
+    const unpacked = { path: '/Users/x/dev/chrome-extension', location: 4, first_install_time: '13380000000000000' }
+    expect(isInstalledEntry(store)).toBe(true)
+    expect(isInstalledEntry(unpacked)).toBe(true)
+    expect(isInstalledEntry({ install_time: '13380000000000000' })).toBe(true)
+    for (const gone of [{}, { state: 1 }, { path: '' }, { ...store, state: 0 }, { ...store, state: 2 }, { ...store, disable_reasons: [1] }, { ...store, disable_reasons: 1 }, null, 'x', []]) expect(isInstalledEntry(gone)).toBe(false)
+    // Chrome left `{}` in Secure Preferences after Remove: not installed, in either file, unless the other has a real one
+    const root = tmp()
+    for (const [dir, sec, pref] of [['Default', {}, undefined], ['Profile 2', undefined, {}], ['Profile 3', {}, unpacked]] as const) {
+      fs.mkdirSync(path.join(root, dir))
+      if (sec) fs.writeFileSync(path.join(root, dir, 'Secure Preferences'), JSON.stringify({ extensions: { settings: { [DEV]: sec } } }))
+      if (pref) fs.writeFileSync(path.join(root, dir, 'Preferences'), JSON.stringify({ extensions: { settings: { [DEV]: pref } } }))
+    }
+    expect(installedId(path.join(root, 'Default'), [DEV])).toBeNull()
+    expect(installedId(path.join(root, 'Profile 2'), [DEV])).toBeNull()
+    expect(installedId(path.join(root, 'Profile 3'), [DEV])).toBe(DEV)
   })
 
   test('list: every browser listed in the override, in its own order, with installed', () => {
@@ -166,7 +186,11 @@ describe('opening a profile', () => {
     fs.writeFileSync(path.join(app, 'native-build', 'chrome-host'), '', { mode: 0o755 })
     const host = new ChromeProfilesHost({ userData: ud, dataDirName: 'Team AX', dev: true, execPath: '/x', appPath: app, tempDir: () => ud, team: () => ({ origin: 'https://acme.test', name: 'Acme', page }), env: env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome}`, MYCEL_CHROME_BINARIES: `chrome=${bin}` }), exec: async (_f, a) => { urls.push(a[a.length - 1]!); return true } })
     host.start()
-    expect(host.list()).toEqual([{ browser: 'chrome', dir: 'Default', name: 'Person 1', email: 'me@acme.test', installed: true }, { browser: 'chrome', dir: 'Profile 2', name: 'Home', installed: false }])
+    // each with this computer's key (a random id kept in the app's folder: the same on every read)
+    const computer = host.computerId()!
+    expect(computer).toMatch(/^[0-9a-f]{32}$/)
+    expect(host.list()).toEqual([{ browser: 'chrome', dir: 'Default', name: 'Person 1', email: 'me@acme.test', installed: true, key: `${computer}:chrome/Default` }, { browser: 'chrome', dir: 'Profile 2', name: 'Home', installed: false, key: `${computer}:chrome/Profile 2` }])
+    expect(fs.readFileSync(path.join(ud, 'chrome', 'computer-id'), 'utf8').trim()).toBe(computer)
     expect(await host.connect({ browser: 'chrome', dir: 'Default' })).toBe('pair')
     host.stop()
     expect(JSON.parse(fs.readFileSync(path.join(chrome, 'NativeMessagingHosts', 'com.mycel.chrome_host.json'), 'utf8')).path).toBe(path.join(ud, 'chrome', 'chrome-host.sh'))
@@ -177,6 +201,29 @@ describe('opening a profile', () => {
     expect(urls[1]).toMatch(/^https:\/\/chromewebstore\.google\.com\//)
     const m = /^chrome-extension:\/\/([a-p]{32})\/pair\.html#nonce=([A-Za-z0-9_-]{43})$/.exec(urls[0]!)
     expect(m?.[1]).toBe(DEV)
-    expect(host.nonces.take(m![2]!)).toEqual({ browser: 'chrome', dir: 'Default', label: 'Person 1', email: 'me@acme.test', browserLabel: 'Chrome on Mac', teamOrigin: 'https://acme.test' })
+    expect(host.nonces.take(m![2]!)).toEqual({ browser: 'chrome', dir: 'Default', label: 'me@acme.test', email: 'me@acme.test', browserLabel: 'Chrome on Mac', teamOrigin: 'https://acme.test' })
+  })
+})
+
+describe('the extension\'s one-time mark (QA run 3, A-75)', () => {
+  test('found only in our extension\'s storage; another id\'s folder or no mark: null; Preferences not written yet still finds it', async () => {
+    const mark = 'Mk' + 'x'.repeat(41)
+    const chrome = browserDir({ Default: { name: 'Your Chrome', ext: [DEV] }, 'Profile 2': { name: 'Home', ext: [DEV] }, 'Profile 3': { name: 'Old' } })
+    const edge = browserDir({ Default: { name: 'Your Chrome', ext: [DEV] } })
+    const put = (root: string, dir: string, id: string, file: string, text: string) => { const f = path.join(root, dir, 'Local Extension Settings', id); fs.mkdirSync(f, { recursive: true }); fs.writeFileSync(path.join(f, file), text) }
+    // LevelDB keeps a fresh write as written in its log: key and JSON value among binary bytes
+    put(edge, 'Default', DEV, '000003.log', `\u0000\u0001profileMark"${mark}"\u0000`)
+    put(chrome, 'Default', DEV, '000003.log', `profileMark"${'y'.repeat(43)}"`)
+    // the same mark under another extension's folder is not ours
+    put(chrome, 'Profile 2', 'a'.repeat(32), '000003.log', mark)
+    const e = env({ MYCEL_CHROME_DATA_DIRS: `chrome=${chrome},edge=${edge}` })
+    expect(await findMark(e, [DEV], mark)).toEqual({ browser: 'edge', dir: 'Default' })
+    expect(await findMark(e, [DEV], 'z'.repeat(43))).toBeNull()
+    expect(await findMark(e, [DEV], 'not a mark')).toBeNull()
+    expect(await findMark(e, [DEV], '../' + 'x'.repeat(40))).toBeNull()
+    // just added again: the browser has not listed it in Preferences yet (review), its storage already has the mark
+    const fresh = 'Fr' + 'q'.repeat(41)
+    put(chrome, 'Profile 3', DEV, '000005.log', `profileMark"${fresh}"`)
+    expect(await findMark(e, [DEV], fresh)).toEqual({ browser: 'chrome', dir: 'Profile 3' })
   })
 })

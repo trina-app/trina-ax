@@ -31,15 +31,16 @@ const tmp = () => {
 function deps(o: Partial<PairServerDeps> & { now?: () => number } = {}) {
   const linked: unknown[] = []
   const asked: string[] = []
+  const profiles: { browser: string; dir: string }[] = []
   const d: PairServerDeps = {
     nonces: o.nonces ?? new NonceStore(o.now),
     ids: () => [CHROME_EXTENSION_IDS.dev],
     team: () => ({ origin: 'https://acme.trina.test', name: 'Acme' }),
-    askCode: async (c) => { asked.push(c); return { code: secret() } },
+    askCode: async (c, p) => { asked.push(c); profiles.push(p); return { code: secret() } },
     linked: (l) => linked.push(l),
     ...o,
   }
-  return { d, linked, asked }
+  return { d, linked, asked, profiles }
 }
 
 describe('nonces', () => {
@@ -65,12 +66,14 @@ describe('messages', () => {
   const pair = (nonce: string, origin = ORIGIN) => ({ origin, request: { type: 'pair', nonce, challenge: secret() } })
 
   test('pair: a code for the team on screen, named from the nonce\'s profile; then linked once', async () => {
-    const { d, linked, asked } = deps()
+    const { d, linked, asked, profiles } = deps()
     const n = d.nonces.mint(A)
     const msg = pair(n)
     const r = await handlePairMessage(d, msg)
     expect(r).toMatchObject({ type: 'code', origin: 'https://acme.trina.test', team: 'Acme', label: 'Work', email: 'mina@acme.test', browser: 'Chrome on Mac' })
     expect(asked).toEqual([msg.request.challenge])
+    // the page is told which profile the code is for (the link keeps it: docs/decisions/20261130-browser-qa-run2.md)
+    expect(profiles).toEqual([{ browser: A.browser, dir: A.dir }])
     expect(await handlePairMessage(d, { origin: ORIGIN, request: { type: 'linked', nonce: n, linkId: 'cl_1' } })).toEqual({ type: 'ok' })
     expect(linked).toEqual([{ linkId: 'cl_1', label: 'Work', browser: 'Chrome on Mac' }])
     expect(await handlePairMessage(d, { origin: ORIGIN, request: { type: 'linked', nonce: n, linkId: 'cl_2' } })).toEqual({ type: 'error', reason: 'bad_nonce' })
@@ -165,6 +168,15 @@ describe('review fixes', () => {
     expect(chromeProfileLabel('Person 1', 'Chrome on Mac')).toBe('Person 1')
     expect(chromeProfileLabel('', 'Chrome on Mac')).toBe('Chrome on Mac')
     expect(chromeProfileLabel('Work\u2028mail\n', 'Chrome on Mac')).toBe('Work mail')
+    // one name on every way of linking: the profile's own name with its account; a made-up name gives way to the account
+    expect(chromeProfileLabel('Work', 'Chrome on Mac', 'dion@x.com')).toBe('Work (dion@x.com)')
+    expect(chromeProfileLabel('Your Chrome', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    expect(chromeProfileLabel('Person 2', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    expect(chromeProfileLabel('Your Chrome', 'Chrome on Mac')).toBe('Your Chrome')
+    expect(chromeProfileLabel('dion@x.com', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    expect(chromeProfileLabel('', 'Chrome on Mac', 'dion@x.com')).toBe('dion@x.com')
+    // too long with the account: the name alone
+    expect(chromeProfileLabel('W'.repeat(50), 'Chrome on Mac', 'dion@x.com')).toBe('W'.repeat(50))
     const emoji = '😀'.repeat(40)
     const cut = cutLabel(emoji)
     expect(cut.length).toBe(60)

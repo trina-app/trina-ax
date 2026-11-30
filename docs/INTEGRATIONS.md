@@ -347,7 +347,12 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
     engine session with the turn context (connections as they are now) and a server note as the message
     (`continueAfterConnect`: the connection, its new tools or, when no name is new, `find_tools` / `call_tool` /
     `api_request`, go on with the request in this answer). A new proxy token, lockdown and sub-agent list come from the
-    new set; the text goes on in the same answer message. At most `CONTINUE_MAX` (2) times per answer: a third card's
+    new set; the text goes on in the same answer message. Words the AI wrote after the card connected and before its
+    step ended (it is told to write none; they were written without the new tools, e.g. "I couldn't load the list in
+    this answer") leave the answer while the continuation answers, and come back only if it writes nothing
+    (`setAsideStale` / `restoreStale`; not when the continuation's words became an interim step, which then answers;
+    also after an error or a stop); the note tells the AI they were not shown and to write again what the person
+    still needs from them (a two-part request). At most `CONTINUE_MAX` (2) times per answer: a third card's
     result says "from the next message". Each continuation gets only the tool rounds the answer has left; with fewer
     than two the answer pauses at the round limit (`tool_limit`, "continue" goes on). The budget, the answer's time and
     Stop apply as to any attempt (`launch`); an error, a stop or a refusal: no continuation. A retry that starts a
@@ -827,7 +832,9 @@ process), unlike the Google apps' library.
 - **Tools** (reads marked read-only; every other one asks on the write card unless Always allow): `mail_search`,
   `mail_read` (body as text, attachments listed), `mail_draft` (new or reply; a reply keeps its recipients and adds
   to, cc and bcc), `mail_send_draft`, `mail_send` (new or reply; a reply sends to, cc, bcc and subject as the card
-  showed them), `calendar_events` (a time without an offset is local time in `time_zone`), `calendar_create_event`
+  showed them; `mail_draft` and `mail_send` take `attachments` `[{"filename", "content"}]` like Gmail, so a team file
+  goes as `team-file:<path>`: made as a draft, small files in one request, larger ones through Graph's upload session,
+  then sent; docs/decisions/20261129-mail-attach-outlook-scheduled.md), `calendar_events` (a time without an offset is local time in `time_zone`), `calendar_create_event`
   (attendees, optional Teams meeting; dates alone make an all-day event), `files_search` (Microsoft
   Search over OneDrive and SharePoint; the person's own OneDrive when the organization has no search), `files_read`
   (Word, Excel, PowerPoint, PDF, Hangul, text through the team files' readers; the bytes come from Graph's pre-signed
@@ -910,7 +917,8 @@ connections with their address and the first 1,000 characters of their notes.
   held by the safety check; one they cannot read answers like one that is not there). The connection's card shows it
   first ("Team file to attach": name, size, folder), and the exact text shows the handle, never the bytes. After the
   card the account, its access and the file are checked again. At most 10 files and 10 MB together in one call. Not
-  with a tool that only reads, not in a scheduled run or where nobody can answer a card, not through `api_request`. A
+  with a tool that only reads, not where nobody can answer a card, not through `api_request`; in the person's own
+  scheduled run only under their Always allow for that connection (docs/decisions/20261129-mail-attach-outlook-scheduled.md). A
   connection that sends without asking for this person attaches without a card too, only in a turn they watch from
   the app. A file named twice is refused. A file whose bytes hold one of the person's stored keys is not sent
   (compressed content is not looked into). The audit line names each file (path, size, start of its hash).

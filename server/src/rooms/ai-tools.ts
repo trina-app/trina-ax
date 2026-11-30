@@ -91,6 +91,10 @@ export const SHARED_TOOLS: ReadonlySet<string> = new Set([
   // videos (tools/higgsfield.ts behind the asker's card; promo-video/: the chat's artifact, its material and pictures
   // weighed by the read card like any named file, namedPaths)
   'generate_video', 'promo_video', 'promo_video_versions', 'save_promo_video',
+  // the company intro deck (intro-deck/tool.ts): it reads team files with the asker's own access and makes the chat's
+  // artifact; its sources, logo and pictures are weighed by the read card like any named file (namedPaths). Missing
+  // here, a shared chat had no intro deck at all (self-limit audit D, docs/decisions/20261126-shared-chat-everything.md)
+  'intro_deck',
   // "delete the files you just made" (chat/delete-files.ts, docs/decisions/20261121-ai-scratch-files.md rule 4): only
   // the AI's own files of this chat, made by this person's answers here, go to the trash (no card); any other path is
   // refused up front ('shared'), never a card. Not in a confidential or template chat, never a sub-agent's
@@ -213,6 +217,22 @@ export function namedPaths(tool: string, input: unknown): { key: string; value: 
       const pic = (a[beat] as { picture?: unknown } | undefined)?.picture
       if (typeof pic === 'string') out.push({ key: `${beat}.picture`, value: pic })
     }
+  }
+  // intro_deck's logo, its picture notes and every picture of a slide (outline: logo, pictures[].path, slides[].picture;
+  // slide: slide.picture, slide.after.picture, slide.items[].picture; finish: fixes[].slide): team files whose bytes
+  // go into the deck. `sources` is a PATH_ARGS name already
+  if (tool === 'intro_deck') {
+    if (typeof a.logo === 'string') out.push({ key: 'logo', value: a.logo })
+    if (Array.isArray(a.pictures)) for (const n of a.pictures as unknown[]) { const p = n && typeof n === 'object' ? (n as { path?: unknown }).path : undefined; if (typeof p === 'string') out.push({ key: 'pictures.path', value: p }) }
+    const pics = (v: unknown, depth: number): void => {
+      if (depth > 4 || !v || typeof v !== 'object') return
+      if (Array.isArray(v)) { for (const x of v.slice(0, 64)) pics(x, depth + 1); return }
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        if (k === 'picture' && typeof x === 'string') out.push({ key: 'picture', value: x })
+        else pics(x, depth + 1)
+      }
+    }
+    pics(a.slides, 0); pics(a.slide, 0); pics(a.fixes, 0)
   }
   if (tool === 'merge_pdfs' && Array.isArray(a.files)) {
     for (const f of a.files as unknown[]) {

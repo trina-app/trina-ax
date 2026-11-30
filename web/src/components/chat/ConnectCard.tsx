@@ -59,6 +59,8 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const [error, setError] = useState<string | null>(null)
   /** the server's check failed (state retry): why, in words a person can act on */
   const [lastError, setLastError] = useState<string | null>(null)
+  /** a key change whose new key could not be checked: nothing was saved; the person may save it anyway */
+  const [unchecked, setUnchecked] = useState(false)
   /** added, now to sign in at the service (also when the server finds a sign-in the AI did not expect) */
   const [signInId, setSignInId] = useState<string | null>(null)
   /** signed in / Drive connected but telling the server failed: offer it again */
@@ -78,8 +80,12 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const name = trust.kind === 'unlisted' || trust.kind === 'template' ? trust.display : r.name
   /** the listed service this card's name claims at an address that is not its own (lib/connectCard.ts notOfficialOf) */
   const notOff = notOfficialOf(r, trust)
-  /** the page where the person gets the key (the server kept it only on the service's own site): its host in bold */
-  const keyPage = (() => { try { const u = r.keyPage ? new URL(r.keyPage) : null; return u && u.protocol === 'https:' ? { href: u.href, host: u.host, path: u.pathname === '/' ? '' : u.pathname } : null } catch { return null } })()
+  /** the page where the person gets the key, else a help page about it (the server kept each only on the service's own
+   * site; the label says which, never "the key page" for a help page): its host in bold */
+  const keyPage = (() => {
+    const raw = r.keyPage ?? r.keyHelp
+    try { const u = raw ? new URL(raw) : null; return u && u.protocol === 'https:' ? { href: u.href, host: u.host, path: u.pathname === '/' ? '' : u.pathname, help: !r.keyPage } : null } catch { return null }
+  })()
   const phone = !!mobileApp()
   const secure = canSeal()
   const flow = signIn.state
@@ -93,7 +99,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
     if (res.state === 'connected') toast({ level: 'success', text: t('connect.done', { name }) })
     // saved, its quick check got no clear answer: never "could not connect"; the AI checks it with a real call next
     else if (res.state === 'unconfirmed') toast({ level: 'info', text: t('connect.saved', { name }) })
-    else if (res.state === 'retry') setLastError(res.lastError || t('connect.failed'))
+    else if (res.state === 'retry') { setLastError(res.lastError || t('connect.failed')); setUnchecked(!!res.unchecked) }
     else if (res.state === 'sign_in') {
       // to sign in at the service (next click); after a sign-in that did not take, the server says why
       if (res.integrationId) setSignInId(res.integrationId)
@@ -115,13 +121,14 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
     }
   }
 
-  const connectKey = async () => {
+  const connectKey = async (saveAnyway = false) => {
     if (!key.trim() || !secure || working) return
     try {
       setBusy('connect')
       setError(null)
       setLastError(null)
-      const res = await connectWithKey(r, key, access)
+      setUnchecked(false)
+      const res = await connectWithKey(r, key, access, saveAnyway)
       // the server has the key now: it is not kept here. A refused key stays in this password box, so one missed
       // character can be fixed without pasting again
       if (res?.state !== 'retry') setKey('')
@@ -286,7 +293,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
         )}
         {r.reconnect && (
           <p className="text-muted [overflow-wrap:anywhere]" data-testid="connect-reconnect-note">
-            {t(kase === 'key' ? 'connect.reconnectKeyNote' : 'connect.reconnectNote', { name })}
+            {t(r.replaceKey && kase === 'key' ? 'connect.replaceKeyNote' : kase === 'key' ? 'connect.reconnectKeyNote' : 'connect.reconnectNote', { name })}
           </p>
         )}
         {/* an admin's template: the address and sign-in are the team's; the key or account is the person's own, used only in their chats */}
@@ -316,7 +323,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
         {kase === 'key' && (
           <div>
             <label className="block">
-              <span className="mb-1.5 block text-label font-medium text-ink">{t('connect.key', { name })}</span>
+              <span className="mb-1.5 block text-label font-medium text-ink">{t(r.addressKey ? 'connect.addressKey' : 'connect.key', { name })}</span>
               <input
                 className={inputCls}
                 type="password"
@@ -333,13 +340,13 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
             </label>
             <p id={`${id}-where`} className="mt-1.5 flex items-start gap-1.5 text-xs text-muted" data-testid="connect-where">
               <Lock size={12} className="mt-0.5 shrink-0" aria-hidden />
-              <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.keyWhere', { host })}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{t(r.addressKey ? 'connect.addressKeyWhere' : 'connect.keyWhere', { host })}</span>
             </p>
             {keyPage && (
               <p className="mt-1.5 text-xs" data-testid="connect-key-page">
                 <a href={keyPage.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-start gap-1 text-accent-text hover:underline">
                   <ExternalLink size={12} className="mt-0.5 shrink-0" aria-hidden />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.keyPage')} · <strong className="font-semibold">{keyPage.host}</strong>{keyPage.path}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{t(keyPage.help ? 'connect.keyHelp' : 'connect.keyPage')} · <strong className="font-semibold">{keyPage.host}</strong>{keyPage.path}</span>
                 </a>
               </p>
             )}
@@ -388,7 +395,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
           </>
         )}
 
-        {team && !signInId && (
+        {team && !signInId && !r.reconnect && (
           <fieldset>
             <legend className="mb-1.5 text-label font-medium text-ink">{t('connect.access')}</legend>
             <div className="flex flex-wrap gap-2">
@@ -447,6 +454,11 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
         {lastError && (
           <div role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-danger" data-testid="connect-last-error">
             <p className="[overflow-wrap:anywhere]">{t('connect.retry', { reason: lastError })}</p>
+            {unchecked && kase === 'key' && (
+              <Button size="sm" className="mt-2" disabled={working || !key.trim()} onClick={() => void connectKey(true)} data-testid="connect-save-anyway">
+                {t('connect.saveAnyway')}
+              </Button>
+            )}
           </div>
         )}
         {error && (

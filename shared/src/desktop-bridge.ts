@@ -501,13 +501,16 @@ export interface DesktopBridge {
   chromeProfiles?: {
     /** the profiles of Chrome, Edge and Brave for this OS user, read now from each browser's Local State */
     list(): Promise<DesktopBrowserProfile[]>
+    /** the key (DesktopBrowserProfile.key) of the profile whose extension storage holds this one-time mark, or null
+     * (docs/decisions/20261130-browser-relink-and-phone.md). Older apps lack it. */
+    find?(mark: string): Promise<string | null>
     /** Link one: opens that profile on the store page (no extension yet) or on the extension's pair page (installed).
      * 'unavailable': the app cannot answer a pair page in this run (its socket or helper is missing; the app's log says
      * which), so nothing was opened; linking from the extension's own icon still works. Older apps never answer it. */
     connect(p: { browser: DesktopBrowserProfile['browser']; dir: string }): Promise<'store' | 'pair' | 'failed' | 'unavailable'>
     /** the app needs a one-time pair code for an extension it opened (bound to its PKCE challenge): the page answers
      * with POST /api/chrome/pair as itself (its cookie session), or null when it cannot (a guest, a limit) */
-    onPairRequest(cb: (r: { challenge: string }) => Promise<{ code: string } | null>): () => void
+    onPairRequest(cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>): () => void
     /** a profile linked through the app: the page's quiet notice with Undo (Undo = Disconnect that link) */
     onLinked(cb: (l: { linkId: string; label: string; browser: string }) => void): () => void
   }
@@ -524,6 +527,9 @@ export interface DesktopBrowserProfile {
   email?: string
   /** the extension is installed in it (its Preferences list our id) */
   installed: boolean
+  /** this computer's key for it (`<computer>:<browser>/<dir>`, ChromeAppProfile): a link the app made keeps the same
+   * key, so Settings › Browser matches it exactly. An older app sends none. */
+  key?: string
 }
 
 export function getDesktopBridge(): DesktopBridge | null {

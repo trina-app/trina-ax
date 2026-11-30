@@ -104,6 +104,21 @@ describe('sub-agent definitions', () => {
     expect([...SCHEDULE_TOOLS]).toEqual([...SCHEDULE_TOOL_NAMES])
     for (const t of ['read', 'write', 'edit', 'make_file', 'web_fetch', 'artifact', 'share_file']) expect(PARENT_ONLY_TOOLS.has(t)).toBe(false)
   })
+  test('the person\'s rooms and files shared with them: both helpers have them when the turn has them, never the saves or posts (self-limit audit H)', () => {
+    const reads = ['rooms', 'room_read', 'room_file', 'shared_with_me']
+    for (const t of reads) expect(PARENT_ONLY_TOOLS.has(t)).toBe(false)
+    for (const t of ['save_room_file', 'post_to_room', 'my_folders', 'who_can_open', 'looking_at', 'chat_file']) expect(PARENT_ONLY_TOOLS.has(t)).toBe(true)
+    const d = buildAgentDefinitions({ tools: [...turnTools, ...reads, 'save_room_file', 'post_to_room'], webSearch: false })
+    for (const def of Object.values(d)) {
+      for (const t of reads) expect(def.tools).toContain('mcp__team__' + t)
+      for (const t of ['save_room_file', 'post_to_room']) { expect(def.tools).not.toContain('mcp__team__' + t); expect(def.disallowedTools).toContain('mcp__team__' + t) }
+    }
+    expect(d.Explore.description).toContain('team chat rooms')
+    // a turn without them (a confidential chat, a draft, a guest without rooms): its helpers have none
+    const none = buildAgentDefinitions({ tools: turnTools, webSearch: false })
+    for (const def of Object.values(none)) for (const t of reads) expect(def.tools).not.toContain('mcp__team__' + t)
+    expect(none.Explore.description).not.toContain('team chat rooms')
+  })
   test('box_shell: a general-purpose child has it when the turn has it, Explore never; the turn\'s cap (QA TC-4911)', () => {
     expect(PARENT_ONLY_TOOLS.has('box_shell')).toBe(false)
     const d = buildAgentDefinitions({ tools: [...turnTools, 'box_shell'], webSearch: true, maxTurns: 500 })

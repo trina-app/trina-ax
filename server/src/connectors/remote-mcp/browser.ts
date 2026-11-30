@@ -22,7 +22,7 @@ import { BatchResume } from '../../realtime/browser-batch'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/private-net'
 import { chromeWindowOf } from '../../chrome/links'
 import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
-import { pickProfile, type ChromeProfile } from '../../chrome/profiles'
+import { ownListRefusal, pickProfile, type ChromeProfile } from '../../chrome/profiles'
 import { coveredByAll, linkAllowsAll, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
@@ -36,7 +36,7 @@ import { redactorFor } from '../../integrations/connections/redact'
 import { readOutgoingTeamFiles, scanForStoredKeys } from '../../integrations/connections/team-attach'
 import { CallError } from '../../integrations/connections/service'
 import { UPLOAD_WORDS, BUSY_TEXT } from '../../chat/browser-upload'
-import { plainBrowserAddress } from '../../tools/url-gate'
+import { plainBrowserAddress, plainOfficeAddress } from '../../tools/url-gate'
 import { visionOn } from '../../files/vision'
 import { visionText } from '../../files/vision-text'
 import { isGuestUser } from '../../credentials/guest-ai'
@@ -60,6 +60,9 @@ export const BROWSER_TOOL_NAMES = new Set<string>([...MCP_BROWSER_TOOLS, LIST_PR
 export const MCP_HISTORY_WAIT = { ask: 50_000, quiet: 15_000 }
 /** after the person's no in a profile, an MCP app's search there does not ask again for this long */
 export const HISTORY_DENIED_MS = 10 * 60_000
+/** ...and after a window nobody answered in time (not a no: shorter, but an app that keeps calling while the person is
+ * away does not open it again and again) */
+export const HISTORY_UNANSWERED_MS = 2 * 60_000
 
 /** browser calls a person may have running at once (all their apps), and per minute */
 export const IN_FLIGHT_PER_PERSON = 8
@@ -78,8 +81,10 @@ export const RUNS_PER_CONNECTION = 6
 export const MCP_RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
 /** a call asks about at most this many sites in a row */
 const SITE_ASKS = 3
-/** how long a call waits for the person: with URL elicitation (the app shows the link) and without */
-export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 45_000 }
+/** how long a call waits for the person: with URL elicitation (the app shows the link) and without. Without it the
+ * person needs the link from the app's answer to act, so the call answers at once (0) with the link; the ask stays open
+ * (ASK_MS) and what they decide counts for the app's next call (a once for the connection, an Always for the profile). */
+export const BROWSER_WAIT = { elicitMs: 3 * 60_000, noticeMs: 0 }
 const SESSIONS_MAX = 4096
 /** sessions (and their clients' capabilities) kept per connection */
 export const SESSIONS_PER_GRANT = 32
@@ -127,7 +132,7 @@ export const browserTools = [
 ]
 
 /** The connector's initialize lines for the browser (only with mcp:browser). */
-export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query, waits for the user in ${APP}: if a tool answers site_needed, give the user its link and call again after they answer.`
+export const BROWSER_GUIDE = `Browser: the browser tools act in the user's own browser profiles (list_browser_profiles), signed in as them; pass \`profile\` when the step needs a certain account. No profile connected yet, or the task needs another one: ${CONNECT_PROFILE} connects it from here (do not send the user to Settings first). ${SAFETY} ${BROWSER_VERIFY_RULE} A site the user has not allowed in that profile, or an address with a long or random-looking query, needs the user's OK in ${APP}: if a tool answers site_needed, give the user its link and call again after they approved it.`
 
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface BrowserOut { content: Content[]; isError?: boolean }
@@ -145,6 +150,10 @@ export const runIdOf = (grantId: string, scopeKey: string) => 'mcp:' + hash(`mcp
 const text = (t: string, isError = false): BrowserOut => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) })
 const iso = (ms: number) => new Date(ms).toISOString()
 
+/** What the AI is told when the person pressed "Don't allow" (now, or earlier in this session): a refusal, final for the
+ * session, never a new link to ask again (QA run 2, B-08). */
+export const refusedText = (what: string, profile: string) => `The user refused ${what} in their browser profile "${profile}" (they pressed "Don't allow"). Do not try it again in this session and do not ask for it again; tell the user what you could not do without it.`
+
 export class RemoteBrowser {
   readonly asks: BrowserAsks
   /** grant -> session key -> its state; at most SESSIONS_PER_GRANT per grant (the least recently used idle one goes) */
@@ -152,10 +161,16 @@ export class RemoteBrowser {
   private inFlight = new Map<string, number>()
   /** `${userId}\0${linkId}` -> until when a history search there does not ask again (the person said no) */
   private historyDenied = new Map<string, number>()
+  /** The person turned history search on for a profile in Settings › Browser: an earlier no or an unanswered window there
+   * no longer holds (QA run 3: off and on again, Chrome's window went unanswered and the next call waited 2 minutes) */
+  historyAllowed(userId: string, linkId: string) { this.historyDenied.delete(`${userId}\0${linkId}`) }
   /** grant -> session key -> its client opens URL elicitations (said at initialize); SESSIONS_PER_GRANT per grant */
   private caps = new Map<string, Map<string, boolean>>()
   /** `mcp:` run id -> its grant: a Stop the extension reports pauses that connection */
   private runOwner = new Map<string, string>()
+  /** asks whose notice went to the person's Trina windows already (an app that calls again gets the same open ask: no
+   * second toast) */
+  private announced = new Set<string>()
   /** elicitations waiting for the client's answer: `${grant}\0${id}` */
   private elicits = new Map<string, () => void>()
   /** run id -> what ending it needs: its person, connection, the profiles it used, calls running, the idle timer */
@@ -165,11 +180,12 @@ export class RemoteBrowser {
     this.asks = new BrowserAsks(now)
     // a connection that ends takes its asks, once-answers and sessions with it
     onGrantEnded((id) => this.dropGrant(id))
-    try { getChatRuntime(ctx).chrome.onRunStopped((userId, runId) => this.runStopped(userId, runId)) } catch { /* no chat runtime (a bare test context): the result's stopped flag still pauses */ }
+    try { getChatRuntime(ctx).chrome.onRunStopped((userId, runId, closed) => { if (!closed) this.runStopped(userId, runId) }) } catch { /* no chat runtime (a bare test context): the result's stopped flag still pauses */ }
   }
 
   /** The person stopped a run in their browser (the extension's run.stopped, chrome/links.ts): an MCP run's connection
-   * pauses at once, whatever session it uses next. */
+   * pauses at once, whatever session it uses next. Only a Stop they pressed: a window that closed (the person closed it
+   * or quit the browser) pauses nothing; the next call opens a new window, or hears the profile is not open (QA A-74). */
   runStopped(userId: string, runId: string) {
     const grantId = this.runOwner.get(runId)
     if (!grantId) return
@@ -282,8 +298,9 @@ export class RemoteBrowser {
    * may open in the profile (the person is at their app); the answer is this call's only. */
   private async history(o: Parameters<RemoteBrowser['call']>[0], userId: string, args: Record<string, unknown>): Promise<BrowserOut> {
     const db = this.ctx.db, rt = getChatRuntime(this.ctx)
-    // a profile where the person said no: not asked again for HISTORY_DENIED_MS (an app that keeps calling, or one a
-    // page talks into it, does not open the window again and again: security review)
+    // a profile where the person said no: its window does not open again for HISTORY_DENIED_MS (an app that keeps
+    // calling, or one a page talks into it, does not open the window again and again: security review); the search
+    // still runs there without it, so a permission given since (in a chat, in Chrome) works at once
     const t = this.now()
     for (const [k, until] of this.historyDenied) if (until <= t) this.historyDenied.delete(k)
     const denied = new Set([...this.historyDenied.keys()].filter((k) => k.startsWith(`${userId}\0`)).map((k) => k.slice(userId.length + 1)))
@@ -294,6 +311,12 @@ export class RemoteBrowser {
       db, chrome: rt.chrome, userId, profiles: ps, tz: rt.timeZone, now: this.now(),
       teamHosts: teamHosts(this.ctx), ask: true, timeoutMs: MCP_HISTORY_WAIT, ...(o.signal ? { signal: o.signal } : {}), denied,
     }, args)
+    // a profile whose history was read: the person allowed it (here, in a chat or in Chrome), so no earlier no holds there
+    for (const linkId of r.searched) this.historyDenied.delete(`${userId}\0${linkId}`)
+    for (const linkId of r.unanswered) {
+      if (this.historyDenied.size >= SESSIONS_MAX) this.historyDenied.delete(this.historyDenied.keys().next().value!)
+      this.historyDenied.set(`${userId}\0${linkId}`, t + HISTORY_UNANSWERED_MS)
+    }
     for (const linkId of denied) if (!before.has(linkId)) {
       if (this.historyDenied.size >= SESSIONS_MAX) this.historyDenied.delete(this.historyDenied.keys().next().value!)
       this.historyDenied.set(`${userId}\0${linkId}`, t + HISTORY_DENIED_MS)
@@ -310,7 +333,12 @@ export class RemoteBrowser {
     const links = linksOf(db, userId)
     const ps: Record<string, unknown>[] = links.map((l) => ({ name: l.label, state: 'connected', ...(l.email ? { account: l.email } : {}), ...(l.browser ? { browser: l.browser } : {}), id: l.id, open: rt.chrome.online(l.id), allowedSites: linkSites(db, l.id).length, onlyThoseSites: l.only_listed === 1 }))
     const computer = await rt.computers.list(userId)
-    for (const p of ChromeComputers.unlinked(computer.profiles, links)) ps.push({ name: profileName(p), state: 'not connected', ...(p.email ? { account: p.email } : {}), browser: CHROME_BROWSER_NAMES[p.browser], id: profileId(p), extensionInstalled: p.installed })
+    const unlinked = ChromeComputers.unlinked(computer.profiles, links)
+    // several with one name ("Your Chrome" in three profiles): each says its folder, so the AI and the person tell them apart,
+    // also when the other of that name is already connected (QA run 3: the last "Your Chrome" lost its folder)
+    const named = new Map<string, number>()
+    for (const n of [...links.map((l) => l.label), ...unlinked.map(profileName)]) named.set(n.toLowerCase(), (named.get(n.toLowerCase()) ?? 0) + 1)
+    for (const p of unlinked) ps.push({ name: (named.get(profileName(p).toLowerCase()) ?? 0) > 1 ? `${profileName(p)} (${p.dir})` : profileName(p), state: 'not connected', ...(p.email ? { account: p.email } : {}), browser: CHROME_BROWSER_NAMES[p.browser], id: profileId(p), extensionInstalled: p.installed })
     let origin: string | null = null
     try { origin = oauth.enabled() } catch { origin = null }
     const waiting = ps.filter((p) => p.state === 'not connected').length
@@ -439,25 +467,33 @@ export class RemoteBrowser {
     const win = chromeWindowOf(profile.linkId)
     const keep = teamAllowsAlways(db)
     const officeOnce = this.asks.onceHosts(grant.id, profile.linkId, 'office')
-    const sites = new Set<string>([...profile.sites, ...this.asks.onceHosts(grant.id, profile.linkId, 'site'), ...officeOnce])
+    // a profile limited to its own list hears that list only (a once given before the limit was set does not reach it)
+    const sites = new Set<string>([...profile.sites, ...(profile.onlyListed ? [] : this.asks.onceHosts(grant.id, profile.linkId, 'site')), ...officeOnce])
     const office = new Set<string>(officeOnce)
     const connectedAt = iso(fresh.created_at)
     const ask = async (kind: AskKind, host: string, url: string): Promise<string | null> => {
       const site = kind === 'site' && keep ? siteToKeep(host) : null
       const offerAll = kind === 'site' && !profile.onlyListed && !profile.allSites && teamAllowsProfileAll(db) && coveredByAll(host)
-      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null, ...(offerAll ? { allSites: true } : {}) })
+      const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
+      // the person already said no to it in this session: the same no, never a new link (the AI would keep asking)
+      if (this.asks.refusedIn(grant.id, o.scope.key, onceKey(profile.linkId, kind, host, url))) return refusedText(what, profile.label)
+      const made = this.asks.create({ userId, grantId: grant.id, client: { name: client, connectedAt }, linkId: profile.linkId, profile: profile.label, host, url, kind, site: site && !coversTeam(this.ctx, site) ? site : null, session: o.scope.key, ...(offerAll ? { allSites: true } : {}) })
       if (typeof made === 'string') return made
       const link = `${oauth.enabled()}/browser-ask/${made.id}`
-      const what = kind === 'office' ? `${host} (an office-network address)` : kind === 'address' ? url.slice(0, 300) : host
-      try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}".`, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
+      // the notice's message is the app's name only (the web says the sentence in the person's language)
+      if (!this.announced.has(made.id)) {
+        this.announced.add(made.id)
+        while (this.announced.size > SESSIONS_MAX) this.announced.delete(this.announced.values().next().value!)
+        try { this.ctx.services.realtime.publish(userId, { type: 'notice', data: { level: 'info', code: 'browser_ask', message: client, link: `/browser-ask/${made.id}` } }) } catch { /* the link in the answer still works */ }
+      }
       const wait = o.elicit ? BROWSER_WAIT.elicitMs : BROWSER_WAIT.noticeMs
-      const decided = this.asks.wait(made.id, wait, o.signal)
+      const decided = wait > 0 ? this.asks.wait(made.id, wait, o.signal) : Promise.resolve(null)
       let shown: { complete(): void } | null = null
       try { shown = o.elicit?.(link, `${client} wants to open ${what.slice(0, 200)} in your browser profile "${profile.label}". Decide in ${APP}.`) ?? null } catch { shown = null }
       const d = await decided
       try { shown?.complete() } catch { /* the stream ended */ }
-      if (d === 'no') return `The user did not allow ${what} in their browser profile "${profile.label}". Do not try it there again; tell the user what you could not do.`
-      if (d === null) return `site_needed: ${what} is not allowed in the user's browser profile "${profile.label}". Ask the user to approve it in ${APP}: ${link} . Then call this tool again.`
+      if (d === 'no') return refusedText(what, profile.label)
+      if (d === null) return `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . When they say they approved it, call this tool again.`
       // (kept only while the team allows it: keepAsk saved it, read again here)
       if (d === 'all' && linkAllowsAll(db, { all_sites: 1, only_listed: profile.onlyListed ? 1 : 0 })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)
@@ -469,9 +505,16 @@ export class RemoteBrowser {
       if (!u.ok) return done(text(`Cannot open ${url.slice(0, 200)}: ${u.reason}.`, true), false, { reason: 'url' })
       if (!u.host || !u.href) continue
       if (coversTeam(this.ctx, u.host)) return done(text(`Not opened: ${u.host} is this team's own address or the hosting service's, which is never used in the user's browser. Use the team's own tools instead.`, true), false, { reason: 'team host', host: u.host })
+      // "Only these sites": refused before any ask (an office-network address still gets its own ask below)
+      const notListed = staticPrivateHost(u.host) !== true ? ownListRefusal(profile, u.host, `${APP}, Settings › Browser`) : null
+      if (notListed) return done(text(notListed, true), false, { reason: 'own list', host: u.host })
       // the address first, from its text alone: a name is looked up in DNS only after that (the name itself can carry
       // data to the attacker's DNS server)
-      if (!plainBrowserAddress(url) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
+      // (a plain office address, such as http://192.168.0.1/, has no site name: when the office question below will be
+      // asked, that is its one question, which shows it in full, not the address card's "long or random-looking part":
+      // QA run 2, A-27. An office host already allowed asks no office question, so its address keeps the address card)
+      const officeAsks = plainOfficeAddress(url) && !(keep && rt.siteGranted(userId, u.host)) && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', u.host, u.href))
+      if (!plainBrowserAddress(url) && !officeAsks && !this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'address', u.host, u.href))) {
         const no = await ask('address', u.host, u.href)
         if (no) return done(text(no, true), false, { reason: 'address', host: u.host })
       }
@@ -513,13 +556,15 @@ export class RemoteBrowser {
         if (coversTeam(this.ctx, host)) return out({ ...r, error: `Not opened: ${host} is this team's own address or the hosting service's, which is never used in the user's browser.` })
         // "Allow all sites in this profile": no ask (an older extension that does not read anySite asks for each site)
         const byAll = profile.allSites && !r.needSite.office && coveredByAll(host) && !sites.has(host)
-        if (!byAll && profile.onlyListed && !r.needSite.office) return out({ ...r, error: `Not opened: the user's browser profile "${profile.label}" is limited to its own sites, and ${host} is not one of them. Use another profile, or tell the user they can add the site to that profile in ${APP}, Settings › Browser.` })
+        const notListed = !byAll && !r.needSite.office ? ownListRefusal(profile, host, `${APP}, Settings › Browser`) : null
+        if (notListed) return out({ ...r, error: notListed })
         // an office address the person already allowed for good (their office grant, as the in-app card keeps it)
         const known = r.needSite.office && ((keep && rt.siteGranted(userId, host)) || this.asks.allowedOnce(grant.id, onceKey(profile.linkId, 'office', host, '')))
         if (byAll) sites.add(host)
         else if (known) { office.add(host); sites.add(host) } else {
           const no = await ask(r.needSite.office ? 'office' : 'site', host, `https://${host}/`)
-          if (no) return out({ ...r, error: no })
+          // a batch: the steps before the one that needed the site already ran (clicks, typing): never again
+          if (no) return out({ ...r, error: resume && no.startsWith('site_needed') ? `${no} The steps of this batch before the one that stopped already ran: after the user approved, send only that step and the ones after it.` : no })
         }
         if (resume) {
           const next = resume.next(cur, r)

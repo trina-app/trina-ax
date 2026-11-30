@@ -74,6 +74,7 @@ import { ToolError } from '../policy/errors'
 import type { CardOutcome } from '../policy/refusal'
 import { withoutQuoteLines } from '../chat/read-rooms'
 import { isConfidentialChat } from '../safe-ops/confidential'
+import { staticPrivateHost } from '../realtime/private-net'
 import { usable } from '../integrations/connections/store'
 import { webEcho, type EchoCheck } from './connection-urls'
 import { SEE_SQL, seeArgs, type SeeMember } from '../rooms/store'
@@ -515,7 +516,7 @@ export function siteLabel(site: string): string {
 /** The address with its %-escapes decoded (as written when they do not decode as UTF-8), for finding random-looking
  * parts and for showing them: control and direction characters it decodes to are shown as U+FFFD (the card's question
  * has the address as written). */
-function decodedUrl(url: string): string {
+export function decodedUrl(url: string): string {
   let d: string
   try { d = decodeURIComponent(url) } catch { return url }
   return d.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '\ufffd')
@@ -552,6 +553,21 @@ const MAX_FRAGMENT_PLAIN = 40, MAX_PLAIN_PATH = 400
  * password. Anything else is shown to the person in full first (it can carry data out to an allowed site).
  */
 export function plainBrowserAddress(rawUrl: string): boolean {
+  return plainBrowserAddressAs(rawUrl, false)
+}
+
+/**
+ * plainBrowserAddress for an address inside the office or home network that has no site name (an IP literal such as
+ * http://192.168.0.1, localhost, a one-word name): its host stands in for the site, every other limit stays. Such an
+ * address is not "not plain" for having no site name; the office card (which shows it in full) is the question it
+ * needs, not the address card, whose words are about a long or random-looking part. Only for a host
+ * staticPrivateHost knows from its text alone (no DNS lookup before the address check).
+ */
+export function plainOfficeAddress(rawUrl: string): boolean {
+  return plainBrowserAddressAs(rawUrl, true)
+}
+
+function plainBrowserAddressAs(rawUrl: string, office: boolean): boolean {
   const url = normUrl(rawUrl)
   if (!url) return false
   const parsed = new URL(url)
@@ -562,9 +578,15 @@ export function plainBrowserAddress(rawUrl: string): boolean {
   if (frag.length > MAX_FRAGMENT_PLAIN || opaqueParts(decodedUrl('https://x/' + frag).slice('https://x/'.length)).length) return false
   // a long path of readable words carries data as well as a query does
   if (decodedUrl(url).length - parsed.origin.length > MAX_PLAIN_PATH) return false
-  const site = siteOf(url)
-  const longName = longSubdomain(url, site)
-  const opaque = opaqueParts(decodedUrl(url).replace(/^https?:\/\//i, '')).filter((m) => !longName.some((n) => n.includes(m)))
+  let site = siteOf(url)
+  if (office) {
+    if (site || staticPrivateHost(parsed.hostname) !== true) return false
+    site = parsed.hostname
+  }
+  const longName = office ? [] : longSubdomain(url, site)
+  // (an office host is checked by its path, query and fragment only: an IP literal's digits are not a random part)
+  const rest = office ? decodedUrl(url).slice(parsed.origin.length) : decodedUrl(url).replace(/^https?:\/\//i, '')
+  const opaque = opaqueParts(rest).filter((m) => !longName.some((n) => n.includes(m)))
   return plainAddress(site, [...longName, ...opaque], !!(parsed.username || parsed.password), null)
 }
 
@@ -922,13 +944,17 @@ export const TEXT = {
 } satisfies Record<string, Record<Locale, string>>
 
 /** 'seen', 'site', 'all' and 'docs' opened without a card (①, ①b, ①d and ①e), 'confirmed' after one. */
-export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed'
+/** 'profile': a plain address in one of the person's browser profiles that no rule here opens: the profile's own site
+ * list decides, and its site card asks for a site it lacks (one card, the site only), never this address card first */
+export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile'
 
 /** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
  * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
  * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
- * `allowAll` turns it on when the person picks it. */
-export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void }
+ * `allowAll` turns it on when the person picks it. `siteCard`: the profile decides a plain address by its own site list
+ * (GateResult 'profile'): its site card asks for a site it lacks, and a profile limited to its list refuses one outside
+ * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. */
+export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; siteCard?: boolean }
 
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
@@ -1013,6 +1039,14 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
     if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   }
+  // a call in the person's own browser profile, in a turn they watch: a plain address (as an MCP app's call has it,
+  // plainBrowserAddress: no random-looking part, no long query, path or fragment, no user name) is the profile's to
+  // decide. Its own site list opens it, or its site card asks for the site (the site, four answers), so the person never
+  // gets this address card and then that site card for one page (QA A-21). An address that can carry data out (a mark,
+  // a long query, an echo of what the AI sent) still shows here in full first
+  // (the site card then shows this address in words under the site: chat/tools.ts askChromeSite). Never in a
+  // confidential chat, where every address the AI chose shows here
+  if (o.profile?.siteCard && !unattended && (why === 'unseen' || why === 'budget') && plain && plainBrowserAddress(rawUrl) && !(chatId && isConfidentialChat(db, chatId))) return 'profile'
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened
   if (unattended) {
     const b = budgetFor(true)

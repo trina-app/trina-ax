@@ -4,6 +4,8 @@
 import type { PopupStatus } from './worker'
 import { extLocale, t, uiLanguage, useLocale } from './i18n'
 import type { Locale } from './messages'
+import { connectFailureKey } from './pair-errors'
+import { plainHost } from './pairing'
 const app = document.getElementById('app')!
 let activeOrigin: string | null = null
 let note = ''
@@ -21,6 +23,8 @@ let asking = false
 /** the language of the team page in front (read at the click that opened the popup): before any team told this profile
  * the person's language, the Connect screen speaks it (a Korean team page, an English Chrome: Korean), else Chrome's */
 let pageLocale: Locale | null = null
+/** the page in front's address is allowed already (Chrome then asks nothing for it at Connect) */
+let originGranted = false
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
@@ -35,6 +39,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 function origin(raw: string): string | null {
   try {
     const u = new URL(/^[a-z]+:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`)
+    // a typed "not an address" is no host name (Chrome would keep it as not%20an%20address)
+    if (!plainHost(u.hostname)) return null
     if (u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) return u.origin
   } catch {
     // not an address
@@ -89,7 +95,8 @@ function render(s: PopupStatus) {
   }
   if (!s.linked) {
     app.append(el('h1', { textContent: t('notLinkedTitle') }), el('p', { textContent: t('notLinkedBody') }))
-    if (s.pair.state === 'failed') app.append(el('p', { cls: 'error', textContent: s.pair.full ? t('linksFull') : t('pairFailed') }))
+    if (s.pair.state === 'failed') app.append(el('p', { cls: 'error', textContent: t(connectFailureKey(s.pair)) }))
+    if (s.pair.state === 'cancelled') app.append(el('p', { textContent: t('pairCancelled') }))
     if (s.denied && !asking) note = t('permissionDenied')
     if (note && !asking) app.append(el('p', { cls: 'error', textContent: note }))
     // each browser profile is its own link, shown in the team's list: named after its Google account when the extension
@@ -103,10 +110,17 @@ function render(s: PopupStatus) {
     if (activeOrigin) {
       app.append(el('button', { cls: 'primary', textContent: t('connectTo', [new URL(activeOrigin).host]), onclick: () => connectTo(activeOrigin!) }))
     } else app.append(el('p', { cls: 'note', textContent: t('openTeamFirst') }))
+    // Chrome's own prompt comes next, in the browser's language (we cannot change it): one line before it, in ours
+    const heads = chromeAsksLine(s.askEmail && !label.trim(), !!activeOrigin && originGranted)
+    if (heads) app.append(el('p', { cls: 'note', textContent: heads }))
     if (otherOpen || !activeOrigin) {
-      const input = el('input', { type: 'url', placeholder: t('addressPlaceholder'), spellcheck: false })
+      // a text field, not type=url: "qa.trina.app" without https:// is fine (origin() adds it), and Chrome's own
+      // "Please enter a URL" bubble would stop it before our plain sentence (QA run 2)
+      const input = el('input', { type: 'text', inputMode: 'url', autocomplete: 'off', placeholder: t('addressPlaceholder'), spellcheck: false })
+      input.setAttribute('autocapitalize', 'off')
       input.setAttribute('aria-label', t('otherAddress'))
       const form = el('form', {
+        noValidate: true,
         onsubmit: (e: Event) => {
           e.preventDefault()
           const o = origin(input.value)
@@ -143,6 +157,13 @@ function render(s: PopupStatus) {
     el('hr'),
     el('button', { cls: 'link', textContent: t('disconnect'), onclick: async () => render(await ask({ type: 'disconnect' })) }),
   )
+}
+
+/** The line before Connect on what Chrome's own prompt asks next and why; null when it asks nothing (the address is
+ * allowed already and the profile's email is not asked for). */
+function chromeAsksLine(withEmail: boolean, granted: boolean): string | null {
+  if (withEmail) return t('chromeAsksNextEmail')
+  return granted ? null : t('chromeAsksNext')
 }
 
 /** "This browser: Work" with Rename (only while online: the team keeps the name), or the field being typed. */
@@ -187,6 +208,10 @@ async function start() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
   activeOrigin = tab?.url ? origin(tab.url) : null
   if (activeOrigin && !/^https?:\/\//.test(tab!.url!)) activeOrigin = null
+  if (activeOrigin) {
+    const u = new URL(activeOrigin)
+    originGranted = await chrome.permissions.contains({ origins: [`${u.protocol}//${u.hostname}/*`] }).catch(() => false)
+  }
   if (activeOrigin && tab?.id !== undefined) pageLocale = extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) ?? null
   await refresh()
   // the state changes while the popup is open (online, working, pairing finished)

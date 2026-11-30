@@ -260,6 +260,11 @@ describe('what the card shows', () => {
     // only words of 3+ characters count
     expect(hostOffName('X', 'api.x.com')).toBe(true)
     expect(hostOffName('My AI', 'my.ai.example')).toBe(true)
+    // a name of short words read joined: "AI PM" is on aipm.example.dev (a real case: the caution was wrong there)
+    expect(hostOffName('AI PM', 'aipm.example.dev')).toBe(false)
+    expect(hostOffName('AI PM', 'mcp.example.org')).toBe(true)
+    // a joined name of 3 characters is too short to count
+    expect(hostOffName('A B C', 'abc.example')).toBe(true)
     for (const locale of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
       setLocale(locale)
       // on a team template's card (an unknown service's card has its own warning box instead: one warning, not two)
@@ -345,6 +350,15 @@ describe('what the card shows', () => {
     expect(html(card())).not.toContain('data-reconnect')
   })
 
+  test('an address that carries its key: the sealed field asks for the full address, never a key', () => {
+    const r = card({ addressKey: true, service: { kind: 'mcp', url: 'https://mcp.example.com/s/%E2%80%A2%E2%80%A2%E2%80%A2%E2%80%A2/mcp', host: 'mcp.example.com', auth: 'none', authHeader: null } })
+    expect(connectCase(r)).toBe('key')
+    const out = html(r)
+    expect(out).toContain('data-testid="connect-key"')
+    expect(out).toContain(esc(translate('en', 'connect.addressKey', { name: r.name })))
+    expect(out).toContain(esc(translate('en', 'connect.addressKeyWhere', { host: 'mcp.example.com' })))
+  })
+
   test('no "MCP server / API" line; the header a key goes in when it is not Authorization', () => {
     for (const locale of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
       setLocale(locale)
@@ -369,6 +383,21 @@ describe('what the card shows', () => {
     // never a link that is not https, and never on a sign-in card
     expect(html(card({ keyPage: 'http://higgsfield.example/k' }))).not.toContain('connect-key-page')
     expect(html(card({ keyPage: 'https://higgsfield.example/k', service: { ...card().service!, auth: 'oauth' } }))).not.toContain('connect-key-page')
+  })
+
+  test('a help page about the key: named as help, never as the key page; the key page wins when both come', () => {
+    for (const locale of ['en', 'ko'] as const) {
+      setLocale(locale)
+      const a = part(html(card({ keyHelp: 'https://higgsfield.example/docs/keys' })), 'p', 'connect-key-page')![1]
+      expect(a).toContain(esc(translate(locale, 'connect.keyHelp')))
+      expect(a).not.toContain(esc(translate(locale, 'connect.keyPage')))
+      expect(a).toContain('<strong class="font-semibold">higgsfield.example</strong>/docs/keys')
+      const both = part(html(card({ keyPage: 'https://higgsfield.example/settings/api', keyHelp: 'https://higgsfield.example/docs/keys' })), 'p', 'connect-key-page')![1]
+      expect(both).toContain(esc(translate(locale, 'connect.keyPage')))
+      expect(both).toContain('/settings/api')
+    }
+    setLocale('en')
+    expect(html(card({ keyHelp: 'http://higgsfield.example/docs' }))).not.toContain('connect-key-page')
   })
 
   // QA TC-135: the card vouches for an address only from the app's list (shared/src/service-catalog.ts)

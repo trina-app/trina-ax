@@ -75,6 +75,10 @@ export const ChromeNativeReply = z.discriminatedUnion('type', [
 ])
 export type ChromeNativeReply = z.infer<typeof ChromeNativeReply>
 
+/** The key of one browser profile of one computer (shared/src/api/chrome.ts ChromeAppProfile): the computer's random id,
+ * the browser and the profile's folder. */
+export const appProfileKey = (computer: string, browser: 'chrome' | 'edge' | 'brave', dir: string) => `${computer}:${browser}/${dir}`
+
 /** At most `max` UTF-16 units (what zod's .max counts), never a broken surrogate pair, trimmed. */
 export function cutLabel(v: string, max = 60): string {
   let out = ''
@@ -82,10 +86,25 @@ export function cutLabel(v: string, max = 60): string {
   return out.trim()
 }
 
-/** The name a profile gets: the browser's own name for it ("Work", "Person 1": what the browser's profile menu shows),
- * else "Chrome on Mac". Never the account's email (it shows next to the name, and only where the person sees it). At
- * most 60 UTF-16 units, no control characters. */
-export function chromeProfileLabel(name: string | undefined, browser: string): string {
-  const n = (name ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()
-  return cutLabel(n) || cutLabel(browser) || 'Chrome'
+/** A name the browser made up for a profile nobody named ("Your Chrome", "Person 2"), when Local State does not say so
+ * itself (`is_using_default_name`, read by the desktop app) */
+export const isMadeUpProfileName = (n: string): boolean => /^(your chrome|person \d+|profile \d+|default)$/i.test(n.trim())
+
+/** The name a profile gets, the same on every way of linking (the extension's own Connect, the desktop app's Connect, an
+ * MCP app's connect_browser_profile, list_browser_profiles; docs/decisions/20261129-browser-settings.md): the
+ * profile's own name with its Google account ("Work (ann@acme.com)"); a name the browser made up ("Your Chrome",
+ * "Person 1") gives way to the account ("ann@acme.com"); no name: "Chrome on Mac". The server numbers a name
+ * the person already uses ("Chrome on Mac 2"). A shared chat shows it without the account (server/src/chrome/profiles.ts
+ * sharedChatLabel). At most 60 UTF-16 units (the account is left out when both do not fit), no control characters. */
+export function chromeProfileLabel(name: string | undefined, browser: string, email?: string | null): string {
+  const clean = (v: string | null | undefined) => (v ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim()
+  let n = clean(name)
+  const e = clean(email)
+  // a made-up name gives way to the account (none: it stays, as the browser's profile menu shows it)
+  if (e && isMadeUpProfileName(n)) n = ''
+  if (n && e && n.toLowerCase() !== e.toLowerCase()) {
+    const both = `${n} (${e})`
+    if (both.length <= 60) return both
+  }
+  return cutLabel(n) || (e.length <= 60 ? e : '') || cutLabel(browser) || 'Chrome'
 }

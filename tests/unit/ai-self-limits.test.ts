@@ -49,7 +49,7 @@ test('write and edit on a binary file name the tool that changes or makes it, ne
   expect(binaryWriteHint('zip')).toContain('make_zip')
   expect(binaryWriteHint('png')).toContain('resize_images')
   for (const e of ['docx', 'pptx', 'xlsx', 'hwp', 'hwpx', 'pdf', 'zip', 'png']) expect(binaryWriteHint(e)).not.toContain('.md')
-  // a guest's turn has no edit_office, and edit_office refuses the older and OpenDocument formats
+  // not every turn has edit_office, and edit_office refuses the older and OpenDocument formats
   expect(binaryWriteHint('docx')).toContain('edit_office when you have it')
   for (const e of ['xls', 'odt', 'ods']) {
     expect(binaryWriteHint(e)).not.toContain('edit_office')

@@ -8,10 +8,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { CHROME_CONNECT_DONE_PATH, type ChromeLink, type Me, type TurnRequest } from '@mycel/shared/api'
 import { translate, useLocaleStore } from '../../src/i18n'
-import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
+import { ChromeLinkSettings, ChromeLinkView, linkOfProfile, siteModeOf, siteModePatch, siteOf, type ChromeLinkData } from '../../src/components/settings/ChromeLink'
 import type { DesktopBrowserProfile } from '@mycel/shared'
-import { ConnectChrome, chromeDoneHref, readChallenge } from '../../src/pages/ConnectChrome'
-import { answerComputerAsk } from '../../src/lib/chromeAppLink'
+import { ConnectChrome, ConnectChromeDone, browserProfileTag, chromeCancelHref, chromeDoneHref, PROFILE_TAG_KEY, readChallenge } from '../../src/pages/ConnectChrome'
+import { answerComputerAsk, linkedNotice } from '../../src/lib/chromeAppLink'
 import { DESKTOP_BRIDGE_GLOBAL } from '@mycel/shared'
 import { browserTabShown, chromeLinkHere, settingsTabs } from '../../src/pages/settingsTabs'
 import AskCard from '../../src/components/chat/AskCard'
@@ -84,6 +84,18 @@ describe('Settings › Browser › On this computer (desktop app links profiles 
     expect(withProfiles({ links: [link({ label: 'Laptop', browser: 'Chrome on Mac', email: 'other@else.example' })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
     expect(withProfiles({ links: [link({ label: 'Edge on Windows', browser: 'Edge on Windows', email: undefined })] }, [prof({ name: 'Your Chrome', email: undefined })])).not.toContain('data-testid="chrome-profiles-unmatched"')
   })
+  test('a link the desktop app made hides its own profile\'s row only, whatever the names (QA run 2: the Chrome row vanished, the linked Edge row stayed)', () => {
+    const pc = 'b'.repeat(32)
+    const chrome = prof({ name: 'Your Chrome', email: undefined, key: `${pc}:chrome/Default` })
+    const edge = prof({ browser: 'edge', name: 'Your Chrome', email: undefined, key: `${pc}:edge/Default` })
+    // the Edge profile was linked by the app (its extension said "Chrome on Mac")
+    const html = withProfiles({ links: [link({ label: 'Your Chrome', browser: 'Chrome on Mac', appProfile: `${pc}:edge/Default` })] }, [chrome, edge])
+    expect(html.match(/data-testid="chrome-profile-row"/g)?.length).toBe(1)
+    expect(html).toContain(`${translate('en', 'settings.chrome.connect')} Your Chrome (Chrome)`)
+    expect(html).not.toContain('(Edge)')
+    // it never makes the "may be among these" line: it knows its profile
+    expect(html).not.toContain('data-testid="chrome-profiles-unmatched"')
+  })
   test('the linked row names the account and the browser', () => {
     const html = withProfiles({ links: [link({ label: 'Work', email: 'mina@work.example', browser: 'Chrome on Mac' })] }, [])
     expect(html).toContain('data-testid="chrome-link-account"')
@@ -115,31 +127,48 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(html).toContain('data-testid="chrome-link-another"')
     expect(html).toContain(translate('en', 'settings.chrome.oneEach'))
     expect(html).toContain('data-testid="chrome-link-store"')
-    // the sites stay closed until asked for
-    expect(html).not.toContain('data-testid="chrome-link-sites"')
-    expect(html).toContain(translate('en', 'settings.chrome.sites', { n: 0 }))
+    // one site choice per profile, no fold: the add field stays closed until asked for
+    expect(html.match(/data-testid="chrome-link-mode"/g)?.length).toBe(2)
+    expect(html).not.toContain('data-testid="chrome-link-site-input"')
+    expect(html).toContain('data-testid="chrome-link-site-open"')
   })
-  test('a profile\'s sites, opened: removable chips, the field to add one, and the one switch "Only these sites"', () => {
-    const html = view({ links: [link({ sites: ['mail.google.com', 'naver.com'], onlyListed: true })] }, false, undefined, ['l1'])
+  test('"Only listed sites": removable chips, the field to add one, the hint, the line when none', () => {
+    const html = view({ links: [link({ sites: ['mail.google.com', 'naver.com'], onlyListed: true })] })
     expect(html.match(/data-testid="chrome-link-site"/g)?.length).toBe(2)
     expect(html.match(/data-testid="chrome-link-site-remove"/g)?.length).toBe(2)
     expect(html).toContain('data-testid="chrome-link-site-input"')
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-only"[^>]*>').exec(html)?.[0]).toContain('checked')
+    expect(/<option value="listed" selected=""/.test(html)).toBe(true)
     expect(html).toContain(translate('en', 'settings.chrome.onlyListedHint'))
-    const none = view({ links: [link({ onlyListed: true })] }, false, undefined, ['l1'])
+    const none = view({ links: [link({ onlyListed: true })] })
     expect(none).toContain(translate('en', 'settings.chrome.sitesNoneOnly'))
   })
-  test('each profile shows "Ask for each site" (on by default); off says the AI uses any site; hidden with "Only these sites"', () => {
-    const ask = view({ links: [link()] })
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(ask)?.[0]).toContain('checked')
+  test('one choice per profile: ask (default), all sites (no list), only listed; the team off hides "all" with one line', () => {
+    const ask = view({ links: [link({ sites: ['naver.com'] })] })
+    expect(/<option value="ask" selected=""/.test(ask)).toBe(true)
     expect(ask).toContain(translate('en', 'settings.chrome.askEachOn'))
-    const all = view({ links: [link({ allSites: true, allSitesOffered: true })] }, false, undefined, ['l1'])
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(all)?.[0]).not.toContain('checked')
+    expect(ask).toContain('data-testid="chrome-link-site"')
+    // the old three controls are gone
+    expect(ask).not.toContain('data-testid="chrome-link-ask"')
+    expect(ask).not.toContain('data-testid="chrome-link-only"')
+    expect(ask).not.toContain('data-testid="chrome-link-sites-toggle"')
+    const all = view({ links: [link({ allSites: true, allSitesOffered: true, sites: ['naver.com'] })] })
+    expect(/<option value="all" selected=""/.test(all)).toBe(true)
     expect(all).toContain(translate('en', 'settings.chrome.askEachOff'))
-    expect(all).toContain(translate('en', 'settings.chrome.sitesNoneAll'))
-    expect(view({ links: [link({ onlyListed: true })] })).not.toContain('data-testid="chrome-link-ask"')
-    // the team does not allow it: the switch cannot be turned off
-    expect(new RegExp('<input[^>]*data-testid="chrome-link-ask"[^>]*>').exec(view({ links: [link({ allSitesOffered: false })] }))?.[0]).toContain('disabled')
+    expect(all).not.toContain('data-testid="chrome-link-sites"')
+    const off = view({ links: [link({ allSitesOffered: false })] })
+    expect(off).not.toContain('<option value="all"')
+    expect(off).toContain('data-testid="chrome-link-all-off"')
+    expect(view({ links: [link()] })).not.toContain('data-testid="chrome-link-all-off"')
+  })
+  test('the mode maps to one PATCH the server keeps apart', () => {
+    expect(siteModePatch('ask')).toEqual({ allSites: false, onlyListed: false })
+    expect(siteModePatch('all')).toEqual({ allSites: true })
+    expect(siteModePatch('listed')).toEqual({ onlyListed: true })
+    expect(siteModeOf({ onlyListed: false, allSites: true, allSitesOffered: false })).toBe('ask')
+  })
+  test('the account shows once: not again next to a name that holds it', () => {
+    const html = view({ links: [link({ label: 'Work (ann@x.com)', email: 'ann@x.com' })] })
+    expect(html).not.toContain('data-testid="chrome-link-account">· ann@x.com')
   })
   test('a typed site as the server keeps it', () => {
     expect(siteOf('https://www.Naver.com/news?x=1')).toBe('www.naver.com')
@@ -149,9 +178,32 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(siteOf('not a site')).toBeNull()
     expect(siteOf('')).toBeNull()
   })
-  test('linked, not online: when it was last used; never seen: "Not connected now"', () => {
-    expect(view({ links: [link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z' })] })).toContain('Last used 3 hours ago')
-    expect(view({ links: [link({ online: false })] })).toContain(translate('en', 'settings.chrome.offline'))
+  test('linked, not online: "Not reachable" with when it was last used, and what to do (QA run 3, A-75)', () => {
+    const html = view({ links: [link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z' })] })
+    expect(html).toContain('Not reachable · last used 3 hours ago')
+    expect(html).toContain(translate('en', 'settings.chrome.notReachableHint', { product: 'Trina AX' }).split('{')[0]!.slice(0, 30))
+    expect(html).not.toContain('data-testid="chrome-link-reopen"')
+    expect(view({ links: [link({ online: false })] })).toContain(translate('en', 'settings.chrome.notReachable'))
+    // online: none of it
+    expect(view({ links: [link()] })).not.toContain('chrome-link-unreachable')
+  })
+  test('inside the app, a linked profile that cannot be reached: its extension gone says so with Add again, a closed one says to open it; the profile stays out of "Not connected yet"', () => {
+    const key = 'c'.repeat(32) + ':chrome/Default'
+    const l = link({ online: false, lastSeenAt: '2026-11-28T09:00:00.000Z', label: 'Your Chrome', appProfile: key })
+    const p = (installed: boolean): DesktopBrowserProfile => ({ browser: 'chrome', dir: 'Default', name: 'Your Chrome', installed, key })
+    const at = (installed: boolean) => renderToStaticMarkup(<ChromeLinkView data={{ links: [l] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(installed)]} onConnectProfile={noop} onConnectAll={noop} />)
+    const gone = at(false)
+    expect(gone).toContain('data-testid="chrome-link-reopen"')
+    expect(gone).toContain(translate('en', 'settings.chrome.addAgain'))
+    expect(gone).toContain('is no longer in this browser profile')
+    expect(gone).not.toContain('data-testid="chrome-profile-row"')
+    const closed = at(true)
+    expect(closed).toContain(translate('en', 'settings.chrome.openProfile'))
+    expect(closed).toContain(translate('en', 'settings.chrome.closedHint'))
+    // a link made from the icon, matched only by its name (maybe another computer's): the general line, no button
+    const byName = renderToStaticMarkup(<ChromeLinkView data={{ links: [{ ...l, appProfile: null }] }} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={[p(false)]} onConnectProfile={noop} onConnectAll={noop} />)
+    expect(byName).not.toContain('data-testid="chrome-link-reopen"')
+    expect(byName).toContain('or add Trina AX in Chrome again')
   })
   test('the desktop app with a linked Chrome: no switch, one line that the AI uses both; not in a browser, not without a link', () => {
     const app = view({ links: [link()] }, true)
@@ -210,7 +262,7 @@ describe('Settings › Browser › Your Chrome', () => {
       const m = await mount(<ChromeLinkSettings />)
       try {
         await m.until(() => m.find('chrome-link-row'), 'the linked row')
-        await m.click('chrome-link-sites-toggle')
+        await m.click('chrome-link-site-open')
         await m.type('chrome-link-site-input', 'https://Mail.Google.com/mail')
         await m.click('chrome-link-site-add')
         await m.until(() => m.find('chrome-link-site'), 'the added site')
@@ -266,10 +318,45 @@ describe('/connect-chrome', () => {
       expect(m.get('connect-chrome-account').textContent).toContain('@mina')
       await m.click('connect-chrome-connect')
       await m.until(() => replaced.length > 0, 'the move to the done page')
-      expect(posted).toEqual([{ challenge: CHALLENGE }])
+      // with this browser profile's own tag (kept in its storage for the team: a relink from the icon renews its link)
+      const tag = (posted[0] as { profileTag?: string }).profileTag
+      expect(posted).toEqual([{ challenge: CHALLENGE, ...(tag ? { profileTag: tag } : {}) }])
+      if (tag) expect(tag).toMatch(/^[A-Za-z0-9_-]{43}$/)
       expect(replaced).toEqual([`${CHROME_CONNECT_DONE_PATH}#code=${'c'.repeat(43)}`])
     } finally {
       await m.unmount()
+    }
+  })
+  test('Cancel moves the tab to the done page with #cancelled and no code (the extension ends its wait; QA run 2), nothing sent', async () => {
+    expect(chromeCancelHref()).toBe(`${CHROME_CONNECT_DONE_PATH}#cancelled`)
+    const m = await mount(<MemoryRouter initialEntries={[`/connect-chrome?challenge=${CHALLENGE}`]}><ConnectChrome /></MemoryRouter>)
+    try {
+      await m.click('connect-chrome-cancel')
+      await m.until(() => replaced.length > 0, 'the move to the done page')
+      expect(replaced).toEqual([`${CHROME_CONNECT_DONE_PATH}#cancelled`])
+      expect(posted).toEqual([])
+    } finally {
+      await m.unmount()
+    }
+  })
+  test('the done page after Cancel says nothing was connected; with a code it says Connected', async () => {
+    const loc = globalThis.location as unknown as { hash: string }
+    loc.hash = '#cancelled'
+    const a = await mount(<MemoryRouter initialEntries={['/connect-chrome/done']}><ConnectChromeDone /></MemoryRouter>)
+    try {
+      expect(a.find('connect-chrome-cancelled')).not.toBeNull()
+      expect(a.find('connect-chrome-done')).toBeNull()
+      expect(document.body.textContent).toContain('Not connected')
+    } finally {
+      await a.unmount()
+      loc.hash = ''
+    }
+    const b = await mount(<MemoryRouter initialEntries={['/connect-chrome/done']}><ConnectChromeDone /></MemoryRouter>)
+    try {
+      expect(b.find('connect-chrome-done')).not.toBeNull()
+      expect(document.body.textContent).toContain('Connected')
+    } finally {
+      await b.unmount()
     }
   })
   test('no challenge (opened by hand, or the link an MCP app gave): the two steps, the store link, no buttons, nothing sent', async () => {
@@ -369,5 +456,42 @@ describe('the server asks this desktop window about the computer\'s profiles (co
     const n = sent.length
     await answerComputerAsk({ id: 'a6', op: 'connect', browser: 'chrome', dir: 'Default' }, at(), (f) => sent.push(f), true)
     expect(sent.length).toBe(n)
+  })
+})
+
+describe('QA run 3: a profile\'s own tag, the app finds the mark, the Connected notice names the browser', () => {
+  test('the tag is made once per browser profile and kept; never inside the desktop app; blocked storage: none', () => {
+    const m = new Map<string, string>()
+    const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) } }
+    const a = browserProfileTag(store, false)
+    expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(browserProfileTag(store, false)).toBe(a)
+    expect(m.get(PROFILE_TAG_KEY)).toBe(a!)
+    expect(browserProfileTag(store, true)).toBeNull()
+    expect(browserProfileTag(null, false)).toBeNull()
+    expect(browserProfileTag({ getItem: () => { throw new Error('blocked') }, setItem: () => {} }, false)).toBeNull()
+  })
+  test('find goes to the app\'s chromeProfiles.find; an older app (no find) says nothing', async () => {
+    const key = 'd'.repeat(32) + ':edge/Default'
+    ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: { list: async () => [], connect: async () => 'pair', find: async (m: string) => (m === 'M'.repeat(43) ? key : null), onPairRequest: () => noop, onLinked: () => noop } }
+    const sent: unknown[] = []
+    try {
+      await answerComputerAsk({ id: 'f1', op: 'find', mark: 'M'.repeat(43) }, Date.now(), (f) => sent.push(f))
+      await answerComputerAsk({ id: 'f2', op: 'find', mark: 'N'.repeat(43) }, Date.now(), (f) => sent.push(f))
+      ;(globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] = { bridgeVersion: 1, chromeProfiles: { list: async () => [], connect: async () => 'pair', onPairRequest: () => noop, onLinked: () => noop } }
+      await answerComputerAsk({ id: 'f3', op: 'find', mark: 'M'.repeat(43) }, Date.now(), (f) => sent.push(f))
+    } finally { delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL] }
+    expect(sent).toEqual([
+      { type: 'chrome.computer.answer', answer: { id: 'f1', found: key } },
+      { type: 'chrome.computer.answer', answer: { id: 'f2', found: null } },
+      { type: 'chrome.computer.answer', answer: { id: 'f3' } },
+    ])
+  })
+  test('the Connected notice names the browser unless the name already is it', () => {
+    expect(linkedNotice('Your Chrome', 'Edge on Mac')).toEqual({ browser: 'Edge on Mac' })
+    expect(linkedNotice('Your Chrome', 'Chrome on Mac')).toEqual({ browser: 'Chrome on Mac' })
+    expect(linkedNotice('Chrome on Mac', 'Chrome on Mac')).toEqual({ browser: null })
+    expect(linkedNotice('Work', null)).toEqual({ browser: null })
+    expect(translate('en', 'settings.chrome.linkedByAppIn', { label: 'Your Chrome', browser: 'Edge on Mac' })).toBe('Connected the profile "Your Chrome" (Edge on Mac).')
   })
 })

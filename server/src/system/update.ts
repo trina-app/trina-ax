@@ -378,6 +378,8 @@ export class UpdateManager {
 
   /** The last verified feed check (null = never checked or it failed). */
   lastFeed(): ReleaseFeed | null { return this.lastCheck()?.feed ?? null }
+  /** why the last look at the feed failed (offline, HTTP error, a signature that does not verify); null: it worked */
+  lastCheckError(): string | null { return this.lastCheck()?.error ?? null }
 
   /** Unpack a bundle archive (.tar.zst) into app/versions/<version> after verifying it. */
   async stage(archive: string): Promise<BundleManifest> {

@@ -193,8 +193,16 @@ describe('a turn from the panel', () => {
       const calls = eHome.calls().filter((c) => c.turnId === started.turnId)
       if (calls.length !== 1) console.log(JSON.stringify(sock.frames.find((f) => f.type === 'message.done' && f.data?.messageId === started.assistantMessage.id)?.data?.message), eWork.calls().length)
       expect(calls.length).toBe(1)
-      expect(calls[0]!.run).toEqual({ id: chat, title: expect.any(String), here: true })
+      // ...and the page the person asked about there counts as allowed (a profile not limited to its own sites)
+      expect(calls[0]!.run).toEqual({ id: chat, title: expect.any(String), here: true, pageSite: true })
       expect(eWork.calls().some((c) => c.turnId === started.turnId)).toBe(false)
+      // a profile limited to its own sites: the page site is not sent (the person's own limit holds)
+      h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(home.linkId)
+      const rListed = await as(p, API.sendMessage.path.replace(':id', chat), { method: 'POST', win, ...json({ content: fakeLines({ tool: 'tabs_context', args: {} }), clientMessageId: cm(), attachmentIds: [] }) })
+      const started2 = (await rListed.json()) as { assistantMessage: { id: string }; turnId: string }
+      await sock.until(() => sock.frames.find((f) => f.type === 'message.done' && f.data?.messageId === started2.assistantMessage.id), 25_000)
+      expect(eHome.calls().find((c) => c.turnId === started2.turnId)!.run).toEqual({ id: chat, title: expect.any(String), here: true })
+      h.ctx.db.query('UPDATE chrome_links SET only_listed = 0 WHERE id = ?').run(home.linkId)
       // the same chat from an ordinary web window: no run.here
       const web = await h.ws('alice', { windowId: 'win-web-panel1' })
       await web.next('hello')

@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom'
 import type { Integration } from '@mycel/shared/api'
 import { t, translate, useLocaleStore } from '../../src/i18n'
 import { ConnectionPage, errorLine, LISTED_TOOLS, ListedServicePage } from '../../src/components/integrations/ConnectionPage'
+import { statusWord } from '../../src/lib/integrations'
 import { useIntegrationActions } from '../../src/components/integrations/IntegrationRow'
 import { CONNECTOR_DOCS, CONNECTORS } from '../../src/lib/connectors'
 import { installDom, mount, removeDom } from './dom-host'
@@ -83,8 +84,10 @@ test('the one next step fits the reader and the reason; a reason the page does n
   const line = (reason: string | null, auth: Integration['auth'], who: Partial<Parameters<typeof errorLine>[2]>) =>
     errorLine(t, { lastError: 'Server words.', lastErrorReason: reason, auth, hasSecret: true }, { manage: true, elsewhere: false, phone: false, signIn: true, ...who })
   const say = (kind: string, step: string) => `${translate('en', `connectors.err.${kind}` as Parameters<typeof translate>[1])} ${translate('en', `connectors.step.${step}` as Parameters<typeof translate>[1])}`
-  expect(line('refused', 'bearer', {})).toBe(say('key', 'editKey'))
-  expect(line('refused', 'oauth', {})).toBe(say('key', 'signIn'))
+  expect(line('refused', 'bearer', {})).toBe(say('keyOnly', 'editKey'))
+  expect(line('refused', 'oauth', {})).toBe(say('signInOnly', 'signIn'))
+  // a connection whose method is not a key or a sign-in keeps the words for both
+  expect(line('refused', 'none', { phone: true })).toBe(say('key', 'onComputer'))
   expect(line('unreachable', 'none', {})).toBe(say('address', 'editAddress'))
   expect(line('unreachable', 'none', { phone: true })).toBe(say('address', 'onComputer'))
   // QA TC-2939: an address that answered, but not as a connector, or by sending us elsewhere, says so (not "couldn't reach")
@@ -94,28 +97,41 @@ test('the one next step fits the reader and the reason; a reason the page does n
   expect(line('redirect', 'none', { manage: false })).toBe(say('redirect', 'askAdmin'))
   expect(line('not_mcp', 'none', {})).not.toContain(translate('en', 'connectors.err.address'))
   expect(line('http_status', 'none', { phone: true })).toBe(say('service', 'checkAgain'))
-  expect(line('refused', 'bearer', { manage: false })).toBe(say('key', 'askAdmin'))
+  expect(line('refused', 'bearer', { manage: false })).toBe(say('keyOnly', 'askAdmin'))
   // an admin reading a team connection in Settings: it is managed in Admin
-  expect(line('refused', 'bearer', { manage: false, elsewhere: true })).toBe(say('key', 'inAdmin'))
+  expect(line('refused', 'bearer', { manage: false, elsewhere: true })).toBe(say('keyOnly', 'inAdmin'))
   expect(line('key_unsafe', 'bearer', {})).toBe('Server words.')
   expect(line('oauth_no_registration', 'oauth', {})).toBe('Server words.')
-  expect(line('oauth_failed', 'oauth', {})).toBe(say('key', 'signIn'))
+  expect(line('oauth_failed', 'oauth', {})).toBe(say('signInOnly', 'signIn'))
   expect(line(null, 'bearer', {})).toBe('Server words.')
   // a 403 insufficient_scope: sign in again and allow the access; any other 403 (no_access): the server's words, which
   // carry what the service said and that its owner turns it on (signing in again cannot fix it)
-  expect(line('scope', 'oauth', {})).toBe(say('scope', 'signInAllow'))
-  expect(line('scope', 'bearer', {})).toBe(say('scope', 'editKeyAccess'))
-  expect(line('scope', 'oauth', { manage: false })).toBe(say('scope', 'askAdmin'))
+  expect(line('scope', 'oauth', {})).toBe(say('scopeSignIn', 'signInAllow'))
+  expect(line('scope', 'bearer', {})).toBe(say('scopeKey', 'editKeyAccess'))
+  expect(line('scope', 'oauth', { manage: false })).toBe(say('scopeSignIn', 'askAdmin'))
   expect(line('no_access', 'oauth', {})).toBe('Server words.')
   // QA TC-3859: a sign-in stopped before it finished (no sign-in saved) is not "the service didn't accept its sign-in";
   // one the service stopped taking (a sign-in is saved) still is
   const waiting = (who: Partial<Parameters<typeof errorLine>[2]>) =>
     errorLine(t, { lastError: 'Server words.', lastErrorReason: 'sign_in', auth: 'oauth', hasSecret: false }, { manage: true, elsewhere: false, phone: false, signIn: true, ...who })
   expect(waiting({})).toBe('The sign-in was not finished, so this is not connected yet. Choose Sign in to try again.')
-  expect(waiting({})).not.toContain(translate('en', 'connectors.err.key'))
+  expect(waiting({})).not.toContain(translate('en', 'connectors.err.signInOnly'))
   expect(waiting({ manage: false })).toBe(say('notSignedIn', 'askAdmin'))
   expect(waiting({ phone: true })).toBe(say('notSignedIn', 'onComputer'))
-  expect(line('sign_in', 'oauth', {})).toBe(say('key', 'signIn'))
+  expect(line('sign_in', 'oauth', {})).toBe(say('signInOnly', 'signIn'))
+  // a key connection never reads "sign-in", a sign-in one never "key" (the owner's Higgsfield case, 2026-11-29)
+  for (const r of ['refused', 'scope', 'sign_in', 'oauth_failed']) {
+    expect(line(r, 'oauth', {})).not.toMatch(/\bkey\b/i)
+    expect(line(r, 'bearer', { manage: false })).not.toMatch(/sign.?in/i)
+  }
+})
+
+test('the status chip: a key connection that stopped reads "New key needed", a sign-in one "Sign-in needed"', () => {
+  expect(statusWord({ status: 'needs_auth', auth: 'bearer' })).toBe('integrations.status.needs_key')
+  expect(statusWord({ status: 'needs_auth', auth: 'header' })).toBe('integrations.status.needs_key')
+  expect(statusWord({ status: 'needs_auth', auth: 'oauth' })).toBe('integrations.status.needs_auth')
+  expect(statusWord({ status: 'error', auth: 'bearer' })).toBe('integrations.status.error')
+  expect(translate('ko', statusWord({ status: 'needs_auth', auth: 'bearer' }))).not.toContain('로그인')
 })
 
 test('Check again under way shows on the page until it answers', async () => {

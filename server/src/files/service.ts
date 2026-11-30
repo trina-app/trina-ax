@@ -484,8 +484,8 @@ export interface ToolOutput { images?: { type: 'image'; mimeType: 'image/png' | 
 export const BINARY_WRITE = new Set(['hwp', 'hwpx', 'docx', 'pptx', 'xlsx', 'xls', 'pdf', 'odt', 'ods', 'zip', 'png', 'jpg', 'jpeg', 'gif'])
 
 /** Which tool changes or makes a file write and edit refuse (the error named only text files, and the AI saved a .md
- * where a .docx was asked; chat/chat-file-write.ts names edit_office the same way for a chat file). A guest's turn has
- * no edit_office (chat/guest-tools.ts), so it is named "when you have it"; edit_office refuses .xls, .odt and .ods
+ * where a .docx was asked; chat/chat-file-write.ts names edit_office the same way for a chat file). Not every turn has
+ * edit_office (where it is not offered), so it is named "when you have it"; edit_office refuses .xls, .odt and .ods
  * (tools/edit-office.ts). `connector`: a call outside a chat turn (turnId null: the <app> MCP connector), which has none of these tools. */
 export function binaryWriteHint(e: string, connector = false): string {
   if (connector) return 'upload the finished file instead (upload_file or create_upload_link, when you have them)'

@@ -68,7 +68,7 @@ export function asksForSkill(message: string | null | undefined): boolean {
 
 // ---------------- the gate ----------------
 
-type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'autoMemoryPlace' | 'livePrincipal' | 'patchToolStep' | 'askAlways' | 'files'>
+type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'autoMemoryPlace' | 'livePrincipal' | 'patchToolStep' | 'askAlways' | 'files'> & Partial<Pick<TurnExec, 'patchStepOf'>>
 type Plan = { name: string; title: string; rel: string; change: 'saved' | 'fixed'; auto: boolean }
 const PLANS = new WeakMap<object, Plan>()
 
@@ -233,7 +233,8 @@ function firstAutoSkill(exec: Exec): boolean {
 }
 
 /** After the save (chat/tools.ts afterFileTool): the step says what Trina learned, with what 되돌리기 needs. */
-export function afterSkillWrite(exec: Exec, tool: string, args: unknown, isError: boolean): void {
+/** `call`: a sub-agent's call (TurnExec.runningStep never finds its step by tool name): its own step, by the call's id */
+export function afterSkillWrite(exec: Exec, tool: string, args: unknown, isError: boolean, call?: { id: string | null; agent: { helper: boolean } }): void {
   const plan = args && typeof args === 'object' ? PLANS.get(args) : undefined
   if (!plan) return
   PLANS.delete(args as object)
@@ -244,7 +245,9 @@ export function afterSkillWrite(exec: Exec, tool: string, args: unknown, isError
   audit(rt.db, { actor: spec.userId, action: 'skill.auto_save', target: plan.rel, detail: { change: plan.change, auto: plan.auto, turnId: spec.turnId } })
   const first = plan.auto && firstAutoSkill(exec)
   const skill: NonNullable<Step['skill']> = { name: plan.title, path: plan.rel, change: plan.change, ...(version ? { versionId: version } : {}), ...(first ? { first: true as const } : {}) }
-  exec.patchToolStep(tool, () => ({ label: tr(plan.change === 'saved' ? 'skillSaved' : 'skillFixed', spec.locale, { name: plan.title }), skill } as Partial<StoredStep>))
+  const patch = { label: tr(plan.change === 'saved' ? 'skillSaved' : 'skillFixed', spec.locale, { name: plan.title }), skill } as Partial<StoredStep>
+  if (call?.agent.helper && exec.patchStepOf) exec.patchStepOf({ id: call.id, tool, agent: call.agent }, patch)
+  else exec.patchToolStep(tool, () => patch)
 }
 
 /** delete_files of the person's own skills (each folder holds only its SKILL.md), to the trash: one the AI made on its own

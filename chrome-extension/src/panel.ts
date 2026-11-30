@@ -9,7 +9,7 @@ import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, Pa
 import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
 import { t, uiLanguage, useLocale } from './i18n'
-import { parse, withoutImages, type Block, type Inline } from './panel-md'
+import { parse, stepLine, withoutImages, type Block, type Inline } from './panel-md'
 
 const app = document.getElementById('app')!
 const trina = new TrinaEngine()
@@ -212,8 +212,23 @@ function blockNodes(list: Block[]): Node[] {
       case 'quote': return el('blockquote', {}, ...inlineNodes(b.c))
       case 'pre': return el('pre', {}, el('code', { textContent: b.v }))
       case 'hr': return el('hr')
+      case 'table': return tableNode(b)
     }
   })
+}
+
+/** A Markdown table inside its own scroller: a wide table scrolls sideways in the narrow panel, the page stays put. */
+function tableNode(b: Extract<Block, { t: 'table' }>): HTMLElement {
+  const cell = (tag: 'th' | 'td', c: Inline[], k: number) => {
+    const e = el(tag, {}, ...inlineNodes(c))
+    const a = b.align[k]
+    if (a) e.style.textAlign = a
+    return e
+  }
+  return el('div', { cls: 'table-wrap' }, el('table', {},
+    el('thead', {}, el('tr', {}, ...b.head.map((c, k) => cell('th', c, k)))),
+    el('tbody', {}, ...b.rows.map((r) => el('tr', {}, ...r.map((c, k) => cell('td', c, k))))),
+  ))
 }
 
 const appUrl = (chatId?: string) => engine.appUrl(chatId) ?? '#'
@@ -224,7 +239,8 @@ function messageNode(m: PanelMessage): HTMLElement {
       ...(m.content ? [el('div', { cls: 'bubble', textContent: m.content })] : []),
       ...(m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => el('span', { cls: 'file', textContent: a.name })))] : []))
   }
-  const steps = m.steps.slice(-3).map((s) => el('div', { cls: `step ${s.status}`, textContent: s.label }))
+  // a team path in words, as the web app's step list says it ("파일 읽기 · 첨부한 파일 › page.txt", never users/<id>/.attachments/…)
+  const steps = m.steps.slice(-3).map((s) => el('div', { cls: `step ${s.status}`, textContent: stepLine(s, uiLanguage()) }))
   const more = m.steps.length > 3 ? [el('div', { cls: 'step more', textContent: t('panelMoreSteps', [String(m.steps.length - 3)]) })] : []
   const body = m.content ? blockNodes(parse(engine.id === 'trina' ? m.content : withoutImages(m.content))) : m.status === 'streaming' ? [el('p', { cls: 'dim', textContent: t('panelWorking') })] : []
   const end = m.status === 'error' ? [el('p', { cls: 'error', textContent: m.error?.message || t('panelError') })] : m.status === 'stopped' ? [el('p', { cls: 'dim', textContent: t('panelStopped') })] : []
@@ -324,10 +340,17 @@ function composer(): HTMLElement {
   if (shot) chips.append(el('span', { cls: 'chip on' }, shot.name, el('button', { cls: 'x', ariaLabel: t('panelRemove'), textContent: '×', onclick: () => { shot = null; render() } })))
   const out = el('footer', {}, chips)
   if (aboutPage && chat?.shared) out.append(el('p', { cls: 'note', textContent: t('panelSharedNote') }))
-  const hint = engine instanceof LocalEngine ? engine.note() : null
-  if (hint) out.append(el('p', { cls: 'note', textContent: hint }))
   if (note) out.append(el('p', { cls: 'error', textContent: note }))
   out.append(el('div', { cls: 'row' }, box, el('div', { cls: 'act' }, sendBtn)))
+  // the person's own Claude Code or Codex without <app>: plain words and one Set up button (the desktop app does it)
+  const local = engine instanceof LocalEngine ? engine : null
+  const hint = local?.note() ?? null
+  if (local && hint) {
+    out.append(el('div', { cls: 'setup' },
+      el('p', { cls: 'note', textContent: hint.text, ...(hint.running ? { role: 'status' } : {}) }),
+      ...(hint.result ? [el('p', { cls: 'error', textContent: hint.result })] : []),
+      ...(hint.action ? [el('button', { cls: 'primary', textContent: hint.action, onclick: () => void local.setup() })] : [])))
+  }
   queueMicrotask(() => { if (document.activeElement === document.body) box.focus() })
   return out
 }

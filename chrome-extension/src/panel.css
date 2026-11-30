@@ -43,11 +43,17 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .md pre code { background: none; padding: 0; }
 .md a { color: var(--accent); }
 .md p { white-space: pre-wrap; }
+/* a wide table scrolls inside its own box; the panel never gets wider than the window */
+.md .table-wrap { max-width: 100%; overflow-x: auto; margin: 0 0 8px; }
+.md table { border-collapse: collapse; font-size: 13px; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: keep-all; min-width: 3em; }
+.md th { background: var(--field); font-weight: 600; }
 .files { display: flex; flex-wrap: wrap; gap: 6px; }
 .file { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; color: var(--dim); text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dim { color: var(--dim); }
 .error { color: var(--stop); margin: 0; font-size: 13px; }
 .note { color: var(--dim); margin: 0; font-size: 12.5px; }
+.setup { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .banner { margin: 0; padding: 6px 14px; background: var(--field); color: var(--dim); font-size: 13px; border-bottom: 1px solid var(--line); }
 .card { border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); }
 .card-q { font-weight: 600; white-space: pre-wrap; }

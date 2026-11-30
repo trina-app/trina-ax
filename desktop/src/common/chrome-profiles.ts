@@ -101,7 +101,10 @@ export function parseLocalState(json: unknown): { dir: string; name: string; ema
     const p = obj(v)
     if (!p || !isProfileDir(dir) || p.is_ephemeral === true || p.is_omitted_from_profile_list === true) continue
     const email = str(p.user_name, 254)
-    out.push({ dir, name: str(p.name, 200) ?? str(p.gaia_name, 200) ?? dir, ...(email && email.includes('@') ? { email } : {}) })
+    // a name the browser made up ("Your Chrome", "Person 1") with an account: none, so the profile is named after its
+    // account (shared chromeProfileLabel)
+    const name = p.is_using_default_name === true && email?.includes('@') ? '' : str(p.name, 200) ?? str(p.gaia_name, 200) ?? dir
+    out.push({ dir, name, ...(email && email.includes('@') ? { email } : {}) })
   }
   return out.slice(0, 100)
 }
@@ -111,13 +114,24 @@ export function installedId(profileFolder: string, ids: string[]): string | null
   for (const f of ['Secure Preferences', 'Preferences']) {
     const settings = obj(obj(obj(readJson(path.join(profileFolder, f)))?.extensions)?.settings)
     if (!settings) continue
-    for (const id of ids) {
-      const s = obj(settings[id])
-      // state 0 = disabled by the person; an uninstalled extension's entry is gone. A disabled one cannot pair either.
-      if (s && s.state !== 0 && !(Array.isArray(s.disable_reasons) && s.disable_reasons.length) && !(typeof s.disable_reasons === 'number' && s.disable_reasons !== 0)) return id
-    }
+    for (const id of ids) if (isInstalledEntry(settings[id])) return id
   }
   return null
+}
+
+/**
+ * One `extensions.settings` entry of a browser's (Secure) Preferences is an extension that is there and on: the browser
+ * writes where it lives (`path`: "<id>/<version>" from the store, the folder of an unpacked one) and when it came
+ * (`first_install_time` / `install_time`) on every install. After a removal the browser can leave the id behind with
+ * nothing of that (an empty `{}`, QA run 3b A-75): not installed, so Settings › Browser offers Add again. State 0 is
+ * turned off by the person and 2 removed (an external one); either, or a disable reason, cannot pair.
+ */
+export function isInstalledEntry(v: unknown): boolean {
+  const s = obj(v)
+  if (!s) return false
+  const placed = (typeof s.path === 'string' && s.path.length > 0) || s.first_install_time !== undefined || s.install_time !== undefined
+  if (!placed || s.state === 0 || s.state === 2) return false
+  return !(Array.isArray(s.disable_reasons) && s.disable_reasons.length) && !(typeof s.disable_reasons === 'number' && s.disable_reasons !== 0)
 }
 
 export interface FoundProfile extends DesktopBrowserProfile {
@@ -138,6 +152,45 @@ export function listProfiles(e: ChromeEnv, ids: string[]): FoundProfile[] {
     }
   }
   return out
+}
+
+/** the extension storage files of one profile are read at most this large (a log of a few KB is usual) */
+const MARK_FILE_MAX = 2 * 1024 * 1024
+/** per profile: its LevelDB logs and at most this many of its newest tables */
+const MARK_TABLES_MAX = 2
+
+/**
+ * Which profile of this OS user holds the extension's one-time mark (docs/decisions/20261130-browser-relink-and-phone.md):
+ * the extension writes it into its own storage (chrome.storage.local) just before it spends a pair code from its own
+ * icon, and the browser keeps that storage in the profile's folder (`Local Extension Settings/<our id>/`, LevelDB: a
+ * fresh write is in its .log as written). Only our extension ids' folders are read (not whether Preferences lists it
+ * yet: the browser writes those a few seconds late, review), only for the mark's bytes, without blocking the app; nothing
+ * of it leaves the computer but the profile found. A mark is random (32 bytes), so a match is that profile.
+ */
+export async function findMark(e: ChromeEnv, ids: string[], mark: string): Promise<{ browser: BrowserId; dir: string } | null> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(mark)) return null
+  const needle = Buffer.from(mark, 'utf8')
+  const { dirs } = browserDataDirs(e)
+  for (const browser of BROWSERS) {
+    const root = dirs[browser]
+    if (!root) continue
+    for (const p of parseLocalState(readJson(path.join(root, 'Local State')))) {
+      for (const id of ids) {
+        const folder = path.join(root, p.dir, 'Local Extension Settings', id)
+        let files: { f: string; t: number; log: boolean }[] = []
+        try {
+          const names = (await fs.promises.readdir(folder)).filter((n) => /\.(log|ldb)$/.test(n))
+          files = (await Promise.all(names.map(async (n) => { try { const st = await fs.promises.stat(path.join(folder, n)); return st.isFile() && st.size <= MARK_FILE_MAX ? { f: path.join(folder, n), t: st.mtimeMs, log: n.endsWith('.log') } : null } catch { return null } })))
+            .filter((x): x is { f: string; t: number; log: boolean } => !!x)
+        } catch { continue }
+        const tables = files.filter((x) => !x.log).sort((a, b) => b.t - a.t).slice(0, MARK_TABLES_MAX)
+        for (const x of [...files.filter((y) => y.log), ...tables]) {
+          try { if ((await fs.promises.readFile(x.f)).includes(needle)) return { browser, dir: p.dir } } catch { /* written or removed just now: the next one */ }
+        }
+      }
+    }
+  }
+  return null
 }
 
 // ---------------------------------------------------------------- native messaging host manifests

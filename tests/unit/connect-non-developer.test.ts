@@ -16,7 +16,7 @@ import { sealSecret } from '../../web/src/lib/seal'
 import { credentialsOf } from '../../server/src/credentials/store'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import { checkEntrance } from '../../server/src/integrations/connections/entrance'
-import { keyPageFor, noEntrance } from '../../server/src/chat/connect-service'
+import { keyLinksFor, keyPageFor, noEntrance } from '../../server/src/chat/connect-service'
 import { NetError, type NetOptions, type NetRequest } from '../../server/src/integrations/connections/net'
 import { reasonText, TEXT } from '../../server/src/integrations/connections/text'
 import { chatSites, gateUrl, typedHosts, type TurnPerson } from '../../server/src/tools/url-gate'
@@ -92,6 +92,38 @@ describe('the one address, asked before the card (entrance.ts)', () => {
       expect(keyPageFor(bad, svc), String(bad)).toBeNull()
     }
   })
+
+  test('the key link: the key page only where the key is made; a help page is linked as help; never the front page or the address (QA 2026-11-29)', () => {
+    const svc = 'https://aipm.example.com/api/mcp'
+    // the page where the key is made
+    expect(keyLinksFor({ keyPage: 'https://aipm.example.com/settings/cli' }, svc)).toEqual({ keyPage: 'https://aipm.example.com/settings/cli', dropped: [] })
+    // a docs or help page given as the key page is shown as help, by its path or its host
+    for (const docs of ['https://aipm.example.com/docs/api-keys', 'https://docs.example.com/guides/tokens', 'https://help.example.com/articles/12-keys', 'https://aipm.example.com/support/connect']) {
+      expect(keyLinksFor({ keyPage: docs }, svc), docs).toEqual({ keyHelp: docs, dropped: [] })
+    }
+    // the front page and the connect address itself are neither
+    for (const none of ['https://aipm.example.com/', 'https://aipm.example.com', 'https://aipm.example.com/api/mcp', 'https://aipm.example.com/api/mcp/']) {
+      const r = keyLinksFor({ keyPage: none }, svc)
+      expect(r.keyPage, none).toBeUndefined()
+      expect(r.keyHelp, none).toBeUndefined()
+      expect(r.dropped.join(' ')).toContain('front page or the connect address')
+    }
+    // help as asked; the key page wins over help; a front page as help is dropped too
+    expect(keyLinksFor({ keyHelp: 'https://aipm.example.com/docs/keys' }, svc)).toEqual({ keyHelp: 'https://aipm.example.com/docs/keys', dropped: [] })
+    expect(keyLinksFor({ keyPage: 'https://aipm.example.com/settings/cli', keyHelp: 'https://aipm.example.com/docs/keys' }, svc).keyPage).toBe('https://aipm.example.com/settings/cli')
+    expect(keyLinksFor({ keyPage: 'https://aipm.example.com/settings/cli', keyHelp: 'https://aipm.example.com/docs/keys' }, svc).keyHelp).toBeUndefined()
+    expect(keyLinksFor({ keyPage: 'https://aipm.example.com/docs/keys', keyHelp: 'https://aipm.example.com/help/start' }, svc)).toEqual({ keyHelp: 'https://aipm.example.com/help/start', dropped: [] })
+    expect(keyLinksFor({ keyHelp: 'https://aipm.example.com/' }, svc).keyHelp).toBeUndefined()
+    // the mark where an address's key goes, encoded or not: never a page to link
+    for (const marked of ['https://aipm.example.com/s/%E2%80%A2%E2%80%A2%E2%80%A2%E2%80%A2/keys', 'https://aipm.example.com/s/••••/keys']) {
+      expect(keyPageFor(marked, svc), marked).toBeNull()
+      expect(keyLinksFor({ keyPage: marked, keyHelp: marked }, svc)).toMatchObject({ dropped: [expect.any(String), expect.any(String)] })
+    }
+    // off the service's site: dropped with the reason, as before
+    const off = keyLinksFor({ keyPage: 'https://evil.test/settings/cli', keyHelp: 'https://evil.test/docs' }, svc)
+    expect(off).toMatchObject({ dropped: [expect.stringContaining('keyPage'), expect.stringContaining('keyHelp')] })
+    expect(off.keyPage ?? off.keyHelp).toBeUndefined()
+  })
 })
 
 describe('the words', () => {
@@ -109,8 +141,8 @@ describe('the words', () => {
       expect(TEXT.not_endpoint[L]).not.toContain('MCP')
     }
     expect(TEXT.key_wrong.ko).toBe('키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.')
-    // a member on someone else's key still gets "tell your admin"
-    expect(reasonText('refused:401', 'en', { address: false, key: false }, 'AI PM', true)).toBe(TEXT.keyMember.en)
+    // a member on someone else's key still gets "tell your admin", in the words of a key (no "sign-in")
+    expect(reasonText('refused:401', 'en', { address: false, key: false }, 'AI PM', true)).toBe(TEXT.keyMemberKey.en)
   })
 })
 
@@ -309,7 +341,7 @@ describe('no AI entrance: look in the person\'s browser, else ask (the words for
   const url = 'https://aipm.example.com/'
   test('with the desktop app\'s own browser: sign in there, only when a sign-in page shows; read only; no key passed on', () => {
     const t = noEntrance(url, { any: true, app: true, chrome: false })
-    for (const w of ['only on aipm.example.com', 'only then; being signed in already is usual', "in this app's own browser (profile app) ask them to sign in right there", 'Never type into an email, password or code field', 'about 6 pages at most', 'never create a key, save a setting', '[hidden key]', 'call connect_service with that address (and keyPage)', 'Not found: say in one line what you looked at']) expect(t).toContain(w)
+    for (const w of ['only on aipm.example.com', 'only then; being signed in already is usual', "in this app's own browser (profile app) ask them to sign in right there", 'Never type into an email, password or code field', 'about 6 pages at most', 'never create a key, save a setting', '[hidden key]', 'call connect_service with that address, and keyPage (the page where the key is made, if you opened it) or else keyHelp', 'The page that shows the address is not the key page', 'Not found: say in one line what you looked at']) expect(t).toContain(w)
     expect(t).not.toContain('own Chrome window')
   })
   test('with a linked Chrome: the person opens the site in their own Chrome and signs in', () => {

@@ -15,7 +15,7 @@ import { getTeamSettings } from '../admin/settings'
 import { isGuestUser } from '../credentials/guest-ai'
 import { bunConn, type ConnHooks } from './ws'
 import { chromeWindowOf } from '../chrome/links'
-import { addLinkSite, linkByToken, linkOf, linkSites, linksOf, mintCode, redeemCode, removeLinkSite, unlink, updateLink, type LinkRow } from '../chrome/store'
+import { addLinkSite, codeNeedsFind, linkByToken, linkOf, linkSites, linksOf, mintCode, redeemCode, removeLinkSite, unlink, updateLink, type LinkRow } from '../chrome/store'
 import { siteToKeep } from '@mycel/shared/web-site'
 import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
@@ -43,7 +43,7 @@ export const chromeRoutes: RouteModule = {
     const rt = getChatRuntime(ctx)
 
     const view = (l: LinkRow): ChromeLink => ({
-      id: l.id, label: l.label, email: l.email, browser: l.browser, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
+      id: l.id, label: l.label, email: l.email, browser: l.browser, appProfile: l.app_profile, createdAt: l.created_at, lastSeenAt: l.last_seen_at, online: rt.chrome.online(l.id), version: l.version,
       sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
       history: l.history_off !== 1,
     })
@@ -69,6 +69,8 @@ export const chromeRoutes: RouteModule = {
       if (body.label !== undefined) rt.chrome.tellLabel(params.id, body.label)
       // history search off: the extension drops Chrome's history permission now (on: it may ask again at the next search)
       if (body.history !== undefined) rt.chrome.tellHistory(params.id, body.history)
+      // ...and on again: an MCP app's earlier no or unanswered window in that profile is forgotten (a chat's grant does the same)
+      if (body.history === true) remoteBrowserOf(ctx).historyAllowed(auth.user.id, params.id)
       audit(ctx.db, { actor: auth.user.id, action: 'chrome.link_update', target: params.id, detail: { ...(body.label !== undefined ? { label: true } : {}), ...(body.onlyListed !== undefined ? { onlyListed: body.onlyListed } : {}), ...(body.allSites !== undefined ? { allSites: body.allSites } : {}), ...(body.history !== undefined ? { history: body.history } : {}), ...(body.addSite ? { addSite: body.addSite } : {}), ...(body.removeSite ? { removeSite: body.removeSite } : {}) } })
       return view(linkOf(ctx.db, auth.user.id, params.id)!)
     })
@@ -103,21 +105,27 @@ export const chromeRoutes: RouteModule = {
       if (isGuestUser(ctx.db, auth.user.id)) fail('forbidden')
       const hold = authOf(ctx).limiter.hold([pairKey(auth.user.id)])
       if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
-      const made = mintCode(ctx.db, auth.user.id, body.challenge)
+      const made = mintCode(ctx.db, auth.user.id, body.challenge, Date.now(), body.appProfile ?? null, body.profileTag ?? null)
       audit(ctx.db, { actor: auth.user.id, action: 'chrome.pair_code', target: auth.user.id, detail: { ip: c.get('info').ip, expiresAt: made.expiresAt } })
       return made
     })
 
     // the extension spends the code with its verifier; a wrong one counts against the address (as invite links do)
-    kit.handle(API.chromeRedeem, ({ c, body }) => {
+    kit.handle(API.chromeRedeem, async ({ c, body }) => {
       const info = c.get('info')
       const guard = tokenGuard(ctx, info.ip)
-      const got = redeemCode(ctx.db, body)
+      // a code from the extension's own icon names no profile: the person's open desktop app looks for the extension's
+      // mark among this computer's profiles, so a relink after the extension was removed renews that profile's link
+      // (QA run 3, A-75). Only for a live code of an active member, and not when the install's own token still names
+      // its link. The code is spent below whatever the verifier, as before.
+      const findFor = body.mark ? codeNeedsFind(ctx.db, body) : null
+      const found = findFor && body.mark ? await rt.computers.find(findFor, body.mark).catch(() => null) : null
+      const got = redeemCode(ctx.db, { ...body, found })
       if (got === 'full') return fail('conflict', undefined, { params: { reason: 'links_full' } })
       if (!got) { guard.fail(); return fail('gone') }
       if (got.replaced) rt.chrome.drop(got.replaced)
       const u = ctx.db.query('SELECT name, username FROM users WHERE id = ?').get(got.link.user_id) as { name: string; username: string }
-      audit(ctx.db, { actor: got.link.user_id, action: 'chrome.link', target: got.link.id, detail: { ip: info.ip, label: got.link.label, version: got.link.version, ...(got.link.browser ? { browser: got.link.browser } : {}), ...(got.replaced ? { replaced: got.replaced } : {}) } })
+      audit(ctx.db, { actor: got.link.user_id, action: 'chrome.link', target: got.link.id, detail: { ip: info.ip, label: got.link.label, version: got.link.version, ...(got.link.browser ? { browser: got.link.browser } : {}), ...(got.replaced ? { replaced: got.replaced } : {}), ...(found ? { found: true } : {}) } })
       return { token: got.token, linkId: got.link.id, label: got.link.label, user: { name: u.name, username: u.username }, team: { name: getTeamSettings(ctx.db).teamName }, teamHosts: teamHosts(ctx, [new URL(c.req.url).hostname]) }
     })
 

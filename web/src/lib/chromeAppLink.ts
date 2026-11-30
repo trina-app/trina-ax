@@ -4,19 +4,22 @@
 // "Chrome profile 'Work' connected · Undo" when that profile linked. The code is made like the in-profile Connect's
 // (POST /api/chrome/pair, this page's own session; a guest or a limit: no code). Nothing here sees a link token.
 import { useEffect } from 'react'
-import type { ChromeComputerAnswer, ChromeComputerAsk, ClientFrame } from '@mycel/shared/api'
+import { ChromeAppProfile, type ChromeComputerAnswer, type ChromeLink, type ChromeComputerAsk, type ClientFrame } from '@mycel/shared/api'
 import { useT } from '../i18n'
 import { api, API, isApiError } from './api'
 import { desktop } from './desktop'
 import { toast } from '../store/ui'
+import { linkedNoticeOf } from './chromeLinkView'
 
 /** a link counts as "just linked" this long */
 const FRESH_MS = 5 * 60_000
 
 /** One pair code for the app, or null when this person cannot link a browser (a guest, a limit, offline). */
-export async function pairCodeForApp(challenge: string): Promise<{ code: string } | null> {
+export async function pairCodeForApp(challenge: string, appProfile?: string): Promise<{ code: string } | null> {
   try {
-    const r = await api.call(API.chromePair, { body: { challenge } })
+    // the profile the app opened (its computer, browser and folder): the link keeps it (an invalid one is left out)
+    const named = appProfile && ChromeAppProfile.safeParse(appProfile).success ? { appProfile } : {}
+    const r = await api.call(API.chromePair, { body: { challenge, ...named } })
     return { code: r.code }
   } catch {
     return null
@@ -29,24 +32,30 @@ export function useChromeAppLinking(userId: string | null) {
   useEffect(() => {
     const cp = desktop()?.chromeProfiles
     if (!cp || !userId) return
-    const offPair = cp.onPairRequest((r) => pairCodeForApp(r.challenge))
+    const offPair = cp.onPairRequest((r) => pairCodeForApp(r.challenge, r.appProfile))
     const offLinked = cp.onLinked(async (l) => {
       // only a link of this person that was made or renewed just now gets the notice (Undo disconnects exactly it)
       let fresh = false
+      let got: ChromeLink | undefined
       try {
-        const got = (await api.call(API.chromeLinks)).links.find((x) => x.id === l.linkId)
+        got = (await api.call(API.chromeLinks)).links.find((x) => x.id === l.linkId)
         fresh = !!got && Date.parse(got.lastSeenAt ?? got.createdAt) > Date.now() - FRESH_MS
       } catch { fresh = false }
-      if (!fresh) return
+      if (!fresh || !got) return
+      // the name the row in Settings › Browser shows: the team server's, which tells same-named profiles apart ("Your
+      // Chrome (Brave)", server/src/chrome/store.ts distinctLabel) and keeps a name the person gave (QA run 3b, A-07)
+      const { label, browser } = linkedNoticeOf(got, l)
+      // which browser, unless the name says it already: three profiles may all be "Your Chrome" (QA run 3, A-07)
+      const shown = linkedNotice(label, browser)
       toast({
         level: 'success',
-        text: t('settings.chrome.linkedByApp', { browser: l.browser, label: l.label }),
+        text: shown.browser ? t('settings.chrome.linkedByAppIn', { label, browser: shown.browser }) : t('settings.chrome.linkedByApp', { label }),
         ms: 12_000,
         action: {
           label: t('common.undo'),
           run: () => {
             void api.call(API.chromeUnlink, { params: { id: l.linkId } }).then(
-              () => toast({ level: 'info', text: t('settings.chrome.disconnected', { label: l.label }) }),
+              () => toast({ level: 'info', text: t('settings.chrome.disconnected', { label }) }),
               (e: unknown) => { if (!isApiError(e, 'not_found')) toast({ level: 'error', text: t('error.network') }) },
             )
           },
@@ -55,6 +64,15 @@ export function useChromeAppLinking(userId: string | null) {
     })
     return () => { offPair(); offLinked() }
   }, [userId, t])
+}
+
+/** The Connected notice's browser ("Edge on Mac"), or null when the profile's name already is or holds it ("Chrome on
+ * Mac" linked with no name of its own). A name like "Your Chrome" is not the browser: every browser names its first
+ * profile that way (QA run 3, A-07). */
+export function linkedNotice(label: string, browser: string | null | undefined): { browser: string | null } {
+  const b = browser?.trim()
+  if (!b) return { browser: null }
+  return { browser: label.toLowerCase().includes(b.toLowerCase()) ? null : b }
 }
 
 /** asks already answered by this page (a resumed socket replays events) */
@@ -79,10 +97,11 @@ export async function answerComputerAsk(ask: ChromeComputerAsk, at: number, send
   let answer: ChromeComputerAnswer
   try {
     // no app bridge here (an older app, Windows and Linux for now): no list at all, so the server gives the by-hand way
-    if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed })) } : { id: ask.id }
+    if (ask.op === 'find') { const f = cp?.find ? await cp.find(ask.mark) : undefined; answer = f === undefined ? { id: ask.id } : { id: ask.id, found: f && ChromeAppProfile.safeParse(f).success ? f : null } }
+    else if (ask.op === 'list') answer = cp ? { id: ask.id, profiles: (await cp.list()).slice(0, 60).map((p) => ({ browser: p.browser, dir: p.dir, name: p.name.slice(0, 200), ...(p.email ? { email: p.email.slice(0, 254) } : {}), installed: p.installed, ...(p.key && ChromeAppProfile.safeParse(p.key).success ? { key: p.key } : {}) })) } : { id: ask.id }
     else answer = { id: ask.id, outcome: cp ? await cp.connect({ browser: ask.browser, dir: ask.dir }) : 'unsupported' }
   } catch {
-    answer = ask.op === 'list' ? { id: ask.id } : { id: ask.id, outcome: 'failed' }
+    answer = ask.op === 'connect' ? { id: ask.id, outcome: 'failed' } : { id: ask.id }
   }
   send({ type: 'chrome.computer.answer', answer })
 }

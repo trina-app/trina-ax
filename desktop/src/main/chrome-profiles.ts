@@ -16,10 +16,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type net from 'node:net'
-import { chromeExtensionIds, chromeProfileLabel } from '@mycel/shared/chrome-native'
+import { appProfileKey, chromeExtensionIds, chromeProfileLabel } from '@mycel/shared/chrome-native'
 import type { DesktopBrowserProfile } from '@mycel/shared/desktop-bridge'
 import { chromePairSocketPath, listenForPairs, NonceStore, type PairServerDeps } from '../common/chrome-pair'
-import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, devHostScript, listProfiles, nativeHostDirs, openProfile, pairPageUrl, writeNativeHostManifests, type ChromeEnv, type Exec } from '../common/chrome-profiles'
+import { BROWSERS, browserBinary, browserDataDirs, browserLabel, chromeStoreUrl, devHostScript, findMark, listProfiles, nativeHostDirs, openProfile, pairPageUrl, writeNativeHostManifests, type ChromeEnv, type Exec } from '../common/chrome-profiles'
 
 /** the team page as this host needs it: Electron's WebContents fits */
 export interface PageLike { send(channel: string, payload: unknown): void; isDestroyed(): boolean }
@@ -57,6 +57,8 @@ export class ChromeProfilesHost {
   readonly nonces = new NonceStore()
   private server?: net.Server
   private asks = new Map<string, { page: PageLike; resolve: (r: { code: string } | null) => void }>()
+  /** computerId(), read once (undefined: not yet) */
+  private computer: string | null | undefined
   private readonly env: ChromeEnv
   readonly socket: string | null
   /** the helper finds the socket by itself (the app's default folder); else the start script names it */
@@ -112,7 +114,7 @@ export class ChromeProfilesHost {
       nonces: this.nonces,
       ids: () => chromeExtensionIds(this.d.dev),
       team: () => { const t = this.d.team(); return t ? { origin: t.origin, name: t.name } : null },
-      askCode: (challenge) => this.ask(challenge),
+      askCode: (challenge, profile) => this.ask(challenge, profile),
       linked: (l) => { const t = this.d.team(); if (t && !t.page.isDestroyed()) t.page.send('bridge:chrome-linked', l) },
       ...(this.d.engine ? { engine: this.d.engine } : {}),
     }, (state, err) => {
@@ -159,7 +161,39 @@ export class ChromeProfilesHost {
   }
 
   list(): DesktopBrowserProfile[] {
-    return listProfiles(this.env, chromeExtensionIds(this.d.dev)).map(({ id: _id, ...p }) => p)
+    const computer = this.computerId()
+    return listProfiles(this.env, chromeExtensionIds(this.d.dev)).map(({ id: _id, ...p }) => ({ ...p, ...(computer ? { key: appProfileKey(computer, p.browser, p.dir) } : {}) }))
+  }
+
+  /** The key of the profile that holds the extension's one-time mark (common/chrome-profiles.ts findMark), or null */
+  async find(mark: unknown): Promise<string | null> {
+    const computer = this.computerId()
+    if (!computer || typeof mark !== 'string') return null
+    const p = await findMark(this.env, chromeExtensionIds(this.d.dev), mark)
+    return p ? appProfileKey(computer, p.browser, p.dir) : null
+  }
+
+  /** This computer's id for its browser profiles (32 random hex, kept in the app's folder; docs/decisions/
+   * 20261130-browser-qa-run2.md): a link the app makes knows which profile of which computer it is. null: it cannot be
+   * kept (a read-only folder), and links are matched as before. On Windows it is kept in the local (not roaming) app
+   * data: a roaming profile copies the app's folder to every computer the person signs in to, and two computers must
+   * never share one id (review). */
+  computerId(): string | null {
+    if (this.computer !== undefined) return this.computer
+    const local = this.env.platform === 'win32' && this.env.env.LOCALAPPDATA ? path.join(this.env.env.LOCALAPPDATA, this.d.dataDirName) : this.d.userData
+    const file = path.join(local, 'chrome', 'computer-id')
+    try {
+      const v = fs.readFileSync(file, 'utf8').trim()
+      if (/^[0-9a-f]{32}$/.test(v)) return (this.computer = v)
+    } catch { /* not made yet */ }
+    try {
+      const v = crypto.randomBytes(16).toString('hex')
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(file, v + '\n', { mode: 0o600 })
+      return (this.computer = v)
+    } catch {
+      return (this.computer = null)
+    }
   }
 
   /** open a profile: the store page without the extension, the pair page with a fresh nonce with it */
@@ -183,7 +217,7 @@ export class ChromeProfilesHost {
       // the team on screen now: the code must come from it (no team: the pair page says to open one)
       const team = this.d.team()
       if (!team) return 'failed'
-      nonce = this.nonces.mint({ browser, dir: found.dir, label: chromeProfileLabel(found.name, bl), ...(found.email ? { email: found.email } : {}), browserLabel: bl, teamOrigin: team.origin })
+      nonce = this.nonces.mint({ browser, dir: found.dir, label: chromeProfileLabel(found.name, bl, found.email), ...(found.email ? { email: found.email } : {}), browserLabel: bl, teamOrigin: team.origin })
       // the nonce goes only into this argument list (the browser's second process shows it in `ps` while it runs)
       url = pairPageUrl(found.id, nonce)
     } else url = chromeStoreUrl(browser)
@@ -193,7 +227,7 @@ export class ChromeProfilesHost {
   }
 
   /** ask the team page on screen for a code (bridge:chrome-pair-request → bridge:chrome-pair-answer) */
-  private ask(challenge: string): Promise<{ code: string } | null> {
+  private ask(challenge: string, profile?: { browser: string; dir: string }): Promise<{ code: string } | null> {
     const t = this.d.team()
     if (!t || t.page.isDestroyed()) return Promise.resolve(null)
     const id = crypto.randomUUID()
@@ -201,7 +235,9 @@ export class ChromeProfilesHost {
       const timer = setTimeout(() => { this.asks.delete(id); resolve(null) }, this.d.askMs ?? ASK_MS)
       timer.unref?.()
       this.asks.set(id, { page: t.page, resolve: (r) => { clearTimeout(timer); this.asks.delete(id); resolve(r) } })
-      t.page.send('bridge:chrome-pair-request', { id, challenge })
+      // the profile this code is for, as the link will keep it (the page passes it on with its pair request)
+      const computer = profile && BROWSERS.includes(profile.browser as never) ? this.computerId() : null
+      t.page.send('bridge:chrome-pair-request', { id, challenge, ...(computer && profile ? { appProfile: appProfileKey(computer, profile.browser as DesktopBrowserProfile['browser'], profile.dir) } : {}) })
     })
   }
 

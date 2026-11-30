@@ -45,10 +45,10 @@ export class ChromeLinks implements WindowTransport {
   mayOpen(ip: string): boolean { return (this.waiting.get(ip) ?? 0) < PREAUTH_PER_IP }
   private windowListeners: ((userId: string, windowId: string, state: 'open' | 'closed') => void)[] = []
   private frameListeners: FrameListener[] = []
-  private stopListeners: ((userId: string, runId: string) => void)[] = []
+  private stopListeners: ((userId: string, runId: string, closed: boolean) => void)[] = []
 
   /** the person stopped a run in their browser: an MCP app's (remote-mcp/browser.ts) or a chat's (chat/runtime.ts) */
-  onRunStopped(l: (userId: string, runId: string) => void) { this.stopListeners.push(l) }
+  onRunStopped(l: (userId: string, runId: string, closed: boolean) => void) { this.stopListeners.push(l) }
 
   constructor(private ctx: AppContext, private unlinkHook: (userId: string, linkId: string) => void = () => {}) {}
 
@@ -250,7 +250,7 @@ export class ChromeLinks implements WindowTransport {
         }
         case 'run.stopped': {
           if (!this.stillLinked(me)) return
-          for (const l of this.stopListeners) try { l(me.userId, parsed.runId) } catch (e) { this.ctx.log.warn('chrome run stop listener failed', { err: e }) }
+          for (const l of this.stopListeners) try { l(me.userId, parsed.runId, parsed.closed === true) } catch (e) { this.ctx.log.warn('chrome run stop listener failed', { err: e }) }
           return
         }
         case 'unlink': {

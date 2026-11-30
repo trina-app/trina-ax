@@ -167,10 +167,16 @@ func cmdUpdate(e *env, args []string) (int, error) {
 	}
 	start := e.now()
 	res := &UpdateResult{From: currentVersion(e.base), Result: "error"}
+	// record: the base is an install's, so its root/ takes this run's record (updatelast.go)
+	record := false
 	finish := func(code int, err error) (int, error) {
 		res.DurationMs = e.now().Sub(start).Milliseconds()
 		if err != nil && res.Detail == "" {
 			res.Detail = err.Error()
+		}
+		if record {
+			// every run, skipped or not, leaves when it ended and why (the app's update status shows it)
+			noteLast(e, lastOf(res, e.now(), *scheduled, *onlyRoot))
 		}
 		if *asJSON {
 			printJSON(e.stdout, res)
@@ -193,6 +199,7 @@ func cmdUpdate(e *env, args []string) (int, error) {
 	if err != nil {
 		return finish(1, err)
 	}
+	record = true
 	if *maxWait < 0 {
 		// a hosted server's control plane gives the whole update command 1800 s (shared/src/cloud-protocol
 		// tenant-commands.ts), so its wait stays the old 600 s; a self-installed server waits up to 30 minutes
@@ -313,7 +320,7 @@ func (u *updater) gate(onlyRoot bool) (bool, error) {
 	root := rootVersion(u.e)
 	why := notNewer(feed.Version, u.res.From, root)
 	if why == "" && onlyRoot && !rootJob(feed, root, u.res.From) && !heldHere(u.e, feed.Version) {
-		why = "release " + feed.Version + " does not change root files"
+		why = "release " + feed.Version + " does not change root files, so it is left to the app's own hourly check (when its automatic updates are on; update window " + s.String() + ")"
 	}
 	if why == "" && feed.Version == u.res.From && root == feed.Version {
 		why = "already at " + feed.Version
@@ -501,7 +508,7 @@ func (u *updater) run(version, bundleFile string, onlyRoot bool) error {
 			}
 		}
 		if onlyRoot && !needsRoot {
-			return skip("release " + feed.Version + " does not change root files")
+			return skip("release " + feed.Version + " does not change root files, so it is left to the app's own hourly check (when its automatic updates are on)")
 		}
 		if feed.Version == u.res.From && rootVersion(u.e) == feed.Version {
 			u.retireNow()

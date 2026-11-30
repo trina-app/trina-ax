@@ -496,7 +496,7 @@ function callsIn(questions: string): (WaitingCall & { answer: unknown })[] {
 }
 
 /** The card a call raises again (`now`) is the card the person answered (`answered`): the same kind, rows and choices,
- * and its words the same, or the answered card's with a reason paragraph fewer (a reason that no longer holds; a new
+ * and its words the same (a browser site card's reason excepted: it only words its fields), or the answered card's with a reason paragraph fewer (a reason that no longer holds; a new
  * reason is a different card). A card that reads differently now, because something changed, is asked again. The Always
  * allow choice, the time limit and the changed line (CHANGED_MARK) are not compared: they depend on the moment. */
 export function sameCard(answered: TurnRequest, now: TurnRequest): boolean {
@@ -515,6 +515,10 @@ export function sameCard(answered: TurnRequest, now: TurnRequest): boolean {
       else delete x.batch
     }
     if (x.share && typeof x.share === 'object') { const { why: _w, ...share } = x.share as Record<string, unknown>; x.share = share }
+    // a browser site card's reason is its other fields (the address, the site, the profile) in words, in the language of
+    // the moment: the same card after the person changed the app's language is still the same card (QA run 3, F1: an
+    // Always pressed after a switch to Korean was asked again on a second card and never kept)
+    if (x.kind === 'browser_site') delete x.reason
     const question = typeof x.question === 'string' ? x.question : null
     delete x.question
     return { rest: stable(x), paras: question === null ? null : paragraphs(question) }

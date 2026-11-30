@@ -110,8 +110,9 @@ export interface PairServerDeps {
   ids: () => string[]
   /** the team page on screen, signed in: its team address and name; null when there is none */
   team: () => { origin: string; name: string } | null
-  /** ask that page for a code bound to the challenge (POST /api/chrome/pair as itself); null: it said no */
-  askCode: (challenge: string) => Promise<{ code: string } | null>
+  /** ask that page for a code bound to the challenge (POST /api/chrome/pair as itself); null: it said no. `profile`: the
+   * profile the app opened (its browser and folder): the page names it with the code, and the link keeps it */
+  askCode: (challenge: string, profile: { browser: string; dir: string }) => Promise<{ code: string } | null>
   /** a profile linked: the page's notice with Undo */
   linked: (l: { linkId: string; label: string; browser: string }) => void
   /** the side panel's local engines (main/local-engines.ts): an `engine.*` first line from an allowed extension origin;
@@ -143,7 +144,7 @@ export async function handlePairMessage(d: PairServerDeps, msg: unknown): Promis
   // the team on screen now must be the one the profile was opened for (a team switch in between: Connect again)
   if (!team || team.origin !== b.teamOrigin) { d.nonces.drop(r.data.nonce); return refuse('no_team') }
   let got: { code: string } | null = null
-  try { got = await d.askCode(r.data.challenge) } catch { got = null }
+  try { got = await d.askCode(r.data.challenge, { browser: b.browser, dir: b.dir }) } catch { got = null }
   if (!got || !/^[A-Za-z0-9_-]{43}$/.test(got.code)) { d.nonces.drop(r.data.nonce); return refuse('refused') }
   return { type: 'code', origin: team.origin, code: got.code, team: team.name.slice(0, 200), label: b.label, ...(b.email ? { email: b.email } : {}), browser: b.browserLabel }
 }

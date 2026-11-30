@@ -1,0 +1,5 @@
+Go to {website}, {task}
+
+Rules: use only the browser tools you were given. Do not sign in, buy anything, or submit forms with personal data; if a step needs an account, stop there. When you are done, reply with two lines:
+FINAL ANSWER: <the answer or what the final page shows>
+FINAL URL: <the address of the last page>

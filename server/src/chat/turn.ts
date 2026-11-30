@@ -293,6 +293,12 @@ const ENGINE_TEXT_STEP_KIND = (tool: string): Step['kind'] =>
   : tool === 'ask_user' ? 'ask_user'
   : 'tool'
 
+/** A turn sent from a phone or tablet: the phone app, or a web window whose device is one (realtime/device.ts; its
+ * width never decides). The person's linked browser profiles are not used there (docs/decisions/20261130-browser-qa-run2.md). */
+export function phoneTurn(clientKind: string | null | undefined, mobileWindow: () => boolean): boolean {
+  return clientKind === 'mobile' || (clientKind === 'web' && mobileWindow())
+}
+
 /** Tool rounds of one answer: the team limit, at most GUEST_ANSWER_STEP_LIMIT for a guest and
  * UNATTENDED_ANSWER_STEP_LIMIT for a run nobody watches (docs/decisions/20261118-limits-caps.md). */
 export function answerStepCap(team: number, o: { guest: boolean; unattended: boolean }): number {
@@ -364,7 +370,12 @@ export const CONTINUE_NOTE_START = '[The connect card is finished'
  * (owner decision 2026-11-12, docs/INTEGRATIONS.md "Connecting from a chat"). The service names are what the card
  * showed (connect-service.ts refuses hidden characters); the tool names are the turn's own. The message puts the turn
  * context (with "Connected services" as it is now, tags neutralized as for any resumed turn: buildTurnContext) before it. */
-export function continueAfterConnect(names: string[], added: string[], saved: ReadonlySet<string> = new Set()): string {
+export function continueAfterConnect(names: string[], added: string[], saved: ReadonlySet<string> = new Set(), setAside = false): string {
+  // words written after the card were taken out of the answer (TurnExec.setAsideStale): what in them the person still
+  // needs is written again, else "do not repeat" (a two-part request: "connect Linear and summarise this file")
+  const earlier = setAside
+    ? 'What you wrote after the card connected was not shown to the person: anything in it they still need (an answer to another part of their request), write again in this answer, without mentioning an earlier try or failure.'
+    : 'Do not repeat what you already wrote.'
   const q = (n: string) => `"${neutralizeTags(n).replace(/[\r\n]+/g, ' ').slice(0, 120)}"`
   // a key saved whose quick check could not tell (connect-service.ts unconfirmedResult): never "connected" here, the AI
   // confirms it first with a real call (docs/decisions/20261129-connector-honest-status.md)
@@ -373,7 +384,7 @@ export function continueAfterConnect(names: string[], added: string[], saved: Re
   if (!names.length) {
     return `${CONTINUE_NOTE_START}: the key of ${unsure.map(q).join(', ')} is saved but not confirmed yet, and its calls are reached as "Connected services" in the turn context above says (api_request). ` +
       'First confirm it with one harmless read call (a who-am-I, profile or small list endpoint; if you know none, say it is not checked yet instead of guessing), say in one sentence what it showed, then go on with the person\'s request from before the card, in this same answer. ' +
-      'Never say it does not work unless that call is refused with 401 or 403. Do not ask the person to send the question again and do not repeat what you already wrote.]'
+      `Never say it does not work unless that call is refused with 401 or 403. Do not ask the person to send the question again. ${earlier}]`
   }
   const quoted = names.map(q).join(', ')
   const tools = added.length
@@ -381,8 +392,9 @@ export function continueAfterConnect(names: string[], added: string[], saved: Re
     : 'its tools are reached as "Connected services" in the turn context above says (find_tools and call_tool, or api_request)'
   return `${CONTINUE_NOTE_START}: ${quoted} ${names.length === 1 ? 'is' : 'are'} connected now, and ${tools}. ` +
     'Go on with the person\'s request from before the card, in this same answer: use the new tools now where the request needs them. ' +
+
     (unsure.length ? `The key of ${unsure.map(q).join(', ')} is saved but not confirmed yet: confirm it first with one harmless read call. ` : '') +
-    'Do not ask the person to send the question again and do not repeat what you already wrote.]'
+    `Do not ask the person to send the question again. ${earlier}]`
 }
 
 /** How the engine launcher's orderly stop (mycel-launcher ending.go) ended or refused a launch: an update after which
@@ -512,6 +524,9 @@ export class TurnExec {
   /** the person's linked browser profiles (docs/decisions/20261128-trina-in-chrome.md): every one, online or not, as the
    * AI is told about them; the AI names one per call (`profile`). In the desktop app also its own browser (`app: true`) */
   chromeProfiles: ChromeProfile[] = []
+  /** the turn was sent from a phone or tablet (the phone app, or a web window whose device is one) by a person who
+   * linked browser profiles on a computer: they are not used here, and the AI says that is why (QA run 3, A-76) */
+  onPhone = false
   /** the profile this run used last (a call without `profile` goes there) */
   chromeCurrent: string | null = null
   /** the turn was sent from this linked profile's side panel (chrome/panel.ts): its calls there work on the person's own
@@ -746,6 +761,12 @@ export class TurnExec {
   private connectedSince: string[] = []
   /** of those, the ones whose key was saved but not confirmed yet (connect-service.ts unconfirmedResult) */
   private savedSince = new Set<string>()
+  /** where the answer was (its text, its steps) when this Claude attempt's first card connected ('step'): what the AI
+   * writes after that, before the attempt ends, was written without the new tools (QA 2026-11-29: "I couldn't load the
+   * list in this answer" above the list the continuation then read) */
+  private connectAt: { text: number; steps: number } | null = null
+  /** that stretch, taken out of the answer while a continuation writes the answer; put back if it writes nothing */
+  private staleText: { at: number; text: string; interim: number } | null = null
   /** what this Claude attempt was started with (the init check, docs/DECISIONS.md "Sub-agents") */
   private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string> } = { webSearch: true, subagents: false }
   /** the folder of the chat's project (loose files saved there get no placement note), null: none */
@@ -1052,8 +1073,12 @@ export class TurnExec {
       // the panel's socket is reconnecting
       && (spec.clientKind === 'schedule' || !!spec.panelLink || (!!spec.windowId && (spec.clientKind === 'web' || spec.clientKind === 'desktop')
         // a live window of the person's own (an app's or a script's token posting a message has none): security review
-        && rt.hub.isWindowOpen(spec.userId, spec.windowId)))
+        && rt.hub.isWindowOpen(spec.userId, spec.windowId)
+        // ...on a computer: a web chat from a phone's or tablet's browser never drives the person's Chrome (its device
+        // type, realtime/device.ts; never the window's width: QA run 2, A-76)
+        && !rt.hub.isMobileWindow(spec.userId, spec.windowId)))
     const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
+    this.onPhone = !chromeWanted && !this.restricted && !isGuestUser(rt.db, spec.userId) && phoneTurn(spec.clientKind, () => !!spec.windowId && rt.hub.isMobileWindow(spec.userId, spec.windowId!))
     const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
     const up = new Set(online.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
@@ -1430,6 +1455,8 @@ export class TurnExec {
       memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
+      // ...from a phone or tablet while browser profiles are linked on a computer: the real reason (prompt.ts phoneBrowserRule)
+      ...(this.onPhone && !this.browser ? { browserOnPhone: linksOf(rt.db, spec.userId).map((l) => (this.shared ? sharedChatLabel(l.label) : l.label)) } : {}),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)
       history: fresh ? prep(userMsg.parent_id).h : null, connected: toolSet.prompt.join('\n\n') || null, subagents, skillList,
       // the summary of what the window leaves out, as this person sees the chat (chat/history-summary.ts)
@@ -1764,167 +1791,176 @@ export class TurnExec {
         turnTools = [...Object.keys(FILE_TOOLS), ...extraTools]
         childTools = turnTools.filter((t) => !PARENT_ONLY_TOOLS.has(t))
       }
-      for (let attempt = 0; attempt < 4 && !this.stopReason; attempt++) {
-        // a retry that starts a fresh session answers the person's message again, never the note; a service connected
-        // in the attempt it replaces is offered to it from the start
-        if (!resume) {
-          continueNote = null
-          if (this.connectedSince.length) { this.refreshTools(); toolsNow() }
-        }
-        // a third card in one answer: its tools come with the next message (connect-service.ts CONNECTED_NEXT)
-        this.continueMode = continuations < CONTINUE_MAX ? 'step' : null
-        const parser = new ClaudeStreamParser()
-        const errors: EngineEvent[] = []
-        this.attemptHadOutput = false
-        this.attemptCalledTool = false
-        this.proxyRefused = false
-        // the attempt that answers says whether it reached the tool-call limit (not one that was switched or retried)
-        this.limitReason = null
-        // where this attempt's text starts: a refused attempt's text is discarded from here (below)
-        this.flushText()
-        const textStart = this.content.length
-        // the engine's credential for the model proxy: this turn and person only, revoked when the turn ends; a retry
-        // gets a new one and the previous attempt's (its engine has exited) stops working at once
-        if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
-        let proxyToken: string | undefined
-        let tokenKind: 'oauth' | 'api-key' = 'oauth'
-        if (managed) {
-          const c = this.pickCredential('claude-code', exclude)
-          if (!c) break
-          tokenKind = c.kind === 'anthropic-api-key' ? 'api-key' : 'oauth'
-          // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
-          // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
-          if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
-          proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
-        } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
-        this.lockdown = { webSearch, subagents, team: new Set(turnTools) }
-        // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
-        // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
-        this.files.subagents ||= subagents
-        // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
-        // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
-        this.files.engineSession(sid, resume)
-        const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
-        this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
-        // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
-        // the first launch only, later launches of this turn resume what it already counted
-        if (!this.files.carriedKnown) {
-          this.files.carriedKnown = true
-          const carried = resumedStash ? sessionPictures(resumedStash) : { count: 0, bytes: 0 }
-          this.files.carriedImages = carried.count
-          this.files.carriedBytes = carried.bytes
-        }
-        this.launchModel = model ?? null
-        const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
-          turnId: spec.turnId, chatDir, token, systemPrompt: continuePrompt(!resume, sid), message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
-          stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
-          // a pick of work files from names (not the folder plan, which reads files): low effort, quick; else the depth
-          // the person chose (보통 and nothing chosen: no flag)
-          ...(this.fileRank && !('kind' in this.fileRank.material) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
-          ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
-        }, claude)
-        const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })
-        this.closeThinking()
-        if (exit?.session?.b64) this.stashSession(sid, exit.session.b64)
-        if (this.stopReason) break
-        if (this.stoppedAtLimit(exit) || this.refusedForFirewall(exit)) break
-        if (managed && this.switchCredential('claude-code', exclude)) {
-          // another account: never continue its session (signed thinking blocks, caches): fresh, with the history
-          resume = false; sid = crypto.randomUUID()
-          attempt--
-          continue
-        }
-        if (this.proxyError) { this.error = this.proxyError; break }
-        const noConversation = /No conversation found/i.test(stderr + JSON.stringify(parser.result ?? ''))
-        if (resume && noConversation && !retried.has('resume')) { // stash unusable -> fresh session from the DB history
-          retried.add('resume'); resume = false; sid = crypto.randomUUID(); continue
-        }
-        if (parser.refused && !retried.has('refused')) { // the safety classifier declined a normal request -> other model, once
-          retried.add('refused')
-          const next = rt.fallbackModel(model)
-          this.addStep({ kind: 'tool', tool: 'refusal', label: tr('refusedRetry', spec.locale, { model: next }), status: 'ok' })
-          rt.hub.publish(spec.userId, { type: 'notice', data: { level: 'info', code: 'engine_refused_retry', message: tr('refusedRetry', spec.locale, { model: next }) } })
-          // the retry answers again from the start: only its answer stays, not the declined partial one (B-W5-2)
-          this.discardTextFrom(textStart)
-          this.lastInterim = ''; this.interimDropped = 0
-          model = next
-          // the declined attempt may have left a half turn in the session: continue on a fresh session with history
-          resume = false; sid = crypto.randomUUID()
-          continue
-        }
-        const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
-        const crashed = !err && (exit?.ev === 'error' || (exit?.code && !parser.result))
-        if (crashed || err) rt.log.warn('engine attempt failed', { turn: this.id, engine: 'claude-code', exit, code: err?.code ?? 'crash', stderr: stderr.slice(-2000) })
-        // the engine says the account was refused but the proxy saw no refusal it knows (QA TC-4835): this account is
-        // skipped for the rest of the turn and the next one answers; its state stays (only the proxy's reading marks it)
-        if (this.proxyRefused && (err || crashed)) { this.error = engineError('lockdown', spec.locale); break }
-        // the conversation no longer fits (Claude Code could not compact it, or one result was too big): this answer
-        // goes on in a fresh session, the text so far stays on screen (limits audit 2 #13)
-        if (err?.code === 'context' && recoveries < CONTEXT_RECOVER_MAX && !this.budgetHit) {
-          const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
-          // a call and an answer after it: at least two rounds left, else the answer pauses at the round limit as at
-          // any other one ("continue" goes on, from a fresh session: this one does not fit)
-          if (turnsLeft - used < 2) { this.dropSession(); this.limitReason = 'tool_limit'; break }
-          recoveries++
-          turnsLeft -= used
+      // a throw from an attempt still ends the continuation's bookkeeping, and the words set aside come back (never a
+      // blank answer)
+      try {
+        for (let attempt = 0; attempt < 4 && !this.stopReason; attempt++) {
+          // a retry that starts a fresh session answers the person's message again, never the note; a service connected
+          // in the attempt it replaces is offered to it from the start
+          if (!resume) {
+            continueNote = null
+            if (this.connectedSince.length) { this.refreshTools(); toolsNow() }
+          }
+          // a third card in one answer: its tools come with the next message (connect-service.ts CONNECTED_NEXT)
+          this.continueMode = continuations < CONTINUE_MAX ? 'step' : null
+          this.connectAt = null
+          const parser = new ClaudeStreamParser()
+          const errors: EngineEvent[] = []
+          this.attemptHadOutput = false
+          this.attemptCalledTool = false
+          this.proxyRefused = false
+          // the attempt that answers says whether it reached the tool-call limit (not one that was switched or retried)
+          this.limitReason = null
+          // where this attempt's text starts: a refused attempt's text is discarded from here (below)
           this.flushText()
-          this.addStep({ kind: 'tool', tool: 'context', label: tr('contextRecover', spec.locale), status: 'ok' })
-          rt.log.info('conversation too long: the answer goes on in a fresh session', { turn: this.id, recoveries, resumed: resume })
-          // the fresh session gets the summary of the older part (history-summary.ts): a resumed session had none
-          // made before it started
-          await waitForSummary()
+          const textStart = this.content.length
+          // the engine's credential for the model proxy: this turn and person only, revoked when the turn ends; a retry
+          // gets a new one and the previous attempt's (its engine has exited) stops working at once
+          if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
+          let proxyToken: string | undefined
+          let tokenKind: 'oauth' | 'api-key' = 'oauth'
+          if (managed) {
+            const c = this.pickCredential('claude-code', exclude)
+            if (!c) break
+            tokenKind = c.kind === 'anthropic-api-key' ? 'api-key' : 'oauth'
+            // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
+            // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
+            if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
+            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
+          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
+          this.lockdown = { webSearch, subagents, team: new Set(turnTools) }
+          // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
+          // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
+          this.files.subagents ||= subagents
+          // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
+          // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
+          this.files.engineSession(sid, resume)
+          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
+          this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
+          // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
+          // the first launch only, later launches of this turn resume what it already counted
+          if (!this.files.carriedKnown) {
+            this.files.carriedKnown = true
+            const carried = resumedStash ? sessionPictures(resumedStash) : { count: 0, bytes: 0 }
+            this.files.carriedImages = carried.count
+            this.files.carriedBytes = carried.bytes
+          }
+          this.launchModel = model ?? null
+          const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
+            turnId: spec.turnId, chatDir, token, systemPrompt: continuePrompt(!resume, sid), message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
+            stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
+            // a pick of work files from names (not the folder plan, which reads files): low effort, quick; else the depth
+            // the person chose (보통 and nothing chosen: no flag)
+            ...(this.fileRank && !('kind' in this.fileRank.material) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
+            ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
+          }, claude)
+          const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })
+          this.closeThinking()
+          if (exit?.session?.b64) this.stashSession(sid, exit.session.b64)
           if (this.stopReason) break
-          // what this answer read so far is not text the fresh session has: edits from those reads go on, a
-          // whole-file replace (write, make_file) asks for a new read (chat/carried-reads.ts)
-          this.files.answerTextGone()
-          if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
-          continueNote = null
-          resume = false; sid = crypto.randomUUID()
-          attempt--
-          continue
+          if (this.stoppedAtLimit(exit) || this.refusedForFirewall(exit)) break
+          if (managed && this.switchCredential('claude-code', exclude)) {
+            // another account: never continue its session (signed thinking blocks, caches): fresh, with the history
+            resume = false; sid = crypto.randomUUID()
+            attempt--
+            continue
+          }
+          if (this.proxyError) { this.error = this.proxyError; break }
+          const noConversation = /No conversation found/i.test(stderr + JSON.stringify(parser.result ?? ''))
+          if (resume && noConversation && !retried.has('resume')) { // stash unusable -> fresh session from the DB history
+            retried.add('resume'); resume = false; sid = crypto.randomUUID(); continue
+          }
+          if (parser.refused && !retried.has('refused')) { // the safety classifier declined a normal request -> other model, once
+            retried.add('refused')
+            const next = rt.fallbackModel(model)
+            this.addStep({ kind: 'tool', tool: 'refusal', label: tr('refusedRetry', spec.locale, { model: next }), status: 'ok' })
+            rt.hub.publish(spec.userId, { type: 'notice', data: { level: 'info', code: 'engine_refused_retry', message: tr('refusedRetry', spec.locale, { model: next }) } })
+            // the retry answers again from the start: only its answer stays, not the declined partial one (B-W5-2)
+            this.discardTextFrom(textStart)
+            this.lastInterim = ''; this.interimDropped = 0
+            model = next
+            // the declined attempt may have left a half turn in the session: continue on a fresh session with history
+            resume = false; sid = crypto.randomUUID()
+            continue
+          }
+          const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
+          const crashed = !err && (exit?.ev === 'error' || (exit?.code && !parser.result))
+          if (crashed || err) rt.log.warn('engine attempt failed', { turn: this.id, engine: 'claude-code', exit, code: err?.code ?? 'crash', stderr: stderr.slice(-2000) })
+          // the engine says the account was refused but the proxy saw no refusal it knows (QA TC-4835): this account is
+          // skipped for the rest of the turn and the next one answers; its state stays (only the proxy's reading marks it)
+          if (this.proxyRefused && (err || crashed)) { this.error = engineError('lockdown', spec.locale); break }
+          // the conversation no longer fits (Claude Code could not compact it, or one result was too big): this answer
+          // goes on in a fresh session, the text so far stays on screen (limits audit 2 #13)
+          if (err?.code === 'context' && recoveries < CONTEXT_RECOVER_MAX && !this.budgetHit) {
+            const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
+            // a call and an answer after it: at least two rounds left, else the answer pauses at the round limit as at
+            // any other one ("continue" goes on, from a fresh session: this one does not fit)
+            if (turnsLeft - used < 2) { this.dropSession(); this.limitReason = 'tool_limit'; break }
+            recoveries++
+            turnsLeft -= used
+            this.flushText()
+            this.addStep({ kind: 'tool', tool: 'context', label: tr('contextRecover', spec.locale), status: 'ok' })
+            rt.log.info('conversation too long: the answer goes on in a fresh session', { turn: this.id, recoveries, resumed: resume })
+            // the fresh session gets the summary of the older part (history-summary.ts): a resumed session had none
+            // made before it started
+            await waitForSummary()
+            if (this.stopReason) break
+            // what this answer read so far is not text the fresh session has: edits from those reads go on, a
+            // whole-file replace (write, make_file) asks for a new read (chat/carried-reads.ts)
+            this.files.answerTextGone()
+            if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
+            continueNote = null
+            resume = false; sid = crypto.randomUUID()
+            attempt--
+            continue
+          }
+          if (managed && err?.code === 'auth' && !this.proxyRefused && !this.attemptCalledTool && !this.attemptHadOutput && !this.credentialFailure && this.lastCredential) {
+            this.credentialFailure = { id: this.lastCredential, reason: 'invalid', retryAt: null }
+            if (this.switchCredential('claude-code', exclude)) { resume = false; sid = crypto.randomUUID(); attempt--; continue }
+            this.credentialFailure = null
+          }
+          if ((crashed || err?.code === 'crash') && this.engineStartFailed(stderr)) break
+          if ((crashed || err?.code === 'crash') && !this.attemptHadOutput && !retried.has('crash')) { retried.add('crash'); continue }
+          if (err) this.error = err.code === 'crash' ? this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`) : engineErrorOf(err, spec.locale)
+          else if (crashed) this.error = this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`)
+          else if (parser.refused) this.error = engineError('refused', spec.locale)
+          // still too long after the fresh starts: that session is not kept, so the person's next message ("continue")
+          // starts fresh from the chat's history instead of resuming a session that cannot fit
+          if (err?.code === 'context') this.dropSession()
+          // the engine's whole text when none streamed; not when the hold dropped status lines (they are in it)
+          if (!this.writtenText && !this.error && parser.text && !this.narration.dropped && !this.interimDropped) this.appendText(parser.text)
+          // a service connected on this answer's card: the same answer goes on in this session with the new tools
+          // (the AI was told so only while continueMode was 'step': continuations < CONTINUE_MAX)
+          if (!err && !crashed && !parser.refused && !this.error && this.connectedSince.length && continuations < CONTINUE_MAX && !this.limitReason && !this.stopReason && !this.budgetHit) {
+            const names = [...new Set(this.connectedSince)]
+            const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
+            // a call and an answer after it: at least two rounds left, else the answer pauses at the limit as at any
+            // other one (the person's "continue" goes on, continuationBlock)
+            // built again even when no tool name is new: a connection reached through find_tools / call_tool or
+            // api_request is in the set's index and its "Connected services" section. Too few rounds left, no session
+            // to go on with or a set that could not be built: the answer pauses as at the round limit ("continue" goes
+            // on with the new tools), never a silent end after the AI was told it goes on
+            const added = turnsLeft - used >= 2 && exit?.session?.b64 ? this.refreshTools() : null
+            if (!added) { this.connectedSince = []; if (!this.stopReason && !this.budgetHit) this.limitReason = 'tool_limit'; break }
+            continuations++
+            turnsLeft -= used
+            const setAside = this.setAsideStale()
+            toolsNow()
+            continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added, this.savedSince, setAside)}`
+            resume = true
+            rt.log.info('answer goes on after a connect', { turn: this.id, tools: added.length, continuations })
+            if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
+            attempt--
+            continue
+          }
+          break
         }
-        if (managed && err?.code === 'auth' && !this.proxyRefused && !this.attemptCalledTool && !this.attemptHadOutput && !this.credentialFailure && this.lastCredential) {
-          this.credentialFailure = { id: this.lastCredential, reason: 'invalid', retryAt: null }
-          if (this.switchCredential('claude-code', exclude)) { resume = false; sid = crypto.randomUUID(); attempt--; continue }
-          this.credentialFailure = null
-        }
-        if ((crashed || err?.code === 'crash') && this.engineStartFailed(stderr)) break
-        if ((crashed || err?.code === 'crash') && !this.attemptHadOutput && !retried.has('crash')) { retried.add('crash'); continue }
-        if (err) this.error = err.code === 'crash' ? this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`) : engineErrorOf(err, spec.locale)
-        else if (crashed) this.error = this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`)
-        else if (parser.refused) this.error = engineError('refused', spec.locale)
-        // still too long after the fresh starts: that session is not kept, so the person's next message ("continue")
-        // starts fresh from the chat's history instead of resuming a session that cannot fit
-        if (err?.code === 'context') this.dropSession()
-        // the engine's whole text when none streamed; not when the hold dropped status lines (they are in it)
-        if (!this.writtenText && !this.error && parser.text && !this.narration.dropped && !this.interimDropped) this.appendText(parser.text)
-        // a service connected on this answer's card: the same answer goes on in this session with the new tools
-        // (the AI was told so only while continueMode was 'step': continuations < CONTINUE_MAX)
-        if (!err && !crashed && !parser.refused && !this.error && this.connectedSince.length && continuations < CONTINUE_MAX && !this.limitReason && !this.stopReason && !this.budgetHit) {
-          const names = [...new Set(this.connectedSince)]
-          const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
-          // a call and an answer after it: at least two rounds left, else the answer pauses at the limit as at any
-          // other one (the person's "continue" goes on, continuationBlock)
-          // built again even when no tool name is new: a connection reached through find_tools / call_tool or
-          // api_request is in the set's index and its "Connected services" section. Too few rounds left, no session
-          // to go on with or a set that could not be built: the answer pauses as at the round limit ("continue" goes
-          // on with the new tools), never a silent end after the AI was told it goes on
-          const added = turnsLeft - used >= 2 && exit?.session?.b64 ? this.refreshTools() : null
-          if (!added) { this.connectedSince = []; if (!this.stopReason && !this.budgetHit) this.limitReason = 'tool_limit'; break }
-          continuations++
-          turnsLeft -= used
-          toolsNow()
-          continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added, this.savedSince)}`
-          resume = true
-          rt.log.info('answer goes on after a connect', { turn: this.id, tools: added.length, continuations })
-          if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
-          attempt--
-          continue
-        }
-        break
+      } finally {
+        this.continueMode = null
+        this.connectedSince = []
+        this.connectAt = null
+        this.restoreStale()
       }
-      this.continueMode = null
-      this.connectedSince = []
     } else if (codex) {
       const model = chosenModel && rt.engines.get().codexModels.includes(chosenModel) ? chosenModel : undefined
       await this.runCodex(core, codex, { chatDir, token, systemPrompt: prompt(true), message, extraTools, model })
@@ -2259,6 +2295,7 @@ export class TurnExec {
    * connection: nothing is built here (refreshTools builds the person's tool set again, as at the start). */
   noteConnected(name: string, saved = false): 'step' | 'round' | null {
     if (this.continueMode) { this.connectedSince.push(name); if (saved) this.savedSince.add(name) }
+    if (this.continueMode === 'step') this.connectAt ??= { text: this.writtenText.length, steps: this.steps.length }
     return this.continueMode
   }
 
@@ -2274,6 +2311,41 @@ export class TurnExec {
     try { next = buildToolSet(this) } catch (e) { this.rt.log.warn('tool set refresh failed', { err: e, turn: this.id }); return null }
     Object.assign(set, next)
     return set.list().map((t) => t.name).filter((n) => !before.has(n))
+  }
+
+  /** Before a continuation after a connect: the words the AI wrote after the card connected (told to write none: the
+   * tools were not there yet) leave the answer, streamed and saved, and its interim pieces from then fold under the
+   * thinking label; the continuation writes the answer with the tools. Kept aside, not dropped: an answer whose
+   * continuation writes nothing gets them back (restoreStale), so it is never blank. */
+  private setAsideStale(): boolean {
+    const c = this.connectAt
+    this.connectAt = null
+    if (!c) return !!this.staleText
+    this.flushText()
+    const folded = this.steps.slice(c.steps)
+    for (const st of folded) if (st.interim) { delete st.interim; this.dirty = true; this.publishStep(st) }
+    // nor is such a piece the answer's fallback (endInterimFallback)
+    if (this.lastInterimStep && folded.some((st) => st.id === this.lastInterimStep)) { this.lastInterim = ''; this.lastInterimStep = '' }
+    // an earlier continuation that wrote words of its own before this card: its own stretch stays out for good
+    if (this.staleText && this.content.slice(this.staleText.at, c.text).trim()) this.staleText = null
+    const from = this.staleText?.at ?? c.text
+    const after = this.content.slice(c.text)
+    if (!after.trim()) return !!this.staleText
+    this.staleText = { at: from, text: (this.staleText?.text ?? '') + this.content.slice(from), interim: this.interimDropped }
+    this.discardTextFrom(from)
+    return true
+  }
+  /** The end of a Claude answer: the stretch set aside comes back only when nothing was written after it, not even a
+   * piece that became an interim step (where the narration rule is on, ko/ja/zh: "목록 불러올게요" before a call;
+   * endInterimFallback answers with it then). */
+  private restoreStale() {
+    const s = this.staleText
+    this.staleText = null
+    if (!s) return
+    this.flushText()
+    if (this.content.slice(s.at).trim() || this.interimDropped > s.interim) return
+    this.discardTextFrom(s.at)
+    this.emitText(s.text)
   }
 
   /** the API engine's hook before each round: a service connected meanwhile is offered from this round on */
@@ -2822,9 +2894,11 @@ export class TurnExec {
     catch (err) { this.rt.log.warn('remembering search results failed', { err, turn: this.id }) }
   }
 
-  /** The oldest still-running step of a tool that no handler has patched yet. */
+  /** The main AI's oldest still-running step of a tool that no handler has patched yet. Never a sub-agent's step
+   * (parentId): handlers patch only the main AI's calls (chat/subagents.ts PARENT_ONLY_TOOLS), and a sub-agent's room
+   * read still running next to the main AI's must not take its label (as the queued path at tool_start skips them). */
   private runningStep(tool: string): Step | undefined {
-    return this.steps.find((s) => s.tool === tool && s.status === 'running' && !this.patched.has(s.id))
+    return this.steps.find((s) => s.tool === tool && s.status === 'running' && !s.parentId && !this.patched.has(s.id))
   }
 
   /**
@@ -4991,7 +5065,7 @@ export class TurnExec {
    * with the people who may read them. A no (or no answer, a check that fails) sends nothing: the call's step says why
    * in one plain line, and the AI is told to say the same. The send card comes after this, as in a private chat.
    */
-  async confirmSharedAttach(paths: readonly string[], step: string): Promise<string | null> {
+  async confirmSharedAttach(paths: readonly string[], step: string | null): Promise<string | null> {
     if (!this.shared || !paths.length) return null
     let sources: ReadSource[]
     try { const rules = this.rt.files.rules(); sources = paths.map((p) => sourceOf(this.rt.db, rules, p)) }
@@ -4999,7 +5073,7 @@ export class TurnExec {
     const no = sources.length ? await this.sharedReadRefusal('read', { file_path: paths[0] }, { step: false, sources }) : 'failed'
     if (!no) return null
     const said = tr('sharedAttachSkipped', this.spec.locale)
-    this.patchToolStep(step, () => ({ label: said, sv: undefined, detail: undefined } as Partial<StoredStep>))
+    if (step !== null) this.patchToolStep(step, () => ({ label: said, sv: undefined, detail: undefined } as Partial<StoredStep>))
     return this.sharedReadText(`Nothing was sent: the team file${paths.length === 1 ? '' : 's'} named in this call ${paths.length === 1 ? 'was' : 'were'} not attached.`, no)
       + ` Tell the user in their language, in these words or close to them: "${said}"`
   }

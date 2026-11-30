@@ -491,7 +491,10 @@ export const ConnectServiceInput = z.strictObject({
   kind: z.enum(['mcp', 'http']).optional().describe('mcp: an MCP server; http: a plain HTTP API with a key (then auth is needed too). Leave out with an MCP address: the app asks that address before the card'),
   url: z.string().max(2000).optional().describe('The service\'s own https address for connecting AI tools or apps, as its docs name it: the MCP address, or the API base with kind http. Required for a service, except Gmail, Google Calendar, Google Docs and Google Sheets (built in: the name alone)'),
   auth: z.enum(['none', 'bearer', 'header', 'oauth']).optional().describe('How it signs in: oauth = the person signs in at the service (MCP only); bearer = an API key sent as "Authorization: Bearer"; header = an API key in the header authHeader names; none. Leave out for an MCP address: the app asks the service whether it takes a key or a sign-in'),
-  keyPage: z.string().max(2000).optional().describe('When the card will ask for a key: the one https page on the service\'s own site where the person makes or copies it, found in pages you read (its help or docs). The card links it. Leave out when you did not find it'),
+  replaceKey: z.literal(true).optional().describe('With connection (or the address of one): the person asked to change, replace or rotate its key, or to sign in again (another account, more access), while it works. The card takes the new key and checks it before it replaces the old one'),
+  another: z.literal(true).optional().describe('The person asked for one more connection of a service they already have (another account): a new connection, not the existing one'),
+  keyPage: z.string().max(2000).optional().describe('When the card will ask for a key: the https page on the service\'s own site where the key itself is made or copied (its screen has the button that makes a key, or the list of keys), one you opened. The card links it as the page to get the key. Never the page where you found the address (unless the key is made right there), a help or docs page, or the front page; leave out when you did not open one'),
+  keyHelp: z.string().max(2000).optional().describe('When the card will ask for a key and you found no keyPage: the https page on the service\'s own site that explains how to get a key (its help or docs), one you read. The card links it as help, not as the key page'),
   authHeader: z.string().max(64).optional().describe('The header that carries the key when auth is header, e.g. X-API-Key'),
   scope: z.enum(['personal', 'team']).optional().describe('personal (default): only this person uses it. team: for the team, only when the person is an admin'),
   notes: z.string().max(4000).optional().describe('http only: how to use the API (endpoints, parameters), saved with the connection for later chats'),
@@ -555,6 +558,10 @@ export const RoomFileInput = z.strictObject({
   offset: z.number().int().min(0).optional().describe('Characters of the text to skip (to read on after a cut result).'),
   pages: roomPages,
   as_images: roomAsImages,
+  // a video or audio file as read gives it (server/src/chat/room-tools.ts readRoomMedia)
+  time: ReadInput.shape.time,
+  frames: ReadInput.shape.frames,
+  transcript: ReadInput.shape.transcript,
 })
 
 /** chat_file: a file sent from the computer in a chat shared with people, read as read gives a team file (text lines,

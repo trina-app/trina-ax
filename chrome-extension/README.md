@@ -1,144 +1,226 @@
-# <app> in Chrome
+<div align="center">
 
-A browser extension that lets the team's AI use the person's own Chrome (also Edge and Brave) when they ask it to:
-the sites they are already signed in to, in tabs they can watch. It works for every install type (hosted teams, the
-office Mac, a self-hosted server), because the extension connects out to the team's own address. Design:
-[docs/decisions/20261128-trina-in-chrome.md](../docs/decisions/20261128-trina-in-chrome.md).
+<picture><source media="(prefers-color-scheme: dark)" srcset="../editions/trina/branding/logo/mark-dark.svg"><img src="../editions/trina/branding/logo/mark-light.svg" width="56" alt="Trina AX logo"></picture>
 
-The name, icons and words come from the branding at build time (`PRODUCT` in `shared/src/product.ts`,
-`editions/trina/branding/chrome/`). The store listing text for the Trina edition is in [store/](store/).
+<h1>Trina AX in Chrome</h1>
 
-## Build
+<b>Your AI works in your real Chrome. Every profile, every account.</b><br>
+Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
+so your mouse, your keyboard and the tab you are reading stay yours.
+
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live after Google's review) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+
+</div>
+
+<br>
+
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="100%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise.">
+
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="100%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1.">
+
+<p align="center"><sub>Same AI, same prompt, same time, tasks we had never seen. <a href="#benchmarks">How we measured, and what to read with care</a></sub></p>
+
+## Why people use it
+
+Your work lives in the browser: the CRM you are signed in to, the supplier portal, the shared inbox, the
+admin page of your shop. Most AI browsers open a fresh, empty browser, or take over the one you are looking at.
+Trina AX in Chrome does neither. It works **in the Chrome you already have**, signed in as you, **out of your way**.
+
+- *"Pull last month's invoices from the supplier portal and put them in a table."*
+- *"Check our three competitors' pricing pages and tell me what changed."*
+- *"Fill in this expense form from the receipts in my team folder."*
+
+## What makes it different
+
+**Every profile, in one conversation.** Work account in one profile, personal in another, a client's in a third?
+The AI picks the profile for each step, in the same conversation: "check the order in my Work profile, then
+reply from Support".
+
+**Many tasks at once, in the background.** Each task gets its own window that never comes to the front.
+We measured it: four tasks at once finished in the same time as one (20.6 s each, against about 82 s one after
+another), and during the whole run the mouse pointer never moved, the front app never changed, and the tab the person
+had open never lost focus. ([evidence](../docs/benchmarks/chrome-online-mind2web-20261129/README.md#background-work-four-tasks-at-once-your-screen-untouched))
+
+**Works when the AI runs on a server.** The extension connects to your team's own Trina address, so it works for a hosted team
+and for your own scheduled task at 7 am too, not only for an app on your desk.
+
+**Connect every profile with zero clicks.** With the Trina AX desktop app open, Settings › Browser lists every Chrome,
+Edge and Brave profile on your computer. **Connect all** links them: no sign-in per profile, no code, no names to type.
+
+**A side panel for every AI you use.** Click the icon (or Alt+Shift+T) and chat next to the page with Trina, or (on a Mac
+with the desktop app) with your own Claude Code or Codex. Ask about the page you are on, add a screenshot, and let the AI work in that very tab.
+
+**Finds that page you saw last week.** Ask "the pricing page I looked at on Tuesday" and the AI searches your browser
+history, after you allow it once. Bank, payment and account pages are left out.
+
+**One approval list for every app.** The first time any AI wants a new site, you get one card: Allow once, Always allow,
+Deny. Always allow holds for that profile, for Trina and every connected app alike. Or turn on
+"Allow all sites in this profile" and never be asked there again.
+
+**Safe for a team.** It never types passwords or card numbers (it asks you), never reads cookies or saved site data, and
+never opens sign-in or account-security pages. Banking and payment sites need your explicit OK. Connections and
+"always allow" choices are recorded in the team's audit log, and a Stop button ends any task.
+
+## How it compares
+
+Four ways to let an AI use a browser, side by side. Sources were read on 2026-11-30; "?" means the vendor does not say,
+not that it can't. Products change: check the linked pages.
+
+| | **Trina AX in Chrome** | **Aside** | **ego lite** | **Claude in Chrome** |
+|---|---|---|---|---|
+| **Best for** | Teams who want any AI app to work in their own Chrome profiles, with shared approvals | People who want an all-in-one AI browser with its own agent | Developers driving a separate browser from a coding agent, for free | Claude subscribers who want Claude in their own Chrome |
+| ***Where it runs*** | | | | |
+| Your own Chrome, already signed in | ✓ Chrome, Edge, Brave | – its own browser app [A1] | – its own browser app; imports your Chrome setup [E1] | ✓ [C2] |
+| Install | Chrome Web Store (in review) | Download, Mac and Windows [A1] | Download, Mac and Windows [E2] | Chrome Web Store [C3] |
+| The AI can run on a server | ✓ [T1] | Partly: a Linux host can drive Aside on your Mac [A7] | ? | ? |
+| ***Working beside you*** | | | | |
+| Several profiles, picked per step in one task | ✓ [T1] | Partly: one profile per session [A5] | Partly: a profile is set when a space starts [E1] | ? [C2] |
+| Works in the background, mouse and screen untouched | ✓ measured [B] | ✓ vendor says [A4] | ✓ vendor says [E1] | Partly: works in a visible Chrome window [C2] |
+| Several tasks at once | ✓ measured: 4 at once took as long as 1 [B] | ? | ✓ vendor says [E1] | Partly: several tabs in one task [C1] |
+| ***Which AI*** | | | | |
+| From Claude Code | ✓ [T1] | ✓ through `aside mcp` (we used it) [A5] | ✓ [E1] | ✓ `claude --chrome` [C2] |
+| From Codex | ✓ [T1] | ? any MCP app; Codex not named [A5] | ✓ [E1] | ? |
+| Its own chat and side panel | ✓ Trina, plus Claude Code or Codex in the panel (Mac) [T2] | ✓ [A3] | – no own agent [E1] | ✓ [C1] |
+| Finds pages from your browsing history | ✓ after you allow it [T2] | ✓ with memory on [A6] | Partly: memory "coming soon" [E1] | ? |
+| ***Team and cost*** | | | | |
+| Team approvals and audit log | ✓ per-profile site approvals, audit log [T1] | Partly: Enterprise controls who runs agents; credential use is logged [A2] | ? | Partly: admins turn it on or off and set site lists [C1] |
+| Price | Extension free; needs a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
+| AI model | Your team's: Claude Code, Codex or an API key | Your ChatGPT or Claude plan, or an API key [A2] | Any agent you bring [E1] | Claude [C1] |
+| ***Measured*** | | | | |
+| Our 40-task test (same AI for all) | 29/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
+| Vendor's own published number | – | 99%: 297/300 Online-Mind2Web, GPT-5.5 [A4] [A8] | 93.5% on its own benchmark [E1] | None found |
+
+✓ yes · Partly: with a limit · – no · ? the vendor does not say. \* ego lite timed out on 18 of 40 tasks on our Mac.
+Claude in Chrome was not part of this test round: we compared tools an agent drives in separate lanes at the same time,
+and did not run Claude in Chrome alongside them. Vendor numbers come from each vendor's own setup and cannot be compared
+with ours.
+
+**Where the others are better**
+
+- **Aside:** it solved one more task than we did in our test (30 against 29) and publishes the best number on this
+  benchmark. It is a complete AI browser with its own agent, memory, password vault and a Windows app, and it works with
+  the ChatGPT or Claude plan you already pay for. No team server needed.
+- **ego lite:** free, no team server, and it runs many tasks at once in isolated spaces from any coding agent.
+- **Claude in Chrome:** made by Anthropic, already in the Chrome Web Store, nothing else to set up if you have a Claude
+  plan, and built into Claude Code (`claude --chrome`). It adds scheduled tasks and recorded workflows.
+- **Trina AX in Chrome needs a Trina AX team**, its store listing is still in review, Chrome shows its "debugging" bar
+  while it works, and linking profiles from the app is Mac-only for now.
+
+<sub>Sources, read 2026-11-30.
+[A1] [aside.com](https://aside.com) ·
+[A2] [aside.com/pricing](https://aside.com/pricing) ·
+[A3] [docs.aside.com](https://docs.aside.com/) ·
+[A4] [Aside blog, 2026-06-25](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable) ·
+[A5] [Aside developer docs](https://docs.aside.com/help/developers) and `aside mcp --help` ·
+[A6] [Aside memory](https://docs.aside.com/help/memory) ·
+[A7] [Aside devices](https://docs.aside.com/help/devices) ·
+[A8] [at-inc/aside-benchmarks](https://github.com/at-inc/aside-benchmarks) ·
+[E1] [lite.ego.app](https://lite.ego.app) and `ego-browser skill` ·
+[E2] [citrolabs/ego-lite README](https://github.com/citrolabs/ego-lite) ·
+[C1] [Getting started with Claude in Chrome](https://support.claude.com/en/articles/12012173-getting-started-with-claude-in-chrome) ·
+[C2] [Claude Code: Chrome](https://code.claude.com/docs/en/chrome) ·
+[C3] [Chrome Web Store: Claude](https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn) ·
+[T1] [Trina AX MCP: your browser profiles](../docs/site/agents/mcp-connector.md#your-browser-profiles) ·
+[T2] [DEVELOPING.md](DEVELOPING.md) ·
+[B] [our benchmark](../docs/benchmarks/chrome-online-mind2web-20261129/README.md)</sub>
+
+## Benchmarks
+
+We tested it the way you would want a vendor to: on tasks we had never seen, against the tools people actually compare
+it with, and with the bad results left in.
+
+The charts at the top, as numbers:
+
+| 40 unseen tasks, 2026-11-29 | Solved | Median time, 14 tasks all solved | Cost (API prices) |
+|---|---|---|---|
+| Aside | **30/40** | 58.7 s | $11.29 |
+| **Trina AX in Chrome** | 29/40 | **42.9 s** | $11.64 |
+| Playwright MCP | 28/40 | 51.8 s | $14.06 |
+| ego lite* | 15/40 | 257.1 s | $2.96 |
+
+**In plain words:** as successful as the best browser tools we tried, and the fastest when they all succeed.
+
+**How we measured.** 40 tasks from the public benchmark [Online-Mind2Web](https://huggingface.co/datasets/osunlp/Online-Mind2Web),
+29 real websites, easy to hard. All four tools got the same AI (Claude Sonnet in Claude Code), the same prompt, the same
+10 minutes per task, and ran at the same time; automation flags were off for all of them. Two judges (Claude Opus and
+Claude Sonnet) read every run, and a task counts only when **both** say it was done.
+
+**Why you can trust these numbers more than our first ones.** Our first test, on 30 tasks, said Trina was ahead (24/30
+against Aside's 23). But we had tuned Trina on those very tasks. So we drew 40 new ones and ran everything again: Trina
+came **last** (21/40). We found the causes on a separate set (the AI was shown about 8 times less of each page than
+with Playwright MCP), fixed them without touching anything task-specific, and only then ran the 40-task set above,
+which nobody had opened. Its fingerprint was written down before the first change.
+
+**Read with care.**
+- 40 tasks is a small sample: a gap of 1–2 tasks is noise. Aside, Trina and Playwright MCP are on the same level.
+- \* ego lite did not run properly on our Mac (18 of 40 tasks timed out). Treat its row as our setup, not ego's best.
+- Aside reports 99% (297/300 Online-Mind2Web tasks) on its own setup, with its own agent and GPT-5.5 ([blog](https://aside.com/blog/how-we-built-the-sota-browser-agent-that-outperforms-fable), [benchmark repo](https://github.com/at-inc/aside-benchmarks)). That is a different test; it cannot be compared
+  with these numbers.
+
+Every task, judge's reason, script and result file: [docs/benchmarks/chrome-online-mind2web-20261129](../docs/benchmarks/chrome-online-mind2web-20261129/README.md).
+
+## Install
+
+1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
+   (the link works once Google's review is done). It also installs in Edge and Brave.
+2. **Until then, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
+   turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
+
+You need a Trina AX team, hosted or on your own server. The extension itself is free.
+
+## Quick start
+
+**In Trina.** On a Mac with the desktop app: Settings › Browser › **Connect all**. Anywhere else: open your team in
+the profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
+and list today's new leads."*
+
+**In Claude Code.** Copy your address from Settings › Trina AX MCP (it ends in `/mcp`):
 
 ```sh
-bun chrome-extension/build.ts          # chrome-extension/dist/ (load this folder unpacked)
-bun chrome-extension/build.ts --zip    # also chrome-extension/release/<artifactBase>-chrome-<version>.zip
-bunx tsc -p chrome-extension/tsconfig.json --noEmit
-bun test tests/unit/chrome-ext-*.test.ts
+claude mcp add --transport http --scope user trina https://<your-team>/mcp
 ```
 
-The version is `EXTENSION_VERSION` in `build.ts` (semver, plain numbers: the Web Store needs them). A change to anything
-the zip is built from needs `bun run chrome:bump patch|minor|major` in the same PR (`chrome:check` and a guard test say
-so). Releases have their own tag `chrome-v<version>`: [docs/RELEASE-CI.md](../docs/RELEASE-CI.md) section 16.
+Run `/mcp`, sign in, and tick **Use my browser profiles**. Then ask: *"Use my Personal profile to find …"*.
 
-## Install for QA (unpacked)
+**In Codex.**
 
-1. Build (above).
-2. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`).
-3. Turn on **Developer mode** (top right).
-4. **Load unpacked** and pick the folder `chrome-extension/dist`.
-5. Pin the extension (puzzle icon › pin) so its icon and badge stay visible.
+```sh
+codex mcp add trina --url https://<your-team>/mcp
+codex mcp login trina    # if the sign-in page does not open by itself
+```
 
-Use a test profile and test data only (QA team on qa.trina.app). Never a customer's team.
+Tick **Use my browser profiles** when you sign in. Codex asks before each browser step; for `codex exec`, where nobody
+is there to answer, add this to `~/.codex/config.toml` (new sites still ask you on the Trina page):
 
-## How it works
+```toml
+[mcp_servers.trina]
+default_tools_approval_mode = "approve"
+```
 
-- **Connect (pairing, PKCE).** Open the team in a tab and click the extension's icon. The popup offers "Connect to
-  <that address>" (or another address) and a name for this browser profile ("Work mail"); each profile is its own
-  link. Chrome asks to allow that one address (optional host access). The extension makes a secret verifier and opens
-  `<team>/connect-chrome?challenge=<sha256(verifier)>`. The signed-in team page shows the team and the account and
-  asks Connect / Cancel; Connect moves that tab to `/connect-chrome/done#code=…`. The extension reads the code from
-  that tab's address, closes the tab and spends it with the verifier (`POST /api/chrome/redeem`). The link token is kept
-  only in `chrome.storage.local`. A copied address or code is useless without the verifier.
-- **Connection.** One WebSocket to `<team>/api/chrome/ws`; the token goes in the first frame. A ping every 20 s keeps
-  the worker awake; an alarm reconnects within a minute after Chrome put it to sleep. Close code 4401 (the link was
-  revoked in Settings) forgets the token.
-- **Tasks.** Every call names its run (a chat or a scheduled run). Each run gets its own background window (never
-  focused) with one tab group "<app> · <task>"; it sees and drives only that group's tabs. At most 8 runs have a
-  window at once: a new run takes the window of a finished run (the server's `run.end`) at once, else of the run idle
-  longest past 15 s (that run is told on its next call), else waits up to 45 s, then says busy. An MCP app's run closes when the server says its session
-  ended (two minutes without a call); any run's window closes after 10 minutes without a call. Closing a task's window
-  stops that task.
-- **What a page can tell.** The extension adds as little as it can to what a site sees (a bot check reads it): no page
-  script is injected into the page's own world (the page script runs in an isolated world, and nothing is added to the
-  document before the page's own scripts), the DevTools Runtime domain is never enabled (console lines come from Log), the
-  page is told it is focused and visible (the task window never is), and clicks, typing and wheel turns arrive as a
-  person's devices send them (`src/input-events.ts`: the pointer moves over the page first, a key goes down and up for each
-  letter, a wheel turns in ticks). What stays: Chrome's own "started debugging this browser" bar (it also makes the
-  window's content a little shorter) and the debugger attach itself. Findings: [docs/decisions/20261129-chrome-extension-fingerprint.md](../docs/decisions/20261129-chrome-extension-fingerprint.md).
-- **Settling.** No call sleeps a fixed time. After an action (click, keys, typing, a form value, a scroll) the call
-  waits for a load it started, then until the page waits for no new request and its DOM has not changed for 250 ms
-  (1.5 s at most), and says the new address when the page moved. navigate returns once the document is ready and quiet
-  (or at the load event); a bot check page ("Just a moment...") gets up to 25 s to let the browser through. `wait`
-  ends early once the page has loaded and stopped changing.
-- **Sites.** The server sends with each call the sites this profile may use. A call on any other site does nothing and
-  answers `site_needed`; the server asks the person in the chat and sends the call again. Hard blocks no server value
-  lifts: the team's own addresses, this computer, account-security and password pages, extension stores, non-web
-  pages, and office-network addresses without the office card (also a public name served from a private address).
-  Rules: `src/sites.ts` (unit-tested).
-- **Guards.** Requests from a driven tab to the team's addresses fail (CDP Fetch). After the AI runs a script in a
-  page, that page's requests to sites nobody allowed fail until it navigates. Password and payment-card fields are
-  refused. The extension runs a fixed list of DevTools Protocol methods (`src/cdp-methods.ts`, checked by a test):
-  never cookies or site storage.
-- **Stop.** The popup lists the tasks working now, each with Stop. Closing Chrome's "started debugging this browser"
-  bar stops all of them. A stopped task's window closes (its tabs' debugger goes with it, so the bar goes once no other
-  task holds a tab), and the server is told (`run.stopped`, for a chat's run only when its hello said `runStops`): that
-  chat's answer does nothing more and the AI asks what to do next. Only the stopped answer's calls are held, so the next
-  message works at once. Disconnect closes every task's window. The chat's Stop cancels the call from the server.
-- **History.** `history` and `sessions` are optional permissions (no install warning). The AI's
-  `search_browser_history` sends `history.search` (only to a version whose auth frame said `features: ['history']`);
-  the first one opens `history.html`, whose Allow shows Chrome's prompt (Don't allow is focused); a search with
-  `ask: false` answers `needed` instead. Ending the link drops the permission. Pages go back as title, address, last visit and visit count, without the team's, account, banking and
-  payment pages and with secret-looking query values removed (`src/history-filter.ts`, unit-tested). Settings ›
-  Browser's switch off (`history.access`, `historyOff` in hello) drops the permission. Design:
-  [docs/decisions/20261129-browser-history-search.md](../docs/decisions/20261129-browser-history-search.md).
-- **Side panel.** While the profile is linked the toolbar icon (and Alt+Shift+T) opens Chrome's side panel
-  (`panel.html`): a chat with the team's AI as that person, the same chats as the app. The worker signs it in with the
-  link token (`POST /api/chrome/panel-session`: a 12-hour session that reaches only the chat endpoints and ends with
-  the link; the token never leaves the worker), and the panel uses the team's chat API and `/api/ws` with it. "This
-  page" attaches the tab's title, address (no query) and selected text as a file; Screenshot attaches a PNG. A turn
-  sent from the panel works on the tab the person is on (`run.here`: that tab joins the task's group in their own
-  window; no script runs in it; the window is never closed). The screen talks to an engine interface
-  (`panel-engine.ts`; the Trina engine is `panel-trina.ts`). Design:
-  [docs/decisions/20261129-chrome-side-panel.md](../docs/decisions/20261129-chrome-side-panel.md).
-- **Language.** The popup and the pair page speak the person's language the server sends in hello (their own, else the
-  team's), else the browser's (`src/i18n.ts`; the tables are `src/messages.ts`).
-- **Local engines (side panel).** `src/panel-local.ts` is an engine of the side panel that answers with the person's
-  own Claude Code or Codex: it talks to the desktop app (Mac) over the native helper (`engine.status`, then one
-  `connectNative` port per answer, Stop = `engine.cancel`, closing the port stops it too), and the app runs the CLI with
-  fixed arguments under its own sign-in and its own Trina AX MCP (`desktop/src/main/local-engines.ts`,
-  [decision](../docs/decisions/20261129-chrome-local-engines.md)). Its chats stay in this profile's storage; its words
-  are `src/local-messages.ts`. Live test: `tests/e2e/chrome-local-engine.test.ts`.
+More: [Trina AX MCP › Your browser profiles](../docs/site/agents/mcp-connector.md#your-browser-profiles).
 
-Files: `worker.ts` (entry), `link.ts` (connection), `pairing.ts`, `calls.ts` (dedupe, deadline, stop), `runs.ts`
-(windows and groups per task), `tabs.ts` (debugger, events), `tools.ts` (the tools, ported from the desktop pane),
-`guard.ts`, `sites.ts`, `popup.*`, `panel.*` (the side panel), `panel-worker.ts` (its sign-in, the page, a
-screenshot), `panel-targets.ts` (which tab a panel turn uses), `panel-engine.ts` / `panel-trina.ts`, `panel-md.ts`
-(safe Markdown), `history.ts` and `history-filter.ts` (history search), `history-page.ts` + `history.html` (the window
-that asks), `messages.ts` (six languages).
+## Privacy
+
+- The extension talks only to your own team's Trina address. It sends nothing to us or to anyone else.
+- What the AI needs for your request (a page's text, a screenshot) goes from your team's server to the AI provider your
+  team chose, only to answer you.
+- It never reads cookies or saved site data, and never types passwords or card numbers.
+- Browser history is used only after you allow it, and you can switch it off in Settings › Browser.
+
+Full policy: [trina.app/privacy](https://trina.app/privacy) (section "Trina AX in Chrome").
 
 ## Limits
 
-What the guards cannot cover from an extension (`chrome.debugger` sees one tab's own targets, not the whole browser):
+- While the AI works, Chrome shows its own "started debugging this browser" bar. It is Chrome's safety notice and
+  cannot be hidden; closing it stops every task.
+- Connecting profiles from the desktop app works on Mac for now; Windows is coming soon. Elsewhere, connect each
+  profile from the extension's icon.
+- Apps connected over Trina AX MCP (Claude Code, Codex) cannot run their own scripts in pages or read network
+  responses.
+- Phones, guests and restricted chats never use your browser.
+- Sites' own rules about automation are yours to follow.
 
-- After the AI runs `javascript_tool` in a page, that page's requests to sites nobody allowed fail (CDP Fetch on the
-  tab, its frames, dedicated workers and, best effort, its service and shared workers), WebSockets are blocked
-  (`Network.setBlockedURLs`), `RTCPeerConnection` is removed from the page and its frames, and a window it opens is
-  closed. Still open, best effort only:
-  - DNS lookups: a script can make the browser resolve a name built from what it read (`<link rel=dns-prefetch>`,
-    `preconnect`, or a request that is then failed after its name was resolved). The lookup itself can carry data to
-    that name's DNS server.
-  - WebRTC from a frame created after the script ran, or reached in a way the removal missed; WebTransport.
-  - A service worker the page registered earlier, outside the tab's own targets, if Chrome does not attach it to the
-    tab.
-  - Navigation-time beacons sent while the page unloads may leave before the next guard check.
-  - A tab or window the scripted page opens is closed as soon as Chrome reports it (`tabs.onCreated`); its first
-    request can already be on its way by then.
-- A page's own popup window (window.open with features) cannot join a tab group: it stays the person's window and the
-  AI cannot use it. While the AI's script lives in the opener, such windows are closed at once.
-- When Chrome takes the debugger away (the person closes the "debugging" bar, or opens DevTools on the tab), a scripted
-  page is sent to about:blank so it never keeps running unguarded.
-- The debugger lets go of a tab a minute after the AI's last call there (a scripted page: three minutes, then it goes to
-  about:blank), at once when the task stops or its window closes, and any debugger of this extension on a tab of no
-  task is let go every minute and when the extension starts. Chrome keeps its "debugging" bar a few seconds after the
-  last one lets go.
-- The office-network check after a page loads skips a response whose server port differs from the address's (a proxy);
-  a proxy listening on exactly 80 or 443 would see its pages stopped.
+## For developers
 
-## Publishing
-
-The store item exists (0.1.0 was uploaded by hand with the listing from [store/](store/)). Later versions go out through
-the tag `chrome-v<version>` and `.github/workflows/chrome-extension.yml` (Chrome Web Store API; Edge Add-ons when turned
-on): how to cut one, the one-time store sign-in and the compatibility rules are in
-[docs/RELEASE-CI.md](../docs/RELEASE-CI.md) section 16. The listing text, screenshots and privacy answers stay in the
-dashboard (the API does not change them): update them there by hand from [store/](store/).
+How it works, building, testing, guards and releases: [DEVELOPING.md](DEVELOPING.md).
+Licence: AGPL-3.0-only, like the rest of [Trina AX](../README.md).

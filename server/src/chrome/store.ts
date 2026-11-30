@@ -15,62 +15,120 @@ export const challengeOf = (verifier: string) => crypto.createHash('sha256').upd
 export const newSecret = () => crypto.randomBytes(32).toString('base64url')
 const iso = (ms: number) => new Date(ms).toISOString()
 
-export interface LinkRow { id: string; user_id: string; label: string; version: string | null; only_listed: number; all_sites: number; history_off: number; created_at: string; last_seen_at: string | null; email: string | null; browser: string | null }
-const COLS = 'id, user_id, label, version, only_listed, all_sites, history_off, created_at, last_seen_at, email, browser'
+/** `app_profile`: the computer's profile the desktop app linked (ChromeAppProfile), null for a link from the extension's
+ * own icon that no desktop app placed. `profile_tag`: the tag the team's Connect page keeps in that browser profile's own
+ * storage (ChromeProfileTag), null for a link the desktop app made. */
+export interface LinkRow { id: string; user_id: string; label: string; version: string | null; only_listed: number; all_sites: number; history_off: number; created_at: string; last_seen_at: string | null; email: string | null; browser: string | null; app_profile: string | null; profile_tag?: string | null }
+const COLS = 'id, user_id, label, version, only_listed, all_sites, history_off, created_at, last_seen_at, email, browser, app_profile, profile_tag'
 
 /** live codes a person holds at once: the desktop app links several profiles one after the other ("모두 연결") */
 export const LIVE_CODES_MAX = 5
 
-/** A new code for this person's extension. Each is bound to its own challenge; past LIVE_CODES_MAX the oldest goes. */
-export function mintCode(db: Database, userId: string, challenge: string, now = Date.now()): { code: string; expiresAt: string } {
+/** A new code for this person's extension. Each is bound to its own challenge; past LIVE_CODES_MAX the oldest goes.
+ * `appProfile`: the profile of the computer the desktop app opened for it (kept on the link it becomes). `profileTag`:
+ * the browser profile's own tag, from the team's Connect page in that profile (never from the desktop app's page). */
+export function mintCode(db: Database, userId: string, challenge: string, now = Date.now(), appProfile: string | null = null, profileTag: string | null = null): { code: string; expiresAt: string } {
   const code = newSecret()
   const expiresAt = iso(now + CHROME_CODE_TTL_MS)
   db.transaction(() => {
     db.query('DELETE FROM chrome_pair_codes WHERE user_id = ? AND (expires_at <= ? OR challenge = ?)').run(userId, iso(now), challenge)
     db.query(`DELETE FROM chrome_pair_codes WHERE id IN (SELECT id FROM chrome_pair_codes WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ${LIVE_CODES_MAX - 1})`).run(userId)
-    db.query('INSERT INTO chrome_pair_codes (id, user_id, code_hash, challenge, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(newId(), userId, sha256hex(code), challenge, iso(now), expiresAt)
+    db.query('INSERT INTO chrome_pair_codes (id, user_id, code_hash, challenge, created_at, expires_at, app_profile, profile_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(newId(), userId, sha256hex(code), challenge, iso(now), expiresAt, appProfile, profileTag)
   }).immediate()
   return { code, expiresAt }
 }
 
+/** The browser of a profile the desktop app named ("chrome", "edge", "brave" in its key), as the link's browser name:
+ * "Edge on Mac". The extension's own guess ("Chrome on Mac" from its user agent) keeps its system part; the app's key
+ * knows the browser for sure (QA run 3, A-07: an Edge profile read "Chrome"). */
+export function browserOfKey(appProfile: string | null, guessed: string | null | undefined): string | null {
+  const b = appProfile ? /^[0-9a-f]{32}:(chrome|edge|brave)\//.exec(appProfile)?.[1] as keyof typeof NAMES | undefined : undefined
+  if (!b) return guessed ?? null
+  const on = guessed ? / on (Mac|Windows|Linux)$/.exec(guessed)?.[0] ?? '' : ''
+  return `${NAMES[b]}${on}`
+}
+const NAMES = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave' } as const
+/** the name a link gets when nobody named it: the browser and the system, maybe numbered */
+const AUTO_LABEL = /^(Chrome|Edge|Brave)( on (Mac|Windows|Linux))?( \d+)?$/
+
 /**
  * Spend a code with its verifier: the person's new link and its token (shown once), or null (unknown, spent, expired,
  * a verifier that does not answer the challenge, or the person is no longer active). Spent at the first try whatever
- * the verifier: a guessed code is gone for its owner too, never tried twice. One more profile of the person, or the
- * install's own earlier link renewed (`previous`); 'full' past CHROME_LINKS_MAX (nothing is removed).
+ * the verifier: a guessed code is gone for its owner too, never tried twice. 'full' past CHROME_LINKS_MAX (nothing is
+ * removed).
+ * One browser profile keeps one link (docs/decisions/20261130-browser-relink-and-phone.md): the link renewed (its sites
+ * and settings kept) is, in this order, the one whose token the install still holds (`previous`); the one of the same
+ * profile of the same computer (the code's app profile, or `found`: the profile the person's desktop app found holding
+ * the extension's one-time mark, routes/chrome.ts); the one with the same profile tag (the team's Connect page keeps it
+ * in that profile's own storage, which outlives the extension). Else one more profile of the person.
  */
-export function redeemCode(db: Database, o: { code: string; verifier: string; label: string; version: string; previous?: string; email?: string; browser?: string }, now = Date.now()): { link: LinkRow; token: string; replaced: string | null } | 'full' | null {
+export function redeemCode(db: Database, o: { code: string; verifier: string; label: string; version: string; previous?: string; email?: string; browser?: string; found?: string | null }, now = Date.now()): { link: LinkRow; token: string; replaced: string | null } | 'full' | null {
   return db.transaction(() => {
-    const row = db.query('DELETE FROM chrome_pair_codes WHERE code_hash = ? RETURNING user_id, challenge, expires_at').get(sha256hex(o.code)) as { user_id: string; challenge: string; expires_at: string } | null
+    const row = db.query('DELETE FROM chrome_pair_codes WHERE code_hash = ? RETURNING user_id, challenge, expires_at, app_profile, profile_tag').get(sha256hex(o.code)) as { user_id: string; challenge: string; expires_at: string; app_profile: string | null; profile_tag: string | null } | null
     if (!row || row.expires_at <= iso(now)) return null
     const a = Buffer.from(row.challenge), b = Buffer.from(challengeOf(o.verifier))
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
     const u = db.query('SELECT status, deleted_at, guest FROM users WHERE id = ?').get(row.user_id) as { status: string; deleted_at: string | null; guest: number } | null
     if (!u || u.status !== 'active' || u.deleted_at || u.guest === 1) return null
-    // the install linked before (its own token): that one link is replaced, its site rules kept
-    const prev = o.previous ? db.query('SELECT id FROM chrome_links WHERE token_hash = ? AND user_id = ?').get(sha256hex(o.previous), row.user_id) as { id: string } | null : null
+    // the profile of the computer: the app named it for the code, else the person's app found the extension's mark there
+    const appProfile = row.app_profile ?? o.found ?? null
+    const tag = row.profile_tag
+    const own = (sql: string, v: string) => db.query(`SELECT id FROM chrome_links WHERE ${sql} = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1`).get(v, row.user_id) as { id: string } | null
+    const held = o.previous ? db.query('SELECT id FROM chrome_links WHERE token_hash = ? AND user_id = ?').get(sha256hex(o.previous), row.user_id) as { id: string } | null : null
+    const prev = held ?? (appProfile ? own('app_profile', appProfile) : null) ?? (tag ? own('profile_tag', tag) : null)
     const count = (db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id = ?').get(row.user_id) as { n: number }).n
     if (!prev && count >= CHROME_LINKS_MAX) return 'full'
     const token = newSecret()
-    const label = distinctLabel(db, row.user_id, o.label, prev?.id ?? null)
+    const browser = browserOfKey(appProfile, o.browser)
+    // a name another profile of the person has ("Your Chrome" in Chrome and Edge): the browser the app named tells them
+    // apart ("Your Chrome (Edge)") before a number does
+    const kind = appProfile ? /^[0-9a-f]{32}:(chrome|edge|brave)\//.exec(appProfile)?.[1] as keyof typeof NAMES | undefined : undefined
+    // a link renewed for its profile (the extension came back without its token) keeps a name of its own (the person may
+    // have renamed it in Settings; review); only the browser's automatic one ("Chrome on Mac 2") gives way to the
+    // profile's. The install that still holds its token sends the name the person chose on Connect, as before.
+    const had = prev && !held ? (db.query('SELECT label FROM chrome_links WHERE id = ?').get(prev.id) as { label: string } | null)?.label : undefined
+    const kept = had && !AUTO_LABEL.test(had) ? had : undefined
+    const label = kept ?? distinctLabel(db, row.user_id, o.label, prev?.id ?? null, kind ? NAMES[kind] : undefined)
     if (prev) {
-      db.query('UPDATE chrome_links SET token_hash = ?, label = ?, version = ?, last_seen_at = ?, email = COALESCE(?, email), browser = COALESCE(?, browser) WHERE id = ?').run(sha256hex(token), label, o.version, iso(now), o.email ?? null, o.browser ?? null, prev.id)
+      db.query('UPDATE chrome_links SET token_hash = ?, label = ?, version = ?, last_seen_at = ?, email = COALESCE(?, email), browser = COALESCE(?, browser), app_profile = COALESCE(?, app_profile), profile_tag = COALESCE(?, profile_tag) WHERE id = ?').run(sha256hex(token), label, o.version, iso(now), o.email ?? null, browser, appProfile, tag, prev.id)
+      // another link that claimed this same profile (made before the profile was known) is the same browser profile
+      if (appProfile) db.query('UPDATE chrome_links SET app_profile = NULL WHERE app_profile = ? AND user_id = ? AND id != ?').run(appProfile, row.user_id, prev.id)
+      if (tag) db.query('UPDATE chrome_links SET profile_tag = NULL WHERE profile_tag = ? AND user_id = ? AND id != ?').run(tag, row.user_id, prev.id)
       return { link: linkOf(db, row.user_id, prev.id)!, token, replaced: prev.id }
     }
-    const link: LinkRow = { id: newId(), user_id: row.user_id, label, version: o.version, only_listed: 0, all_sites: 0, history_off: 0, created_at: iso(now), last_seen_at: iso(now), email: o.email ?? null, browser: o.browser ?? null }
-    db.query('INSERT INTO chrome_links (id, user_id, token_hash, label, version, created_at, last_seen_at, email, browser) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(link.id, link.user_id, sha256hex(token), link.label, link.version, link.created_at, link.last_seen_at, link.email, link.browser)
+    const link: LinkRow = { id: newId(), user_id: row.user_id, label, version: o.version, only_listed: 0, all_sites: 0, history_off: 0, created_at: iso(now), last_seen_at: iso(now), email: o.email ?? null, browser, app_profile: appProfile, profile_tag: tag }
+    db.query('INSERT INTO chrome_links (id, user_id, token_hash, label, version, created_at, last_seen_at, email, browser, app_profile, profile_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(link.id, link.user_id, sha256hex(token), link.label, link.version, link.created_at, link.last_seen_at, link.email, link.browser, link.app_profile, tag)
     return { link, token, replaced: null }
   }).immediate()
 }
 
-/** `label`, or with a number ("Chrome on Mac 2") when another of the person's links already has that name (ignoring
- * case): two profiles that would both be "Chrome on Mac" never look alike in Settings or to the AI. At most 60 units. */
-export function distinctLabel(db: Database, userId: string, label: string, exceptId: string | null = null): string {
+/** Whose desktop app to ask for the extension's mark, without spending the code: a live code of an active member that
+ * names no profile, answered by its verifier, when the install's own token (`previous`) names none of their links.
+ * null: no need. */
+export function codeNeedsFind(db: Database, o: { code: string; verifier: string; previous?: string }, now = Date.now()): string | null {
+  const r = db.query('SELECT c.user_id, c.app_profile, c.expires_at, c.challenge FROM chrome_pair_codes c JOIN users u ON u.id = c.user_id WHERE c.code_hash = ? AND u.status = \'active\' AND u.deleted_at IS NULL AND u.guest = 0').get(sha256hex(o.code)) as { user_id: string; app_profile: string | null; expires_at: string; challenge: string } | null
+  if (!r || r.app_profile || r.expires_at <= iso(now)) return null
+  // only the extension that holds the verifier makes the person's app look (a code alone does not)
+  const a = Buffer.from(r.challenge), b = Buffer.from(challengeOf(o.verifier))
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
+  if (o.previous && db.query('SELECT 1 FROM chrome_links WHERE token_hash = ? AND user_id = ?').get(sha256hex(o.previous), r.user_id)) return null
+  return r.user_id
+}
+
+/** `label`, or with its browser ("Your Chrome (Edge)", `browser`: the one the desktop app named) or a number ("Chrome on
+ * Mac 2") when another of the person's links already has that name (ignoring case): two profiles that would both be "Chrome on Mac" never look alike in Settings or to the AI. At most 60 units. */
+export function distinctLabel(db: Database, userId: string, label: string, exceptId: string | null = null, browser?: string): string {
   const taken = new Set((db.query('SELECT id, label FROM chrome_links WHERE user_id = ?').all(userId) as { id: string; label: string }[])
     .filter((r) => r.id !== exceptId).map((r) => r.label.trim().toLowerCase()))
   if (!taken.has(label.trim().toLowerCase())) return label
+  // the browser first, unless the name is the browser's own ("Edge on Mac")
+  if (browser && !label.toLowerCase().startsWith(`${browser.toLowerCase()} on `)) {
+    const tail = ` (${browser})`
+    const v = `${cutLabel(label, 60 - tail.length)}${tail}`
+    if (!taken.has(v.toLowerCase())) return v
+  }
   for (let n = 2; n <= CHROME_LINKS_MAX + 1; n++) {
     const tail = ` ${n}`
     const v = `${cutLabel(label, 60 - tail.length)}${tail}`
@@ -81,7 +139,7 @@ export function distinctLabel(db: Database, userId: string, label: string, excep
 
 /** The live link a token belongs to, for an active member (not a guest), or null. */
 export function linkByToken(db: Database, token: string, now = Date.now()): LinkRow | null {
-  const row = db.query(`SELECT l.id, l.user_id, l.label, l.version, l.only_listed, l.all_sites, l.history_off, l.created_at, l.last_seen_at, l.email, l.browser FROM chrome_links l JOIN users u ON u.id = l.user_id
+  const row = db.query(`SELECT l.id, l.user_id, l.label, l.version, l.only_listed, l.all_sites, l.history_off, l.created_at, l.last_seen_at, l.email, l.browser, l.app_profile, l.profile_tag FROM chrome_links l JOIN users u ON u.id = l.user_id
     WHERE l.token_hash = ? AND u.status = 'active' AND u.deleted_at IS NULL AND u.guest = 0`).get(sha256hex(token)) as LinkRow | null
   if (!row) return null
   if (Date.parse(row.last_seen_at ?? row.created_at) < now - CHROME_LINK_IDLE_DAYS * 86_400_000) return null
@@ -94,6 +152,33 @@ export function touchLink(db: Database, linkId: string, version: string | null, 
 
 export function linksOf(db: Database, userId: string): LinkRow[] {
   return db.query(`SELECT ${COLS} FROM chrome_links WHERE user_id = ? ORDER BY created_at ASC`).all(userId) as LinkRow[]
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Text people read (a scheduled task's instruction on the Scheduled page and on its card) with the person's own browser
+ * profile ids shown as the profiles' names. The AI learns each profile with its id (chat/prompt.ts profileRow) and may
+ * write it into what it keeps ("the "Work" profile (id 01a2…)", QA A-77); the stored text keeps the id, so a run still
+ * finds the profile after a rename (chrome/profiles.ts pickProfile takes a name or an id), and nobody sees it.
+ * "(id X)" goes when the name is already there, else becomes ("Name"); a bare "id X" or X becomes "Name".
+ */
+export function profileIdsAsNames(db: Database, userId: string, text: string): string {
+  if (!text) return text
+  const links = (db.query('SELECT id, label FROM chrome_links WHERE user_id = ?').all(userId) as { id: string; label: string }[]).filter((l) => l.id && text.includes(l.id))
+  for (const l of links) {
+    const id = escapeRe(l.id), name = `"${l.label.replace(/"/g, "'")}"`
+    const idWord = new RegExp(`(?:(?:browser\\s+)?profile\\s+)?\\bid\\b\\s*[:=]?\\s*${id}`, 'i')
+    const named = () => text.replace(new RegExp(id, 'g'), '').toLowerCase().includes(l.label.toLowerCase())
+    text = text.replace(new RegExp(`\\s*\\(([^()]*${id}[^()]*)\\)`, 'g'), (_m, inner: string) => {
+      const rest = inner.replace(idWord, '').replace(new RegExp(id, 'g'), '').replace(/^[\s;,]+|[\s;,]+$/g, '')
+      const has = named()
+      return rest ? ` (${has ? '' : `${name}; `}${rest})` : has ? '' : ` (${name})`
+    })
+    // a function, so "$&" or "$'" in a profile's name is shown as written (a string replacement would expand them)
+    text = text.replace(new RegExp(`(?:\\bid\\b\\s*[:=]?\\s*)?${id}`, 'gi'), () => name)
+  }
+  return text
 }
 
 /** End one link of this person (false: not theirs or gone). */

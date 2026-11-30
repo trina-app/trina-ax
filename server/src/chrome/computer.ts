@@ -31,7 +31,7 @@ export interface ComputerProfile extends ChromeComputerProfile { windowId: strin
 /** `browser/dir`: the id a profile that is not linked has in list_browser_profiles */
 export const profileId = (p: Pick<ChromeComputerProfile, 'browser' | 'dir'>) => `${p.browser}/${p.dir}`
 /** the name it would get when linked (what Settings › Browser and the extension show) */
-export const profileName = (p: Pick<ChromeComputerProfile, 'browser' | 'name'>) => chromeProfileLabel(p.name, CHROME_BROWSER_NAMES[p.browser])
+export const profileName = (p: Pick<ChromeComputerProfile, 'browser' | 'name' | 'email'>) => chromeProfileLabel(p.name, CHROME_BROWSER_NAMES[p.browser], p.email)
 
 export const COMPUTER_LIMITS = {
   /** connect_browser_profile calls per person per 15 minutes (each opens browser windows on their computer) */
@@ -40,6 +40,8 @@ export const COMPUTER_LIMITS = {
   listsPerMinute: 30,
   /** a list waits this long for the person's desktop windows */
   listMs: 2500,
+  /** a find (the extension's mark) waits this long: the extension's Connect waits for it */
+  findMs: 2500,
   /** a connect waits this long for the app to open the profile */
   connectMs: 20_000,
   /** one connect_browser_profile call waits at most this long in all (Codex's default tool timeout is 60 s) */
@@ -55,6 +57,9 @@ export type Via = { kind: 'mcp'; grantId: string; client: string } | { kind: 'ch
 
 interface Pending { userId: string; windowId: string; resolve(a: ChromeComputerAnswer | null): void }
 
+/** the person's links as linkOfProfile reads them: with the profile of the computer the app linked (`appProfile`), so a
+ * link the app made is matched to that profile only (QA run 2: the MCP list hid a same-named profile) */
+const matchable = (links: LinkRow[]) => links.map((l) => ({ ...l, appProfile: l.app_profile }))
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const quote = (s: string) => `"${s.replace(/["\u0000-\u001f\u007f\u2028\u2029]/g, ' ')}"`
 
@@ -95,7 +100,7 @@ export class ChromeComputers {
   }
 
   /** ask one window; null: no answer in time */
-  private ask(userId: string, windowId: string, ask: Omit<Extract<ChromeComputerAsk, { op: 'list' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'connect' }>, 'id'>, ms: number): Promise<ChromeComputerAnswer | null> {
+  private ask(userId: string, windowId: string, ask: Omit<Extract<ChromeComputerAsk, { op: 'list' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'connect' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'find' }>, 'id'>, ms: number): Promise<ChromeComputerAnswer | null> {
     const id = 'cc_' + crypto.randomBytes(16).toString('hex')
     return new Promise((resolve) => {
       const timer = setTimeout(() => { this.pending.delete(id); resolve(null) }, ms)
@@ -133,9 +138,30 @@ export class ChromeComputers {
     return { running: true, answered, profiles }
   }
 
+  /**
+   * Which profile of the person's computer holds the extension's one-time mark (docs/decisions/
+   * 20261130-browser-relink-and-phone.md): asked of their open desktop windows (at most 4, COMPUTER_LIMITS.findMs), the
+   * first that names one. null: no desktop app open, none found, or an older app. Only for a code of this person that
+   * names no profile (routes/chrome.ts redeem); counted like a list, so a stream of redeems cannot keep the app busy.
+   */
+  async find(userId: string, mark: string): Promise<string | null> {
+    const wins = this.desktopWindows(userId).slice(0, 4)
+    if (!wins.length || !this.allow('find', userId, COMPUTER_LIMITS.listsPerMinute, 60_000)) return null
+    return new Promise((resolve) => {
+      let left = wins.length
+      for (const w of wins) {
+        void this.ask(userId, w, { op: 'find', mark }, COMPUTER_LIMITS.findMs).then((a) => {
+          if (a?.found) { left = -1; resolve(a.found) }
+          else if (--left === 0) resolve(null)
+        })
+      }
+    })
+  }
+
   /** the computer's profiles that no link of the person matches yet */
   static unlinked(profiles: ComputerProfile[], links: LinkRow[]): ComputerProfile[] {
-    return profiles.filter((p) => !linkOfProfile(p, links))
+    const ls = matchable(links)
+    return profiles.filter((p) => !linkOfProfile(p, ls))
   }
 
   /** What to tell the person when their desktop app cannot do it: the page to open in the profile they want. */
@@ -176,7 +202,7 @@ export class ChromeComputers {
         return { ...none, isError: true, text: `No browser profile ${quote(o.target.slice(0, 80))} on the user's computer. Profiles there: ${listed.profiles.map((p) => `${quote(profileName(p))} (id ${profileId(p)})`).join('; ')}. Call again with one of those, or without a profile to connect every one not connected yet.` }
       }
       const fresh = matched.filter((p) => open.includes(p))
-      if (!fresh.length) { const l = linkOfProfile(matched[0]!, links)!; return { ...none, connected: [l.label], text: `The profile ${quote(l.label)} is already connected. Pass profile ${quote(l.label)} to the browser tools.` } }
+      if (!fresh.length) { const l = linkOfProfile(matched[0]!, matchable(links))!; return { ...none, connected: [l.label], text: `The profile ${quote(l.label)} is already connected. Pass profile ${quote(l.label)} to the browser tools.` } }
       if (fresh.length > 1) return { ...none, isError: true, text: `${fresh.length} profiles match ${quote(o.target.slice(0, 80))}: ${fresh.map((p) => `${quote(profileName(p))} (id ${profileId(p)})`).join('; ')}. Call again with the id of the one the user means.` }
       todo = fresh
     } else {
@@ -207,7 +233,7 @@ export class ChromeComputers {
   private async one(userId: string, p: ComputerProfile, end: number, via: Via, origin: string | null, signal?: AbortSignal): Promise<{ line: string; label?: string; install?: boolean }> {
     const name = profileName(p)
     const key = `${userId}\0${profileId(p)}`
-    const linked = () => linkOfProfile(p, linksOf(this.db, userId))
+    const linked = () => linkOfProfile(p, matchable(linksOf(this.db, userId)))
     const note = (outcome: ChromeComputerOutcome | 'no_answer' | 'linked' | 'waiting' | 'waiting_install') =>
       audit(this.db, { actor: userId, action: 'chrome.connect_request', target: userId, detail: { via: via.kind, ...(via.kind === 'mcp' ? { grant: via.grantId, client: via.client.slice(0, 60) } : { chat: via.chatId }), browser: p.browser, outcome } })
     const waitLink = async (ms: number): Promise<LinkRow | undefined> => {
@@ -244,7 +270,7 @@ export class ChromeComputers {
       if (outcome !== 'pair') { note(outcome); return { line: this.failLine(name, outcome, origin) } }
     }
     const l = await waitLink(30_000)
-    if (l) { note('linked'); return { label: l.label, line: `${quote(l.label)} (${CHROME_BROWSER_NAMES[p.browser]}${p.email ? `, ${p.email}` : ''}): connected.` } }
+    if (l) { note('linked'); return { label: l.label, line: `${quote(l.label)} (${CHROME_BROWSER_NAMES[p.browser]}${p.email && !l.label.includes(p.email) ? `, ${p.email}` : ''}): connected.` } }
     note('waiting')
     return { line: `${quote(name)}: the profile opened but has not connected yet. If a ${APP} page in that browser window asks something, the user answers it there; then call connect_browser_profile again.` }
   }
