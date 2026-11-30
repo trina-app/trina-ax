@@ -1,1 +1,0 @@
-- Trina AX in Chrome README, benchmark page and Web Store image 5: the 40-task result is 30/40.
