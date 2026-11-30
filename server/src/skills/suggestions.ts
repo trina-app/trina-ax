@@ -15,7 +15,7 @@
 import type { Database } from 'bun:sqlite'
 import {
   CONTRIBUTE_LIMITS, Locale, readSkillTitle, SKILL_CONTENT_MAX, skillTitle,
-  type ContributedSkills, type ContributeRefusal, type ContributeSkillsBody, type ShareApp, type ShareCandidate, type SkillSuggestion, type SkillsOverview,
+  type ContributedSkills, type ContributeRefusal, type ContributeSkillsBody, type ShareApp, type ShareCandidate, type SkillEditDraft, type SkillSuggestion, type SkillsOverview,
 } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
@@ -36,6 +36,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { SKILLS_DIR } from './guard'
 import { buildSkillList, descriptionOrder, usageScores } from '../chat/skill-list'
+import { lineDiff } from './diff'
+import { asOneVersion, canChange, currentVersion, isText, readableSkill, recordVersion, skillAtPath, skillNameOf, snapshot, versionOut, type SkillRef } from './versions'
 import { severalAuthors } from '../chat/shared'
 import { neutralizeTags, teamRuleFiles } from '../chat/prompt'
 
@@ -43,15 +45,22 @@ interface Row {
   id: string; suggester_id: string; target_folder: string; name: string; description: string; content: string
   source_kind: 'message' | 'file'; source_ref: string | null; status: SkillSuggestion['status']; reviewer_id: string | null
   review_note: string | null; result_path: string | null; created_at: string; reviewed_at: string | null
-  /** 'folder': a skill folder from the suggester's computer (source_kind stays 'file': its CHECK; migration 257) */
+  /** 'folder': a skill folder from the suggester's computer (source_kind stays 'file': its CHECK; migration 257); 'edit':
+   * an edit to an existing skill (migration 472) */
   source_detail: string | null; batch_id: string | null; folder_info: string | null
+  /** an edit: the skill it changes, and the version it was written on */
+  edit_of?: string | null; base_version?: number | null
 }
+/** what an INSERT writes (the edit's own columns are set apart) */
 const COLS = 'id, suggester_id, target_folder, name, description, content, source_kind, source_ref, status, reviewer_id, review_note, result_path, created_at, reviewed_at, source_detail, batch_id, folder_info'
+/** what a read gets */
+const ROW_COLS = `${COLS}, edit_of, base_version`
 const segsOf = (p: string) => (p === '' ? [] : p.split('/'))
 
 /** What the review shows of a skill folder (folder_info): never a file's content. */
 type FolderInfo = NonNullable<SkillSuggestion['folder']>
 const isFolder = (r: Pick<Row, 'source_detail'>) => r.source_detail === 'folder'
+const isEdit = (r: Pick<Row, 'source_detail'>) => r.source_detail === 'edit'
 function folderOf(r: Row): FolderInfo | null {
   if (!isFolder(r)) return null
   try { return JSON.parse(r.folder_info ?? 'null') as FolderInfo | null } catch { return null }
@@ -83,12 +92,13 @@ const nameOf = (db: Database, id: string | null) => (id ? { id, name: (db.query(
 function toSuggestion(ctx: AppContext, r: Row, viewer: Principal, rules: RuleSet): SkillSuggestion {
   return {
     id: r.id, status: r.status, targetFolder: r.target_folder, name: r.name, description: r.description, content: r.content,
-    source: isFolder(r) ? { kind: 'folder', path: null } : { kind: r.source_kind, path: r.source_kind === 'file' ? r.source_ref : null },
+    source: isFolder(r) ? { kind: 'folder', path: null } : isEdit(r) ? { kind: 'edit', path: r.edit_of ?? null } : { kind: r.source_kind, path: r.source_kind === 'file' ? r.source_ref : null },
     suggester: nameOf(ctx.db, r.suggester_id)!, reviewer: nameOf(ctx.db, r.reviewer_id), reviewNote: r.review_note, resultPath: r.result_path,
     createdAt: r.created_at, reviewedAt: r.reviewed_at, canReview: reviews(ctx, viewer, r, rules),
     ...(isFolder(r) ? { folder: folderOf(r), batchId: r.batch_id } : {}),
     // a group's skills folder: the group by its name now
     ...((() => { const g = groupOfSkillFolder(ctx, r.target_folder); return g ? { targetGroup: g } : {} })()),
+    ...(isEdit(r) ? { edit: editView(ctx, r, viewer) } : {}),
   }
 }
 
@@ -98,7 +108,7 @@ function visible(ctx: AppContext, r: Row, viewer: Principal, rules: RuleSet): bo
 }
 
 function getRow(db: Database, id: string): Row | null {
-  return db.query(`SELECT ${COLS} FROM skill_suggestions WHERE id = ?`).get(id) as Row | null
+  return db.query(`SELECT ${ROW_COLS} FROM skill_suggestions WHERE id = ?`).get(id) as Row | null
 }
 
 /** The active owners and admins, with their language: who reviews a member's skill folders. */
@@ -174,7 +184,7 @@ export function skillsOverview(ctx: AppContext, userId: string): SkillsOverview 
   const rules = RuleSet.load(ctx.db)
   const managed = managedSkillFolders(ctx, p, rules)
   const suggest = visibleSkillFolders(ctx, p, rules)
-  const pending = ctx.db.query(`SELECT ${COLS} FROM skill_suggestions WHERE status = 'pending'`).all() as Row[]
+  const pending = ctx.db.query(`SELECT ${ROW_COLS} FROM skill_suggestions WHERE status = 'pending'`).all() as Row[]
   // what the AI's list holds of this person's skills (no chat: the order by usage now)
   const skills = listSkills(ctx.files, p)
   const list = buildSkillList(skills, { order: descriptionOrder(skills, usageScores(ctx.db, userId, skills.map((s) => s.path))), tag: neutralizeTags })
@@ -254,7 +264,7 @@ export function listSuggestions(ctx: AppContext, userId: string, q: { scope: 'mi
     where.push('(created_at < ? OR (created_at = ? AND id < ?))'); args.push(at!, at!, id!)
   }
   // review: only what the caller manages (filtered here, so nothing of anyone else's folder leaves the server)
-  const rows = (ctx.db.query(`SELECT ${COLS} FROM skill_suggestions ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY (status = 'pending') DESC, created_at DESC, id DESC`).all(...args) as Row[])
+  const rows = (ctx.db.query(`SELECT ${ROW_COLS} FROM skill_suggestions ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY (status = 'pending') DESC, created_at DESC, id DESC`).all(...args) as Row[])
     .filter((r) => (q.scope === 'mine' ? r.suggester_id === userId : reviews(ctx, p, r, rules)))
   const page = rows.slice(0, limit)
   const last = page[page.length - 1]
@@ -330,6 +340,7 @@ export function approveSuggestion(ctx: AppContext, userId: string, id: string, b
   const p = person(ctx, userId)
   const r = forReview(ctx, p, id, locale)
   if (isFolder(r)) return approveFolder(ctx, p, r, b, locale)
+  if (isEdit(r)) return approveEdit(ctx, p, r, locale)
   // a suggestion without a folder keeps its limits (the body's are a skill folder's)
   if (b.name.trim().length > 60) fail('validation', undefined, { fields: { 'body.name': 'at most 60 characters' } })
   if (b.description.length > 300) fail('validation', undefined, { fields: { 'body.description': 'at most 300 characters' } })
@@ -375,10 +386,10 @@ export function rejectSuggestion(ctx: AppContext, userId: string, id: string, no
   if (!done.changes) fail('conflict', st('alreadyReviewed', locale))
   // a skill folder's files go: turned down, it never reaches the team
   ctx.db.query('DELETE FROM skill_suggestion_files WHERE suggestion_id = ?').run(r.id)
-  audit(ctx.db, { actor: userId, action: 'skills.suggestion_rejected', target: r.target_folder, detail: { suggestionId: r.id, suggester: r.suggester_id, ...(isFolder(r) ? { kind: 'folder' } : {}) } })
+  audit(ctx.db, { actor: userId, action: 'skills.suggestion_rejected', target: r.target_folder, detail: { suggestionId: r.id, suggester: r.suggester_id, ...(isFolder(r) ? { kind: 'folder' } : isEdit(r) ? { kind: 'edit', skill: r.edit_of } : {}) } })
   if (r.suggester_id !== userId) {
     const L = localeOf(ctx, r.suggester_id)
-    notify(ctx, r.suggester_id, 'skill_suggestion_reviewed', st('rejected', L, { name: r.name, note: note?.trim() ? ` (${note.trim()})` : '' }), `/skills?mine=${r.id}`, r.id)
+    notify(ctx, r.suggester_id, 'skill_suggestion_reviewed', st(isEdit(r) ? 'editRejected' : 'rejected', L, { name: r.name, note: note?.trim() ? ` (${note.trim()})` : '' }), `/skills?mine=${r.id}`, r.id)
   }
   tellReviewers(ctx, r, userId)
   return toSuggestion(ctx, getRow(ctx.db, r.id)!, p, RuleSet.load(ctx.db))
@@ -389,6 +400,8 @@ export function rejectSuggestion(ctx: AppContext, userId: string, id: string, no
 /** The body limit of POST /api/skills/suggestions/batch: CONTRIBUTE_LIMITS.batch skill folders of up to a skill's
  * size each, images as base64. */
 export const CONTRIBUTE_BODY_MAX = 16 * 1024 * 1024
+/** The body limit of an edit (POST /api/skills/edit/save and …/suggest): SKILL_EDIT_LIMITS.files text files. */
+export const SKILL_EDIT_BODY_MAX = 10 * 1024 * 1024
 
 /**
  * A member's skill folders, as one batch: each checked again (share-check.ts checkShare, the checks of 내 스킬
@@ -538,4 +551,213 @@ function removeEmptyDirs(dir: string): void {
   try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
   for (const e of entries) if (e.isDirectory() && !e.isSymbolicLink()) removeEmptyDirs(path.join(dir, e.name))
   try { fs.rmdirSync(dir) } catch { /* not empty, or gone */ }
+}
+
+// ---------------------------------------------------------------- edit suggestions (docs/decisions/20261130-team-skill-edit-suggestions.md)
+
+/** The folder that holds a skill (its SKILL.md folder's parent, or the one file's folder): its managers review edits. */
+export const skillHome = (s: SkillRef): string => { const at = s.dir ?? s.path; return at.slice(0, at.lastIndexOf('/')) }
+/** Someone reviews edits to it: a team or group skills folder (a project's skills change only by who writes them). */
+const suggestable = (s: SkillRef) => { const home = skillHome(s); return isSkillFolder(home) || isGroupSkillFolder(home) }
+const fileOf = (s: SkillRef, inside: string) => (s.dir ? `${s.dir}/${inside}` : s.path)
+const mainOf = (s: SkillRef) => (s.dir ? 'SKILL.md' : path.posix.basename(s.path))
+
+/** The skill's files now with their text (null: not text, or too big to keep). */
+function textsNow(ctx: AppContext, s: SkillRef): { path: string; bytes: number; text: string | null }[] {
+  return snapshot(ctx, s).map((f) => ({ path: f.path, bytes: f.size, text: f.bytes && isText(f.bytes) ? f.bytes.toString('utf8') : null }))
+}
+
+/** GET /api/skills/edit */
+export function editDraft(ctx: AppContext, userId: string, rel: string): SkillEditDraft {
+  const p = person(ctx, userId)
+  const s = readableSkill(ctx, p, rel)
+  const { name, title } = skillNameOf(ctx, s)
+  return { path: s.path, name, title, version: currentVersion(ctx, s), files: textsNow(ctx, s), canChange: canChange(ctx, p, s), canSuggest: p.role !== 'guest' && suggestable(s) }
+}
+
+/** The files an edit changes: only text files the skill has (`add`: new ones too, a converted suggestion's), each
+ * once; the skill's own file must still load. 422 when nothing changes. */
+function editedFiles(ctx: AppContext, s: SkillRef, files: readonly { path: string; text: string }[], locale: Locale, o: { add?: boolean } = {}): { path: string; text: string }[] {
+  const now = new Map(textsNow(ctx, s).map((f) => [f.path, f]))
+  const seen = new Set<string>()
+  const out: { path: string; text: string }[] = []
+  for (const f of files) {
+    const p = f.path.normalize('NFC')
+    if (seen.has(p)) fail('validation', undefined, { fields: { 'body.files': `twice: ${p}` } })
+    seen.add(p)
+    const cur = now.get(p)
+    if (!cur && !(o.add && s.dir && !p.split('/').some((x) => !x || x.startsWith('.') || badSegment(x)))) fail('validation', st('editNotText', locale, { path: p }), { fields: { 'body.files': p } })
+    if (cur && cur.text === null) fail('validation', st('editNotText', locale, { path: p }), { fields: { 'body.files': p } })
+    if (cur?.text === f.text) continue
+    out.push({ path: p, text: f.text })
+  }
+  if (!out.length) fail('validation', st('editNoChange', locale), { fields: { 'body.files': 'no change' } })
+  const main = out.find((f) => f.path === mainOf(s))
+  if (main) {
+    const c = checkSkill(main.text, s.path)
+    if (!c.ok) fail('validation', st('notLoadable', locale, { problem: c.problem }), { fields: { 'body.files': c.problem } })
+  }
+  return out
+}
+
+/** What a reviewer (and the suggester) reads of an edit: each proposed file against the skill's text now. Nothing of the
+ * skill's text for a viewer who may no longer read it, and none once decided (its version has the diff). */
+function editView(ctx: AppContext, r: Row, viewer: Principal): NonNullable<SkillSuggestion['edit']> {
+  const s = r.edit_of ? skillAtPath(ctx, r.edit_of) : null
+  const { name, title } = s ? skillNameOf(ctx, s) : { name: r.name, title: r.name }
+  const base = { skill: { path: r.edit_of ?? r.target_folder, name, title }, baseVersion: r.base_version ?? null }
+  let reads = false
+  if (s) { try { authorize(ctx.files.fx, ctx.files.rules(), viewer, s.path, 'read'); reads = true } catch (e) { if (!(e instanceof Denied || e instanceof ToolError)) throw e } }
+  if (!s || !reads) return { ...base, currentVersion: null, stale: false, gone: !s, files: [] }
+  const current = currentVersion(ctx, s)
+  const stale = current !== null && r.base_version !== null && r.base_version !== undefined && current !== r.base_version
+  if (r.status !== 'pending') return { ...base, currentVersion: current, stale: false, gone: false, files: [] }
+  const now = new Map(textsNow(ctx, s).map((f) => [f.path, f.text]))
+  const proposed = ctx.db.query('SELECT path, data FROM skill_suggestion_files WHERE suggestion_id = ? ORDER BY path').all(r.id) as { path: string; data: Uint8Array }[]
+  const files = proposed.flatMap((f) => {
+    const text = Buffer.from(f.data).toString('utf8')
+    const cur = now.get(f.path)
+    if (cur === text) return []
+    const d = lineDiff(cur ?? '', text, 12_000)
+    return [{ path: f.path, change: now.has(f.path) ? 'changed' as const : 'added' as const, diff: d.text, added: d.added, removed: d.removed, truncated: d.truncated }]
+  })
+  return { ...base, currentVersion: current, stale, gone: false, files }
+}
+
+/** POST /api/skills/edit/suggest: an edit to a team or group skill, waiting for a manager of its folder. */
+export function suggestEdit(ctx: AppContext, userId: string, b: { path: string; baseVersion: number | null; files: { path: string; text: string }[]; note: string }, locale: Locale): SkillSuggestion {
+  const p = person(ctx, userId)
+  if (p.role === 'guest') fail('forbidden', st('editGuests', locale))
+  const s = readableSkill(ctx, p, b.path)
+  if (!suggestable(s)) fail('forbidden', st('editNotSuggestable', locale))
+  openLimit(ctx, userId, 1, locale)
+  const files = editedFiles(ctx, s, b.files, locale)
+  const current = currentVersion(ctx, s)
+  const { name } = skillNameOf(ctx, s)
+  const home = skillHome(s)
+  const main = files.find((f) => f.path === mainOf(s))?.text ?? textsNow(ctx, s).find((f) => f.path === mainOf(s))?.text ?? ''
+  const row: Row = {
+    id: newId(), suggester_id: userId, target_folder: home, name, description: b.note.replace(/\s+/g, ' ').trim(), content: main,
+    source_kind: 'file', source_ref: s.path, status: 'pending', reviewer_id: null, review_note: null, result_path: null, created_at: new Date().toISOString(), reviewed_at: null,
+    source_detail: 'edit', batch_id: null, folder_info: null, edit_of: s.path, base_version: b.baseVersion ?? current,
+  }
+  ctx.db.transaction(() => {
+    ctx.db.query(`INSERT INTO skill_suggestions (${COLS}, edit_of, base_version) VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,NULL,?,NULL,?,NULL,NULL,?,?)`).run(row.id, row.suggester_id, row.target_folder, row.name,
+      row.description, row.content, row.source_kind, row.source_ref, row.status, row.created_at, row.source_detail, row.edit_of!, row.base_version ?? null)
+    for (const f of files) ctx.db.query('INSERT INTO skill_suggestion_files (suggestion_id, path, data) VALUES (?, ?, ?)').run(row.id, f.path, Buffer.from(f.text, 'utf8'))
+  })()
+  audit(ctx.db, { actor: userId, action: 'skills.suggest_edit', target: s.path, detail: { suggestionId: row.id, files: files.map((f) => f.path), baseVersion: row.base_version ?? null } })
+  tellEditReviewers(ctx, row, p, skillNameOf(ctx, s).title)
+  return toSuggestion(ctx, row, p, RuleSet.load(ctx.db))
+}
+
+function tellEditReviewers(ctx: AppContext, row: Row, from: Principal, title: string): void {
+  for (const m of managersOf(ctx, row.target_folder)) {
+    if (m.id === from.id) { tellSkillsChanged(ctx, [from.id]); continue }
+    notify(ctx, m.id, 'skill_suggested', st('editSuggested', m.locale, { who: from.name, name: title }), `/skills?review=${row.id}`, row.id)
+  }
+}
+
+/** POST /api/skills/edit/save: the edit saved at once as a new version, by someone who may change the skill. */
+export function saveEdit(ctx: AppContext, userId: string, b: { path: string; baseVersion: number | null; files: { path: string; text: string }[]; note: string }, locale: Locale) {
+  const p = person(ctx, userId)
+  const s = readableSkill(ctx, p, b.path)
+  if (!canChange(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
+  const current = currentVersion(ctx, s)
+  // someone saved it meanwhile: their change is not overwritten without a look
+  if (b.baseVersion !== null && current !== null && b.baseVersion !== current) fail('conflict', st('editChanged', locale), { params: { reason: 'skill_changed', current } })
+  const files = editedFiles(ctx, s, b.files, locale)
+  writeEdit(ctx, p, s, files, locale)
+  const id = recordVersion(ctx, s, { userId, turnId: null }, { own: true, ...(b.note.trim() ? { note: b.note } : {}) })
+  audit(ctx.db, { actor: userId, action: 'skills.edit', target: s.path, detail: { files: files.map((f) => f.path) } })
+  return versionOut(ctx, s, id)
+}
+
+/** The edit's files written as `p` (their own save: folder rules, file history, the change notice); none recorded as a
+ * version here (the caller records one). */
+function writeEdit(ctx: AppContext, p: Principal, s: SkillRef, files: readonly { path: string; text: string }[], locale: Locale): void {
+  // each file over the text it has now (its hash: a file that changes between this read and the save is refused)
+  const now = new Map(snapshot(ctx, s).map((f) => [f.path, f.sha256]))
+  try {
+    asOneVersion(ctx.db, () => {
+      // the skill's own file last: the other files are there when it is read again
+      for (const f of [...files].sort((a, z) => (a.path === mainOf(s) ? 1 : z.path === mainOf(s) ? -1 : 0))) ctx.files.humanSave(p.id, fileOf(s, f.path), Buffer.from(f.text, 'utf8'), now.get(f.path) ?? null)
+    })
+  } catch (e) {
+    if (e instanceof Denied) fail('forbidden', st('versionNoWrite', locale))
+    if (e instanceof ToolError) fail('conflict', e.message)
+    throw e
+  }
+}
+
+/** Apply an edit suggestion: its files against the skill's text now (a stale one too: the reviewer saw that diff), one
+ * new version with the suggester's reason and credit. */
+function approveEdit(ctx: AppContext, p: Principal, r: Row, locale: Locale): SkillSuggestion {
+  const s = r.edit_of ? skillAtPath(ctx, r.edit_of) : null
+  if (!s) return fail('conflict', st('editGone', locale))
+  if (!canChange(ctx, p, s)) fail('forbidden', st('notManager', locale))
+  const proposed = (ctx.db.query('SELECT path, data FROM skill_suggestion_files WHERE suggestion_id = ? ORDER BY path').all(r.id) as { path: string; data: Uint8Array }[])
+    .map((f) => ({ path: f.path, text: Buffer.from(f.data).toString('utf8') }))
+  const now = new Map(textsNow(ctx, s).map((f) => [f.path, f.text]))
+  const files = proposed.filter((f) => now.get(f.path) !== f.text)
+  const main = files.find((f) => f.path === mainOf(s))
+  if (main) {
+    const c = checkSkill(main.text, s.path)
+    if (!c.ok) fail('validation', st('notLoadable', locale, { problem: c.problem }), { fields: { 'body.content': c.problem } })
+  }
+  if (files.length) writeEdit(ctx, p, s, files, locale)
+  if (files.length) recordVersion(ctx, s, { userId: p.id, turnId: null }, { own: true, noteSource: 'suggestion', note: r.description || st('editNoReason', teamDefaultLocale(ctx.db)), suggestionId: r.id })
+  const done = ctx.db.query("UPDATE skill_suggestions SET status = 'approved', reviewer_id = ?, reviewed_at = ?, result_path = ? WHERE id = ? AND status = 'pending'").run(p.id, new Date().toISOString(), s.path, r.id)
+  if (!done.changes) fail('conflict', st('alreadyReviewed', locale))
+  ctx.db.query('DELETE FROM skill_suggestion_files WHERE suggestion_id = ?').run(r.id)
+  audit(ctx.db, { actor: p.id, action: 'skills.suggestion_approved', target: s.path, detail: { suggestionId: r.id, suggester: r.suggester_id, kind: 'edit', files: files.map((f) => f.path) } })
+  if (r.suggester_id !== p.id) notify(ctx, r.suggester_id, 'skill_suggestion_reviewed', st('editApproved', localeOf(ctx, r.suggester_id), { name: skillNameOf(ctx, s).title }), `/skills?mine=${r.id}`, r.id)
+  tellReviewers(ctx, r, p.id)
+  return toSuggestion(ctx, getRow(ctx.db, r.id)!, p, RuleSet.load(ctx.db))
+}
+
+/** `text` with its skill header kept and the instructions after it replaced by `body`. */
+export function withBody(text: string, body: string): string {
+  const m = /^﻿?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
+  const head = m ? m[0] : ''
+  const tail = body.replace(/^\s*\n/, '')
+  return `${head}${head && !head.endsWith('\n') ? '\n' : ''}${tail}${tail.endsWith('\n') ? '' : '\n'}`
+}
+
+/**
+ * POST /api/skills/suggestions/:id/as-edit: a waiting new-skill suggestion whose name a skill already has becomes an
+ * edit to that skill (its reviewer asks; the suggester and the reviewer must both read the skill). Its text replaces the
+ * skill's instructions (the header stays); a skill folder's other text files go with it (pictures stay behind).
+ */
+export function suggestionAsEdit(ctx: AppContext, userId: string, id: string, b: { path: string }, locale: Locale): SkillSuggestion {
+  const p = person(ctx, userId)
+  const r = forReview(ctx, p, id, locale)
+  if (isEdit(r)) fail('conflict', st('alreadyReviewed', locale))
+  const s = readableSkill(ctx, p, b.path)
+  if (!suggestable(s)) fail('forbidden', st('editNotSuggestable', locale))
+  const suggester = loadPrincipal(ctx.db, r.suggester_id)
+  if (!suggester) return fail('not_found')
+  try { readableSkill(ctx, suggester, s.path) } catch { fail('forbidden', st('editSuggesterCannotRead', locale)) }
+  const { name } = skillNameOf(ctx, s)
+  const now = new Map(textsNow(ctx, s).map((f) => [f.path, f.text]))
+  const mainText = withBody(now.get(mainOf(s)) ?? '', r.content)
+  const extra = isFolder(r) && s.dir
+    ? (ctx.db.query("SELECT path, data FROM skill_suggestion_files WHERE suggestion_id = ? AND path <> 'SKILL.md' ORDER BY path").all(r.id) as { path: string; data: Uint8Array }[])
+      .flatMap((f) => { const buf = Buffer.from(f.data); return !IMAGE_FILE.test(f.path) && isText(buf) && now.get(f.path) !== null ? [{ path: f.path, text: buf.toString('utf8') }] : [] })
+    : []
+  const files = editedFiles(ctx, s, [{ path: mainOf(s), text: mainText }, ...extra], locale, { add: true })
+  const current = currentVersion(ctx, s)
+  ctx.db.transaction(() => {
+    ctx.db.query("UPDATE skill_suggestions SET source_detail = 'edit', edit_of = ?, base_version = ?, target_folder = ?, name = ?, content = ?, folder_info = NULL WHERE id = ? AND status = 'pending'")
+      .run(s.path, current, skillHome(s), name, files.find((f) => f.path === mainOf(s))?.text ?? mainText, r.id)
+    ctx.db.query('DELETE FROM skill_suggestion_files WHERE suggestion_id = ?').run(r.id)
+    for (const f of files) ctx.db.query('INSERT INTO skill_suggestion_files (suggestion_id, path, data) VALUES (?, ?, ?)').run(r.id, f.path, Buffer.from(f.text, 'utf8'))
+  })()
+  audit(ctx.db, { actor: userId, action: 'skills.suggestion_as_edit', target: s.path, detail: { suggestionId: r.id, suggester: r.suggester_id } })
+  return toSuggestion(ctx, getRow(ctx.db, r.id)!, p, RuleSet.load(ctx.db))
+}
+
+/** Is suggestion `id` an edit to a skill? (the Inbox line says "an edit") */
+export function isEditSuggestion(db: Database, id: string): boolean {
+  try { return (db.query('SELECT source_detail FROM skill_suggestions WHERE id = ?').get(id) as { source_detail: string | null } | null)?.source_detail === 'edit' } catch { return false }
 }

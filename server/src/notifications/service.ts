@@ -17,7 +17,7 @@ import { shareCovers, shareRow } from '../integrations/google-drive/shares'
 import { eventEnabled, getPreferences, roomAlertsChanged, savePreferences } from './preferences'
 import { cancelPushUser, cancelDisabledPushDeliveries } from './push-events'
 import { goalSkillTitle } from '../onboarding/goal-names'
-import { contributionOf } from '../skills/suggestions'
+import { contributionOf, isEditSuggestion } from '../skills/suggestions'
 import { ROOM_ALERTS_CHANGED } from '../rooms/alerts'
 import { roomAppLeaverOut, roomAppNoticeOut } from '../rooms/apps/notice'
 import { roomNoticeOut, roomRowOf, roomRowOut, roomRows, type RoomRow } from '../rooms/inbox'
@@ -785,7 +785,7 @@ export class Notifications {
       // A batch of a member's skill folders (docs/DECISIONS.md "MC"): who sent it and how many, never a skill's name.
       const contribution = row.event_type === 'skill.suggested' ? contributionOf(this.ctx.db, row.source_id) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: null, link: 'skills', outcome: null,
-        ...(contribution ? { contribution } : {}) }
+        ...(contribution ? { contribution } : {}), ...(!contribution && isEditSuggestion(this.ctx.db, row.source_id) ? { skillEdit: true as const } : {}) }
     }
     if (isDevEnvEvent(row.event_type)) return this.devEnvOut(row)
     if (isFileShareEvent(row.event_type)) return fileSharesOf(this.ctx).noticeOut(row)

@@ -1,8 +1,10 @@
 // "스킬로 제안" (docs/DECISIONS.md "팀 스킬 관리"): from an answer in my chat or a file in my own folder. The suggestion
 // waits on the server (not in skills/) until someone who manages the chosen skills folder registers it or turns it
-// down; they are told, and so am I when it is reviewed.
+// down; they are told, and so am I when it is reviewed. A name a team or group skill already has: the dialog says so
+// and offers to send it as an edit to that skill instead (its text replaces the skill's instructions, the header stays;
+// docs/decisions/20261130-team-skill-edit-suggestions.md).
 import { useEffect, useState } from 'react'
-import type { SkillSuggestionSource, SkillsOverview } from '@mycel/shared/api'
+import { skillLabel, type SkillSuggestionSource, type SkillsOverview } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 import { useFolderWords } from '../lib/folderLabels'
@@ -18,6 +20,15 @@ export function splitSkillText(text: string): { name: string; description: strin
   const field = (k: string) => new RegExp(`^${k}\\s*:\\s*(.*)$`, 'mi').exec(m[1]!)?.[1]?.trim().replace(/^(["'])(.*)\1$/, '$2') ?? ''
   return { name: field('name'), description: field('description'), body: text.slice(m[0].length) }
 }
+
+/** `text` with its skill header kept and what follows it replaced by `body` (server skills/suggestions.ts withBody). */
+export function withBody(text: string, body: string): string {
+  const m = /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)
+  const head = m ? m[0] : ''
+  const tail = body.replace(/^\s*\n/, '')
+  return `${head}${head && !head.endsWith('\n') ? '\n' : ''}${tail}${tail.endsWith('\n') ? '' : '\n'}`
+}
+const nameKey = (n: string) => n.normalize('NFC').trim().toLowerCase().replace(/[\s_]+/g, '-')
 
 /** A folder the dialog offers, said as the Team skills page says it: "Team skills" (› its folders), "<group> skills" by
  * the group's name now (`groups`: the overview's suggestGroups; its folder's name without it). */
@@ -38,8 +49,11 @@ export default function SuggestSkillDialog({ source, initialName = '', initialCo
   const [content, setContent] = useState(initialContent ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // the team's and groups' skills, to tell a name that is taken
+  const [skills, setSkills] = useState<{ path: string; name: string; title: string }[]>([])
 
   useEffect(() => {
+    api.call(API.listSkills).then((r) => setSkills(r.items.filter((x) => !x.personal && !x.project).map((x) => ({ path: x.path, name: x.name, title: skillLabel(x) }))), () => {})
     api.call(API.skillsOverview).then(
       (o) => {
         setFolders(o.suggestFolders.length ? o.suggestFolders : ['skills'])
@@ -62,6 +76,24 @@ export default function SuggestSkillDialog({ source, initialName = '', initialCo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const taken = name.trim() ? skills.find((x) => nameKey(x.name) === nameKey(name)) ?? null : null
+  const asEdit = async () => {
+    if (!taken) return
+    setBusy(true)
+    setError(null)
+    try {
+      const d = await api.call(API.skillEditDraft, { query: { path: taken.path } })
+      const main = d.files.find((f) => f.path === 'SKILL.md') ?? d.files.find((f) => f.text !== null)
+      if (!main || main.text === null) throw new Error(t('error.network'))
+      await api.call(API.suggestSkillEdit, { body: { path: d.path, baseVersion: d.version, files: [{ path: main.path, text: withBody(main.text, content) }], note: description.trim() || t('suggest.asEditNote') } })
+      toast({ level: 'success', text: t('skillEdit.sent') })
+      skillsChanged.emit()
+      onClose()
+    } catch (e) {
+      setError(errorText(e, locale, t('error.network')))
+      setBusy(false)
+    }
+  }
   const slash = name.includes('/')
   const ready = !!name.trim() && !slash && !!content.trim() && name.trim().length <= 60
   const send = async () => {
@@ -109,6 +141,12 @@ export default function SuggestSkillDialog({ source, initialName = '', initialCo
         <Field label={t('suggest.name')} hint={t('suggest.nameHint')} error={slash ? t('suggest.nameSlash') : null}>
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} data-autofocus data-testid="suggest-name" />
         </Field>
+        {taken && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warn-soft px-3 py-2" role="note" data-testid="suggest-same-name">
+            <p className="min-w-0 flex-1 text-xs text-warn">{t('suggest.sameName', { name: taken.title })}</p>
+            <Button size="sm" disabled={busy || !content.trim()} onClick={() => void asEdit()} data-testid="suggest-as-edit">{t('suggest.asEdit')}</Button>
+          </div>
+        )}
         <Field label={t('suggest.description')}>
           <input className={inputCls} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} data-testid="suggest-description" />
         </Field>
