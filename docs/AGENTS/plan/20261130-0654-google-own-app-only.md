@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 06:54
 - Branch: `feat/google-own-app-only`
-- Status: in progress
+- Status: done
 - Where: server/src/integrations/google-drive, google-apps, auth, web/src/components/integrations, docs. Why: the
   Google integrations live in the core (see docs/REPOSITORY-RULES.md)
 - Version impact: minor. A team that used the hosting service's Google app for Drive, Gmail, Calendar, Docs or Sheets
@@ -83,4 +83,12 @@ apps.
 
 ## Result
 
-Filled in at the end.
+Built as planned. Differences:
+- `GOOGLE_APPS_GUIDE`'s anchor changed with its heading (`#set-up-the-google-apps-admins`), since the section now applies
+  to every server.
+- The English google-own-app.md keeps the translated pages' component shape (docs-site test), so it still shows the
+  three screenshots that now show old text (row-trina, dialog-start, row-company); they are listed in the PR for
+  replacement with the translations.
+- The web mock server offers the company's app unless a card has its own client (its `hosted` flag is gone).
+- SAFE-OPS-1A.md has no Google broker content (its "broker" is the native file broker): unchanged.
+PR: see the pull request for feat/google-own-app-only.
