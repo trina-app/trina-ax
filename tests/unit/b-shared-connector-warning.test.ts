@@ -17,7 +17,8 @@ import { integrationToolProvider } from '../../server/src/integrations/connectio
 import { answerRecord, lateHides, type ParsedGroup } from '../../server/src/chat/shared-answers'
 import { sharedSection } from '../../server/src/chat/prompt'
 import type { SharedConnections } from '../../server/src/services'
-import { WARNED_PREFIX } from '../../server/src/integrations/connections/tool-allow'
+import { WARNED_ALL, WARNED_PREFIX } from '../../server/src/integrations/connections/tool-allow'
+import { warnedIn } from '../lib/shared-warned'
 import { saveQuestion, waitingTwin } from '../../server/src/chat/open-questions'
 
 setDefaultTimeout(90_000)
@@ -133,13 +134,26 @@ describe('the one notice of a shared project (QA batch 5 flow 2)', () => {
     expect(calls()).toBe(n + 3)
   })
 
-  test('a new shared project shows it once again', async () => {
+  // the owner, 2026-11-30 ("이거 진짜 매번 뜨네?"): once per person and connection, not per place
+  // (docs/decisions/20261130-shared-notice-once-team-change-always.md)
+  test('after one press, another shared project shows nothing either; a row kept per place before counts', async () => {
+    const chat = await newShared()
+    await askWithCard('alice', chat.id, fake({ tool: MINE_TOOL, args: { q: 'x' }, sayResult: true }), 'once')
+    expect(seenRows().map((r) => r.tool)).toEqual([WARNED_ALL])
     const p2 = await newProject('Hawk')
-    const chat = await h.api('alice').call(API.createChat, { body: { projectId: p2 } })
-    const r = await askWithCard('alice', chat.id, fake({ tool: MINE_TOOL, args: { q: 'x' }, sayResult: true }), 'once')
-    expect(r.card.question).toBe(WARN('Alice Mail'))
-    const again = await ask('alice', chat.id, fake({ tool: MINE_TOOL, args: { q: 'y' }, sayResult: true }))
+    const there = await h.api('alice').call(API.createChat, { body: { projectId: p2 } })
+    const again = await ask('alice', there.id, fake({ tool: MINE_TOOL, args: { q: 'y' }, sayResult: true }))
     expect(cardsTo('alice', again.started.turnId)).toEqual([])
+    // a row an older build kept for one place (here: another project) counts for every place
+    db().query('DELETE FROM connector_tool_allow').run()
+    warnedIn(db(), `p:${projectId}`, ['alice'])
+    const p3 = await newProject('Merlin')
+    const third = await h.api('alice').call(API.createChat, { body: { projectId: p3 } })
+    const old = await ask('alice', third.id, fake({ tool: MINE_TOOL, args: { q: 'z' }, sayResult: true }))
+    expect(cardsTo('alice', old.started.turnId)).toEqual([])
+    // bob has not pressed it: his own notice comes
+    const bobs = await askWithCard('bob', third.id, fake({ tool: TEAM_TOOL, args: { q: 'b' }, sayResult: true }), 'once')
+    expect(bobs.card.question).toContain('Bright Data')
   })
 
   test('a private chat never shows it', async () => {
@@ -170,13 +184,17 @@ describe('the one notice of a shared project (QA batch 5 flow 2)', () => {
     expect(again.card.question).toBe(WARN('Alice Mail'))
   })
 
-  test('Settings lists it under the project name; removing it shows the notice again', async () => {
+  test('Settings lists it once per connection; removing it shows the notice again', async () => {
     const p5 = await newProject('Wren')
     const chat = await h.api('alice').call(API.createChat, { body: { projectId: p5 } })
     await askWithCard('alice', chat.id, fake({ tool: MINE_TOOL, args: { q: 'x' }, sayResult: true }), 'once')
+    // (and a row an older build kept for another place: still one line)
+    warnedIn(db(), `p:${projectId}`, ['alice'])
     const items = (await h.api('alice').call(API.listAiAllowances)).items
-    const row = items.find((a) => a.kind === 'connector_tool' && a.warned === 'Wren')!
-    expect(row).toMatchObject({ connection: 'Alice Mail', shared: true, warned: 'Wren' })
+    const rows = items.filter((a) => a.kind === 'connector_tool' && a.warned !== undefined && a.connection === 'Alice Mail')
+    expect(rows.length).toBe(1)
+    const row = rows[0]!
+    expect(row).toMatchObject({ connection: 'Alice Mail', shared: true, warned: '' })
     await h.api('alice').call(API.deleteAiAllowance, { params: { id: row.id } })
     const again = await askWithCard('alice', chat.id, fake({ tool: MINE_TOOL, args: { q: 'x' }, sayResult: true }), 'once')
     expect(again.card.question).toBe(WARN('Alice Mail'))

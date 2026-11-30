@@ -42,6 +42,7 @@ import { activePeople } from '../team-files/service'
 import { readerCheck } from '../files/share-readers'
 import { allowSkillAction, dropSkillAction, projectLevelPossible, skillRootOf, type SkillActionGrant } from './guard'
 import { copyNameOk, withName, type Level } from './move'
+import { mayChangeSkill, skillAtPath, skillOfFile, type SkillRef } from './versions'
 
 export type FolderAction = 'move' | 'copy' | 'rename'
 export interface FolderActionInput { action: FolderAction; path: string; to_folder?: string; new_name?: string }
@@ -403,6 +404,11 @@ function plan(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPla
   // a folder with a skills folder in it landing where a group's or a project's folder is: its skills would switch on
   if (isDir && skillsDir && holderPos(to) && !(a.action === 'rename' && holder)) refuse(`'${to}' is where a group's or a project's folder goes, so the skills folder inside would start to apply there; skill_files never switches skills on`, 'move each skill with move_skill (its card says who gets it), or the user can do it on the Files screen')
 
+  // a skill of the team's or a group's renamed, or moved out of its folder: only who approves changes to it (the one
+  // rule, skills/versions.ts mayChangeSkill; a group member who writes the folder proposes instead). A copy out leaves it
+  if (a.action !== 'copy' && srcRoot && (srcRoot.kind === 'team' || srcRoot.kind === 'group') && skillsIn(ctx, from, isDir).some((s) => !mayChangeSkill(ctx, user, s))) {
+    refuse('only the owner, admins and the team\'s skill managers move or rename a team or group skill, and this user is none of them', 'tell the user in plain words; they can send a suggested edit from Team skills (the skill\'s menu, Suggest edit), or ask a skill manager')
+  }
   if (a.action === 'rename' && holder) return renameFolder(ctx, user, rules, a, from, to, skillsDir!, narrowed)
   if (a.action === 'rename' && srcRoot && dstRoot) {
     const rf = rootFolder(from)
@@ -413,6 +419,29 @@ function plan(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPla
   if (dstRoot) return into(ctx, user, rules, a, from, to, isDir, narrowed)
   refuse('it does not touch a skill folder', 'use move_files, copy_files or rename_file for it')
   throw new Error('unreachable')
+}
+
+/** The skills at `rel`: the skill a file belongs to, or every skill in a folder (its SKILL.md folders and .md skills). */
+function skillsIn(ctx: AppContext, rel: string, isDir: boolean): SkillRef[] {
+  if (!isDir) { const s = skillOfFile(ctx, rel); return s ? [s] : [] }
+  const out: SkillRef[] = []
+  const own = skillOfFile(ctx, `${rel}/SKILL.md`)
+  if (own && fs.existsSync(path.join(ctx.files.fx.root, ...rel.split('/'), 'SKILL.md'))) out.push(own)
+  let n = 0
+  const walkDir = (dir: string) => {
+    let names: string[] = []
+    try { names = fs.readdirSync(path.join(ctx.files.fx.root, ...dir.split('/'))) } catch { return }
+    for (const name of names) {
+      if (++n > 2000 || name.startsWith('.')) continue
+      const r = `${dir}/${name}`
+      let st: fs.Stats
+      try { st = fs.lstatSync(path.join(ctx.files.fx.root, ...r.split('/'))) } catch { continue }
+      if (st.isDirectory()) walkDir(r)
+      else if (/\.md$/i.test(name)) { const s = skillAtPath(ctx, r); if (s && !out.some((x) => x.path === s.path)) out.push(s) }
+    }
+  }
+  walkDir(rel)
+  return out
 }
 
 /** N: a group's or project's folder that holds skills, renamed in place; nothing may change for anyone. */

@@ -54,6 +54,10 @@ export const SkillInfo = z.object({
   /** a skill in the list that runs instead of a team skill ("team"), a group's ("group") or a project's ("project") of
    * the same name: the "/" menu's small hint "팀 스킬 대신" */
   replaces: z.enum(['team', 'group', 'project']).optional(),
+  /** only in GET /api/skills?shadowed=1 (the Team skills page), for a shared skill: the caller saves a change at once
+   * (Edit) rather than proposing it (Suggest edit). The same rule as the editor, the save, the review queue and the AI
+   * (server skills/versions.ts mayChangeSkill). Absent from older servers */
+  mayChange: z.boolean().optional(),
 })
 export type SkillInfo = z.infer<typeof SkillInfo>
 /** The longest metadata `example` (characters); a longer one is ignored. */

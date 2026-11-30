@@ -26,7 +26,7 @@ desktop/
     security.ts            webPreferences, navigation / frame guards, permissions, WebRTC, RTCPeerConnection removal
     find-bar.ts            the find bar's own view over the searched view (findInPage, found-in-page)
     direct.ts              /api/connect-info, pinned LAN probe, certificate pinning, session cookie mirroring
-    pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, password and card-field refusal, cancel
+    pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, typed password and card values kept out of results, cancel
     pane/net-guard.ts      office-network guard on the pane session (prompts, blocks, DNS rebinding stop)
     pane/classify.ts       host classification with DNS (cached)
     pane/page-script.js    refs / read_page / find / form helpers injected into pages

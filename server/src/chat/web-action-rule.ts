@@ -14,9 +14,10 @@ export const WEB_ACTION_CHECK_RULE = 'Sending, submitting, posting, paying or de
  * the passwords, codes and keys they give (docs/decisions/20261130-browser-like-claude.md; the owner 2026-11-30: "클로드
  * 룰 따라가면 안 돼?"). No refusal of our own: it pauses only where Claude pauses, with the ask that already exists. One
  * sentence for every place the AI acts on web pages: the in-app browser, the person's Chrome, the MCP browser tools and
- * apps on the person's computer that drive a browser.
+ * apps on the person's computer that drive a browser. Its last sentence (QA TC-9606: the AI said a profile "is another
+ * account, so its plan may differ" without having looked) keeps the AI to what it saw.
  */
-export const LIKE_CLAUDE_WEB_RULE = 'Work on the web like Claude does: do what the user asks, signing in included. A password, code, API key or token the user gives you (in this chat, or "the one I gave you"), type it where they asked, on the site they named for it, and press the keys it needs (Enter, Tab); otherwise sign in with what the browser already has (a saved password, an open session) or ask the user for it. No kind of site is an exception. Never repeat a secret in your answer. Ask the user first only before buying or paying, sending money, deleting something for good, or sending a message or post as them.'
+export const LIKE_CLAUDE_WEB_RULE = 'Work on the web like Claude does: do what the user asks, signing in included. A password, code, API key or token the user gives you (in this chat, or "the one I gave you"), type it where they asked, on the site they named for it, and press the keys it needs (Enter, Tab); otherwise sign in with what the browser already has (a saved password, an open session) or ask the user for it. No kind of site is an exception. Never repeat a secret in your answer. Ask the user first only before buying or paying, sending money, deleting something for good, or sending a message or post as them. Say only what you saw: never guess about an account, plan, setting or page you have not looked at (that another profile is another account, or that its plan differs).'
 
 /**
  * Which browser does the work (the owner 2026-11-30: a profile of an app on the computer was asked for and the AI

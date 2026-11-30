@@ -673,10 +673,15 @@ export function personSites(db: Database, chatId: string | null, userId: string 
 /** The person themselves named this address in the chat: typed it, or allowed it on a card (gateUrl's 'seen' for those,
  * never a learned link). */
 export function namedByPerson(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, userId?: string | null): boolean {
+  return !!personNamed(db, chatId, rawUrl, person, userId)
+}
+
+/** How the person named this address in the chat: 'typed' (in their own message) or 'allowed' (on a card), else null. */
+export function personNamed(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, userId?: string | null): 'typed' | 'allowed' | null {
   const url = normUrl(rawUrl)
-  if (!url) return false
+  if (!url) return null
   const from = originOf(db, chatId, url, person, { userId })
-  return from?.origin === 'typed' || from?.origin === 'allowed'
+  return from?.origin === 'typed' || from?.origin === 'allowed' ? from.origin : null
 }
 
 /**
@@ -925,12 +930,12 @@ export const TEXT = {
   },
   /** the line of "이 프로필에서 모든 사이트 허용" on the card of a call in a browser profile; the risk sentence follows */
   profileAll: {
-    en: "If you allow all sites in this profile, the AI stops asking about sites in your browser profile '{profile}', in all your chats and scheduled tasks, until you change it in Settings › Browser. Banking and payment sites still ask, and sign-in and password pages stay off limits.",
-    ko: "이 프로필에서 모든 사이트를 허용하면, 설정 › 브라우저에서 바꿀 때까지 브라우저 프로필 '{profile}'에서는 모든 대화와 예약 작업에서 사이트마다 묻지 않아요. 은행·결제 사이트는 계속 묻고, 로그인·비밀번호 페이지는 계속 막아요.",
-    id: "Jika semua situs diizinkan di profil ini, AI tidak lagi bertanya soal situs di profil browser Anda '{profile}', di semua obrolan dan tugas terjadwal, sampai Anda mengubahnya di Pengaturan › Browser. Situs bank dan pembayaran tetap ditanyakan, dan halaman masuk serta kata sandi tetap diblokir.",
-    ja: "このプロフィールですべてのサイトを許可すると、設定 › ブラウザー で変えるまで、ブラウザープロフィール「{profile}」ではすべての会話と予約タスクでサイトごとに確認しません。銀行・決済サイトは引き続き確認し、ログイン・パスワードのページは引き続きブロックします。",
-    es: "Si permite todos los sitios en este perfil, la IA deja de preguntar por los sitios en su perfil de navegador «{profile}», en todos sus chats y tareas programadas, hasta que lo cambie en Configuración › Navegador. Los sitios de bancos y pagos siguen preguntando, y las páginas de inicio de sesión y contraseñas siguen bloqueadas.",
-    zh: "如果在此配置文件中允许所有网站，在你于设置 › 浏览器中更改之前，AI 在你的浏览器配置文件“{profile}”中、在所有对话和定时任务里都不再逐个询问网站。银行和支付网站仍会询问，登录和密码页面仍会被阻止。",
+    en: "If you allow all sites in this profile, the AI stops asking about sites in your browser profile '{profile}', in all your chats and scheduled tasks, until you change it in Settings › Browser. Banking and payment sites still ask, and your team's own pages and this computer stay off limits.",
+    ko: "이 프로필에서 모든 사이트를 허용하면, 설정 › 브라우저에서 바꿀 때까지 브라우저 프로필 '{profile}'에서는 모든 대화와 예약 작업에서 사이트마다 묻지 않아요. 은행·결제 사이트는 계속 묻고, 팀 페이지와 이 컴퓨터 주소는 계속 열지 않아요.",
+    id: "Jika semua situs diizinkan di profil ini, AI tidak lagi bertanya soal situs di profil browser Anda '{profile}', di semua obrolan dan tugas terjadwal, sampai Anda mengubahnya di Pengaturan › Browser. Situs bank dan pembayaran tetap ditanyakan, dan halaman tim Anda sendiri dan komputer ini tetap tidak dibuka.",
+    ja: "このプロフィールですべてのサイトを許可すると、設定 › ブラウザー で変えるまで、ブラウザープロフィール「{profile}」ではすべての会話と予約タスクでサイトごとに確認しません。銀行・決済サイトは引き続き確認し、チーム自身のページとこのコンピューターのアドレスは引き続き開きません。",
+    es: "Si permite todos los sitios en este perfil, la IA deja de preguntar por los sitios en su perfil de navegador «{profile}», en todos sus chats y tareas programadas, hasta que lo cambie en Configuración › Navegador. Los sitios de bancos y pagos siguen preguntando, y las páginas de su propio equipo y de este ordenador siguen sin abrirse.",
+    zh: "如果在此配置文件中允许所有网站，在你于设置 › 浏览器中更改之前，AI 在你的浏览器配置文件“{profile}”中、在所有对话和定时任务里都不再逐个询问网站。银行和支付网站仍会询问，团队自己的页面和本机地址仍不会打开。",
   },
   allowProfileAll: {
     en: 'Allow all sites in this profile', ko: '이 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di profil ini',

@@ -198,6 +198,8 @@ export const TEXT = {
   // a step in the person's own Chrome ends with the profile it ran in ("페이지 열기 · https://… · 'Work' 프로필")
   chromeStepProfile: t("'{profile}' 프로필", "profile '{profile}'", "profil '{profile}'", "プロフィール「{profile}」", "perfil «{profile}»", "配置文件“{profile}”"),
   // search_browser_history waits for the person's answer in the window its profile opened (chat/browser-history.ts)
+  /** a browser step whose Chrome has not picked it up after 10 s (realtime/browser-relay.ts; QA TC-9609) */
+  chromeWaking: t("Chrome을 깨우는 중…", "waking up Chrome…", "membangunkan Chrome…", "Chromeを起こしています…", "despertando Chrome…", "正在唤醒 Chrome…"),
   historyAsking: t("'{profile}' 브라우저 창에서 허용을 기다려요", "waiting for your OK in the '{profile}' browser window", "menunggu izin Anda di jendela browser '{profile}'", "ブラウザー「{profile}」のウィンドウで許可を待っています", "esperando su permiso en la ventana del navegador «{profile}»", "正在等待你在浏览器“{profile}”窗口中允许"),
   // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
   chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),

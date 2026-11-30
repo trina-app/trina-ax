@@ -105,14 +105,24 @@ export abstract class CallRelay<C extends WindowCall, R> {
     }
   }
 
-  /** Send one call and wait for its result. Never throws: failures come back as results. */
-  protected open(o: { userId: string; windowId: string; call: C; timeoutMs?: number; timeoutError: string; signal?: AbortSignal }): Promise<R> {
+  /** Send one call and wait for its result. Never throws: failures come back as results. `pickUp`: a window that has not
+   * acked the call `slowMs` after it went out gets `onSlow` once (the step says so), and one that has not acked it by
+   * `failMs` fails the call with `error` (it is cancelled there: a window that wakes up later does not run it). */
+  protected open(o: { userId: string; windowId: string; call: C; timeoutMs?: number; timeoutError: string; signal?: AbortSignal; pickUp?: { slowMs: number; onSlow?: () => void; failMs: number; error: string } }): Promise<R> {
     const { callId } = o.call
     const fail = (error: string) => this.frames.failure(callId, error)
     if (o.signal?.aborted) return Promise.resolve(fail('the turn was stopped'))
     if (!this.windowAlive(o.userId, o.windowId)) return Promise.resolve(fail(this.frames.noWindow))
     return new Promise<R>((resolve) => {
       const timer = setTimeout(() => settle(fail(o.timeoutError)), o.timeoutMs ?? this.o.callTimeoutMs)
+      const acked = () => this.pending.get(callId)?.acked !== false
+      const pick = o.pickUp
+      const slow = pick?.onSlow ? setTimeout(() => { if (!acked()) { try { pick.onSlow!() } catch { /* a label only */ } } }, pick.slowMs) : null
+      const unpicked = pick ? setTimeout(() => {
+        if (acked()) return
+        settle(fail(pick.error))
+        this.hub.publishTo(o.userId, o.windowId, this.frames.cancelFrame(o.windowId, callId))
+      }, pick.failMs) : null
       const onAbort = () => {
         settle(fail('the turn was stopped'))
         this.hub.publishTo(o.userId, o.windowId, this.frames.cancelFrame(o.windowId, callId))
@@ -120,6 +130,8 @@ export abstract class CallRelay<C extends WindowCall, R> {
       const settle = (r: R) => {
         if (!this.pending.delete(callId)) return
         clearTimeout(timer)
+        if (slow) clearTimeout(slow)
+        if (unpicked) clearTimeout(unpicked)
         o.signal?.removeEventListener('abort', onAbort)
         resolve(r)
       }

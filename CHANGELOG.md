@@ -5,6 +5,23 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.31.0 — 2026-12-01
+
+- Admin notes: 0.31.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.30.0 needs no backup.
+- Settings › Browser no longer says sign-in and password pages are blocked: only your team's own pages and this computer are off limits in your Chrome, and banking and payment sites still ask.
+- A banking, payment or crypto address you type in a chat now shows the site card in your Chrome before the AI opens it, as a link to it does. Other addresses you type open without asking, as before.
+- After you disconnect a browser profile, the AI tells you to connect it again from the Trina AX icon in that profile or in Settings › Browser, instead of saying it reconnects by itself. It no longer guesses about accounts or plans it has not looked at.
+- The side panel and the extension's popup now follow your account language, also when you change it while connected. The panel never attaches your team's own page to a message.
+- A step the AI tried again no longer shows "Didn't work" when the next try worked. A browser step whose Chrome does not respond says "waking up Chrome…" after 10 seconds and stops after a minute with a clear message, instead of spinning for minutes.
+- **Trina AX is in the Mac's share menu.** In Finder, Photos, Safari or any app with **Share**, pick **Trina AX**: the app opens with the same sheet as on the phone. **Ask Trina** puts the files and the text in a new chat's box, or pick one of your conversations and **Send**. Signed out, the share waits until you sign in (up to 30 minutes); **Switch team** sends it to another team. Up to 20 files, 50 MB each and 200 MB together; what does not fit is named. Turn it on once in **System Settings › General › Login Items & Extensions › Sharing** if it does not show. The Mac download (dmg) only.
+- In shared chats and projects, the notice "Other people in this chat can also see what the AI gets from <service>" now comes once per connection. After you press Continue it does not come again in any shared chat or project. Settings › Allowed for Trina lists it once per connection, and removing it brings the notice back.
+- In a shared chat, a change at a team connection now offers "Always allow" and "Always allow all of <connector>" when it reaches nobody else, the service marks it as harmless (it removes nothing), and it does not open the account to others or send data out. Sends to other people, calls with team files, changes that may remove something, and webhooks, keys, users, roles, sharing or delivery addresses still ask every time.
+- When a card waits for you after the AI's answer, the AI's one line about it is now in the language you write in. It could come in English in a Korean chat ("I still need your OK on the card…").
+- Changing the key inside a connection's address (for example `?token=…`) now saves the new key. Before, the address looked unchanged and the old key was kept.
+- A connection address with several keys keeps every key when you change only one of them (the others stay as ••••). An address with a •••• that has no saved key behind it is refused with a note to paste the whole address.
+- Team skills: a team skill manager now sees **Edit** (not only **Suggest edit**) on a group's skill they can change, the same as the editor and the review queue already allowed.
+- Team skills: only the owner, admins and the team's skill managers move or rename a team or group skill (from the Skills page or by asking Trina); others are told to send a suggested edit instead, and no longer see Move on such a skill.
+
 ## 0.30.0 — 2026-12-01
 
 - Admin notes: 0.30.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.29.0 needs no backup.
