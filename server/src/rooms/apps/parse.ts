@@ -10,8 +10,8 @@
 // data.triggered_rule; metric_alert with data.metric_alert. GitHub: X-GitHub-Event, X-GitHub-Delivery. JANDI
 // (https://support.jandi.com/en/articles/connect-incoming-webhook-21bc249f): `body` with [text](url) links,
 // `connectColor`, `connectInfo` [{title, description, imageUrl}].
-import type { Locale, RoomAppKind, RoomAppPreset } from '@mycel/shared/api'
-import { line, lines, safeLink } from './card'
+import type { Locale, RoomAppKind, RoomAppPreset, RoomAppPriority } from '@mycel/shared/api'
+import { labelsOf, line, lines, priorityOf, safeLink } from './card'
 import { appText } from './text'
 import { firstLine, get, num, obj, sha, str } from './read'
 import { PRESETS } from './presets'
@@ -31,7 +31,7 @@ export interface AppEvent {
   deliveryMinutes?: number
   key?: string
   keyMinutes?: number
-  card: { kind?: string; title: string; details?: string[]; status?: string; link?: string; unverified?: boolean }
+  card: { kind?: string; title: string; details?: string[]; status?: string; link?: string; unverified?: boolean; priority?: RoomAppPriority; labels?: string[] }
   reply?: { title: string; details?: string[]; unverified?: boolean }
   state?: string
   status?: string
@@ -348,8 +348,11 @@ function otherForm(a: Arrival): unknown {
   return Object.keys(out).length ? out : undefined
 }
 
+const PRIORITY_TEXT = { high: 'priorityHigh', medium: 'priorityMedium', low: 'priorityLow' } as const
+
 function other(a: Arrival): Parsed {
   let text = '', title = '', link = '', thread = ''
+  let priority: RoomAppPriority | undefined, labels: string[] | undefined
   let jandi: { text: string; link?: string } | null = null
   const info: string[] = []
   if (a.contentType === 'text/plain') {
@@ -378,6 +381,9 @@ function other(a: Arrival): Parsed {
     title = str(body, 'title')
     link = str(body, 'link') || str(body, 'url')
     thread = line(str(body, 'thread'), 200)
+    // docs/decisions/20261130-app-card-priority.md: a badge and chips on the web, the kind line for every other reader
+    priority = priorityOf(body.priority)
+    labels = labelsOf(body.labels)
   }
   const s = jandi ?? slackText(text)
   const clean = lines(s.text)
@@ -391,7 +397,11 @@ function other(a: Arrival): Parsed {
     switch: 'message',
     delivery: idem ? `idem:${idem}` : sha(a.raw), ...(idem ? {} : { deliveryMinutes: 10 }),
     key: thread ? `thread:${thread}` : `text:${sha(clean || head)}`, ...(thread ? {} : { keyMinutes: 60 }),
-    card: { title: head, details: body.slice(0, 3), link: safeLink(link)?.url ?? s.link },
+    card: {
+      ...(priority || labels ? { kind: [priority ? appText(PRIORITY_TEXT[priority], a.locale) : '', ...(labels ?? [])].filter(Boolean).join(' · ') } : {}),
+      title: head, details: body.slice(0, 3), link: safeLink(link)?.url ?? s.link,
+      ...(priority ? { priority } : {}), ...(labels ? { labels } : {}),
+    },
     reply: { title: head, details: body.slice(0, 1) },
     ...(body.length > 3 ? { extra: body.join('\n') } : {}),
   } }
