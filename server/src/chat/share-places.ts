@@ -33,6 +33,8 @@ export function sharePlaceOf(db: Database, rules: RuleSet, userId: string, me: P
     }
     // a chat's own files (chat/chat-files.ts): the chat, never by its title or its people, for someone who sees it
     case 'chat': return seesChatFiles(db, userId, s.id) ? { kind: 'conversation' } : null
+    // another chat's messages search_chats found (chat/past-chats.ts): that chat, for someone who may open it
+    case 'chat_text': return seesChatFiles(db, userId, s.id) ? { kind: 'conversation' } : null
     case 'name': {
       const segs = s.path.split('/').filter(Boolean)
       if (segs[0] === 'users') return segs[1] === userId ? { kind: 'mine' } : null

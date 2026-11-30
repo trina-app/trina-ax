@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 16:10
 - Branch: `feat/past-chat-search`
-- Status: draft (independent review: 2 rounds, findings applied)
+- Status: in progress (accepted by the owner on 2026-11-30 with its five recommendations; independent review: 2 rounds)
 - Where: trina-ax `server/src/chat/` (a new AI tool and the chat search it shares with `GET /api/chats?q=`),
   `server/src/routes/chats.ts` (`through` for a person's message), `web/src/components/SearchDialog.tsx`,
   `web/src/pages/Home.tsx`, `web/src/pages/Chat.tsx`. Why: AI chat, its tools and search are core chat (see
@@ -280,4 +280,14 @@ sharing). Changes nothing in 20261123-shared-chat-own-session.md for chats that 
 
 ## Result
 
-Filled in at the end.
+Built on this branch (PR linked from the decision file). Differences from the plan:
+- **Inherited read sources left out.** A found answer's own read record is not copied into the chat's read scope: an
+  answer is shown only to the people it is not hidden from (AnswerSight), which already counts what it read, so the
+  `chat_text` readers (people who can open the chat, less anyone a returned answer is hidden from) are exact. Copying
+  the record would ask for places everyone here already sees through that chat.
+- **The gone toast** keeps its key and now says "message" for every `?answer=` link (one wording, not two keys).
+- **⌘K asks without going through Home:** the row sends the first message itself (the store's `send`, a new chat of
+  the person's own) and opens the chat; a refusal (a used-up limit) opens the new-chat box with the text. No router
+  state, so a reload or Back never sends again.
+- **The fresh-session rule** counts only `search_chats` calls made before the chat was shared (calls in the shared
+  chat went behind its card).

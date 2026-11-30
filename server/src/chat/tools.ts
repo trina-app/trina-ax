@@ -99,6 +99,7 @@ import { sharedWithMeOff, sharedWithMeTool } from './shared-with-me-tool'
 import { lookingAtOff, lookingAtTool } from './looking-at'
 import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { historyOff, historyTool } from './browser-history'
+import { pastChatsOff, pastChatsTool } from './past-chats'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
 import { hideUrls } from '../tools/audit-url'
@@ -331,6 +332,10 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own browsing history in their linked profiles (chat/browser-history.ts): their own private chat only
   // (never a scheduled run, a shared or project chat, a guest, Slack, confidential, restricted)
   if (!historyOff(exec)) add(historyTool(exec))
+  // the person's past chats and the shared ones they can open (chat/past-chats.ts): their own chat and a shared one (hits
+  // some people there cannot open behind the read card); never a scheduled run, Slack, a template or restricted run, a
+  // confidential chat (add())
+  if (!pastChatsOff(exec)) add(pastChatsTool(exec))
   // the folders the person's AI can see, each with its access, as a card under the answer (chat/my-folders.ts): the
   // same places as looking_at (never a shared chat, a guest, a scheduled, Slack, confidential, template or restricted run)
   if (!myFoldersOff(exec)) add(myFoldersTool(exec))

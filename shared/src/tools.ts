@@ -540,6 +540,14 @@ export const RoomsInput = z.strictObject({
   until: when.optional().describe('Messages before this date or time (a date alone: up to the end of that day).'),
   limit: z.number().int().min(1).max(100).optional().describe('At most this many results (default 30).'),
 })
+/** search_chats: the person's own past AI chats and the shared ones they can open now (server/src/chat/past-chats.ts) */
+export const SearchChatsInput = z.strictObject({
+  query: z.string().min(1).max(200).optional().describe('Words to look for (all of them, any case, any order), in a chat\'s title or its messages. Without query, the newest chats are listed.'),
+  from: when.optional().describe('Only messages from this date on, e.g. "2026-11-01" (the user\'s time zone).'),
+  to: when.optional().describe('Only messages before the end of this date, e.g. "2026-11-30".'),
+  project: z.string().min(1).max(200).optional().describe('Only the chats of this project (its name or id).'),
+  max_results: z.number().int().min(1).max(20).optional().describe('At most this many chats (default 8).'),
+})
 /** room_read: one room's messages (or one thread's), as the person sees them */
 export const RoomReadInput = z.strictObject({
   room: z.string().min(1).max(200).describe('The room: its id (best: from rooms, or a #[name](room:<id>) the user picked), its name, or the other person\'s name for a 1:1 chat.'),

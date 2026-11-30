@@ -19,7 +19,7 @@
 // (components/FileDropZone.tsx); a chat in the trash or a read-only one says why nothing can be attached.
 // `?answer=<messageId>` (an item of the widening list, components/WideningList.tsx): the branch holding that answer, for
 // this view only (the chat's active branch is not changed for anyone), scrolled to it and lit for a moment; an answer
-// no longer there opens the chat at its end with "That answer is no longer here." On a phone, opened from a sharing
+// no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import clsx from 'clsx'
 import { sharedNote } from '../lib/sharedNote'
@@ -390,7 +390,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     focused.current = true
     const m = messages.find((x) => x.id === focusAnswer)
     const el = m && !m.withheld ? scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusAnswer)}"]`) : null
-    if (!el) { toast({ level: 'info', text: t('share.widenList.gone') }); return }
+    // a message the AI found in a past chat (?answer= of any message, docs/decisions/20261130-past-chat-search.md): gone, or
+    // further back than the first page reaches (THROUGH_PAGE_MAX on the server)
+    if (!el) { toast({ level: 'info', text: t(!m && thread.nextCursor ? 'chat.messageTooFar' : 'share.widenList.gone') }); return }
     stick.current = false
     requestAnimationFrame(() => {
       el.scrollIntoView({ block: 'center' })
