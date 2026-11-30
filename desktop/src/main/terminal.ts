@@ -227,7 +227,13 @@ export class TerminalHost {
         env: shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
+        // macOS and Linux: the helper in a session of its own, so a signal to the app's process group (a launcher or a
+        // test harness that kills the app with its group) does not kill it before it ends the tab's processes; it sees
+        // its input close and ends them (desktop/native/term/main.go). Windows: its job object does this.
+        detached: process.platform !== 'win32',
       })
+      // the app does not wait for the helper to quit
+      proc.unref()
       tab.proc = proc
       const frames = new FrameReader()
       proc.stdout.on('data', (chunk: Buffer) => {

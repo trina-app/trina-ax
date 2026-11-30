@@ -66,7 +66,7 @@ test('open, type, read, tabs per chat, close a tab, quit ends every process', as
     // type a line, read its output; the tab opens in the home folder
     await typeLine(term, `echo "sum=$((6*7))"; echo "dir=$(pwd)"`)
     await expect.poll(() => screenText(term)).toContain('sum=42')
-    expect(await screenText(term)).toContain(`dir=${homedir()}`)
+    await expect.poll(() => screenText(term)).toContain(`dir=${homedir()}`)
     const firstShell = await (async () => {
       await typeLine(term, 'echo "pid1=$$"')
       return printed(term, 'pid1')
@@ -108,6 +108,11 @@ test('open, type, read, tabs per chat, close a tab, quit ends every process', as
     const exited = once(proc, 'exit')
     await app.evaluate(({ app: a }) => a.quit()).catch(() => {})
     await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))])
+    // what Playwright does on Linux, and a launcher may do: kill the app's whole process group at once. The helpers are
+    // in sessions of their own and still end every tab's processes
+    try {
+      process.kill(-proc.pid!, 'SIGKILL')
+    } catch {}
     await close(app)
   }
   // quitting ends every tab's processes, also one that ignores SIGHUP
