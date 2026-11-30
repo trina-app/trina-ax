@@ -36,6 +36,32 @@ function CardLink({ service, link, small = false }: { service: AppService; link:
   )
 }
 
+// docs/decisions/20261130-app-card-priority.md: an Other app's priority as a badge (high in the accent colour, medium
+// soft, low plain) and its labels as neutral chips, in place of the kind line that says the same words in text
+const PRIORITY_CLASS = {
+  high: 'bg-accent text-accent-ink',
+  medium: 'bg-accent-soft text-accent-text',
+  low: 'border border-line text-muted',
+} as const
+
+function CardTags({ card }: { card: NonNullable<RoomMessage['appCard']> }) {
+  const t = useT()
+  return (
+    <div className="mb-0.5 flex min-w-0 flex-wrap items-center gap-1" data-testid="app-card-tags">
+      {card.priority && (
+        <span className={clsx('rounded-full px-2 py-px text-xs font-medium', PRIORITY_CLASS[card.priority])} data-testid="app-card-priority" data-priority={card.priority}>
+          {t(`roomApps.priority.${card.priority}`)}
+        </span>
+      )}
+      {card.labels?.length ? (
+        <ul className="contents" aria-label={t('roomApps.labels')}>
+          {card.labels.map((l) => <li key={l} className="max-w-full truncate rounded-full bg-hover px-2 py-px text-xs text-ink" data-testid="app-card-label">{l}</li>)}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 export function AppCardText({ m, variant = 'card', className }: { m: Pick<RoomMessage, 'app' | 'appCard' | 'body'>; variant?: AppCardVariant; className?: string }) {
   const c = m.appCard
   const app = m.app
@@ -60,7 +86,9 @@ export function AppCardText({ m, variant = 'card', className }: { m: Pick<RoomMe
   }
   return (
     <div className={clsx('mt-0.5 mb-0.5 max-w-[640px] min-w-0 border-l-2 border-line-strong py-0.5 pl-3 text-sm break-words', className)} data-testid="room-app-card">
-      {c.kind && <p className="text-xs text-muted" data-testid="app-card-kind">{c.kind}</p>}
+      {c.priority || c.labels?.length
+        ? <CardTags card={c} />
+        : c.kind && <p className="text-xs text-muted" data-testid="app-card-kind">{c.kind}</p>}
       <p className="font-medium text-ink" data-testid="app-card-title">{c.title}</p>
       {c.details.map((d, i) => <p key={i} className="text-muted" data-testid="app-card-detail">{d}</p>)}
       {(c.status || c.link) && (

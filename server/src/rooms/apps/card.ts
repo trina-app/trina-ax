@@ -3,7 +3,7 @@
 // password, shown with its host. room_messages.body holds the card's plain text with Markdown marks escaped, so the
 // readers that render a person's message as Markdown (the web app, older phone apps, export) show it as text and
 // nothing in it can mention, link or format.
-import { ROOM_APP_LINE_MAX, ROOM_APP_TEXT_MAX, ROOM_APP_TITLE_MAX, type RoomAppCard } from '@mycel/shared/api'
+import { ROOM_APP_LABEL_MAX, ROOM_APP_LABELS_MAX, ROOM_APP_LINE_MAX, ROOM_APP_PRIORITIES, ROOM_APP_TEXT_MAX, ROOM_APP_TITLE_MAX, type RoomAppCard, type RoomAppPriority } from '@mycel/shared/api'
 
 /** One line of text from outside: no control or format characters (bidi overrides, zero-width), spaces made single,
  * at most `max` characters (then "…"). */
@@ -51,11 +51,30 @@ export const unescapeMarkdown = (s: string) => s.replace(/^<(https:\/\/[^\s<>]+)
  * no renderer's autolinking takes them. */
 const unlink = (escaped: string) => escaped.replace(/:\/\//g, ':\\/\\/').replace(/\bwww\./gi, (w) => `${w.slice(0, 3)}\\.`)
 
+/** "high", "medium" or "low" in any case, else none (docs/decisions/20261130-app-card-priority.md). */
+export function priorityOf(v: unknown): RoomAppPriority | undefined {
+  const p = typeof v === 'string' ? v.trim().toLowerCase() : ''
+  return (ROOM_APP_PRIORITIES as readonly string[]).includes(p) ? (p as RoomAppPriority) : undefined
+}
+/** At most 3 labels, each one cleaned line of at most 40 characters, without empty ones or repeats; else none. */
+export function labelsOf(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const out: string[] = []
+  for (const x of v.slice(0, 20)) {
+    const l = line(x, ROOM_APP_LABEL_MAX)
+    if (l && !out.includes(l)) out.push(l)
+    if (out.length === ROOM_APP_LABELS_MAX) break
+  }
+  return out.length ? out : undefined
+}
+
 /** A card with every field cleaned and bounded. */
-export function cleanCard(c: { kind?: string; title: string; details?: string[]; status?: string; link?: unknown; unverified?: boolean }): RoomAppCard {
+export function cleanCard(c: { kind?: string; title: string; details?: string[]; status?: string; link?: unknown; unverified?: boolean; priority?: unknown; labels?: unknown }): RoomAppCard {
   const kind = line(c.kind ?? '')
   const status = line(c.status ?? '')
   const link = safeLink(c.link)
+  const priority = priorityOf(c.priority)
+  const labels = labelsOf(c.labels)
   return {
     ...(kind ? { kind } : {}),
     title: line(c.title, ROOM_APP_TITLE_MAX) || '…',
@@ -63,6 +82,8 @@ export function cleanCard(c: { kind?: string; title: string; details?: string[];
     ...(status ? { status } : {}),
     ...(link ? { link } : {}),
     ...(c.unverified ? { unverified: true as const } : {}),
+    ...(priority ? { priority } : {}),
+    ...(labels ? { labels } : {}),
   }
 }
 
@@ -97,7 +118,7 @@ export function parseCard(s: string | null): RoomAppCard | null {
   try {
     const v = JSON.parse(s) as Partial<RoomAppCard> & { app?: unknown }
     if (typeof v?.title !== 'string') return null
-    return cleanCard({ kind: v.kind, title: v.title, details: Array.isArray(v.details) ? v.details.filter((d): d is string => typeof d === 'string') : [], status: v.status, link: v.link?.url, unverified: !!v.unverified })
+    return cleanCard({ kind: v.kind, title: v.title, details: Array.isArray(v.details) ? v.details.filter((d): d is string => typeof d === 'string') : [], status: v.status, link: v.link?.url, unverified: !!v.unverified, priority: v.priority, labels: v.labels })
   } catch { return null }
 }
 

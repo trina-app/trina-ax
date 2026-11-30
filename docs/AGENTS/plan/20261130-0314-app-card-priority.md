@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 03:14
 - Branch: `feat/app-card-priority`
-- Status: in progress
+- Status: done
 - Where: server/src/rooms/apps, shared/src/api/room-apps.ts, web/src/components/rooms. Why: the card format and its
   rendering are open-source room features (see docs/REPOSITORY-RULES.md)
 - Version impact: minor. A new optional field in what a room app may send; older clients and payloads are unchanged.
@@ -55,4 +55,8 @@ Chinese for the server text and the web words.
 
 ## Result
 
-(filled in at the end)
+Built as planned. \`priority\` and \`labels\` are kept on the card and cleaned like a detail line; a bad value is dropped
+and the message still posts. The kind line says "High priority · Google #3 · ChatGPT" in the team's language. On the
+web, the priority is a badge (high: accent, medium: soft accent, low: outlined) and the labels are light chips; checked
+in a local dev server with three cards. Tests: tests/unit/b-room-apps-card-priority.test.ts, plus the room apps
+inbound, presets and push tests unchanged.

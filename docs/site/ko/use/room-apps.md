@@ -125,6 +125,8 @@ Webhook URL로 메시지를 보낼 수 있는 것(Zapier, Make, Grafana, Uptime 
 
 - `text`가 메시지예요. 꼭 필요한 건 이 칸 하나예요(`content`도 돼요).
 - `title`은 제목을, `url`은 링크 하나를 더해요. `thread`가 같은 메시지는 스레드 하나에 모여요.
+- `priority`(`high`, `medium`, `low`)를 보내면 카드에 우선순위 배지가 붙고, `labels`(`["Google #3", "ChatGPT"]`처럼 짧은
+  말 3개까지)는 태그로 보여요. 둘 다 없어도 돼요.
 - Slack 형식 메시지(`blocks`, `attachments`), 일반 텍스트, 일반 폼 전송(`text=…`처럼 같은 칸, 또는 Slack의
   `payload` 칸)도 받아요. `Idempotency-Key` 헤더를 넣으면
   다시 보내도 한 번만 올라가요.
