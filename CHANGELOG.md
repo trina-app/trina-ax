@@ -5,6 +5,58 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.26.0 — 2026-11-30
+
+- Admin notes: 0.26.0 is a root release (`mycel-ctl` now records why an automatic update did not install), so a Linux server takes it through the root update timer in the team's update window, or run `sudo mycel-ctl update`. Migrations 369_c, 469_b and 470_b only add columns (a key inside a connection's address, which browser profile a link is); the reader level stays 9: going back to 0.25.0 needs no backup. The Trina in Chrome fixes need the Chrome extension 0.8.2 (not in the Chrome Web Store yet).
+- Trina AX in Chrome: a page the AI opens in your browser profile now asks once, on one site card (the site and four answers). Before, an address the AI chose could ask twice: first a card with the full address, then the site card. An address that could carry data out (a long random-looking part or query) still shows in full first.
+- Claude Code or Codex searching your browsing history works as soon as you allow it in Trina. Before, one "no" (or a history window you did not see in time) kept refusing for ten minutes.
+- Quitting Chrome no longer pauses your Claude Code or Codex browser work for 30 minutes. Only Stop pauses it; with Chrome closed the app hears that the profile is not open.
+- Side panel: after Disconnect the Connect screen is all in your team's language; the step list names files in words ("첨부한 파일 › page.txt"), not folder paths; and the page you ask about from the panel needs no site card.
+- Answers in Korean keep the app's polite 해요체.
+- A key the AI presses that is not a real key or modifier ("super+a") is refused with what to use instead. Before, an unknown modifier was dropped and the key went alone.
+- When Claude Code or Codex needs your OK for a new site in your browser, it now gets the approval link right away (it used to wait 45 seconds first) and tries again after you approve. The notice in Trina says the request is waiting for you, in your language.
+- The browser approval page's Always button now names the site ("Always allow this site (example.com)").
+- On the app sign-in page, "Use my browser profiles" comes first when the app asks for it, and says in plain words what it lets the app do, that each new site still asks you, and that you can stop it any time.
+- In Trina's Chrome side panel, Claude Code and Codex no longer ask you to type commands in Terminal to use the browser: press **Set up**, sign in on the page that opens, and the desktop app connects them to Trina AX.
+- Settings › Browser: each connected browser profile has one "Sites" choice (ask for each site, allow all sites, or only listed sites) with its sites right under it, instead of three separate switches.
+- A browser profile connected from the desktop app is named after the profile and its Google account ("Work (ann@acme.com)"), or the account alone when the browser named it "Your Chrome"; the notice reads "'Work' 프로필을 연결했어요".
+- Connecting from the extension now shows "connected" in a tab you can close, and the extension says beforehand what Chrome will ask and why.
+- Trina AX in Chrome: "Once" on a site card now covers that site for the rest of the chat; the next page of the same site asks nothing. (In a shared chat it covers the rest of the answer.)
+- "Only these sites" in Settings › Browser now holds everywhere: an address you type and one the AI picks are both refused in that profile unless the site is on its list, without a card.
+- A chat sent from a phone or tablet browser never uses the browsers on your computer.
+- Claude Code or Codex: after you press "Don't allow" on the approval page, the app is told you refused and does not ask again in that task.
+- Settings › Browser shows the right profiles as connected when the desktop app connected them, even when several have the same name, and connecting the same profile again keeps one row with its sites. Claude Code and Codex see the same list, and "connect this profile" reports success as soon as it is connected.
+- Connecting from the extension: one click opens one tab; Cancel on the team page ends it at once; a wrong address (not a Trina AX team, or no answer) says so right away; you can type the address without https://.
+- Trina AX in Chrome: connecting a browser profile again keeps one row with its sites, also when the extension was removed and added again and you connect from its icon. No second "ghost" row.
+- Settings › Browser: a profile that cannot be reached now says "Not reachable" and what to do. In the desktop app it says when Trina AX is no longer in that profile, with **Add again** (or **Open** when the profile is only closed).
+- A profile the desktop app connects is named with its real browser (Edge, Brave), and the "Connected" notice says which browser it was.
+- A chat from a phone or tablet now says why it does not use your browser (the phone), instead of saying it is not connected.
+- "Always allow" on a site card now holds after you change the app's language while the card waits.
+- Cancel on the Connect page now leaves a short line in the extension that nothing was connected.
+- Claude Code and Codex: the approval page says plainly when a site was not allowed; turning history search back on in Settings lets them ask again at once; a history search asks only in a profile when none already allows it.
+- Settings › Browser: after you remove the extension from a browser profile, its row now offers **Add again**. It offered **Open**, which led to a blocked page, because the browser keeps an empty entry for a removed extension.
+- The "Connected" notice now names the profile as its row does, for example "Your Chrome (Brave)" when two browsers both call their profile "Your Chrome".
+- A browser profile whose extension is reloading or updating keeps reading Connected for a few seconds instead of flashing "Not reachable".
+- The AI no longer says the site card is "above" its text: it refers to the card in the chat.
+- Korean: the browser ask page and the site cards no longer show "을(를)" or "(으)로" after a site or app name.
+- Asking Trina to change a connection's key (or to sign in with another account) now shows the key card even when the connection works; the new key is checked before it replaces the old one, which keeps working if the new one is wrong. Owners and admins can fix a broken team connection from the chat, and you can add a second connection of the same service.
+- Clearer words when a service refuses: a key meant for another path is said as a wrong address, other refusals show what the service said without guessing a cause, and a key is never told to "sign in". The "not this service's site" warning no longer shows for names like "AI PM" on aipm.… addresses.
+- A key card's link now says what it opens: "Open the page to get the key" only for the page where the key is made, and "How to get the key" for a help or docs page. It no longer calls the page where the address was found, or the site's front page, the key page.
+- After you connect a service in the middle of an answer, the answer no longer starts with "I couldn't load the list" above the list it then reads: the words Trina wrote before the new connection was ready are left out.
+- A service address that carries its key (in its path or after `?`) is now stored safely: the key part is locked away like other keys and shown as •••• everywhere. Such services can also be connected from the chat: the card asks you to paste the full address, and the AI never sees the key.
+- Trina can now attach team files to **Outlook** mail (Microsoft 365), the same way as Gmail: you see the file on the card before it is sent.
+- A scheduled task can now attach a team file to a mail when you chose **Always allow** for that mail connection. It was refused before, even with Always allow.
+- The AI now reads videos and recordings sent in a team chat room the way it reads them in a chat: frames with their times and a transcript of what was said, for the people who can open the file in that room.
+- Guests' AI can now change Word, Excel and PowerPoint files and add Word comments, as it already could for Hangul and PDF files, in the files the guest has access to.
+- The AI can make a company intro deck in a shared chat too, as in a private chat. Files it uses that some people in the chat cannot open are asked about first, like any other file.
+- In a shared chat, the AI's commands can now download (clone) a public code repository over https. Commands that need a login stay blocked there.
+- On an office Mac, the AI now knows which document libraries are ready for it, so it no longer tries to install them or says they are missing.
+- Helpers the AI starts to split a big task can now read your team chat rooms and the files teammates shared with you, as the AI itself can. They see only what you can see, and the same questions and limits apply.
+- A connection that signs in no longer says it needs a key, and a key connection no longer says "sign in": Trina's words about a connection that stopped, its page's one line ("The service didn't accept its sign-in" or "… its key"), the line for members ("The team's sign-in for this service is not working"), Admin › Home and search now follow how that connection connects.
+- When a service is already connected but has stopped (one that needs a new sign-in, for example), Trina offers to fix that connection first, instead of looking for an API key or installing the service's command-line tool.
+- When Trina keeps something on its own and the memory is refused only because it names an address you did not write, it keeps the same lesson without the address and no longer asks you to type it in yourself.
+- Linux servers: when an automatic update does not install a newer version, it now says why. Each check of the app's hourly updater and of the root update timer leaves one line with its time and reason (outside the update window, already up to date, needs root, not this server's turn yet, on hold after a failed try, the release feed could not be read, an install that failed …) in the server log, in **Admin › System › Updates** and in `sudo mycel-ctl status`.
+
 ## 0.25.0 — 2026-11-29
 
 - Admin notes: 0.25.0 changes no root file, so a Linux server on 0.22.0 or later takes it as an app update in the team's update window (or `sudo mycel-ctl update`). No migration; the reader level stays 9: going back to 0.24.0 needs no backup. The Chrome speed-ups and fewer bot-check stops need the Chrome extension 0.7.0 (not in the Chrome Web Store yet).
