@@ -21,14 +21,15 @@
 // right, its groups, uses and end date under the name.
 // The owner hands the role over from a person's "…" (팀장 넘기기, components/handover/HandoverDialog.tsx) and may flag an
 // invite "이 사람이 팀장이에요" (components/handover/LeadInvite.tsx, docs/DECISIONS.md "W6"); a flagged one is listed as
-// "팀장 링크 · 받는 사람: …".
-import { Crown, FolderLock, Gauge, KeyRound, Link2, LogOut, Pencil, Plus, QrCode as QrIcon, RefreshCw, Trash2, UserPlus, UserRoundKey, UserRoundX, UserRoundCheck } from 'lucide-react'
+// "팀장 링크 · 받는 사람: …". Under the list, one quiet line (a phone: in the bar's ⋯) "Ask everyone to set up <app> in
+// Chrome": the Everyone room opens with a short how-to in its box, a draft the admin sends themselves (lib/chromeAsk.ts).
+import { Crown, FolderLock, Gauge, Globe, KeyRound, Link2, LogOut, Pencil, Plus, QrCode as QrIcon, RefreshCw, Trash2, UserPlus, UserRoundKey, UserRoundX, UserRoundCheck } from 'lucide-react'
 import clsx from 'clsx'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { z } from 'zod'
 import { cleanLeadFor, type Budget, type CreatedInvite as CreatedInviteSchema, type Group, type Invite, type Locale, type Me, type TeamLink, type User } from '@mycel/shared/api'
-import { TEMP_PASSWORD_TTL_DAYS, tempPasswordCharsOk } from '@mycel/shared'
+import { PRODUCT, TEMP_PASSWORD_TTL_DAYS, tempPasswordCharsOk } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { formatDate, formatDateTime, formatMonthDay, formatShortDateTime } from '../../lib/format'
 import { chatTrashDays } from '../../lib/chat-trash'
@@ -67,6 +68,7 @@ import { inviteGuestName } from '../../lib/guests'
 import { useProjects } from '../../store/projects'
 import { isPrivateChannel } from '../../lib/rooms'
 import { useRooms } from '../../store/rooms'
+import { askTeamForChrome } from '../../lib/chromeAsk'
 import { useRoomTitle } from '../../components/rooms/RoomIcon'
 
 // the row menu lives in RowMenu.tsx (Groups uses it too); importers of Members keep working
@@ -433,6 +435,7 @@ export default function Members() {
             items={[
               { label: t('members.add'), icon: <UserPlus size={18} aria-hidden />, onSelect: () => setAddOpen(true), testId: 'member-add' },
               { label: t('teamLink.title'), icon: <Link2 size={18} aria-hidden />, onSelect: () => setTeamLinkOpen(true), testId: 'team-link-open' },
+              { label: t('chromeGuide.ask', { product: PRODUCT.displayName }), icon: <Globe size={18} aria-hidden />, onSelect: () => void askTeamForChrome(t, navigate), testId: 'members-ask-chrome' },
             ]}
           />
           <BarAdd label={t('members.inviteToTeam')} onClick={() => setInviteOpen(true)} testId="invite-new" />
@@ -527,6 +530,14 @@ export default function Members() {
             )
           }}
         </Loadable>
+        {/* a computer: one quiet line under the list (a phone: the bar's ⋯); a draft in the Everyone room, never sent by itself */}
+        {!phone && users.data && (
+          <p className="mt-3" data-testid="members-ask-chrome-line">
+            <button type="button" className="inline-flex min-h-6 items-center gap-1.5 rounded-md text-label text-muted hover:text-ink hover:underline" onClick={() => void askTeamForChrome(t, navigate)} data-testid="members-ask-chrome">
+              <Globe size={14} aria-hidden />{t('chromeGuide.ask', { product: PRODUCT.displayName })}
+            </button>
+          </p>
+        )}
       </section>
 
       {/* the people from outside the team (docs/DECISIONS.md "Guests: only what they were invited to"); a team with no

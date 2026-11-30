@@ -76,6 +76,8 @@ Webhook URL にメッセージを送れるものなら何でも使えます（Za
 
 - `text` はメッセージで、必要な項目はこれだけです（`content` も使えます）。
 - `title` で見出し、`url` でリンクを 1 つ追加します。同じ `thread` のメッセージは 1 つのスレッドにまとまります。
+- `priority`（`high`、`medium`、`low`）でカードに優先度のバッジが付き、`labels`（`["Google #3", "ChatGPT"]` のような短い語を
+  3 つまで）はタグとして表示されます。どちらも省略できます。
 - Slack 形式のメッセージ（`blocks`、`attachments`）、プレーンテキスト、ふつうのフォーム送信（`text=…` と同じ項目、または Slack の `payload` 項目）も受け付けます。`Idempotency-Key` ヘッダーをつけると、再送しても投稿は 1 回だけになります。
 
 ```bash

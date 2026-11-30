@@ -104,6 +104,8 @@ Stripe、Shopify、Zendesk、Typeform 和 Tally 可以为发送的内容签名�
 
 - `text` 是消息内容，也是唯一必需的字段（也可以用 `content`）。
 - `title` 会成为标题，`url` 会成为一个链接，`thread` 相同的消息会归入同一个话题。
+- `priority`（`high`、`medium` 或 `low`）会在卡片上显示优先级标记，`labels`（最多 3 个短词，例如 `["Google #3", "ChatGPT"]`）
+  会显示为标签。两者都是可选的。
 - 也接受 Slack 格式的消息（`blocks`、`attachments`）、纯文本和普通表单提交（`text=…`，字段相同；或 Slack 的 `payload` 字段）。加上 `Idempotency-Key` 请求头，重试时只会发布一次。
 
 ```bash

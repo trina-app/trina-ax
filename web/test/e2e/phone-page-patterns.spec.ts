@@ -34,7 +34,8 @@ test('the name is in the bar, the page keeps it for screen readers; the bar\'s +
   await expect(more).toHaveAccessibleName(t['members.inviteMore'])
   await more.click()
   const menu = page.getByRole('menu', { name: t['members.inviteMore'] })
-  await expect(menu.getByRole('menuitem')).toHaveText([t['members.add'], t['teamLink.title']])
+  // and the admin's ask for setting up Chrome (docs/decisions/20261130-chrome-extension-guide.md)
+  await expect(menu.getByRole('menuitem')).toHaveText([t['members.add'], t['teamLink.title'], t['chromeGuide.ask'].replace('{product}', 'Trina AX')])
   const m = (await menu.boundingBox())!
   expect(m.x).toBeGreaterThanOrEqual(0)
   expect(m.x + m.width).toBeLessThanOrEqual(390)

@@ -588,6 +588,18 @@ export function restoreRoomDraft(key: string, s?: DeviceStore) {
   if (d) setDraftHere(key, d)
 }
 
+/** Put a prepared message in a room's box as a draft the person reads, changes and sends themselves (Admin › Members'
+ * "Ask everyone to set up … in Chrome"; docs/decisions/20261130-chrome-extension-guide.md). Never over a draft already
+ * there: false then, and that draft stays. */
+export function prefillRoomDraft(roomId: string, text: string): boolean {
+  const key = placeKey(roomId)
+  restoreRoomDraft(key)
+  if ((roomDrafts.get(key) ?? '').trim()) return false
+  setDraftHere(key, { text, mentions: [] })
+  keepRoomDraft(key)
+  return true
+}
+
 const isPendingSend = (x: unknown): x is PendingSend => {
   const p = x as PendingSend
   return !!p && typeof p === 'object' && typeof p.clientMessageId === 'string' && typeof p.body === 'string' && Array.isArray(p.mentions) && Array.isArray(p.files) && typeof p.createdAt === 'string'
