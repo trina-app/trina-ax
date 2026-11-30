@@ -219,7 +219,13 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
   if (through) {
     const m = rt.store.messageRow(through)
     const mine = !!m?.turn_id && rt.store.turnUser(m.turn_id) === viewer
-    if (m && m.chat_id === chat.id && (m.role === 'user' || (m.role === 'assistant' && (mine || !view?.withheld?.(m.id))))) { leaf = rt.store.newestLeafUnder(chat.id, m.id); target = m.id }
+    if (m && m.chat_id === chat.id && m.role === 'assistant' && (mine || !view?.withheld?.(m.id))) { leaf = rt.store.newestLeafUnder(chat.id, m.id); target = m.id }
+    // a person's message: its branch only when no answer on it is hidden from the viewer (else the active branch, as for
+    // a hidden answer: a link never shows a branch the viewer could not open to)
+    else if (m && m.chat_id === chat.id && m.role === 'user') {
+      const under = rt.store.newestLeafUnder(chat.id, m.id)
+      if (!rt.store.pathTo(under).some((x) => x.role === 'assistant' && view?.withheld?.(x.id) && rt.store.turnUser(x.turn_id ?? '') !== viewer)) { leaf = under; target = m.id }
+    }
   }
   const pathRows = rt.store.pathTo(leaf)
   let end = pathRows.length
