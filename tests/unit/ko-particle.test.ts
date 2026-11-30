@@ -2,6 +2,8 @@
 // aloud, a Latin service name as Korean speakers say it; an unknown name keeps the written-out form (QA tracking TC-3042).
 import { describe, expect, test } from 'bun:test'
 import { KO_PARTICLE_MARKS, koEnding, koParticle } from '../../shared/src/ko-particle'
+import { PRODUCT } from '../../shared/src/product'
+import { DICTS, translate, type MessageKey } from '../../web/src/i18n'
 import { SERVICE_CATALOG } from '../../shared/src/service-catalog'
 
 const obj = (name: string) => name + koParticle(name, '을(를)')
@@ -95,5 +97,37 @@ describe('koParticle after file names and numbers', () => {
     expect(koParticle('example.com', '\uc744(\ub97c)')).toBe('\uc744(\ub97c)')
     expect(koParticle('2', '\uc744(\ub97c)')).toBe('\ub97c')
     expect(koParticle('3', '(\uc73c)\ub85c')).toBe('\uc73c\ub85c')
+  })
+})
+
+// QA TC-9508: the Korean Home welcome card read "<app>이(가) … 이 컴퓨터에서에서 나만 봐요".
+describe('Korean texts filled with the product name and the place label', () => {
+  const PRODUCTS = [PRODUCT.displayName, 'Mycel']
+  test('the product name (read 에이엑스) takes 가, 를, 로; Mycel (마이셀) takes 이, 을, 로', () => {
+    expect(koParticle(PRODUCT.displayName, '이(가)')).toBe('가')
+    expect(koParticle(PRODUCT.displayName, '을(를)')).toBe('를')
+    expect(koParticle(PRODUCT.displayName, '(으)로')).toBe('로')
+    expect(koParticle('Mycel', '이(가)')).toBe('이')
+    expect(koParticle('Mycel', '을(를)')).toBe('을')
+    expect(koParticle('Mycel', '(으)로')).toBe('로')
+  })
+  test('no Korean text keeps a written-out particle or doubles 에서 once the product and place are filled in', () => {
+    const bad: string[] = []
+    for (const product of PRODUCTS) {
+      for (const k of Object.keys(DICTS.ko) as MessageKey[]) {
+        const raw = DICTS.ko[k]
+        if (!/\{(app|product|place|placeName)\}/.test(raw)) continue
+        const params: Record<string, string> = {}
+        for (const [, name] of raw.matchAll(/\{(\w+)\}/g)) params[name!] = name === 'place' || name === 'placeName' ? translate('ko', 'files.findWork.myPlace') : name === 'app' || name === 'product' ? product : '1'
+        const out = translate('ko', k, params)
+        if (/\(\uac00\)|\(\ub97c\)|\(\uc73c\)\ub85c|\(\uc740\)|\(\uacfc\)|\uc5d0\uc11c\uc5d0\uc11c|\uc5d0\uc11c\uc5d0 /.test(out)) bad.push(`${k}: ${out}`)
+      }
+    }
+    expect(bad).toEqual([])
+  })
+  test('the welcome card step reads right', () => {
+    const out = translate('ko', 'memberWelcome.filesHint', { app: PRODUCT.displayName, place: translate('ko', 'files.findWork.myPlace') })
+    expect(out).not.toMatch(/\(가\)|에서에서/)
+    expect(out).toContain(`${PRODUCT.displayName}가 `)
   })
 })
