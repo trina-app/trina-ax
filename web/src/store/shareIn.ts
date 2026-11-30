@@ -9,12 +9,15 @@ import { appTakesShares, finishShareInApp, reportMobileError, takeShareFromApp, 
 export const useShareIn = create<{ share: SharedFromApp | null }>(() => ({ share: null }))
 
 let taking = false
+/** the app said a new share came while a take was under way: take again when it ends */
+let again = false
 /** The shares the person is done with on this page. Their `share-done` may not reach the app: on Android a step of the
  * page's history (Ask opens the new-chat box) can put the bridge in again, and a message under the old bridge is
  * dropped. A take that brings one back is not shown again; the app is told again under the new bridge. */
 const finished = new Set<string>()
 /** Takes what waits in the app. `fresh`: the app said a new share came (it replaces the one on screen). */
 export async function checkShareIn(fresh = false): Promise<void> {
+  if (taking && fresh) again = true
   if (!appTakesShares() || taking || (!fresh && useShareIn.getState().share)) return
   taking = true
   try {
@@ -24,6 +27,7 @@ export async function checkShareIn(fresh = false): Promise<void> {
     reportMobileError(e)
   } finally {
     taking = false
+    if (again) { again = false; void checkShareIn(true) }
   }
 }
 

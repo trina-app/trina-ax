@@ -2,7 +2,7 @@
 // share-into (an Android share target; the iPhone's share extension, which leaves its copies in the App Group and opens
 // the app), copied into the app's own cache. Only expo-sharing's plain payloads are read: its resolved ones copy to the
 // name the sharing app chose (on Android a name like "../x" leaves the cache) and fetch a shared link over the network.
-import { Directory, File, Paths } from 'expo-file-system'
+import { Directory, File, FileMode, Paths } from 'expo-file-system'
 import * as Crypto from 'expo-crypto'
 import * as Sharing from 'expo-sharing'
 import { requireOptionalNativeModule } from 'expo'
@@ -11,18 +11,34 @@ import { base64Bytes } from './photos'
 import type { ShareIO, SharedItem } from './share-in'
 
 const cache = () => new Directory(Paths.cache, 'share-in')
-/** Android: the name the sharing app gives a content:// file (modules/share-name); expo-file-system names it after the
- * last part of its address. Null in a build without it. */
-const shareName = Platform.OS === 'android' ? requireOptionalNativeModule<{ displayName(uri: string): Promise<string | null> }>('ShareName') : null
+/** Android (modules/share-name): whether an address is another app's shared file (a content:// address of a provider
+ * that is not this app's; anything else could hand the app its own private files), and the name that app gives it
+ * (expo-file-system names it after the last part of its address). Null in a build without it: nothing is taken. */
+const shareName = Platform.OS === 'android' ? requireOptionalNativeModule<{ look(uri: string): Promise<{ name: string | null } | null> }>('ShareName') : null
+/** One read or write of a copy. */
+const STEP = 1024 * 1024
 /** Startup empties it: a share no page took before the app was closed is no one's. */
 export function clearShareCache() { try { const dir = cache(); if (dir.exists) dir.delete() } catch { /* the OS may empty the cache itself */ } }
 
-/** The iPhone extension's copies live in the App Group; only those are the app's to delete. */
+/** The iPhone extension's copies live in the App Group: only those are shared files, and the app's to delete. */
 function inAppGroup(uri: string): boolean {
   if (Platform.OS !== 'ios') return false
   try {
     return Object.values(Paths.appleSharedContainers ?? {}).some(dir => uri.startsWith(dir.uri))
   } catch { return false }
+}
+
+/** iPhone: the extension's copies a closed app never took (it was stopped between taking a share and deleting them):
+ * gone once nothing waits in the App Group. After the first look at launch, so a share that opened the app is taken
+ * first. */
+export function tidyAppGroup() {
+  if (Platform.OS !== 'ios') return
+  try {
+    if ((Sharing.getSharedPayloads?.() ?? []).length) return
+    for (const dir of Object.values(Paths.appleSharedContainers ?? {})) {
+      for (const item of dir.list()) if (item instanceof File) item.delete()
+    }
+  } catch { /* nothing to tidy, or not now */ }
 }
 
 export function shareInIO(): ShareIO {
@@ -32,22 +48,43 @@ export function shareInIO(): ShareIO {
     },
     forget() { Sharing.clearSharedPayloads?.() },
     async stat(uri) {
+      // Android: only another app's content:// file, with that app's name for it; iPhone: only the extension's copy in
+      // the App Group, named as the original. Anything else is not a shared file (null: left out, never read)
+      let name: string | null = null
+      if (Platform.OS === 'android') {
+        const look = shareName ? await shareName.look(uri).catch(() => null) : null
+        if (!look) return null
+        name = look.name
+      } else if (!inAppGroup(uri)) return null
       const f = new File(uri)
       if (!f.exists) return null
-      // Android: the content provider's display name and size; iPhone: the extension's copy, named as the original
       let size = 0
-      try { size = f.size } catch { size = 0 }
-      const said = shareName && uri.startsWith('content:') ? await shareName.displayName(uri).catch(() => null) : null
-      return { name: said || f.name || null, size: Number.isSafeInteger(size) && size > 0 ? size : 0 }
+      try { size = f.size ?? 0 } catch { size = 0 }
+      return { name: name || f.name || null, size: Number.isSafeInteger(size) && size > 0 ? size : 0 }
     },
-    async copy(uri, name) {
+    async copy(uri, name, max) {
       const root = cache(); if (!root.exists) root.create({ intermediates: true })
       // a folder of its own for each copy: two shared files with one name never meet
       const dir = new Directory(root, Crypto.randomUUID()); dir.create()
       try {
         const to = new File(dir, name)
-        await new File(uri).copy(to)
-        return { uri: to.uri, size: to.size }
+        to.create()
+        // in steps, and never past `max` (a provider may say no size, or a wrong one, and send on)
+        const src = new File(uri).open(FileMode.ReadOnly)
+        try {
+          const out = to.open(FileMode.WriteOnly)
+          try {
+            let total = 0
+            for (;;) {
+              const bytes = await src.readBytes(STEP)
+              if (!bytes.length) break
+              total += bytes.length
+              if (total > max) throw new Error('share_too_big')
+              await out.writeBytes(bytes)
+            }
+          } finally { out.close() }
+        } finally { src.close() }
+        return { uri: to.uri, size: to.size ?? 0 }
       } catch (error) {
         if (dir.exists) dir.delete()
         throw error

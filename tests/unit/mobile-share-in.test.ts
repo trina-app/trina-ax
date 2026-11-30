@@ -20,12 +20,18 @@ function phone() {
   const cache = new Map<string, Buffer>()
   const released: string[] = [], removed: string[] = []
   let forgot = 0, n = 0
+  const copies: number[] = []
+  /** addresses that are not shared files (Android: a file:// address, a provider of this app) */
+  const refused = new Set<string>()
   const io: ShareIO = {
     payloads: () => items,
     forget: () => { forgot++; items = [] },
-    async stat(uri) { const o = originals.get(uri); return o ? { name: o.name, size: o.size ?? o.bytes.length } : null },
-    async copy(uri, name) {
+    async stat(uri) { const o = originals.get(uri); return o && !refused.has(uri) ? { name: o.name, size: o.size ?? o.bytes.length } : null },
+    async copy(uri, name, max) {
       const o = originals.get(uri); if (!o) throw new Error('unreadable')
+      // the app's copy stops past `max`, whatever the phone said
+      copies.push(max)
+      if (o.bytes.length > max) throw new Error('share_too_big')
       const to = `file:///cache/share-in/${++n}/${name}`
       cache.set(to, o.bytes)
       return { uri: to, size: o.bytes.length }
@@ -43,7 +49,7 @@ function phone() {
       return { value: uri, shareType: 'file', mimeType: x.mime ?? null }
     })
   }
-  return { io, cache, released, removed, share, forgot: () => forgot }
+  return { io, cache, released, removed, share, forgot: () => forgot, copies, refuse: (i: number) => refused.add(items[i]!.value) }
 }
 
 test('protocol: share-take, share-chunk and share-done (by the share id); the capability is optional', () => {
@@ -128,6 +134,25 @@ test('limits: a file over 50 MiB, past 200 MiB together or past 20 files is left
   await other.ingest()
   expect(other.take(owner)).toMatchObject({ files: [], tooBig: ['liar.bin'] })
   expect(q.removed).toHaveLength(1)
+})
+
+test('an address that is not a shared file (the app\'s own files) is never read; a provider that lies about the size is cut off', async () => {
+  const p = phone(), inbox = new ShareInbox(p.io)
+  p.share([{ name: 'Cookies', bytes: bytes(8) }, { name: 'ok.pdf', mime: 'application/pdf', bytes: bytes(4) }])
+  p.refuse(0)
+  await inbox.ingest()
+  // not even its name is asked for
+  expect(inbox.take(owner)).toMatchObject({ files: [{ name: 'ok.pdf' }], tooBig: ['file-1'] })
+  // only the shared file was copied, with the room left for it
+  expect(p.copies).toEqual([MAX_FILE_BYTES])
+  // says 1 byte, sends more than a file may be: stopped while copying, left out, nothing kept
+  const q = phone(), other = new ShareInbox(q.io)
+  q.share([{ name: 'flood.bin', bytes: bytes(16), size: 1 }])
+  const copy = q.io.copy
+  q.io.copy = (uri, name) => copy(uri, name, 8)
+  await other.ingest()
+  expect(other.take(owner)).toMatchObject({ files: [], tooBig: ['flood.bin'] })
+  expect(q.cache.size).toBe(0)
 })
 
 test('a fence lets the reader go but keeps the share; a chunk out of order or for another page is refused', async () => {

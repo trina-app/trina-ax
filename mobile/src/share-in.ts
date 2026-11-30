@@ -11,10 +11,12 @@ export interface ShareIO {
   payloads(): SharedItem[]
   /** The phone forgets it (a second look finds nothing). */
   forget(): void
-  /** The shared file's name and size as the phone tells them; null when it cannot be read. */
+  /** The shared file's name and size as the phone tells them; null when it is not a shared file the app may read
+   * (Android: anything but another app's content:// file; the iPhone: anything outside the App Group), never read then. */
   stat(uri: string): Promise<{ name: string | null; size: number } | null>
-  /** Copies it into the app's own cache as `name` (a name made safe here); the copy's uri and its size on disk. */
-  copy(uri: string, name: string): Promise<{ uri: string; size: number }>
+  /** Copies it into the app's own cache as `name` (a name made safe here), refusing past `max` bytes; the copy's uri
+   * and its size on disk. */
+  copy(uri: string, name: string, max: number): Promise<{ uri: string; size: number }>
   /** The original goes when it is the app's own (the iPhone extension's copy in the App Group); else nothing. */
   release(uri: string): Promise<void>
   /** `length` bytes at `offset` of the app's copy, as base64. */
@@ -89,6 +91,7 @@ export class ShareInbox {
   private queue: Promise<unknown> = Promise.resolve()
   private listeners = new Set<() => void>()
   private count = 0
+  private expiry: ReturnType<typeof setTimeout> | null = null
   constructor(private io: ShareIO, private now: () => number = Date.now, private idle = TRANSFER_IDLE_MS, private keep = SHARE_KEEP_MS) {}
   /** Called when a new share came (the page is told). */
   onChange(fn: () => void): () => void { this.listeners.add(fn); return () => { this.listeners.delete(fn) } }
@@ -113,13 +116,13 @@ export class ShareInbox {
       const stat = await this.io.stat(f.uri).catch(() => null)
       const name = sharedName(stat?.name, f.mime, i)
       const said = stat && Number.isSafeInteger(stat.size) && stat.size > 0 ? stat.size : 0
-      if (kept.length >= MAX_PICK_FILES || said > MAX_FILE_BYTES || total + said > MAX_PICK_BYTES) {
+      if (!stat || kept.length >= MAX_PICK_FILES || said > MAX_FILE_BYTES || total + said > MAX_PICK_BYTES) {
         if (tooBig.length < MAX_PICK_FILES) tooBig.push(name)
         await this.io.release(f.uri).catch(() => {})
         continue
       }
       let copy: { uri: string; size: number } | null = null
-      try { copy = await this.io.copy(f.uri, name) } catch { copy = null }
+      try { copy = await this.io.copy(f.uri, name, Math.min(MAX_FILE_BYTES, MAX_PICK_BYTES - total)) } catch { copy = null }
       await this.io.release(f.uri).catch(() => {})
       // the copy is what counts (a phone may tell no size, or a wrong one)
       if (!copy || !Number.isSafeInteger(copy.size) || copy.size < 1 || copy.size > MAX_FILE_BYTES || total + copy.size > MAX_PICK_BYTES) {
@@ -133,6 +136,10 @@ export class ShareInbox {
     if (!kept.length && !text && !tooBig.length) return false
     await this.drop()
     this.held = { id: `share-${++this.count}-${this.now().toString(36)}`, files: kept, tooBig, text, at: this.now() }
+    // its copies go when no page took it in time, also while no page asks
+    if (this.expiry) clearTimeout(this.expiry)
+    this.expiry = setTimeout(() => this.expire(), this.keep + 1000)
+    ;(this.expiry as { unref?: () => void }).unref?.()
     for (const fn of this.listeners) { try { fn() } catch { /* a listener's failure is its own */ } }
     return true
   }
@@ -187,7 +194,8 @@ export class ShareInbox {
   async done(id: string): Promise<void> { if (this.held?.id === id) await this.drop() }
   /** A fence: the page that was reading lets go; the share waits for the next one. */
   fence(): void { this.letGo() }
-  /** Every copy goes (a newer share, expired, or a sign-out of the phone's team). */
+  /** Every copy goes (a newer share, or expired). Not at a sign-out: the share is the phone's, not a session's (one
+   * made while signed out waits for the sign-in), and the person chooses where it goes. */
   async drop(): Promise<void> {
     this.letGo()
     const h = this.held

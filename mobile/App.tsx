@@ -19,7 +19,7 @@ import { httpFailure, probeAnswer, Reconnect } from './src/reconnect'
 import { SheetGate } from './src/sheet'
 import { clearPickCache, photoPickIO } from './src/photo-io'
 import { ShareInbox } from './src/share-in'
-import { clearShareCache, shareInIO } from './src/share-in-io'
+import { clearShareCache, shareInIO, tidyAppGroup } from './src/share-in-io'
 import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInReturn, readGoogleSignInReturn, MOBILE_CAPABILITIES, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, SHARE_IN_CAPABILITY, SHARE_TEXT_CAPABILITY, googleOAuthUrl, navigationDecision, sameTeam, type MobileConfig, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from './src/protocol'
 import { accentInk, installGuide, mobileProduct, mobileService } from './src/product'
 import { appBadge, devicePushToken, devices, forgetDelivered, labels, notificationPermission, onNotificationTap, openAppSettings, pushSyncNative, quietForeground } from './src/push'
@@ -184,7 +184,7 @@ export default function App() {
     clearPickCache()
     // a share no page took before the app was closed; then what was shared to start the app this time (src/share-in.ts)
     clearShareCache()
-    void shares.ingest()
+    void shares.ingest().finally(tidyAppGroup)
     // back to the app: a share may have come meanwhile (the iPhone extension opens the app; Android may only resume it)
     const shareCheck = AppState.addEventListener('change', state => { if (state === 'active') void shares.ingest() })
     let off = () => {}

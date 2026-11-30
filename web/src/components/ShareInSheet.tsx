@@ -10,7 +10,7 @@
 // team screen (change-team-v1) one quiet line names the team and offers another: the share waits for the team chosen.
 import clsx from 'clsx'
 import { Check, FileText, Search } from 'lucide-react'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ROOM_FILES_MAX, ROOM_MESSAGE_MAX, type Room, type RoomFile } from '@mycel/shared/api'
 import { useLocale, useT } from '../i18n'
 import { api, errorText } from '../lib/api'
@@ -64,6 +64,8 @@ function Sheet() {
   const [picked, setPicked] = useState<string | null>(null)
   const [note, setNote] = useState(share.text ?? '')
   const [busy, setBusy] = useState(false)
+  // the files already up in a conversation: trying Send again there does not send them twice
+  const sent = useRef<{ roomId: string; files: (RoomFile | undefined)[] } | null>(null)
   // a phone: the keyboard does not come up over the list before anything is touched
   const touch = useMediaQuery('(pointer: coarse)')
   const files = share.files.length > 0
@@ -79,7 +81,7 @@ function Sheet() {
   const ask = () => {
     if (busy) return
     // the new-chat box (Home, draft "new"): the files go up there as if picked, the text into the box
-    handFilesToComposer('new', share.files, share.text)
+    handFilesToComposer('new', share.files, note.trim() || null)
     finishShareIn()
     navigateTo(newChatPath())
   }
@@ -90,12 +92,15 @@ function Sheet() {
     if (!body && !files) return
     setBusy(true)
     try {
-      const up: RoomFile[] = []
-      for (const f of share.files) {
+      if (sent.current?.roomId !== to.id) sent.current = { roomId: to.id, files: [] }
+      const done = sent.current.files
+      for (const [i, f] of share.files.entries()) {
+        if (done[i]) continue
         const r = await uploadFile(f, roomTarget(to.id, f), { client: api })
         if (r.kind !== 'room') throw new Error('unexpected upload result')
-        up.push(r.file)
+        done[i] = r.file
       }
+      const up = done.filter((f): f is RoomFile => !!f)
       // each goes like a message from the room's box (store/rooms.ts send: on screen at once, tried again on failure)
       shareBatches(up).forEach((batch, i) => useRooms.getState().send(to.id, { body: i === 0 ? body : '', mentions: [], files: batch }))
       finishShareIn()
