@@ -377,7 +377,9 @@ function SkillMenu(props: { skill: Skill; onUse: (() => void) | null; onMove: ()
   const shared = !props.skill.personal
   const admin = isAdmin(me)
   const shown: MenuProps = {
-    ...props, onMove: freeRoam ? null : props.onMove,
+    // Move: a team skill only for the owner and admins (QA TC-9544: a member saw every place disabled); one's own, a
+    // group's and a project's skills as before (the dialog says where each can go)
+    ...props, onMove: freeRoam || (!admin && !props.skill.personal && !props.skill.group && !props.skill.project) ? null : props.onMove,
     onEdit: shared && !freeRoam && !isGuestMe(me) ? props.onEdit : null,
     onVersions: shared ? props.onVersions : null,
     editLabel: admin || props.skill.project ? t('skillEdit.menuEdit') : t('skillEdit.menuSuggest'),

@@ -26,7 +26,7 @@ import { loadPrincipal, RuleSet, atLeast, type Principal } from '../policy/acces
 import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
 import { badSegment } from '../policy/names'
-import { notifySkillSuggestion } from '../notifications/service'
+import { notifySkillSuggestion, skillSuggestionHandled } from '../notifications/service'
 import { groupOfSkillFolder, groupSkillFolders, isGroupSkillFolder, isSkillFolder, managedSkillFolders, managesSkillFolder, visibleSkillFolders } from './managers'
 import { st } from './text'
 import { tellSkillsChanged } from './review-live'
@@ -152,6 +152,8 @@ function notify(ctx: AppContext, userId: string, code: 'skill_suggested' | 'skil
  * read their count and lists again (review-live.ts; quiet). `r` is the row as it waited: its folder then decides who
  * counted it. `by` too, for their other windows; not the suggester, whose result notice already does it. */
 function tellReviewers(ctx: AppContext, r: Row, by: string): void {
+  // its "suggested" notices are read now, for every reviewer (QA TC-9543)
+  skillSuggestionHandled(ctx, r.id)
   // the review is done: telling the others never fails it
   try {
     const rules = RuleSet.load(ctx.db)
@@ -732,7 +734,13 @@ function approveEdit(ctx: AppContext, p: Principal, r: Row, locale: Locale): Ski
     const c = checkSkill(main.text, s.path)
     if (!c.ok) fail('validation', st('notLoadable', locale, { problem: c.problem }), { fields: { 'body.content': c.problem } })
   }
+  const auditFrom = (ctx.db.query('SELECT COALESCE(MAX(id), 0) AS n FROM audit_log').get() as { n: number }).n
   if (files.length) writeEdit(ctx, p, s, files, locale, () => recordVersion(ctx, s, { userId: p.id, turnId: null }, { own: true, noteSource: 'suggestion', note: r.description || st('editNoReason', teamDefaultLocale(ctx.db)), suggestionId: r.id }))
+  // Recent changes credits the suggester beside the reviewer who saved it (QA TC-9545)
+  try {
+    const by = nameOf(ctx.db, r.suggester_id)
+    if (by) ctx.db.query("UPDATE audit_log SET detail = json_set(COALESCE(detail, '{}'), '$.suggestedBy', json(?)) WHERE id > ? AND action = 'skills.change' AND actor_id = ? AND (target = ? OR substr(target, 1, ?) = ?)").run(JSON.stringify(by), auditFrom, p.id, s.path, (s.dir ?? s.path).length + 1, `${s.dir ?? s.path}/`)
+  } catch (err) { ctx.log.warn('skill change credit not kept', { err: err instanceof Error ? err.message : String(err) }) }
   const done = ctx.db.query("UPDATE skill_suggestions SET status = 'approved', reviewer_id = ?, reviewed_at = ?, result_path = ? WHERE id = ? AND status = 'pending'").run(p.id, new Date().toISOString(), s.path, r.id)
   if (!done.changes) fail('conflict', st('alreadyReviewed', locale))
   ctx.db.query('DELETE FROM skill_suggestion_files WHERE suggestion_id = ?').run(r.id)
@@ -786,6 +794,11 @@ export function suggestionAsEdit(ctx: AppContext, userId: string, id: string, b:
   // the other managers of that folder hear of it as an edit (the reviewer's own windows follow, quietly)
   tellEditReviewers(ctx, row, p, skillNameOf(ctx, s).title)
   return toSuggestion(ctx, row, p, RuleSet.load(ctx.db))
+}
+
+/** Who suggested `id`, while their account is there (the Inbox line names them). */
+export function suggesterName(db: Database, id: string): string | null {
+  try { return ((db.query('SELECT u.name FROM skill_suggestions s JOIN users u ON u.id = s.suggester_id WHERE s.id = ? AND u.deleted_at IS NULL').get(id) as { name: string } | null)?.name ?? '').trim() || null } catch { return null }
 }
 
 /** Is suggestion `id` an edit to a skill? (the Inbox line says "an edit") */
