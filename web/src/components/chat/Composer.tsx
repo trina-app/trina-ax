@@ -48,7 +48,7 @@ import { useVoiceInput } from '../../lib/useVoiceInput'
 import { useEndAfterRecording } from '../../lib/autoGrow'
 import { micState, voiceBlockedHere } from '../../lib/voice'
 import { useConfidentialChat } from '../../lib/confidential'
-import { registerComposer } from '../../lib/teamAttach'
+import { registerComposer, registerComposerFiles } from '../../lib/teamAttach'
 import { useLocale, useT } from '../../i18n'
 import { useMe } from '../../store/session'
 import { ComposerFileList, SharedUploadLine, useComposerFiles, useFileDrop } from './ComposerFiles'
@@ -281,6 +281,13 @@ export default function Composer({
   const addTeamRef = useRef(addTeamFiles)
   addTeamRef.current = addTeamFiles
   useEffect(() => registerComposer(draftId, (paths) => addTeamRef.current(paths.map((path) => ({ path })))), [draftId])
+  // files and a text from the phone's share sheet (components/ShareInSheet.tsx "Ask"): into this box, never sent by itself
+  const addFilesRef = useRef(addFiles)
+  addFilesRef.current = addFiles
+  useEffect(() => registerComposerFiles(draftId, (handed, said) => {
+    if (handed.length) void addFilesRef.current(handed)
+    if (said) setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n${said}` : said))
+  }), [draftId])
 
   useEffect(() => {
     if (!engineMenu) return

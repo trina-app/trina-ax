@@ -1,0 +1,53 @@
+// What another app shared to the phone app (share-in-v1, lib/mobile.ts takeShareFromApp;
+// docs/decisions/20261130-share-into-trina.md), while a signed-in page shows it in the share sheet
+// (components/ShareInSheet.tsx). The app keeps its copies until the person is done with it (finishShareIn): a reload,
+// a sign-in or a team change shows it again. Only while a signed-in page is up (watchShareIn, from Layout): the
+// sign-in page never takes it.
+import { create } from 'zustand'
+import { appTakesShares, finishShareInApp, reportMobileError, takeShareFromApp, type SharedFromApp } from '../lib/mobile'
+
+export const useShareIn = create<{ share: SharedFromApp | null }>(() => ({ share: null }))
+
+let taking = false
+/** The shares the person is done with on this page. Their `share-done` may not reach the app: on Android a step of the
+ * page's history (Ask opens the new-chat box) can put the bridge in again, and a message under the old bridge is
+ * dropped. A take that brings one back is not shown again; the app is told again under the new bridge. */
+const finished = new Set<string>()
+/** Takes what waits in the app. `fresh`: the app said a new share came (it replaces the one on screen). */
+export async function checkShareIn(fresh = false): Promise<void> {
+  if (!appTakesShares() || taking || (!fresh && useShareIn.getState().share)) return
+  taking = true
+  try {
+    const s = await takeShareFromApp((id) => finished.has(id))
+    if (s && s.shareId !== useShareIn.getState().share?.shareId) useShareIn.setState({ share: s })
+  } catch (e) {
+    reportMobileError(e)
+  } finally {
+    taking = false
+  }
+}
+
+/** The person sent it, asked about it or put it away: the sheet closes and the app deletes its copies. */
+export function finishShareIn(): void {
+  const s = useShareIn.getState().share
+  useShareIn.setState({ share: null })
+  if (!s) return
+  finished.add(s.shareId)
+  void finishShareInApp(s.shareId).catch(() => {})
+}
+
+/** While a signed-in page is up: what waits now, what comes later (`mycel:mobile-share`), and again when the bridge comes
+ * (a new document). Stopping forgets the one on screen; the app still has it for the next page. */
+export function watchShareIn(): () => void {
+  if (typeof window === 'undefined') return () => {}
+  void checkShareIn()
+  const fresh = () => void checkShareIn(true)
+  const ready = () => void checkShareIn()
+  window.addEventListener('mycel:mobile-share', fresh)
+  window.addEventListener('mycel:mobile-ready', ready)
+  return () => {
+    window.removeEventListener('mycel:mobile-share', fresh)
+    window.removeEventListener('mycel:mobile-ready', ready)
+    useShareIn.setState({ share: null })
+  }
+}

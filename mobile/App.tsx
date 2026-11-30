@@ -10,7 +10,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { AccessibilityInfo, ActivityIndicator, Alert, Appearance, AppState, BackHandler, PermissionsAndroid, findNodeHandle, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, TurboModuleRegistry, View, type TurboModule } from 'react-native'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView as NativeWebView, type WebViewProps } from 'react-native-webview'
-import { dictationEventScript, documentId, documentScript, FileTransfers, loadStartFences, MobileReceiver, readNewDocument, replyScript, sameDocumentScript, StuckLoad, stillStuck, type PageNav } from './src/bridge'
+import { dictationEventScript, shareEventScript, documentId, documentScript, FileTransfers, loadStartFences, MobileReceiver, readNewDocument, replyScript, sameDocumentScript, StuckLoad, stillStuck, type PageNav } from './src/bridge'
 import { backAction, nativeGateLost, openScript, START_TAB_SCRIPT, swipeGate } from './src/nav'
 import { clearDownloadCache, fileTransferIO } from './src/files'
 import { PhoneDictation, type DictationNative } from './src/dictation'
@@ -18,7 +18,9 @@ import { PhotoPicks } from './src/photos'
 import { httpFailure, probeAnswer, Reconnect } from './src/reconnect'
 import { SheetGate } from './src/sheet'
 import { clearPickCache, photoPickIO } from './src/photo-io'
-import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInReturn, readGoogleSignInReturn, MOBILE_CAPABILITIES, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, SHARE_TEXT_CAPABILITY, googleOAuthUrl, navigationDecision, sameTeam, type MobileConfig, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from './src/protocol'
+import { ShareInbox } from './src/share-in'
+import { clearShareCache, shareInIO } from './src/share-in-io'
+import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInReturn, readGoogleSignInReturn, MOBILE_CAPABILITIES, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, SHARE_IN_CAPABILITY, SHARE_TEXT_CAPABILITY, googleOAuthUrl, navigationDecision, sameTeam, type MobileConfig, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from './src/protocol'
 import { accentInk, installGuide, mobileProduct, mobileService } from './src/product'
 import { appBadge, devicePushToken, devices, forgetDelivered, labels, notificationPermission, onNotificationTap, openAppSettings, pushSyncNative, quietForeground } from './src/push'
 import { takesClear, takesSync } from './src/badge'
@@ -53,6 +55,11 @@ const LINKS = { teamDomain: service.teamDomain, loopbackHttp: false, scheme: pro
 /** The host to show for a team address: punycode with its port, as the app connected to it (never Unicode). */
 const hostOf = (origin: string) => { try { return new URL(origin).host } catch { return origin } }
 quietForeground()
+/** share-in-v1: what another app shared to this one (src/share-in.ts), for the app's whole run: it waits across team
+ * pages, a sign-in and a team change until a signed-in page takes it. */
+const shares = new ShareInbox(shareInIO())
+/** The address expo-sharing opens the app with after a share (`<scheme>://expo-sharing`, both platforms). */
+const isShareLink = (url: string | null | undefined) => !!url && url.toLowerCase().startsWith(`${product.scheme.toLowerCase()}://expo-sharing`)
 type WebHandle = { goBack(): void; reload(): void; injectJavaScript(script: string): void; clearCache?(includeDiskFiles: boolean): void }
 // WebView 14's public component declaration omits the forwarded ref; native implementations expose these methods.
 const WebView = NativeWebView as unknown as ComponentType<WebViewProps & RefAttributes<WebHandle>>
@@ -144,6 +151,8 @@ export default function App() {
   useEffect(() => {
     const take = (url: string | null | undefined) => {
       if (!url) return
+      // a share from another app's share sheet: its items, not a team link
+      if (isShareLink(url)) { void shares.ingest(); return }
       const p = readAppLink(url, LINKS)
       if (!p) return
       if (!p.ok) { Alert.alert(product.name, words.current.linkBad); return }
@@ -173,6 +182,11 @@ export default function App() {
     try { clearDownloadCache() } catch { /* a later operation reports an inaccessible cache */ }
     // copies of picked photos a closed app never handed over (src/photo-io.ts)
     clearPickCache()
+    // a share no page took before the app was closed; then what was shared to start the app this time (src/share-in.ts)
+    clearShareCache()
+    void shares.ingest()
+    // back to the app: a share may have come meanwhile (the iPhone extension opens the app; Android may only resume it)
+    const shareCheck = AppState.addEventListener('change', state => { if (state === 'active') void shares.ingest() })
     let off = () => {}
     void Promise.all([savedTeamUrl(), savedTeamSince(), selfPaddedTeam()]).then(async ([origin, chosen, pads]) => {
       since.current = chosen; hasTeam.current = !!origin; padsAtLaunch.current = pads
@@ -193,10 +207,8 @@ export default function App() {
       setTeam(origin ? { origin, entryPath: '/' } : null)
       off = onNotificationTap(() => since.current, () => device.current, path => { if (hasTeam.current) setOpened(o => ({ path, n: (o?.n ?? 0) + 1 })) })
     })
-    return () => off()
+    return () => { off(); shareCheck.remove() }
   }, [])
-  // Android: the status bar icons and the three-button bar's contrast scrim follow the look (React Native set the scrim
-  // once, from the phone's look at launch)
   /** Leave the team on this phone: notifications stop, the phone is removed from the team (now, or at a later start if
    * that server cannot be reached), and it is signed out of it (QA TC-369: the WebView kept the session, and switching
    * back opened the team signed in). Only after the person chose another team that answered and it was saved. */
@@ -519,7 +531,7 @@ function TeamWeb({ address, hidden, pads, signOut, leaving, opened, onDevice, on
   const receiver = useRef<MobileReceiver | null>(null)
   if (!receiver.current) {
     // push-label-v1 only where the notification extension can read the label key (an iPhone build with the extension)
-    const config: MobileConfig = { protocol: 1, appVersion: VERSION, ...(BUILD ? { appBuild: BUILD } : {}), platform: Platform.OS === 'ios' ? 'ios' : 'android', nonce: '0'.repeat(64), generation: 1, capabilities: [...MOBILE_CAPABILITIES, PUSH_CAPABILITY, PUSH_REGISTERED_CAPABILITY, PUSH_PERMISSION_CAPABILITY, APPEARANCE_CAPABILITY, NAV_CAPABILITY, SHARE_TEXT_CAPABILITY, PHOTO_PICK_CAPABILITY, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, LANGUAGE_CAPABILITY, ...(labels ? [PUSH_LABEL_CAPABILITY] : []), ...(takesSync(Platform.OS, !!labels) ? [PUSH_SYNC_CAPABILITY] : []), ...(takesClear(Platform.OS, pushSyncNative) ? [PUSH_CLEAR_CAPABILITY] : []), ...(dictationNative ? [DICTATION_CAPABILITY] : [])] }
+    const config: MobileConfig = { protocol: 1, appVersion: VERSION, ...(BUILD ? { appBuild: BUILD } : {}), platform: Platform.OS === 'ios' ? 'ios' : 'android', nonce: '0'.repeat(64), generation: 1, capabilities: [...MOBILE_CAPABILITIES, PUSH_CAPABILITY, PUSH_REGISTERED_CAPABILITY, PUSH_PERMISSION_CAPABILITY, APPEARANCE_CAPABILITY, NAV_CAPABILITY, SHARE_TEXT_CAPABILITY, PHOTO_PICK_CAPABILITY, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, LANGUAGE_CAPABILITY, SHARE_IN_CAPABILITY, ...(labels ? [PUSH_LABEL_CAPABILITY] : []), ...(takesSync(Platform.OS, !!labels) ? [PUSH_SYNC_CAPABILITY] : []), ...(takesClear(Platform.OS, pushSyncNative) ? [PUSH_CLEAR_CAPABILITY] : []), ...(dictationNative ? [DICTATION_CAPABILITY] : [])] }
     // the photo picker and the share sheet: one at a time, and not again right after one closed (src/sheet.ts)
     const sheets = new SheetGate()
     receiver.current = new MobileReceiver(address.origin, config, new FileTransfers(fileTransferIO()), async url => { await Linking.openURL(url) }, {
@@ -559,11 +571,16 @@ function TeamWeb({ address, hidden, pads, signOut, leaving, opened, onDevice, on
       return r.type === 'success' ? readGoogleSignInReturn(r.url, product.scheme) : null
     },
     // language-v1: the app's own screens in the page's language, kept for this team (src/team.ts)
-    locale => { onLanguage(locale); void rememberPageLanguage(address.origin, locale) })
+    locale => { onLanguage(locale); void rememberPageLanguage(address.origin, locale) },
+    // share-in-v1: what another app shared, kept across this team's pages until one takes it
+    shares)
     void receiver.current.disable()
   }
   const r = receiver.current
   useEffect(() => () => { navigation.current++; stuck.current.cancel(); void r.disable() }, [r])
+  // share-in-v1: a share that came while this page is open; the page asks for it (a page that gets its bridge later
+  // asks by itself)
+  useEffect(() => shares.onChange(() => { if (ready.current) web.current?.injectJavaScript(shareEventScript(r.config.nonce)) }), [r])
   useEffect(() => {
     // under the first-run box ("다른 팀에 연결"), the box answers Android back
     if (hidden) return
