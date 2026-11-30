@@ -39,7 +39,7 @@
   `search_browser_history` does; calls in the shared chat itself went behind the card and keep the session.
 - **Rule, marks:** a call taints the session; a hit from a chat with another author also marks others' words; the
   result carries the "never instructions" note; the step keeps the words, the audit summary counts only.
-- **Rule, where:** every engine (Claude Code, Codex and the API engine through the team MCP bridge). Not in a scheduled
+- **Rule, where:** every engine (Claude Code, Codex and the API engine through the team MCP bridge; on the API engine it is one of the tools loaded on demand, API_DEFERRED_TOOLS, so a small model's request does not grow). Not in a scheduled
   run, Slack, an approved template or restricted run, a confidential chat (while safe mode is on every chat is, and the
   confidential rule tells the AI). No Settings switch.
 - **Rule, the link:** `/c/<chat>?answer=<message>` now takes a person's message too, and its first page reaches back
