@@ -104,6 +104,73 @@ test('a phone: the 프로젝트 tab shows the list', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
+// docs/decisions/20261130-project-row-new-chat.md (the owner: the row's quick action should be a new chat, as in ChatGPT
+// and Claude projects): on hover the pencil starts a new chat in that project (its page, the box focused); the project's
+// chat room is in the row's ⋯; a phone has New chat in the ⋯ sheet
+test('a computer: hovering a project row shows New chat; it opens that project with the box focused; ⋯ opens the chat room', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await reset(page)
+  await signIn(page)
+  await project(page, 'Acme other', 'team')
+  const team = await project(page, 'Acme launch', 'team')
+  await page.reload()
+  await openRail(page, 'projects')
+  const panel = page.getByTestId('projects-panel')
+  // the row's <li>: its link, the pencil and the "···"
+  const row = panel.getByTestId('projects-panel-row').filter({ hasText: 'Acme launch' }).locator('xpath=..')
+  const pencil = row.getByTestId('projects-panel-row-new-chat')
+  // hidden until the row is pointed at; the old chat-room icon is gone
+  await expect(pencil).toHaveCSS('opacity', '0')
+  await expect(panel.getByTestId('projects-panel-room')).toHaveCount(0)
+  await row.hover()
+  await expect(pencil).toHaveCSS('opacity', '1')
+  await expect(pencil).toHaveAttribute('aria-label', translate('ko', 'projectsPanel.newChatIn', { name: 'Acme launch' }))
+  await pencil.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(t['projectsPanel.newChat'])
+  await pencil.click()
+  await expect(page).toHaveURL(new RegExp(`/projects/${team}$`))
+  await expect(page.getByTestId('composer-input')).toBeFocused()
+  // already on its page, the box elsewhere: the pencil focuses it again
+  await page.getByTestId('composer-input').blur()
+  await row.hover()
+  await pencil.click()
+  await expect(page.getByTestId('composer-input')).toBeFocused()
+  // the ⋯: 대화방 열기 (no New chat there on a computer: the pencil is), and it opens the project's room
+  await row.hover()
+  await row.getByTestId('projects-panel-menu').click()
+  await expect(page.getByTestId('projects-panel-new-chat')).toHaveCount(0)
+  const open = page.getByTestId('projects-panel-room')
+  await expect(open).toContainText(t['projects.room.openTip'])
+  await open.click()
+  await expect(page).toHaveURL(/\/rooms\/[0-9a-f-]{36}$/)
+  await expect(page.getByTestId('room-title')).toHaveText('Acme launch')
+})
+
+test('a phone: no pencil on the row; ⋯ has New chat (that project, its page) and Open chat room', async ({ browser }) => {
+  const ctx = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'ko-KR' })
+  const page = await ctx.newPage()
+  try {
+    await reset(page)
+    await signIn(page)
+    await project(page, 'Acme other', 'team')
+    const team = await project(page, 'Acme launch', 'team')
+    await page.reload()
+    await page.getByTestId('tab-projects').click()
+    const list = page.getByTestId('phone-projects-list')
+    const row = list.getByTestId('projects-panel-row').filter({ hasText: 'Acme launch' }).locator('xpath=..')
+    await expect(row).toBeVisible()
+    await expect(row.getByTestId('projects-panel-row-new-chat')).toBeHidden()
+    await row.getByTestId('projects-panel-menu').click()
+    await expect(page.getByTestId('projects-panel-room')).toBeVisible()
+    const item = page.getByTestId('projects-panel-new-chat')
+    await expect(item).toContainText(t['projectsPanel.newChat'])
+    await item.click()
+    await expect(page).toHaveURL(new RegExp(`/projects/${team}$`))
+    await expect(page.getByTestId('composer-input')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  } finally { await ctx.close() }
+})
+
 // docs/decisions/20261121-projects-trash-out-of-list.md (the owner, 2026-11-21: "지운 게 저렇게 보여야해?"): a project in
 // the trash is no row of any group nor a card on the page; one quiet 휴지통 row at the bottom of the list, for whoever can
 // restore one, opens a list of them with who moved each there and 되돌리기

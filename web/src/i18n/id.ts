@@ -6725,6 +6725,8 @@ export const id: Record<MessageKey, string> = {
   "trinaList.recentMenu": "Menu riwayat {name}",
   "projectsPanel.chats": "{n} obrolan",
   "projectsPanel.noChats": "Belum ada obrolan",
+  "projectsPanel.newChat": "Obrolan baru",
+  "projectsPanel.newChatIn": "Obrolan baru di {name}",
   "projectsPanel.fold.open": "Tampilkan obrolan {name}",
   "projectsPanel.fold.close": "Sembunyikan obrolan {name}",
   "projectsPanel.fold.more": "Semua obrolan",

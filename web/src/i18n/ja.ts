@@ -6681,6 +6681,8 @@ export const ja: Record<MessageKey, string> = {
   "trinaList.recentMenu": "{name}の履歴のメニュー",
   "projectsPanel.chats": "{n, plural, one {#件の履歴} other {#件の履歴}}",
   "projectsPanel.noChats": "履歴はまだありません",
+  "projectsPanel.newChat": "新しいチャット",
+  "projectsPanel.newChatIn": "「{name}」で新しいチャット",
   "projectsPanel.fold.open": "{name}の履歴を表示",
   "projectsPanel.fold.close": "{name}の履歴を隠す",
   "projectsPanel.fold.more": "すべての履歴",

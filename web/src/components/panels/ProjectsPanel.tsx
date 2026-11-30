@@ -7,7 +7,9 @@
 // is one plain row: its name and, small and grey under it, who sees it ("멤버 4명", "나만"), when my latest chat there
 // was active and how many chats of my list it holds ("2시간 전 · 대화 5개"; "대화 없음" for none); the most
 // recently active first, the ones without a chat of mine after them, newest first. Each row has the Projects page cards'
-// "···" (ProjectRow below: rename, members, copy link, leave, delete), also on a right-click and a long press. A project's
+// "···" (ProjectRow below: new chat on a phone, its chat room, rename, members, copy link, leave, delete), also on a
+// right-click and a long press, and on a computer a pencil at its end on hover that starts a new chat in it, as ChatGPT's
+// and Claude's projects do (docs/decisions/20261130-project-row-new-chat.md). A project's
 // row opens its page on the right, which lists its chats, its instructions and its files, as ChatGPT's and Claude's
 // projects do; its ▸ on the left opens its newest chats under it in place (docs/decisions/20261120-project-chat-accordion.md,
 // folded at first, kept per person as the sections' folds are), and a round count on the project and on a chat says how
@@ -17,7 +19,7 @@
 // (ProjectsTrash.tsx, docs/decisions/20261121-projects-trash-out-of-list.md).
 import { isGuestMe } from '../../lib/guests'
 import clsx from 'clsx'
-import { ChevronRight, FolderLock, Lock, MessageSquare, Plus, SquareKanban, Users } from 'lucide-react'
+import { ChevronRight, FolderLock, Lock, MessageSquare, Plus, SquareKanban, SquarePen, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router-dom'
 import type { Chat, Project } from '@mycel/shared/api'
@@ -47,7 +49,9 @@ import { ListIcon, ListRow } from '../list/List'
 import { PanelFrame, PanelSection, panelRow } from './PanelFrame'
 import { useGroupsRead } from './TrinaList'
 import { ProjectsTrash } from './ProjectsTrash'
-import { hasProjectRoom, ProjectRowRoom, useProjectRoom } from '../rooms/ProjectRoomButton'
+import { useProjectRoom } from '../rooms/ProjectRoomButton'
+import { IconButton, useMediaQuery } from '../ui'
+import { badgeText } from '../../lib/rooms'
 
 export function ProjectsPanel() {
   const t = useT()
@@ -156,6 +160,7 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
             onMembers={() => setMembers(p)}
             onGone={() => on && navigate('/projects')}
             fold={foldable ? { open, toggle: () => setFold(`project:${p.id}`, open ? 'folded' : 'open') } : undefined}
+            canStart={foldable}
             mention={foldable ? byProject.get(p.id) : undefined}
             unread={foldable && unreadIn.has(p.id)}
             chats={open ? <ProjectChats project={p} byChat={byChat} mentioned={byProject.get(p.id)?.chatIds} /> : null}
@@ -194,17 +199,32 @@ export function ProjectsList(_: { phone?: boolean } = {}) {
  * touch screen): the Projects page cards' menu (projectActions.tsx useProjectMenuItems: 이름 바꾸기, 멤버, 링크 복사,
  * 나가기, 삭제 by the same rules), so a project is renamed where people look for it. `onGone`: it left the list (deleted,
  * or I left it) */
-function ProjectRow({ project: p, selected, meta, onMembers, onGone, fold, mention, unread: news, chats }: { project: Project; selected: boolean; meta?: string; onMembers: () => void; onGone: () => void; fold?: { open: boolean; toggle: () => void }; mention?: ChatMention; unread?: boolean; chats?: ReactNode }) {
+function ProjectRow({ project: p, selected, meta, onMembers, onGone, fold, canStart, mention, unread: news, chats }: { project: Project; selected: boolean; meta?: string; onMembers: () => void; onGone: () => void; fold?: { open: boolean; toggle: () => void }; canStart: boolean; mention?: ChatMention; unread?: boolean; chats?: ReactNode }) {
   const t = useT()
+  const navigate = useNavigate()
   const more = useRef<HTMLButtonElement>(null)
   // the keyboard waits on "···" after an item (a dialog it opens gives it back there)
   const select = (fn: () => unknown) => () => {
     more.current?.focus()
     void fn()
   }
-  const items = useProjectMenuItems(p, { testId: 'projects-panel', select, onMembers, onDeleted: (d) => d === 'gone' && onGone() })
-  const room = hasProjectRoom(p)
-  const unread = useProjectRoom(p).unread > 0
+  // a new chat here: the project's page with its new-chat box ready to type in (as + on its header in Trina history,
+  // history/HistoryGroups.tsx); never for a project in the trash, one I only manage, or a guest with no AI (canStart)
+  const start = !p.inTrash && canStart
+  const newChat = () => navigate(`/projects/${p.id}`, { state: { newChat: true } })
+  // a phone has no hover: 새 대화 is in its "···" sheet
+  const phone = useMediaQuery(PHONE)
+  // the project's chat room (rooms/ProjectRoomButton.tsx, docs/decisions/20261120-project-is-room.md D5): in "···",
+  // with how many messages wait there
+  const room = useProjectRoom(p)
+  const items = useProjectMenuItems(p, {
+    testId: 'projects-panel',
+    select,
+    onMembers,
+    onDeleted: (d) => d === 'gone' && onGone(),
+    ...(start && phone ? { onNewChat: newChat } : {}),
+    ...(room.on ? { room: { open: room.open, ...(room.unread > 0 ? { hint: badgeText(room.unread) } : {}) } } : {}),
+  })
   return (
     <>
     <ListRow
@@ -220,13 +240,25 @@ function ProjectRow({ project: p, selected, meta, onMembers, onGone, fold, menti
       nameTestId="projects-panel-name"
       metaTestId="projects-panel-meta"
       // the ▸ sits in the section's indent, left of the icon (a phone: the row makes room for it)
-      rowClass={clsx(fold && 'max-md:!pl-12', room && '!pr-16 max-md:!pr-11', room && unread && 'max-md:!pr-20')}
+      rowClass={clsx(fold && 'max-md:!pl-12', start && 'md:!pr-16')}
       end={mention ? <MentionPill mention={mention} testId="projects-panel-mentions" /> : undefined}
       menu={
         <>
-        {/* the project's chat room: a small chat icon before the "···", a dot while something is unread
-            (rooms/ProjectRoomButton.tsx; docs/decisions/20261120-project-is-room.md D5) */}
-        {room && <span className="absolute inset-y-0 right-8 flex items-center max-md:right-11"><ProjectRowRoom project={p} /></span>}
+        {/* 새 대화: a pencil before the "···" on hover and keyboard focus (a touch screen: always; a phone: in "···") */}
+        {start && (
+          <span className="absolute inset-y-0 right-8 flex items-center max-md:hidden">
+            <IconButton
+              label={t('projectsPanel.newChatIn', { name: p.name })}
+              tip={t('projectsPanel.newChat')}
+              compact
+              onClick={newChat}
+              className="hover:bg-surface pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100"
+              data-testid="projects-panel-row-new-chat"
+            >
+              <SquarePen size={14} aria-hidden />
+            </IconButton>
+          </span>
+        )}
         {fold && (
           <Tooltip label={t(fold.open ? 'projectsPanel.fold.close' : 'projectsPanel.fold.open', { name: p.name })}>
           <button
@@ -261,6 +293,9 @@ export function MentionPill({ mention: m, testId }: { mention: ChatMention; test
     </span>
   )
 }
+
+/** a phone's width (pages/Projects.tsx PHONE) */
+const PHONE = '(max-width: 767.98px)'
 
 /** How many of a project's chats open under its row; the rest are on its page ("대화 전체 보기") */
 const CHATS_SHOWN = 8
