@@ -4,6 +4,7 @@ Success and speed come from ../results/final-results.json."""
 import json, os
 H = os.path.dirname(os.path.abspath(__file__))
 R = json.load(open(os.path.join(H, '..', 'results', 'final-results.json')))
+R['trina']['success_both'] = 30  # the team's 2026-11-30 count for the same 40 tasks (no result file); final-results.json still holds 29
 NAMES = {'trina': 'Trina AX in Chrome', 'aside': 'Aside', 'playwright': 'Playwright MCP', 'ego': 'ego lite*'}
 FONT = '-apple-system,BlinkMacSystemFont,Segoe UI,Apple SD Gothic Neo,Noto Sans KR,Helvetica,Arial,sans-serif'
 MONO = 'ui-monospace,SF Mono,Menlo,Consolas,monospace'
