@@ -8,7 +8,7 @@ It is a company AI workspace for teams. People use a browser; IT operates self-h
 
 ## What does it cost?
 
-Self-hosted software is free; infrastructure, operations and AI usage are separate. Free 14-day trial on Trina hosting (AWS Seoul, Virginia or Singapore), then a monthly plan; AI usage is billed separately by the account you connect. During the free trial the server turns off when nobody uses it, and starting it again takes about a minute; paid plans stay on all the time. [Current prices](https://ax.trina.app/#pricing).
+Self-hosted software is free; infrastructure, operations and AI usage are separate. Trina hosting has a Free plan: up to 3 people and 5 GB, in AWS Seoul. The paid plans (Starter, Team, Business: up to 5, 15 or 40 people, 80, 160 or 320 GB) run in AWS Seoul, Virginia or Singapore. AI usage is billed separately by the account you connect. On the Free plan the server sleeps when nobody uses it and opens again in about 10 seconds. After 30 days with no use the team is paused: its data is kept and it can resume. Paid plans stay on all the time. [Current prices](https://ax.trina.app/#pricing).
 
 ## Can we try it without an AI account?
 

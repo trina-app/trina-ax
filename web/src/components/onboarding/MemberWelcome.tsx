@@ -29,6 +29,8 @@
 //      ("Told them" after), in its place; someone who can connect it (the owner, an admin) gets it as the FIRST row,
 //      over "Connect your tools", since nothing else in the card works without it: "Connect an AI so {AI} can help you
 //      right away" with the team's ways (Home's no-AI line's buttons), or "Connect your AI …" for their own.
+//   f. (before e.) "Let {AI} use your Chrome" (optional, not counted; a computer, not a demo): the three steps to set up
+//      the extension (components/chrome/ChromeSetupSheet.tsx), done once a browser profile is linked.
 //   e. this computer's files (optional, not counted), by where the card is seen: the desktop app (useMyWorkFiles)
 //      "Bring work files from this computer", My files' own dialog (done once a file is in My files › From this
 //      computer; Undo makes it not done again); a Mac or Windows browser "Open the desktop app" (/open-app, lib/
@@ -66,6 +68,8 @@ import { platform } from '../../lib/pwa'
 import { CardHide } from './CardHide'
 import { MyToolsList } from './MyToolsRow'
 import { greetName } from '../../lib/greetName'
+import { ChromeSetupSheet, useChromeGuideHere } from '../chrome/ChromeSetupSheet'
+import { useChromeLinks, watchChromeLinks } from '../../store/chromeLinks'
 
 /** "Everyone and # Sales" in the person's language (Intl.ListFormat), team rooms with their #. */
 export function roomList(rooms: Welcome['rooms'], everyone: string, locale: string): string {
@@ -165,6 +169,7 @@ export function MemberWelcomeCard({ welcome }: { welcome: Welcome }) {
         {!owner && <HiRow welcome={welcome} name={me.user.name.trim()} />}
         {!aiFirst && <AskRow welcome={welcome} />}
         <PhotoRow done={welcome.steps.photo} />
+        {!demo && <ChromeRow />}
         {!demo && <FilesRow done={!!welcome.steps.files} />}
       </ul>
     </section>
@@ -322,6 +327,29 @@ function PhotoRow({ done }: { done: boolean }) {
           <input ref={pick} type="file" accept={PHOTO_ACCEPT} className="hidden" tabIndex={-1} aria-hidden data-testid="member-welcome-photo-input" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = '' }} />
         </>
       ))}
+    </Row>
+  )
+}
+
+/** "Let {ai} use your Chrome" (optional, not counted; docs/decisions/20261130-chrome-extension-guide.md): on a computer,
+ * not for a guest, once the server said how many browser profiles the person linked (an older server: no row). Set up
+ * opens the three steps (ChromeSetupSheet); done once a profile is linked (read again when the window gets focus). */
+function ChromeRow() {
+  const t = useT()
+  const here = useChromeGuideHere()
+  useEffect(() => (here ? watchChromeLinks() : undefined), [here])
+  const links = useChromeLinks((s) => s.count)
+  const [open, setOpen] = useState(false)
+  if (!here || links === null) return null
+  const done = links > 0
+  return (
+    <Row id="chrome" done={done} optional title={t('chromeGuide.row', { ai: aiName(t) })} hint={t('chromeGuide.rowHint')}>
+      {!done && (
+        <>
+          <Button size="sm" className={tap} onClick={() => setOpen(true)} data-testid="member-welcome-chrome-button">{t('chromeGuide.setUp')}</Button>
+          <ChromeSetupSheet open={open} onClose={() => setOpen(false)} />
+        </>
+      )}
     </Row>
   )
 }

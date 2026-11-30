@@ -28,6 +28,7 @@ import { desktop, isDesktop } from '../../lib/desktop'
 import { formatRelative } from '../../lib/format'
 import { holdOnline } from '../../lib/chromeLinkView'
 import { toast } from '../../store/ui'
+import { useChromeLinks } from '../../store/chromeLinks'
 import { Button, IconButton, Skeleton, Switch, inputCls } from '../ui'
 import { SettingRow } from './SettingRow'
 
@@ -159,7 +160,8 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
   return (
     <div className="mb-6" data-testid="chrome-profiles">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-ink">{t('settings.chrome.thisComputer')}</h3>
+        {/* once one is linked: how many more there are here (docs/decisions/20261130-chrome-extension-guide.md) */}
+        <h3 className="text-sm font-semibold text-ink" data-testid="chrome-profiles-title">{profiles.some((p) => linkOfProfile(p, links)) ? t('settings.chrome.moreHere', { n: open.length }) : t('settings.chrome.thisComputer')}</h3>
         {ready.length > 1 && (
           <Button size="sm" variant="secondary" busy={connecting === 'all'} disabled={!!connecting} onClick={() => onConnectAll(ready)} data-testid="chrome-profiles-all">{t('settings.chrome.connectAll')}</Button>
         )}
@@ -371,6 +373,8 @@ export function ChromeLinkSettings() {
       const next = { ...r, links: holdOnline(shownLinks.current, r.links, offlineSince.current, at) }
       shownLinks.current = next.links
       setData(next)
+      // Home's and the chat's setup guidance read the same count (store/chromeLinks.ts)
+      useChromeLinks.getState().set(next.links.length)
       setNow(at)
     } catch (e) {
       // an older server without browser links: no section. Anything else (offline, a restart): what is shown stays, and

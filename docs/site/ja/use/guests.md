@@ -121,7 +121,7 @@ description: チーム外の人をプライベートチャンネルかグルー�
 
 | プラン | ゲスト |
 |---|---|
-| Free trial | 10 |
+| 無料 | 3 |
 | Starter | 10 |
 | Team | 30 |
 | Business | 100 |

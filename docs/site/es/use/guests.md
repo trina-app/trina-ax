@@ -166,7 +166,7 @@ Los invitados no ocupan plazas. Cada plan permite un número de invitados a la v
 
 | Plan | Invitados |
 |---|---|
-| Prueba gratuita | 10 |
+| Gratis | 3 |
 | Starter | 10 |
 | Team | 30 |
 | Business | 100 |

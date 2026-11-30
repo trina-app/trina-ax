@@ -181,7 +181,7 @@ Guests don't take seats. Each plan allows a number of guests at a time:
 
 | Plan | Guests |
 |---|---|
-| Free trial | 10 |
+| Free | 3 |
 | Starter | 10 |
 | Team | 30 |
 | Business | 100 |
