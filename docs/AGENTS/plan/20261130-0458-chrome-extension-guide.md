@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 04:58
 - Branch: `feat/chrome-extension-guide`
-- Status: in progress
+- Status: done
 - Where: web (Home "My setup" card, the AI chat, Settings › Browser, Admin › Members, the desktop link notice), shared
   (two person preferences), docs. Why: the owner, 2026-11-30: "사람들한테 트리나 인 크롬을 쓰게 요청하거나, 설치 방법을
   알려주고, 이미 설치된 사람은 다른 프로필도 다 하도록 가이드를 줘야 할 듯".
@@ -72,4 +72,8 @@ parts, web e2e (Home, chat, admin members) at 1440 and 390.
 
 ## Result
 
-(filled in at the end)
+Built as planned. Changes from the plan: the Admin › Members ask is one quiet line under the list on a computer (a
+fourth header button was too loud) and an item in the bar's ⋯ on a phone; the how-to uses the team's own address; the
+chat line is a plain quiet line like the memory note (UI review); the Windows app (no profile list) gets the browser
+steps. The shared prefs schema reaches the extension's bundle, so the extension version went 0.9.0 → 0.9.1 (none
+shipped yet). Decision: docs/decisions/20261130-chrome-extension-guide.md.
