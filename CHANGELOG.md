@@ -5,6 +5,12 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.28.0 — 2026-11-30
+
+- Admin notes: 0.28.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.27.0 needs no backup.
+- **Help to set up Trina AX in Chrome.** "My setup" on Home has an optional row "Let Trina use your Chrome" with the three steps (add it to Chrome, open your team there, press Connect). When an answer worked on a website and you have not linked Chrome yet, one quiet line under it offers the same steps, at most once every two weeks and never in shared or confidential chats. After you link your first Chrome profile in the Mac app, it tells you once how many more profiles this computer has, with Connect all. Admins can ask the whole team from Admin › Members: the how-to goes into the Everyone room's message box for them to read and send.
+- Docs: Trina hosting has a Free plan instead of a 14-day trial. The Free plan is for up to 3 people with 5 GB, in AWS Seoul; its server sleeps when nobody uses it, opens again in about 10 seconds, and the team is paused after 30 days with no use. The guest limits list Free with 3 guests, and the speech-to-text hours list Free with 10 hours a month.
+
 ## 0.27.0 — 2026-11-30
 
 - Admin notes: 0.27.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). Migration 471_b only adds a table (reader level 1); the reader level stays 9, so going back to 0.26.0 needs no backup.
