@@ -83,3 +83,31 @@ describe('a member who may write the group folder proposes', () => {
     expect(v).toMatchObject({ number: n + 1, actor: { id: 'alice' } })
   })
 })
+
+describe('a team skill manager on a group skill: one rule for the menu, the editor, the save, the review queue and the AI (QA TC-9551)', () => {
+  test('erin, made a skill manager of skills/, edits her group\'s skill at once everywhere; alice still proposes', async () => {
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'erin', path: 'skills', enabled: true } })
+    const flag = async (who: string) => (await h.api(who).call(API.listSkills, { query: { shadowed: '1' } })).items.find((s) => s.path === SKILL)?.mayChange
+    expect(await flag('erin')).toBe(true)
+    expect(await flag('alice')).toBe(false)
+    // an admin outside the group, managing its skills (?groups=1)
+    expect((await h.api('carol').call(API.listSkills, { query: { shadowed: '1', groups: '1' } })).items.find((x) => x.path === SKILL)?.mayChange).toBe(true)
+    // the "/" menu's list carries no flag
+    expect((await h.api('erin').call(API.listSkills, {})).items.find((s) => s.path === SKILL)?.mayChange).toBeUndefined()
+    const d = await h.api('erin').call(API.skillEditDraft, { query: { path: SKILL } })
+    expect(d.canChange).toBe(true)
+    expect((await h.api('erin').call(API.skillVersions, { query: { path: SKILL } })).canChange).toBe(true)
+    const main = d.files.find((f) => f.path === 'SKILL.md')!
+    const v = await h.api('erin').call(API.saveSkillEdit, { body: { path: SKILL, baseVersion: d.version, files: [{ path: 'SKILL.md', text: main.text + '- Erin direct.\n', baseSha256: main.sha256 }], note: 'Erin direct' } })
+    expect(v).toMatchObject({ noteSource: 'person', actor: { id: 'erin' } })
+    // alice's proposal: erin reviews it
+    const s = await h.api('alice').call(API.suggestSkillEdit, { body: { path: SKILL, baseVersion: null, files: [{ path: 'SKILL.md', text: read() + '- Alice proposes.\n' }], note: 'Alice' } })
+    expect((await h.api('erin').call(API.getSkillSuggestion, { params: { id: s.id } })).canReview).toBe(true)
+    expect((await h.api('erin').call(API.listSkillSuggestions, { query: { scope: 'review' } })).items.some((x) => x.id === s.id)).toBe(true)
+    // erin's AI goes on to the usual card; alice's becomes a proposal
+    expect(proposeFromChat(h.ctx, h.ctx.files.principal('erin'), SKILL, (now) => now + 'x\n', 'en')).toBeNull()
+    expect(proposeFromChat(h.ctx, h.ctx.files.principal('alice'), SKILL, (now) => now + 'y\n', 'en')?.summary).toContain('suggested edit')
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'erin', path: 'skills', enabled: false } })
+    expect(await flag('erin')).toBe(false)
+  })
+})

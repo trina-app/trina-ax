@@ -382,7 +382,9 @@ function SkillMenu(props: { skill: Skill; onUse: (() => void) | null; onMove: ()
     ...props, onMove: freeRoam || (!admin && !props.skill.personal && !props.skill.group && !props.skill.project) ? null : props.onMove,
     onEdit: shared && !freeRoam && !isGuestMe(me) ? props.onEdit : null,
     onVersions: shared ? props.onVersions : null,
-    editLabel: admin || props.skill.project ? t('skillEdit.menuEdit') : t('skillEdit.menuSuggest'),
+    // the server says whether this person changes it at once (QA TC-9551: a team skill manager on a group's skill saw
+    // Suggest edit); an older server: the owner and admins, and a project's skill
+    editLabel: (props.skill.mayChange ?? (admin || !!props.skill.project)) ? t('skillEdit.menuEdit') : t('skillEdit.menuSuggest'),
   }
   return phone ? <SkillSheet {...shown} /> : <SkillDropdown {...shown} />
 }
