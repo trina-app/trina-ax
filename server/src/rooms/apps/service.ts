@@ -34,7 +34,7 @@ import { zonedDay, zonedParts, zonedToUtc } from '../../system/time-zone'
 import { notificationsOf } from '../../notifications/service'
 import { roomsOf } from '../service'
 import { mayManageApps, messageRow, roomAuditRef, threadable, type MessageRow, type RoomRow } from '../store'
-import { bodyOf, cleanCard, line, type StoredCard } from './card'
+import { bodyOf, cleanCard, line, moreOf, type StoredCard } from './card'
 import { dropIcon, iconImage, iconsOf, readIconUpload, writeIcon } from './icon'
 import { AppLimits } from './limits'
 import type { AppEvent } from './parse'
@@ -741,7 +741,9 @@ export class RoomApps {
     const db = this.db, id = newId(), at = o.at ?? new Date(this.clock()).toISOString()
     const inTimeline = !o.root || !!o.alsoInRoom
     const preset = this.presetOf(row)
-    const stored: StoredCard = { ...o.card, app: { name: row.name, kind: row.kind, ...(preset ? { preset } : {}) }, ...(o.example ? { example: true as const } : {}) }
+    // the card's lines in full when it holds more than it shows (docs/decisions/20261130-app-card-show-all.md)
+    const more = moreOf(o.card, o.extra)
+    const stored: StoredCard = { ...o.card, more, app: { name: row.name, kind: row.kind, ...(preset ? { preset } : {}) }, ...(o.example ? { example: true as const } : {}) }
     const write = () => {
       // a quiet message does not bring the room to the top of the list
       const bump = inTimeline && !o.quiet

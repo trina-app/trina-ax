@@ -7026,6 +7026,8 @@ export const ja: Record<MessageKey, string> = {
   "roomApps.tag": "アプリ",
   "roomApps.openIn": "{app}で開く",
   "roomApps.openLink": "リンクを開く",
+  "roomApps.card.showMore": "もっと見る",
+  "roomApps.card.showLess": "閉じる",
   "roomApps.priority.high": "優先度: 高",
   "roomApps.priority.medium": "優先度: 中",
   "roomApps.priority.low": "優先度: 低",
