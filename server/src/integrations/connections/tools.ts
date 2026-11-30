@@ -305,6 +305,10 @@ interface Sent { text: string; fields: CardLine[]; dest?: string[] | null; raw?:
   /** the tool acts on the person's own things and sends nothing to other people (ownActTool): in a shared chat its card
    * offers Always allow for this tool (tool-allow.ts) */
   ownAct?: boolean
+  /** a team connection's call the service marks a change that destroys nothing (RemoteTool.nonDestructive: its own
+   * destructiveHint false) that opens nothing and delivers nowhere (teamChangeContained): it may then go under the
+   * person's own Always in a shared chat (sharedAlwaysKey) */
+  nonDestructive?: boolean
   /** the key the person's Always for good is kept under in a shared chat (tool-allow.ts): the tool's name (an HTTP API's
    * request has none: some APIs act on a GET, so in a shared chat it asks every time) */
   allowKey?: string
@@ -345,6 +349,35 @@ export function ownActTool(row: Pick<Row, 'google_app'>, t: Pick<RemoteTool, 'na
   if (!ascii(name) || !ascii(title)) return false
   // a recipient in the schema, or in the call's own arguments (extra keys still reach the service)
   return !TO_OTHERS.test(name) && !TO_OTHERS.test(title) && !takesRecipient(t.inputSchema) && !argsReachOthers(args)
+}
+
+/** Words in a team connection's tool name or title that say the change opens the team's account to someone or sends
+ * its data out (a webhook, a key or token, a user, member or role, sharing, publishing, a deploy or domain): never under
+ * a person's Always in a shared chat (security review of #855) */
+const TEAM_OPENS = /webhook|hook|key|token|secret|credential|password|user|member|role|permission|access|share|public|publish|invit|guest|deploy|dns|domain|admin|grant|collaborat|visib|owner|transfer|export|forward|subscri|notif|integrat|oauth|auth|sso|login/i
+/** Argument names, at any depth, that say where a team connection's change delivers something or who gets access: a
+ * callback, webhook, post, ping, output, upload, sink or push address, an endpoint, a destination, a storage bucket, an
+ * e-mail or recipient, a role or permission. A plain `url`
+ * (what a scraper reads) is not one. */
+const TEAM_DELIVERS = /^(endpoints?|callbacks?(_?(url|uri))?|notify(_?(url|uri|to))?|notification_?(url|uri)s?|webhooks?(_?(url|uri)s?)?|hooks?(_?(url|uri))?|destinations?|dest|targets?(_?(url|uri))?|redirect(_?(url|uri))?|forward(_?to)?|deliver(y|_?to)?(_?(url|uri))?|(post|ping|output|upload|sink|push)_?(url|uri)s?|buckets?(_?(name|id))?|[a-z_]*_?e?mails?|e?mail_?address(es)?|recipients?[a-z_]*|roles?|permissions?|access(_?level)?|visibility|public|is_?public|private|domains?|share_?with|owners?|admins?|members?|users?|password|tokens?|secrets?|api_?keys?|credentials?)$/i
+/** Does a call's argument tree name a delivery or access key (TEAM_DELIVERS), or any key that cannot be read? */
+function argsDeliver(args: unknown, depth = 0): boolean {
+  if (depth > 8 || !args || typeof args !== 'object') return false
+  if (Array.isArray(args)) return args.some((x) => argsDeliver(x, depth + 1))
+  return Object.entries(args as Record<string, unknown>).some(([k, v]) => {
+    const key = plainName(k)
+    return !/^[\x21-\x7e]+$/.test(key) || TEAM_DELIVERS.test(key) || argsDeliver(v, depth + 1)
+  })
+}
+/** A team connection's change that may go under a person's own Always in a shared chat (sharedAlwaysKey), besides
+ * reaching nobody (ownActTool): its name and title open nothing (TEAM_OPENS), its schema's top-level arguments and the
+ * call's arguments at any depth name no delivery or access key (TEAM_DELIVERS). Generic, never a service's or tool's name. */
+export function teamChangeContained(t: Pick<RemoteTool, 'name' | 'title'> & { inputSchema?: unknown }, args: unknown): boolean {
+  const name = plainName(t.name), title = plainName(t.title)
+  if (TEAM_OPENS.test(name) || TEAM_OPENS.test(title)) return false
+  const props = t.inputSchema && typeof t.inputSchema === 'object' ? (t.inputSchema as { properties?: unknown }).properties : null
+  if (props && typeof props === 'object' && argsDeliver(Object.fromEntries(Object.keys(props as object).map((k) => [k, null])))) return false
+  return !argsDeliver(args)
 }
 
 /** The create tier (docs/decisions/20261123-do-then-undo.md; Claude.ai and Cursor run a tool that only adds without asking):
@@ -749,7 +782,9 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   // a shared chat: a call that acts on the person's own things and sends nothing to other people (Sent.ownAct) goes
   // without its card once the person chose Always allow for that tool, or for every change at their own connection (its
   // write rule: Rule A, final everywhere) (docs/decisions/20261122-connector-always-allow.md; the owner: "매 콜마다
-  // 해야하네"). A call that reaches other people, a team connection's change, or team files ask every time.
+  // 해야하네"). A call that reaches other people, a team
+  // connection's change the service does not mark non-destructive, or team files ask every time (sharedAlwaysKey;
+  // a team connection's other changes since docs/decisions/20261130-shared-notice-once-team-change-always.md).
   // The tool's own Always, or the whole connection's, holds in the person's own chats and their scheduled runs too
   // (one Always, every chat: docs/decisions/20261123-one-always-allow.md)
   if (ownAlwaysCovers(ctx, row, sent, b)) return false
@@ -808,8 +843,9 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   // A call that reaches other people keeps "send" and its recipients in view (security review of #1338, L2)
   const plain = !!sent.ownAct && !sent.request && !sent.attach?.length
   const sentence = sent.runs ? (sent.title ? say('actTitled', L, { name: row.name, title: sent.title }) : say('runCode', L, { name: row.name })) : say('actTool', L, { name: row.name, what: what(L) })
-  // a shared chat's change on a team connection asks every time (sharedAlwaysKey): the card says why, in one line
-  const teamLine = plain && sharedMode && row.scope === 'team' ? `\n\n${say('teamEachTime', L)}` : ''
+  // a shared chat's change on a team connection that its Always cannot cover (it reaches others or may destroy something:
+  // sharedAlwaysKey) asks every time: the card says why, in one line
+  const teamLine = plain && sharedMode && row.scope === 'team' && !sharedAlwaysKey(row, sent) ? `\n\n${say('teamEachTime', L)}` : ''
   // what the call does (Sent.action): the sentence, question, buttons and label say it; an HTTP API request sends one
   const words = CARD_WORDS[sent.request ? 'send' : sent.action ?? 'send']
   const question = plain
@@ -983,12 +1019,15 @@ function guestShared(b: BuildCtx): boolean {
   try { return !!b.shared?.guestHere() } catch { return true }
 }
 
-/** The key a shared chat's card keeps the person's Always under: a call that reaches nobody else (Sent.ownAct) with no
- * team files, on the person's own connection; null for a call that must ask every time there */
+/** The key a shared chat's card keeps the person's Always under: a call that reaches nobody else (Sent.ownAct: no
+ * recipient in the tool's schema or the call, no sending word) with no team files and not an HTTP API request, on the
+ * person's own connection, or on a team connection when the service marks the tool non-destructive (its destructiveHint
+ * false; MCP's default for a change is destructive, so a tool that says nothing still asks). Null for a call that must
+ * ask every time there: one that reaches others, attaches team files, or may destroy something at a team connection.
+ * The owner, 2026-11-30 (docs/decisions/20261130-shared-notice-once-team-change-always.md, which replaces "a team
+ * connection's change in a shared chat asks every time"): the person's own Always is final (Rule A). */
 const sharedAlwaysKey = (row: Pick<Row, 'scope'>, sent: Sent): string | null =>
-  // a change only on the person's own connection (their own account, their own app): a team connection's service holds
-  // other people's things too, so a change there asks every time in a shared chat
-  (sent.ownAct && sent.allowKey && !sent.request && !sent.attach?.length && row.scope === 'personal' ? sent.allowKey : null)
+  (sent.ownAct && sent.allowKey && !sent.request && !sent.attach?.length && (row.scope === 'personal' || !!sent.nonDestructive) ? sent.allowKey : null)
 
 /** The line under a card with both Always buttons: what each covers, at most NOTE_MAX characters (a card's note; a
  * longer one is dropped by the app): the tool's line alone when both do not fit */
@@ -1378,7 +1417,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
           const withFiles = (L: Locale, l: { fields: CardLine[]; exact: boolean }) => (files.length ? { ...l, fields: [...attachedLines(ctx, files, L, tc.userId), ...handlesAsFiles(ctx, files, l.fields, L, tc.userId)] } : l)
           const codeKey = codeKeyOf(current, t.name, args)
-          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && current.local_app ? { runs: true } : {}) }
+          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && current.local_app ? { runs: true } : {}) }
           const read = current.google_app ? nameReadOf(t.name, args) : null
           const app = current.google_app
           // the library's own read on this connection, only when it is offered and on (never a tool the person turned off)
@@ -1933,8 +1972,8 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
        * confirmSharedConnection, docs/decisions/20261123-shared-connector-warning-once.md) */
       const sharedNote = (row: Row): string => !sh ? ''
         : row.scope === 'personal'
-          ? '; in this shared chat it is the user\'s own: what it returns shows to everyone here (the first time they use it here the server shows them a short notice; just call the tool, never ask in your own words first)'
-          : '; what it returns shows to everyone in this shared chat (the first time the user uses it here the server shows them a short notice; just call the tool)'
+          ? '; in this shared chat it is the user\'s own: what it returns shows to everyone here (the first time they use it in any shared chat the server shows them a short notice; just call the tool, never ask in your own words first)'
+          : '; what it returns shows to everyone in this shared chat (the first time the user uses it in any shared chat the server shows them a short notice; just call the tool)'
       const tools: TurnTool[] = []
       const taken = new Set<string>()
       const http: Row[] = []

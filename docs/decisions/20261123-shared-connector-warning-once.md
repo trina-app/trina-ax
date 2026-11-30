@@ -1,7 +1,7 @@
 # Shared chats: one notice before a person's first use of a connection there, then no card
 
 - Date: 2026-11-23
-- Status: accepted
+- Status: accepted (its place scope, once per person, connection and place, and its line that a team connection's change in a shared chat asks every time are superseded by [20261130-shared-notice-once-team-change-always.md](20261130-shared-notice-once-team-change-always.md))
 - Supersedes: the shared connection card of [20261118-shared-chat-connections.md](20261118-shared-chat-connections.md)
   ("Rule, when the card comes") and its Always of [20261122-connector-always-allow.md](20261122-connector-always-allow.md)
 - Branch: fix/b5-flow2-3 (the owner, batch-5 measurement run, flows 2 and 3)

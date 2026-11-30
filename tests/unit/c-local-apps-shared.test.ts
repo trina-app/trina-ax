@@ -175,16 +175,24 @@ describe("an app on alice's computer in each kind of chat", () => {
 
   test('a team project chat (shared by default): the same both ways', async () => {
     const chat = await projectChat()
-    await aliceGetsIt(chat, true)
+    // the notice is once per person and connection (docs/decisions/20261130-shared-notice-once-team-change-always.md):
+    // alice went on from it in the shared chat above, so here her Aside runs on her desktop with no card
+    await aliceGetsIt(chat, true, true)
     await bobNever(chat)
   })
 
   test('a shared chat, no press on her notice: nothing reaches her desktop app for that turn', async () => {
+    // a connection whose notice alice has not seen yet (her Aside's was seen above, and it is once per person and
+    // connection): its notice comes, and with no press on it nothing reaches her desktop app
+    const fresh = await h.api('alice', { window: DESK, client: 'desktop' }).call(API.createLocalIntegration, { body: { name: 'Aside fresh', slug: 'asidefresh', spec: SPEC } })
+    expect(fresh).toMatchObject({ kind: 'local', status: 'connected' })
+    const before = seen.filter((s) => s.window === DESK && s.method === 'tools/call').length
     const chat = await sharedWithBob()
-    const r = await ask(from.desk, chat, fake({ tool: TOOL, args: { text: 'no' }, sayResult: true }), null)
-    expect(r.cards.some((c) => c.question.includes('Aside'))).toBe(true)
+    const r = await ask(from.desk, chat, fake({ tool: 'my_asidefresh__echo', args: { text: 'no' }, sayResult: true }), null)
+    expect(r.cards.some((c) => c.question.includes('Aside fresh'))).toBe(true)
     expect(r.content).not.toContain('echo: no')
     expect(callsOf(r.started.turnId)).toEqual([])
+    expect(seen.filter((s) => s.window === DESK && s.method === 'tools/call').length).toBe(before)
   })
 
   test('from the web in a shared chat: not offered, and the AI is told the one known reason with no guessing', async () => {

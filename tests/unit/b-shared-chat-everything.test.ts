@@ -300,19 +300,28 @@ describe('security review of #662, round 2: the fixes without a test of their ow
 })
 
 describe('the kept notice of the asker\'s own Drive and Slack (items 3, 4)', () => {
-  test('kept per person, service and place; Settings lists it and removing it asks again', () => {
+  // once per person and service since 2026-11-30 (docs/decisions/20261130-shared-notice-once-team-change-always.md)
+  test('kept per person and service, in every place; Settings lists it once and removing it asks again', () => {
     const place = `p:${projectId}`
     expect(browserWarnSeen(db(), 'alice', place, 'drive')).toBe(false)
     keepBrowserWarnSeen(db(), 'alice', place, null, 'drive')
     expect(browserWarnSeen(db(), 'alice', place, 'drive')).toBe(true)
-    // the browser's and Slack's are their own
+    // another place too
+    expect(browserWarnSeen(db(), 'alice', 'c:another-chat', 'drive')).toBe(true)
+    // the browser's (per place) and Slack's are their own; bob's is his
     expect(browserWarnSeen(db(), 'alice', place)).toBe(false)
     expect(browserWarnSeen(db(), 'alice', place, 'slack')).toBe(false)
-    const row = listBrowserWarned(db(), 'alice', 'en').find((x) => x.id === `oseen:drive:${place}`)
-    expect(row).toMatchObject({ connection: 'Google Drive', warned: 'Falcon', shared: true })
-    expect(dropBrowserWarned(db(), 'bob', `oseen:drive:${place}`)).toBe(false)
-    expect(dropBrowserWarned(db(), 'alice', `oseen:nope:${place}`)).toBe(false)
-    expect(dropBrowserWarned(db(), 'alice', `oseen:drive:${place}`)).toBe(true)
+    expect(browserWarnSeen(db(), 'bob', place, 'drive')).toBe(false)
+    // a row an older build kept for one place counts everywhere, and Settings still shows one line
+    db().query("INSERT INTO card_always_allow (user_id, kind, created_at) VALUES ('alice', 'seen:drive:c:old-chat', ?)").run(new Date().toISOString())
+    const rows = listBrowserWarned(db(), 'alice', 'en').filter((x) => x.connection === 'Google Drive')
+    expect(rows.length).toBe(1)
+    expect(rows[0]).toMatchObject({ id: 'oseen:drive:*', warned: '', shared: true })
+    expect(dropBrowserWarned(db(), 'bob', 'oseen:drive:*')).toBe(false)
+    expect(dropBrowserWarned(db(), 'alice', 'oseen:nope:*')).toBe(false)
+    expect(dropBrowserWarned(db(), 'alice', 'oseen:drive:*')).toBe(true)
     expect(browserWarnSeen(db(), 'alice', place, 'drive')).toBe(false)
+    expect(browserWarnSeen(db(), 'alice', 'c:old-chat', 'drive')).toBe(false)
   })
+
 })
