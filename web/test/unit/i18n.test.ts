@@ -175,7 +175,7 @@ describe('translations', () => {
       expect({ f, korean: HANGUL.test(text), lang: /<html lang="(?!en")/.test(text) }).toEqual({ f, korean: false, lang: false })
     }
   })
-  test('Korean "(으)로" after a value follows how it is read: v1로, v3으로, 마케팅으로, 서울로; Latin keeps (으)로', () => {
+  test('Korean "(으)로" after a value follows how it is read: v1로, v3으로, 마케팅으로, 서울로; Latin by its last letters', () => {
     expect(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map(koRo)).toEqual(['으로', '로', '로', '으로', '로', '로', '으로', '로', '로', '로'])
     expect(translate('ko', 'files.restoreTitle', { version: 1 })).toBe('v1로 되돌릴까요?')
     expect(translate('ko', 'files.restored', { version: 3 })).toBe('v3으로 되돌렸어요.')
@@ -183,19 +183,19 @@ describe('translations', () => {
     expect(translate('ko', 'files.moved', { path: 'shared/마케팅' })).toBe('shared/마케팅으로 옮겼어요.')
     expect(translate('ko', 'files.moved', { path: 'shared/서울' })).toBe('shared/서울로 옮겼어요.')
     expect(translate('ko', 'files.moved', { path: 'shared/자료' })).toBe('shared/자료로 옮겼어요.')
-    expect(translate('ko', 'files.moved', { path: 'marketing/archive' })).toBe('marketing/archive(으)로 옮겼어요.')
+    expect(translate('ko', 'files.moved', { path: 'marketing/archive' })).toBe('marketing/archive로 옮겼어요.')
     // other languages have no such marker; a value left unfilled stays as written
     expect(translate('en', 'files.restored', { version: 1 })).toBe('Restored v1.')
     expect(format('{x}(으)로', {}, 'ko')).toBe('{x}(으)로')
   })
-  test('Korean particles after a service name read as it is said: Canva를, Notion을, Gmail이; unknown names keep 을(를)', () => {
+  test('Korean particles after a service name read as it is said: Canva를, Notion을, Gmail이; unknown names by their last letters', () => {
     expect(translate('ko', 'connectors.mcp.about', { name: 'Canva' })).toBe('Canva를 연결하면 AI가 내 계정으로 대화에서 사용해요.')
     expect(translate('ko', 'connectors.mcp.about', { name: 'Notion' })).toBe('Notion을 연결하면 AI가 내 계정으로 대화에서 사용해요.')
     expect(translate('ko', 'connectors.mcp.aboutTeam', { name: 'Figma' })).toMatch(/^Figma는 팀이/)
     expect(translate('ko', 'connectors.mcp.aboutTeam', { name: 'Slack' })).toMatch(/^Slack은 팀이/)
     expect(translate('ko', 'notifications.event.integration.templateNamed', { name: 'Gmail' })).toMatch(/^Gmail이 준비됐어요/)
     expect(translate('ko', 'notifications.event.integration.templateNamed', { name: 'Linear' })).toMatch(/^Linear가 준비됐어요/)
-    expect(translate('ko', 'connectors.mcp.about', { name: 'Acmewidget' })).toMatch(/^Acmewidget을\(를\) 연결하면/)
+    expect(translate('ko', 'connectors.mcp.about', { name: 'Acmewidget' })).toMatch(/^Acmewidget을 연결하면/)
     // a closing quote between the placeholder and the particle: the value decides, the quote stays
     // (texts with a name people type put the particle after a fixed word instead: "'{folder}' 폴더를")
     expect(format("'{folder}'을(를) 볼 수 있음", { folder: '마케팅' }, 'ko')).toBe("'마케팅'을 볼 수 있음")

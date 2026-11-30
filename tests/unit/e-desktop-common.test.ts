@@ -179,7 +179,7 @@ describe('first run: what the team address answered, the help screens, the host 
     const check = readFileSync(join(import.meta.dir, '../../desktop/src/common/address.ts'), 'utf8')
     expect(check).toMatch(/if \(!v\.ok && 'rename' in v\) return \{ ok: false, error: 'notTeamServer' \}/)
     expect(win).toMatch(/if \(origin !== p\.origin && !known\) return \{ ok: false, error: 'renamed'/)
-    expect(t('ko', 'err.renamed', { host: 'acme-corp.trina.app' })).toBe('팀 주소가 acme-corp.trina.app(으)로 바뀌었어요. 새 주소로 연결할까요?')
+    expect(t('ko', 'err.renamed', { host: 'acme-corp.trina.app' })).toBe('팀 주소가 acme-corp.trina.app으로 바뀌었어요. 새 주소로 연결할까요?')
   })
   test('the host strip: the sign-in pages, and every page until /api/me answers for a signed-in person; in punycode', () => {
     for (const p of ['/login', '/join', '/setup', '/invite/abc', '/reset-password/abc']) expect(isSignInPath(p)).toBe(true)

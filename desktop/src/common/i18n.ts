@@ -3,6 +3,7 @@
 // the language the open team page shows (its person's choice, else the team default, reported over the bridge),
 // or the one picked on the team list screen, kept in <user data>/ui-locale.json; English before either. The
 // system language does not decide. The team page itself is translated by the web app.
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 import { PRODUCT } from '@mycel/shared/product'
 import { fillPlurals } from '@mycel/shared/plural'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
@@ -1999,5 +2000,5 @@ export const STRINGS: Record<UiLocale, Strings> = { ko, en, id, ja, es, zh }
 export function t(locale: UiLocale, key: UiKey, params: Record<string, string> = {}): string {
   // a count first ("{n, plural, one {# more question} other {# more questions}}", shared/src/plural.ts), then the rest
   const s = fillPlurals(STRINGS[locale]?.[key] ?? STRINGS[DEFAULT_UI_LOCALE][key], params, locale)
-  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k === 'app' ? PRODUCT.displayName : k === 'domain' ? SERVICE_HOSTS.teamDomain : (params[k] ?? m)))
+  return koResolveMarks(s.replace(/\{(\w+)\}/g, (m, k: string) => (k === 'app' ? PRODUCT.displayName : k === 'domain' ? SERVICE_HOSTS.teamDomain : (params[k] ?? m))))
 }

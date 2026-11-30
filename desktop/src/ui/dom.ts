@@ -1,6 +1,7 @@
 // Tiny DOM helpers and the preload API types for the desktop's own screens (no framework: two small screens).
 import { PRODUCT } from '@mycel/shared/product'
 import type { DesktopPaneState } from '@mycel/shared/desktop-bridge'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 import { fillPlurals } from '@mycel/shared/plural'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
 import type { UiKey, UiLocale } from '../common/i18n'
@@ -165,7 +166,7 @@ export function onLocaleChange(render: () => void) {
 export function tr(key: UiKey, params: Record<string, string> = {}): string {
   // a count first ("{n, plural, one {# more question} other {# more questions}}", shared/src/plural.ts), then the rest
   const s = fillPlurals(strings?.[key] ?? key, params, locale)
-  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k === 'app' ? (strings?.['app.name'] ?? PRODUCT.displayName) : k === 'domain' ? SERVICE_HOSTS.teamDomain : (params[k] ?? m)))
+  return koResolveMarks(s.replace(/\{(\w+)\}/g, (m, k: string) => (k === 'app' ? (strings?.['app.name'] ?? PRODUCT.displayName) : k === 'domain' ? SERVICE_HOSTS.teamDomain : (params[k] ?? m))))
 }
 
 type Attrs = Record<string, string | number | boolean | ((e: Event) => void) | undefined>
