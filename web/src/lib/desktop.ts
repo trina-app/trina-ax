@@ -4,7 +4,7 @@
 // address bar, site prompts and the "AI is using it" frame are drawn by the desktop app next to this page, so a page
 // served through the relay can drive browser tools but can never answer the person's site prompts.
 import { useSyncExternalStore } from 'react'
-import { mobileApp } from './mobile'
+import { mobileApp, type SharedFromApp } from './mobile'
 import { getDesktopBridge, type DesktopAccessOutcome, type DesktopBridge, type DesktopBrowserSettings, type DesktopPaneState } from '@mycel/shared'
 
 export type { DesktopAccessOutcome, DesktopBridge, DesktopBrowserSettings, DesktopPaneState }
@@ -98,4 +98,28 @@ export function closeSignInReturn(port: number | null, bridge: DesktopBridge | n
   } catch {
     /* the app closes it by itself after 10 minutes */
   }
+}
+
+/** The Mac app's share menu (Share → <app> in Finder, Photos, Safari; docs/decisions/20261130-mac-share-extension.md):
+ * the same share sheet as the phone's (store/shareIn.ts). Absent on Windows, Linux, the Mac App Store build and older
+ * apps. */
+export const desktopTakesShares = (bridge: DesktopBridge | null = desktop()): boolean => typeof bridge?.shareIn?.take === 'function'
+/** What waits in the desktop app, as Files: null when nothing does, or when it is one `finished` names (the app is
+ * told done again). Anything not of the contract's shape is no share. */
+export async function takeShareFromDesktop(finished?: (shareId: string) => boolean, bridge: DesktopBridge | null = desktop()): Promise<SharedFromApp | null> {
+  const s = bridge?.shareIn
+  if (!s) return null
+  const r = await s.take()
+  if (!r || typeof r.shareId !== 'string' || !r.shareId || !Array.isArray(r.files) || !Array.isArray(r.leftOut)) return null
+  if (finished?.(r.shareId)) {
+    s.done(r.shareId)
+    return null
+  }
+  const files = r.files
+    .filter((f) => f && typeof f.name === 'string' && typeof f.type === 'string' && f.bytes instanceof Uint8Array)
+    .map((f) => new File([f.bytes as BlobPart], f.name, { type: f.type }))
+  const text = typeof r.text === 'string' && r.text.trim() ? r.text : null
+  const leftOut = r.leftOut.filter((n): n is string => typeof n === 'string')
+  if (!files.length && !text && !leftOut.length) return null
+  return { shareId: r.shareId, files, text, leftOut }
 }
