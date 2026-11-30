@@ -1,14 +1,19 @@
 // App-led linking of the <app> in Chrome extension (docs/decisions/20261128-chrome-app-led-linking.md): inside the
 // desktop app, this signed-in page answers the app's request for a one-time pair code (the app opened a browser
 // profile on the extension's pair page; the extension spends the code with its own secret) and shows the quiet notice
-// "Chrome profile 'Work' connected · Undo" when that profile linked. The code is made like the in-profile Connect's
+// "Chrome profile 'Work' connected · Undo" when that profile linked, and after the first one, once, how many more
+// profiles this computer has (nudgeOtherProfiles). The code is made like the in-profile Connect's
 // (POST /api/chrome/pair, this page's own session; a guest or a limit: no code). Nothing here sees a link token.
 import { useEffect } from 'react'
-import { ChromeAppProfile, type ChromeComputerAnswer, type ChromeLink, type ChromeComputerAsk, type ClientFrame } from '@mycel/shared/api'
+import { useNavigate } from 'react-router-dom'
+import { PRODUCT, type DesktopBridge, type DesktopBrowserProfile } from '@mycel/shared'
+import { ChromeAppProfile, linkOfProfile, type ChromeComputerAnswer, type ChromeLink, type ChromeComputerAsk, type ClientFrame } from '@mycel/shared/api'
 import { useT } from '../i18n'
 import { api, API, isApiError } from './api'
 import { desktop } from './desktop'
 import { toast } from '../store/ui'
+import { useSession } from '../store/session'
+import { useChromeLinks } from '../store/chromeLinks'
 import { linkedNoticeOf } from './chromeLinkView'
 
 /** a link counts as "just linked" this long */
@@ -29,6 +34,7 @@ export async function pairCodeForApp(challenge: string, appProfile?: string): Pr
 /** Mounted once while signed in (App.tsx Gate): nothing outside a desktop app that offers it. */
 export function useChromeAppLinking(userId: string | null) {
   const t = useT()
+  const navigate = useNavigate()
   useEffect(() => {
     const cp = desktop()?.chromeProfiles
     if (!cp || !userId) return
@@ -37,8 +43,11 @@ export function useChromeAppLinking(userId: string | null) {
       // only a link of this person that was made or renewed just now gets the notice (Undo disconnects exactly it)
       let fresh = false
       let got: ChromeLink | undefined
+      let all: ChromeLink[] = []
       try {
-        got = (await api.call(API.chromeLinks)).links.find((x) => x.id === l.linkId)
+        all = (await api.call(API.chromeLinks)).links
+        useChromeLinks.getState().set(all.length)
+        got = all.find((x) => x.id === l.linkId)
         fresh = !!got && Date.parse(got.lastSeenAt ?? got.createdAt) > Date.now() - FRESH_MS
       } catch { fresh = false }
       if (!fresh || !got) return
@@ -61,9 +70,37 @@ export function useChromeAppLinking(userId: string | null) {
           },
         },
       })
+      // the person's first profile: once, how many more this computer has (docs/decisions/20261130-chrome-extension-guide.md)
+      if (all.length === 1) void nudgeOtherProfiles(cp, all, t, navigate)
     })
     return () => { offPair(); offLinked() }
-  }, [userId, t])
+  }, [userId, t, navigate])
+}
+
+/** After the first profile linked through the app, once per person (prefs.chromeProfilesNudge): "{n} more profiles on
+ * this computer can use <app> too", with Connect all when every one of them has the extension (each links as Settings ›
+ * Browser's Connect does, no click in the profile), else Show (Settings › Browser, where each has Install or Connect). */
+export async function nudgeOtherProfiles(cp: NonNullable<DesktopBridge['chromeProfiles']>, links: ChromeLink[], t: ReturnType<typeof useT>, navigate: (to: string) => void): Promise<void> {
+  const st = useSession.getState().status
+  if (st.kind !== 'signed-in' || st.me.user.prefs?.chromeProfilesNudge === 'seen') return
+  let open: DesktopBrowserProfile[]
+  try { open = (await cp.list()).filter((p) => !linkOfProfile(p, links)) } catch { return }
+  if (!open.length) return
+  void useSession.getState().updatePrefs({ chromeProfilesNudge: 'seen' }).catch(() => {})
+  const ready = open.every((p) => p.installed)
+  toast({
+    level: 'info',
+    text: t('settings.chrome.moreNudge', { n: open.length, product: PRODUCT.displayName }),
+    ms: 15_000,
+    action: ready
+      ? { label: t('settings.chrome.connectAll'), primary: true, run: () => void (async () => {
+        for (const p of open) {
+          await cp.connect({ browser: p.browser, dir: p.dir }).catch(() => 'failed' as const)
+          await new Promise((r) => window.setTimeout(r, 1200))
+        }
+      })() }
+      : { label: t('settings.chrome.moreShow'), primary: true, run: () => navigate('/settings/browser') },
+  })
 }
 
 /** The Connected notice's browser ("Edge on Mac"), or null when the profile's name already is or holds it ("Chrome on

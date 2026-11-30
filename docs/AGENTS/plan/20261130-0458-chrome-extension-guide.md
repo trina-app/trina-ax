@@ -57,7 +57,7 @@ Out (not added, on purpose):
 
 ## Decisions
 
-`docs/decisions/20261130-chrome-setup-guidance.md` (where the guidance shows, the 14-day rule, the admin draft).
+`docs/decisions/20261130-chrome-extension-guide.md` (where the guidance shows, the 14-day rule, the admin draft).
 
 ## Risks
 

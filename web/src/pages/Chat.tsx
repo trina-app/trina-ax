@@ -52,7 +52,7 @@ import { freshDraft, useWideningDraft } from '../store/wideningDraft'
 import { useSessionMarkers } from '../store/sessionMarkers'
 import { readChatMentions, useChatMentions } from '../store/chatMentions'
 import { useEngines } from '../store/engines'
-import { canChooseEngine, isAdmin, useMeStrict } from '../store/session'
+import { canChooseEngine, isAdmin, useMeStrict, useSession } from '../store/session'
 import { useRooms } from '../store/rooms'
 import { isGuestMe } from '../lib/guests'
 import { emptyThread, rowButtonsWait, runningMessage, savedFilesFrom, type ViewMessage } from '../store/thread'
@@ -62,6 +62,7 @@ import { LinkAskAccess } from '../components/LinkAskAccess'
 import Composer, { type ComposerHandle, type EngineChoice } from '../components/chat/Composer'
 import { changeChat, trashChat, useChatActions } from '../components/chat/chatActions'
 import { AssistantMessage, UserMessage } from '../components/chat/Messages'
+import { ChromeTip } from '../components/chrome/ChromeTip'
 import { ChatEventLine, ForkedFromLine, eventsBetween, useAudienceEvents } from '../components/chat/ChatEvents'
 import { ImageGroup, ViewerMeta } from '../components/ImageViewer'
 import QueuedMessages from '../components/chat/QueuedMessages'
@@ -220,6 +221,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // walkthrough S1). A member always has the everyone room
   const guestNowhere = useRooms((s) => isGuestMe(me) && s.loaded && !s.failed && s.rooms.length === 0)
   const shareable = !!chat && !chat.confidential && !me.server.allChatsConfidential && !guestNowhere
+  // the chat's one line about the person's own Chrome stays under the answer it first showed under (prefs.chromeTip)
+  const chromeTipMsg = useSession((s) => (s.status.kind === 'signed-in' ? s.status.me.user.prefs?.chromeTip?.msg || null : null))
   const actions = useChatActions()
   // a shared project chat: what this person may do in it, whose question is being answered (not mine), and read-only
   // while safe operations are on
@@ -881,6 +884,11 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                 {before}
                 <ViewerMeta sender={{ kind: 'ai' }} at={m.createdAt}>
                   <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} />
+                  {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
+                  {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
+                    <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
+                      ownChat={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} confidential={!chat || !!chat.confidential || !!me.server.allChatsConfidential} />
+                  )}
                 </ViewerMeta>
                 </Fragment>
               )
