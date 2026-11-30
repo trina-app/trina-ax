@@ -325,6 +325,8 @@ export const InboxNotification = z.object({
   /** 'skill.suggested' / 'skill.reviewed' for a suggested edit to an existing skill (docs/decisions/20261130-team-skill-
    * edit-suggestions.md): the line says "an edit". Older servers omit it */
   skillEdit: z.literal(true).optional(),
+  /** 'skill.suggested' (one suggestion, not a batch): who suggested it, while their account is there. Older servers omit it */
+  suggestedBy: z.string().optional(),
   /** 'schedule.failure' only: the run did not start because it needs the person's own key for a template (named) they
    * have not connected, or whose key stopped working; older servers omit it. `signIn`: the template is one each member
    * signs in to with their own account (no key); older servers omit it */

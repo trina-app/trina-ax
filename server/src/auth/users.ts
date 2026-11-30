@@ -5,6 +5,7 @@ import type { Database } from 'bun:sqlite'
 import { UserPrefs, type Locale, type Role, type User, type UserRef } from '@mycel/shared/api'
 import { TEMP_PASSWORD_MAX_FAILURES } from '@mycel/shared'
 import { teamDefaultLocale } from '../admin/settings'
+import { auditLocaleChange, type LocaleChangeBy } from '../admin/audit'
 import { guestDetail } from './guests'
 
 export interface UserRow {
@@ -115,9 +116,13 @@ const withGuest = (db: Database, id: string) => { const g = guestDetail(db, id);
 /** The person's own language, or null when they follow the team default. */
 export const localeChoice = (r: Pick<UserRow, 'locale' | 'locale_follows_team'>): Locale | null => (r.locale_follows_team ? null : r.locale)
 
-/** Set a person's language: a language of their own, or null = follow the team default from now on. */
-export function setUserLocale(db: Database, id: string, choice: Locale | null): void {
-  db.query('UPDATE users SET locale = ?, locale_follows_team = ? WHERE id = ?').run(choice ?? teamDefaultLocale(db), choice ? 0 : 1, id)
+/** Set a person's language: a language of their own, or null = follow the team default from now on. Audited
+ * (auditLocaleChange) when it changes anything. */
+export function setUserLocale(db: Database, id: string, choice: Locale | null, by: LocaleChangeBy): void {
+  const was = db.query('SELECT locale, locale_follows_team FROM users WHERE id = ?').get(id) as { locale: Locale; locale_follows_team: number } | null
+  const to = { locale: choice ?? teamDefaultLocale(db), follows: !choice }
+  db.query('UPDATE users SET locale = ?, locale_follows_team = ? WHERE id = ?').run(to.locale, to.follows ? 1 : 0, id)
+  if (was) auditLocaleChange(db, id, { locale: was.locale, follows: !!was.locale_follows_team }, to, by)
 }
 
 export function userRef(db: Database, id: string | null): UserRef | null {

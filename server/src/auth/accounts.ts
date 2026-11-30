@@ -185,7 +185,7 @@ export async function bootstrapOwner(ctx: AppContext, o: OwnerInput): Promise<st
     // The zone: the browser's, except on the hosted service when the control plane set one (MYCEL_TEAM_TZ, chosen at
     // sign-up; the host's backup window is in that zone) — the owner can still change it in Admin > Settings.
     const keepCpZone = isHosted(ctx.config) && isValidTimeZone(process.env.MYCEL_TEAM_TZ)
-    updateTeamSettings(ctx.db, { teamName: o.teamName, defaultLocale: o.locale, ...(isValidTimeZone(o.timeZone) && !keepCpZone ? { timeZone: o.timeZone } : {}) })
+    updateTeamSettings(ctx.db, { teamName: o.teamName, defaultLocale: o.locale, ...(isValidTimeZone(o.timeZone) && !keepCpZone ? { timeZone: o.timeZone } : {}) }, id)
     insertAccount(ctx.db, { id, username, name: o.name, email: o.email ?? null, role: 'owner', locale: null, mustChangePassword: false }, cred, new Date(authOf(ctx).now()).toISOString())
     createDefaultFolders(ctx)
     // a new team lets everyone pick the AI model and depth (docs/decisions/20261126-model-effort-choice.md); a team
