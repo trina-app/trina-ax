@@ -31,7 +31,7 @@ import { atLeast, loadPrincipal, RuleSet, type Principal } from '../policy/acces
 import { FileError, httpError } from '../team-files/errors'
 import { sharedUploadPlace } from '../uploads/shared-chat'
 import { isPrivateChannelRow, linkableFolder, projectLinkable, type LinkedProjectRow } from './project-link'
-import { memberRow, roomAuditRef, unreadCount, type RoomRow } from './store'
+import { memberRow, roomAuditRef, threadsUnread, unreadCount, type RoomRow } from './store'
 import { roomNotifyOut } from './alerts'
 import { getPreferences } from '../notifications/preferences'
 
@@ -248,7 +248,8 @@ export function roomForViewer(db: Database, p: Pick<LinkedProjectRow, 'id' | 'fo
   const me = memberRow(db, room.id, userId)
   if (!me) return { room: { id: room.id, unread: 0 } }
   // a project's room is a group room (rooms/store.ts roomOut: kind 'group' with a link)
-  const u = unreadCount(db, room.id, me)
+  // (a mention in a followed thread counts too, as roomOut's `mentioned`)
+  const u = unreadCount(db, room.id, me), th = threadsUnread(db, room.id, me)
   const notify = roomNotifyOut('group', me, getPreferences(db, userId), true)
-  return { room: { id: room.id, unread: roomCounts({ kind: 'group', unreadCount: u.n, muted: !!me.muted, mentioned: u.mentioned, notify }).number } }
+  return { room: { id: room.id, unread: roomCounts({ kind: 'group', unreadCount: u.n, threadsUnread: th.n, muted: !!me.muted, mentioned: u.mentioned || th.mentioned, notify }).number } }
 }
