@@ -103,7 +103,7 @@ for (const lang of ['ko', 'en'] as const) {
       await shot(page, `${lang}-skills-review`)
       await page.keyboard.press('Escape')
 
-      // a row's ⋯: 44px, a sheet with the skill's name on top, its three actions, and no path
+      // a row's ⋯: 44px, a sheet with the skill's name on top, its actions (the owner edits; Versions), and no path
       await tabs.getByRole('tab', { name: t['skills.tabSkillsShort'] }).click()
       const more = page.getByTestId('skill-row').filter({ hasText: 'weekly-report' }).getByTestId('skill-more')
       await big(more)
@@ -111,7 +111,7 @@ for (const lang of ['ko', 'en'] as const) {
       const sheet = page.getByRole('menu')
       await isSheet(sheet)
       await expect(sheet.getByTestId('menu-sheet-title')).toHaveText('/weekly-report')
-      await expect(sheet.getByRole('menuitem')).toHaveText([t['skills.use'], t['skills.viewFile'], t['skills.move']])
+      await expect(sheet.getByRole('menuitem')).toHaveText([t['skills.use'], t['skills.viewFile'], t['skillEdit.menuEdit'], t['skillEdit.menuVersions'], t['skills.move']])
       await expect(page.getByTestId('skill-path')).toHaveCount(0)
       await shot(page, `${lang}-skills-more`)
       await sheet.getByTestId('skill-file').click()

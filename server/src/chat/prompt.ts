@@ -1203,7 +1203,7 @@ export function skillsSection(files: FileService, user: Principal, list?: SkillL
     lines.push(`To save a workflow as a skill when the user asks, write ${top.map((f) => f + '/<name>/SKILL.md').join(' or ')} (a folder per skill), ${sameHeader()}. ` +
       'Everything under skills/ is followed by every teammate\'s AI, so the server shows the user a confirmation card with the change before anything there is saved; if they decline, do not try again.')
   } else {
-    lines.push('You cannot save under skills/. When the user wants a workflow kept as a team skill, tell them to use the "Suggest as skill" button under your answer (it is shown in their screen language): someone who manages team skills reviews it.')
+    lines.push('You cannot save under skills/. When the user wants a workflow kept as a team skill, tell them to use the "Suggest as skill" button under your answer (it is shown in their screen language): someone who manages team skills reviews it. To change a team skill that is already there, they open Team skills, the skill\'s "…" menu, Suggest edit: they change its text and say why in one line, and someone who manages team skills applies or declines it (they hear back either way). That menu\'s Versions shows each saved change (v1, v2, …) with who made it.')
   }
   // QA MAN-052: "make this a skill for the team" from an attached form gave two save cards with the raw file and no
   // question about the name (docs/decisions/20261117-new-skill-one-card.md)

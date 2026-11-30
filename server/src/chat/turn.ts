@@ -1886,9 +1886,9 @@ export class TurnExec {
           const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
             turnId: spec.turnId, chatDir, token, systemPrompt: continuePrompt(!resume, sid), message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
             stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
-            // a pick of work files from names (not the folder plan, which reads files): low effort, quick; else the depth
+            // a pick of work files from names or a skill version's line (not the folder plan, which reads files): low effort, quick; else the depth
             // the person chose (보통 and nothing chosen: no flag)
-            ...(this.fileRank && !('kind' in this.fileRank.material) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
+            ...(this.fileRank && (!('kind' in this.fileRank.material) || this.fileRank.material.kind === 'skill-note') ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
             ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
           }, claude)
           const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })
