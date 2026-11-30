@@ -160,7 +160,18 @@ test('the side chat\'s chip follows the apps that posted: forms only, else what 
 
 test('an app message as plain text: the card\'s lines and its link; the body\'s escapes undone', () => {
   expect(appPlainText({ body: 'x', appCard: { kind: 'New issue', title: 'TypeError', details: ['in a.ts'], status: 'Status: Unresolved', link: { url: 'https://sentry.io/i/1', host: 'sentry.io' } } })).toBe('New issue · TypeError\nin a.ts\nStatus: Unresolved\nhttps://sentry.io/i/1')
+  // a card with more than it shows (docs/decisions/20261130-app-card-show-all.md): Copy and "Ask Trina" get all of it
+  expect(appPlainText({ body: 'x', appCard: { title: 'Workshop', details: ['a', 'b', 'c'], more: 'a\nb\nc\nDirections: exit 4' } })).toBe('Workshop\na\nb\nc\nDirections: exit 4')
   expect(unescapeAppBody('Sentry: see https:\\/\\/a.example \\*not bold\\* \\@all\n<https://sentry.io/i/1>')).toBe('Sentry: see https://a.example *not bold* @all\nhttps://sentry.io/i/1')
+})
+
+test('an app card\'s "Show more" and "Show less" in every language, not the picker\'s "more services"', () => {
+  for (const [locale, dict] of Object.entries(DICTS)) {
+    const d = dict as Record<string, string>
+    expect({ locale, more: !!d['roomApps.card.showMore'], less: !!d['roomApps.card.showLess'] }).toEqual({ locale, more: true, less: true })
+    expect(d['roomApps.card.showMore']).not.toBe(d['roomApps.showMore'])
+  }
+  expect(translate('ko', 'roomApps.card.showMore')).toBe('더 보기')
 })
 
 test('the pause ends "tomorrow" at the reader\'s midnight, else at a time; the address is cut in its middle', () => {

@@ -7138,6 +7138,8 @@ export const id: Record<MessageKey, string> = {
   "roomApps.tag": "APP",
   "roomApps.openIn": "Buka di {app}",
   "roomApps.openLink": "Buka tautan",
+  "roomApps.card.showMore": "Tampilkan lebih banyak",
+  "roomApps.card.showLess": "Tampilkan lebih sedikit",
   "roomApps.priority.high": "Prioritas tinggi",
   "roomApps.priority.medium": "Prioritas sedang",
   "roomApps.priority.low": "Prioritas rendah",

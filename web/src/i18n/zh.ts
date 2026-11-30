@@ -7065,6 +7065,8 @@ export const zh: Record<MessageKey, string> = {
   "roomApps.tag": "应用",
   "roomApps.openIn": "在{app}中打开",
   "roomApps.openLink": "打开链接",
+  "roomApps.card.showMore": "显示更多",
+  "roomApps.card.showLess": "收起",
   "roomApps.priority.high": "高优先级",
   "roomApps.priority.medium": "中优先级",
   "roomApps.priority.low": "低优先级",

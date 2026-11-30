@@ -5,12 +5,13 @@ import { ROOM_APP_DAILY_CAP, ROOM_APP_PRESET_NEEDS, ROOM_APP_PRESET_SIGNING, ROO
 /** The server's body escapes Markdown marks (and "@", and "://") so older apps show it as text; the other way. */
 export const unescapeAppBody = (s: string) => s.replace(/\\([\\`*_[\]<>#|~@&\-+=.)/:])/g, '$1').replace(/<(https:\/\/[^>\s]+)>/g, '$1')
 
-/** An app message's words as plain text (Copy, "Ask Trina about this"): the card's lines, then its link. */
+/** An app message's words as plain text (Copy, "Ask Trina about this"): the card's lines (all of them when it has
+ * more than it shows), then its link. */
 export function appPlainText(m: Pick<RoomMessage, 'app' | 'appCard' | 'body'>): string {
   const c = m.appCard
   if (!c) return unescapeAppBody(m.body)
   const head = [c.kind, c.title].filter(Boolean).join(' · ')
-  return [head, ...c.details, ...(c.status ? [c.status] : []), ...(c.link ? [c.link.url] : [])].join('\n')
+  return [head, ...(c.more ? [c.more] : c.details), ...(c.status ? [c.status] : []), ...(c.link ? [c.link.url] : [])].join('\n')
 }
 
 /** What the guide's (and the settings') status line says about an app, newest first: paused (by its own cap or the
