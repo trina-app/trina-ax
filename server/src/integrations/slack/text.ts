@@ -3,6 +3,7 @@
 import { PRODUCT } from '@mycel/shared'
 import { ErrorCode, errorMessage, type Locale } from '@mycel/shared/api'
 import { dropDoubleHonorifics } from '@mycel/shared/honorific'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 
 type T = Record<Locale, string>
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): T => ({ ko, en, id, ja, es, zh })
@@ -82,7 +83,7 @@ export function say(key: TextKey, locale: Locale, params: Record<string, string>
   const all: Record<string, string> = { product: PRODUCT.displayName, ...params }
   if (params.reason !== undefined) all.reason = reasonText(params.reason, locale)
   // no second honorific after a name that has one ("{name}님의 질문" with 대표님, shared/src/honorific.ts)
-  return dropDoubleHonorifics(TEXT[key][locale] ?? TEXT[key].en, all).replace(/\{(\w+)\}/g, (m, k: string) => all[k] ?? m)
+  return koResolveMarks(dropDoubleHonorifics(TEXT[key][locale] ?? TEXT[key].en, all).replace(/\{(\w+)\}/g, (m, k: string) => all[k] ?? m))
 }
 
 const decode = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')

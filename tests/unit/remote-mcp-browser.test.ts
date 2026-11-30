@@ -759,6 +759,34 @@ describe('every tool reaches the profile; sites and guards', () => {
     } finally { stop(); e.ws.close() }
   })
 
+  test('"모든 프로필에 적용" on the ask page: every profile of the person, a new site in a second profile asks nothing (docs/decisions/20261130-browser-all-profiles.md)', async () => {
+    wipe('alice')
+    h.ctx.db.query("DELETE FROM user_chrome_all_profiles WHERE user_id = 'alice'").run()
+    const a = await link('alice', 'One'), b = await link('alice', 'Two')
+    const ea = await ext(a.token), eb = await ext(b.token)
+    const answer = (c: BrowserCall) => {
+      const host = String((c.args as { url?: string }).url ?? '').replace(/^https:\/\/|\/.*$/g, '')
+      return (c.sites ?? []).includes(host) || c.anySite ? {} : { ok: false, needSite: { host } }
+    }
+    const sa = serve(ea, answer), sb = serve(eb, answer)
+    const asks = remoteBrowserOf(h.ctx).asks as unknown as { asks: Map<string, unknown> }
+    try {
+      const c = connect('alice', true)
+      const r1 = await call(c.token, 'navigate', { url: 'https://one.example/', profile: 'One' }, 'p1')
+      const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(r1))![1]!
+      expect((await (await h.req('alice', `/api/chrome/asks/${id}`)).json())).toMatchObject({ allSites: true, allProfiles: true })
+      expect((await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'all_profiles' }) })).status).toBe(204)
+      expect(h.ctx.db.query("SELECT via FROM user_chrome_all_profiles WHERE user_id = 'alice'").get()).toEqual({ via: 'mcp-ask' })
+      // neither profile's own row changed
+      expect(h.ctx.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id = ? AND all_sites = 1').get('alice')).toEqual({ n: 0 })
+      const before = asks.asks.size
+      const r2 = await call(c.token, 'navigate', { url: 'https://two.example/', profile: 'Two' }, 'p2')
+      expect(r2.isError).toBeFalsy()
+      expect(asks.asks.size).toBe(before)
+      expect(eb.calls().filter((x) => (x.args as { url?: string }).url === 'https://two.example/').every((x) => x.anySite === true)).toBe(true)
+    } finally { sa(); sb(); ea.ws.close(); eb.ws.close(); h.ctx.db.query("DELETE FROM user_chrome_all_profiles WHERE user_id = 'alice'").run() }
+  })
+
   test('B-55: a page that shows a stored key gets no screenshot; key-like text is hidden', async () => {
     wipe('alice')
     const w = await link('alice', 'Keys')

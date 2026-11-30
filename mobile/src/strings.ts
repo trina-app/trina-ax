@@ -70,12 +70,12 @@ const ko: Strings = {
   noTeamBody: '팀은 팀장이 만들고, 팀원은 초대 링크로 들어와요.',
   noTeamDocs: '직접 설치 안내',
   noTeamEnter: '팀 주소 넣기',
-  backTo: '{team}(으)로 돌아가기',
+  backTo: '팀({team})으로 돌아가기',
   outsideBody: '트리나가 운영하는 주소가 아니에요. 회사에서 직접 설치한 서버인지 확인하세요.',
   outsideConnect: '연결',
-  renamed: '팀 주소가 {host}(으)로 바뀌었어요. 새 주소로 연결할까요?',
+  renamed: '팀 주소가 바뀌었어요: {host}. 새 주소로 연결할까요?',
   switchTitle: '{old}에서 나가고 {new}에 연결할까요?',
-  switchBody: '이 휴대폰에서 {old}은(는) 로그아웃되고 알림도 오지 않아요.',
+  switchBody: '이 휴대폰에서 {old} 팀은 로그아웃되고 알림도 오지 않아요.',
   switchYes: '바꾸기',
   linkTitle: '{host}에 연결할까요?',
   linkBody: '직접 받은 링크가 맞을 때만 연결하세요.',
@@ -321,7 +321,7 @@ const es: Strings = {
   browserFailed: 'No se pudo abrir el navegador.',
   channelName: 'Notificaciones',
 }
-/** "{team}(으)로 돌아가기" with its values (a value is never read as a pattern). */
+/** "팀({team})으로 돌아가기" with its values (a value is never read as a pattern). */
 export function fill(s: string, params: Record<string, string>): string {
   return s.replace(/\{(\w+)\}/g, (m, k: string) => params[k] ?? m)
 }

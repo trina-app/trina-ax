@@ -94,6 +94,10 @@ export const koEul = (value: string): string => koParticle(value, '(을)를')
  * ("{name}을(를)", "'{folder}'을(를)", "{version}(으)로"). */
 const PARTICLE_AFTER = new RegExp(`\\{(\\w+)\\}(['"’”」』)\\]]?)(${KO_PARTICLE_PATTERN})?`, 'g')
 
+/** A placeholder followed by the Korean word "에서" or "에" (in / at): left out when the value already ends in "에서", so a
+ * place named "내 파일 › 이 컴퓨터에서" reads "…이 컴퓨터에서 나만 봐요", never "…에서에서" (the folder really is named so). */
+const PLACE_WORD_AFTER = /\{(\w+)\}(\uc5d0\uc11c|\uc5d0)(?![\uac00-\ud7a3])/g
+
 export function format(template: string, callerParams?: Params, locale: string = DEFAULT_LOCALE): string {
   const params: Params = { ...PRODUCT_PARAMS, ...callerParams }
   // "{n, plural, one {# step} other {# steps}}": the form for the number in this language (shared/src/plural.ts); the
@@ -102,7 +106,8 @@ export function format(template: string, callerParams?: Params, locale: string =
   // a Korean particle mark ("을(를)", "이(가)", "(으)로" …) in the form the value takes when read aloud: "Canva를",
   // "Notion을" (shared/src/ko-particle.ts)
   // (Spanish: "a {who}" with "el grupo Ventas" reads "al grupo Ventas": shared/src/es-contract.ts)
-  return esContract(dropDoubleHonorifics(fillPlurals(template, params, locale), params).replace(PARTICLE_AFTER, (all, k: string, close: string, mark?: string) => {
+  const text = locale === 'ko' ? template.replace(PLACE_WORD_AFTER, (all, k: string, _w: string) => (params[k] !== undefined && /\uc5d0\uc11c\s*$/.test(String(params[k])) ? `{${k}}` : all)) : template
+  return esContract(dropDoubleHonorifics(fillPlurals(text, params, locale), params).replace(PARTICLE_AFTER, (all, k: string, close: string, mark?: string) => {
     if (params[k] === undefined) return all
     const v = String(params[k])
     if (!mark || locale !== 'ko') return esMark(locale, v) + close + (mark ?? '')

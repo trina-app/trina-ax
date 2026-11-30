@@ -6,6 +6,7 @@
 import { PRODUCT } from '@mycel/shared'
 import type { Locale } from '@mycel/shared/api'
 import { SERVICE_HOSTS } from '@mycel/shared/service-hosts'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 import { plain } from './text'
 
 type T = Record<Locale, string>
@@ -31,7 +32,7 @@ export type HomeKey = keyof typeof HOME_TEXT
 
 const sayHome = (key: HomeKey, locale: Locale, params: Record<string, string> = {}) => {
   const all: Record<string, string> = { product: PRODUCT.displayName, ...params }
-  return (HOME_TEXT[key][locale] ?? HOME_TEXT[key].en).replace(/\{(\w+)\}/g, (m, k: string) => all[k] ?? m)
+  return koResolveMarks((HOME_TEXT[key][locale] ?? HOME_TEXT[key].en).replace(/\{(\w+)\}/g, (m, k: string) => all[k] ?? m))
 }
 
 /** the hosting service's public help page (the official app's support); '' when this edition has no hosted service */

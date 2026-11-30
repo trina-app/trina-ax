@@ -5,6 +5,14 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.27.0 — 2026-11-30
+
+- Admin notes: 0.27.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). Migration 471_b only adds a table (reader level 1); the reader level stays 9, so going back to 0.26.0 needs no backup.
+- **Settings › Browser: "Don't ask for sites in any profile".** One switch stops the site question in every browser profile you linked and in the ones you link later, the way Aside never asks. To narrow one profile, set it to "Only listed sites". The Chrome site card, the side panel and an AI app's ask page have "Apply to all profiles" under "Allow all sites in this profile". Banking and payment sites still ask; sign-in and password pages stay blocked.
+- Trina AX in Chrome README, benchmark page and Web Store image 5: the 40-task result is 30/40.
+- Korean texts no longer show "이(가)", "을(를)" or "(으)로" after a name, and the Home welcome card no longer reads "이 컴퓨터에서에서". The particle now follows how the name is read, also for names the app does not know ("Trina AX가", "Acmewidget를").
+- Korean Home welcome card: the "Bring work files from this computer" step no longer reads "Trina AX이(가)" or "이 컴퓨터에서에서"; the product name now takes its own particle everywhere.
+
 ## 0.26.0 — 2026-11-30
 
 - Admin notes: 0.26.0 is a root release (`mycel-ctl` now records why an automatic update did not install), so a Linux server takes it through the root update timer in the team's update window, or run `sudo mycel-ctl update`. Migrations 369_c, 469_b and 470_b only add columns (a key inside a connection's address, which browser profile a link is); the reader level stays 9: going back to 0.25.0 needs no backup. The Trina in Chrome fixes need the Chrome extension 0.8.2 (not in the Chrome Web Store yet).

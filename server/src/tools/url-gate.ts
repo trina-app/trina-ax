@@ -70,6 +70,8 @@ import { ALL_SITES_ANSWER, WEB_ALLOW_ALL_RISK } from '@mycel/shared'
 
 /** The address card's "이 프로필에서 모든 사이트 허용" answer (a call in one of the person's browser profiles). */
 export const PROFILE_ALL_ANSWER = 'profile_all_sites'
+/** ...and its "모든 프로필에서 모든 사이트 허용" (docs/decisions/20261130-browser-all-profiles.md) */
+export const PROFILES_ALL_ANSWER = 'profiles_all_sites'
 import { ToolError } from '../policy/errors'
 import type { CardOutcome } from '../policy/refusal'
 import { withoutQuoteLines } from '../chat/read-rooms'
@@ -934,6 +936,10 @@ export const TEXT = {
     en: 'Allow all sites in this profile', ko: '이 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di profil ini',
     ja: 'このプロフィールですべてのサイトを許可', es: 'Permitir todos los sitios en este perfil', zh: '在此配置文件中允许所有网站',
   },
+  allowProfilesAll: {
+    en: 'Allow all sites in every profile', ko: '모든 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di semua profil',
+    ja: 'すべてのプロフィールですべてのサイトを許可', es: 'Permitir todos los sitios en todos los perfiles', zh: '在所有配置文件中允许所有网站',
+  },
   labelUrl: { ko: '주소', en: 'Address', id: 'Alamat', ja: 'アドレス', es: 'Dirección', zh: '地址' },
   allow: { ko: '열기', en: 'Open', id: 'Buka', ja: "開く", es: "Abrir", zh: "打开" },
   allowSiteAlways: {
@@ -954,7 +960,7 @@ export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profi
  * `allowAll` turns it on when the person picks it. `siteCard`: the profile decides a plain address by its own site list
  * (GateResult 'profile'): its site card asks for a site it lacks, and a profile limited to its list refuses one outside
  * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. */
-export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; siteCard?: boolean }
+export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
 
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
@@ -1103,15 +1109,17 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
       ...(offerSite ? [{ label: TEXT.allowSiteAlways[L].replace('{site}', () => siteLabel(site!)), value: 'site' }] : []),
       ...(offerAll ? [{ label: TEXT.allowAll[L], value: ALL_SITES_ANSWER }] : []),
       ...(offerProfileAll ? [{ label: TEXT.allowProfileAll[L], value: PROFILE_ALL_ANSWER }] : []),
+      ...(offerProfileAll && o.profile!.allowAllProfiles ? [{ label: TEXT.allowProfilesAll[L], value: PROFILES_ALL_ANSWER }] : []),
       { label: TEXT.deny[L], value: 'deny' },
     ], extra)
     : (await person.confirm(question, TEXT.allow[L], TEXT.deny[L], extra)) ? 'allow' : null
-  if (answer !== 'allow' && answer !== 'site' && answer !== ALL_SITES_ANSWER && !(answer === PROFILE_ALL_ANSWER && offerProfileAll)) {
+  if (answer !== 'allow' && answer !== 'site' && answer !== ALL_SITES_ANSWER && !((answer === PROFILE_ALL_ANSWER || answer === PROFILES_ALL_ANSWER) && offerProfileAll)) {
     throw new ToolError('the user did not allow opening this address. Do not try other addresses to get around this; tell the user what you could not do')
   }
   if (chatId && !long && !noEgress) rememberUrls(db, chatId, [url], 'allowed')
   if (answer === 'site' && offerSite) allowSite(db, chatId!, o.userId!, site!, o.turnId ?? null)
   if (answer === ALL_SITES_ANSWER && offerAll && setWebAllowAll(db, o.userId!, true, { via: 'card', turnId: o.turnId ?? null })) person.webAccessChanged?.()
   if (answer === PROFILE_ALL_ANSWER && offerProfileAll) o.profile!.allowAll!()
+  if (answer === PROFILES_ALL_ANSWER && offerProfileAll) (o.profile!.allowAllProfiles ?? o.profile!.allowAll)!()
   return 'confirmed'
 }

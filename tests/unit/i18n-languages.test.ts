@@ -273,11 +273,12 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
 
 /** Whether every Korean text on the line is the Korean slot of a table entry: `ko: '…'` (or `ko: (n) => `…``, or
  * `ko: { title: '…', … }`), or
+ * `ko: koResolveMarks(`…`)` (a Korean text with particle marks after filled-in values: shared/src/ko-particle.ts), or
  * the first text of `t('…', '…', '…')` / `fail('…', …)`. */
 function isKoreanSlot(line: string): boolean {
   const rest = line
     .replace(/\bko:\s*\{[^{}]*\}/g, '')
-    .replace(/\bko:\s*(?:\([^)]*\)\s*=>\s*)?(['"`])(?:\\.|(?!\1)[\s\S])*\1/g, '')
+    .replace(/\bko:\s*(?:\([^)]*\)\s*=>\s*)?(?:koResolveMarks\()?(['"`])(?:\\.|(?!\1)[\s\S])*\1\)?/g, '')
     .replace(/\b(?:t|fail)\(\s*(['"`])(?:\\.|(?!\1)[\s\S])*\1(?=\s*,)/g, '')
   return !HANGUL.test(rest)
 }

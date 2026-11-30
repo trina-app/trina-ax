@@ -40,6 +40,7 @@ import { DEFAULT_FEED, OFFICE_RELEASE_KEYS, ReleaseError, type Channel, type Off
 import { dropUnnamedLinux, dropUnnamedMac, fetchManifest, manifestForFolder, NotPublished, offerLinux, offerMac, offerWindows, readIndex, UpdateFailure, type FetchLike, type StatfsLike } from '../office/update'
 import { isHosted } from './deployment'
 import { compareVersions } from './update'
+import { koText } from '@mycel/shared/ko-particle'
 
 export const WINDOWS_FIRST_MS = 15 * 60_000
 export const WINDOWS_EVERY_MS = 6 * 3600_000
@@ -303,7 +304,7 @@ const cmdForce = '`trina_admin desktop-refresh --force`'
  * offered (Settings › Apps points here). */
 export const WINDOWS_TEXT = {
   label: { ko: 'Windows 앱', en: 'Windows app', id: 'Aplikasi Windows', ja: 'Windowsアプリ', es: 'Aplicación de Windows', zh: "Windows 应用" } as T,
-  offered: (v: string): T => ({
+  offered: (v: string): T => koText({
     ko: `Windows 앱 ${v}을(를) 이 서버에서 받을 수 있고, 팀원의 Windows 앱은 여기서 스스로 업데이트해요.`,
     en: `The Windows app ${v} is offered by this server; the desks' Windows apps update from it by themselves.`,
     id: `Aplikasi Windows ${v} tersedia dari server ini; aplikasi Windows di meja tim memperbarui dirinya dari sini.`,
@@ -311,7 +312,7 @@ export const WINDOWS_TEXT = {
     es: `Este servidor ofrece la aplicación de Windows ${v}; las aplicaciones de Windows de los puestos se actualizan solas desde aquí.`,
     zh: `这台服务器提供 Windows 应用${v}；各电脑上的 Windows 应用会自动从这里更新。`,
   }),
-  newer: (v: string): T => ({
+  newer: (v: string): T => koText({
     ko: `직접 올린 더 새 Windows 앱 ${v}을(를) 그대로 둬요.`,
     en: `A newer Windows app put here by hand (${v}) stays as it is.`,
     id: `Aplikasi Windows yang lebih baru yang ditaruh manual (${v}) dibiarkan.`,
@@ -319,7 +320,7 @@ export const WINDOWS_TEXT = {
     es: `Se mantiene la aplicación de Windows más reciente puesta a mano (${v}).`,
     zh: `手动放在这里的较新 Windows 应用（${v}）保持不变。`,
   }),
-  ahead: (v: string, server: string): T => ({
+  ahead: (v: string, server: string): T => koText({
     ko: `Windows 앱 ${v}은(는) 이 서버가 ${v}로 업데이트되면 들어와요(지금 ${server}).`,
     en: `The Windows app ${v} comes once this server runs ${v} (it runs ${server}).`,
     id: `Aplikasi Windows ${v} hadir setelah server ini menjalankan ${v} (sekarang ${server}).`,
@@ -349,7 +350,7 @@ export const WINDOWS_TEXT = {
     zh: `未提供 Windows 应用：${why}。团队服务器下次更新后会重试；如果一直这样，请联系支持团队。`,
   }),
   /** the folder still offers an app; only the last look at the feed failed */
-  checkFailed: (v: string, why: string): T => ({
+  checkFailed: (v: string, why: string): T => koText({
     ko: `Windows 앱 ${v}을(를) 이 서버에서 받을 수 있어요. 마지막 릴리스 피드 확인은 실패했어요: ${why}`,
     en: `The Windows app ${v} is offered by this server. The last look at the release feed failed: ${why}`,
     id: `Aplikasi Windows ${v} tersedia dari server ini. Pemeriksaan feed rilis terakhir gagal: ${why}`,

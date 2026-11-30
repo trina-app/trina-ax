@@ -13,7 +13,7 @@ import { useLocale, useT } from '../i18n'
 import { Button, ErrorNote, Skeleton } from '../components/ui'
 import { destructive } from '../lib/destructive'
 
-type Decision = 'once' | 'always' | 'all' | 'no'
+type Decision = 'once' | 'always' | 'all' | 'all_profiles' | 'no'
 type State = { kind: 'loading' } | { kind: 'open'; ask: BrowserAskView } | { kind: 'gone' } | { kind: 'done'; name: string; no?: { host: string; profile: string } } | { kind: 'disconnected'; name: string }
 const gone = (e: unknown) => e instanceof ApiError && e.status === 404
 
@@ -77,6 +77,9 @@ export default function BrowserAsk() {
           {ask.allSites && <Button className="h-auto! min-h-9 min-w-0 max-w-full py-1.5 whitespace-normal! max-sm:w-full" busy={busy === 'all'} disabled={busy !== null} onClick={() => decide('all')} data-testid="browser-ask-all"><span className="min-w-0 break-words">{t('browserAsk.all')}</span></Button>}
           <Button variant="ghost" className="max-sm:w-full" busy={busy === 'no'} disabled={busy !== null} onClick={() => decide('no')} data-testid="browser-ask-no">{t('browserAsk.no')}</Button>
         </div>
+        {/* "모든 프로필에 적용": every profile of mine, now and later (docs/decisions/20261130-browser-all-profiles.md); a link,
+            not a fifth button */}
+        {ask.allProfiles && <button type="button" className="block text-sm font-medium text-accent-text hover:underline disabled:opacity-50 max-md:min-h-11" title={t('ask.chromeAllProfilesFull')} disabled={busy !== null} onClick={() => decide('all_profiles')} data-testid="browser-ask-all-profiles">{t('ask.chromeAllProfiles')}</button>}
         <button type="button" className="text-xs text-muted underline underline-offset-2 hover:text-ink disabled:opacity-50 max-md:min-h-11" disabled={busy !== null} onClick={() => void disconnect()} data-testid="browser-ask-disconnect">{t('browserAsk.disconnect')}</button>
       </>}
     </section>

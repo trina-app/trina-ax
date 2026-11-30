@@ -110,7 +110,7 @@ describe('an update job whose version did not stay is failed at the next start',
     job(db, { result: { fromVersion: '0.5.0', toVersion: '0.5.1', rolledBack: false } })
     const hist = [{ at: '2026-11-12T03:02:10Z', from: '0.5.1', to: '0.5.0', result: 'rolled_back' as const, detail: 'not healthy within 2m0s' }]
     settleUpdateJob({ db, running: '0.5.0', history: hist, now: NOW, canRead: () => true, locale: () => 'ko' })
-    expect(JSON.parse(row(db).error!).message).toBe('0.5.1(으)로 업데이트하지 못했어요. 지금도 0.5.0(으)로 실행 중이에요. 이유: not healthy within 2m0s')
+    expect(JSON.parse(row(db).error!).message).toBe('0.5.1로 업데이트하지 못했어요. 지금도 0.5.0으로 실행 중이에요. 이유: not healthy within 2m0s')
   })
 
   test('left alone: the version stayed, another job came after, older than a day, or not done', () => {

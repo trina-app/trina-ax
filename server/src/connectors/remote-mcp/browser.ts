@@ -23,7 +23,7 @@ import { browserUrl, isPrivateHost, staticPrivateHost } from '../../realtime/pri
 import { chromeWindowOf } from '../../chrome/links'
 import { addLinkSite, allowAllInLink, linkSites, linksOf } from '../../chrome/store'
 import { ownListRefusal, pickProfile, type ChromeProfile } from '../../chrome/profiles'
-import { coveredByAll, linkAllowsAll, teamAllowsProfileAll } from '../../chrome/all-sites'
+import { coveredByAll, linkAllowsAll, setAllProfiles, teamAllowsProfileAll } from '../../chrome/all-sites'
 import { coversTeam, teamHosts } from '../../chrome/team-hosts'
 import { HISTORY_DESCRIPTION, HISTORY_INPUT_SCHEMA, HISTORY_TOOL, runHistorySearch } from '../../chrome/history'
 import { ChromeComputers, profileId, profileName } from '../../chrome/computer'
@@ -495,7 +495,7 @@ export class RemoteBrowser {
       if (d === 'no') return refusedText(what, profile.label)
       if (d === null) return `site_needed: ${what} is not allowed yet in the user's browser profile "${profile.label}". Give the user this link to approve it in ${APP}: ${link} . When they say they approved it, call this tool again.`
       // (kept only while the team allows it: keepAsk saved it, read again here)
-      if (d === 'all' && linkAllowsAll(db, { all_sites: 1, only_listed: profile.onlyListed ? 1 : 0 })) profile.allSites = true
+      if ((d === 'all' || d === 'all_profiles') && linkAllowsAll(db, { all_sites: d === 'all' ? 1 : 0, only_listed: profile.onlyListed ? 1 : 0, user_id: userId })) profile.allSites = true
       if (kind === 'office') { office.add(host); sites.add(host) } else if (kind === 'site') sites.add(d === 'always' && made.site ? made.site : host)
       return null
     }
@@ -642,7 +642,14 @@ export class RemoteBrowser {
 
 /** What an Always or a once on the ask page keeps (routes/chrome.ts): an Always is the profile's own site (Rule A, the
  * site card's), an office Always the person's office grant; a once is kept by the asks themselves. */
-export function keepAsk(ctx: AppContext, a: BrowserAsk, decision: 'once' | 'always' | 'all') {
+export function keepAsk(ctx: AppContext, a: BrowserAsk, decision: 'once' | 'always' | 'all' | 'all_profiles') {
+  // "모든 프로필에 적용" on the ask page: every profile of the person, now and later (Rule A)
+  if (decision === 'all_profiles') {
+    if (a.kind === 'site' && a.allSites && teamAllowsProfileAll(ctx.db) && setAllProfiles(ctx.db, a.userId, true, 'mcp-ask')) {
+      audit(ctx.db, { actor: a.userId, action: 'ai.always_allow', target: a.userId, detail: { kind: 'chrome_all_profiles', on: true, via: 'mcp-ask', grant: a.grantId } })
+    }
+    return
+  }
   // "Allow all sites in this profile" on the ask page: kept for that profile (Rule A), as the chat's card keeps it
   if (decision === 'all') {
     if (a.kind === 'site' && a.allSites && teamAllowsProfileAll(ctx.db) && allowAllInLink(ctx.db, a.userId, a.linkId)) {
