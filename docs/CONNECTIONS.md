@@ -2,7 +2,7 @@
 
 One map of every connectable tool. Read it before you change a connection mode or a surface that offers one; **update
 it in the same PR**. The cards each connection raises (read, write, shared chat, sign-in) are entries in
-[ASKS.md](ASKS.md) "Connectors". Built from the code on `dev` (2026-11-21; the person's browser profiles 2026-11-28; the welcome tools step's rows and the chat's Google card 2026-11-22; Microsoft 365 2026-11-25); file:line points at where the mode lives.
+[ASKS.md](ASKS.md) "Connectors". In a shared chat or project (decision [20261130-shared-notice-once-team-change-always](decisions/20261130-shared-notice-once-team-change-always.md)): the notice "other people here can see what the AI gets from <service>" comes once per person and connection, in every shared chat and project; a team connection's change that reaches nobody, attaches no team files and that the service marks non-destructive goes under the person's own Always (the tool's, or "<connector> 전체 항상 허용"), while a send to others, a call with team files or a tool that may destroy something asks every time. Built from the code on `dev` (2026-11-21; the person's browser profiles 2026-11-28; the welcome tools step's rows and the chat's Google card 2026-11-22; Microsoft 365 2026-11-25); file:line points at where the mode lives.
 
 Words: **Team** = one connection the owner or an admin makes once, used by the people the admin picks. **Personal** =
 each person signs in with their own account. **Ask everyone to connect their own** (the switch; the tag people see is "Team asks you to connect", earlier "Team pick" / "팀 추천") = the

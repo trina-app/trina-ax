@@ -4,8 +4,8 @@
 // the next turn, which runs the waiting call again with the answer (replayCalls). b-shared-connector-warning runs with
 // the cards waiting inside the call (the harness default), so this path had no test of the notice. Covered: two calls
 // at once ask one notice; the press is kept for the project; the next message, and another chat of the project, show no
-// notice, only the change card a team connection asks in a shared chat every time; another member gets their own one
-// notice; a connection whose address holds its key keeps the press.
+// notice, nor another shared project (once per person and connection since 2026-11-30); another member gets their own
+// one notice; a connection whose address holds its key keeps the press.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
@@ -92,10 +92,10 @@ describe('the shared notice when cards wait after the answer (production)', () =
     const first = await run('alice', chat.id, twoAtOnce(1))
     expect(notices(first)).toEqual([WARN_EN])
     expect(first[0]).toBe(WARN_EN)
-    // a team connection's change in a shared chat asks on its own card every time (unchanged rule), after the notice
+    // the change card after the notice (pressed with its first button, Allow: no Always kept here)
     expect(changeCards(first).length).toBeGreaterThanOrEqual(1)
     expect(ran()).toBeGreaterThan(before)
-    expect(seenRows('alice')).toEqual([`p:${projectId}`])
+    expect(seenRows('alice')).toEqual(['*'])
 
     // the next message in the same chat: the change cards only
     const again = await run('alice', chat.id, twoAtOnce(2))
@@ -111,7 +111,12 @@ describe('the shared notice when cards wait after the answer (production)', () =
     const there = await run('alice', other.id, one(4))
     expect(notices(there)).toEqual([])
     expect(changeCards(there).length).toBe(1)
-    expect(seenRows('alice')).toEqual([`p:${projectId}`])
+    expect(seenRows('alice')).toEqual(['*'])
+    // and another shared project: once per person and connection (owner 2026-11-30)
+    const p2 = (await oldProject(h, 'alice', { name: 'Hawk', folderPath: 'projects/falcon', instructions: '' })).id
+    await h.api('alice').call(API.updateProject, { params: { id: p2 }, body: { shareChats: true } })
+    const elsewhere = await run('alice', (await h.api('alice').call(API.createChat, { body: { projectId: p2 } })).id, one(7))
+    expect(notices(elsewhere)).toEqual([])
   })
 
   test('another member gets their own one notice (in their language), once', async () => {
@@ -120,6 +125,6 @@ describe('the shared notice when cards wait after the answer (production)', () =
     expect(notices(first)).toEqual([WARN_KO])
     const again = await run('bob', chat.id, one(6))
     expect(notices(again)).toEqual([])
-    expect(seenRows('bob')).toEqual([`p:${projectId}`])
+    expect(seenRows('bob')).toEqual(['*'])
   })
 })

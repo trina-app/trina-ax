@@ -89,28 +89,42 @@ export function keepSharedAllow(db: Database, integrationId: string, userId: str
   audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: 'connector_shared', integration: integrationId, on: true, via: 'card', turnId } })
 }
 
-/** The one notice before the person's first use of a connection in a shared project or shared chat
- * (docs/decisions/20261123-shared-connector-warning-once.md; the owner: "공유 프로젝트에서 처음 쓰기전에 노출될 수 있습니다.
- * 경고 한번만 주고 시작하면 되지 않을까?"): a row per person, connection and place, whose tool is this prefix and the place
- * (`p:<project id>` or `c:<chat id>`). Kept in the same table so Settings › Allowed for Trina lists it and the person can
- * reset it (the notice then shows again). Bound like the Always rows (address and account): a reconnect to another account
- * shows it again. Not an Always: the team's "Always allow" switch does not end it (it lets nothing more through than the
- * notice said). */
+/** The one notice before the person's first use of a connection in a shared chat or project
+ * (docs/decisions/20261123-shared-connector-warning-once.md; once per person and connection since
+ * docs/decisions/20261130-shared-notice-once-team-change-always.md, the owner 2026-11-30: "이거 진짜 매번 뜨네?"): a row per
+ * person and connection whose tool is this prefix and `*` (WARNED_ALL). Rows kept per place before (`p:<project id>`,
+ * `c:<chat id>`) count the same: any of them for the person and connection means seen. Kept in the same table so
+ * Settings › Allowed for Trina lists it (once per connection) and the person can reset it (the notice then shows again,
+ * in the next shared chat they use it in). Bound like the Always rows (address and account): a reconnect to another
+ * account or a moved address shows it again. Not an Always: the team's "Always allow" switch does not end it (it lets
+ * nothing more through than the notice said). */
 export const WARNED_PREFIX = '\u0000seen:'
+/** the tool of the one row kept since 2026-11-30: every shared chat and project */
+export const WARNED_ALL = WARNED_PREFIX + '*'
 export const warnPlace = (shared: { kind: 'project'; projectId: string } | { kind: 'people'; chatId: string }) => shared.kind === 'project' ? `p:${shared.projectId}` : `c:${shared.chatId}`
 
-/** The person saw (and went on from) the notice for this connection in this place, as the connection is now */
-export function warnSeen(db: Database, integrationId: string, userId: string, place: string, bind: string): boolean {
-  const r = db.query("SELECT a.url FROM connector_tool_allow a JOIN users u ON u.id = a.user_id WHERE a.user_id = ? AND a.integration_id = ? AND a.tool = ? AND u.status = 'active' AND u.deleted_at IS NULL")
-    .get(userId, integrationId, WARNED_PREFIX + place) as { url: string } | null
-  return !!r && r.url === bind && !unknownBind(bind)
+/** The person saw (and went on from) the notice for this connection, in any shared chat or project, as the connection
+ * is now (a row bound to another address or account does not count) */
+export function warnSeen(db: Database, integrationId: string, userId: string, bind: string): boolean {
+  if (unknownBind(bind)) return false
+  // (the prefix holds a NUL, which SQLite's text functions do not read past: the rows are matched here)
+  const rows = db.query("SELECT a.tool FROM connector_tool_allow a JOIN users u ON u.id = a.user_id WHERE a.user_id = ? AND a.integration_id = ? AND a.url = ? AND u.status = 'active' AND u.deleted_at IS NULL")
+    .all(userId, integrationId, bind) as { tool: string }[]
+  return rows.some((r) => r.tool.startsWith(WARNED_PREFIX))
 }
 
-/** Keep that the person went on from the notice (their own press). Audited. */
+/** Keep that the person went on from the notice (their own press), for every shared chat and project; `place`: where
+ * it was pressed (the audit row). Audited. */
 export function keepWarnSeen(db: Database, integrationId: string, userId: string, place: string, bind: string, turnId: string | null): void {
   db.query('INSERT INTO connector_tool_allow (user_id, integration_id, tool, url, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, integration_id, tool) DO UPDATE SET url = excluded.url, created_at = excluded.created_at')
-    .run(userId, integrationId, WARNED_PREFIX + place, bind, new Date().toISOString())
+    .run(userId, integrationId, WARNED_ALL, bind, new Date().toISOString())
   audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: 'connector_warned', integration: integrationId, place, on: true, via: 'card', turnId } })
+}
+
+/** The person's kept notice rows for a connection (their tools), whatever their binding */
+function warnedTools(db: Database, userId: string, integrationId: string): string[] {
+  return (db.query('SELECT tool FROM connector_tool_allow WHERE user_id = ? AND integration_id = ?').all(userId, integrationId) as { tool: string }[])
+    .map((r) => r.tool).filter((t) => t.startsWith(WARNED_PREFIX))
 }
 
 /** The place's name for Settings: the project's name, or the chat's title */
@@ -140,9 +154,11 @@ export function listToolAllows(db: Database, userId: string): ConnectorToolAllow
   // (a connection whose account is not known yet keeps them, unlisted until it is: store.ts UNKNOWN_ACCOUNT)
   const stale = rows.filter((r) => r.bound !== sharedBind(r) && !unknownBind(sharedBind(r)))
   for (const r of stale) db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, r.integration_id, r.tool)
-  return rows.filter((r) => r.bound === sharedBind(r)).map((r) => {
+  const warnedOnce = new Set<string>()
+  return rows.filter((r) => r.bound === sharedBind(r) && (!r.tool.startsWith(WARNED_PREFIX) || (!warnedOnce.has(r.integration_id) && !!warnedOnce.add(r.integration_id)))).map((r) => {
     if (r.tool === ALL_TOOLS) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: 'All tools', all: true, createdAt: r.created_at }
-    if (r.tool.startsWith(WARNED_PREFIX)) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: '', shared: true, warned: placeName(db, r.tool.slice(WARNED_PREFIX.length)), createdAt: r.created_at }
+    // once per connection (any place it was kept in): removing it removes them all (dropToolAllow)
+    if (r.tool.startsWith(WARNED_PREFIX)) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, WARNED_ALL), connection: r.name, tool: '', shared: true, warned: '', createdAt: r.created_at }
     if (r.tool === SHARED_TOOL) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: '', shared: true, createdAt: r.created_at }
     const saved = savedTools(db, { id: r.integration_id, tools_rev: r.tools_rev }).find((t) => t.name === r.tool)
     return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: toolTitle(saved ?? { name: r.tool }), createdAt: r.created_at }
@@ -153,7 +169,10 @@ export function listToolAllows(db: Database, userId: string): ConnectorToolAllow
 export function dropToolAllow(db: Database, userId: string, id: string): boolean {
   const p = parseId(id)
   if (!p) return false
-  const n = db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, p[0], p[1]).changes
+  // the notice: every row of it for this connection (the one row, and rows kept per place before 2026-11-30)
+  const n = p[1] === WARNED_ALL
+    ? warnedTools(db, userId, p[0]).reduce((n, tool) => n + db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, p[0], tool).changes, 0)
+    : db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, p[0], p[1]).changes
   if (n) audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: p[1] === ALL_TOOLS ? 'connector_all' : p[1].startsWith(WARNED_PREFIX) ? 'connector_warned' : 'connector_tool', integration: p[0], tool: p[1], on: false, via: 'settings' } })
   return n > 0
 }

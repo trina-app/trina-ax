@@ -5123,8 +5123,10 @@ export class TurnExec {
    * 있습니다. 경고 한번만 주고 시작하면 되지 않을까?"): the first time this person uses this connection (their own or the
    * team's) in this shared project, or in this shared chat when it is in no project, one notice comes first, to them
    * only: "Other people in this chat can also see what the AI gets from <service>." with one button, Continue. Their
-   * press is kept for that place (tool-allow.ts keepWarnSeen; Settings › Allowed for Trina lists it and can reset it), so
-   * no card comes again there, in any chat of the project. An Always the person gave on the old card still counts. No
+   * press is kept for the person and connection (tool-allow.ts keepWarnSeen; since
+   * docs/decisions/20261130-shared-notice-once-team-change-always.md not per place: "이거 진짜 매번 뜨네?"), so no card
+   * comes again in any shared chat or project; Settings › Allowed for Trina lists it once and can reset it. The asker's
+   * own Drive and Slack the same (browser-notice.ts); the in-app browser per place, as before. An Always the person gave on the old card still counts. No
    * answer, a scheduled run that never had the notice, or a failed check fetch nothing. What the call brings in joins
    * the answer's read record first (a record that cannot be written is a refusal) as a k group: someone who sees the
    * chat later and may not use the connection themselves does not see the answer. Changes at the service keep their
@@ -5153,7 +5155,7 @@ export class TurnExec {
     if (this.sharedConnAllowed.has(c.key)) return go()
     try {
       // (`fresh`: the kept notice does not count now: confirmSharedService)
-      if (!c.fresh && (c.browser || c.notice ? browserWarnSeen(this.rt.db, this.spec.userId, place, c.notice ?? 'browser') : c.bind && warnSeen(this.rt.db, c.id, this.spec.userId, place, c.bind))) return go()
+      if (!c.fresh && (c.browser || c.notice ? browserWarnSeen(this.rt.db, this.spec.userId, place, c.notice ?? 'browser') : c.bind && warnSeen(this.rt.db, c.id, this.spec.userId, c.bind))) return go()
       if (!c.browser && !c.notice && this.sharedConnForGood(c)) return go()
     } catch (e) { this.rt.log.warn('shared connection check failed', { err: e, turn: this.id }); return failed() }
     // one notice per connection at a time (parallel calls share it)

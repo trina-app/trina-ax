@@ -3,8 +3,8 @@
 - Date (UTC): 2026-11-30 12:54
 - Branch: `fix/shared-connection-cards-repeat`
 - Status: done
-- Where: `server/src/chat/tools.ts` (the waiting card's note to the AI), tests. No rule changes.
-- Version impact: patch (a note to the AI asks for the person's language; tests).
+- Where: `server/src/chat/tools.ts`, `server/src/integrations/connections/` (tool-allow.ts, tools.ts, text.ts), `server/src/chat/browser-notice.ts`, `turn.ts`, docs, tests.
+- Version impact: minor (the notice once per person and connection; Always for a team connection's harmless change; the waiting card's line in the person's language).
 
 ## Ask
 
@@ -64,3 +64,18 @@ Owner screenshots from a hosted team (0.25.0), a shared project chat, team conne
 3. **The English line was ours and general**: the waiting card's notes (CARD_LATER_NOTE, CARD_LATER_SAVE_NOTE,
    ASK_USER_LATER_NOTE) are English, come after long English tool results, and asked for "one short line" with no word on
    the language. They now ask for it in the language of the user's own messages.
+
+## Owner decision, 2026-11-30 (built in this PR)
+
+The owner chose both changes: [decisions/20261130-shared-notice-once-team-change-always.md](../../decisions/20261130-shared-notice-once-team-change-always.md).
+
+1. The notice is once per person and connection, in every shared chat and project. It is one row (`\0seen:*`), and
+   rows kept per place before count. It stays bound to the address and account. Settings shows one line per
+   connection, and removing it removes every row. The asker's own Drive and Slack work the same way; the in-app
+   browser stays per place. (`tool-allow.ts` warnSeen, keepWarnSeen, listToolAllows, dropToolAllow; `browser-notice.ts`;
+   `turn.ts`.)
+2. Option B: `tools.ts` sharedAlwaysKey also covers a team connection's call when the call reaches nobody, has no team
+   files, is not an `api_request`, and the service marks the tool `destructiveHint: false`. The card then offers
+   Always for the tool and for the whole connection. The "asks every time" line (`teamEachTime`) now shows only on
+   the cards it still applies to, with wording that says why.
+3. Version impact: minor.
