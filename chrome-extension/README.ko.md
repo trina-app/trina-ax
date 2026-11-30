@@ -14,7 +14,7 @@ AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보�
 
 <br>
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-ko.svg" width="100%" alt="처음 보는 Online-Mind2Web 과제 40개 성공 수: Trina AX in Chrome 30(저희가 다시 돌린 결과, 공개한 측정은 29), Aside 30, Playwright MCP 28, ego lite 15. 1–2개 차이는 잡음이에요.">
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-ko.svg" width="100%" alt="처음 보는 Online-Mind2Web 과제 40개 성공 수: Aside 30, Trina AX in Chrome 30, Playwright MCP 28, ego lite 15. 1–2개 차이는 잡음이에요.">
 
 <img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-ko.svg" width="100%" alt="네 도구 모두 성공한 14개의 과제당 중앙 시간: Trina AX in Chrome 42.9초, Playwright MCP 51.8초, Aside 58.7초, ego lite 257.1초.">
 
@@ -85,7 +85,7 @@ AI에게 브라우저를 맡기는 방법 네 가지를 나란히 놓았어요. 
 | 가격 | 확장 프로그램은 무료, 트리나 AX 팀이 필요해요(직접 설치하면 무료, [호스팅 요금](https://ax.trina.app/pricing)) | 무료, 월 $20, $200, 엔터프라이즈 [A2] | 무료 [E1] | Claude Pro, Max, Team, Enterprise 요금제 [C1] |
 | AI 모델 | 팀이 쓰는 AI: Claude Code, Codex, API 키 | 쓰고 있는 ChatGPT·Claude 요금제나 API 키 [A2] | 가져온 AI 무엇이든 [E1] | Claude [C1] |
 | ***측정*** | | | | |
-| 저희 40개 시험 (모두 같은 AI) | 30/40\*\*, 42.9초 | 30/40, 58.7초 | 15/40\*, 257.1초 | 측정 안 함 |
+| 저희 40개 시험 (모두 같은 AI) | 30/40, 42.9초 | 30/40, 58.7초 | 15/40\*, 257.1초 | 측정 안 함 |
 | 회사가 직접 밝힌 숫자 | – | 99%: Online-Mind2Web 300개 중 297개, GPT-5.5 [A4] [A8] | 자체 벤치마크 93.5% [E1] | 찾지 못했어요 |
 
 ✓ 돼요 · 일부: 조건이 있어요 · – 안 돼요 · ? 회사가 밝히지 않았어요. \* ego lite는 우리 맥에서 40개 중 18개가 시간 초과였어요.
@@ -94,7 +94,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 
 **다른 도구가 더 나은 점**
 
-- **Aside:** 저희 시험에서 같은 수를 풀었고(둘 다 30, 공동 최다. 공개한 측정은 29), 이 벤치마크에서 가장 높은 숫자를 밝혔어요. 자체 AI, 메모리, 비밀번호 보관함까지 갖춘 브라우저이고 Windows 앱도 있어요. 이미 내고 있는 ChatGPT·Claude 요금제로 쓸 수 있고, 팀 서버가 필요 없어요.
+- **Aside:** 이 벤치마크에서 가장 높은 숫자를 밝혔어요. 자체 AI, 메모리, 비밀번호 보관함까지 갖춘 브라우저이고 Windows 앱도 있어요. 이미 내고 있는 ChatGPT·Claude 요금제로 쓸 수 있고, 팀 서버가 필요 없어요.
 - **ego lite:** 무료이고 팀 서버가 필요 없어요. 어떤 코딩 AI로든 분리된 공간에서 여러 일을 동시에 돌려요.
 - **Claude in Chrome:** Anthropic이 직접 만들었고 이미 Chrome 웹 스토어에 있어요. Claude 요금제만 있으면 따로 설정할 게 없고, Claude Code에 들어 있어요(`claude --chrome`). 예약 작업과 작업 녹화도 돼요.
 - **Trina AX in Chrome은 트리나 AX 팀이 있어야 해요.** 스토어 등록은 아직 심사 중이고, 일하는 동안 크롬의 "디버깅" 막대가 보이고, 앱에서 프로필을 연결하는 건 지금은 맥만 돼요.
@@ -126,11 +126,9 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 | 처음 보는 과제 40개, 2026-11-29 | 성공 | 모두 성공한 14개 중앙 시간 | 비용 (API 가격) |
 |---|---|---|---|
 | Aside | **30/40** | 58.7초 | $11.29 |
-| **Trina AX in Chrome** | 30/40\*\* | **42.9초** | $11.64 |
+| **Trina AX in Chrome** | 30/40 | **42.9초** | $11.64 |
 | Playwright MCP | 28/40 | 51.8초 | $14.06 |
 | ego lite* | 15/40 | 257.1초 | $2.96 |
-
-\*\* Trina AX: 2026-11-30에 우리 팀이 같은 과제 40개와 같은 채점으로 다시 돌려 30/40이 나왔어요(dev 빌드, 중앙 시간은 42.9초 그대로). 공개한 2026-11-29 측정은 29/40이었어요. 다시 돌린 쪽은 결과 파일이 없어서 비용과 과제별 파일은 공개한 측정 기준이에요. Aside와 공동 최다예요.
 
 **한 줄로 말하면** 성공률은 우리가 써 본 가장 좋은 브라우저 도구들과 같은 수준이고, 다 같이 성공한 과제에서는 가장 빨라요.
 

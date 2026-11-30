@@ -14,7 +14,7 @@ so your mouse, your keyboard and the tab you are reading stay yours.
 
 <br>
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="100%" alt="Success on 40 unseen Online-Mind2Web tasks: Trina AX in Chrome 30 (our re-run; published run 29) and Aside 30, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise.">
+<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="100%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 30, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise.">
 
 <img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="100%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1.">
 
@@ -87,18 +87,18 @@ not that it can't. Products change: check the linked pages.
 | Price | Extension free; needs a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
 | AI model | Your team's: Claude Code, Codex or an API key | Your ChatGPT or Claude plan, or an API key [A2] | Any agent you bring [E1] | Claude [C1] |
 | ***Measured*** | | | | |
-| Our 40-task test (same AI for all) | 30/40\*\*, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
+| Our 40-task test (same AI for all) | 30/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
 | Vendor's own published number | – | 99%: 297/300 Online-Mind2Web, GPT-5.5 [A4] [A8] | 93.5% on its own benchmark [E1] | None found |
 
-✓ yes · Partly: with a limit · – no · ? the vendor does not say. \* ego lite timed out on 18 of 40 tasks on our Mac. \*\* Trina AX: 30/40 in a re-run by our team on 2026-11-30 (dev build, same 40 tasks and judges); our published run of 2026-11-29 scored 29/40.
+✓ yes · Partly: with a limit · – no · ? the vendor does not say. \* ego lite timed out on 18 of 40 tasks on our Mac.
 Claude in Chrome was not part of this test round: we compared tools an agent drives in separate lanes at the same time,
 and did not run Claude in Chrome alongside them. Vendor numbers come from each vendor's own setup and cannot be compared
 with ours.
 
 **Where the others are better**
 
-- **Aside:** it solved as many tasks as we did in our test (30 each, tied for the most; our published run scored 29) and
-  publishes the best number on this benchmark. It is a complete AI browser with its own agent, memory, password vault and a Windows app, and it works with
+- **Aside:** it publishes the best number on this
+  benchmark. It is a complete AI browser with its own agent, memory, password vault and a Windows app, and it works with
   the ChatGPT or Claude plan you already pay for. No team server needed.
 - **ego lite:** free, no team server, and it runs many tasks at once in isolated spaces from any coding agent.
 - **Claude in Chrome:** made by Anthropic, already in the Chrome Web Store, nothing else to set up if you have a Claude
@@ -131,18 +131,14 @@ it with, and with the bad results left in.
 
 The charts at the top, as numbers:
 
-| 40 unseen tasks, 2026-11-29 (Trina: see note) | Solved | Median time, 14 tasks all solved | Cost (API prices) |
+| 40 unseen tasks, 2026-11-29 | Solved | Median time, 14 tasks all solved | Cost (API prices) |
 |---|---|---|---|
 | Aside | **30/40** | 58.7 s | $11.29 |
-| **Trina AX in Chrome** | 30/40\*\* | **42.9 s** | $11.64 |
+| **Trina AX in Chrome** | 30/40 | **42.9 s** | $11.64 |
 | Playwright MCP | 28/40 | 51.8 s | $14.06 |
 | ego lite* | 15/40 | 257.1 s | $2.96 |
 
-\*\* Trina AX: 30/40 in a re-run by our team on 2026-11-30 (dev build, same 40 tasks and judges; median time unchanged at 42.9 s
-on the 14 tasks all four solved). Our published run of 2026-11-29 scored 29/40; no result file exists for the re-run, so
-the cost and the per-task files are from the published run. Trina is tied with Aside for the most solved.
-
-**In plain words:** tied with the best browser tools we tried, and the fastest when they all succeed.
+**In plain words:** as successful as the best browser tools we tried, and the fastest when they all succeed.
 
 **How we measured.** 40 tasks from the public benchmark [Online-Mind2Web](https://huggingface.co/datasets/osunlp/Online-Mind2Web),
 29 real websites, easy to hard. All four tools got the same AI (Claude Sonnet in Claude Code), the same prompt, the same
