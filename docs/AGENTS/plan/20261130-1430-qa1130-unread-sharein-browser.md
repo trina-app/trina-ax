@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 14:30
 - Branch: `fix/qa1130-unread-sharein-browser`
-- Status: in progress
+- Status: done
 - Where: web/ (and the project's room count on the server). Why: three QA findings on qa.trina.app (TC-9536/9542,
   TC-9546, TC-9547).
 - Version impact: patch (fixes of shown counts, a sheet's layout and wording; nothing new)
@@ -37,7 +37,7 @@ Out: team-skills files (another agent), the AI-facing tool texts of the dev envi
 
 ## Decisions
 
-docs/decisions/20261130-project-room-one-count.md (a project room's count goes by roomCounts everywhere). Changes the
+docs/decisions/20261130-qa1130-project-room-count.md (a project room's count goes by roomCounts everywhere). Changes the
 "with the unread count as its hint" line of 20261130-project-row-new-chat.md.
 
 ## Risks
@@ -50,4 +50,8 @@ bun run typecheck, unit tests for rooms/settings/share-in, e2e phone-share-in, p
 
 ## Result
 
-(filled in at the end)
+Done as planned. The project room's ⋯ hint, Chat room button and Project.room.unread follow roomCounts (decision
+20261130-qa1130-project-room-count); the share sheet shows its message box and Send after a pick; phones' old Browser
+and Dev environment sites addresses land on Allowed for Trina at their part (also with no Browser part); "What you
+always allow", "Sites for AI tasks" and "Allow every site" in six locales (admin audit lines keep the old name in
+brackets). Checked at 1440/390, light/dark, ko/en; web unit, the touched e2e specs and server tests pass.
