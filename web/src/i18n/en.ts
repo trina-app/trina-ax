@@ -4231,6 +4231,7 @@ export const en: Record<MessageKey, string> = {
   'audit.act.ai.always_allow': "Turned \"Always allow\" on a kind of confirmation card on or off",
   "audit.act.ai.auto_allow": "Auto mode approved a confirmation card",
   "audit.act.ai.auto_mode": "Turned auto mode on or off",
+  "audit.act.ai.terminal": "The AI used the desktop terminal",
   "audit.act.admin.auto_mode": "Changed the team's auto mode setting",
   'audit.act.integration.delete': 'Deleted an MCP connection',
   "localApps.title": "An app on your computer",

@@ -4,7 +4,7 @@
 // calls still open when a window reconnects are sent again; a window that stays away 60 s fails the call.
 // Ported from Saram server/src/browser.ts (long-poll only there). The common part is call-relay.ts (shared with the
 // apps on the person's computer, local-relay.ts).
-import { BROWSER_CALL_SITES_MAX, BrowserResult, BrowserSiteKey, type BrowserCall, type BrowserCallTool } from '@mycel/shared/api'
+import { BROWSER_CALL_SITES_MAX, BrowserResult, BrowserSiteKey, TerminalToolName, type BrowserCall, type BrowserCallTool } from '@mycel/shared/api'
 import { uuidv7 } from '@mycel/shared'
 import type { Hub } from './hub'
 import type { Logger } from '../log'
@@ -57,6 +57,8 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
     const callId = uuidv7()
     // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
+    // the desktop terminal's tools go to the desktop app's own window only, never to a linked Chrome
+    if (isChromeWindow(o.windowId) && TerminalToolName.safeParse(o.tool).success) return { callId, ok: false, content: [], error: 'terminal tools run only in the desktop app' }
     const deadline = Date.now() + this.o.callTimeoutMs
     let args = o.args
     if (o.prepare) {

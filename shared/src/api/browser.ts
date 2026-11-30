@@ -16,6 +16,11 @@ export type BrowserToolName = z.infer<typeof BrowserToolName>
  * window whose pane version is TERMINAL_BRIDGE_VERSION or more (docs/decisions/20261130-desktop-terminal-ai.md) */
 export const TerminalToolName = z.enum(['terminal_read', 'terminal_run', 'terminal_stop'])
 export type TerminalToolName = z.infer<typeof TerminalToolName>
+/** What a terminal tool call ended in (the audit log's result): read; ran (the person approved, the line was typed);
+ * declined (the person said no); timeout (no answer); guard (refused before the question); interrupted / closed
+ * (terminal_stop); refused (the person's tab, or one they typed in); cancelled (the answer was stopped); error. */
+export const TerminalOutcome = z.enum(['read', 'ran', 'declined', 'timeout', 'guard', 'interrupted', 'closed', 'refused', 'cancelled', 'error'])
+export type TerminalOutcome = z.infer<typeof TerminalOutcome>
 /** what a browser.call may name: a browser tool, or a terminal tool for the desktop app */
 export const BrowserCallTool = z.union([BrowserToolName, TerminalToolName])
 export type BrowserCallTool = z.infer<typeof BrowserCallTool>
@@ -80,6 +85,12 @@ export const BrowserResult = z.object({
    * MCP app's connection pauses its browser calls (docs/decisions/20261128-mcp-browser-tools.md). An older extension
    * leaves it out. */
   stopped: z.boolean().optional(),
+  /** a terminal tool's outcome, for the team's audit log (server/src/chat/terminal-tools.ts): what happened and in which
+   * tab, never the tab's output. An older app leaves it out. */
+  terminal: z.object({
+    outcome: TerminalOutcome,
+    tab: z.string().max(40).optional(),
+  }).optional(),
 })
 export type BrowserResult = z.infer<typeof BrowserResult>
 

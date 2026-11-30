@@ -609,6 +609,33 @@
                 },
                 "stopped": {
                   "type": "boolean"
+                },
+                "terminal": {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "ran",
+                        "declined",
+                        "timeout",
+                        "guard",
+                        "interrupted",
+                        "closed",
+                        "refused",
+                        "cancelled",
+                        "error"
+                      ]
+                    },
+                    "tab": {
+                      "type": "string",
+                      "maxLength": 40
+                    }
+                  },
+                  "required": [
+                    "outcome"
+                  ]
                 }
               },
               "required": [

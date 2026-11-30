@@ -9,7 +9,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { asTermPlace, FrameReader, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
-import type { BrowserResult } from '@mycel/shared/api'
+import type { BrowserResult, TerminalOutcome } from '@mycel/shared/api'
 import { asTerminalData, checkCommand, lastLines } from '../common/terminal-guard'
 
 interface Tab {
@@ -335,14 +335,14 @@ export class TerminalHost {
 
   // ------------------------------------------------------------ the AI's tools (docs/decisions/20261130-desktop-terminal-ai.md)
 
-  private asks: { id: string; callId: string; key: string; command: string; folder: string; answer: (yes: boolean) => void }[] = []
+  private asks: { id: string; callId: string; key: string; command: string; folder: string; answer: (a: Answer) => void }[] = []
   private done = new Map<string, Promise<BrowserResult>>()
 
   /** A terminal tool call from the open team's page (main.ts bridge:browser-run). Each callId runs once. */
   aiCall(team: string, call: { callId: string; chatId: string; tool: string; args: unknown }): Promise<BrowserResult> {
     const had = this.done.get(call.callId)
     if (had) return had
-    const p = this.aiRun(team, call).catch((e): BrowserResult => ({ callId: call.callId, ok: false, content: [], error: String((e as Error)?.message ?? e).slice(0, 500) }))
+    const p = this.aiRun(team, call).catch((e): BrowserResult => ({ callId: call.callId, ok: false, content: [], error: String((e as Error)?.message ?? e).slice(0, 500), terminal: { outcome: 'error' } }))
     this.done.set(call.callId, p)
     if (this.done.size > 200) this.done.delete(this.done.keys().next().value!)
     return p
@@ -350,19 +350,20 @@ export class TerminalHost {
 
   /** The call was stopped (the answer was stopped): its question goes away as a no. */
   cancel(callId: string) {
-    for (const a of [...this.asks]) if (a.callId === callId) a.answer(false)
+    for (const a of [...this.asks]) if (a.callId === callId) a.answer('cancelled')
   }
 
   /** The person's answer on the pane's own bar (main.ts fromTerm only). */
   answer(id: string, yes: boolean) {
-    this.asks.find((a) => a.id === id)?.answer(yes)
+    this.asks.find((a) => a.id === id)?.answer(yes ? 'ran' : 'declined')
   }
 
   private async aiRun(team: string, call: { callId: string; chatId: string; tool: string; args: unknown }): Promise<BrowserResult> {
-    const result = (text: string, ok = true): BrowserResult => ({ callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }) })
-    if (!this.available) return result('There is no terminal in this desktop app (a store build).', false)
+    // what happened goes back with the text, for the team's audit log (never the tab's output)
+    const result = (text: string, ok: boolean, outcome: TerminalOutcome, tab?: string): BrowserResult => ({ callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }), terminal: { outcome, ...(tab ? { tab } : {}) } })
+    if (!this.available) return result('There is no terminal in this desktop app (a store build).', false, 'error')
     const parsed = parseTerminalToolInput(call.tool, call.args)
-    if (!parsed.ok) return result(parsed.error, false)
+    if (!parsed.ok) return result(parsed.error, false, 'error')
     const key = chatKey(team, call.chatId)
     const tabs = [...this.tabs.values()].filter((t) => t.key === key)
     const list = () => {
@@ -375,31 +376,31 @@ export class TerminalHost {
     const c = parsed.call
     if (c.tool === 'terminal_read') {
       const tab = c.input.tab ? tabs.find((t) => t.id === c.input.tab) : (tabs.find((t) => t.id === this.active.get(key)) ?? tabs.at(-1))
-      if (!tab) return result(c.input.tab ? `No tab ${c.input.tab} in this chat. ${list()}` : list(), !c.input.tab)
-      return result(`${list()}\n${asTerminalData(view(tab), lastLines(tab.tail.text(), c.input.lines ?? 200))}`)
+      if (!tab) return c.input.tab ? result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error') : result(list(), true, 'read')
+      return result(`${list()}\n${asTerminalData(view(tab), lastLines(tab.tail.text(), c.input.lines ?? 200))}`, true, 'read', tab.id)
     }
     if (c.tool === 'terminal_stop') {
       const tab = tabs.find((t) => t.id === c.input.tab)
-      if (!tab) return result(`No tab ${c.input.tab} in this chat. ${list()}`, false)
-      if (tab.by !== 'ai') return result('Not done: this is the user\'s own tab. Only tabs you opened with terminal_run can be stopped; ask the user to stop it.', false)
-      if (tab.typed) return result('Not done: the user typed in this tab, so it is theirs now. Ask the user to stop it.', false)
+      if (!tab) return result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error', c.input.tab)
+      if (tab.by !== 'ai') return result('Not done: this is the user\'s own tab. Only tabs you opened with terminal_run can be stopped; ask the user to stop it.', false, 'refused', tab.id)
+      if (tab.typed) return result('Not done: the user typed in this tab, so it is theirs now. Ask the user to stop it.', false, 'refused', tab.id)
       if ((c.input.action ?? 'interrupt') === 'close') {
         this.close(tab.id)
-        return result(`Tab ${tab.id} closed; its processes ended.`)
+        return result(`Tab ${tab.id} closed; its processes ended.`, true, 'closed', tab.id)
       }
       tab.proc?.stdin.write(encodeFrame('d', Buffer.from('\u0003')))
       await settle(tab, 600, 2000)
-      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 20))}`)
+      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 20))}`, true, 'interrupted', tab.id)
     }
     // terminal_run: one line, checked, then the person's yes on the pane's own bar
     const command = c.input.command
     const guard = checkCommand(command)
-    if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false)
+    if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     const folder = key === this.key ? this.folder().path : homedir()
-    const yes = await new Promise<boolean>((resolve) => {
+    const said = await new Promise<Answer>((resolve) => {
       const id = `a${++this.seq}`
-      const timer = setTimeout(() => answer(false), ASK_WAIT_MS)
-      const answer = (y: boolean) => {
+      const timer = setTimeout(() => answer('timeout'), ASK_WAIT_MS)
+      const answer = (y: Answer) => {
         clearTimeout(timer)
         const i = this.asks.findIndex((a) => a.id === id)
         if (i < 0) return
@@ -413,15 +414,17 @@ export class TerminalHost {
       if (!this.open) this.setOpen(true, { noTab: true })
       else this.tell()
     })
-    if (!yes) return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false)
+    if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout')
+    if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled')
+    if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined')
     const id = this.newTab('ai', 80, 24, key)
     const tab = id ? this.tabs.get(id) : undefined
-    if (!tab?.proc) return result('The terminal tab could not start.', false)
+    if (!tab?.proc) return result('The terminal tab could not start.', false, 'error')
     // the shell first prints its prompt (its startup files ran), then the line goes in, exactly as approved
     await settle(tab, 300, 4000)
     tab.proc.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
-    return result(`Started in new tab ${tab.id} (in ${shortFolder(folder, homedir())}). It keeps running: read it later with terminal_read, stop it with terminal_stop.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 60))}`)
+    return result(`Started in new tab ${tab.id} (in ${shortFolder(folder, homedir())}). It keeps running: read it later with terminal_read, stop it with terminal_stop.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 60))}`, true, 'ran', tab.id)
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */
@@ -436,6 +439,9 @@ export class TerminalHost {
     return [...this.tabs.values()].map((t) => t.pid).filter((p): p is number => typeof p === 'number')
   }
 }
+
+/** the person's answer to a run: Run, Don't run, no answer in time, or the answer was stopped */
+type Answer = 'ran' | 'declined' | 'timeout' | 'cancelled'
 
 /** how long a run waits for the person's answer (the server waits 4 minutes for the call) */
 const ASK_WAIT_MS = 3 * 60_000

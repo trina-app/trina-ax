@@ -32,6 +32,9 @@ In:
   direction controls; no `<<`; no line continuation; no prompt or hook names (PS1, PROMPT_COMMAND, precmd, trap, bind,
   PowerShell's prompt, ...).
 - The app reports pane version 2 only where its terminal runs (not in store builds).
+- Audit log (owner, 2026-11-30): one `audit_log` row `ai.terminal` per AI terminal action (person, chat, tool, the line
+  for a run, the tab, the result, the time; never output), seen where admins see the audit log. The desktop returns the
+  outcome with its answer (`BrowserResult.terminal`); the server writes the row, also for its own refusals.
 
 Out: an "Always allow" for runs (every line is asked); the AI typing into an existing tab.
 
@@ -59,5 +62,5 @@ go to the AI without a question (owner decision, as in Claude Desktop), but only
 ## Result
 
 PR 2: https://github.com/trina-app/trina-ax/pull/850 (stacked on #847). Built as planned. Also: the three tools are
-parent-only (`PARENT_ONLY_TOOLS`), and the Chrome extension was bumped to 0.9.2 (`chrome:bump patch`) because it bundles
+parent-only (`PARENT_ONLY_TOOLS`), every AI terminal action is in the audit log (`ai.terminal`, admins), and the Chrome extension was bumped to 0.9.2 (`chrome:bump patch`) because it bundles
 the `browser.call` schema; no extension release was made.

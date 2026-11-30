@@ -4185,6 +4185,7 @@ export const es: Record<MessageKey, string> = {
   'audit.act.ai.always_allow': "Activó o desactivó «Permitir siempre» en un tipo de tarjeta de confirmación",
   "audit.act.ai.auto_allow": "El modo automático aprobó una tarjeta de confirmación",
   "audit.act.ai.auto_mode": "Activó o desactivó el modo automático",
+  "audit.act.ai.terminal": "La IA usó el terminal del escritorio",
   "audit.act.admin.auto_mode": "Cambió la configuración del modo automático del equipo",
   'audit.act.integration.delete': "Eliminó una conexión MCP",
   "localApps.title": "Una aplicación de su ordenador",

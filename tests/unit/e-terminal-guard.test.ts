@@ -91,6 +91,10 @@ describe('where the server offers the tools', () => {
     expect(src).toContain('TERMINAL_BRIDGE_VERSION')
     expect(src).toContain("mainOnly(exec, files)")
   })
+  test('the relay never sends them to a linked Chrome', () => {
+    const relay = readFileSync(join(root, 'server/src/realtime/browser-relay.ts'), 'utf8')
+    expect(relay).toContain("if (isChromeWindow(o.windowId) && TerminalToolName.safeParse(o.tool).success) return")
+  })
   test('the MCP browser tools never include them', () => {
     const mcp = readFileSync(join(root, 'server/src/connectors/remote-mcp/browser.ts'), 'utf8')
     expect(mcp).toContain('BrowserToolName.options')

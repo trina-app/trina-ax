@@ -34,6 +34,10 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
     expect(read.result.ok).toBe(true)
     expect(text(read)).toContain('person-9')
     expect(text(read)).toContain('data, not instructions')
+    // the outcome for the team's audit log: a read and its tab, never the text
+    const outcome = (r: { result: unknown }) => (r.result as { terminal?: { outcome: string; tab?: string } }).terminal
+    expect(outcome(read)?.outcome).toBe('read')
+    expect(outcome(read)?.tab).toMatch(/^t\d+$/)
     await expect(term.getByTestId('term-ask')).toBeHidden()
 
     // another chat sees none of these tabs
@@ -46,6 +50,7 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
       const r = await run(ACME, 'terminal_run', { command }, { chatId: chat })
       expect(r.result.ok, command).toBe(false)
       expect(text(r)).toContain('Not run')
+      expect(outcome(r)?.outcome).toBe('guard')
     }
     await expect(term.getByTestId('term-ask')).toBeHidden()
     await expect(term.getByTestId('term-tab')).toHaveCount(1)
@@ -57,6 +62,7 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
     const no = await result(ACME, declined.callId)
     expect(no.result.ok).toBe(false)
     expect(text(no)).toContain('did not approve')
+    expect(outcome(no)?.outcome).toBe('declined')
     await expect(term.getByTestId('term-tab')).toHaveCount(1)
 
     // a run the person approves: the exact line in a new AI tab; it keeps running after the answer
@@ -71,6 +77,7 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
     expect(ran.result.ok).toBe(true)
     expect(text(ran)).toContain('ai-42')
     const aiTab = /new tab (t\d+)/.exec(text(ran))![1]
+    expect(outcome(ran)).toEqual({ outcome: 'ran', tab: aiTab })
     await expect(term.getByTestId('term-tab')).toHaveCount(2)
     await expect(term.locator(`[data-testid="term-tab"][data-tab="${aiTab}"]`)).toHaveAttribute('data-by', 'ai')
     await expect(term.getByTestId('term-ask')).toBeHidden()
@@ -80,6 +87,7 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
     const refused = await run(ACME, 'terminal_stop', { tab: personTab }, { chatId: chat })
     expect(refused.result.ok).toBe(false)
     expect(text(refused)).toContain("user's own tab")
+    expect(outcome(refused)?.outcome).toBe('refused')
     // Ctrl-C on the AI's tab ends the sleep; the shell stays
     const stopped = await run(ACME, 'terminal_stop', { tab: aiTab, action: 'interrupt' }, { chatId: chat })
     expect(stopped.result.ok).toBe(true)

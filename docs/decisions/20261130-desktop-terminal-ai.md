@@ -29,10 +29,21 @@
   name (PS1…PS4, PROMPT, PROMPT_COMMAND, precmd, preexec, chpwd, trap, bind, bindkey, zle, fish prompts, HISTFILE,
   BASH_ENV, ENV, ZDOTDIR, PSReadLine, PowerShell's `prompt` function). It is strict on purpose: such a name inside quotes
   is refused too.
+- **Rule, audit (owner, 2026-11-30):** every AI terminal action is one row in the team's audit log (`audit_log`, action
+  `ai.terminal`, the existing store behind Admin › Audit): the person (actor), the chat id (target), the tool, for
+  `terminal_run` the exact line the AI asked (the person's stored keys hidden), the tab, the result and the time. The
+  result is what the desktop app reports with its answer (`BrowserResult.terminal.outcome`: read, ran, declined,
+  timeout, guard, interrupted, closed, refused, cancelled, error) or `server_rule` with the reason when the server
+  refused before sending (a shared chat, a sub-agent, an app without the terminal, ...). A read records only that it
+  happened and which tab. No terminal output is stored, in the audit log or anywhere on the server. Who sees it: the
+  people who see the audit log now, the owner and admins; the team server has no per-person audit view, so the person
+  does not see these rows (an open question, below).
 - **Why:** the requests come from the team server and the AI can read pages and files written by others, so a run is
   code execution on the person's computer that only the person may start. Reading the person's own terminal in their
   own private chat is what they expect of the tool.
 - **Left out:** an "Always allow" for runs; the AI typing into an existing tab; the tools in a scheduled run.
 - **Open for the product owner:** a chat shared later: its tabs stay on this computer and the tools are refused there.
-- **Tests:** `tests/unit/e-terminal-guard.test.ts`, `desktop/e2e/terminal-ai.spec.ts`; ASKS `desktop.terminal.run`.
+  Should the person see their own terminal audit rows (there is no per-person audit view today)?
+- **Tests:** `tests/unit/e-terminal-guard.test.ts`, `tests/unit/b-terminal-audit.test.ts`, `desktop/e2e/terminal-ai.spec.ts`;
+  ASKS `desktop.terminal.run`.
 - **Version impact:** minor.
