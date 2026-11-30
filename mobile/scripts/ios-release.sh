@@ -95,6 +95,22 @@ if [[ -n "$edition_team" ]]; then
 if(!eq(a,[t+'.'+b,t+'.'+b+'.notifications'])){console.error('the app is signed with keychain groups '+a);process.exit(1)}
 if(!eq(x,[t+'.'+b+'.notifications'])){console.error('the extension is signed with keychain groups '+x);process.exit(1)}" \
     "$(access_groups "$out/app-entitlements.plist")" "$(access_groups "$out/extension-entitlements.plist")" "$team" "$bundle_id"
+  # The share extension (share-in-v1: Trina AX in the share sheet, expo-sharing): embedded, its own bundle id and
+  # distribution profile, the app's version and build number, named after the app, and both signed with the App Group
+  # group.<bundle id> it hands what was shared through.
+  share="$app_dir/PlugIns/expo-sharing-extension.appex"
+  [[ -d "$share" ]] || { echo "the app has no share extension" >&2; exit 1; }
+  [[ -f "$share/embedded.mobileprovision" ]] || { echo "the share extension has no provisioning profile" >&2; exit 1; }
+  [[ "$(plist_value CFBundleIdentifier "$share/Info.plist")" == "$bundle_id.expo-sharing-extension" ]] || { echo "the share extension's bundle id is not $bundle_id.expo-sharing-extension" >&2; exit 1; }
+  [[ "$(plist_value CFBundleDisplayName "$share/Info.plist")" == "$(plist_value CFBundleDisplayName "$app_dir/Info.plist")" ]] || { echo "the share extension is not named after the app" >&2; exit 1; }
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    [[ "$(plist_value "$key" "$share/Info.plist")" == "$(plist_value "$key" "$app_dir/Info.plist")" ]] || { echo "the share extension's $key differs from the app's" >&2; exit 1; }
+  done
+  codesign -d --entitlements - --xml "$share" > "$out/share-entitlements.plist" 2>/dev/null || { echo "cannot read the share extension's signed entitlements" >&2; exit 1; }
+  app_groups() { plutil -extract com.apple.security.application-groups json -o - "$1" 2>/dev/null || echo null; }
+  for f in "$out/app-entitlements.plist" "$out/share-entitlements.plist"; do
+    [[ "$(app_groups "$f")" == "[\"group.$bundle_id\"]" ]] || { echo "$(basename "$f") is signed with app groups $(app_groups "$f"), not group.$bundle_id" >&2; exit 1; }
+  done
 fi
 echo "built $ipa"
 
