@@ -167,6 +167,8 @@ export function noticeText(item: InboxNotification, t: T, locale: Locale): React
   if (item.code === 'onboarding.ai_request' && item.requester) return t('notifications.event.onboarding.ai_requestNamed', { name: item.requester.name })
   if (item.code === 'skills.merge_waiting' && item.merges) return t('notifications.event.skills.merge_waitingN', { n: item.merges.n })
   // a suggested edit to a skill (docs/decisions/20261130-team-skill-edit-suggestions.md)
+  // who suggested it, when the server says (QA TC-9543)
+  if (item.code === 'skill.suggested' && !item.contribution && item.suggestedBy) return t(item.skillEdit ? 'notifications.event.skill.suggestedEditNamed' : 'notifications.event.skill.suggestedNamed', { name: item.suggestedBy })
   if (item.skillEdit && (item.code === 'skill.suggested' || item.code === 'skill.reviewed')) return t(item.code === 'skill.suggested' ? 'notifications.event.skill.suggestedEdit' : 'notifications.event.skill.reviewedEdit')
   if (item.code === 'skill.suggested' && item.contribution) return item.contribution.name ? t('notifications.event.skill.contributed', { name: item.contribution.name, n: item.contribution.n }) : t('notifications.event.skill.contributedGone', { n: item.contribution.n })
   if (item.code === 'team.joined') return item.joined ? joinedText(item.joined, t) : t('teamLink.joinedNoticeGone')

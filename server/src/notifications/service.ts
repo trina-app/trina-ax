@@ -17,7 +17,7 @@ import { shareCovers, shareRow } from '../integrations/google-drive/shares'
 import { eventEnabled, getPreferences, roomAlertsChanged, savePreferences } from './preferences'
 import { cancelPushUser, cancelDisabledPushDeliveries } from './push-events'
 import { goalSkillTitle } from '../onboarding/goal-names'
-import { contributionOf, isEditSuggestion } from '../skills/suggestions'
+import { contributionOf, isEditSuggestion, suggesterName } from '../skills/suggestions'
 import { ROOM_ALERTS_CHANGED } from '../rooms/alerts'
 import { roomAppLeaverOut, roomAppNoticeOut } from '../rooms/apps/notice'
 import { roomNoticeOut, roomRowOf, roomRowOut, roomRows, type RoomRow } from '../rooms/inbox'
@@ -203,6 +203,14 @@ export class Notifications {
   /** A skill suggestion to review, or the review result of an own suggestion. The source is the suggestion id only. */
   skillNotice(userId: string, event: SkillNoticeEvent, suggestionId: string, createdAt = new Date().toISOString()) {
     this.record(userId, event, suggestionId, createdAt)
+  }
+  /** A suggestion was approved or turned down (QA TC-9543): its "suggested" notices are read for everyone who still had
+   * them unread, so a handled proposal does not wait in anyone's Activity. */
+  skillSuggestionDone(suggestionId: string, at = new Date().toISOString()) {
+    const rows = this.ctx.db.query("SELECT user_id FROM skill_notices WHERE event_type = 'skill.suggested' AND source_id = ? AND read_at IS NULL").all(suggestionId) as { user_id: string }[]
+    if (!rows.length) return
+    this.ctx.db.query("UPDATE skill_notices SET read_at = ? WHERE event_type = 'skill.suggested' AND source_id = ? AND read_at IS NULL").run(at, suggestionId)
+    for (const r of rows) this.signal(r.user_id)
   }
   /** A DM message, an @mention or a reply in a followed thread in a room (rooms/service.ts notify). The source is the
    * message id only, never its text. Every message that alerts the person is a notice of its own and so a push of its
@@ -785,7 +793,9 @@ export class Notifications {
       // A batch of a member's skill folders (docs/DECISIONS.md "MC"): who sent it and how many, never a skill's name.
       const contribution = row.event_type === 'skill.suggested' ? contributionOf(this.ctx.db, row.source_id) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: null, link: 'skills', outcome: null,
-        ...(contribution ? { contribution } : {}), ...(!contribution && isEditSuggestion(this.ctx.db, row.source_id) ? { skillEdit: true as const } : {}) }
+        ...(contribution ? { contribution } : {}), ...(!contribution && isEditSuggestion(this.ctx.db, row.source_id) ? { skillEdit: true as const } : {}),
+        // who suggested it, while their account is there (QA TC-9543: the line named nobody)
+        ...((() => { const n = !contribution && row.event_type === 'skill.suggested' ? suggesterName(this.ctx.db, row.source_id) : null; return n ? { suggestedBy: n } : {} })()) }
     }
     if (isDevEnvEvent(row.event_type)) return this.devEnvOut(row)
     if (isFileShareEvent(row.event_type)) return fileSharesOf(this.ctx).noticeOut(row)
@@ -1211,6 +1221,10 @@ export function installNotifications(ctx: AppContext) {
   tick()
   const interval = setInterval(tick, 30_000); interval.unref?.()
   ctx.onClose(() => clearInterval(interval))
+}
+export function skillSuggestionHandled(ctx: AppContext, suggestionId: string) {
+  try { notificationsOf(ctx).skillSuggestionDone(suggestionId) }
+  catch { ctx.log.warn('skill notification read failed') }
 }
 export function notifySkillSuggestion(ctx: AppContext, userId: string, event: SkillNoticeEvent, suggestionId: string) {
   try { notificationsOf(ctx).skillNotice(userId, event, suggestionId) }

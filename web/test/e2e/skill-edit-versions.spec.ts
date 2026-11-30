@@ -35,9 +35,12 @@ for (const width of [1440, 390]) {
     const H = { [CSRF_HEADER]: '1' }
     expect((await page.request.post('/__test/skills', { headers: H, data: { files: [{ path: SKILL, name: 'quote', description: 'Writes a quote for a customer', title: '견적서 쓰기' }] } })).ok()).toBeTruthy()
 
-    // Bob (a member) suggests an edit from the row's menu
+    // Bob (a member) suggests an edit from the row's menu; a team skill's menu has no Move for him (QA TC-9544)
     await signIn(page, BOB)
     await page.goto('/skills')
+    await page.locator(`[data-testid="skill-row"][data-path="${SKILL}"]`).getByTestId('skill-more').click()
+    await expect(page.getByTestId('skill-move-open')).toHaveCount(0)
+    await page.keyboard.press('Escape')
     await rowMenu(page, 'skill-edit-open')
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByTestId('skill-edit')).toHaveAttribute('data-mode', 'suggest')
@@ -79,6 +82,16 @@ for (const width of [1440, 390]) {
     await shot(owner, `edit-review-${width}`)
     await review.getByTestId('review-approve').click()
     await expect(owner.getByText('반영했어요: 견적서 쓰기')).toBeVisible()
+    // its Activity line opened later: already handled, who applied it, nothing to press (QA TC-9543)
+    const handledId = await mine.getAttribute('data-id')
+    if (handledId) {
+      await owner.goto(`/skills?review=${handledId}`)
+      const handled = owner.getByTestId('review-handled')
+      await expect(handled).toContainText('이미 처리된 제안이에요 (반영됨 · Olga 님)')
+      await expect(owner.getByTestId('review-approve')).toHaveCount(0)
+      await owner.keyboard.press('Escape')
+      await owner.goto('/skills')
+    }
 
     // Versions: v2 from Bob's suggestion, v1 before; restore v1 is v3
     await owner.getByRole('tab', { name: /사용할 수 있는 스킬|스킬/ }).first().click()
@@ -93,6 +106,8 @@ for (const width of [1440, 390]) {
     await expect(rows.first().getByTestId('skill-file-change')).toContainText('유효 기간을 꼭 적어요')
     await shot(owner, `versions-${width}`)
     await rows.nth(1).getByTestId('skill-version-restore').click()
+    // the toast says which version came back and the new number (QA TC-9540)
+    await expect(owner.getByText(/v1\S* 되돌렸어요 \(새 버전 v3\)/)).toBeVisible()
     await expect(rows).toHaveCount(3)
     await expect(rows.first()).toContainText(/v1\S* 되돌림/)
     expect(realErrors(errors)).toEqual([])

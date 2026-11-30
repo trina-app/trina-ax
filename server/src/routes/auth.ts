@@ -170,7 +170,7 @@ export const authRoutes: RouteModule = {
       ctx.db.transaction(() => {
         if (sets.length) ctx.db.query(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...args, auth.user.id)
         // null = follow the team default again
-        if (body.locale !== undefined) setUserLocale(ctx.db, auth.user.id, body.locale)
+        if (body.locale !== undefined) setUserLocale(ctx.db, auth.user.id, body.locale, { actor: auth.user.id, source: 'self' })
       })()
       if (renamed) {
         forgetUserName(ctx, auth.user.id)

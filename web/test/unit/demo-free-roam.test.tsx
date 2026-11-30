@@ -597,7 +597,8 @@ describe('what a free-roam visitor is not offered', () => {
   })
 
   test('Team skills: no "Bring my skills" (QA TC-5613) and no "Move" in a skill\'s menu (QA TC-5616); a normal server keeps both', async () => {
-    const items = [{ path: 'skills/brand-guide/SKILL.md', name: 'brand-guide', description: 'Our brand guide' }]
+    // a group's skill: a member moves those (a team skill's Move is for the owner and admins, QA TC-9544)
+    const items = [{ path: 'groups/brand/skills/brand-guide/SKILL.md', name: 'brand-guide', description: 'Our brand guide', group: { id: 'g1', name: 'Brand' } }]
     for (const on of [false, true]) {
       asFreeRoam(on)
       const m = await mount(<MemoryRouter><AvailableSkillsList items={items} /></MemoryRouter>)

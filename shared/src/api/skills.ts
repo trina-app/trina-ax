@@ -448,6 +448,8 @@ export const SkillChange = z.object({
   /** a change in a project's skills folder (projects/<name>/skills/): the project as it was named then; id null when no
    * project had that folder any more */
   project: z.object({ id: z.string().nullable(), name: z.string() }).optional(),
+  /** an applied edit suggestion: who suggested it (`actor` is the person who applied it) */
+  suggestedBy: UserRef.optional(),
 })
 export type SkillChange = z.infer<typeof SkillChange>
 
