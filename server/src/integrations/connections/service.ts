@@ -137,6 +137,21 @@ export interface SealedClientSecret { clientSecret: string }
 
 /** A call the AI made could not run. The message is for the AI (never a secret); `kind` is the audit summary's word, and
  * `answered`: the service did answer (a JSON-RPC error), so the answer counts as external data. */
+/** Every key place of an address in order: its key, or null where the address already holds the mark (a shown address
+ * saved again with one key changed: the update fills the marks from the keys it keeps, by place). Each mark is stood in
+ * for by a stand-in the split takes as a key, so the places come out in the split's own order; null when the address
+ * has no mark. (Here rather than in shared/: the browser extension builds from shared/src/secrets.ts.) */
+const SLOT_STAND_IN = (i: number) => `sk_live_MYCELMARKSLOT${String(i).padStart(4, '0')}x`
+function addressSlots(url: string): (string | null)[] | null {
+  let i = 0
+  const marked = url.split(ADDRESS_KEY_MARK_ENCODED).reduce((out, part, n) => (n === 0 ? part : `${out}${SLOT_STAND_IN(i++)}${part}`), '')
+  if (!i) return null
+  const s = splitAddressKeys(marked)
+  if (!s || typeof s !== 'object') return null
+  const stand = /^sk_live_MYCELMARKSLOT\d{4}x$/
+  return s.keys.map((k) => (stand.test(k) ? null : k))
+}
+
 export class CallError extends Error {
   name = 'CallError'
   constructor(message: string, readonly kind = 'error', readonly answered = false) { super(message) }
@@ -399,7 +414,21 @@ export class Integrations {
     if (patch.writePolicy !== undefined && patch.writePolicy !== row.write_policy) { next.write_policy = patch.writePolicy; changed.push('writePolicy') }
     // an address that comes back as shown (its key parts as marks) is the same address; a new one is split again
     const newSplit = patch.url !== undefined && normUrl(patch.url) !== row.url ? this.splitAddress(normUrl(patch.url), L) : null
-    if (newSplit && newSplit.url !== row.url) {
+    // the same address with another key in it (a key swapped for another account's) is a new address too: its marked
+    // form is the same, so the sealed keys tell them apart (review of #855; before, the new key was dropped silently).
+    // Key places left as the mark keep their stored key, by place (`?token=••••&api_key=<new>` changes api_key only); a
+    // mark with no stored key to fill it is refused, never sealed short
+    // (another address with a mark in it: which stored key a mark stands for cannot be told, so it is refused rather than
+    // sealed with the keys shifted into the wrong places)
+    if (newSplit && newSplit.url !== row.url && (newSplit.slots?.includes(null) || (!newSplit.keys && newSplit.url.includes(ADDRESS_KEY_MARK_ENCODED)))) fieldError(L, 'url', 'addressKeyMissing')
+    if (newSplit && newSplit.url === row.url && newSplit.slots?.includes(null)) {
+      const stored = this.addressKeys(row)
+      const filled = newSplit.slots.map((x, i) => x ?? stored[i])
+      if (filled.some((x) => x === undefined)) fieldError(L, 'url', 'addressKeyMissing')
+      newSplit.keys = filled as string[]
+    }
+    const otherKeys = !!newSplit && newSplit.url === row.url && !!newSplit.keys && JSON.stringify(newSplit.keys) !== JSON.stringify(this.addressKeys(row))
+    if (newSplit && (newSplit.url !== row.url || otherKeys)) {
       next.url = newSplit.url
       if (newSplit.keys) { const sealed = this.sealAddress(row, newSplit.keys, newSplit.url, L); next.url_secret_enc = sealed.enc; next.url_key_version = sealed.keyVersion }
       else { next.url_secret_enc = null; next.url_key_version = 1 }
@@ -904,10 +933,11 @@ export class Integrations {
   // ---------------- secrets ----------------
   /** A saved address split into what may be shown and its sealed key parts (shared splitAddressKeys); a key in a host
    * label or after "#" is refused (it cannot be sealed: a host name reaches name servers before any request). */
-  private splitAddress(url: string, L: Locale): { url: string; keys: string[] | null } {
+  private splitAddress(url: string, L: Locale): { url: string; keys: string[] | null; slots?: (string | null)[] } {
     const s = splitAddressKeys(url)
     if (s === 'host' || s === 'fragment') return fieldError(L, 'url', 'addressKeyHost')
-    return s ? { url: s.url, keys: s.keys } : { url, keys: null }
+    if (!s) return { url, keys: null }
+    return { url: s.url, keys: s.keys, slots: addressSlots(url) ?? s.keys }
   }
   /** `boundUrl`: the marked address the keys belong to (as store.ts secretHere binds an own app's secret): an address
    * changed by anything that does not seal again (an older build) never gets them */
@@ -961,7 +991,17 @@ export class Integrations {
       try {
         const sealed = this.box.seal(addressAad(row), { keys: s.keys, boundUrl: s.url })
         // only the row as it was read (its version and address), and a new version: a change meanwhile wins
-        const done = this.db.query('UPDATE integrations SET url = ?, url_secret_enc = ?, url_key_version = ?, version = version + 1 WHERE id = ? AND version = ? AND url = ? AND url_secret_enc IS NULL').run(s.url, sealed.enc, sealed.keyVersion, row.id, row.version, row.url)
+        // the same address and key, only sealed: the people's choices bound to it (the shared notice, their Always rows, a
+        // member's send Always) follow it, so sealing drops none of them (review of #855: the owner's Bright Data
+        // `?token=` notice would come back once more otherwise)
+        const done = this.db.transaction(() => {
+          const r = this.db.query('UPDATE integrations SET url = ?, url_secret_enc = ?, url_key_version = ?, version = version + 1 WHERE id = ? AND version = ? AND url = ? AND url_secret_enc IS NULL').run(s.url, sealed.enc, sealed.keyVersion, row.id, row.version, row.url)
+          if (r.changes) {
+            this.db.query('UPDATE connector_tool_allow SET url = ? WHERE integration_id = ? AND url = ?').run(sharedBind({ url: s.url, account: row.account, url_secret_enc: sealed.enc }), row.id, sharedBind({ url: row.url, account: row.account }))
+            this.db.query('UPDATE integration_user_allow SET url = ? WHERE integration_id = ? AND url = ?').run(s.url, row.id, row.url)
+          }
+          return r
+        })()
         if (done.changes) n++
       } catch (e) { this.ctx.log.warn('an address key could not be sealed', { id: row.id, err: errorForLog(e) }) }
     }
@@ -1273,8 +1313,8 @@ export class Integrations {
     const account = JSON.stringify(next)
     this.db.transaction(() => {
       if (!this.db.query('UPDATE integrations SET account=? WHERE id=? AND secret_enc=?').run(account, id, enc).changes) return
-      const url = getRow(this.db, id)?.url
-      if (url && !signIn && prev === null && next.microsoft) rebindAccount(this.db, id, sharedBind({ url, account: prev }), sharedBind({ url, account }))
+      const cur = getRow(this.db, id)
+      if (cur && !signIn && prev === null && next.microsoft) rebindAccount(this.db, id, sharedBind({ ...cur, account: prev }), sharedBind({ ...cur, account }))
     })()
   }
 
