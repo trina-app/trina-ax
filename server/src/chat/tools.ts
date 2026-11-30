@@ -18,6 +18,7 @@ import { chatFileOffered, chatFileTool, chatPlaceHooks, restoreChatFileTool, sav
 import { answerCommentsOff, answerCommentsTool } from './answer-comments'
 import path from 'node:path'
 import { z } from 'zod'
+import { sensitiveName } from '@mycel/shared/sensitive-sites'
 import { AskUserInput, TodoWriteInput, ConnectServiceInput, EDIT_FILES_DESCRIPTION, EDIT_FILES_TOOL, EditFilesInput, FILE_TOOLS, FindSkillsInput, ForgetInput, MoveSkillInput, RememberInput, SetTitleInput, SkillInput, uuidv7, BROWSER_BRIDGE_VERSION } from '@mycel/shared'
 import { MEMORY_TEXT_MAX } from '@mycel/shared/api'
 import type { BrowserResult, BrowserToolName, ConfirmDetail, Locale, Step, TurnRequest } from '@mycel/shared/api'
@@ -64,7 +65,7 @@ import { ownListRefusal, pickProfile as pickChromeProfile } from '../chrome/prof
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
-import { allowChatSite, allowSiteFromDevice, chatSites, decodedUrl, extractUrls, gateUrl, namedByPerson, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
+import { allowChatSite, allowSiteFromDevice, chatSites, decodedUrl, extractUrls, gateUrl, personNamed, personSites, siteOf, type ConfirmExtra, type TurnPerson } from '../tools/url-gate'
 import { ToolError } from '../policy/errors'
 import { callKey } from './schedule-cover'
 import { visionText } from '../files/vision-text'
@@ -2073,7 +2074,11 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           if (how === 'all') allSites = true
           if (!profile && (how === 'site' || how === 'all')) { const site = siteOf(href); if (site) sites.add(site) }
           // a profile: only an address the person confirmed on the card now or named themselves
-          if (!ownList && (how === 'confirmed' || (!profile && (how === 'site' || how === 'all')) || namedByPerson(rt.db, spec.chatId, href, person, spec.userId))) {
+          // an address the person typed is their OK for its site, except a banking, payment or crypto site in their own
+          // browser profile: its site card still asks there (docs/decisions/20261130-browser-qa-9606.md; QA TC-9607)
+          const named = personNamed(rt.db, spec.chatId, href, person, spec.userId)
+          const typedSensitive = !!profile && named === 'typed' && (() => { try { return sensitiveName(new URL(href).hostname) } catch { return false } })()
+          if (!ownList && (how === 'confirmed' || (!profile && (how === 'site' || how === 'all')) || (named && !typedSensitive))) {
             const k = paneSiteKey(href)
             if (k) {
               sites.add(k)
@@ -2162,13 +2167,27 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         const resume = tool === 'browser_batch' ? new BatchResume(a) : null
         const out = (r: BrowserResult) => (resume ? resume.result(r) : r)
         let cur = a
+        // the person's Chrome has not picked the call up after a while: the step says it is waking up, until it answers
+        // (the relay ends a call nobody picked up with a clear message: realtime/browser-relay.ts)
+        // (by the step's id, read only: patchToolStep would take the step's one handler patch, and the patch this tool makes
+        // at its end would then land on the next call's step)
+        let waking: { id: string; label: string } | null = null
+        const onSlow = profile ? () => {
+          const id = exec.runningStepId(name)
+          const st = id ? exec.steps.find((x) => x.id === id) : undefined
+          if (!id || !st || waking) return
+          waking = { id, label: st.label }
+          exec.updateStep(id, { label: `${st.label} · ${tr('chromeWaking', spec.locale)}`.slice(0, 500) })
+        } : undefined
+        const awake = () => { if (waking) { const w = waking; waking = null; exec.updateStep(w.id, { label: w.label }) } }
         // a site the person's Chrome needs and nobody allowed: their card here, then the call again (a few sites at most)
         for (let asked = 0; ; asked++) {
           // stopped meanwhile (run.stopped between two relay calls of one tool call: its key check, a site card): no more
           if (profile && exec.chromeStopped) return { callId: '', ok: false, content: [], error: CHROME_STOPPED, stopped: true }
           // "Allow all sites in this profile": the extension uses any public site there (banking, payment and crypto still
           // come back as site_needed; its hard blocks stay)
-          const r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool, args: cur, signal: exec.abort.signal, sites: [...sites], office: [...officeHosts], ...(profile?.allSites ? { anySite: true as const } : {}), ...(run ? { run } : {}), ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
+          const r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool, args: cur, signal: exec.abort.signal, sites: [...sites], office: [...officeHosts], ...(profile?.allSites ? { anySite: true as const } : {}), ...(run ? { run } : {}), ...(onSlow ? { onSlow } : {}), ...(tool === 'file_upload' && prepare ? { prepare } : {}) })
+          awake()
           // the person stopped it in their Chrome: the rest of this answer uses no tool, and the AI asks what next
           if (profile && r.stopped) { exec.chromeStopped = true; return out({ ...r, ok: false, error: CHROME_STOPPED }) }
           // what a Chrome says it was allowed is never kept (its Always is the server's card, per profile)

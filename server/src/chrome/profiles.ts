@@ -1,7 +1,15 @@
 // Which of the person's linked browser profiles a browser call goes to (docs/decisions/20261128-trina-in-chrome.md).
 // One rule for the in-app AI (chat/tools.ts) and the person's own MCP apps (connectors/remote-mcp/browser.ts).
+import { PRODUCT } from '@mycel/shared'
 import { urlsOf } from '../realtime/browser-tools'
 import { siteCovers } from './store'
+
+/**
+ * What the AI tells the person about a profile that is not linked (any more): Disconnect in the extension's popup or in
+ * Settings › Browser removes the link, so opening that browser does not bring it back (QA TC-9606: the AI said "open
+ * Chrome and it reconnects automatically"). One sentence for the refusal and the prompt's profile list.
+ */
+export const NOT_LINKED = `A profile that is not in this list is not linked: the user disconnected it (in the ${PRODUCT.displayName} extension or Settings › Browser) or never linked it, and opening its browser does not bring it back. Tell the user to connect it again with the ${PRODUCT.displayName} icon in that browser profile (Connect) or in Settings › Browser, or ask which linked profile to use.`
 
 /** `app`: the desktop app's own browser next to the chat, one more choice in a desktop-app turn (id APP_PROFILE_ID) */
 /** `allSites`: "Allow all sites in this profile" holds (chrome/all-sites.ts linkAllowsAll; the chat's own rule is the
@@ -68,7 +76,7 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
     const appToo = ps.some((x) => x.app) && k === APP_PROFILE_ID && byName.some((x) => !x.app)
     if ((!ps.some((x) => x.linkId === asked) || appToo) && byName.length > 1) return { refused: `Several browser profiles are named "${byName[0]!.label}": pass the id of the one you mean (${byName.map((x) => x.linkId).join(', ')}), or ask the user which account to use.`, why: 'same name' }
     const p = ps.find((x) => x.linkId === asked) ?? byName[0] ?? (ps.filter((x) => x.email?.toLowerCase() === k).length === 1 ? ps.find((x) => x.email?.toLowerCase() === k) : undefined)
-    if (!p) return { refused: `No browser profile named "${asked.slice(0, 80)}". The user's profiles: ${names || 'none'}.`, why: 'unknown' }
+    if (!p) return { refused: `No browser profile named "${asked.slice(0, 80)}" is linked now. The user's linked profiles: ${names || 'none'}. ${NOT_LINKED}`, why: 'unknown' }
     if (!ready(p)) return { refused: `The browser profile "${p.label}" is not open now (its browser is closed or offline). Do not use another profile instead; tell the user to open it, or ask which profile to use.`, why: 'offline' }
     return { profile: p, args }
   }
