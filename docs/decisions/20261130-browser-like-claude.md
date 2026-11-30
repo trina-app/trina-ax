@@ -49,7 +49,11 @@
     stored. Bare "code", "key", "token" do not count (error codes, paths, token counts stay). Step records keep typed
     text only as its length (as before). A file the person asks for may hold what they gave (stored connection keys
     are still hidden there).
-- **Left out:** the person's own message keeps what they wrote (their chat, as in Claude). The engine's own session
+  - A typing call's secret joins the redactor at the call's start, before the text written ahead of it streams out
+    (also to other people watching a shared chat live). A chat's placeholder title made from the message hides a
+    given password or code, and a push never previews a message that gives one (security review of this change).
+- **Left out:** a secret drawn only as a picture (a QR code on a 2FA set-up page, a canvas) is not in the page text, so
+  a screenshot of it shared into the chat is saved. The person's own message keeps what they wrote (their chat, as in Claude). The engine's own session
   file keeps the AI's tool input as the engine writes it. A key that a page generates stays hidden in text, so the AI
   cannot copy it elsewhere; the person pastes it (the connect card) or the AI reads it from a screenshot.
 - **Tests:** tests/unit/browser-like-claude.test.ts (one rule everywhere, no refusal wording, held-out phrasings in the

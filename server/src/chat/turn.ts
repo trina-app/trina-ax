@@ -160,7 +160,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { givenSecrets, ownRecentMessages, redactorWithTyped } from './typed-secrets'
+import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
@@ -834,7 +834,7 @@ export class TurnExec {
     const stored = this.storedRedactor()
     if (stored.withheld) return (this.redactorNow = stored)
     if (this.givenNow === null) {
-      try { this.givenNow = givenSecrets(ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)) } catch { this.givenNow = [] }
+      try { this.givenNow = givenSecrets(ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)) } catch (e) { this.givenNow = []; this.rt.log.warn('given secrets could not be read', { err: e, turn: this.id }) }
     }
     const extra = [...new Set([...this.givenNow, ...this.typedSecrets])]
     if (!extra.length) return (this.redactorNow = stored)
@@ -844,6 +844,13 @@ export class TurnExec {
   /** The person's stored connection secrets only: what a file the AI writes for them must not hold (hide-args.ts). A
    * secret the person gave in the chat may go into a file they ask for, as with Claude. */
   storedRedactor(): Redactor { return (this.storedNow ??= redactorFor(this.rt.ctx, this.spec.userId)) }
+  /** The secrets a browser call types that the person gave (typed-secrets.ts), added to the redactor. Never throws. */
+  noteTypedSecrets(tool: string, input: unknown) {
+    try {
+      const typed = typedValues(tool.replace(/^.*__/, ''), input)
+      if (typed.length) this.addTypedSecrets(secretsGiven(typed, ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)))
+    } catch (e) { this.rt.log.warn('typed secrets could not be checked', { err: e, turn: this.id }) }
+  }
   /** Values the person gave as secrets and the AI typed into a page (chat/typed-secrets.ts): from now on the answer, the
    * steps, the audit lines, files the AI writes and later browser results of this turn hide them. Never stored. */
   addTypedSecrets(values: readonly string[]) {
@@ -2574,6 +2581,9 @@ export class TurnExec {
       }
       case 'tool_start': {
         this.closeThinking()
+        // a call that types a secret the person gave into a page: hidden before the text written ahead of it goes out
+        // (typed-secrets.ts; the browser handler adds it too)
+        this.noteTypedSecrets(e.name, e.input)
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())

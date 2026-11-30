@@ -190,6 +190,8 @@ describe('browser key guard (canary)', () => {
       const content = [
         `Sign in to the shop with my password ${PW} and the 2FA code ${CODE}, then search for blue shoes.`,
         fake(
+          // text written before the typing call: it streams out only after the call's secret joined the redactor
+          { say: `Typing ${CODE} and ${PW} now. ` },
           { tool: 'computer', args: { action: 'left_click', ref: 'ref_2' } },
           { tool: 'computer', args: { action: 'type', text: PW } },
           { tool: 'computer', args: { action: 'key', text: 'Enter' } },
@@ -198,8 +200,14 @@ describe('browser key guard (canary)', () => {
           { say: `Signed in with ${PW} and code ${CODE}; searched for blue shoes.` },
         ),
       ].join('\n')
+      const from = desk.frames.length
       const r = await h.api('alice', { window: DESK, client: 'desktop' }).call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
       const d = await desk.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 40_000)
+      // nothing streamed live held them (the person's own message and the call to their browser window carry them, by
+      // design), and the chat's placeholder title (from the message) does not either
+      const streamed = JSON.stringify(desk.frames.slice(from).filter((f) => f.type !== 'browser.call' && !(f.type === 'message.created' && f.data?.message?.role === 'user')))
+      const title = (h.ctx.db.query('SELECT title FROM chats WHERE id = ?').get(chat.id) as { title: string | null }).title ?? ''
+      expect(title).not.toContain(PW)
       // the page got exactly what the person gave (nothing refused)
       expect(w.seen.map((s) => [s.tool, s.args.text ?? s.args.value ?? ''])).toEqual([['computer', ''], ['computer', PW], ['computer', 'Enter'], ['form_input', CODE], ['browser_batch', '']])
       // the answer: hidden; a search term the person typed is not a secret and stays
@@ -211,6 +219,7 @@ describe('browser key guard (canary)', () => {
       const saved = h.ctx.db.query('SELECT content, steps FROM messages WHERE id = ?').get(r.assistantMessage.id) as { content: string; steps: string | null }
       const events = JSON.stringify(h.ctx.db.query('SELECT * FROM tool_events WHERE turn_id = ?').all(r.turnId))
       for (const v of [PW, CODE]) {
+        expect({ v, streamed: streamed.includes(v) }).toEqual({ v, streamed: false })
         expect(saved.content).not.toContain(v)
         expect(saved.steps ?? '').not.toContain(v)
         expect(events).not.toContain(v)

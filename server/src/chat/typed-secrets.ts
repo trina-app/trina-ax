@@ -117,7 +117,11 @@ export function givenSecrets(messages: readonly string[]): string[] {
         break
       }
     }
-    for (const sp of findLikelySecrets(m)) out.add(m.slice(sp.start, sp.end))
+    // a span may start with its label ("Bearer …", "password: …"): only the value itself
+    for (const sp of findLikelySecrets(m)) {
+      const v = trimEnd(m.slice(sp.start, sp.end).trim().split(/\s+/).pop() ?? '').replace(/^[:=：]+/u, '')
+      if (v.length >= MIN) out.add(v)
+    }
   }
   return [...out]
 }
