@@ -1,5 +1,6 @@
-// The phone app's share sheet target (share-in-v1, store/shareIn.ts; docs/decisions/20261130-share-into-trina.md): a
-// photo, a file, a link or a text shared to the app from another app opens this sheet over whatever page is on screen.
+// The phone app's share sheet target (share-in-v1, store/shareIn.ts; docs/decisions/20261130-share-into-trina.md), and
+// the Mac app's share menu (docs/decisions/20261130-mac-share-extension.md): a photo, a file, a link or a text shared to
+// the app from another app opens this sheet over whatever page is on screen.
 // The common pattern of team chat apps, in our words and parts (the "Share to conversation" dialog's list:
 // chat/ShareToRoom.tsx): what came on top (pictures as small squares, other files by name, the text), then "Ask <AI>"
 // (a new chat only the person sees, with the files and the text in its box; nothing is sent by itself), then my
@@ -9,13 +10,15 @@
 // files as that conversation's files (ROOM_FILES_MAX a message: more go as further messages) and sends, then a toast says
 // where with Open. A conversation that takes no files (a project's room for someone who may only read it) is shown but
 // cannot be picked while files are shared. ✕ (and Back) puts the share away: the app deletes its copies. With the app's
-// team screen (change-team-v1) one quiet line names the team and offers another: the share waits for the team chosen.
+// team screen (change-team-v1, or the Mac app's team list) one quiet line names the team and offers another: the share
+// waits for the team chosen.
 import clsx from 'clsx'
 import { Check, FileText, Search } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ROOM_FILES_MAX, ROOM_MESSAGE_MAX, type Room, type RoomFile } from '@mycel/shared/api'
 import { useLocale, useT } from '../i18n'
 import { api, errorText } from '../lib/api'
+import { desktop, desktopTakesShares } from '../lib/desktop'
 import { appChangesTeam, changeTeamInApp } from '../lib/mobile'
 import { navigateTo } from '../lib/nav'
 import { newChatPath } from '../lib/newChat'
@@ -84,6 +87,8 @@ function Sheet() {
   const room = hits.find((r) => r.id === picked && (!files || roomTakesFiles(r))) ?? null
   const label = (r: Room) => (r.kind === 'dm' ? t('composer.roomDm', { name: title(r) }) : title(r))
   const ai = aiName(t)
+  // the app's own team screen: the phone's (change-team-v1) or the Mac app's team list; the share waits for the team
+  const switchTeam = appChangesTeam() ? () => void changeTeamInApp().catch(() => {}) : desktopTakesShares() ? () => desktop()?.openTeams() : null
   // "Ask" is a match for an empty search, or one that its words hold
   const askShown = !noAi && (!query.trim() || t('shareIn.ask', { ai }).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
 
@@ -150,11 +155,11 @@ function Sheet() {
     >
       <div className="-mx-5 -mt-5 space-y-3 border-b border-line px-5 py-3 max-sm:-mx-4 max-sm:px-4">
         <Shared text={!room} />
-        {appChangesTeam() && me && (
+        {switchTeam && me && (
           <p className="flex min-w-0 items-center gap-1 text-xs text-muted" data-testid="share-in-team">
             <span className="min-w-0 truncate">{t('shareIn.team', { team: me.team.name })}</span>
             <span aria-hidden>·</span>
-            <button type="button" className="touch-hit shrink-0 font-medium text-accent-text hover:underline" onClick={() => void changeTeamInApp().catch(() => {})} data-testid="share-in-switch-team">
+            <button type="button" className="touch-hit shrink-0 font-medium text-accent-text hover:underline" onClick={switchTeam} data-testid="share-in-switch-team">
               {t('shareIn.switchTeam')}
             </button>
           </p>
