@@ -1,7 +1,8 @@
 // "Versions" in a skill row's "…" menu (docs/decisions/20261130-team-skill-edit-suggestions.md): v1, v2, … of the
 // skill, newest first, one row each: the number, the "what changed" line, who and when (and "from Alice's
 // suggestion", "saved by the AI"). [Changes] shows what that version changed against the one before it. Someone who
-// may change the skill also gets [Restore] on an older version (it comes back as a new version, nothing is lost) and
+// may change the skill also gets [Restore] on an older version (at once, no confirm: it comes back as a new version and
+// the one before stays in the list) and
 // can rewrite a version's line. Lean on purpose: no boxes per row, the buttons quiet.
 import { History, Pencil } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
@@ -12,7 +13,7 @@ import { formatDateTime } from '../../lib/format'
 import { useLocale, useT } from '../../i18n'
 import { skillsChanged } from '../../store/live'
 import { toast } from '../../store/ui'
-import { Badge, Button, ErrorNote, IconButton, Modal, Skeleton, confirmDialog, promptDialog } from '../ui'
+import { Badge, Button, ErrorNote, IconButton, Modal, Skeleton, promptDialog } from '../ui'
 import { FileChanges } from './SkillDiff'
 
 /** A version's line in words: its own, or what the screens say for a restore, the first one, and the files' list. */
@@ -39,7 +40,7 @@ export function SkillVersionsDialog({ path, name, onClose }: { path: string; nam
     api.call(API.skillVersionDiff, { query: { path, number: n } }).then((d) => setDiffs((x) => ({ ...x, [n]: d })), () => setDiffs((x) => ({ ...x, [n]: 'failed' })))
   }
   const restore = async (v: SkillVersion) => {
-    if (!(await confirmDialog({ title: t('skillVersions.restoreTitle', { n: v.number }), body: t('skillVersions.restoreBody', { n: v.number }), confirm: t('skillVersions.restore') }))) return
+    // no confirm (docs/decisions/20261123-do-then-undo.md): a restore is a new version, and the one before stays here
     setBusy(true)
     try {
       const r = await api.call(API.restoreSkillVersion, { body: { path, number: v.number } })

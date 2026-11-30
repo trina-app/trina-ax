@@ -3486,8 +3486,6 @@ export const zh: Record<MessageKey, string> = {
   "skillVersions.changes": "修改内容",
   "skillVersions.hideChanges": "收起修改内容",
   "skillVersions.restore": "恢复",
-  "skillVersions.restoreTitle": "要恢复为 v{n} 吗？",
-  "skillVersions.restoreBody": "技能会回到 v{n} 时的内容，并保存为新版本。所有版本都会保留在这里。",
   "skillVersions.restored": "已恢复为 v{n}。",
   "skillVersions.editLine": "编辑说明",
   "skillVersions.lineLabel": "改了什么",

@@ -3491,8 +3491,6 @@ export const ja: Record<MessageKey, string> = {
   "skillVersions.changes": "変更内容",
   "skillVersions.hideChanges": "変更内容を閉じる",
   "skillVersions.restore": "戻す",
-  "skillVersions.restoreTitle": "v{n}に戻しますか？",
-  "skillVersions.restoreBody": "スキルはv{n}の内容に戻り、新しいバージョンとして保存されます。これまでのバージョンはすべてここに残ります。",
   "skillVersions.restored": "v{n}として戻しました。",
   "skillVersions.editLine": "説明を編集",
   "skillVersions.lineLabel": "変更点",

@@ -90,7 +90,6 @@ for (const width of [1440, 390]) {
     await expect(rows.first().getByTestId('skill-file-change')).toContainText('+유효 기간을 꼭 적어요')
     await shot(owner, `versions-${width}`)
     await rows.nth(1).getByTestId('skill-version-restore').click()
-    await owner.getByRole('dialog', { name: /v1.*되돌릴까요/ }).getByRole('button', { name: '되돌리기' }).click()
     await expect(rows).toHaveCount(3)
     await expect(rows.first()).toContainText(/v1\S* 되돌림/)
     expect(realErrors(errors)).toEqual([])

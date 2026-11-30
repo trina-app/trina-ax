@@ -58,7 +58,7 @@ export function SkillEditDialog({ path, name, onClose }: { path: string; name: s
     if (!draft) return
     setBusy(true)
     setError(null)
-    const body = { path: draft.path, baseVersion: draft.version, files: changed.map((f) => ({ path: f.path, text: full(f.path) })), note: line.trim() }
+    const body = { path: draft.path, baseVersion: draft.version, files: changed.map((f) => ({ path: f.path, text: full(f.path), ...(f.sha256 ? { baseSha256: f.sha256 } : {}) })), note: line.trim() }
     try {
       if (save) {
         const v = await api.call(API.saveSkillEdit, { body })

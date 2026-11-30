@@ -332,14 +332,15 @@ export const SkillEditDraft = z.object({
   /** the version the text is (null: versions are not kept on this server) */
   version: z.number().int().nullable(),
   /** text files with their text; other files (pictures) with `text` null: they stay as they are */
-  files: z.array(z.object({ path: z.string(), bytes: z.number().int().nonnegative(), text: z.string().nullable() })),
+  files: z.array(z.object({ path: z.string(), bytes: z.number().int().nonnegative(), text: z.string().nullable(), sha256: z.string().optional() })),
   /** save at once (the caller may change the skill) */
   canChange: z.boolean(),
   /** send it as a suggestion (someone manages the skill's folder; never a guest) */
   canSuggest: z.boolean(),
 })
 export type SkillEditDraft = z.infer<typeof SkillEditDraft>
-const EditFiles = z.array(z.object({ path: z.string().min(1).max(400), text: z.string().max(SKILL_EDIT_LIMITS.fileChars) })).min(1).max(SKILL_EDIT_LIMITS.files)
+/** `baseSha256`: the file's hash as the editor read it (GET /api/skills/edit); a file changed since is refused (409) */
+const EditFiles = z.array(z.object({ path: z.string().min(1).max(400), text: z.string().max(SKILL_EDIT_LIMITS.fileChars), baseSha256: z.string().max(128).nullable().optional() })).min(1).max(SKILL_EDIT_LIMITS.files)
 /** POST /api/skills/edit/save (the caller may change the skill) and /api/skills/edit/suggest: the files' new text (only
  * text files the skill has), the version it was written on, and the line (a suggestion's reason: required). */
 export const SaveSkillEditBody = z.object({ path: RelPath, baseVersion: z.number().int().nullable(), files: EditFiles, note: z.string().trim().max(SKILL_EDIT_LIMITS.line).default('') }).strict()

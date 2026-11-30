@@ -3491,8 +3491,6 @@ export const es: Record<MessageKey, string> = {
   "skillVersions.changes": "Cambios",
   "skillVersions.hideChanges": "Ocultar cambios",
   "skillVersions.restore": "Restaurar",
-  "skillVersions.restoreTitle": "¿Restaurar la v{n}?",
-  "skillVersions.restoreBody": "La habilidad vuelve a como estaba en la v{n} y se guarda como una versión nueva. No se pierde nada: todas las versiones siguen aquí.",
   "skillVersions.restored": "Restaurada como v{n}.",
   "skillVersions.editLine": "Editar descripción",
   "skillVersions.lineLabel": "Qué cambió",

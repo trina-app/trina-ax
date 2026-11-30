@@ -3532,8 +3532,6 @@ export const ko = {
   "skillVersions.changes": "바뀐 내용",
   "skillVersions.hideChanges": "바뀐 내용 접기",
   "skillVersions.restore": "되돌리기",
-  "skillVersions.restoreTitle": "v{n}(으)로 되돌릴까요?",
-  "skillVersions.restoreBody": "스킬이 v{n} 때 내용으로 돌아가고, 새 버전으로 저장돼요. 지금까지의 버전은 모두 여기 남아요.",
   "skillVersions.restored": "v{n}(으)로 되돌렸어요.",
   "skillVersions.editLine": "설명 고치기",
   "skillVersions.lineLabel": "바뀐 점",

@@ -4,7 +4,7 @@
 // and offers to send it as an edit to that skill instead (its text replaces the skill's instructions, the header stays;
 // docs/decisions/20261130-team-skill-edit-suggestions.md).
 import { useEffect, useState } from 'react'
-import { skillLabel, type SkillSuggestionSource, type SkillsOverview } from '@mycel/shared/api'
+import { SKILL_EDIT_LIMITS, skillLabel, type SkillSuggestionSource, type SkillsOverview } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 import { useFolderWords } from '../lib/folderLabels'
@@ -85,7 +85,7 @@ export default function SuggestSkillDialog({ source, initialName = '', initialCo
       const d = await api.call(API.skillEditDraft, { query: { path: taken.path } })
       const main = d.files.find((f) => f.path === 'SKILL.md') ?? d.files.find((f) => f.text !== null)
       if (!main || main.text === null) throw new Error(t('error.network'))
-      await api.call(API.suggestSkillEdit, { body: { path: d.path, baseVersion: d.version, files: [{ path: main.path, text: withBody(main.text, content) }], note: description.trim() || t('suggest.asEditNote') } })
+      await api.call(API.suggestSkillEdit, { body: { path: d.path, baseVersion: d.version, files: [{ path: main.path, text: withBody(main.text, content) }], note: (description.trim() || t('suggest.asEditNote')).slice(0, SKILL_EDIT_LIMITS.line) } })
       toast({ level: 'success', text: t('skillEdit.sent') })
       skillsChanged.emit()
       onClose()

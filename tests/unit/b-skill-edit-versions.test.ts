@@ -192,6 +192,24 @@ describe('saving and restoring', () => {
     expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'skills.version_restore'").get()).toEqual({ n: 1 })
   })
 
+  test('a file changed since the editor read it is refused, even within the same version', async () => {
+    const draft = await h.api('carol').call(API.skillEditDraft, { query: { path: SKILL } })
+    const main = draft.files.find((f) => f.path === 'SKILL.md')!
+    await save('carol', SKILL, main.text + 'x\n')
+    expect(await status(h.api('carol').call(API.saveSkillEdit, { body: { path: SKILL, baseVersion: null, files: [{ path: 'SKILL.md', text: main.text + 'y\n', baseSha256: main.sha256 }], note: '' } }))).toBe(409)
+  })
+
+  test('a deleted skill\'s versions are put aside: a new skill at that path starts at v1; a restore from the trash brings them back', async () => {
+    await save('carol', 'skills/gone/SKILL.md', '---\nname: gone\ndescription: x\n---\nA\n')
+    age(60_000)
+    await save('carol', 'skills/gone/SKILL.md', '---\nname: gone\ndescription: x\n---\nB\n')
+    expect((await versions('carol', 'skills/gone/SKILL.md')).items.length).toBe(2)
+    await h.api('carol').call(API.remove, { query: { path: 'skills/gone/SKILL.md' } })
+    await save('carol', 'skills/gone/SKILL.md', '---\nname: gone\ndescription: x\n---\nC\n')
+    const v = await versions('carol', 'skills/gone/SKILL.md')
+    expect(v.items.map((x) => x.number)).toEqual([1])
+  })
+
   test('the MCP skills list carries the newest version number', () => {
     const m = versionNumbers(h.ctx.db, [SKILL, 'skills/none/SKILL.md'])
     expect(m.get(SKILL)).toBeGreaterThan(5)

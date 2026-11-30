@@ -3532,8 +3532,6 @@ export const id: Record<MessageKey, string> = {
   "skillVersions.changes": "Perubahan",
   "skillVersions.hideChanges": "Sembunyikan perubahan",
   "skillVersions.restore": "Pulihkan",
-  "skillVersions.restoreTitle": "Pulihkan ke v{n}?",
-  "skillVersions.restoreBody": "Skill kembali seperti di v{n} dan disimpan sebagai versi baru. Tidak ada yang hilang: semua versi tetap di sini.",
   "skillVersions.restored": "Dipulihkan sebagai v{n}.",
   "skillVersions.editLine": "Ubah keterangan",
   "skillVersions.lineLabel": "Yang berubah",

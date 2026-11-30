@@ -252,6 +252,8 @@ function onEvent(ctx: AppContext, e: FileEventInput): void {
   if (typeof d.movedFrom === 'string') {
     // a move keeps a skill's versions where it went (a folder or the SKILL.md / file itself)
     const from = d.movedFrom
+    // versions left at the destination (a skill deleted there before) are put aside, so the moved skill keeps its own
+    setAside(ctx.db, e.path)
     ctx.db.query('UPDATE skill_versions SET skill_path = ? || substr(skill_path, ?) WHERE skill_path = ? OR substr(skill_path, 1, ?) = ?')
       .run(e.path, from.length + 1, from, from.length + 1, `${from}/`)
     if (d.folder === true) return
@@ -259,12 +261,28 @@ function onEvent(ctx: AppContext, e: FileEventInput): void {
   if (d.folder === true || !inSkills(e.path)) return
   if (!['create', 'upload', 'update', 'delete', 'restore'].includes(e.action)) return
   // the skill's own file deleted: the skill is gone (its versions stay for a restore from the trash)
-  if (e.action === 'delete' && path.posix.basename(e.path) === 'SKILL.md') return
+  // the skill's own file deleted: the skill is gone; its versions are put aside (a new skill at that path starts at v1,
+  // and never sees them), and come back when the file is restored from the trash
+  if (e.action === 'delete' && (path.posix.basename(e.path) === 'SKILL.md' || lastOf(ctx.db, e.path))) { setAside(ctx.db, e.path); return }
+  if (e.action === 'restore' && !lastOf(ctx.db, e.path)) bringBack(ctx.db, e.path)
   const s = skillOfFile(ctx, e.path)
   if (!s) return
   const before = e.action === 'update' ? () => ({ path: e.path, bytes: textBefore(ctx, e.path) })
     : (e.action === 'create' || e.action === 'upload') && e.path !== s.path ? () => ({ path: e.path, bytes: null }) : null
   recordVersion(ctx, s, { userId: e.userId, turnId: e.turnId }, { before })
+}
+
+/** The versions of the skill at `rel` (its SKILL.md or one file, or a folder holding skills) moved out of the way:
+ * `<path>#gone-<time>`, which no skill path can be. */
+function setAside(db: Database, rel: string): void {
+  const tag = `#gone-${Date.now()}`
+  db.query('UPDATE skill_versions SET skill_path = skill_path || ? WHERE (skill_path = ? OR substr(skill_path, 1, ?) = ?) AND instr(skill_path, \'#gone-\') = 0')
+    .run(tag, rel, rel.length + 1, `${rel}/`)
+}
+/** The newest versions put aside for `rel`, back at it (a restore from the trash). */
+function bringBack(db: Database, rel: string): void {
+  const r = db.query("SELECT skill_path FROM skill_versions WHERE substr(skill_path, 1, ?) = ? ORDER BY skill_path DESC LIMIT 1").get(rel.length + 6, `${rel}#gone-`) as { skill_path: string } | null
+  if (r) db.query('UPDATE skill_versions SET skill_path = ? WHERE skill_path = ?').run(rel, r.skill_path)
 }
 
 /** Start recording skill versions for this server instance (called once from createContext). */
@@ -290,6 +308,20 @@ export function readableSkill(ctx: AppContext, p: Principal, rel: string): Skill
   const s = real ? skillAtPath(ctx, real) : null
   if (!s) return fail('not_found')
   return s
+}
+
+/** The files of a skill `p` may read now (a folder rule can hide a subfolder inside a skill). */
+export function readableInside(ctx: AppContext, p: Principal, s: SkillRef): (inside: string) => boolean {
+  const memo = new Map<string, boolean>()
+  return (inside) => {
+    const rel = s.dir ? `${s.dir}/${inside}` : s.path
+    let ok = memo.get(rel)
+    if (ok === undefined) {
+      try { authorize(ctx.files.fx, ctx.files.rules(), p, rel, 'read', { mustExist: false }); ok = true } catch (e) { if (!(e instanceof Denied || e instanceof ToolError)) throw e; ok = false }
+      memo.set(rel, ok)
+    }
+    return ok
+  }
 }
 
 /** May `p` change the skill (write on its file and folder)? */
@@ -369,7 +401,9 @@ export function versionDiff(ctx: AppContext, userId: string, rel: string, n: num
   const r = rowOf(ctx.db, s.path, n)
   if (!r) return fail('not_found')
   const prev = n > 1 ? rowOf(ctx.db, s.path, n - 1) : null
-  return { number: n, against: prev?.number ?? null, files: fileDiffs(prev ? versionTexts(ctx.db, prev) : new Map(), versionTexts(ctx.db, r), prev ? parseFiles(prev) : [], parseFiles(r)) }
+  // only the files the caller may read at their place now
+  const reads = readableInside(ctx, p, s)
+  return { number: n, against: prev?.number ?? null, files: fileDiffs(prev ? versionTexts(ctx.db, prev) : new Map(), versionTexts(ctx.db, r), prev ? parseFiles(prev) : [], parseFiles(r)).filter((f) => reads(f.path)) }
 }
 
 /** Per changed file: added, removed or changed, with a line diff when both sides are text. */
@@ -412,6 +446,16 @@ export function restoreVersion(ctx: AppContext, userId: string, rel: string, n: 
   // a file that the version had but whose text was not kept stays as it is; the skill's own file must be there
   const main = want.find((f) => f.path === 'SKILL.md' || !s.dir)
   if (!main || (!blobOf(ctx.db, main.sha256) && !now.some((x) => x.path === main.path && x.sha256 === main.sha256))) fail('conflict', st('versionGone', locale))
+  // every place it writes or empties checked first: nothing half-done for a rule on one file
+  try {
+    for (const f of want) if (!now.some((x) => x.path === f.path && x.sha256 === f.sha256) && blobOf(ctx.db, f.sha256)) authorize(ctx.files.fx, ctx.files.rules(), p, at(f.path), 'write', { createDirs: true })
+    if (s.dir) for (const f of now) if (!want.some((x) => x.path === f.path) && f.path !== 'SKILL.md') authorize(ctx.files.fx, ctx.files.rules(), p, at(f.path), 'write')
+  } catch (e) {
+    if (e instanceof Denied) fail('forbidden', st('versionNoWrite', locale))
+    if (e instanceof ToolError) fail('conflict', e.message)
+    throw e
+  }
+  let id: string | null = null
   try {
     asOneVersion(ctx.db, () => {
       for (const f of want) {
@@ -427,8 +471,10 @@ export function restoreVersion(ctx: AppContext, userId: string, rel: string, n: 
     if (e instanceof Denied) fail('forbidden', st('versionNoWrite', locale))
     if (e instanceof ToolError) fail('conflict', e.message)
     throw e
+  } finally {
+    // what was written is one version, also when a later file failed
+    id = recordVersion(ctx, s, { userId, turnId: null }, { own: true, noteSource: 'restore', restoredFrom: n })
   }
-  const id = recordVersion(ctx, s, { userId, turnId: null }, { own: true, noteSource: 'restore', restoredFrom: n })
   audit(ctx.db, { actor: userId, action: 'skills.version_restore', target: s.path, detail: { number: n } })
   return versionOut(ctx, s, id)
 }
