@@ -106,6 +106,15 @@ export async function connect(): Promise<void> {
         break
       case 'pong':
         break
+      case 'locale':
+        // the person's language changed on the team (Settings, or the team default they follow): the popup and the side
+        // panel speak it from their next look (they read it from the link's status)
+        if (live.link) {
+          live.link = { ...live.link, locale: frame.locale }
+          void saveLink(live.link)
+        }
+        void rememberLocale(frame.locale)
+        break
       case 'label':
         if (live.link) {
           live.link = { ...live.link, label: frame.label }

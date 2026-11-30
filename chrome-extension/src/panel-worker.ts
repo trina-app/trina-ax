@@ -28,7 +28,9 @@ export async function panelStatus(): Promise<PanelStatus> {
   const l = live.link ?? (await loadLink())
   // not linked (never, or after Disconnect): the language the last team told, as the Connect screen below it speaks
   if (!l) { const locale = await rememberedLocale(); return { linked: false, online: false, ...(locale ? { locale } : {}) } }
-  return { linked: true, online: live.online, origin: l.origin, team: l.team?.name, user: l.user?.name, label: l.label, ...(l.locale ? { locale: l.locale } : {}) }
+  // the person's language (the team told it at hello, and again when it changed: a `locale` frame), else the last one kept
+  const locale = l.locale ?? (await rememberedLocale())
+  return { linked: true, online: live.online, origin: l.origin, team: l.team?.name, user: l.user?.name, label: l.label, ...(locale ? { locale } : {}) }
 }
 
 /** The panel's session, one for every panel of this profile (made with the link token). `refused`: the session token the
@@ -81,6 +83,7 @@ export interface PageContext {
 }
 
 export const SELECTION_MAX = 4000
+
 
 /** The page's address as the panel sends it: scheme, host and path only. */
 export function plainAddress(raw: string): string {

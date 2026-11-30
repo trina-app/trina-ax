@@ -23,7 +23,8 @@ const TOUCH_EVERY_MS = 5 * 60_000
 export const chromeWindowOf = (linkId: string) => `${CHROME_WINDOW_PREFIX}${linkId}`
 
 /** `features`: what the extension said it can do beyond the browser tools (its auth frame) */
-interface LinkSocket { conn: RealtimeConn; userId: string; linkId: string; windowId: string; openedAt: number; touchedAt: number; closed: boolean; features: Set<string> }
+/** `locale`: the language this socket was last told (hello, then a `locale` frame when users.locale changes) */
+interface LinkSocket { conn: RealtimeConn; userId: string; linkId: string; windowId: string; openedAt: number; touchedAt: number; closed: boolean; features: Set<string>; locale?: string }
 
 /** a history search waiting for its answer: only from the socket it went to */
 interface PendingHistory { socket: LinkSocket; resolve(r: ChromeHistoryResult | null): void; asking?: () => void }
@@ -116,6 +117,18 @@ export class ChromeLinks implements WindowTransport {
   endRun(userId: string, runId: string, close: boolean, linkIds?: Iterable<string>) {
     const only = linkIds ? new Set(linkIds) : null
     for (const s of [...this.byLink.values()]) if (!s.closed && s.userId === userId && (!only || only.has(s.linkId))) this.send(s, { type: 'run.end', runId: runId.slice(0, 100), close })
+  }
+
+  /** The person's language changed since this socket was told it (their own choice in Settings, or the team default
+   * they follow): one `locale` frame, so the popup and the side panel follow the account like the web app (QA TC-9608).
+   * Checked on each ping (every 20 s): one indexed read, no hook in every place that changes users.locale. */
+  private tellLocale(s: LinkSocket) {
+    let now: string | null = null
+    try { now = (this.ctx.db.query('SELECT locale FROM users WHERE id = ?').get(s.userId) as { locale: string | null } | null)?.locale ?? null } catch { return }
+    const l = Locale.safeParse(now)
+    if (!l.success || l.data === s.locale) return
+    s.locale = l.data
+    this.send(s, { type: 'locale', locale: l.data })
   }
 
   /** The person renamed this profile in Settings: its popup shows the new name. */
@@ -215,6 +228,7 @@ export class ChromeLinks implements WindowTransport {
         try { touchLink(this.ctx.db, link.id, parsed.version ?? null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }
         const u = this.ctx.db.query('SELECT name, username, locale FROM users WHERE id = ?').get(link.user_id) as { name: string | null; username: string; locale: string | null } | null
         const locale = Locale.safeParse(u?.locale)
+        if (locale.success) s.locale = locale.data
         this.send(s, {
           type: 'hello', linkId: link.id, label: link.label, user: { name: u?.name ?? u?.username ?? '', username: u?.username ?? '' },
           team: { name: getTeamSettings(this.ctx.db).teamName }, teamHosts: teamHosts(this.ctx), pingIntervalMs: PING_INTERVAL_MS, serverTime: now(),
@@ -232,6 +246,7 @@ export class ChromeLinks implements WindowTransport {
         case 'ping': {
           if (!this.stillLinked(me)) return
           this.send(me, { type: 'pong', t: parsed.t })
+          this.tellLocale(me)
           if (now() - me.touchedAt > TOUCH_EVERY_MS) {
             me.touchedAt = now()
             try { touchLink(this.ctx.db, me.linkId, null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }

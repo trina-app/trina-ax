@@ -91,6 +91,23 @@ export function stepsGotPast(steps: Step[]): Set<string> {
   return past
 }
 
+/** Failed steps that are not the last try of their kind: a later call of the same kind came after them (of the same
+ * agent; outside the browser on the same line), whatever it came back with. Only the last try says how that step ended (QA TC-9609: a sign-in that went through
+ * on the second "Browser steps" showed "Didn't work" beside the first). Thinking and attached-file notes are no try. */
+export function stepsTriedAgain(steps: Step[]): Set<string> {
+  const subtasks = new Set(steps.filter((s) => s.tool === 'agent').map((s) => s.id))
+  const groupOf = (s: Step) => (s.parentId && subtasks.has(s.parentId) ? s.parentId : null)
+  const again = new Set<string>()
+  steps.forEach((s, i) => {
+    if (s.status !== 'error' || s.kind === 'thinking' || s.tool === 'attachment') return
+    // the same kind; outside the browser (one task on one page) also the same line: a failed save of a.md is not tried
+    // again by a save of b.md
+    const same = (x: Step) => family(x) === family(s) && (s.kind === 'browser' || x.label === s.label)
+    if (steps.slice(i + 1).some((x) => x.kind !== 'thinking' && x.tool !== 'attachment' && groupOf(x) === groupOf(s) && same(x))) again.add(s.id)
+  })
+  return again
+}
+
 /** What decides a failed step's mark: the answer still runs (`live`), the answer itself failed (`answerFailed`: status
  * 'error', an interrupted answer too), and the failed steps the AI went on past (stepsGotPast). */
 /** Where a post's 보기 goes (a room's side chat passes its own; elsewhere the room's or the thread's page). */
@@ -101,7 +118,8 @@ export const StepPostView = createContext<((p: NonNullable<Step['posted']>) => v
 export const StepMemoryOwn = createContext(true)
 export const postPath = (p: NonNullable<Step['posted']>) => (p.threadRootId ? `/rooms/${p.roomId}/t/${p.threadRootId}?m=${p.messageId}` : `/rooms/${p.roomId}?m=${p.messageId}`)
 
-export interface MarkContext { live: boolean; answerFailed: boolean; gotPast: ReadonlySet<string> }
+/** `triedAgain`: failed steps a later call of the same kind followed (stepsTriedAgain); not given: none */
+export interface MarkContext { live: boolean; answerFailed: boolean; gotPast: ReadonlySet<string>; triedAgain?: ReadonlySet<string> }
 
 /** What a step's mark shows (docs/DECISIONS.md "A failed step the AI got past is not red"). A step that ended in an
  * error is the AI's own trial and error, shown with a quiet mark and never an alarm, when the AI went on past it (a
@@ -126,14 +144,15 @@ export function stepMark(step: Step, o: MarkContext): StepMark {
   if (step.status !== 'error') return unansweredStep(step) || step.outcome?.end === 'moved_on' ? 'unanswered' : 'done'
   if (step.devEnvRun?.state === 'expired') return 'failed'
   if (step.devEnvRun?.state === 'cancelled') return 'cancelled'
-  if (o.gotPast.has(step.id) || o.live || (!o.answerFailed && lookedUp(step))) return 'retried'
+  // not the last try of its kind: the last one says how it ended (red only when that one failed)
+  if (o.gotPast.has(step.id) || o.triedAgain?.has(step.id) || o.live || (!o.answerFailed && lookedUp(step))) return 'retried'
   return 'failed'
 }
 
 /** The folded list's red "some steps failed" mark: a step whose mark is red (not one the AI got past, the limit or Stop
  * cut off). */
-export function showsFailures(steps: Step[], answerFailed: boolean, gotPast: ReadonlySet<string> = stepsGotPast(steps)): boolean {
-  const o = { live: false, answerFailed, gotPast }
+export function showsFailures(steps: Step[], answerFailed: boolean, gotPast: ReadonlySet<string> = stepsGotPast(steps), triedAgain: ReadonlySet<string> = stepsTriedAgain(steps)): boolean {
+  const o = { live: false, answerFailed, gotPast, triedAgain }
   return steps.some((s) => stepMark(s, o) === 'failed')
 }
 
@@ -292,8 +311,11 @@ function SkillUndo({ skill }: { skill: NonNullable<Step['skill']> }) {
 }
 
 /** The words beside a step's line for what it came back with (Step.outcome), or for a mark that is no success. */
-export function outcomeWords(step: Step, mark: StepMark, t: TFunction): string {
+export function outcomeWords(step: Step, mark: StepMark, t: TFunction, again = false): string {
   const end = step.outcome?.end
+  // a try another call of its kind followed (or the AI got past): no "Didn't work", the last try says how it went (its
+  // tooltip still says this one did not work). What the person did (declined, skipped) is still said
+  if (again && mark === 'retried' && (!end || end === 'failed')) return ''
   // a failure the AI went on past reads as the quiet mark says ("Didn't work"), not as a red "Failed"
   if (end && !(end === 'failed' && mark === 'retried')) return t(END_KEY[end])
   if (mark === 'retried') return t('steps.retriedShort')
@@ -366,7 +388,8 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
   const cut = running || step.tool === 'attachment' ? '' : step.paused ? t('steps.paused') : step.stopped ? t('steps.stopped') : unanswered ? words.detail ?? '' : mark === 'waiting' ? t('steps.cardWaiting') : ''
   // what came back, in words beside the line ("10 results", "Declined", "Didn't work"): never only an icon. A sub-task
   // says its mark in its own name; a web search counts its results below
-  const came = cut || running || subtask || step.sources?.length ? '' : outcomeWords(step, mark, t)
+  const again = marks.gotPast.has(step.id) || !!marks.triedAgain?.has(step.id)
+  const came = cut || running || subtask || step.sources?.length ? '' : outcomeWords(step, mark, t, again)
   // while a sub-agent works, its latest step shows under its row (like Claude Code)
   const latest = subtask && running && !open ? kids[kids.length - 1] : undefined
   // a row that opens is a button; one with nothing to open is not a control (a disabled button would also swallow the
@@ -588,7 +611,8 @@ function RunRow({ run, live, marks }: { run: Step[]; live: boolean; marks: Omit<
   const ms = run.map((s) => stepMark(s, { live, ...marks }))
   const running = ms.includes('running')
   const failed = ms.includes('failed')
-  const notDone = ms.filter((m) => m === 'failed' || m === 'retried').length
+  // a call another call of its kind followed (or the AI got past) is not counted: only the last tries say "didn't work"
+  const notDone = run.filter((s, i) => ms[i] === 'failed' || (ms[i] === 'retried' && !marks.gotPast.has(s.id) && !marks.triedAgain?.has(s.id))).length
   const first = run[0]!
   const Icon = first.tool && FILE_TOOLS.has(first.tool) ? FileSearch : ICON[first.kind] ?? Wrench
   const calls = t('steps.calls', { n: run.length })
@@ -619,7 +643,7 @@ export const DEMO_REPLAY_STEP = 'demo_replay'
 /** `failed`: the answer itself failed (Message.status 'error'; stepMark). */
 /** `gotPast`: the failed steps the AI went on past, over the whole answer (stepsGotPast) when this list is one group of
  * its steps (lib/answerFlow.ts): a retry in a later group still counts. Default: from these steps. */
-export default function Steps({ steps: all, streaming, failed = false, receipt, gotPast }: { steps: Step[]; streaming: boolean; failed?: boolean; receipt?: Message['receipt']; gotPast?: ReadonlySet<string> }) {
+export default function Steps({ steps: all, streaming, failed = false, receipt, gotPast, triedAgain }: { steps: Step[]; streaming: boolean; failed?: boolean; receipt?: Message['receipt']; gotPast?: ReadonlySet<string>; triedAgain?: ReadonlySet<string> }) {
   const t = useT()
   const locale = useLocale()
   const [open, setOpen] = useState(false)
@@ -634,7 +658,7 @@ export default function Steps({ steps: all, streaming, failed = false, receipt, 
   const receiptText = rec ? (rec.skill.by ? t('steps.receiptBy', { by: rec.skill.by, skill, n: rec.teamFiles }) : t('steps.receipt', { skill, n: rec.teamFiles })) : null
   if (!steps.length) return receiptText ? <p className="mb-3 px-1 text-label text-faint" data-testid="steps-receipt">{receiptText}</p> : null
   const { top, kids } = groupSteps(steps)
-  const marks = { answerFailed: failed, gotPast: gotPast ?? stepsGotPast(steps) }
+  const marks = { answerFailed: failed, gotPast: gotPast ?? stepsGotPast(steps), triedAgain: triedAgain ?? stepsTriedAgain(steps) }
   // pictures the steps show (shared browser screenshots, a tool's saved pictures: change_banner_text's sizes) stay
   // visible even when the list is folded, each once
   const shown = stepImages(steps)
@@ -654,7 +678,7 @@ export default function Steps({ steps: all, streaming, failed = false, receipt, 
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="touch-hit flex items-center gap-1 rounded px-1 py-0.5 text-label text-faint select-none hover:bg-hover hover:text-ink">
         {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
         {receiptText ? <span data-testid="steps-receipt">{receiptText}</span> : t('steps.summary', { n: top.length })}
-        {showsFailures(steps, failed, marks.gotPast) && <Tooltip label={t('steps.someFailed')}><CircleAlert size={13} className="text-danger" aria-label={t('steps.someFailed')} role="img" data-testid="steps-failed" /></Tooltip>}
+        {showsFailures(steps, failed, marks.gotPast, marks.triedAgain) && <Tooltip label={t('steps.someFailed')}><CircleAlert size={13} className="text-danger" aria-label={t('steps.someFailed')} role="img" data-testid="steps-failed" /></Tooltip>}
       </button>
       {open && (
         <ul className="mt-1 space-y-0.5" aria-label={t('steps.label')}>
