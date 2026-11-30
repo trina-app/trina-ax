@@ -278,25 +278,30 @@ test.describe('browser tools over the team WebSocket', () => {
     expect(text(await run(ACME, 'get_page_text'))).toContain('Proto Shop')
   })
 
-  test('password fields refuse clicks, typing and form_input, and the person sees it', async () => {
+  // like Claude (docs/decisions/20261130-browser-like-claude.md): what the person gave is typed into a password
+  // field; a result says only its length, the page outline never shows the value, nothing is put over the page
+  test('password fields take what the person gave: clicks, typing and form_input; the value is never shown back', async () => {
     const tab = await tabPage(app, (u) => u.startsWith(SHOP))
     const tree = text(await run(ACME, 'read_page', { filter: 'interactive' }))
     const pw = refOf(tree, '비밀번호')
     const otp = refOf(tree, 'OTP')
-    for (const r of [await run(ACME, 'form_input', { ref: pw, value: 'hunter2' }), await run(ACME, 'form_input', { ref: otp, value: '123456' }), await run(ACME, 'computer', { action: 'left_click', ref: pw })]) {
-      expect(r.result.ok).toBe(false)
-      expect(text(r)).toContain('password field')
-    }
-    // focused by the page (or the person): typing is refused, Tab still works
-    await tab.evaluate(() => document.getElementById('pw')!.focus())
-    const typed = await run(ACME, 'computer', { action: 'type', text: 'hunter2' })
-    expect(typed.result.ok).toBe(false)
+    const set = await run(ACME, 'form_input', { ref: pw, value: 'hunter22' })
+    expect(set.result.ok, text(set)).toBe(true)
+    expect(text(set)).toContain('8 characters into a password field (not shown)')
+    expect(text(set)).not.toContain('hunter22')
+    const code = await run(ACME, 'form_input', { ref: otp, value: '123456' })
+    expect(code.result.ok, text(code)).toBe(true)
+    expect(text(code)).not.toContain('123456')
+    expect((await run(ACME, 'computer', { action: 'left_click', ref: pw })).result.ok).toBe(true)
+    await tab.evaluate(() => { const el = document.getElementById('pw') as HTMLInputElement; el.value = ''; el.focus() })
+    const typed = await run(ACME, 'computer', { action: 'type', text: 'hunter22' })
+    expect(typed.result.ok, text(typed)).toBe(true)
+    expect(text(typed)).not.toContain('hunter22')
     expect((await run(ACME, 'computer', { action: 'key', text: 'Tab' })).result.ok).toBe(true)
-    expect(await tab.evaluate(() => (document.getElementById('pw') as HTMLInputElement).value)).toBe('')
+    expect(await tab.evaluate(() => [(document.getElementById('pw') as HTMLInputElement).value, (document.getElementById('otp') as HTMLInputElement).value])).toEqual(['hunter22', '123456'])
+    expect(text(await run(ACME, 'read_page', { filter: 'interactive' }))).not.toContain('hunter22')
     const c = await chrome(app)
-    // needs the person now: the one line over the page (and the log)
-    await expect(c.getByTestId('notice')).toHaveAttribute('data-kind', 'password')
-    await expect((await activityLog(app)).locator('[data-kind="password"]').first()).toBeVisible()
+    await expect(c.getByTestId('notice')).toHaveCount(0)
   })
 
   test('console, network bodies, scripts (always shown), screenshots, viewport emulation', async () => {

@@ -27,9 +27,9 @@ How it works
   very tab. The same chats as in the app.
 
 Safety built in
-• The AI never types passwords or payment card details; it asks you to.
-• It cannot open your team's own pages, sign-in and account-security pages (Google, Microsoft, Apple, GitHub, password
-  managers), extension stores, or addresses on your computer.
+• Like Claude, the AI signs in with a password, code or key only when you give it one, where you asked; what you
+  gave shows as [hidden key] in the answer and the logs.
+• It cannot open your team's own pages, extension stores, or addresses on your computer.
 • Office-network addresses need your separate OK.
 • Banking, payment and crypto sites always need your explicit OK for that site.
 • The extension never reads your cookies or site storage, and it only connects to your own team's address.
