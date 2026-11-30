@@ -341,7 +341,7 @@ describe('no AI entrance: look in the person\'s browser, else ask (the words for
   const url = 'https://aipm.example.com/'
   test('with the desktop app\'s own browser: sign in there, only when a sign-in page shows; read only; no key passed on', () => {
     const t = noEntrance(url, { any: true, app: true, chrome: false })
-    for (const w of ['only on aipm.example.com', 'only then; being signed in already is usual', "in this app's own browser (profile app) ask them to sign in right there", 'Never type into an email, password or code field', 'about 6 pages at most', 'never create a key, save a setting', '[hidden key]', 'call connect_service with that address, and keyPage (the page where the key is made, if you opened it) or else keyHelp', 'The page that shows the address is not the key page', 'Not found: say in one line what you looked at']) expect(t).toContain(w)
+    for (const w of ['only on aipm.example.com', 'only then; being signed in already is usual', "in this app's own browser (profile app) ask them to sign in right there", 'when they gave you their sign-in in this chat, sign in with it instead', 'about 6 pages at most', 'never create a key, save a setting', '[hidden key]', 'call connect_service with that address, and keyPage (the page where the key is made, if you opened it) or else keyHelp', 'The page that shows the address is not the key page', 'Not found: say in one line what you looked at']) expect(t).toContain(w)
     expect(t).not.toContain('own Chrome window')
   })
   test('with a linked Chrome: the person opens the site in their own Chrome and signs in', () => {

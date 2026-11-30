@@ -379,11 +379,25 @@ test.describe('TC-263: phone Settings has no duplicate entries or loops (owner, 
     expect(await page.getByTestId('dev-env-full').evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('0px')
     await fits(page)
     expect(await audit(page)).toEqual([])
-    // the old addresses open the same page
-    for (const old of ['/settings/dev-env-sites', '/settings/browser']) {
+    // the old addresses open the same page, at their part
+    for (const [old, part] of [['/settings/dev-env-sites', 'dev-env-sites'], ['/settings/browser', 'browser-settings']] as const) {
       await page.goto(old)
       await expect(page).toHaveURL(/\/settings\/allowances$/)
+      // its heading in sight (the page scrolled to it once the list above had come)
+      await expect(page.locator(`[data-testid="${part}"][data-part]`).locator('h3, [data-testid="browser-all-switch"]').first()).toBeInViewport()
     }
+  })
+
+  test('4b. /settings/browser without the Browser part (QA TC-9547): Allowed for Trina, not the Me list; plain words', async ({ page }) => {
+    // "Allow all websites" off: a phone has no Browser part, and the address still lands on the page with the sites
+    await page.goto('/settings/browser')
+    await expect(page).toHaveURL(/\/settings\/allowances$/)
+    await expect(page.getByTestId('ai-allowances')).toBeVisible()
+    await expect(page.getByTestId('allowances-part')).toHaveText(t['allowances.part'])
+    const sites = page.locator('[data-testid="dev-env-sites"][data-part]')
+    await expect(sites).toContainText(t['devEnvSites.full'])
+    // no developer words on the page a non-developer reads
+    for (const word of ['command', 'Full internet', 'IP address', 'Dev environment', 'dev server']) await expect(page.getByTestId('settings-content')).not.toContainText(word)
   })
 
   test('the schedule-review banner on a Trina-tab page is one row', async ({ page }) => {

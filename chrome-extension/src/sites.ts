@@ -1,7 +1,9 @@
 // Which sites the AI may read or act on in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md
 // "Rule, sites"). This browser holds the person's real cookies, so besides what the person allowed (the call's
-// `sites`, `office`, `anySite`), some places are off limits whatever the server says: hard blocks, each with a plain
-// sentence the AI hands to the person. Banking, payment and crypto sites are not covered by "Allow all websites": they
+// `sites`, `office`, `anySite`), a few places are off limits whatever the server says: the team's own addresses (the AI
+// must never press its own cards in the person's signed-in team page), this computer, extension stores and non-web
+// addresses, each with a plain sentence. Sign-in, account, settings and OAuth consent pages are ordinary sites, like
+// in Claude (docs/decisions/20261130-browser-like-claude.md). Banking, payment and crypto sites are not covered by "Allow all websites": they
 // need the person's own Allow for that site. Office addresses (private IPs, local names) need the office card.
 // Pure: unit-tested in tests/unit/chrome-ext-sites.test.ts.
 import { classifyIp, isIpLiteral, isLocalName, isLoopbackName } from '../../desktop/src/common/netaddr'
@@ -51,9 +53,10 @@ export function keyMatches(key: string, host: string): boolean {
 
 const anyMatch = (keys: readonly string[] | undefined, host: string) => (keys ?? []).some((k) => keyMatches(k, host))
 
-// ------------------------------------------------------------------ hard blocks
+// ------------------------------------------------------------------ account pages (history search only)
 
-/** Account-security, sign-in consent and password pages: hosts (and their subdomains when written with a leading dot). */
+/** Account-security, sign-in consent and password pages: hosts (and their subdomains when written with a leading dot).
+ * Not a block (the AI opens them as any site the person allowed): only history search leaves them out of its list. */
 const ACCOUNT_HOSTS = [
   'accounts.google.com', 'myaccount.google.com', 'passwords.google.com',
   'login.microsoftonline.com', 'login.live.com', 'account.live.com', 'account.microsoft.com', 'mysignins.microsoft.com',
@@ -82,6 +85,8 @@ const ACCOUNT_PATHS: [string, RegExp][] = [
   ['twitter.com', /^\/i\/oauth2/],
   ['x.com', /^\/i\/oauth2/],
 ]
+// ------------------------------------------------------------------ hard blocks
+
 const STORE_HOSTS = ['chromewebstore.google.com', 'microsoftedge.microsoft.com']
 const STORE_PATHS: [string, string][] = [['chrome.google.com', '/webstore']]
 
@@ -96,7 +101,6 @@ export const BLOCK = {
   team: (host: string) => `The AI may not open the team's own address (${host}) in the user's Chrome. Use the team's own tools for team data instead of the browser.`,
   loopback: (host: string) => `The AI may not open addresses on the user's computer (${host}) in Chrome. Ask the user to open it themselves.`,
   store: 'The AI may not use extension store pages. Ask the user to do that themselves.',
-  account: (host: string) => `${host} is an account-security or password page. The AI may not read or use it; ask the user to do this step themselves, then continue.`,
 } as const
 
 /** One of the team's own host names, or a subdomain of one (`name`: a bare host name, no port). */
@@ -121,8 +125,14 @@ export function hardBlock(url: URL, teamHosts: readonly string[]): string | null
   if (isLoopbackName(name)) return BLOCK.loopback(url.host)
   const path = url.pathname.toLowerCase()
   if (hostIs(bare, STORE_HOSTS) || hostIs(name, STORE_HOSTS) || pathUnder(bare, path, STORE_PATHS)) return BLOCK.store
-  if (hostIs(name, ACCOUNT_HOSTS) || hostIs(bare, ACCOUNT_HOSTS) || pathMatches(bare, path, ACCOUNT_PATHS)) return BLOCK.account(bare)
   return null
+}
+
+/** An account-security, sign-in consent or password page (left out of history search only; never blocked). */
+export function accountPage(url: URL): boolean {
+  const name = norm(url.hostname)
+  const bare = name.replace(/^www\./, '')
+  return hostIs(name, ACCOUNT_HOSTS) || hostIs(bare, ACCOUNT_HOSTS) || pathMatches(bare, url.pathname.toLowerCase(), ACCOUNT_PATHS)
 }
 
 // ------------------------------------------------------------------ sensitive and office
