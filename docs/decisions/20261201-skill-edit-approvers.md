@@ -15,6 +15,10 @@
 - **The AI:** a write or edit of an existing team or group skill's file in a non-approver's chat saves nothing; the change
   goes as their suggested edit ("Suggested in a chat with Trina"), the same change only once, and the AI tells them it
   waits for approval (chat/turn.ts askSkillWrite → skills/suggestions.ts proposeFromChat).
+- **Other AI changes:** a new file inside such a skill, a picture or a made file (make_file, edit_hwp) is refused for a
+  non-approver (a suggested edit carries text files only); the AI points them to Suggest edit.
+- **Known gap (later):** moving or renaming a group skill (Skills › 옮기기, the AI's move_skill and skill_files) still
+  follows the folder rules, so a group member who writes the folder can move it.
 - **Unchanged:** a plain save on the Files screen by someone who may write the folder (it is still recorded as a
   version); project skills (their writers change them); new skills in a group's folder.
 - **Display:** the diff's +/− sits in its own column, so a Markdown list line keeps its own "- ".

@@ -799,14 +799,20 @@ export function isEditSuggestion(db: Database, id: string): boolean {
  * the person's suggested edit (the same as Suggest edit), and the AI reads that it was sent. `change` makes the new text
  * from the text now (null: the tool's own error explains). null: not such a change (the usual skill card follows).
  */
-export function proposeFromChat(ctx: AppContext, p: Principal, rel: string, change: (now: string) => string | null, locale: Locale): { refusal: string; summary: string } | null {
+export function proposeFromChat(ctx: AppContext, p: Principal, rel: string, change: (now: string) => string | null | undefined, locale: Locale): { refusal: string; summary: string } | null {
   if (p.role === 'guest') return null
   const s = skillOfFile(ctx, rel)
   if (!s || !suggestable(s) || mayChangeSkill(ctx, p, s)) return null
+  const now = textsNow(ctx, s, p)
+  // a new skill (its SKILL.md not there yet): made as before, with its own card
+  if (!now.some((f) => f.path === mainOf(s))) return null
   const inside = s.dir ? rel.slice(s.dir.length + 1) : mainOf(s)
-  const cur = textsNow(ctx, s, p).find((f) => f.path === inside)
-  if (!cur || cur.text === null) return null
+  const cur = now.find((f) => f.path === inside)
+  // a new file in the skill, a picture, a made file: not something a suggested edit carries; nothing is saved either
+  const no = { refusal: `Nothing was saved to '${rel}': it belongs to a team skill, and only the owner, admins and the team's skill managers change team skills. This change cannot go as a suggested edit (a suggested edit changes the skill's text files only). Tell the user in plain words: they can suggest a change to the skill's text in Team skills (the skill's "…" menu, Suggest edit), or ask a skill manager.`, summary: 'skill change -> not saved (not an approver)' }
+  if (!cur || cur.text === null) return no
   const after = change(cur.text)
+  if (after === undefined) return no
   if (after === null || after === cur.text) return null
   // the same change already waits (the AI tried again): not sent twice
   const waiting = ctx.db.query("SELECT f.data FROM skill_suggestions s JOIN skill_suggestion_files f ON f.suggestion_id = s.id WHERE s.suggester_id = ? AND s.status = 'pending' AND s.source_detail = 'edit' AND s.edit_of = ? AND f.path = ?").all(p.id, s.path, inside) as { data: Uint8Array }[]

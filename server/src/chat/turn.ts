@@ -5863,10 +5863,13 @@ export class TurnExec {
     const me = this.livePrincipal()
     // a change to an existing team or group skill by someone who does not approve them (a group member who may write
     // the folder too): sent as their suggested edit, never saved (skills/suggestions.ts proposeFromChat)
-    if (tool === 'write' || tool === 'edit') {
+    {
+      // (the path as it is there, or a new file's path as typed: a new file inside an existing skill is refused too)
       let seen: string | null = null
-      try { seen = authorize(fs_.fx, fs_.rules(), me, target, 'read').rel } catch { seen = null }
+      try { seen = authorize(fs_.fx, fs_.rules(), me, target, 'read', { mustExist: false }).rel } catch { seen = null }
       const proposal = seen ? proposeFromChat(this.rt.ctx, me, seen, (now) => {
+        // a file a tool makes (make_file, edit_hwp): not carried by a suggested edit
+        if (tool !== 'write' && tool !== 'edit') return undefined
         if (tool === 'write') return typeof a.content === 'string' ? a.content : null
         if (typeof a.old_string !== 'string' || typeof a.new_string !== 'string' || !a.old_string) return null
         const n = now.split(a.old_string).length - 1

@@ -61,6 +61,12 @@ describe('a member who may write the group folder proposes', () => {
     // the same change again: not sent twice
     expect(proposeFromChat(h.ctx, h.ctx.files.principal('alice'), SKILL, (now) => now + '- Add the tax.\n', 'en')?.summary).toContain('already suggested')
     expect(proposeFromChat(h.ctx, h.ctx.files.principal('carol'), SKILL, (now) => now + 'x\n', 'en')).toBeNull()
+    // a new file inside her group's skill, or a made file: refused, nothing saved
+    expect(proposeFromChat(h.ctx, h.ctx.files.principal('alice'), 'groups/marketing/skills/quote/extra.md', () => 'x', 'en')?.summary).toContain('not an approver')
+    expect(proposeFromChat(h.ctx, h.ctx.files.principal('alice'), SKILL, () => undefined, 'en')?.summary).toContain('not an approver')
+    expect(fs.existsSync(path.join(h.team, 'groups/marketing/skills/quote/extra.md'))).toBe(false)
+    // a NEW skill in her group's folder: not this rule (its own save card follows)
+    expect(proposeFromChat(h.ctx, h.ctx.files.principal('alice'), 'groups/marketing/skills/brand-new/SKILL.md', () => text('x\n'), 'en')).toBeNull()
   })
 
   test('a plain save on the Files screen by a folder writer stays as it is, and is a version', async () => {
