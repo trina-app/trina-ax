@@ -93,6 +93,17 @@ export const DICTATION_CAPABILITY = 'dictation-v1'
  * redeems the code itself with the secret it kept, so the session lands in the WebView's own cookies. One at a time.
  * An app without it: the page shows no Google button (store builds before it). */
 export const GOOGLE_SIGNIN_CAPABILITY = 'google-signin-v1'
+/** Optional, versioned: what the person shared to the app from another app's share sheet (a photo, a file, a link, a
+ * text; docs/decisions/20261130-share-into-trina.md). The app keeps its own copies until a signed-in page takes them,
+ * and tells the page with a `mycel:mobile-share` event (to the document with the bridge's nonce) when something new came
+ * while it is open; a page that gets its bridge asks by itself. `share-take` answers what waits (files: name, type,
+ * size, never a path or a URL; `tooBig`: the names left out for their size; `text`: the shared text and links, or
+ * nothing); then `share-chunk` asks for the bytes in order (as `photo-chunk`), and `share-done` says the page has what it
+ * wants (or the person put it away), naming it by the `shareId` of the take: the app deletes its copies (a newer share
+ * stays). A navigation, a session reset or a team change does not lose it: the next document may take it again. An app without it: no share target, the page shows nothing. */
+export const SHARE_IN_CAPABILITY = 'share-in-v1'
+/** How long the app keeps a share no page took (a person who shared and then left the app). */
+export const SHARE_KEEP_MS = 30 * 60_000
 /** The auth session's return address (shared/src/api/auth.ts googlePhoneReturn on the server; a test keeps them equal).
  * Not `open`: the app's link handler (team-link.ts readAppLink) never takes it. */
 export const googleSignInReturn = (scheme: string): string => `${scheme}://google-signin`
@@ -201,6 +212,10 @@ export type MobileMessage = FileMessage | (Envelope & (
   | { type: 'photo-pick'; limit: number }
   | { type: 'photo-chunk'; seq: number; index: number; offset: number }
   | { type: 'photo-done' }
+  // share-in-v1: what was shared to the app; its bytes in order (seq over all its files, file index, byte offset); done
+  | { type: 'share-take' }
+  | { type: 'share-chunk'; seq: number; index: number; offset: number }
+  | { type: 'share-done'; shareId: string }
   // badge-v1: the app icon's number, 0 clears it
   | { type: 'badge'; count: number }
   // change-team-v1: the app's "다른 팀에 연결" screen over this team
@@ -221,15 +236,19 @@ export type MobileMessage = FileMessage | (Envelope & (
 /** googleCode/googleError: a `google-signin` answer (neither: the person closed the auth session). */
 /** files/tooBig: a `photo-pick` answer (the picked files, and the names of those left out for their size); b64: a
  * `photo-chunk` answer. */
+/** files/tooBig/text/shareId: a `share-take` answer (files of any type: validShare; shareId names it for `share-done`);
+ * b64: a `share-chunk` answer. */
 /** dictation/installed/started: the dictation-check, dictation-install and dictation-start answers; dictationMic and
  * dictationOnDevice: the Android app's check answer (DICTATION_CAPABILITY). */
-export interface MobileReply extends Envelope { type: 'mobile-result'; for: MobileMessage['type']; ok: boolean; seq?: number; error?: string; nextGeneration?: number; push?: PushToken; permission?: PushPermission; labelHash?: string; files?: PickedFile[]; tooBig?: string[]; b64?: string; dictation?: DictationState; dictationMic?: 'app'; dictationOnDevice?: boolean; installed?: DictationInstall; started?: boolean; googleCode?: string; googleError?: GoogleSignInError }
+export interface MobileReply extends Envelope { type: 'mobile-result'; for: MobileMessage['type']; ok: boolean; seq?: number; error?: string; nextGeneration?: number; push?: PushToken; permission?: PushPermission; labelHash?: string; files?: PickedFile[]; tooBig?: string[]; b64?: string; dictation?: DictationState; dictationMic?: 'app'; dictationOnDevice?: boolean; installed?: DictationInstall; started?: boolean; googleCode?: string; googleError?: GoogleSignInError; text?: string; shareId?: string }
 export const pushPermission = (v: unknown): v is PushPermission => v === 'granted' || v === 'undetermined' || v === 'denied'
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const generation = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v < 0x7fffffff
 const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(v)
 const nonce = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 const deviceId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(v)
+/** names one share (share-in-v1): `share-done` drops that share only, never a newer one the page has not seen */
+export const shareId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(v)
 const seq = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_FILE_BYTES
 export function sameTeam(origin: string, url: string): boolean {
   try { const u = new URL(url); return u.protocol === 'https:' && !u.username && !u.password && u.origin === origin } catch { return false }
@@ -272,11 +291,12 @@ export function parseMessage(raw: string): MobileMessage | null {
     case 'share-text': if (typeof m.text !== 'string' || !m.text.trim() || m.text.length > MAX_SHARE_TEXT) return null; break
     case 'nav': if (typeof m.canGoBack !== 'boolean' || (m.home !== undefined && typeof m.home !== 'boolean')) return null; break
     case 'photo-pick': if (typeof m.limit !== 'number' || !Number.isSafeInteger(m.limit) || m.limit < 1 || m.limit > MAX_PICK_FILES) return null; break
-    case 'photo-chunk':
+    case 'photo-chunk': case 'share-chunk':
       if (!seq(m.seq) || typeof m.index !== 'number' || !Number.isSafeInteger(m.index) || m.index < 0 || m.index >= MAX_PICK_FILES
         || typeof m.offset !== 'number' || !Number.isSafeInteger(m.offset) || m.offset < 0 || m.offset >= MAX_FILE_BYTES || m.offset % PICK_CHUNK_BYTES !== 0) return null
       break
-    case 'photo-done': break
+    case 'photo-done': case 'share-take': break
+    case 'share-done': if (!shareId(m.shareId)) return null; break
     case 'dictation-check': case 'dictation-install': case 'dictation-start':
       if (!dictationLanguage(m.language) || (m.type === 'dictation-check' && m.appMic !== undefined && typeof m.appMic !== 'boolean')) return null
       break
@@ -303,6 +323,21 @@ export function validPicks(files: unknown, tooBig: unknown, limit: number): file
   let total = 0
   for (const f of files) {
     if (!object(f) || typeof f.name !== 'string' || !f.name || f.name !== safeFileName(f.name) || !pickedMime(f.mime)
+      || typeof f.size !== 'number' || !Number.isSafeInteger(f.size) || f.size < 1 || f.size > MAX_FILE_BYTES) return false
+    total += f.size
+  }
+  return total <= MAX_PICK_BYTES && tooBig.every(n => typeof n === 'string' && !!n && n === safeFileName(n))
+}
+/** A shared file's type: any `type/subtype` (a PDF, a spreadsheet, a picture, a video). The page uploads it as a file. */
+export const sharedMime = (v: unknown): v is string => typeof v === 'string' && v.length <= 120 && /^[\w.+-]+\/[\w.+-]+$/.test(v)
+/** A `share-take` answer: at most MAX_PICK_FILES files, each a safe name, a type and 1 byte to MAX_FILE_BYTES, together
+ * at most MAX_PICK_BYTES; the names left out for their size; the text (at most MAX_SHARE_TEXT). Checked on both sides. */
+export function validShare(files: unknown, tooBig: unknown, text: unknown): files is PickedFile[] {
+  if (!Array.isArray(files) || files.length > MAX_PICK_FILES || !Array.isArray(tooBig) || tooBig.length > MAX_PICK_FILES) return false
+  if (text !== undefined && (typeof text !== 'string' || !text.trim() || text.length > MAX_SHARE_TEXT)) return false
+  let total = 0
+  for (const f of files) {
+    if (!object(f) || typeof f.name !== 'string' || !f.name || f.name !== safeFileName(f.name) || !sharedMime(f.mime)
       || typeof f.size !== 'number' || !Number.isSafeInteger(f.size) || f.size < 1 || f.size > MAX_FILE_BYTES) return false
     total += f.size
   }

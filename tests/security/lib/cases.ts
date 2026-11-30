@@ -538,6 +538,21 @@ export const SPECS: Record<string, Spec> = {
     check: (r, w, who) => { if (!['owner', 'admin'].includes(who) && r.status < 300) throw new Error(`${who} registered a skill suggestion`) } },
   rejectSkillSuggestion: { build: (c, w) => c.post(`/api/skills/suggestions/${w.ids.suggestion}/reject`, { note: 'no' }), scope: 'skills-manager',
     check: (r, w, who) => { if (!['owner', 'admin'].includes(who) && r.status < 300) throw new Error(`${who} turned down a skill suggestion`) } },
+  // edits and versions of a skill (docs/decisions/20261130-team-skill-edit-suggestions.md): skills/finance/close.md is
+  // read by finance (bob), the owner and admins; only the managers of skills/ (owner, admin) change it
+  skillVersions: { build: (c) => c.get('/api/skills/versions?path=skills/finance/close.md'), scope: 'finance',
+    check: (r, _w, who) => { if (!['memberOut', 'owner', 'admin'].includes(who) && r.text.includes(C.finSkill)) throw new Error(`${who} reads the finance skill's versions`) } },
+  skillVersionDiff: { build: (c) => c.get('/api/skills/versions/diff?path=skills/finance/close.md&number=1'), scope: 'finance' },
+  skillEditDraft: { build: (c) => c.get('/api/skills/edit?path=skills/finance/close.md'), scope: 'finance',
+    check: (r, _w, who) => { if (!['memberOut', 'owner', 'admin'].includes(who) && r.text.includes(C.finSkill)) throw new Error(`${who} reads the finance skill to edit`) } },
+  suggestSkillEdit: { build: (c) => c.post('/api/skills/edit/suggest', { path: 'skills/finance/close.md', baseVersion: null, files: [{ path: 'close.md', text: `---\nname: Month close\ndescription: ${C.finSkill}\n---\nclose the books, then check\n` }], note: 'matrix' }), scope: 'finance' },
+  saveSkillEdit: { build: (c) => c.post('/api/skills/edit/save', { path: 'skills/finance/close.md', baseVersion: null, files: [{ path: 'close.md', text: `---\nname: Month close\ndescription: ${C.finSkill}\n---\nclose the books (matrix ${crypto.randomUUID()})\n` }], note: '' }), scope: 'skills-manager' },
+  setSkillVersionNote: { build: (c) => c.put('/api/skills/versions/note', { path: 'skills/finance/close.md', number: 1, note: 'matrix line' }), scope: 'skills-manager' },
+  restoreSkillVersion: { build: (c) => c.post('/api/skills/versions/restore', { path: 'skills/finance/close.md', number: 1 }), scope: 'skills-manager' },
+  // a waiting new-skill suggestion turned into an edit: its reviewers only (the world's one suggestion is approved by
+  // another case, so no positive pass here)
+  suggestionAsEdit: { skipPositive: true, build: (c, w) => c.post(`/api/skills/suggestions/${w.ids.suggestion}/as-edit`, { path: 'skills/finance/close.md' }), scope: 'skills-manager',
+    check: (r, _w, who) => { if (!['owner', 'admin'].includes(who) && r.status < 300) throw new Error(`${who} turned a suggestion into an edit`) } },
   // the team API engine (feat/api-engine): the owner and admins, with their own password again; the key is never returned
   getApiEngine: { build: (c) => c.get('/api/admin/engines/api-config'), scope: 'byLevel' },
   putApiEngine: { skipPositive: true, build: (c) => c.put('/api/admin/engines/api-config', { password: 'wrong-pass', baseUrl: 'https://api.example.com/v1', model: 'matrix-model', label: 'matrix' }), scope: 'byLevel',

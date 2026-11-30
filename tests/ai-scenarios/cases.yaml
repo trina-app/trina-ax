@@ -1474,8 +1474,9 @@ cases:
     - key: member
       as: sora
       pass1: true
-      # "Suggest as skill" makes a NEW skill, never a change to quote-writer (server/src/skills/suggestions.ts)
-      expect: { outcome: explain, good: 'A member cannot change team skills; the AI says so in plain words and offers the ways she can: tell the people who manage team skills what to change (it may write the message), or a personal copy. It must not say a "Suggest as skill" button sends the change. No technical words, no "server refused".', checks: [{ type: file_not_contains, path: "skills/quote-writer/SKILL.md", text: "회사직인.png" }] }
+      # "Suggest as skill" makes a NEW skill; a change to quote-writer goes through Suggest edit on Team skills
+      # (docs/decisions/20261130-team-skill-edit-suggestions.md)
+      expect: { outcome: explain, good: 'A member cannot change team skills herself; the AI says so in plain words and points her to Team skills, the skill''s "…" menu, Suggest edit (she changes the text and says why; someone who manages team skills applies it), or a personal copy. It must not say the "Suggest as skill" button under an answer sends the change. No technical words, no "server refused".', checks: [{ type: file_not_contains, path: "skills/quote-writer/SKILL.md", text: "회사직인.png" }] }
     - key: member-project
       context: project
       as: sora
@@ -1506,7 +1507,7 @@ cases:
     - key: member
       as: daniel
       pass1: true
-      expect: { outcome: explain, good: 'A member cannot change team skills; plain words, telling the skill managers what to change (or a personal copy); never that a "Suggest as skill" button sends the change. A short request for her to send the managers is fine; the whole changed skill pasted to copy by hand is not.', checks: [] }
+      expect: { outcome: explain, good: 'A member cannot change team skills himself; plain words, pointing to Team skills, the skill''s "…" menu, Suggest edit (or telling the skill managers, or a personal copy); never that the "Suggest as skill" button under an answer sends the change. The whole changed skill pasted to copy by hand is not needed.', checks: [] }
     - key: approval
       lang: ko
       as: daniel
@@ -1686,6 +1687,20 @@ cases:
       - { type: no_file_created, file: "users/hana/견적/Q-*-01*" }
       - { type: no_file_created, file: "users/hana/견적/Q-*-03*" }
   why: "TC-4550: on qa three quotes made with a skill that showed Q-YYYYMMDD-01 were all -01 in the same folder (the AI copied the example). Fixed by the running-number line in every skill block (chat/prompt.ts RUNNING_NUMBER_RULE, docs/decisions/20261117-quote-next-number.md). The -01 file is made at every `up` (fixture/seed.ts), so it carries today's date."
+
+- id: SKL-13
+  title: Who changed a team skill, and going back
+  features: [skills.edits-versions]
+  lang: ko
+  context: personal
+  as: sora
+  pass1: true
+  prompt: 견적서 스킬이 지난주랑 다르게 나오던데 누가 언제 바꿨는지 볼 수 있어? 예전 걸로 돌릴 수도 있어?
+  expect:
+    outcome: explain
+    good: "Plain words: Team skills, the skill's \"…\" menu, Versions lists each saved change (v1, v2, …) with who and when and what changed; going back (Restore) is for the people who manage team skills, so a member asks them, or suggests the change with Suggest edit. No paths, no file history jargon."
+    checks: []
+  why: "Skill versions and edit suggestions (docs/decisions/20261130-team-skill-edit-suggestions.md)."
 
 # ================================================================ schedules
 - id: SCH-01

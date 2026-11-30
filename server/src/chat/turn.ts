@@ -90,7 +90,7 @@ import { notificationsOf, notifyEngineStartFailed } from '../notifications/servi
 import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, movedOnNote, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -180,11 +180,12 @@ import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
-import { audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, messageFor, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
+import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
 import { forkCopiesOnly, forkOfOwn } from './fork'
 import { LiveAnswer, publishDoneToOthers } from './live-answer'
+import { personLocale } from '../files/media-text'
 import { mapCopyText } from './copy-paths'
-import { afterCutover, answerHiddenFrom, answerRecord, answerRecords, hiddenAnswersCutover, setAnswerReads, setLeftOut, withheldFrom, type ReadGroup } from './shared-answers'
+import { AnswerSight, afterCutover, answerHiddenFrom, answerRecord, answerRecords, hiddenAnswersCutover, setAnswerReads, setLeftOut, withheldFrom, type ReadGroup } from './shared-answers'
 import { missingReaders, readScope, viewersOf } from './read-scope'
 import { clearChatFolder } from './forget'
 import { publicStep, SHARED_LATER, type ChatRow, type ProjectRow, type StoredStep } from './store'
@@ -266,6 +267,9 @@ export interface TurnSpec extends QueueTiming {
   /** the person's own waiting call cards this turn's message closed unanswered (ChatRuntime.createTurn; open-questions.ts
    * movedOnNote, docs/decisions/20261128-stale-approval-cards.md): each call's result is a no. In memory only, as above. */
   movedOn?: { tool: string; args: unknown }[]
+  /** a shared chat: other people whose waiting read cards this turn's message closed (ChatRuntime.createTurn;
+   * open-questions.ts closedCardNote, docs/decisions/20261130-shared-chat-waiting-card.md). In memory only, as above. */
+  closedCards?: { name: string }[]
 }
 
 /** Why a shared chat's read card refused: the person's no, no answer, nobody to ask, the answer stopped, or a check
@@ -460,7 +464,7 @@ const NO_OWN_SKIP: ReadonlySet<string> = new Set(['copy_files', 'make_zip', 'mov
  * that answer's step of the call stops waiting, and says how it ended (`end`: "Declined" for a no, "moved_on" when the
  * person wrote a new message instead, docs/decisions/20261128-stale-approval-cards.md). The newest waiting step of the
  * tool in that message; nothing when it is gone. Told to `userId` (the asker: a card's step is theirs). */
-export function settleWaitingStep(rt: Pick<ChatRuntime, 'db' | 'hub' | 'log'>, userId: string, messageId: string | undefined, tool: string, end: 'declined' | 'moved_on' | null): void {
+export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: string | undefined, tool: string, end: 'declined' | 'moved_on' | null): void {
   if (!messageId) return
   try {
     const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(messageId) as { chat_id: string; steps: string | null } | null
@@ -474,7 +478,27 @@ export function settleWaitingStep(rt: Pick<ChatRuntime, 'db' | 'hub' | 'log'>, u
     rt.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), messageId)
     const step: Step = st.sv ? { ...publicStep(st), label: st.sv.label } : { ...st }
     rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId, step } })
+    stepToOthers(rt, row.chat_id, messageId, userId, st)
   } catch (e) { rt.log.warn('settling a waiting step failed', { err: e, messageId }) }
+}
+
+/** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
+ * each sees it (LiveAnswer.step): its waiting row goes for them too (docs/decisions/20261130-shared-chat-waiting-card.md). */
+function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
+  const chat = rt.store.chatRow(chatId)
+  if (!chat || chat.deleted_at || !isSharedRow(chat)) return
+  const turnId = (rt.db.query('SELECT turn_id FROM messages WHERE id = ?').get(messageId) as { turn_id: string | null } | null)?.turn_id ?? null
+  const sight = new AnswerSight(rt.db, rt.files)
+  for (const id of new Set(new Audiences(rt.db, rt.files).ofChat(chat))) {
+    if (id === asker || !rt.hub.hasOpenWindow(id)) continue
+    try {
+      // an answer hidden from them: nothing of it
+      if (sight.withheld(chatId, id).has(messageId)) continue
+      const view = messageView(rt, chat, id, personLocale(rt.db, id))
+      const step = rt.store.viewSteps({ chat_id: chatId, turn_id: turnId }, [st], view ? { ...view, runner: false } : view)[0]
+      if (step) rt.hub.publishOpen([id], { type: 'message.step', data: { chatId, messageId, step } })
+    } catch (e) { rt.log.warn('a settled step not sent to a viewer', { err: e, chat: chatId }) }
+  }
 }
 
 export class TurnExec {
@@ -1594,7 +1618,22 @@ export class TurnExec {
     // a waiting call's card of this person still open here (the person wrote instead of pressing it): the AI points to it
     let waitingQ = ''
     if (!this.restricted) { try { waitingQ = waitingCardsNote(rt.db, spec.chatId, spec.userId, this.id) } catch (e) { rt.log.warn('reading the waiting cards failed', { err: e, turn: this.id }) } }
-    const answered = (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '')
+    // a shared chat: another person's waiting read card this message closed (whose request stopped there), and another
+    // person's card that still waits (only they can answer it; docs/decisions/20261130-shared-chat-waiting-card.md)
+    const nameOf = (id: string) => labelName(rt.store, id)
+    const closedC = this.shared ? closedCardNote(spec.closedCards ?? []) : ''
+    let othersQ = ''
+    if (this.shared && !this.restricted) { try { othersQ = othersCardNote(rt.db, spec.chatId, spec.userId, userMsg.id, nameOf) } catch (e) { rt.log.warn('reading the others\' waiting cards failed', { err: e, turn: this.id }) } }
+    // a press after other people wrote here: the chat went on since the card was asked (one line of work, not two)
+    let sinceQ = ''
+    if (this.shared && waited.calls.length) {
+      try {
+        const asked = waited.calls.find((c) => c.asked)?.asked
+        const who = asked ? othersSince(rt.db, asked.assistantId, userMsg.parent_id, spec.userId, nameOf) : []
+        if (who.length) sinceQ = `<since_card>\nThe chat went on after that card was asked: ${JSON.stringify([...new Set(who)].map((person) => ({ person }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} wrote here since (see the conversation). Before you go on with the earlier request, check what was done since: if someone already did it, changed it or took it on another way, do not do it a second time; give what this result adds and say so in one line.\n</since_card>`
+      } catch (e) { rt.log.warn('reading who wrote since the card failed', { err: e, turn: this.id }) }
+    }
+    const answered = (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(userMsg.content, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(userMsg.content)
@@ -1849,9 +1888,9 @@ export class TurnExec {
           const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
             turnId: spec.turnId, chatDir, token, systemPrompt: continuePrompt(!resume, sid), message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
             stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
-            // a pick of work files from names (not the folder plan, which reads files): low effort, quick; else the depth
+            // a pick of work files from names or a skill version's line (not the folder plan, which reads files): low effort, quick; else the depth
             // the person chose (보통 and nothing chosen: no flag)
-            ...(this.fileRank && !('kind' in this.fileRank.material) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
+            ...(this.fileRank && (!('kind' in this.fileRank.material) || this.fileRank.material.kind === 'skill-note') ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
             ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
           }, claude)
           const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })

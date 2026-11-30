@@ -3,7 +3,7 @@
 // password, shown with its host. room_messages.body holds the card's plain text with Markdown marks escaped, so the
 // readers that render a person's message as Markdown (the web app, older phone apps, export) show it as text and
 // nothing in it can mention, link or format.
-import { ROOM_APP_LABEL_MAX, ROOM_APP_LABELS_MAX, ROOM_APP_LINE_MAX, ROOM_APP_PRIORITIES, ROOM_APP_TEXT_MAX, ROOM_APP_TITLE_MAX, type RoomAppCard, type RoomAppPriority } from '@mycel/shared/api'
+import { ROOM_APP_LABEL_MAX, ROOM_APP_LABELS_MAX, ROOM_APP_LINE_MAX, ROOM_APP_MORE_MAX, ROOM_APP_PRIORITIES, ROOM_APP_TEXT_MAX, ROOM_APP_TITLE_MAX, type RoomAppCard, type RoomAppPriority } from '@mycel/shared/api'
 
 /** One line of text from outside: no control or format characters (bidi overrides, zero-width), spaces made single,
  * at most `max` characters (then "…"). */
@@ -69,8 +69,9 @@ export function labelsOf(v: unknown): string[] | undefined {
 }
 
 /** A card with every field cleaned and bounded. */
-export function cleanCard(c: { kind?: string; title: string; details?: string[]; status?: string; link?: unknown; unverified?: boolean; priority?: unknown; labels?: unknown }): RoomAppCard {
+export function cleanCard(c: { kind?: string; title: string; details?: string[]; status?: string; link?: unknown; unverified?: boolean; priority?: unknown; labels?: unknown; more?: unknown }): RoomAppCard {
   const kind = line(c.kind ?? '')
+  const more = lines(c.more, ROOM_APP_MORE_MAX)
   const status = line(c.status ?? '')
   const link = safeLink(c.link)
   const priority = priorityOf(c.priority)
@@ -84,7 +85,40 @@ export function cleanCard(c: { kind?: string; title: string; details?: string[];
     ...(c.unverified ? { unverified: true as const } : {}),
     ...(priority ? { priority } : {}),
     ...(labels ? { labels } : {}),
+    ...(more ? { more } : {}),
   }
+}
+
+/** Does a card line show this line of the full text? The same, or its start cut with "…" (a cut line, a reply's last
+ * line). */
+function shows(shown: string, full: string): boolean {
+  if (shown === full) return true
+  const head = shown.replace(/\s?…$/, '')
+  return head !== shown && head.length > 0 && full.startsWith(head)
+}
+
+/** The card's lines in full (docs/decisions/20261130-app-card-show-all.md), or none when the card shows them all
+ * already. `extra`: the event's full text (an Other app's whole text, a Notion page's properties, an email, a
+ * comment), cleaned. Its line that only repeats the card's kind or title is left out; a card line it does not hold (a
+ * ticket's requester, an order's customer, a reply's status) keeps its place: before the full text when it comes before
+ * the first line the text holds, else after it. A parser's own `card.more` instead of all that, when it says more.
+ * Line breaks kept, at most ROOM_APP_MORE_MAX. */
+export function moreOf(card: Pick<RoomAppCard, 'kind' | 'title' | 'details' | 'more'>, extra?: string): string | undefined {
+  // a parser's own list (a form's answers past the first): kept when it says more than the card shows
+  if (card.more) return card.more.split('\n').some((x) => x.trim() && !card.details.includes(x.trim())) ? card.more : undefined
+  let full = (extra ?? '').split('\n').map((x) => x.trim())
+  for (const head of [card.kind, card.title]) {
+    const i = head ? full.indexOf(head) : -1
+    if (i >= 0) full = [...full.slice(0, i), ...full.slice(i + 1)]
+  }
+  const said = full.filter(Boolean)
+  // nothing past what the card says already, word for word
+  if (!said.some((x) => !card.details.includes(x))) return undefined
+  const held = card.details.map((d) => said.some((x) => shows(d, x)))
+  const first = held.indexOf(true)
+  const before = card.details.filter((_, i) => !held[i] && (first < 0 || i < first))
+  const after = card.details.filter((_, i) => !held[i] && first >= 0 && i > first)
+  return lines([...before, ...full, ...after].join('\n'), ROOM_APP_MORE_MAX) || undefined
 }
 
 /** The card as one plain text (the app's name first): what search, push, export and the AI read. `extra`: more of it
@@ -95,13 +129,14 @@ export function plainText(app: string, card: RoomAppCard, extra?: string): strin
 }
 function textPart(app: string, card: RoomAppCard, extra?: string): string {
   const head = [card.kind, card.title].filter(Boolean).join(' · ')
-  // a detail line that `extra` holds in full (a reply's first lines of a comment) is not said twice
-  const inExtra = new Set((extra ?? '').split('\n').map((x) => x.trim()).filter(Boolean))
-  const details = card.details.filter((d) => !inExtra.has(d.replace(/ …$/, '')))
+  // a detail line that `extra` holds in full (a reply's first lines of a comment, a cut line) is not said twice; with no
+  // `extra` (a root card rewritten when its status changes), the card's lines in full
+  const inExtra = (extra ?? '').split('\n').map((x) => x.trim()).filter(Boolean)
+  const details = extra ? card.details.filter((d) => !inExtra.some((x) => shows(d, x))) : card.more ? [card.more] : card.details
   const parts = [`${app}: ${head}`, ...details, ...(extra ? [extra] : []), ...(card.status ? [card.status] : [])]
   const text = parts.join('\n')
   const chars = [...text]
-  return chars.length > ROOM_APP_TEXT_MAX + 600 ? chars.slice(0, ROOM_APP_TEXT_MAX + 599).join('') + '…' : text
+  return chars.length > ROOM_APP_MORE_MAX ? chars.slice(0, ROOM_APP_MORE_MAX - 1).join('') + '…' : text
 }
 
 /** The stored body: the plain text with Markdown marks escaped and its addresses unlinked; the card's one checked https
@@ -118,7 +153,7 @@ export function parseCard(s: string | null): RoomAppCard | null {
   try {
     const v = JSON.parse(s) as Partial<RoomAppCard> & { app?: unknown }
     if (typeof v?.title !== 'string') return null
-    return cleanCard({ kind: v.kind, title: v.title, details: Array.isArray(v.details) ? v.details.filter((d): d is string => typeof d === 'string') : [], status: v.status, link: v.link?.url, unverified: !!v.unverified, priority: v.priority, labels: v.labels })
+    return cleanCard({ kind: v.kind, title: v.title, details: Array.isArray(v.details) ? v.details.filter((d): d is string => typeof d === 'string') : [], status: v.status, link: v.link?.url, unverified: !!v.unverified, priority: v.priority, labels: v.labels, more: v.more })
   } catch { return null }
 }
 
