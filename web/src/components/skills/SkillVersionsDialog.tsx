@@ -44,7 +44,7 @@ export function SkillVersionsDialog({ path, name, onClose }: { path: string; nam
     setBusy(true)
     try {
       const r = await api.call(API.restoreSkillVersion, { body: { path, number: v.number } })
-      toast({ level: 'success', text: t('skillVersions.restored', { n: r.number }) })
+      toast({ level: 'success', text: t('skillVersions.restored', { from: v.number, n: r.number }) })
       skillsChanged.emit()
       setOpen(null)
       await load()
@@ -80,7 +80,8 @@ export function SkillVersionsDialog({ path, name, onClose }: { path: string; nam
             return (
               <li key={v.id} className="py-3" data-testid="skill-version" data-number={v.number} data-source={v.noteSource}>
                 <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-                  <span className="min-w-0 flex-1">
+                  {/* a phone: the buttons go under the line, so the line keeps the width (QA TC-9545) */}
+                  <span className="min-w-0 flex-1 max-md:basis-full">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-label text-muted tabular-nums">v{v.number}</span>
                       <span className="min-w-0 text-sm font-medium break-words text-ink" data-testid="skill-version-line">{versionLine(v, t)}</span>

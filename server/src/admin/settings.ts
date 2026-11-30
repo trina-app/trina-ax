@@ -4,6 +4,7 @@ import type { Database } from 'bun:sqlite'
 import { cleanRecommended, GUEST_FILE_DEFAULT, DEFAULT_ANSWER_STEP_LIMIT, DEFAULT_LOCALE, DEFAULT_SPEECH_MODEL, Locale, TeamSettings, type EngineId, type TeamSettings as TeamSettingsT, DEFAULT_DECK_TIER } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 import { defaultTimeZone, isValidTimeZone } from '../system/time-zone'
+import { auditLocaleChange } from './audit'
 
 export const DEFAULT_SETTINGS: TeamSettingsT = {
   teamName: PRODUCT.displayName,
@@ -127,7 +128,8 @@ export function getTeamSettings(db: Database): TeamSettingsT {
   return out as TeamSettingsT
 }
 
-export function updateTeamSettings(db: Database, patch: Partial<TeamSettingsT>): TeamSettingsT {
+/** `actor`: who changed the settings (the audit of followers' languages a new default moves); null = the server. */
+export function updateTeamSettings(db: Database, patch: Partial<TeamSettingsT>, actor: string | null = null): TeamSettingsT {
   tzCache.delete(db)
   // "Turn video sound into text" was chosen for one speech provider: another provider starts from its own default again
   // (the admin agreed to sound going to this server, not to OpenRouter)
@@ -139,7 +141,7 @@ export function updateTeamSettings(db: Database, patch: Partial<TeamSettingsT>):
   if (patch.googleSignInDomains) patch = { ...patch, googleSignInDomains: [...new Set(patch.googleSignInDomains)] }
   db.transaction(() => {
     for (const [k, v] of Object.entries(patch)) if (v !== undefined && (FIELDS as string[]).includes(k)) setSetting(db, k, v)
-    if (patch.defaultLocale !== undefined) syncFollowingLocales(db)
+    if (patch.defaultLocale !== undefined) syncFollowingLocales(db, actor)
   })()
   return getTeamSettings(db)
 }
@@ -193,8 +195,15 @@ export function teamDefaultLocale(db: Database): Locale {
  * about the flag. Runs when the default changes and at server start (a restored DB or an older build may have left
  * it behind). Rows of people with their own choice are never touched.
  */
-export function syncFollowingLocales(db: Database): void {
-  db.query('UPDATE users SET locale = ? WHERE locale_follows_team = 1 AND locale <> ?').run(teamDefaultLocale(db), teamDefaultLocale(db))
+export function syncFollowingLocales(db: Database, actor: string | null = null): void {
+  const to = teamDefaultLocale(db)
+  db.transaction(() => {
+    const moved = db.query('SELECT id, locale FROM users WHERE locale_follows_team = 1 AND locale <> ?').all(to) as { id: string; locale: Locale }[]
+    db.query('UPDATE users SET locale = ? WHERE locale_follows_team = 1 AND locale <> ?').run(to, to)
+    // each follower's language moved with the team: audited per person, source 'system' (actor = whoever changed the
+    // team default, none at start-up)
+    for (const r of moved) auditLocaleChange(db, r.id, { locale: r.locale, follows: true }, { locale: to, follows: true }, { actor, source: 'system' })
+  })()
 }
 
 /** Which engines the admin turned on (default: both). */

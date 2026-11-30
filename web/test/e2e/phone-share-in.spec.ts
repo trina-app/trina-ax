@@ -66,10 +66,13 @@ test('Ask Trina: the shared photo and file land in the new-chat box with the tex
   await expect(sheet).toBeVisible()
   await expect(sheet.getByTestId('share-in-what').getByRole('img')).toHaveCount(1)
   await expect(sheet.getByTestId('share-in-what')).toContainText('Quote.pdf')
-  // the conversations under "Ask", recent first; the shared text waits in the message field
+  // the conversations under "Ask", recent first; until one is picked no message field and no Send (QA TC-9546): the
+  // shared text shows with what came, and the search does not take the focus (no keyboard over the list)
   await expect(sheet.getByTestId('share-in-room')).toHaveCount(2)
-  await expect(sheet.getByTestId('share-in-note')).toHaveValue('https://example.com/offer')
-  await expect(sheet.getByTestId('share-in-send')).toBeDisabled()
+  await expect(sheet.getByTestId('share-in-text')).toHaveText('https://example.com/offer')
+  await expect(sheet.getByTestId('share-in-note')).toHaveCount(0)
+  await expect(sheet.getByTestId('share-in-send')).toHaveCount(0)
+  await expect(sheet.getByTestId('share-in-search')).not.toBeFocused()
   await sheet.getByTestId('share-in-ask').click()
   await expect(sheet).toHaveCount(0)
   const chips = page.getByTestId('attachment-chip')
@@ -113,6 +116,9 @@ test('to a conversation: Send uploads the file as the room file and posts the me
   await sheet.getByTestId('share-in-search').fill('')
   await sheet.locator(`[data-room-id="${DESIGN}"]`).click()
   await expect(sheet.locator(`[data-room-id="${DESIGN}"]`)).toHaveAttribute('aria-selected', 'true')
+  // picked: the message field with the shared text, and Send; the text is no longer twice on the sheet
+  await expect(sheet.getByTestId('share-in-note')).toHaveValue('이거 보세요')
+  await expect(sheet.getByTestId('share-in-text')).toHaveCount(0)
   await sheet.getByTestId('share-in-send').click()
   await expect(sheet).toHaveCount(0)
   const toast = page.getByTestId('toast').filter({ hasText: translate('ko', 'shareRoom.sentFiles', { room: '디자인 리뷰', n: 1 }) })

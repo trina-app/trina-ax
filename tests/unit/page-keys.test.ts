@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { findPageKeys, keyish, revealsKey, scanPageText } from '@mycel/shared/page-keys'
 import type { BrowserResult } from '@mycel/shared/api'
-import { guardedBrowserCall, keyScreenNote, maskBrowserResult, pageCheckOf, scanBrowserText, type BrowserCall } from '../../server/src/chat/browser-keys'
+import { guardedBrowserCall, guardSummary, keyScreenNote, maskBrowserResult, scanBrowserText, tabsOf, type BrowserCall } from '../../server/src/chat/browser-keys'
 import { redactorOf, WITHHOLDING } from '../../server/src/integrations/connections/redact'
 import { HIDDEN } from '../../server/src/integrations/connections/hide'
 import { CONNECT_RULE } from '../../server/src/chat/prompt'
@@ -292,13 +292,13 @@ describe('public pages are no key screen (the 2026-11-29 benchmark regression se
     expect(scanPageText(page, HIDDEN).keyScreen).toBe(true)
   })
 
-  test('a screenshot of the saved public pages goes through the guard (checked first, not refused)', async () => {
+  test('a screenshot of the saved public pages goes through the guard untouched (no read before it)', async () => {
     for (const name of ['cookpad-search', 'stubhub-home']) {
       const calls: string[] = []
       const call: BrowserCall = async (tool) => { calls.push(tool); return tool === 'read_page' ? { callId: 'c', ok: true, content: [{ type: 'text', text: outlineOf(name) }] } : { callId: 'c', ok: true, content: [{ type: 'image', mime: 'image/jpeg', data: 'AAAA' }] } }
       const g = await guardedBrowserCall('computer', { action: 'screenshot' }, call, 'en')
-      expect({ name, refused: g.refused, keyScreen: !g.refused && g.keyScreen, images: !g.refused ? g.result.content.filter((c) => c.type === 'image').length : 0 }).toEqual({ name, refused: false, keyScreen: false, images: 1 })
-      expect(calls).toEqual(['read_page', 'computer'])
+      expect({ name, keyScreen: g.keyScreen, images: g.result.content.filter((c) => c.type === 'image').length }).toEqual({ name, keyScreen: false, images: 1 })
+      expect(calls).toEqual(['computer'])
     }
   })
 })
@@ -318,85 +318,51 @@ describe('the server guard around one browser call', () => {
     return { call, calls }
   }
 
-  test('which calls are checked against the page', () => {
-    expect(pageCheckOf('computer', { action: 'screenshot', tabId: 't2' })).toEqual({ tabs: ['t2'], after: false, script: false })
-    expect(pageCheckOf('computer', { action: 'left_click', ref: 'ref_1' })).toBeNull()
-    expect(pageCheckOf('javascript_tool', { action: 'javascript_exec', text: '1' })).toEqual({ tabs: [undefined], after: true, script: true })
-    expect(pageCheckOf('browser_batch', { actions: [{ name: 'computer', input: { action: 'left_click', ref: 'ref_1' } }, { name: 'computer', input: { action: 'zoom', region: [0, 0, 9, 9], tabId: 3 } }] })).toEqual({ tabs: [undefined, '3'], after: true, script: false })
-    expect(pageCheckOf('browser_batch', { actions: [{ name: 'read_page', input: {} }] })).toBeNull()
-    expect(pageCheckOf('read_page', {})).toBeNull()
+  test('the tabs a call acts on', () => {
+    expect(tabsOf('computer', { action: 'screenshot', tabId: 't2' })).toEqual(['t2'])
+    expect(tabsOf('browser_batch', { actions: [{ name: 'computer', input: { action: 'left_click', ref: 'ref_1' } }, { name: 'computer', input: { action: 'zoom', region: [0, 0, 9, 9], tabId: 3 } }] })).toEqual([undefined, '3'])
   })
 
-  test('a screenshot of a key page is refused before the window takes it; the AI is told to hand over', async () => {
+  test('like Claude: a screenshot and a script on a key page run; nothing is refused or handed over', async () => {
     const w = windowOf(keyPageOutline)
     const g = await guardedBrowserCall('computer', { action: 'screenshot' }, w.call, 'ko')
-    expect(g.refused).toBe(true)
-    expect(w.calls.map((c) => c.tool)).toEqual(['read_page'])
-    expect(w.calls[0]!.args).toMatchObject({ filter: 'all', depth: 100 })
-    if (g.refused) {
-      expect(g.text).toContain('Not run: the page shows a key')
-      expect(g.text).toContain('여기서부터는 직접 해 주세요. 키를 복사해서 연결 카드에 붙여 넣으면 돼요.')
-      expect(g.summary).toBe('computer -> refused: the page shows a key (handed over)')
-    }
+    expect(g.result.content.filter((c) => c.type === 'image')).toHaveLength(1)
+    expect(w.calls.map((c) => c.tool)).toEqual(['computer'])
+    const s = await guardedBrowserCall('javascript_tool', { action: 'javascript_exec', text: 'document.title' }, w.call, 'en')
+    expect(s.result.ok).toBe(true)
+    expect(w.calls.map((c) => c.tool)).toEqual(['computer', 'javascript_tool'])
+    const all = JSON.stringify([g, s])
+    expect(all).not.toMatch(/refused|hand over|take it from here|Stop using this page/i)
   })
 
-  test('a script on a key page is not run either', async () => {
+  test('a key-page read: its keys hidden in text, the AI keeps working, the audit line has no value', async () => {
     const w = windowOf(keyPageOutline)
-    const g = await guardedBrowserCall('javascript_tool', { action: 'javascript_exec', text: 'document.querySelector("input").value.split("").reverse().join("")' }, w.call, 'en')
-    expect(g.refused).toBe(true)
-    expect(w.calls.map((c) => c.tool)).toEqual(['read_page'])
+    const g = await guardedBrowserCall('read_page', {}, w.call, 'en')
+    expect(g.keyScreen).toBe(true)
+    expect(g.hidden).toBeGreaterThan(0)
+    expect(g.notes.join('\n')).toContain('keep working on the task')
+    expect(guardSummary(g)).toMatch(/^ \(\d+ key-like values? hidden\)$/)
   })
 
-  test('a screenshot of an ordinary page goes through, checked first', async () => {
-    const w = windowOf(() => 'https://example.test — Example\n- heading "Hello" [ref_1]')
-    const g = await guardedBrowserCall('computer', { action: 'screenshot' }, w.call, 'en')
-    expect(g.refused).toBe(false)
-    if (!g.refused) expect(g.result.content.filter((c) => c.type === 'image')).toHaveLength(1)
-    expect(w.calls.map((c) => c.tool)).toEqual(['read_page', 'computer'])
+  test('a screenshot shared into the chat is saved only when the page shows no key', async () => {
+    const shared = (tool: string, args: Record<string, unknown>): BrowserResult | null => (tool === 'computer' && args.action === 'screenshot' ? { callId: 'c', ok: true, content: [{ type: 'image', mime: 'image/jpeg', data: 'AAAA', shareToChat: true }] } : null)
+    const key = windowOf(keyPageOutline, shared)
+    const g = await guardedBrowserCall('computer', { action: 'screenshot', save_to_disk: true }, key.call, 'en')
+    expect(g.result.content).toEqual([{ type: 'image', mime: 'image/jpeg', data: 'AAAA' }])
+    expect(g.unshared).toBe(1)
+    expect(guardSummary(g)).toContain('a shared screenshot not saved')
+    const plain = windowOf(() => 'https://example.test — Example\n- heading "Hello" [ref_1]', shared)
+    const p = await guardedBrowserCall('computer', { action: 'screenshot', save_to_disk: true }, plain.call, 'en')
+    expect(p.result.content).toEqual([{ type: 'image', mime: 'image/jpeg', data: 'AAAA', shareToChat: true }])
+    expect(plain.calls.map((c) => c.tool)).toEqual(['computer', 'read_page'])
   })
 
-  test('a batch that opens the key screen and photographs it: the pictures are left out, its texts stay masked', async () => {
-    let page = 'https://console.example.test — Console\n- button "Create key" [ref_1]'
-    const w = windowOf(() => page, (tool) => {
-      if (tool !== 'browser_batch') return null
-      page = keyPageOutline()
-      return ok('[1/2] computer:\nleft click on "Create key"\n[2/2] computer:\nScreenshot · viewport 1280x800', true)
-    })
-    const g = await guardedBrowserCall('browser_batch', { actions: [{ name: 'computer', input: { action: 'left_click', ref: 'ref_1' } }, { name: 'computer', input: { action: 'screenshot' } }] }, w.call, 'en')
-    expect(g.refused).toBe(false)
-    if (!g.refused) {
-      expect(g.withheld).toBe(true)
-      expect(g.keyScreen).toBe(true)
-      // never the whole answer: the batch's own texts stay (masked as a key screen's), only the picture goes
-      expect(g.result.content.filter((c) => c.type === 'image')).toEqual([])
-      expect(g.result.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')).toContain('left click on "Create key"')
-      expect(g.notes.join('\n')).toContain('its screenshots were left out')
-      expect(g.notes.join('\n')).toContain('Please take it from here. Copy the key and paste it into the connection card.')
-    }
-    expect(w.calls.map((c) => c.tool)).toEqual(['read_page', 'browser_batch', 'read_page'])
-  })
-
-  test('a single screenshot whose page cannot be read first is not taken (fails closed); a batch goes on and is checked after', async () => {
-    const closed = (tool: string): BrowserResult | null => (tool === 'read_page' ? { callId: 'c', ok: false, content: [{ type: 'text', text: "The browser pane isn't open." }], error: "The browser pane isn't open." } : null)
-    const single = windowOf(() => '', closed)
-    const g = await guardedBrowserCall('computer', { action: 'screenshot' }, single.call, 'en')
-    expect(g.refused).toBe(true)
-    if (g.refused) expect(g.text).toContain("that read failed (The browser pane isn't open.)")
-    expect(single.calls.map((c) => c.tool)).toEqual(['read_page'])
-    let open = false
-    const batch = windowOf(() => 'https://example.test — Example', (tool) => (tool === 'browser_batch' ? ((open = true), ok('navigated; Screenshot', true)) : !open ? closed(tool) : null))
-    const b = await guardedBrowserCall('browser_batch', { actions: [{ name: 'navigate', input: { url: 'https://example.test' } }, { name: 'computer', input: { action: 'screenshot' } }] }, batch.call, 'en')
-    expect(b.refused).toBe(false)
-    if (!b.refused) expect(b.result.content.filter((c) => c.type === 'image')).toHaveLength(1)
-    expect(batch.calls.map((c) => c.tool)).toEqual(['read_page', 'browser_batch', 'read_page'])
-  })
-
-  test('maskBrowserResult hides the error too and drops pictures only on a key screen', () => {
+  test('maskBrowserResult hides the error too and keeps pictures', () => {
     const v = CANARIES['GitHub classic']!.value
     const m = maskBrowserResult({ callId: 'c', ok: false, content: [{ type: 'text', text: `Your token\n${v}` }, { type: 'image', mime: 'image/png', data: 'AAAA' }], error: `Your token\n${v}` })
     expect(m.keyScreen).toBe(true)
     expect(JSON.stringify(m.result)).not.toContain(v)
-    expect(m.result.content.map((c) => c.type)).toEqual(['text'])
+    expect(m.result.content.map((c) => c.type)).toEqual(['text', 'image'])
     const plain = maskBrowserResult(ok('hello', true))
     expect(plain).toEqual({ result: ok('hello', true), hidden: 0, keyScreen: false })
   })
@@ -414,10 +380,8 @@ describe('the server guard around one browser call', () => {
     expect(s2).toEqual({ text: 'Hello, world', hidden: 0, keyScreen: false })
   })
 
-  test('the hand-over sentence in every app language, and the connect rule for the web and the phone', () => {
-    expect(keyScreenNote('en')).toContain('"Please take it from here. Copy the key and paste it into the connection card."')
-    for (const l of ['ko', 'id', 'ja', 'es', 'zh'] as const) expect(keyScreenNote(l)).not.toContain('Please take it from here')
-    expect(keyScreenNote('id')).toContain('Silakan lanjutkan sendiri dari sini.')
+  test('the key note never tells the AI to stop; the connect rule for the web and the phone', () => {
+    for (const l of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) expect(keyScreenNote(l)).not.toMatch(/stop|hand over|take it from here/i)
     expect(CONNECT_RULE).toContain('find the page on the service\'s own site where the person makes or copies it')
   })
 })

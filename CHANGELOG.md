@@ -5,6 +5,21 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.30.0 — 2026-12-01
+
+- Admin notes: 0.30.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.29.0 needs no backup.
+- The AI now signs in for you like Claude does: in your Chrome, the desktop app's browser and through Claude Code or Codex, it types the password, 2FA code or API key you give it in the chat, presses Enter, and opens sign-in, account and settings pages like any other site (the first visit still asks). It stops to ask only before buying, paying, deleting for good or sending a message as you.
+- What you gave stays out of the answer, the steps and the logs: it shows as `[hidden key]`, and a password field's value is never read back.
+- When you name a browser or profile (or the task already uses one), the AI keeps to it and says so if it is not open, instead of quietly using another one.
+- Every change to a person's language now shows in the admin audit log: who changed it, for whom, from what to what, and whether it was the person, an admin or the team default moving it.
+- The "can't reach the team" page in the desktop app no longer changes the app's language. A Korean app on an English Mac stayed Korean only until a team was asleep; the page now shows the app's own language and leaves it as it is.
+- Korean: in a project's participant picker, a person you just ticked is tagged "추가" instead of "새로", which read like "new hire".
+- A project's chat room now shows the same number everywhere. The project row's **⋯ › Open chat room** and the project page's **Chat room** button follow the Chats list: at the room's default (mentions only) plain messages make the room bold with no number, and reading it clears every place at once.
+- The share sheet (sharing into the phone app from another app) shows the message box and **Send** only after you pick a conversation; until then the shared text shows with what came. On a phone the search no longer opens the keyboard over the list.
+- On a phone, an old link to **Settings › Browser** opens **Allowed for Trina** at that part instead of the Me list. Its first list is headed **What you always allow**, and the sites part speaks plainly: **Sites for AI tasks** and **Allow every site**, without "commands", "Full internet" or "IP addresses".
+- Only the owner, admins and the team's skill managers change team and group skills directly. A group member who can edit the group's folder now sends **Suggest edit** as a proposal too, and asking Trina to change such a skill sends it as their suggestion instead of saving it. In a skill's changes, the + and − now sit in their own column.
+- Team skills: a handled skill proposal no longer waits unread in Activity, its line names who proposed it, and opening it later shows that it was already applied or declined (and by whom) instead of a review. Restoring an old version says which version came back and the new version's number. Recent changes credits the proposer of an applied edit. Members no longer see Move on a team skill they cannot move, and the decline button is no longer styled as the main action.
+
 ## 0.29.0 — 2026-11-30
 
 - Admin notes: 0.29.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). Migration 472_b only adds tables (reader level 1); the reader level stays 9, so going back to 0.28.0 needs no backup.

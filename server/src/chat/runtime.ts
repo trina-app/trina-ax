@@ -40,7 +40,8 @@ import { QueueStore } from './queue-store'
 import { launcherStatus } from '../native'
 import { MCP_TOOL_TIMEOUT_MS } from '../engine/claude'
 import { maskStoredTitles, placeholderTitle } from './title'
-import { hideKeysInStoredMemories, redactorFor } from '../integrations/connections/redact'
+import { hideKeysInStoredMemories, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { givenSecrets, redactorWithTyped } from './typed-secrets'
 import { findKeysInOldFiles } from '../integrations/connections/file-scan'
 import { memoryLines } from './prompt'
 import { isConversationRow, noteSharedMessage, unreadByUser, type Ring } from './message-notices'
@@ -1162,7 +1163,7 @@ export class ChatRuntime {
       // (이어서)" (title_source 'fork', chat/fork.ts) is replaced by its first new message's placeholder the same way and
       // becomes automatic; nothing to make one of keeps it (docs/decisions/20261128-fork-retitle-first-message.md)
       const placeholder = o.user && (!chat.title || chat.title_source === 'fork')
-        ? placeholderTitle(o.user.content, o.user.attachments, redactorFor(this.ctx, o.userId).hide, !!chat.side_room_id) : ''
+        ? placeholderTitle(o.user.content, o.user.attachments, titleHider(redactorFor(this.ctx, o.userId), o.user.content), !!chat.side_room_id) : ''
       // the title as the row has it now, never the one read before the send's awaits (a rename meanwhile wins); an empty
       // one gets the placeholder
       const title = chat.title ? null : placeholder
@@ -1602,4 +1603,13 @@ export class ChatRuntime {
     })()
     return this.shutdownP
   }
+}
+
+/** A placeholder title's hider: the person's stored keys and any password, PIN or code they gave in this message
+ * (typed-secrets.ts givenSecrets; a title travels further than the message: lists, pushes, links). */
+function titleHider(stored: Redactor, text: string): (s: string) => string {
+  try {
+    const given = givenSecrets([text])
+    return given.length ? redactorWithTyped(stored, given).hide : stored.hide
+  } catch { return stored.hide }
 }

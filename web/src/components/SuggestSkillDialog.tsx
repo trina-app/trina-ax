@@ -4,7 +4,7 @@
 // and offers to send it as an edit to that skill instead (its text replaces the skill's instructions, the header stays;
 // docs/decisions/20261130-team-skill-edit-suggestions.md).
 import { useEffect, useState } from 'react'
-import { SKILL_EDIT_LIMITS, skillLabel, type SkillSuggestionSource, type SkillsOverview } from '@mycel/shared/api'
+import { SKILL_EDIT_LIMITS, type SkillSuggestionSource, type SkillsOverview } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 import { useFolderWords } from '../lib/folderLabels'
@@ -53,7 +53,7 @@ export default function SuggestSkillDialog({ source, initialName = '', initialCo
   const [skills, setSkills] = useState<{ path: string; name: string; title: string }[]>([])
 
   useEffect(() => {
-    api.call(API.listSkills).then((r) => setSkills(r.items.filter((x) => !x.personal && !x.project).map((x) => ({ path: x.path, name: x.name, title: skillLabel(x) }))), () => {})
+    api.call(API.listSkills).then((r) => setSkills(r.items.filter((x) => !x.personal && !x.project).map((x) => ({ path: x.path, name: x.name, title: x.title?.trim() || x.name }))), () => {})
     api.call(API.skillsOverview).then(
       (o) => {
         setFolders(o.suggestFolders.length ? o.suggestFolders : ['skills'])
