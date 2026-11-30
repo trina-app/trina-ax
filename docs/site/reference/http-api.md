@@ -364,7 +364,7 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `DELETE` | `/api/integrations/google-drive/flows/:id` | Signed in | Cancel this own authorization flow. |
 | `DELETE` | `/api/integrations/google-drive` | Signed in | Immediately disable own Drive access, then attempt Google revocation. |
 | `GET` | `/api/admin/google-drive` | Admin | Whether Google Drive is set up on this server, by whom, and how many members are connected; never the client. |
-| `PUT` | `/api/admin/google-drive/client` | Admin | Set up Google Drive with a Google OAuth web client (stored as a private server file; members then connect their own account). Refused on hosted servers, without a public address, and when the operator set the client. |
+| `PUT` | `/api/admin/google-drive/client` | Admin | Set up Google Drive with a Google OAuth web client (stored as a private server file; members then connect their own account). Hosted and self-installed servers alike. Refused while the company Google app is set for all five, without a public address, and when the operator set the client. |
 | `PUT` | `/api/admin/google-drive/members` | Admin | The old members switch, kept for older apps: admin-only, changes nothing (every member may connect their own once Google Drive is set up). |
 | `GET` | `/api/admin/google-drive/shares` | Admin | Drives shared with the team: account, folders, who may use them; never a token. |
 | `POST` | `/api/admin/google-drive/shares/authorize` | Admin | Start the Google sign-in for a Drive to share with the team (or a new sign-in for one, shareId). Polled and cancelled like an own flow. |
@@ -385,7 +385,7 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `PATCH` | `/api/integrations/google-apps/:app` | Signed in | Ask before each change, or Always allow, for the person's own connection. |
 | `DELETE` | `/api/integrations/google-apps/:app` | Signed in | Remove this app's sign-in at once; Google is asked to revoke only when it was the person's last Google sign-in here. |
 | `GET` | `/api/admin/google-apps` | Admin | Whether each Google app is set up, by whom, the APIs to switch on, the team switch and how many members connected; never the client. |
-| `PUT` | `/api/admin/google-apps/:app/client` | Admin | Set up one app with the same Google app as Google Drive, or its own Google OAuth web client. Refused on hosted servers, without a public address, when the operator set it, and where it cannot run. |
+| `PUT` | `/api/admin/google-apps/:app/client` | Admin | Set up one app with the same Google app as Google Drive, or its own Google OAuth web client. Refused while the company Google app is set for all five, without a public address, when the operator set it, and where it cannot run. |
 | `POST` | `/api/admin/google-apps/:app/team/authorize` | Admin | Owners and admins: start the Google sign-in of the account shared with the team for one app. |
 | `GET` | `/api/admin/google-apps/:app/team/flows/:id` | Admin | Poll the shared account sign-in started by this same signed-in session. |
 | `DELETE` | `/api/admin/google-apps/:app/team/flows/:id` | Admin | Cancel this shared account sign-in. |
@@ -393,8 +393,8 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `PUT` | `/api/admin/google-apps/:app/team` | Admin | Who may use the shared account: everyone, groups or people (the same rule as a team connection). |
 | `DELETE` | `/api/admin/google-apps/:app/team` | Admin | Remove the shared account at once; Google is asked to revoke only when no other sign-in here uses the same Google account. |
 | `GET` | `/api/admin/google/own-app` | Admin | Whether the company's own Google app signs in for Google Drive, Gmail, Calendar, Docs and Sheets, who set it, whether it can be set here, and how many sign-ins a change would end; never the client. |
-| `PUT` | `/api/admin/google/own-app` | Admin | Use the company's own Google app (the downloaded file listing both return addresses, or its client ID and secret) for all five Google apps. Only where the hosting service is the Google sign-in and the operator set no client; existing Google sign-ins connect again. |
-| `DELETE` | `/api/admin/google/own-app` | Admin | Stop using the company's own Google app: the client it wrote is deleted and all five Google apps go back to the hosting service's sign-in (or turn off where there is none). |
+| `PUT` | `/api/admin/google/own-app` | Admin | Use the company's own Google app (the downloaded file listing both return addresses, or its client ID and secret) for all five Google apps, on any server with a public address where the operator (or a card's own setup) set no client; existing Google sign-ins connect again. |
+| `DELETE` | `/api/admin/google/own-app` | Admin | Stop using the company's own Google app: the client it wrote is deleted and all five Google apps turn off until a client is set again. |
 | `PUT` | `/api/admin/google-apps/:app/members` | Admin | The old members switch, kept for older apps: admin-only, changes nothing (every member may connect their own once the app is set up). |
 
 ## MCP and HTTP connections

@@ -48,7 +48,7 @@ describe('Re-check with Google for accounts without a password', () => {
   beforeAll(async () => {
     h = await harness('google-reauth')
     owner = await withOwner(h)
-    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch })
     // many starts from one test address
     h.auth.limiter.limits = { ...DEFAULT_LIMITS, perGoogleStart: 10_000, perTokenIp: 10_000 }
     await connect(owner, OWNER_PW, '100')

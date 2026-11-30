@@ -30,15 +30,19 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
 
 ## Hosted or self-host
 
-- **Google sign-in:** hosted teams use the hosting service's Google app, nothing to set up. Since 2026-11-25 a
-  self-hosted server with a public address does too: it registers itself at the hosting service (proof of its address,
-  `google-drive/broker.ts` `selfInstalledDefault`, `docs/GOOGLE-DRIVE.md`), once the hosting service takes
-  self-registrations. Each person connects their own Google with one click, no admin step. Without a public address,
-  with `MYCEL_GOOGLE_DRIVE_BROKER_URL=off`, or while the hosting service says no, it needs its own Google Cloud client
-  (`google-apps.ts:96-98`, `docs/site/use/google-apps.md`); a client of its own always wins.
+- **Google Drive, Gmail, Calendar, Docs and Sheets:** hosted and self-hosted alike, the team connects them with **its
+  own Google app** (an Internal app on its Google Workspace, or an External app in Testing for personal Gmail), added
+  once by an owner or admin in Admin › Connected apps › a Google page › Team settings › Google sign-in
+  (`google-drive/own-app.ts`, `docs/GOOGLE-DRIVE.md` "The company's own Google app (every server)",
+  `docs/site/use/google-own-app.md`), or card by card. Then each person connects their own Google with one click.
+  Without a client the cards say "Not set up yet": an owner or admin is pointed to the setup and the guide, a member
+  asks an admin. The hosting service's shared Google app no longer connects them (2026-11-30, CASA:
+  `docs/decisions/20261130-google-broker-removed.md`); connections made through it show Reconnect once the company's
+  app is set.
 - **Sign in with Google (signing in to the team, not a connector):** hosted teams and, since 2026-11-27, self-hosted
   servers with a public address use the hosting service's sign-in broker (`auth/google-login-broker.ts`; it registers the
-  server itself with Drive's `register` when the console answers `not_hosted`, independent of Drive). The console serves
+  server itself with the signed `register` of `cloud-protocol/drive-broker.ts`, `auth/hosting-service.ts`, when the
+  console answers `not_hosted`). It asks only for `openid email profile`, so it needs no app of the team's own. The console serves
   a self-registered server only under its own flag `CP_GOOGLE_SIGNIN_SELF`. A server's own Google client (Drive's)
   always wins. Admin › Sign-in methods holds the switch, an optional Google Workspace domain list (Google's `hd`) and
   "Try it" (`docs/decisions/20261127-google-signin-selfhost.md`).

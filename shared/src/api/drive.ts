@@ -19,13 +19,11 @@ export const DriveTeamShare = z.object({ id: z.string(), name: z.string(), folde
 export type DriveTeamShare = z.infer<typeof DriveTeamShare>
 /** `personalAllowed`: always true now (no members' switch since 2026-11-12, docs/DECISIONS.md "No members' switch for
  * connectors"); kept for older apps, which may still read false from an older server. `teamShares`: the Drives an admin
- * shares with this person, usable without a connection. `hostedApp`: the sign-in uses the hosting service's shared
- * Google app (not a company's own), which Google may show as unverified while its review is pending; an older server
- * sends none. */
+ * shares with this person, usable without a connection. */
 export const DriveConnection = z.object({
   configured: z.boolean(), status: z.enum(['disabled', 'disconnected', 'connected', 'needs_reconnect']),
   account: DriveAccount.nullable(), scopes: z.array(z.string()), expiresAt: z.string().nullable(),
-  personalAllowed: z.boolean().optional(), teamShares: z.array(DriveTeamShare).optional(), hostedApp: z.boolean().optional(),
+  personalAllowed: z.boolean().optional(), teamShares: z.array(DriveTeamShare).optional(),
 })
 export type DriveConnection = z.infer<typeof DriveConnection>
 export const DriveFlow = z.object({
@@ -34,16 +32,17 @@ export const DriveFlow = z.object({
 })
 export type DriveFlow = z.infer<typeof DriveFlow>
 /** Admin › App connectors: whether this server has a Google client, where it came from, and whether an admin can set
- * it up here. `source`: "app" set up in this page, "server" by the operator (installer, client file or environment),
- * "service" a hosted server that signs in through the hosting service (nothing to set up).
- * `blocked`: why the page cannot set it up ("hosted" the hosting service owns it, "server" the operator's own client,
- * "public_host" no public https address to send Google back to). Never the client secret, never the client ID. */
+ * it up here. `source`: "app" set up in this page, "server" by the operator (installer, client file or environment) or
+ * the company's own Google app. There is no hosting service's Google app any more (docs/decisions/
+ * 20261130-google-broker-removed.md).
+ * `blocked`: why the page cannot set it up ("own_app" the company's own Google app is set for all five, "server" the
+ * operator's own client, "public_host" no public https address to send Google back to). Never the client secret, never the client ID. */
 /** `membersCanConnect`: always true now: once Google Drive is set up every member may connect their own (no members'
  * switch since 2026-11-12, docs/DECISIONS.md "No members' switch for connectors"; kept for older apps). `sharesOn`: team
  * shares that work now. */
 export const DriveAdminStatus = z.object({
-  configured: z.boolean(), source: z.enum(['app', 'server', 'service', 'none']), canSetUp: z.boolean(),
-  blocked: z.enum(['hosted', 'server', 'public_host']).nullable(), redirectUri: z.string().nullable(), connectedMembers: z.number().int(),
+  configured: z.boolean(), source: z.enum(['app', 'server', 'none']), canSetUp: z.boolean(),
+  blocked: z.enum(['own_app', 'server', 'public_host']).nullable(), redirectUri: z.string().nullable(), connectedMembers: z.number().int(),
   membersCanConnect: z.boolean().optional(), sharesOn: z.number().int().optional(),
 })
 export type DriveAdminStatus = z.infer<typeof DriveAdminStatus>
@@ -65,15 +64,13 @@ export const UpdateDriveShareBody = z.object({
 /** `membersOn`: ignored (kept so an older app's request still parses); there is no members' switch to turn on since
  * 2026-11-12 (docs/DECISIONS.md "No members' switch for connectors"). */
 export const CompleteDriveFlowBody = z.object({ membersOn: z.literal(true).optional() })
-/** `connectUrl`: on a hosted team that signs in through the hosting service, its own start page for this sign-in
- * (it explains Google's screen, then links to `authorizationUrl`). The web opens it first; the phone app opens Google.
- * `openPath`: only for a sign-in started in the desktop app, a page of this server (GO_PATH with a key) that the app
+/** `openPath`: only for a sign-in started in the desktop app, a page of this server (GO_PATH with a key) that the app
  * opens in the system browser instead: it names the Trina person the Drive will belong to, then links on to the
  * sign-in page (server/src/integrations/google-drive/app-return.ts). It lets no browser finish anything. */
 /** A Google sign-in's start: `client` 'desktop' when the desktop app's page starts it (its session may be recorded as
  * another kind): a return in a browser without a session then waits for the app's one-time code (app-return.ts) */
 export const StartBody = z.object({ client: z.literal('desktop').optional() })
-const Authorization = z.object({ flowId: z.string(), authorizationUrl: z.string().url(), connectUrl: z.string().url().optional(), openPath: z.string().max(512).optional(), expiresAt: z.string() })
+const Authorization = z.object({ flowId: z.string(), authorizationUrl: z.string().url(), openPath: z.string().max(512).optional(), expiresAt: z.string() })
 /** The Google OAuth web client: the JSON file Google Cloud downloads (`file`), or its client ID and secret. */
 export const SetDriveClientBody = z.object({
   file: z.string().min(1).max(16_384).optional(), clientId: z.string().min(1).max(512).optional(), clientSecret: z.string().min(1).max(4096).optional(),
@@ -88,7 +85,7 @@ export const DRIVE = {
   cancelDriveFlow: endpoint({ method: 'DELETE', path: '/api/integrations/google-drive/flows/:id', auth: 'user', owner: 'C', response: empty, status: 204, summary: 'Cancel this own authorization flow.' }),
   disconnectDrive: endpoint({ method: 'DELETE', path: '/api/integrations/google-drive', auth: 'user', owner: 'C', response: z.object({ disconnected: z.literal(true), revocation: Revocation }), summary: 'Immediately disable own Drive access, then attempt Google revocation.' }),
   driveAdminStatus: endpoint({ method: 'GET', path: '/api/admin/google-drive', auth: 'admin', owner: 'C', response: DriveAdminStatus, summary: 'Whether Google Drive is set up on this server, by whom, and how many members are connected; never the client.' }),
-  setDriveClient: endpoint({ method: 'PUT', path: '/api/admin/google-drive/client', auth: 'admin', owner: 'C', body: SetDriveClientBody, response: DriveAdminStatus, summary: 'Set up Google Drive with a Google OAuth web client (stored as a private server file; members then connect their own account). Refused on hosted servers, without a public address, and when the operator set the client.' }),
+  setDriveClient: endpoint({ method: 'PUT', path: '/api/admin/google-drive/client', auth: 'admin', owner: 'C', body: SetDriveClientBody, response: DriveAdminStatus, summary: 'Set up Google Drive with a Google OAuth web client (stored as a private server file; members then connect their own account). Hosted and self-installed servers alike. Refused while the company Google app is set for all five, without a public address, and when the operator set the client.' }),
   setDriveMembers: endpoint({ method: 'PUT', path: '/api/admin/google-drive/members', auth: 'admin', owner: 'C', body: z.object({ on: z.boolean() }).strict(), response: DriveAdminStatus, summary: 'The old members switch, kept for older apps: admin-only, changes nothing (every member may connect their own once Google Drive is set up).' }),
   listDriveShares: endpoint({ method: 'GET', path: '/api/admin/google-drive/shares', auth: 'admin', owner: 'C', response: z.object({ items: z.array(DriveShare) }), summary: 'Drives shared with the team: account, folders, who may use them; never a token.' }),
   authorizeDriveShare: endpoint({ method: 'POST', path: '/api/admin/google-drive/shares/authorize', auth: 'admin', owner: 'C', body: StartBody.extend({ shareId: z.string().optional() }).strict(), response: Authorization, summary: 'Start the Google sign-in for a Drive to share with the team (or a new sign-in for one, shareId). Polled and cancelled like an own flow.' }),

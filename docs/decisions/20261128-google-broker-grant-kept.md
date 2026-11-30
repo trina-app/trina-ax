@@ -1,7 +1,7 @@
 # The hosting service's Google grant is never revoked from a team server; a browser sign-in finishes in its return tab
 
 - Date: 2026-11-28
-- Status: accepted
+- Status: superseded by [20261130-google-broker-removed.md](20261130-google-broker-removed.md) for the hosting service's grant (there is no data broker any more); the return-tab finish stays as written
 - Supersedes: for the hosting service's shared Google app only, the "revoke when it was the last Google sign-in here"
   rule of [docs/GOOGLE-APPS.md "Disconnecting"](../GOOGLE-APPS.md#disconnecting) and Google Drive's Disconnect; for a
   browser's personal sign-in, the separate account confirm of [docs/GOOGLE-DRIVE.md](../GOOGLE-DRIVE.md)

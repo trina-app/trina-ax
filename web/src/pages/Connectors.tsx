@@ -234,7 +234,6 @@ function ConnectorsHome() {
   const t = useT()
   const navigate = useNavigate()
   const { list, drive, google, asks, requests, actions, setDialog, admin, local, listed: listedConnect } = useConnectors()
-  const hosted = useMe()?.server.deployment === 'hosted'
   // a free-roam demo (store/demo.ts): what the demo has connected, read-only; nothing to connect, ask for or set up
   const freeRoam = useFreeRoam()
   // opened from the welcome steps' "Connect another tool": "Set up" (to Admin) carries their way back
@@ -274,15 +273,14 @@ function ConnectorsHome() {
     const asked = !admin && asks.stateOf(id) !== 'none'
     if (id === 'google-drive') {
       const setUp = !!drive.connection && !drive.connection.configured
-      // a hosted team: nothing to set up in Admin (the hosting service turns it on; DriveConnector.tsx says so)
-      return [{ id, name, line: t(lineKey(id)), logo: builtInLogo(id), state: dState, setUp, asked: setUp && asked, noSetUp: setUp && hosted, onOpen: open,
+      return [{ id, name, line: t(lineKey(id)), logo: builtInLogo(id), state: dState, setUp, asked: setUp && asked, onOpen: open,
         onAdd: () => { open(); if (dState === 'available' && !inApp) drive.start() } }]
     }
     const v = google.apps?.find((x) => x.id === id)
     if (!v) return []
     // one that needs a new sign-in stays in Your connectors even when it cannot be connected now: its page disconnects it
     const setUp = v.reason === 'not_set_up'
-    return [{ id, name, line: t(lineKey(id)), logo: builtInLogo(id), state: v.status === 'needs_reconnect' ? 'reconnect' : googleAppCardState(v), setUp, asked: setUp && asked, noSetUp: setUp && hosted, onOpen: open,
+    return [{ id, name, line: t(lineKey(id)), logo: builtInLogo(id), state: v.status === 'needs_reconnect' ? 'reconnect' : googleAppCardState(v), setUp, asked: setUp && asked, onOpen: open,
       onAdd: () => { open(); if (!inApp) void google.flows[id].start() } }]
   })
   // the listed services: added from their page or with + (one click: the connection and its sign-in, QA TC-6928); only while members may add their own
@@ -313,7 +311,7 @@ function ConnectorsHome() {
   // the right, instead of disappearing (QA TC-2958)
   const offLineOf = (c: Card): string | null => {
     const v = c.state === 'off' ? google.apps?.find((x) => x.id === c.id) : undefined
-    const k = v && (v.reason === 'service_limited' || v.reason === 'unsupported') ? unavailableKeys(v.reason, admin)?.short : null
+    const k = v && v.reason === 'unsupported' ? unavailableKeys(v.reason, admin)?.short : null
     return k ? t(k) : null
   }
   // Discover: only what is not connected yet (connected ones are in Your connectors). The Google ones first, always in
@@ -544,7 +542,7 @@ function DrivePage() {
       actions={ask ? <AskAdminAction state={ask} busy={asks.busy === id} onAsk={() => void asks.ask(id, name, drive.load)} onWithdraw={() => void asks.withdraw(id)} />
         : inApp ? appActions
         : p.action}
-      status={(line || onComputer || askError || p.busy || p.unverified || p.shares.length > 0 || drive.d.error || drive.revokeWarning) ? <>
+      status={(line || onComputer || askError || p.busy || p.unavailable || p.shares.length > 0 || drive.d.error || drive.revokeWarning) ? <>
         {line && <Note tone={p.reconnect ? 'warn' : undefined} testId={ask ? 'service-asked-note' : 'drive-detail-line'}>{line}</Note>}
         {onComputer && <Note testId="drive-on-computer">{onComputer}</Note>}
         {askError && <Note tone="warn" testId="service-ask-error">{askError}</Note>}

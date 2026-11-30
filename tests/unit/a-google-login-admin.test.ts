@@ -33,7 +33,7 @@ describe('Sign in with Google: the team side', () => {
     h = await harness('google-login-admin')
     owner = await withOwner(h)
     admin = await addMember(h, owner, { username: 'adam', role: 'admin' })
-    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch })
   })
   afterAll(() => h.close())
 

@@ -189,11 +189,10 @@ test('not available: the reason in plain words, Connect off; an admin gets the w
   await googleApps(page, { app: 'gmail', reason: 'unsupported' })
   await page.reload()
   await expect(detail.getByTestId('gapp-unavailable')).toHaveAttribute('data-reason', 'unsupported')
-  await googleApps(page, { app: 'gmail', reason: 'service_limited' })
   // a member still finds it, with its short line in place of + (QA TC-2958)
   await page.goto('/connectors')
   await expect(page.getByTestId('connector-discover')).toBeVisible()
-  await expect(card(page, 'gmail').getByTestId('connector-off')).toHaveText('아직 사용할 수 없음')
+  await expect(card(page, 'gmail').getByTestId('connector-off')).toHaveText('이 팀 서버에서는 아직 못 써요')
   await expect(card(page, 'gmail').getByTestId('connector-add')).toHaveCount(0)
   // a connected app whose tools cannot be reached right now: a calm note
   await googleApps(page, { app: 'docs', client: 'app', connect: { userId: 'bob', serviceDown: true } })
@@ -332,32 +331,32 @@ test('a member sees the shared account when it includes them, and has no way to 
 })
 
 // The company's own Google app (components/integrations/GoogleSignInRow.tsx; docs/site/use/google-own-app.md): one row
-// first in Team settings on all five Google pages, where the hosting service is the Google sign-in (the mock: POST
-// /__test/google-own-app {hosted}). Set from one page, the others show it; going back asks first with the same numbers.
+// first in Team settings on all five Google pages, on any server without a Google client of its own (a card's own
+// client blocks it, as on the real server). Set from one page, the others show it; removing it turns Google off.
 const ownApp = (page: Page, body: object) => control(page, '/__test/google-own-app', body)
 const DRIVE_BACK = 'https://acme.example.com/api/integrations/google-drive/callback'
 const APPS_BACK = 'https://acme.example.com/api/integrations/google-apps/callback'
 const googleFile = (uris: string[], clientId = '123-acme.apps.googleusercontent.com') => ({ name: 'client_secret_acme.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ web: { client_id: clientId, client_secret: 'synthetic-secret', redirect_uris: uris } })) })
 
-test('Admin sets the company\'s own Google app from Gmail\'s page, sees it on Drive\'s page, then goes back to Trina\'s sign-in', async ({ page }) => {
+test('Admin sets the company\'s own Google app from Gmail\'s page, sees it on Drive\'s page, then removes it', async ({ page }) => {
   await reset(page)
   const errors = watchConsole(page)
   await googleApps(page, { app: 'gmail', client: 'app' })
   await signIn(page)
-  // a server the hosting service does not serve: no row, the per-card setup as before
+  // a card with a Google client of its own: no row, the per-card setup as before
   await page.goto('/admin/connectors/gmail')
   await expect(page.getByTestId('gapp-admin-detail')).toBeVisible()
   await expect(page.getByTestId('gsign-row')).toHaveCount(0)
 
-  await ownApp(page, { hosted: true })
+  // that card's client goes: the row is offered (on any server, hosted or not)
+  await googleApps(page, { app: 'gmail', client: 'none' })
   await googleApps(page, { app: 'gmail', connect: { userId: 'bob', email: 'bob@acme.example.com' } })
   await page.reload()
   const row = page.getByTestId('gsign-row')
-  await expect(row).toHaveAttribute('data-state', 'trina')
-  // first in Team settings, and the hosting service's line above is gone (the row says it)
+  await expect(row).toHaveAttribute('data-state', 'none')
+  // first in Team settings
   const first = await page.getByTestId('team-settings').locator('[data-testid$="-row"], [data-testid="team-who"]').first().getAttribute('data-testid')
   expect(first).toBe('gsign-row')
-  await expect(page.getByTestId('gapp-by-service')).toHaveCount(0)
 
   await row.getByTestId('gsign-use').click()
   const dialog = page.getByTestId('gsign-dialog')
@@ -399,25 +398,23 @@ test('Admin sets the company\'s own Google app from Gmail\'s page, sees it on Dr
   // Drive's page: the same row, set
   await page.goto('/admin/connectors/google-drive')
   await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'company')
-  await expect(page.getByTestId('drive-by-service')).toHaveCount(0)
   await expect(page.getByTestId('drive-by-server')).toHaveCount(0)
 
-  // back to Trina's: asks first with the numbers, then all five follow
+  // remove: asks first (it turns Google off for everyone), then all five follow
   await page.getByTestId('gsign-menu').click()
   await page.getByTestId('gsign-remove').click()
   await expect(page.getByTestId('gsign-remove-body')).toBeVisible()
   const del = page.waitForRequest((r) => /\/api\/admin\/google\/own-app$/.test(r.url()) && r.method() === 'DELETE')
   await page.getByTestId('dialog-confirm').click()
   await del
-  await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'trina')
+  await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'none')
   await page.goto('/admin/connectors/gmail')
-  await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'trina')
+  await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'none')
   expect(realErrors(errors)).toEqual([])
 })
 
 test('the company\'s app: a client ID Google does not know is refused at Save, back at the file with a plain line; a real one then saves', async ({ page }) => {
   await reset(page)
-  await ownApp(page, { hosted: true })
   await signIn(page)
   await page.goto('/admin/connectors/gmail')
   await page.getByTestId('gsign-use').click()
@@ -429,7 +426,7 @@ test('the company\'s app: a client ID Google does not know is refused at Save, b
   await page.getByTestId('gsign-save').click()
   await expect(dialog).toHaveAttribute('data-step', 'add')
   await expect(dialog.getByTestId('gsign-error')).toContainText('Google이 이 클라이언트 ID를 알지 못해요')
-  await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'trina')
+  await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'none')
   await dialog.getByTestId('drive-setup-file').setInputFiles(googleFile([DRIVE_BACK, APPS_BACK]))
   await page.getByTestId('gsign-next').click()
   await page.getByTestId('gsign-save').click()
@@ -437,9 +434,9 @@ test('the company\'s app: a client ID Google does not know is refused at Save, b
   await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'company')
 })
 
-test('the company\'s app: Esc closes the dialog unsaved; without Trina\'s sign-in behind it, removing says Google turns off', async ({ page }) => {
+test('the company\'s app: Esc closes the dialog unsaved; removing says Google turns off', async ({ page }) => {
   await reset(page)
-  await ownApp(page, { hosted: true, active: true, canGoBack: false, by: { id: 'olga', name: 'Olga' } })
+  await ownApp(page, { active: true, by: { id: 'olga', name: 'Olga' } })
   await signIn(page)
   await page.goto('/admin/connectors/calendar')
   await page.getByTestId('gsign-menu').click()
@@ -461,7 +458,6 @@ test('the company\'s app: Esc closes the dialog unsaved; without Trina\'s sign-i
 
 test('a member sees no Google sign-in row; after the switch their Gmail asks to connect again', async ({ page }) => {
   await reset(page)
-  await ownApp(page, { hosted: true })
   await googleApps(page, { app: 'gmail', connect: { userId: 'bob', email: 'bob@acme.example.com' } })
   await signIn(page)
   await page.goto('/admin/connectors/gmail')
@@ -493,7 +489,7 @@ test('a member sees no Google sign-in row; after the switch their Gmail asks to 
 
 test('the team\'s address changed after the company\'s app was set: the row says so, and Replace opens at the new return addresses', async ({ page }) => {
   await reset(page)
-  await ownApp(page, { hosted: true, active: true, stale: true, by: { id: 'olga', name: 'Olga' } })
+  await ownApp(page, { active: true, stale: true, by: { id: 'olga', name: 'Olga' } })
   await signIn(page)
   await page.goto('/admin/connectors/sheets')
   await expect(page.getByTestId('gsign-row')).toHaveAttribute('data-state', 'company')
@@ -515,7 +511,6 @@ test('the team\'s address changed after the company\'s app was set: the row says
 
 test('Trina\'s own client file is not taken in the dialog: it asks for Google\'s file or the ID and secret', async ({ page }) => {
   await reset(page)
-  await ownApp(page, { hosted: true })
   await signIn(page)
   await page.goto('/admin/connectors/gmail')
   await page.getByTestId('gsign-use').click()

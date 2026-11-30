@@ -7,10 +7,7 @@
 // (tools/drive.ts `available`).
 //
 // What the page may not change:
-//  - a hosted server: the hosting service owns its setup (as the installer refuses --google-drive-client there); the
-//    same for a self-installed server while the hosting service serves it (MYCEL_GOOGLE_DRIVE_BROKER_URL, no client
-//    of its own, status said yes): its people see what a hosted team's see ('hosted', "set up by the hosting service").
-//    While it does not serve it (not registered, or removed), the page may set a client of its own, which then wins;
+//  - the company's own Google app while it is set (own-app.ts, 'own_app'): it sets all five Google apps at once;
 //  - a client the operator set (MYCEL_GOOGLE_DRIVE_CLIENT_FILE, or a client.json the installer or the operator wrote):
 //    the page shows it as "set by the server" and leaves it alone. Only a client set on this page can be replaced here;
 //  - a server without a public https address (tunnel.host, or a hosted server's team address): Google has no address to
@@ -19,8 +16,8 @@
 //
 // The client secret never leaves the server: not in a response, the audit log (only "drive.client_set"), or a log line.
 //
-// A hosted server, or a self-installed one with the broker URL, has no client of its own: it signs in through the hosting
-// service (broker.ts), shown as source 'service' once the hosting service answers that it serves this server.
+// Hosted and self-installed servers alike: there is no hosting service's Google app for Drive any more
+// (docs/decisions/20261130-google-broker-removed.md). Without a client Drive is off ('none').
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,7 +25,7 @@ import type { DriveAdminStatus } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import { audit } from '../../admin/audit'
 import { getSetting, setSetting } from '../../admin/settings'
-import { isHosted, publicHostOf } from '../../system/deployment'
+import { publicHostOf } from '../../system/deployment'
 import { CALLBACK_PATH, parseDriveConfig, type DriveConfig } from './config'
 import { googleDriveOf } from './oauth'
 import { DriveError } from './store'
@@ -46,20 +43,17 @@ export function driveAdminStatus(ctx: AppContext): DriveAdminStatus {
   const svc = googleDriveOf(ctx)
   const configured = svc.enabled
   const byApp = !!svc.config && getSetting<string>(ctx.db, DRIVE_CLIENT_BY_APP) === svc.key && !svc.clientFromEnv
-  // 'service': the server signs in through the hosting service (broker.ts): nothing to set up or upload here
-  const source = !configured ? 'none' : svc.mode === 'broker' ? 'service' : byApp ? 'app' : 'server'
+  const source = !configured ? 'none' : byApp ? 'app' : 'server'
   const redirectUri = driveRedirectUri(ctx)
-  // the hosting service's setup: always on a hosted server; on a self-installed one only while the broker serves it
-  // (status said yes). Not registered or removed: the page lets the admin set a client of its own, which then wins.
-  // and while the company's own Google app is set (own-app.ts): it sets all five at once, as on a hosted server
-  const blocked = isHosted(ctx.config) || svc.mode === 'broker' || svc.ownAppActive ? 'hosted' : svc.clientFromEnv || source === 'server' ? 'server' : !redirectUri ? 'public_host' : null
+  // while the company's own Google app is set (own-app.ts): it sets all five at once
+  const blocked = svc.ownAppActive ? 'own_app' : svc.clientFromEnv || source === 'server' ? 'server' : !redirectUri ? 'public_host' : null
   const connectedMembers = configured
     ? (ctx.db.query(`SELECT count(*) n FROM drive_connections d JOIN users u ON u.id=d.user_id
         WHERE d.config_key=? AND d.status='connected' AND u.status='active' AND u.deleted_at IS NULL`).get(svc.key) as { n: number }).n
     : 0
   // shares work on their own; members connect their own once it is set up (no team switch)
   const sharesOn = configured ? shareRows(ctx.db).filter((r) => shareWorks(ctx.db, r, svc.key)).length : 0
-  return { configured, source, canSetUp: blocked === null, blocked, redirectUri: blocked === 'hosted' ? null : redirectUri, connectedMembers, membersCanConnect: true, sharesOn }
+  return { configured, source, canSetUp: blocked === null, blocked, redirectUri: blocked === 'own_app' ? null : redirectUri, connectedMembers, membersCanConnect: true, sharesOn }
 }
 
 /** The client from the request: Google's downloaded web-client JSON ({"web": {...}}, which must list our redirect URI),

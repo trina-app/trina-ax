@@ -2,8 +2,8 @@
 // plane the name an owner gave the team (Admin › Team settings, or the setup page), so the hosting service's console,
 // billing pages and mails show the same name. A self-installed server never sends it (teamNameSyncFor is null there).
 //
-// The channel is the Drive broker's signed API to the same control plane origin (integrations/google-drive/broker.ts
-// brokerOrigin: MYCEL_GOOGLE_DRIVE_BROKER_URL, else the edition's console; empty or "off" turns it off, a test app
+// The channel is the signed API of shared/src/cloud-protocol/drive-broker.ts to the same control plane origin
+// (auth/hosting-service.ts brokerOrigin: MYCEL_GOOGLE_DRIVE_BROKER_URL, else the edition's console; empty or "off" turns it off, a test app
 // never calls the real hosting service), signed with the relay team key the control plane recorded at enroll.
 //
 // When: after the name changes, and once when a hosted server starts with its team set up (a name changed while the
@@ -17,7 +17,7 @@ import { TEAM_NAME_MAX_BODY_BYTES, TEAM_NAME_PATH, teamNameProblem, teamNameSign
 import { driveBrokerAuthorization } from '@mycel/shared/cloud-protocol/drive-broker'
 import type { AppContext } from '../context'
 import { isHosted } from './deployment'
-import { brokerOrigin, type BrokerIdentity } from '../integrations/google-drive/broker'
+import { brokerOrigin, type BrokerIdentity } from '../auth/hosting-service'
 import { loadOrCreateKey } from '../relay-client/registration'
 
 export interface TeamNameSync {

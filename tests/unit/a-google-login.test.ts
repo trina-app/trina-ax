@@ -40,7 +40,7 @@ describe('Sign in with Google', () => {
   beforeAll(async () => {
     h = await harness('google-login')
     owner = await withOwner(h)
-    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch })
   })
   afterAll(() => h.close())
 
@@ -255,7 +255,7 @@ describe('the domain list (Google’s hd) and Try it (docs/decisions/20261127-go
     h = await harness('google-login-domains')
     owner = await withOwner(h)
     h.auth.limiter.limits = { ...DEFAULT_LIMITS, perGoogleStart: 1000 }
-    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch })
   })
   afterAll(() => h.close())
   const started = async (res: Response) => {
@@ -380,7 +380,7 @@ describe('Sign in with Google on a team with no account yet', () => {
   let h: Harness
   beforeAll(async () => {
     h = await harness('google-login-no-owner')
-    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch })
   })
   afterAll(() => h.close())
 

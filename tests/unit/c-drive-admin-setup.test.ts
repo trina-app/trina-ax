@@ -112,7 +112,7 @@ test('a file without this server\'s redirect URI, a desktop client or junk is re
   expect(googleDriveOf(h.ctx).config).toBeNull()
 })
 
-test('the page may not change it: no public address, a hosted server, the operator\'s client file or environment', async () => {
+test('the page may not change it: no public address, the operator\'s client file or environment; a hosted server sets it up like any other', async () => {
   h = await harness('drive-setup-nohost')
   let owner = await withOwner(h)
   expect((await owner.try('GET', '/api/admin/google-drive')).body).toMatchObject({ canSetUp: false, blocked: 'public_host', redirectUri: null })
@@ -121,8 +121,10 @@ test('the page may not change it: no public address, a hosted server, the operat
 
   h = await harness('drive-setup-hosted', { tunnel: { host: HOST, allowFrom: [], countries: [] }, deployment: 'hosted' })
   owner = await withOwner(h)
-  expect((await owner.try('GET', '/api/admin/google-drive')).body).toMatchObject({ canSetUp: false, blocked: 'hosted', redirectUri: null })
-  expect((await owner.try('PUT', '/api/admin/google-drive/client', { clientId: 'a', clientSecret: SECRET })).status).toBe(409)
+  // no hosting service sign-in for Drive any more (docs/decisions/20261130-google-broker-removed.md): the page sets it up
+  expect((await owner.try('GET', '/api/admin/google-drive')).body).toMatchObject({ configured: false, source: 'none', canSetUp: true, blocked: null, redirectUri: REDIRECT })
+  expect((await owner.try('PUT', '/api/admin/google-drive/client', { clientId: 'a', clientSecret: SECRET })).status).toBe(200)
+  expect((await owner.try('GET', '/api/admin/google-drive')).body).toMatchObject({ configured: true, source: 'app', canSetUp: true })
   await h.close()
 
   // an operator's own client.json (the installer's): shown as "server", left alone

@@ -40,7 +40,7 @@ describe('Sign in with Google from the apps', () => {
   beforeAll(async () => {
     h = await harness('google-login-apps')
     owner = await withOwner(h)
-    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch, broker: null })
+    googleDriveOf(h.ctx, { config: { clientId: CLIENT_ID, clientSecret: 'secret', redirectUri: `http://team.localhost${CALLBACK}` }, fetch: fakeFetch })
     // olga connects her Google account in a browser first (A1)
     const res = await owner.raw('POST', '/api/me/google/connect', { password: OWNER_PW })
     const u = new URL(((await res.json()) as { url: string }).url)

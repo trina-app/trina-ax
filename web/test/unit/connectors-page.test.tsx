@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { GoogleAppAdminStatus, GoogleAppFlow, GoogleAppView, type DriveConnection, type GoogleAppId } from '@mycel/shared/api'
 import { DICTS } from '../../src/i18n'
-import { aboutKey, BUILT_IN_ORDER, canChange, categoryKey, driveCardState, fits, googleAppCardState, isBuiltIn, isGoogleApp, lineKey, unavailableKeys, signInFailedKey, showUnverifiedHint } from '../../src/lib/googleApps'
+import { aboutKey, BUILT_IN_ORDER, canChange, categoryKey, driveCardState, fits, googleAppCardState, isBuiltIn, isGoogleApp, lineKey, unavailableKeys, signInFailedKey } from '../../src/lib/googleApps'
 import { GoogleAppDetail, type GoogleAppsState } from '../../src/components/integrations/GoogleAppConnector'
 import { GOOGLE_APP_IDS, MockGoogleApps, MOCK_GOOGLE_TOOLS } from '../mock/googleApps'
 import { showSlackCard } from '../../src/lib/slackState'
@@ -32,7 +32,6 @@ describe('card states', () => {
     expect(unavailableKeys('not_set_up', false)!.long).toBe('gapps.off.notSetUpMember')
     expect(unavailableKeys('not_set_up', true)!.long).toBe('gapps.off.notSetUpAdmin')
     expect(unavailableKeys('unsupported', true)!.long).toBe('gapps.off.unsupportedLong')
-    expect(unavailableKeys('service_limited', false)!.short).toBe('gapps.off.serviceLimited')
   })
 
   test('Google Drive: linked, shared by the team, available, or not set up', () => {
@@ -167,14 +166,9 @@ describe('a Google app\'s page', () => {
     expect(page(view({ status: 'connected', serviceDown: true }))).toContain('data-testid="gapp-service-down"')
   })
 
-  test('Trina\'s shared Google app: one line before Google opens about its "unverified" screen; never for a company\'s own app or once connected (QA TC-2957)', () => {
-    expect(page(view({ hostedApp: true }))).toContain('data-testid="google-unverified"')
-    expect(page(view({ hostedApp: true }))).toContain('Advanced')
-    expect(page(view({ hostedApp: true, status: 'needs_reconnect' }))).toContain('data-testid="google-unverified"')
-    expect(page(view({ hostedApp: false }))).not.toContain('data-testid="google-unverified"')
+  test('no line about Google\'s "unverified" screen before Google opens: the company\'s own app signs in (docs/decisions/20261130-google-broker-removed.md)', () => {
     expect(page(view())).not.toContain('data-testid="google-unverified"')
-    expect(page(view({ hostedApp: true, status: 'connected' }))).not.toContain('data-testid="google-unverified"')
-    expect(page(view({ hostedApp: true, available: false, reason: 'service_limited' }))).not.toContain('data-testid="google-unverified"')
+    expect(page(view({ status: 'needs_reconnect' }))).not.toContain('data-testid="google-unverified"')
   })
 
   test('a failed sign-in in words: cancelled at Google is "cancelled", not "could not complete" (QA TC-2979)', () => {
@@ -188,9 +182,10 @@ describe('a Google app\'s page', () => {
 })
 
 describe('Google sign-in words', () => {
-  test('a reason to its line, and the unverified line only for the shared app', () => {
+  test('a reason to its line', () => {
     expect(signInFailedKey('consent_denied')).toBe('gapps.cancelled')
-    expect(signInFailedKey('consent_denied_service')).toBe('gapps.deniedService')
+    // the hosting service's retired data broker's refusal: the general line now
+    expect(signInFailedKey('consent_denied_service')).toBe('drive.failed')
     expect(signInFailedKey('scope_denied')).toBe('gapps.scopeDenied')
     expect(signInFailedKey(null)).toBe('drive.failed')
     // the server's limit of 20 sign-ins an hour (QA TC-3034)
@@ -199,10 +194,7 @@ describe('Google sign-in words', () => {
     // the hosting service's or Google's own "busy" (a 503): the general line, it passes soon
     expect(signInFailedKey('drive_rate_limited')).toBe('drive.failed')
     expect(signInFailedKey('google_app_rate_limited')).toBe('drive.failed')
-    expect(showUnverifiedHint({ hostedApp: true })).toBe(true)
-    expect(showUnverifiedHint({})).toBe(false)
-    expect(showUnverifiedHint(null)).toBe(false)
-    for (const [locale, dict] of Object.entries(DICTS)) for (const k of ['gapps.cancelled', 'gapps.deniedService', 'gapps.tooManySignIns', 'google.unverifiedHint']) {
+    for (const [locale, dict] of Object.entries(DICTS)) for (const k of ['gapps.cancelled', 'gapps.tooManySignIns']) {
       expect({ locale, k, text: !!(dict as Record<string, string>)[k]?.trim() }).toEqual({ locale, k, text: true })
     }
   })

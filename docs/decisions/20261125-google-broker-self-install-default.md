@@ -1,7 +1,7 @@
 # Self-installed servers register themselves for the hosting service's Google sign-in
 
 - Date: 2026-11-25
-- Status: accepted (team server); the control plane side waits for the owner to open self-registration
+- Status: superseded by [20261130-google-broker-removed.md](20261130-google-broker-removed.md) for Google Drive and the Google apps (self-registration stays for Sign in with Google: [20261127-google-signin-selfhost.md](20261127-google-signin-selfhost.md))
 - Supersedes: the "only when its operator sets the variable" rule of "Self-installed servers sign in to Google through
   the hosting service" (docs/DECISIONS.md, 2026-11-11) and QA TC-2635
 - Branch: fix/google-apps-broker-default (plan: docs/AGENTS/plan/20261125-0307-google-apps-broker-default.md)

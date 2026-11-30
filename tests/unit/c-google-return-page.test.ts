@@ -22,14 +22,14 @@ async function page(res: Response) { return { status: res.status, html: await re
 
 test('reasons map to plain pages; "browser_session_required" tells signed-out from someone else', () => {
   const cases: [string, boolean, GoogleReturn][] = [
-    ['consent_denied', true, 'cancelled'], ['consent_denied_service', true, 'denied_service'], ['scope_denied', true, 'scope'],
+    ['consent_denied', true, 'cancelled'], ['consent_denied_service', true, 'failed'], ['scope_denied', true, 'scope'],
     ['invalid_flow', true, 'expired'], ['expired', true, 'expired'], ['browser_session_required', false, 'signed_out'],
     ['browser_session_required', true, 'other_account'], ['provider_unavailable', true, 'failed'], ['anything_else', true, 'failed'],
   ]
   for (const [reason, signedIn, want] of cases) expect(googleReturnOf({ ok: false, reason }, signedIn)).toBe(want)
   expect(googleReturnOf({ ok: true }, true)).toBe('ok')
   // every page in every language: its own words, no code, the sign-in link only where signing in is the fix
-  const all: GoogleReturn[] = ['ok', 'cancelled', 'denied_service', 'scope', 'expired', 'signed_out', 'other_account', 'failed']
+  const all: GoogleReturn[] = ['ok', 'cancelled', 'scope', 'expired', 'signed_out', 'other_account', 'failed']
   for (const L of LOCALES) for (const r of all) {
     const p = googleReturnPage(r, L)
     expect(p.status).toBe(r === 'ok' ? 200 : 400)
@@ -44,8 +44,8 @@ test('reasons map to plain pages; "browser_session_required" tells signed-out fr
 
 test('Drive: the return page in the person\'s language with the real reason; success says to confirm in the app', async () => {
   h.ctx.db.query("UPDATE users SET locale='ko' WHERE username='olga'").run()
-  // this server's own Google client (a company's own app): no "unverified app" line
-  expect((await c.call('GET', base)).hostedApp).toBe(false)
+  // this server's own Google client (a company's own app): no "hosting service app" field any more
+  expect((await c.call('GET', base))).not.toHaveProperty('hostedApp')
   // cancelled at Google
   let f = await c.call('POST', base + '/authorize', {})
   let cb = fake.authorize(f.authorizationUrl)

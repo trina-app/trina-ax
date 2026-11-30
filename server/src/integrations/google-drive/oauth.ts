@@ -12,15 +12,16 @@ import type { DriveConnection, DriveFlow, Revocation } from '@mycel/shared/api'
 import { notifyConnectionReconnect, notifyDriveShareReconnect } from '../../notifications/service'
 import { onShareOwnerCheck, ownerOk, SHARE_CONTEXT, shareByName, shareRow, shareRows, shareWorks, teamSharesFor, type ShareRow } from './shares'
 import { getSetting, setSetting } from '../../admin/settings'
-import { brokerKey, driveBrokerFor, DriveBroker, isBrokerToken, type BrokerOptions } from './broker'
+import { isBrokerToken } from '../../auth/hosting-service'
 import type { CallbackOutcome } from './callback-page'
 import { CLAIM_MS, GO_PATH, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from './app-return'
 import type { ClientKind } from '@mycel/shared/api'
 import { googleLoginHint, isExpectedGoogleEmail } from '../../auth/login-identities'
-import { personLocale } from '../../files/media-text'
 
-/** `broker`: sign in through the hosting service (broker.ts); left out, driveBrokerFor decides (no own client; broker URL set, or a hosted server). */
-export interface DriveDeps { config?: DriveConfig | null; fetch?: DriveFetch; now?: () => number; broker?: BrokerOptions | null }
+/** `config`: the Google client (tests); left out, the client file is read. Google Drive signs in only with this server's
+ * own client (the company's Google app, own-app.ts, or the operator's): never through the hosting service
+ * (docs/decisions/20261130-google-broker-removed.md). */
+export interface DriveDeps { config?: DriveConfig | null; fetch?: DriveFetch; now?: () => number }
 /** One Drive connection's way to call Google: a person's own, or a team share's (read.ts). */
 export interface DriveConn {
   api(resource: string, query: Record<string, string>, maxBytes: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array; assertCurrent: () => void }>
@@ -33,32 +34,18 @@ const TTL = 10 * 60_000
 /** how long a return waits for another return of the same sign-in that is still talking to Google before it says how
  * that one ended (google-apps/service.ts has the same) */
 const SETTLE_MS = 15_000
-/** how often a server signing in through the broker asks the hosting service whether its Google sign-in serves this team (broker.ts) */
-const BROKER_CHECK_MS = 10 * 60_000, BROKER_RETRY_MS = 60_000
-/** at most how long a self-installed server the hosting service does not serve waits between asking to be registered
- * (broker.ts `register`) and between status checks while it says no (an admin page asks again on load: brokerFresh) */
-const BROKER_REGISTER_MS = 30 * 60_000
-/** enough tries for registerWait to reach BROKER_REGISTER_MS (2^5 minutes > 30); the count stops there */
-const REGISTER_TRIES_MAX = 6
 const challengeOf = (verifier: string) => crypto.createHash('sha256').update(verifier).digest('base64url')
 const clean = (s: unknown, max: number) => typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max) : null
 export class GoogleDrive {
   private cfg: DriveConfig | null
   private cfgKey: string
-  /** the Google client in use (null: none of its own; Drive is off unless the hosting service signs in, `broker`); an
-   * admin's in-app setup replaces it (admin-setup.ts reload()) */
+  /** the Google client in use (null: none; Drive is off until an admin adds the company's Google app, own-app.ts, or
+   * sets one up, admin-setup.ts); an admin's in-app setup replaces it (reload()) */
   get config() { return this.cfg }
-  /** sign-in through the hosting service (a hosted or registered self-installed server without a client
-   * of its own: a hosted one by default, a self-installed one with MYCEL_GOOGLE_DRIVE_BROKER_URL), else null */
-  readonly broker: DriveBroker | null
-  private brokerOk = false
-  private brokerCheckedAt = 0
-  private brokerSeq = 0
-  /** Drive can be used: a Google client of its own, or the hosting service's sign-in answered that it serves this team */
-  get enabled() { return !!this.cfg || (!!this.broker && this.brokerOk) }
-  /** 'direct': this server's own Google client; 'broker': the hosting service's; 'off' */
-  get mode(): 'direct' | 'broker' | 'off' { return this.cfg ? 'direct' : this.broker && this.brokerOk ? 'broker' : 'off' }
-  private get viaBroker() { return !this.cfg && !!this.broker }
+  /** Drive can be used: this server has a Google client */
+  get enabled() { return !!this.cfg }
+  /** 'direct': this server's own Google client; 'off': none */
+  get mode(): 'direct' | 'off' { return this.cfg ? 'direct' : 'off' }
   /** which client a connection or flow was made with: a new client makes old ones reconnect */
   get key() { return this.cfgKey }
   /** where the client is read from: MYCEL_GOOGLE_DRIVE_CLIENT_FILE, or <secrets>/integrations/google-drive/client.json */
@@ -79,98 +66,32 @@ export class GoogleDrive {
     this.clientFromEnv = !!process.env.MYCEL_GOOGLE_DRIVE_CLIENT_FILE
     this.clientFile = process.env.MYCEL_GOOGLE_DRIVE_CLIENT_FILE || path.join(dir, 'client.json')
     this.cfg = deps.config !== undefined ? deps.config : readDriveConfig(this.clientFile, ctx.config.teamRoot)
-    // a client.json the company's own Google app wrote (own-app.ts) still keeps the hosting service's sign-in ready
-    // behind it: removing that app goes back to the hosting service at once, without a restart
-    const byOwnApp = !!this.cfg && getSetting<{ key?: unknown }>(ctx.db, OWN_APP_SETTING)?.key === configKey(this.cfg)
-    const brokerOpts = deps.broker !== undefined ? deps.broker : driveBrokerFor(ctx, !!this.cfg && !byOwnApp, this.clientFromEnv)
-    this.broker = brokerOpts ? new DriveBroker(brokerOpts, deps.fetch ?? fetch, this.now) : null
-    this.cfgKey = this.cfg ? configKey(this.cfg) : this.broker ? brokerKey(this.broker.o.origin) : ''
+    // a connection made with another client (an earlier one, or the hosting service's retired data broker: `broker:…`)
+    // fails the config_key checks and asks for a new sign-in
+    this.cfgKey = this.cfg ? configKey(this.cfg) : ''
     this.store = new DriveStore(ctx.db, dir, this.now)
     this.store.onDrop = (rows) => this.dropTokens(rows)
     this.transport = new GoogleTransport(deps.fetch)
     const sweep = () => {
       try { this.store.sweep() } catch { ctx.log.warn('Drive flow cleanup deferred') }
       try { this.checkShareOwners() } catch { ctx.log.warn('Drive share check deferred') }
-      if (this.brokerDue()) void this.checkBroker()
     }
     onShareOwnerCheck(ctx, () => this.checkShareOwners())
     sweep()
     const timer = setInterval(sweep, 60_000); timer.unref?.()
     ctx.onClose(() => { clearInterval(timer); for (const set of this.operations.values()) for (const c of set) c.abort() })
   }
-  /** the hosting service's sign-in is there and its last answer said it serves this team */
-  get brokerServes() { return !!this.broker && this.brokerOk }
   /** The company's own Google app (own-app.ts) is the client in use: its settings row names this client. The cards then
-   * keep no setup of their own (driveAdminStatus, google-apps adminStatus: blocked 'hosted'). */
+   * keep no setup of their own (driveAdminStatus, google-apps adminStatus: blocked 'own_app'). */
   get ownAppActive() {
     return !!this.cfg && !this.clientFromEnv && getSetting<{ key?: unknown }>(this.ctx.db, OWN_APP_SETTING)?.key === this.cfgKey
   }
-  /** For the admin page: the hosting service's answer, asked again when the last one is older than `maxAge`, waiting at
-   * most `wait` ms (a slow hosting service keeps the earlier answer; the page stays fast). */
-  async brokerFresh(maxAge = 60_000, wait = 2_500): Promise<boolean> {
-    if (!this.broker) return false
-    // the admin page reads its Google statuses at once (Drive, the four apps, the company's app): they wait for the one
-    // check under way, never answer with the value from before it, so the list and a page never disagree (WSL QA
-    // 2026-11-28: the list said On, the page Not set up)
-    const running = this.brokerRunning ?? (this.brokerCheckedAt && this.now() - this.brokerCheckedAt < maxAge ? null : this.checkBroker().catch(() => false))
-    if (!running) return this.brokerOk
-    let timer: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([running, new Promise((r) => { timer = setTimeout(r, wait) })])
-    clearTimeout(timer)
-    return this.brokerOk
-  }
-  /** the check under way (checkBroker), if any */
-  private brokerRunning: Promise<boolean> | null = null
   /** Read the client file again (after an admin's in-app setup). Connections and flows made with another client then
    * fail their config_key checks and ask the person to reconnect, as after an operator's change and restart. */
   reload() {
     this.cfg = readDriveConfig(this.clientFile, this.ctx.config.teamRoot)
-    this.cfgKey = this.cfg ? configKey(this.cfg) : this.broker ? brokerKey(this.broker.o.origin) : ''
+    this.cfgKey = this.cfg ? configKey(this.cfg) : ''
     return this.cfg
-  }
-  /** Ask the hosting service whether its Google sign-in serves this team (signed with the team key). Until it says
-   * yes, Drive stays off here: no Connect button and no tools that would fail. */
-  checkBroker(): Promise<boolean> {
-    const p = this.askBroker().finally(() => { if (this.brokerRunning === p) this.brokerRunning = null })
-    this.brokerRunning = p
-    return p
-  }
-  private async askBroker(): Promise<boolean> {
-    if (!this.broker) return false
-    this.brokerCheckedAt = this.now()
-    const seq = ++this.brokerSeq
-    const ok = await this.selfRegistered(await this.broker.serving())
-    if (seq !== this.brokerSeq) return ok // a newer check's answer counts
-    if (ok !== this.brokerOk) this.ctx.log.info(ok ? 'Google Drive sign-in through the hosting service is available' : 'Google Drive sign-in through the hosting service is not available')
-    this.brokerOk = ok
-    return ok
-  }
-  /** the background check is due: the last answer is older than BROKER_CHECK_MS while served, else registerWait() */
-  private brokerDue() {
-    return !!this.broker && !this.cfg && this.now() - this.brokerCheckedAt >= (this.brokerOk ? BROKER_CHECK_MS : this.registerWait())
-  }
-  /** A self-installed server the hosting service does not serve yet registers itself (broker.ts `register`), then asks
-   * again. Every "no" of a self-installed server backs off the next check 1, 2, 4, 8, 16 minutes, then every
-   * BROKER_REGISTER_MS: not served (the first register may come before this server answers on its address, which the
-   * hosting service fetches), and also not reachable, not configured or rate limited, so thousands of self-installed
-   * servers never ask a console that says no once a minute. A "yes" starts over. */
-  private async selfRegistered(answer: 'yes' | 'not_served' | 'no'): Promise<boolean> {
-    if (answer === 'yes') { this.registerTries = 0; return true }
-    if (!this.broker?.o.selfOrigin) return false
-    if (answer !== 'not_served') { this.registerTries = Math.min(this.registerTries + 1, REGISTER_TRIES_MAX); return false }
-    if (this.registeredAt !== null && this.now() - this.registeredAt < this.registerWait()) return false
-    this.registeredAt = this.now()
-    this.registerTries = Math.min(this.registerTries + 1, REGISTER_TRIES_MAX)
-    if (!(await this.broker.register())) return false
-    this.registerTries = 0
-    this.ctx.log.info('Registered this server for Google sign-in through the hosting service')
-    return this.broker.ready()
-  }
-  private registeredAt: number | null = null
-  private registerTries = 0
-  /** a self-installed server's wait after any "no" (selfRegistered): 1, 2, 4, 8, 16, then 30 minutes; else BROKER_RETRY_MS */
-  private registerWait() {
-    return this.broker?.o.selfOrigin && this.registerTries ? Math.min(BROKER_REGISTER_MS, 60_000 * 2 ** (this.registerTries - 1)) : BROKER_RETRY_MS
   }
   status(user: string): DriveConnection {
     const status = this.store.publicConnection(this.enabled, user, this.key)
@@ -178,8 +99,7 @@ export class GoogleDrive {
       const row = this.store.connection(user)
       if (row) this.invalidate(row)
     }
-    // hostedApp: the hosting service's shared Google app signs in (not a company's own): Google may call it unverified
-    return { ...status, personalAllowed: true, teamShares: this.enabled ? teamSharesFor(this.ctx.db, user, this.key) : [], hostedApp: this.enabled && this.viaBroker }
+    return { ...status, personalAllowed: true, teamShares: this.enabled ? teamSharesFor(this.ctx.db, user, this.key) : [] }
   }
   /** Keep cancellation registered throughout a tool's download and conversion. */
   run<T>(user: string, signal: AbortSignal | undefined, fn: (signal: AbortSignal) => Promise<T>) { return this.operation(user, signal, fn) }
@@ -196,7 +116,6 @@ export class GoogleDrive {
    * not, and their confirm can turn the members' switch on: complete), or, for an admin, a Drive to share with the team
    * (`share`; with a share id, a new sign-in for that share). */
   authorize(user: string, session: string, share?: { shareId?: string }, client: ClientKind = 'web') {
-    if (this.viaBroker) throw new DriveError('use_begin', 500) // the hosting service's sign-in is asynchronous: begin()
     const p = this.prepare(user, session, share, client), cfg = this.config!
     const url = new URL(GOOGLE_AUTH)
     for (const [k, v] of Object.entries({ client_id: cfg.clientId, redirect_uri: cfg.redirectUri, response_type: 'code', scope: DRIVE_SCOPE, access_type: 'offline', prompt: 'consent', state: p.state, code_challenge: challengeOf(p.verifier), code_challenge_method: 'S256' })) url.searchParams.set(k, v)
@@ -206,29 +125,20 @@ export class GoogleDrive {
     if (hint) url.searchParams.set('login_hint', hint)
     return { flowId: p.id, authorizationUrl: url.href, expiresAt: p.expiresAt }
   }
-  /** Start a Google sign-in either way: this server's own client (authorize), or the hosting service's (broker.ts),
-   * which makes the Google address for this flow. The routes use this. */
-  async begin(user: string, session: string, share?: { shareId?: string }, client: ClientKind = 'web'): Promise<{ flowId: string; authorizationUrl: string; connectUrl?: string; expiresAt: string; openPath?: string }> {
-    if (!this.viaBroker) return this.fromApp(this.authorize(user, session, share, client), client)
-    const p = this.prepare(user, session, share, client)
-    try {
-      const urls = await this.broker!.start(share ? 'share' : 'personal', p.state, challengeOf(p.verifier), undefined, personLocale(this.ctx.db, user))
-      return this.fromApp({ flowId: p.id, ...urls, expiresAt: p.expiresAt }, client)
-    } catch (e) {
-      const reason = e instanceof DriveError ? e.reason : 'broker_unavailable'
-      this.ctx.db.query("UPDATE drive_oauth_flows SET state='failed',reason=?,secret_enc=NULL WHERE id=? AND state='pending'").run(reason, p.id)
-      throw e instanceof DriveError ? e : new DriveError('broker_unavailable', 503)
-    }
+  /** Start a Google sign-in with this server's own client (authorize), with the desktop app's first page when the
+   * desktop app started it. The routes use this. */
+  async begin(user: string, session: string, share?: { shareId?: string }, client: ClientKind = 'web'): Promise<{ flowId: string; authorizationUrl: string; expiresAt: string; openPath?: string }> {
+    return this.fromApp(this.authorize(user, session, share, client), client)
   }
   /** A sign-in started in the desktop app (app-return.ts): `openPath`, the page of this server it opens first in the
    * system browser. It names the Trina person the Drive will belong to, then links on to the sign-in page. Its key
    * (random, hash sealed with the flow) only shows that page; it does not let a browser finish anything. */
-  private fromApp<T extends { flowId: string; authorizationUrl: string; connectUrl?: string }>(a: T, client: ClientKind): T & { openPath?: string } {
+  private fromApp<T extends { flowId: string; authorizationUrl: string }>(a: T, client: ClientKind): T & { openPath?: string } {
     if (client !== 'desktop') return a
     const r = this.store.flow(a.flowId)
     if (!r) return a
     const key = newToken(), s = this.store.open<FlowSecret>(r)
-    const sealed = this.store.seal(r.user_id, r.id, { ...s, go: { hash: tokenHash(key), url: a.connectUrl ?? a.authorizationUrl } })
+    const sealed = this.store.seal(r.user_id, r.id, { ...s, go: { hash: tokenHash(key), url: a.authorizationUrl } })
     this.ctx.db.query("UPDATE drive_oauth_flows SET secret_enc=?,key_version=? WHERE id=? AND state='pending'").run(sealed.enc, sealed.keyVersion, r.id)
     return { ...a, openPath: `${GO_PATH}?${new URLSearchParams({ flow: a.flowId, k: key })}` }
   }
@@ -243,8 +153,9 @@ export class GoogleDrive {
       // Google revokes a whole grant: not while the person keeps another Google sign-in here, or anyone keeps one with
       // the same Google account (the rule of disconnect, below), else a dropped result would end a live connection
       const db = this.ctx.db, u = r.user_id
-      // a hosting service token is only forgotten there (one token, never the grant): always
-      if (!isBrokerToken(token) && (this.store.connection(u) || db.query('SELECT 1 FROM integrations WHERE owner_user_id=? AND google_app IS NOT NULL AND secret_enc IS NOT NULL LIMIT 1').get(u)
+      // a token the hosting service's retired data broker sealed is useless to Google: never sent there
+      if (isBrokerToken(token)) continue
+      if ((this.store.connection(u) || db.query('SELECT 1 FROM integrations WHERE owner_user_id=? AND google_app IS NOT NULL AND secret_enc IS NOT NULL LIMIT 1').get(u)
         || ownsLiveDriveShare(db, u) || signsTeamGoogleApp(db, u) || googleAccountInUse(db, s.account?.email?.toLowerCase() ?? null))) continue
       void this.revoke(token).catch(() => 'unavailable')
     }
@@ -325,7 +236,7 @@ export class GoogleDrive {
    * whose session started the flow; `code`: the one-time completion code for that app (app-return.ts). `finish` (the
    * return page, routes/drive.ts): a personal sign-in whose browser holds the very session that started it is connected
    * at once (finish()), done 'connected'. */
-  async callbackOutcome(input: { state?: string; code?: string; error?: string; handoff?: string }, browser?: { userId: string; sessionId: string }, o: { finish?: boolean } = {}): Promise<CallbackOutcome> {
+  async callbackOutcome(input: { state?: string; code?: string; error?: string }, browser?: { userId: string; sessionId: string }, o: { finish?: boolean } = {}): Promise<CallbackOutcome> {
     const valid = !!input.state && /^[A-Za-z0-9_-]{43}$/.test(input.state)
     const row = valid ? this.ctx.db.query('SELECT * FROM drive_oauth_flows WHERE state_hash=?').get(hash(input.state!)) as FlowRow | null : null
     const client = row ? this.clientOf(row) : null
@@ -378,8 +289,8 @@ export class GoogleDrive {
     // ended otherwise (cancelled in the app, timed out, replaced, refused): "expired or already used", as before
     return no('invalid_flow')
   }
-  /** Google's (direct) or the hosting service's (broker: `handoff` instead of `code`) return to this server. */
-  async callback(input: { state?: string; code?: string; error?: string; handoff?: string }, browser?: { userId: string; sessionId: string }): Promise<boolean | { code: string; who: { name: string; username: string }; google: string; returnPort: number | null }> {
+  /** Google's return to this server. */
+  async callback(input: { state?: string; code?: string; error?: string }, browser?: { userId: string; sessionId: string }): Promise<boolean | { code: string; who: { name: string; username: string }; google: string; returnPort: number | null }> {
     this.configured(); this.store.sweep()
     if (!input.state || !/^[A-Za-z0-9_-]{43}$/.test(input.state)) throw new DriveError('invalid_flow')
     const r = this.ctx.db.query('SELECT * FROM drive_oauth_flows WHERE state_hash=?').get(hash(input.state)) as ReturnType<DriveStore['flow']>
@@ -394,16 +305,11 @@ export class GoogleDrive {
     this.store.session(r.user_id, r.session_id); this.busy(r.user_id)
     if (!this.ctx.db.query("UPDATE drive_oauth_flows SET state='exchanging' WHERE id=? AND state='pending'").run(r.id).changes) throw new DriveError('invalid_flow')
     try {
-      // through the hosting service a refusal may be Google's (only some accounts for now), not the person's Cancel
-      if (input.error) throw new DriveError(input.error === 'provider_error' ? 'provider_unavailable' : this.viaBroker ? 'consent_denied_service' : 'consent_denied')
-      const viaBroker = this.viaBroker
-      if (viaBroker ? !input.handoff || !/^[A-Za-z0-9_-]{43}$/.test(input.handoff) : !input.code || input.code.length > 4096) throw new DriveError('invalid_flow')
+      if (input.error) throw new DriveError(input.error === 'provider_error' ? 'provider_unavailable' : 'consent_denied')
+      if (!input.code || input.code.length > 4096) throw new DriveError('invalid_flow')
       const s = this.store.open<FlowSecret>(r), cfg = this.config
       const result = await this.operation(r.user_id, undefined, async signal => {
-        // broker: the hosting service exchanges Google's code only now, for this team and this flow's verifier
-        const json = viaBroker
-          ? await this.broker!.redeem(input.handoff!, s.verifier, signal)
-          : await this.exchange({ grant_type: 'authorization_code', code: input.code!, redirect_uri: cfg!.redirectUri, code_verifier: s.verifier }, signal)
+        const json = await this.exchange({ grant_type: 'authorization_code', code: input.code!, redirect_uri: cfg!.redirectUri, code_verifier: s.verifier }, signal)
         const scopes = typeof json.scope === 'string' ? json.scope.split(/\s+/) : []
         if (!scopes.includes(DRIVE_SCOPE)) throw new DriveError('scope_denied')
         const tokens = this.tokens(json)
@@ -549,13 +455,12 @@ export class GoogleDrive {
   }
   /** Abort the requests under way for one person or share ("share:<id>"). */
   abort(key: string) { for (const c of this.operations.get(key) ?? []) c.abort() }
-  /** Revoke a refresh token at Google (best effort). A token the hosting service sealed (broker.ts) is never revoked:
-   * Google ends the person's whole grant of that one shared Google app, which their other Trina servers and teams use
-   * too ('kept'; docs/decisions/20261128-google-broker-grant-kept.md). The hosting service is told to forget that one
-   * token (it never refreshes it again), and the person's grant stays. */
+  /** Revoke a refresh token at Google (best effort). A token the hosting service's retired data broker sealed is never
+   * sent to Google (it is useless there): 'kept', the person's grant of that shared Google app stays at Google until
+   * they remove it there (docs/decisions/20261130-google-broker-removed.md). */
   async revoke(token: string | null): Promise<Revocation> {
     if (!token) return 'not_needed'
-    if (isBrokerToken(token)) { if (this.broker) await this.broker.forget(token); return 'kept' }
+    if (isBrokerToken(token)) return 'kept'
     try {
       const r = await this.transport.request(GOOGLE_REVOKE, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }) }, 16_384)
       return r.status === 200 ? 'revoked' : 'unavailable'
@@ -582,7 +487,7 @@ export class GoogleDrive {
       audit(db, { actor: null, action: 'drive.share_owner_gone', target: r.id })
       notifyDriveShareReconnect(this.ctx, r.id, `${r.id}.v${r.version + 1}`)
       // Google revokes the whole grant: not while anyone's sign-in here uses the same Google account
-      if ((token && isBrokerToken(token)) || !googleAccountInUse(db, googleEmailOf(r.account), { share: r.id })) void this.revoke(token).catch(() => 'unavailable')
+      if (!googleAccountInUse(db, googleEmailOf(r.account), { share: r.id })) void this.revoke(token).catch(() => 'unavailable')
     }
     return gone.length
   }
@@ -650,9 +555,7 @@ export class GoogleDrive {
     const task = this.operation(h.op, undefined, async signal => {
       try {
         h.fence()
-        const j = this.viaBroker
-          ? await this.broker!.refresh(prev.refreshToken, signal)
-          : await this.exchange({ grant_type: 'refresh_token', refresh_token: prev.refreshToken }, signal)
+        const j = await this.exchange({ grant_type: 'refresh_token', refresh_token: prev.refreshToken }, signal)
         if (typeof j.scope === 'string' && !j.scope.split(/\s+/).includes(DRIVE_SCOPE)) throw new DriveError('needs_reconnect', 409)
         const tokens = this.tokens(j, prev)
         checkAbort(signal); h.fence()
@@ -720,8 +623,7 @@ export class GoogleDrive {
       // anyone's sign-in here with the same Google account (their own app, a shared one, a Drive share)
       || googleAccountInUse(this.ctx.db, googleEmailOf(row?.account), { driveUser: user })
     let revocation: Revocation
-    // the hosting service's shared app: kept at Google whatever this server holds (revoke says so first)
-    // (each sign-in has its own sealed token: forgetting this one never touches another's)
+    // a token of the hosting service's retired data broker: never sent to Google (revoke says 'kept')
     try { revocation = token && isBrokerToken(token) ? await this.revoke(token) : others ? 'not_needed' : await this.revoke(token) } finally { this.revoking.delete(user) }
     return { disconnected: true as const, revocation }
   }

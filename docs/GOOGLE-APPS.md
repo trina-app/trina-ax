@@ -46,7 +46,8 @@ Admin › Connected apps has one card per app. Each needs a Google OAuth web cli
    These are the minimum scopes (Google's verification review, 2026-11-25): no narrower scope is asked for beside the
    broader one that includes it (`gmail.modify` covers reading, drafts, sending and labels; `gmail.settings.basic`
    is only for filters and vacation replies). All of them together are `GOOGLE_CONSOLE_SCOPES` (shared
-   cloud-protocol/drive-broker.ts), exactly the list on the hosting service's console Data Access page.
+   cloud-protocol/drive-broker.ts), exactly the list the company's own app's Data Access page needs (the block in
+   [docs/site/use/google-own-app.md](site/use/google-own-app.md)).
 
    A sign-in where the person unticks one of them is refused (`reason: "scope_denied"`; the page says "Some
    permissions were not ticked. Connect again and keep every box ticked."), because the tools that need it would fail
@@ -54,14 +55,14 @@ Admin › Connected apps has one card per app. Each needs a Google OAuth web cli
    `calendar.readonly` and `calendar.events`, `documents` for `documents.readonly`, `spreadsheets` for
    `spreadsheets.readonly`, `gmail.modify` for `gmail.readonly`, `gmail.send`, `gmail.compose` and `gmail.labels`,
    `drive` for `drive.readonly` and `drive.file`), and `email` / `profile` count for `userinfo.email` /
-   `userinfo.profile` (`googleScopesCover` in the shared cloud-protocol contract; the hosting service's broker uses
-   the same one). A grant made before 2026-11-25 also holds the narrower scopes: a superset, so it keeps working.
+   `userinfo.profile` (`googleScopesCover` in the shared cloud-protocol contract, which the control plane uses too). A grant made before 2026-11-25 also holds the narrower scopes: a superset, so it keeps working.
 5. **Clients › Create client › Web application**, with this **Authorized redirect URI** (the card shows it):
    `https://<your team address>/api/integrations/google-apps/callback` (one address for all four apps).
 
 ### In Trina
 
-A step-by-step guide for admins, with screenshots from a real run:
+A step-by-step guide for admins: [Connect Google with your company's own Google app](site/use/google-own-app.md) (one
+dialog for all five apps, any server), and card by card with screenshots from a real run:
 [Google with your own Google app (self-installed)](site/operate/google-own-app-self-installed.md).
 
 Admin › Connected apps › the app › **Set up**:
@@ -79,7 +80,7 @@ replaced }`).
 
 The page cannot change a card when:
 
-- the server is hosted: it signs in through the hosting service's Google app (below);
+- the company's own Google app is set (`blocked: "own_app"`): it sets all five at once (below);
 - the operator set it: `MYCEL_GOOGLE_GMAIL_CLIENT_FILE`, `MYCEL_GOOGLE_CALENDAR_CLIENT_FILE`,
   `MYCEL_GOOGLE_DOCS_CLIENT_FILE`, `MYCEL_GOOGLE_SHEETS_CLIENT_FILE`, or a client file in that folder this page did not
   write ("Set in the server's own setup");
@@ -157,51 +158,47 @@ saves its people.
 Google Drive has had its own form of this since #95: "Drives shared with the team", read-only and limited to chosen
 folders ([GOOGLE-DRIVE.md](GOOGLE-DRIVE.md) "Sharing a Drive with the team").
 
-## Hosted servers
+## Hosted and self-installed servers alike
 
-A hosted team without its own client, and a self-installed server the hosting service registered (the broker URL set,
-no Google Drive client of its own; [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md) "Hosted teams (and registered servers)"), signs
-in through the hosting service's Google app: the Drive broker
-(`shared/src/cloud-protocol/drive-broker.ts`) with the `app` field and that app's fixed scopes
-(`GOOGLE_APP_BROKER_SCOPES`), the browser coming back to `/api/integrations/google-apps/callback`. Refresh and revoke go
-through the hosting service too (`app` in refresh). Until Google has reviewed the hosting service's app, only its test
-users can sign in; a hosting service that does not offer an app yet (an older one answers `invalid_request`) makes that
-card say "Not available yet" (`reason: "service_limited"`) for ten minutes before it is tried again.
+There is no hosting service's Google app for Gmail, Calendar, Docs and Sheets any more
+([docs/decisions/20261130-google-broker-removed.md](decisions/20261130-google-broker-removed.md)): a hosted team sets
+the cards up exactly like a self-installed server, with the company's own Google app or a card's own client. Without a
+client a card is "Not set up yet" (`reason: "not_set_up"`; an owner or admin is pointed to the setup and the guide, a
+member asks an admin). The `service` source, the `hosted` block, `service_limited` and `hostedApp` are gone from the
+API.
 
-On a self-installed server the hosting service serves, the cards look as on a hosted team: "Set up by the hosting
-service" (`blocked: "hosted"`, no redirect address shown). While it does not serve it (not registered yet, or removed),
-each card can be set up on the page as on any self-installed server. A card that has a client of its own (written on
-this page, or the operator's `MYCEL_GOOGLE_<APP>_CLIENT_FILE`) keeps signing in with it and never calls the hosting
-service.
+A connection made through the retired data broker (its secret's `google.mode` is `broker`, its key `broker:…:<app>`,
+the refresh token the console's sealed `ev1.` envelope) is read without error but never matches a card's key now:
+without a client the card is off, and once the company's app is set the connection (and a team account made that way)
+shows **Reconnect** ("a new app ends old sign-ins"). Its refresh ends with `client_changed`; its sealed token is never
+sent to Google (Disconnect answers `kept`).
 
 ### The company's own Google app
 
-Where the hosting service is the sign-in (a hosted server, or a self-installed server it serves) and the operator set
-no client, an owner or admin can set the company's own Google app once for all five Google apps
-(`/api/admin/google/own-app`, [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md) "The company's own Google app instead"). It is written
-as Google Drive's `client.json`, and each of these four cards is set to "the same Google app as Drive" (`{by:'drive'}`),
-so the cards sign in directly at Google with it (source `drive`) and never call the hosting service; their redirect
-address is `https://<team host>/api/integrations/google-apps/callback`, which the uploaded file must list next to
-Drive's. A card that has a client of its own or the operator's `MYCEL_GOOGLE_<APP>_CLIENT_FILE` blocks it
-(`blocked: "server"`). Removing it puts each card back as it was (only a card still on "same as Drive"), so they go back
-to the hosting service at once. Connections made with the hosting service's app, and the team's shared account, ask to
-connect again after either change. While it is set, no card has a setup of its own (`canSetUp: false`,
-`blocked: "hosted"`, no redirect address), on a hosted server as before and on a served self-installed one too.
+On any server with a public address where the operator set no client, an owner or admin can set the company's own
+Google app once for all five Google apps (`/api/admin/google/own-app`, [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md) "The company's
+own Google app (every server)"). It is written as Google Drive's `client.json`, and each of these four cards is set to
+"the same Google app as Drive" (`{by:'drive'}`), so the cards sign in directly at Google with it (source `drive`);
+their redirect address is `https://<team host>/api/integrations/google-apps/callback`, which the uploaded file must list
+next to Drive's. A card that has a client of its own or the operator's `MYCEL_GOOGLE_<APP>_CLIENT_FILE` blocks it
+(`blocked: "server"`). Removing it puts each card back as it was (only a card still on "same as Drive"); without
+another client Google is then off. Earlier connections, and the team's shared account, ask to connect again after
+either change. While it is set, no card has a setup of its own (`canSetUp: false`, `blocked: "own_app"`, no redirect
+address).
 
 ## Disconnecting
 
-Disconnect removes that app's sign-in in Trina at once. Trina asks Google (or the hosting service) to revoke only when
+Disconnect removes that app's sign-in in Trina at once. Trina asks Google to revoke only when
 it was the person's last Google sign-in here: these four, their Google Drive and a team Drive share they signed in for
 that still works (`drive_team_shares.owner_user_id`, tokens kept). Google revokes a whole grant, so
 revoking one app's token could end the others made with the same Google app; Google Drive's own Disconnect follows the
 same rule. The answer says `revoked`, `unavailable` or `not_needed`.
 
-A sign-in through the hosting service's shared Google app (broker mode) is never revoked from a team server, whatever
-else is left here: that one Google app serves every hosted team and registered server, so Google would end the same
-person's sign-ins on their other Trina servers too. The server forgets the token and answers `kept`; the page offers
-Google's own third-party connections page to remove Trina's access everywhere
-([docs/decisions/20261128-google-broker-grant-kept.md](decisions/20261128-google-broker-grant-kept.md)). The rule above
-is for a company's own Google app.
+A sign-in made through the hosting service's retired data broker holds a token sealed by the console, useless to
+Google: it is never sent there. The server forgets it and answers `kept`; the page offers Google's own third-party
+connections page to remove Trina's old access ([docs/decisions/20261130-google-broker-removed.md](decisions/20261130-google-broker-removed.md),
+which supersedes [docs/decisions/20261128-google-broker-grant-kept.md](decisions/20261128-google-broker-grant-kept.md)
+for this). The rule above is for a company's own Google app.
 
 ## How it is built
 
@@ -234,7 +231,7 @@ is for a company's own Google app.
 
 ## Security notes
 
-- Tokens and client secrets never leave the server except to Google, the hosting service and the library on
+- Tokens and client secrets never leave the server except to Google and the library on
   127.0.0.1; no API answer, card, tool result, audit entry or log line carries one (tests:
   `tests/unit/c-google-apps-*.test.ts`).
 - The library accepts any Google token, so it listens on 127.0.0.1 only, on a port Trina picked; nothing else can name

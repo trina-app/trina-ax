@@ -26,7 +26,7 @@ export interface SignInOps<C> {
  * click (the phone app: its browser; the desktop app: the system browser, once the server answered), poll the flow, then the person confirms the account they signed in with.
  * `onConnected`: the connection once it is complete (here or in another window). `generation` is shared with the
  * caller's own requests: starting over makes older answers stale. `reason`: why the last start or flow failed, as the
- * server says it ("drive_broker_unavailable", a flow's "consent_denied"), for a caller that words it (the welcome steps'
+ * server says it ("drive_provider_unavailable", a flow's "consent_denied"), for a caller that words it (the welcome steps'
  * 도구 연결); `resume`: a flow this session started before a reload.
  */
 export function useSignInFlow<C>(ops: SignInOps<C>, onConnected: (c: C) => void) {

@@ -1,4 +1,3 @@
-import { driveBrokerConnectUrl } from '@mycel/shared/cloud-protocol/drive-broker'
 import { isDesktop } from './desktop'
 import { mobileApp } from './mobile'
 
@@ -10,18 +9,10 @@ export function googleAuthorization(value: string): string {
   return u.href
 }
 
-/** Where a Drive sign-in starts in this browser. A hosted team that signs in through the hosting service may get the
- * service's own start page (`connectUrl`: it names the team, explains Google's screen, then links to Google); it is
- * used only in its exact shape (https, or http on this machine; the contract's path; one `state`). Otherwise, and in
- * the phone app (its browser hand-off takes Google only), Google's page. Throws when Google's address is not valid. */
-export function driveSignInUrl(answer: { authorizationUrl: string; connectUrl?: string }, phoneApp: boolean): string {
-  const google = googleAuthorization(answer.authorizationUrl)
-  if (phoneApp || !answer.connectUrl) return google
-  let u: URL
-  try { u = new URL(answer.connectUrl) } catch { return google }
-  const loopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]'
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) return google
-  return driveBrokerConnectUrl(u.origin, answer.connectUrl) ?? google
+/** Where a Drive sign-in starts in this browser: Google's own page (the company's own Google app signs in; there is no
+ * hosting service start page any more). Throws when Google's address is not valid. */
+export function driveSignInUrl(answer: { authorizationUrl: string }, _phoneApp: boolean): string {
+  return googleAuthorization(answer.authorizationUrl)
 }
 
 /** The desktop app's first address for a Drive sign-in (`openPath` of the answer, only for a desktop session): a page

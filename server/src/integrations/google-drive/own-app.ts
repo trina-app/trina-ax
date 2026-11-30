@@ -1,43 +1,40 @@
 // The company's own Google app for the whole Google family (docs/GOOGLE-APPS.md "The company's own Google app",
-// docs/AGENTS/plan/20261113-0917-google-own-app.md). A company on Google Workspace makes one Internal Google app (no
-// Google review, no user limit) and an owner or admin adds it once; from then on Google Drive, Gmail, Google Calendar,
-// Google Docs and Google Sheets sign in with it instead of the hosting service's.
+// docs/AGENTS/plan/20261113-0917-google-own-app.md): the way a team connects Google Drive, Gmail, Google Calendar,
+// Google Docs and Google Sheets (docs/decisions/20261130-google-broker-removed.md). A company on Google Workspace makes
+// one Internal Google app (no Google review, no user limit); personal Gmail accounts use an External app in Testing
+// (at most 100 test users). An owner or admin adds it once; from then on all five sign in with it.
 //
 // Stored as today's files, so the existing sign-in, refresh, revoke and "a new app ends old sign-ins" code runs unchanged:
 //  - the client is written as Drive's client.json (0600, a new O_EXCL file renamed into place, read back; the earlier
-//    file is put back when the read fails), which wins over the hosting service in oauth.ts;
+//    file is put back when the read fails), which oauth.ts reads;
 //  - each of the four apps is set to "the same Google app as Drive" (`{by:'drive'}`, google-apps/config.ts setupOf);
 //  - settings `integrations.googleOwnApp` = `{ key, by, at, apps }`: key = the client's fingerprint (configKey), so a
 //    client.json someone else wrote later is never taken for this one; apps = the four apps' settings before it, put
 //    back on removal for each app still on "same as Drive".
 //
-// Where: ONLY where the hosting service is the Google sign-in (a hosted server, whether or not the hosting service
-// answers yet, or a self-installed server it serves) and the operator set no Google client (MYCEL_GOOGLE_DRIVE_CLIENT_FILE,
-// MYCEL_GOOGLE_<APP>_CLIENT_FILE, or a client file this setting did not write). Self-installed servers the hosting service
-// does not serve keep the per-card setup. The uploaded file must list both return addresses (Drive's and the apps').
+// Where: every server, hosted or self-installed, with a public https address where the operator set no Google client
+// (MYCEL_GOOGLE_DRIVE_CLIENT_FILE, MYCEL_GOOGLE_<APP>_CLIENT_FILE, or a client file this setting did not write, also a
+// card's own client set on its page). The uploaded file must list both return addresses (Drive's and the apps').
 //
-// Removing it deletes only a client.json this setting wrote and puts the four apps back, so all five go back to the
-// hosting service at once (its status is asked right away; oauth.ts keeps its sign-in ready behind this client, even
-// after a restart). Where there is no hosting service sign-in (`canGoBack` false), Google turns off until set again.
+// Removing it deletes only a client.json this setting wrote and puts the four apps back: Google turns off for everyone
+// until a company app is added again (there is no hosting service's Google app to go back to).
 //
 // Removal when someone wrote another client over it since: only the settings row goes; the client and the cards ("same
 // as Drive", following that client) are left alone, so they keep working.
 //
 // `stale`: the team's address changed since it was set (a hosted rename changes publicOrigins). The client keeps the
 // old return address (never rewritten: Google accepts only what is listed in Google Cloud); the page asks the admin to
-// add the new addresses and Replace. `canGoBack`: the hosting service answered that it serves this team (GET asks it
-// again, bounded: ownAppStatusFresh).
+// add the new addresses and Replace.
 //
 // The client ID and secret are in no answer, log line or audit entry (audit `google.own_app_set` { replaced } and
-// `google.own_app_removed` {}). While it is set, the cards keep no setup of their own (blocked 'hosted', as on a hosted
-// server), also on a self-installed server the hosting service serves.
+// `google.own_app_removed` {}). While it is set, the cards keep no setup of their own (blocked 'own_app').
 import fs from 'node:fs'
 import type { GoogleAppId, GoogleOwnAppStatus } from '@mycel/shared/api'
 import { GOOGLE_APP_IDS } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import { audit } from '../../admin/audit'
 import { getSetting, setSetting } from '../../admin/settings'
-import { isHosted, publicHostOf } from '../../system/deployment'
+import { publicHostOf } from '../../system/deployment'
 import { CALLBACK_PATH as DRIVE_CALLBACK, OWN_APP_SETTING, configKey, readDriveConfig, type DriveConfig } from './config'
 import { clientFromRequest } from './admin-setup'
 import { DriveError } from './store'
@@ -103,11 +100,8 @@ function stateOf(ctx: AppContext, env: Record<string, string | undefined>) {
   // environment file or a client file of its own (that card would not follow Drive's)
   const operator = svc.clientFromEnv || (!!onDisk && !active)
     || GOOGLE_APP_IDS.some((a) => { const s = setupOf(ctx, a, env); return s.byOperator || s.source === 'app' })
-  // the hosting service is the sign-in: hosted (answering yet or not), or served now, or it was when this was set
-  // (its sign-in stays ready behind the company's client: oauth.ts)
-  const service = isHosted(ctx.config) || svc.mode === 'broker' || (active && !!svc.broker)
   const addresses = ownAppReturnAddresses(ctx)
-  const blocked: GoogleOwnAppStatus['blocked'] = operator ? 'server' : !service ? 'not_service' : !addresses ? 'public_host' : null
+  const blocked: GoogleOwnAppStatus['blocked'] = operator ? 'server' : !addresses ? 'public_host' : null
   // the team's address changed since it was set: the client still sends people back to the old address (never
   // rewritten here: Google only accepts the addresses listed in Google Cloud). The admin adds the new ones, then Replace.
   const stale = active && !!addresses && onDisk!.redirectUri !== addresses.drive
@@ -115,7 +109,7 @@ function stateOf(ctx: AppContext, env: Record<string, string | undefined>) {
 }
 
 export function ownAppStatus(ctx: AppContext, env: Record<string, string | undefined> = process.env): GoogleOwnAppStatus {
-  const { svc, row, active, stale, blocked, addresses } = stateOf(ctx, env)
+  const { row, active, stale, blocked, addresses } = stateOf(ctx, env)
   const who = active && row ? ctx.db.query('SELECT id, name FROM users WHERE id=? AND deleted_at IS NULL').get(row.by) as { id: string; name: string } | null : null
   const people = (ctx.db.query(`SELECT count(*) n FROM users u WHERE u.status='active' AND u.deleted_at IS NULL AND (
       EXISTS (SELECT 1 FROM drive_connections d WHERE d.user_id=u.id)
@@ -123,18 +117,10 @@ export function ownAppStatus(ctx: AppContext, env: Record<string, string | undef
   const shared = (ctx.db.query('SELECT count(*) n FROM drive_team_shares').get() as { n: number }).n
     + (ctx.db.query("SELECT count(*) n FROM integrations WHERE scope='team' AND google_app IS NOT NULL").get() as { n: number }).n
   return {
-    // canGoBack: the hosting service's sign-in is there AND its last answer said it serves this team (not only set up)
-    available: blocked === null, blocked, active, stale, canGoBack: svc.brokerServes,
+    available: blocked === null, blocked, active, stale,
     setBy: who ? { id: who.id, name: who.name } : null, setAt: active && row ? row.at : null,
     people, shared, returnAddresses: addresses,
   }
-}
-
-/** The admin page's GET: the status with a fresh answer from the hosting service (asked again when older than a
- * minute, waiting at most 2.5 s), so canGoBack says whether going back would really work. */
-export async function ownAppStatusFresh(ctx: AppContext, env: Record<string, string | undefined> = process.env): Promise<GoogleOwnAppStatus> {
-  try { await googleDriveOf(ctx).brokerFresh() } catch {}
-  return ownAppStatus(ctx, env)
 }
 
 /** Use the company's Google app for all five (or replace it). Throws GoogleOwnAppError. */
@@ -194,8 +180,8 @@ function applyOwnApp(ctx: AppContext, actor: string, body: OwnAppBody, env: Reco
   return ownAppStatus(ctx, env)
 }
 
-/** Stop using the company's Google app: delete only a client.json it wrote, put the four apps back, and ask the hosting
- * service at once whether it serves this server, so all five go back to it without a restart. */
+/** Stop using the company's Google app: delete only a client.json it wrote and put the four apps back. Google is off
+ * for everyone then, until a company app is added again. */
 export async function removeOwnApp(ctx: AppContext, actor: string, env: Record<string, string | undefined> = process.env): Promise<GoogleOwnAppStatus> {
   const row = rowOf(ctx)
   if (!row) return ownAppStatus(ctx, env)
@@ -223,7 +209,6 @@ export async function removeOwnApp(ctx: AppContext, actor: string, env: Record<s
   })()
   svc.reload()
   audit(ctx.db, { actor, action: 'google.own_app_removed', detail: {} })
-  if (!svc.config && svc.broker) { try { await svc.checkBroker() } catch {} }
   try { googleAppsOf(ctx).syncLibrary() } catch { ctx.log.warn('Google apps library check deferred') }
   return ownAppStatus(ctx, env)
 }

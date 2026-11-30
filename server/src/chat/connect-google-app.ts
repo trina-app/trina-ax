@@ -46,10 +46,9 @@ export function googleAppWay(app: { name: string; status: GoogleAppView['status'
   if (app.shared?.status === 'needs_reconnect' && app.status === 'disconnected') return { connected: false, text: `${builtIn} The team's shared ${app.name} account this person uses needs a new sign-in: ${admin ? `they do it in ${SCREEN.adminMcp(L)} › ${app.name}` : 'the owner or an admin does it'}; they can also connect their own account in ${page}. Next step: tell them so in one or two sentences. ${meanwhile}` }
   if (app.status === 'needs_reconnect') return { connected: false, text: `${builtIn} It needs a new sign-in: the person presses Reconnect in ${page}. Next step: tell them so in one sentence. ${meanwhile}` }
   if (app.reason === 'unsupported') return { connected: false, text: `${builtIn} It is not available on this team's app yet, so nobody can connect it now. Next step: say so plainly in one sentence, with no technical words. ${meanwhile}` }
-  if (app.reason === 'service_limited') return { connected: false, text: `${builtIn} It is not open to everyone yet (it opens once Google has approved it), so it cannot be connected now. Next step: say so plainly in one sentence. ${meanwhile}` }
   if (app.reason === 'not_set_up' || app.reason === 'members_off') {
     return { connected: false, text: `${builtIn} It is not set up for this team yet. Next step: ${admin
-      ? `tell the user, in one or two sentences, that they set it up once in ${SCREEN.adminMcp(L)} › ${app.name} (Set up), then connect their own account in ${page}.`
+      ? `tell the user, in one or two sentences, that they add the company's own Google app once in ${SCREEN.adminMcp(L)} › ${app.name} (Google sign-in, Use your company's app; it then works for Google Drive, Gmail, Calendar, Docs and Sheets), then connect their own account in ${page}.`
       : `tell the user in one sentence that the owner or an admin has to set it up first; its page, ${page}, has a button to ask them.`} ${meanwhile}` }
   }
   return { connected: false, text: `${builtIn} Next step: tell the user in one or two plain sentences to open ${page}, press Connect and sign in with their Google account, then ask you again. ${meanwhile}` }

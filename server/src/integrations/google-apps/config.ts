@@ -6,10 +6,8 @@
 //    or logged;
 //  - "drive": the same Google app as Google Drive (its client file or the operator's, followed when it changes: a new
 //    Drive client is a new key, so connections made with the old one sign in again);
-//  - "service": a server without a client of its own whose Drive signs in through the hosting service (hosted, or
-//    self-installed with a public address, registered by itself or by an operator) uses the hosting service's Google app (the Drive broker,
-//    google-drive/broker.ts, with the `app` field);
-//  - "none".
+//  - "none". There is no hosting service's Google app any more (docs/decisions/20261130-google-broker-removed.md): a card
+//    without a client is off until an admin adds the company's own Google app (google-drive/own-app.ts) or sets the card up.
 // Every card's redirect address is https://<public host>/api/integrations/google-apps/callback (system/deployment.ts
 // publicHostOf: tunnel.host, or a hosted server's team address) (one callback for all
 // four; the flow says which app). The settings row `integrations.googleApps.<app>.client` remembers what the page set.
@@ -24,7 +22,6 @@ import { getSetting } from '../../admin/settings'
 import { resolveLayout } from '../../system/layout'
 import { publicHostOf } from '../../system/deployment'
 import { googleDriveOf } from '../google-drive/oauth'
-import { brokerKey } from '../google-drive/broker'
 
 export const CALLBACK_PATH = GOOGLE_APPS_BROKER_TEAM_RETURN_PATH
 export interface AppClient { clientId: string; clientSecret: string; redirectUri: string }
@@ -62,9 +59,9 @@ export function readAppClient(file: string, teamRoot: string): AppClient | null 
 
 export interface AppSetup {
   app: GoogleAppId
-  source: 'app' | 'drive' | 'server' | 'service' | 'none'
-  /** 'direct': this server's client signs in at Google; 'broker': the hosting service's; 'off' */
-  mode: 'direct' | 'broker' | 'off'
+  source: 'app' | 'drive' | 'server' | 'none'
+  /** 'direct': this server's client signs in at Google; 'off' */
+  mode: 'direct' | 'off'
   /** the client for a direct sign-in (never leaves the server) */
   client: AppClient | null
   /** which client a connection or flow was made with: another one makes them sign in again */
@@ -97,9 +94,6 @@ export function setupOf(ctx: AppContext, app: GoogleAppId, env: Record<string, s
     const c: AppClient = { clientId: drive.config.clientId, clientSecret: drive.config.clientSecret, redirectUri }
     return { ...off, source: 'drive', mode: 'direct', client: c, key: 'drive:' + keyOf(c) }
   }
-  // no client of its own and Drive through the broker (hosted, or self-installed and registered): the hosting
-  // service's Google app, once it answered for this server
-  if (drive.mode === 'broker' && drive.broker) return { ...off, source: 'service', mode: 'broker', key: `${brokerKey(drive.broker.o.origin)}:${app}` }
   return off
 }
 

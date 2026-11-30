@@ -214,7 +214,7 @@ the page says "Request sent" (also when opened again while the request is open),
   keeps these notices with whoever is an owner or admin now: someone who no longer is loses them, someone who became one
   gets those of the apps asked for now.
 - Once members can connect the app (an admin set it up; also a setup made
-  elsewhere, checked every 30 seconds; not while the hosting service's Google review lets only its test users in), the
+  elsewhere, checked every 30 seconds, such as the company's own Google app for all five Google apps), the
   requests close, the admins' notice counts as read and says "Added", and each
   member who asked gets one notice that it is ready (`service.ready`), which opens its page. Inbox only, never an OS
   push. Requests also close after 30 days, or when their member leaves or becomes an owner or admin; then they may ask
@@ -784,7 +784,7 @@ and refused other hosts and other paths.
   GitHub (GitHub › Settings › Applications › Authorized GitHub Apps lists Trina AX until they revoke it there), so a
   second connection of the same GitHub account here (a personal one and a team one) keeps working.
 
-Not yet: an admin page for the file, keeping the secret behind the hosting service like the Drive broker.
+Not yet: an admin page for the file.
 Code: `server/src/integrations/github/app.ts`, `connections/service.ts` (`serverApp`, `currentClient`), `oauth.ts`
 (`GITHUB_GRANT_ERRORS`), `shared/src/service-catalog.ts` (`serverAppAt`), `web/src/pages/Connectors.tsx`,
 `web/src/components/integrations/ConnectionPage.tsx`. Tests: `tests/unit/c-integrations-github.test.ts`.

@@ -1,7 +1,7 @@
 # A team's Google app signs in through the hosting service as "share", and a missing scope has its own error
 
 - Date: 2026-11-20
-- Status: accepted
+- Status: superseded by [20261130-google-broker-removed.md](20261130-google-broker-removed.md) (no Google app signs in through the hosting service any more)
 - Supersedes: none
 - Branch: fix/team-gmail-broker-redeem (QA TC-6064, TC-6065)
 

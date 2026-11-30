@@ -31,9 +31,8 @@
 // them until the next reset), POST /__test/team-address {address: string | null} (GET /api/me team.address, the team's
 // address for its members, until the next reset; none by default), POST /__test/slack {admin?: Partial<SlackAdmin>,
 // mine?: Partial<MySlack>} (Admin › Connected apps › Slack and the person's Slack line in Connectors show that, over a
-// connected own app with nobody linked, until the next reset), POST /__test/google-own-app {hosted?: boolean (the
-// hosting service is the Google sign-in: every Google card set up by it, the company's own app can be set), active?,
-// canGoBack?, stale? (the team's address changed since it was set), by?: {id, name}, at?, people?, shared?} (the company's own Google app, shared/src/api/google-apps.ts
+// connected own app with nobody linked, until the next reset), POST /__test/google-own-app {active?, stale? (the team's
+// address changed since it was set), by?: {id, name}, at?, people?, shared?} (the company's own Google app, shared/src/api/google-apps.ts
 // GoogleOwnAppStatus; people and shared are counted from the connections unless given; until the next reset),
 // POST /__test/google-login {client?: 'here' | 'elsewhere' | null (where this server's Google client returns to: this
 // address offers Sign in with Google, another does not), account?: {sub, email} (who the fake Google signs in as)}
@@ -608,7 +607,7 @@ export class MockServer {
   /** the company's own Google app (server/src/integrations/google-drive/own-app.ts): POST /__test/google-own-app */
   googleOwn = MockServer.freshGoogleOwn()
   static freshGoogleOwn() {
-    return { hosted: false, active: false, canGoBack: true, stale: false, by: null as { id: string; name: string } | null, at: null as string | null, people: null as number | null, shared: null as number | null }
+    return { active: false, stale: false, by: null as { id: string; name: string } | null, at: null as string | null, people: null as number | null, shared: null as number | null }
   }
   /** a share sign-in under way: its flow id, and which share it signs in again for */
   driveShareFlow: { id: string; shareId: string | null; polls: number } | null = null
@@ -5594,9 +5593,9 @@ export class MockServer {
 
     // Google Drive (server/src/routes/drive.ts): this test server has no Google client, like a server not set up for it.
     // e2e tests that need the other states answer these addresses themselves (test/e2e/drive.spec.ts).
-    myDriveConnection: (c) => (this.driveClient === 'none'
+    myDriveConnection: (c) => (this.driveClient === 'none' && !this.googleOwn.active
       ? { configured: false, status: 'disabled', account: null, scopes: [], expiresAt: null, personalAllowed: this.driveMembers, teamShares: [] }
-      : { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: this.driveMembers, hostedApp: this.googleOwn.hosted && !this.googleOwn.active,
+      : { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: this.driveMembers,
           teamShares: this.driveShares.filter((x) => x.status === 'connected' && this.driveShareCovers(x, c.user)).map((x) => ({ id: x.id, name: x.name, folders: x.folders, wholeDrive: x.wholeDrive })) }),
     authorizeDrive: () => {
       return { flowId: 'personal-flow', authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic', expiresAt: new Date(Date.now() + 600_000).toISOString() }
@@ -5673,12 +5672,12 @@ export class MockServer {
       return this.driveAdminStatus()
     },
 
-    // the company's own Google app for all five (server/src/integrations/google-drive/own-app.ts): only where the
-    // hosting service is the Google sign-in; a file must list both return addresses, like the real server checks
+    // the company's own Google app for all five (server/src/integrations/google-drive/own-app.ts): on any server without
+    // a Google client of its own; a file must list both return addresses, like the real server checks
     googleOwnApp: () => this.googleOwnStatus(),
     setGoogleOwnApp: (c) => {
       const st = this.googleOwnStatus()
-      if (st.blocked || !st.returnAddresses) fail('conflict', 409, 'google_own_app_not_service', undefined, { reason: st.blocked ?? 'public_host' })
+      if (st.blocked || !st.returnAddresses) fail('conflict', 409, `google_own_app_${st.blocked ?? 'public_host'}`, undefined, { reason: st.blocked ?? 'public_host' })
       const own = (reason: string) => fail('bad_request', 400, `google_own_app_${reason}`, undefined, { reason })
       if (c.body.file !== undefined) {
         let j: { web?: { redirect_uris?: unknown; client_id?: unknown; client_secret?: unknown } } | null = null
@@ -6509,17 +6508,18 @@ export class MockServer {
     if (state !== 'waiting') throw new Fail('conflict', 409, '이 요청은 더 이상 기다리고 있지 않아요.', undefined, { state })
     return r
   }
-  /** the company's own Google app (GoogleOwnAppStatus): available on a hosted team only, as the hosting service is the
-   * Google sign-in there; never the client */
+  /** the company's own Google app (GoogleOwnAppStatus): available on any server, hosted or not, unless a client of its
+   * own is set for Drive or a card on its page ("server", like the real server); never the client */
   googleOwnStatus() {
     const o = this.googleOwn
     const counts = this.googleApps.signInCounts()
-    const blocked = o.hosted ? null : 'not_service' as const
+    const ownClient = this.driveClient === 'app' || [...this.googleApps.apps.values()].some((a) => a.client === 'app')
+    const blocked = !o.active && ownClient ? 'server' as const : null
     const address = 'https://acme.example.com'
     return {
-      available: blocked === null, blocked, active: o.active, stale: o.active && o.stale, canGoBack: o.canGoBack, setBy: o.active ? o.by : null, setAt: o.active ? o.at : null,
+      available: blocked === null, blocked, active: o.active, stale: o.active && o.stale, setBy: o.active ? o.by : null, setAt: o.active ? o.at : null,
       people: o.people ?? counts.people.size, shared: o.shared ?? this.driveShares.length + counts.teams,
-      returnAddresses: o.hosted ? { drive: `${address}/api/integrations/google-drive/callback`, apps: `${address}/api/integrations/google-apps/callback` } : null,
+      returnAddresses: { drive: `${address}/api/integrations/google-drive/callback`, apps: `${address}/api/integrations/google-apps/callback` },
     }
   }
   /** a new Google app: every sign-in made with the other one needs a new one (people's, the shared ones) */
@@ -6528,9 +6528,9 @@ export class MockServer {
     this.driveShares = this.driveShares.map((x) => ({ ...x, status: 'needs_reconnect' as const, reason: 'client_changed' as const }))
   }
   driveAdminStatus() {
-    if (this.googleOwn.hosted) {
-      // the hosting service sets it up (blocked "hosted"); with the company's app it is a client.json of the server's
-      return { configured: true, source: this.googleOwn.active ? 'server' as const : 'service' as const, canSetUp: false, blocked: 'hosted' as const, redirectUri: null,
+    if (this.googleOwn.active) {
+      // the company's app sets all five (blocked "own_app"); it is a client.json of the server's
+      return { configured: true, source: 'server' as const, canSetUp: false, blocked: 'own_app' as const, redirectUri: null,
         connectedMembers: 0, membersCanConnect: this.driveMembers, sharesOn: this.driveShares.filter((x) => x.status === 'connected').length }
     }
     const configured = this.driveClient !== 'none'
@@ -6937,9 +6937,7 @@ export class MockServer {
     else if (p === '/__test/google-own-app') {
       const b = body as Partial<ReturnType<typeof MockServer.freshGoogleOwn>>
       this.googleOwn = { ...this.googleOwn, ...b, ...(b.active && !b.at && !this.googleOwn.at ? { at: now() } : {}) }
-      this.googleApps.hosted = this.googleOwn.hosted
-      this.googleApps.ownApp = this.googleOwn.hosted && this.googleOwn.active
-      if (this.googleOwn.hosted) this.driveClient = 'app'
+      this.googleApps.ownApp = this.googleOwn.active
       this.settleServiceRequests()
     }
     else if (p === '/__test/slack') this.slackOver = { admin: SlackAdmin.partial().parse(body.admin ?? {}), mine: MySlack.partial().parse(body.mine ?? {}) }

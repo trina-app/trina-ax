@@ -4,13 +4,13 @@ The core server implements one personal connection per team user, Drives an admi
 
 ## Setting it up in Admin › Connected apps
 
-On a self-installed server with a public address (`tunnel.host`), an admin can set Google Drive up without the installer: Admin › Connected apps › Google Drive › **Set up**. The dialog shows the redirect URI to register with the Google OAuth web client, `https://<tunnel.host>/api/integrations/google-drive/callback`, and takes the JSON file Google Cloud downloads for that client (its `redirect_uris` must list that URI) or the client ID and secret. The server (`server/src/integrations/google-drive/admin-setup.ts`, `PUT /api/admin/google-drive/client`, admins only):
+On any server with a public address (`tunnel.host`, or a hosted server's team address), hosted or self-installed, an admin can set Google Drive up without the installer: Admin › Connected apps › Google Drive › **Set up**. The dialog shows the redirect URI to register with the Google OAuth web client, `https://<tunnel.host>/api/integrations/google-drive/callback`, and takes the JSON file Google Cloud downloads for that client (its `redirect_uris` must list that URI) or the client ID and secret. The server (`server/src/integrations/google-drive/admin-setup.ts`, `PUT /api/admin/google-drive/client`, admins only):
 
 - writes the same private file as the installer, `<secretsDir>/integrations/google-drive/client.json` (mode `0600`, a new file renamed into place, no links followed; the secrets directories are checked as below), reads it back with the same checks, and puts the earlier file back if that fails;
 - records that the page set it (`settings` `integrations.googleDriveClientByApp`, the client's fingerprint) and audits `drive.client_set` with only `{ replaced }`: never the client ID or secret, which no response or log line carries either;
 - offers the Drive tools from then on (`server/src/tools/drive.ts` registers them always, `available` while a client is set). Replacing the client makes connected members reconnect, as after an operator's change.
 
-The page does not change: a hosted server (the hosting service owns its setup), a server without a public address, a client set through `MYCEL_GOOGLE_DRIVE_CLIENT_FILE`, or a `client.json` the installer or the operator wrote (shown as "Set in the server's own setup"). Only a client set on this page can be replaced there. `GET /api/admin/google-drive` says which applies (`blocked`) and how many active members are connected with the current client.
+The page does not change: the company's own Google app while it is set (`blocked: "own_app"`: it sets all five Google apps, below), a server without a public address, a client set through `MYCEL_GOOGLE_DRIVE_CLIENT_FILE`, or a `client.json` the installer or the operator wrote (shown as "Set in the server's own setup"). Only a client set on this page can be replaced there. `GET /api/admin/google-drive` says which applies (`blocked`) and how many active members are connected with the current client.
 
 ## What is on: everyone's own Drive and team shares
 
@@ -60,129 +60,65 @@ On Linux, the installer does this: `sudo ./install-linux.sh repair --public-host
 
 The redirect URI must be HTTPS with exactly that callback path and no credentials, query, or fragment. Register the exact URI with the organization's Google OAuth web client. The requested scope is only `https://www.googleapis.com/auth/drive.readonly`; it is a restricted scope. Deployment needs its own consent-screen, test-user/production, Workspace administrator, and any applicable Google verification decisions. “Internal” is an organization-owned Google project/app setting, not a blanket exception for all company software. See Google's [OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server), [Drive authorization scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), and [OAuth policies](https://developers.google.com/identity/protocols/oauth2/policies).
 
-## Hosted teams (and registered servers): sign-in through the hosting service
+## The company's own Google app (every server)
 
-A hosted team gets its address (`<team>.<team domain>`) automatically, and Google accepts only exact return addresses, so
-a Google client per team does not scale. Instead the hosting service's control plane holds ONE Google client with ONE
-return address on its console host and signs in for every hosted team (`server/src/integrations/google-drive/broker.ts`;
-wire contract `shared/src/cloud-protocol/drive-broker.ts`, MIT; control plane: trina-cloud `docs/drive-broker.md`).
+Google Drive, Gmail, Google Calendar, Google Docs and Google Sheets sign in only with a Google client this server holds:
+the company's own Google app, a client set on a card's page, or the operator's (`MYCEL_GOOGLE_DRIVE_CLIENT_FILE`,
+`client.json`). Without one, Drive is off (`configured: false`, "Not set up yet"; an owner or admin is sent to set it
+up, a member asks an admin). There is no hosting service's Google client for Drive any more
+([docs/decisions/20261130-google-broker-removed.md](decisions/20261130-google-broker-removed.md)): its shared client asked
+for restricted scopes (`drive.readonly`, and for Gmail `gmail.modify` and `gmail.settings.basic`), for which Google
+requires a paid yearly CASA security assessment. A company's own app needs none: an **Internal** app on its Google
+Workspace has no Google review and no user limit; an **External** app left in **Testing** (personal Gmail) has at most
+100 test users, Google's "unverified app" screen and a new sign-in every 7 days. The customer guide is
+[docs/site/use/google-own-app.md](site/use/google-own-app.md).
 
-**When.** On a server that has NO Google client of its own (no `client.json`, no `MYCEL_GOOGLE_DRIVE_CLIENT_FILE`):
-a **hosted** server always, unless its environment turns it off (`MYCEL_GOOGLE_DRIVE_BROKER_URL` empty or `off`); with
-the variable left out it uses the edition's console, `https://` + `SERVICE_HOSTS.accountHost` (`shared/src/service-hosts.ts`),
-so a new hosted team can connect Drive with nothing set up. A **self-installed** server (Linux, Docker, an office Mac;
-not dev mode) with a public address (`tunnel.host`) and the variable left out uses the same console since 2026-11-25
-and **registers itself** there (below, "Self-registration"); with `MYCEL_GOOGLE_DRIVE_BROKER_URL` set it uses that
-console and an operator registers it by hand, as before; empty or `off` turns it off; without a public address it
-makes no call to the hosting service. (Under `NODE_ENV=test` no server gets a default.) A server
-with its own client keeps the direct flow above, unchanged, even with the variable. Even with the variable, Drive turns
-on only after the control plane answers that it serves this server (a signed `/status`, at start, then every 10
-minutes, every minute while it says no; a self-installed server that registers itself backs off to 30 minutes after
-every "no" (registration refused, console not reachable, not configured or rate limited; a yes starts over), and an admin page asks again on load); until then the card says "Not available yet". Admin › Connected apps › Google
-Drive then shows `source: "service"` ("Google sign-in comes from the hosting service. Nothing to set up or upload."),
-and everyone's own Drive and team shares work as described above. The Set up dialog is the hosting service's
-(`blocked: "hosted"`, no upload form, no redirect address shown): always on a hosted server, and on a self-installed one
-while the hosting service serves it. While it does not (not registered yet, or removed), a self-installed server's page
-still lets an admin set a client of its own, which then wins.
-
-**A self-installed server through the hosting service.** A self-installed server would otherwise need its own Google
-client, its own return address at Google and Google's review. Instead it uses the hosting service's; for its people it
-then looks exactly like a hosted team (the same Google app, the same start page, the same admin page).
-
-**Self-registration (default, 2026-11-25).** No admin or operator step:
-
-- The server publishes its relay team **public** key at `GET /api/integrations/google-broker/key` (`{ v: 1, key }`,
-  no session, `no-store`; 404 on a server that does not register itself).
-- When the console's `/status` answers `not_hosted`, the server sends a signed `register` `{ v: 1, origin }` with its
-  own address (`https://<tunnel.host>`, port 443, a DNS name). The console fetches the key at that address and serves
-  the server only when it is the key that signed the call. The browser then only ever comes back to that address.
-- Refused (another key at the address, an address the console may not serve, an operator's record, self-registration
-  closed at the console, an older console without `register`): Google stays "not set up", the admin may set a client
-  of its own, and the server tries again after 1, 2, 4, 8, 16, then every 30 minutes. The same back-off applies when
-  the console cannot be reached, is not configured or answers rate_limited.
-- The console decides whether it takes self-registrations (trina-cloud `docs/drive-broker.md`); an operator can still
-  disable or remove any server there.
-
-**By hand (an operator's variable).** For a server the operator points at a console explicitly:
-
-1. Set `MYCEL_GOOGLE_DRIVE_BROKER_URL` in the server's environment, and remove the server's own Google client (move
-   `client.json` away and unset `MYCEL_GOOGLE_DRIVE_CLIENT_FILE`; keep a copy to switch back). Restart the server. It
-   makes its relay team key if it has none and asks the hosting service, which says no for now: the card says "Not
-   available yet".
-2. On the server, as the server account: `admin.js google-broker-key` prints the relay public key (base64 SPKI, the
-   key every broker call is signed with) and the server's public address (`https://<tunnel.host>`, or "not set": set
-   the public address first). `--json` prints `{ publicKey, address }`. The command only reads the key: before the
-   server made it, it says "start the server first" and exits 1 (`--json`: `{ error: "no_key" }`), so a run as root
-   never leaves a key file the server cannot read. The private key is never printed.
-3. The hosting service's operator registers that key with that **exact** address (its ops CLI or ops API; audited).
-   The browser only ever comes back to the recorded address, never to one from a request. Within a minute the server
-   asks again and Drive and the Google app cards turn on. People connect Google again: connections made with the old
-   client do not carry over.
-
-An unregistered server, or one the hosting service removed, stays at "Not available yet" (removing it stops its
-sign-ins and refreshes at once), and its admin page offers to set a client of its own again. To go back, put the client
-back (or set one on the page) and unset the variable.
-
-**The company's own Google app instead.** Where the hosting service is the Google sign-in (a hosted server, whether or
-not the hosting service answers yet, or a self-installed server it serves) and the operator set no Google client, an
-owner or admin can make all five Google apps (Drive, Gmail, Calendar, Docs, Sheets) sign in with the company's own
-Google app (an Internal app on the company's Google Workspace: no Google review, no user limit). It is set once, from
-Team settings › Google sign-in on any Google page (`GET`/`PUT`/`DELETE /api/admin/google/own-app`,
+On any server, hosted or self-installed, with a public address and no Google client set by the operator (or on a
+card's own page), an owner or admin makes all five Google apps sign in with the company's own Google app. It is set
+once, from Team settings › Google sign-in on any Google page (`GET`/`PUT`/`DELETE /api/admin/google/own-app`,
 `server/src/integrations/google-drive/own-app.ts`). Stored as today's files, so the sign-in code is unchanged:
 
 - the client is written as this `client.json` (mode 0600, a new file renamed into place and read back; the earlier file
-  is put back if the read fails), which wins over the hosting service; the four apps are set to "the same Google app as
-  Drive" ([GOOGLE-APPS.md](GOOGLE-APPS.md) "The company's own Google app");
+  is put back if the read fails); the four apps are set to "the same Google app as Drive"
+  ([GOOGLE-APPS.md](GOOGLE-APPS.md) "The company's own Google app");
 - settings `integrations.googleOwnApp` = `{ key, by, at, apps }` (the client's fingerprint, who, when, and the four
-  apps' settings before it). A `client.json` with another fingerprint is the operator's: the setting is then refused
-  (`blocked: "server"`), and removing it never deletes that file;
+  apps' settings before it). A `client.json` with another fingerprint is the operator's (or a client set on Drive's
+  page), as is a card's own client: the setting is then refused (`blocked: "server"`), and removing it never deletes
+  that file;
 - the uploaded file must list both return addresses, `https://<team host>/api/integrations/google-drive/callback` and
   `.../google-apps/callback` (refused with `client_redirect_drive` / `client_redirect_apps`); the client ID and secret
-  are accepted too. The team host is `tunnel.host`, or on a hosted server the host of its first https `publicOrigins`
-  entry (the hosting service writes the team address there, never `tunnel`: `system/deployment.ts publicHostOf`). A
-  team rename changes it: the answer then says `stale: true` (the stored client's return address is not the team's
-  current one; it is never rewritten), and the page asks the admin to add the new addresses at Google and Replace;
+  are accepted too. A client ID Google does not know is refused at Save (`client_unknown`). The team host is
+  `tunnel.host`, or on a hosted server the host of its first https `publicOrigins` entry (the hosting service writes the
+  team address there, never `tunnel`: `system/deployment.ts publicHostOf`). A team rename changes it: the answer then
+  says `stale: true` (the stored client's return address is not the team's current one; it is never rewritten), and
+  the page asks the admin to add the new addresses at Google and Replace;
 - the change ends every Google sign-in here (a new client is a new key), and nothing is revoked at Google by it. The
   answer counts them first: `people` (active people with a Drive or app connection) and `shared` (Drive shares and the
   team's shared Google accounts, which an admin reconnects);
-- removing it deletes only a `client.json` it wrote and puts the four apps back. The hosting service's sign-in stays
-  ready behind the company's client (the broker is kept even after a restart while it is set), and the server asks the
-  hosting service right away, so all five go back to it at once. `canGoBack` is true only when there is a broker and
-  its answer said it serves this team (`GET` asks it again when the answer is older than a minute, waiting at most
-  2.5 s); false: Google turns off until a client is set again. Someone wrote another `client.json` since: only the
-  settings row goes, the file and the four apps' settings stay (they follow that client and keep working);
+- removing it deletes only a `client.json` it wrote and puts the four apps back: Google is then off for everyone until
+  a client is set again (there is nothing to go back to; the answer has no `canGoBack` any more). Someone wrote another
+  `client.json` since: only the settings row goes, the file and the four apps' settings stay (they follow that client
+  and keep working);
 - the client ID and secret are in no answer, log line or audit entry (`google.own_app_set` with `{ replaced }`,
   `google.own_app_removed` with `{}`); owners and admins only. Like every server-held client, the file is not in
   `admin.js archive`: after a restore, add the app again;
-- the card-level setup: on a hosted server `blocked: "hosted"`, no redirect address shown, as before; while the
-  company's app is set, also on a self-installed server the hosting service serves (it sets all five at once).
+- the card-level setup: while the company's app is set, `blocked: "own_app"`, no redirect address shown (it sets all
+  five at once). Otherwise each card can be set up on its page, on hosted and self-installed servers alike.
 
-**Flow.** `POST /api/integrations/google-drive/authorize` (and the share authorize) asks the control plane to start
-(`begin()`): the same flow row, state and PKCE verifier as the direct flow, but the control plane makes the Google
-address. Google returns to the control plane, which sends the browser to this server's own callback with `state` and a
-one-time `handoff` (never a Google code or token). The callback checks the same signed-in person in the browser as the
-direct flow, then redeems the handoff with this flow's verifier. Refresh and revoke go to the control plane, never to
-Google's token endpoint.
-
-**The first page.** A control plane that has its own start page answers `start` with a `connectUrl` too:
-`<console origin>/drive-broker/connect?state=…`. It names the team, says that Trina reads Drive read-only, explains
-Google's screen for an unverified app, and links on to Google. The server passes `connectUrl` on only when it is exactly
-that page on `MYCEL_GOOGLE_DRIVE_BROKER_URL` (`driveBrokerConnectUrl`), and the web opens it in the sign-in window
-(`web/src/lib/driveSignIn.ts`, which checks the shape again). The phone app keeps opening Google directly: its browser
-hand-off accepts only `accounts.google.com`. With an older control plane there is no `connectUrl` and the web opens
-Google, as before.
-
-**Trust boundaries.**
-- Every call to the control plane is signed with this server's relay team key (`<data>/relay/team-key.pem`, Ed25519,
-  with a timestamp and a nonce). The control plane serves only the key it recorded for a hosted team at enroll, or the
-  key an operator registered for a self-installed server.
-- The control plane sends the browser only to this team's own address, or the registered server's recorded address
-  (its records, never a request field).
-- The refresh token this server keeps is sealed by the control plane with this team's id as associated data: useless to
-  Google without the control plane's client secret, and refused for any other team. It is sealed again here like a
-  direct token. A start answer that is not `https://accounts.google.com/...` is refused.
-- Folder limits, audiences, stop sharing and an admin who leaves work exactly as above: only where the tokens come from
-  changes.
+**Connections made through the retired data broker.** Until this change a server without a Google client could sign
+in through the hosting service's console (`MYCEL_GOOGLE_DRIVE_BROKER_URL`, or the edition's console by default). Those
+connections are still in the database: `drive_connections.config_key` and `drive_team_shares.config_key` start with
+`broker:`, and the refresh token is the console's sealed `ev1.` envelope, useless without the console. They are read
+without error and never refreshed: with no client Drive is off; once the company's app (or any client) is set they fail
+the config_key check like any sign-in made with another client and show **Reconnect** (the same rule as "a new app
+ends old sign-ins"). A sealed token is never sent to Google: Disconnect, Stop sharing and a share whose admin left
+answer `kept` (the person's grant of the old shared app stays at Google until they remove it at
+myaccount.google.com/connections). The server makes no call to the console for Drive: `MYCEL_GOOGLE_DRIVE_BROKER_URL`
+now only names the console for Sign in with Google ([docs/decisions/20261127-google-signin-selfhost.md](decisions/20261127-google-signin-selfhost.md),
+`server/src/auth/hosting-service.ts`), and `GET /api/integrations/google-broker/key` answers only while this server
+registers itself there for sign-in. The wire contract `shared/src/cloud-protocol/drive-broker.ts` stays for the control
+plane and for sign-in's `register`; its `start`, `redeem`, `refresh`, `revoke` and Drive `status` are retired for team
+servers.
 
 ## Authentication and privacy boundaries
 
@@ -196,7 +132,7 @@ OAuth access/refresh tokens and pending verifier/token payloads are AES-256-GCM 
 
 `admin.js drive-rekey` rotates Drive connection and pending-flow secrets in one immediate database transaction. It does not rotate AI credentials; `credentials-rekey` cannot delete Drive keys. Live Drive stores detect the new key version before writes. Old Drive keys are retained for in-flight readers and older encrypted backups; retiring old keys requires a separate deliberate operator procedure after accounting for backups. Rotation alone does not revoke Google's remote grant.
 
-Disconnect deletes local connections and flows before attempting Google revocation. A token sealed by the hosting service is never revoked (`kept`): its Google app's grant also serves the person's other Trina servers. It cancels outstanding tool/refresh operations and fences late results by connection identity. A failed remote revocation is reported as `unavailable`; local access stays disconnected. Reauthorization is blocked while the same running server is revoking. Refresh is shared per connection within one server process and preserves omitted refresh tokens, adopts rotated tokens, and treats `invalid_grant` as a persistent reconnect requirement. The supported deployment has one active app server per team; distributed OAuth locking across multiple active replicas is not provided.
+Disconnect deletes local connections and flows before attempting Google revocation. A token the hosting service's retired data broker sealed is never sent to Google (`kept`, above). It cancels outstanding tool/refresh operations and fences late results by connection identity. A failed remote revocation is reported as `unavailable`; local access stays disconnected. Reauthorization is blocked while the same running server is revoking. Refresh is shared per connection within one server process and preserves omitted refresh tokens, adopts rotated tokens, and treats `invalid_grant` as a persistent reconnect requirement. The supported deployment has one active app server per team; distributed OAuth locking across multiple active replicas is not provided.
 
 No user, admin role, model argument, service account, or team-folder path can select another person's Drive token. Disabled/deleted users and ended authorization sessions fail closed. Reconnect notifications contain a generic code and opaque connection ID, with durable transition time for deduplication; account details, document names, and tokens are omitted.
 

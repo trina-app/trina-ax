@@ -121,10 +121,10 @@ test('Google Drive and Gmail both ways: [팀으로 연결] opens the shared Goog
   await reset(page)
   await fakeDrive(page)
   // a server where the team can share a Google account (the mock has no Google client): the admin Google reads
-  await page.route('**/api/admin/google-drive', (r) => r.fulfill({ json: { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0 } }))
+  await page.route('**/api/admin/google-drive', (r) => r.fulfill({ json: { configured: true, source: 'server', canSetUp: false, blocked: 'own_app', redirectUri: null, connectedMembers: 0, sharesOn: 0 } }))
   await page.route('**/api/admin/google-drive/shares', (r) => r.fulfill({ json: { items: [] } }))
   await page.route('**/api/integrations/google-apps', (r) => r.fulfill({ json: { apps: [{ id: 'gmail', available: true, reason: null, status: 'disconnected', account: null, writePolicy: 'ask', serviceDown: false, tools: [] }] } }))
-  await page.route('**/api/admin/google-apps', (r) => r.fulfill({ json: { apps: [{ id: 'gmail', configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0,
+  await page.route('**/api/admin/google-apps', (r) => r.fulfill({ json: { apps: [{ id: 'gmail', configured: true, source: 'drive', canSetUp: false, blocked: 'own_app', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0,
     team: { id: 'gt-1', status: 'connected', account: { name: 'Acme Ops', email: 'ops@acme.example' }, access: { everyone: true, groups: [], users: [] }, usedBy: 3, connectedBy: null, connectedAt: '2026-11-20T00:00:00.000Z' } }] } }))
   await signIn(page)
   await toTools(page)
@@ -153,7 +153,7 @@ test('Gmail [팀으로 연결] signed in, then Cancel at "who may use it": the a
   await fakeDrive(page)
   let team: Record<string, unknown> | null = null
   const removed: string[] = []
-  const status = () => ({ id: 'gmail', configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0, team })
+  const status = () => ({ id: 'gmail', configured: true, source: 'drive', canSetUp: false, blocked: 'own_app', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0, team })
   await page.route('**/api/integrations/google-apps', (r) => r.fulfill({ json: { apps: [{ id: 'gmail', available: true, reason: null, status: 'disconnected', account: null, writePolicy: 'ask', serviceDown: false, tools: [] }] } }))
   await page.route('**/api/admin/google-apps', (r) => r.fulfill({ json: { apps: [status()] } }))
   await page.route('**/api/admin/google-apps/gmail/team/authorize', (r) => r.fulfill({ json: { flowId: 'gflow', authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic', expiresAt } }))

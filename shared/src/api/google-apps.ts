@@ -20,16 +20,12 @@ export type GoogleAppTool = z.infer<typeof GoogleAppTool>
  *  - "not_set_up": no Google app for this card on this server (members: ask an admin; admins: set it up)
  *  - "members_off": unused since 2026-11-12 (no members' switch); kept so an older app still parses an older server
  *  - "unsupported": this computer cannot run it (the Mac app for now)
- *  - "service_limited": a hosted team whose hosting service's Google app is still in Google's review: only its test
- *    users can sign in (a refused sign-in says so)
  * `serviceDown`: connected, but the tools cannot be reached right now (the AI says so; it comes back by itself).
  * `writePolicy`: "ask" a card before each change, "allow" the person chose Always allow.
  * `tools`: what the AI gets, for "Show all tools" (also when not connected).
  * `shared`: the team's shared account for this app (an owner or admin connected it, docs/GOOGLE-APPS.md "Shared with
  *   the team"), only when its rule includes this person; null otherwise (also for an admin it does not include). An
  *   older server sends none.
- * `hostedApp`: the sign-in uses the hosting service's shared Google app (not a company's own), which Google may show as
- *   unverified while its review is pending. An older server sends none.
  */
 export const GoogleAppShared = z.object({
   /** the shared connection's id (DELETE /api/integrations/:id/always-allow ends this person's own Always allow there) */
@@ -43,14 +39,13 @@ export type GoogleAppShared = z.infer<typeof GoogleAppShared>
 export const GoogleAppView = z.object({
   id: GoogleAppId,
   available: z.boolean(),
-  reason: z.enum(['not_set_up', 'members_off', 'unsupported', 'service_limited']).nullable(),
+  reason: z.enum(['not_set_up', 'members_off', 'unsupported']).nullable(),
   status: z.enum(['disconnected', 'connected', 'needs_reconnect']),
   account: DriveAccount.nullable(),
   writePolicy: z.enum(['ask', 'allow']),
   serviceDown: z.boolean(),
   tools: z.array(GoogleAppTool),
   shared: GoogleAppShared.nullable().optional(),
-  hostedApp: z.boolean().optional(),
 })
 export type GoogleAppView = z.infer<typeof GoogleAppView>
 
@@ -75,14 +70,14 @@ export const GoogleAppTeam = z.object({
 })
 export type GoogleAppTeam = z.infer<typeof GoogleAppTeam>
 
-/** `connectUrl`: on a hosted team, the hosting service's own start page for this sign-in (opened first on the web). */
-const Authorization = z.object({ flowId: z.string(), authorizationUrl: z.string().url(), connectUrl: z.string().url().optional(), expiresAt: z.string() })
+const Authorization = z.object({ flowId: z.string(), authorizationUrl: z.string().url(), expiresAt: z.string() })
 
 /**
  * Admin › Connectors, one app.
- * `source`: "app" its own Google app set up here, "drive" the same Google app as Google Drive, "server" set by the
- * operator, "service" a hosted server (signs in through the hosting service), "none".
- * `blocked`: why this page cannot set it up ("hosted", "server", "public_host", "unsupported").
+ * `source`: "app" its own Google app set up here, "drive" the same Google app as Google Drive (also the company's own
+ * Google app), "server" set by the operator, "none". There is no hosting service's Google app any more.
+ * `blocked`: why this page cannot set it up ("own_app" the company's own Google app is set for all five, "server",
+ * "public_host", "unsupported").
  * `driveAppAvailable`: Google Drive has a Google app this card can use ("Use the same Google app as Drive").
  * `apis`: the Google APIs to switch on in Google Cloud for this card (shown as a checklist).
  * `membersCanConnect`: always true (no members' switch since 2026-11-12, docs/DECISIONS.md "No members' switch for
@@ -93,9 +88,9 @@ const Authorization = z.object({ flowId: z.string(), authorizationUrl: z.string(
 export const GoogleAppAdminStatus = z.object({
   id: GoogleAppId,
   configured: z.boolean(),
-  source: z.enum(['app', 'drive', 'server', 'service', 'none']),
+  source: z.enum(['app', 'drive', 'server', 'none']),
   canSetUp: z.boolean(),
-  blocked: z.enum(['hosted', 'server', 'public_host', 'unsupported']).nullable(),
+  blocked: z.enum(['own_app', 'server', 'public_host', 'unsupported']).nullable(),
   redirectUri: z.string().nullable(),
   driveAppAvailable: z.boolean(),
   apis: z.array(z.object({ name: z.string(), url: z.string().url() })),
@@ -112,13 +107,12 @@ export const SetGoogleAppClientBody = z.union([
 ])
 
 /** The company's own Google app for the whole Google family (Drive, Gmail, Calendar, Docs, Sheets), set once by an owner
- * or admin where the hosting service is the Google sign-in (docs/GOOGLE-APPS.md "The company's own Google app").
+ * or admin on any server, hosted or self-installed (docs/GOOGLE-APPS.md "The company's own Google app"): the way a
+ * team connects Google (docs/decisions/20261130-google-broker-removed.md).
  * - `available`: it can be set or replaced here; `blocked` says why not: "server" the operator set a Google client of
- *   their own, "not_service" this server does not sign in through the hosting service (set up each card instead),
- *   "public_host" no public https address for Google to send people back to;
+ *   their own (or a card has its own), "public_host" no public https address for Google to send people back to;
  * - `active`: set now; `setBy` / `setAt`: who set it and when (null when not set; setBy null too when that person is gone);
- * - `canGoBack`: removing it goes back to the hosting service's Google sign-in: there is one AND it answered that it
- *   serves this team. false: removing it turns Google off until it is set again (the page says so before it asks);
+ * - removing it turns Google off for everyone until it is set again (the page says so before it asks);
  * - `stale`: set, but the team's address changed since: Google still sends people back to the old address until the
  *   admin adds the new return addresses in Google Cloud and replaces the app here;
  * - `people`: active people with a Google connection here (Drive or any of the four apps) who connect again after a
@@ -128,12 +122,11 @@ export const SetGoogleAppClientBody = z.union([
  * Never the client ID or secret. */
 export const GoogleOwnAppStatus = z.object({
   available: z.boolean(),
-  blocked: z.enum(['server', 'not_service', 'public_host']).nullable(),
+  blocked: z.enum(['server', 'public_host']).nullable(),
   active: z.boolean(),
   /** set, but the team's address changed since: add the new return addresses in Google Cloud, then Replace (an older
    * server leaves it out) */
   stale: z.boolean().optional(),
-  canGoBack: z.boolean(),
   setBy: z.object({ id: z.string(), name: z.string() }).nullable(),
   setAt: z.string().nullable(),
   people: z.number().int(),
@@ -156,7 +149,7 @@ export const GOOGLE_APPS = {
   updateGoogleApp: endpoint({ method: 'PATCH', path: `/api/integrations/google-apps${AppParam}`, auth: 'user', owner: 'C', body: z.object({ writePolicy: z.enum(['ask', 'allow']) }).strict(), response: GoogleAppView, summary: "Ask before each change, or Always allow, for the person's own connection." }),
   disconnectGoogleApp: endpoint({ method: 'DELETE', path: `/api/integrations/google-apps${AppParam}`, auth: 'user', owner: 'C', response: z.object({ disconnected: z.literal(true), revocation: Revocation }), summary: "Remove this app's sign-in at once; Google is asked to revoke only when it was the person's last Google sign-in here." }),
   googleAppsAdminStatus: endpoint({ method: 'GET', path: '/api/admin/google-apps', auth: 'admin', owner: 'C', response: z.object({ apps: z.array(GoogleAppAdminStatus) }), summary: 'Whether each Google app is set up, by whom, the APIs to switch on, the team switch and how many members connected; never the client.' }),
-  setGoogleAppClient: endpoint({ method: 'PUT', path: `/api/admin/google-apps${AppParam}/client`, auth: 'admin', owner: 'C', body: SetGoogleAppClientBody, response: GoogleAppAdminStatus, summary: "Set up one app with the same Google app as Google Drive, or its own Google OAuth web client. Refused on hosted servers, without a public address, when the operator set it, and where it cannot run." }),
+  setGoogleAppClient: endpoint({ method: 'PUT', path: `/api/admin/google-apps${AppParam}/client`, auth: 'admin', owner: 'C', body: SetGoogleAppClientBody, response: GoogleAppAdminStatus, summary: "Set up one app with the same Google app as Google Drive, or its own Google OAuth web client. Refused while the company Google app is set for all five, without a public address, when the operator set it, and where it cannot run." }),
   authorizeGoogleAppTeam: endpoint({ method: 'POST', path: `/api/admin/google-apps${AppParam}/team/authorize`, auth: 'admin', owner: 'C', body: StartBody.strict(), response: Authorization, summary: "Owners and admins: start the Google sign-in of the account shared with the team for one app." }),
   googleAppTeamFlow: endpoint({ method: 'GET', path: `/api/admin/google-apps${AppParam}/team/flows/:id`, auth: 'admin', owner: 'C', response: GoogleAppFlow, summary: 'Poll the shared account sign-in started by this same signed-in session.' }),
   cancelGoogleAppTeamFlow: endpoint({ method: 'DELETE', path: `/api/admin/google-apps${AppParam}/team/flows/:id`, auth: 'admin', owner: 'C', response: empty, status: 204, summary: 'Cancel this shared account sign-in.' }),
@@ -164,7 +157,7 @@ export const GOOGLE_APPS = {
   setGoogleAppTeam: endpoint({ method: 'PUT', path: `/api/admin/google-apps${AppParam}/team`, auth: 'admin', owner: 'C', body: z.object({ access: IntegrationAccess }).strict(), response: GoogleAppAdminStatus, summary: 'Who may use the shared account: everyone, groups or people (the same rule as a team connection).' }),
   removeGoogleAppTeam: endpoint({ method: 'DELETE', path: `/api/admin/google-apps${AppParam}/team`, auth: 'admin', owner: 'C', query: z.object({ id: z.string().max(100).optional() }), response: z.object({ removed: z.boolean(), revocation: Revocation }), summary: "Remove the shared account at once; Google is asked to revoke only when no other sign-in here uses the same Google account." }),
   googleOwnApp: endpoint({ method: 'GET', path: '/api/admin/google/own-app', auth: 'admin', owner: 'C', response: GoogleOwnAppStatus, summary: "Whether the company's own Google app signs in for Google Drive, Gmail, Calendar, Docs and Sheets, who set it, whether it can be set here, and how many sign-ins a change would end; never the client." }),
-  setGoogleOwnApp: endpoint({ method: 'PUT', path: '/api/admin/google/own-app', auth: 'admin', owner: 'C', body: SetGoogleOwnAppBody, response: GoogleOwnAppStatus, summary: "Use the company's own Google app (the downloaded file listing both return addresses, or its client ID and secret) for all five Google apps. Only where the hosting service is the Google sign-in and the operator set no client; existing Google sign-ins connect again." }),
-  removeGoogleOwnApp: endpoint({ method: 'DELETE', path: '/api/admin/google/own-app', auth: 'admin', owner: 'C', response: GoogleOwnAppStatus, summary: "Stop using the company's own Google app: the client it wrote is deleted and all five Google apps go back to the hosting service's sign-in (or turn off where there is none)." }),
+  setGoogleOwnApp: endpoint({ method: 'PUT', path: '/api/admin/google/own-app', auth: 'admin', owner: 'C', body: SetGoogleOwnAppBody, response: GoogleOwnAppStatus, summary: "Use the company's own Google app (the downloaded file listing both return addresses, or its client ID and secret) for all five Google apps, on any server with a public address where the operator (or a card's own setup) set no client; existing Google sign-ins connect again." }),
+  removeGoogleOwnApp: endpoint({ method: 'DELETE', path: '/api/admin/google/own-app', auth: 'admin', owner: 'C', response: GoogleOwnAppStatus, summary: "Stop using the company's own Google app: the client it wrote is deleted and all five Google apps turn off until a client is set again." }),
   setGoogleAppMembers: endpoint({ method: 'PUT', path: `/api/admin/google-apps${AppParam}/members`, auth: 'admin', owner: 'C', body: z.object({ on: z.boolean() }).strict(), response: GoogleAppAdminStatus, summary: 'The old members switch, kept for older apps: admin-only, changes nothing (every member may connect their own once the app is set up).' }),
 } as const

@@ -5,16 +5,18 @@ description: On a server you run yourself, set up Google Drive, Gmail, Calendar,
 
 On a server you run yourself, Google Drive, Gmail, Google Calendar, Google Docs and Google Sheets can sign in with
 **your company's own Google app**. You make the app once in Google Cloud, add it once in **Admin › Connected apps**, and
-then every member connects their own Google account with one button. Nothing goes through Trina's Google app, and
-Google does not need to review anything when your app is **Internal**.
+then every member connects their own Google account with one button. Google does not need to review anything when
+your app is **Internal**, or **External** left in **Testing**.
 
-It takes about 20 minutes: most of it in Google Cloud, then two short dialogs in Trina AX.
+It takes about 20 minutes: most of it in Google Cloud, then short dialogs in Trina AX.
 
 :::note
-**Which page is yours?** This page is for a self-installed server whose Google cards say **Not set up** with a **Set
-up** button. If they say "Set up by the hosting service" instead (a hosted team, or a server registered with the Trina
-hosting service), use [Use your company's own Google app](../use/google-own-app.md): there you set the app once for all
-five Google apps.
+**Two ways to add the app.** The simplest is the one dialog for all five Google apps, **Team settings › Google
+sign-in › Use your company's app** on any Google page in **Admin › Connected apps**: see
+[Connect Google with your company's own Google app](../use/google-own-app.md), which works the same on a server you run
+yourself and on a hosted team. This page shows the other way, one card at a time (**Set up** on Google Drive, then
+"the same Google app as Google Drive" on the others), which also lets an operator keep a client per app. Both use the
+same Google app and the same two return addresses.
 :::
 
 :::tip
@@ -177,9 +179,8 @@ To stop, a member opens the app's ⋯ and chooses **Disconnect**.
 | **Access blocked** / "has not completed the Google verification process" | External app: the account is not a test user. Add it under **Audience › Test users**. |
 | "Some permissions were not ticked. Connect again and keep every box ticked." | The person left a box unticked on Google's screen. Connect again and tick **Select all**. |
 | An account from outside the company is refused | That is what **Internal** means. Use an account of your company, or make the app External. |
-| Members must sign in again every 7 days | Google does this for External apps in Testing. Use an Internal app, or publish the app (Gmail's permissions then need Google's verification). |
+| Members must sign in again every 7 days | Google does this for External apps in Testing. Use an Internal app on Google Workspace. (Publishing an External app that asks for these permissions needs Google's verification and, for Gmail and Drive, a yearly security assessment.) |
 | The Set up button is missing or says the server has no public address | Set the public address (installer `--public-host`, or `tunnel.host`) and restart the server. |
-| The Google cards say "Set up by the hosting service" | The server signs in through the Trina hosting service. Use [Use your company's own Google app](../use/google-own-app.md). |
 
 Details for developers and operators: [Google apps](../../GOOGLE-APPS.md), [Google Drive](../../GOOGLE-DRIVE.md) and
 [how the server runs the Google apps helper](../../GOOGLE-APPS-RUNTIME.md).

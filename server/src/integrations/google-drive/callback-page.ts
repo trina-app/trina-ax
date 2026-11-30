@@ -1,4 +1,4 @@
-// The page Google (or the hosting service) sends the browser back to after a Google sign-in, for Google Drive
+// The page Google sends the browser back to after a Google sign-in, for Google Drive
 // (routes/drive.ts) and Gmail, Calendar, Docs and Sheets (routes/google-apps.ts): in the person's language (the request's
 // locale, as the other connections' return page, routes/integrations.ts), with why it did not work and one next step
 // (QA TC-2956, TC-2978, TC-2979). A sign-in that worked is not done yet: the person confirms the account in the app, so
@@ -21,7 +21,7 @@ import { appLink, heldLink } from './app-return'
 export type AppClient = 'desktop' | 'mobile'
 
 /** What the page says: the sign-in came back (confirm it in the app), or why it did not. */
-export type GoogleReturn = 'ok' | 'connected' | 'done' | 'handed' | 'cancelled' | 'denied_service' | 'scope' | 'expired' | 'signed_out' | 'other_account' | 'failed'
+export type GoogleReturn = 'ok' | 'connected' | 'done' | 'handed' | 'cancelled' | 'scope' | 'expired' | 'signed_out' | 'other_account' | 'failed'
 
 /** How a sign-in ended, as the Drive and Google apps services report it: ok, or the flow's reason code. */
 /** `app`: the app whose session started the sign-in; `code`: the one-time code for the desktop app that finishes a
@@ -124,13 +124,6 @@ const TEXT: Record<GoogleReturn | Extra, T> = {
     'Google ログインがキャンセルされたため、接続していません。接続するには、このウィンドウを閉じて {product} でもう一度「接続」を押してください。',
     'Se canceló el inicio de sesión de Google, así que no se conectó nada. Para conectar, cierre esta ventana y vuelva a pulsar Conectar en {product}.',
     'Google 登录已取消，所以没有连接任何内容。要连接的话，请关闭这个窗口，在 {product} 中再按一次“连接”。'),
-  denied_service: t(
-    'Google에서 로그인을 허용하지 않았어요. 취소를 눌렀거나, 지금은 Google이 일부 계정만 허용하고 있을 수 있어요. 이 창을 닫고 {product}에서 다시 연결해 보고, 또 안 되면 관리자에게 알려 주세요.',
-    "Google did not allow this sign-in. You may have pressed Cancel, or Google allows only some accounts for now. Close this window and press Connect again in {product}; if it happens again, tell your admin.",
-    'Google tidak mengizinkan login ini. Mungkin Anda menekan Batal, atau untuk saat ini Google hanya mengizinkan sebagian akun. Tutup jendela ini lalu tekan Hubungkan lagi di {product}; jika terjadi lagi, beri tahu admin Anda.',
-    'Google でこのログインが許可されませんでした。キャンセルを押したか、今は Google が一部のアカウントしか許可していない可能性があります。このウィンドウを閉じて {product} でもう一度「接続」を押し、それでもだめなら管理者に伝えてください。',
-    'Google no permitió este inicio de sesión. Puede que pulsara Cancelar, o que por ahora Google solo permita algunas cuentas. Cierre esta ventana y vuelva a pulsar Conectar en {product}; si vuelve a pasar, avise a su administrador.',
-    'Google 没有允许这次登录。你可能按了“取消”，或者 Google 目前只允许部分账号。请关闭这个窗口，在 {product} 中再按一次“连接”；如果再次出现，请告诉管理员。'),
   scope: t(
     '일부 권한에 체크하지 않아서 연결하지 않았어요. 이 창을 닫고 {product}에서 다시 연결을 누른 뒤, Google 화면에서 모든 항목에 체크한 채로 두세요.',
     'Some permissions were not ticked, so nothing was connected. Close this window, press Connect again in {product}, and keep every box ticked on Google’s page.',
@@ -178,7 +171,6 @@ export function googleReturnOf(outcome: CallbackOutcome, browserSignedIn: boolea
   if (outcome.ok) return outcome.done === 'completed' ? 'done' : outcome.done === 'connected' ? 'connected' : 'ok'
   switch (outcome.reason) {
     case 'consent_denied': case 'cancelled': return 'cancelled'
-    case 'consent_denied_service': return 'denied_service'
     case 'scope_denied': return 'scope'
     case 'held': return 'handed'
     // another return of this sign-in is finishing it right now: the "almost done" page (the app shows how it ends)

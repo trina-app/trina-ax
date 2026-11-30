@@ -12,7 +12,7 @@ import { Link } from 'react-router-dom'
 import { API, type GoogleAppId, type GoogleAppView } from '@mycel/shared/api'
 import { api } from '../../lib/api'
 import { mobileApp } from '../../lib/mobile'
-import { builtInLogo, builtInName, canChange, categoryKey, aboutKey, GOOGLE, GOOGLE_APP_ORDER, GOOGLE_PRIVACY, GOOGLE_TERMS, lineKey, toolWords, unavailableKeys, developerKey, signInFailedKey, showUnverifiedHint } from '../../lib/googleApps'
+import { builtInLogo, builtInName, canChange, categoryKey, aboutKey, GOOGLE, GOOGLE_APP_ORDER, GOOGLE_PRIVACY, GOOGLE_TERMS, lineKey, toolWords, unavailableKeys, developerKey, signInFailedKey, GOOGLE_OWN_APP_GUIDE } from '../../lib/googleApps'
 import { useT } from '../../i18n'
 import { isAdmin, useMe } from '../../store/session'
 import { toast } from '../../store/ui'
@@ -22,9 +22,8 @@ import { useSignInFlow, type SignInOps } from '../settings/DriveConnection'
 import { CardMenu } from './AppConnectorCard'
 import { BrowserWait } from './BrowserWait'
 import { googleLink } from './googleLink'
-import { AppDetail } from './AppDetail'
+import { AppDetail, ExtLink } from './AppDetail'
 import { AskAdminAction, type AskState } from './AskAdmin'
-import { GoogleUnverifiedNote } from './GoogleUnverifiedNote'
 import { GoogleAccountBlock } from './GoogleAccount'
 import { googleStartBody, openGoogleConnections } from '../../lib/driveSignIn'
 
@@ -220,11 +219,10 @@ export function GoogleAppDetail({ v, g, ask }: { v: GoogleAppView; g: GoogleApps
           {why && !ask && (
             <Note testId="gapp-unavailable" reason={v.reason ?? undefined}>
               {t(why.long, { name })}
-              {admin && v.reason === 'not_set_up' && <> <Link to={`/admin/connectors?app=${v.id}`} className="font-medium text-accent-text underline underline-offset-2" data-testid="gapp-admin-link">{t('gapps.setUpLink', { name })}</Link></>}
+              {admin && v.reason === 'not_set_up' && <> <Link to={`/admin/connectors?app=${v.id}`} className="font-medium text-accent-text underline underline-offset-2" data-testid="gapp-admin-link">{t('gapps.setUpLink', { name })}</Link>{' '}
+                <ExtLink href={GOOGLE_OWN_APP_GUIDE} name={t('gsign.start.guide')} testId="gapp-own-app-guide">{t('gsign.start.guide')}</ExtLink></>}
             </Note>
           )}
-          {/* before Google opens: Google may call Trina's shared app unverified (QA TC-2957) */}
-          {showUnverifiedHint(v) && v.available && !flow && !ask && !inApp && v.status !== 'connected' && <GoogleUnverifiedNote />}
           <SignInSteps d={d} testId="gapp" failed={t(signInFailedKey(d.reason))} />
         </>}
         about={t(aboutKey(v.id))}

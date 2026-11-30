@@ -117,7 +117,7 @@ the sign-in in its [OAuth guide](https://developers.worksmobile.com/kr/docs/auth
 Google also offers MCP servers for Gmail, Calendar, Drive and more (`https://gmailmcp.googleapis.com/mcp/v1` and
 similar), in Google's preview program. They need your own Google sign-in app, made as in
 [Your company's own Google app](google-own-app.md#in-google-cloud) but with the redirect address above. For everyday
-use, the built-in [Google apps](google-apps.md) need no app of your own.
+use, the built-in [Google apps](google-apps.md) use the company's Google app an admin adds once for all five.
 
 ## Problems
 

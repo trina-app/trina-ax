@@ -1532,11 +1532,11 @@ describe('the later steps and the end', () => {
   test('팀이 쓸 도구: Google Drive and Gmail both ways: [팀으로 연결] opens the shared-account dialog Admin › Connectors uses (Drive share, Gmail team account), a connected team account shows which account and 연결됨 and makes the primary; the 각자 연결하도록 권하기 switch stays on the row', async () => {
     signIn('owner')
     progress = ran({ steps: { profile: 'done', result: null, skills: 'done', files: 'done', tools: null, invite: null } })
-    const GMAIL = { id: 'gmail', configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0,
+    const GMAIL = { id: 'gmail', configured: true, source: 'drive', canSetUp: false, blocked: 'own_app', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0,
       team: { id: 'gt-1', status: 'connected', account: { name: 'Acme Ops', email: 'ops@acme.example' }, access: { everyone: true, groups: [], users: [] }, usedBy: 3, connectedBy: null, connectedAt: '2026-11-20T00:00:00.000Z' } }
     routes['GET /api/integrations/google-drive'] = () => json(200, { configured: true, status: 'disconnected', account: null, scopes: [], expiresAt: null, personalAllowed: true, teamShares: [] })
     routes['GET /api/integrations/google-apps'] = () => json(200, { apps: ['gmail', 'calendar'].map((id) => ({ id, available: true, reason: null, status: 'disconnected', account: null, writePolicy: 'ask', serviceDown: false, tools: [] })) })
-    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0, sharesOn: 0 })
+    routes['GET /api/admin/google-drive'] = () => json(200, { configured: true, source: 'server', canSetUp: false, blocked: 'own_app', redirectUri: null, connectedMembers: 0, sharesOn: 0 })
     routes['GET /api/admin/google-drive/shares'] = () => json(200, { items: [] })
     routes['GET /api/admin/google-apps'] = () => json(200, { apps: [GMAIL, { ...GMAIL, id: 'calendar', team: null }] })
     routes['GET /api/admin/settings'] = () => json(200, settingsWith([]))
