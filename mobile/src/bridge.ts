@@ -1,6 +1,7 @@
 import type { PhoneDictation } from './dictation'
 import { PhotoPicks, PhotoRefused } from './photos'
-import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, base64Size, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInCode, googleSignInError, type GoogleSignInError, MAX_FILE_BYTES, NAV_CAPABILITY, parseMessage, PHOTO_PICK_CAPABILITY, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, pushPermission, sameTeam, SHARE_TEXT_CAPABILITY, TRANSFER_IDLE_MS, validPicks, validPushToken, type DictationEvent, type FileMessage, type MobileConfig, type MobileReply, type PushPermission, type PushToken } from './protocol'
+import type { ShareInbox } from './share-in'
+import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, base64Size, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInCode, googleSignInError, type GoogleSignInError, MAX_FILE_BYTES, NAV_CAPABILITY, parseMessage, PHOTO_PICK_CAPABILITY, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, pushPermission, sameTeam, SHARE_IN_CAPABILITY, SHARE_TEXT_CAPABILITY, TRANSFER_IDLE_MS, validPicks, validShare, validPushToken, type DictationEvent, type FileMessage, type MobileConfig, type MobileReply, type PushPermission, type PushToken } from './protocol'
 export interface TransferIO {
   create(id: string, name: string, mime: string): Promise<void>
   append(id: string, b64: string): Promise<void>
@@ -149,6 +150,12 @@ export function dictationEventScript(e: DictationEvent): string {
   return `if(window.top===window.self&&window.mycelMobile&&window.mycelMobile.nonce===${JSON.stringify(e.nonce)}){window.dispatchEvent(new CustomEvent('mycel:mobile-dictation',{detail:${JSON.stringify(e)}}));}true;`
 }
 
+/** The script that tells the page a share came (share-in-v1): only the document whose bridge has this nonce hears it;
+ * it then asks with `share-take`. No content goes with it. */
+export function shareEventScript(nonce: string): string {
+  return `if(window.top===window.self&&window.mycelMobile&&window.mycelMobile.nonce===${JSON.stringify(nonce)}){window.dispatchEvent(new Event('mycel:mobile-share'));}true;`
+}
+
 /** True at most once per `ms`: open-settings, so a page cannot keep sending the person to the phone's Settings. */
 export function onceEvery(ms: number, now: () => number = Date.now): () => boolean {
   let last = -Infinity
@@ -178,13 +185,14 @@ export interface PageNav { canGoBack: boolean; home: boolean }
  * (share-text-v1): the phone's share sheet with a text, answered once the sheet is up or closed. `photos`
  * (photo-pick-v1): the phone's photo picker and the picked files' bytes, fenced with the file transfers. `googleSignIn`
  * (google-signin-v1): Google's authorization address in the phone's auth session, one at a time; the code goes back only
- * to the document that asked (the reply's nonce), which redeems it itself. */
+ * to the document that asked (the reply's nonce), which redeems it itself. `shares` (share-in-v1): what another app
+ * shared to this one, kept across fences until a page takes it. */
 export class MobileReceiver {
   private enabled = true
-  constructor(readonly origin: string, public config: MobileConfig, private files: FileTransfers, private external: (url: string) => Promise<void>, private push?: PushBridge, private appearance?: (look: { dark: boolean; system: boolean }) => void, private nav?: (nav: PageNav) => void, private share?: (text: string) => Promise<void>, private photos?: PhotoPicks, private changeTeam?: () => void, private dictation?: PhoneDictation, private googleSignIn?: (url: string) => Promise<GoogleSignInAnswer>, private language?: (locale: PageLocale) => void) {}
+  constructor(readonly origin: string, public config: MobileConfig, private files: FileTransfers, private external: (url: string) => Promise<void>, private push?: PushBridge, private appearance?: (look: { dark: boolean; system: boolean }) => void, private nav?: (nav: PageNav) => void, private share?: (text: string) => Promise<void>, private photos?: PhotoPicks, private changeTeam?: () => void, private dictation?: PhoneDictation, private googleSignIn?: (url: string) => Promise<GoogleSignInAnswer>, private language?: (locale: PageLocale) => void, private shares?: ShareInbox) {}
   private googleOpen = false
   private changeTeamOnce = onceEvery(3000)
-  private async fence() { this.dictation?.clear(); await this.files.clear(); await this.photos?.clear() }
+  private async fence() { this.dictation?.clear(); this.shares?.fence(); await this.files.clear(); await this.photos?.clear() }
   /** The bridge is on and a photo pick is under way (the picker on screen, or its bytes not all fetched yet). */
   get picking(): boolean { return this.enabled && !!this.photos?.busy }
   async disable() { this.enabled = false; this.config = { ...this.config, generation: this.config.generation + 1 }; await this.fence() }
@@ -271,6 +279,19 @@ export class MobileReceiver {
           reply.files = picks.files; reply.tooBig = picks.tooBig
         } else if (m.type === 'photo-chunk') reply.b64 = await this.photos.chunk({ ...owner, seq: m.seq, index: m.index, offset: m.offset })
         else await this.photos.done(owner)
+      } else if (m.type === 'share-take' || m.type === 'share-chunk' || m.type === 'share-done') {
+        // share-in-v1: what another app shared to this one (src/share-in.ts)
+        if (!this.shares || !current.capabilities.includes(SHARE_IN_CAPABILITY)) throw new Error('unsupported')
+        const owner = { id: m.id, generation: m.generation, nonce: m.nonce }
+        if (m.type === 'share-take') {
+          const s = this.shares.take(owner)
+          // the page checks the same again (web/src/lib/mobile.ts)
+          if (!validShare(s.files, s.tooBig, s.text)) { if (s.shareId) await this.shares.done(s.shareId).catch(() => {}); throw new Error('share_invalid') }
+          reply.files = s.files; reply.tooBig = s.tooBig
+          if (s.text) reply.text = s.text
+          if (s.shareId) reply.shareId = s.shareId
+        } else if (m.type === 'share-chunk') reply.b64 = await this.shares.chunk({ ...owner, seq: m.seq, index: m.index, offset: m.offset })
+        else await this.shares.done(m.shareId)
       } else if (m.type === 'dictation-check' || m.type === 'dictation-install' || m.type === 'dictation-start' || m.type === 'dictation-stop' || m.type === 'dictation-cancel') {
         if (!this.dictation || !current.capabilities.includes(DICTATION_CAPABILITY)) throw new Error('unsupported')
         const owner = { id: m.id, nonce: m.nonce, generation: m.generation }

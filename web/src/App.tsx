@@ -46,6 +46,7 @@ import { forgetKept, forgetRoomUploads, restoreRoomUploads } from './store/roomU
 import { clearLocalData } from './lib/localData'
 import { forgetStepsSeen } from './lib/welcome'
 import Layout from './components/Layout'
+import ShareInSheet from './components/ShareInSheet'
 import { useDemoInfo } from './components/demo/Demo'
 import { FreeRoamUnavailable } from './components/demo/FreeRoam'
 import { useFreeRoam } from './store/demo'
@@ -142,8 +143,16 @@ function useSettingsOverlay() {
     if (depth.current > 0 && back) navigate(-depth.current)
     else navigate(back ? `${back.pathname}${back.search}${back.hash}` : home, { replace: true })
   }, [navigate, home])
+  /** Settings goes in place, to the page under it, never back through the history (after a sign-in that history is
+   * the sign-in page's): the phone app's share sheet opens over that page (components/ShareInSheet.tsx) */
+  const leave = useCallback(() => {
+    const back = page.current
+    // a page from before the sign-in (the sign-in page itself) is no page to go to: home then
+    const signedIn = back && !/^\/(login|invite|join|reset-password|app-signin|app-setup|password|setup)(\/|$)/.test(back.pathname)
+    navigate(signedIn ? `${back.pathname}${back.search}${back.hash}` : home, { replace: true })
+  }, [navigate, home])
   const real = useMemo(() => ({ pathname: location.pathname, navigationType: navType }), [location.pathname, navType])
-  return { open, under, close, real }
+  return { open, under, close, leave, real }
 }
 
 /** Everything one person's window keeps in memory of their own: chats, the messages waiting to be sent, the projects
@@ -486,6 +495,8 @@ function Gate() {
       </Routes>
       </div>
       </RealPath.Provider>
+      {/* the phone app: a photo, a file, a link or a text shared to it from another app (over any page, Settings too) */}
+      <ShareInSheet settingsOpen={settings.open} closeSettings={settings.leave} />
       {settings.open && (
         <Routes>
           {/* scheduled tasks have their own page (/scheduled): old links (banners, notifications, bookmarks) go there */}

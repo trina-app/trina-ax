@@ -41,6 +41,30 @@ export function sendToComposer(draftId: string, paths: string[]): Promise<Attach
   })
 }
 
+/** Files from this device (a share from another app on the phone, components/ShareInSheet.tsx) and a text for the
+ * box, on their way into the composer of `draftId`: now if it is on screen, else when it opens. Nothing is sent: the
+ * box uploads the files as if the person had picked them, and the text goes into the box. */
+type FilesListener = (files: File[], text: string | null) => void
+const filesQueued = new Map<string, { files: File[]; text: string | null }>()
+const filesMounted = new Map<string, FilesListener>()
+export function handFilesToComposer(draftId: string, files: File[], text: string | null): void {
+  const live = filesMounted.get(draftId)
+  if (live) return live(files, text)
+  const q = filesQueued.get(draftId)
+  filesQueued.set(draftId, { files: [...(q?.files ?? []), ...files], text: [q?.text, text].filter(Boolean).join('\n') || null })
+}
+export function registerComposerFiles(draftId: string, fn: FilesListener): () => void {
+  filesMounted.set(draftId, fn)
+  const waiting = filesQueued.get(draftId)
+  if (waiting) {
+    filesQueued.delete(draftId)
+    fn(waiting.files, waiting.text)
+  }
+  return () => {
+    if (filesMounted.get(draftId) === fn) filesMounted.delete(draftId)
+  }
+}
+
 /** A composer registers itself; paths queued for it are handed over right away. Returns the unregister function. */
 export function registerComposer(draftId: string, fn: Listener): () => void {
   mounted.set(draftId, fn)

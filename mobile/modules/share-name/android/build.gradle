@@ -1,0 +1,18 @@
+// The app's own Expo module for Android (mobile/modules/share-name, linked by Expo's autolinking from mobile/modules):
+// the name a shared file has in the app that shared it (share-in-v1, src/share-in-io.ts). expo-file-system reads a
+// content:// file but names it after the last part of its address ("6021" for a file shared from My Files).
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.teamax'
+version = '1.0.0'
+
+android {
+  namespace "app.trina.sharename"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
