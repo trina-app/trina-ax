@@ -130,7 +130,7 @@ test('limits: a file over 50 MiB, past 200 MiB together or past 20 files is left
   const q = phone(), other = new ShareInbox(q.io)
   q.share([{ name: 'liar.bin', bytes: bytes(10), size: 1 }])
   const big = q.io.copy
-  q.io.copy = async (uri, name) => ({ ...(await big(uri, name)), size: MAX_PICK_BYTES + 1 })
+  q.io.copy = async (uri, name, max) => ({ ...(await big(uri, name, max)), size: MAX_PICK_BYTES + 1 })
   await other.ingest()
   expect(other.take(owner)).toMatchObject({ files: [], tooBig: ['liar.bin'] })
   expect(q.removed).toHaveLength(1)

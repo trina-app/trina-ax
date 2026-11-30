@@ -6110,7 +6110,7 @@ export const id: Record<MessageKey, string> = {
   "chat.shareToRoom": "Kirim ke percakapan",
   "shareIn.title": "Bagikan",
   "shareIn.ask": "Tanya {ai}",
-  "shareIn.askHint": "Di chat baru yang hanya kamu lihat",
+  "shareIn.askHint": "Di chat baru yang hanya Anda lihat",
   "shareIn.team": "Di {team}",
   "shareIn.switchTeam": "Ganti tim",
   "shareIn.noFiles": "Tidak bisa kirim file di sini",

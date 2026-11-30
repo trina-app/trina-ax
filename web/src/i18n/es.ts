@@ -6066,7 +6066,7 @@ export const es: Record<MessageKey, string> = {
   "chat.shareToRoom": "Enviar a una conversación",
   "shareIn.title": "Compartir",
   "shareIn.ask": "Preguntar a {ai}",
-  "shareIn.askHint": "En un chat nuevo que solo ves tú",
+  "shareIn.askHint": "En un chat nuevo que solo usted ve",
   "shareIn.team": "En {team}",
   "shareIn.switchTeam": "Cambiar de equipo",
   "shareIn.noFiles": "Aquí no se pueden enviar archivos",

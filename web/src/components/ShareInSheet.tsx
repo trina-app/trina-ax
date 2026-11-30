@@ -1,5 +1,5 @@
 // The phone app's share sheet target (share-in-v1, store/shareIn.ts; docs/decisions/20261130-share-into-trina.md): a
-// photo, a file, a link or a text shared to Trina AX from another app opens this sheet over whatever page is on screen.
+// photo, a file, a link or a text shared to the app from another app opens this sheet over whatever page is on screen.
 // The common pattern of team chat apps, in our words and parts (the "Share to conversation" dialog's list:
 // chat/ShareToRoom.tsx): what came on top (pictures as small squares, other files by name, the text), then "Ask <AI>"
 // (a new chat only the person sees, with the files and the text in its box; nothing is sent by itself), then my
