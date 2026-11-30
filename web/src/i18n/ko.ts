@@ -1623,7 +1623,7 @@ export const ko = {
   "projects.membersFolderMissing": "이 프로젝트의 폴더가 없어서 멤버를 바꿀 수 없어요. 프로젝트를 삭제할 수 있어요.",
   "projects.membersNone": "아직 멤버가 없어요. 위에서 찾아 추가해 주세요.",
   "projects.searchResults": "추가할 사람과 부서",
-  "projects.newTag": "새로",
+  "projects.newTag": "추가",
   "projects.add": "추가",
   "projects.added": "추가됨",
   "projects.removeMember": "{name} 빼기",
