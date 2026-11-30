@@ -430,7 +430,7 @@ function HandledDialog({ s, onClose }: { s: SkillSuggestion; onClose: () => void
         <p className="text-xs text-faint">{t('skills.by', { name: s.suggester.name, time: formatDateTime(s.createdAt, locale) })}</p>
         {s.description && <p className="text-ink">{s.edit ? t('skills.editReason', { reason: s.description }) : s.description}</p>}
         <p role="note" className="rounded-lg bg-subtle px-3 py-2 text-xs text-muted" data-testid="review-handled-note">
-          {t('skills.handledNote', { outcome, name: s.reviewer?.name ?? '—' })}
+          {s.reviewer ? t('skills.handledNote', { outcome, name: s.reviewer.name }) : t('skills.handledNoteNoName', { outcome })}
         </p>
         {s.reviewNote && <p className="text-xs text-muted">{t('skills.reviewNote', { note: s.reviewNote })}</p>}
       </div>
@@ -453,7 +453,6 @@ function EditReviewDialog({ s: first, onClose, onDone }: { s: SkillSuggestion; o
   }, [first.id])
   const edit = s.edit!
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
-  // another reviewer decided it while this was open
   const [error, setError] = useState<string | null>(null)
   const run = async (what: 'approve' | 'reject') => {
     let note: string | null = null
@@ -476,6 +475,8 @@ function EditReviewDialog({ s: first, onClose, onDone }: { s: SkillSuggestion; o
     } catch (e) {
       setError(errorText(e, locale, t('error.network')))
       setBusy(null)
+      // another reviewer decided it meanwhile: read it again, so the handled view shows
+      api.call(API.getSkillSuggestion, { params: { id: s.id } }).then((x) => setS(x), () => {})
     }
   }
   if (s.status !== 'pending') return <HandledDialog s={s} onClose={onClose} />

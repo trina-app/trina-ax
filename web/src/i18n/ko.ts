@@ -3562,6 +3562,7 @@ export const ko = {
   "skills.viewChanges": "바뀐 내용 보기",
   "skills.handledTitle": "이미 처리된 제안",
   "skills.handledNote": "이미 처리된 제안이에요 ({outcome} · {name} 님).",
+  "skills.handledNoteNoName": "이미 처리된 제안이에요 ({outcome}).",
   "notifications.event.skill.suggestedEditNamed": "{name} 님이 스킬 수정을 제안했어요. 팀 스킬에서 검토해 주세요.",
   "notifications.event.skill.suggestedNamed": "{name} 님이 스킬을 제안했어요. 팀 스킬에서 검토해 주세요.",
   "suggest.sameName": "같은 이름의 스킬 {name}이(가) 이미 있어요. 대신 이 스킬의 수정으로 제안할 수 있어요.",

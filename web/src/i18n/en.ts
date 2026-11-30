@@ -3564,6 +3564,7 @@ export const en: Record<MessageKey, string> = {
   "skills.viewChanges": "View changes",
   "skills.handledTitle": "Already handled",
   "skills.handledNote": "This suggestion was already handled ({outcome} · {name}).",
+  "skills.handledNoteNoName": "This suggestion was already handled ({outcome}).",
   "notifications.event.skill.suggestedEditNamed": "{name} suggested an edit to a skill. Review it in Team skills.",
   "notifications.event.skill.suggestedNamed": "{name} suggested a skill. Review it in Team skills.",
   "suggest.sameName": "A skill named {name} already exists. You can suggest this as an edit to it instead.",

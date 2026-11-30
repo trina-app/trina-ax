@@ -3516,6 +3516,7 @@ export const zh: Record<MessageKey, string> = {
   "skills.viewChanges": "查看修改",
   "skills.handledTitle": "已处理的建议",
   "skills.handledNote": "这个建议已处理（{outcome} · {name}）。",
+  "skills.handledNoteNoName": "这个建议已处理（{outcome}）。",
   "notifications.event.skill.suggestedEditNamed": "{name}建议修改技能。请在团队技能中审核。",
   "notifications.event.skill.suggestedNamed": "{name}建议了一个技能。请在团队技能中审核。",
   "suggest.sameName": "已有名为{name}的技能。你可以改为对它提出修改建议。",

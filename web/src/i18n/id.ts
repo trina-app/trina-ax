@@ -3562,6 +3562,7 @@ export const id: Record<MessageKey, string> = {
   "skills.viewChanges": "Lihat perubahan",
   "skills.handledTitle": "Sudah ditangani",
   "skills.handledNote": "Usulan ini sudah ditangani ({outcome} · {name}).",
+  "skills.handledNoteNoName": "Usulan ini sudah ditangani ({outcome}).",
   "notifications.event.skill.suggestedEditNamed": "{name} mengusulkan perubahan skill. Tinjau di Skill tim.",
   "notifications.event.skill.suggestedNamed": "{name} mengusulkan skill. Tinjau di Skill tim.",
   "suggest.sameName": "Skill bernama {name} sudah ada. Anda bisa mengusulkannya sebagai perubahan untuk skill itu.",

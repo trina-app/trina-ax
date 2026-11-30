@@ -739,7 +739,7 @@ function approveEdit(ctx: AppContext, p: Principal, r: Row, locale: Locale): Ski
   // Recent changes credits the suggester beside the reviewer who saved it (QA TC-9545)
   try {
     const by = nameOf(ctx.db, r.suggester_id)
-    if (by) ctx.db.query("UPDATE audit_log SET detail = json_set(COALESCE(detail, '{}'), '$.suggestedBy', json(?)) WHERE id > ? AND action = 'skills.change' AND actor_id = ?").run(JSON.stringify(by), auditFrom, p.id)
+    if (by) ctx.db.query("UPDATE audit_log SET detail = json_set(COALESCE(detail, '{}'), '$.suggestedBy', json(?)) WHERE id > ? AND action = 'skills.change' AND actor_id = ? AND (target = ? OR substr(target, 1, ?) = ?)").run(JSON.stringify(by), auditFrom, p.id, s.path, (s.dir ?? s.path).length + 1, `${s.dir ?? s.path}/`)
   } catch (err) { ctx.log.warn('skill change credit not kept', { err: err instanceof Error ? err.message : String(err) }) }
   const done = ctx.db.query("UPDATE skill_suggestions SET status = 'approved', reviewer_id = ?, reviewed_at = ?, result_path = ? WHERE id = ? AND status = 'pending'").run(p.id, new Date().toISOString(), s.path, r.id)
   if (!done.changes) fail('conflict', st('alreadyReviewed', locale))

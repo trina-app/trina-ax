@@ -3521,6 +3521,7 @@ export const ja: Record<MessageKey, string> = {
   "skills.viewChanges": "変更内容を見る",
   "skills.handledTitle": "処理済みの提案",
   "skills.handledNote": "この提案は処理済みです（{outcome}・{name}さん）。",
+  "skills.handledNoteNoName": "この提案は処理済みです（{outcome}）。",
   "notifications.event.skill.suggestedEditNamed": "{name}さんがスキルの修正を提案しました。チームスキルで確認してください。",
   "notifications.event.skill.suggestedNamed": "{name}さんがスキルを提案しました。チームスキルで確認してください。",
   "suggest.sameName": "同じ名前のスキル「{name}」がすでにあります。代わりにそのスキルの修正として提案できます。",

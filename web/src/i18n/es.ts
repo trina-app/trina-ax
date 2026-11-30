@@ -3521,6 +3521,7 @@ export const es: Record<MessageKey, string> = {
   "skills.viewChanges": "Ver cambios",
   "skills.handledTitle": "Ya gestionada",
   "skills.handledNote": "Esta sugerencia ya se gestionó ({outcome} · {name}).",
+  "skills.handledNoteNoName": "Esta sugerencia ya se gestionó ({outcome}).",
   "notifications.event.skill.suggestedEditNamed": "{name} sugirió un cambio en una habilidad. Revíselo en Habilidades del equipo.",
   "notifications.event.skill.suggestedNamed": "{name} sugirió una habilidad. Revísela en Habilidades del equipo.",
   "suggest.sameName": "Ya existe una habilidad llamada {name}. Puede sugerir esto como un cambio en ella.",
