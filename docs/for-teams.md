@@ -37,7 +37,7 @@ Read [permissions and data flows](security-and-permissions.md). Give [IT](for-ad
 
 ## Cost and help
 
-Self-hosted software is free; hardware, operations and provider costs are separate. Free 14-day trial on Trina hosting (AWS Seoul, Virginia or Singapore), then a monthly plan; AI usage is billed separately by the account you connect. During the free trial the server turns off when nobody uses it, and starting it again takes about a minute; paid plans stay on all the time. [Current prices and enquiries](https://ax.trina.app/#pricing) · [Support](../SUPPORT.md).
+Self-hosted software is free; hardware, operations and provider costs are separate. Trina hosting has a Free plan: up to 3 people and 5 GB, in AWS Seoul. The paid plans (Starter, Team, Business: up to 5, 15 or 40 people, 80, 160 or 320 GB) run in AWS Seoul, Virginia or Singapore. AI usage is billed separately by the account you connect. On the Free plan the server sleeps when nobody uses it and opens again in about 10 seconds. After 30 days with no use the team is paused: its data is kept and it can resume. Paid plans stay on all the time. [Current prices and enquiries](https://ax.trina.app/#pricing) · [Support](../SUPPORT.md).
 
 ## Real demo screens
 

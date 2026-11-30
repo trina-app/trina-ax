@@ -162,7 +162,7 @@ Tamu tidak memakai kursi. Setiap paket mengizinkan sejumlah tamu dalam satu wakt
 
 | Paket | Tamu |
 |---|---|
-| Free trial | 10 |
+| Gratis | 3 |
 | Starter | 10 |
 | Team | 30 |
 | Business | 100 |
