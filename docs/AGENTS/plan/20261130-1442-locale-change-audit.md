@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 14:42
 - Branch: `fix/locale-change-audit`
-- Status: in progress
+- Status: done
 - Where: server (auth/users.ts, admin/settings.ts, admin/audit.ts), web/scripts/product-pages.ts. Why: a QA run saw a
   hosted team owner's "follow the team (ko)" turn into "en" with nobody signed in, and nothing showed who or what did it
   (see docs/REPOSITORY-RULES.md)
@@ -57,4 +57,7 @@ push-preview-slack-rule, product-name, offline-page-locale and the rest).
 
 ## Result
 
-Filled in at the end.
+Built as planned. `setUserLocale` now requires `{ actor, source }` (no default), so a future writer has to say where a
+change came from; the tests that call it directly pass `system`. An admin editing their own language is logged as
+`self`. `bun run typecheck`, `bun run check:prepush` and 21 unit files for the touched areas (306 tests) pass. The
+new offline-page test fails on the old page (4 of 5). PR: see the branch `fix/locale-change-audit`.
