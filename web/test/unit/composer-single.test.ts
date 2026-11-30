@@ -44,6 +44,7 @@ const FIELDS: Record<string, string> = {
   'components/rooms/apps/AppsDialog.tsx': "a room app's code to copy (read only)",
   'components/settings/MemoryForm.tsx': 'a memory note',
   'components/settings/ScheduleEditDialog.tsx': "a schedule's request",
+  'components/skills/SkillEditDialog.tsx': "a skill's text to edit or suggest an edit to",
   'components/skills/SkillForm.tsx': "a skill form's free text",
   'components/SuggestSkillDialog.tsx': "a suggested skill's content",
   'pages/admin/DevEnvTeam.tsx': "the dev environment's sites",

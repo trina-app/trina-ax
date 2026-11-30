@@ -6,6 +6,7 @@ import { authorize } from '../../policy/authorize'
 import { ToolError } from '../../policy/errors'
 import { atLeast } from '../../policy/access'
 import { listSkills, skillInfo } from '../../chat/skills'
+import { versionNumbers } from '../../skills/versions'
 import { sourceKey, sourceOf } from '../../chat/read-scope'
 import { teamRuleFiles } from '../../chat/prompt'
 import { audit } from '../../admin/audit'
@@ -29,7 +30,7 @@ const toolList = Object.entries(FILE_TOOLS).map(([name, t]) => {
   delete schema.$schema
   return { name, description: t.description, inputSchema: schema, annotations: { readOnlyHint: !WRITE.has(name), destructiveHint: WRITE.has(name), openWorldHint: false } }
 })
-const skillTool = { name: 'skills_list', description: 'Discover the team skills you can read, the skills of your groups (group: { id, name }; only that group\'s members see them) and your own personal skills (personal: true). One name: your personal skill replaces a group\'s or the team\'s, a group\'s replaces the team\'s. Entries with rule: true are team rules (skills/*.md without a skill header) that every teammate\'s AI follows: read them before working on team files. Use read on a returned path when needed. Skill metadata never grants tool permissions or executes scripts.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } }
+const skillTool = { name: 'skills_list', description: 'Discover the team skills you can read, the skills of your groups (group: { id, name }; only that group\'s members see them) and your own personal skills (personal: true). One name: your personal skill replaces a group\'s or the team\'s, a group\'s replaces the team\'s. Entries with rule: true are team rules (skills/*.md without a skill header) that every teammate\'s AI follows: read them before working on team files. version: the number of the skill\'s newest saved version (v1, v2, …), when the team keeps one. Use read on a returned path when needed. Skill metadata never grants tool permissions or executes scripts.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } }
 const result = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], ...(isError ? { isError: true } : {}) })
 type Memory = { files: TurnFiles; tail: Promise<void>; queued: number; touched: number }
 /** A skills_list entry for a team rule (skills/*.md without a skill header): every teammate's AI follows it. */
@@ -134,7 +135,10 @@ export class RemoteTools {
         // and the team rules the in-app AI follows (chat/prompt.ts teamRuleFiles: the first SKILL_FILES_MAX the person may read),
         // marked rule: true; the client reads them with read, so they join the read scope as any read does
         const rules = teamRuleFiles(this.ctx.files, user)
-        const skills = [...listSkills(this.ctx.files, user).map(skillInfo), ...[...rules.paths, ...rules.unread].sort().map(ruleInfo)]
+        // each skill with the number of its newest version (skills/versions.ts), when one is recorded
+        const listed = listSkills(this.ctx.files, user)
+        const versions = versionNumbers(this.ctx.db, listed.map((s) => s.path))
+        const skills = [...listed.map((s) => { const v = versions.get(s.path); return v ? { ...skillInfo(s), version: v } : skillInfo(s) }), ...[...rules.paths, ...rules.unread].sort().map(ruleInfo)]
         return result(JSON.stringify(skills))
       }
       if (name === 'share_skills') {

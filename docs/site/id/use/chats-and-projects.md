@@ -381,8 +381,9 @@ Setiap proyek tim punya percakapannya sendiri. Orang di percakapan itu adalah or
 file proyek: satu daftar orang, satu tempat untuk file.
 
 - **Percakapan** di halaman proyek (di ponsel, baris di bawah nama proyek) membuka percakapannya. Pertama kali, percakapan itu
-  dibuat dan diberi nama proyek. Ikon obrolan kecil di baris proyek pada **Proyek** (dengan titik saat ada yang belum
-  dibaca) dan **Percakapan** di atas chat AI proyek juga membukanya.
+  dibuat dan diberi nama proyek. **Buka percakapan** di menu **⋯** baris proyek pada **Proyek** (dengan jumlah pesan yang
+  belum dibaca) dan **Percakapan** di atas chat AI proyek juga membukanya. Ikon pensil yang muncul saat penunjuk berada di
+  baris proyek memulai **Obrolan baru** di proyek itu (di ponsel, **Obrolan baru** ada di menu **⋯** baris).
 - Di atas percakapan, tombol folder dengan nama proyek membuka halaman proyek: file dan chat AI-nya. Percakapan muncul di
   **Proyek** pada daftar Obrolan, dengan ikon folder, setelah seseorang menulis di sana.
 - **Siapa yang ada di dalamnya mengikuti proyek.** Menambahkan orang ke proyek menambahkannya ke percakapan, dan ia melihat

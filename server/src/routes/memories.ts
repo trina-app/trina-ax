@@ -33,7 +33,8 @@ import { chatFor } from '../chat/shared'
 import { scopeOut } from '../chat/schedule-scope'
 import { awaitingReview, confirmReview, reviewCard } from '../chat/schedule-review'
 import { editCard, saveTask, saveTemplate } from '../chat/schedule-edit'
-import { approveSuggestion, contributeSkills, createSuggestion, getSuggestion, listSuggestions, rejectSuggestion, skillsOverview, CONTRIBUTE_BODY_MAX } from '../skills/suggestions'
+import { approveSuggestion, contributeSkills, createSuggestion, editDraft, getSuggestion, listSuggestions, rejectSuggestion, saveEdit, skillsOverview, suggestEdit, suggestionAsEdit, CONTRIBUTE_BODY_MAX, SKILL_EDIT_BODY_MAX } from '../skills/suggestions'
+import { listVersions, restoreVersion, setVersionNote, versionDiff } from '../skills/versions'
 import { suggestersOf } from '../skills/author'
 import { profileIdsAsNames } from '../chrome/store'
 
@@ -216,6 +217,16 @@ export const memoriesRoutes: RouteModule = {
     kit.handle(API.contributeSkills, ({ c, body, auth }) => contributeSkills(ctx, auth.user.id, body, c.get('locale')), { jsonLimit: CONTRIBUTE_BODY_MAX })
     kit.handle(API.approveSkillSuggestion, ({ c, params, body, auth }) => approveSuggestion(ctx, auth.user.id, params.id, body, c.get('locale')))
     kit.handle(API.rejectSkillSuggestion, ({ c, params, body, auth }) => rejectSuggestion(ctx, auth.user.id, params.id, body.note, c.get('locale')))
+    // edits to a skill and its versions (docs/decisions/20261130-team-skill-edit-suggestions.md): who may read the skill
+    // sees its versions; who may change it saves, restores and edits a line; anyone but a guest suggests an edit
+    kit.handle(API.suggestionAsEdit, ({ c, params, body, auth }) => suggestionAsEdit(ctx, auth.user.id, params.id, body, c.get('locale')))
+    kit.handle(API.skillVersions, ({ query, auth }) => listVersions(ctx, auth.user.id, query.path))
+    kit.handle(API.skillVersionDiff, ({ query, auth }) => versionDiff(ctx, auth.user.id, query.path, query.number))
+    kit.handle(API.setSkillVersionNote, ({ c, body, auth }) => setVersionNote(ctx, auth.user.id, body.path, body.number, body.note, c.get('locale')))
+    kit.handle(API.restoreSkillVersion, ({ c, body, auth }) => restoreVersion(ctx, auth.user.id, body.path, body.number, c.get('locale')))
+    kit.handle(API.skillEditDraft, ({ query, auth }) => editDraft(ctx, auth.user.id, query.path))
+    kit.handle(API.saveSkillEdit, ({ c, body, auth }) => saveEdit(ctx, auth.user.id, body, c.get('locale')), { jsonLimit: SKILL_EDIT_BODY_MAX })
+    kit.handle(API.suggestSkillEdit, ({ c, body, auth }) => suggestEdit(ctx, auth.user.id, body, c.get('locale')), { jsonLimit: SKILL_EDIT_BODY_MAX })
   },
 }
 

@@ -10,7 +10,7 @@
 // data.triggered_rule; metric_alert with data.metric_alert. GitHub: X-GitHub-Event, X-GitHub-Delivery. JANDI
 // (https://support.jandi.com/en/articles/connect-incoming-webhook-21bc249f): `body` with [text](url) links,
 // `connectColor`, `connectInfo` [{title, description, imageUrl}].
-import type { Locale, RoomAppKind, RoomAppPreset, RoomAppPriority } from '@mycel/shared/api'
+import { ROOM_APP_MORE_MAX, ROOM_APP_TITLE_MAX, type Locale, type RoomAppKind, type RoomAppPreset, type RoomAppPriority } from '@mycel/shared/api'
 import { labelsOf, line, lines, priorityOf, safeLink } from './card'
 import { appText } from './text'
 import { firstLine, get, num, obj, sha, str } from './read'
@@ -22,7 +22,8 @@ import { PRESETS } from './presets'
  * follows it). `back`: a regression (Sentry's unresolved, a reopened issue or pull request): the thread reply goes to
  * the room too. `backFrom`: the same, but only when the thread's state was one of these (a Zendesk ticket solved before
  * and open again). `alert`: Sentry's alert rule fired (its switch turns on by itself, once). `extra`: more plain text
- * than the card shows. `delivery`: the vendor's id of this delivery (a retry has the same), kept `deliveryMinutes`. */
+ * than the card shows (the card's "Show more" opens to it with its own lines: card.ts moreOf; `card.more` instead, when a
+ * parser knows the card's full lines better). `delivery`: the vendor's id of this delivery (a retry has the same), kept `deliveryMinutes`. */
 export interface AppEvent {
   switch: string
   delivery: string
@@ -31,7 +32,7 @@ export interface AppEvent {
   deliveryMinutes?: number
   key?: string
   keyMinutes?: number
-  card: { kind?: string; title: string; details?: string[]; status?: string; link?: string; unverified?: boolean; priority?: RoomAppPriority; labels?: string[] }
+  card: { kind?: string; title: string; details?: string[]; status?: string; link?: string; unverified?: boolean; priority?: RoomAppPriority; labels?: string[]; more?: string }
   reply?: { title: string; details?: string[]; unverified?: boolean }
   state?: string
   status?: string
@@ -281,10 +282,12 @@ function forms(a: Arrival): Parsed {
   const emailRaw = line(str(body, 'email'), 254)
   const email = a.events.email && /^[^\s@]+@[^\s@]+$/.test(emailRaw) ? emailRaw : ''
   let details = [...(email ? [appText('formsEmail', L, { email })] : []), ...answers.slice(1).map(qa)]
+  // the card's lines in full behind "Show more" (card.ts moreOf), without the "+n more" line
+  const more = lines(details.join('\n'), ROOM_APP_MORE_MAX)
   if (details.length > 3) details = [...details.slice(0, 2), appText('formsMore', L, { n: details.length - 2 })]
   return { event: {
     switch: 'response', delivery: at ? sha(`${id}\n${at}`) : sha(a.raw), key: `response:${id}`,
-    card: { kind: appText('formsNew', L, { form }), title: answers[0] ? qa(answers[0]) : form, details },
+    card: { kind: appText('formsNew', L, { form }), title: answers[0] ? qa(answers[0]) : form, details, more },
     reply: { title: appText('formsEdited', L), details: answers[0] ? [qa(answers[0])] : [] },
     extra: lines([...(email ? [appText('formsEmail', L, { email })] : []), ...answers.map(qa)].join('\n')),
   } }
@@ -392,6 +395,11 @@ function other(a: Arrival): Parsed {
   const rest = clean.split('\n').map((x) => x.trim()).filter(Boolean)
   // JANDI's connectInfo lines come first on the card (the body's own lines after them in the plain text)
   const body = [...info, ...(title ? rest : rest.slice(1))]
+  // the whole text when the card does not show all of it: past 3 lines, a line longer than a card line, a first line
+  // longer than a title (it is the title): its "Show more" opens to it (docs/decisions/20261130-app-card-show-all.md)
+  const cutHead = !title && !!rest[0] && line(rest[0], ROOM_APP_TITLE_MAX) !== rest[0]
+  const all = body.length <= 3 && !cutHead && body.every((x) => line(x) === x)
+  const full = lines([...info, title || cutHead ? clean : clean.replace(/^[^\n]*\n?/, '')].filter(Boolean).join('\n'), ROOM_APP_MORE_MAX)
   const idem = line(a.headers.get('idempotency-key') ?? '', 200)
   return { event: {
     switch: 'message',
@@ -403,6 +411,6 @@ function other(a: Arrival): Parsed {
       ...(priority ? { priority } : {}), ...(labels ? { labels } : {}),
     },
     reply: { title: head, details: body.slice(0, 1) },
-    ...(body.length > 3 ? { extra: body.join('\n') } : {}),
+    ...(all || !full ? {} : { extra: full }),
   } }
 }

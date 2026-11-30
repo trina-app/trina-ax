@@ -382,8 +382,10 @@ Every team project has its own chat room. The project's people are the room's pe
 files, so there is one list of people and one place for files.
 
 - **Chat room** on the project's page (on a phone, a row under the project's name) opens the room. The first time,
-  the room is made and named after the project. A small chat icon on the project's row in **Projects**, with a dot
-  while something is unread, and **Chat room** at the top of the project's AI chats open it too.
+  the room is made and named after the project. **Open chat room** in the **⋯** menu of the project's row in
+  **Projects** (with how many messages are unread) and **Chat room** at the top of the project's AI chats open it too.
+  The pencil that shows when you point at a project's row starts a **New chat** in that project instead (on a phone,
+  **New chat** is in the row's **⋯** menu).
 - At the top of the room, the folder button with the project's name opens the project's page: its files and its AI
   chats. The room appears under **Projects** in the Chats list, with a folder icon, once someone writes in it.
 - **Who is in it** follows the project. Adding someone to the project adds them to the room, and they see its whole

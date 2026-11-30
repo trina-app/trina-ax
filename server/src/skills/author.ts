@@ -85,6 +85,7 @@ export function skillSuggester(db: Database, rel: string, made: Pick<Ev, 'user_i
     // wrote again later at that path is theirs)
     r = db.query(`SELECT s.suggester_id AS id, u.name FROM skill_suggestions s JOIN users u ON u.id = s.suggester_id
       WHERE s.result_path = ? AND s.status = 'approved' AND s.reviewer_id = ? AND s.suggester_id != s.reviewer_id AND u.deleted_at IS NULL
+        AND COALESCE(s.source_detail, '') <> 'edit'
         AND ABS(julianday(s.reviewed_at) - julianday(?)) * 86400 <= 300
       ORDER BY s.reviewed_at DESC LIMIT 1`).get(rel, made.user_id, made.at) as { id: string; name: string } | null
   } catch { return null }

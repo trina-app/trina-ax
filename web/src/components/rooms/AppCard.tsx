@@ -6,8 +6,11 @@
 // and every other place a card shows. `variant`: 'card' (the whole card), 'reply' (a reply in its thread: short lines,
 // the title and its detail lines), 'quiet' (a Quiet app's message and the paused / turned-back-on lines: one short line
 // in the style of an event line). Names in it are the vendor's text, never a link to anyone's profile ("Resolved by Jun
-// (unverified)" when the request was not signed: the server writes it).
+// (unverified)" when the request was not signed: the server writes it). A card that holds more than its lines show
+// (`more`: a long message's other lines, a cut line, a big order's items) says "Show more" and opens in place to all of
+// it, line breaks kept, still plain text (docs/decisions/20261130-app-card-show-all.md).
 import clsx from 'clsx'
+import { useId, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import type { RoomMessage } from '@mycel/shared/api'
 import { useT } from '../../i18n'
@@ -62,6 +65,32 @@ function CardTags({ card }: { card: NonNullable<RoomMessage['appCard']> }) {
   )
 }
 
+/** The card's detail lines, or all of them (`more`) once "Show more" is pressed; the button only when there is more. */
+function CardLines({ card, lineClass, testId }: { card: NonNullable<RoomMessage['appCard']>; lineClass: string; testId?: string }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const moreId = useId()
+  return (
+    <>
+      {open && card.more
+        ? <p id={moreId} className={clsx(lineClass, 'whitespace-pre-wrap')} data-testid="app-card-more">{card.more}</p>
+        : card.details.map((d, i) => <p key={i} className={lineClass} data-testid={testId}>{d}</p>)}
+      {card.more && (
+        <button
+          type="button"
+          className="touch-hit mt-0.5 text-xs font-medium text-accent-text hover:underline"
+          aria-expanded={open}
+          aria-controls={open ? moreId : undefined}
+          onClick={() => setOpen((o) => !o)}
+          data-testid="app-card-show-more"
+        >
+          {open ? t('roomApps.card.showLess') : t('roomApps.card.showMore')}
+        </button>
+      )}
+    </>
+  )
+}
+
 export function AppCardText({ m, variant = 'card', className }: { m: Pick<RoomMessage, 'app' | 'appCard' | 'body'>; variant?: AppCardVariant; className?: string }) {
   const c = m.appCard
   const app = m.app
@@ -79,8 +108,8 @@ export function AppCardText({ m, variant = 'card', className }: { m: Pick<RoomMe
     return (
       <div className={clsx('min-w-0 text-sm break-words', className)} data-testid="app-reply">
         <p className="text-ink">{c.title}</p>
-        {/* a comment's first lines (the server sends at most three; the whole one is in the message's text) */}
-        {c.details.map((d, i) => <p key={i} className="text-muted">{d}</p>)}
+        {/* a comment's first lines (the server sends at most three), all of it behind "Show more" */}
+        <CardLines card={c} lineClass="text-muted" />
       </div>
     )
   }
@@ -90,7 +119,7 @@ export function AppCardText({ m, variant = 'card', className }: { m: Pick<RoomMe
         ? <CardTags card={c} />
         : c.kind && <p className="text-xs text-muted" data-testid="app-card-kind">{c.kind}</p>}
       <p className="font-medium text-ink" data-testid="app-card-title">{c.title}</p>
-      {c.details.map((d, i) => <p key={i} className="text-muted" data-testid="app-card-detail">{d}</p>)}
+      <CardLines card={c} lineClass="text-muted" testId="app-card-detail" />
       {(c.status || c.link) && (
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           {c.status && <p className="min-w-0 text-xs text-muted" data-testid="app-card-status">{c.status}</p>}
