@@ -130,6 +130,11 @@ test('a computer: hovering a project row shows New chat; it opens that project w
   await pencil.click()
   await expect(page).toHaveURL(new RegExp(`/projects/${team}$`))
   await expect(page.getByTestId('composer-input')).toBeFocused()
+  // already on its page, the box elsewhere: the pencil focuses it again
+  await page.getByTestId('composer-input').blur()
+  await row.hover()
+  await pencil.click()
+  await expect(page.getByTestId('composer-input')).toBeFocused()
   // the ⋯: 대화방 열기 (no New chat there on a computer: the pencil is), and it opens the project's room
   await row.hover()
   await row.getByTestId('projects-panel-menu').click()

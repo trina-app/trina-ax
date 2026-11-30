@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 11:38
 - Branch: `feat/project-row-new-chat-button`
-- Status: in progress
+- Status: done
 - Where: web/ (the Projects list beside the rail and the phone's Projects tab). Why: the owner expected the row's
   quick action to start a new chat in the project, as ChatGPT and Claude projects do (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, a visible change to what a project row's quick action does
@@ -51,4 +51,10 @@ for the projects panel.
 
 ## Result
 
-(at the end)
+Built as planned. The pencil (lucide SquarePen, test id `projects-panel-row-new-chat`) replaces the row's chat-room
+icon; ProjectRowRoom is gone from rooms/ProjectRoomButton.tsx. Menu kinds `newChat` and `openRoom` in entityMenu.tsx;
+useProjectMenuItems takes `onNewChat` and `room`. Korean says 새 대화, the word the row's own "대화 N개" uses. The row
+lost the room's unread dot (one quick action per row); the ⋯ item shows the count, and the room stays in the Chats list.
+Tests: projects-panel.spec.ts (hover → New chat → that project's page with the box focused, again from its own page;
+⋯ → the room; a phone's sheet), project-rename.spec.ts menus updated. Usage of project rooms on potenlab.trina.app is
+in the PR description.
