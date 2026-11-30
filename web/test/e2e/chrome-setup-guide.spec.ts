@@ -141,7 +141,8 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('chrome-tip')).toHaveCount(0)
       await link(page)
       // the count read again before the next question
-      const read = page.waitForResponse((r) => r.url().endsWith('/api/chrome/links'))
+      // (a computer: the count read again before the next question; a phone never reads it)
+      const read = width === 1440 ? page.waitForResponse((r) => r.url().endsWith('/api/chrome/links')) : null
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await read
       await input.fill('What is new on example.com?')
