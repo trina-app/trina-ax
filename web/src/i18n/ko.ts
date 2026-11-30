@@ -3086,6 +3086,7 @@ export const ko = {
   'audit.act.file.attach': '채팅에 팀 파일 첨부',
   'audit.act.user.create': '팀원 추가',
   'audit.act.user.update': '팀원 정보 변경',
+  'audit.act.user.locale': '언어 설정 변경',
   'audit.act.user.delete': '팀원 내보냄',
   'audit.act.user.reset_password': '임시 비밀번호 발급',
   "audit.act.user.google_disconnected": "팀원의 Google 연결 끊기",
