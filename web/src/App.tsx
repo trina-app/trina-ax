@@ -25,6 +25,7 @@ import { useChatGroups } from './store/chatGroups'
 import { useNavFolders } from './store/navFolders'
 import { useLinkNames } from './store/linkNames'
 import { useAiAccess } from './store/aiAccess'
+import { useChromeLinks } from './store/chromeLinks'
 import { useWelcome } from './store/welcome'
 import { useMemberWelcome } from './store/memberWelcome'
 import { useHandover } from './store/handover'
@@ -166,6 +167,7 @@ function dropPersonStores() {
   // the names of app links in messages, as the server gave them to this person (store/linkNames.ts)
   useLinkNames.getState().reset()
   useAiAccess.getState().reset()
+  useChromeLinks.getState().reset()
   useWelcome.getState().reset()
   useMemberWelcome.getState().reset()
   useHandover.getState().reset()

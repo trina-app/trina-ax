@@ -42,11 +42,14 @@ async function withGoogle(page: Page) {
     app('docs', { available: false, reason: 'not_set_up' }), app('sheets', { available: false, reason: 'not_set_up' }),
   ] } }))
 }
+/** "Let Trina use your Chrome" (optional): on a computer only (docs/decisions/20261130-chrome-extension-guide.md) */
+const chromeRow = (width: number) => (width === 1440 ? ['member-welcome-chrome'] : [])
 const rows = (page: Page) => page.getByTestId('member-welcome-rows').locator(':scope > li').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
 
 for (const width of [1440, 390] as const) {
   test.describe(`${width}`, () => {
     test.use({ viewport: { width, height: width === 390 ? 844 : 900 }, locale: 'en-US' })
+    const chrome = chromeRow(width)
     // Home scrolls inside itself: a phone's shot takes a taller window so the whole card is in it
     const shot = async (page: Page, name: string) => {
       if (!dir) return
@@ -79,7 +82,7 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('member-welcome-line')).toHaveText('These are just for you.')
       await expect(page.getByTestId('member-welcome-setup-text')).toHaveText(/^Continue team setup · \d\/\d$/)
       await expect(page.getByTestId('member-welcome-progress')).toHaveText('Get started · 0 of 2 required')
-      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', 'member-welcome-files'])
+      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', ...chrome, 'member-welcome-files'])
       // one thing: no standalone setup row, no list-panel row on Home, no goal, no "Ready in your team"
       await expect(page.getByTestId('welcome-resume')).toHaveCount(0)
       await expect(page.getByTestId('setup-row')).toHaveCount(0)
@@ -124,7 +127,7 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('member-welcome-line')).toHaveText('The team is set up. These are just for you.')
       await expect(page.getByTestId('member-welcome-progress')).toHaveText('Get started · 0 of 2 required')
       await expect(page.getByTestId('member-welcome-setup')).toHaveCount(0)
-      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', 'member-welcome-files'])
+      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-ask', 'member-welcome-photo', ...chrome, 'member-welcome-files'])
       // this browser (Windows): the files row opens the desktop app
       await expect(page.getByTestId('member-welcome-files')).toContainText('Open the desktop app')
       await expect(page.getByTestId('member-welcome-open-app')).toHaveAttribute('href', '/open-app')
@@ -164,7 +167,7 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('member-welcome-line')).toHaveText("Olga Berg invited you · 4 people are here · You're in Everyone")
       await expect(page.getByTestId('member-welcome-rooms')).toHaveAttribute('href', '/rooms')
       await expect(page.getByTestId('member-welcome-progress')).toHaveText('Get started · 0 of 3 required')
-      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-hi', 'member-welcome-ask', 'member-welcome-photo', 'member-welcome-files'])
+      expect(await rows(page)).toEqual(['member-welcome-tools', 'member-welcome-hi', 'member-welcome-ask', 'member-welcome-photo', ...chrome, 'member-welcome-files'])
       // every tool has its own Connect (or says it is connected)
       const items = page.getByTestId('my-tools-item')
       await expect(items.first()).toBeVisible()
