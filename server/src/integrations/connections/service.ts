@@ -399,7 +399,10 @@ export class Integrations {
     if (patch.writePolicy !== undefined && patch.writePolicy !== row.write_policy) { next.write_policy = patch.writePolicy; changed.push('writePolicy') }
     // an address that comes back as shown (its key parts as marks) is the same address; a new one is split again
     const newSplit = patch.url !== undefined && normUrl(patch.url) !== row.url ? this.splitAddress(normUrl(patch.url), L) : null
-    if (newSplit && newSplit.url !== row.url) {
+    // the same address with another key in it (a key swapped for another account's) is a new address too: its marked
+    // form is the same, so the sealed keys tell them apart (review of #855; before, the new key was dropped silently)
+    const otherKeys = !!newSplit && newSplit.url === row.url && !!newSplit.keys && JSON.stringify(newSplit.keys) !== JSON.stringify(this.addressKeys(row))
+    if (newSplit && (newSplit.url !== row.url || otherKeys)) {
       next.url = newSplit.url
       if (newSplit.keys) { const sealed = this.sealAddress(row, newSplit.keys, newSplit.url, L); next.url_secret_enc = sealed.enc; next.url_key_version = sealed.keyVersion }
       else { next.url_secret_enc = null; next.url_key_version = 1 }
@@ -1273,8 +1276,8 @@ export class Integrations {
     const account = JSON.stringify(next)
     this.db.transaction(() => {
       if (!this.db.query('UPDATE integrations SET account=? WHERE id=? AND secret_enc=?').run(account, id, enc).changes) return
-      const url = getRow(this.db, id)?.url
-      if (url && !signIn && prev === null && next.microsoft) rebindAccount(this.db, id, sharedBind({ url, account: prev }), sharedBind({ url, account }))
+      const cur = getRow(this.db, id)
+      if (cur && !signIn && prev === null && next.microsoft) rebindAccount(this.db, id, sharedBind({ ...cur, account: prev }), sharedBind({ ...cur, account }))
     })()
   }
 

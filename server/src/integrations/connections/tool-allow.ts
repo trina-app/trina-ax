@@ -9,6 +9,7 @@
 // connection card's Always (no tool, SHARED_TOOL: what the connection returns may show to the people in a shared chat),
 // and "<connector> 전체 항상 허용" (ALL_TOOLS, docs/decisions/20261123-one-always-allow.md): every tool of that connection
 // for this person, in every chat and their scheduled runs (each of the above at once), bound and ended the same way.
+import crypto from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import type { ConnectorSendAllowance, ConnectorToolAllowance } from '@mycel/shared/api'
 import { audit } from '../../admin/audit'
@@ -70,10 +71,13 @@ export function rebindAccount(db: Database, integrationId: string, from: string,
 /** The tool name a row has for the shared connection card's Always (no tool: the whole connection's answers) */
 export const SHARED_TOOL = ''
 
-/** What the shared connection card's Always is bound to: the connection's address and the account it is signed in to
- * (a reconnect to another account asks again), never its version (a changed setting does not end a person's choice) */
-export const sharedBind = (row: Pick<Row, 'url' | 'account'>) => `${row.url}#${accountKey(row.account)}`
-const unknownBind = (bind: string) => bind.endsWith(`#${UNKNOWN_ACCOUNT}`)
+/** What the shared connection card's Always (and the shared notice) is bound to: the connection's address, the account
+ * it is signed in to (a reconnect to another account asks again) and, for an address whose key is sealed apart from it
+ * (#809: the stored address keeps only a mark), a short hash of the sealed key (never the key), so a key swapped for
+ * another account's asks again too; never its version (a changed setting does not end a person's choice) */
+export const sharedBind = (row: Pick<Row, 'url' | 'account'> & { url_secret_enc?: string | null }) =>
+  `${row.url}#${accountKey(row.account)}${row.url_secret_enc ? `#k${crypto.createHash('sha256').update(row.url_secret_enc).digest('hex').slice(0, 16)}` : ''}`
+const unknownBind = (bind: string) => bind.endsWith(`#${UNKNOWN_ACCOUNT}`) || bind.includes(`#${UNKNOWN_ACCOUNT}#k`)
 
 /** The shared connection card's Always (chat/turn.ts confirmSharedConnection), or the whole connection's: this person
  * lets what this connection returns show to the people in any shared chat they ask in, without the card, as things are
@@ -147,8 +151,8 @@ function parseId(id: string): [string, string] | null {
 
 /** The person's own tool allowances that still count (the same address), newest first, named as the card named them. */
 export function listToolAllows(db: Database, userId: string): ConnectorToolAllowance[] {
-  const rows = db.query(`SELECT a.integration_id, a.tool, a.url AS bound, a.created_at, i.name, i.tools_rev, i.url, i.account FROM connector_tool_allow a JOIN integrations i ON i.id = a.integration_id
-    WHERE a.user_id = ? ORDER BY a.created_at DESC`).all(userId) as { integration_id: string; tool: string; bound: string; created_at: string; name: string; tools_rev: number; url: string; account: string | null }[]
+  const rows = db.query(`SELECT a.integration_id, a.tool, a.url AS bound, a.created_at, i.name, i.tools_rev, i.url, i.account, i.url_secret_enc FROM connector_tool_allow a JOIN integrations i ON i.id = a.integration_id
+    WHERE a.user_id = ? ORDER BY a.created_at DESC`).all(userId) as { integration_id: string; tool: string; bound: string; created_at: string; name: string; tools_rev: number; url: string; account: string | null; url_secret_enc: string | null }[]
   // a row whose connection moved or signed in to another account no longer counts: removed here, so it never comes back
   // on its own if the address returns (code review)
   // (a connection whose account is not known yet keeps them, unlisted until it is: store.ts UNKNOWN_ACCOUNT)

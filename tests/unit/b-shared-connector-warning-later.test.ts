@@ -22,7 +22,9 @@ const RUN = 'team_brightdata__run_scraper'
 const WARN_EN = 'Other people in this chat can also see what the AI gets from Bright Data.'
 const WARN_KO = '이 채팅의 다른 사람도 Bright Data에서 가져온 내용을 볼 수 있어요.'
 
-let h: Harness, svc: FakeServices, projectId = ''
+const KEY_A = 'a1b2c3d4-e5f6-4789-abcd-ef0123456789'
+const KEY_B = 'b9c8d7e6-f5a4-4321-9876-0fedcba98765'
+let h: Harness, svc: FakeServices, projectId = '', teamId = ''
 const ws: Record<string, TestSocket> = {}
 const win = (u: string) => `win-later-${u}`
 
@@ -40,8 +42,9 @@ beforeAll(async () => {
   }]
   integrationsOf(h.ctx, { net: svc.net() })
   // the key in the address, as the service's own setup page gives it
-  const team = await h.api('carol').call(API.createTeamIntegration, { body: { kind: 'mcp', name: 'Bright Data', url: `${svc.base}/mcp-open?token=test-token-1`, auth: 'none', writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } } as never })
+  const team = await h.api('carol').call(API.createTeamIntegration, { body: { kind: 'mcp', name: 'Bright Data', url: `${svc.base}/mcp-open?token=${KEY_A}`, auth: 'none', writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } } as never })
   expect(team.status).toBe('connected')
+  teamId = team.id
 })
 afterAll(async () => { for (const s of Object.values(ws)) s.close(); svc?.stop(); await h?.close() })
 
@@ -126,5 +129,33 @@ describe('the shared notice when cards wait after the answer (production)', () =
     const again = await run('bob', chat.id, one(6))
     expect(notices(again)).toEqual([])
     expect(seenRows('bob')).toEqual(['*'])
+  })
+})
+
+// review of #855: the stored address keeps only a mark for its key (#809), so the binding also holds a short hash of the
+// sealed key (never the key): another key in the same address (another account's) shows the notice again; saving the
+// address as shown keeps it
+describe('the notice and a key in the address', () => {
+  test('the key is sealed and never in the binding; another key asks again; the address saved as shown does not', async () => {
+    const row = () => h.ctx.db.query('SELECT url, url_secret_enc FROM integrations WHERE id = ?').get(teamId) as { url: string; url_secret_enc: string | null }
+    expect(row().url).not.toContain(KEY_A)
+    expect(row().url_secret_enc).toBeTruthy()
+    const binds = () => (h.ctx.db.query("SELECT url FROM connector_tool_allow WHERE user_id = 'alice'").all() as { url: string }[]).map((r) => r.url)
+    // alice pressed the notice in the first test: bound with the key's hash, never the key
+    expect(binds().length).toBeGreaterThan(0)
+    for (const b of binds()) { expect(b).not.toContain(KEY_A); expect(b).toMatch(/#k[0-9a-f]{16}$/) }
+    const chat = await h.api('alice').call(API.createChat, { body: { projectId } })
+    expect(notices(await run('alice', chat.id, one(20)))).toEqual([])
+    // saved again as shown (the marks): the same key, no notice
+    const shown = (await h.api('carol').call(API.listTeamIntegrations)).items.find((x: { id: string }) => x.id === teamId) as { url: string }
+    await h.api('carol').call(API.updateIntegration, { params: { id: teamId }, body: { url: decodeURIComponent(shown.url) } as never })
+    expect(notices(await run('alice', chat.id, one(21)))).toEqual([])
+    // another key in the same address: a new binding, the notice once more
+    const before = row().url_secret_enc
+    await h.api('carol').call(API.updateIntegration, { params: { id: teamId }, body: { url: `${svc.base}/mcp-open?token=${KEY_B}` } as never })
+    expect(row().url_secret_enc).not.toBe(before)
+    expect(row().url).not.toContain(KEY_B)
+    expect(notices(await run('alice', chat.id, one(22)))).toEqual([WARN_EN])
+    expect(notices(await run('alice', chat.id, one(23)))).toEqual([])
   })
 })

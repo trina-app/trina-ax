@@ -305,9 +305,9 @@ interface Sent { text: string; fields: CardLine[]; dest?: string[] | null; raw?:
   /** the tool acts on the person's own things and sends nothing to other people (ownActTool): in a shared chat its card
    * offers Always allow for this tool (tool-allow.ts) */
   ownAct?: boolean
-  /** the service marks the tool a change that destroys nothing (RemoteTool.nonDestructive: its own destructiveHint false):
-   * a team connection's call that reaches nobody may then go under the person's own Always in a shared chat
-   * (sharedAlwaysKey) */
+  /** a team connection's call the service marks a change that destroys nothing (RemoteTool.nonDestructive: its own
+   * destructiveHint false) that opens nothing and delivers nowhere (teamChangeContained): it may then go under the
+   * person's own Always in a shared chat (sharedAlwaysKey) */
   nonDestructive?: boolean
   /** the key the person's Always for good is kept under in a shared chat (tool-allow.ts): the tool's name (an HTTP API's
    * request has none: some APIs act on a GET, so in a shared chat it asks every time) */
@@ -349,6 +349,34 @@ export function ownActTool(row: Pick<Row, 'google_app'>, t: Pick<RemoteTool, 'na
   if (!ascii(name) || !ascii(title)) return false
   // a recipient in the schema, or in the call's own arguments (extra keys still reach the service)
   return !TO_OTHERS.test(name) && !TO_OTHERS.test(title) && !takesRecipient(t.inputSchema) && !argsReachOthers(args)
+}
+
+/** Words in a team connection's tool name or title that say the change opens the team's account to someone or sends
+ * its data out (a webhook, a key or token, a user, member or role, sharing, publishing, a deploy or domain): never under
+ * a person's Always in a shared chat (security review of #855) */
+const TEAM_OPENS = /webhook|hook|key|token|secret|credential|password|user|member|role|permission|access|share|public|publish|invit|guest|deploy|dns|domain|admin|grant|collaborat|visib|owner|transfer|export|forward|subscri|notif|integrat|oauth|auth|sso|login/i
+/** Argument names, at any depth, that say where a team connection's change delivers something or who gets access: a
+ * callback or webhook address, an endpoint, a destination, an e-mail or recipient, a role or permission. A plain `url`
+ * (what a scraper reads) is not one. */
+const TEAM_DELIVERS = /^(endpoints?|callbacks?(_?(url|uri))?|notify(_?(url|uri|to))?|notification_?(url|uri)s?|webhooks?(_?(url|uri)s?)?|hooks?(_?(url|uri))?|destinations?|dest|targets?(_?(url|uri))?|redirect(_?(url|uri))?|forward(_?to)?|deliver(y|_?to)?(_?(url|uri))?|[a-z_]*_?e?mails?|e?mail_?address(es)?|recipients?[a-z_]*|roles?|permissions?|access(_?level)?|visibility|public|is_?public|private|domains?|share_?with|owners?|admins?|members?|users?|password|tokens?|secrets?|api_?keys?|credentials?)$/i
+/** Does a call's argument tree name a delivery or access key (TEAM_DELIVERS), or any key that cannot be read? */
+function argsDeliver(args: unknown, depth = 0): boolean {
+  if (depth > 8 || !args || typeof args !== 'object') return false
+  if (Array.isArray(args)) return args.some((x) => argsDeliver(x, depth + 1))
+  return Object.entries(args as Record<string, unknown>).some(([k, v]) => {
+    const key = plainName(k)
+    return !/^[\x21-\x7e]+$/.test(key) || TEAM_DELIVERS.test(key) || argsDeliver(v, depth + 1)
+  })
+}
+/** A team connection's change that may go under a person's own Always in a shared chat (sharedAlwaysKey), besides
+ * reaching nobody (ownActTool): its name and title open nothing (TEAM_OPENS), its schema's top-level arguments and the
+ * call's arguments at any depth name no delivery or access key (TEAM_DELIVERS). Generic, never a service's or tool's name. */
+export function teamChangeContained(t: Pick<RemoteTool, 'name' | 'title'> & { inputSchema?: unknown }, args: unknown): boolean {
+  const name = plainName(t.name), title = plainName(t.title)
+  if (TEAM_OPENS.test(name) || TEAM_OPENS.test(title)) return false
+  const props = t.inputSchema && typeof t.inputSchema === 'object' ? (t.inputSchema as { properties?: unknown }).properties : null
+  if (props && typeof props === 'object' && argsDeliver(Object.fromEntries(Object.keys(props as object).map((k) => [k, null])))) return false
+  return !argsDeliver(args)
 }
 
 /** The create tier (docs/decisions/20261123-do-then-undo.md; Claude.ai and Cursor run a tool that only adds without asking):
@@ -1388,7 +1416,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
           const withFiles = (L: Locale, l: { fields: CardLine[]; exact: boolean }) => (files.length ? { ...l, fields: [...attachedLines(ctx, files, L, tc.userId), ...handlesAsFiles(ctx, files, l.fields, L, tc.userId)] } : l)
           const codeKey = codeKeyOf(current, t.name, args)
-          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive ? { nonDestructive: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && current.local_app ? { runs: true } : {}) }
+          sent = { text: JSON.stringify(args ?? {}, null, 2), fields: withFiles(tc.locale, { fields: recipientFields(args), exact: false }).fields, dest: pinTargets(args), raw: args, lines: (L) => withFiles(L, argLines(args ?? {}, L, codeKey, fieldWordsOf(current!), valueWordsOf(current!))), tool: t.name, ...(files.length ? { attach: files.map((f) => f.rel) } : {}), ownAct: ownActTool(current, t, args), ...(t.nonDestructive && current.scope === 'team' && teamChangeContained(t, args) ? { nonDestructive: true } : {}), ...(createTool(current, t, args) ? { create: true } : {}), action: changeAction(t, args, { googleApp: !!current.google_app }), allowKey: t.name, title: titleArg(args), ...(codeKey && current.local_app ? { runs: true } : {}) }
           const read = current.google_app ? nameReadOf(t.name, args) : null
           const app = current.google_app
           // the library's own read on this connection, only when it is offered and on (never a tool the person turned off)

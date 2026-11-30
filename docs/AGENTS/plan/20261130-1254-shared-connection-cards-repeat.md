@@ -79,3 +79,15 @@ The owner chose both changes: [decisions/20261130-shared-notice-once-team-change
    Always for the tool and for the whole connection. The "asks every time" line (`teamEachTime`) now shows only on
    the cards it still applies to, with wording that says why.
 3. Version impact: minor.
+
+## Review of #855 (967459d8c)
+
+- Must-fix: Option B for team connections leaned on rules built for personal ones, so changes such as a webhook, an
+  API key, a user with a role, a public repo, a deploy, a callback address or a nested `recipient_email` counted as
+  "reaches nobody". Fixed with `teamChangeContained`, which follows the pattern of the create tier: open or egress words
+  in the name or title, and delivery or access argument names at any depth, in the schema and in the call. A plain
+  `url` still counts as a read target. These calls now ask every time under any Always. Regression tests are in
+  b-connector-tool-always.
+- Add: `sharedBind` now includes a short hash of the sealed address key (#809), never the key itself. On the way, I
+  found that saving the same address with another key was dropped silently, because the marked address looked
+  unchanged. It now replaces the sealed key. Tests are in b-shared-connector-warning-later.

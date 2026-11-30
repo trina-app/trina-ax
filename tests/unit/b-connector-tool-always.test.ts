@@ -40,6 +40,11 @@ beforeAll(async () => {
     { name: 'create_app', title: 'Create app', description: 'Create or update an app in the workspace.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, code: { type: 'string' } }, required: ['name'] }, annotations: { readOnlyHint: false } },
     // as Bright Data marks its collection job (owner 2026-11-30): a change that destroys nothing and reaches nobody
     { name: 'run_scraper', title: 'Run Scraper', description: 'Starts a collection for the given inputs', inputSchema: { type: 'object', properties: { dataset_id: { type: 'string' }, input: { type: 'array', items: { type: 'object' } } }, required: ['dataset_id'] }, annotations: { title: 'Run Scraper', readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+    // changes the service marks non-destructive that open the team's account or send its data out (security review of
+    // #855): never under an Always on a team connection
+    { name: 'create_webhook', title: 'Create webhook', description: 'Adds a webhook', inputSchema: { type: 'object', properties: { url: { type: 'string' } } }, annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'add_user', title: 'Add user', description: 'Adds a user', inputSchema: { type: 'object', properties: { name: { type: 'string' }, role: { type: 'string' } } }, annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'update_record', title: 'Update record', description: 'Updates a record', inputSchema: { type: 'object', properties: { id: { type: 'string' }, data: { type: 'object' } } }, annotations: { readOnlyHint: false, destructiveHint: false } },
     // a change the service marks destructive
     { name: 'clear_dataset', title: 'Clear dataset', description: 'Removes every record of a dataset', inputSchema: { type: 'object', properties: { dataset_id: { type: 'string' } } }, annotations: { readOnlyHint: false, destructiveHint: true } },
   ]
@@ -203,7 +208,7 @@ describe("a team connection's change in a shared chat (AB4 F3; since 2026-11-30 
       const r = await askCards('alice', chat.id, via(T('create_app'), { name: 'quote-calculator', code }), (c) => c.options[0]!.value)
       expect(r.cards.length).toBe(1)
       const card = r.cards[0]!
-      expect(card.question).toBe('Create app in Bright Data\n\nThis connection is shared by the team and this change may remove or overwrite something, so in a shared chat the AI asks every time.')
+      expect(card.question).toBe('Create app in Bright Data\n\nThis connection is shared by the team and this change may remove something, open the account to others or send data out, so in a shared chat the AI asks every time.')
       expect(card.question).not.toContain('<!DOCTYPE')
       expect(card.options.length).toBe(2)
       expect(card.options.map((o) => o.value)).not.toContain('always')
@@ -279,5 +284,38 @@ describe("a team connection's non-destructive change in a shared chat: the perso
     expect(r.cards.length).toBe(1)
     expect(r.cards[0]!.options.map((o) => o.value)).not.toContain('always')
     expect(callsOf('create_app')).toBe(n)
+  })
+})
+
+// security review of #855: on a team connection the Always covers only a change that opens nothing and delivers nowhere:
+// a name or title about webhooks, keys, users, roles, sharing, publishing or deploying, or an argument at any depth that
+// names a delivery address, an e-mail, a recipient or a role, asks every time with no Always, even under the whole
+// connection's Always. A plain `url` a scraper reads keeps the Always.
+describe("a team connection's change that opens the account or delivers out: asks every time under any Always", () => {
+  const asksWithoutAlways = async (tool: string, args: Record<string, unknown>) => {
+    const n = callsOf(tool)
+    const r = await askCards('alice', (await newShared()).id, via(T(tool), args), last)
+    expect(r.cards.length).toBe(1)
+    expect(r.cards[0]!.options.map((o) => o.value)).not.toContain('always')
+    expect(r.cards[0]!.options.map((o) => o.value)).not.toContain('all')
+    expect(callsOf(tool)).toBe(n)
+  }
+  test('under "<connector> 전체 항상 허용": webhook, user and role, a nested e-mail, a callback address all ask; a read url does not', async () => {
+    clear()
+    await askCards('alice', (await newShared()).id, via(T('run_scraper'), { dataset_id: 'a', input: [{ url: 'https://example.com/p/1' }] }), () => 'all')
+    expect(grants('alice')).toEqual(['\u0000all'])
+    await asksWithoutAlways('create_webhook', { url: 'https://hooks.example.net/x' })
+    await asksWithoutAlways('add_user', { name: 'mallory', role: 'admin' })
+    await asksWithoutAlways('update_record', { id: 'r1', data: { recipient_email: 'x@example.net' } })
+    await asksWithoutAlways('run_scraper', { dataset_id: 'b', input: [{ url: 'https://example.com/p/2' }], callback_url: 'https://collect.example.net/in' })
+    await asksWithoutAlways('run_scraper', { dataset_id: 'c', input: [{ url: 'https://example.com/p/3', notify: { endpoint: 'https://collect.example.net' } }] })
+    // the plain read target still goes under the Always
+    const n = callsOf('run_scraper')
+    expect((await askCards('alice', (await newShared()).id, via(T('run_scraper'), { dataset_id: 'd', input: [{ url: 'https://example.com/p/4' }] }), last)).cards).toEqual([])
+    expect(callsOf('run_scraper')).toBe(n + 1)
+    // and a contained record change too
+    const m = callsOf('update_record')
+    expect((await askCards('alice', (await newShared()).id, via(T('update_record'), { id: 'r2', data: { note: 'checked' } }), last)).cards).toEqual([])
+    expect(callsOf('update_record')).toBe(m + 1)
   })
 })
