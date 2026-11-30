@@ -63,6 +63,8 @@ describe('the AI never says where the card is (run 3b note 3)', () => {
     for (const note of [CARD_LATER_NOTE, CARD_LATER_SAVE_NOTE]) {
       expect(note).toContain('the card that is now open for them in this chat')
       expect(note).toContain('never by where it shows')
+      // (owner 2026-11-30: an English line above the card in a Korean chat)
+      expect(note).toContain("one short line, in the language of the user's own messages")
     }
     expect(CHROME_BROWSER_RULES).toContain('"on the card in this chat", never "above" or "below"')
   })

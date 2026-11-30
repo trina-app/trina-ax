@@ -436,7 +436,7 @@ describe('the instructions and the provider in a shared chat', () => {
     expect(names).toContain(TEAM_TOOL)
     expect(names).toContain(MINE_TOOL)
     const line = (name: string) => b.prompt!.split('\n').find((l) => l.startsWith(`- ${name} `))!
-    expect(line('Bright Data')).toContain('what it returns shows to everyone in this shared chat (the first time the user uses it here the server shows them a short notice')
+    expect(line('Bright Data')).toContain('what it returns shows to everyone in this shared chat (the first time the user uses it in any shared chat the server shows them a short notice')
     expect(line('Alice Mail')).toContain("in this shared chat it is the user's own: what it returns shows to everyone here")
     expect(b.prompt).not.toContain('connecting is not done in a shared chat')
     expect(b.prompt).toContain('or ask you to connect one (connect_service)')
