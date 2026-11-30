@@ -57,9 +57,9 @@ describe('the chat line: when it shows', () => {
   })
   test('a website, not a file name or an e-mail address; browser steps with or without an app prefix', () => {
     for (const q of ['check naver.com news', 'https://x.example/a', 'go to www.daum.net', 'mail.google.com inbox', 'Coupang.co.kr 가격']) expect(namesWebsite(q)).toBe(true)
-    for (const q of ['summarize report.pdf', 'open plan.docx and index.html', 'mail ann@acme.com', 'version 1.2.3', 'no site here', undefined]) expect(namesWebsite(q)).toBe(false)
+    for (const q of ['summarize report.pdf', 'open plan.docx and index.html', 'mail ann@acme.com', 'version 1.2.3', 'fix config.yaml and main.go', 'no site here', undefined]) expect(namesWebsite(q)).toBe(false)
     expect(isBrowserStep('navigate')).toBe(true)
-    expect(isBrowserStep('mcp__browser__read_page')).toBe(true)
+    expect(isBrowserStep('my_notion__find')).toBe(false)
     expect(isBrowserStep('WebFetch')).toBe(false)
     expect(isBrowserStep(undefined)).toBe(false)
   })
@@ -152,6 +152,9 @@ describe('after the first profile linked through the app: once, the others here'
     expect(toast.text).toBe(en('settings.chrome.moreNudge', { n: 2, product: 'Trina AX' }))
     expect(toast.action?.label).toBe(en('settings.chrome.connectAll'))
     expect(patched).toContainEqual({ chromeProfilesNudge: 'seen' })
+    toast.action!.run()
+    for (let i = 0; i < 50 && connected.length < 2; i++) await new Promise((r) => setTimeout(r, 100))
+    expect(connected).toEqual(['Profile 1', 'Profile 2'])
   })
   test('one without the extension: "Show" opens Settings › Browser', async () => {
     useSession.setState({ status: { kind: 'signed-in', me: me({}) } } as never)

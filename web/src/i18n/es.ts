@@ -2228,7 +2228,7 @@ export const es: Record<MessageKey, string> = {
   "chromeGuide.row": "Deje que {ai} use su Chrome",
   "chromeGuide.rowHint": "Opcional · para los sitios donde ya inició sesión",
   "chromeGuide.setUp": "Configurar",
-  "chromeGuide.tip": "{ai} puede usar su propio Chrome, con los sitios donde ya inició sesión.",
+  "chromeGuide.tip": "Conecte su propio Chrome y {ai} podrá trabajar en los sitios donde ya inició sesión.",
   "chromeGuide.ask": "Pedir a todos que configuren {product} en Chrome",
   "chromeGuide.askMessage": "¡Hola a todos! Configuren {product} en Chrome, para que {ai} pueda trabajar en los sitios donde ya iniciaron sesión. Trabaja en pestañas propias; las suyas no se tocan.\n1. Añádanlo a Chrome: {store}\n2. Abran {host} en ese Chrome.\n3. Hagan clic en el icono de {product} junto a la barra de direcciones y luego en Conectar.\n¿Más de un perfil de Chrome, como trabajo y personal? Hagan los pasos 2 y 3 en cada uno. En la app de {product} para Mac basta un clic: Configuración › Navegador › Conectar todos.",
   "chromeGuide.askReady": "Las instrucciones están en el cuadro de mensaje de {room}. Léalas, cámbielas si quiere y envíelas.",

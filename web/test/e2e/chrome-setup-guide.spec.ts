@@ -104,7 +104,7 @@ for (const width of [1440, 390] as const) {
         return
       }
       await expect(tip).toHaveCount(1)
-      await expect(tip).toContainText('Trina can use your own Chrome')
+      await expect(tip).toContainText('Connect your own Chrome and Trina can work')
       await shot(page, 'chat-tip', width)
       // Set up opens the same three steps
       await tip.getByTestId('chrome-tip-open').click()
@@ -140,12 +140,17 @@ for (const width of [1440, 390] as const) {
       await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
       await expect(page.getByTestId('chrome-tip')).toHaveCount(0)
       await link(page)
+      // the count read again before the next question
+      const read = page.waitForResponse((r) => r.url().endsWith('/api/chrome/links'))
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await read
       await input.fill('What is new on example.com?')
       await page.getByTestId('send').click()
       await expect(page.getByTestId('assistant-message')).toHaveCount(2)
       await expect(page.getByTestId('assistant-message').last()).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
       await expect(page.getByTestId('chrome-tip')).toHaveCount(0)
+      // never shown, never kept
+      expect((await (await page.request.get('/api/me')).json()).user.prefs.chromeTip).toBeUndefined()
     })
 
     test('Admin › Members: ask everyone puts a draft in the Everyone room and sends nothing', async ({ page }) => {

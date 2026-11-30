@@ -4,7 +4,7 @@
 // "Chrome profile 'Work' connected · Undo" when that profile linked, and after the first one, once, how many more
 // profiles this computer has (nudgeOtherProfiles). The code is made like the in-profile Connect's
 // (POST /api/chrome/pair, this page's own session; a guest or a limit: no code). Nothing here sees a link token.
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PRODUCT, type DesktopBridge, type DesktopBrowserProfile } from '@mycel/shared'
 import { ChromeAppProfile, linkOfProfile, type ChromeComputerAnswer, type ChromeLink, type ChromeComputerAsk, type ClientFrame } from '@mycel/shared/api'
@@ -34,7 +34,10 @@ export async function pairCodeForApp(challenge: string, appProfile?: string): Pr
 /** Mounted once while signed in (App.tsx Gate): nothing outside a desktop app that offers it. */
 export function useChromeAppLinking(userId: string | null) {
   const t = useT()
-  const navigate = useNavigate()
+  // held in a ref: a new navigate after a page change must not drop and add the app's listeners again
+  const nav = useNavigate()
+  const navigate = useRef(nav)
+  navigate.current = nav
   useEffect(() => {
     const cp = desktop()?.chromeProfiles
     if (!cp || !userId) return
@@ -71,10 +74,10 @@ export function useChromeAppLinking(userId: string | null) {
         },
       })
       // the person's first profile: once, how many more this computer has (docs/decisions/20261130-chrome-extension-guide.md)
-      if (all.length === 1) void nudgeOtherProfiles(cp, all, t, navigate)
+      if (all.length === 1) void nudgeOtherProfiles(cp, all, t, (to) => navigate.current(to))
     })
     return () => { offPair(); offLinked() }
-  }, [userId, t, navigate])
+  }, [userId, t])
 }
 
 /** After the first profile linked through the app, once per person (prefs.chromeProfilesNudge): "{n} more profiles on

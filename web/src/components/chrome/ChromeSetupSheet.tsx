@@ -12,6 +12,7 @@ import { aiName } from '../../lib/tabs'
 import { desktop } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
 import { isGuestMe } from '../../lib/guests'
+import { teamAddressShown } from '../../lib/team-address'
 import { chromeLinkHere } from '../../pages/settingsTabs'
 import { useFreeRoam } from '../../store/demo'
 import { useMe } from '../../store/session'
@@ -30,13 +31,14 @@ export function ChromeSetupSheet({ open, onClose }: { open: boolean; onClose: ()
   const navigate = useNavigate()
   const product = PRODUCT.displayName
   const ai = aiName(t)
-  // the desktop app: it links profiles itself where it can (the Mac app), else the extension's icon, as in a browser
-  const inApp = !!desktop()
+  // a desktop app that links profiles itself (the Mac app): back to the app, Connect in Settings › Browser. Anywhere
+  // else (a browser, a desktop app without it): the extension's own Connect, which needs the team open in that Chrome
   const appLinks = !!desktop()?.chromeProfiles
-  const host = typeof window === 'undefined' ? '' : window.location.host
+  const me = useMe()
+  const host = teamAddressShown(me?.team.address) ?? (typeof window === 'undefined' ? '' : window.location.host)
   const steps = [
     { title: t('chromeGuide.step1', { product }), hint: t('chromeGuide.step1Hint'), action: <LinkButton size="sm" href={chromeStoreUrl('chrome')} data-testid="chrome-guide-store">{t('chromeGuide.addToChrome')}</LinkButton> },
-    { title: inApp ? t('chromeGuide.step2App', { product }) : t('chromeGuide.step2', { host }) },
+    { title: appLinks ? t('chromeGuide.step2App', { product }) : t('chromeGuide.step2', { host }) },
     appLinks
       ? { title: t('chromeGuide.step3App'), action: <Button size="sm" onClick={() => { onClose(); navigate('/settings/browser') }} data-testid="chrome-guide-settings">{t('chromeGuide.openSettings')}</Button> }
       : { title: t('chromeGuide.step3', { product }) },

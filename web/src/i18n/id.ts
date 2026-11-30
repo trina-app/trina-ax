@@ -2256,7 +2256,7 @@ export const id: Record<MessageKey, string> = {
   "chromeGuide.row": "Biarkan {ai} memakai Chrome Anda",
   "chromeGuide.rowHint": "Opsional · untuk situs tempat Anda sudah masuk",
   "chromeGuide.setUp": "Siapkan",
-  "chromeGuide.tip": "{ai} bisa memakai Chrome Anda sendiri, dengan situs tempat Anda sudah masuk.",
+  "chromeGuide.tip": "Hubungkan Chrome Anda sendiri dan {ai} bisa bekerja di situs tempat Anda sudah masuk.",
   "chromeGuide.ask": "Minta semua orang menyiapkan {product} di Chrome",
   "chromeGuide.askMessage": "Halo semua! Tolong siapkan {product} di Chrome, agar {ai} bisa bekerja di situs tempat Anda sudah masuk. Ia bekerja di tab miliknya sendiri; tab Anda tetap milik Anda.\n1. Tambahkan ke Chrome: {store}\n2. Buka {host} di Chrome itu.\n3. Klik ikon {product} di samping bilah alamat, lalu Hubungkan.\nPunya lebih dari satu profil Chrome, misalnya kerja dan pribadi? Lakukan langkah 2 dan 3 di setiap profil. Di aplikasi Mac {product} cukup satu klik: Pengaturan › Browser › Hubungkan semua.",
   "chromeGuide.askReady": "Petunjuknya ada di kotak pesan {room}. Baca, ubah jika perlu, lalu kirim.",

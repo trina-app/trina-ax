@@ -2228,7 +2228,7 @@ export const ja: Record<MessageKey, string> = {
   "chromeGuide.row": "{ai}にChromeを使ってもらう",
   "chromeGuide.rowHint": "任意 · ログイン済みのサイトで作業できるように",
   "chromeGuide.setUp": "設定する",
-  "chromeGuide.tip": "{ai}はあなたのChromeで、ログイン済みのサイトを使えます。",
+  "chromeGuide.tip": "自分のChromeを接続すると、{ai}がログイン済みのサイトでも作業できます。",
   "chromeGuide.ask": "全員にChromeでの{product}の設定をお願いする",
   "chromeGuide.askMessage": "みなさん、Chromeに{product}を設定してください。{ai}がそれぞれのログイン済みのサイトで作業できるようになります。{ai}は専用のタブで作業し、自分のタブには触れません。\n1. Chromeに追加: {store}\n2. そのChromeで{host}を開く\n3. アドレスバーの横の{product}アイコンを押し、「接続」を押す\n仕事用と個人用など、Chromeのプロフィールが複数ある場合は、それぞれで手順2と3を行ってください。{product}のMacアプリなら、設定 › ブラウザー › すべて接続の1回で済みます。",
   "chromeGuide.askReady": "{room}の入力欄に案内を入れました。読んで、必要なら直してから送信してください。",

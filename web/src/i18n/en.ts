@@ -2257,7 +2257,7 @@ export const en: Record<MessageKey, string> = {
   "chromeGuide.row": "Let {ai} use your Chrome",
   "chromeGuide.rowHint": "Optional · for the sites you're signed in to",
   "chromeGuide.setUp": "Set up",
-  "chromeGuide.tip": "{ai} can use your own Chrome, with the sites you're signed in to.",
+  "chromeGuide.tip": "Connect your own Chrome and {ai} can work on the sites you're signed in to.",
   "chromeGuide.ask": "Ask everyone to set up {product} in Chrome",
   "chromeGuide.askMessage": "Hi everyone! Please set up {product} in Chrome, so {ai} can work on the sites you're signed in to. It works in tabs of its own; your tabs stay yours.\n1. Add it to Chrome: {store}\n2. Open {host} in that Chrome.\n3. Click the {product} icon next to the address bar, then Connect.\nMore than one Chrome profile, like work and personal? Do steps 2 and 3 in each one. In the {product} Mac app it's one click: Settings › Browser › Connect all.",
   "chromeGuide.askReady": "The how-to is in the {room} message box. Read it, change it if you like, then send it.",

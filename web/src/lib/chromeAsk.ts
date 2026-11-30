@@ -8,8 +8,16 @@ import type { useT } from '../i18n'
 import { aiName } from './tabs'
 import { prefillRoomDraft, useRooms } from '../store/rooms'
 import { toast } from '../store/ui'
+import { useSession } from '../store/session'
+import { teamAddressShown } from './team-address'
 
 type T = ReturnType<typeof useT>
+
+/** The address colleagues open: the team's own (an office app's page may be at 127.0.0.1 or a LAN address), else this page's. */
+function teamHost(): string {
+  const st = useSession.getState().status
+  return (st.kind === 'signed-in' ? teamAddressShown(st.me.team.address) : null) ?? window.location.host
+}
 
 /** The message, in the admin's language (they read it before sending). */
 export function chromeAskMessage(t: T, host: string): string {
@@ -17,7 +25,7 @@ export function chromeAskMessage(t: T, host: string): string {
 }
 
 /** The Everyone room with the message in its box, or a notice why not (no such room for this person). */
-export async function askTeamForChrome(t: T, navigate: (to: string) => void, host = window.location.host): Promise<void> {
+export async function askTeamForChrome(t: T, navigate: (to: string) => void, host = teamHost()): Promise<void> {
   if (!useRooms.getState().loaded) await useRooms.getState().loadRooms().catch(() => {})
   const everyone = useRooms.getState().rooms.find((r) => r.kind === 'all')
   if (!everyone) {

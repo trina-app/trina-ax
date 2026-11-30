@@ -15,11 +15,12 @@ export const CHROME_TIP_DAYS = 14
 export const CHROME_TIP_FRESH_MS = 10 * 60_000
 
 const BROWSER_TOOLS: ReadonlySet<string> = new Set(BrowserToolName.options)
-/** a step of the AI's browser ("navigate", or an MCP-prefixed "…__navigate") */
-export const isBrowserStep = (tool: string | undefined) => !!tool && (BROWSER_TOOLS.has(tool) || BROWSER_TOOLS.has(tool.slice(tool.lastIndexOf('__') + 2)))
+/** a step of the AI's own browser ("navigate"): the bare names the turn gives them, never another app's tool that only
+ * ends the same ("my_notion__find") */
+export const isBrowserStep = (tool: string | undefined) => !!tool && BROWSER_TOOLS.has(tool)
 
 /** what a file name ends with, never a website ("report.pdf", "index.html") */
-const FILE_ENDINGS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'md', 'txt', 'csv', 'tsv', 'json', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic', 'mp4', 'mov', 'mp3', 'wav', 'zip', 'hwp', 'hwpx', 'html', 'htm', 'js', 'ts', 'tsx', 'py', 'key', 'pages', 'numbers'])
+const FILE_ENDINGS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'md', 'txt', 'csv', 'tsv', 'json', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'heic', 'mp4', 'mov', 'mp3', 'wav', 'zip', 'hwp', 'hwpx', 'html', 'htm', 'js', 'ts', 'tsx', 'py', 'key', 'pages', 'numbers', 'yaml', 'yml', 'xml', 'log', 'go', 'rs', 'java', 'rb', 'exe', 'dmg', 'sql', 'env', 'sh', 'ini', 'toml'])
 /** Does the question name a website: an address ("https://…", "www.…") or a site name ("naver.com", "mail.google.com")? */
 export function namesWebsite(text: string | undefined): boolean {
   if (!text) return false

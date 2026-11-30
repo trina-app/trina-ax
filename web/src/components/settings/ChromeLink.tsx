@@ -161,7 +161,7 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
     <div className="mb-6" data-testid="chrome-profiles">
       <div className="flex items-center justify-between gap-3">
         {/* once one is linked: how many more there are here (docs/decisions/20261130-chrome-extension-guide.md) */}
-        <h3 className="text-sm font-semibold text-ink" data-testid="chrome-profiles-title">{links.length ? t('settings.chrome.moreHere', { n: open.length }) : t('settings.chrome.thisComputer')}</h3>
+        <h3 className="text-sm font-semibold text-ink" data-testid="chrome-profiles-title">{profiles.some((p) => linkOfProfile(p, links)) ? t('settings.chrome.moreHere', { n: open.length }) : t('settings.chrome.thisComputer')}</h3>
         {ready.length > 1 && (
           <Button size="sm" variant="secondary" busy={connecting === 'all'} disabled={!!connecting} onClick={() => onConnectAll(ready)} data-testid="chrome-profiles-all">{t('settings.chrome.connectAll')}</Button>
         )}

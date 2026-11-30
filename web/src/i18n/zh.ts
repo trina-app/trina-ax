@@ -2225,7 +2225,7 @@ export const zh: Record<MessageKey, string> = {
   "chromeGuide.row": "让 {ai} 使用你的 Chrome",
   "chromeGuide.rowHint": "可选 · 用于你已登录的网站",
   "chromeGuide.setUp": "设置",
-  "chromeGuide.tip": "{ai} 可以使用你自己的 Chrome，包括你已登录的网站。",
+  "chromeGuide.tip": "连接你自己的 Chrome，{ai} 就能在你已登录的网站上工作。",
   "chromeGuide.ask": "请大家在 Chrome 中设置 {product}",
   "chromeGuide.askMessage": "大家好！请在 Chrome 中设置 {product}，这样 {ai} 就能在各自已登录的网站上工作。它只在自己的标签页里操作，不会动你的标签页。\n1. 添加到 Chrome：{store}\n2. 在该 Chrome 中打开 {host}。\n3. 点击地址栏旁的 {product} 图标，然后点击“连接”。\n有多个 Chrome 个人资料（比如工作和个人）？请在每个里面做第 2 步和第 3 步。在 {product} 的 Mac 应用中只需一步：设置 › 浏览器 › 全部连接。",
   "chromeGuide.askReady": "说明已放进 {room} 的输入框。看一下，需要的话修改，然后发送。",

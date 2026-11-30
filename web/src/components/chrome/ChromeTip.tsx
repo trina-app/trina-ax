@@ -14,6 +14,9 @@ import { useSession } from '../../store/session'
 import { IconButton, TextAction } from '../ui'
 import { ChromeSetupSheet, useChromeGuideHere } from './ChromeSetupSheet'
 
+/** answers whose first showing was sent already in this page */
+const stamped = new Set<string>()
+
 export interface ChromeTipProps {
   answer: { id: string; status: string; createdAt: string; steps: readonly Pick<Step, 'tool'>[] }
   question: string | undefined
@@ -33,9 +36,12 @@ export function ChromeTip({ answer, question, newest, ownChat, confidential }: C
   const [open, setOpen] = useState(false)
   const [closed, setClosed] = useState(false)
   const state = chromeTipState({ answer, question, newest, ownChat, confidential, computer, links, tip, now: Date.now() })
-  // the first time: kept when and where, so it stays here (and nowhere else) on every device
+  // the first time: kept when and where, so it stays here (and nowhere else) on every device; sent once per answer and
+  // page (a refused save puts the old value back, which must not send it again and again)
   useEffect(() => {
-    if (state === 'new') void useSession.getState().updatePrefs({ chromeTip: { at: new Date().toISOString(), msg: answer.id } }).catch(() => {})
+    if (state !== 'new' || stamped.has(answer.id)) return
+    stamped.add(answer.id)
+    void useSession.getState().updatePrefs({ chromeTip: { at: new Date().toISOString(), msg: answer.id } }).catch(() => {})
   }, [state, answer.id])
   if (!state || closed) return null
   const close = () => {
