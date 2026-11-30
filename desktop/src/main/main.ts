@@ -47,7 +47,7 @@ import { DOCK_DOT, dockBadgeOf } from '../common/notify'
 import { clipboardPng } from '../common/context-menu'
 import { storeBuild } from '../common/update'
 import { windowsAppUserModelId } from '../common/app-id'
-import { macShareGroupDir, ShareInbox, shareLinkId } from '../common/share-in'
+import { macShareExtensionPath, macShareGroupDir, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
@@ -194,8 +194,11 @@ if (primary && app.isPackaged && process.platform === 'darwin' && !process.mas) 
 // extension's link names a folder in the App Group container, which comes into this app's data folder and waits for the
 // team page (bridge:share-take). Not in the Mac App Store build (no extension there). A development run may point it at
 // a folder of its own (MYCEL_DESKTOP_TEST_SHARE_GROUP) to try it without the signed extension.
-const shareInbox = primary && process.platform === 'darwin' && !process.mas
-  ? new ShareInbox({ groupDir: (!app.isPackaged && process.env.MYCEL_DESKTOP_TEST_SHARE_GROUP) || macShareGroupDir(homedir()), dataDir: join(app.getPath('userData'), 'share-in') })
+// Only an app that carries the extension (the dmg) looks at the App Group: another build (the unsigned dmg, a
+// development run) would make macOS ask about another app's data.
+const testShareGroup = !app.isPackaged ? process.env.MYCEL_DESKTOP_TEST_SHARE_GROUP : undefined
+const shareInbox = primary && process.platform === 'darwin' && !process.mas && (testShareGroup || (app.isPackaged && existsSync(macShareExtensionPath(process.execPath))))
+  ? new ShareInbox({ groupDir: testShareGroup || macShareGroupDir(homedir()), dataDir: join(app.getPath('userData'), 'share-in') })
   : null
 const shareInboxReady = shareInbox?.start() ?? Promise.resolve()
 /** the first window was made (whenReady): a later share with no window opens one */
@@ -224,8 +227,12 @@ let launchLink: string | null = linkFromArgv(process.argv)
  * own create flow (CreateTeam.finishSetup), which asks the console for the person's own team's claim. */
 function onLink(url: string) {
   // the share menu's hand-off (above): never an address for screen ④
-  const shared = shareInbox ? shareLinkId(url, LINK_SCHEME) : null
-  if (shared) return void receiveShare(shared)
+  const shared = shareLinkId(url, LINK_SCHEME)
+  if (shared) {
+    if (shareInbox) void receiveShare(shared)
+    else linkLog('share link, but this build has no share menu', url)
+    return
+  }
   if (!win || win.win.isDestroyed()) {
     linkLog('link kept until the window is up', url)
     launchLink = url

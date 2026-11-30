@@ -5,8 +5,9 @@
 #                       (notarization needs both); unset: ad-hoc ("-"), which macOS loads only for local tries
 # usage: sign.sh <path to the .appex>
 set -euo pipefail
-cd "$(dirname "$0")"
 appex="${1:?usage: sign.sh <appex>}"
+appex="$(cd "$(dirname "$appex")" && pwd)/$(basename "$appex")"
+cd "$(dirname "$0")"
 [ -d "$appex/Contents/MacOS" ] || { echo "share-extension: no appex at $appex" >&2; exit 2; }
 group=$(bun -e 'import { macShareExtension } from "../../src/common/share-in"; process.stdout.write(macShareExtension().group)')
 [[ "$group" =~ ^[A-Z0-9]{10}\.[A-Za-z0-9.-]+$ ]] || { echo "share-extension: bad group" >&2; exit 2; }

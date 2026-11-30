@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { macShareExtension, macShareGroupDir, MAC_TEAM_ID, safeShareName, ShareInbox, shareLinkId, SHARE_LIMITS } from '../../desktop/src/common/share-in'
+import { macShareExtension, macShareExtensionPath, macShareGroupDir, MAC_TEAM_ID, safeShareName, ShareInbox, shareLinkId, SHARE_LIMITS } from '../../desktop/src/common/share-in'
 import { DESKTOP_APP_ID } from '../../desktop/src/common/app-id'
 import { MAX_FILE_BYTES, MAX_PICK_BYTES, MAX_PICK_FILES, MAX_SHARE_TEXT, safeFileName, SHARE_KEEP_MS } from '../../mobile/src/protocol'
 import { PRODUCT } from '../../shared/src/product'
@@ -121,6 +121,29 @@ describe('coming in', () => {
     expect(await b.take()).toBeNull()
   })
 
+  test('a very long name or text is cut, never the whole share lost', async () => {
+    extensionShare(ID, [{ name: '😀'.repeat(900) + '.png', type: 'image/png', bytes: Buffer.from([1]) }], { leftOut: ['x'.repeat(5000)], text: 'é'.repeat(20000) })
+    const b = inbox()
+    expect(await b.receive(ID)).toBe(true)
+    const t = await b.take()
+    expect(t?.files[0]?.name.length).toBeLessThanOrEqual(120)
+    expect(t?.leftOut[0]?.length).toBe(120)
+    expect(t?.text?.length).toBe(SHARE_LIMITS.textChars)
+  })
+
+  test('a take waits for a share coming in at that moment: it gets the new one, whole', async () => {
+    const b = inbox()
+    extensionShare(ID, [{ name: 'one.txt', type: 'text/plain', bytes: Buffer.from('1') }])
+    expect(await b.receive(ID)).toBe(true)
+    extensionShare(ID2, [{ name: 'two.txt', type: 'text/plain', bytes: Buffer.from('2') }])
+    const coming = b.receive(ID2)
+    const t = await b.take()
+    await coming
+    expect(t?.shareId).toBe(ID2)
+    expect(t?.files.map((f) => f.name)).toEqual(['two.txt'])
+    expect(t?.leftOut).toEqual([])
+  })
+
   test('the text is cut at the phone’s length', async () => {
     extensionShare(ID, [], { text: 'a'.repeat(SHARE_LIMITS.textChars - 1) + '😀' + 'b'.repeat(50) })
     const b = inbox()
@@ -191,6 +214,7 @@ describe('build and signing agree with the app', () => {
     expect(e.bundleId).toBe(`${DESKTOP_APP_ID}.share`)
     expect(e.scheme).toBe(PRODUCT.linkScheme)
     expect(macShareGroupDir('/Users/x')).toBe(`/Users/x/Library/Group Containers/${e.group}`)
+    expect(macShareExtensionPath('/Applications/Trina AX.app/Contents/MacOS/Trina AX')).toBe('/Applications/Trina AX.app/Contents/PlugIns/ShareExtension.appex')
   })
 
   test('the dmg build carries the extension, signed before electron-builder, with the app in the same group', () => {
@@ -208,6 +232,9 @@ describe('build and signing agree with the app', () => {
     // signed again after the universal merge, and the fuses' ad-hoc --deep reset does not undo it
     expect(cfg).toContain('afterPack: signShareExtension')
     expect(cfg).toContain('resetAdHocDarwinSignature: false')
+    // the helpers' first signature, which the reset gave before; only the universal app is signed
+    expect(cfg).toContain("execFileSync('codesign', ['--force', '--sign', '-'")
+    expect(cfg).toContain("if (ctx.appOutDir.endsWith('-temp')) return")
     expect(cfg).toContain(`SHARE_EXT_IDENTITY: \`Developer ID Application: Trina Inc. (\${TEAM_ID})\``)
     const sign = readFileSync(join(root, 'native/share-extension/sign.sh'), 'utf8')
     expect(sign).toContain('com.apple.security.app-sandbox')

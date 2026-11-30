@@ -28,9 +28,11 @@ import { MAC_TEAM_ID, macShareExtension } from './src/common/share-in'
 const TEAM_ID = MAC_TEAM_ID
 const SHARE_APPEX = `${macShareExtension().executable}.appex`
 
-/** afterPack: the extension inside the packed app (each arch's and the universal one), signed by the team; the helpers
+/** afterPack: the extension inside the packed (universal) app, signed by the team; the helpers
  * in Contents/MacOS signed ad hoc */
 function signShareExtension(ctx: { appOutDir: string; packager: { appInfo: { productFilename: string }; info: { projectDir: string } } }) {
+  // the per-arch builds before the universal merge are thrown away (the merge rewrites the Info.plist anyway)
+  if (ctx.appOutDir.endsWith('-temp')) return
   const app = path.join(ctx.appOutDir, `${ctx.packager.appInfo.productFilename}.app`)
   for (const helper of readdirSync(path.join(app, 'Contents', 'MacOS'))) {
     if (helper !== ctx.packager.appInfo.productFilename) execFileSync('codesign', ['--force', '--sign', '-', path.join(app, 'Contents', 'MacOS', helper)], { stdio: 'inherit' })

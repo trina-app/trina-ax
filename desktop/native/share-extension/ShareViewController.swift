@@ -32,12 +32,15 @@ final class Collector {
   var texts: [String] = []
   var leftOut: [String] = []
   var total: Int64 = 0
+  /// set when an item did not come in time: its late answer changes nothing
+  var closed = false
   init(dir: URL) { self.dir = dir }
 
-  func leave(_ name: String) { leftOut.append(String(name.prefix(200))) }
+  func leave(_ name: String) { if !closed { leftOut.append(String(name.prefix(200))) } }
 
   /// a copy of a file the sharing app gave (a Finder file, a photo's export): regular files only, within the limits
   func add(file src: URL, name rawName: String?, type typeId: String?) {
+    if closed { return }
     let name = (rawName?.isEmpty == false ? rawName! : src.lastPathComponent)
     let scoped = src.startAccessingSecurityScopedResource()
     defer { if scoped { src.stopAccessingSecurityScopedResource() } }
@@ -46,18 +49,25 @@ final class Collector {
     let size = Int64(vals.fileSize ?? 0)
     if files.count >= maxFiles || size > maxFileBytes || total + size > maxTotalBytes { return leave(name) }
     let dst = dir.appendingPathComponent(String(files.count), isDirectory: false)
-    do { try FileManager.default.copyItem(at: real, to: dst) } catch { return leave(name) }
+    // a copy that failed half-way leaves nothing behind for the next file's number
+    try? FileManager.default.removeItem(at: dst)
+    do { try FileManager.default.copyItem(at: real, to: dst) } catch {
+      try? FileManager.default.removeItem(at: dst)
+      return leave(name)
+    }
     // the size of the copy, not what the sharing app said
     let copied = Int64((try? dst.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1)
     if copied < 0 || copied > maxFileBytes || total + copied > maxTotalBytes {
       try? FileManager.default.removeItem(at: dst)
       return leave(name)
     }
+    if closed { try? FileManager.default.removeItem(at: dst); return }
     total += copied
     files.append(SharedFile(name: String(name.prefix(255)), type: mime(name: name, typeId: typeId), size: copied))
   }
 
   func add(text: String) {
+    if closed { return }
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if !t.isEmpty && !texts.contains(t) { texts.append(t) }
   }
@@ -88,18 +98,19 @@ final class ShareViewController: NSViewController {
     super.viewDidAppear()
     if started { return }
     started = true
-    queue.async { self.run() }
+    let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
+    queue.async { self.run(items) }
   }
 
+  /// the app opens with the link; when nothing answers it (no app), the share menu says it did not work
   private func finish(_ link: URL?) {
     DispatchQueue.main.async {
-      if let link { NSWorkspace.shared.open(link) }
-      if link != nil { self.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil) }
+      if let link, NSWorkspace.shared.open(link) { self.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil) }
       else { self.extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)) }
     }
   }
 
-  private func run() {
+  private func run(_ items: [NSExtensionItem]) {
     guard let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { return finish(nil) }
     let root = group.appendingPathComponent("share-in", isDirectory: true)
     clean(root)
@@ -107,7 +118,6 @@ final class ShareViewController: NSViewController {
     let dir = root.appendingPathComponent(id, isDirectory: true)
     do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch { return finish(nil) }
     let c = Collector(dir: dir)
-    let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
     for item in items {
       for provider in item.attachments ?? [] { take(provider, into: c) }
     }
@@ -134,7 +144,7 @@ final class ShareViewController: NSViewController {
     let name = p.suggestedName
     if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
       p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-        if let u = Self.url(item), u.isFileURL { c.add(file: u, name: nil, type: nil) } else if let name { c.leave(name) }
+        if let u = Self.url(item), u.isFileURL { c.add(file: u, name: nil, type: nil) } else { c.leave(name ?? "file") }
         wait.signal()
       }
     } else if p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
@@ -158,13 +168,17 @@ final class ShareViewController: NSViewController {
           var n = name ?? u.lastPathComponent
           if (n as NSString).pathExtension.isEmpty, let ext = UTType(typeId)?.preferredFilenameExtension { n += ".\(ext)" }
           c.add(file: u, name: n, type: typeId)
-        } else if let name { c.leave(name) }
+        } else { c.leave(name ?? "file") }
         wait.signal()
       }
     } else {
       return
     }
-    wait.wait()
+    // a sharing app that never answers (an export that hangs) does not hold the share menu: what came so far goes
+    if wait.wait(timeout: .now() + 120) == .timedOut {
+      c.leave(name ?? "file")
+      c.closed = true
+    }
   }
 
   private static func url(_ item: NSSecureCoding?) -> URL? {

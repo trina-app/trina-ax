@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 17:02
 - Branch: `feat/mac-share-extension`
-- Status: in progress
+- Status: done
 - Where: desktop/ (a macOS Share extension built next to the app, its hand-off to the running app), web/ (the share-in
   store takes from the desktop app too), shared/ (the bridge contract). Why: the owner wants Trina AX in the share menu
   everywhere, like Slack; the phone has it since #849 and the Mac was the follow-up
@@ -64,4 +64,15 @@ the desktop e2e smoke, a dmg built and checked locally (desktop/ is touched).
 
 ## Result
 
-(at the end)
+Built as planned, one change to signing: the extension cannot be signed before electron-builder alone, because
+@electron/universal rewrites every Info.plist and the fuses step's ad-hoc reset re-signs the app with --deep. The dmg
+config turns that reset off and signs the extension in afterPack (sign.sh); the helpers in Contents/MacOS get the ad-hoc
+first signature the reset used to give them. The app reads the App Group only when it carries the extension.
+
+Checked on this Mac (Apple silicon, macOS 26.6): `dist:mac:release` with the Developer ID: app notarized ("notarization
+successful"), dmg notarized (notarytool Accepted), scripts/release/mac-app.ts all checks OK, including the new extension
+check. With that app on a mock team: "Trina AX" listed by the system share service (NSSharingService, the same list
+Finder, Photos and Safari show); a PNG + PDF, a link and a folder shared: the sheet shows them (the folder named as left
+out); Ask Trina puts them in the new chat's box and the copies go; shared while signed out, the sheet comes after the
+sign-in. Independent review: 6 should-fix items fixed (extension timeout, partial copies, length mismatch, inbox only
+with the extension, share link in other builds, swapped folder), take serialized with receive.

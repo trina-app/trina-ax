@@ -26,6 +26,9 @@ const MANIFEST_MAX_BYTES = 256 * 1024
 export function macShareExtension() {
   return { group: `${MAC_TEAM_ID}.${DESKTOP_APP_ID}`, scheme: PRODUCT.linkScheme, bundleId: `${DESKTOP_APP_ID}.share`, displayName: PRODUCT.displayName, executable: 'ShareExtension' }
 }
+/** Contents/PlugIns/<extension>.appex of the app whose program is `execPath` (…/Contents/MacOS/<name>): only an app that
+ * carries the extension (the dmg) looks at the App Group, so no other build touches another app's data. */
+export const macShareExtensionPath = (execPath: string): string => join(execPath, '..', '..', 'PlugIns', `${macShareExtension().executable}.appex`)
 /** The App Group container (~/Library/Group Containers/<group>) */
 export const macShareGroupDir = (home: string): string => join(home, 'Library', 'Group Containers', macShareExtension().group)
 
@@ -42,24 +45,26 @@ export function shareLinkId(url: unknown, scheme: string = PRODUCT.linkScheme): 
 
 /** the phone app's file names (mobile/src/protocol.ts safeFileName): no path parts, no control characters */
 export function safeShareName(name: string): string {
-  const safe = name.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').replace(/^\.+/, '').replace(/[. ]+$/, '').slice(0, 120)
+  const safe = name.slice(0, 1024).normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').replace(/^\.+/, '').replace(/[. ]+$/, '').slice(0, 120)
   return safe || 'file'
 }
 const MIME = /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,99}$/i
-const safeType = (t: string): string => (MIME.test(t) ? t.toLowerCase() : 'application/octet-stream')
+const safeType = (t: string): string => (t.length <= 200 && MIME.test(t) ? t.toLowerCase() : 'application/octet-stream')
 /** the shared text and links: at most the phone's length, no half of a character pair at the end */
 const cutText = (t: string | null | undefined): string | null => {
   const s = (t ?? '').slice(0, SHARE_LIMITS.textChars).replace(/[\uD800-\uDBFF]$/, '').trim()
   return s || null
 }
 
+// strings are cut, not refused (the extension counts characters, this counts UTF-16 units; the manifest's own size is
+// bounded by MANIFEST_MAX_BYTES): a long name never loses the whole share
 const Manifest = z.object({
   v: z.literal(1),
   id: z.string(),
   createdAt: z.number(),
-  files: z.array(z.object({ name: z.string().max(1024), type: z.string().max(256), size: z.number().int().nonnegative() })).max(SHARE_LIMITS.files),
-  text: z.string().max(SHARE_LIMITS.textChars * 4).nullish(),
-  leftOut: z.array(z.string().max(1024)).max(200),
+  files: z.array(z.object({ name: z.string(), type: z.string(), size: z.number().int().nonnegative() })).max(SHARE_LIMITS.files),
+  text: z.string().nullish(),
+  leftOut: z.array(z.string()).max(200),
 })
 
 export interface SharedFileIn { name: string; type: string; bytes: Uint8Array }
@@ -107,8 +112,11 @@ export class ShareInbox {
     await fs.rm(dst, { recursive: true, force: true })
     try {
       await fs.rename(src, dst)
+      // the folder could have been swapped for a link between the look above and the move
+      if (!(await fs.lstat(dst)).isDirectory()) throw new Error('not a folder')
     } catch {
       await fs.rm(src, { recursive: true, force: true }).catch(() => {})
+      await fs.rm(dst, { recursive: true, force: true }).catch(() => {})
       return false
     }
     const held = await this.check(id, dst).catch(() => null)
@@ -156,11 +164,19 @@ export class ShareInbox {
 
   /** What waits, read whole for the team page; null when nothing does (or it is older than 30 minutes: then it is
    * gone). A file that changed or went meanwhile is named as left out. */
-  async take(): Promise<ShareTakeIn | null> {
+  take(): Promise<ShareTakeIn | null> {
+    // after any share coming in now: never the one it replaces, read half-way
+    const run = this.queue.then(() => this.takeNow())
+    this.queue = run.catch(() => {})
+    return run.catch(() => null)
+  }
+
+  private async takeNow(): Promise<ShareTakeIn | null> {
     const h = this.held
     if (!h) return null
     if (this.now() - h.at > SHARE_LIMITS.keepMs) {
-      await this.done(h.id)
+      this.held = null
+      await fs.rm(h.dir, { recursive: true, force: true }).catch(() => {})
       return null
     }
     const files: SharedFileIn[] = []
