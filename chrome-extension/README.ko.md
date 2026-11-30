@@ -14,9 +14,10 @@ AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보�
 
 <br>
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-ko.svg" width="100%" alt="처음 보는 Online-Mind2Web 과제 40개 성공 수: Aside 30, Trina AX in Chrome 30, Playwright MCP 28, ego lite 15. 1–2개 차이는 잡음이에요.">
-
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-ko.svg" width="100%" alt="네 도구 모두 성공한 14개의 과제당 중앙 시간: Trina AX in Chrome 42.9초, Playwright MCP 51.8초, Aside 58.7초, ego lite 257.1초.">
+<p align="center">
+<a href="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-ko@2x.png"><img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-ko.svg" width="49%" alt="처음 보는 Online-Mind2Web 과제 40개 성공 수: Aside 30, Trina AX in Chrome 30, Playwright MCP 28, ego lite 15. 1–2개 차이는 잡음이에요."></a>
+<a href="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-ko@2x.png"><img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-ko.svg" width="49%" alt="네 도구 모두 성공한 14개의 과제당 중앙 시간: Trina AX in Chrome 42.9초, Playwright MCP 51.8초, Aside 58.7초, ego lite 257.1초."></a>
+</p>
 
 <p align="center"><sub>같은 AI, 같은 지시문, 같은 시각, 처음 보는 과제로 쟀어요. <a href="#벤치마크">어떻게 쟀고 무엇을 주의해서 읽어야 하는지</a></sub></p>
 

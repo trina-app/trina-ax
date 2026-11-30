@@ -14,9 +14,10 @@ so your mouse, your keyboard and the tab you are reading stay yours.
 
 <br>
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="100%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 30, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise.">
-
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="100%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1.">
+<p align="center">
+<a href="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en@2x.png"><img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="49%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 30, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise."></a>
+<a href="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en@2x.png"><img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="49%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1."></a>
+</p>
 
 <p align="center"><sub>Same AI, same prompt, same time, tasks we had never seen. <a href="#benchmarks">How we measured, and what to read with care</a></sub></p>
 

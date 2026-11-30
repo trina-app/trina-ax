@@ -3,9 +3,10 @@
 How we compared [Trina AX in Chrome](../../../chrome-extension/README.md) with three other browser tools an AI can drive,
 and everything you need to check or repeat it. Summary and chart: the extension's README, section "Benchmarks".
 
-![Success of four browser tools on 40 unseen Online-Mind2Web tasks](charts/success-en.svg)
-
-![Median seconds per task on the 14 tasks all four solved](charts/speed-en.svg)
+<p align="center">
+<a href="charts/success-en@2x.png"><img src="charts/success-en.svg" width="49%" alt="Success of four browser tools on 40 unseen Online-Mind2Web tasks"></a>
+<a href="charts/speed-en@2x.png"><img src="charts/speed-en.svg" width="49%" alt="Median seconds per task on the 14 tasks all four solved"></a>
+</p>
 
 Charts: drawn by [charts/make.py](charts/make.py) from the result files; `@2x.png` copies sit next to each SVG.
 
