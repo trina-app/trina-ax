@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 11:26
 - Branch: `feat/team-skill-edit-suggestions`
-- Status: in progress
+- Status: done
 - Where: server/src/skills, shared/src/api/skills.ts, web Team skills page. Why: members can only suggest NEW skills
   today, and a skill's changes have no numbers or "what changed" line (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, a new feature (edit suggestions, skill versions) with a new migration and new endpoints
@@ -75,4 +75,9 @@ Bun 1.3.12, the security matrix for the new routes, web e2e for the Skills page 
 
 ## Result
 
-(filled in at the end)
+Built as planned in PR #854. Differences: restore has no confirm (a new version, nothing lost: docs/decisions/20261123-
+do-then-undo.md); the edit dialog hides each file's header (name, description, settings) and keeps it unchanged; the
+suggester opens a waiting edit read-only in My suggestions; the extension's version moved to 0.9.2 because the shared
+skills contract is in its bundle. Review fixes: per-file read checks in diffs and the editor, a file changed since read
+is refused, write checks before an edit or restore, as-edit only into a folder the reviewer manages, a deleted skill's
+versions put aside. Left out: suggesting an edit through MCP, adding or deleting files in an edit.
