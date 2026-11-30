@@ -134,7 +134,7 @@ import { apiOfferedTools, deferredOf, moreToolsNote } from '../engine/api-tools-
 import { foldCardDetails } from './card-fold'
 import { apiSeesImages } from '../engine/api-vision'
 import { apiContextSize, blindGuess, noteContextRefusal } from '../engine/api-context'
-import { fitApiTools, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
+import { fitApiTools, forToolBudget, SMALL_MODEL_OFF, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
 import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
@@ -1721,10 +1721,11 @@ export class TurnExec {
     const apiFit = (contextTokens: number, toolBudget: number | undefined, whole = false) => {
       // as runApiAgent sends them: on a model with room, the tools on demand listed and not sent
       // (engine/api-tools-defer.ts); a small model's list is fitted as before (engine/api-tools-fit.ts)
-      const all = apiToolsOf(listedTools(rt.files, toolSet))
+      // (a small model is never offered the tools of SMALL_MODEL_OFF, nor their instructions)
+      const all = forToolBudget(apiToolsOf(listedTools(rt.files, toolSet)), toolBudget)
       const onDemand = !whole && (toolBudget === undefined || toolTokens(all) <= toolBudget)
       const tools = fitApiTools(onDemand ? apiOfferedTools(all).tools : all, toolBudget)
-      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set(tools.left)) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
+      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set([...tools.left, ...(toolBudget !== undefined ? SMALL_MODEL_OFF : [])])) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
       return { tools, fit: historyFit({ contextTokens, instructions, tools: JSON.stringify(tools.tools), message: `${apiTime}\n\n${message}` }) }
     }
     this.apiFixedLeavesNoRoom = (contextTokens) => apiFit(contextTokens, apiToolBudget).fit.budget === 0
@@ -1737,9 +1738,9 @@ export class TurnExec {
         // Ollama's or LM Studio's own guess (a model not loaded yet) cuts it, or Ollama cuts the prompt (QA TC-5087). A wrong refusal number is forgotten with the next
         // answer that used more tokens (engine/api-context.ts)
         const guess = blindGuess(size, api.baseUrl)
-        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true })}\n\n${API_GROUNDING_RULES}`, message })
+        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(SMALL_MODEL_OFF) })}\n\n${API_GROUNDING_RULES}`, message })
         const { tools, fit } = apiFit(size.tokens, apiToolBudget)
-        apiLeftOut = tools.left.length ? new Set(tools.left) : null
+        apiLeftOut = tools.left.length || apiToolBudget !== undefined ? new Set([...tools.left, ...(apiToolBudget !== undefined ? SMALL_MODEL_OFF : [])]) : null
         if (fit.overflows && size.exact) {
           rt.log.warn('API model context too small for the instructions', { turn: this.id, contextTokens: size.tokens, source: size.source })
           this.error = engineError('model_too_small', spec.locale)
