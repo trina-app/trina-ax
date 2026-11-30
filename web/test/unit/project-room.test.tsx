@@ -117,6 +117,15 @@ describe('Project → room', () => {
       // the room in my list is the one that counts (it moves with the room's messages)
       useRooms.setState({ rooms: [projectRoom({ unreadCount: 5, lastMessage: { id: uuidv7(), seq: 5, author: BEN, excerpt: 'hi', fileCount: 0, deleted: false, createdAt: at(1) } })], loaded: true })
       await m.until(() => m.get('project-room-open-unread').textContent?.includes('5'), 'the count from the room')
+      // the Chats row's rule (roomCounts, docs/decisions/20261130-qa1130-project-room-count.md, QA TC-9536): at the room's
+      // default (mentions) plain messages are no number here either; a mention shows them; read, nothing
+      const last = { id: uuidv7(), seq: 5, author: BEN, excerpt: 'hi', fileCount: 0, deleted: false, createdAt: at(1) }
+      useRooms.setState({ rooms: [projectRoom({ unreadCount: 2, lastMessage: last, notify: { own: null, byDefault: 'mentions', level: 'mentions' } })] })
+      await m.until(() => !m.find('project-room-open-unread'), 'no number at mentions')
+      useRooms.setState({ rooms: [projectRoom({ unreadCount: 2, mentioned: true, lastMessage: last, notify: { own: null, byDefault: 'mentions', level: 'mentions' } })] })
+      await m.until(() => m.find('project-room-open-unread')?.textContent?.includes('2'), 'the number with a mention')
+      useRooms.setState({ rooms: [projectRoom({ unreadCount: 0, mentioned: false, lastMessage: last, notify: { own: null, byDefault: 'mentions', level: 'mentions' } })] })
+      await m.until(() => !m.find('project-room-open-unread'), 'read: no number')
       await m.click('project-room-open')
       await m.until(() => m.find('where'), 'the room', 3000)
       expect(m.get('where').textContent).toBe(`/rooms/${RID}`)

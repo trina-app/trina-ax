@@ -3,7 +3,9 @@
 // The common pattern of team chat apps, in our words and parts (the "Share to conversation" dialog's list:
 // chat/ShareToRoom.tsx): what came on top (pictures as small squares, other files by name, the text), then "Ask <AI>"
 // (a new chat only the person sees, with the files and the text in its box; nothing is sent by itself), then my
-// conversations, recent first, under a search. Picking one puts the shared text in the message field; Send uploads the
+// conversations, recent first, under a search. Until one is picked the sheet has no message field and no Send (QA
+// TC-9546: a greyed Send with nothing to send it to); the shared text shows with what came. Picking one opens the
+// message field with the shared text in it and Send; Send uploads the
 // files as that conversation's files (ROOM_FILES_MAX a message: more go as further messages) and sends, then a toast says
 // where with Open. A conversation that takes no files (a project's room for someone who may only read it) is shown but
 // cannot be picked while files are shared. ✕ (and Back) puts the share away: the app deletes its copies. With the app's
@@ -72,8 +74,9 @@ function Sheet() {
   const [busy, setBusy] = useState(false)
   // the files already up in a conversation: trying Send again there does not send them twice
   const sent = useRef<{ roomId: string; files: (RoomFile | undefined)[] } | null>(null)
-  // a phone: the keyboard does not come up over the list before anything is touched
-  const touch = useMediaQuery('(pointer: coarse)')
+  // a phone (a touch screen, or a phone-wide window): the keyboard does not come up over the list before anything is
+  // touched (QA TC-9546)
+  const touch = useMediaQuery('(pointer: coarse), (max-width: 639.98px)')
   const files = share.files.length > 0
 
   useEffect(() => { if (!loaded) void useRooms.getState().loadRooms() }, [loaded])
@@ -124,27 +127,29 @@ function Sheet() {
       width={420}
       title={t('shareIn.title')}
       footer={
-        <>
-          <label className="w-full">
-            <span className="sr-only">{t('shareRoom.note')}</span>
-            <textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              maxLength={ROOM_MESSAGE_MAX}
-              rows={note.includes('\n') || note.length > 40 ? 3 : 1}
-              placeholder={t('shareRoom.note')}
-              className={clsx(inputCls, 'resize-none')}
-              data-testid="share-in-note"
-            />
-          </label>
-          <Button variant="primary" busy={busy} disabled={!room || (!files && !note.trim())} onClick={() => room && void send(room)} data-testid="share-in-send">
-            {t('shareRoom.send')}
-          </Button>
-        </>
+        room && (
+          <>
+            <label className="w-full">
+              <span className="sr-only">{t('shareRoom.note')}</span>
+              <textarea
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={ROOM_MESSAGE_MAX}
+                rows={note.includes('\n') || note.length > 40 ? 3 : 1}
+                placeholder={t('shareRoom.note')}
+                className={clsx(inputCls, 'resize-none')}
+                data-testid="share-in-note"
+              />
+            </label>
+            <Button variant="primary" busy={busy} disabled={!files && !note.trim()} onClick={() => void send(room)} data-testid="share-in-send">
+              {t('shareRoom.send')}
+            </Button>
+          </>
+        )
       }
     >
       <div className="-mx-5 -mt-5 space-y-3 border-b border-line px-5 py-3 max-sm:-mx-4 max-sm:px-4">
-        <Shared />
+        <Shared text={!room} />
         {appChangesTeam() && me && (
           <p className="flex min-w-0 items-center gap-1 text-xs text-muted" data-testid="share-in-team">
             <span className="min-w-0 truncate">{t('shareIn.team', { team: me.team.name })}</span>
@@ -207,9 +212,9 @@ function Sheet() {
   )
 }
 
-/** What came: pictures as small squares (four at most, then +n), other files by name, the text (two lines), and the
- * files the app left out. */
-function Shared() {
+/** What came: pictures as small squares (four at most, then +n), other files by name, the text (two lines, `text`:
+ * while no conversation is picked; then it is in the message field), and the files the app left out. */
+function Shared({ text }: { text: boolean }) {
   const t = useT()
   const share = useShareIn((s) => s.share)!
   const pictures = share.files.filter((f) => f.type.startsWith('image/') && f.type !== 'image/heic' && f.type !== 'image/heif')
@@ -244,7 +249,7 @@ function Shared() {
           {others.length > 3 && <li className="text-xs text-muted">{t('shareIn.moreFiles', { n: others.length - 3 })}</li>}
         </ul>
       )}
-      {share.text && !share.files.length && <p className="line-clamp-2 text-sm break-words text-ink">{share.text}</p>}
+      {text && share.text && <p className="line-clamp-2 text-sm break-words text-ink" data-testid="share-in-text">{share.text}</p>}
       {share.leftOut.length > 0 && <p role="note" className="text-xs text-muted">{t('shareIn.leftOut', { n: share.leftOut.length })}</p>}
     </div>
   )
