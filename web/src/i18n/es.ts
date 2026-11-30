@@ -1706,6 +1706,8 @@ export const es: Record<MessageKey, string> = {
   'settings.apps': "Aplicaciones",
   'settings.email': "Correo electrónico",
   'settings.emailHint': "Opcional. No se envían correos electrónicos.",
+  'settings.emailReauthTitle': 'Confirme que es usted',
+  'settings.emailReauthBody': 'Su correo electrónico también sirve para iniciar sesión, así que antes de cambiarlo comprobamos que es usted.',
   'profile.photo': 'Foto',
   'profile.photoChoose': 'Elegir una foto',
   'profile.photoChange': 'Cambiar la foto',

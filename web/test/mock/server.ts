@@ -3086,6 +3086,11 @@ export class MockServer {
     },
     updateMe: (c) => {
       const u = c.user as User & { prefs?: Me['user']['prefs'] }
+      // like the server: a changed e-mail (a sign-in name) needs the password again
+      if (c.body.email !== undefined && c.body.email !== (u.email ?? null)) {
+        if (c.body.password === undefined && c.body.reauthFlow === undefined) fail('validation', 400, 'password required', { 'body.password': 'required' })
+        if (c.body.password !== undefined && c.body.password !== this.passwords.get(u.username)) fail('forbidden', 403, serverMsg('wrongPassword', this.localeOf(c.req)), { 'body.password': 'wrong password' })
+      }
       if (c.body.name) u.name = c.body.name
       if (c.body.locale !== undefined) u.localeChoice = c.body.locale
       this.syncLocales()

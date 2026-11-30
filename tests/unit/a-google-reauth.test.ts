@@ -170,6 +170,23 @@ describe('Re-check with Google for accounts without a password', () => {
     await pia.client.call('DELETE', '/api/me/deletion-request')
   })
 
+  test('a member without a password changes their e-mail (a sign-in name) only with a Google check, never the session alone', async () => {
+    const emailOf = () => (h.ctx.db.query('SELECT email FROM users WHERE id = ?').get(pia.id) as { email: string | null }).email
+    const before = emailOf()
+    const bare = await pia.client.try('PATCH', '/api/me', { email: 'pia.new@acme.test' })
+    expect(bare.status).toBe(400)
+    expect(bare.body.error.fields['body.password']).toBe('required')
+    expect(emailOf()).toBe(before)
+    const flow = await confirmed(pia, '201')
+    const r = await pia.client.try('PATCH', '/api/me', { email: 'pia.new@acme.test', reauthFlow: flow })
+    expect(r.status).toBe(200)
+    accepted(r, flow)
+    expect(emailOf()).toBe('pia.new@acme.test')
+    // the spent check does not do it twice
+    refusedCheck(await pia.client.try('PATCH', '/api/me', { email: 'pia.again@acme.test', reauthFlow: flow }))
+    expect(emailOf()).toBe('pia.new@acme.test')
+  })
+
   test('attack: at an unlocked browser, a passwordless account\'s Google cannot be swapped for another one', async () => {
     const before = h.ctx.db.query("SELECT subject FROM login_identities WHERE user_id = ?").get(pia.id) as { subject: string }
     // the attacker passes the re-check with the victim's open Google session, then asks to connect their own Google

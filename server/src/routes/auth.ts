@@ -29,6 +29,7 @@ import { getUser, setUserLocale } from '../auth/users'
 import { emailUsedByOther, isGuest } from '../auth/guests'
 import { emailTakenByOther } from '../auth/users'
 import { msg } from '../auth/messages'
+import { requireReauth } from '../auth/reauth'
 import type { RouteModule } from './module'
 import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
@@ -138,12 +139,17 @@ export const authRoutes: RouteModule = {
       return { allowAll }
     })
 
-    kit.handle(API.updateMe, ({ c, auth, body }) => {
+    kit.handle(API.updateMe, async ({ c, auth, body }) => {
       const u = getUser(ctx.db, auth.user.id)
       if (!u) fail('unauthorized')
       const sets: string[] = []
       const args: (string | null)[] = []
       if (body.name !== undefined) { sets.push('name = ?'); args.push(body.name) }
+      // The e-mail signs the account in (users.ts signInUser): a change (a new one, a first one, or taking it away)
+      // needs the current password again, or for an account without one a Google check (auth/reauth.ts), as the other
+      // sign-in changes do, so a session alone (an unlocked browser, a stolen cookie) cannot take the account's sign-in
+      // name. First, before the address is looked at: the 409 and the hourly tries below answer only after it.
+      if (body.email !== undefined && body.email !== u!.email) await requireReauth(c, ctx, body)
       if (body.email !== undefined) {
         // At most GUEST_EMAIL_TRIES new addresses an hour for everyone (the 409 below says an address is taken, so it
         // cannot be used to find who is in the team); a guest also may not take an address another account gives

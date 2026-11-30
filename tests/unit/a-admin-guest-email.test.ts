@@ -10,10 +10,10 @@ import { addGuest, groupChat } from './guest-lib'
 setDefaultTimeout(60_000)
 let h: Harness
 let owner: Client
-let ada: { client: Client; id: string }
-let mia: { client: Client; id: string }
-let nora: { client: Client; id: string }
-let gus: { client: Client; id: string }
+let ada: { client: Client; id: string; password: string }
+let mia: { client: Client; id: string; password: string }
+let nora: { client: Client; id: string; password: string }
+let gus: { client: Client; id: string; password: string }
 const row = (id: string) => h.ctx.db.query('SELECT name, email FROM users WHERE id = ?').get(id) as { name: string; email: string | null }
 
 beforeAll(async () => {
@@ -24,7 +24,7 @@ beforeAll(async () => {
   nora = await addMember(h, owner, { username: 'nora' })
   const room = await groupChat(owner, [mia.id, nora.id])
   gus = await addGuest(h, mia.client, { username: 'gus', place: { kind: 'room', id: room } })
-  await mia.client.call('PATCH', '/api/me', { email: 'mia@acme.example' })
+  await mia.client.call('PATCH', '/api/me', { email: 'mia@acme.example', password: mia.password })
 })
 afterAll(async () => { await h?.close() })
 
@@ -58,7 +58,7 @@ test('an admin may set a guest\'s e-mail to an address nobody here gives, change
   expect(row(gus.id).email).toBeNull()
   // an admin's changes are not counted against the guest's own 10 an hour
   for (let i = 0; i < 12; i++) expect((await owner.try('PATCH', `/api/admin/users/${gus.id}`, { email: `try${i}@client.example` })).status).toBe(200)
-  expect((await gus.client.try('PATCH', '/api/me', { email: 'gus@client.example' })).status).toBe(200)
+  expect((await gus.client.try('PATCH', '/api/me', { email: 'gus@client.example', password: gus.password })).status).toBe(200)
 })
 
 // since 2026-11-27 (sign in by e-mail, tests/unit/a-login-email.test.ts) members may not share one either: one e-mail

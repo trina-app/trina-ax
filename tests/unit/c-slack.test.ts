@@ -594,7 +594,9 @@ describe('an e-mail someone else set', () => {
     expect(refused.json.error.params.reason).toBe('email_recent')
     // carol sets it herself in Settings › Profile: hers again
     await Bun.sleep(1100)
-    const own = await call('carol', 'PATCH', '/api/me', { email: 'Carol@acme.example' })
+    // an e-mail change asks for the password again (routes/auth.ts updateMe): this harness's people have none, so give one
+    h.ctx.db.query('UPDATE users SET password_hash = ? WHERE id = ?').run(await Bun.password.hash('carol lamp river 7', { algorithm: 'argon2id', memoryCost: 4096, timeCost: 1 }), 'carol')
+    const own = await call('carol', 'PATCH', '/api/me', { email: 'Carol@acme.example', password: 'carol lamp river 7' })
     expect(own.status).toBe(200)
     expect(own.json.user).toMatchObject({ id: 'carol', email: 'Carol@acme.example' })
     expect((await call('carol', 'POST', '/api/slack/link/preview', { token: t1 })).json.emailCheck).toBe('match')
