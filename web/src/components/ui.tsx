@@ -424,7 +424,7 @@ export function Modal({ open, onClose, title, children, width = 480, footer, ret
 // ---------------- confirm / prompt dialogs (promise based) ----------------
 type DialogReq = { returnTo: HTMLElement | null } & (
   | { kind: 'confirm'; title: string; body?: ReactNode; confirm: string; cancel?: string; danger?: boolean; resolve: (ok: boolean) => void }
-  | { kind: 'prompt'; title: string; body?: ReactNode; label: string; initial: string; select?: number; confirm: string; validate?: (v: string) => string | null; placeholder?: string; allowEmpty?: boolean; maxLength?: number; resolve: (v: string | null) => void }
+  | { kind: 'prompt'; title: string; body?: ReactNode; label: string; initial: string; select?: number; confirm: string; validate?: (v: string) => string | null; placeholder?: string; allowEmpty?: boolean; maxLength?: number; quiet?: boolean; resolve: (v: string | null) => void }
   | { kind: 'choice'; title: string; body?: ReactNode; choices: DialogChoice[]; resolve: (v: string | null) => void }
 )
 /** One button of choiceDialog: the last one is the main (primary) button. */
@@ -462,7 +462,8 @@ export function confirmDialog(o: { title: string; body?: ReactNode; confirm: str
 /** `select`: the first characters of `initial` that start selected (a file name without its extension). `allowEmpty`:
  * an empty field may be saved too ('' comes back: a room's name, whose empty value is its own default, shown as the
  * `placeholder`). */
-export function promptDialog(o: { title: string; body?: ReactNode; label: string; initial?: string; select?: number; confirm: string; validate?: (v: string) => string | null; placeholder?: string; allowEmpty?: boolean; maxLength?: number }): Promise<string | null> {
+/** `quiet`: the button is a secondary one (turning something down is not the screen's main action). */
+export function promptDialog(o: { title: string; body?: ReactNode; label: string; initial?: string; select?: number; confirm: string; validate?: (v: string) => string | null; placeholder?: string; allowEmpty?: boolean; maxLength?: number; quiet?: boolean }): Promise<string | null> {
   const returnTo = menuOpener()
   return new Promise((resolve) => useDialogs.getState().set({ kind: 'prompt', initial: '', ...o, returnTo, resolve }))
 }
@@ -517,7 +518,7 @@ export function DialogHost() {
           <Button variant="ghost" onClick={() => close(false)} data-testid="dialog-cancel">
             {(req.kind === 'confirm' && req.cancel) || t('common.cancel')}
           </Button>
-          <Button variant={req.kind === 'confirm' && req.danger ? 'danger' : 'primary'} disabled={req.kind === 'prompt' && ((!req.allowEmpty && !value.trim()) || !!problem)} onClick={() => close(true)} data-testid="dialog-confirm">
+          <Button variant={req.kind === 'confirm' && req.danger ? 'danger' : req.kind === 'prompt' && req.quiet ? 'secondary' : 'primary'} disabled={req.kind === 'prompt' && ((!req.allowEmpty && !value.trim()) || !!problem)} onClick={() => close(true)} data-testid="dialog-confirm">
             {req.confirm}
           </Button>
         </>

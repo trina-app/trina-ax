@@ -191,6 +191,8 @@ export function listSkillChanges(db: Database, viewer: string, o: { cursor?: str
         path: r.target, change: d.change ?? 'update', from: d.from ? redactPersonal(d.from, viewer) : null,
         byAi: !!d.byAi, kind: d.kind ?? null, ...(d.group && typeof d.group.name === 'string' ? { group: { id: d.group.id ?? null, name: d.group.name } } : {}),
         ...(d.project && typeof d.project.name === 'string' ? { project: { id: d.project.id ?? null, name: d.project.name } } : {}),
+        // an applied edit suggestion: who suggested it (skills/suggestions.ts approveEdit)
+        ...((() => { const by = (d as { suggestedBy?: { id?: unknown; name?: unknown } }).suggestedBy; return by && typeof by.id === 'string' && typeof by.name === 'string' ? { suggestedBy: { id: by.id, name: by.name } } : {} })()),
       }
     }),
     nextCursor: rows.length > limit ? String(page[page.length - 1]!.id) : null,
