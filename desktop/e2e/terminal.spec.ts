@@ -3,9 +3,12 @@
 // quitting the app end every process of it. The shell is /bin/sh here (MYCEL_DESKTOP_TEST_SHELL, unpackaged builds
 // only), so the runner's own startup files do not change the output.
 import { once } from 'node:events'
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { ACME, addTeam, close, launch, newUserData, stopLeftoverApps, view } from './helpers'
+import { ACME, addTeam, bindWindow, close, launch, newUserData, stopLeftoverApps, teamPage, view } from './helpers'
 
 stopLeftoverApps()
 test.skip(process.platform === 'win32', 'the e2e shell is /bin/sh')
@@ -56,7 +59,9 @@ test('open, type, read, tabs per chat, close a tab, quit ends every process', as
     const term = await dock(app)
     await expect.poll(() => dockShown(app)).toBe(true)
     await expect(term.getByTestId('term-tab')).toHaveCount(1)
+    // a chat without a project: the home folder, no folder to link
     await expect(term.getByTestId('term-folder')).toHaveText('~')
+    await expect(term.getByTestId('term-folder')).toBeDisabled()
 
     // type a line, read its output; the tab opens in the home folder
     await typeLine(term, `echo "sum=$((6*7))"; echo "dir=$(pwd)"`)
@@ -116,6 +121,76 @@ test('the dock is off on a page that is not a team', async () => {
     await view(app, (u) => u.endsWith('/welcome.html'))
     await toggle(app)
     expect(await dockShown(app)).toBe(false)
+  } finally {
+    await close(app)
+  }
+})
+
+/** a user data folder that opens the team at start (as after a restart), with the terminal's saved settings */
+function savedApp(terminal: Record<string, unknown>): string {
+  const userData = newUserData()
+  writeFileSync(join(userData, 'teams.json'), JSON.stringify({ version: 1, lastTeamId: TEAM, teams: [{ id: TEAM, origin: ACME, label: 'acme', addedAt: new Date().toISOString(), lastOpenedAt: null, direct: null }] }))
+  writeFileSync(join(userData, 'terminal.json'), JSON.stringify({ v: 2, projects: {}, ...terminal }))
+  return userData
+}
+const TEAM = 'a1b2c3d4e5f60718'
+const PROJECT = '0193c0de-0000-7000-8000-00000000d3e0'
+/** where the pane's view is: its window (0: the app's window) and its bounds */
+const termView = (app: ElectronApplication) =>
+  app.evaluate(({ BaseWindow }) => {
+    const wins = BaseWindow.getAllWindows()
+    for (const w of wins) for (const v of w.contentView.children as Electron.WebContentsView[]) {
+      if (v.webContents?.getURL().endsWith('/terminal.html')) return { inMain: w.contentView.children.some((c) => (c as Electron.WebContentsView).webContents?.getURL().startsWith('http')), bounds: v.getBounds(), size: w.getContentSize(), windows: wins.length }
+    }
+    return null
+  })
+
+test('a project chat opens in the folder linked to its project; the pane reopens where it was', async () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'teamax-term-')))
+  const userData = savedApp({ open: true, place: 'right', width: 500, projects: { [`${TEAM}/${PROJECT}`]: folder } })
+  const app = await launch(userData, SHELL)
+  try {
+    const page = await bindWindow(await teamPage(app, ACME), ACME)
+    await goChat(page, 'proj-1')
+    const term = await dock(app)
+    // open at start (it was open), on the right; no tab of this chat yet (tabs are not kept after a restart)
+    await expect(term.getByTestId('term-empty')).toBeVisible()
+    await expect(term.getByTestId('term-tab')).toHaveCount(0)
+    await expect.poll(async () => (await termView(app))?.bounds.width).toBe(500)
+    const v = (await termView(app))!
+    expect(v.inMain).toBe(true)
+    expect(v.bounds.height).toBe(v.size[1])
+    expect(v.bounds.x + v.bounds.width).toBe(v.size[0])
+    // the project's folder: a new tab opens there
+    await expect(term.getByTestId('term-folder')).toBeEnabled()
+    await term.getByTestId('term-new').click()
+    await expect(term.getByTestId('term-tab')).toHaveCount(1)
+    await typeLine(term, 'echo "dir=$(pwd)"')
+    // a long path wraps on the narrow pane
+    await expect.poll(async () => (await screenText(term)).replace(/\n/g, '')).toContain(`dir=${folder}`)
+  } finally {
+    await close(app)
+  }
+})
+
+test('the pane in its own window; closing that window closes the pane and is remembered', async () => {
+  const userData = savedApp({ open: true, place: 'window', bounds: { x: 80, y: 80, width: 700, height: 420 } })
+  const app = await launch(userData, SHELL)
+  try {
+    await bindWindow(await teamPage(app, ACME), ACME)
+    const term = await dock(app)
+    await expect(term.getByTestId('term-tab')).toHaveCount(1)
+    await expect.poll(async () => (await termView(app))?.windows).toBe(2)
+    const v = (await termView(app))!
+    expect(v.inMain).toBe(false)
+    expect(v.bounds).toEqual({ x: 0, y: 0, width: v.size[0], height: v.size[1] })
+    await typeLine(term, 'echo "win=$((2+3))"')
+    await expect.poll(() => screenText(term)).toContain('win=5')
+    // the person closes the terminal's window
+    await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((w) => !w.contentView.children.some((c) => (c as Electron.WebContentsView).webContents?.getURL().startsWith('http')))?.close())
+    await expect.poll(() => termView(app)).toBe(null)
+    await expect.poll(() => JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).open).toBe(false)
+    expect(JSON.parse(readFileSync(join(userData, 'terminal.json'), 'utf8')).place).toBe('window')
   } finally {
     await close(app)
   }

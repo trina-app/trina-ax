@@ -158,12 +158,14 @@ export interface MycelUi {
     resize(id: string, cols: number, rows: number): void
     /** Ctrl+` and ✕: open or close the dock */
     toggle(): void
-    /** the app's folder dialog: the folder new tabs of this chat open in */
+    /** the app's folder dialog: the folder linked to this chat's project on this computer */
     chooseFolder(): void
     copy(text: string): void
     clipboard(): Promise<string>
-    /** the drag edge: start / move (screen y) / end / reset (default height) / key (pixels taller, negative: shorter) */
-    drag(phase: 'start' | 'move' | 'end' | 'reset' | 'key', value?: number): void
+    /** the drag edge: start / move (the pointer on the screen) / end / reset (default size) / key (x: pixels larger) */
+    drag(phase: 'start' | 'move' | 'end' | 'reset' | 'key', x?: number, y?: number): void
+    /** the place menu: under the page, on the right, in its own window */
+    placeMenu(): void
   }
 }
 

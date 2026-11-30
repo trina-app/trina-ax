@@ -34,13 +34,15 @@ dark.addEventListener('change', () => {
   for (const s of screens.values()) s.term.options.theme = theme()
 })
 
-const edge = h('div', { class: 'term-edge', role: 'separator', 'aria-orientation': 'horizontal', tabindex: '0', 'data-testid': 'term-edge' })
+const edge = h('div', { class: 'term-edge', role: 'separator', tabindex: '0', 'data-testid': 'term-edge' })
 const tabsEl = h('div', { class: 'term-tabs', role: 'tablist', 'data-testid': 'term-tabs' })
 const add = h('button', { type: 'button', class: 'term-btn', 'data-testid': 'term-new', onclick: () => ui.term.newTab() }, '+')
 const folder = h('button', { type: 'button', class: 'term-btn term-folder', 'data-testid': 'term-folder', onclick: () => ui.term.chooseFolder() })
+const placeBtn = h('button', { type: 'button', class: 'term-btn', 'data-testid': 'term-place', 'aria-haspopup': 'menu', onclick: () => ui.term.placeMenu() }, '⧉')
 const hide = h('button', { type: 'button', class: 'term-btn', 'data-testid': 'term-hide', onclick: () => ui.term.toggle() }, '✕')
 const body = h('div', { class: 'term-body', 'data-testid': 'term-body' })
-root.replaceChildren(edge, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), folder, hide), body)
+const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), folder, placeBtn, hide), body)
+root.replaceChildren(edge, main)
 
 // the edge: drag to change the height (screen coordinates: the view moves under the pointer), double-click: default
 let dragging = false
@@ -50,7 +52,7 @@ edge.addEventListener('pointerdown', (e) => {
   ui.term.drag('start')
 })
 edge.addEventListener('pointermove', (e) => {
-  if (dragging) ui.term.drag('move', e.screenY)
+  if (dragging) ui.term.drag('move', e.screenX, e.screenY)
 })
 const endDrag = () => {
   if (!dragging) return
@@ -60,11 +62,15 @@ const endDrag = () => {
 edge.addEventListener('pointerup', endDrag)
 edge.addEventListener('pointercancel', endDrag)
 edge.addEventListener('dblclick', () => ui.term.drag('reset'))
+// arrow keys on the edge: Up (bottom) or Left (right) makes the pane larger
 edge.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-    e.preventDefault()
-    ui.term.drag('key', e.key === 'ArrowUp' ? (e.shiftKey ? 80 : 20) : e.shiftKey ? -80 : -20)
-  }
+  const right = state?.place === 'right'
+  const larger = right ? 'ArrowLeft' : 'ArrowUp'
+  const smaller = right ? 'ArrowRight' : 'ArrowDown'
+  if (e.key !== larger && e.key !== smaller) return
+  e.preventDefault()
+  const step = e.shiftKey ? 80 : 20
+  ui.term.drag('key', e.key === larger ? step : -step)
 })
 
 /** Keys the dock takes before the shell: Ctrl+` (the dock), copy and paste. False: xterm.js does not send it. */
@@ -141,10 +147,18 @@ function render() {
   add.title = tr('term.newTab')
   hide.setAttribute('aria-label', tr('term.hide'))
   hide.title = tr('term.hide')
+  placeBtn.setAttribute('aria-label', tr('term.place'))
+  placeBtn.title = tr('term.place')
   if (!s) return
+  document.body.dataset.place = s.place
+  edge.setAttribute('aria-orientation', s.place === 'right' ? 'vertical' : 'horizontal')
+  edge.hidden = s.place === 'window'
+  // a project's chat: the folder linked to the project (the button changes it); a chat without one: the home folder
+  const label = s.project !== null ? (s.chosen ? tr('term.projectFolder', { project: s.project, folder: s.folder }) : tr('term.linkFolder', { project: s.project })) : tr('term.noProject')
   folder.textContent = s.folder
-  folder.title = tr('term.folder', { folder: s.folder })
-  folder.setAttribute('aria-label', tr('term.folder', { folder: s.folder }))
+  folder.title = label
+  folder.setAttribute('aria-label', label)
+  folder.disabled = s.project === null
   tabsEl.replaceChildren(
     ...s.tabs.map((t) =>
       h(
@@ -176,10 +190,14 @@ function render() {
       screens.delete(id)
     }
   }
-  const empty = body.querySelector('.term-empty')
-  if (!s.available) {
-    if (!empty) body.append(h('div', { class: 'term-empty', 'data-testid': 'term-unavailable' }, tr('term.unavailable')))
-  } else empty?.remove()
+  // no terminal here (a store build), or no tab in this chat yet: one line in the body
+  const say = !s.available ? { id: 'term-unavailable', text: tr('term.unavailable') } : !s.tabs.length ? { id: 'term-empty', text: tr('term.empty') } : null
+  const empty = body.querySelector<HTMLElement>('.term-empty')
+  if (!say) empty?.remove()
+  else if (empty?.dataset.testid !== say.id || empty.textContent !== say.text) {
+    empty?.remove()
+    body.append(h('div', { class: 'term-empty', 'data-testid': say.id }, say.text))
+  }
   requestAnimationFrame(() => {
     fitActive()
     if (s.open && s.active && document.hasFocus()) screens.get(s.active)?.term.focus()

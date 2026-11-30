@@ -16,17 +16,26 @@ export interface TermTabView {
   exited: number | null
 }
 
+/** where the terminal pane is: under the team page, on its right, or in a window of its own */
+export type TermPlace = 'bottom' | 'right' | 'window'
+export const TERM_PLACES: readonly TermPlace[] = ['bottom', 'right', 'window']
+export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includes(v as TermPlace) ? (v as TermPlace) : null)
+
 /** what the dock draws */
 export interface TermState {
   /** the dock is open */
   open: boolean
+  place: TermPlace
   /** the terminal can run here (a helper program, not a store build) */
   available: boolean
   /** the chat whose tabs are shown ('' before any chat was opened) */
   chat: string
   /** the folder new tabs of this chat open in (shown shortened) */
   folder: string
-  /** the folder was chosen for this chat (else the home folder) */
+  /** the chat's project (its name; null: a chat without a project, or not known yet): new tabs open in the folder linked
+   * to the project on this computer, else in the home folder */
+  project: string | null
+  /** a folder is linked to the chat's project on this computer */
   chosen: boolean
   tabs: TermTabView[]
   active: string | null
@@ -38,15 +47,19 @@ export interface TermState {
 export const TERM_SCROLLBACK = 5000
 /** What the main process keeps of each tab's output (bytes of text): replay for a reloaded dock, reads for the AI. */
 export const TERM_KEEP_CHARS = 256 * 1024
-/** The dock's height: limits and default (px). */
-export const TERM_HEIGHT = { min: 120, default: 280, topGap: 160 }
+/** The pane's height under the page and its width on the right: limits and defaults (px); the team page keeps `keep` px. */
+export const TERM_HEIGHT = { min: 120, default: 280, keep: 160 }
+export const TERM_WIDTH = { min: 280, default: 520, keep: 360 }
 
-/** The dock's height in a window of `contentHeight`: the saved one within its limits, the page keeps topGap px. */
-export function termHeight(saved: number | null | undefined, contentHeight: number): number {
-  const max = Math.max(TERM_HEIGHT.min, contentHeight - TERM_HEIGHT.topGap)
-  const h = typeof saved === 'number' && Number.isFinite(saved) ? saved : TERM_HEIGHT.default
-  return Math.round(Math.min(max, Math.max(TERM_HEIGHT.min, h)))
+function within(saved: number | null | undefined, room: number, l: { min: number; default: number; keep: number }): number {
+  const max = Math.max(l.min, room - l.keep)
+  const v = typeof saved === 'number' && Number.isFinite(saved) ? saved : l.default
+  return Math.round(Math.min(max, Math.max(l.min, v)))
 }
+/** The pane's height under the page in a column of `contentHeight`: the saved one within its limits. */
+export const termHeight = (saved: number | null | undefined, contentHeight: number) => within(saved, contentHeight, TERM_HEIGHT)
+/** The pane's width on the right of the page, with `room` px for the page and the pane together. */
+export const termWidth = (saved: number | null | undefined, room: number) => within(saved, room, TERM_WIDTH)
 
 /** The AI chat a team page address shows (`/c/<id>`), else null. */
 export function chatOfUrl(url: string): string | null {

@@ -470,14 +470,18 @@ function registerIpc() {
   ipcMain.on('ui:term-input', (e, id: unknown, data: unknown) => fromTerm(e) && typeof id === 'string' && typeof data === 'string' && terminal.input(id, data.slice(0, 1_000_000)))
   ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
   ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
-  ipcMain.on('ui:term-drag', (e, phase: unknown, value: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof value === 'number' ? value : undefined))
+  ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
+  ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
   ipcMain.handle('ui:term-clipboard', (e) => (fromTerm(e) ? clipboard.readText() : ''))
+  // the folder linked to the shown chat's project on this computer (a chat without a project opens in the home folder)
   ipcMain.on('ui:term-folder', async (e) => {
-    if (!fromTerm(e) || !win) return
+    const project = terminal.shownProject
+    if (!fromTerm(e) || !win || !project) return
     const L = locale()
-    const r = await dialog.showOpenDialog(win.win, { title: t(L, 'term.pickFolder'), message: t(L, 'term.pickFolder'), buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
-    if (!r.canceled && r.filePaths[0]) terminal.setFolder(r.filePaths[0])
+    const pick = t(L, 'term.pickFolder', { project: project.name || '…' })
+    const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
+    if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
   })
   ipcMain.handle('ui:remove-team', (e, id: string) => (fromShell(e) ? win!.removeTeam(String(id)) : null))
   ipcMain.on('ui:open-team', (e, id: string) => fromShell(e) && void win!.openTeam(String(id)))

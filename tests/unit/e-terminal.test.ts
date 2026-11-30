@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { chatOfUrl, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, termHeight } from '../../desktop/src/common/terminal'
+import { asTermPlace, chatOfUrl, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
 
 const desktop = join(import.meta.dir, '../../desktop')
@@ -73,8 +73,19 @@ describe('kept output and the dock', () => {
   test('height within limits', () => {
     expect(termHeight(null, 900)).toBe(TERM_HEIGHT.default)
     expect(termHeight(10, 900)).toBe(TERM_HEIGHT.min)
-    expect(termHeight(5000, 900)).toBe(900 - TERM_HEIGHT.topGap)
+    expect(termHeight(5000, 900)).toBe(900 - TERM_HEIGHT.keep)
     expect(termHeight(300, 200)).toBe(TERM_HEIGHT.min)
+  })
+  test('width on the right within limits; the page keeps its part', () => {
+    expect(termWidth(null, 1400)).toBe(TERM_WIDTH.default)
+    expect(termWidth(5000, 1400)).toBe(1400 - TERM_WIDTH.keep)
+    expect(termWidth(10, 1400)).toBe(TERM_WIDTH.min)
+  })
+  test('the place is one of three', () => {
+    expect(asTermPlace('right')).toBe('right')
+    expect(asTermPlace('window')).toBe('window')
+    expect(asTermPlace('left')).toBeNull()
+    expect(asTermPlace(undefined)).toBeNull()
   })
   test('home folder as ~', () => {
     expect(shortFolder('/Users/a/dev', '/Users/a')).toBe('~/dev')
@@ -88,7 +99,7 @@ describe('wiring', () => {
   test('only the dock page reaches the pty: every ui:term-* handler checks fromTerm', () => {
     const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
     expect(parts.length).toBeGreaterThan(8)
-    for (const p of parts) expect(p.split('\n').slice(0, 2).join('\n')).toContain('fromTerm(e)')
+    for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
     expect(main).not.toMatch(/bridge:term/)
   })
   test("the dock's CSP adds inline styles only; scripts stay 'self'", () => {
@@ -96,6 +107,6 @@ describe('wiring', () => {
     expect(main).toMatch(/script-src 'self';/)
   })
   test('the strings are in every language', () => {
-    for (const s of Object.values(STRINGS)) for (const k of ['menu.terminal', 'term.newTab', 'term.closeTab', 'term.folder', 'term.unavailable'] as const) expect(s[k]).toBeTruthy()
+    for (const s of Object.values(STRINGS)) for (const k of ['menu.terminal', 'term.newTab', 'term.closeTab', 'term.projectFolder', 'term.noProject', 'term.placeWindow', 'term.empty', 'term.unavailable'] as const) expect(s[k]).toBeTruthy()
   })
 })

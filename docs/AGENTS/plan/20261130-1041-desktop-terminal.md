@@ -18,13 +18,16 @@ team server).
 
 In (PR 1, the terminal for the person):
 
-- A terminal dock at the bottom of the team page's column. Ctrl+` (View menu, every platform) opens and closes it.
-  Tabs, a + button, a close button per tab, a drag edge to change its height, copy and paste, a scrollback limit.
+- A terminal pane, as in Claude Desktop: under the team page, on its right, or popped out to its own window (the
+  pane's place menu). Ctrl+` (View menu, every platform) opens and closes it. Tabs, a + button, a close button per tab,
+  a drag edge for its size, copy and paste, a scrollback limit. Its place, size and open or closed state are kept
+  between app starts (owner, 2026-11-30: "the same as Claude Desktop").
 - Tabs belong to the open AI chat (the team page's `/c/<id>`). The dock shows the tabs of that chat. On a page that is
   not a chat, the dock keeps the tabs of the last chat. A tab records who opened it (person or AI) and whether the
   person typed in it.
-- The working folder of a new tab: the folder the person chose for that chat (a folder button in the dock), else the
-  home folder.
+- The working folder of a new tab, as Claude's session folder: a project is linked to one folder on this computer
+  (chosen once with the pane's folder button, kept, changeable); every chat of the project opens its tabs there. A chat
+  without a project opens in the home folder. In a tab the person can `cd` anywhere.
 - The person's login shell (macOS and Linux: `$SHELL -l`, else the account's shell; Windows: PowerShell).
 - The pty is a small Go helper program (`mycel-term`), one per tab. Closing a tab ends its whole session (every
   process group of the shell). Quitting the app ends every tab. When the app ends in any other way, the helper sees its
@@ -48,7 +51,7 @@ In (PR 2, AI tools): `terminal_read`, `terminal_run`, `terminal_stop` through th
   prompt or hook changes (PS1, PROMPT_COMMAND, precmd, trap, …).
 - Desktop apps that do not have the terminal are never offered the tools (the desktop tells its abilities).
 
-Out: pop-out window, tabs restored after restart, the terminal in the web app or phone, a terminal on the team server.
+Out: tabs restored after restart, dragging the pane itself to a new place (the place menu moves it), the terminal in the web app or phone, a terminal on the team server.
 
 ## Steps
 

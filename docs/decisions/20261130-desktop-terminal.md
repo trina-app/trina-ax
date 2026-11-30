@@ -7,14 +7,21 @@
 
 - **Ask:** a terminal in the desktop app, "the same as Claude Desktop". Option 1: a LOCAL terminal, the person's own
   shell on their own computer, in the desktop app only (not the web app, not the phone, not the team server).
-- **Rule, where:** a dock at the bottom of the team page's column (the in-app browser keeps the right side). Ctrl+`
-  (View menu, also on macOS) opens and closes it. Tabs, +, a close button per tab, a drag edge for its height.
+- **Rule, where (as Claude Desktop):** the terminal pane sits under the team page, on its right (left of the in-app
+  browser), or in a window of its own; the pane's place menu (⧉) moves it. Ctrl+` (View menu, also on macOS) opens and
+  closes it; closing its own window closes the pane. Tabs, +, a close button per tab, a drag edge for its height (under
+  the page) or width (on the right). The place, the sizes, the window's bounds and open or closed are kept in
+  `<user data>/terminal.json` between app starts; a pane that was open opens again, without tabs.
 - **Rule, tabs belong to a chat:** each AI chat (`/c/<id>` in the team page) has its own tabs; the dock shows the tabs
   of the open chat, and keeps the last chat's tabs on a page that is not a chat. Each tab records who opened it (the
   person or the AI) and whether the person typed in it. Switching chats stops nothing (a dev server keeps running).
   Quitting the app ends every process. Tabs are not restored after a restart.
-- **Rule, folder:** a new tab opens in the folder the person chose for that chat (the dock's folder button), else in
-  the person's home folder. A team has no folder on this computer, so the home folder is the safe default.
+- **Rule, folder (as Claude's session folder):** a project is linked to one folder on this computer, chosen once with
+  the pane's folder button in any chat of the project, kept per computer and changeable; every chat of the project
+  opens its new tabs there. A chat without a project opens in the person's home folder (a team has no folder on this
+  computer, so the home folder is the safe default). The app asks the team server for the chat's project
+  (`GET /api/chats/:id`, `GET /api/projects/:id`) with the team page's own session. In a tab the person can `cd`
+  anywhere.
 - **Rule, shell:** macOS and Linux: `$SHELL` (else the account's shell, else `/bin/zsh` or `/bin/bash`) as a login
   shell (`-l`), so startup files, PATH and aliases are as in the person's own terminal. Windows: Windows PowerShell
   (`powershell.exe -NoLogo`). Nothing is typed into a new tab. The shell's environment is the app's, without
@@ -47,10 +54,11 @@
   before anything is typed.
 - **Rule, store builds:** the Mac App Store and Microsoft Store builds have no terminal: a sandboxed app cannot give
   a real login shell.
-- **Left out:** a pop-out window, tabs kept across restarts, the terminal in the web app or phone, a terminal on the
+- **Left out:** tabs kept across restarts, dragging the pane by its bar to another place (the place menu moves it), the terminal in the web app or phone, a terminal on the
   team server.
-- **Open for the product owner:** the folder button (a chosen folder per chat) versus one folder per team; whether a
-  chat that is shared later keeps its tabs readable by the AI (now: the server refuses the tools there).
-- **Tests:** `desktop/e2e/terminal.spec.ts` (open, type, read, new tab, close tab, quit leaves no process),
+- **Open for the product owner:** whether a chat that is shared later keeps its tabs readable by the AI (now: the
+  server refuses the tools there).
+- **Tests:** `desktop/e2e/terminal.spec.ts` (open, type, read, new tab, close tab, quit leaves no process, a project's
+  folder, on the right and reopened after a start, its own window and closing it),
   `tests/unit/e-terminal-*.test.ts`, `go test` of the helper.
 - **Version impact:** minor (a new desktop feature).

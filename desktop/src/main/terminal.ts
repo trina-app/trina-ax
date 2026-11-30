@@ -6,7 +6,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { FrameReader, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermState, type TermTabView } from '../common/terminal'
+import { asTermPlace, FrameReader, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
 
 interface Tab {
@@ -26,11 +26,19 @@ interface Tab {
 }
 
 interface Saved {
-  v: 1
-  /** chatKey → the folder chosen for that chat */
-  folders: Record<string, string>
+  v: 2
+  /** `<team>/<project id>` → the folder linked to that project on this computer */
+  projects: Record<string, string>
+  /** the pane: open or closed, where, its height under the page, its width on the right, its own window's place */
+  open?: boolean
+  place?: TermPlace
   height?: number
+  width?: number
+  bounds?: { x: number; y: number; width: number; height: number }
 }
+
+/** the chat's project, as the team server says (null: none; undefined: not known yet) */
+export type TermProject = { id: string; name: string } | null | undefined
 
 export interface TerminalHostOptions {
   userData: string
@@ -46,13 +54,18 @@ export interface TerminalHostOptions {
 }
 
 const chatKey = (team: string, chat: string) => `${team}/${chat}`
+const projectKey = (team: string, project: string) => `${team}/${project}`
 
 export class TerminalHost {
   open = false
+  place: TermPlace = 'bottom'
   private tabs = new Map<string, Tab>()
   private seq = 0
   private team = ''
   private chat = ''
+  private project: TermProject = null
+  /** the pane was open when the app quit: it opens again (with a new tab; tabs are not kept) once a team page shows */
+  private reopen = false
   /** the tab shown, per chat */
   private active = new Map<string, string>()
   private saved: Saved
@@ -62,6 +75,8 @@ export class TerminalHost {
   constructor(private o: TerminalHostOptions) {
     this.file = join(o.userData, 'terminal.json')
     this.saved = this.read()
+    this.place = asTermPlace(this.saved.place) ?? 'bottom'
+    this.reopen = this.saved.open === true
   }
 
   get available(): boolean {
@@ -71,9 +86,9 @@ export class TerminalHost {
   private read(): Saved {
     try {
       const v = JSON.parse(readFileSync(this.file, 'utf8'))
-      if (v && v.v === 1 && v.folders && typeof v.folders === 'object') return v as Saved
+      if (v && v.v === 2 && v.projects && typeof v.projects === 'object') return v as Saved
     } catch {}
-    return { v: 1, folders: {} }
+    return { v: 2, projects: {} }
   }
   private write() {
     try {
@@ -88,37 +103,76 @@ export class TerminalHost {
   get savedHeight(): number | null {
     return typeof this.saved.height === 'number' ? this.saved.height : null
   }
-  saveHeight(h: number) {
-    this.saved.height = Math.round(h)
+  get savedWidth(): number | null {
+    return typeof this.saved.width === 'number' ? this.saved.width : null
+  }
+  get savedBounds(): Saved['bounds'] | null {
+    const b = this.saved.bounds
+    return b && [b.x, b.y, b.width, b.height].every((n) => typeof n === 'number' && Number.isFinite(n)) ? b : null
+  }
+  saveSize(o: { height?: number; width?: number; bounds?: Saved['bounds'] }) {
+    if (o.height !== undefined) this.saved.height = Math.round(o.height)
+    if (o.width !== undefined) this.saved.width = Math.round(o.width)
+    if (o.bounds) this.saved.bounds = o.bounds
     this.write()
+  }
+
+  /** Move the pane: under the page, on its right, or to a window of its own (remembered). */
+  setPlace(place: TermPlace) {
+    if (this.place === place) return
+    this.place = place
+    this.saved.place = place
+    this.write()
+    this.tell()
   }
 
   private get key(): string {
     return chatKey(this.team, this.chat)
   }
 
-  /** The team page shows this team and chat (null: a page that is not a chat, the last chat's tabs stay). */
-  setContext(team: string | null, chat: string | null) {
+  /** The team page shows this team and chat (null: a page that is not a chat, the last chat's tabs stay). `project`:
+   * the chat's project as the server said (undefined: not known yet; the last answer for this chat stays). */
+  setContext(team: string | null, chat: string | null, project?: TermProject) {
     const t = team ?? ''
     const c = chat ?? (t === this.team ? this.chat : '')
-    if (t === this.team && c === this.chat) return
+    const changed = t !== this.team || c !== this.chat
+    if (!changed && (project === undefined || sameProject(project, this.project))) return
+    if (changed) this.project = undefined
+    if (project !== undefined) this.project = project
     this.team = t
     this.chat = c
+    // the pane was open at the last quit: open again with a tab, now that a team page shows
+    if (this.reopen && t) {
+      this.reopen = false
+      this.open = false
+      this.setOpen(true)
+      return
+    }
     this.tell()
   }
 
-  /** The folder new tabs of the shown chat open in: the chosen one if it is still there, else the home folder. */
-  folder(key = this.key): { path: string; chosen: boolean } {
-    const f = this.saved.folders[key]
+  /** The folder new tabs of the shown chat open in: the folder linked to its project on this computer if it is still
+   * there, else the home folder (a chat without a project too). */
+  folder(): { path: string; chosen: boolean } {
+    const p = this.project
+    const f = p ? this.saved.projects[projectKey(this.team, p.id)] : undefined
     try {
       if (f && statSync(f).isDirectory()) return { path: f, chosen: true }
     } catch {}
     return { path: homedir(), chosen: false }
   }
 
-  setFolder(path: string | null) {
-    if (path) this.saved.folders[this.key] = path
-    else delete this.saved.folders[this.key]
+  /** the shown chat's project (the folder button links a folder to it) */
+  get shownProject(): TermProject {
+    return this.project
+  }
+
+  /** Link a folder to the shown chat's project on this computer (null: unlink, back to the home folder). */
+  setProjectFolder(path: string | null) {
+    const p = this.project
+    if (!p) return
+    if (path) this.saved.projects[projectKey(this.team, p.id)] = path
+    else delete this.saved.projects[projectKey(this.team, p.id)]
     this.write()
     this.tell()
   }
@@ -127,12 +181,14 @@ export class TerminalHost {
     const key = this.key
     const tabs: TermTabView[] = [...this.tabs.values()].filter((t) => t.key === key).map((t) => ({ id: t.id, title: t.title, by: t.by, typed: t.typed, exited: t.exited }))
     const active = this.active.get(key)
-    const f = this.folder(key)
+    const f = this.folder()
     return {
       open: this.open,
+      place: this.place,
       available: this.available,
       chat: this.chat,
       folder: shortFolder(f.path, homedir()),
+      project: this.project?.name ?? null,
       chosen: f.chosen,
       tabs,
       active: active && this.tabs.has(active) ? active : (tabs.at(-1)?.id ?? null),
@@ -147,6 +203,9 @@ export class TerminalHost {
   setOpen(open: boolean) {
     if (this.open === open) return
     this.open = open
+    this.reopen = false
+    this.saved.open = open
+    this.write()
     // the first open of a chat with no tab: a tab for the person, as a terminal window opens with one
     if (open && this.available && !this.state().tabs.length) this.newTab('person')
     else this.tell()
@@ -157,7 +216,7 @@ export class TerminalHost {
     if (!this.available || !this.o.helper) return null
     const id = `t${++this.seq}`
     const key = this.key
-    const cwd = this.folder(key).path
+    const cwd = this.folder().path
     const argv = this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell())
     const tab: Tab = { id, key, title: shellName(argv[0]), by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
     this.tabs.set(id, tab)
@@ -292,4 +351,8 @@ export function findTermHelper(o: { packaged: boolean; distDir: string; store: b
   const os = process.platform === 'win32' ? 'windows' : process.platform
   const file = o.packaged ? join(process.execPath, '..', name) : join(o.distDir, '..', 'native-build', 'term', `${os}-${arch}`, name)
   return existsSync(file) ? file : null
+}
+
+function sameProject(a: TermProject, b: TermProject): boolean {
+  return a === b || (!!a && !!b && a.id === b.id && a.name === b.name)
 }

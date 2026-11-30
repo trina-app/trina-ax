@@ -26,7 +26,7 @@ desktop/
                            direct-connection switching, file chooser (store build)
     security.ts            webPreferences, navigation / frame guards, permissions, WebRTC, RTCPeerConnection removal
     find-bar.ts            the find bar's own view over the searched view (findInPage, found-in-page)
-    terminal.ts            the terminal dock's tabs per AI chat, one mycel-term helper per tab
+    terminal.ts            the terminal pane's tabs per AI chat, one mycel-term helper per tab, project folders
     direct.ts              /api/connect-info, pinned LAN probe, certificate pinning, session cookie mirroring
     pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, password and card-field refusal, cancel
     pane/net-guard.ts      office-network guard on the pane session (prompts, blocks, DNS rebinding stop)
@@ -115,11 +115,12 @@ app never takes Cmd/Ctrl+G (Find Next). The bar closes when its view leaves the 
 
 ## Terminal
 
-View › Terminal (Ctrl+`) opens the terminal dock under the team page (docs/decisions/20261130-desktop-terminal.md): the
-person's login shell (Windows: PowerShell) in the folder chosen for the open AI chat, else the home folder. Each AI chat
-(`/c/<id>`) has its own tabs; switching chats stops nothing; closing a tab or quitting the app ends every process of it.
-The pty is `mycel-term` (`native/term/`, Go, one process per tab), next to the app's program in a packaged build and in
-`native-build/term/<os>-<arch>/` for dev runs (`bun build.ts` builds it when Go is there). Only the dock's own page
-(`terminal.html`, `fromTerm` in main.ts) reaches it. Off in the store builds. `MYCEL_DESKTOP_TEST_SHELL` (unpackaged
-builds only) sets the shell for e2e. Tests: `tests/unit/e-terminal.test.ts`, `e2e/terminal.spec.ts`,
-`cd native/term && go test ./...`.
+View › Terminal (Ctrl+`) opens the terminal pane (docs/decisions/20261130-desktop-terminal.md): under the team page, on
+its right or in its own window (its place menu), with the person's login shell (Windows: PowerShell). Each AI chat
+(`/c/<id>`) has its own tabs; a chat of a project opens them in the folder linked to the project on this computer, else
+the home folder. Switching chats stops nothing; closing a tab or quitting the app ends every process of it. Place,
+sizes and open or closed are kept in `<user data>/terminal.json`; tabs are not. The pty is `mycel-term` (`native/term/`,
+Go, one process per tab), next to the app's program in a packaged build and in `native-build/term/<os>-<arch>/` for dev
+runs (`bun build.ts` builds it when Go is there). Only the pane's own page (`terminal.html`, `fromTerm` in main.ts)
+reaches it. Off in the store builds. `MYCEL_DESKTOP_TEST_SHELL` (unpackaged builds only) sets the shell for e2e. Tests:
+`tests/unit/e-terminal.test.ts`, `e2e/terminal.spec.ts`, `cd native/term && go test ./...`.

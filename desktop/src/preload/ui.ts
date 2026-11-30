@@ -94,6 +94,7 @@ contextBridge.exposeInMainWorld('mycelUi', {
     chooseFolder: () => ipcRenderer.send('ui:term-folder'),
     copy: (text: string) => ipcRenderer.send('ui:term-copy', String(text)),
     clipboard: () => ipcRenderer.invoke('ui:term-clipboard'),
-    drag: (phase: string, value?: number) => ipcRenderer.send('ui:term-drag', String(phase), value === undefined ? undefined : Number(value)),
+    drag: (phase: string, x?: number, y?: number) => ipcRenderer.send('ui:term-drag', String(phase), x === undefined ? undefined : Number(x), y === undefined ? undefined : Number(y)),
+    placeMenu: () => ipcRenderer.send('ui:term-place-menu'),
   },
 })
