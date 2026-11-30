@@ -103,10 +103,13 @@ describe('koParticle after file names and numbers', () => {
 // QA TC-9508: the Korean Home welcome card read "<app>이(가) … 이 컴퓨터에서에서 나만 봐요".
 describe('Korean texts filled with the product name and the place label', () => {
   const PRODUCTS = [PRODUCT.displayName, 'Mycel']
-  test('the product name takes its own particle: 이, 을, 으로', () => {
-    expect(koParticle(PRODUCT.displayName, '이(가)')).toBe('이')
-    expect(koParticle(PRODUCT.displayName, '을(를)')).toBe('을')
-    expect(koParticle(PRODUCT.displayName, '(으)로')).toBe('으로')
+  test('the product name (read 에이엑스) takes 가, 를, 로; Mycel (마이셀) takes 이, 을, 로', () => {
+    expect(koParticle(PRODUCT.displayName, '이(가)')).toBe('가')
+    expect(koParticle(PRODUCT.displayName, '을(를)')).toBe('를')
+    expect(koParticle(PRODUCT.displayName, '(으)로')).toBe('로')
+    expect(koParticle('Mycel', '이(가)')).toBe('이')
+    expect(koParticle('Mycel', '을(를)')).toBe('을')
+    expect(koParticle('Mycel', '(으)로')).toBe('로')
   })
   test('no Korean text keeps a written-out particle or doubles 에서 once the product and place are filled in', () => {
     const bad: string[] = []
@@ -125,6 +128,6 @@ describe('Korean texts filled with the product name and the place label', () => 
   test('the welcome card step reads right', () => {
     const out = translate('ko', 'memberWelcome.filesHint', { app: PRODUCT.displayName, place: translate('ko', 'files.findWork.myPlace') })
     expect(out).not.toMatch(/\(가\)|에서에서/)
-    expect(out).toContain(`${PRODUCT.displayName}이 `)
+    expect(out).toContain(`${PRODUCT.displayName}가 `)
   })
 })

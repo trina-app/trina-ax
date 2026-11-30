@@ -8,7 +8,7 @@
 
 ## Goal
 
-The Korean welcome step "이 컴퓨터에서 업무 파일 가져오기" read "Trina AX이(가) … 내 파일 › 이 컴퓨터에서에서 나만 봐요":
+The Korean welcome step "이 컴퓨터에서 업무 파일 가져오기" read "Trina AX가(가) … 내 파일 › 이 컴퓨터에서에서 나만 봐요":
 the particle after the product name stayed written out (the product name is not in the particle table), and the place
 label "내 파일 › 이 컴퓨터에서" already ends in 에서 and was followed by a second 에서 (also "…에서에 있어요").
 
