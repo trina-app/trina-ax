@@ -2244,7 +2244,7 @@ export const en: Record<MessageKey, string> = {
   "settings.chrome.moreShow": "Show",
   "chromeGuide.title": "Let {ai} use your Chrome",
   "chromeGuide.why": "Then {ai} can work on the sites you're signed in to, in tabs of its own. Your own tabs stay yours.",
-  "chromeGuide.step1": "Add {product} in Chrome",
+  "chromeGuide.step1": "Add {product} to Chrome",
   "chromeGuide.step1Hint": "From the Chrome Web Store. Edge and Brave work too.",
   "chromeGuide.addToChrome": "Add to Chrome",
   "chromeGuide.step2": "Open {host} in that Chrome",

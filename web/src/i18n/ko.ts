@@ -2242,7 +2242,7 @@ export const ko = {
   "settings.chrome.moreNudge": "이 컴퓨터의 다른 프로필 {n}개에서도 {product}를 쓸 수 있어요.",
   "settings.chrome.moreShow": "보기",
   "chromeGuide.title": "{ai}가 내 Chrome을 쓰게 하기",
-  "chromeGuide.why": "그러면 {ai}가 로그인해 둔 사이트에서 일할 수 있어요. {ai}는 따로 연 탭에서만 일하고, 내 탭은 그대로예요.",
+  "chromeGuide.why": "그러면 {ai}가 로그인해 둔 사이트에서 일할 수 있어요. 따로 연 탭에서만 일하고, 내 탭은 그대로예요.",
   "chromeGuide.step1": "Chrome에 {product} 추가하기",
   "chromeGuide.step1Hint": "Chrome 웹 스토어에서 추가해요. Edge, Brave도 돼요.",
   "chromeGuide.addToChrome": "Chrome에 추가",

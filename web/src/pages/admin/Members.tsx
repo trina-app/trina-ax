@@ -39,7 +39,7 @@ import { toast } from '../../store/ui'
 import { LOCALES, useLocale, useT, type MessageKey } from '../../i18n'
 import { isOwner, useMeStrict } from '../../store/session'
 import QrCode from '../../components/QrCode'
-import { Badge, Button, CopyButton, Field, IconButton, Modal, TabPanel, TextAction, confirmDialog, inputCls, noKeyRepeat, useMediaQuery } from '../../components/ui'
+import { Badge, Button, CopyButton, Field, IconButton, Modal, TabPanel, confirmDialog, inputCls, noKeyRepeat, useMediaQuery } from '../../components/ui'
 import { LanguageSelect } from '../../components/LanguageSelect'
 import { PageActions } from '../../components/PageActions'
 import { PhoneFilters } from '../../components/PhoneFilters'
@@ -532,8 +532,10 @@ export default function Members() {
         </Loadable>
         {/* a computer: one quiet line under the list (a phone: the bar's ⋯); a draft in the Everyone room, never sent by itself */}
         {!phone && users.data && (
-          <p className="mt-3 text-sm text-muted" data-testid="members-ask-chrome-line">
-            <TextAction onClick={() => void askTeamForChrome(t, navigate)} data-testid="members-ask-chrome"><Globe size={14} className="me-1.5" aria-hidden />{t('chromeGuide.ask', { product: PRODUCT.displayName })}</TextAction>
+          <p className="mt-3" data-testid="members-ask-chrome-line">
+            <button type="button" className="inline-flex min-h-6 items-center gap-1.5 rounded-md text-label text-muted hover:text-ink hover:underline" onClick={() => void askTeamForChrome(t, navigate)} data-testid="members-ask-chrome">
+              <Globe size={14} aria-hidden />{t('chromeGuide.ask', { product: PRODUCT.displayName })}
+            </button>
           </p>
         )}
       </section>

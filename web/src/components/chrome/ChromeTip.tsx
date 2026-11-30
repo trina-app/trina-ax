@@ -44,9 +44,10 @@ export function ChromeTip({ answer, question, newest, ownChat, confidential }: C
   }
   return (
     <>
-      <div role="note" className="mt-3 flex items-center gap-2 rounded-lg bg-subtle py-1 ps-3 pe-1 text-label text-muted" data-testid="chrome-tip">
-        <Globe size={14} className="shrink-0 text-accent-text" aria-hidden />
-        <span className="min-w-0 flex-1 py-1 text-pretty">{t('chromeGuide.tip', { ai: aiName(t) })}</span>
+      {/* a plain quiet line like the answer's memory note: no box; only "Set up" has colour */}
+      <div role="note" className="mt-2 flex items-center gap-1.5 text-xs leading-5 text-muted" data-testid="chrome-tip">
+        <Globe size={13} className="shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 text-pretty">{t('chromeGuide.tip', { ai: aiName(t) })}</span>
         <TextAction onClick={() => setOpen(true)} data-testid="chrome-tip-open">{t('chromeGuide.setUp')}</TextAction>
         <IconButton tip label={t('common.close')} className="touch-hit shrink-0" onClick={close} data-testid="chrome-tip-close">
           <X size={14} aria-hidden />
