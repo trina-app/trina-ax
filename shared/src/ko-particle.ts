@@ -38,7 +38,7 @@ const NAMES: Record<string, KoEnding> = {
   zoom: C, outlook: C, kakaotalk: C, line: C, telegram: C, whatsapp: C,
   // 인스타그램 페이스북 링크드인 크롬 룸 피그잼 옵시디언 한컴 스윗 노트북LM 워드프레스닷컴
   instagram: C, facebook: C, linkedin: C, chrome: C, loom: C, figjam: C, obsidian: C, hancom: C, swit: C, notebooklm: C,
-  // 트리나 에이엑스 (the product: "Trina AX", last word ax) 마이셀 (mycel, the code name)
+  // 트리나 에이엑스 (the product name, read by its last word ax) 마이셀 (mycel, the code name)
   ax: C, trina: V, mycel: L,
   'wordpress.com': C,
 }

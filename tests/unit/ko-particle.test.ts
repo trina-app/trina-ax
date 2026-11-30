@@ -2,6 +2,7 @@
 // aloud, a Latin service name as Korean speakers say it; an unknown name keeps the written-out form (QA tracking TC-3042).
 import { describe, expect, test } from 'bun:test'
 import { KO_PARTICLE_MARKS, koEnding, koParticle } from '../../shared/src/ko-particle'
+import { PRODUCT } from '../../shared/src/product'
 import { DICTS, translate, type MessageKey } from '../../web/src/i18n'
 import { SERVICE_CATALOG } from '../../shared/src/service-catalog'
 
@@ -99,13 +100,13 @@ describe('koParticle after file names and numbers', () => {
   })
 })
 
-// QA TC-9508: the Korean Home welcome card read "Trina AX이(가) … 이 컴퓨터에서에서 나만 봐요".
+// QA TC-9508: the Korean Home welcome card read "<app>이(가) … 이 컴퓨터에서에서 나만 봐요".
 describe('Korean texts filled with the product name and the place label', () => {
-  const PRODUCTS = ['Trina AX', 'Mycel']
-  test('the product name takes its own particle: Trina AX이, Trina AX을, Trina AX으로', () => {
-    expect(koParticle('Trina AX', '이(가)')).toBe('이')
-    expect(koParticle('Trina AX', '을(를)')).toBe('을')
-    expect(koParticle('Trina AX', '(으)로')).toBe('으로')
+  const PRODUCTS = [PRODUCT.displayName, 'Mycel']
+  test('the product name takes its own particle: 이, 을, 으로', () => {
+    expect(koParticle(PRODUCT.displayName, '이(가)')).toBe('이')
+    expect(koParticle(PRODUCT.displayName, '을(를)')).toBe('을')
+    expect(koParticle(PRODUCT.displayName, '(으)로')).toBe('으로')
   })
   test('no Korean text keeps a written-out particle or doubles 에서 once the product and place are filled in', () => {
     const bad: string[] = []
@@ -122,8 +123,8 @@ describe('Korean texts filled with the product name and the place label', () => 
     expect(bad).toEqual([])
   })
   test('the welcome card step reads right', () => {
-    const out = translate('ko', 'memberWelcome.filesHint', { app: 'Trina AX', place: translate('ko', 'files.findWork.myPlace') })
+    const out = translate('ko', 'memberWelcome.filesHint', { app: PRODUCT.displayName, place: translate('ko', 'files.findWork.myPlace') })
     expect(out).not.toMatch(/\(가\)|에서에서/)
-    expect(out).toContain('Trina AX이 ')
+    expect(out).toContain(`${PRODUCT.displayName}이 `)
   })
 })
