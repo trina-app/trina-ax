@@ -67,8 +67,17 @@ test('open: made once with the project\'s readers, named after it; again (two ca
   expect(pj.room).toEqual({ id: roomId, unread: 0 })
   expect(pj.channel).toBeUndefined()
   expect(pj.canLinkChannel).toBeUndefined()
+  // the number as nora's Chats row shows it (roomCounts, docs/decisions/20261130-qa1130-project-room-count.md): at the
+  // room's default (mentions) a plain message is no number; one that mentions her shows them all (and what came after); at "all" every one
   await mia.client.call('POST', `/api/rooms/${roomId}/messages`, { body: 'hello', clientMessageId: cm() })
-  expect((await nora.client.call('GET', `/api/projects/${launch.id}`)).room).toEqual({ id: roomId, unread: 1 })
+  expect((await nora.client.call('GET', `/api/projects/${launch.id}`)).room).toEqual({ id: roomId, unread: 0 })
+  await mia.client.call('POST', `/api/rooms/${roomId}/messages`, { body: '@NORA look', mentions: [nora.id], clientMessageId: cm() })
+  expect((await nora.client.call('GET', `/api/projects/${launch.id}`)).room).toEqual({ id: roomId, unread: 2 })
+  await mia.client.call('POST', `/api/rooms/${roomId}/messages`, { body: 'more', clientMessageId: cm() })
+  expect((await mia.client.call('GET', `/api/projects/${launch.id}`)).room).toEqual({ id: roomId, unread: 0 })
+  await mia.client.call('PATCH', `/api/rooms/${roomId}`, { notifyLevel: 'all' })
+  await nora.client.call('POST', `/api/rooms/${roomId}/messages`, { body: 'ok', clientMessageId: cm() })
+  expect((await mia.client.call('GET', `/api/projects/${launch.id}`)).room).toEqual({ id: roomId, unread: 1 })
   // again: the same room, nothing new made
   expect((await open(mia.client, launch.id)).body.id).toBe(roomId)
   const made = h.ctx.db.query("SELECT actor_id, target, detail FROM audit_log WHERE action = 'project.room'").all() as { actor_id: string; target: string; detail: string }[]

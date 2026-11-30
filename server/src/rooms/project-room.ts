@@ -21,7 +21,7 @@
 // room (each member keeps where they see it from, one event line), anything else loses the link and stays a plain private
 // channel. Audit rows name the project and the room by its kind only (store.ts roomAuditRef), never the room's id.
 import type { Database } from 'bun:sqlite'
-import type { Locale } from '@mycel/shared/api'
+import { roomCounts, type Locale } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId, nowIso } from '../db'
 import { fail } from '../http/errors'
@@ -32,6 +32,8 @@ import { FileError, httpError } from '../team-files/errors'
 import { sharedUploadPlace } from '../uploads/shared-chat'
 import { isPrivateChannelRow, linkableFolder, projectLinkable, type LinkedProjectRow } from './project-link'
 import { memberRow, roomAuditRef, unreadCount, type RoomRow } from './store'
+import { roomNotifyOut } from './alerts'
+import { getPreferences } from '../notifications/preferences'
 
 // (the two SQL helpers are function declarations: modules that build SQL constants at load, rooms/inbox.ts, may be
 // reached while this module is still loading)
@@ -235,12 +237,18 @@ export function assertRoomUpload(ctx: AppContext, userId: string, roomId: string
 }
 
 /** Project.room for one viewer who reads the project (the caller checked it, and that it is not `member: false`): the
- * room's id and their unread count (0 while the sync has not put them in it yet). Nothing for a project that has no
- * room, one in the trash or outside projects/<name>. */
+ * room's id and its number for them as their Chats row shows it (shared roomCounts with their level for the room, a
+ * project's room at 멘션만 by default: plain messages 0, docs/decisions/20261130-qa1130-project-room-count.md; 0 while the
+ * sync has not put them in it yet). Nothing for a project that has no room, one in the trash or outside
+ * projects/<name>. */
 export function roomForViewer(db: Database, p: Pick<LinkedProjectRow, 'id' | 'folder_path' | 'trashed_with'>, userId: string): { room?: { id: string; unread: number } } {
   if (!projectLinkable(p)) return {}
   const room = roomOfProject(db, p.id)
   if (!room) return {}
   const me = memberRow(db, room.id, userId)
-  return { room: { id: room.id, unread: me ? unreadCount(db, room.id, me).n : 0 } }
+  if (!me) return { room: { id: room.id, unread: 0 } }
+  // a project's room is a group room (rooms/store.ts roomOut: kind 'group' with a link)
+  const u = unreadCount(db, room.id, me)
+  const notify = roomNotifyOut('group', me, getPreferences(db, userId), true)
+  return { room: { id: room.id, unread: roomCounts({ kind: 'group', unreadCount: u.n, muted: !!me.muted, mentioned: u.mentioned, notify }).number } }
 }
