@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 12:54
 - Branch: `fix/shared-connection-cards-repeat`
-- Status: in progress
+- Status: done
 - Where: `server/src/chat/tools.ts` (the waiting card's note to the AI), tests. No rule changes.
 - Version impact: patch (a note to the AI asks for the person's language; tests).
 
@@ -27,7 +27,7 @@ Owner screenshots from a hosted team (0.25.0), a shared project chat, team conne
 2. Find how Run Scraper is classified (read-mark.ts readKind: the service's own readOnlyHint first). Fix a wrong
    classification as a class; anything that would change "a team connection's change in a shared chat asks every
    time" is an owner rule: options with one recommendation, not built.
-3. The English line: the waiting card's note (CARD_LATER_NOTE / CARD_LATER_SAVE_NOTE, English) told the AI to "write
+3. The English line: the waiting card's note (CARD_LATER_NOTE / CARD_LATER_SAVE_NOTE, and ask_user's ASK_USER_LATER_NOTE, English) told the AI to "write
    at most one short line" with no word on the language, right after a long English tool result. Say the line is in
    the language of the user's own messages.
 
@@ -35,5 +35,32 @@ Owner screenshots from a hosted team (0.25.0), a shared project chat, team conne
 
 - `tests/unit/b-shared-connector-warning-later.test.ts` (new): the notice on the production path.
 - `tests/unit/chrome-qa-run3b.test.ts`: the waiting-card notes name the user's language.
-- Area: b-shared-connector-warning, b-shared-chat-connections, b-connector-always-allow, b-safety-cards-wait,
-  b-late-card-answer.
+- Area: b-shared-connector-warning, b-shared-chat-connections, b-connector-tool-always, b-always-allow,
+  b-one-always-allow, b-shared-readonly-tools, b-safety-cards-wait, b-open-questions, b-late-card-answer.
+
+## Result
+
+1. **The notice does not repeat in one place.** On the production path (cards waiting after the answer, the press
+   starting the next turn that runs the call again), with two calls at once, a second member, a desktop window and the
+   web, the key in the address, on dev and on v0.25.0 (the owner's build): the notice came once per person and project,
+   and the next messages and other chats of the project showed only the change card. The binding is stable: the row is
+   bound to the stored address and account (`sharedBind`), the place is `p:<project>` for a project chat. It comes again
+   only by the rule: a new shared project; **each new shared chat outside projects** (`c:<chat>`); after the person
+   wrote a message instead of pressing (the waiting card closes as not done, docs/decisions/20261128-stale-approval-cards.md);
+   after Settings › Allowed for Trina removes it; after the connection moves to another address or account (from a build
+   with #809, a connection whose address holds its key is sealed once at start-up, so each person sees it once more).
+   The new suite locks the production path (none had it: the harness keeps cards inside the call by default).
+2. **Run Scraper is a change by Bright Data's own mark**: its MCP server marks `run_scraper` `readOnlyHint: false`
+   (`destructiveHint: false`, `openWorldHint: true`): it starts a paid collection job at Bright Data. Its read tools
+   (`scrape_batch`, `search_engine`, `get_scraper_results`…) are `readOnlyHint: true` and run with no card. So read-mark.ts
+   honours the annotation; nothing to fix there. The card has no Always because a team connection's change in a shared
+   chat asks every time (docs/decisions/20261122-connector-always-allow.md, kept by 20261123-shared-connector-warning-once.md
+   "Rule, unchanged"). Options (not built, owner rule):
+   - A. Keep it (a team account's paid job asks every time in a shared chat).
+   - B. (recommended) The person's own Always holds for a team connection's change in a shared chat when the call
+     reaches nobody (no recipient argument, no team files, not marked destructive): the card offers "항상 허용" for that
+     tool and "<connector> 전체 항상 허용", as for their own connection. Rule A ("Always allow is final everywhere").
+   - C. An admin marks a team connection's tool "reads only" in its settings; then it runs as a read for everyone.
+3. **The English line was ours and general**: the waiting card's notes (CARD_LATER_NOTE, CARD_LATER_SAVE_NOTE,
+   ASK_USER_LATER_NOTE) are English, come after long English tool results, and asked for "one short line" with no word on
+   the language. They now ask for it in the language of the user's own messages.
