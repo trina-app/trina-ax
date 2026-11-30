@@ -196,7 +196,7 @@ export function updateUser(c: Context<AppEnv>, ctx: AppContext, id: string, b: I
     // a disabled account's own Always allow on team connections goes and does not come back when it is enabled again
     if (changed.status === 'disabled') { ctx.db.query('DELETE FROM integration_user_allow WHERE user_id = ?').run(id); ctx.db.query('DELETE FROM connector_tool_allow WHERE user_id = ?').run(id) }
     // null = follow the team default again
-    if (b.locale !== undefined) { setUserLocale(ctx.db, id, b.locale); changed.locale = b.locale }
+    if (b.locale !== undefined) { setUserLocale(ctx.db, id, b.locale, { actor: auth.user.id, source: id === auth.user.id ? 'self' : 'admin' }); changed.locale = b.locale }
     if (groups) {
       // groups they join or leave that the folder access conversion named for them: they keep that access by name
       // (C1-A; the web asks before saving: POST /api/admin/groups/origin-check)

@@ -53,7 +53,9 @@ test('turned down by one reviewer: the others who review the folder are told onc
     expect(waiting(id)).toBe(0)
   }
   // exactly the quiet event: no text, no link (nothing to show)
-  expect(h.hub.events.find((e) => e.target === ada)!.data).toEqual(SKILLS_CHANGED)
+  expect(h.hub.events.find((e) => e.target === ada && (e.data as { data?: { code?: string } }).data?.code === 'skills_changed')!.data).toEqual(SKILLS_CHANGED)
+  // and their Activity reads again: the suggestion's line is read now (QA TC-9543), never a new line
+  expect(codes(ada)).toContain('notifications.changed')
   expect(SKILLS_CHANGED).toEqual({ type: 'notice', data: { level: 'info', code: 'skills_changed', message: '' } })
   // the suggester: the result notice, once, and not the quiet one on top
   expect(codes(mia).filter((c) => c === 'skill_suggestion_reviewed')).toHaveLength(1)
