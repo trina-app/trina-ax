@@ -322,6 +322,9 @@ export const InboxNotification = z.object({
    * who sent it, while their account is there, and how many skills it held. "민준 님이 스킬 2개를 팀에 올리자고 했어요";
    * the link opens Skills › 검토 at that person. Never a skill's name. Older servers omit it */
   contribution: z.object({ name: z.string().nullable(), n: z.number().int().positive() }).optional(),
+  /** 'skill.suggested' / 'skill.reviewed' for a suggested edit to an existing skill (docs/decisions/20261130-team-skill-
+   * edit-suggestions.md): the line says "an edit". Older servers omit it */
+  skillEdit: z.literal(true).optional(),
   /** 'schedule.failure' only: the run did not start because it needs the person's own key for a template (named) they
    * have not connected, or whose key stopped working; older servers omit it. `signIn`: the template is one each member
    * signs in to with their own account (no key); older servers omit it */
