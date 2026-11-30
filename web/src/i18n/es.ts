@@ -7026,6 +7026,8 @@ export const es: Record<MessageKey, string> = {
   "roomApps.tag": "APP",
   "roomApps.openIn": "Abrir en {app}",
   "roomApps.openLink": "Abrir enlace",
+  "roomApps.card.showMore": "Ver más",
+  "roomApps.card.showLess": "Ver menos",
   "roomApps.priority.high": "Prioridad alta",
   "roomApps.priority.medium": "Prioridad media",
   "roomApps.priority.low": "Prioridad baja",

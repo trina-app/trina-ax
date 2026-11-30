@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 11:05
 - Branch: `fix/app-card-show-all`
-- Status: in progress
+- Status: done
 - Where: server/src/rooms/apps (card, parsers, presets), shared/src/api/room-apps.ts, web/src/components/rooms/AppCard.tsx.
   Why: the card is one component on the web; the desktop and phone apps show the same web app (docs/REPOSITORY-RULES.md)
 - Version impact: patch. A fix: text an app sent and that only the plain text held is now shown on its card; the
@@ -44,7 +44,7 @@ Out: images or formatting in app text; a fold for a person's long message.
 
 ## Decisions
 
-docs/decisions/<date>-app-card-show-all.md: an app's card opens to the whole text it was sent. Changes
+docs/decisions/20261130-app-card-show-all.md: an app's card opens to the whole text it was sent. Changes
 docs/DECISIONS.md "Apps posting in rooms" (3 detail lines, the rest only in the plain text).
 
 ## Risks
@@ -60,4 +60,8 @@ web/test/unit/room-apps.test.ts, web e2e room-apps at 1440 and 390.
 
 ## Result
 
-(at the end)
+Built as planned. `RoomAppCard.more` (shared), `moreOf` in server/src/rooms/apps/card.ts, set in service.ts for new
+cards and replies; Other sends `extra` also for a long line or a cut first line; forms and Shopify pass their own
+`card.more`; the plain text uses `more` when a root card is rewritten for its status. Web: `CardLines` in AppCard.tsx
+(card and reply), Copy / Ask Trina use `more`; `roomApps.card.showMore` / `showLess` in six languages (the thread's
+own words). Tests: tests/unit/b-room-apps-show-all.test.ts (8), web unit, e2e at 1440 and 390. PR: see the branch.

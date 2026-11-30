@@ -7071,6 +7071,8 @@ export const ko = {
   "roomApps.tag": "앱",
   "roomApps.openIn": "{app}에서 열기",
   "roomApps.openLink": "링크 열기",
+  "roomApps.card.showMore": "더 보기",
+  "roomApps.card.showLess": "접기",
   "roomApps.priority.high": "높은 우선순위",
   "roomApps.priority.medium": "보통 우선순위",
   "roomApps.priority.low": "낮은 우선순위",
