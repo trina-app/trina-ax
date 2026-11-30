@@ -20,7 +20,7 @@ import { siteToKeep } from '@mycel/shared/web-site'
 import { coversTeam, teamHosts } from '../chrome/team-hosts'
 import { keepAsk, remoteBrowserOf } from '../connectors/remote-mcp/browser'
 import { teamAllowsAlways } from '../chat/always-allow'
-import { teamAllowsProfileAll } from '../chrome/all-sites'
+import { allProfilesOn, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
 import { mintPanelSession } from '../chrome/panel'
 
 interface WsData {
@@ -47,7 +47,16 @@ export const chromeRoutes: RouteModule = {
       sites: linkSites(ctx.db, l.id), onlyListed: l.only_listed === 1, allSites: l.all_sites === 1 && l.only_listed !== 1, allSitesOffered: teamAllowsProfileAll(ctx.db),
       history: l.history_off !== 1,
     })
-    kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view) }))
+    const allProfiles = (userId: string) => ({ on: allProfilesOn(ctx.db, userId), offered: teamAllowsProfileAll(ctx.db) })
+    kit.handle(API.chromeLinks, ({ auth }) => ({ links: linksOf(ctx.db, auth.user.id).map(view), allProfiles: allProfiles(auth.user.id) }))
+
+    // "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's own choice for
+    // every profile of theirs, now and later; on only while the team allows it (turning it off is always possible)
+    kit.handle(API.chromeSetAllProfiles, ({ auth, body }) => {
+      if (body.on && !teamAllowsProfileAll(ctx.db)) fail('forbidden')
+      if (setAllProfiles(ctx.db, auth.user.id, body.on, 'settings')) audit(ctx.db, { actor: auth.user.id, action: 'ai.always_allow', target: auth.user.id, detail: { kind: 'chrome_all_profiles', on: body.on, via: 'settings' } })
+      return allProfiles(auth.user.id)
+    })
 
     // a profile's name and site rules: only the person's own profile; every change is audited
     kit.handle(API.chromeUpdateLink, ({ c, auth, params, body }) => {

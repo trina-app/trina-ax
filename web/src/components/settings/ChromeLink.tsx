@@ -7,6 +7,9 @@
 // only listed sites. Under it, unless all sites are allowed, the profile's sites as removable chips and "Add site" (the
 // only ones, or the ones the AI uses without asking). It replaced a "Sites (n)" fold, an "Ask for each site" switch and
 // an "Only these sites" switch that said the same thing three ways (QA 11-29).
+// Above the profiles, one switch "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md):
+// every profile, linked now or later, uses all sites; while it is on a profile's choice is all sites or only listed
+// sites (the one way to narrow a profile), and its own choice comes back when the switch goes off.
 // No link:
 // how to connect; with links, one line on connecting another profile. Inside the desktop app, while one is linked: one
 // line that the AI uses these and the app's own browser, picking one per step (no switch: docs/decisions/
@@ -15,7 +18,7 @@
 import { Pencil, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { PRODUCT } from '@mycel/shared'
-import { ChromeLinkLabel, ChromeSite, type ChromeLink } from '@mycel/shared/api'
+import { ChromeLinkLabel, ChromeSite, type ChromeAllProfiles, type ChromeLink } from '@mycel/shared/api'
 import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
 import { linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/api'
 import type { DesktopBrowserProfile } from '@mycel/shared'
@@ -30,7 +33,7 @@ import { SettingRow } from './SettingRow'
 
 export const CHROME_REFRESH_MS = 10_000
 
-export interface ChromeLinkData { links: ChromeLink[] }
+export interface ChromeLinkData { links: ChromeLink[]; allProfiles?: ChromeAllProfiles }
 /** one change to a profile (PATCH /api/chrome/links/:id) */
 export type ChromeLinkPatch = { label?: string; onlyListed?: boolean; allSites?: boolean; addSite?: string; removeSite?: string; history?: boolean }
 
@@ -67,6 +70,8 @@ export interface ChromeLinkViewProps {
   connecting?: string | null
   onConnectProfile?(p: DesktopBrowserProfile): void
   onConnectAll?(ps: DesktopBrowserProfile[]): void
+  /** "Don't ask for sites in any profile" switched */
+  onAllProfiles?(on: boolean): void
 }
 
 const BROWSER_NAMES: Record<DesktopBrowserProfile['browser'], string> = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave' }
@@ -77,10 +82,14 @@ export function linkOfProfile(p: DesktopBrowserProfile, links: ChromeLink[]): Ch
   return sharedLinkOfProfile(p, links)
 }
 
-export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, onConnectProfile, onConnectAll }: ChromeLinkViewProps) {
+export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, onPatch, openIds = [], now = Date.now(), profiles, connecting = null, onConnectProfile, onConnectAll, onAllProfiles }: ChromeLinkViewProps) {
   const t = useT()
   const product = PRODUCT.displayName
   const appLinks = profiles !== undefined
+  // "Don't ask for sites in any profile": shown while the team allows it (or while it is on, to turn it off)
+  const every = data?.allProfiles
+  const everyOn = !!every?.on && every.offered
+  const showEvery = !!every && (every.offered || every.on) && !!data?.links.length
   return (
     <section className="mb-8" data-testid="chrome-link" aria-labelledby="chrome-link-title">
       <h2 id="chrome-link-title" className="mb-1 text-title-sm font-semibold">{t('settings.chrome.title')}</h2>
@@ -98,6 +107,12 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
         )
       ) : (
         <>
+          {showEvery && (
+            <div className="mb-4" data-testid="chrome-all-profiles">
+              <SettingRow inline id="chrome-all-profiles" title={t('settings.chrome.allProfiles')} desc={t(everyOn ? 'settings.chrome.allProfilesOn' : 'settings.chrome.allProfilesOff')}
+                control={<Switch id="chrome-all-profiles" external describedBy="chrome-all-profiles-desc" checked={!!every?.on} disabled={busy === 'all-profiles' || (!every?.offered && !every?.on)} label={t('settings.chrome.allProfiles')} onChange={(v) => onAllProfiles?.(v)} testId="chrome-all-profiles-switch" />} />
+            </div>
+          )}
           {appLinks && <h3 className="mb-2 text-sm font-semibold text-ink" data-testid="chrome-links-title">{t('settings.chrome.connectedTitle')}</h3>}
           <ul className="divide-y divide-line md:rounded-xl md:border md:border-line" data-testid="chrome-links">
             {data.links.map((l) => {
@@ -106,7 +121,7 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
               // only a link the app made knows its profile for sure (review: a name or an account may be another
               // computer's, and the app's Connect would not renew an icon-made link)
               const own = l.appProfile ? profiles?.find((p) => p.key === l.appProfile) : undefined
-              return <LinkRow key={l.id} link={l} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
+              return <LinkRow key={l.id} link={l} every={everyOn} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
                 {...(own && onConnectProfile ? { profile: own, connecting: connecting === profileKey(own) || connecting === 'all', anyConnecting: !!connecting, onReopen: () => onConnectProfile(own) } : {})} />
             })}
           </ul>
@@ -174,14 +189,16 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
 
 /** a profile's site choice: ask for each new site, all sites, only the listed ones */
 export type SiteMode = 'ask' | 'all' | 'listed'
-export const siteModeOf = (l: Pick<ChromeLink, 'onlyListed' | 'allSites' | 'allSitesOffered'>): SiteMode =>
-  l.onlyListed ? 'listed' : l.allSites && l.allSitesOffered !== false ? 'all' : 'ask'
-/** the one change that sets a mode (the server keeps "all" and "listed" apart) */
-export const siteModePatch = (m: SiteMode): ChromeLinkPatch => (m === 'all' ? { allSites: true } : m === 'listed' ? { onlyListed: true } : { allSites: false, onlyListed: false })
+/** `every`: "Don't ask for sites in any profile" is on (and the team allows it): all sites unless limited to the list */
+export const siteModeOf = (l: Pick<ChromeLink, 'onlyListed' | 'allSites' | 'allSitesOffered'>, every = false): SiteMode =>
+  l.onlyListed ? 'listed' : (l.allSites || every) && l.allSitesOffered !== false ? 'all' : 'ask'
+/** the one change that sets a mode (the server keeps "all" and "listed" apart); under `every`, "all" only lifts the
+ * limit, so the profile's own choice is what comes back when the switch goes off */
+export const siteModePatch = (m: SiteMode, every = false): ChromeLinkPatch => (m === 'all' ? (every ? { onlyListed: false } : { allSites: true }) : m === 'listed' ? { onlyListed: true } : { allSites: false, onlyListed: false })
 
 /** One linked profile: its name (renamed in place), its state, Disconnect, its one site choice with the sites under it,
  * and history search. */
-function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen }: { link: ChromeLink; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
+function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen }: { link: ChromeLink; every?: boolean; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
   const t = useT()
   const locale = useLocale()
   const [adding, setAdding] = useState(startOpen)
@@ -191,7 +208,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch, profile
   const saving = busy === l.id || busy === `unlink:${l.id}`
   // the profile's account and browser, each once (not when the name says it already: "Work (ann@x.com)")
   const extras = [l.email && !l.label.includes(l.email) ? l.email : null, l.browser && l.browser !== l.label ? l.browser : null].filter((x): x is string => !!x)
-  const mode = siteModeOf(l)
+  const mode = siteModeOf(l, every)
   // the team does not let people allow all sites in a profile: that choice is not offered (one line says so)
   const allOffered = l.allSitesOffered !== false
   const modeId = `chrome-mode-${l.id}`
@@ -209,7 +226,7 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch, profile
     setSiteError(false)
     if (l.sites.includes(s) || (await onPatch(l, { addSite: s }))) setSite('')
   }
-  const hint = mode === 'all' ? t('settings.chrome.askEachOff') : mode === 'listed' ? t('settings.chrome.onlyListedHint') : t('settings.chrome.askEachOn')
+  const hint = mode === 'all' ? t(every ? 'settings.chrome.allByEvery' : 'settings.chrome.askEachOff') : mode === 'listed' ? t('settings.chrome.onlyListedHint') : t('settings.chrome.askEachOn')
   return (
     <li className="py-3 text-sm md:px-4" data-testid="chrome-link-row">
       <div className="flex items-center gap-3">
@@ -269,8 +286,9 @@ function LinkRow({ link: l, busy, startOpen, now, onDisconnect, onPatch, profile
         below={!allOffered && <p className="mt-1 text-meta text-muted" data-testid="chrome-link-all-off">{t('settings.chrome.allOffByTeam')}</p>}
         control={
           <select id={modeId} aria-describedby={`${modeId}-desc`} className={`${inputCls} md:w-56`} value={mode} disabled={saving}
-            onChange={(e) => void onPatch(l, siteModePatch(e.target.value as SiteMode))} data-testid="chrome-link-mode">
-            <option value="ask">{t('settings.chrome.askEach')}</option>
+            onChange={(e) => void onPatch(l, siteModePatch(e.target.value as SiteMode, every))} data-testid="chrome-link-mode">
+            {/* every profile set not to ask: a profile narrows only to its list */}
+            {!every && <option value="ask">{t('settings.chrome.askEach')}</option>}
             {(allOffered || mode === 'all') && <option value="all">{t('settings.chrome.modeAll')}</option>}
             <option value="listed">{t('settings.chrome.modeListed')}</option>
           </select>
@@ -402,6 +420,17 @@ export function ChromeLinkSettings() {
       setBusy(null)
     }
   }
+  const onAllProfiles = async (on: boolean) => {
+    setBusy('all-profiles')
+    try {
+      const next = await api.call(API.chromeSetAllProfiles, { body: { on } })
+      setData((d) => (d ? { ...d, allProfiles: next } : d))
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(null)
+    }
+  }
   const onConnectProfile = async (p: DesktopBrowserProfile) => {
     setConnecting(profileKey(p))
     try {
@@ -428,6 +457,6 @@ export function ChromeLinkSettings() {
       window.setTimeout(() => void read(), 3000)
     }
   }
-  return <ChromeLinkView data={data} inApp={isDesktop()} host={window.location.host} busy={busy} now={now} onDisconnect={(l) => void onDisconnect(l)} onPatch={onPatch}
+  return <ChromeLinkView data={data} inApp={isDesktop()} host={window.location.host} busy={busy} now={now} onDisconnect={(l) => void onDisconnect(l)} onPatch={onPatch} onAllProfiles={(on) => void onAllProfiles(on)}
     {...(cp ? { profiles, connecting, onConnectProfile: (p: DesktopBrowserProfile) => void onConnectProfile(p), onConnectAll: (ps: DesktopBrowserProfile[]) => void onConnectAll(ps) } : {})} />
 }

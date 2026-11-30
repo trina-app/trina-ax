@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 02:13
 - Branch: `feat/browser-all-profiles`
-- Status: in progress
+- Status: done
 - Where: server/src/chrome/ (all-sites, store, a new person row), server/src/routes/chrome.ts, server/src/chat/tools.ts,
   server/src/tools/url-gate.ts, server/src/connectors/remote-mcp/browser.ts, server/src/chrome/asks.ts, shared/src/api
   (chrome, chats), web (Settings › Browser, the Chrome site card, the MCP ask page), the extension's side panel card.
@@ -41,3 +41,10 @@ Out: merging with the account-wide "Allow all websites".
 5. Tests: unit (server, web), e2e with the real extension (after the choice, a new site in a second profile opens with
    no card).
 6. Decision file, changes file, docs:api.
+
+## Result
+
+Built as planned. Settings › Browser has one switch above the profiles; the site card, the side panel and the MCP ask
+page have "모든 프로필에 적용" as a link under the buttons; the address card has one more choice. The real-extension e2e
+also had stale refs from the outline change (ref_1/ref_2 → the page's real refs) and a Stop wording, fixed in passing.
+Extension 0.8.3 → 0.9.0 (the panel link). Decision: docs/decisions/20261130-browser-all-profiles.md.

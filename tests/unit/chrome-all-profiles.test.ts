@@ -1,0 +1,168 @@
+// "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): one choice for every browser
+// profile of the person, linked now or later. "모든 프로필에 적용" on the site card, the address card and an MCP app's ask
+// page turns it on; Settings › Browser turns it on and off; a profile limited to its list stays limited; banking sites
+// still ask; the team's switches and a confidential chat decide where it holds.
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import crypto from 'node:crypto'
+import { API, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type BrowserCall, type ChromeServerFrame } from '@mycel/shared/api'
+import { startHarness, type Harness } from '../lib/b-harness'
+import { updateTeamSettings } from '../../server/src/admin/settings'
+import { sensitive } from '../../chrome-extension/src/sites'
+import { allProfilesOn, linkAllowsAll } from '../../server/src/chrome/all-sites'
+
+setDefaultTimeout(40_000)
+const cm = () => 'cm-' + crypto.randomUUID()
+const secret = () => crypto.randomBytes(32).toString('base64url')
+const challengeOf = (v: string) => crypto.createHash('sha256').update(v).digest('base64url')
+const EXT = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop'
+
+let h: Harness
+beforeAll(async () => { h = await startHarness({ name: 'chrome-all-profiles', askUserTimeoutMs: 5000, relay: { windowGoneMs: 600, sweepMs: 100 } }) })
+afterAll(async () => { await h.close() })
+
+class Ext {
+  frames: ChromeServerFrame[] = []
+  constructor(readonly ws: WebSocket) { ws.addEventListener('message', (e) => this.frames.push(JSON.parse(String(e.data)))) }
+  send(f: unknown) { this.ws.send(JSON.stringify(f)) }
+  async until<T>(get: () => T | undefined | null | false, ms = 8000): Promise<T> {
+    const end = Date.now() + ms
+    for (;;) { const v = get(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await Bun.sleep(20) }
+  }
+  calls(): BrowserCall[] { return this.frames.filter((f) => f.type === 'browser.call').map((f) => (f as { call: BrowserCall }).call) }
+}
+async function ext(token: string): Promise<Ext> {
+  const ws = new WebSocket(`${h.url.replace('http', 'ws')}${CHROME_WS_PATH}`, { headers: { origin: EXT }, protocols: [CHROME_WS_PROTOCOL] } as unknown as string[])
+  const e = new Ext(ws)
+  await new Promise<void>((res) => { ws.addEventListener('open', () => res()); ws.addEventListener('error', () => res()) })
+  e.send({ type: 'auth', token, version: '0.4.0' })
+  await e.until(() => e.frames.find((f) => f.type === 'hello'))
+  return e
+}
+async function link(user: string, label: string): Promise<{ token: string; linkId: string }> {
+  h.ctx.db.query('DELETE FROM login_attempts').run()
+  const verifier = secret()
+  const { code } = await h.api(user).call(API.chromePair, { body: { challenge: challengeOf(verifier) } })
+  const r = await h.req(null, API.chromeRedeem.path, { method: 'POST', headers: { 'content-type': 'application/json', origin: EXT }, body: JSON.stringify({ code, verifier, label, version: '0.4.0' }) })
+  expect(r.status).toBe(200)
+  return await r.json() as { token: string; linkId: string }
+}
+/** an extension that reads only `sites` (an older one, or a host anySite does not cover): site_needed for the rest.
+ * The address the person typed is allowed by their own message, so every page here sends the tab on to another site
+ * (`to.<host>`, as a sign-in or a share link does): that one is the site the card is about */
+const hostOf = (c: BrowserCall) => { try { const h = new URL(String((c.args as { url?: string }).url)).hostname.replace(/^www\./, ''); return h.startsWith('to.') ? h.slice(3) : h } catch { return '' } }
+const covers = (sites: readonly string[], host: string) => sites.some((s) => host === s || host.endsWith('.' + s))
+function serve(e: Ext, o: { readsAnySite?: boolean } = {}) {
+  const done = new Set<string>()
+  const timer = setInterval(() => {
+    for (const c of e.calls()) {
+      if (done.has(c.callId)) continue
+      done.add(c.callId)
+      const host = hostOf(c)
+      const ok = !host || covers(c.sites ?? [], host) || (o.readsAnySite && c.anySite === true && !sensitive(host))
+      e.send({ type: 'browser.ack', callId: c.callId })
+      e.send({ type: 'browser.result', result: ok ? { callId: c.callId, ok: true, content: [{ type: 'text', text: 'ok' }] } : { callId: c.callId, ok: false, content: [], error: `site_needed: ${host}`, needSite: { host } } })
+    }
+  }, 20)
+  return () => clearInterval(timer)
+}
+const wipe = (user: string) => h.ctx.db.query('DELETE FROM chrome_links WHERE user_id = ?').run(user)
+
+const say = (url: string, profile?: string) => '@fake ' + JSON.stringify({ tool: 'navigate', args: { url, ...(profile ? { profile } : {}) }, sayResult: true })
+const allOff = (user: string) => h.ctx.db.query('DELETE FROM user_chrome_all_profiles WHERE user_id = ?').run(user)
+const put = (user: string, on: boolean) => h.req(user, API.chromeSetAllProfiles.path, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) })
+
+describe('every profile', () => {
+  test('"모든 프로필에 적용" on the site card: kept for the person; a new site in a second profile opens with no card, and a profile linked later too', async () => {
+    wipe('alice'); allOff('alice')
+    const work = await link('alice', 'Work')
+    const home = await link('alice', 'Home')
+    const ew = await ext(work.token), eh = await ext(home.token)
+    const win = await h.ws('alice', { windowId: 'win-web-every1' })
+    await win.next('hello')
+    const s1 = serve(ew, { readsAnySite: true }), s2 = serve(eh, { readsAnySite: true })
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-web-every1', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: say('https://to.drive.google.com/', 'Work'), clientMessageId: cm(), attachmentIds: [] } })
+      const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 15_000)
+      const req = card.data.request as { requestId: string; allSites?: boolean }
+      expect(req.allSites).toBe(true)
+      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all_profiles' } })
+      await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+      expect(allProfilesOn(h.ctx.db, 'alice')).toBe(true)
+      // the profile's own choice is untouched (it comes back if the person turns "every profile" off)
+      expect(h.ctx.db.query('SELECT all_sites FROM chrome_links WHERE id = ?').get(work.linkId)).toEqual({ all_sites: 0 })
+      expect(h.ctx.db.query("SELECT 1 FROM audit_log WHERE action = 'ai.always_allow' AND detail LIKE '%chrome_all_profiles%'").get()).toBeTruthy()
+      const listed = await h.api('alice').call(API.chromeLinks, {})
+      expect(listed.allProfiles).toEqual({ on: true, offered: true })
+
+      // another chat, a new site in the second profile: no card, anySite sent there
+      const chat2 = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const before = win.frames.filter((f) => f.type === 'turn.request').length
+      const r2 = await h.api('alice', { window: 'win-web-every1', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: say('https://to.news.example.org/', 'Home'), clientMessageId: cm(), attachmentIds: [] } })
+      const d2 = await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 20_000)
+      expect(win.frames.filter((f) => f.type === 'turn.request').length).toBe(before)
+      expect(d2.data.message.content).not.toContain('did not allow')
+      const c2 = eh.calls().filter((c) => c.turnId === r2.turnId)
+      expect(c2.length).toBe(1)
+      expect(c2[0]!.anySite).toBe(true)
+    } finally { s1(); s2(); win.close(); ew.ws.close(); eh.ws.close() }
+    // a profile linked after the choice: all sites there too
+    const later = await link('alice', 'Later')
+    const row = h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(later.linkId) as { all_sites: number; only_listed: number; user_id: string }
+    expect(linkAllowsAll(h.ctx.db, row)).toBe(true)
+  })
+
+  test('a profile limited to its list stays limited; a bank still gets the card; Settings turns it off and the profiles ask again', async () => {
+    wipe('alice'); allOff('alice')
+    const listed = await link('alice', 'Listed')
+    const open = await link('alice', 'Open')
+    h.ctx.db.query('UPDATE chrome_links SET only_listed = 1 WHERE id = ?').run(listed.linkId)
+    expect((await (await put('alice', true)).json())).toEqual({ on: true, offered: true })
+    const rowOf = (id: string) => h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(id) as { all_sites: number; only_listed: number; user_id: string }
+    expect(linkAllowsAll(h.ctx.db, rowOf(listed.linkId))).toBe(false)
+    expect(linkAllowsAll(h.ctx.db, rowOf(open.linkId))).toBe(true)
+    const e = await ext(open.token)
+    const win = await h.ws('alice', { windowId: 'win-web-every2' })
+    await win.next('hello')
+    const stop = serve(e, { readsAnySite: true })
+    try {
+      const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+      const r = await h.api('alice', { window: 'win-web-every2', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: say('https://to.kbstar.com/', 'Open'), clientMessageId: cm(), attachmentIds: [] } })
+      const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 15_000)
+      expect((card.data.request as { allSites?: boolean }).allSites).toBeUndefined()
+      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: (card.data.request as { requestId: string }).requestId, decision: 'deny' } })
+      await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
+    } finally { stop(); win.close(); e.ws.close() }
+    expect((await (await put('alice', false)).json())).toEqual({ on: false, offered: true })
+    expect(linkAllowsAll(h.ctx.db, rowOf(open.linkId))).toBe(false)
+    expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ai.always_allow' AND target = 'alice' AND detail LIKE '%chrome_all_profiles%' AND detail LIKE '%settings%'").get()).toEqual({ n: 2 })
+  })
+
+  test('the team does not allow it: Settings cannot turn it on (403), a row kept does not count; off is always possible', async () => {
+    wipe('alice'); allOff('alice')
+    const l = await link('alice', 'Team')
+    expect((await put('alice', true)).status).toBe(200)
+    updateTeamSettings(h.ctx.db, { webAllowAll: false } as never)
+    try {
+      const row = h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(l.linkId) as { all_sites: number; only_listed: number; user_id: string }
+      expect(linkAllowsAll(h.ctx.db, row)).toBe(false)
+      expect((await h.api('alice').call(API.chromeLinks, {})).allProfiles).toEqual({ on: true, offered: false })
+      allOff('alice')
+      expect((await put('alice', true)).status).toBe(403)
+      expect((await put('alice', false)).status).toBe(200)
+    } finally { updateTeamSettings(h.ctx.db, { webAllowAll: true } as never) }
+    // only the person's own: bob's choice is his
+    expect(allProfilesOn(h.ctx.db, 'bob')).toBe(false)
+  })
+
+  test('a confidential chat: the choice does not count there', async () => {
+    wipe('alice'); allOff('alice')
+    const l = await link('alice', 'Conf')
+    await put('alice', true)
+    const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+    h.ctx.db.query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(chat)
+    const row = h.ctx.db.query('SELECT * FROM chrome_links WHERE id = ?').get(l.linkId) as { all_sites: number; only_listed: number; user_id: string }
+    expect(linkAllowsAll(h.ctx.db, row, chat)).toBe(false)
+    expect(linkAllowsAll(h.ctx.db, row)).toBe(true)
+  })
+})

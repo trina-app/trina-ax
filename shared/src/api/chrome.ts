@@ -73,6 +73,11 @@ export const ChromeLink = z.object({
   history: z.boolean().optional(),
 })
 export type ChromeLink = z.infer<typeof ChromeLink>
+/** "Don't ask for sites in any profile" (docs/decisions/20261130-browser-all-profiles.md): the person's choice for every
+ * profile of theirs, linked now or later; a profile limited to its list stays limited. `offered`: the team lets people
+ * turn it on. */
+export const ChromeAllProfiles = z.object({ on: z.boolean(), offered: z.boolean() })
+export type ChromeAllProfiles = z.infer<typeof ChromeAllProfiles>
 /** a person links at most this many browser profiles */
 export const CHROME_LINKS_MAX = 20
 export const ChromeSite = z.string().trim().toLowerCase().min(1).max(253).regex(/^[a-z0-9.-]+$/)
@@ -224,14 +229,15 @@ export const BrowserAskView = z.object({
   kind: z.enum(['site', 'address', 'office']),
   /** Always allow is offered (it keeps this site for that profile) */
   always: z.boolean(),
-  /** "Allow all sites in this profile" is offered (a site ask, while the team allows it) */
+  /** "Allow all sites in this profile" is offered (a site ask, while the team allows it), and "모든 프로필에 적용" with it */
   allSites: z.boolean().optional(),
   site: z.string().nullable(),
   expiresAt: z.string(),
 })
 export type BrowserAskView = z.infer<typeof BrowserAskView>
-/** all: "Allow all sites in this profile" (only on a site ask that offers it: BrowserAskView.allSites) */
-export const BrowserAskDecision = z.enum(['once', 'always', 'all', 'no'])
+/** all: "Allow all sites in this profile"; all_profiles: the same in every profile of the person, now and later (only on a
+ * site ask that offers it: BrowserAskView.allSites) */
+export const BrowserAskDecision = z.enum(['once', 'always', 'all', 'all_profiles', 'no'])
 
 /** Trina in Chrome's side panel (docs/decisions/20261129-chrome-side-panel.md): the panel of a linked profile signs in
  * with its link, no sign-in in the profile. A panel session reaches only the panel's endpoints
@@ -247,7 +253,8 @@ export const ChromePanelSession = z.object({
 export type ChromePanelSession = z.infer<typeof ChromePanelSession>
 
 export const CHROME = {
-  chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink) }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
+  chromeLinks: endpoint({ method: 'GET', path: '/api/chrome/links', auth: 'user', owner: 'B', response: z.object({ links: z.array(ChromeLink), allProfiles: ChromeAllProfiles.optional() }), summary: 'The browser profiles (Chrome, Edge, Brave) this person linked to the team, each with its name, state and site rules. Every turn of theirs may use them (in the desktop app next to its own browser): the AI picks one per step.' }),
+  chromeSetAllProfiles: endpoint({ method: 'PUT', path: '/api/chrome/all-profiles', auth: 'user', owner: 'B', body: z.strictObject({ on: z.boolean() }), response: ChromeAllProfiles, summary: 'Don\'t ask for sites in any profile: every browser profile of this person, linked now or later, lets the AI use any site without asking unless that profile is limited to its own list (banking, payment and crypto sites still ask; the extension\'s hard blocks stay). On: 403 while the team does not allow it (Admin › Team AI settings: Always allow and Allow all websites). Audited.' }),
   chromeUnlink: endpoint({ method: 'DELETE', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', response: empty, status: 204, summary: 'Disconnect one of this person\'s Chromes: its token stops working and its connection closes at once. 404: not theirs.' }),
   chromeUpdateLink: endpoint({ method: 'PATCH', path: '/api/chrome/links/:id', auth: 'user', owner: 'B', body: z.strictObject({ label: ChromeLinkLabel.optional(), onlyListed: z.boolean().optional(), allSites: z.boolean().optional(), addSite: ChromeSite.optional(), removeSite: ChromeSite.optional(), history: z.boolean().optional() }), response: ChromeLink, summary: 'Rename one of this person\'s browser profiles, limit it to its site list, let the AI use all sites there without asking (allSites; 403 while the team does not allow it), add or remove a site the AI may use there without asking, or let the AI search that profile\'s browsing history or not (history; off also drops the extension\'s Chrome permission). 404: not theirs.' }),
   chromePair: endpoint({ method: 'POST', path: '/api/chrome/pair', auth: 'user', owner: 'B', body: z.strictObject({ challenge: ChromeSecret, appProfile: ChromeAppProfile.optional(), profileTag: ChromeProfileTag.optional() }), response: z.object({ code: ChromeSecret, expiresAt: z.string() }), summary: 'The signed-in team page in Chrome (/connect-chrome) makes a one-time code for the extension that opened it (bound to its challenge, 5 minutes); the page puts it only in the fragment of /connect-chrome/done. The desktop app\'s page names the profile it opened (appProfile: its computer, browser and folder); the Connect page in a profile names that profile\'s own tag (profileTag). The link keeps them, and a link of that same profile is renewed instead of a second row. Cookie sessions only; a guest: 403.' }),

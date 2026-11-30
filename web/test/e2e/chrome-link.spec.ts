@@ -60,6 +60,34 @@ test('Settings › Browser: several profiles, each renamed in place, with its ow
   expect(realErrors(errors)).toEqual([])
 })
 
+test('Settings › Browser: "모든 프로필에서 사이트 묻지 않기" covers every profile; one profile still narrows to its list', async ({ page }) => {
+  await reset(page)
+  const errors = watchConsole(page)
+  expect((await page.request.post('/__test/chrome', { data: { username: OWNER.username, links: [{ label: 'Chrome on Mac', online: true }, { label: 'Edge on Mac', sites: ['naver.com'] }] } })).ok()).toBe(true)
+  await signIn(page)
+  await page.goto('/settings/browser')
+  const rows = page.getByTestId('chrome-link-row')
+  await expect(rows).toHaveCount(2)
+  const every = page.getByTestId('chrome-all-profiles-switch')
+  await expect(every).not.toBeChecked()
+  await expect(rows.first().getByTestId('chrome-link-mode')).toHaveValue('ask')
+  await page.getByTestId('chrome-all-profiles').locator('label').filter({ has: every }).click()
+  await expect(every).toBeChecked()
+  // every profile: all sites, and "ask" is not a choice there now
+  for (const i of [0, 1]) {
+    await expect(rows.nth(i).getByTestId('chrome-link-mode')).toHaveValue('all')
+    await expect(rows.nth(i).locator('option[value="ask"]')).toHaveCount(0)
+  }
+  // one profile narrows to its own list
+  await rows.nth(1).getByTestId('chrome-link-mode').selectOption('listed')
+  await expect(rows.nth(1).getByTestId('chrome-link-mode')).toHaveValue('listed')
+  await expect(rows.first().getByTestId('chrome-link-mode')).toHaveValue('all')
+  const saved = await (await page.request.get('/api/chrome/links')).json() as { links: { onlyListed: boolean; allSites?: boolean }[]; allProfiles: { on: boolean } }
+  expect(saved.allProfiles.on).toBe(true)
+  expect(saved.links.map((l) => [l.onlyListed, !!l.allSites])).toEqual([[false, false], [true, false]])
+  expect(realErrors(errors)).toEqual([])
+})
+
 test('/connect-chrome: signed out it signs in first and comes back; Connect goes to the done page with the code after #', async ({ page }) => {
   await reset(page)
   await page.goto(`/connect-chrome?challenge=${CHALLENGE}`)

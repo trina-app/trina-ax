@@ -58,7 +58,7 @@ import type { StoredStep } from './store'
 import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
-import { coveredByAll, teamAllowsProfileAll } from '../chrome/all-sites'
+import { coveredByAll, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
 import { ownListRefusal, pickProfile as pickChromeProfile } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
@@ -2060,7 +2060,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         try {
           const hadSite = profile ? new Set(personSites(rt.db, spec.chatId, spec.userId, person)) : null
           const p = profile
-          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), siteCard: !p.app } } : {}) })
+          const how = await gateUrl(rt.db, spec.chatId, href, person, { turnId: spec.turnId, userId: spec.userId, ...(p ? { profile: { label: p.label, keepsSites: !p.onlyListed, allSites: !!p.allSites, offerAll: mayOfferProfileAll(exec, p), allowAll: () => allowAllInProfile(exec, p, 'address card'), allowAllProfiles: () => allowAllInEveryProfile(exec, 'address card'), siteCard: !p.app } } : {}) })
           // "Always allow this site" pressed on the address card now, for a call in a profile: kept for that profile too
           // (one answer, not a second card for the same site there; a profile limited to its list changes only in Settings)
           if (profile && !profile.onlyListed && hadSite && how === 'confirmed') {
@@ -2269,12 +2269,13 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   // "이 프로필에서 모든 사이트 허용" on the card (not for a banking or payment site, which it would not cover)
   const offerAll = mayOfferProfileAll(exec, profile) && !profile.allSites && coveredByAll(host)
   const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
-  if (d === 'all' && offerAll) {
-    allowAllInProfile(exec, profile, 'site card')
+  if ((d === 'all' || d === 'all_profiles') && offerAll) {
+    if (d === 'all_profiles') allowAllInEveryProfile(exec, 'site card')
+    else allowAllInProfile(exec, profile, 'site card')
     sites.add(host)
     return null
   }
-  if (d !== 'once' && d !== 'always' && d !== 'all') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
+  if (d !== 'once' && d !== 'always' && d !== 'all' && d !== 'all_profiles') return `The user did not allow ${host} in ${where}. Do not try that site there again; tell the user what you could not do.`
   // an Always is kept for this profile and site only (Rule A: it holds in every chat and the person's scheduled runs)
   if (d === 'always' && site) {
     // ...and as the person's own site for the address check, so its next plain address asks no second card (it never
@@ -2308,6 +2309,15 @@ function allowAllInProfile(exec: TurnExec, profile: TurnExec['chromeProfiles'][n
   const { rt, spec } = exec
   if (allowAllInLink(rt.db, spec.userId, profile.linkId)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_sites', profile: profile.linkId, on: true, via: via === 'site card' ? 'card' : 'address_card', turnId: spec.turnId } })
   profile.allSites = true
+}
+
+/** The person picked "모든 프로필에 적용" (docs/decisions/20261130-browser-all-profiles.md): every profile of theirs, now
+ * and later, unless one is limited to its list (Rule A, until Settings › Browser); audited; the rest of this answer uses
+ * it at once in each of them. */
+function allowAllInEveryProfile(exec: TurnExec, via: 'site card' | 'address card') {
+  const { rt, spec } = exec
+  if (setAllProfiles(rt.db, spec.userId, true, via === 'site card' ? 'card' : 'address_card')) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_profiles', on: true, via: via === 'site card' ? 'card' : 'address_card', turnId: spec.turnId } })
+  for (const p of exec.chromeProfiles) if (!p.app && !p.onlyListed) p.allSites = true
 }
 
 /** The run's window title in the person's Chrome: the chat's name (the person's or the AI's title), short. */

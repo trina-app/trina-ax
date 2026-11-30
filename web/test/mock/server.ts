@@ -366,6 +366,8 @@ export class MockServer {
    * turn's browser runs, and the codes the connect page made (POST /__test/chrome seeds links) */
   chromeLinks = new Map<string, import('@mycel/shared/api').ChromeLink[]>()
   chromeCodes: { userId: string; challenge: string; code: string }[] = []
+  /** "Don't ask for sites in any profile" (PUT /api/chrome/all-profiles): the people who turned it on */
+  chromeAllProfiles = new Set<string>()
   /** the questions a person's own MCP apps wait on in their browser profile (/browser-ask/<id>; POST /__test/browser-ask
    * seeds one), and the connections whose browser work was resumed */
   browserAsks = new Map<string, { userId: string; view: import('@mycel/shared/api').BrowserAskView; decision: string | null }>()
@@ -719,6 +721,7 @@ export class MockServer {
     this.notReadyTold = new Set()
     this.chromeLinks = new Map()
     this.chromeCodes = []
+    this.chromeAllProfiles = new Set()
     this.browserAsks = new Map()
     this.browserResumed = []
     this.fileList = mockFileList()
@@ -2159,6 +2162,10 @@ export class MockServer {
         ? { kind: 'dev_env_site', requestId, host: 'api.openweathermap.org', command: 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' }
         : /browsersite/i.test(prompt)
         ? { kind: 'browser_site', requestId, url: 'http://10.0.0.5/intranet/', host: '10.0.0.5', reason: '사내 문서 페이지를 열려고 해요.' }
+        // "chromesite": the Chrome site card of a call in the person's browser profile, with "all sites in this profile"
+        // (and "Apply to all profiles" under it)
+        : /chromesite/i.test(prompt)
+        ? { kind: 'browser_site', requestId, url: 'https://drive.google.com/drive/my-drive', host: 'drive.google.com', chrome: true, profile: 'Work (mina@acme.com)', site: 'google.com', allSites: true }
         // "widenask": the save-where-more-people-can-see card in a shared project chat, its source opened by someone
         // else (server/src/chat/turn.ts askWidening; docs/decisions/20261122-widening-card-wording.md), in the person's language
         : /widenask/i.test(prompt)
@@ -3059,7 +3066,12 @@ export class MockServer {
       return { allowAll: this.webAccess.has(c.user.id) }
     },
     // like server/src/routes/chrome.ts: the person's own links only; pair needs a signed-in member (a guest: 403)
-    chromeLinks: (c) => ({ links: this.chromeLinks.get(c.user.id) ?? [] }),
+    chromeLinks: (c) => ({ links: this.chromeLinks.get(c.user.id) ?? [], allProfiles: { on: this.chromeAllProfiles.has(c.user.id), offered: true } }),
+    chromeSetAllProfiles: (c) => {
+      if (c.body.on) this.chromeAllProfiles.add(c.user.id)
+      else this.chromeAllProfiles.delete(c.user.id)
+      return { on: c.body.on, offered: true }
+    },
     chromeUnlink: (c) => {
       const mine = this.chromeLinks.get(c.user.id) ?? []
       if (!mine.some((l) => l.id === c.params.id)) fail('not_found', 404, 'Not found')
@@ -6674,7 +6686,7 @@ export class MockServer {
         this.browserAsks.set(id, { userId: u.id, decision: null, view: {
           id, client: { name: typeof body.client === 'string' ? body.client : 'Claude Code', connectedAt: now(), connectionId: 'conn-1' },
           profile: typeof body.profile === 'string' ? body.profile : 'Work', host: new URL(url).hostname, url, kind,
-          always: body.always !== false, site: kind === 'site' ? new URL(url).hostname : null, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+          always: body.always !== false, site: kind === 'site' ? new URL(url).hostname : null, ...(body.allSites === true ? { allSites: true } : {}), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
         } })
       }
     } else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')

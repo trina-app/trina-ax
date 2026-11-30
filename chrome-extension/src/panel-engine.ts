@@ -34,7 +34,7 @@ export type PanelCard =
   | { kind: string; requestId: string; turnId: string }
 export type PanelCardAnswer =
   | { kind: 'ask_user'; answer: string | string[] | null }
-  | { kind: 'browser_site'; decision: 'once' | 'always' | 'all' | 'deny' }
+  | { kind: 'browser_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'deny' }
 
 /** What an engine tells the screen, for any of its chats (the screen keeps only the open chat's). */
 export type PanelEvent =
