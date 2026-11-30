@@ -62,6 +62,9 @@ test('open, type, read, tabs per chat, close a tab, quit ends every process', as
     // a chat without a project: the home folder, no folder to link
     await expect(term.getByTestId('term-folder')).toHaveText('~')
     await expect(term.getByTestId('term-folder')).toBeDisabled()
+    // the pane's own words in the app's language (Korean here), never a bare key
+    await expect(term.getByTestId('term-folder')).toHaveAttribute('aria-label', '프로젝트가 없는 채팅이라 새 탭은 홈 폴더에서 열려요')
+    await expect(term.getByTestId('term-new')).toHaveAttribute('aria-label', '새 터미널 탭')
 
     // type a line, read its output; the tab opens in the home folder
     await typeLine(term, `echo "sum=$((6*7))"; echo "dir=$(pwd)"`)

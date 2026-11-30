@@ -2112,6 +2112,7 @@ export class AppWindow {
     this.send(this.shell, 'ui:locale', payload)
     this.send(this.chrome, 'ui:locale', payload)
     this.send(this.hostbar, 'ui:locale', payload)
+    this.send(this.term, 'ui:locale', payload)
     this.findBar.localeChanged(payload)
     this.updateTitle()
   }
