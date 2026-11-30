@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30
 - Branch: `feat/desktop-terminal-ai` (on top of `feat/desktop-terminal`, PR #847)
-- Status: in progress
+- Status: done
 - Where: `desktop/` (E), `shared/` (the tool contract), `server/src/chat/` (B: where the tools are offered). Why: the
   terminal is in the desktop app; the AI's calls come from the team server on the browser tools' channel.
 - Version impact: minor. New AI tools; an older desktop app is never offered them.
@@ -58,4 +58,6 @@ go to the AI without a question (owner decision, as in Claude Desktop), but only
 
 ## Result
 
-Filled in at the end.
+PR 2: https://github.com/trina-app/trina-ax/pull/850 (stacked on #847). Built as planned. Also: the three tools are
+parent-only (`PARENT_ONLY_TOOLS`), and the Chrome extension was bumped to 0.9.2 (`chrome:bump patch`) because it bundles
+the `browser.call` schema; no extension release was made.
