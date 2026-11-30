@@ -90,7 +90,7 @@ import { notificationsOf, notifyEngineStartFailed } from '../notifications/servi
 import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, movedOnNote, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -180,7 +180,7 @@ import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
-import { audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, messageFor, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
+import { audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
 import { forkCopiesOnly, forkOfOwn } from './fork'
 import { LiveAnswer, publishDoneToOthers } from './live-answer'
 import { mapCopyText } from './copy-paths'
@@ -266,6 +266,9 @@ export interface TurnSpec extends QueueTiming {
   /** the person's own waiting call cards this turn's message closed unanswered (ChatRuntime.createTurn; open-questions.ts
    * movedOnNote, docs/decisions/20261128-stale-approval-cards.md): each call's result is a no. In memory only, as above. */
   movedOn?: { tool: string; args: unknown }[]
+  /** a shared chat: other people whose waiting read cards this turn's message closed (ChatRuntime.createTurn;
+   * open-questions.ts closedCardNote, docs/decisions/20261130-shared-chat-waiting-card.md). In memory only, as above. */
+  closedCards?: { name: string }[]
 }
 
 /** Why a shared chat's read card refused: the person's no, no answer, nobody to ask, the answer stopped, or a check
@@ -1594,7 +1597,22 @@ export class TurnExec {
     // a waiting call's card of this person still open here (the person wrote instead of pressing it): the AI points to it
     let waitingQ = ''
     if (!this.restricted) { try { waitingQ = waitingCardsNote(rt.db, spec.chatId, spec.userId, this.id) } catch (e) { rt.log.warn('reading the waiting cards failed', { err: e, turn: this.id }) } }
-    const answered = (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '')
+    // a shared chat: another person's waiting read card this message closed (whose request stopped there), and another
+    // person's card that still waits (only they can answer it; docs/decisions/20261130-shared-chat-waiting-card.md)
+    const nameOf = (id: string) => labelName(rt.store, id)
+    const closedC = this.shared ? closedCardNote(spec.closedCards ?? []) : ''
+    let othersQ = ''
+    if (this.shared && !this.restricted) { try { othersQ = othersCardNote(rt.db, spec.chatId, spec.userId, nameOf) } catch (e) { rt.log.warn('reading the others\' waiting cards failed', { err: e, turn: this.id }) } }
+    // a press after other people wrote here: the chat went on since the card was asked (one line of work, not two)
+    let sinceQ = ''
+    if (this.shared && waited.calls.length) {
+      try {
+        const asked = waited.calls.find((c) => c.asked)?.asked
+        const who = asked ? othersSince(rt.db, asked.assistantId, userMsg.parent_id, spec.userId, nameOf) : []
+        if (who.length) sinceQ = `<since_card>\nThe chat went on after that card was asked: ${JSON.stringify([...new Set(who)].map((person) => ({ person }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} wrote here since (see the conversation). Before you go on with the earlier request, check what was done since: if someone already did it, changed it or took it on another way, do not do it a second time; give what this result adds and say so in one line.\n</since_card>`
+      } catch (e) { rt.log.warn('reading who wrote since the card failed', { err: e, turn: this.id }) }
+    }
+    const answered = (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(userMsg.content, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(userMsg.content)

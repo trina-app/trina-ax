@@ -1182,8 +1182,13 @@ export class ChatRuntime {
     const closedOthers = isSharedRow(chat) && o.user && !o.scheduled ? closedQuestions.filter((q) => !q.answered && q.userId !== o.userId && q.question).map((q) => ({ name: labelName(this.store, q.userId) })) : []
     if (closedOthers.length) spec.closedOthers = closedOthers
     // the person's own waiting cards this message went past: each call is declined for the AI (turn.ts movedOnNote)
-    const movedOn = closedQuestions.flatMap((q) => (q.movedOn ? [q.movedOn] : []))
-    if (movedOn.length) spec.movedOn = movedOn.map((m) => ({ tool: m.tool, args: m.args }))
+    const movedOn = closedQuestions.flatMap((q) => (q.movedOn ? [{ ...q.movedOn, userId: q.userId }] : []))
+    const ownMoved = movedOn.filter((m) => m.userId === o.userId)
+    if (ownMoved.length) spec.movedOn = ownMoved.map((m) => ({ tool: m.tool, args: m.args }))
+    // another person's waiting read cards this message closed in a shared chat (docs/decisions/20261130-shared-chat-
+    // waiting-card.md): whose request stopped there (turn.ts closedCardNote). Who, never what
+    const closedCards = [...new Set(movedOn.filter((m) => m.userId !== o.userId).map((m) => m.userId))].map((id) => ({ name: labelName(this.store, id) }))
+    if (closedCards.length) spec.closedCards = closedCards
     // what the sending window shows at this moment, for looking_at (realtime/looking.ts; never for a scheduled run)
     if (o.windowId && !o.scheduled) this.looking.snapshot(turnId, o.userId, o.windowId)
     // as the person who sent it sees them (a shared chat: chat/shared.ts messageFor)
@@ -1199,7 +1204,7 @@ export class ChatRuntime {
     try {
     for (const q of closedQuestions) this.hub.publish(q.userId, { type: 'turn.request.closed', data: { turnId: q.turnId, requestId: q.requestId, reason: q.answered ? 'answered' : 'turn_ended' } })
     // the step under the asking answer stops waiting and says the person went past it ("답하지 않고 넘어가서 하지 않았어요")
-    for (const m of movedOn) settleWaitingStep(this, o.userId, m.messageId, m.tool, 'moved_on')
+    for (const m of movedOn) settleWaitingStep(this, m.userId, m.messageId, m.tool, 'moved_on')
     if (o.scheduled) this.publishChat(o.userId, chat.id, 'created')
     if (userMessage) this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: userMessage } })
     this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: assistantMessage } })

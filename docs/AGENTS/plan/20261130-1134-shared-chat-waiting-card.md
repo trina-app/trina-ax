@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 11:34
 - Branch: `fix/shared-chat-waiting-card`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (open-questions, runtime, turn). Why: the waiting cards, the turn start and the engine message
   live there (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a teammate's message now closes an earlier answer's web page card; the AI names who can answer
@@ -56,4 +56,6 @@ tests/unit/b-shared-chat-others-cards.test.ts; b-late-card-answer, b-shared-chat
 
 ## Result
 
-(filled in at the end)
+Built as planned. Before the fix (same test, fake engine): the teammate's message left the web page card open and
+the teammate's turn heard nothing about whose card waited. After: tests/unit/b-shared-chat-others-cards.test.ts 4/4;
+the shared-chat, late-card, safety-card and url-gate area (298 tests) green; typecheck and check:prepush OK.
