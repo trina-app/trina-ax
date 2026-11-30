@@ -1,6 +1,7 @@
 // Injected into every page the browser pane opens (plain JS, runs in the page; ported from Saram desktop).
 // Gives elements stable refs ("ref_N") and builds the accessibility-style outline used by read_page / find /
-// get_page_text. Password fields are refused here for form_input and at points for clicks (design tab 5).
+// get_page_text. A password or payment-card field is filled like any other (the AI types what the person gave it,
+// docs/decisions/20261130-browser-like-claude.md); its value never shows in the outline, and a result says only its kind.
 // The outline follows what a person (and a screen reader) is shown, the way Playwright's aria snapshot does
 // (github.com/microsoft/playwright, Apache-2.0; the rules, not its code): no element that is display:none, `hidden`,
 // inside a closed <details> or aria-hidden without a box; an element with visibility:hidden is left out but its
@@ -28,7 +29,7 @@
   };
 
   /**
-   * A field the AI may not fill: "password" (type=password, or autocomplete current-password / new-password) or
+   * A secret field (its value never shows in the outline; a result names its kind, not its value): "password" (type=password, or autocomplete current-password / new-password) or
    * "payment" (autocomplete cc-number / cc-csc / cc-exp*, or a name / id naming a card number, expiry or security
    * code). "" otherwise. Same rules as PW_CHECK in pane.ts (the desktop's isolated-world copy).
    */
@@ -416,9 +417,8 @@
   const setValue = (r, value) => {
     const el = get(r);
     if (!el) return { ok: false, error: `No element ${r} on the page (it may have changed). Call read_page or find again.` };
+    // a password or card field: set like any other; the caller says only its kind, never the value
     const secret = isPw(el);
-    if (secret === "password") return { ok: false, password: "password", error: `${r} is a password field. The AI may not type passwords; ask the user to type it in the browser pane.` };
-    if (secret === "payment") return { ok: false, password: "payment", error: `${r} is a payment card field. The AI may not type card numbers, expiry dates or security codes; ask the user to type it in the browser pane.` };
     const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute("type") ?? "").toLowerCase();
     const fire = () => {
@@ -444,7 +444,7 @@
       const proto = tag === "input" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
       Object.getOwnPropertyDescriptor(proto, "value").set.call(el, String(value));
       fire();
-      return { ok: true, name: nameOf(el, roleOf(el)) };
+      return { ok: true, name: nameOf(el, roleOf(el)), ...(secret ? { secret } : {}) };
     }
     if (el.isContentEditable) {
       el.focus();

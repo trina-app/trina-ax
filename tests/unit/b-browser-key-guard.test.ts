@@ -1,9 +1,10 @@
 // The key guard of the desktop app's browser, end to end (docs/decisions/20261124-browser-key-guard.md): a fake desktop
 // window shows a fake API key page with canary keys of many shapes; the AI reads it every way it can. No canary (nor
 // the middle of one) reaches the model input (the fake engine says each tool result back as it got it), tool_events,
-// the audit log, the server log, any table of the database or any file under the data and team folders. Screenshots
-// and scripts on that page are refused before the window runs them; the AI is told to hand over, in the chat's
-// language. Ordinary pages come through unchanged.
+// the audit log, the server log, any table of the database or any file under the data and team folders. Like Claude
+// (docs/decisions/20261130-browser-like-claude.md) nothing is refused or handed over: screenshots and scripts run, and
+// a screenshot shared into the chat is not saved while the page shows a key. Ordinary pages come through unchanged. A
+// password the person gave in the chat and the AI typed is hidden in the answer and every record.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -56,7 +57,8 @@ function serve(sock: TestSocket) {
       done.add(c.callId)
       seen.push({ tool: c.tool, args: c.args })
       sock.send({ type: 'browser.ack', callId: c.callId })
-      const text = (t: string, image = false) => ({ callId: c.callId, ok: true, content: [{ type: 'text', text: t }, ...(image ? [{ type: 'image', mime: 'image/png', data: PNG }] : [])] })
+      // a screenshot the AI asked to show in the chat comes marked so (the desktop app's save_to_disk)
+      const text = (t: string, image = false) => ({ callId: c.callId, ok: true, content: [{ type: 'text', text: t }, ...(image ? [{ type: 'image', mime: 'image/png', data: PNG, ...(c.args.save_to_disk ? { shareToChat: true } : {}) }] : [])] })
       let r
       if (c.tool === 'read_page') r = text(page === 'key' ? keyPageOutline() : NORMAL_PAGE)
       else if (c.tool === 'get_page_text') r = text(page === 'key' ? `https://console.example.test/settings/keys — API keys\n\n${keyText()}` : 'Orders\nOrder 123e4567-e89b-12d3-a456-426614174000 shipped.')
@@ -117,7 +119,7 @@ function filesHolding(root: string, values: readonly string[]): { hits: string[]
 const leaks = (text: string) => VALUES.filter((v) => text.includes(v) || text.includes(middleOf(v)))
 
 describe('browser key guard (canary)', () => {
-  test('a key page read every way: no canary reaches the model, the records, the log or the disk; screenshots and scripts are refused', async () => {
+  test('a key page read every way: no canary reaches the model, the records, the log or the disk; nothing is refused', async () => {
     page = 'key'
     const w = serve(desk)
     try {
@@ -137,24 +139,23 @@ describe('browser key guard (canary)', () => {
       // what the model got, step by step (the fake engine says each tool result back exactly as it got it)
       expect(leaks(said.content)).toEqual([])
       expect(parts[0]).toContain('[hidden key]')
-      expect(parts[0]).toContain('This page shows a key, token or other secret.')
-      expect(parts[0]).toContain('"Please take it from here. Copy the key and paste it into the connection card."')
+      expect(parts[0]).toContain('keep working on the task')
+      expect(said.content).not.toMatch(/Not run|take it from here|Stop using this page|refused/)
       for (const i of [1, 2, 3, 4]) expect(parts[i]).toContain('[hidden key]')
-      // the screenshot, the zoom, the script and the batch: refused before the window ran them, no picture for the model
-      for (const i of [5, 6, 8]) {
-        expect(JSON.parse(parts[i]!)).toMatchObject({ images: [] })
-        expect(JSON.parse(parts[i]!).text).toContain('Not run: the page shows a key')
-      }
-      expect(parts[7]).toContain('Not run: the page shows a key')
-      expect(w.seen.map((s) => s.tool).filter((t) => t === 'computer' || t === 'javascript_tool' || t === 'browser_batch')).toEqual([])
-      // nothing shared to the chat: no screenshot saved
+      // the screenshot, the zoom and the batch: taken, the picture reaches the model (like Claude)
+      for (const i of [5, 6, 8]) expect(JSON.parse(parts[i]!).images).toEqual([{ mimeType: 'image/png', magic: '89504e470d0a1a0a' }])
+      expect(JSON.parse(parts[5]!).text).toContain('The screenshot was not shown in the chat')
+      // the script ran; what it returned is masked
+      expect(parts[7]).toContain('[hidden key]')
+      expect(w.seen.map((s) => s.tool).filter((t) => t === 'computer' || t === 'javascript_tool' || t === 'browser_batch')).toEqual(['computer', 'computer', 'javascript_tool', 'browser_batch'])
+      // the shared screenshot is not saved into the chat (the page shows a key)
       expect(fs.existsSync(path.join(h.team, 'users/alice/.attachments', said.chatId))).toBe(false)
 
       // the records: tool_events (the audit line), audit_log, every table, the server log, every file
       const events = h.ctx.db.query('SELECT tool, summary FROM tool_events WHERE turn_id = ? ORDER BY id').all(said.turnId) as { tool: string; summary: string }[]
       expect(leaks(JSON.stringify(events))).toEqual([])
-      expect(events.find((e) => e.tool === 'read_page')!.summary).toMatch(/^read_page -> ok \(key screen: \d+ key-like values hidden, pictures left out, handed over\)$/)
-      expect(events.find((e) => e.tool === 'computer')!.summary).toBe('computer -> refused: the page shows a key (handed over)')
+      expect(events.find((e) => e.tool === 'read_page')!.summary).toMatch(/^read_page -> ok \(\d+ key-like values hidden\)$/)
+      expect(events.find((e) => e.tool === 'computer')!.summary).toBe('computer -> ok (a shared screenshot not saved: key on the page)')
       expect(leaks(JSON.stringify(h.ctx.db.query('SELECT * FROM audit_log').all()))).toEqual([])
       expect(leaks(databaseText())).toEqual([])
       expect(leaks(lines.join('\n'))).toEqual([])
@@ -167,35 +168,59 @@ describe('browser key guard (canary)', () => {
     } finally { w.stop(); page = 'normal' }
   })
 
-  test('a batch that opens the key screen and photographs it: the picture never reaches the model', async () => {
+  test('a batch that opens the key screen and photographs it: the picture comes through, nothing read again', async () => {
     page = 'normal'
     const w = serve(desk)
     try {
       const said = await ask({ tool: 'browser_batch', args: { actions: [{ name: 'computer', input: { action: 'left_click', ref: 'ref_4' } }, { name: 'computer', input: { action: 'screenshot' } }] }, inspectImages: true, sayResult: true })
       const got = JSON.parse(said.content)
-      expect(got.images).toEqual([])
-      expect(got.text).toContain('The page showed a key, token or other secret after this call, so its screenshots were left out.')
-      expect(w.seen.map((s) => s.tool)).toEqual(['read_page', 'browser_batch', 'read_page'])
+      expect(got.images).toHaveLength(1)
+      expect(w.seen.map((s) => s.tool)).toEqual(['browser_batch'])
       expect(leaks(said.content + JSON.stringify(h.ctx.db.query("SELECT summary FROM tool_events WHERE tool = 'browser_batch'").all()))).toEqual([])
     } finally { w.stop(); page = 'normal' }
   })
 
-  test('in a Korean chat the AI is given the Korean hand-over sentence', async () => {
-    page = 'key'
-    h.ctx.db.query("UPDATE users SET locale = 'ko' WHERE id = 'alice'").run()
+  test('a password the person gave in the chat: typed into the page, hidden in the answer, the steps and every record', async () => {
+    page = 'normal'
     const w = serve(desk)
+    const PW = 'Blue-Hunter-7731'
+    const CODE = '482913'
     try {
-      const said = await ask({ tool: 'read_page', args: {}, sayResult: true })
-      expect(said.content).toContain('"여기서부터는 직접 해 주세요. 키를 복사해서 연결 카드에 붙여 넣으면 돼요."')
-      expect(leaks(said.content)).toEqual([])
-    } finally {
-      w.stop()
-      page = 'normal'
-      h.ctx.db.query("UPDATE users SET locale = 'en' WHERE id = 'alice'").run()
-    }
+      const chat = await h.api('alice').call(API.createChat, { body: {} })
+      const content = [
+        `Sign in to the shop with my password ${PW} and the 2FA code ${CODE}, then search for blue shoes.`,
+        fake(
+          { tool: 'computer', args: { action: 'left_click', ref: 'ref_2' } },
+          { tool: 'computer', args: { action: 'type', text: PW } },
+          { tool: 'computer', args: { action: 'key', text: 'Enter' } },
+          { tool: 'form_input', args: { ref: 'ref_3', value: CODE } },
+          { tool: 'browser_batch', args: { actions: [{ name: 'computer', input: { action: 'type', text: 'blue shoes' } }, { name: 'computer', input: { action: 'key', text: 'Enter' } }] } },
+          { say: `Signed in with ${PW} and code ${CODE}; searched for blue shoes.` },
+        ),
+      ].join('\n')
+      const r = await h.api('alice', { window: DESK, client: 'desktop' }).call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+      const d = await desk.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 40_000)
+      // the page got exactly what the person gave (nothing refused)
+      expect(w.seen.map((s) => [s.tool, s.args.text ?? s.args.value ?? ''])).toEqual([['computer', ''], ['computer', PW], ['computer', 'Enter'], ['form_input', CODE], ['browser_batch', '']])
+      // the answer: hidden; a search term the person typed is not a secret and stays
+      const answer = d.data.message.content as string
+      expect(answer).not.toContain(PW)
+      expect(answer).not.toContain(CODE)
+      expect(answer).toContain('blue shoes')
+      // the steps, tool_events, the audit log, the server log: never the value
+      const saved = h.ctx.db.query('SELECT content, steps FROM messages WHERE id = ?').get(r.assistantMessage.id) as { content: string; steps: string | null }
+      const events = JSON.stringify(h.ctx.db.query('SELECT * FROM tool_events WHERE turn_id = ?').all(r.turnId))
+      for (const v of [PW, CODE]) {
+        expect(saved.content).not.toContain(v)
+        expect(saved.steps ?? '').not.toContain(v)
+        expect(events).not.toContain(v)
+        expect(JSON.stringify(h.ctx.db.query('SELECT * FROM audit_log').all())).not.toContain(v)
+        expect(lines.join('\n')).not.toContain(v)
+      }
+    } finally { w.stop() }
   })
 
-  test('an ordinary page comes through unchanged, and its screenshot is taken (checked first)', async () => {
+  test('an ordinary page comes through unchanged, and its screenshot is taken without a read first', async () => {
     page = 'normal'
     const w = serve(desk)
     try {
@@ -203,15 +228,17 @@ describe('browser key guard (canary)', () => {
       const [read, shot] = said.content.split('\n=====\n')
       expect(read).toBe(NORMAL_PAGE)
       expect(JSON.parse(shot!).images).toEqual([{ mimeType: 'image/png', magic: '89504e470d0a1a0a' }])
-      expect(w.seen.map((s) => s.tool)).toEqual(['read_page', 'read_page', 'computer'])
+      expect(w.seen.map((s) => s.tool)).toEqual(['read_page', 'computer'])
       const events = h.ctx.db.query("SELECT summary FROM tool_events WHERE turn_id = ? AND tool IN ('read_page', 'computer') ORDER BY id").all(said.turnId) as { summary: string }[]
       expect(events.map((e) => e.summary)).toEqual(['read_page -> ok', 'computer -> ok'])
     } finally { w.stop() }
   })
 
-  test('the desktop rules tell the AI to stop at the key screen and leave the key to the person', async () => {
+  test('the desktop rules: work like Claude, sign in with what the person gives, no refusal of our own', async () => {
     const said = await ask({ echo: 'system' })
-    expect(said.content).toContain('- Connecting a service: you may open its sign-up or API key page and guide the steps, but stop at the screen that shows the key')
-    expect(said.content).toContain('never read, copy, type or say a key')
+    expect(said.content).toContain('Work on the web like Claude does: do what the user asks, signing in included.')
+    expect(said.content).toContain('A key, token or secret that a page shows reaches you as [hidden key]')
+    expect(said.content).not.toContain('Never type passwords')
+    expect(said.content).not.toContain('stop at the screen that shows the key')
   })
 })

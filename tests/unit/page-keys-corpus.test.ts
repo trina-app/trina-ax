@@ -63,12 +63,12 @@ describe('public pages pass unchanged', () => {
     })
   }
 
-  test('a screenshot of each is taken (checked first, not refused, the picture kept)', async () => {
+  test('a screenshot of each is taken (the picture kept)', async () => {
     for (const p of PUBLIC) {
       const w = windowOf(p.outline)
       const g = await guardedBrowserCall('computer', { action: 'screenshot' }, w.call, 'en')
-      expect({ p: p.name, refused: g.refused, images: g.refused ? 0 : g.result.content.filter((c) => c.type === 'image').length }).toEqual({ p: p.name, refused: false, images: 1 })
-      expect(w.calls).toEqual(['read_page', 'computer'])
+      expect({ p: p.name, images: g.result.content.filter((c) => c.type === 'image').length }).toEqual({ p: p.name, images: 1 })
+      expect(w.calls).toEqual(['computer'])
     }
   })
 })
@@ -94,11 +94,11 @@ describe('key pages are caught, and no value comes through', () => {
           expect({ page: p.name, read, name, leaked }).toEqual({ page: p.name, read, name, leaked: false })
         }
       }
-      // the screenshot is refused before the window takes it
+      // a screenshot runs like Claude's (nothing refused); one shared into the chat is not saved there
       const w = windowOf(p.outline)
       const g = await guardedBrowserCall('computer', { action: 'screenshot' }, w.call, 'en')
-      expect(g.refused).toBe(true)
-      expect(w.calls).toEqual(['read_page'])
+      expect(g.result.content.filter((c) => c.type === 'image')).toHaveLength(1)
+      expect(w.calls).toEqual(['computer'])
     })
   }
 })

@@ -1,7 +1,8 @@
 // The browser tools in the person's Chrome: a port of the desktop pane's tools (desktop/src/main/pane/pane.ts exec,
 // computer, screenshot, upload, resize) onto chrome.debugger. Same inputs (shared/src/browser-tools.ts), same page
-// script (desktop/src/main/pane/page-script.js, here in an isolated world the page cannot see or change), same refusals
-// of password and payment-card fields. What differs: tabs are the AI's tab group (tabs.ts), sites are checked
+// script (desktop/src/main/pane/page-script.js, here in an isolated world the page cannot see or change). Password and
+// payment-card fields are typed into like any other (the AI enters what the person gave it, like Claude:
+// docs/decisions/20261130-browser-like-claude.md); a result names such a field's kind and length, never its value. What differs: tabs are the AI's tab group (tabs.ts), sites are checked
 // against what the person allowed for the call (sites.ts) and a site nobody allowed comes back as needSite.
 import { BROWSER_TOOLS, parseBrowserToolInput, type BrowserToolInput, type ParsedBrowserCall } from '../../shared/src/browser-tools'
 import { MOD_BITS, parseKeyCombo, redactUrl, ToolError } from '../../desktop/src/common/input'
@@ -54,13 +55,10 @@ const PRESETS: Record<string, { width: number; height: number; mobile: boolean }
 }
 const WORLD_NAME = 'ai-browser'
 const CHOOSER_WAIT_MS = 3000
-/** keys allowed while a password field has focus (they type nothing) */
-const SAFE_KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'])
-const PASSWORD_REFUSED = 'That is a password field. The AI may not type or click into password fields; ask the user to type it in their browser, then continue.'
-const PAYMENT_REFUSED = 'That is a payment card field (card number, expiry or security code). The AI may not type or click into it; ask the user to type it in their browser, then continue.'
 const OTHER_FRAME = 'Nothing was attached: that spot is inside a frame of another site embedded in the page (or a plug-in). Files are only attached to the page itself; ask the user to attach them there.'
 
-/** password / payment-card fields (same rules as isPw in page-script.js and the desktop's PW_CHECK) */
+/** password / payment-card fields (same rules as isPw in page-script.js and the desktop's PW_CHECK): a result about one
+ * says its kind and length, never the value */
 const PW_CHECK = `(() => {
   const isPw = (el) => {
     if (!el || el.tagName !== 'INPUT') return '';
@@ -72,26 +70,8 @@ const PW_CHECK = `(() => {
     return '';
   };
   const deep = (el) => { while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el; };
-  // followed into same-origin frames (the outline gives refs inside them): a password field there is one too
-  const at = (x, y) => {
-    let doc = document, el = null;
-    for (let d = 0; d < 8; d++) {
-      el = doc.elementFromPoint(x, y);
-      while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; }
-      if (!el || (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME')) return el;
-      let inner = null;
-      try { inner = el.contentDocument; } catch (e) { inner = null; }
-      if (!inner) return el;
-      const r = el.getBoundingClientRect(), cs = el.ownerDocument.defaultView.getComputedStyle(el);
-      x -= r.left + parseFloat(cs.borderLeftWidth || '0') + parseFloat(cs.paddingLeft || '0');
-      y -= r.top + parseFloat(cs.borderTopWidth || '0') + parseFloat(cs.paddingTop || '0');
-      doc = inner;
-    }
-    return el;
-  };
   return {
     focused: () => { const el = deep(document.activeElement); return { pw: isPw(el), inFrame: !!el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME') }; },
-    point: (x, y) => { const el = at(x, y); const label = el && el.closest ? el.closest('label') : null; return isPw(el) || (label ? isPw(label.control) : ''); },
   };
 })()`
 /** What a point lands on, followed into same-origin frames (the desktop's POINT_OWNER): ok, frame, embed, none, moved. */
@@ -156,6 +136,8 @@ const PAGE_SETUP = `window.__name = window.__name || ((f) => f);\n${typeof __PAG
 
 type SecretField = 'password' | 'payment'
 const asSecret = (v: unknown): SecretField | '' => (v === 'payment' ? 'payment' : v ? 'password' : '')
+/** what a result says it put into a secret field: its kind and length only */
+const secretTyped = (kind: SecretField, n: number) => `${n} character${n === 1 ? '' : 's'} into a ${kind === 'payment' ? 'payment card' : 'password'} field (not shown)`
 const ok = (text: string, images: PaneContent[] = []): ToolOut => ({ content: [{ type: 'text', text }, ...images], isError: false })
 const err = (text: string): ToolOut => ({ content: [{ type: 'text', text }], isError: true })
 export const sleep = (ms: number, signal?: AbortSignal) =>
@@ -565,10 +547,6 @@ async function passwordFocused(st: TabState): Promise<SecretField | ''> {
 }
 interface FrameNode { frame: { id: string; url: string; securityOrigin?: string }; childFrames?: FrameNode[] }
 
-function refusePassword(kind: SecretField = 'password'): never {
-  throw new ToolError(kind === 'payment' ? PAYMENT_REFUSED : PASSWORD_REFUSED)
-}
-
 async function viewport(st: TabState): Promise<{ width: number; height: number; dpr: number }> {
   const v = (await inWorld(st, '[innerWidth, innerHeight, devicePixelRatio]').catch(() => null))?.value
   const sane = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 16_384
@@ -601,11 +579,10 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
     }
     case 'form_input': {
       const { ref, value } = call.input
-      const secret = asSecret(await page(st, `passwordRef(${JSON.stringify(ref)})`))
-      if (secret) refusePassword(secret)
       const r = await page(st, `setValue(${JSON.stringify(ref)}, ${JSON.stringify(value)})`)
       if (!r?.ok) throw new ToolError(String(r?.error ?? `Could not set ${ref}.`).replace('in the browser pane', 'in their browser'))
-      return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} to ${JSON.stringify(value)}`)
+      const secret = asSecret(r.secret)
+      return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} ${secret ? `: ${secretTyped(secret, String(value).length)}` : `to ${JSON.stringify(value)}`}`)
     }
     case 'javascript_tool': {
       // from now on this document's requests to sites the person has not allowed fail (guard.ts)
@@ -744,8 +721,6 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
     case 'double_click':
     case 'triple_click': {
       const p = await point(st, input)
-      const secret = asSecret((await inWorld(st, `__aiCheck.point(${Number(p.x)}, ${Number(p.y)})`).catch(() => null))?.value)
-      if (secret) refusePassword(secret)
       const count = action === 'double_click' ? 2 : action === 'triple_click' ? 3 : 1
       await click(st, p, action === 'right_click' ? 'right' : 'left', count, modifiers)
       return ok(`${action.replace('_', ' ')} at (${Math.round(p.x)}, ${Math.round(p.y)})${p.name ? ` on "${p.name}"` : ''}`)
@@ -758,9 +733,8 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
     case 'type': {
       if (typeof input.text !== 'string') throw new ToolError('type needs text.')
       const secret = await passwordFocused(st)
-      if (secret) refusePassword(secret)
       await typeText(wire(st), (ms) => sleep(ms, ctx.abort.signal), Math.random, input.text)
-      return ok(`Typed ${JSON.stringify(input.text)}`)
+      return ok(secret ? `Typed ${secretTyped(secret, input.text.length)}` : `Typed ${JSON.stringify(input.text)}`)
     }
     case 'key': {
       const text = input.text?.trim()
@@ -768,11 +742,7 @@ async function computer(ctx: CallCtx, st: TabState, input: BrowserToolInput['com
       const keys = text.split(/\s+/)
       if (keys.some((k) => /^(cmd|ctrl|meta|control)\+(=|-|0|\+)$/i.test(k))) throw new ToolError('Page zoom shortcuts are not supported; use the zoom action instead.')
       if (keys.length * (input.repeat ?? 1) > MAX_KEY_PRESSES) throw new ToolError(`At most ${MAX_KEY_PRESSES} key presses per call (keys × repeat); use type for text.`)
-      const parsed = keys.map((k) => parseKeyCombo(k)) // throws on unknown keys before anything is pressed
-      if (parsed.some((p) => !SAFE_KEYS.has(p.def.key) || p.command)) {
-        const secret = await passwordFocused(st)
-        if (secret) refusePassword(secret)
-      }
+      for (const k of keys) parseKeyCombo(k) // throws on unknown keys before anything is pressed
       const repeat = input.repeat ?? 1
       for (let i = 0; i < repeat; i++) {
         for (const k of keys) {
@@ -950,8 +920,6 @@ async function uploadBy(way: UploadHow, ctx: CallCtx, st: TabState, input: Brows
     return put(r.objectId)
   }
   const p = input.ref ? await point(st, { action: 'left_click', ref: input.ref }) : { x: input.coordinate![0], y: input.coordinate![1] }
-  const secret = asSecret((await inWorld(st, `__aiCheck.point(${Number(p.x)}, ${Number(p.y)})`).catch(() => null))?.value)
-  if (secret) refusePassword(secret)
   // a click or a drop goes to whatever frame is under the point: never one of another origin
   const owner = (await inWorld(st, `${POINT_OWNER}(${Number(p.x)}, ${Number(p.y)}, 'set')`).catch(() => null))?.value ?? 'frame'
   if (owner !== 'ok' && owner !== 'none') throw new ToolError(OTHER_FRAME)

@@ -58,8 +58,11 @@ history, after you allow it once. Bank, payment and account pages are left out.
 Deny. Always allow holds for that profile, for Trina and every connected app alike. Or turn on
 "Allow all sites in this profile" and never be asked there again.
 
-**Safe for a team.** It never types passwords or card numbers (it asks you), never reads cookies or saved site data, and
-never opens sign-in or account-security pages. Banking and payment sites need your explicit OK. Connections and
+**Signs in like Claude.** Give it a password, a 2FA code or an API key in the chat and it types it where you asked,
+on sign-in and settings pages too; what you gave shows as `[hidden key]` in the answer, the steps and the logs.
+
+**Safe for a team.** It never reads cookies or saved site data, and never opens your team's own pages. Banking and
+payment sites need your explicit OK. Connections and
 "always allow" choices are recorded in the team's audit log, and a Stop button ends any task.
 
 ## How it compares
@@ -205,7 +208,7 @@ More: [Trina AX MCP › Your browser profiles](../docs/site/agents/mcp-connector
 - The extension talks only to your own team's Trina address. It sends nothing to us or to anyone else.
 - What the AI needs for your request (a page's text, a screenshot) goes from your team's server to the AI provider your
   team chose, only to answer you.
-- It never reads cookies or saved site data, and never types passwords or card numbers.
+- It never reads cookies or saved site data; it types a password or key only when you give it one, where you asked.
 - Browser history is used only after you allow it, and you can switch it off in Settings › Browser.
 
 Full policy: [trina.app/privacy](https://trina.app/privacy) (section "Trina AX in Chrome").
