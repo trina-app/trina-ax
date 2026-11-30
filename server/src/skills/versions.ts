@@ -387,6 +387,7 @@ export function fileDiffs(beforeText: Map<string, string | null>, afterText: Map
 export function setVersionNote(ctx: AppContext, userId: string, rel: string, n: number, note: string, locale: Locale): SkillVersion {
   const p = person(ctx, userId)
   const s = readableSkill(ctx, p, rel)
+  ensureVersion(ctx, s)
   if (!canChange(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
   const r = rowOf(ctx.db, s.path, n)
   if (!r) return fail('not_found')
@@ -401,6 +402,7 @@ export function setVersionNote(ctx: AppContext, userId: string, rel: string, n: 
 export function restoreVersion(ctx: AppContext, userId: string, rel: string, n: number, locale: Locale): SkillVersion {
   const p = person(ctx, userId)
   const s = readableSkill(ctx, p, rel)
+  ensureVersion(ctx, s)
   if (!canChange(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
   const r = rowOf(ctx.db, s.path, n)
   if (!r) return fail('not_found')
