@@ -40,6 +40,7 @@ const FIELDS: Record<string, string> = {
   'components/onboarding/TeamLinkPanel.tsx': "a team link's welcome note",
   'components/ProblemReportSheet.tsx': "a problem report's details (no Enter handler)",
   'components/ProjectForm.tsx': "a project's description and instructions",
+  'components/ShareInSheet.tsx': "the message with a share from the phone's share sheet (no Enter handler; Send sends)",
   'components/rooms/apps/AppsDialog.tsx': "a room app's code to copy (read only)",
   'components/settings/MemoryForm.tsx': 'a memory note',
   'components/settings/ScheduleEditDialog.tsx': "a schedule's request",
