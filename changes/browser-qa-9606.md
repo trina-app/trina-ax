@@ -1,5 +1,0 @@
-- Settings › Browser no longer says sign-in and password pages are blocked: only your team's own pages and this computer are off limits in your Chrome, and banking and payment sites still ask.
-- A banking, payment or crypto address you type in a chat now shows the site card in your Chrome before the AI opens it, as a link to it does. Other addresses you type open without asking, as before.
-- After you disconnect a browser profile, the AI tells you to connect it again from the Trina AX icon in that profile or in Settings › Browser, instead of saying it reconnects by itself. It no longer guesses about accounts or plans it has not looked at.
-- The side panel and the extension's popup now follow your account language, also when you change it while connected. The panel never attaches your team's own page to a message.
-- A step the AI tried again no longer shows "Didn't work" when the next try worked. A browser step whose Chrome does not respond says "waking up Chrome…" after 10 seconds and stops after a minute with a clear message, instead of spinning for minutes.
