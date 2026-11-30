@@ -9,3 +9,5 @@
   could come in English in a Korean chat ("I still need your OK on the card…").
 - Changing the key inside a connection's address (for example `?token=…`) now saves the new key. Before, the address
   looked unchanged and the old key was kept.
+- A connection address with several keys keeps every key when you change only one of them (the others stay as ••••).
+  An address with a •••• that has no saved key behind it is refused with a note to paste the whole address.

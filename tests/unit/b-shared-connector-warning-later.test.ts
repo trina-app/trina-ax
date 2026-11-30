@@ -13,7 +13,8 @@ import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
 import { FakeServices } from '../lib/fake-services'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
-import { WARNED_PREFIX } from '../../server/src/integrations/connections/tool-allow'
+import { ALL_TOOLS, listToolAllows, sharedBind, toolAllowed, WARNED_PREFIX } from '../../server/src/integrations/connections/tool-allow'
+import { getRow } from '../../server/src/integrations/connections/store'
 
 setDefaultTimeout(120_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -146,6 +147,20 @@ describe('the notice and a key in the address', () => {
     for (const b of binds()) { expect(b).not.toContain(KEY_A); expect(b).toMatch(/#k[0-9a-f]{16}$/) }
     const chat = await h.api('alice').call(API.createChat, { body: { projectId } })
     expect(notices(await run('alice', chat.id, one(20)))).toEqual([])
+    // rows kept before the key's hash was in the binding (`<address>#<account>`): they are for this same key, so they
+    // count and take the new binding, never wiped on the upgrade (re-review of #855)
+    const now = binds()[0]!
+    const old = now.replace(/#k[0-9a-f]{16}$/, '')
+    h.ctx.db.query("UPDATE connector_tool_allow SET url = ? WHERE user_id = 'alice'").run(old)
+    h.ctx.db.query("INSERT INTO connector_tool_allow (user_id, integration_id, tool, url, created_at) VALUES ('alice', ?, ?, ?, ?)").run(teamId, ALL_TOOLS, old, new Date().toISOString())
+    expect(notices(await run('alice', chat.id, one(24)))).toEqual([])
+    expect(toolAllowed(h.ctx.db, getRow(h.ctx.db, teamId)!, 'alice', 'run_scraper')).toBe(true)
+    expect(binds().sort()).toEqual([now, now])
+    // Settings lists and upgrades them the same way
+    h.ctx.db.query("UPDATE connector_tool_allow SET url = ? WHERE user_id = 'alice'").run(old)
+    expect(listToolAllows(h.ctx.db, 'alice').length).toBe(2)
+    expect(binds().sort()).toEqual([now, now])
+    h.ctx.db.query("DELETE FROM connector_tool_allow WHERE user_id = 'alice' AND tool = ?").run(ALL_TOOLS)
     // saved again as shown (the marks): the same key, no notice
     const shown = (await h.api('carol').call(API.listTeamIntegrations)).items.find((x: { id: string }) => x.id === teamId) as { url: string }
     await h.api('carol').call(API.updateIntegration, { params: { id: teamId }, body: { url: decodeURIComponent(shown.url) } as never })
@@ -157,5 +172,28 @@ describe('the notice and a key in the address', () => {
     expect(row().url).not.toContain(KEY_B)
     expect(notices(await run('alice', chat.id, one(22)))).toEqual([WARN_EN])
     expect(notices(await run('alice', chat.id, one(23)))).toEqual([])
+  })
+})
+
+// re-review of #855: a connection saved with its key in the address before #809 is sealed once at start; the people's
+// choices bound to the address as it was follow it (the owner's Bright Data `?token=`: the notice must not come back)
+describe('sealing a saved key keeps the choices bound to it', () => {
+  test('rows bound to the unsealed address take the sealed binding', async () => {
+    const row = getRow(h.ctx.db, teamId)!
+    const svc = integrationsOf(h.ctx)
+    const raw = svc.realUrl(row)
+    expect(raw).toContain('token=')
+    // the connection as an older build kept it, and alice's rows bound to it
+    h.ctx.db.query('UPDATE integrations SET url = ?, url_secret_enc = NULL WHERE id = ?').run(raw, teamId)
+    const oldBind = sharedBind({ url: raw, account: row.account })
+    h.ctx.db.query("UPDATE connector_tool_allow SET url = ? WHERE user_id = 'alice' AND integration_id = ?").run(oldBind, teamId)
+    expect(svc.sealSavedAddressKeys()).toBe(1)
+    const sealed = getRow(h.ctx.db, teamId)!
+    expect(sealed.url).not.toContain('token=' + raw.split('token=')[1])
+    const binds = (h.ctx.db.query("SELECT url FROM connector_tool_allow WHERE user_id = 'alice' AND integration_id = ?").all(teamId) as { url: string }[]).map((r) => r.url)
+    expect(binds.length).toBeGreaterThan(0)
+    for (const b of binds) expect(b).toBe(sharedBind(sealed))
+    const chat = await h.api('alice').call(API.createChat, { body: { projectId } })
+    expect(notices(await run('alice', chat.id, one(30)))).toEqual([])
   })
 })

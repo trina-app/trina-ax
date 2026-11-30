@@ -289,7 +289,7 @@ const decodedPart = (part: string, form = false): string | null => { try { retur
  * all), so nothing else of the address is rewritten. `host`: a host label holds a known key pattern (it reaches name
  * servers before any request, so it cannot be sealed); `fragment`: a key after "#". null: no key part.
  */
-export function splitAddressKeys(raw: string): { url: string; keys: string[] } | 'host' | 'fragment' | null {
+export function splitAddressKeys(raw: string): { url: string; keys: string[]; slots: (string | null)[] } | 'host' | 'fragment' | null {
   let u: URL
   try { u = new URL(raw.trim()) } catch { return null }
   // a host label only when it holds a known key pattern: generated hosts (a function URL, app-<hash>, a UUID subdomain)
@@ -297,20 +297,25 @@ export function splitAddressKeys(raw: string): { url: string; keys: string[] } |
   if (hasLikelySecret(u.hostname)) return 'host'
   if ([...new URLSearchParams(u.hash.replace(/^#/, ''))].some(([n, v]) => queryKey(n, v))) return 'fragment'
   const keys: string[] = []
+  // every key place in order: its key, or null where the address already had the mark (a shown address saved again
+  // with one key changed: the caller fills the marks from the keys it keeps)
+  const slots: (string | null)[] = []
   const path = u.pathname.split('/').map((seg) => {
+    if (seg === ADDRESS_KEY_MARK_ENCODED) { slots.push(null); return seg }
     const d = seg ? decodedPart(seg) : null
-    if (seg !== ADDRESS_KEY_MARK_ENCODED && d && (keyPart(d) || hasLikelySecret(d))) { keys.push(seg); return ADDRESS_KEY_MARK_ENCODED }
+    if (d && (keyPart(d) || hasLikelySecret(d))) { keys.push(seg); slots.push(seg); return ADDRESS_KEY_MARK_ENCODED }
     return seg
   }).join('/')
   const search = u.search ? '?' + u.search.slice(1).split('&').map((pair) => {
     const eq = pair.indexOf('=')
     if (eq < 0) return pair
     const name = decodedPart(pair.slice(0, eq), true), value = pair.slice(eq + 1), d = decodedPart(value, true)
-    if (value !== ADDRESS_KEY_MARK_ENCODED && name !== null && d && queryKey(name, d)) { keys.push(value); return `${pair.slice(0, eq)}=${ADDRESS_KEY_MARK_ENCODED}` }
+    if (value === ADDRESS_KEY_MARK_ENCODED) { slots.push(null); return pair }
+    if (name !== null && d && queryKey(name, d)) { keys.push(value); slots.push(value); return `${pair.slice(0, eq)}=${ADDRESS_KEY_MARK_ENCODED}` }
     return pair
   }).join('&') : ''
   if (!keys.length) return null
-  return { url: `${u.origin}${path}${search}${u.hash}`, keys }
+  return { url: `${u.origin}${path}${search}${u.hash}`, keys, slots }
 }
 /** Any address made from a split one (the address itself, or an HTTP API's call built on it) with its marks replaced by
  * the key parts, in order, exactly as they were written. More marks than keys: the extra marks stay. */

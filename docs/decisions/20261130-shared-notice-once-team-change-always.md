@@ -18,8 +18,13 @@
   bound to the connection's address and account: a moved connection or another account shows it again. An address
   whose key is sealed apart from it (#809: the stored address keeps only a mark) is bound with a short hash of the
   sealed key as well (never the key), so another key in the same address (another account's) shows it again; this
-  binding is the one every Always of the connection has (`sharedBind`). Saving that same address with another key now
-  replaces the sealed key (it was dropped silently before: the marked address looked unchanged). Settings ›
+  binding is the one every Always of the connection has (`sharedBind`). A row kept before the hash was in the binding
+  (`<address>#<account>`) is for the key the connection has now (a key swap was never saved before), so it counts and
+  takes the new binding; sealing a saved key at start-up (#809) moves the rows bound to the unsealed address (and a
+  member's send Always) to the sealed one: no choice is lost on the upgrade. Saving that same address with another key
+  now replaces the sealed key (it was dropped silently before: the marked address looked unchanged); a key place left
+  as the mark keeps its stored key, by place; a mark no stored key can fill (a new key place, or another address) is
+  refused ("paste the whole address, keys included"), never sealed with the keys shifted. Settings ›
   Allowed for Trina lists it once per connection ("Notice seen in shared chats"); removing it removes every row of it
   and the notice shows again. The asker's own Google Drive and Slack the same (`card_always_allow` kind
   `seen:<service>:*`); their "fresh" rule (a guest here, or someone else wrote, and no `room_change` Always) is kept. The

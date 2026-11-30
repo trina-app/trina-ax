@@ -91,3 +91,15 @@ The owner chose both changes: [decisions/20261130-shared-notice-once-team-change
 - Add: `sharedBind` now includes a short hash of the sealed address key (#809), never the key itself. On the way, I
   found that saving the same address with another key was dropped silently, because the marked address looked
   unchanged. It now replaces the sealed key. Tests are in b-shared-connector-warning-later.
+
+## Re-review of #855 (448c5b7f5)
+
+- No wipe on upgrade. Rows bound as `<address>#<account>` (from before the key hash) count and are rewritten to the new
+  binding in `boundRow`, `warnSeen` and `listToolAllows` (`legacyBind`). The start-up sealing pass from #809 also moves
+  rows bound to the unsealed address, and members' send Always rows, to the sealed address.
+- Partial key swap: `splitAddressKeys` now returns every key place, with null where the address already had the mark.
+  An update to the same marked address fills those places from the stored keys, by place. A mark that cannot be
+  filled (a new key place, another address, or an address with only marks) is refused with `addressKeyMissing`.
+- `TEAM_DELIVERS` now also covers post, ping, output, upload, sink and push addresses, and buckets.
+- Tests: in b-shared-connector-warning-later, a pre-upgrade row, a pre-upgrade `ALL_TOOLS` row, the Settings list, and
+  the start-up sealing pass; in c-address-keys, a partial key swap both ways, both keys new, and the refusals.

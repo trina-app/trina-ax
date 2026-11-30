@@ -356,9 +356,10 @@ export function ownActTool(row: Pick<Row, 'google_app'>, t: Pick<RemoteTool, 'na
  * a person's Always in a shared chat (security review of #855) */
 const TEAM_OPENS = /webhook|hook|key|token|secret|credential|password|user|member|role|permission|access|share|public|publish|invit|guest|deploy|dns|domain|admin|grant|collaborat|visib|owner|transfer|export|forward|subscri|notif|integrat|oauth|auth|sso|login/i
 /** Argument names, at any depth, that say where a team connection's change delivers something or who gets access: a
- * callback or webhook address, an endpoint, a destination, an e-mail or recipient, a role or permission. A plain `url`
+ * callback, webhook, post, ping, output, upload, sink or push address, an endpoint, a destination, a storage bucket, an
+ * e-mail or recipient, a role or permission. A plain `url`
  * (what a scraper reads) is not one. */
-const TEAM_DELIVERS = /^(endpoints?|callbacks?(_?(url|uri))?|notify(_?(url|uri|to))?|notification_?(url|uri)s?|webhooks?(_?(url|uri)s?)?|hooks?(_?(url|uri))?|destinations?|dest|targets?(_?(url|uri))?|redirect(_?(url|uri))?|forward(_?to)?|deliver(y|_?to)?(_?(url|uri))?|[a-z_]*_?e?mails?|e?mail_?address(es)?|recipients?[a-z_]*|roles?|permissions?|access(_?level)?|visibility|public|is_?public|private|domains?|share_?with|owners?|admins?|members?|users?|password|tokens?|secrets?|api_?keys?|credentials?)$/i
+const TEAM_DELIVERS = /^(endpoints?|callbacks?(_?(url|uri))?|notify(_?(url|uri|to))?|notification_?(url|uri)s?|webhooks?(_?(url|uri)s?)?|hooks?(_?(url|uri))?|destinations?|dest|targets?(_?(url|uri))?|redirect(_?(url|uri))?|forward(_?to)?|deliver(y|_?to)?(_?(url|uri))?|(post|ping|output|upload|sink|push)_?(url|uri)s?|buckets?(_?(name|id))?|[a-z_]*_?e?mails?|e?mail_?address(es)?|recipients?[a-z_]*|roles?|permissions?|access(_?level)?|visibility|public|is_?public|private|domains?|share_?with|owners?|admins?|members?|users?|password|tokens?|secrets?|api_?keys?|credentials?)$/i
 /** Does a call's argument tree name a delivery or access key (TEAM_DELIVERS), or any key that cannot be read? */
 function argsDeliver(args: unknown, depth = 0): boolean {
   if (depth > 8 || !args || typeof args !== 'object') return false

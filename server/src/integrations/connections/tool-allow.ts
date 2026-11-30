@@ -32,6 +32,9 @@ function boundRow(db: Database, integrationId: string, userId: string, tools: re
   let ok = false
   for (const r of rows) {
     if (r.url === bind) ok = true
+    // a row kept before the binding held the sealed key's hash: it is for the key the connection has now (a key swap
+    // was never saved before), so it takes the new binding and counts (review of #855: no wipe on upgrade)
+    else if (r.url === legacyBind(bind)) { upgradeBind(db, integrationId, userId, r.tool, bind); ok = true }
     else db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, integrationId, r.tool)
   }
   return ok
@@ -77,6 +80,16 @@ export const SHARED_TOOL = ''
  * another account's asks again too; never its version (a changed setting does not end a person's choice) */
 export const sharedBind = (row: Pick<Row, 'url' | 'account'> & { url_secret_enc?: string | null }) =>
   `${row.url}#${accountKey(row.account)}${row.url_secret_enc ? `#k${crypto.createHash('sha256').update(row.url_secret_enc).digest('hex').slice(0, 16)}` : ''}`
+/** The binding a row of this connection had before the sealed key's hash was in it (`<address>#<account>`), or null
+ * when this binding holds none */
+export function legacyBind(bind: string): string | null {
+  const m = /#k[0-9a-f]{16}$/.exec(bind)
+  return m ? bind.slice(0, m.index) : null
+}
+/** A row kept under the old binding takes the new one */
+function upgradeBind(db: Database, integrationId: string, userId: string, tool: string, bind: string) {
+  db.query('UPDATE connector_tool_allow SET url = ? WHERE user_id = ? AND integration_id = ? AND tool = ?').run(bind, userId, integrationId, tool)
+}
 const unknownBind = (bind: string) => bind.endsWith(`#${UNKNOWN_ACCOUNT}`) || bind.includes(`#${UNKNOWN_ACCOUNT}#k`)
 
 /** The shared connection card's Always (chat/turn.ts confirmSharedConnection), or the whole connection's: this person
@@ -112,9 +125,13 @@ export const warnPlace = (shared: { kind: 'project'; projectId: string } | { kin
 export function warnSeen(db: Database, integrationId: string, userId: string, bind: string): boolean {
   if (unknownBind(bind)) return false
   // (the prefix holds a NUL, which SQLite's text functions do not read past: the rows are matched here)
-  const rows = db.query("SELECT a.tool FROM connector_tool_allow a JOIN users u ON u.id = a.user_id WHERE a.user_id = ? AND a.integration_id = ? AND a.url = ? AND u.status = 'active' AND u.deleted_at IS NULL")
-    .all(userId, integrationId, bind) as { tool: string }[]
-  return rows.some((r) => r.tool.startsWith(WARNED_PREFIX))
+  const old = legacyBind(bind)
+  const rows = db.query("SELECT a.tool, a.url FROM connector_tool_allow a JOIN users u ON u.id = a.user_id WHERE a.user_id = ? AND a.integration_id = ? AND a.url IN (?, ?) AND u.status = 'active' AND u.deleted_at IS NULL")
+    .all(userId, integrationId, bind, old ?? bind) as { tool: string; url: string }[]
+  const seen = rows.filter((r) => r.tool.startsWith(WARNED_PREFIX))
+  // (kept before the key's hash was in the binding: the same key, so it takes the new binding)
+  for (const r of seen) if (r.url !== bind) upgradeBind(db, integrationId, userId, r.tool, bind)
+  return seen.length > 0
 }
 
 /** Keep that the person went on from the notice (their own press), for every shared chat and project; `place`: where
@@ -156,6 +173,11 @@ export function listToolAllows(db: Database, userId: string): ConnectorToolAllow
   // a row whose connection moved or signed in to another account no longer counts: removed here, so it never comes back
   // on its own if the address returns (code review)
   // (a connection whose account is not known yet keeps them, unlisted until it is: store.ts UNKNOWN_ACCOUNT)
+  // (a row kept before the sealed key's hash was in the binding takes the new one: legacyBind)
+  for (const r of rows) {
+    const now = sharedBind(r)
+    if (r.bound !== now && r.bound === legacyBind(now)) { upgradeBind(db, r.integration_id, userId, r.tool, now); r.bound = now }
+  }
   const stale = rows.filter((r) => r.bound !== sharedBind(r) && !unknownBind(sharedBind(r)))
   for (const r of stale) db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, r.integration_id, r.tool)
   const warnedOnce = new Set<string>()
