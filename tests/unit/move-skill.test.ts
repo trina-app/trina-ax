@@ -141,7 +141,9 @@ describe('the plan: where it may go, who gains and who loses it', () => {
     const hawk = planMove(ctx, who('alice'), skillAt(ctx, who('alice'), 'users/alice/skills/launch/SKILL.md')!, to('alice', 'project', HAWK), 'en')
     expect(hawk.blocked).toBeNull()
     expect(fs.existsSync(path.join(e.fx.team, 'users/erin/skills'))).toBe(false)
-    expect(plan('erin', 'groups/marketing/skills/brief/SKILL.md', 'personal').blocked).toBeNull()
+    // a copy of her group's skill to her own (a move is for who approves changes to it: docs/decisions/20261201-skill-edit-approvers.md)
+    expect(planMove(ctx, who('erin'), skillAt(ctx, who('erin'), 'groups/marketing/skills/brief/SKILL.md')!, to('erin', 'personal'), 'en', { copy: true }).blocked).toBeNull()
+    expect(plan('erin', 'groups/marketing/skills/brief/SKILL.md', 'personal').blocked?.key).toBe('moveNotApprover')
   })
 
   test('a copy: reading the original is enough and nobody loses it; a same-name project copy and a folder with rules inside are refused', () => {
@@ -318,6 +320,8 @@ describe('in the app: the Skills page and the AI', () => {
   test('a member sees counts, not who: a project\'s creator sees that project\'s people only', async () => {
     // alice made falcon: who newly gets it there is hers to see; who in Leads loses it is not. Leads = alice, erin, dana;
     // falcon = alice, bob, carol: dana, the owner, is not a member of falcon, so she loses it too
+    // alice approves skill changes here (a team skill manager): moving a group's skill is an approver's
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'alice', path: 'skills', enabled: true } })
     const r = await turn('alice', moveCall({ skill: 'sales-docs', to: 'project' }), { answer: 'skip' })
     expect(r.card!.question).toContain('2 people newly get it and 2 people lose it (3 → 3 people).')
     expect(fields(r.card)).toEqual({ 'Newly get it': 'Bob Lee, Carol Park' })
@@ -333,6 +337,7 @@ describe('in the app: the Skills page and the AI', () => {
       expect(m.content).not.toMatch(/Bob Lee|Carol Park|Erin Yoo|Dana Choi/)
     } finally { h.ctx.db.query("UPDATE projects SET created_by = 'alice' WHERE id = ?").run(FALCON) }
     expect(fs.existsSync(path.join(h.team, 'groups/leads/skills/sales-docs/SKILL.md'))).toBe(true)
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'alice', path: 'skills', enabled: false } })
   })
 
   test('a copy with a new name: one card with SKILL.md as it will be; every file byte for byte; the original stays; audited as skills.copy', async () => {
@@ -523,9 +528,13 @@ describe('in the app: the Skills page and the AI', () => {
   })
 
   test('the Skills page: the move as seen; a stale token or a blocked target is a 409', async () => {
+    // a member who writes her group's folder: the team says why (folder rules), her own says only approvers move it
+    const o0 = await h.api('alice').call(API.skillMoveOptions, { query: { path: 'groups/marketing/skills/brief/SKILL.md' } })
+    expect(o0.targets.find((x) => x.to.level === 'team')!.blocked).toContain('You cannot write to the team skills folder (skills/). Ask an admin or someone who can change that folder.')
+    expect(o0.targets.find((x) => x.to.level === 'personal')!.blocked).toContain("the team's skill managers")
+    // made a team skill manager, she moves it
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'alice', path: 'skills', enabled: true } })
     const o = await h.api('alice').call(API.skillMoveOptions, { query: { path: 'groups/marketing/skills/brief/SKILL.md' } })
-    const team = o.targets.find((x) => x.to.level === 'team')!
-    expect(team.blocked).toContain('You cannot write to the team skills folder (skills/). Ask an admin or someone who can change that folder.')
     const mine = o.targets.find((x) => x.to.level === 'personal')!
     expect(mine.token).toBeTruthy()
     expect(o.text).toContain('BRIEF-BODY-CANARY')
@@ -538,6 +547,7 @@ describe('in the app: the Skills page and the AI', () => {
     expect(a.target).toBe('groups/marketing/skills/brief/SKILL.md')
     expect(JSON.parse(a.detail).to).toMatchObject({ level: 'personal', path: null })
     expect(await status(h.api('alice').call(API.moveSkill, { body: { path: 'skills/quote/SKILL.md', to: { level: 'personal' }, token: 'x' } }))).toBe(409)
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'alice', path: 'skills', enabled: false } })
   })
 
   test('SKL-08, the Skills page: the owner moves a team skill into a group they are not in; a member cannot target one', async () => {

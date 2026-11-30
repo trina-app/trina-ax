@@ -25,6 +25,7 @@ import { HttpError } from '../http/errors'
 import { componentC } from '../team-files/component'
 import { activePeople } from '../team-files/service'
 import { SKILLS_DIR, skillRootOf } from './guard'
+import { mayChangeSkill, skillAtPath } from './versions'
 import { SKILL_TEXT, st } from './text'
 const st_ = st
 
@@ -291,6 +292,9 @@ export function planMove(ctx: AppContext, user: Principal, have: { skill: Skill;
   if (!copy && rules.access(user, source.split('/')) !== 'write') block('moveNoWrite', { where: levelFolder(from, L) })
   if (to.level === 'project' && !manifest) block('moveNotFolder', { name: skill.name })
   if (to.level !== 'personal' && rules.access(user, target.split('/')) !== 'write') block('moveNoWrite', { where: levelFolder(to, L) })
+  // (after the folder rules, which say more when they refuse) a team's or group's skill moves only for who approves changes to it (the one rule: skills/versions.ts
+  // mayChangeSkill; a group member who writes the folder proposes instead). A copy leaves it as it is
+  if (!copy && (from.level === 'team' || from.level === 'group')) { const s = skillAtPath(ctx, skill.path); if (s && !mayChangeSkill(ctx, user, s)) block('moveNotApprover') }
   // a copy lands without the folder rules inside the skill's folder: its restricted files would reach more people
   if (copy && manifest && rules.boundaryFolders().some((f) => foldKey(f).startsWith(foldKey(source) + '/'))) block('copyRuled', { name: skill.name })
   // a skills folder that is not there yet (a project's first skill, a person's first own skill) is free: runMove makes it

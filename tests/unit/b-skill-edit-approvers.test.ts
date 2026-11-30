@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { API, ApiError } from '@mycel/shared/api'
 import { sha256 } from '../../server/src/files/store'
 import { proposeFromChat } from '../../server/src/skills/suggestions'
+import { planFolderAction } from '../../server/src/skills/folder-actions'
 import { setNoteDrafter } from '../../server/src/skills/versions'
 import { startHarness, type Harness } from '../lib/b-harness'
 
@@ -109,5 +110,27 @@ describe('a team skill manager on a group skill: one rule for the menu, the edit
     expect(proposeFromChat(h.ctx, h.ctx.files.principal('alice'), SKILL, (now) => now + 'y\n', 'en')?.summary).toContain('suggested edit')
     await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'erin', path: 'skills', enabled: false } })
     expect(await flag('erin')).toBe(false)
+  })
+})
+
+describe('moving or renaming a team or group skill follows the same rule', () => {
+  test('a group member who writes the folder cannot move or rename its skill (Move, move_skill, skill_files); an approver can', async () => {
+    const opts = await h.api('alice').call(API.skillMoveOptions, { query: { path: SKILL } })
+    expect(opts.targets.length).toBeGreaterThan(0)
+    expect(opts.targets.every((t) => !!t.blocked)).toBe(true)
+    // her own level (no folder rule says no there): only approvers move it
+    expect(opts.targets.find((t) => t.to.level === 'personal')?.blocked).toContain('skill managers')
+    expect(await status(h.api('alice').call(API.moveSkill, { body: { path: SKILL, to: { level: 'personal' }, token: 'x' } }))).toBe(409)
+    const rename = planFolderAction(h.ctx, h.ctx.files.principal('alice'), { action: 'rename', path: 'groups/marketing/skills/quote', new_name: 'quote-two' })
+    expect('refused' in rename && rename.refused.why).toContain('skill managers')
+    const out = planFolderAction(h.ctx, h.ctx.files.principal('alice'), { action: 'move', path: 'groups/marketing/skills/quote', to_folder: 'groups/marketing' })
+    expect('refused' in out && out.refused.why).toContain('skill managers')
+    // an approver: not refused for this reason
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'erin', path: 'skills', enabled: true } })
+    const e = await h.api('erin').call(API.skillMoveOptions, { query: { path: SKILL } })
+    expect(e.targets.some((t) => !t.blocked || !/skill managers/.test(t.blocked))).toBe(true)
+    const er = planFolderAction(h.ctx, h.ctx.files.principal('erin'), { action: 'rename', path: 'groups/marketing/skills/quote', new_name: 'quote-two' })
+    expect('refused' in er ? er.refused.why : '').not.toContain('skill managers')
+    await h.api('carol').call(API.setSkillManager, { body: { subjectType: 'user', subjectId: 'erin', path: 'skills', enabled: false } })
   })
 })
