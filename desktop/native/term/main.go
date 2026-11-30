@@ -97,6 +97,7 @@ func main() {
 		_ = out.frame('e', []byte(err.Error()))
 		os.Exit(1)
 	}
+	watchSignals(s)
 	os.Exit(run(s, os.Stdin, out))
 }
 

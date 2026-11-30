@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -118,4 +119,39 @@ func TestReadFrameLimits(t *testing.T) {
 	if _, _, err := readFrame(bytes.NewReader([]byte{'d', 0})); err != io.EOF {
 		t.Fatalf("short header: %v", err)
 	}
+}
+
+// The app is gone (both pipes closed, as after a crash or a kill of its process group): the helper still ends every
+// process of the tab, also one that ignores SIGHUP; a write to the closed pipe must not end the helper first (SIGPIPE).
+func TestAppGoneEndsTab(t *testing.T) {
+	bin := t.TempDir() + "/mycel-term"
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	cmd := exec.Command(bin, "-cwd", t.TempDir(), "--", "/bin/sh", "-c", "(trap '' HUP; exec sleep 5151) & echo started; sleep 6161")
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ft, p, err := readFrame(stdout)
+	if err != nil || ft != 'p' {
+		t.Fatalf("first frame %q %v", ft, err)
+	}
+	sid, _ := strconv.Atoi(string(p))
+	_, _ = collect(t, stdout, func(o string, _ map[byte]string) bool { return strings.Contains(o, "started") })
+	if len(sessionPIDs(sid)) < 3 {
+		t.Fatalf("expected sh, sleep and sleep in the session: %v", sessionPIDs(sid))
+	}
+	// the app goes away: its end of both pipes closes
+	_ = stdout.Close()
+	_ = stdin.Close()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) && len(sessionPIDs(sid)) > 0 {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if left := sessionPIDs(sid); len(left) > 0 {
+		t.Fatalf("processes left after the app went away: %v", left)
+	}
+	_ = cmd.Wait()
 }
