@@ -1,7 +1,7 @@
 // What the preset readers share (plan docs/AGENTS/plan/20261114-1522-room-apps-presets-email.md "Presets"): the
 // preset's definition, money as people read it, dates in the team's zone, and the forms card (Typeform, Tally, Jotform
 // make the same card as Google Forms).
-import type { Locale, RoomAppPreset } from '@mycel/shared/api'
+import { ROOM_APP_MORE_MAX, type Locale, type RoomAppPreset } from '@mycel/shared/api'
 import { line, lines } from '../card'
 import type { Arrival, Parsed } from '../parse'
 import type { SignatureScheme } from '../signatures'
@@ -50,10 +50,12 @@ export function formEvent(L: Locale, o: { form: string; id: string; delivery: st
   const qa = (x: { q: string; a: string }) => (x.q ? `${x.q}: ${x.a}` : x.a)
   const form = line(o.form, 120) || '…'
   let details = answers.slice(1).map(qa)
+  // the card's lines in full behind "Show more" (card.ts moreOf), without the "+n more" line
+  const more = lines(details.join('\n'), ROOM_APP_MORE_MAX)
   if (details.length > 3) details = [...details.slice(0, 2), appText('formsMore', L, { n: details.length - 2 })]
   return { event: {
     switch: 'response', delivery: o.delivery, ...(o.deliveryMinutes ? { deliveryMinutes: o.deliveryMinutes } : {}), key: `response:${line(o.id, 200)}`,
-    card: { kind: appText('formsNew', L, { form }), title: answers[0] ? qa(answers[0]) : form, details },
+    card: { kind: appText('formsNew', L, { form }), title: answers[0] ? qa(answers[0]) : form, details, more },
     reply: { title: appText('formsEdited', L), details: answers[0] ? [qa(answers[0])] : [] },
     extra: lines(answers.map(qa).join('\n')),
   } }

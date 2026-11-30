@@ -382,8 +382,10 @@ Cada proyecto del equipo tiene su propia conversación. Las personas del proyect
 archivos son los del proyecto: una sola lista de personas y un solo lugar para los archivos.
 
 - **Conversación** en la página del proyecto (en un teléfono, una fila bajo el nombre del proyecto) abre la conversación. La
-  primera vez se crea con el nombre del proyecto. Un pequeño icono de chat en la fila del proyecto en **Proyectos** (con
-  un punto si hay algo sin leer) y **Conversación** arriba en los chats de IA del proyecto también la abren.
+  primera vez se crea con el nombre del proyecto. **Abrir la conversación** en el menú **⋯** de la fila del proyecto en
+  **Proyectos** (con cuántos mensajes hay sin leer) y **Conversación** arriba en los chats de IA del proyecto también la
+  abren. El lápiz que aparece al pasar el puntero por la fila de un proyecto inicia un **Nuevo chat** en ese proyecto (en
+  un teléfono, **Nuevo chat** está en el menú **⋯** de la fila).
 - Arriba en la conversación, el botón de carpeta con el nombre del proyecto abre la página del proyecto: sus archivos y sus
   chats de IA. La conversación aparece en **Proyectos** en la lista de Chats, con un icono de carpeta, cuando alguien escribe en ella.
 - **Quién está en ella sigue al proyecto.** Añadir a alguien al proyecto lo añade a la conversación, y ve todo su historial;

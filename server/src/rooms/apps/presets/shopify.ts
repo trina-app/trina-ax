@@ -6,7 +6,8 @@
 // Only the body is signed (security review of #854): the topic must agree with the body (paid ⇒ financial_status paid,
 // cancelled ⇒ cancelled_at, fulfilled ⇒ fulfillment_status fulfilled; else skipped), the body + topic is a second
 // delivery key (a replay under a new event id posts nothing), and the store handle is pinned to the app on first sight.
-import { line } from '../card'
+import { ROOM_APP_MORE_MAX } from '@mycel/shared/api'
+import { line, lines } from '../card'
 import type { Arrival, Parsed } from '../parse'
 import { arr, jsonOf, num, obj, sha, str } from '../read'
 import { appText } from '../text'
@@ -61,13 +62,16 @@ function parse(a: Arrival): Parsed {
   const count = items.reduce<number>((n, it) => n + (num(it, 'quantity') ?? 1), 0)
   const totalText = total !== null && currency ? money(L, currency, { major: total }) : ''
   const title = count === 1 ? appText('orderItemsOne', L, { total: totalText }) : appText('orderItemsMany', L, { total: totalText, n: count })
-  const details = items.slice(0, 2).map((it) => appText('orderLine', L, { n: num(it, 'quantity') ?? 1, title: line(str(it, 'title') || str(it, 'name'), 120) }))
+  const itemLines = items.map((it) => appText('orderLine', L, { n: num(it, 'quantity') ?? 1, title: line(str(it, 'title') || str(it, 'name'), 120) }))
+  const details = itemLines.slice(0, 2)
   const who = [line(str(body, 'customer', 'first_name'), 60), line(str(body, 'shipping_address', 'city') || str(body, 'billing_address', 'city'), 60)].filter(Boolean).join(' · ')
   if (who) details.push(who)
+  // every item behind the card's "Show more" when it shows only the first two (docs/decisions/20261130-app-card-show-all.md)
+  const more = itemLines.length > 2 ? lines([...itemLines, ...(who ? [who] : [])].join('\n'), ROOM_APP_MORE_MAX) : undefined
   const financial = str(body, 'financial_status')
   const state = str(body, 'cancelled_at') ? 'cancelled' : financial === 'paid' ? 'paid' : /refunded/.test(financial) ? 'refunded' : 'pending'
   const status = statusOf(state === 'cancelled' ? 'statusCancelled' : state === 'paid' ? 'statusPaid' : state === 'refunded' ? 'statusRefunded' : 'statusPending')
-  const card = { kind: appText('newOrder', L, { order: number }), title: totalText ? title : number, details, status, link: link(id), unverified: !a.signed && !!who }
+  const card = { kind: appText('newOrder', L, { order: number }), title: totalText ? title : number, details, status, link: link(id), unverified: !a.signed && !!who, more }
   const key = `order:${id}`
   // the topic header is not signed: it must agree with the (signed) body, else nothing is shown
   if (topic === 'orders/paid' && financial !== 'paid') return { skip: true }

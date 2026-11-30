@@ -59,6 +59,10 @@ export const APP_TEXT = {
   // the names an app gets when it is added, in the team's language (Sentry and GitHub keep theirs)
   nameForms: t('Google 설문지', 'Google Forms', 'Google Formulir', 'Google フォーム', 'Formularios de Google', "Google 表单"),
   nameOther: t('다른 앱', 'Other app', 'Aplikasi lain', 'その他のアプリ', 'Otra aplicación', "其他应用"),
+  // an Other app's card priority (docs/decisions/20261130-app-card-priority.md): the kind line's first words
+  priorityHigh: t('높은 우선순위', 'High priority', 'Prioritas tinggi', '優先度: 高', 'Prioridad alta', "高优先级"),
+  priorityMedium: t('보통 우선순위', 'Medium priority', 'Prioritas sedang', '優先度: 中', 'Prioridad media', "中优先级"),
+  priorityLow: t('낮은 우선순위', 'Low priority', 'Prioritas rendah', '優先度: 低', 'Prioridad baja', "低优先级"),
   // every app
   status: t('상태: {status}', 'Status: {status}', 'Status: {status}', '状態: {status}', 'Estado: {status}', "状态：{status}"),
   example: t('예시', 'Example', 'Contoh', '例', 'Ejemplo', "示例"),

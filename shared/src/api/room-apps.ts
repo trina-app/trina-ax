@@ -180,16 +180,30 @@ export const ROOM_APP_TITLE_MAX = 200
 export const ROOM_APP_LINE_MAX = 300
 /** An "Other" app's text and a form's answers in the message's plain text, at most. */
 export const ROOM_APP_TEXT_MAX = 4000
+/** A card's lines in full (`RoomAppCard.more`) and a message's whole plain text, at most: the text and a few lines that
+ * come with it (an Other app's JANDI lines, a form's email line). */
+export const ROOM_APP_MORE_MAX = ROOM_APP_TEXT_MAX + 600
 
 /** The address token: "tax_in_" + 43 base64url characters (256 random bits). A secret Trina makes (GitHub):
  * "tax_whs_" + 43. Both shapes are fixed so a leak check can find them. */
 export const ROOM_APP_TOKEN_RE = /^tax_in_[A-Za-z0-9_-]{43}$/
 export const ROOM_APP_SECRET_RE = /^tax_whs_[A-Za-z0-9_-]{43}$/
 
+/** An Other app's card priority (docs/decisions/20261130-app-card-priority.md). */
+export const ROOM_APP_PRIORITIES = ['high', 'medium', 'low'] as const
+export type RoomAppPriority = (typeof ROOM_APP_PRIORITIES)[number]
+/** An Other app's card labels: at most this many, each at most this many characters. */
+export const ROOM_APP_LABELS_MAX = 3
+export const ROOM_APP_LABEL_MAX = 40
+
 /** A card as the room shows it: plain text only (no Markdown, no HTML, no links but `link`). `kind`: the kind line
  * ("New issue · checkout-web · error"); `status`: the root card's status line, changed in place as its thread goes on;
  * `link`: the one https link (no user name or password), with its host shown; `unverified`: an actor name in it came
- * from a request without a signature ("Resolved by Jun (unverified)" is already in the text). */
+ * from a request without a signature ("Resolved by Jun (unverified)" is already in the text). `priority` and `labels`
+ * (an Other app's, docs/decisions/20261130-app-card-priority.md): a badge and chips on the web; the kind line says the
+ * same words for every other reader. `more` (docs/decisions/20261130-app-card-show-all.md): the card's lines in full, line
+ * breaks kept, when it holds more than `details` show (more lines, or a cut one); the web card opens to it with "Show
+ * more". Plain text with the same cleaning as a detail line. */
 export const RoomAppCard = z.object({
   kind: z.string().max(ROOM_APP_LINE_MAX).optional(),
   title: z.string().max(ROOM_APP_TITLE_MAX),
@@ -197,6 +211,9 @@ export const RoomAppCard = z.object({
   status: z.string().max(ROOM_APP_LINE_MAX).optional(),
   link: z.object({ url: z.string().max(2048), host: z.string().max(253) }).optional(),
   unverified: z.literal(true).optional(),
+  priority: z.enum(ROOM_APP_PRIORITIES).optional().catch(undefined),
+  labels: z.array(z.string().max(ROOM_APP_LABEL_MAX)).max(ROOM_APP_LABELS_MAX).optional().catch(undefined),
+  more: z.string().max(ROOM_APP_MORE_MAX).optional().catch(undefined),
 })
 export type RoomAppCard = z.infer<typeof RoomAppCard>
 

@@ -6,7 +6,7 @@ import { labelSetup, mobileProduct, mobileService } from './src/product.ts'
 import { IOS_USAGE } from './src/strings.ts'
 
 /** Store version (CFBundleShortVersionString / versionName). The build number must grow with every upload. */
-const VERSION = '1.0.14'
+const VERSION = '1.0.15'
 
 /** `MYCEL_MOBILE_EDITION=<name>` reads editions/<name>/branding/mobile.json (only the fields src/product.ts accepts) and
  * the fixed asset names in editions/<name>/branding/mobile/. Without it the neutral Team AX defaults apply. */
@@ -112,6 +112,15 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
       // the iPhone notification service extension and the keychain group the app shares with it
       // Android: who and where in a room push (modules/push-label's FCM service replaces expo-notifications' own)
       './plugins/push-label.js',
+      // share-in-v1 (src/share-in.ts): Trina AX in the phone's share sheet. This first, so it names the iPhone extension
+      // after expo-sharing made it (plugins/share-in.js).
+      ['./plugins/share-in.js', { name: product.name }],
+      // Android: a share target for one or several items of any type (a photo, a PDF, a link, a text). iPhone: the share
+      // extension, which keeps what was shared in the App Group group.<bundle id> and opens the app at once.
+      ['expo-sharing', {
+        android: { enabled: true, singleShareMimeTypes: ['*/*'], multipleShareMimeTypes: ['*/*'] },
+        ios: { enabled: true, appGroupId: `group.${product.bundleId}`, activationRule: { supportsText: true, supportsWebUrlWithMaxCount: 1, supportsImageWithMaxCount: 20, supportsMovieWithMaxCount: 20, supportsFileWithMaxCount: 20 } },
+      }] as [string, unknown],
       ...(labels ? [['./plugins/notification-service.js', { ...labels, teamId: product.appleTeamId, version: VERSION, build }] as [string, unknown]] : []),
     ],
     extra: { teamAxEdition: product, teamAxService: service, pushEnabled: { ios: true, android: !!googleServices }, pushLabels: labels },

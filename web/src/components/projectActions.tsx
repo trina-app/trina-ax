@@ -255,8 +255,10 @@ export function useProjectMenuLink() {
 /** The menu of a project in a list (a card on the Projects page, a row of 프로젝트's list beside the rail and on the
  * phone's tab): 이름 바꾸기 and 삭제 for whoever manages it (the same prompt and confirm as on its page), 멤버 for whoever
  * may change its members (`onMembers`: the members dialog, without leaving the list), 링크 복사 for everyone, 나가기
- * for a member. `select` wraps each item (the keyboard back on the "…"); `testId` prefixes the items' test ids. */
-export function useProjectMenuItems(p: Project, o: { testId: string; select: (fn: () => unknown) => () => void; onRenamed?: (p: Project) => void; onDeleted: (d: Exclude<Deleted, null>) => void; onMembers: () => void }): EntityItem[] {
+ * for a member. `select` wraps each item (the keyboard back on the "…"); `testId` prefixes the items' test ids.
+ * 프로젝트's list also passes `onNewChat` (새 대화: a phone's way to the row's hover action) and `room` (대화방 열기,
+ * with its unread count as the hint; docs/decisions/20261130-project-row-new-chat.md). */
+export function useProjectMenuItems(p: Project, o: { testId: string; select: (fn: () => unknown) => () => void; onRenamed?: (p: Project) => void; onDeleted: (d: Exclude<Deleted, null>) => void; onMembers: () => void; onNewChat?: () => void; room?: { open: () => unknown; hint?: string } }): EntityItem[] {
   const t = useT()
   const copyProjectLink = useProjectMenuLink()
   const remove = useDeleteProject()
@@ -280,6 +282,8 @@ export function useProjectMenuItems(p: Project, o: { testId: string; select: (fn
   const copyLink = () => copyProjectLink(p)
   // the one list's order (components/menus/entityMenu.tsx): link, open in the app, rename, members, leave, delete
   return orderMenu([
+    ...(o.onNewChat ? [menuItem(t, 'newChat', { onSelect: select(o.onNewChat), testId: `${id}-new-chat` })] : []),
+    ...(o.room ? [menuItem(t, 'openRoom', { onSelect: select(o.room.open), testId: `${id}-room`, ...(o.room.hint ? { hint: o.room.hint } : {}) })] : []),
     menuItem(t, 'copyLink', { onSelect: select(copyLink), testId: `${id}-copy-link` }),
     ...(mayManage(p) ? [menuItem(t, 'rename', { onSelect: select(rename), testId: `${id}-rename` })] : []),
     ...(p.membersEditable ? [menuItem(t, 'members', { onSelect: select(o.onMembers), testId: `${id}-members` })] : []),
