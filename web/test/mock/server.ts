@@ -1499,7 +1499,14 @@ export class MockServer {
     return { id: r.id, number: r.number, at: r.at, actor: r.actor, byAi: false, note: r.note, noteSource: r.noteSource, noteBy: r.noteSource === 'person' ? r.actor : null, suggestion: r.suggestion, restoredFrom: r.restoredFrom, files: [...r.files].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length })), current: r.number === v.at(-1)?.number }
   }
   /** like the server: who writes the skill's folder (a team skill: the skill managers; a project's: its writers) */
-  skillCanChange(u: User, path: string) { return path.startsWith('skills/') || path.startsWith('groups/') ? this.manages(u, path.slice(0, path.lastIndexOf('/'))) : this.access(path, u) === 'write' }
+  skillCanChange(u: User, path: string) {
+    // approvers only (server skills/versions.ts mayChangeSkill): a group member who writes the folder proposes
+    if (u.role === 'owner' || u.role === 'admin') return true
+    const home = (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, '')
+    if (path.startsWith('skills/')) return this.skillGrants().some((g) => ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))) && (home === g.path || home.startsWith(g.path + '/')))
+    if (path.startsWith('groups/')) return this.skillGrants().some((g) => g.path === 'skills' && ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))))
+    return this.access(path, u) === 'write'
+  }
   /** write the edit's files over the skill (inside its folder, or its one file) */
   writeSkillFiles(path: string, files: Map<string, string> | [string, string][]) {
     const dir = path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : null
