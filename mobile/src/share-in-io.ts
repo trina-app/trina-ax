@@ -36,7 +36,9 @@ export function tidyAppGroup() {
   try {
     if ((Sharing.getSharedPayloads?.() ?? []).length) return
     for (const dir of Object.values(Paths.appleSharedContainers ?? {})) {
-      for (const item of dir.list()) if (item instanceof File) item.delete()
+      // only the files the extension left at the container's top: never its hidden ones (the system's own
+      // .com.apple.mobile_container_manager.metadata.plist: without it the container is made again, empty) nor Library
+      for (const item of dir.list()) if (item instanceof File && !item.name.startsWith('.')) item.delete()
     }
   } catch { /* nothing to tidy, or not now */ }
 }

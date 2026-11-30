@@ -7,7 +7,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { translate } from '../../src/i18n'
-import { reset, signIn } from './helpers'
+import { OWNER, reset, signIn } from './helpers'
+import { signOut } from './nav'
 import { routeRooms } from './rooms-mock'
 import type { MobileConfig, MobileMessage, MobileReply } from '../../../mobile/src/protocol'
 
@@ -144,6 +145,27 @@ test('signed out: the sign-in page shows nothing; after signing in the share is 
   await sheet.getByRole('button', { name: translate('ko', 'common.close') }).click()
   await expect(sheet).toHaveCount(0)
   expect((await heard(page)).at(-1)).toMatchObject({ type: 'share-done' })
+})
+
+test('signed out and in again in the same window (back on Settings): the share that came meanwhile opens over the page', async ({ page }) => {
+  await reset(page)
+  await app(page, null)
+  await rooms(page)
+  await signIn(page)
+  await signOut(page)
+  await expect(page.getByTestId('login-username')).toBeVisible()
+  // the app takes a share while the sign-in page is up (it keeps it; the page there does not ask)
+  await page.evaluate(() => { const w = window as unknown as Win; w.share = { files: [], text: 'came while out', tooBig: [], id: 'share-9-test' }; sessionStorage.setItem('fake-share', JSON.stringify(w.share)); window.dispatchEvent(new Event('mycel:mobile-share')) })
+  await page.getByTestId('login-username').fill(OWNER.username)
+  await page.getByTestId('login-password').fill(OWNER.password)
+  await page.getByTestId('login-submit').click()
+  const sheet = page.getByRole('dialog', { name: translate('ko', 'shareIn.title') })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByTestId('share-in-what')).toContainText('came while out')
+  // Settings, where the sign-in came back to, closed for it: one dialog, in reach
+  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/)
+  await sheet.getByTestId('share-in-ask').click()
+  await expect(page.getByTestId('composer-input')).toHaveValue('came while out')
 })
 
 test('an older app (no share-in-v1) is never asked', async ({ page }) => {

@@ -3,7 +3,8 @@
 // tests/unit/mobile-share-in.test.ts.
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { appTakesShares, finishShareInApp, initMobile, takeShareFromApp } from '../../src/lib/mobile'
-import { checkShareIn, finishShareIn, useShareIn, watchShareIn } from '../../src/store/shareIn'
+import { checkShareIn, finishShareIn, SHARE_RETRY_MS, useShareIn, watchShareIn } from '../../src/store/shareIn'
+import { setMobileSession } from '../../src/lib/mobile'
 import { roomTakesFiles, shareBatches } from '../../src/components/ShareInSheet'
 import { MOBILE_CAPABILITIES, PICK_CHUNK_BYTES, SHARE_IN_CAPABILITY, type MobileConfig, type MobileMessage, type MobileReply } from '../../../mobile/src/protocol'
 
@@ -122,4 +123,21 @@ test('a room takes files unless it is a project room I may only read; files go 1
   expect(roomTakesFiles({ project: { id: 'p', name: 'P', folderPath: 'projects/p', canSave: false, room: true } } as never)).toBe(false)
   expect(shareBatches([]).length).toBe(1)
   expect(shareBatches(Array.from({ length: 21 }, (_, i) => i)).map((b) => b.length)).toEqual([10, 10, 1])
+})
+
+test('a take cut off by the sign-in (its session reset) is asked again; a share that came during a take is taken after it', async () => {
+  // the first take is left unanswered, then the sign-in's reset fences it
+  let first = true
+  sharingApp([], 'after sign-in', (m) => {
+    if (m.type === 'share-take' && first) { first = false; return null }
+    if (m.type === 'session-reset') { win.mycelMobile = { ...win.mycelMobile, generation: m.generation + 1 }; return { nextGeneration: m.generation + 1 } }
+    return {}
+  })
+  const stop = watchShareIn()
+  await tick()
+  setMobileSession('signed-in-session')
+  for (let i = 0; i < 40 && !useShareIn.getState().share; i++) await new Promise((r) => setTimeout(r, SHARE_RETRY_MS / 4))
+  expect(useShareIn.getState().share?.text).toBe('after sign-in')
+  expect(messages.filter((m) => m.type === 'share-take').length).toBeGreaterThanOrEqual(2)
+  stop()
 })

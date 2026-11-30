@@ -15,19 +15,28 @@ let again = false
  * page's history (Ask opens the new-chat box) can put the bridge in again, and a message under the old bridge is
  * dropped. A take that brings one back is not shown again; the app is told again under the new bridge. */
 const finished = new Set<string>()
+/** a signed-in page is up (watchShareIn) */
+let watching = false
+/** A take the page cut off (the session reset that comes with a sign-in fences every request on its way): asked again
+ * a moment later, a few times, while the page is up. */
+export const SHARE_RETRY_MS = 500
+const RETRIES = 4
 /** Takes what waits in the app. `fresh`: the app said a new share came (it replaces the one on screen). */
-export async function checkShareIn(fresh = false): Promise<void> {
+export async function checkShareIn(fresh = false, tries = 0): Promise<void> {
   if (taking && fresh) again = true
   if (!appTakesShares() || taking || (!fresh && useShareIn.getState().share)) return
   taking = true
+  let retry = false
   try {
     const s = await takeShareFromApp((id) => finished.has(id))
     if (s && s.shareId !== useShareIn.getState().share?.shareId) useShareIn.setState({ share: s })
   } catch (e) {
-    reportMobileError(e)
+    if (e instanceof DOMException && e.name === 'AbortError') retry = tries < RETRIES
+    else reportMobileError(e)
   } finally {
     taking = false
     if (again) { again = false; void checkShareIn(true) }
+    else if (retry) setTimeout(() => { if (watching) void checkShareIn(fresh, tries + 1) }, SHARE_RETRY_MS)
   }
 }
 
@@ -44,12 +53,14 @@ export function finishShareIn(): void {
  * (a new document). Stopping forgets the one on screen; the app still has it for the next page. */
 export function watchShareIn(): () => void {
   if (typeof window === 'undefined') return () => {}
+  watching = true
   void checkShareIn()
   const fresh = () => void checkShareIn(true)
   const ready = () => void checkShareIn()
   window.addEventListener('mycel:mobile-share', fresh)
   window.addEventListener('mycel:mobile-ready', ready)
   return () => {
+    watching = false
     window.removeEventListener('mycel:mobile-share', fresh)
     window.removeEventListener('mycel:mobile-ready', ready)
     useShareIn.setState({ share: null })

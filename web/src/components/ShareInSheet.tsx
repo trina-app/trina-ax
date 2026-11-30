@@ -24,7 +24,7 @@ import { uploadFile } from '../lib/upload'
 import { useRooms } from '../store/rooms'
 import { roomTarget } from '../store/roomUploads'
 import { useMe } from '../store/session'
-import { finishShareIn, useShareIn } from '../store/shareIn'
+import { finishShareIn, useShareIn, watchShareIn } from '../store/shareIn'
 import { toast } from '../store/ui'
 import { ROOM_OPTION_CLS, RoomOptionLabel } from './chat/RoomRefMenu'
 import { useGuestNoAi } from './GuestView'
@@ -44,10 +44,16 @@ export function shareBatches<T>(files: readonly T[], max = ROOM_FILES_MAX): T[][
   return out.length ? out : [[]]
 }
 
-export default function ShareInSheet() {
+/** Mounted with the signed-in app (App.tsx), beside every page: watches for shares while someone is signed in (never
+ * on the sign-in page) and shows the sheet over the page on screen. Settings (a dialog of its own) closes first: the
+ * person just chose to share something, and two dialogs would leave one of them out of reach. */
+export default function ShareInSheet({ settingsOpen = false, closeSettings }: { settingsOpen?: boolean; closeSettings?: () => void }) {
+  useEffect(() => watchShareIn(), [])
   const share = useShareIn((s) => s.share)
+  const waits = !!share && settingsOpen
+  useEffect(() => { if (waits) closeSettings?.() }, [waits, closeSettings])
   // a new share is a new sheet (its own pick, message and search)
-  return share ? <Sheet key={share.shareId} /> : null
+  return share && !settingsOpen ? <Sheet key={share.shareId} /> : null
 }
 
 function Sheet() {

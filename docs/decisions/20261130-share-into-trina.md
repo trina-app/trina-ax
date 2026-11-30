@@ -20,7 +20,15 @@
   the message field (the shared text in it) and Send: the files go up as that conversation's files (10 a message, more
   as further messages), the toast says where with Open. A conversation that takes no files from this person (a
   project's room they may only read) stays in the list, greyed, with "Can't send files here". ✕ or Back puts the share
-  away and the app deletes its copies. A guest without AI has no Ask row.
+  away and the app deletes its copies. A guest without AI has no Ask row. Settings, when it is open (a sign-in comes
+  back to it), closes in place first, so only one dialog is on screen.
+- **Rule, whose share:** the phone's, not a session's. It waits through a sign-out and the next sign-in (a person who
+  shared while signed out signs in and finds it), and through a team change (the team chosen gets it). The person
+  chooses every place it goes; nothing is sent without Send or the chat's own send.
+- **Rule, what the app reads:** on Android only another app's `content://` file (never a `file://` address or a
+  provider of this app: a sharing app could otherwise hand the app its own private files, its cookies, to send on);
+  on the iPhone only the extension's copy in the App Group. A copy stops at the size limit whatever the sharing app
+  said. Copies go when the person is done, when a newer share comes, after 30 minutes, and at the next start.
 - **Why the picker is the page's:** the app is a shell around the team page; the page already knows the
   conversations, the people, who may send what and the words in six languages. A native picker would copy all of that.
 - **Why not expo-sharing's resolved payloads:** on Android they copy each file to the name the sharing app chose
@@ -30,8 +38,12 @@
   target of its own, signed and embedded in the app bundle by the build, with an App Group to hand files to the
   running app. Follow-up, not in this change. On a computer, dragging a file onto a chat already does the same.
   Also left out: posting straight from the iPhone extension without opening the app.
-- **Tests:** tests/unit/mobile-share-in.test.ts (protocol, names, limits, copies, chunks, fences, done by id, expiry,
-  routing), web/test/unit/mobile-share-in.test.ts (the page's adapter and store), web/test/e2e/phone-share-in.spec.ts
-  (Ask, a conversation, signed out, an older app; screenshots at 390 in ko/en, light/dark).
+- **Tests:** tests/unit/mobile-share-in.test.ts (protocol, names, refused addresses, limits, copies, chunks, fences,
+  done by id, expiry, routing), web/test/unit/mobile-share-in.test.ts (the page's adapter and store: a take cut off by
+  the sign-in's reset is asked again, a done that was lost does not show the share twice),
+  web/test/e2e/phone-share-in.spec.ts (Ask, a conversation, signed out, signed out and in again over Settings, an
+  older app; screenshots at 390 in ko/en, light/dark). By hand: Android on a Galaxy Note10 (Gallery and My Files share
+  sheets, a photo, a PDF, a text; signed in, signed out then sign in), iPhone in the simulator (Photos' share sheet,
+  cold and warm).
 - **Version impact:** minor (a new feature; an older app or page keeps working without it). Phone app 1.0.15 for
   both stores.

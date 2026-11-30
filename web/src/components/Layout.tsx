@@ -25,8 +25,6 @@ import OfficeUpdateBanner from './OfficeUpdateBanner'
 import ManagedNoticesBanner from './ManagedNoticesBanner'
 import ScheduleReviewBanner from './ScheduleReviewBanner'
 import SearchDialog from './SearchDialog'
-import ShareInSheet from './ShareInSheet'
-import { watchShareIn } from '../store/shareIn'
 import { TeamInviteDialog } from './TeamMenu'
 import { BottomTabs } from './BottomTabs'
 import { PhoneTopBar } from './PhoneTopBar'
@@ -60,8 +58,6 @@ export default function Layout() {
   const autoOpen = useChats((s) => s.autoOpen)
   // the team chat rooms: the list (the 대화 panel, the rail's and the phone tab's count) stays loaded while the app is open
   useRoomsSync()
-  // the phone app: what another app shared to it opens the share sheet (store/shareIn.ts, components/ShareInSheet.tsx)
-  useEffect(() => watchShareIn(), [])
 
   // banners raised by the server (e.g. a changed team skill) open app addresses through the router
   useEffect(() => {
@@ -229,8 +225,6 @@ export default function Layout() {
         )}
       </div>
       <SearchDialog />
-      {/* the phone app: a photo, a file, a link or a text shared to it from another app */}
-      <ShareInSheet />
       {/* "Invite people" from the team menu or ⌘K (TeamMenu.tsx): one dialog for the window */}
       <TeamInviteDialog />
       {/* a free-roam demo at its limit (components/demo/FreeRoam.tsx): one dialog for the window */}
