@@ -79,5 +79,5 @@ Built as planned, plus two classes the owner added during the work: one principl
 person gave are found in their own messages each turn (`givenSecrets`, strong words only: password, PIN, OTP, 인증번호 …;
 bare code/key/token left out so error codes and paths stay), so a later answer of the chat hides them too; a file the
 person asks for may hold what they gave (stored connection keys stay hidden there). Real-extension e2e
-(tests/e2e/chrome-secrets.test.ts) and the MCP path (live L5 direct, L5b real Claude Code) pass. Extension 0.9.2, not
+(tests/e2e/chrome-secrets.test.ts) and the MCP path (live L5 direct, L5b real Claude Code) pass. Extension 0.9.3, not
 submitted.
