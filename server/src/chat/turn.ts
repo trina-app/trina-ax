@@ -160,6 +160,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
@@ -802,6 +803,11 @@ export class TurnExec {
   /** the stored secrets of the person's connections, hidden in the answer, the steps, the audit lines and the title
    * (integrations/connections/redact.ts); read again after each tool call (a call may refresh a token) */
   private redactorNow: Redactor | null = null
+  /** secrets the person gave that the AI typed into a web page this turn (chat/typed-secrets.ts): hidden like stored keys */
+  private readonly typedSecrets = new Set<string>()
+  /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets), read once a turn */
+  private givenNow: string[] | null = null
+  private storedNow: Redactor | null = null
   private readonly answerText = new RedactingText(() => this.redactor())
   /** team-file links whose path the AI typed wrong, pointed at the file their label names (chat/file-link-repair.ts) */
   private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label))
@@ -844,7 +850,38 @@ export class TurnExec {
   othersText(): string | null { return this.live ? this.live.others.of(this.content) : null }
 
   get id() { return this.spec.turnId }
-  redactor(): Redactor { return (this.redactorNow ??= redactorFor(this.rt.ctx, this.spec.userId)) }
+  /** The person's stored connection secrets and the secrets they gave in this chat (a password, a code, a key in their
+   * own messages, or one the AI typed into a page: chat/typed-secrets.ts): hidden in the answer, the steps, the audit
+   * and browser results. Never stored; worked out again each turn. */
+  redactor(): Redactor {
+    if (this.redactorNow) return this.redactorNow
+    const stored = this.storedRedactor()
+    if (stored.withheld) return (this.redactorNow = stored)
+    if (this.givenNow === null) {
+      try { this.givenNow = givenSecrets(ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)) } catch (e) { this.givenNow = []; this.rt.log.warn('given secrets could not be read', { err: e, turn: this.id }) }
+    }
+    const extra = [...new Set([...this.givenNow, ...this.typedSecrets])]
+    if (!extra.length) return (this.redactorNow = stored)
+    // a value too large to hide is left out (the stored keys stay as they were)
+    try { return (this.redactorNow = redactorWithTyped(stored, extra)) } catch { return (this.redactorNow = stored) }
+  }
+  /** The person's stored connection secrets only: what a file the AI writes for them must not hold (hide-args.ts). A
+   * secret the person gave in the chat may go into a file they ask for, as with Claude. */
+  storedRedactor(): Redactor { return (this.storedNow ??= redactorFor(this.rt.ctx, this.spec.userId)) }
+  /** The secrets a browser call types that the person gave (typed-secrets.ts), added to the redactor. Never throws. */
+  noteTypedSecrets(tool: string, input: unknown) {
+    try {
+      const typed = typedValues(tool.replace(/^.*__/, ''), input)
+      if (typed.length) this.addTypedSecrets(secretsGiven(typed, ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)))
+    } catch (e) { this.rt.log.warn('typed secrets could not be checked', { err: e, turn: this.id }) }
+  }
+  /** Values the person gave as secrets and the AI typed into a page (chat/typed-secrets.ts): from now on the answer, the
+   * steps, the audit lines, files the AI writes and later browser results of this turn hide them. Never stored. */
+  addTypedSecrets(values: readonly string[]) {
+    const before = this.typedSecrets.size
+    for (const v of values) this.typedSecrets.add(v)
+    if (this.typedSecrets.size !== before) this.redactorNow = null
+  }
   /** a text the turn shows or saves, with the person's stored connection secrets hidden */
   redact(text: string): string { return this.redactor().hide(text) }
   /** The person as they are now (role and groups change while a turn runs; tab 2 "권한 회수"). Tools use this, not
@@ -2583,6 +2620,9 @@ export class TurnExec {
       }
       case 'tool_start': {
         this.closeThinking()
+        // a call that types a secret the person gave into a page: hidden before the text written ahead of it goes out
+        // (typed-secrets.ts; the browser handler adds it too)
+        this.noteTypedSecrets(e.name, e.input)
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())
@@ -2662,6 +2702,7 @@ export class TurnExec {
         }
         this.searchQueries.delete(e.id)
         this.redactorNow = null // a call may have refreshed a token: read the secrets again
+        this.storedNow = null
         if (tool === 'agent' && this.subtasks.has(e.id)) return this.endSubtask(e.id, e.ok, e.agent, patch)
         // a remember call that failed before its handler ran (a wrong tool name, input the engine refused) never says
         // "Remembered": the handler's own words, when it ran, are already on the step (patchToolStep)

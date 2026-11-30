@@ -202,8 +202,6 @@ export const TEXT = {
   // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
   chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),
   browserSite: t('사내망 주소 {host}에 있는 페이지를 열어도 될까요?', 'May the AI open the office-network address {host}?', 'Bolehkan AI membuka alamat jaringan kantor {host}?', "AIが社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host}?", "允许AI打开办公网络地址{host}吗？"),
-  /** the desktop browser reached a page that shows a key (chat/browser-keys.ts): the AI hands over with this sentence */
-  browserKeyHandOver: t('여기서부터는 직접 해 주세요. 키를 복사해서 연결 카드에 붙여 넣으면 돼요.', 'Please take it from here. Copy the key and paste it into the connection card.', 'Silakan lanjutkan sendiri dari sini. Salin kuncinya, lalu tempel di kartu koneksi.', 'ここからはご自身で操作してください。キーをコピーして、接続カードに貼り付けてください。', 'A partir de aquí, siga usted. Copie la clave y péguela en la tarjeta de conexión.', '接下来请你自己操作。把密钥复制下来，粘贴到连接卡片里就行。'),
   /** the wider-audience card (docs/decisions/20261122-widening-card-wording.md; before: 20261117-save-card-plain.md):
    * the question first, with the place as a short name ({file}: the file's name, {area}: its project, group, "My
    * files", someone's folder or a top folder; the full place shows on hover, `placeTip`) and how many people can see it

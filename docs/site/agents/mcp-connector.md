@@ -95,8 +95,9 @@ team files. It is the same browser Trina's own AI uses, with the same rules.
   app. The app itself can never approve a site.
 - **Stop.** Stop a task in the extension's popup (or close its window). That app's browser work pauses until you press
   **Resume** in Settings › Trina AX MCP (or 30 minutes pass). Other apps and Trina's own chats go on.
-- **What it never does:** type passwords or card numbers, run its own scripts, read cookies or saved data, open your
-  account-security pages or Trina itself. Sites' own terms on automation are yours to follow.
+- **Sign-in:** like Claude, the app types a password, code or key you give it, where you asked (a result shows only
+  the length for a password field).
+- **What it never does:** run its own scripts, read cookies or saved data, or open Trina itself. Sites' own terms on automation are yours to follow.
 
 ### Connect a profile from Claude Code / Codex
 

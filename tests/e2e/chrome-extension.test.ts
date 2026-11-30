@@ -234,10 +234,11 @@ test('"Allow all sites in this profile" on the card: the link opens; then anothe
   // is the office check's own business (the person's office grant goes with a call that names the address)
   expect(done.data.message.content).not.toContain('which the user has not allowed')
   expect(done.data.message.content).toMatch(/Hello mall|mall\.example:\d+\/mall answered from an office-network address/)
-  // the person's account page is still off limits there
+  // an account page is an ordinary site under "all sites" too, like Claude (docs/decisions/20261130-browser-like-claude.md)
   const r3 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: `https://myaccount.google.com/\n${lines({ tool: 'navigate', args: { url: 'https://myaccount.google.com/', profile: 'Work mail' } })}`, clientMessageId: cm(), attachmentIds: [] } })
   const d3 = await win.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 60_000)
-  expect(d3.data.message.content).toContain('account-security or password page')
+  expect(d3.data.message.content).not.toContain('account-security or password page')
+  expect(win.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r3.turnId)).toBe(false)
 })
 
 // docs/decisions/20261130-browser-all-profiles.md (the owner: "모든 프로필 모두 허용도 있는 거지? 어사이드처럼?"). Runs after

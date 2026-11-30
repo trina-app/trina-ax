@@ -27,6 +27,7 @@ import { newId } from '../db'
 import { PANE_TOOLS, scriptsOf, urlsOf } from '../realtime/browser-tools'
 import { BatchResume } from '../realtime/browser-batch'
 import { guardedBrowserCall, guardSummary, type BrowserCall } from './browser-keys'
+import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
@@ -683,7 +684,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
         return hideAllArgs(args, r)
       }
       if (!KEY_HIDING_TOOLS.includes(name)) return { args, hidden: false }
-      return hideKeysInArgs(name, args, exec.redactor(), (p) => exec.rt.files.textNow(exec.livePrincipal(), p))
+      return hideKeysInArgs(name, args, exec.storedRedactor(), (p) => exec.rt.files.textNow(exec.livePrincipal(), p))
     },
     async call(name, args, caller) {
       // the chat file's newest version before the call: a refusal after a save never says "nothing was saved"
@@ -2182,8 +2183,10 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           }
         }
       }
+      // a password, code or key the person gave that this call types into the page: hidden from here on (typed-secrets.ts)
+      const typed = typedValues(name, args)
+      if (typed.length) exec.addTypedSecrets(secretsGiven(typed, ownRecentMessages(rt.db, spec.chatId, spec.userId)))
       const g = await guardedBrowserCall(name, args, call, spec.locale, exec.redactor())
-      if (g.refused) return { ...text(g.text, true), summary: g.summary }
       const r = g.result
       const content: McpContent[] = []
       const shared: { path: string; alt?: string }[] = []

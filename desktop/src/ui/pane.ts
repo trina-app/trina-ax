@@ -286,9 +286,7 @@ function activityText(a: PaneActivity) {
   if (a.kind === 'blocked') return tr('activity.blocked', { host: a.host })
   if (a.kind === 'offsite') return tr('activity.offsite', { host: a.host })
   if (a.kind === 'denied') return tr('activity.denied', { host: a.host })
-  if (a.kind === 'forbidden') return tr('activity.forbidden', { host: a.host })
-  if (a.kind === 'payment') return tr('activity.payment')
-  return tr('activity.password')
+  return tr('activity.forbidden', { host: a.host })
 }
 
 function sitesBox() {
