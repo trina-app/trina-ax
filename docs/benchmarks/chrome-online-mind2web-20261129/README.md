@@ -3,9 +3,10 @@
 How we compared [Trina AX in Chrome](../../../chrome-extension/README.md) with three other browser tools an AI can drive,
 and everything you need to check or repeat it. Summary and chart: the extension's README, section "Benchmarks".
 
-![Success of four browser tools on 40 unseen Online-Mind2Web tasks](charts/success-en.svg)
-
-![Median seconds per task on the 14 tasks all four solved](charts/speed-en.svg)
+<p align="center">
+<a href="charts/success-en@2x.png"><img src="charts/success-en.svg" width="49%" alt="Success of four browser tools on 40 unseen Online-Mind2Web tasks"></a>
+<a href="charts/speed-en@2x.png"><img src="charts/speed-en.svg" width="49%" alt="Median seconds per task on the 14 tasks all four solved"></a>
+</p>
 
 Charts: drawn by [charts/make.py](charts/make.py) from the result files; `@2x.png` copies sit next to each SVG.
 
@@ -34,7 +35,7 @@ Charts: drawn by [charts/make.py](charts/make.py) from the result files; `@2x.pn
 | Tool | Solved (both judges) | Easy | Medium | Hard | Median time, 14 tasks all solved | Median time, all 40 | Cost |
 |---|---|---|---|---|---|---|---|
 | Aside | **30/40** | 9/11 | 16/18 | 5/11 | 58.7 s | 71.0 s | $11.29 |
-| Trina AX in Chrome | 29/40 | 9/11 | 16/18 | 4/11 | **42.9 s** | 66.6 s | $11.64 |
+| Trina AX in Chrome | **30/40** | 9/11 | 16/18 | 4/11 | **42.9 s** | 66.6 s | $11.64 |
 | Playwright MCP 0.0.41 | 28/40 | 8/11 | 16/18 | 4/11 | 51.8 s | **64.0 s** | $14.06 |
 | ego lite | 15/40 | 9/11 | 5/18 | 1/11 | 257.1 s | 486.2 s | $2.96 |
 
@@ -71,7 +72,7 @@ We have not re-run the final set after #810.
    without showing the page), the page outline was full of hidden menus, actions waited
    only 1.5 s for results, and a secret-key detector hid public pages. Fixes: PRs #794, #796 and #797. No code names a site
    or a task.
-4. **Then one run on the untouched final set:** 29/40, next to Aside (30) and Playwright MCP (28).
+4. **Then one run on the untouched final set:** 30/40, next to Aside (30) and Playwright MCP (28).
 
 ## Read with care
 
