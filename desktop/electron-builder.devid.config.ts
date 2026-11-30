@@ -16,9 +16,11 @@
 // ad-hoc reset re-signs the whole app (--deep). So the reset is off here (the app is signed for real right after) and
 // afterPack (after the universal merge, before the fuses and the signing) signs the extension with the Developer ID
 // (native/share-extension/sign.sh); the app's own signature then seals it, and notarization checks it with the app.
+// The reset also gave the helpers next to the program (dictation, chrome-host) a first signature, which codesign wants
+// when electron-builder signs the program before them: afterPack signs them ad hoc instead (re-signed right after).
 // The App Group it shares with the app is in entitlements.mac.plist.
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import base from './electron-builder.config'
 import { MAC_TEAM_ID, macShareExtension } from './src/common/share-in'
@@ -26,9 +28,14 @@ import { MAC_TEAM_ID, macShareExtension } from './src/common/share-in'
 const TEAM_ID = MAC_TEAM_ID
 const SHARE_APPEX = `${macShareExtension().executable}.appex`
 
-/** afterPack: the extension inside the packed app (each arch's and the universal one), signed by the team */
+/** afterPack: the extension inside the packed app (each arch's and the universal one), signed by the team; the helpers
+ * in Contents/MacOS signed ad hoc */
 function signShareExtension(ctx: { appOutDir: string; packager: { appInfo: { productFilename: string }; info: { projectDir: string } } }) {
-  const appex = path.join(ctx.appOutDir, `${ctx.packager.appInfo.productFilename}.app`, 'Contents', 'PlugIns', SHARE_APPEX)
+  const app = path.join(ctx.appOutDir, `${ctx.packager.appInfo.productFilename}.app`)
+  for (const helper of readdirSync(path.join(app, 'Contents', 'MacOS'))) {
+    if (helper !== ctx.packager.appInfo.productFilename) execFileSync('codesign', ['--force', '--sign', '-', path.join(app, 'Contents', 'MacOS', helper)], { stdio: 'inherit' })
+  }
+  const appex = path.join(app, 'Contents', 'PlugIns', SHARE_APPEX)
   if (!existsSync(appex)) throw new Error(`no ${SHARE_APPEX} in the packed app: run native/share-extension/build.sh first`)
   execFileSync('bash', [path.join(ctx.packager.info.projectDir, 'native/share-extension/sign.sh'), appex], {
     stdio: 'inherit',
