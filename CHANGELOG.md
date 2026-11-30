@@ -5,6 +5,17 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.29.0 — 2026-11-30
+
+- Admin notes: 0.29.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). Migration 472_b only adds tables (reader level 1); the reader level stays 9, so going back to 0.28.0 needs no backup.
+- An app that posts to a conversation's Webhook URL can now send `priority` (`high`, `medium` or `low`) and up to three `labels`. The card shows a priority badge and the labels as tags, so the most important card stands out.
+- An app's message in a conversation now says **Show more** when it holds more than its card shows (a 4th line, a long line, every item of a big order, all of a form's answers) and opens to the whole text in place. Before, only the title and the first three lines were visible, and the rest was found only by search.
+- In **Projects**, the pencil that shows when you point at a project now starts a **New chat** in that project, as in ChatGPT and Claude projects. The project's chat room moved to **Open chat room** in the row's **⋯** menu, with how many messages are unread. On a phone, **New chat** is in the row's **⋯** menu.
+- **Share to Trina AX from your phone.** Trina AX now shows up when you share a photo, a file, a link or a text from another app. Ask Trina about it in a new chat only you see, or send it to a conversation with a message. Needs the phone app 1.0.15.
+- In a shared chat, when someone else writes while a teammate's request waits on a "open this web page?" card, the card now closes ("답하지 않고 넘어가서 하지 않았어요") and Trina says whose request stopped there, instead of leaving a card that would restart the old work later. Cards that send or change something still wait for their own person, and Trina now says that only that person can answer them.
+- **Suggest an edit to a team skill.** On Team skills, a skill's "…" menu has **Suggest edit**: change its text, say why in one line, and the people who manage that skill apply or decline it from **To review**, seeing exactly what changes. You see your waiting edit in **My suggestions** and hear the result, with the reason when it is declined. The owner and admins **Edit** directly. Suggesting a new skill whose name is taken now offers to send it as an edit instead.
+- **Skill versions.** Every saved change to a team skill is v1, v2, … with who changed it and a one-line "what changed" that Trina writes from the changes (editable). **Versions** in the "…" menu shows each version's changes, and **Restore** brings an earlier one back as a new version.
+
 ## 0.28.0 — 2026-11-30
 
 - Admin notes: 0.28.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.27.0 needs no backup.
