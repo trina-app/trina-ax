@@ -166,6 +166,8 @@ export interface MycelUi {
     drag(phase: 'start' | 'move' | 'end' | 'reset' | 'key', x?: number, y?: number): void
     /** the place menu: under the page, on the right, in its own window */
     placeMenu(): void
+    /** the person's answer to the AI's command line (Run / Don't run) */
+    answer(id: string, yes: boolean): void
   }
 }
 

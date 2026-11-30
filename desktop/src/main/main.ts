@@ -50,7 +50,8 @@ import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
 import { HostClassifier } from './pane/classify'
 import { openExternal } from './security'
@@ -310,6 +311,7 @@ const terminal = new TerminalHost({
   version: app.getVersion(),
   send: (channel, payload) => win?.sendTerm(channel, payload),
   testShell: dev ? process.env.MYCEL_DESKTOP_TEST_SHELL || null : null,
+  asking: () => win?.terminalAsking(),
 })
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
@@ -470,6 +472,8 @@ function registerIpc() {
   ipcMain.on('ui:term-input', (e, id: unknown, data: unknown) => fromTerm(e) && typeof id === 'string' && typeof data === 'string' && terminal.input(id, data.slice(0, 1_000_000)))
   ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
   ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
+  // the person's answer to the AI's run, on the pane's own bar only (never the team page)
+  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true))
   ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
   ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
@@ -536,7 +540,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale() } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale() } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -580,6 +584,13 @@ function registerIpc() {
     const callId = typeof (raw as { callId?: unknown })?.callId === 'string' ? (raw as { callId: string }).callId.slice(0, 100) : 'invalid'
     if (!fromApp(e)) return errorResult(callId, 'The browser pane is not available to this page.')
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
+    // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
+    // on the terminal pane's own bar, never the page's
+    if (isTerminalTool(call.data.tool)) {
+      const team = win!.team?.id
+      if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
+      return terminal.aiCall(team, call.data)
+    }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')
     const pane = win!.pane
     // the pane's data must belong to the person signed in now (common/browser-owner.ts)
@@ -587,7 +598,11 @@ function registerIpc() {
     if (!fromApp(e) || win!.pane !== pane) return errorResult(call.data.callId, 'The browser pane changed while identity was checked. Try again.')
     return pane.run(call.data)
   })
-  ipcMain.on('bridge:browser-cancel', (e, callId: string) => fromApp(e) && win!.pane?.cancel(String(callId)))
+  ipcMain.on('bridge:browser-cancel', (e, callId: string) => {
+    if (!fromApp(e)) return
+    win!.pane?.cancel(String(callId))
+    terminal.cancel(String(callId))
+  })
   // apps on this computer (main/local-apps.ts): only the open team's page, for that team; the app's own dialog asks
   // before a command runs, and the page never answers it
   ipcMain.handle('bridge:local-run', async (e, raw: unknown): Promise<LocalResult> => {

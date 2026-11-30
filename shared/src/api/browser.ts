@@ -12,6 +12,13 @@ export const BrowserToolName = z.enum([
   'tabs_context', 'tabs_create', 'tabs_select', 'tabs_close', 'browser_batch', 'preview_start', 'file_upload',
 ])
 export type BrowserToolName = z.infer<typeof BrowserToolName>
+/** The desktop terminal's tools (shared/src/terminal-tools.ts): sent on the same browser.call channel, only to a desktop
+ * window whose pane version is TERMINAL_BRIDGE_VERSION or more (docs/decisions/20261130-desktop-terminal-ai.md) */
+export const TerminalToolName = z.enum(['terminal_read', 'terminal_run', 'terminal_stop'])
+export type TerminalToolName = z.infer<typeof TerminalToolName>
+/** what a browser.call may name: a browser tool, or a terminal tool for the desktop app */
+export const BrowserCallTool = z.union([BrowserToolName, TerminalToolName])
+export type BrowserCallTool = z.infer<typeof BrowserCallTool>
 
 /** A site or host as the desktop app's site permissions key it: host[:port] in lower case, without "www." (also a
  * registrable domain such as naver.com, which covers its subdomains there). */
@@ -24,7 +31,7 @@ export const BrowserCall = z.object({
   callId: z.string().min(1).max(100),
   turnId: Uuid7,
   chatId: Uuid7,
-  tool: BrowserToolName,
+  tool: BrowserCallTool,
   /** tool input exactly as the engine sent it (validated by the desktop app against its own schemas) */
   args: z.record(z.string(), z.unknown()),
   /** epoch ms after which the server stops waiting */

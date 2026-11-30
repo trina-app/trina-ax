@@ -129,6 +129,10 @@ export const DICTATION_BRIDGE_VERSION = 1
  * DESKTOP_BRIDGE_VERSION 1. The page sends it as `pane=` on /api/ws (and the long-poll), and the server offers a tool
  * only to a window whose app runs it. 1: file_upload (docs/decisions/20261126-browser-file-upload.md). */
 export const BROWSER_BRIDGE_VERSION = 1
+/** The pane version of a desktop app that has the terminal dock and runs the terminal tools (terminal_read,
+ * terminal_run, terminal_stop; docs/decisions/20261130-desktop-terminal-ai.md). The app reports it only where its
+ * terminal runs (not in the store builds); the server offers the terminal tools only to such a window. */
+export const TERMINAL_BRIDGE_VERSION = 2
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

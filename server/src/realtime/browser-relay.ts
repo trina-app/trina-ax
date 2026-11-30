@@ -4,7 +4,7 @@
 // calls still open when a window reconnects are sent again; a window that stays away 60 s fails the call.
 // Ported from Saram server/src/browser.ts (long-poll only there). The common part is call-relay.ts (shared with the
 // apps on the person's computer, local-relay.ts).
-import { BROWSER_CALL_SITES_MAX, BrowserResult, BrowserSiteKey, type BrowserCall, type BrowserToolName } from '@mycel/shared/api'
+import { BROWSER_CALL_SITES_MAX, BrowserResult, BrowserSiteKey, type BrowserCall, type BrowserCallTool } from '@mycel/shared/api'
 import { uuidv7 } from '@mycel/shared'
 import type { Hub } from './hub'
 import type { Logger } from '../log'
@@ -53,7 +53,7 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
 
   /** Run one browser tool on the window's pane. Never throws: failures come back as ok:false results. `prepare`: the
    * call's arguments made with its callId and deadline (file_upload's tickets), or a refusal (nothing is sent). */
-  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserToolName; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string }): Promise<BrowserResult> {
+  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserCallTool; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string }): Promise<BrowserResult> {
     const callId = uuidv7()
     // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
     if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
