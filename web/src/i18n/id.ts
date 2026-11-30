@@ -3086,6 +3086,7 @@ export const id: Record<MessageKey, string> = {
   'audit.act.file.attach': 'Melampirkan berkas tim ke chat',
   'audit.act.user.create': 'Menambah anggota',
   'audit.act.user.update': 'Mengubah anggota',
+  'audit.act.user.locale': 'Mengubah bahasa seseorang',
   'audit.act.user.delete': 'Mengeluarkan anggota',
   'audit.act.user.reset_password': 'Membuat kata sandi sementara',
   "audit.act.user.google_disconnected": "Memutuskan akun Google anggota",

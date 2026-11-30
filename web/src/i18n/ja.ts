@@ -3048,6 +3048,7 @@ export const ja: Record<MessageKey, string> = {
   'audit.act.file.attach': "チームのファイルをチャットに添付",
   'audit.act.user.create': "メンバーを追加",
   'audit.act.user.update': "メンバーを変更",
+  'audit.act.user.locale': '言語設定を変更',
   'audit.act.user.delete': "メンバーを削除",
   'audit.act.user.reset_password': "仮パスワードを発行",
   "audit.act.user.google_disconnected": "メンバーのGoogle連携を解除",

@@ -79,7 +79,7 @@ test('a room message: who and where, and the whole message as one line, cut at 2
 
 test('a message with only files says what was sent: a photo, a file by name, several files', async () => {
   const w = await world()
-  setUserLocale(h.ctx.db, w.nora.id, 'en')
+  setUserLocale(h.ctx.db, w.nora.id, 'en', { actor: null, source: 'system' })
   const photo = await w.upload(w.mia.client, w.dm.id, 'cat.png', PNG)
   expect(photo.kind).toBe('image')
   const m1 = await w.send(w.mia.client, w.dm.id, '', { fileIds: [photo.id] })
@@ -148,7 +148,7 @@ test('a message in a chat shared with people: sent as a room code; who, the chat
   expect(JSON.stringify(push)).not.toContain('카피')
   expect(w.ask(id)).toEqual({ title: 'MIA · Launch plan', body: '카피 시안 두 개 올렸어요 확인 부탁해요', roomId: c.chat.id })
   // files only
-  setUserLocale(h.ctx.db, w.nora.id, 'en')
+  setUserLocale(h.ctx.db, w.nora.id, 'en', { actor: null, source: 'system' })
   const pic = await c.say('', [{ id: newId(), name: 'shot.png', path: '', size: 1, mime: 'image/png', kind: 'image', source: 'chat' }])
   expect(w.ask(pic).body).toBe('Sent a photo')
   const ref = await c.say('', [{ id: newId(), name: 'Salaries 2026.xlsx', path: 'hr/Salaries 2026.xlsx', size: 1, mime: 'application/vnd.ms-excel', kind: 'spreadsheet', source: 'team' }])

@@ -3044,6 +3044,7 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.file.attach": "把团队文件添加到对话",
   "audit.act.user.create": "添加了成员",
   "audit.act.user.update": "更改了成员",
+  "audit.act.user.locale": "更改了语言设置",
   "audit.act.user.delete": "移除了成员",
   "audit.act.user.reset_password": "发放了临时密码",
   "audit.act.user.google_disconnected": "解除了成员的 Google 关联",

@@ -3088,6 +3088,7 @@ export const en: Record<MessageKey, string> = {
   'audit.act.file.attach': 'Attached a team file to a chat',
   'audit.act.user.create': 'Added a member',
   'audit.act.user.update': 'Changed a member',
+  "audit.act.user.locale": "Changed a person's language",
   'audit.act.user.delete': 'Removed a member',
   'audit.act.user.reset_password': 'Issued a temporary password',
   "audit.act.user.google_disconnected": "Disconnected a member's Google account",

@@ -405,7 +405,7 @@ export const adminRoutes: RouteModule = {
       // policy epoch raised (tools/web-allow-all.ts): one transaction, so a crash between them leaves no row on
       let turnedOff: string[] = []
       const next = ctx.db.transaction(() => {
-        const n = updateTeamSettings(ctx.db, body)
+        const n = updateTeamSettings(ctx.db, body, auth.user.id)
         if ((cur.browserAllowAll && cur.webAllowAll) && !(n.browserAllowAll && n.webAllowAll)) turnedOff = teamPolicyOff(ctx.db, auth.user.id)
         // "Show what the team often asks": off, every list goes at once; on, counting starts again from now
         if (n.oftenAsked !== cur.oftenAsked) oftenAskedSwitched(ctx.db, n.oftenAsked)
