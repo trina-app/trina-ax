@@ -1,1 +1,0 @@
-- Korean texts no longer show "이(가)", "을(를)" or "(으)로" after a name, and the Home welcome card no longer reads "이 컴퓨터에서에서". The particle now follows how the name is read, also for names the app does not know ("Trina AX가", "Acmewidget를").
