@@ -130,7 +130,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             {choices}
             {/* "모든 프로필에 적용" (docs/decisions/20261130-browser-all-profiles.md): every profile of the person, now and
                 later; a link under the buttons, not a fifth button */}
-            {r.allSites && (
+            {r.allProfiles && (
               <div className="flex justify-center sm:justify-end">
                 <button type="button" className="touch-hit text-xs font-medium text-accent-text hover:underline disabled:opacity-50" title={t('ask.chromeAllProfilesFull')} disabled={busy} onClick={() => void run({ kind: 'browser_site', decision: 'all_profiles' })} data-testid="site-card-all-profiles">
                   {t('ask.chromeAllProfiles')}

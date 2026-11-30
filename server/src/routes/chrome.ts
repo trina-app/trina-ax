@@ -98,7 +98,7 @@ export const chromeRoutes: RouteModule = {
       if (auth.via !== 'cookie') fail('not_found')
       const a = asks().view(params.id, auth.user.id)
       if (!a) return fail('not_found')
-      return { id: a.id, client: { name: a.client.name, connectedAt: a.client.connectedAt, connectionId: a.grantId }, profile: a.profile, host: a.host, url: a.url, kind: a.kind, always: a.kind === 'office' ? teamAllowsAlways(ctx.db) : !!a.site, site: a.site, allSites: !!a.allSites && teamAllowsProfileAll(ctx.db), expiresAt: new Date(a.expiresAt).toISOString() }
+      return { id: a.id, client: { name: a.client.name, connectedAt: a.client.connectedAt, connectionId: a.grantId }, profile: a.profile, host: a.host, url: a.url, kind: a.kind, always: a.kind === 'office' ? teamAllowsAlways(ctx.db) : !!a.site, site: a.site, allSites: !!a.allSites && teamAllowsProfileAll(ctx.db), allProfiles: !!a.allSites && teamAllowsProfileAll(ctx.db), expiresAt: new Date(a.expiresAt).toISOString() }
     })
     kit.handle(API.browserAskDecide, ({ auth, params, body }) => {
       if (auth.via !== 'cookie') fail('not_found')

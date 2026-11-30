@@ -229,8 +229,10 @@ export const BrowserAskView = z.object({
   kind: z.enum(['site', 'address', 'office']),
   /** Always allow is offered (it keeps this site for that profile) */
   always: z.boolean(),
-  /** "Allow all sites in this profile" is offered (a site ask, while the team allows it), and "모든 프로필에 적용" with it */
+  /** "Allow all sites in this profile" is offered (a site ask, while the team allows it) */
   allSites: z.boolean().optional(),
+  /** ...and "모든 프로필에 적용" with it (decision all_profiles); an older server leaves it out */
+  allProfiles: z.boolean().optional(),
   site: z.string().nullable(),
   expiresAt: z.string(),
 })

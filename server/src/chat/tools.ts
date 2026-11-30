@@ -2268,7 +2268,7 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   const site = kept && !coversTeam(rt.ctx, kept) ? kept : null
   // "이 프로필에서 모든 사이트 허용" on the card (not for a banking or payment site, which it would not cover)
   const offerAll = mayOfferProfileAll(exec, profile) && !profile.allSites && coveredByAll(host)
-  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+  const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, profile: profile.label, reason: tr('chromeSite', spec.locale, { host, profile: profile.label }), ...(site ? { site } : { noAlways: true as const }), ...(offerAll ? { allSites: true as const, allProfiles: true as const } : {}) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
   if ((d === 'all' || d === 'all_profiles') && offerAll) {
     if (d === 'all_profiles') allowAllInEveryProfile(exec, 'site card')
     else allowAllInProfile(exec, profile, 'site card')

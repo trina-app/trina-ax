@@ -774,7 +774,7 @@ describe('every tool reaches the profile; sites and guards', () => {
       const c = connect('alice', true)
       const r1 = await call(c.token, 'navigate', { url: 'https://one.example/', profile: 'One' }, 'p1')
       const id = /browser-ask\/([0-9a-f]{32})/.exec(textOf(r1))![1]!
-      expect(((await (await h.req('alice', `/api/chrome/asks/${id}`)).json()) as { allSites?: boolean }).allSites).toBe(true)
+      expect((await (await h.req('alice', `/api/chrome/asks/${id}`)).json())).toMatchObject({ allSites: true, allProfiles: true })
       expect((await h.req('alice', `/api/chrome/asks/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'all_profiles' }) })).status).toBe(204)
       expect(h.ctx.db.query("SELECT via FROM user_chrome_all_profiles WHERE user_id = 'alice'").get()).toEqual({ via: 'mcp-ask' })
       // neither profile's own row changed

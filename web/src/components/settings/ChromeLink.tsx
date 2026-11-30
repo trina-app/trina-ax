@@ -110,6 +110,7 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
           {showEvery && (
             <div className="mb-4" data-testid="chrome-all-profiles">
               <SettingRow inline id="chrome-all-profiles" title={t('settings.chrome.allProfiles')} desc={t(everyOn ? 'settings.chrome.allProfilesOn' : 'settings.chrome.allProfilesOff')}
+                below={!every?.offered && <p className="mt-1 text-meta text-muted" data-testid="chrome-all-profiles-off">{t('settings.chrome.allOffByTeam')}</p>}
                 control={<Switch id="chrome-all-profiles" external describedBy="chrome-all-profiles-desc" checked={!!every?.on} disabled={busy === 'all-profiles' || (!every?.offered && !every?.on)} label={t('settings.chrome.allProfiles')} onChange={(v) => onAllProfiles?.(v)} testId="chrome-all-profiles-switch" />} />
             </div>
           )}

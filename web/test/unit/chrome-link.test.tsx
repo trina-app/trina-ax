@@ -176,7 +176,9 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(siteModePatch('all', true)).toEqual({ onlyListed: false })
     // the team does not allow it: no switch while off; while on, it stays so it can be turned off
     expect(view({ links: [link()], allProfiles: { on: false, offered: false } })).not.toContain('chrome-all-profiles-switch')
-    expect(view({ links: [link()], allProfiles: { on: true, offered: false } })).toContain('chrome-all-profiles-switch')
+    const teamOff = view({ links: [link()], allProfiles: { on: true, offered: false } })
+    expect(teamOff).toContain('chrome-all-profiles-switch')
+    expect(teamOff).toContain('data-testid="chrome-all-profiles-off"')
     // no link yet, or an older server: no switch
     expect(view({ links: [], allProfiles: { on: false, offered: true } })).not.toContain('chrome-all-profiles-switch')
     expect(view({ links: [link()] })).not.toContain('chrome-all-profiles-switch')
@@ -417,7 +419,7 @@ describe('the site card for Chrome', () => {
   })
   test('"Allow all sites in this profile" only where the server offers it, before the no; its answer is `all`', async () => {
     expect(card(site())).not.toContain('data-testid="site-card-all"')
-    const html = card(site({ allSites: true, profile: 'Work' }))
+    const html = card(site({ allSites: true, allProfiles: true, profile: 'Work' }))
     expect(html).toContain(tr('ask.chromeAllSites'))
     // the no stays last
     const buttons = html.match(/<button[^>]*>/g) ?? []
@@ -428,7 +430,7 @@ describe('the site card for Chrome', () => {
     expect(html).toContain(tr('ask.chromeAllProfiles'))
     installDom()
     const answers: unknown[] = []
-    const m = await mount(<AskCard req={{ request: site({ allSites: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
+    const m = await mount(<AskCard req={{ request: site({ allSites: true, allProfiles: true }) }} onAnswer={async (_id, body) => void answers.push(body)} />)
     try {
       await m.click('site-card-all')
       expect(answers).toEqual([{ kind: 'browser_site', decision: 'all' }])
@@ -437,9 +439,11 @@ describe('the site card for Chrome', () => {
       removeDom()
     }
     expect(card(site())).not.toContain('site-card-all-profiles')
+    // an older server (allSites, no allProfiles): no link, so the answer it would refuse is never sent
+    expect(card(site({ allSites: true }))).not.toContain('site-card-all-profiles')
     installDom()
     const every: unknown[] = []
-    const m2 = await mount(<AskCard req={{ request: site({ allSites: true }) }} onAnswer={async (_id, body) => void every.push(body)} />)
+    const m2 = await mount(<AskCard req={{ request: site({ allSites: true, allProfiles: true }) }} onAnswer={async (_id, body) => void every.push(body)} />)
     try {
       await m2.click('site-card-all-profiles')
       expect(every).toEqual([{ kind: 'browser_site', decision: 'all_profiles' }])

@@ -79,7 +79,7 @@ export default function BrowserAsk() {
         </div>
         {/* "모든 프로필에 적용": every profile of mine, now and later (docs/decisions/20261130-browser-all-profiles.md); a link,
             not a fifth button */}
-        {ask.allSites && <button type="button" className="block text-sm font-medium text-accent-text hover:underline disabled:opacity-50 max-md:min-h-11" title={t('ask.chromeAllProfilesFull')} disabled={busy !== null} onClick={() => decide('all_profiles')} data-testid="browser-ask-all-profiles">{t('ask.chromeAllProfiles')}</button>}
+        {ask.allProfiles && <button type="button" className="block text-sm font-medium text-accent-text hover:underline disabled:opacity-50 max-md:min-h-11" title={t('ask.chromeAllProfilesFull')} disabled={busy !== null} onClick={() => decide('all_profiles')} data-testid="browser-ask-all-profiles">{t('ask.chromeAllProfiles')}</button>}
         <button type="button" className="text-xs text-muted underline underline-offset-2 hover:text-ink disabled:opacity-50 max-md:min-h-11" disabled={busy !== null} onClick={() => void disconnect()} data-testid="browser-ask-disconnect">{t('browserAsk.disconnect')}</button>
       </>}
     </section>

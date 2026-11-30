@@ -84,8 +84,8 @@ describe('every profile', () => {
       const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
       const r = await h.api('alice', { window: 'win-web-every1', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: say('https://to.drive.google.com/', 'Work'), clientMessageId: cm(), attachmentIds: [] } })
       const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 15_000)
-      const req = card.data.request as { requestId: string; allSites?: boolean }
-      expect(req.allSites).toBe(true)
+      const req = card.data.request as { requestId: string; allSites?: boolean; allProfiles?: boolean }
+      expect(req).toMatchObject({ allSites: true, allProfiles: true })
       await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'all_profiles' } })
       await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
       expect(allProfilesOn(h.ctx.db, 'alice')).toBe(true)

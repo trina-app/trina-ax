@@ -2165,7 +2165,7 @@ export class MockServer {
         // "chromesite": the Chrome site card of a call in the person's browser profile, with "all sites in this profile"
         // (and "Apply to all profiles" under it)
         : /chromesite/i.test(prompt)
-        ? { kind: 'browser_site', requestId, url: 'https://drive.google.com/drive/my-drive', host: 'drive.google.com', chrome: true, profile: 'Work (mina@acme.com)', site: 'google.com', allSites: true }
+        ? { kind: 'browser_site', requestId, url: 'https://drive.google.com/drive/my-drive', host: 'drive.google.com', chrome: true, profile: 'Work (mina@acme.com)', site: 'google.com', allSites: true, allProfiles: true }
         // "widenask": the save-where-more-people-can-see card in a shared project chat, its source opened by someone
         // else (server/src/chat/turn.ts askWidening; docs/decisions/20261122-widening-card-wording.md), in the person's language
         : /widenask/i.test(prompt)
@@ -6686,7 +6686,7 @@ export class MockServer {
         this.browserAsks.set(id, { userId: u.id, decision: null, view: {
           id, client: { name: typeof body.client === 'string' ? body.client : 'Claude Code', connectedAt: now(), connectionId: 'conn-1' },
           profile: typeof body.profile === 'string' ? body.profile : 'Work', host: new URL(url).hostname, url, kind,
-          always: body.always !== false, site: kind === 'site' ? new URL(url).hostname : null, ...(body.allSites === true ? { allSites: true } : {}), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+          always: body.always !== false, site: kind === 'site' ? new URL(url).hostname : null, ...(body.allSites === true ? { allSites: true, allProfiles: true } : {}), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
         } })
       }
     } else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')

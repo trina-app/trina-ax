@@ -286,8 +286,9 @@ function cardNode(c: PanelCard): HTMLElement {
         ...(b.allSites ? [el('button', { textContent: t('panelAllowAll'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'all' }) })] : []),
         el('button', { textContent: t('panelDeny'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'deny' }) }),
       ),
-      // "모든 프로필에 적용": the same for every profile of the person, now and later (docs/decisions/20261130-browser-all-profiles.md)
-      ...(b.allSites ? [el('button', { cls: 'link', textContent: t('panelAllowAllProfiles'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'all_profiles' }) })] : []))
+      // "모든 프로필에 적용": the same for every profile of the person, now and later, only where the server says it takes
+      // that answer (docs/decisions/20261130-browser-all-profiles.md)
+      ...(b.allProfiles ? [el('button', { cls: 'link', textContent: t('panelAllowAllProfiles'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'all_profiles' }) })] : []))
   }
   // a card the panel does not show (a connection, a dev-environment site): the app answers it
   return el('div', { cls: 'card' }, el('div', { cls: 'card-q', textContent: t('panelCardInApp') }),
