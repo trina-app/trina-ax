@@ -128,6 +128,8 @@ with an example to copy:
 
 - `text` is the message, and the only field you need (`content` works too).
 - `title` adds a heading, `url` one link, and messages with the same `thread` go into one thread.
+- `priority` (`high`, `medium` or `low`) shows a priority badge on the card, and `labels` (up to 3 short words, such
+  as `["Google #3", "ChatGPT"]`) shows them as tags. Both are optional.
 - Slack-style messages (`blocks`, `attachments`), plain text and a plain form post (`text=…`, the same fields; or Slack's
   `payload` field) are taken as well. An `Idempotency-Key` header makes a
   retry post only once.
