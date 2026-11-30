@@ -351,30 +351,6 @@
             "type",
             "on"
           ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "locale"
-            },
-            "locale": {
-              "type": "string",
-              "enum": [
-                "ko",
-                "en",
-                "id",
-                "ja",
-                "es",
-                "zh"
-              ]
-            }
-          },
-          "required": [
-            "type",
-            "locale"
-          ]
         }
       ]
     },

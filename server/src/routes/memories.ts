@@ -34,7 +34,7 @@ import { scopeOut } from '../chat/schedule-scope'
 import { awaitingReview, confirmReview, reviewCard } from '../chat/schedule-review'
 import { editCard, saveTask, saveTemplate } from '../chat/schedule-edit'
 import { approveSuggestion, contributeSkills, createSuggestion, editDraft, getSuggestion, listSuggestions, rejectSuggestion, saveEdit, skillsOverview, suggestEdit, suggestionAsEdit, CONTRIBUTE_BODY_MAX, SKILL_EDIT_BODY_MAX } from '../skills/suggestions'
-import { listVersions, restoreVersion, setVersionNote, versionDiff } from '../skills/versions'
+import { listVersions, mayChangeSkill, restoreVersion, setVersionNote, skillAtPath, versionDiff } from '../skills/versions'
 import { suggestersOf } from '../skills/author'
 import { profileIdsAsNames } from '../chrome/store'
 
@@ -184,8 +184,16 @@ export const memoriesRoutes: RouteModule = {
       const listed = new Set([...items.map((s) => s.path), ...lost.map((l) => l.skill.path)])
       // ?groups=1, owner and admins: the skills of the groups they are not in, to manage them (never to run)
       const others = query?.groups ? otherGroupSkills(ctx.files, p) : []
-      return { items: [...items.map((s) => one(s)), ...lost.map((l) => one(l.skill, { shadowedBy: shadow(l.by) })), ...others.map((s) => ({ ...skillInfo(s), notMember: true })),
-        ...sections.filter((x) => !listed.has(x.skill.path)).map((x) => ({ ...skillInfo(x.skill), ...(x.by ? { shadowedBy: shadow(x.by) } : {}) }))] }
+      const all = [...items.map((s) => one(s)), ...lost.map((l) => one(l.skill, { shadowedBy: shadow(l.by) })), ...others.map((s) => ({ ...skillInfo(s), notMember: true })),
+        ...sections.filter((x) => !listed.has(x.skill.path)).map((x) => ({ ...skillInfo(x.skill), ...(x.by ? { shadowedBy: shadow(x.by) } : {}) }))]
+      // the Skills page (?shadowed=1): whether the caller changes each shared skill at once (Edit) or proposes (Suggest
+      // edit), by the one rule the editor, the save, the review queue and the AI follow (skills/versions.ts mayChangeSkill)
+      if (!query?.shadowed) return { items: all }
+      return { items: all.map((i) => {
+        if ('personal' in i && i.personal) return i
+        const s = skillAtPath(ctx, i.path)
+        return s ? { ...i, mayChange: mayChangeSkill(ctx, p, s) } : i
+      }) }
     })
     // "옮기기" on the Skills page (skills/move.ts): where a skill can go, then the move as seen
     kit.handle(API.skillMoveOptions, ({ c, auth, query }) => moveOptions(ctx, auth.user.id, query.path, c.get('locale')))
