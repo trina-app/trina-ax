@@ -45,7 +45,7 @@ Google calls who may use an app its **Audience**. Pick one:
 For most companies, **Internal** is the right choice. **External in Testing** suits a small team on personal Gmail;
 keep its 7-day sign-in in mind.
 
-:::note
+:::tip
 Do not choose **Publish app** for an External app. A published app that asks for these permissions needs Google's
 verification, and for Gmail and Drive also a yearly security assessment. Left in Testing, it needs neither.
 :::
@@ -84,13 +84,13 @@ Open [Google Auth Platform](https://console.cloud.google.com/auth/overview). The
 3. **Contact Information**: an email address Google may write to about the project.
 4. **Finish**: agree to Google's policy and choose **Create**.
 
+**External only: add your test users.** Open [Audience](https://console.cloud.google.com/auth/audience). Leave
+**Publishing status** on **Testing**. Under **Test users**, choose **Add users** and enter the Google address of each
+person who will connect Google, at most 100. Someone who is not on the list is refused by Google. Add new people here
+before they connect.
+
 Later you can change these in [Branding](https://console.cloud.google.com/auth/branding) and
 [Audience](https://console.cloud.google.com/auth/audience).
-
-#### External only: add your test users
-Open [Audience](https://console.cloud.google.com/auth/audience). Leave **Publishing status** on **Testing**. Under
-**Test users**, choose **Add users** and enter the Google address of each person who will connect Google, at most 100.
-Someone who is not on the list is refused by Google. Add new people here before they connect.
 
 #### Add the permissions
 Open [Data access](https://console.cloud.google.com/auth/scopes) and choose **Add or remove scopes**. Under **Manually
@@ -138,9 +138,13 @@ page says it is not set up yet. All five pages end with **Team settings**, and i
 "Google isn't connected yet. Add your company's own Google app once: Google Drive, Gmail, Calendar, Docs and Sheets
 then sign in with it."
 
+![Gmail's page in Admin › Connected apps: Team settings with the Google sign-in row first and the Use your company's app button](../images/google-own-app/row-trina.webp "Team settings › Google sign-in")
+
 #### Press Use your company's app
 The dialog **Use your company's Google app** opens. Its first step, **Before you start**, explains Internal and
 External and links to this page.
+
+![The Use your company's Google app dialog, Before you start: about 15 minutes in Google Cloud, and a link to the guide](../images/google-own-app/dialog-start.webp "The dialog, step 1: Before you start")
 
 #### In Google Cloud
 The second step lists the Google Cloud steps above, with a link to each page, and the two return addresses of your
@@ -166,6 +170,8 @@ changes until you choose **Save**. **Cancel** leaves everything as it was.
 After **Save**, the row says "People sign in with your company's Google app, for Google Drive, Gmail, Calendar, Docs
 and Sheets." with who set it and when. Its ⋯ menu has **Replace** (to add a new file, for example after a new secret)
 and **Remove it (turns Google off for everyone)**. You set it once: the row is the same on all five Google pages.
+
+![The Google sign-in row after Save: People sign in with your company's Google app, set by an admin of Acme on a date, with the ⋯ menu open](../images/google-own-app/row-company.webp "Google sign-in, with your company's app")
 
 On a phone the ⋯ stays beside the row's name, as in a phone's settings.
 

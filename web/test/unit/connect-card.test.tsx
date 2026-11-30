@@ -871,9 +871,9 @@ describe('Connect for the team on a Google card (#253)', () => {
   })
   const CONNECT = `POST /api/turns/${TURN}/connect`
   const admin = (o: { shares?: unknown[]; gmailTeam?: unknown } = {}) => {
-    routes['GET /api/admin/google-drive'] = () => json({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, connectedMembers: 0 })
+    routes['GET /api/admin/google-drive'] = () => json({ configured: true, source: 'server', canSetUp: false, blocked: 'own_app', redirectUri: null, connectedMembers: 0 })
     routes['GET /api/admin/google-drive/shares'] = () => json({ items: o.shares ?? [] })
-    routes['GET /api/admin/google-apps'] = () => json({ apps: [{ id: 'gmail', configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0, team: o.gmailTeam ?? null }] })
+    routes['GET /api/admin/google-apps'] = () => json({ apps: [{ id: 'gmail', configured: true, source: 'drive', canSetUp: false, blocked: 'own_app', redirectUri: null, driveAppAvailable: false, apis: [], membersCanConnect: true, connectedMembers: 0, team: o.gmailTeam ?? null }] })
   }
   const adminCalls = () => calls.filter((c) => c.path.startsWith('/api/admin/'))
   const drive = (o: Partial<ConnectServiceRequest> = {}) => card({ target: 'google_drive', name: 'Google Drive', service: undefined, ...o })
