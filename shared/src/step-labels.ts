@@ -117,8 +117,6 @@ export const FILE_STEP_VERB: Record<string, T> = {
   my_folders: t('열 수 있는 폴더 확인', 'Check the folders open to you', 'Periksa folder yang bisa Anda buka', '開けるフォルダーを確認', 'Ver las carpetas que puede abrir', '查看你能打开的文件夹'),
   // the AI searches the person's own browsing history in their linked profile (server/src/chat/browser-history.ts)
   search_browser_history: t('방문 기록 찾기', 'Search browsing history', 'Cari riwayat penjelajahan', '閲覧履歴を検索', 'Buscar en el historial', '搜索浏览记录'),
-  // the AI searches the person's past chats (server/src/chat/past-chats.ts)
-  search_chats: t('지난 대화 찾기', 'Search past chats', 'Cari obrolan sebelumnya', '過去のチャットを検索', 'Buscar en chats anteriores', '搜索以前的对话'),
   looking_at: t('열어 둔 화면 확인', 'Check what you have open', 'Periksa yang sedang Anda buka', '開いている画面を確認', 'Ver lo que tiene abierto', '查看你打开的内容'),
   // the AI changes a team project's members after the person's yes on its card (server/src/chat/project-members.ts):
   // "프로젝트 멤버 바꾸기 · 견적"

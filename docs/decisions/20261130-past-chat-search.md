@@ -52,6 +52,10 @@
   results are still coming, nor by a phone keyboard's Go key (only a tap). Asking makes a new chat of the person's own
   (never the project's, whose new chats are shared) with the text as its first message, sent at once, marked
   `origin: 'search'`: one engine note says short words mean "find where this is".
+- **Known limits (independent review):** a message more than 400 messages back opens the chat at that page with
+  "too far back" (no automatic paging further); `chat_text` readers are worked out per person and hit (a very large
+  project with many hits costs more checks); a refused first message from ⌘K (a used-up limit) leaves its new empty
+  chat in the history, as the new-chat box does when its first send is refused.
 - **Left out:** ⌘K's own chat rows jumping to the matched message, threads under answers, MCP connections, a Settings
   switch, scheduled runs.
 - **Tests:** `tests/unit/b-past-chat-search.test.ts`, `web/test/unit/search-palette.test.tsx` ("Ask Trina with the typed

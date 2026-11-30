@@ -14,7 +14,7 @@
 //   - its summary (the audit line, the step) has counts only: no chat, word or person.
 import { SearchChatsInput } from '@mycel/shared'
 import { z } from 'zod'
-import { FILE_STEP_VERB } from '@mycel/shared'
+import { tr } from './i18n'
 import { parseWhen, localTime } from '../rooms/reader'
 import { missingReaders, addSources, type ReadSource } from './read-scope'
 import { searchPastChats, type PastChatHit } from './chat-search'
@@ -82,7 +82,7 @@ export function pastChatsTool(exec: TurnExec): Tool {
     inputSchema: schema(SearchChatsInput),
     label(args, locale) {
       const q = typeof (args as { query?: unknown } | null)?.query === 'string' ? (args as { query: string }).query.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
-      const verb = FILE_STEP_VERB[PAST_CHATS_TOOL]![locale] ?? FILE_STEP_VERB[PAST_CHATS_TOOL]!.en
+      const verb = tr('stepSearchChats', locale)
       return q ? `${verb} · ${exec.redact(q)}` : verb
     },
     async call(args, files) {
@@ -126,6 +126,10 @@ export function pastChatsTool(exec: TurnExec): Tool {
             if (!hits.length) return { ...text(no, true), summary: `${PAST_CHATS_TOOL} -> not shown (shared chat)` }
           }
         }
+        // the hits everyone here can read: no card, but recorded as what this answer read (shared_answer_reads), as a
+        // room read records every room it showed
+        const open = hits.filter((h) => !closed.includes(h))
+        if (open.length) await exec.confirmSharedRead(PAST_CHATS_TOOL, {}, { sources: open.map(sourceOf), step: !callerOf(files, exec.files).helper })
       }
       // what was found is other people's words and earlier answers: the session counts it as outside text
       exec.taint()

@@ -250,6 +250,8 @@ export const TEXT = {
   placeTop: t('팀 폴더 맨 위', 'Top of the team folder', 'Bagian atas folder tim', "チームフォルダーの最上位", "Raíz de la carpeta del equipo", "团队文件夹顶层"),
   placeOther: t('{name}님의 폴더', "{name}'s folder", 'Folder {name}', "{name}さんのフォルダー", "Carpeta de {name}", "{name}的文件夹"),
   scopeRoom: t("'{name}' 대화의 메시지", "messages of the conversation '{name}'", "pesan di percakapan '{name}'", "トーク「{name}」のメッセージ", "mensajes de la conversación «{name}»", "聊天“{name}”的消息"),
+  /** search_chats's step (chat/past-chats.ts; here, not in shared/src/step-labels.ts, which the Chrome extension bundles) */
+  stepSearchChats: t('지난 대화 찾기', 'Search past chats', 'Cari obrolan sebelumnya', '過去のチャットを検索', 'Buscar en chats anteriores', '搜索以前的对话'),
   /** another chat's messages search_chats found (chat/read-scope.ts chat_text), on a read or save card */
   scopeChatText: t('채팅 “{title}”', 'the chat “{title}”', 'obrolan “{title}”', 'チャット「{title}」', 'el chat «{title}»', '对话“{title}”'),
   scopeChatFiles: t('공유 채팅의 파일이나 답글', 'files or comments in a shared chat', 'berkas atau balasan di obrolan bersama', '共有チャットのファイルや返信', 'archivos o respuestas de un chat compartido', '共享对话中的文件或回复'),

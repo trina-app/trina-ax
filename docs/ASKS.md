@@ -491,6 +491,7 @@ lines than the row fails the test; fewer passes.
 | `server/src/chat/looking-at.ts` | 1 | `share.read` |
 | `server/src/chat/my-folders.ts` | 1 | `share.read` |
 | `server/src/chat/open-questions.ts` | 2 | `helper` |
+| `server/src/chat/past-chats.ts` | 1 | `share.read` |
 | `server/src/chat/personal-skills.ts` | 2 | `skill.own_change`, `skill.own_delete` |
 | `server/src/chat/people-share.ts` | 5 | `dialog.chat.people`, `dialog.chat.people.files` |
 | `server/src/chat/places-copy.ts` | 5 | `files.copy.places` |
