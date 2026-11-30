@@ -63,6 +63,9 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
     const line = 'echo "ai-$((40+2))"; sleep 600'
     const approved = await call(ACME, 'terminal_run', { command: line }, { chatId: chat })
     await expect(term.getByTestId('term-ask-line')).toHaveText(line)
+    // the question in the app's language (Korean here), with its folder
+    await expect(term.getByTestId('term-ask')).toContainText('새 터미널 탭에서 이 줄을 실행하려고 해요')
+    await expect(term.getByTestId('term-ask-run-confirm')).toHaveText('실행')
     await term.getByTestId('term-ask-run-confirm').click()
     const ran = await result(ACME, approved.callId)
     expect(ran.result.ok).toBe(true)
