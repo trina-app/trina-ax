@@ -96,6 +96,15 @@ describe('secrets the person gave in their messages (hidden in later answers of 
     ['send the password reset to mina@example.org', []],
   ]
   for (const [m, want] of given) test(m, () => expect(givenSecrets([m])).toEqual(want))
+  // the merge queue's catch: "2fa" inside a UUID ("…-42fa-a6e1-…") once took the rest of it for a code
+  test('ids, hashes and generated runs without a secret word are never taken (random sample)', () => {
+    const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('')
+    for (let i = 0; i < 2000; i++) {
+      const m = `forget ${crypto.randomUUID()} and ${hex(20)} then ${Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString('base64url')}`
+      expect({ m, got: givenSecrets([m]) }).toEqual({ m, got: [] })
+    }
+    expect(givenSecrets(['id 2f494bb9-b2d7-42fa-a6e1-1f5fe4b7f0ed'])).toEqual([])
+  })
 })
 
 describe('the turn redactor with typed secrets', () => {
