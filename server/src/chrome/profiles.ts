@@ -9,7 +9,7 @@ import { siteCovers } from './store'
  * Settings › Browser removes the link, so opening that browser does not bring it back (QA TC-9606: the AI said "open
  * Chrome and it reconnects automatically"). One sentence for the refusal and the prompt's profile list.
  */
-export const NOT_LINKED = `A profile that is not in this list is not linked: the user disconnected it (in the ${PRODUCT.displayName} extension or Settings › Browser) or never linked it, and opening its browser does not bring it back. Tell the user to connect it again with the ${PRODUCT.displayName} icon in that browser profile (Connect) or in Settings › Browser, or ask which linked profile to use.`
+export const NOT_LINKED = `A profile the user names that is not among their linked profiles is not linked: the user disconnected it (in the ${PRODUCT.displayName} extension or Settings › Browser) or never linked it, and opening its browser does not bring it back. Tell the user to connect it again with the ${PRODUCT.displayName} icon in that browser profile (Connect) or in Settings › Browser, or ask which linked profile to use.`
 
 /** `app`: the desktop app's own browser next to the chat, one more choice in a desktop-app turn (id APP_PROFILE_ID) */
 /** `allSites`: "Allow all sites in this profile" holds (chrome/all-sites.ts linkAllowsAll; the chat's own rule is the

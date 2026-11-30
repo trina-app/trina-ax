@@ -92,7 +92,7 @@ export function stepsGotPast(steps: Step[]): Set<string> {
 }
 
 /** Failed steps that are not the last try of their kind: a later call of the same kind came after them (of the same
- * agent), whatever it came back with. Only the last try says how that step ended (QA TC-9609: a sign-in that went through
+ * agent; outside the browser on the same line), whatever it came back with. Only the last try says how that step ended (QA TC-9609: a sign-in that went through
  * on the second "Browser steps" showed "Didn't work" beside the first). Thinking and attached-file notes are no try. */
 export function stepsTriedAgain(steps: Step[]): Set<string> {
   const subtasks = new Set(steps.filter((s) => s.tool === 'agent').map((s) => s.id))
@@ -100,7 +100,10 @@ export function stepsTriedAgain(steps: Step[]): Set<string> {
   const again = new Set<string>()
   steps.forEach((s, i) => {
     if (s.status !== 'error' || s.kind === 'thinking' || s.tool === 'attachment') return
-    if (steps.slice(i + 1).some((x) => x.kind !== 'thinking' && x.tool !== 'attachment' && groupOf(x) === groupOf(s) && family(x) === family(s))) again.add(s.id)
+    // the same kind; outside the browser (one task on one page) also the same line: a failed save of a.md is not tried
+    // again by a save of b.md
+    const same = (x: Step) => family(x) === family(s) && (s.kind === 'browser' || x.label === s.label)
+    if (steps.slice(i + 1).some((x) => x.kind !== 'thinking' && x.tool !== 'attachment' && groupOf(x) === groupOf(s) && same(x))) again.add(s.id)
   })
   return again
 }

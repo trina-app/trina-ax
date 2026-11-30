@@ -27,7 +27,9 @@ describe('which failed steps were tried again (stepsTriedAgain)', () => {
     // a failed save followed by a read is not tried again (another kind)
     const save = step({ id: 's1', kind: 'tool', tool: 'write', label: 'Save · a.md', status: 'error' })
     expect(stepsTriedAgain([save, step({ id: 'r1', kind: 'tool', tool: 'read', label: 'Read · a.md' })]).size).toBe(0)
-    expect([...stepsTriedAgain([save, step({ id: 's2', kind: 'tool', tool: 'make_file', label: 'Make · a.docx' })])]).toEqual(['s1'])
+    // a save of another file is not a retry of this one; the same save again is
+    expect(stepsTriedAgain([save, step({ id: 's2', kind: 'tool', tool: 'write', label: 'Save · b.md', status: 'error' })]).size).toBe(0)
+    expect([...stepsTriedAgain([save, step({ id: 's2', kind: 'tool', tool: 'write', label: 'Save · a.md' })])]).toEqual(['s1'])
   })
 
   test('marks: the earlier try is quiet; the last try decides red, also when the answer failed', () => {
