@@ -1,0 +1,1 @@
+- Docs: Trina hosting has a Free plan instead of a 14-day trial. The Free plan is for up to 3 people with 5 GB, in AWS Seoul; its server sleeps when nobody uses it, opens again in about 10 seconds, and the team is paused after 30 days with no use. The guest limits list Free with 3 guests, and the speech-to-text hours list Free with 10 hours a month.
