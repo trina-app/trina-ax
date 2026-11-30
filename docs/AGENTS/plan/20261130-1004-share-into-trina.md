@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-11-30 10:04
 - Branch: `feat/share-into-trina`
-- Status: in progress
+- Status: done
 - Where: `mobile/` (share target, bridge), `web/` (the share sheet in the page). Why: the phone app is a shell around
   the team page, so the picker that knows rooms, people and permissions lives in the page (docs/REPOSITORY-RULES.md).
 - Version impact: minor. A new feature on the page (a backwards compatible bridge capability, `share-in-v1`); the phone
@@ -61,4 +61,16 @@ Out:
 
 ## Result
 
-(filled in at the end)
+- Built as planned. The sheet is mounted with the signed-in app (App.tsx), not Layout: a sign-in that comes back to
+  Settings has no Layout under it on a phone; Settings leaves in place before the sheet opens.
+- Review (independent) added: Android reads only another app's `content://` file (modules/share-name checks the
+  provider is not ours: "Dirty Stream"), the iPhone only the App Group's copy; copies stop at the size limit; Send
+  again does not upload twice; Ask keeps an edited message; expired copies go on a timer; App Group leftovers go at
+  start (never its hidden system file).
+- Device checks found: a take cut off by the sign-in's session reset (now asked again), a share shown again after
+  Ask on Android (the done was dropped under a re-installed bridge; now a `finished` set), file names from My Files
+  ("6021.pdf" before modules/share-name).
+- Tested: unit (14), e2e (5 + screenshots), Android Note10 (Gallery, My Files, text; signed in, signed out then in),
+  iPhone 17 simulator (Photos, cold and warm). Store builds: 1.0.15 for Play and the App Store (App Group
+  `group.app.trina.ax` must exist for the team's App ID; Xcode's automatic signing registers it).
+- Mac app share menu: follow-up (docs/decisions/20261130-share-into-trina.md "Left out").
