@@ -10,7 +10,7 @@
 // (`more`: a long message's other lines, a cut line, a big order's items) says "Show more" and opens in place to all of
 // it, line breaks kept, still plain text (docs/decisions/20261130-app-card-show-all.md).
 import clsx from 'clsx'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import type { RoomMessage } from '@mycel/shared/api'
 import { useT } from '../../i18n'
@@ -69,16 +69,18 @@ function CardTags({ card }: { card: NonNullable<RoomMessage['appCard']> }) {
 function CardLines({ card, lineClass, testId }: { card: NonNullable<RoomMessage['appCard']>; lineClass: string; testId?: string }) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  const moreId = useId()
   return (
     <>
       {open && card.more
-        ? <p className={clsx(lineClass, 'whitespace-pre-wrap')} data-testid="app-card-more">{card.more}</p>
+        ? <p id={moreId} className={clsx(lineClass, 'whitespace-pre-wrap')} data-testid="app-card-more">{card.more}</p>
         : card.details.map((d, i) => <p key={i} className={lineClass} data-testid={testId}>{d}</p>)}
       {card.more && (
         <button
           type="button"
           className="touch-hit mt-0.5 text-xs font-medium text-accent-text hover:underline"
           aria-expanded={open}
+          aria-controls={open ? moreId : undefined}
           onClick={() => setOpen((o) => !o)}
           data-testid="app-card-show-more"
         >

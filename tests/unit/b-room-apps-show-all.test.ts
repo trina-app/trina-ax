@@ -96,6 +96,9 @@ test('Shopify: an order with more items than its card lists opens to every item'
   expect(more).toHaveLength(4)
   expect(more[2]).toContain('Gift wrap')
   expect(more[3]).toBe('Jamie · Ottawa')
+  // every item is in the stored plain text from the start (search, push, the AI), once
+  expect(m.body).toContain('Gift wrap')
+  expect(m.body.match(/Aviator sunglasses/g)).toHaveLength(1)
 })
 
 test('forms: all answers past the first, without the “+n more” line', () => {

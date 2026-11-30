@@ -255,7 +255,7 @@ for (const vp of SIZES) {
 
     test('a card with more than it shows: Show more opens all of it in place, plain text with its line breaks; Show less folds it (docs/decisions/20261130-app-card-show-all.md)', async ({ page }) => {
       const other = mockApp('other', { name: 'Notice' })
-      const full = 'Date: Dec 3, 2 PM\nPlace: 3F meeting room\nBring: a laptop\nDirections: exit 4, **200 m** https://evil.example.com/map\n\nQuestions: ask Mina'
+      const full = `Date: Dec 3, 2 PM\nPlace: 3F meeting room\nBring: a laptop\nDirections: exit 4, **200 m** https://evil.example.com/map\n\nQuestions: ask Mina\nRef: ${'A1b2C3d4E5'.repeat(30)}`
       await open(page, { size: vp.size, apps: [other], messages: [...MESSAGES.slice(0, 1), {
         id: '019a5f00-0000-7000-8000-00000000c010', author: MINA, body: '',
         extra: appMessage(other, { title: 'Year-end workshop', details: full.split('\n').slice(0, 3), more: full }),
@@ -275,9 +275,11 @@ for (const vp of SIZES) {
       await expect(card.getByTestId('app-card-detail')).toHaveCount(0)
       await expect(button).toHaveText('Show less')
       await expect(button).toHaveAttribute('aria-expanded', 'true')
-      // nothing runs past the card's edge, on a phone too
+      await expect(button).toHaveAttribute('aria-controls', (await more.getAttribute('id'))!)
+      // nothing runs past the card's edge, on a phone too (a 300-character token without a space wraps)
       const box = (await more.boundingBox())!
       expect(box.x + box.width).toBeLessThanOrEqual(vp.size.width)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.size.width)
       await button.click()
       await expect(card.getByTestId('app-card-detail')).toHaveCount(3)
       await expect(card.getByTestId('app-card-more')).toHaveCount(0)
