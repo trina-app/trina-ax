@@ -91,7 +91,7 @@ export function roomsReadOnly(exec: GrantReadExec, roomId: string): boolean {
     const db = exec.rt.db
     if (readByGrant(exec)) return false
     const scope = readScope(db, exec.spec.chatId) ?? []
-    if (scope.some((s) => s.type === 'chat' || s.type === 'slack' || (s.type === 'room' && s.id !== roomId))) return false
+    if (scope.some((s) => s.type === 'chat' || s.type === 'chat_text' || s.type === 'slack' || (s.type === 'room' && s.id !== roomId))) return false
     const side = (db.query('SELECT side_room_id FROM chats WHERE id = ?').get(exec.spec.chatId) as { side_room_id: string | null } | null)?.side_room_id ?? null
     if (side && side !== roomId) return false
     // a quote counts only as the app's own quote of a person's message in that room (its thread token points there)

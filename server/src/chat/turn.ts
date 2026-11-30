@@ -134,7 +134,7 @@ import { apiOfferedTools, deferredOf, moreToolsNote } from '../engine/api-tools-
 import { foldCardDetails } from './card-fold'
 import { apiSeesImages } from '../engine/api-vision'
 import { apiContextSize, blindGuess, noteContextRefusal } from '../engine/api-context'
-import { fitApiTools, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
+import { fitApiTools, forToolBudget, SMALL_MODEL_OFF, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
 import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
@@ -202,6 +202,9 @@ import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSumm
 import { ownerId } from '../file-list/engine-reader'
 import { sessionPictures, slimSession } from './session-slim'
 
+/** The engine message's note for a question typed in ⌘K and sent with "Ask Trina" (TurnSpec.origin 'search'). */
+export const SEARCH_ORIGIN_NOTE = '<from_search>\nThe user typed this in the app\'s search box and chose to ask you. When it reads as words to find rather than a question, find where they are: search_chats for their past chats, then rooms for team conversations, then the team files, and give each place found with its link. When it is a question, answer it.\n</from_search>'
+
 export { noSearchPath } from './search-path'
 
 /** One answer has no time limit (owner decision 2026-11-14, docs/DECISIONS.md "No time limit on one answer"): it ends
@@ -261,6 +264,8 @@ export interface TurnSpec extends QueueTiming {
   /** the person's device time zone sent with the turn (a known IANA name; routes/chats.ts turnZone): the AI gives its
    * times in it, the screen shows them in it (QA TC-4549). None: the team's (a scheduled run, an older app). */
   timeZone?: string
+  /** 'search': the message was typed in ⌘K and sent with "Ask Trina" (docs/decisions/20261130-past-chat-search.md) */
+  origin?: 'search'
   /** the chat's engine is switched off: this turn runs on the team default (step note) */
   substitutedFrom?: EngineId
   /** a shared chat: other people's ask_user questions this turn's message closed unanswered (ChatRuntime.createTurn;
@@ -1262,7 +1267,8 @@ export class TurnExec {
     // a team file attached earlier on this branch that the person can no longer open: the stashed session still holds
     // its content and answered from it (security round 4). Start from the DB history, where it is blanked. Moves and
     // deletes reset the sessions of people who lose a file (FileService.dropSessionsOf); this covers any other way.
-    // a chat shared now whose branch searched the person's browsing history while it was private: the stashed session
+    // a chat shared now whose branch searched the person's browsing history (or their past chats: search_chats, docs/
+    // decisions/20261130-past-chat-search.md) while it was private: the stashed session
     // holds those results, and the people here would get answers from them (security review of
     // docs/decisions/20261129-browser-history-search.md). A fresh session from the history, which has none of them
     if (resume && this.shared && this.branchSearchedHistory(userMsg.parent_id)) {
@@ -1671,7 +1677,9 @@ export class TurnExec {
         if (who.length) sinceQ = `<since_card>\nThe chat went on after that card was asked: ${JSON.stringify([...new Set(who)].map((person) => ({ person }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} wrote here since (see the conversation). Before you go on with the earlier request, check what was done since: if someone already did it, changed it or took it on another way, do not do it a second time; give what this result adds and say so in one line.\n</since_card>`
       } catch (e) { rt.log.warn('reading who wrote since the card failed', { err: e, turn: this.id }) }
     }
-    const answered = (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
+    // typed in the search box and sent with "Ask Trina": short words mean "where is this", across past chats, rooms and files
+    const fromSearch = spec.origin === 'search' ? SEARCH_ORIGIN_NOTE : ''
+    const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(userMsg.content, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(userMsg.content)
@@ -1713,10 +1721,11 @@ export class TurnExec {
     const apiFit = (contextTokens: number, toolBudget: number | undefined, whole = false) => {
       // as runApiAgent sends them: on a model with room, the tools on demand listed and not sent
       // (engine/api-tools-defer.ts); a small model's list is fitted as before (engine/api-tools-fit.ts)
-      const all = apiToolsOf(listedTools(rt.files, toolSet))
+      // (a small model is never offered the tools of SMALL_MODEL_OFF, nor their instructions)
+      const all = forToolBudget(apiToolsOf(listedTools(rt.files, toolSet)), toolBudget)
       const onDemand = !whole && (toolBudget === undefined || toolTokens(all) <= toolBudget)
       const tools = fitApiTools(onDemand ? apiOfferedTools(all).tools : all, toolBudget)
-      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set(tools.left)) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
+      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set([...tools.left, ...(toolBudget !== undefined ? SMALL_MODEL_OFF : [])])) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
       return { tools, fit: historyFit({ contextTokens, instructions, tools: JSON.stringify(tools.tools), message: `${apiTime}\n\n${message}` }) }
     }
     this.apiFixedLeavesNoRoom = (contextTokens) => apiFit(contextTokens, apiToolBudget).fit.budget === 0
@@ -1729,9 +1738,9 @@ export class TurnExec {
         // Ollama's or LM Studio's own guess (a model not loaded yet) cuts it, or Ollama cuts the prompt (QA TC-5087). A wrong refusal number is forgotten with the next
         // answer that used more tokens (engine/api-context.ts)
         const guess = blindGuess(size, api.baseUrl)
-        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true })}\n\n${API_GROUNDING_RULES}`, message })
+        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(SMALL_MODEL_OFF) })}\n\n${API_GROUNDING_RULES}`, message })
         const { tools, fit } = apiFit(size.tokens, apiToolBudget)
-        apiLeftOut = tools.left.length ? new Set(tools.left) : null
+        apiLeftOut = tools.left.length || apiToolBudget !== undefined ? new Set([...tools.left, ...(apiToolBudget !== undefined ? SMALL_MODEL_OFF : [])]) : null
         if (fit.overflows && size.exact) {
           rt.log.warn('API model context too small for the instructions', { turn: this.id, contextTokens: size.tokens, source: size.source })
           this.error = engineError('model_too_small', spec.locale)
@@ -5094,14 +5103,14 @@ export class TurnExec {
   /** A place as the read card names it (askSharedRead's words). */
   private sharedPlaceLabel(source: ReadSource): string {
     const L = this.spec.locale
-    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     try { return sourceLabel(this.rt.db, source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) }) } catch { return sourceKey(source) }
   }
 
   /** The card itself and its audit row: 'shared' = "읽고 공유하기" (a save card: "저장하기"), else why not. */
   private async askSharedRead(tool: string, missing: { source: ReadSource; missing: string[] }[], audience: number, skillUse = false, save = false, input: unknown = null): Promise<SharedDecision> {
     const L = this.spec.locale
-    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const places = [...new Set(missing.map((m) => sourceLabel(this.rt.db, m.source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) })))]
     const who = new Set(missing.flatMap((m) => m.missing))
     const copy = !skillUse && !save ? copyCardFiles(tool, input, L) : null
@@ -5416,9 +5425,14 @@ export class TurnExec {
   }
 
   // ---------------- attachments ----------------
-  /** an answer on the branch called search_browser_history (its results live only in the engine session) */
+  /** an answer on the branch called search_browser_history or search_chats (their results live only in the engine
+   * session: the person's browsing history, their own private chats) */
   private branchSearchedHistory(leafId: string | null): boolean {
-    return this.rt.store.pathTo(leafId).some((m) => m.role === 'assistant' && typeof m.steps === 'string' && m.steps.includes('"search_browser_history"'))
+    // search_chats in the shared chat itself went behind its read card: only a call from before the chat was shared counts
+    const c = this.rt.db.query('SELECT shared_at, people_shared_at FROM chats WHERE id = ?').get(this.spec.chatId) as { shared_at: string | null; people_shared_at: string | null } | null
+    const since = [c?.shared_at, c?.people_shared_at].filter((x): x is string => !!x).sort()[0] ?? null
+    return this.rt.store.pathTo(leafId).some((m) => m.role === 'assistant' && typeof m.steps === 'string' && (m.steps.includes('"search_browser_history"')
+      || (m.steps.includes('"search_chats"') && (!since || m.created_at < since))))
   }
 
   /** a team-file attachment of an earlier message on the branch is no longer available to the person */
@@ -5771,7 +5785,7 @@ export class TurnExec {
   private widenSources(need: WidenNeed): { from: string; plain: string; fromForAi: string; chats: boolean; allHidden: boolean } {
     const me = this.livePrincipal()
     const L = this.spec.locale
-    const labels = { mine: tr('scopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('scopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const hidden = (s: ReadSource) => (this.shared || this.othersWrote) && !this.seesSource(s, me)
     const label = (s: ReadSource, own: boolean) => (hidden(s) ? tr('sharedScopeOther', L) : sourceLabel(this.rt.db, s, this.spec.userId, labels, own ? { ownNames: true, place: (p) => this.place(p) } : {}))
     // on the card each source says how many people can see it now ("(3 people)", "(only you)"; docs/decisions/
@@ -5785,7 +5799,7 @@ export class TurnExec {
       return c.onlyReader ? tr('widenFromYou', L, { source: l }) : tr('widenFrom', L, { source: l, n: String(c.n) })
     }
     // every source a conversation the person sees (a room, a chat, Slack): "the chat it came from"; else "where it came from"
-    const chats = need.narrower.every((s) => (s.type === 'room' || s.type === 'chat' || s.type === 'slack') && !hidden(s))
+    const chats = need.narrower.every((s) => (s.type === 'room' || s.type === 'chat' || s.type === 'chat_text' || s.type === 'slack') && !hidden(s))
     // the wider-audience card's one line names each source without its count, and one the person cannot see only as
     // "a place only some people here can open" (askWidening)
     const plainOf = (s: ReadSource) => (hidden(s) ? tr('widenSourceHidden', L) : label(s, true))

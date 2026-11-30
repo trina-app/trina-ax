@@ -31,6 +31,11 @@
 //   {type:'chat', id}   a file kept with a chat shared with people and groups that the AI read (chat_file,
 //                        chat/chat-files.ts): its viewers are the people who see that chat now (its creator alone once
 //                        it is private again)
+//   {type:'chat_text', id, answers?}  messages of another AI chat that search_chats returned (chat/past-chats.ts): its
+//                        viewers are the people who can open that chat now (chatViewers), less anyone one of the
+//                        returned `answers` is hidden from (chat/shared-answers.ts withheldAmong). Never the person's own
+//                        work (explicit-send, widening): another chat's words. An older build reads an unknown type as
+//                        a folder that is gone (nobody: asks)
 //   {type:'name', path}  a Slack chat (the sub-folders its listings
 //                        showed): a team path whose name the tools showed or
 //                        answered about (a sub-folder in a listing, a path a call named: there, a folder, not there),
@@ -55,6 +60,7 @@ import { shareRow, shareUsers } from '../integrations/google-drive/shares'
 import { isPeopleRow, peopleAudience } from './chat-audience'
 import { readersAt, shareAbove, shareSourceReaders } from '../files/share-readers'
 import { PROJECT_ROOM_SQL } from '../rooms/project-room'
+import { chatNodes, withheldAmong } from './shared-answers'
 
 /** SQL: rooms/history.ts HISTORY_ROOM_SQL (a team room, the everyone room, a project's room), here without importing
  * history.ts (which imports this module). */
@@ -62,10 +68,11 @@ const HISTORY_ROOM_SQL = (r: string): string => `(${r}.kind IN ('team', 'all') O
 
 export type ReadSource = { type: 'folder'; id: string } | { type: 'user'; id: string; via?: 'browser' | 'connection'; share?: string } | { type: 'root' } | { type: 'integration'; id: string } | { type: 'drive_share'; id: string } | { type: 'room'; id: string; fromSeq?: number } | { type: 'name'; path: string }
   | { type: 'chat'; id: string }
+  | { type: 'chat_text'; id: string; answers?: string[] }
   | { type: 'slack'; id: string; userId: string; kind?: 'channel' | 'private' | 'dm' | 'group'; name?: string }
 
 /** One string per source (deduplication, and what the person already allowed for a folder in this turn). */
-export const sourceKey = (s: ReadSource) => (s.type === 'root' ? 'root' : s.type === 'room' ? `room:${s.id}:${s.fromSeq ?? 0}` : s.type === 'name' ? `name:${s.path}` : s.type === 'user' && s.via ? `user:${s.id}:${s.via}` : s.type === 'user' && s.share ? `user:${s.id}:share:${s.share}` : `${s.type}:${s.id}`)
+export const sourceKey = (s: ReadSource) => (s.type === 'root' ? 'root' : s.type === 'room' ? `room:${s.id}:${s.fromSeq ?? 0}` : s.type === 'name' ? `name:${s.path}` : s.type === 'user' && s.via ? `user:${s.id}:${s.via}` : s.type === 'user' && s.share ? `user:${s.id}:share:${s.share}` : s.type === 'chat_text' && s.answers?.length ? `chat_text:${s.id}:${[...s.answers].sort().join(',')}` : `${s.type}:${s.id}`)
 const key = sourceKey
 /** One string per place whose readers are judged once: a person's folder, browser and personal connections are one
  * (only that person reads them); what came from inside a folder they share is its own place per share (its readers are
@@ -179,6 +186,7 @@ export function viewersOf(db: Database, rules: RuleSet, s: ReadSource, people: P
   if (s.type === 'slack') return new Set(people.some((p) => p.id === s.userId) ? [s.userId] : [])
   if (s.type === 'room') return roomViewers(db, s.id, people, s.fromSeq, reader)
   if (s.type === 'chat') return chatViewers(db, s.id, people, rules)
+  if (s.type === 'chat_text') return chatTextViewers(db, s, people, rules)
   if (s.type === 'name') { const segs = nameSegs(s.path); return new Set(people.filter((p) => rules.canList(p, segs)).map((p) => p.id)) }
   let segs: string[] = []
   if (s.type === 'folder') {
@@ -228,6 +236,23 @@ export function chatViewers(db: Database, chatId: string, people: Principal[], r
     ids = !p || p.trashed_with !== null || !segs ? [] : people.filter((x) => (x.id === c.user_id || !guests.has(x.id)) && atLeast(rules.access(x, segs), 'read')).map((x) => x.id)
   }
   return new Set(ids.filter((id) => people.some((p) => p.id === id)))
+}
+
+/** Who may read the messages of another chat that search_chats returned: whoever can open that chat now (chatViewers),
+ * less anyone a returned answer is hidden from (withheldAmong: an answer from before the cutover, or one a connection
+ * read for some people only). A chat gone or in the trash: nobody. */
+export function chatTextViewers(db: Database, s: Extract<ReadSource, { type: 'chat_text' }>, people: Principal[], rules: RuleSet): Set<string> {
+  const live = db.query('SELECT 1 FROM chats WHERE id = ? AND deleted_at IS NULL').get(s.id)
+  if (!live) return new Set()
+  const ids = chatViewers(db, s.id, people, rules)
+  if (!s.answers?.length || ids.size === 0) return ids
+  const nodes = chatNodes(db, s.id)
+  const out = new Set<string>()
+  for (const id of ids) {
+    const hidden = withheldAmong(db, rules, nodes, id)
+    if (!s.answers.some((a) => hidden.has(a))) out.add(id)
+  }
+  return out
 }
 
 /** A name source's path as the rules compare it. */
@@ -332,11 +357,15 @@ export function roomWidening(db: Database, roomId: string, sources: ReadSource[]
  * the person as text); without it by the server's name only (anything the AI reads back: any member of a group chat may
  * set its own name). `place`: a team path in the person's words (the card: chat/place-words.ts, "전사 공유 › 영업",
  * another person's folder by their name); without it the path (what the AI reads). */
-export function sourceLabel(db: Database, s: ReadSource, me: string, text: { mine: string; root: string; room?: string; chat?: string }, o: { ownNames?: boolean; place?: (path: string) => string } = {}): string {
+export function sourceLabel(db: Database, s: ReadSource, me: string, text: { mine: string; root: string; room?: string; chat?: string; chatText?: string }, o: { ownNames?: boolean; place?: (path: string) => string } = {}): string {
   const at = (path: string) => (o.place ? o.place(path) : path + '/')
   if (s.type === 'root') return text.root
   if (s.type === 'room') return (text.room ?? 'room {name}').replace('{name}', roomName(db, s.id, !!o.ownNames))
   if (s.type === 'chat') return text.chat ?? 'files of this chat'
+  if (s.type === 'chat_text') {
+    const title = (db.query('SELECT title FROM chats WHERE id = ?').get(s.id) as { title: string } | null)?.title?.trim() || '…'
+    return (text.chatText ?? 'the chat "{title}"').replace('{title}', title.slice(0, 80))
+  }
   if (s.type === 'user') return s.id === me ? text.mine : at(`users/${s.id}`)
   if (s.type === 'name') { const segs = nameSegs(s.path); return segs[0] === 'users' && segs[1] === me ? text.mine : segs.length ? (o.place ? o.place(segs.join('/')) : segs.join('/')) : text.root }
   if (s.type === 'integration') return getRow(db, s.id)?.name ?? '?'

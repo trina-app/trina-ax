@@ -12,6 +12,12 @@ import { estimateTokens } from '../chat/prompt'
 
 export type ApiTool = { type: 'function'; function: { name: string; description: string; parameters: unknown } }
 
+/** tools a small model (one whose tool list has a budget) is never offered, nor told about: optional work its context
+ * has no room for (search_chats: docs/decisions/20261130-past-chat-search.md) */
+export const SMALL_MODEL_OFF: ReadonlySet<string> = new Set(['search_chats'])
+/** `all` without SMALL_MODEL_OFF when the model has a tool budget (a small model), else as it is */
+export const forToolBudget = (all: readonly ApiTool[], budget: number | undefined): ApiTool[] => (budget === undefined ? [...all] : all.filter((t) => !SMALL_MODEL_OFF.has(t.function.name)))
+
 /** the share of the context the tool list may take on a small model */
 export const TOOLS_SHARE = 0.35
 /** a description cut to about this many characters, at a sentence end */

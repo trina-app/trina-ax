@@ -125,13 +125,19 @@ Press **⌘K** (Ctrl+K on Windows), or choose **Search** under **Ask Trina**.
 - **Every word counts**, in any order: "견적서 보내" finds "견적서를 보내드렸어요" in messages, chats and file names.
 - **Keys:** ↑ and ↓ move, Enter opens, ← and → change the tab, Esc closes.
 - **Chips** under the box narrow the messages and files found: **This conversation** (when you opened search in a conversation), **Sent by me** and **Mentions me**. Typing `from:me` or `mentions:me` does the same.
+- **Ask Trina: “…”** is the last row once you type (the first on a phone). Choose it, or press **⌘Enter** (Ctrl+Enter) from any row, and a new chat of your own starts with what you typed. Trina looks in your past chats, your conversations and your files and answers with links, for example “where did we talk about the Q4 quote?”. Enter still opens the top result.
 
 | Keys | What they do |
 | --- | --- |
 | **⌘K** (Ctrl+K) | Open search, anywhere. |
+| **⌘Enter** (Ctrl+Enter) with text typed | Ask Trina with it, in a new chat of your own. |
 | **⌘F** (Ctrl+F) in a channel, direct message, group chat or thread | Open search with **This conversation** on. The conversation's **⋯** menu has **Search in this conversation** too. |
 | **⌘F** (Ctrl+F) in an AI chat, the file viewer, or with a file or artifact open beside the page | Find on the page, as before. |
 | **⌘F** (Ctrl+F) anywhere else | The same as ⌘K. |
 | **⌘F** again while search is open | Back to the search box, its text selected. To find on the page, use **Edit › Find…** in the desktop app. |
 
 ![Search finding a word in a message: who wrote it, in which conversation, and when](../images/search/messages.webp "Search finds messages too")
+
+## Trina finds your past chats
+
+Ask Trina about an earlier chat (“what did we decide about the logo last week?”, “where did we talk about the supplier price?”) and it searches your own chats and the shared chats you can open now. It answers with each chat's title and date, the lines that match, and a link that opens the chat at that message. It never searches anyone else's private chats, admins' included. In a shared chat, a chat some people there cannot open is shown only after you allow it on the card.
