@@ -1,0 +1,1 @@
+- Trina AX in Chrome README, benchmark notes and Web Store image 5: the 40-task result is 30/40 in a re-run by our team on 2026-11-30 (dev build, same tasks and judges), tied with Aside for the most solved; the published run of 2026-11-29 scored 29/40, and every page says so.

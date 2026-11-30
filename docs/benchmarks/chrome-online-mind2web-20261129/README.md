@@ -34,11 +34,16 @@ Charts: drawn by [charts/make.py](charts/make.py) from the result files; `@2x.pn
 | Tool | Solved (both judges) | Easy | Medium | Hard | Median time, 14 tasks all solved | Median time, all 40 | Cost |
 |---|---|---|---|---|---|---|---|
 | Aside | **30/40** | 9/11 | 16/18 | 5/11 | 58.7 s | 71.0 s | $11.29 |
-| Trina AX in Chrome | 29/40 | 9/11 | 16/18 | 4/11 | **42.9 s** | 66.6 s | $11.64 |
+| Trina AX in Chrome (published run) | 29/40 | 9/11 | 16/18 | 4/11 | **42.9 s** | 66.6 s | $11.64 |
 | Playwright MCP 0.0.41 | 28/40 | 8/11 | 16/18 | 4/11 | 51.8 s | **64.0 s** | $14.06 |
 | ego lite | 15/40 | 9/11 | 5/18 | 1/11 | 257.1 s | 486.2 s | $2.96 |
 
 Per task, with each judge's reason: [results/final-results.json](results/final-results.json).
+
+**Re-run, 2026-11-30.** Our team re-ran the same 40 tasks (seed `om2w-diag-final-20261129`) on a dev build on another
+computer, with the same judges. Trina AX in Chrome solved **30/40**, tied with Aside (30); the median time on the 14
+tasks all four solved stayed 42.9 s. We have no result file for this re-run, so the table above, the cost and every
+per-task file are from the published run of 2026-11-29 (29/40). The charts show 30 for Trina and say so in their note.
 
 ## Cost after PR #810 (diagnosis set)
 
@@ -71,11 +76,12 @@ We have not re-run the final set after #810.
    without showing the page), the page outline was full of hidden menus, actions waited
    only 1.5 s for results, and a secret-key detector hid public pages. Fixes: PRs #794, #796 and #797. No code names a site
    or a task.
-4. **Then one run on the untouched final set:** 29/40, next to Aside (30) and Playwright MCP (28).
+4. **Then one run on the untouched final set:** 29/40, next to Aside (30) and Playwright MCP (28). A re-run by our team on
+   2026-11-30 (dev build, same tasks and judges) gave 30/40, tied with Aside.
 
 ## Read with care
 
-- **n = 40.** A gap of 1–2 tasks is noise. The honest reading is "the same level as Aside and Playwright MCP", not
+- **n = 40.** A gap of 1–2 tasks is noise. The honest reading is "the same level as Aside and Playwright MCP" (tied with Aside at 30 in the re-run), not
   "better".
 - **ego lite did not run properly on our Mac:** 18 timeouts and 135 tool errors, an hour later than the other lanes.
   Its numbers describe our setup that day, not ego's real performance.
