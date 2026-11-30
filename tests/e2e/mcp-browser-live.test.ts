@@ -253,6 +253,18 @@ describe.skipIf(!LIVE)('live: Claude Code and Codex in the person\'s browser pro
     expect(rows).not.toContain(PW)
   })
 
+  test('L5b: Claude Code signs in with the password the user gave in the prompt (no refusal), through the MCP browser tools', async () => {
+    const PW = 'Amber-Finch-3390'
+    posted.length = 0
+    const c = kit().connect('alice', true, 'Claude Code')
+    const from = lastRow()
+    const out = await claude(c.token, `Use only the trina MCP browser tools, profile "Personal". Open ${url('login')} and sign in: user alice, my password is ${PW}. Press Enter in the password field to submit. Then say done.`, 'L5b')
+    for (let i = 0; i < 50 && !posted.some((x) => x.startsWith('/welcome-in')); i++) await Bun.sleep(100)
+    expect(posted.find((x) => x.startsWith('/welcome-in'))).toBe(`/welcome-in ${new URLSearchParams({ user: 'alice', pw: PW })}`)
+    expect(out).not.toMatch(/can't (enter|type)|cannot (enter|type)|won't (enter|type)/i)
+    expect(JSON.stringify(h.ctx.db.query('SELECT * FROM audit_log WHERE rowid > ?').all(from))).not.toContain(PW)
+  })
+
   test('L6 (B-44, B-45): Stop in the extension pauses the app, also a new Claude Code session; Resume lifts it', async () => {
     const c = kit().connect('alice', true, 'Claude Code')
     const nav = await direct(c.token, 'navigate', { url: url('shop-stop'), profile: 'Personal' }, 'st')
