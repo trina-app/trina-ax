@@ -3545,6 +3545,8 @@ export const en: Record<MessageKey, string> = {
   "skillVersions.fileAdded": "added",
   "skillVersions.fileRemoved": "removed",
   "skillVersions.notText": "Not text: changes are not shown.",
+  "skillVersions.lineAdded": "Added",
+  "skillVersions.lineRemoved": "Removed",
   "skills.status.applied": "Applied",
   "skills.editOf": "Edit to {name}",
   "skills.editReason": "Why: {reason}",

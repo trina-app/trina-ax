@@ -23,7 +23,8 @@ import { authorize } from '../policy/authorize'
 import { loadPrincipal, type Principal } from '../policy/access'
 import { Denied, ToolError } from '../policy/errors'
 import { checkSkill, skillFileKind } from '../chat/skills'
-import { inSkills, skillRootOf } from './guard'
+import { inSkills, skillRootOf, SKILLS_DIR as SKILLS_ROOT } from './guard'
+import { managesSkillFolder } from './managers'
 import { lineDiff } from './diff'
 import { st } from './text'
 
@@ -324,7 +325,31 @@ export function readableInside(ctx: AppContext, p: Principal, s: SkillRef): (ins
   }
 }
 
-/** May `p` change the skill (write on its file and folder)? */
+/** The folder that holds a skill (its SKILL.md folder's parent, or the one file's folder). */
+export const skillHome = (s: SkillRef): string => { const at = s.dir ?? s.path; return at.slice(0, at.lastIndexOf('/')) }
+
+/**
+ * Who approves changes to a team or group skill (the owner, 2026-12-01: members propose, only the owner, admins and the
+ * team's skill managers ("팀 스킬 담당") approve): the owner and admins; for a skill under skills/ the people who manage
+ * that skills folder (its write rule, Admin › 팀 스킬 관리); for a group's skill the team's skill managers (write on
+ * skills/). A group member's write on their group's folder does not make them one: their change is a proposal. A
+ * project's skill keeps its own rule (whoever writes the project's folder changes it).
+ */
+export function approvesSkill(ctx: AppContext, p: Principal, s: SkillRef): boolean {
+  if (p.role === 'guest') return false
+  if (p.role === 'owner' || p.role === 'admin') return true
+  const root = skillRootOf(s.path)
+  if (root?.kind === 'project') return true
+  const home = skillHome(s)
+  return root?.kind === 'team' ? managesSkillFolder(ctx, p, home) : managesSkillFolder(ctx, p, SKILLS_ROOT)
+}
+
+/** May `p` save a change to the skill at once (an approver who may also write it), here and in an AI chat? */
+export function mayChangeSkill(ctx: AppContext, p: Principal, s: SkillRef): boolean {
+  return approvesSkill(ctx, p, s) && canChange(ctx, p, s)
+}
+
+/** May `p` write the skill's file and folder (the folder rules alone)? */
 export function canChange(ctx: AppContext, p: Principal, s: SkillRef): boolean {
   if (p.role === 'guest') return false
   try { authorize(ctx.files.fx, ctx.files.rules(), p, s.dir ? `${s.dir}/SKILL.md` : s.path, 'write'); return true } catch (e) { if (e instanceof Denied || e instanceof ToolError) return false; throw e }
@@ -355,7 +380,7 @@ export function listVersions(ctx: AppContext, userId: string, rel: string): Skil
   const rows = ctx.db.query(`SELECT ${COLS} FROM skill_versions WHERE skill_path = ? ORDER BY number DESC LIMIT 200`).all(s.path) as Row[]
   const latest = rows[0]?.number ?? 0
   const { name, title } = skillNameOf(ctx, s)
-  return { path: s.path, name, title, items: rows.map((r) => toVersion(ctx, r, latest)), canChange: canChange(ctx, p, s) }
+  return { path: s.path, name, title, items: rows.map((r) => toVersion(ctx, r, latest)), canChange: mayChangeSkill(ctx, p, s) }
 }
 
 /** Version `id` as the screens read it (null: the newest, when a save changed nothing). */
@@ -422,7 +447,7 @@ export function setVersionNote(ctx: AppContext, userId: string, rel: string, n: 
   const p = person(ctx, userId)
   const s = readableSkill(ctx, p, rel)
   ensureVersion(ctx, s)
-  if (!canChange(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
+  if (!mayChangeSkill(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
   const r = rowOf(ctx.db, s.path, n)
   if (!r) return fail('not_found')
   const text = note.replace(/\s+/g, ' ').trim().slice(0, VERSION_NOTE_MAX)
@@ -437,7 +462,7 @@ export function restoreVersion(ctx: AppContext, userId: string, rel: string, n: 
   const p = person(ctx, userId)
   const s = readableSkill(ctx, p, rel)
   ensureVersion(ctx, s)
-  if (!canChange(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
+  if (!mayChangeSkill(ctx, p, s)) fail('forbidden', st('versionNoWrite', locale))
   const r = rowOf(ctx.db, s.path, n)
   if (!r) return fail('not_found')
   const want = parseFiles(r)

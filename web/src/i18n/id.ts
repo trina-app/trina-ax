@@ -3543,6 +3543,8 @@ export const id: Record<MessageKey, string> = {
   "skillVersions.fileAdded": "ditambahkan",
   "skillVersions.fileRemoved": "dihapus",
   "skillVersions.notText": "Bukan teks: perubahannya tidak ditampilkan.",
+  "skillVersions.lineAdded": "Ditambahkan",
+  "skillVersions.lineRemoved": "Dihapus",
   "skills.status.applied": "Diterapkan",
   "skills.editOf": "Perubahan untuk {name}",
   "skills.editReason": "Alasan: {reason}",

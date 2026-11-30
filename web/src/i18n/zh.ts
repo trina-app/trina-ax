@@ -3497,6 +3497,8 @@ export const zh: Record<MessageKey, string> = {
   "skillVersions.fileAdded": "已添加",
   "skillVersions.fileRemoved": "已删除",
   "skillVersions.notText": "不是文本文件，不显示修改内容。",
+  "skillVersions.lineAdded": "新增",
+  "skillVersions.lineRemoved": "删除",
   "skills.status.applied": "已应用",
   "skills.editOf": "修改{name}",
   "skills.editReason": "原因：{reason}",

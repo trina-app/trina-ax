@@ -3502,6 +3502,8 @@ export const ja: Record<MessageKey, string> = {
   "skillVersions.fileAdded": "追加",
   "skillVersions.fileRemoved": "削除",
   "skillVersions.notText": "テキストではないため、変更内容は表示されません。",
+  "skillVersions.lineAdded": "追加",
+  "skillVersions.lineRemoved": "削除",
   "skills.status.applied": "反映済み",
   "skills.editOf": "{name}の修正",
   "skills.editReason": "理由：{reason}",
