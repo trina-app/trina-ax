@@ -81,6 +81,9 @@ export const SHARED_TOOLS: ReadonlySet<string> = new Set([
   'who_can_open',
   // "use the price Bob put in the thread" (chat/answer-comments.ts): read-only, this chat's comments the asker sees
   'answer_comments',
+  // "where did we talk about the quote?" (chat/past-chats.ts): the asker's past chats; a hit from a chat some people here
+  // cannot open waits for the read card (docs/decisions/20261130-past-chat-search.md)
+  'search_chats',
   // "unzip this" (devenv/tool.ts): a command sees only what everyone in the chat may read
   // (docs/decisions/20261118-devenv-shared-chats.md)
   'box_shell',

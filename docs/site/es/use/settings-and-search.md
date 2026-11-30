@@ -125,13 +125,19 @@ Pulse **⌘K** (Ctrl+K en Windows), o elija **Buscar** bajo **Preguntar a Trina*
 - **Cuenta cada palabra**, en cualquier orden: "견적서 보내" encuentra "견적서를 보내드렸어요" en mensajes, chats y nombres de archivo.
 - **Teclas:** ↑ y ↓ mueven, Intro abre, ← y → cambian de pestaña, Esc cierra.
 - Los **filtros** bajo el cuadro acotan los mensajes y archivos encontrados: **Esta conversación** (cuando abrió la búsqueda en una conversación), **Enviados por mí** y **Me mencionan**. Escribir `from:me` o `mentions:me` hace lo mismo.
+- Al escribir, la última fila es **Preguntar a Trina: «…»** (la primera en un teléfono). Elíjala, o pulse **⌘Enter** (Ctrl+Enter) desde cualquier fila, y empieza un chat nuevo solo suyo con lo que escribió. Trina busca en sus chats anteriores, sus conversaciones y sus archivos y responde con enlaces. Enter sigue abriendo el primer resultado.
 
 | Teclas | Qué hacen |
 | --- | --- |
 | **⌘K** (Ctrl+K) | Abre la búsqueda desde cualquier lugar. |
+| **⌘Enter** (Ctrl+Enter) con texto escrito | Pregunta a Trina con ese texto, en un chat nuevo solo suyo. |
 | **⌘F** (Ctrl+F) en un canal, mensaje directo, chat de grupo o hilo | Abre la búsqueda con **Esta conversación** activada. El menú **⋯** de la conversación también tiene **Buscar en esta conversación**. |
 | **⌘F** (Ctrl+F) en un chat con la IA, el visor de archivos, o con un archivo o artefacto abierto al lado | Busca en la página, como antes. |
 | **⌘F** (Ctrl+F) en cualquier otro lugar | Lo mismo que ⌘K. |
 | **⌘F** otra vez con la búsqueda abierta | Vuelve al cuadro de búsqueda, con su texto seleccionado. Para buscar en la página, use **Editar › Buscar…** en la aplicación de escritorio. |
 
 ![La búsqueda encuentra una palabra en un mensaje de una conversación: quién lo escribió, en qué conversación y cuándo](../../images/search/messages.webp "La búsqueda también encuentra mensajes")
+
+## Trina encuentra sus chats anteriores
+
+Pregunte a Trina por un chat anterior («¿qué decidimos sobre el logo la semana pasada?») y buscará en sus propios chats y en los chats compartidos que puede abrir ahora. Responde con el título y la fecha de cada chat, las líneas que coinciden y un enlace que abre el chat en ese mensaje. Nunca busca en los chats privados de otras personas, tampoco los de administradores. En un chat compartido, un chat que alguien allí no puede abrir solo se muestra si usted lo permite en la tarjeta.

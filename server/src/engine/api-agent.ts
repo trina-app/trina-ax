@@ -17,7 +17,7 @@ import { claudeCost, claudePrice, openaiCost, openaiPrice } from '../credentials
 import { LinkGuard } from './api-links'
 import { dropEmptyLinks, FailedSteps, failedStepsNote, ReadLog } from './api-honest'
 import { VISION_TEXT } from '../files/vision-text'
-import { fitApiTools, toolsLeftOutNote, toolTokens, type ApiTool } from './api-tools-fit'
+import { fitApiTools, forToolBudget, toolsLeftOutNote, toolTokens, type ApiTool } from './api-tools-fit'
 import { apiOfferedTools, deferredOf, LOAD_TOOLS, loadTools, moreToolsNote } from './api-tools-defer'
 import { isPatientApiAddress, noteContextUsage } from './api-context'
 import { TOOL_OUTPUT_MAX } from './api-output'
@@ -444,8 +444,10 @@ export async function runApiAgent(o: { conf: ApiEngineConf; systemPrompt: string
   // (one whose whole list does not fit its share: engine/api-tools-fit.ts)
   let onDemand = true
   const offer = () => {
-    onDemand = o.toolBudget === undefined || toolTokens(all) <= o.toolBudget
-    const fit = fitApiTools(onDemand ? apiOfferedTools(all, loaded).tools : all, o.toolBudget)
+    // (a small model is never offered the tools of SMALL_MODEL_OFF)
+    const mine = forToolBudget(all, o.toolBudget)
+    onDemand = o.toolBudget === undefined || toolTokens(mine) <= o.toolBudget
+    const fit = fitApiTools(onDemand ? apiOfferedTools(mine, loaded).tools : mine, o.toolBudget)
     left = fit.left
     return fit.tools
   }

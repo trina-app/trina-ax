@@ -1090,6 +1090,8 @@ export class ChatRuntime {
     substitutedFrom?: EngineId
     /** the person's device time zone (TurnSpec.timeZone) */
     timeZone?: string
+    /** where the message was typed (TurnSpec.origin) */
+    origin?: 'search'
     /** `parentId` a function: read inside the admission transaction from the chat `chat()` returned (a scheduled run that
      * continues an existing chat under its newest answer) */
     user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string }
@@ -1176,7 +1178,7 @@ export class ChatRuntime {
       o.scheduled?.commit(chat.id)
     })()
     const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
-      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}) }
+      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)
     // Who asked, never the question's words: those are the asker's alone

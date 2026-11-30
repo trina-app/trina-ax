@@ -1025,7 +1025,7 @@ export function deleteRule(locale: Locale): string {
 export function confidentialRule(kind: 'server' | 'chat'): string {
   const why = kind === 'server' ? 'this server runs in safe operations mode (its operator sets that), so every chat keeps to the team files' : 'a safe workflow ran in this chat, so it keeps to the team files for good'
   const next = kind === 'server' ? 'there is no other chat on this server where they work' : 'they can do it in a new chat (one where no safe workflow ran)'
-  return `This is a confidential chat: ${why}. Only the team file tools work here (list, glob, grep, read, write, edit, make_file and the like). Off in this chat: web search and web pages, connected services, Google Drive, moving, copying or renaming files, search by meaning, artifacts, scheduled tasks, videos, team chat rooms and the browser. When the user asks for one, say it is off because the chat is confidential (not because of them); ${next}.`
+  return `This is a confidential chat: ${why}. Only the team file tools work here (list, glob, grep, read, write, edit, make_file and the like). Off in this chat: web search and web pages, connected services, Google Drive, moving, copying or renaming files, search by meaning, artifacts, scheduled tasks, videos, team chat rooms, searching the user's past chats and the browser. When the user asks for one, say it is off because the chat is confidential (not because of them); ${next}.`
 }
 
 /** A sub-agent gets the server's note too (the note goes to the agent whose save it was, chat/file-placement.ts), but not
@@ -1728,6 +1728,9 @@ export const SHARED_WITH_ME_RULE = 'Files that teammates shared with the user on
 /** search_browser_history (chat/browser-history.ts; docs/decisions/20261129-browser-history-search.md): the person's
  * own history first for a page they saw before, the memories second; "remember this page" keeps it as a memory */
 export const HISTORY_RULE = 'When the user means a web page they saw before ("the page I saw last week", "that article from yesterday"), call search_browser_history first (words of its title or address, and the time they name), then look in the memories block. When they ask you to remember a page, keep its title and address with remember (asked: true). Never mention pages from the history that the user did not ask about.'
+/** search_chats (chat/past-chats.ts; docs/decisions/20261130-past-chat-search.md): the person's own past chats and the
+ * shared ones they can open, each with a link that opens the chat at that message */
+export const PAST_CHATS_RULE = 'When the user refers to an earlier conversation ("last time", "that chat about the quote", "where did we talk about X", "what did I decide about the logo"), call search_chats before answering (a few distinctive words; with from and to for a time they name; no query for their latest chats). Name each chat you use with its link exactly as the result gives it, as a Markdown link with the chat\'s title. Quote only what answers the question; never mention other chats or parts the user did not ask about. When nothing is found, say so and offer to look in rooms or files.'
 export const LOOKING_AT_RULE = 'When the user refers to "this" or "that" file, thread, room, chat or page without naming it, call looking_at to see what they have open, then use that; when two of the items it lists are close, ask which one they mean. Do not call it when they named the thing.'
 /** my_folders (chat/my-folders.ts; docs/decisions/20261122-demo-permission-scene.md): the folders the person's AI can see,
  * as a card under the answer, after a folder or file they asked for is not found */
@@ -1812,6 +1815,7 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
     tools.has('shared_with_me') ? SHARED_WITH_ME_RULE : '',
     tools.has('looking_at') ? LOOKING_AT_RULE : '',
     tools.has('search_browser_history') ? HISTORY_RULE : '',
+    tools.has('search_chats') ? PAST_CHATS_RULE : '',
     tools.has('my_folders') ? MY_FOLDERS_RULE : '',
     // the app's own docs (docs-help/tool.ts, docs/decisions/20261124-trina-docs-tool.md): how to use, set up or fix it, with
     // the page's link; the app map below keeps saying where a screen is

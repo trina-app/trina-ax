@@ -9,7 +9,7 @@ import { shareRow } from '../integrations/google-drive/shares'
 import { atLeast, type Principal, type RuleSet } from '../policy/access'
 import { groupName, roomRow } from '../rooms/store'
 import { seesChatFiles } from './chat-files-access'
-import { slackPlaceName, sourceOf, type ReadSource } from './read-scope'
+import { chatTextViewers, slackPlaceName, sourceOf, type ReadSource } from './read-scope'
 
 /** The place of one source as `userId` (`me`, their principal now) may be told it, or null: not named. */
 export function sharePlaceOf(db: Database, rules: RuleSet, userId: string, me: Principal | null, s: ReadSource): AnswerSharePlace | null {
@@ -33,6 +33,8 @@ export function sharePlaceOf(db: Database, rules: RuleSet, userId: string, me: P
     }
     // a chat's own files (chat/chat-files.ts): the chat, never by its title or its people, for someone who sees it
     case 'chat': return seesChatFiles(db, userId, s.id) ? { kind: 'conversation' } : null
+    // another chat's messages search_chats found (chat/past-chats.ts): that chat, for someone who may open it
+    case 'chat_text': return me && chatTextViewers(db, s, [me], rules).has(userId) ? { kind: 'conversation' } : null
     case 'name': {
       const segs = s.path.split('/').filter(Boolean)
       if (segs[0] === 'users') return segs[1] === userId ? { kind: 'mine' } : null
