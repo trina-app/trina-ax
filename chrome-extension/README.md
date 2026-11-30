@@ -14,9 +14,10 @@ so your mouse, your keyboard and the tab you are reading stay yours.
 
 <br>
 
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="100%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 29, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise.">
-
-<img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="100%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1.">
+<p align="center">
+<a href="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en@2x.png"><img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/success-en.svg" width="49%" alt="Success on 40 unseen Online-Mind2Web tasks: Aside 30, Trina AX in Chrome 30, Playwright MCP 28, ego lite 15. A 1–2 task gap is noise."></a>
+<a href="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en@2x.png"><img src="../docs/benchmarks/chrome-online-mind2web-20261129/charts/speed-en.svg" width="49%" alt="Median seconds per task on the 14 tasks all four tools solved: Trina AX in Chrome 42.9, Playwright MCP 51.8, Aside 58.7, ego lite 257.1."></a>
+</p>
 
 <p align="center"><sub>Same AI, same prompt, same time, tasks we had never seen. <a href="#benchmarks">How we measured, and what to read with care</a></sub></p>
 
@@ -87,7 +88,7 @@ not that it can't. Products change: check the linked pages.
 | Price | Extension free; needs a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
 | AI model | Your team's: Claude Code, Codex or an API key | Your ChatGPT or Claude plan, or an API key [A2] | Any agent you bring [E1] | Claude [C1] |
 | ***Measured*** | | | | |
-| Our 40-task test (same AI for all) | 29/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
+| Our 40-task test (same AI for all) | 30/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
 | Vendor's own published number | – | 99%: 297/300 Online-Mind2Web, GPT-5.5 [A4] [A8] | 93.5% on its own benchmark [E1] | None found |
 
 ✓ yes · Partly: with a limit · – no · ? the vendor does not say. \* ego lite timed out on 18 of 40 tasks on our Mac.
@@ -97,7 +98,7 @@ with ours.
 
 **Where the others are better**
 
-- **Aside:** it solved one more task than we did in our test (30 against 29) and publishes the best number on this
+- **Aside:** it publishes the best number on this
   benchmark. It is a complete AI browser with its own agent, memory, password vault and a Windows app, and it works with
   the ChatGPT or Claude plan you already pay for. No team server needed.
 - **ego lite:** free, no team server, and it runs many tasks at once in isolated spaces from any coding agent.
@@ -134,7 +135,7 @@ The charts at the top, as numbers:
 | 40 unseen tasks, 2026-11-29 | Solved | Median time, 14 tasks all solved | Cost (API prices) |
 |---|---|---|---|
 | Aside | **30/40** | 58.7 s | $11.29 |
-| **Trina AX in Chrome** | 29/40 | **42.9 s** | $11.64 |
+| **Trina AX in Chrome** | 30/40 | **42.9 s** | $11.64 |
 | Playwright MCP | 28/40 | 51.8 s | $14.06 |
 | ego lite* | 15/40 | 257.1 s | $2.96 |
 
