@@ -41,6 +41,9 @@ export interface TermState {
   active: string | null
   /** every live tab, of every chat (the dock keeps their screens) */
   known: string[]
+  /** the AI asks to run this line in a new tab (the first question; one at a time). `otherChat`: for a chat that is not
+   * the one shown */
+  ask: { id: string; command: string; folder: string; otherChat: boolean } | null
 }
 
 /** Scrollback of each tab in the dock (lines). */

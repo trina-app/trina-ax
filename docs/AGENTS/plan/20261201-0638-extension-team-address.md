@@ -5,7 +5,7 @@
 - Status: done
 - Where: chrome-extension/ (popup, pairing), server/src/http/middleware.ts (CORS for /api/health). Why: the owner's
   Connect on a non-team tab opened `<that site>/connect-chrome`, a 404 page (store extension 0.9.3).
-- Version impact: patch (a fix; the extension goes 0.9.6 → 0.9.7, the server answers one more CORS read)
+- Version impact: patch (a fix; the extension goes 0.9.7 → 0.9.8, the server answers one more CORS read)
 
 ## Goal
 
@@ -39,7 +39,7 @@ app's own Settings › Browser › Connect stays the zero-click path). A team be
 1. Plan (this commit).
 2. pairing.ts strict probe + give back the permission; popup choices; messages in every language; server CORS.
 3. Unit tests (chrome-ext-connect, middleware), real-extension e2e: google.com tab → no tab, field shown; team tab →
-   connects. Extension version 0.9.7, `changes/` note, docs/CONNECTIONS.md line.
+   connects. Extension version 0.9.8, `changes/` note, docs/CONNECTIONS.md line.
 
 ## Decisions
 
@@ -61,4 +61,4 @@ build (naver.com, mail.google.com `/api/health` → `opaqueredirect` → taken a
 is given back only on "not a team", only when that Connect asked for it, matched by host name; a slow team check no
 longer swaps the field away once the person typed. The popup renders after at most 1.5 s and offers a team that
 answers later. Also fixed the stale expectation in `tests/e2e/chrome-app-link.test.ts` (rows carry a `key` since
-20261130-browser-qa-run2), so the app-led path's e2e passes again. Extension 0.9.7 (not submitted to the store).
+20261130-browser-qa-run2), so the app-led path's e2e passes again. Extension 0.9.8 (dev took 0.9.7; not submitted to the store).

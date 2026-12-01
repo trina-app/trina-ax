@@ -4297,6 +4297,7 @@ export const ko = {
   'audit.act.ai.always_allow': "확인 카드의 \"항상 허용\"을 켜거나 끔",
   "audit.act.ai.auto_allow": "자동 모드가 확인 카드를 승인함",
   "audit.act.ai.auto_mode": "자동 모드를 켜거나 끔",
+  "audit.act.ai.terminal": "AI가 데스크톱 터미널을 씀",
   "audit.act.admin.auto_mode": "팀의 자동 모드 설정을 바꿈",
   'audit.act.integration.delete': 'MCP 연결 삭제',
   "localApps.title": "내 컴퓨터의 앱",

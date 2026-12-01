@@ -100,6 +100,7 @@ import { sharedWithMeOff, sharedWithMeTool } from './shared-with-me-tool'
 import { lookingAtOff, lookingAtTool } from './looking-at'
 import { connectProfileOff, connectProfileTool } from './connect-browser-profile'
 import { historyOff, historyTool } from './browser-history'
+import { TERMINAL_TOOL_NAMES, terminalOff, terminalTool } from './terminal-tools'
 import { pastChatsOff, pastChatsTool } from './past-chats'
 import { myFoldersOff, myFoldersTool } from './my-folders'
 import { docsTool, docsToolOn } from '../docs-help/tool'
@@ -335,6 +336,8 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own browsing history in their linked profiles (chat/browser-history.ts): their own private chat only
   // (never a scheduled run, a shared or project chat, a guest, Slack, confidential, restricted)
   if (!historyOff(exec)) add(historyTool(exec))
+  // the desktop terminal (chat/terminal-tools.ts): the person's own private chat in their desktop app only
+  if (!terminalOff(exec)) for (const n of TERMINAL_TOOL_NAMES) add(terminalTool(exec, n))
   // the person's past chats and the shared ones they can open (chat/past-chats.ts): their own chat and a shared one (hits
   // some people there cannot open behind the read card); never a scheduled run, Slack, a template or restricted run, a
   // confidential chat (add())

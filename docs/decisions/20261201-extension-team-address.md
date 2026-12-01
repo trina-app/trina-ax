@@ -32,4 +32,4 @@
   address given back; the linked team kept), `tests/unit/chrome-link.test.ts` (health CORS to our ids only),
   `tests/e2e/chrome-connect-team.test.ts` (the real extension: a non-team tab shows the field and opens nothing; the
   team's tab is offered and opens the team's Connect page).
-- **Version impact:** patch (extension 0.9.7).
+- **Version impact:** patch (extension 0.9.8).
