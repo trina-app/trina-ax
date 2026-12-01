@@ -158,3 +158,97 @@ describe('a turn that shows a card always has words', () => {
     expect(done.content).toContain('Lumen Notes')
   })
 })
+
+// Cards wait inside the call (docs/decisions/20261201-card-never-alone.md "Cards wait inside the call"): like Claude
+// Code's permission prompt, a card answered while it waits is the same call's result and the answer goes on; a card
+// still open after the wait stays open (kept with its call) and the AI goes on with the rest of the work.
+describe('a card answered mid-answer is the same call\'s result, and the answer goes on', () => {
+  let h: Harness
+  let alice: TestSocket
+  beforeAll(async () => {
+    h = await startHarness({ name: 'card-waits-in-call', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000, safetyCardsWait: true })
+    alice = await h.ws('alice', { windowId: 'win-cwic-main' })
+    await alice.next('hello')
+  })
+  afterAll(async () => { alice?.close(); await h?.close() })
+
+  const abs = (rel: string) => path.join(h.team, ...rel.split('/'))
+  const put = (rel: string) => { fs.mkdirSync(path.dirname(abs(rel)), { recursive: true }); fs.writeFileSync(abs(rel), 'x\n') }
+  const rows = (table: string, chatId: string) => (h.ctx.db.query(`SELECT COUNT(*) n FROM ${table} WHERE chat_id = ?`).get(chatId) as { n: number }).n
+  /** one turn: the card, then (answer) the press while the call waits; the finished answer and what the chat holds */
+  async function turn(content: string, answer?: (r: TurnRequest) => unknown) {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+    const card = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
+    if (answer) await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: card.kind as 'ask_user', requestId: card.requestId, answer: answer(card) as string } })
+    const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
+    const closed = alice.frames.some((f) => f.type === 'turn.request.closed' && f.data.requestId === card.requestId && f.data.reason !== 'answered')
+    return { chatId: chat.id, card, done, closed, users: (h.ctx.db.query("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND role = 'user'").get(chat.id) as { n: number }).n }
+  }
+  const NEXT = { say: '\n\nNEXT-STEP' }
+  const firstOption = (r: TurnRequest) => (r.kind === 'ask_user' ? r.options?.[0]?.value : null)
+  const lastOption = (r: TurnRequest) => (r.kind === 'ask_user' ? r.options?.at(-1)?.value : null)
+
+  test('ask_user: the answer comes back to the same call; one message, one turn, nothing left open', async () => {
+    const t = await turn(fake({ tool: 'ask_user', args: { question: 'Red or blue?', options: [{ label: 'Red', value: 'red' }, { label: 'Blue', value: 'blue' }] }, sayResult: true }, NEXT), () => 'blue')
+    expect(t.card).not.toHaveProperty('expiresAt')
+    expect(t.done.content).toContain('{"answer":"blue"}')
+    expect(t.done.content).toContain('NEXT-STEP')
+    expect(t.users).toBe(1)
+    expect(rows('open_questions', t.chatId)).toBe(0)
+  })
+
+  test('a server confirmation (delete) pressed yes: the same call runs it and the answer goes on', async () => {
+    put('users/alice/CWIC/yes.txt')
+    const t = await turn(fake({ tool: 'delete_files', args: { paths: ['users/alice/CWIC/yes.txt'] }, sayResult: true }, NEXT), firstOption)
+    expect(t.card).toMatchObject({ kind: 'ask_user', origin: 'server' })
+    expect(t.card).not.toHaveProperty('expiresAt')
+    expect(fs.existsSync(abs('users/alice/CWIC/yes.txt'))).toBe(false)
+    expect(t.done.content).not.toContain('waiting_for_user')
+    expect(t.done.content).toContain('NEXT-STEP')
+    expect(t.users).toBe(1)
+    expect(rows('open_questions', t.chatId)).toBe(0)
+  })
+
+  test('pressed no: the call says the person said no, in the same answer, and the answer goes on', async () => {
+    put('users/alice/CWIC/no.txt')
+    const t = await turn(fake({ tool: 'delete_files', args: { paths: ['users/alice/CWIC/no.txt'] }, sayResult: true }, NEXT), lastOption)
+    expect(fs.existsSync(abs('users/alice/CWIC/no.txt'))).toBe(true)
+    expect(t.done.content).toContain('The user did not allow this')
+    expect(t.done.content).toContain('NEXT-STEP')
+    expect(rows('open_questions', t.chatId)).toBe(0)
+  })
+
+  test('nobody presses within the wait: the card stays open (kept with its call), the AI is told so and goes on', async () => {
+    for (const [what, ds] of [
+      ['delete', [{ tool: 'delete_files', args: { paths: ['users/alice/CWIC/later.txt'] }, sayResult: true }]],
+      ['question', [{ tool: 'ask_user', args: { question: 'Which month?', allowText: true }, sayResult: true }]],
+    ] as const) {
+      put('users/alice/CWIC/later.txt')
+      const t = await turn(fake(...ds, NEXT))
+      expect(t.closed, what).toBe(false)
+      expect(rows('open_questions', t.chatId), what).toBe(1)
+      expect(t.done.content, what).toMatch(/waiting_for_user|"asked":true/)
+      expect(t.done.content, what).not.toContain('End your answer')
+      expect(t.done.content, what).toContain('NEXT-STEP')
+      expect(fs.existsSync(abs('users/alice/CWIC/later.txt'))).toBe(true)
+    }
+  })
+
+  test('two deletes in one answer: the second card waits its turn behind the first, never refused as busy', async () => {
+    put('users/alice/CWIC/a.txt'); put('users/alice/CWIC/b.txt')
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ agents: [], alongside: [{ tool: 'delete_files', args: { paths: ['users/alice/CWIC/a.txt'] } }, { tool: 'delete_files', args: { paths: ['users/alice/CWIC/b.txt'] }, delay: 300 }] }, NEXT), clientMessageId: cm(), attachmentIds: [] } })
+    const answeredIds = new Set<string>()
+    for (let i = 0; i < 2; i++) {
+      const c = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId && !answeredIds.has(f.data.request.requestId), 20_000)).data.request as TurnRequest
+      answeredIds.add(c.requestId)
+      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: c.requestId, answer: firstOption(c) as string } })
+    }
+    const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
+    expect(fs.existsSync(abs('users/alice/CWIC/a.txt'))).toBe(false)
+    expect(fs.existsSync(abs('users/alice/CWIC/b.txt'))).toBe(false)
+    expect(done.content).toContain('NEXT-STEP')
+    expect(done.content).not.toContain('another card is waiting')
+  })
+})

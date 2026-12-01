@@ -316,7 +316,8 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     // shared file (the person's choice is final, docs/decisions/20261116-always-allow-final-rule-a.md); a card that does
     // show there leads with the room line
     const roomsRead = readRooms(exec)
-    if (s.open || exec.openRequests().length) return refused('busy', paths)
+    // another card open (a delete's too): this card waits its turn behind it (waitForPerson exclusive), as Claude Code
+    // queues its prompts; nothing is refused (docs/decisions/20261201-card-never-alone.md)
     let user
     try { user = exec.livePrincipal() } catch {
       auditCall({ outcome: 'refused', reason: 'account_disabled', paths: paths.slice(0, 50), requestId: null, trashIds: [] }, paths[0] ?? null)
@@ -340,7 +341,7 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     // after a room read the card says why it asks, first (the members and folder access cards' line)
     const question = roomsRead ? `${tr(seenWhy(exec, 'roomsSeenWhy'), L)}\n\n${card.question}` : card.question
     const requestId = uuidv7()
-    // marked open before the card goes out: a second call while it waits is refused (busy), not queued
+    // marked open while its card waits (a second delete's card queues behind it)
     s.open = true
     let answer: unknown
     const options = [{ label: DELETE_TEXT.yes[L], value: 'trash' }, { label: DELETE_TEXT.no[L], value: 'skip' }]
@@ -356,8 +357,9 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     const base = { paths: plan.items.map((i) => i.rel), entries: plan.entries, lost: plan.lost, noRestore: plan.noRestore, retentionDays: plan.retentionDays, others: plan.others.length, requestId }
     const target = plan.items[0]!.rel
     if (picked !== 'trash') {
-      // "no", or no answer (closed, timed out, the answer stopped): no more delete cards in this answer
-      s.declined = true
+      // "no", or no answer (closed, timed out, the answer stopped): no more delete cards in this answer. Not a card kept
+      // open after its wait (it still waits for the press; the AI goes on with the rest)
+      if (exec.callNow?.deferred !== requestId) s.declined = true
       // a card that waits after the answer ends (chat/open-questions.ts): this call deleted nothing, the next turn runs it
       auditCall({ ...base, outcome: picked === null || picked === undefined ? (exec.callNow?.deferred === requestId ? 'deferred' : 'no_answer') : 'declined', trashIds: [] }, target)
       return result(`The user did not allow this, so ${NONE.charAt(0).toLowerCase()}${NONE.slice(1)}. Do not delete or hide these another way (no move into another folder, no overwrite with empty content), and ask no other delete in this answer; ask the user what they want.`, 'not allowed by the user')

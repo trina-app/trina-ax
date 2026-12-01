@@ -27,7 +27,11 @@ In:
   no longer suggest silence.
 - Guard test over every `TurnRequest` kind and every app locale, and a turn-level test with several card kinds.
 
-Out: the connect rule and the connect_service tool description (another change rewrites them), the card result
+In (added 2026-12-01, parity audit A1, A2, A4, A5): cards wait inside the call first (safety cards and ask_user),
+a press is the same call's result and the answer goes on; a card still open after the wait is kept as before and the
+AI goes on with the rest; the timeout text no longer ends the answer; a second delete card queues instead of "busy".
+
+Out: the card removals of the parity audit (other branches), the connect rule and the connect_service tool description (another change rewrites them), the card result
 delivery (answer/openRequest), the web app.
 
 ## Steps
@@ -39,6 +43,9 @@ delivery (answer/openRequest), the web app.
 3. turn.ts finishState: the outcome line when nothing visible follows the last card.
 4. prompt.ts: CARD_WORDS_RULE in the main prompt; soften "just make the change; the card asks".
 5. Tests, changes/, decision file.
+6. turn.ts cardLater returns how to keep a card; waitForPerson shows it in the call with no expiresAt and keeps it at
+   the wait's end (keepLater) or at the answer's end (not Stop); askInCall for ask_user; tools.ts notes; refusal.ts
+   TIMEOUT_NEXT; delete-files.ts busy removed.
 
 ## Decisions
 

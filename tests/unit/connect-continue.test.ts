@@ -161,7 +161,9 @@ describe('the same answer goes on after a connect', () => {
     const c2 = await cardOf(stopped.turnId)
     expect((await post('alice', stopped.turnId, { action: 'connect', requestId: c2.requestId })).body.state).toBe('connected')
     // the words were set aside (the live message was reset) when the continuation started
-    await waitFor(() => published.some((p) => p.ev.type === 'message.delta' && p.ev.data.messageId === stopped.messageId && p.ev.data.reset), { timeoutMs: 20_000, what: 'the set-aside reset' })
+    // (after those words: the server's line for the card was taken back by a reset of its own when they came)
+    const ofStopped = () => published.filter((p) => p.ev.type === 'message.delta' && p.ev.data.messageId === stopped.messageId)
+    await waitFor(() => { const ds = ofStopped(); const k = ds.findIndex((p) => p.ev.data.text.includes('KEPT-ON')); return k >= 0 && ds.slice(k).some((p) => p.ev.data.reset) }, { timeoutMs: 20_000, what: 'the set-aside reset' })
     await h.api('alice').call(API.stop, { params: { id: stopped.chatId } })
     const m = await doneOf(stopped.messageId)
     expect(m.content).toContain('KEPT-ON-STOP')

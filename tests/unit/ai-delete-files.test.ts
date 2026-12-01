@@ -983,33 +983,40 @@ describe('the card, the answer, the audit and the restore', () => {
     } finally { h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run() }
   })
 
-  test('one card at a time: a second delete while one waits (or while any other card is open) is refused, not queued; a sub-agent\'s call is refused', async () => {
+  // docs/decisions/20261201-card-never-alone.md: like Claude Code's prompts, a second delete card waits its turn (the
+  // turn's exclusive queue, waitForPerson) instead of being refused as busy
+  test('a second delete while one waits (or while any other card is open) asks too, its card queued; a sub-agent\'s call is refused', async () => {
     put('users/alice/one-at-a-time.md')
-    let release!: (v: unknown) => void
-    const asked: unknown[] = []
+    const releases: ((v: unknown) => void)[] = []
+    const asked: { exclusive?: boolean }[] = []
     let open: unknown[] = []
     const main = new TurnFiles()
     const exec = {
       spec: { userId: 'alice', chatId: 'own-chat', turnId: uuidv7(), locale: 'en', clientKind: 'web' },
       room: null, shared: null, restricted: false, templateRun: false, roomsSeen: false, otherAuthors: false, fromSlack: false,
       files: main, rt: h.rt(), livePrincipal: () => h.ctx.files.principal('alice'), openRequests: () => open,
-      waitForPerson: (req: unknown) => { asked.push(req); return new Promise((r) => { release = r }) },
+      waitForPerson: (_req: unknown, o: { exclusive?: boolean }) => { asked.push(o); return new Promise((r) => { releases.push(r) }) },
     } as unknown as DeleteExec
     const tool = deleteFilesTool(exec)
     const args = { paths: ['users/alice/one-at-a-time.md'] }
     const first = tool.call(args, main)
     await waitFor(() => asked.length === 1)
-    const second = await tool.call(args, main)
-    expect(second.content[0]).toEqual({ type: 'text', text: DELETE_REFUSAL.busy })
-    release('skip')
+    const second = tool.call(args, main)
+    await waitFor(() => asked.length === 2)
+    // each delete card goes through the queue (one open at a time, the next after it)
+    expect(asked.every((o) => o.exclusive)).toBe(true)
+    releases[0]!('skip'); releases[1]!('skip')
     expect((await first).isError).toBe(true)
-    // any other card of the turn open: no delete card on top of it
+    expect((await second).content[0]).not.toEqual({ type: 'text', text: DELETE_REFUSAL.busy })
+    // any other card of the turn open: the delete card still asks (it waits behind it)
     const other = deleteFilesTool({ ...exec, spec: { ...exec.spec, turnId: uuidv7() } } as DeleteExec)
     open = [{ request: { kind: 'ask_user' } }]
-    expect((await other.call(args, main)).content[0]).toEqual({ type: 'text', text: DELETE_REFUSAL.busy })
+    const third = other.call(args, main)
+    await waitFor(() => asked.length === 3)
+    releases[2]!('skip')
+    expect((await third).content[0]).not.toEqual({ type: 'text', text: DELETE_REFUSAL.busy })
     open = []
     expect((await other.call(args, new TurnFiles())).content[0]).toEqual({ type: 'text', text: DELETE_REFUSAL.subagent })
-    expect(asked).toHaveLength(1)
     expect(has('users/alice/one-at-a-time.md')).toBe(true)
   })
 
