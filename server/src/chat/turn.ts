@@ -6704,8 +6704,7 @@ export class TurnExec {
     clearTimeout(r.timer)
     const raised = this.raisedCards?.get(requestId)
     // a card kept open after its wait goes on through open_questions (its press replays the call): not an earlier card
-    if (raised && reason === 'kept') raised.delivered = true
-    else if (raised) { raised.closed = reason; raised.answer = value }
+    if (raised) { if (reason === 'kept') raised.delivered = true; else { raised.closed = reason; raised.answer = value } }
     this.humanWaits = Math.max(0, this.humanWaits - 1)
     this.sign()
     // a card kept after its wait stays open in the app (keepLater): nothing closes, the chat still waits
