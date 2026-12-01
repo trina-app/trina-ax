@@ -16,7 +16,8 @@ import { Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { PRODUCT_NAMED_AFTER_AI, type AiAllowance, type CardAllowance, type RoomFilesAllowance, type SiteAllowance } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
-import { browserSettingsBridge, type BrowserSettingsBridge, type DesktopBrowserSettings } from '../../lib/desktop'
+import { browserSettingsBridge, desktop, type BrowserSettingsBridge, type DesktopBrowserSettings } from '../../lib/desktop'
+import type { DesktopTerminalRule } from '@mycel/shared/desktop-bridge'
 import { formatMonthDay } from '../../lib/format'
 import { useTeamPlace } from '../../lib/teamPlace'
 import { useLocale, useT } from '../../i18n'
@@ -62,6 +63,29 @@ export function AiAllowances({ folded = false, bridge = browserSettingsBridge() 
     }
   }, [device])
   const deviceRows = deviceSiteRows(sites)
+  // the terminal's "Always allow" rules on this computer (kept by the desktop app; a page can list and remove them, never
+  // add one: docs/decisions/20261201-terminal-always-allow.md). Not on a phone's folded page.
+  const terminal = folded ? null : (desktop()?.terminalRules ?? null)
+  const [rules, setRules] = useState<DesktopTerminalRule[]>([])
+  useEffect(() => {
+    if (!terminal) return
+    let live = true
+    terminal.list().then((x) => live && setRules(Array.isArray(x) ? x : []), () => {})
+    return () => {
+      live = false
+    }
+  }, [terminal])
+  const removeRule = async (id: string) => {
+    if (!terminal) return
+    setBusy(`rule:${id}`)
+    try {
+      if (await terminal.remove(id)) setRules((cur) => cur.filter((r) => r.id !== id))
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setBusy(null)
+    }
+  }
   const removeSite = async (host: string) => {
     if (!device) return
     setBusy(`device:${host}`)
@@ -102,12 +126,12 @@ export function AiAllowances({ folded = false, bridge = browserSettingsBridge() 
       {!folded && <AutoModeSettings />}
       {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
       {!items && !error && <Skeleton lines={2} />}
-      {items && !items.length && !deviceRows.length && (
+      {items && !items.length && !deviceRows.length && !rules.length && (
         <p className="text-sm text-muted" data-testid="allowances-empty">
           {t('allowances.empty')}
         </p>
       )}
-      {items && (items.length > 0 || deviceRows.length > 0) && (
+      {items && (items.length > 0 || deviceRows.length > 0 || rules.length > 0) && (
         // phones: plain rows under the section, like Security's devices (no frame around them)
         <ul className="divide-y divide-line md:rounded-xl md:border md:border-line" data-testid="allowance-list">
           {items.map((a) => {
@@ -197,6 +221,33 @@ export function AiAllowances({ folded = false, bridge = browserSettingsBridge() 
                   </IconButton>
                 ) : (
                   <Button size="sm" variant="ghost" busy={busy === key} disabled={!!busy} aria-label={t('allowances.deleteLabel', { place })} onClick={() => void removeSite(r.host)} data-testid="allowance-delete">
+                    {t('common.delete')}
+                  </Button>
+                )}
+              </li>
+            )
+          })}
+          {/* the terminal's rules on this computer: the command pattern, its folder, Remove */}
+          {rules.map((r) => {
+            const place = `${r.pattern} · ${r.folder}`
+            const key = `rule:${r.id}`
+            return (
+              <li key={key} className={clsx('flex items-center gap-3 py-3 md:px-4', busy === key && 'opacity-60')} data-testid="allowance-row" data-terminal-rule="">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm [overflow-wrap:anywhere]" data-testid="allowance-terminal-rule">
+                    <span className="font-mono font-medium">{r.pattern}</span>
+                    <span className="px-1.5 text-faint" aria-hidden>·</span>
+                    <span>{t('allowances.terminalRule')}</span>
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted [overflow-wrap:anywhere]">{r.folder}</p>
+                  <p className="mt-0.5 text-xs text-muted">{t('allowances.terminalRuleNote')}</p>
+                </div>
+                {phone ? (
+                  <IconButton label={t('allowances.deleteLabel', { place })} className="touch-hit shrink-0" disabled={!!busy} onClick={() => void removeRule(r.id)} data-testid="allowance-delete">
+                    <Trash2 size={16} />
+                  </IconButton>
+                ) : (
+                  <Button size="sm" variant="ghost" busy={busy === key} disabled={!!busy} aria-label={t('allowances.deleteLabel', { place })} onClick={() => void removeRule(r.id)} data-testid="allowance-delete">
                     {t('common.delete')}
                   </Button>
                 )}

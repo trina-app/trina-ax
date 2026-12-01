@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -71,6 +71,15 @@ const bridge: DesktopBridge = {
             return off
           },
           show: (id: number) => ipcRenderer.send('bridge:download-show', Number(id)),
+        },
+      }
+    : {}),
+  // the terminal's "Always allow" rules of the signed-in person on this computer (main/terminal.ts): list and remove only
+  ...(info?.terminalRules
+    ? {
+        terminalRules: {
+          list: () => ipcRenderer.invoke('bridge:terminal-rules'),
+          remove: (id: string) => ipcRenderer.invoke('bridge:terminal-remove-rule', String(id)),
         },
       }
     : {}),

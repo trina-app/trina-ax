@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 15:43 (revised after two reviews, product and security, the same day)
 - Branch: `feat/terminal-always-shared`. It holds this plan only; the build is in two PRs.
-- Status: draft
+- Status: in progress
 - Where: desktop (E), shared, server chat (B). Why: the owner's three decisions of 2026-12-01 about the terminal that
   shipped in 0.32.0 (#847, #850, #894). Code owner: pras. Product owner: Dion.
 - Version impact: minor. People get a new choice (Always allow), and shared chats get the terminal. Older apps keep

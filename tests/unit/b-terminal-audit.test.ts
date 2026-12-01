@@ -100,3 +100,39 @@ describe('one row per AI terminal action', () => {
     expect(e.detail).toMatchObject({ tool: 'terminal_run', command: 'make test', result: 'ran', tab: 't9' })
   })
 })
+
+// docs/decisions/20261201-terminal-always-allow.md: the rule that let a run go without a question, whose tab a read or
+// stop touched, and one row for each rule the person added or removed on their computer
+describe('Always allow in the audit log', () => {
+  const ruleRows = (db: ReturnType<typeof openDb>, what: string) =>
+    (db.query('SELECT actor_id, action, target, detail FROM audit_log WHERE action = ? ORDER BY id').all(`${TERMINAL_AUDIT_ACTION}.${what}`) as { actor_id: string; detail: string }[]).map((r) => ({ ...r, detail: JSON.parse(r.detail) }))
+  test('a run by a rule keeps the rule; a click keeps none', async () => {
+    const { db, exec } = setup({ terminal: { outcome: 'ran', tab: 't2', tabBy: 'ai', rule: 'npm run *' } })
+    await terminalTool(exec as never, 'terminal_run').call({ command: 'npm run build' }, exec.files as never)
+    expect(rows(db)[0]!.detail).toMatchObject({ result: 'ran', rule: 'npm run *', tabBy: 'ai', tab: 't2' })
+    const clicked = setup({ terminal: { outcome: 'ran', tab: 't3' } })
+    await terminalTool(clicked.exec as never, 'terminal_run').call({ command: 'npm run build' }, clicked.exec.files as never)
+    expect(rows(clicked.db)[0]!.detail.rule).toBeUndefined()
+  })
+  test('a read of the person\'s own tab says so', async () => {
+    const { db, exec } = setup({ terminal: { outcome: 'read', tab: 't1', tabBy: 'person' } })
+    await terminalTool(exec as never, 'terminal_read').call({}, exec.files as never)
+    expect(rows(db)[0]!.detail).toMatchObject({ result: 'read', tab: 't1', tabBy: 'person' })
+  })
+  test('rules added and removed: one row each, never output, keys hidden', async () => {
+    const { db, exec } = setup({ terminal: { outcome: 'ran', tab: 't2', added: [{ pattern: 'ffmpeg *', folder: '~/work/Site' }], removed: [{ pattern: 'curl -H sk-abc123 *', folder: '~' }] } })
+    await terminalTool(exec as never, 'terminal_run').call({ command: 'ffmpeg -i a.mp4 b.webm' }, exec.files as never)
+    const added = ruleRows(db, 'rule_added')
+    expect(added).toHaveLength(1)
+    expect(added[0]!.actor_id).toBe(USER)
+    expect(added[0]!.detail).toMatchObject({ rule: 'ffmpeg *', folder: '~/work/Site', chatId: CHAT })
+    const removed = ruleRows(db, 'rule_removed')
+    expect(removed[0]!.detail.rule).toBe('curl -H [hidden] *')
+    expect(JSON.stringify([...added, ...removed])).not.toContain('SECRET-OUTPUT')
+  })
+  test('the call says whom it is for, and whether no Always holds (the team\'s switch)', async () => {
+    const { exec, calls } = setup({ terminal: { outcome: 'ran', tab: 't2' } })
+    await terminalTool(exec as never, 'terminal_run').call({ command: 'ls' }, exec.files as never)
+    expect((calls[0] as { terminal?: unknown }).terminal).toEqual({ user: USER })
+  })
+})

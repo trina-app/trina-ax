@@ -1,0 +1,624 @@
+// "Always allow" for the AI's terminal runs (docs/decisions/20261201-terminal-always-allow.md), modelled on Claude Code's
+// Bash permission rules (code.claude.com/docs/en/permissions): a rule is a command pattern (`npm run *`, `ffmpeg *`, an
+// exact line) for one folder on this computer, kept per person by the desktop app alone. Unit-tested in
+// tests/unit/e-terminal-rules.test.ts.
+//
+// A line runs without the person's click only when EVERY part of it (split on && || ; | |& &) is covered: by a rule of
+// the run's folder, or by Claude Code's read-only set. Anything this module cannot read for certain is asked, never
+// guessed: an unquoted `#` (interactive zsh does not treat it as a comment), `!` and a leading `^` (history expansion),
+// any unquoted ( ) { } (subshells, groups, functions, brace expansion), `$` and backticks (expansions and command
+// substitution), Unicode spaces and invisible characters. Windows, fish and other shells are asked every time for now.
+// A rule is never offered for what it could not show in full: runners of code get exact lines only, installs and
+// shells with -c are asked every time, and a part whose paths or flags leave the folder is asked.
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+export { ruleStart } from './terminal'
+
+/** a rule: a Claude Code style pattern for the runs that start in `folder` (a real path) or a folder under it */
+export interface TermRule {
+  id: string
+  pattern: string
+  folder: string
+  /** ISO time it was added */
+  at: string
+}
+
+/** the shell of the AI's tab: only the POSIX family is matched; fish, PowerShell and others are asked every time */
+export type TermShell = 'posix' | 'fish' | 'powershell' | 'other'
+
+export function shellKind(argv0: string): TermShell {
+  const base = (argv0.split(/[\\/]/).pop() || '').toLowerCase().replace(/\.exe$/, '')
+  if (['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh'].includes(base)) return 'posix'
+  if (base === 'fish') return 'fish'
+  if (base === 'powershell' || base === 'pwsh') return 'powershell'
+  return 'other'
+}
+
+export interface MatchInput {
+  command: string
+  /** the real path of the folder the run starts in */
+  folder: string
+  home: string
+  platform: NodeJS.Platform
+  shell: TermShell
+  rules: readonly TermRule[]
+}
+
+/** why a line is asked without an Always button */
+export type NoAlways = 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable'
+
+export type Decision =
+  /** every part covered: `rules` are the patterns that covered parts (none: the read-only set alone) */
+  | { kind: 'allow'; rules: TermRule[] }
+  /** ask the person; `offer`: the rules "Always allow" would add (empty: no Always button, `why` says why) */
+  | { kind: 'ask'; offer: string[]; why?: NoAlways }
+
+/** at most this many rules from one answer (Claude Code saves up to 5 for one compound command) */
+export const OFFER_MAX = 5
+/** at most this many rules per person on one computer */
+export const RULES_MAX = 500
+
+// ------------------------------------------------------------------ tokenizer
+
+interface Word {
+  /** as typed (quotes kept): what patterns match */
+  raw: string
+  /** after quote removal */
+  value: string
+  /** some of it was quoted */
+  quoted: boolean
+  /** an unquoted glob character (* ? [) */
+  glob: boolean
+}
+type Tok = { t: 'w'; w: Word } | { t: 'op'; op: string } | { t: 'redir'; op: string; fd: string }
+
+/** Unicode spaces other than the plain space, invisible format characters and the BOM: refused anywhere in a line */
+const ODD_CHAR = /[\u00a0\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u2066-\u206f\u3000\ufeff\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u3164\uffa0\ufe00-\ufe0f]/
+
+const OPS = ['&&', '||', '|&', ';;', ';', '|', '&']
+
+/** Split a POSIX shell line into words, separators and redirects, or null where it cannot be read for certain. */
+export function tokenize(line: string): Tok[] | null {
+  if (ODD_CHAR.test(line)) return null
+  // zsh and bash history: `^old^new` at the start of a line
+  if (/^\s*\^/.test(line)) return null
+  const out: Tok[] = []
+  let i = 0
+  const n = line.length
+  while (i < n) {
+    const c = line[i]!
+    if (c === ' ') { i++; continue }
+    if (c === '&' && line[i + 1] === '>') {
+      const two = line.startsWith('&>>', i) ? '&>>' : '&>'
+      out.push({ t: 'redir', op: two, fd: '' })
+      i += two.length
+      continue
+    }
+    // separators
+    const op = OPS.find((o) => line.startsWith(o, i))
+    if (op) {
+      if (op === ';;') return null
+      out.push({ t: 'op', op })
+      i += op.length
+      continue
+    }
+    // redirects, with an optional file descriptor number written right before them
+    if (c === '<' || c === '>') {
+      const m = /^(<>|>>|>\||>&|<&|>|<)/.exec(line.slice(i))!
+      if (line[i + m[0].length] === '(') return null
+      out.push({ t: 'redir', op: m[0], fd: '' })
+      i += m[0].length
+      continue
+    }
+    // a word
+    let raw = ''
+    let value = ''
+    let quoted = false
+    let glob = false
+    let ended = false
+    while (i < n && !ended) {
+      const ch = line[i]!
+      if (ch === "'") {
+        const close = line.indexOf("'", i + 1)
+        if (close < 0) return null
+        raw += line.slice(i, close + 1)
+        value += line.slice(i + 1, close)
+        quoted = true
+        i = close + 1
+        continue
+      }
+      if (ch === '"') {
+        let j = i + 1
+        let v = ''
+        for (; j < n; j++) {
+          const d = line[j]!
+          if (d === '"') break
+          // expansions, command substitution and history expansion happen inside double quotes too
+          if (d === '$' || d === '`' || d === '!') return null
+          if (d === '\\') {
+            const e = line[j + 1]
+            if (e === undefined) return null
+            if ('"\\$`'.includes(e)) { v += e; j++; continue }
+            v += d
+            continue
+          }
+          v += d
+        }
+        if (j >= n) return null
+        raw += line.slice(i, j + 1)
+        value += v
+        quoted = true
+        i = j + 1
+        continue
+      }
+      if (ch === '\\') {
+        const e = line[i + 1]
+        if (e === undefined) return null
+        raw += ch + e
+        value += e
+        quoted = true
+        i += 2
+        continue
+      }
+      // anything with a meaning of its own outside quotes: asked
+      if ('#!(){}$`'.includes(ch)) return null
+      if (ch === ' ' || ch === ';' || ch === '|' || ch === '&' || ch === '<' || ch === '>') {
+        ended = true
+        break
+      }
+      if ('*?['.includes(ch)) glob = true
+      // zsh: `=cmd` at the start of a word is the path of cmd
+      if (ch === '=' && raw === '') return null
+      // a `~` the shell expands: `~user` at the start of a word, and after `=` or `:` (assignments, zsh's
+      // `--opt=~/x`): not read here. In the middle of a word (`HEAD~1`) it is a plain character.
+      if (ch === '~' && (raw === '' ? line[i + 1] !== undefined && !'/ '.includes(line[i + 1]!) && !';|&<>'.includes(line[i + 1]!) : /[=:]$/.test(raw))) return null
+      raw += ch
+      value += ch
+      i++
+    }
+    // a file descriptor number right before a redirect (`2>`, `2>&1`): part of the redirect
+    if (!quoted && /^\d+$/.test(raw) && (line[i] === '<' || line[i] === '>')) {
+      const m = /^(<>|>>|>\||>&|<&|>|<)/.exec(line.slice(i))!
+      if (line[i + m[0].length] === '(') return null
+      out.push({ t: 'redir', op: m[0], fd: raw })
+      i += m[0].length
+      continue
+    }
+    out.push({ t: 'w', w: { raw, value, quoted, glob } })
+  }
+  return out
+}
+
+// ------------------------------------------------------------------ parts
+
+interface Redirect { op: string; fd: string; target: Word | null }
+interface Part {
+  words: Word[]
+  redirects: Redirect[]
+  /** after a pipe: its input is the part before */
+  piped?: boolean
+}
+
+/** The line's parts, or null when a separator has nothing on one side (a trailing && || |, or two in a row). */
+function partsOf(toks: Tok[]): Part[] | null {
+  const parts: Part[] = []
+  let cur: Part = { words: [], redirects: [] }
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i]!
+    if (t.t === 'op') {
+      if (!cur.words.length && !cur.redirects.length) return null
+      parts.push(cur)
+      cur = { words: [], redirects: [], ...(t.op === '|' || t.op === '|&' ? { piped: true } : {}) }
+      // a line may end with ; or & (a job in the background), never with && || | |&
+      if (i === toks.length - 1 && t.op !== ';' && t.op !== '&') return null
+      continue
+    }
+    if (t.t === 'redir') {
+      const next = toks[i + 1]
+      // `>&1`, `2>&1`, `<&-`: a descriptor, not a file
+      if ((t.op === '>&' || t.op === '<&') && next?.t === 'w' && /^(\d+|-)$/.test(next.w.value) && !next.w.quoted) {
+        cur.redirects.push({ op: t.op, fd: t.fd, target: null })
+        i++
+        continue
+      }
+      if (next?.t !== 'w') return null
+      cur.redirects.push({ op: t.op, fd: t.fd, target: next.w })
+      i++
+      continue
+    }
+    cur.words.push(t.w)
+  }
+  if (cur.words.length || cur.redirects.length) parts.push(cur)
+  return parts.length ? parts : null
+}
+
+const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+/** leading assignments that are stripped before matching (Claude Code strips "known-safe" ones); any other stops a match */
+const SAFE_ENV = new Set(['NODE_ENV', 'CI', 'FORCE_COLOR', 'NO_COLOR', 'TZ', 'LANG', 'DEBUG', 'RUST_LOG', 'RUST_BACKTRACE', 'PYTHONUNBUFFERED', 'PORT', 'HOST'])
+const safeEnvName = (n: string) => SAFE_ENV.has(n) || /^LC_[A-Z_]+$/.test(n)
+
+function assignmentOf(w: Word): string | null {
+  const eq = w.raw.indexOf('=')
+  if (eq <= 0) return null
+  const name = w.raw.slice(0, eq)
+  return NAME_RE.test(name) ? name : null
+}
+
+/** Claude Code's wrappers that run their argument as the command: stripped before matching */
+const WRAPPERS = new Set(['timeout', 'time', 'nice', 'nohup', 'stdbuf', 'command', 'builtin', 'noglob'])
+/** options of a wrapper that take the next word as their value */
+const WRAPPER_VALUE_OPTS: Record<string, Set<string>> = {
+  timeout: new Set(['-s', '--signal', '-k', '--kill-after']),
+  nice: new Set(['-n', '--adjustment']),
+  stdbuf: new Set(['-i', '-o', '-e', '--input', '--output', '--error']),
+  time: new Set(['-f', '--format', '-o', '--output']),
+}
+
+interface Normal {
+  words: Word[]
+  /** a leading assignment of a variable that is not on the safe list */
+  unsafeEnv: string | null
+}
+
+function normalize(p: Part): Normal {
+  let words = [...p.words]
+  let unsafeEnv: string | null = null
+  for (let guard = 0; guard < 20 && words.length; guard++) {
+    const w = words[0]!
+    const name = assignmentOf(w)
+    if (name) {
+      if (!safeEnvName(name)) { unsafeEnv = name; break }
+      words = words.slice(1)
+      continue
+    }
+    const cmd = w.quoted ? null : w.value
+    if (cmd && WRAPPERS.has(cmd)) {
+      // `command -v x` and `command -V x` look a command up: not a wrapper
+      if (cmd === 'command' && words[1] && /^-[vV]/.test(words[1].value)) break
+      let i = 1
+      const takes = WRAPPER_VALUE_OPTS[cmd]
+      while (i < words.length && words[i]!.value.startsWith('-') && words[i]!.value !== '--') {
+        if (takes?.has(words[i]!.value)) i++
+        i++
+      }
+      if (words[i]?.value === '--') i++
+      // timeout's duration
+      if (cmd === 'timeout' && i < words.length) i++
+      words = words.slice(i)
+      continue
+    }
+    // bare xargs (no flags) runs its argument as the command
+    if (cmd === 'xargs' && words[1] && !words[1].value.startsWith('-')) { words = words.slice(1); continue }
+    break
+  }
+  return { words, unsafeEnv }
+}
+
+// ------------------------------------------------------------------ what is never covered
+
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'csh', 'tcsh', 'pwsh', 'powershell'])
+/** runners of code: an exact rule only; with no script at all (reading stdin) asked every time */
+const RUNNERS = new Set(['node', 'python', 'python3', 'ruby', 'perl', 'php', 'deno', 'bun', 'lua', 'Rscript', 'osascript', ...SHELLS])
+const NEVER_CMDS = new Set([
+  'eval', 'exec', 'source', '.', 'sudo', 'doas', 'su', 'pkexec', 'runas', 'watch', 'setsid', 'flock', 'ionice', 'chroot', 'nsenter', 'unshare',
+  'alias', 'unalias', 'export', 'set', 'unset', 'declare', 'typeset', 'readonly', 'local', 'shopt', 'setopt', 'unsetopt', 'emulate', 'enable', 'disable', 'autoload', 'zmodload', 'hash', 'fc', 'history', 'r',
+  'env', 'xargs', 'parallel', 'apt', 'apt-get', 'dpkg', 'snap', 'port',
+])
+const FIND_ACTIONS = /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|files0-from)$/
+/** installs: asked every time on purpose (a first run on a new computer asks once or twice) */
+const INSTALL: Record<string, Set<string>> = {
+  brew: new Set(['install', 'reinstall', 'upgrade', 'tap', 'bundle']),
+  npm: new Set(['i', 'install', 'ci', 'add', 'isntall', 'in', 'ins', 'inst', 'insta', 'instal', 'update', 'up', 'upgrade', 'link', 'ln', 'exec', 'x']),
+  pnpm: new Set(['i', 'install', 'add', 'update', 'up', 'upgrade', 'link', 'dlx']),
+  yarn: new Set(['add', 'install', 'upgrade', 'up', 'link', 'dlx']),
+  bun: new Set(['i', 'install', 'add', 'update', 'link', 'x']),
+  pip: new Set(['install', 'download']),
+  pip3: new Set(['install', 'download']),
+  pipx: new Set(['install', 'run', 'inject']),
+  cargo: new Set(['install']),
+  go: new Set(['install', 'get']),
+  gem: new Set(['install', 'update']),
+  uv: new Set(['pip', 'add', 'sync', 'tool']),
+  corepack: new Set(['enable', 'install', 'prepare']),
+}
+/** flags that move the work out of the folder (a prefix, another folder, a global install) */
+const CONTEXT_C = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'diff', 'git-grep'])
+const LEAVES = /^(--prefix|--cwd|--dir|--manifest-path|--git-dir|--work-tree|--global|--location|--root|--target-dir|--cache|--userconfig|--globalconfig)(=|$)|^-C|^-g$/
+
+function never(n: Normal, piped = false): boolean {
+  const w = n.words
+  if (!w.length) return false
+  const c = w[0]!.value
+  if (n.unsafeEnv && /^(PATH|IFS|LD_.*|DYLD_.*|BASH_ENV|ENV|ZDOTDIR|PS\d|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|CDPATH|FPATH|GIT_.*|NODE_OPTIONS|PYTHONSTARTUP|PERL5OPT|RUBYOPT)$/.test(n.unsafeEnv)) return true
+  if (NEVER_CMDS.has(c)) return true
+  if (c === 'command' && w[1] && /^-[vV]/.test(w[1].value)) return false
+  // a shell or runner with an inline program (-c, -e, -lc, --command, -Command, -EncodedCommand)
+  if (SHELLS.has(c) && w.slice(1).some((x) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x.value) || /^-(-)?command$/i.test(x.value) || /^-e(ncodedcommand)?$/i.test(x.value))) return true
+  // a runner whose program comes from its input (no script at all, `-`, or nothing but flags after a pipe)
+  if (RUNNERS.has(c) && (w.length === 1 || w.slice(1).some((x) => x.value === '-') || (piped && !w.slice(1).some((x) => !x.value.startsWith('-'))))) return true
+  if (c === 'find' && w.slice(1).some((x) => FIND_ACTIONS.test(x.value))) return true
+  const inst = INSTALL[c]
+  if (inst && w[1] && inst.has(w[1].value)) return true
+  // a bare `yarn` installs
+  if (c === 'yarn' && w.length === 1) return true
+  // python -m pip install, python3 -m pip install
+  if (/^python3?$/.test(c) && w[1]?.value === '-m' && w[2]?.value === 'pip') return true
+  return false
+}
+
+// ------------------------------------------------------------------ paths
+
+/** A path as the shell sees it: `~` is the home folder, a relative one is under `cwd`. */
+function absOf(value: string, cwd: string, home: string): string {
+  if (value === '~') return home
+  if (value.startsWith('~/')) return join(home, value.slice(2))
+  return isAbsolute(value) ? resolve(value) : resolve(cwd, value)
+}
+
+const within = (p: string, folder: string) => p === folder || p.startsWith(folder.endsWith(sep) ? folder : folder + sep)
+
+/** Is `abs` inside `folder` for certain: no symlink on the way from the folder down (or anywhere, outside it), and its
+ * real path (or its deepest existing folder's) inside the folder. */
+export function insideFolder(abs: string, folder: string): boolean {
+  if (!within(abs, folder)) return false
+  const rel = relative(folder, abs)
+  let cur = folder
+  for (const seg of rel ? rel.split(sep) : []) {
+    cur = join(cur, seg)
+    let st
+    try { st = lstatSync(cur) } catch { return true /* not there yet: what is above it was checked */ }
+    if (st.isSymbolicLink()) return false
+  }
+  try { return within(realpathSync(abs), folder) } catch { return true }
+}
+
+/** a word that names a path: absolute, from the home folder, with a `..` step, with a slash (not an address), or an
+ * existing file or folder under the working folder */
+function pathLike(value: string, cwd: string): boolean {
+  if (!value || value.includes('://')) return false
+  if (value.startsWith('/') || value === '~' || value.startsWith('~/')) return true
+  if (value.split('/').includes('..') || value === '..') return true
+  if (value.includes('/')) return true
+  try { return value !== '.' && value.length < 256 && !!lstatSync(join(cwd, value)) } catch { return false }
+}
+
+/** every path the part names stays in the folder (its arguments, an option's value after `=`, its redirect targets) */
+function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: string): boolean {
+  for (const w of n.words.slice(1)) {
+    const vals = [w.value]
+    const eq = w.value.indexOf('=')
+    if (w.value.startsWith('-') && eq > 0) vals.push(w.value.slice(eq + 1))
+    for (const v of vals) {
+      if (v.startsWith('-') && v === w.value) continue
+      if (!pathLike(v, cwd)) continue
+      // a glob outside the folder (/etc/*): its matches are not known here
+      if (!insideFolder(absOf(v, cwd, home), folder)) return false
+    }
+  }
+  for (const r of p.redirects) {
+    if (!r.target) continue
+    const v = r.target.value
+    if (v === '/dev/null') continue
+    if (r.target.glob || v === '' ) return false
+    if (!insideFolder(absOf(v, cwd, home), folder)) return false
+  }
+  return true
+}
+
+// ------------------------------------------------------------------ Claude Code's read-only set
+
+const READ_ONLY = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'which', 'diff', 'stat', 'du', 'pwd', 'echo', 'cd'])
+const GIT_READS = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse'])
+const GIT_BRANCH_WRITES = /^(-[dDmMcCfu]|--delete|--move|--copy|--force|--set-upstream.*|--unset-upstream|--edit-description|--track|--no-track)$/
+
+/** a repository config that runs programs on a read (a textconv or a clean/smudge filter): git reads ask there */
+export function gitRunsPrograms(folder: string): boolean {
+  let dir = folder
+  for (let i = 0; i < 64; i++) {
+    const dot = join(dir, '.git')
+    try {
+      const st = lstatSync(dot)
+      let gitDir = dot
+      if (st.isFile()) {
+        const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, 'utf8'))
+        if (!m) return true
+        gitDir = resolve(dir, m[1]!.trim())
+      } else if (!st.isDirectory()) return true
+      const configs = [join(gitDir, 'config')]
+      try { configs.push(join(resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim()), 'config')) } catch {}
+      for (const f of configs) {
+        let text = ''
+        try { text = readFileSync(f, 'utf8') } catch { continue }
+        if (/textconv|^\s*\[\s*filter\b|^\s*\[\s*include|^\s*\[\s*includeIf|fsmonitor|external|pager/im.test(text)) return true
+      }
+      return false
+    } catch { /* no .git here */ }
+    const up = dirname(dir)
+    if (up === dir) return false
+    dir = up
+  }
+  return true
+}
+
+function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean {
+  const w = n.words
+  if (!w.length || n.unsafeEnv) return false
+  const c = w[0]!
+  if (c.quoted) return false
+  // a part that writes is never read-only (Claude Code checks redirect targets as writes)
+  if (p.redirects.some((r) => r.target && r.target.value !== '/dev/null')) return false
+  if (p.redirects.some((r) => r.op.startsWith('<') && r.target)) return false
+  // an unquoted glob could expand to a flag
+  if (w.slice(1).some((x) => x.glob)) return false
+  if (c.value === 'git') {
+    const sub = w[1]?.value
+    if (!sub || !GIT_READS.has(sub) || gitAfterCd) return false
+    if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
+    if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value))) return false
+    if ((sub === 'diff' || sub === 'show' || sub === 'log') && gitRunsPrograms(cwd)) return false
+    return true
+  }
+  if (!READ_ONLY.has(c.value)) return false
+  if (c.value === 'which' && w.slice(1).some((x) => /^(-i|--read-alias|--read-functions|--tty-only)$/.test(x.value))) return false
+  if (c.value === 'cd' && (w.length !== 2 || w[1]!.value === '-' || w[1]!.value.startsWith('-'))) return false
+  return true
+}
+
+// ------------------------------------------------------------------ patterns
+
+/** Does the pattern match the part's text (Claude Code: `*` is any text, a trailing ` *` alone also matches the bare
+ * command, `:*` at the end is ` *`)? */
+export function patternMatches(pattern: string, text: string): boolean {
+  let p = pattern.trim()
+  if (p.endsWith(':*')) p = p.slice(0, -2) + ' *'
+  const stars = (p.match(/\*/g) ?? []).length
+  if (stars === 0) return p === text
+  const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+  if (stars === 1 && p.endsWith(' *')) {
+    const head = p.slice(0, -2)
+    return text === head || text.startsWith(head + ' ')
+  }
+  const re = new RegExp('^' + p.split('*').map(esc).join('[\\s\\S]*') + '$')
+  return re.test(text)
+}
+
+/** a pattern this app can keep: one plain line, a sane length */
+export function validPattern(p: unknown): p is string {
+  return typeof p === 'string' && p.trim() === p && p.length > 0 && p.length <= 1000 && !/[\u0000-\u001f\u007f-\u009f]/.test(p) && !ODD_CHAR.test(p)
+}
+
+/** programs whose whole use may get `<program> *` */
+const PROGRAM_STAR = new Set(['ffmpeg', 'ffprobe', 'magick', 'make', 'remotion', 'hyperframes', 'tsc', 'eslint', 'prettier', 'vite', 'next', 'jest', 'vitest', 'playwright', 'pytest', 'ruff', 'black', 'cmake', 'ninja', 'gradle', './gradlew', 'mvn', 'swift', 'xcodebuild'])
+/** program + subcommand that may get `<program> <subcommand> *` (everything else: the exact part) */
+const SUB_STAR: Record<string, Set<string>> = {
+  npm: new Set(['run', 'run-script', 'test', 't', 'start', 'stop', 'restart']),
+  pnpm: new Set(['run', 'test', 't', 'start', 'build', 'dev', 'lint']),
+  yarn: new Set(['run', 'test', 'start', 'build', 'dev', 'lint']),
+  bun: new Set(['run', 'test', 'build']),
+  git: new Set(['status', 'log', 'diff', 'show', 'add', 'commit', 'checkout', 'switch', 'restore', 'fetch', 'pull', 'push', 'stash', 'merge', 'rebase', 'tag', 'branch']),
+  cargo: new Set(['build', 'test', 'check', 'fmt', 'clippy', 'doc', 'bench']),
+  go: new Set(['build', 'test', 'vet', 'fmt']),
+  deno: new Set(['task', 'test', 'fmt', 'lint']),
+  docker: new Set(['build', 'ps', 'logs', 'images']),
+  remotion: new Set(['render', 'still', 'studio']),
+  hyperframes: new Set(['render', 'preview']),
+}
+const PLAIN = /^[a-z][a-z0-9._:-]*$/
+const PKG = /^[a-z0-9][a-z0-9._-]*$/
+
+/** the text a part is matched as: its words as typed, one space apart, after the wrappers and safe variables */
+const textOf = (n: Normal) => n.words.map((w) => w.raw).join(' ')
+
+/** The rule "Always allow" offers for one part, or null where no rule could cover it safely. */
+function offerFor(n: Normal, folder: string): string | null {
+  const w = n.words
+  if (!w.length || n.unsafeEnv || w[0]!.quoted) return null
+  const c = w[0]!.value
+  const a = w[1]?.value
+  const plain = (x: Word | undefined) => !!x && !x.quoted && PLAIN.test(x.value)
+  if (PROGRAM_STAR.has(c)) {
+    // make, remotion and hyperframes: a subcommand that is a plain word goes in the rule where the table says so
+    if (SUB_STAR[c] && plain(w[1]) && SUB_STAR[c]!.has(a!)) return `${c} ${a} *`
+    return `${c} *`
+  }
+  if (SUB_STAR[c] && plain(w[1]) && SUB_STAR[c]!.has(a!)) return `${c} ${a} *`
+  // a package runner: only a package already in this folder, so nothing is downloaded (npx remotion render *)
+  const runner = c === 'npx' || c === 'bunx' ? 1 : c === 'pnpm' && a === 'exec' ? 2 : 0
+  if (runner) {
+    const pkg = w[runner]
+    if (pkg && !pkg.quoted && PKG.test(pkg.value) && localBin(folder, pkg.value)) {
+      const sub = w[runner + 1]
+      const head = w.slice(0, runner + 1).map((x) => x.raw).join(' ')
+      return plain(sub) ? `${head} ${sub!.value} *` : `${head} *`
+    }
+  }
+  // everything else, runners of code included: the exact part (never one with a `*` of its own: it would read as a
+  // pattern)
+  const exact = textOf(n)
+  return exact.includes('*') ? null : exact
+}
+
+function localBin(folder: string, pkg: string): boolean {
+  const bin = join(folder, 'node_modules', '.bin', pkg)
+  try {
+    if (!existsSync(bin)) return false
+    const real = realpathSync(bin)
+    return within(real, folder) && statSync(real).isFile()
+  } catch { return false }
+}
+
+// ------------------------------------------------------------------ the decision
+
+/** Does `rule` hold for a run that starts in `folder`? Its own folder or one under it; a rule of the home folder only
+ * for the home folder itself (or it would cover the whole disk). */
+export function ruleHoldsIn(rule: Pick<TermRule, 'folder'>, folder: string, home: string): boolean {
+  if (rule.folder === home) return folder === home
+  return within(folder, rule.folder)
+}
+
+/** What happens to one command line that passed the guard (terminal-guard.ts checkCommand). */
+export function decide(i: MatchInput): Decision {
+  if (i.platform === 'win32' || i.shell !== 'posix') return { kind: 'ask', offer: [], why: 'platform' }
+  const toks = tokenize(i.command)
+  if (!toks) return { kind: 'ask', offer: [], why: 'form' }
+  const parts = partsOf(toks)
+  if (!parts) return { kind: 'ask', offer: [], why: 'form' }
+  const rules = i.rules.filter((r) => ruleHoldsIn(r, i.folder, i.home))
+  const used: TermRule[] = []
+  const offers: string[] = []
+  let why: NoAlways | undefined
+  let allCovered = true
+  let cwd = i.folder
+  let movedCd = false
+  for (const p of parts) {
+    const n = normalize(p)
+    if (!n.words.length) { allCovered = false; why ??= 'form'; continue }
+    const c = n.words[0]!
+    if (c.glob) { allCovered = false; why ??= 'form'; continue }
+    // keywords of the shell's own grammar: not read here
+    if (!c.quoted && /^(if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|coproc|\[\[|\]\]|repeat|foreach|end)$/.test(c.value)) { allCovered = false; why ??= 'form'; continue }
+    if (never(n, p.piped)) { allCovered = false; why = 'never'; continue }
+    // (grep, rg and diff use -C for lines of context)
+    if (n.words.slice(1).some((w) => LEAVES.test(w.value) && !(/^-C/.test(w.value) && CONTEXT_C.has(c.value)))) { allCovered = false; why ??= 'outside'; continue }
+    if (!pathsInside(n, p, cwd, i.folder, i.home)) { allCovered = false; why ??= 'outside'; continue }
+    const isGit = c.value === 'git' && !c.quoted
+    const gitAfterCd = isGit && movedCd
+    if (gitAfterCd) { allCovered = false; why ??= 'outside'; continue }
+    // the read-only set holds in a project's folder, never in the home folder (a chat without a project): there it would
+    // read the whole home folder (keys, mail, other projects) without a question
+    if (i.folder !== i.home && readOnly(n, p, gitAfterCd, cwd)) {
+      if (c.value === 'cd') {
+        const to = absOf(n.words[1]!.value, cwd, i.home)
+        let real = to
+        try { real = realpathSync(to) } catch {}
+        if (real !== cwd) movedCd = true
+        cwd = real
+      }
+      continue
+    }
+    const text = textOf(n)
+    const hit = n.unsafeEnv ? undefined : rules.find((r) => patternMatches(r.pattern, text))
+    if (hit) {
+      if (!used.includes(hit)) used.push(hit)
+      if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }
+      continue
+    }
+    allCovered = false
+    const offer = offerFor(n, i.folder)
+    if (!offer) why ??= 'unshowable'
+    else if (!offers.includes(offer)) offers.push(offer)
+    if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }
+  }
+  if (allCovered) return { kind: 'allow', rules: used }
+  if (why) return { kind: 'ask', offer: [], why }
+  if (offers.length > OFFER_MAX) return { kind: 'ask', offer: [], why: 'too many' }
+  return { kind: 'ask', offer: offers }
+}
+
+// ------------------------------------------------------------------ the person's words
+
+/** the folder's last name, for the plain sentence ("in the folder Site") */
+export function folderName(folder: string, home: string): string {
+  if (folder === home) return '~'
+  return folder.split(/[\\/]/).filter(Boolean).pop() || folder
+}
