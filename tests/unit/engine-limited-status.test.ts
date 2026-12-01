@@ -9,11 +9,13 @@ import { checkEngine, type EngineEnv } from '../../server/src/admin/engines'
 import { onlyWaitingForLimit } from '../../server/src/credentials/resolve'
 import { checkEngines } from '../../server/src/system/engines'
 import type { Unusable } from '../../server/src/credentials/store'
+/** the pinned Claude Code (versions.json): a fake engine prints it, so the admin check calls it supported */
+const CLAUDE_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-limited-'))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 const claude = path.join(dir, 'claude')
-fs.writeFileSync(claude, '#!/bin/sh\necho "2.1.305 (Claude Code)"\n', { mode: 0o755 })
+fs.writeFileSync(claude, `#!/bin/sh\necho "${CLAUDE_PIN} (Claude Code)"\n`, { mode: 0o755 })
 
 const env = (credentials: EngineEnv['credentials']): EngineEnv => ({
   mode: 'prod', authMode: 'managed', claudeBin: claude, codexBin: '', dataDir: dir, secretsDir: dir, versionsFile: null, codexCatalogs: [], credentials,

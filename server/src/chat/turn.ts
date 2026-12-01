@@ -215,6 +215,11 @@ export { noSearchPath } from './search-path'
  * than any silent stretch of a working engine (Claude Code's own Bash tool stops at 10 minutes; a model stream sends
  * bytes every few seconds), shorter than the 20 minutes that used to end every answer. */
 export const STALL_TIMEOUT_MS = 15 * 60_000
+/** a stream-json line that is only Claude Code's keep_alive (2.1.333): no sign of life for the stall guard */
+export function isKeepAliveLine(line: string): boolean {
+  if (!line.includes('keep_alive')) return false
+  try { const j = JSON.parse(line); return !!j && typeof j === 'object' && j.type === 'keep_alive' } catch { return false }
+}
 /** Launcher hard stop of one engine launch. The server's stall guard ends a hung engine, and the launcher ends it when
  * the server's connection goes; this only catches a server that is alive but stuck. Far above any real answer. */
 export const LAUNCHER_BACKSTOP_MS = 12 * 60 * 60_000
@@ -2565,10 +2570,14 @@ export class TurnExec {
       if (next.done) break
       const e = next.value
       // every line or event of the engine is a sign of life (partial messages and tool input included, which give no
-      // EngineEvent of their own)
-      this.sign()
+      // EngineEvent of their own), except Claude Code's keep_alive lines (2.1.333 stream-json): they say only that the
+      // process runs, and would keep a hung answer from ever reaching the stall guard
+      if (e.ev === 'stdout') {
+        const lines = out.push(Buffer.from(e.b64, 'base64')).filter((l) => l.trim())
+        if (!lines.length || !lines.every(isKeepAliveLine)) this.sign()
+        for (const l of lines) onLine(l)
+      } else this.sign()
       if (e.ev === 'started') { this.enginePgid = e.pgid; this.engineStarted = true; core.turns.bind(this.id, e.pgid) }
-      else if (e.ev === 'stdout') { for (const l of out.push(Buffer.from(e.b64, 'base64'))) if (l.trim()) onLine(l) }
       else if (e.ev === 'stderr') err.push(Buffer.from(e.b64, 'base64'))
       else if (e.ev === 'exit' || e.ev === 'error') {
         exit = e

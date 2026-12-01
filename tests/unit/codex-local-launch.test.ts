@@ -15,6 +15,8 @@ import * as coreServer from '../../server/src/server'
 import { testConfig } from './a-lib'
 import { OpsService } from '../../server/src/system/ops'
 import * as systemEngines from '../../server/src/system/engines'
+/** the pinned Claude Code (versions.json): a fake engine prints it, so the admin check calls it supported */
+const CLAUDE_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
 
 // Real launcher, synthetic login only. The server-prepared home must survive until exec,
 // while switching to another engine must still clear any leftover Codex login.
@@ -64,7 +66,7 @@ describe('Codex executable selection across diagnostics, runtime and launcher', 
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cx-path-')))
     local = executable(path.join(dir, 'home/.local/bin/codex'), 'codex-cli 0.162.0-alpha.3')
     brew = executable(path.join(dir, 'opt/homebrew/bin/codex'), 'codex-cli 0.164.0')
-    claude = executable(path.join(dir, 'home/.local/bin/claude'), '2.1.305 (Claude Code)')
+    claude = executable(path.join(dir, 'home/.local/bin/claude'), `${CLAUDE_PIN} (Claude Code)`)
     oldPath = process.env.PATH
     process.env.PATH = `${path.dirname(brew)}:${oldPath ?? ''}`
     homeSpy = spyOn(os, 'homedir').mockReturnValue(path.join(dir, 'home'))

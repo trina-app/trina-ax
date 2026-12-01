@@ -5,7 +5,7 @@ Trina AX 사무실 모드 (맥 한 대 + 같은 네트워크의 데스크 PC들)
 데스크 직원용: 포함된 경우 Trina-AX-윈도우-데스크-가이드.pdf; 없으면 OFFICE.md 4·7장 (Edge 앱, AI 브라우저 자리의 데스크톱 앱, 문제 해결)
 
 1. Claude Code는 ZIP에 없어요. app/versions.json에 적힌 claude-code 버전을 따로 설치해 주세요.
-   예: curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305 (받은 키트의 버전 우선).
+   예: curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333 (받은 키트의 버전 우선).
    기본 local-login에서는 전용 Mac 사용자로, 허용된 계정에 로그인해요.
      터미널에서  claude  실행 → /login → 구독 계정으로 로그인
    이 방식에서는 서버가 이 맥 사용자의 ~/.claude.json에서 MCP 설정을 비워요. 거기 MCP 서버가 있으면 설치기가 보여 주고 멈춰요.
