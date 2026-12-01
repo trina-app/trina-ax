@@ -13,6 +13,7 @@
 //   bun scripts/ci/engine-follow.ts redact <file>                          a log with secrets and sign-in values blanked
 //   bun scripts/ci/engine-follow.ts verify-lock                           engines.lock.json matches versions.json
 //   bun scripts/ci/engine-follow.ts check-gate <dir> --engine e --version v   a gate artifact's files and result, checked
+//   bun scripts/ci/engine-follow.ts check-bump <dir> --engine e --version v   a bump folder against BUMP_DIGESTS
 //
 // `check` writes claude=<v> / codex=<v> (empty: nothing newer, or a PR / issue for it is open already) to $GITHUB_OUTPUT.
 import crypto from 'node:crypto'
@@ -188,6 +189,36 @@ export function checkGateArtifact(dir: string): string[] {
   return out.sort()
 }
 
+/** the files of one engine's bump, at their repository paths (engine-follow-report.sh bump_files says the same) */
+export function bumpFiles(engine: Engine, version: string): string[] {
+  return ['versions.json', 'scripts/linux/engines.lock.json', ...(engine === 'claude' ? CLAUDE_GUIDES : [`scripts/linux/engines/codex-${version}.model_catalog.json`])].sort()
+}
+
+/** A downloaded `bumps/bump-<engine>` folder against the bump job's own outputs: exactly the expected regular files
+ * (no symlink, nothing more), each with the SHA-256 the bump job reported ("engine<TAB>path<TAB>sha256" lines). A gate
+ * process that uploaded an artifact of that name first cannot make it pass. */
+export function checkBumpDir(dir: string, engine: Engine, version: string, digests: string): void {
+  const want = bumpFiles(engine, version)
+  const have: string[] = []
+  const walk = (rel: string) => {
+    for (const name of fs.readdirSync(path.join(dir, rel))) {
+      const r = rel ? `${rel}/${name}` : name
+      const st = fs.lstatSync(path.join(dir, r))
+      if (st.isSymbolicLink()) throw new Error(`bump: ${r} is a symlink`)
+      if (st.isDirectory()) { walk(r); continue }
+      if (!st.isFile()) throw new Error(`bump: ${r} is not a regular file`)
+      have.push(r)
+    }
+  }
+  walk('')
+  if (JSON.stringify(have.sort()) !== JSON.stringify(want)) throw new Error(`bump: files ${JSON.stringify(have)}, expected ${JSON.stringify(want)}`)
+  const exp = new Map(digests.split('\n').map((l) => l.split('\t')).filter((x) => x.length === 3 && x[0] === engine).map((x) => [x[1]!, x[2]!]))
+  for (const f of want) {
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex')
+    if (!/^[0-9a-f]{64}$/.test(exp.get(f) ?? '') || exp.get(f) !== sha) throw new Error(`bump: ${f} does not match the bump job's digest`)
+  }
+}
+
 /** A gate's result.txt, strictly: engine and version must be the ones the (trusted) check job asked for */
 export function readGateResult(text: string, want: { engine: Engine; version: string }): { ok: boolean; steps: string } {
   const kv = Object.fromEntries(text.split('\n').filter(Boolean).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1)] }))
@@ -337,6 +368,10 @@ if (import.meta.main) {
     checkGateArtifact(dir)
     const r = readGateResult(fs.readFileSync(path.join(dir, 'result.txt'), 'utf8'), { engine: engineArg(), version: arg('--version') ?? '' })
     console.log(`ok=${r.ok}\nsteps=${r.steps}`)
+  } else if (cmd === 'check-bump') {
+    // check-bump <dir> --engine e --version v (BUMP_DIGESTS: the bump job's output)
+    checkBumpDir(process.argv[3]!, engineArg(), arg('--version') ?? '', process.env.BUMP_DIGESTS ?? '')
+    console.log('bump files match the bump job')
   } else if (cmd === 'verify-lock') {
     // engines.lock.json in shape and on versions.json's pins (the report job commits the gate's lock as it came)
     const vf = arg('--versions'), lf = arg('--lock')

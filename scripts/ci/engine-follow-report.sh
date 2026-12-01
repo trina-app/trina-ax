@@ -6,7 +6,7 @@
 #   bump <gates> <out>       (job "bump": contents read, the token only for GitHub's API in lock-engines.ts)
 #       per engine whose gate passed: versions.json, engines.lock.json and the guides or the Codex catalog, made by
 #       engine-follow.ts prepare + lock-engines.ts, copied to <out>/bump-<engine>/ at their repository paths
-#   build <gates> <bumps>    (job "report", step without a token)
+#   build <gates> <bumps>    (job "report", step without a token; BUMP_DIGESTS: the bump job's output)
 #       per engine: a local branch off origin/dev with the bump's files (exact paths, regular files only), or an issue
 #       text; the plan of what to publish goes to $RUNNER_TEMP/publish.txt
 #   publish                  (job "report", the only step with the token): push the branches, open the drafts / issues;
@@ -31,6 +31,7 @@ bump_files() {  # engine version
 case "$CMD" in
 bump)
   GATES=$2 OUT=$3
+  : > "$RUNNER_TEMP/bump-digests.txt"
   for engine in claude codex; do
     version=$(version_of "$engine"); [ -n "$version" ] || continue
     dir="$GATES/gate-$engine"; [ -d "$dir" ] || { echo "no gate result for $engine"; continue; }
@@ -39,9 +40,15 @@ bump)
     if [ "$engine" = codex ]; then bun scripts/ci/engine-follow.ts prepare --engine codex --version "$version" --catalog-file "$dir/catalog.json"
     else bun scripts/ci/engine-follow.ts prepare --engine claude --version "$version"; fi
     bun scripts/linux/lock-engines.ts
-    while read -r f; do mkdir -p "$OUT/bump-$engine/$(dirname "$f")"; cp "$f" "$OUT/bump-$engine/$f"; done < <(bump_files "$engine" "$version")
+    while read -r f; do
+      mkdir -p "$OUT/bump-$engine/$(dirname "$f")"; cp "$f" "$OUT/bump-$engine/$f"
+      # each file's SHA-256 goes out through the job's outputs (not the artifact): the report takes only these bytes
+      printf '%s\t%s\t%s\n' "$engine" "$f" "$(sha256sum "$f" | cut -d' ' -f1)" >> "$RUNNER_TEMP/bump-digests.txt"
+    done < <(bump_files "$engine" "$version")
     git checkout -q -- . && git clean -qfd scripts/linux/engines
   done
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then { echo 'digests<<EOF_DIGESTS'; cat "$RUNNER_TEMP/bump-digests.txt"; echo 'EOF_DIGESTS'; } >> "$GITHUB_OUTPUT"; fi
+  cat "$RUNNER_TEMP/bump-digests.txt"
   ;;
 build)
   GATES=$2 BUMPS=$3
@@ -59,9 +66,10 @@ build)
     else ok=false; steps="the gate gave no usable result (missing, or files it may not hold)"; fi
     bump="$BUMPS/bump-$engine"
     if [ "$ok" = true ] && [ -d "$bump" ]; then
-      # the bump folder holds exactly the expected regular files, nothing else
-      want=$(bump_files "$engine" "$version" | sort); have=$(cd "$bump" && find . -mindepth 1 \( -type f -o -type l -o -type p -o -type s -o -type b -o -type c \) -print | sed 's#^\./##' | sort)
-      if [ "$want" != "$have" ] || [ -n "$(find "$bump" -mindepth 1 ! -type f ! -type d)" ]; then echo "bump-$engine: unexpected files"; ok=false; steps="$steps; the bump files were not the expected set"; fi
+      # exactly the expected regular files, each the bytes the bump job made (its SHA-256 from the job's outputs)
+      if ! bun scripts/ci/engine-follow.ts check-bump "$bump" --engine "$engine" --version "$version"; then
+        ok=false; steps="$steps; the bump files did not match the bump job's digests"
+      fi
     elif [ "$ok" = true ]; then ok=false; steps="$steps; no bump was made"; fi
     if [ "$ok" = true ]; then
       branch="chore/engine-follow-$engine-$version"

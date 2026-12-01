@@ -220,6 +220,9 @@ jobs:
     env:
       CLAUDE_V: ${{ needs.check.outputs.claude }}
       CODEX_V: ${{ needs.check.outputs.codex }}
+    outputs:
+      # engine, path, SHA-256 of every bump file: the report takes only these bytes from the `bumps` artifact
+      digests: ${{ steps.bump.outputs.digests }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -232,7 +235,8 @@ jobs:
         with:
           pattern: gate-*
           path: ${{ runner.temp }}/gates
-      - name: Versions, lock and the guides or the Codex catalog, from this checkout's code
+      - id: bump
+        name: Versions, lock and the guides or the Codex catalog, from this checkout's code
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/engine-follow-report.sh bump "$RUNNER_TEMP/gates" "$RUNNER_TEMP/bumps"
@@ -246,7 +250,8 @@ jobs:
   report:
     name: Draft PR or issue
     needs: [check, gate, bump]
-    if: always() && (needs.check.outputs.claude != '' || needs.check.outputs.codex != '')
+    # the bump job must have finished: a gate process could upload a `bumps` artifact of its own before it
+    if: always() && needs.bump.result == 'success' && (needs.check.outputs.claude != '' || needs.check.outputs.codex != '')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -276,6 +281,8 @@ jobs:
           path: ${{ runner.temp }}/bumps
         continue-on-error: true
       - name: Local branches and texts (no token)
+        env:
+          BUMP_DIGESTS: ${{ needs.bump.outputs.digests }}
         run: bash scripts/ci/engine-follow-report.sh build "$RUNNER_TEMP/gates" "$RUNNER_TEMP/bumps"
       - name: Push and open the drafts or issues (the only step with the token)
         env:

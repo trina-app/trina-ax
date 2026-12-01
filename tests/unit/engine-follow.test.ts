@@ -4,7 +4,8 @@
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { alreadyOpen, checkCatalogFile, checkGateArtifact, claudeSections, CLAUDE_GUIDES, codexTagVersion, compareVersions, moveGuidePins, newerThan, readGateResult, redact, setPin, summarize } from '../../scripts/ci/engine-follow'
+import { alreadyOpen, bumpFiles, checkBumpDir, checkCatalogFile, checkGateArtifact, claudeSections, CLAUDE_GUIDES, codexTagVersion, compareVersions, moveGuidePins, newerThan, readGateResult, redact, setPin, summarize } from '../../scripts/ci/engine-follow'
+import crypto from 'node:crypto'
 import os from 'node:os'
 import { grantOf, loadWorkflows } from '../../scripts/ci/workflow-permissions'
 
@@ -136,6 +137,44 @@ describe('the gate\'s artifact is data, never code', () => {
   })
 })
 
+describe('the report takes only the bytes the bump job made', () => {
+  const make = (engine: 'claude' | 'codex', v: string) => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-bump-'))
+    const lines: string[] = []
+    for (const f of bumpFiles(engine, v)) {
+      fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true })
+      const body = `content of ${f}`
+      fs.writeFileSync(path.join(d, f), body)
+      lines.push(`${engine}\t${f}\t${crypto.createHash('sha256').update(body).digest('hex')}`)
+    }
+    return { d, digests: lines.join('\n') }
+  }
+  test('the expected files with the bump job\'s digests pass', () => {
+    const { d, digests } = make('codex', '0.180.0')
+    expect(() => checkBumpDir(d, 'codex', '0.180.0', digests)).not.toThrow()
+    const c = make('claude', '2.1.340')
+    expect(() => checkBumpDir(c.d, 'claude', '2.1.340', c.digests)).not.toThrow()
+  })
+  test('a planted or changed artifact is refused', () => {
+    const { d, digests } = make('codex', '0.180.0')
+    fs.writeFileSync(path.join(d, 'versions.json'), '{"codex-cli": "0.180.0", "planted": true}')
+    expect(() => checkBumpDir(d, 'codex', '0.180.0', digests)).toThrow(/digest/)
+    const b = make('codex', '0.180.0')
+    expect(() => checkBumpDir(b.d, 'codex', '0.180.0', '')).toThrow(/digest/) // no digests from the bump job
+    expect(() => checkBumpDir(b.d, 'codex', '0.180.0', b.digests.replaceAll('codex\t', 'claude\t'))).toThrow(/digest/) // another engine's
+    fs.mkdirSync(path.join(b.d, 'scripts/ci'), { recursive: true }); fs.writeFileSync(path.join(b.d, 'scripts/ci/engine-follow.ts'), 'evil')
+    expect(() => checkBumpDir(b.d, 'codex', '0.180.0', b.digests)).toThrow(/files/)
+    const l = make('codex', '0.180.0')
+    fs.rmSync(path.join(l.d, 'versions.json')); fs.symlinkSync('/etc/hosts', path.join(l.d, 'versions.json'))
+    expect(() => checkBumpDir(l.d, 'codex', '0.180.0', l.digests)).toThrow(/symlink/)
+  })
+  test('the same file list as the shell script and the docs test', () => {
+    const report = fs.readFileSync(path.join(ROOT, 'scripts/ci/engine-follow-report.sh'), 'utf8')
+    for (const f of [...bumpFiles('claude', '2.1.340'), 'scripts/linux/engines/codex-$2.model_catalog.json']) if (!f.includes('codex-2')) expect(report).toContain(f.replace('2.1.340', ''))
+    expect(bumpFiles('claude', '2.1.340')).toEqual(expect.arrayContaining(CLAUDE_GUIDES))
+  })
+})
+
 describe('the workflow', () => {
   const wf = loadWorkflows(ROOT)['engine-follow.yml']!
   const text = fs.readFileSync(path.join(ROOT, '.github/workflows/engine-follow.yml'), 'utf8')
@@ -173,6 +212,12 @@ describe('the workflow', () => {
     expect(code(report)).toMatch(/check-gate "\$dir"/)
     expect(code(report)).toContain('--catalog-file "$dir/catalog.json"')
     expect(jobs.bump.permissions).toEqual({ contents: 'read' })
+    // the report runs only after the bump job succeeded, and checks the bump against the bump job's own outputs
+    expect(String(jobs.report.if)).toContain("needs.bump.result == 'success'")
+    expect(jobs.bump.outputs.digests).toBe('${{ steps.bump.outputs.digests }}')
+    const build = (jobs.report.steps as any[]).find((x) => String(x.run ?? '').includes('engine-follow-report.sh build'))
+    expect(build.env).toEqual({ BUMP_DIGESTS: '${{ needs.bump.outputs.digests }}' })
+    expect(code(report)).toMatch(/check-bump "\$bump"/)
   })
   test('every action is pinned by its commit', () => {
     for (const m of text.matchAll(/uses:\s*(\S+)/g)) expect(m[1], m[1]).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/)
