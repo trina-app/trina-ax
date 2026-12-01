@@ -120,8 +120,9 @@ describe('a turn that cannot carry them all', () => {
     // a resumed session gets the short form with each message, without the list
     expect(a.context).toContain('186 tools of Studio are not loaded')
     expect(a.context).not.toContain(`- ${TOOL_150}`)
-    // (+100 for the one line with each connection's Settings page id: docs/decisions/20261129-connect-for-non-developers.md)
-    expect(a.context.length).toBeLessThan(2_600)
+    // (+100 for the one line with each connection's Settings page id: docs/decisions/20261129-connect-for-non-developers.md;
+    // +50 for "ask what they want instead" after a no, docs/decisions/20261201-parity-batch1.md)
+    expect(a.context.length).toBeLessThan(2_650)
     // the same tools give the same instructions (the prompt cache holds)
     expect(turn('alice').prompt).toBe(a.prompt)
   })
