@@ -69,7 +69,7 @@ export const FEATURES: Feature[] = [
   { id: 'chat.decks', name: 'Intro decks (slides, PPTX, PDF)', area: 'AI chat', endpoints: ['*IntroDeck*', 'listDeckBuilds', 'deckBuildSlide'] },
   { id: 'chat.promo-video', name: 'Promo videos (MP4)', area: 'AI chat', endpoints: ['*PromoVideo'] },
   { id: 'chat.voice', name: 'Voice input and recordings to text', area: 'AI chat', endpoints: ['transcribe', 'transcribePiece', 'getJob', 'cancelJob'] },
-  { id: 'chat.browser', name: 'The AI uses the browser (desktop app)', area: 'AI chat', endpoints: ['pollCalls', 'postResult', 'browserUpload'], screens: ['/settings/browser'] },
+  { id: 'chat.browser', name: 'The AI uses the browser (desktop app)', area: 'AI chat', endpoints: ['pollCalls', 'postResult', 'browserUpload', 'terminalFileOut'], screens: ['/settings/browser'] },
   { id: 'chat.chrome-browser', name: 'The AI uses the person\'s own browser profiles (Chrome, Edge, Brave extension)', area: 'AI chat', endpoints: ['chromeLinks', 'chromeSetAllProfiles', 'chromeUnlink', 'chromeUpdateLink', 'chromePair', 'chromeRedeem', 'chromeUpload', 'chromePanelSession', 'browserAsk', 'browserAskDecide'], screens: ['/connect-chrome', '/connect-chrome/done', '/browser-ask/:id'] },
   { id: 'chat.web-access', name: 'Allow all websites for the AI', area: 'AI chat', endpoints: ['setMyWebAccess'] },
   { id: 'chat.memory', name: 'What the AI remembers about me', area: 'AI chat', endpoints: ['*Memor*'], screens: ['/settings/memory'] },
