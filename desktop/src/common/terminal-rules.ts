@@ -234,8 +234,9 @@ function partsOf(toks: Tok[]): Part[] | null {
 
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 /** leading assignments that are stripped before matching (Claude Code strips "known-safe" ones); any other stops a match */
-const SAFE_ENV = new Set(['NODE_ENV', 'CI', 'FORCE_COLOR', 'NO_COLOR', 'TZ', 'LANG', 'DEBUG', 'RUST_LOG', 'RUST_BACKTRACE', 'PYTHONUNBUFFERED', 'PORT', 'HOST'])
-const safeEnvName = (n: string) => SAFE_ENV.has(n) || /^LC_[A-Z_]+$/.test(n)
+/** No variable is "safe" (final pass of #918: make, npm, go and the rest read the environment, so
+ * `NODE_ENV='x;touch pwn' make build` runs code): any leading assignment stops every rule match. */
+const safeEnvName = (_n: string) => false
 
 function assignmentOf(w: Word): string | null {
   const eq = w.raw.indexOf('=')
@@ -360,7 +361,7 @@ function never(n: Normal, piped = false): boolean {
   if (c === 'go' && rest.some((v) => /^-(toolexec|exec|overlay)(=|$)/.test(v))) return true
   // ffmpeg, ffprobe and magick read a `name:` prefix as a protocol or a coder (async:, concat:, subfile:, msl:, label:@,
   // ephemeral:, ...): only plain http(s) addresses; and never a pipe (`|cmd`) or a list file (`@list`)
-  if ((c === 'magick' || c === 'ffmpeg' || c === 'ffprobe') && rest.some((v) => /^\|/.test(v) || v.includes('@') && !/^https?:\/\//i.test(v) || (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v) && !/^https?:\/\//i.test(v)) || /-filter_script|-script|-attach|-dump_attachment/.test(v))) return true
+  if ((c === 'magick' || c === 'ffmpeg' || c === 'ffprobe') && rest.some((v) => /^\|/.test(v) || v.includes('@') && !/^https?:\/\//i.test(v) || (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v) && !/^https?:\/\//i.test(v)) || /^-{1,2}(\/|[a-z_]*script|attach|dump_attachment)/i.test(v))) return true
   const inst = INSTALL[c]
   if (inst && w[1] && inst.has(w[1].value)) return true
   // a bare `yarn` installs
@@ -563,9 +564,29 @@ const PKG = /^[a-z0-9][a-z0-9._-]*$/
 const textOf = (n: Normal) => n.words.map((w) => w.raw).join(' ')
 
 /** The rule "Always allow" offers for one part, or null where no rule could cover it safely. */
+/** Build tools and runners: a ` *` rule covers only plain words after it (targets, script names, package paths), never
+ * an option. Any word starting with `-` before `--` (the words after `--` go to the script) keeps a ` *` rule from
+ * matching; only an exact rule (the whole line the person saw) covers it (final pass of #918: an allowlist instead of
+ * the per-flag denylists, which missed `--toolexec=`, npm's abbreviations `--scr=`, `-Zfoo`, `-ldflags=-extld=`). */
+const BUILD_TOOLS = new Set(['make', 'gmake', 'go', 'cargo', 'npm', 'pnpm', 'yarn', 'bun'])
+function optionsBeforeScript(n: Normal): boolean {
+  const w = n.words
+  if (!w.length || !BUILD_TOOLS.has(w[0]!.value)) return false
+  for (const x of w.slice(1)) {
+    if (x.value === '--') return false
+    if (x.value.startsWith('-')) return true
+  }
+  return false
+}
+
 function offerFor(n: Normal, folder: string): string | null {
   const w = n.words
   if (!w.length || n.unsafeEnv || w[0]!.quoted) return null
+  // options of a build tool: only the exact line (it shows everything it allows)
+  if (optionsBeforeScript(n)) {
+    const exact = textOf(n)
+    return exact.includes('*') ? null : exact
+  }
   const c = w[0]!.value
   const a = w[1]?.value
   const plain = (x: Word | undefined) => !!x && !x.quoted && PLAIN.test(x.value)
@@ -650,7 +671,8 @@ export function decide(i: MatchInput): Decision {
       continue
     }
     const text = textOf(n)
-    const hit = n.unsafeEnv ? undefined : rules.find((r) => patternMatches(r.pattern, text))
+    const starOk = !optionsBeforeScript(n)
+    const hit = n.unsafeEnv ? undefined : rules.find((r) => (starOk || !r.pattern.includes('*')) && patternMatches(r.pattern, text))
     if (hit) {
       if (!used.includes(hit)) used.push(hit)
       if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }

@@ -201,7 +201,9 @@ describe('runners get exact rules only; a few programs and subcommands get `*`',
     expect(d('npm run build')).toEqual({ kind: 'ask', offer: ['npm run *'] })
     expect(d('ffmpeg -i in.mp4 out/a.webm')).toEqual({ kind: 'ask', offer: ['ffmpeg *'] })
     expect(d('git commit -m "x y"')).toEqual({ kind: 'ask', offer: ['git commit *'] })
-    expect(d('cargo build --release')).toEqual({ kind: 'ask', offer: ['cargo build *'] })
+    expect(d('cargo build')).toEqual({ kind: 'ask', offer: ['cargo build *'] })
+    // a build tool's option: only the exact line
+    expect(d('cargo build --release')).toEqual({ kind: 'ask', offer: ['cargo build --release'] })
   })
   test('runners of code: the exact part, never `*`', () => {
     for (const c of ['go run main.go', 'cargo run --release', 'uv run x.py', 'node scripts/x.js', 'python3 x.py', 'deno run x.ts', 'docker run alpine', 'devbox run test', 'bash scripts/x.sh', 'npx cowsay hi', 'pnpm exec cowsay'])
@@ -227,8 +229,8 @@ describe('wrappers and variables (as Claude Code)', () => {
     expect(allowed('nohup npm test', r)).toBe(true)
     expect(allowed('time npm test', r)).toBe(true)
   })
-  test('safe variables are stripped; any other stops a match', () => {
-    expect(allowed('NODE_ENV=test npm test', [rule('npm test *')])).toBe(true)
+  test('any leading variable stops a match (no variable is safe: the tools read the environment)', () => {
+    expect(allowed('NODE_ENV=test npm test', [rule('npm test *')])).toBe(false)
     expect(allowed('FOO=bar npm test', [rule('npm test *')])).toBe(false)
   })
   test('a command written with a path matches only that path', () => {
@@ -343,5 +345,30 @@ describe('security re-check of #918: tool options that run code or reach a path'
       asked(c, [rule('npm run *'), rule('npm test *'), rule('npm start *'), rule('pnpm run *'), rule('yarn run *'), rule('bun run *'), rule('git pull *'), rule('cargo build *'), rule('go test *'), rule('go build *')])
     // words after `--` go to the script
     expect(d('npm run build -- --script-shell', [rule('npm run *')]).kind).toBe('allow')
+  })
+})
+
+// Final pass of #918 (2026-12-01): the allowlist model. No leading variable is safe; a build tool's ` *` rule covers only
+// plain words before `--`, never an option (abbreviations and `--` forms included); every line was run for real.
+describe('final pass of #918: the allowlist model', () => {
+  const r = [rule('make *'), rule('go build *'), rule('go test *'), rule('npm run *'), rule('npm test *'), rule('cargo build *')]
+  test('the reviewer\'s lines are asked', () => {
+    for (const c of ["NODE_ENV='x;touch pwn' make build", 'DEBUG=1 make', 'go build --toolexec=./tx.sh .', 'go test --exec=./tx.sh .', 'npm run b --scr=./sh2', 'npm test --scri=./x', 'cargo build -Zfoo', 'go build -ldflags=-extld=./x'])
+      expect(d(c, r).kind, c).toBe('ask')
+  })
+  test('plain words still match; words after `--` go to the script', () => {
+    for (const c of ['make build', 'go build ./cmd/app', 'npm run build', 'npm run build -- --watch', 'cargo build'])
+      expect(d(c, r).kind, c).toBe('allow')
+  })
+  test('an exact rule (the whole line the person saw) covers a line with options', () => {
+    expect(d('cargo build --release', [rule('cargo build --release')]).kind).toBe('allow')
+    expect(d('cargo build --release --features x', [rule('cargo build --release')]).kind).toBe('ask')
+  })
+  test('ffmpeg: options that load a value or script from a file, any dash count', () => {
+    for (const c of ['ffmpeg -i in.mp4 -/vf f.txt out/a.mp4', 'ffmpeg -i in.mp4 --filter_complex_script f.txt out/a.mp4', 'ffmpeg -i in.mp4 -filter_script:v f.txt out/a.mp4', "NODE_ENV=x ffmpeg -i in.mp4 out/a.mp4"])
+      expect(d(c, [rule('ffmpeg *')]).kind, c).toBe('ask')
+  })
+  test('git: a leading variable stops the match too', () => {
+    expect(d('GIT_DIR=/tmp/x git commit -m x', [rule('git commit *')]).kind).toBe('ask')
   })
 })

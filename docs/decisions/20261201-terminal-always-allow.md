@@ -35,8 +35,8 @@
   - The line is split on `&&`, `||`, `;`, `|`, `|&` and `&`. Every part must be covered: by a rule of the folder, or by
     Claude Code's read-only set.
   - Before matching, Claude Code's wrappers are stripped (`timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`,
-    `builtin`, `noglob`, bare `xargs`), and leading assignments of a short safe list (`NODE_ENV`, `CI`, `TZ`, `LANG`,
-    `LC_*`, ...). Any other assignment stops a match. A command written with a path matches only that path.
+    `builtin`, `noglob`; not `xargs`, see below). Any leading variable assignment stops every match (no variable is
+    safe: the tools read the environment). A command written with a path matches only that path.
   - Never covered, asked every time with no Always: `sudo`, `eval`, `exec`, `source`, exec wrappers, `env` with a
     command, `xargs` with flags, `find -exec` or `-delete`, alias and variable changes, a shell with `-c`, a runner that
     reads its program from its input (`curl … | sh`, `python3 -`), assignments to `PATH`, `IFS`, `LD_*`, `DYLD_*` and the like, and
@@ -49,6 +49,18 @@
     `which`, `diff`, `stat`, `du`, `pwd`, `echo`, `cd`, `git status`, `log`, `diff`, `show`, `branch`, `rev-parse`. A part
     that writes (a redirect, a write flag) is never read-only. Git reads ask where the repository's config names a
     textconv, a filter, an include, an fsmonitor, a pager or an external diff.
+- **Rule, the allowlist model (final pass of the security review of #918):** a rule allows what it names and nothing
+  the tools could read on the side.
+  - No leading `NAME=value` assignment is safe: any one stops every match, for every command
+    (`NODE_ENV='x;touch pwn' make build`).
+  - Build tools and runners (`make`, `go`, `cargo`, `npm`, `pnpm`, `yarn`, `bun`): a ` *` rule covers only plain words
+    after it (targets, script names, package paths). Any word starting with `-` before `--` keeps a ` *` rule from
+    matching (`go build --toolexec=…`, npm's abbreviated `--scr=…`, `cargo build -Zfoo`, `-ldflags=-extld=…`); words
+    after `--` go to the script and stay allowed. Such a line is offered only as its exact rule, which shows everything
+    it allows. This replaces the per-flag lists for these tools.
+  - ffmpeg, ffprobe and magick need options: their detailed checks stay (protocol prefixes, `@` lists, `-/opt` values
+    from a file, script and attachment options in any dash form), plus the path checks inside words.
+  - git keeps its checks (`-c`, `-x`, `--exec`, `--upload-pack`, `--receive-pack`, `--template`, pull strategies).
 - **Rule, what Always offers:** one rule per part that needed one, at most five (Claude Code's limit).
   - `<program> *` for a short list (`ffmpeg`, `ffprobe`, `make`, `remotion`, ...) and `<program> <subcommand> *` for a
     fixed table (`npm run`, `git commit`, `cargo build`, ...).
