@@ -1175,6 +1175,8 @@ export class ChatRuntime {
         .run(assistantId, title, engine, model, effort, now, chat.id)
       // only while it is still the continuation's title (a rename by the person in the meantime wins)
       if (chat.title_source === 'fork' && placeholder) this.db.query("UPDATE chats SET title = ?, title_source = 'auto' WHERE id = ? AND title_source = 'fork'").run(placeholder, chat.id)
+      // the chat's first message came from ⌘K "Ask Trina": search_chats leaves it out while that is its only question
+      if (o.origin === 'search' && o.user) this.db.query('UPDATE chats SET from_search = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id AND role = \'user\' AND id <> ?)').run(chat.id, userMessageId)
       o.scheduled?.commit(chat.id)
     })()
     const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,

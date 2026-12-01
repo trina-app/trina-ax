@@ -305,6 +305,9 @@ export const ROOMS_SEEN_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'my_folders',
   // the comments under answers in this chat, read like a room (chat/answer-comments.ts): it changes nothing
   'answer_comments',
+  // the person's past chats (chat/past-chats.ts): a read; only the shared chat's read card may ask for it (QA 2026-12-01:
+  // it waited behind this card as "a change")
+  'search_chats',
 ])
 /** ...and the in-app browser's reading tools, only in a turn that has the browser (by name otherwise: no exemption) */
 export const ROOMS_SEEN_BROWSER_READ_TOOLS: ReadonlySet<string> = new Set(['read_page', 'get_page_text', 'find', 'tabs_context', 'read_console_messages', 'read_network_requests'])
