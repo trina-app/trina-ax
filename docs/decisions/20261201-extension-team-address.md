@@ -15,8 +15,9 @@
   build), so the tab opened on their 404.
 - **Rule:** only a 200 JSON health answer (`ok` boolean, `time` string, shared/src/api/system.ts Health) is a team.
   A redirect, 401, 403 or any other answer is "That address is not a team"; 502, 503, 504 and no answer are "Nothing
-  answered". After a failed check the address Chrome allowed for that Connect is given back (`permissions.remove`),
-  unless it is the linked team. The popup offers the page in front only when it answered as a team (the server answers
+  answered". When the address answered as something other than a team, the permission Chrome gave for that Connect is
+  given back (`permissions.remove`): only when that Connect asked for it (not allowed before) and it is not the linked
+  team's name; a team that did not answer keeps it (review). The popup offers the page in front only when it answered as a team (the server answers
   GET /api/health cross-origin to the extension's own ids, so the popup can ask before Chrome allows the address);
   else it shows "Team address" with the example `yourteam.trina.app` and one line that the desktop app connects a
   browser from Settings › Browser with no typing. The ways to connect are one list in the popup (`teamChoice`), so a way

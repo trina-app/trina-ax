@@ -139,15 +139,22 @@ export async function probeTeam(origin: string, ms = PROBE_TIMEOUT_MS): Promise<
   }
 }
 
-/** A Connect whose address was not a team: Chrome's permission for it goes again (it was granted for that Connect
- * only), unless it is the team this install is linked to. */
+/** `https://team.example.com/*`: the host permission Connect asks for (every port of that name) */
+const hostPattern = (origin: string) => { const u = new URL(origin); return `${u.protocol}//${u.hostname}/*` }
+
+/** A Connect whose address answered as something other than a team: Chrome's permission for it goes again, when that
+ * Connect is what asked for it (not allowed before it, review) and it is not the linked team's name. A team that did
+ * not answer keeps it (down for a moment: the next try asks nothing). */
 async function giveBack(origin: string) {
   try {
-    if ((await loadLink())?.origin === origin) return
-    const u = new URL(origin)
-    await chrome.permissions.remove({ origins: [`${u.protocol}//${u.hostname}/*`] })
+    const pattern = hostPattern(origin)
+    const linked = await loadLink()
+    if (linked && hostPattern(linked.origin) === pattern) return
+    const before = (await chrome.storage.session.get('heldBefore')).heldBefore as { pattern: string; held: boolean } | undefined
+    if (!before || before.pattern !== pattern || before.held) return
+    await chrome.permissions.remove({ origins: [pattern] })
   } catch {
-    // not held, or Chrome refused: nothing else to do
+    // not held, or Chrome refused (a permission the manifest requires): nothing else to do
   }
 }
 
@@ -175,7 +182,7 @@ export function startPairing(origin: string, label: string): Promise<void> {
     const probe = await probeTeam(origin)
     if (probe !== 'ok') {
       await chrome.storage.session.set({ pairFailed: probe satisfies PairFailed })
-      await giveBack(origin)
+      if (probe === 'notTeam') await giveBack(origin)
       return
     }
     const { verifier, challenge } = await pkcePair()
@@ -288,7 +295,11 @@ async function writeMark(): Promise<string | null> {
 
 /** The popup is about to ask Chrome for access to this team address (and, `askEmail`, for the profile's email: asked once). */
 export async function wantPairing(origin: string, label: string, askEmail = false): Promise<void> {
-  await chrome.storage.session.set({ want: { origin, label, at: Date.now() } })
+  // whether the address was allowed before this Connect (sent before Chrome's prompt opens): only a permission this
+  // Connect asked for is given back when the address is not a team
+  const pattern = hostPattern(origin)
+  const held = await chrome.permissions.contains({ origins: [pattern] }).catch(() => true)
+  await chrome.storage.session.set({ want: { origin, label, at: Date.now() }, heldBefore: { pattern, held } })
   if (askEmail) await chrome.storage.local.set({ emailAsked: true })
 }
 

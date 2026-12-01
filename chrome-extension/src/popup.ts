@@ -236,7 +236,8 @@ async function start() {
   if (front && tab?.id !== undefined) pageLocale = extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) ?? null
   // a team answers at once; a slow one is offered as soon as it answered (the field shows until then)
   void isTeam.then((ok) => {
-    if (!ok) return
+    // (not under the person's hands: once they typed an address, the field stays)
+    if (!ok || typed.trim()) return
     activeOrigin = front
     void refresh()
   })

@@ -217,18 +217,27 @@ describe('an address that is not a team says so at once', () => {
       health = async () => r.clone()
       expect(await pairing.probeTeam('https://naver.example.com')).toBe('notTeam')
     }
+    await pairing.wantPairing('https://mail.example.com', '')
     await pairing.startPairing('https://mail.example.com', '')
     expect(pairTabs()).toEqual([])
     expect(await pairing.pairState()).toEqual({ state: 'failed', reason: 'notTeam' })
     expect(givenBack).toEqual(['https://mail.example.com/*'])
   })
 
-  test('the linked team keeps its permission even when its check fails (down for a moment)', async () => {
+  test('the permission stays: the linked team\'s name (any port), an address allowed before this Connect, a team that did not answer', async () => {
     local.set('link', { origin: 'https://linked.example.com', token: 't', linkId: 'l', user: { id: 'u', name: 'U' }, team: { name: 'T' }, label: 'x' })
     health = async () => new Response('no', { status: 404 })
-    await pairing.startPairing('https://linked.example.com', '')
-    expect(givenBack).toEqual([])
+    await pairing.wantPairing('https://linked.example.com:8443', '')
+    await pairing.startPairing('https://linked.example.com:8443', '')
     local.delete('link')
+    session.set('heldBefore', { pattern: 'https://before.example.com/*', held: true })
+    await pairing.startPairing('https://before.example.com', '')
+    await pairing.wantPairing('https://down.example.com', '')
+    health = async () => new Response('down', { status: 503 })
+    await pairing.startPairing('https://down.example.com', '')
+    expect(await pairing.pairState()).toEqual({ state: 'failed', reason: 'unreachable' })
+    expect(givenBack).toEqual([])
+    expect(pairTabs()).toEqual([])
   })
 
   test('older failures keep their sentence', () => {
