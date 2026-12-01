@@ -148,11 +148,13 @@ export function pastChatsTool(exec: TurnExec): Tool {
           lines.push(`    ${who} (${localTime(m.createdAt, tz).slice(0, 10)}, link: ${messageLink(h.chat.id, m.id)}): ${neutralizeTags(exec.redact(snippetOf(m.content, words)))}`)
         }
       })
+      // facts only: how to answer, and when to search again, are in the instructions (prompt.ts PAST_CHATS_RULE). An
+      // imperative here was echoed as answer text (QA 2026-12-01: "Try other variants.")
       const head = hits.length
-        ? `${hits.length} chat${hits.length === 1 ? '' : 's'} found${query ? ` for "${neutralizeTags(query)}"` : ' (newest first)'} (times in ${tz}). Give the user each chat you use as a Markdown link with its title and the link exactly as written.`
-        : `No chats found${query ? ` for "${neutralizeTags(query)}"` : ''}. Say so; offer to look in rooms or files.`
+        ? `${hits.length} chat${hits.length === 1 ? '' : 's'} found${query ? ` for "${neutralizeTags(query)}"` : ' (newest first)'} (times in ${tz}).`
+        : `No chats match${query ? ` "${neutralizeTags(query)}"` : ''}.`
       // (never how many: a count would tell the people here about the user's own chats)
-      const note = leftOut ? '\nSome chats were left out because some people here cannot open them and the user did not allow it. Do not guess or mention what is there.' : ''
+      const note = leftOut ? '\nSome chats were left out: some people here cannot open them, and the user did not allow it.' : ''
       return { ...text([head + note, ...(hits.length ? [DATA_NOTE, ...lines] : [])].join('\n')), summary: `${PAST_CHATS_TOOL} -> ${hits.length} shown${leftOut ? `, ${leftOut} left out` : ''}` }
     },
   }
