@@ -165,7 +165,8 @@ test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Ba
   await page.getByTestId('settings-row-connectors').click()
   await expect(page).toHaveURL(/\/settings\/connectors$/)
   await expect(tab(page, 'ai')).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('settings-back')).toContainText(t['settings.title'])
+  // ‹ names 나, never "설정" (QA TC-5614)
+  await expect(page.getByTestId('settings-back')).toContainText(t['tabs.me'])
   // a connector's page and ‹: back to the list, not a new entry on top
   const atList = await idx(page)
   await page.getByTestId('connector-open').first().click()

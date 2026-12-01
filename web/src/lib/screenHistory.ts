@@ -31,7 +31,7 @@ import { createPath, NavigationType, parsePath, UNSAFE_createBrowserHistory, typ
 import { historySettled, stepping } from './historySteps'
 import { TAB_STACKS_KEY } from './localData'
 import { chainOf, oldChatsActivity, rootTab, sameScreen, screenOf } from './screens'
-import { isTabNow, TAB_ROOT, type Tab } from './tabs'
+import { isMePath, isTabNow, TAB_ROOT, type Tab } from './tabs'
 
 type History = HistoryRouterProps['history']
 type Listener = Parameters<History['listen']>[0]
@@ -155,6 +155,14 @@ function save(saved: Saved) {
 const TOKEN_PAGE = /^\/(invite|reset-password|join|setup|login|password|slack|connectors\/authorize)(\/|\?|#|$)/
 const TOKEN_QUERY = /[?&](t|token|code|state|ticket|secret|key)=/i
 const holdsToken = (p: string) => TOKEN_PAGE.test(p) || TOKEN_QUERY.test(p)
+
+/** 나's pages on top of a tab's stack (opened from its photo, MeButton.tsx) are left out when the tab is left: 나 is
+ * no place of the tab, so the tab comes back where it was before 나 opened (as Slack's You closes). Pure: unit tested. */
+export function withoutMe(items: readonly Item[]): Item[] {
+  let n = items.length
+  while (n > 1 && isMePath(parsePath(items[n - 1]!.p).pathname ?? '')) n--
+  return items.slice(0, n)
+}
 
 /** A stack as a tab tap saves it: its first entry kept, then its last ones (RESTORE in all). */
 export function stackToSave(sc: Pick<Scr, 'root' | 'trail' | 'base'>, idx: number): Item[] {
@@ -412,7 +420,7 @@ export function createScreenHistory(win: Window = window): ScreenHistory {
         const saved = loadSaved(user)
         if (sc.tab) {
           const kept = stackToSave(sc, idxNow())
-          saved.stacks[sc.tab] = plain(o.drop && kept.length > 1 ? kept.slice(0, -1) : kept)
+          saved.stacks[sc.tab] = plain(withoutMe(o.drop && kept.length > 1 ? kept.slice(0, -1) : kept))
         }
         save(saved)
         const stack = !o.root && saved.stacks[tab]?.length ? saved.stacks[tab]! : [{ k: newKey(), p: root }]

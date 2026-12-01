@@ -20,7 +20,8 @@
   - **나 is no tab.** The person's photo (28 px in a 44 px button, `components/MeButton.tsx`) is the last thing at the
     right of every tab's own top bar (트리나, 대화, 프로젝트, 파일, 활동), always in that place, never on a page under a
     tab. A tap pushes `/settings` on the stack of the tab on show: that tab stays marked, and ‹ on 나's list (named
-    after where it goes) and the phone's own Back return there. 나 opened from outside (a link, a notification) is a
+    after where it goes) and the phone's own Back return there. Leaving that tab drops 나's pages from the top of its
+    stack (`withoutMe`), so the tab comes back where it was before 나 opened, as Slack's You closes. 나 opened from outside (a link, a notification) is a
     stack of no tab: no tab is marked, ‹ falls back to 트리나, and Android's Back at its list goes to the start tab,
     never out of the app (`lib/appNav.ts`, `isMePath`). Settings sections and Admin keep their parents
     (`lib/screens.ts`, tab `null`).

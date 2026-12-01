@@ -235,9 +235,12 @@ test('my photo: the same place at the right end of every tab\'s top, none on a p
     await expect(page).toHaveURL(path)
     const photo = page.getByTestId('me-open')
     await expect(photo).toHaveCount(1)
-    const box = (await photo.boundingBox())!
-    expect(box.width).toBeGreaterThanOrEqual(44)
-    right.push(Math.round(box.x + box.width))
+    await expect(photo).toBeVisible()
+    // the bar may draw again as the page's lists come in: measure once it holds still
+    let box: { x: number; width: number } | null = null
+    await expect.poll(async () => (box = await photo.boundingBox()) && Math.round(box.x + box.width)).toBeGreaterThan(380)
+    expect(box!.width).toBeGreaterThanOrEqual(44)
+    right.push(Math.round(box!.x + box!.width))
     await shot(page, `${id.slice(4)}-root`)
   }
   // one place on every tab (the bar's right edge, 4 px in)

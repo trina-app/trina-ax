@@ -183,3 +183,9 @@ from the sketch above:
 - No admin dot: there is no cheap pending-for-admins count on the client (no join requests; problem reports go to the
   control plane; access requests are already in Activity's count; Admin's overview costs about ten requests).
 - Saved stacks of the old Me tab move to Activity from the first Activity entry on (`migrateStacks`).
+- Leaving a tab drops Me's pages from the top of its stack (`withoutMe`), so a tab comes back where it was before Me
+  opened.
+- Checks: typecheck, check:prepush, web unit tests and the phone e2e (chromium; WebKit for Back and the phone cases).
+  Seven e2e failures that also fail on dev at 5b529c65f1 are left as they are (auth.spec ×4, account-settings recents
+  ⋯, phone-admin-bar TC-377, phone-admin-system TC-269); two stale "‹ Settings" checks next to this work now expect
+  "‹ Me" (QA TC-5614).

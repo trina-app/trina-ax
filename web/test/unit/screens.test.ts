@@ -3,7 +3,7 @@
 // instead of a second copy of it.
 import { describe, expect, test } from 'bun:test'
 import { chainOf, oldChatsActivity, parentOf, rootTab, sameScreen, screenOf } from '../../src/lib/screens'
-import { isOverlay, knownTab, migrateStacks, planFor, stackToSave, type Item } from '../../src/lib/screenHistory'
+import { isOverlay, knownTab, migrateStacks, planFor, stackToSave, withoutMe, type Item } from '../../src/lib/screenHistory'
 import { useChats } from '../../src/store/chats'
 
 const items = (...ps: string[]): Item[] => ps.map((p, i) => ({ k: `k${i}`, p }))
@@ -220,6 +220,14 @@ describe('a navigation on a phone', () => {
     // the 나 tab is gone (docs/decisions/20261201-phone-activity-tab.md): its entry that started on 활동 is 활동's
     expect(knownTab({ tab: 'me' as never, trail: items('/activity', '/rooms/r1') })).toBe('activity')
     expect(knownTab({ tab: 'me' as never, trail: items('/settings', '/settings/memory') })).toBeNull()
+  })
+
+  test('나 on top of a tab is left out when the tab is left (it comes back where it was before 나 opened)', () => {
+    expect(withoutMe(items('/rooms', '/rooms/r1', '/settings', '/settings/memory'))).toEqual(items('/rooms', '/rooms/r1'))
+    expect(withoutMe(items('/activity', '/settings', '/admin', '/admin/members'))).toEqual(items('/activity'))
+    // 나 in the middle (a room opened from a Settings page) stays: only what is on top goes
+    expect(withoutMe(items('/', '/settings', '/rooms/r1'))).toEqual(items('/', '/settings', '/rooms/r1'))
+    expect(withoutMe(items('/'))).toEqual(items('/'))
   })
 
   test('stacks saved under the gone 나 tab: what began at 활동 goes to 활동, Settings pages are dropped', () => {
