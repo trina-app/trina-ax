@@ -361,6 +361,8 @@ function never(n: Normal, piped = false): boolean {
   if (c === 'go' && rest.some((v) => /^-(toolexec|exec|overlay)(=|$)/.test(v))) return true
   // ffmpeg, ffprobe and magick read a `name:` prefix as a protocol or a coder (async:, concat:, subfile:, msl:, label:@,
   // ephemeral:, ...): only plain http(s) addresses; and never a pipe (`|cmd`) or a list file (`@list`)
+  // ffmpeg and ffprobe list files and playlists name other files to read (`-f concat`, `-safe`, hls, m3u8, .txt lists)
+  if ((c === 'ffmpeg' || c === 'ffprobe') && rest.some((v, i) => /^-{1,2}safe$/.test(v) || (/^-{1,2}f$/.test(v) && /^(concat|hls|ffconcat|m3u8?|playlist)/i.test(rest[i + 1] ?? '')) || /\.(m3u8?|txt|ffconcat|pls|xspf)$/i.test(v) || /^(concat|hls)/i.test(v))) return true
   if ((c === 'magick' || c === 'ffmpeg' || c === 'ffprobe') && rest.some((v) => /^\|/.test(v) || v.includes('@') && !/^https?:\/\//i.test(v) || (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v) && !/^https?:\/\//i.test(v)) || /^-{1,2}(\/|[a-z_]*script|attach|dump_attachment)/i.test(v))) return true
   const inst = INSTALL[c]
   if (inst && w[1] && inst.has(w[1].value)) return true
@@ -568,22 +570,46 @@ const textOf = (n: Normal) => n.words.map((w) => w.raw).join(' ')
  * an option. Any word starting with `-` before `--` (the words after `--` go to the script) keeps a ` *` rule from
  * matching; only an exact rule (the whole line the person saw) covers it (final pass of #918: an allowlist instead of
  * the per-flag denylists, which missed `--toolexec=`, npm's abbreviations `--scr=`, `-Zfoo`, `-ldflags=-extld=`). */
-const BUILD_TOOLS = new Set(['make', 'gmake', 'go', 'cargo', 'npm', 'pnpm', 'yarn', 'bun'])
-function optionsBeforeScript(n: Normal): boolean {
+const BUILD_TOOLS = new Set(['make', 'gmake', 'go', 'cargo', 'npm', 'pnpm', 'yarn', 'bun', 'git'])
+const RUNNERS_OF_SCRIPTS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+
+/** The scripts of the folder's package.json, read now (what `npm run <name>` runs), or none. */
+function packageScripts(cwd: string): Set<string> {
+  try {
+    const st = lstatSync(join(cwd, 'package.json'))
+    if (!st.isFile() || st.size > 1_000_000) return new Set()
+    const scripts = (JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')) as { scripts?: unknown }).scripts
+    return new Set(scripts && typeof scripts === 'object' ? Object.keys(scripts) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/** Only an exact rule may cover this part (final pass of #918, the allowlist model): a build tool, runner or git with
+ * an option before `--` (git commit's `-m <one word>` is the one option a ` *` rule takes), or `<pm> run <name>` where
+ * `<name>` is not a script of the folder's package.json (bun and yarn would start any program of that name). */
+function onlyExact(n: Normal, cwd: string): boolean {
   const w = n.words
   if (!w.length || !BUILD_TOOLS.has(w[0]!.value)) return false
-  for (const x of w.slice(1)) {
-    if (x.value === '--') return false
-    if (x.value.startsWith('-')) return true
+  const c = w[0]!.value
+  if (RUNNERS_OF_SCRIPTS.has(c) && w[1]?.value === 'run') {
+    const name = w[2]
+    if (!name || name.quoted || !packageScripts(cwd).has(name.value)) return true
+  }
+  for (let i = 1; i < w.length; i++) {
+    const v = w[i]!.value
+    if (v === '--') return false
+    if (c === 'git' && w[1]?.value === 'commit' && v === '-m' && i + 1 < w.length && !w[i + 1]!.value.startsWith('-')) { i++; continue }
+    if (v.startsWith('-')) return true
   }
   return false
 }
 
-function offerFor(n: Normal, folder: string): string | null {
+function offerFor(n: Normal, folder: string, cwd: string = folder): string | null {
   const w = n.words
   if (!w.length || n.unsafeEnv || w[0]!.quoted) return null
-  // options of a build tool: only the exact line (it shows everything it allows)
-  if (optionsBeforeScript(n)) {
+  // options of a build tool, or a run of something that is not the folder's script: only the exact line
+  if (onlyExact(n, cwd)) {
     const exact = textOf(n)
     return exact.includes('*') ? null : exact
   }
@@ -671,7 +697,7 @@ export function decide(i: MatchInput): Decision {
       continue
     }
     const text = textOf(n)
-    const starOk = !optionsBeforeScript(n)
+    const starOk = !onlyExact(n, cwd)
     const hit = n.unsafeEnv ? undefined : rules.find((r) => (starOk || !r.pattern.includes('*')) && patternMatches(r.pattern, text))
     if (hit) {
       if (!used.includes(hit)) used.push(hit)
@@ -679,7 +705,7 @@ export function decide(i: MatchInput): Decision {
       continue
     }
     allCovered = false
-    const offer = offerFor(n, i.folder)
+    const offer = offerFor(n, i.folder, cwd)
     if (!offer) why ??= 'unshowable'
     else if (!offers.includes(offer)) offers.push(offer)
     if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }

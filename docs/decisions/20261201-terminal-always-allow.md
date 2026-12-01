@@ -60,7 +60,13 @@
     it allows. This replaces the per-flag lists for these tools.
   - ffmpeg, ffprobe and magick need options: their detailed checks stay (protocol prefixes, `@` lists, `-/opt` values
     from a file, script and attachment options in any dash form), plus the path checks inside words.
-  - git keeps its checks (`-c`, `-x`, `--exec`, `--upload-pack`, `--receive-pack`, `--template`, pull strategies).
+  - git is under the same allowlist (git accepts abbreviated long options: `git pull --upl=…`, `git push --receive=…`):
+    any option before `--` keeps a ` *` rule from matching, except `git commit -m <one word>` (one shell word, quoted or
+    not). Its older checks stay as well.
+  - `npm`, `pnpm`, `yarn` and `bun` `run <name>`: a ` *` rule covers it only when `<name>` is a script of the folder's
+    `package.json`, read when the line is checked (bun and yarn would start any program of that name:
+    `echo 'touch pwn' | bun run sh`). Otherwise only the exact line.
+  - ffmpeg and ffprobe: list files and playlists are never covered (`-f concat`, `-safe`, hls, `.m3u8`, `.txt` lists).
 - **Rule, what Always offers:** one rule per part that needed one, at most five (Claude Code's limit).
   - `<program> *` for a short list (`ffmpeg`, `ffprobe`, `make`, `remotion`, ...) and `<program> <subcommand> *` for a
     fixed table (`npm run`, `git commit`, `cargo build`, ...).

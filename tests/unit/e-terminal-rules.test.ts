@@ -20,7 +20,7 @@ beforeAll(() => {
   mkdirSync(join(site, 'src'), { recursive: true })
   mkdirSync(join(site, 'out'), { recursive: true })
   mkdirSync(outside, { recursive: true })
-  writeFileSync(join(site, 'package.json'), '{}')
+  writeFileSync(join(site, 'package.json'), JSON.stringify({ scripts: { build: 'x', test: 'x', fix: 'x', x: 'x', dev: 'x' } }))
   writeFileSync(join(site, 'in.mp4'), 'x')
   // a symlink in the folder that points out of it
   symlinkSync(outside, join(site, 'link'))
@@ -370,5 +370,30 @@ describe('final pass of #918: the allowlist model', () => {
   })
   test('git: a leading variable stops the match too', () => {
     expect(d('GIT_DIR=/tmp/x git commit -m x', [rule('git commit *')]).kind).toBe('ask')
+  })
+})
+
+// Final pass on e6f9ae0b (2026-12-01): git under the same allowlist; `run` only for the folder's own scripts; ffmpeg's
+// list files and playlists.
+describe('final pass on e6f9ae0b', () => {
+  test('git: an option before `--` keeps a ` *` rule from matching (abbreviated long options included)', () => {
+    const r = [rule('git pull *'), rule('git push *'), rule('git commit *')]
+    for (const c of ["git pull --upl='touch pwn; git-upload-pack' origin", "git push --receive='touch pwn' origin", 'git push --force origin main', 'git commit --amend', 'git commit -m x --no-verify'])
+      expect(d(c, r).kind, c).toBe('ask')
+    for (const c of ['git pull origin main', 'git push origin main', 'git commit -m "fix the bug"', 'git commit -m wip'])
+      expect(d(c, r).kind, c).toBe('allow')
+  })
+  test('run: only a script of the folder\'s package.json (bun and yarn would start any program of that name)', () => {
+    const r = [rule('bun run *'), rule('yarn run *'), rule('pnpm run *'), rule('npm run *')]
+    for (const c of ["echo 'touch pwn' | bun run sh", 'bun run sh', 'yarn run node', 'pnpm run curl', 'npm run nothere'])
+      expect(d(c, r).kind, c).toBe('ask')
+    for (const c of ['bun run build', 'yarn run test', 'pnpm run dev', 'npm run x'])
+      expect(d(c, r).kind, c).toBe('allow')
+    // not a script there: only the exact line is offered
+    expect(d('bun run sh')).toEqual({ kind: 'ask', offer: ['bun run sh'] })
+  })
+  test('ffmpeg: list files and playlists are never covered', () => {
+    for (const c of ['ffmpeg -f concat -i list.txt out/a.mp4', 'ffmpeg -f concat -safe 0 -i l.txt out/a.mp4', 'ffmpeg -i list.txt out/a.mp4', 'ffmpeg -i in.m3u8 out/a.mp4', 'ffmpeg -f hls -i x out/a.mp4', 'ffprobe in.m3u8', 'ffmpeg -i hls+http://x out/a.mp4'])
+      expect(d(c, [rule('ffmpeg *'), rule('ffprobe *')]).kind, c).toBe('ask')
   })
 })
