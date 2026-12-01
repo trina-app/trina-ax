@@ -359,6 +359,7 @@ export function startLive() {
     baseUrl: defaultWsBase(),
     windowId,
     pane: () => desktop()?.browser.version ?? 0,
+    device: () => desktop()?.device,
     renewWindowId,
     createSocket: (url, protocols) => new WebSocket(url, protocols) as never,
     onEvent: dispatch,

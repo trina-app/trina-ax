@@ -96,6 +96,20 @@ const clientFits = (v: { auth?: IntegrationAuth; oauthClient?: OAuthClientInput 
 const OAUTH_HTTP = { message: 'sign-in at an API needs your own app with its sign-in and token addresses', path: ['oauthClient'] }
 const CLIENT_OAUTH = { message: 'an app is for sign-in (oauth)', path: ['oauthClient'] }
 
+/** An app on the computer as one of its owner's computers last found it (docs/decisions/20261201-device-facts-phase0.md):
+ * key "c:<computer id>" or "os:<system>", the computer's plain name, its state and the reason's code. */
+export const IntegrationDeviceState = z.object({
+  key: z.string(),
+  name: z.string(),
+  os: z.enum(['mac', 'windows', 'linux', 'ios', 'android', 'chromeos']).nullable(),
+  status: IntegrationStatus,
+  reason: z.string().nullable(),
+  /** the reason in words, as lastError says it */
+  error: z.string().nullable(),
+  checkedAt: z.string(),
+})
+export type IntegrationDeviceState = z.infer<typeof IntegrationDeviceState>
+
 export const Integration = z.object({
   id: z.string(),
   scope: IntegrationScope,
@@ -161,6 +175,9 @@ export const Integration = z.object({
   /** kind 'local': what runs on the computer, for its owner (never a setting's value: only their names). Older servers
    * omit it. */
   local: LocalAppSpec.optional(),
+  /** kind 'local', for its owner: each computer's own state, newest check first (absent: none kept yet, older servers).
+   * The desktop app shows its own computer's; `status` stays connected while any computer is */
+  devices: z.array(IntegrationDeviceState).optional(),
   /** the service's icon of a connection that is not a listed service (docs/decisions/20261129-connector-icons.md): its
    * version, for GET /api/integrations/:id/icon?v=<version>; null: none (the letter tile). Older servers omit it. */
   iconVersion: z.string().regex(TEAM_ICON_VERSION_RE).nullable().optional(),

@@ -63,7 +63,7 @@ xcode-select --install          # a dialog opens: click Install and wait (10–2
 # asks for the admin password; run the indented "Next steps" lines it prints, then open a new terminal
 brew install go node gh ripgrep pandoc poppler typst ffmpeg whisper-cpp     # 10–30 min
 curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.12"
-curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305     # the pinned version
+curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333     # the pinned version
 claude            # sign in with a Claude Pro/Max account, then quit
 brew install --cask codex && codex login                      # optional: Codex
 ```
@@ -77,15 +77,15 @@ Allow 30–60 minutes for the tools on a fresh Mac.
 | Node | **24+** (26.12.1 pinned for production) | the relay only. Without it `bun run dev` prints "relay skipped" and the direct address still works |
 | ripgrep, pandoc, poppler, typst | | file search, Office/PDF text, PDF output |
 | ffmpeg, whisper-cpp | | voice input. ffmpeg converts recordings. whisper-cpp is only for the speech provider "On this server" (downloads a ~490 MB model on first use). Voice input is off by default; saving the team's OpenRouter key in Admin › Team settings › Voice input turns it on (about $0.1 per hour of recording), or an admin picks this server, which needs both tools |
-| Claude Code | **2.1.305** (pinned; the lockdown tests run against it) | the Claude engine |
+| Claude Code | **2.1.333** (pinned; the lockdown tests run against it) | the Claude engine |
 | Codex CLI (optional) | 0.163.0 | the Codex engine. Use Homebrew (`brew install --cask codex`) or OpenAI's standalone installer; the npm package's `codex.js` wrapper is refused by the production installer |
 | Git | | clone the public repository (1.2); GitHub CLI is optional |
 
 Check: `bun --version` prints `1.3.12`, `node --version` prints v24 or later, `claude --version` prints
-`2.1.305 (Claude Code)`.
+`2.1.333 (Claude Code)`.
 
 Claude Code updates itself. Once it has moved past the pin, Admin → AI providers shows "Unsupported version"
-(`version_unsupported`); dev chats still work. Reinstall the pin with `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305`
+(`version_unsupported`); dev chats still work. Reinstall the pin with `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333`
 before a production install, because the installer copies whatever version it is given and does not warn.
 
 ### 1.2 Clone and build
@@ -276,13 +276,13 @@ scripts/install-macos.sh --check --from dist/release --allow-unsigned \
 
 ```
 install: check passed: bundle 0.1.0 (arm64) from dist/release
-install: engine claude: …/claude/versions/2.1.305 -> /Library/Application Support/mycel/app/engines/claude/<sha12>/claude (engine.claudeBin)
+install: engine claude: …/claude/versions/2.1.333 -> /Library/Application Support/mycel/app/engines/claude/<sha12>/claude (engine.claudeBin)
 install: engine codex: …/bin/codex -> /Library/Application Support/mycel/app/engines/codex/<sha12>/codex (engine.codexBin)
 install: version: no install found at /Library/Application Support/mycel (or not readable without root): fresh install of 0.1.0
 install: ports: http 127.0.0.1:47820, office TLS 0.0.0.0:8443, model proxy 127.0.0.1:47821; accounts _axserver / _axagent; id mycel
 ```
 
-Check that the `engine claude` line names 2.1.305; if Claude Code updated itself, reinstall the pin first (1.1).
+Check that the `engine claude` line names 2.1.333; if Claude Code updated itself, reinstall the pin first (1.1).
 
 Then install with the same choice:
 
@@ -811,7 +811,7 @@ queue, pf, sandbox, launcher, cron.deny, Time Machine, backups, update and relea
 | "The AI connection (model proxy) is not ready" | Production: see "Model proxy" in Diagnostics; the server retries binding every 10 s |
 | Engine "not logged in" (dev) | Run `claude` or `codex login` as the same macOS user, then refresh in Admin → AI providers |
 | "relay skipped: it needs Node 24+" | Install Node 24+ (26 recommended); the direct address still works |
-| Admin → AI providers: "Unsupported version" | Claude Code is not 2.1.305 (it updated itself). Dev chats still work; for production reinstall the pin (1.1) and run the installer again with `--engine claude=…` |
+| Admin → AI providers: "Unsupported version" | Claude Code is not 2.1.333 (it updated itself). Dev chats still work; for production reinstall the pin (1.1) and run the installer again with `--engine claude=…` |
 | An `admin.js` command ends with `error: An unknown error occurred (Unexpected)` | It was started from a folder `_axserver` cannot enter; start it with `cd / &&` (2.5) |
 | Diagnostics say to run "Repair firewall" / "Reinstall" in the menubar app | Those menubar actions do not exist yet; run the installer again (2.7) |
 | Port in use | `lsof -nP -iTCP:<port> -sTCP:LISTEN`. Dev: 19100, 19161, 19140 (with `--vite`). Production: 47820, 8443, 47821 |

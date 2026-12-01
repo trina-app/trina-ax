@@ -51,6 +51,8 @@ export interface RealtimeOptions {
   /** the desktop app's in-app browser version (DesktopBridge.browser.version; 0 or absent: none): sent as `pane=` so
    * the server offers the tools this app runs (file_upload) */
   pane?: () => number
+  /** the desktop app's computer (DesktopBridge.device): sent as `dn=`, `dv=`, `dc=` (docs/decisions/20261201-device-facts-phase0.md) */
+  device?: () => { name?: string; osVersion?: string; computer?: string } | undefined
   renewWindowId: () => string
   createSocket: (url: string, protocols: string[]) => WsLike
   /** replay: sent again after a reconnect (it happened while this window was away), not just now */
@@ -202,6 +204,13 @@ export class RealtimeClient {
     const q = new URLSearchParams({ windowId: this.o.windowId() })
     const pane = this.o.pane?.() ?? 0
     if (Number.isInteger(pane) && pane > 0) q.set('pane', String(pane))
+    // the desktop app's word on its computer (DesktopBridge.device): display facts for the AI and Settings
+    const device = this.o.device?.()
+    if (device) {
+      if (device.name) q.set('dn', device.name.slice(0, 80))
+      if (device.osVersion) q.set('dv', device.osVersion.slice(0, 80))
+      if (device.computer) q.set('dc', device.computer.slice(0, 64))
+    }
     if (this.epoch) {
       q.set('epoch', this.epoch)
       q.set('after', String(this.lastSeq))
