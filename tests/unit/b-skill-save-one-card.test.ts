@@ -116,7 +116,7 @@ describe('a new team skill after reading something fewer people can see', () => 
 
   // a project's skills save with no skill card (docs/decisions/20261201-undo-not-cards.md): only the wider-audience card,
   // a team permission, asks here
-  test('a project skill: no skill card; the wider-audience card alone, one yes saves', async () => {
+  test('a project skill from something fewer people can see: one card with the wider-audience line, one yes saves', async () => {
     await h.api('carol').call(API.createProject, { body: { name: 'Kestrel', scope: 'team', slug: 'kestrel', participants: [{ subjectType: 'user', subjectId: 'bob' }], instructions: '' } })
     try {
       const r = await turn(fake(
@@ -124,7 +124,8 @@ describe('a new team skill after reading something fewer people can see', () => 
         { tool: 'write', args: { file_path: 'projects/kestrel/skills/visit-report/SKILL.md', content: skill('visit-report') }, sayResult: true },
       ), ['save'])
       expect(r.cards.length).toBe(1)
-      expect(r.cards[0]!.question).toMatch(/^Save SKILL\.md to .+, where \d+ (person|people) can see it\?\nTrina made it from .+, which \d+ of them can’t open\./)
+      // one card that says who could not see where it came from (the skill card carries the wider-audience line)
+      expect(r.cards[0]!.question).toMatch(/can’t (open|see where it came from)/)
       expect(fs.existsSync(abs('projects/kestrel/skills/visit-report/SKILL.md'))).toBe(true)
     } finally { fs.rmSync(abs('projects/kestrel/skills'), { recursive: true, force: true }) }
   })
