@@ -819,6 +819,10 @@ export class TurnExec {
   /** the cards waiting inside their calls now, by tool, arguments and window: a second identical call shares the card
    * (cardLater 'twin'), so one press runs it once */
   private readonly inCallCards = new Map<string, string>()
+  /** a card shown now, by its request id: settles when it closes (a live twin's call ends with it) */
+  private readonly cardClosed = new Map<string, Promise<unknown>>()
+  /** the live card the call being asked now is a twin of (set by cardLater, read once by waitForPerson) */
+  private liveTwin: string | null = null
   /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets), read once a turn */
   private givenNow: string[] | null = null
   private storedNow: Redactor | null = null
@@ -6323,7 +6327,7 @@ export class TurnExec {
     // ...or on a card still waiting inside its own call in this answer (two parallel calls of the same thing)
     const key = `${call.name}\n${raw}\n${o.window ?? ''}`
     const live = this.inCallCards.get(key)
-    if (!twin && live && this.requests.has(live) && sameCard(this.requests.get(live)!.request, card as TurnRequest)) twin = live
+    if (!twin && live && this.requests.has(live) && sameCard(this.requests.get(live)!.request, card as TurnRequest)) { twin = live; this.liveTwin = live }
     if (twin) { call.deferred = twin; this.cardMissing.set(request.requestId, 'ended'); return 'twin' }
     this.inCallCards.set(key, request.requestId)
     const window = o.window ?? null
@@ -6494,7 +6498,15 @@ export class TurnExec {
     this.cardOpens(request, false)
     // a safety card that waits after the answer ends (the call ends having done nothing)
     const later = o.later ?? this.cardLater(request, o)
-    if (later === 'twin') { if (this.lastCard?.id === request.requestId) this.lastCard.waiting = true; return Promise.resolve(null) }
+    if (later === 'twin') {
+      // the same call waits on a card still open inside the earlier call: this one ends with it, having done nothing (one
+      // press runs the action once; never a step left waiting for a card that was answered in the other call)
+      const live = this.liveTwin
+      this.liveTwin = null
+      if (live && this.cardClosed.has(live)) return this.cardClosed.get(live)!.then(() => null)
+      if (this.lastCard?.id === request.requestId) this.lastCard.waiting = true
+      return Promise.resolve(null)
+    }
     // a card that can wait after the answer shows with no time limit of its own (the app keeps it open past the wait)
     if (later && 'expiresAt' in request && request.expiresAt) { const { expiresAt: _no, ...open } = request; request = open as TurnRequest }
     if (later) o = { ...o, later }
@@ -6509,6 +6521,7 @@ export class TurnExec {
       })
     }
     const shown = this.showCard(request, o)
+    { const id = request.requestId; this.cardClosed.set(id, shown); void shown.finally(() => { this.cardClosed.delete(id) }) }
     // how it closed, for the end's line (cardEndWords); before the caller reads it (askPerson takes the reason away)
     shown.then(() => {
       const c = this.lastCard
@@ -6597,7 +6610,8 @@ export class TurnExec {
   /** The person sent a new message while cards of this answer waited: each card closes unanswered (its call learns the
    * person did not press it; a card that can wait after the answer is kept), and the answer goes to its end. */
   movedOn(): void {
-    for (const [id, r] of this.requests) { if (r.later) this.keepLater(id); else this.closeRequest(id, null, 'turn_ended') }
+    // (closed as unanswered like a timeout, so a turn that gave its slot away while it waited takes one again first)
+    for (const [id, r] of this.requests) { if (r.later) this.keepLater(id); else this.closeRequest(id, null, 'timeout') }
   }
   openRequests(): { request: TurnRequest; window: string | null }[] { return [...this.requests.values()].map((r) => ({ request: r.request, window: r.window })) }
   /** The open cards one window of the person shows: all but a card for another desktop window alone. What GET

@@ -2471,7 +2471,9 @@ export function chatVersionRefusal(exec: TurnExec, files: TurnFiles, place: Extr
 // ---------------- capture_key (chat/captured-keys.ts) ----------------
 
 /** the tab a capture reads, its origin from tabs_context (null: not known) */
-async function tabOrigin(call: BrowserCall, tabId: unknown): Promise<string | null> {
+async function tabOrigin(call: BrowserCall, tabId: unknown): Promise<string | null> { return (await tabOf(call, tabId))?.origin ?? null }
+/** the tab a capture reads (tabId, else the active one): its id and origin from tabs_context */
+async function tabOf(call: BrowserCall, tabId: unknown): Promise<{ id: string; origin: string | null } | null> {
   const r = await call('tabs_context', {}).catch(() => null)
   const t = r?.ok ? r.content.find((c) => c.type === 'text') : undefined
   if (!t || t.type !== 'text') return null
@@ -2479,19 +2481,23 @@ async function tabOrigin(call: BrowserCall, tabId: unknown): Promise<string | nu
   try {
     const j = JSON.parse(m ? m[0] : t.text) as { tabs?: { tabId?: unknown; origin?: unknown; isActive?: unknown }[] }
     const tab = (j.tabs ?? []).find((x) => (tabId !== undefined && tabId !== '' ? String(x.tabId) === String(tabId) : x.isActive === true))
-    return typeof tab?.origin === 'string' && /^https?:\/\//.test(tab.origin) ? tab.origin : null
+    if (!tab || tab.tabId === undefined) return null
+    return { id: String(tab.tabId), origin: typeof tab.origin === 'string' && /^https?:\/\//.test(tab.origin) ? tab.origin : null }
   } catch { return null }
 }
 
 /** capture_key in the app's browser or a Chrome profile: the tab (or one element of it) read by the server itself, the
  * key kept in the answer's vault; the AI hears only its length, its site and the handle */
 async function captureFromTab(exec: TurnExec, args: Record<string, unknown>, call: BrowserCall, ranIn: string): Promise<Awaited<ReturnType<Tool['call']>>> {
-  const tabId = typeof args.tabId === 'string' || typeof args.tabId === 'number' ? args.tabId : undefined
+  const asked = typeof args.tabId === 'string' || typeof args.tabId === 'number' ? args.tabId : undefined
   const ref = typeof args.ref === 'string' && args.ref ? args.ref : undefined
   const near = typeof args.near === 'string' ? args.near.slice(0, 200) : undefined
   // the tab's origin before and after the read must be one: a page that moves on to another site meanwhile never lends
   // that site's name to its key
-  const before = await tabOrigin(call, tabId)
+  // one tab for the whole capture: the one named, else the active one now (its id from then on)
+  const first = await tabOf(call, asked)
+  const tabId = asked ?? first?.id
+  const before = first?.origin ?? null
   const read = await call('read_page', { ...(tabId !== undefined ? { tabId } : {}), ...(ref ? { ref_id: ref } : {}), ...KEY_CHECK_READ })
   if (!read.ok) return { ...text(read.stopped ? CHROME_STOPPED : 'Nothing was captured: the page could not be read. Read it again with read_page, then call capture_key.', true), summary: `${CAPTURE_KEY_TOOL} -> page not read` }
   const raw = read.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')

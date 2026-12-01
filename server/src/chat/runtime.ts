@@ -1142,9 +1142,6 @@ export class ChatRuntime {
       } else effort = o.effort !== undefined ? o.effort ?? null : effortOf(chat.effort) ?? teamDefault(this.ctx).effort ?? null
       if (this.endingUnconfirmed(chat.id)) throw new HttpError('conflict', tr('earlierAnswerEnding', o.locale), { params: { reason: 'earlier_answer_ending' } })
       if (this.activeTurn(chat.id) || this.db.query("SELECT 1 FROM turns WHERE chat_id=? AND status IN ('queued','running')").get(chat.id)) {
-        // the asker typed instead of pressing a card that waits inside its call: like Claude Code, that is a "no", so the
-        // answer ends soon and this message goes next (the app holds and resends it). Only the person the turn answers
-        if (o.user) this.askerTyped(chat.id, o.userId)
         throw new HttpError('conflict')
       }
       queueSeq = this.queueStore.admit(o.userId)
