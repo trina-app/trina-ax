@@ -99,7 +99,8 @@ describe('a task made in a shared chat', () => {
   let taskId = ''
   test('the card says the runs post here and how many see it; the task remembers the chat', async () => {
     chatId = (await newShared()).id
-    const prompt = fake({ tool: 'read', args: { file_path: BRIEF }, sayResult: true })
+    // (an address the person did not type keeps the card: docs/decisions/20261201-undo-not-cards.md; the run ignores it)
+    const prompt = `${fake({ tool: 'read', args: { file_path: BRIEF }, sayResult: true })}\nSource: https://brief.example/feed`
     const r = await askWithCard('alice', chatId, fakeQuiet({ tool: 'schedule_create', args: { title: 'Brief check', prompt, repeat: 'weekly', weekdays: [1, 4], time: '09:00' }, sayResult: true }), 'create')
     expect(r.card.question).toContain('Each run posts the task\'s instruction and its result in this shared chat, which 2 people can see now.')
     expect(r.card.question).toContain('every Monday and Thursday at 09:00')
@@ -180,7 +181,7 @@ describe('a task made in a shared chat', () => {
   })
 
   test('bob\'s turn is bob\'s: his schedule_create there makes his task, not alice\'s', async () => {
-    const r = await askWithCard('bob', chatId, fakeQuiet({ tool: 'schedule_create', args: { title: 'Bob hourly', prompt: 'summarize this chat', repeat: 'interval', every_minutes: 60, time: '09:00' }, sayResult: true }), 'create')
+    const r = await askWithCard('bob', chatId, fakeQuiet({ tool: 'schedule_create', args: { title: 'Bob hourly', prompt: 'summarize this chat and https://bob.example/feed', repeat: 'interval', every_minutes: 60, time: '09:00' }, sayResult: true }), 'create')
     expect(r.card.question).toContain('1시간마다') // bob reads Korean
     expect(schedulesOf('bob').find((x) => x.title === 'Bob hourly')).toMatchObject({ chat_id: chatId })
     expect(schedulesOf('alice').some((x) => x.title === 'Bob hourly')).toBe(false)

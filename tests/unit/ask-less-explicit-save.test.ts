@@ -13,8 +13,6 @@ import { asksToPlaceIn, explicitPlaceAsk, explicitPlaceFor, placeFacts } from '.
 import { alwaysNote } from '../../server/src/chat/always-allow'
 import { TEXT, tr } from '../../server/src/chat/i18n'
 import { deleteFilesTool, type DeleteExec } from '../../server/src/chat/delete-files'
-import { bulkResult } from '../../server/src/tools/file-moves'
-import { bulkWhoForAi } from '../../server/src/devenv/bulk'
 import { makeHandler } from '../../server/src/mcp/protocol'
 import { TurnFiles } from '../../server/src/files/service'
 import type { TurnPerson } from '../../server/src/tools/url-gate'
@@ -227,7 +225,9 @@ describe('delete_files of an empty folder this chat made (TC-ask2-12)', () => {
     const asked: unknown[] = []
     const exec = {
       spec: { userId: 'alice', chatId, turnId: turnIn(chatId, 'alice'), locale: 'en', clientKind: 'web' },
-      room: null, shared: null, restricted: false, templateRun: false, roomsSeen: false, otherAuthors: false, fromSlack: false,
+      // someone else wrote in the chat: the delete card shows for anything but the AI's own files (in a chat with only the
+      // person's words a delete to the trash goes at once: docs/decisions/20261201-undo-not-cards.md)
+      room: null, shared: null, restricted: false, templateRun: false, roomsSeen: false, otherAuthors: true, fromSlack: false,
       files: main, rt: h.rt(), livePrincipal: () => h.ctx.files.principal('alice'), openRequests: () => [],
       waitForPerson: (req: unknown) => { asked.push(req); return Promise.resolve('skip') },
     } as unknown as DeleteExec
@@ -347,8 +347,8 @@ describe('a person\'s own move to Company-wide (S-018)', () => {
   })
 })
 
-describe('the many-items cards give the AI their own count (S-122)', () => {
-  test('rename_files of many in a shared folder: the result says the card\'s number', async () => {
+describe('many renames in a shared folder: no card (docs/decisions/20261201-undo-not-cards.md, B11)', () => {
+  test('rename_files of 15 files others see: renamed with no card; a rename is undone by a rename', async () => {
     for (let i = 0; i < 15; i++) put(`shared/bulk-s122/f${i}.txt`)
     const chatId = chatOf('alice')
     const turnId = turnIn(chatId, 'alice')
@@ -356,15 +356,12 @@ describe('the many-items cards give the AI their own count (S-122)', () => {
     const person: TurnPerson = { locale: 'en', async confirm(q) { questions.push(q); return true }, async confirmWhy(q) { questions.push(q); return 'yes' }, *turnUrls() {} }
     const tc = { user: h.ctx.files.principal('alice'), turnId, files: new TurnFiles(), person }
     const r = await makeHandler(h.ctx.files, h.ctx.db, tc)({ jsonrpc: '2.0', id: 9001, method: 'tools/call', params: { name: 'rename_files', arguments: { folder: 'shared/bulk-s122', find: 'f', replace: 'g' } } })
-    expect(questions).toHaveLength(1)
-    const n = Number(/(\d+) (?:other )?(?:people|person)/.exec(questions[0]!)?.[1])
-    expect(n).toBeGreaterThan(0)
-    expect(r.result.content[0].text).toContain(bulkResult(n))
-  })
-  test('the texts', () => {
-    expect(bulkResult(undefined)).toBe('')
-    expect(bulkResult(17)).toContain('17 people other than them')
-    expect(bulkWhoForAi({ kind: 'some', n: 17 })).toContain('17 people can see the project folder')
-    expect(bulkWhoForAi(null)).toBe('')
+    expect(questions).toEqual([])
+    expect(r.result.isError).toBeFalsy()
+    expect(fs.existsSync(abs('shared/bulk-s122/g0.txt'))).toBe(true)
+    // undo: the same tool back
+    await makeHandler(h.ctx.files, h.ctx.db, tc)({ jsonrpc: '2.0', id: 9002, method: 'tools/call', params: { name: 'rename_files', arguments: { folder: 'shared/bulk-s122', find: 'g', replace: 'f' } } })
+    expect(questions).toEqual([])
+    expect(fs.existsSync(abs('shared/bulk-s122/f14.txt'))).toBe(true)
   })
 })

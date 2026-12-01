@@ -108,15 +108,10 @@ describe('make_file: an .html source becomes a PDF by printing', () => {
     expect(exists('shared/quote/x.docx') || exists('shared/quote/y.pdf')).toBe(false)
   })
 
-  prints('a picture outside the person\'s access is not loaded; one from a narrower folder makes the PDF wider, so the person is asked first', async () => {
+  prints('a picture outside the person\'s access is not loaded; one from a narrower team folder they can open is theirs to print wider: no card (docs/decisions/20261201-no-taint-cards.md)', async () => {
     put('shared/quote/mixed.html', QUOTE('<img src="../../groups/marketing/secret.png"><img src="../../groups/finance/chart.png">'))
-    const no = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/mixed.html', format: 'pdf', output: 'shared/quote/mixed.pdf' }, sayResult: true }), 'skip')
-    expect(no.cards.length).toBe(1)
-    // the place in words, not its path (#348)
-    expect(no.cards[0]!.question).toContain('부서 › finance')
-    expect(no.cards[0]!.question).not.toContain('marketing')
-    expect(exists('shared/quote/mixed.pdf')).toBe(false)
-    const yes = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/mixed.html', format: 'pdf', output: 'shared/quote/mixed.pdf' }, sayResult: true }), 'save')
+    const yes = await turn(fake({ tool: 'make_file', args: { source: 'shared/quote/mixed.html', format: 'pdf', output: 'shared/quote/mixed.pdf' }, sayResult: true }), 'skip')
+    expect(yes.cards.length).toBe(0)
     expect(exists('shared/quote/mixed.pdf')).toBe(true)
     // the marketing picture: not loaded, said to the AI
     expect(yes.content).toMatch(/1 reference was not loaded .*groups\/marketing\/secret\.png/)

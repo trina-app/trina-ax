@@ -869,7 +869,10 @@ export const chatsRoutes: RouteModule = {
       const chat = a.row
       const again = rt.existingTurn(chat.id, body.clientMessageId, auth.user.id)
       if (again) return again
-      busy(a, c.get('locale'), auth.user.id)
+      // a new message while the asker's own answer waits on a card inside its call: typing is a no, like Claude Code
+      // (ChatRuntime.askerTyped ends that wait; the app sends the message again once the answer ended). Only a message
+      // the person types here: a press, a regenerate or an edit never counts as one
+      try { busy(a, c.get('locale'), auth.user.id) } catch (e) { rt.askerTyped(a.row.id, auth.user.id); throw e }
       nextCheck(rt, a, c.get('locale'), auth.user.id)
       // a waiting message of a shared chat (`after`: the end its sender last saw): under the newest end of that branch,
       // so turns that came since are kept and a version someone switched to meanwhile is not where it lands

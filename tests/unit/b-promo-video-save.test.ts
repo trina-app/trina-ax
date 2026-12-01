@@ -115,14 +115,13 @@ describe('save_promo_video', () => {
     expect(other).toContain('not found or no access')
   })
 
-  test.if(onMac)('material only the person can read: a save where more people can read asks first (declined: nothing saved)', async () => {
+  test.if(onMac)('material from the person\'s own folder, saved where more people can read: no card (docs/decisions/20261201-no-taint-cards.md)', async () => {
     process.env.MYCEL_HYPERFRAMES_DIR = path.join(hfDir, 'ok')
     const chat = await h.api('dana').call(API.createChat, { body: {} })
     await send('dana', chat.id, fake({ tool: 'promo_video', args: slots({ sources: ['users/dana/notes/intro.md'] }), sayResult: true }))
     const r = await send('dana', chat.id, fake({ tool: SAVE_PROMO_TOOL, args: { save_as: 'shared/Videos/private-material.mp4' }, sayResult: true }))
-    expect(r).toContain('more people can see that folder')
-    expect(fs.existsSync(team('shared/Videos/private-material.mp4'))).toBe(false)
-    expect(r).not.toContain('Saved the video')
+    expect(r).not.toContain('more people can see that folder')
+    expect(fs.existsSync(team('shared/Videos/private-material.mp4'))).toBe(true)
   })
 
   test('no promo video in the chat: told to make one first', async () => {

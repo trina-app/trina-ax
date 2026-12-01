@@ -1,8 +1,7 @@
 // The save card's "where it came from" for a place the asker opened themselves (owner, 2026-11-22, 0.7.0; docs/decisions/
 // 20261121-widening-false-positive-project.md). In a team project chat of exactly two people, the asker's own call to a
-// team connection the other member may not use, then a save into the project folder: the card still comes ("1 of them
-// can't see where it came from": the other member may not use that connection) and now names the connection with its
-// count. It said "a place someone else opened in this chat" (chat/turn.ts seesSource had no case for a connection).
+// team connection the other member may not use, then a save into the project folder: since docs/decisions/
+// 20261201-no-taint-cards.md a team place the asker opens asks nothing (it asked, naming the connection with its count).
 // The other member's save after that read still gets "a place someone else opened" (they may not use it), and a team
 // connection everyone may use asks nothing. A room part in the chat's read scope is named to a member who sees it, and
 // not to one from whom a later answer there is hidden (judged with the chat's reader, its creator: security review of #281). Fake engine through the real launcher and gate; fake MCP services.
@@ -70,22 +69,15 @@ async function projectChat() {
 const save = (file: string) => fake({ tool: 'write', args: { file_path: file, content: '<svg/>' }, sayResult: true })
 const saved = (file: string) => fs.existsSync(path.join(h.ctx.files.fx.root, file))
 
-test('the asker\'s own team connection that the other member may not use: the card still asks, and names it', async () => {
+test('the asker\'s own team connection that the other member may not use: a place the asker opens, so no save card (docs/decisions/20261201-no-taint-cards.md)', async () => {
   const { folder, chat } = await projectChat()
   const used = await run('alice', chat, fake({ tool: 'team_deckimages__search_tasks', args: { query: 'logo' }, sayResult: true }))
   expect(used.questions).toHaveLength(1)
   expect(readScope(h.ctx.db, chat)?.map((s) => s.type)).toEqual(['integration'])
   const target = `${folder}/svg_output/06_contact.svg`
   const r = await run('alice', chat, save(target))
-  expect(r.questions).toHaveLength(1)
-  const q = r.questions[0]!
-  // the check is unchanged: two people see the folder, bob may not use Deck Images
-  expect(q).toContain('Save 06_contact.svg to')
-  expect(q).toContain('where 2 people can see it')
-  // the place is alice's own: named in the "Trina made it from {source}" line, with how many cannot open it
-  expect(q).toContain('Trina made it from Deck Images, which 1 of them can’t open.')
-  expect(q).not.toContain(tr('widenSourceHidden', 'en'))
-  expect(q).not.toContain(OTHER)
+  // a team place alice opens herself is hers to save from, as in Claude Code (the shared chat's notice above asked once)
+  expect(r.questions).toHaveLength(0)
   expect(saved(target)).toBe(true)
 })
 

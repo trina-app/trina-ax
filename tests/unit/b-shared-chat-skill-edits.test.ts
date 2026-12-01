@@ -60,43 +60,37 @@ describe('changing a skill in a shared project chat', () => {
     { tool: 'edit', args: { file_path: SKILL, old_string: from, new_string: to }, sayResult: true },
   )
 
-  test('the first edit: the skill card, only to the asker, with "Always allow skill edits I ask for"; saved; a quiet line for the answer', async () => {
+  // a project's skills change with no card (docs/decisions/20261201-undo-not-cards.md) while nobody else wrote in the chat;
+  // once another person did, their words may have asked for it: the skill card, only to the asker
+  test('nobody else wrote here: the edit saves with no card; a quiet line for the answer', async () => {
     put(SKILL, '---\nname: quote\ndescription: Make a quote\n---\nSave quotes in projects/falcon/quotes-2025.\n')
     try {
       const chat = await newShared()
-      const one = await turn('alice', chat, edit('quotes-2025', 'quotes-2026'), ['save'])
-      expect(one.cards.length).toBe(1)
-      const card = one.cards[0]!
-      expect(card.options?.map((o) => o.value)).toEqual(['save', '__always', 'skip'])
-      expect(card.options?.find((o) => o.value === '__always')?.label).toMatch(/^(Always allow skill saves|스킬 저장은 항상 허용)$/)
+      const one = await turn('alice', chat, edit('quotes-2025', 'quotes-2026'), ['skip'])
+      expect(one.cards).toEqual([])
       expect(fs.readFileSync(abs(SKILL), 'utf8')).toContain('projects/falcon/quotes-2026')
       expect(one.content).toContain('People in this chat can see this change.')
-      // bob sees the chat, never the card
-      expect(ws.bob!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === one.turnId)).toBe(false)
+    } finally { fs.rmSync(abs('projects/falcon/skills'), { recursive: true, force: true }) }
+  })
 
-      // "Always allow skill edits I ask for": saved now, and the next edit needs no card
-      const two = await turn('alice', chat, edit('quotes-2026', 'quotes-2027'), ['__always'])
-      expect(two.cards.length).toBe(1)
-      expect(fs.readFileSync(abs(SKILL), 'utf8')).toContain('projects/falcon/quotes-2027')
-      const three = await turn('alice', chat, edit('quotes-2027', 'quotes-2028'), ['skip'])
-      expect(three.cards).toEqual([])
-      expect(fs.readFileSync(abs(SKILL), 'utf8')).toContain('projects/falcon/quotes-2028')
-      expect(three.content).toContain('People in this chat can see this change.')
+  test('after another person wrote here: the skill card, only to the asker; "Don\'t save" keeps it as it was, "Save" saves', async () => {
+    put(SKILL, '---\nname: quote\ndescription: Make a quote\n---\nSave quotes in projects/falcon/quotes-2025.\n')
+    try {
+      const chat = await newShared()
+      await turn('bob', chat, fake({ say: 'hi' }), ['skip'])
+      const r = await turn('alice', chat, edit('quotes-2025', 'quotes-2026'), ['skip'])
+      expect(r.cards.length).toBe(1)
+      expect(r.cards[0]!.options?.map((o) => o.value)).toEqual(['save', '__always', 'skip'])
+      expect(fs.readFileSync(abs(SKILL), 'utf8')).toContain('quotes-2025')
+      expect(r.content).not.toContain('People in this chat can see this change.')
+      expect(ws.bob!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toBe(false)
+      const yes = await turn('alice', chat, edit('quotes-2025', 'quotes-2026'), ['save'])
+      expect(yes.cards.length).toBe(1)
+      expect(fs.readFileSync(abs(SKILL), 'utf8')).toContain('quotes-2026')
     } finally {
       clearAlways()
       fs.rmSync(abs('projects/falcon/skills'), { recursive: true, force: true })
     }
-  })
-
-  test('"Don\'t save" on the card: the skill stays as it was', async () => {
-    put(SKILL, '---\nname: quote\ndescription: Make a quote\n---\nSave quotes in projects/falcon/quotes-2025.\n')
-    try {
-      const chat = await newShared()
-      const r = await turn('alice', chat, edit('quotes-2025', 'quotes-2026'), ['skip'])
-      expect(r.cards.length).toBe(1)
-      expect(fs.readFileSync(abs(SKILL), 'utf8')).toContain('quotes-2025')
-      expect(r.content).not.toContain('People in this chat can see this change.')
-    } finally { fs.rmSync(abs('projects/falcon/skills'), { recursive: true, force: true }) }
   })
 
   test('the instructions: changing a skill\'s text works there, and moving and renaming too (move_skill, its card); no terminal or Python words', () => {

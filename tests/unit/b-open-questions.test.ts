@@ -119,8 +119,11 @@ describe('ask_user waits as long as it takes', () => {
 
   test('answered while the asking answer is still ending: the next turn starts once it has ended', async () => {
     const chat = await newChat()
-    const r = await send(chat.id, fake({ tool: 'ask_user', args: { question: 'Which one?', options: [{ label: 'First', value: '1' }] } }, { sleep: 1500 }, { say: 'asked' }))
+    // (the question waits inside the call first: an answer there is the call's own result. Still open after that wait
+    // (1.5 s here) it is kept after the answer, which goes on: this is an answer to the kept card)
+    const r = await send(chat.id, fake({ tool: 'ask_user', args: { question: 'Which one?', options: [{ label: 'First', value: '1' }] } }, { sleep: 2500 }, { say: 'asked' }))
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
+    await waitFor(() => openRows(chat.id) === 1, { timeoutMs: 10_000 })
     // still running: the answer is taken (not "an answer is in progress"), the card closes
     expect(h.rt().activeTurn(chat.id)).toBe(r.turnId)
     const from = alice.frames.length
@@ -137,8 +140,11 @@ describe('ask_user waits as long as it takes', () => {
 
   test('answered while the asking answer was ending, and the chat could not take the next turn at its end: it starts once the chat is free', async () => {
     const chat = await newChat()
-    const r = await send(chat.id, fake({ tool: 'ask_user', args: { question: 'Which one?', options: [{ label: 'First', value: '1' }] } }, { sleep: 1500 }, { say: 'asked' }))
+    // (the question waits inside the call first: an answer there is the call's own result. Still open after that wait
+    // (1.5 s here) it is kept after the answer, which goes on: this is an answer to the kept card)
+    const r = await send(chat.id, fake({ tool: 'ask_user', args: { question: 'Which one?', options: [{ label: 'First', value: '1' }] } }, { sleep: 2500 }, { say: 'asked' }))
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
+    await waitFor(() => openRows(chat.id) === 1, { timeoutMs: 10_000 })
     // as when the engine's end is not confirmed (a quarantined slot): nothing starts at the answer's end
     const ending = h.rt().endingUnconfirmed
     h.rt().endingUnconfirmed = (id: string) => id === chat.id || ending.call(h.rt(), id)

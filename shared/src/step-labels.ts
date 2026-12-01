@@ -87,6 +87,8 @@ export const FILE_STEP_VERB: Record<string, T> = {
   remember: t('기억하기', 'Remember', 'Ingat', "記憶", "Recordar", "记住"),
   forget: t('기억 지우기', 'Forget', 'Lupakan', "忘れる", "Olvidar", "忘记"),
   connect_service: t('서비스 연결', 'Connect service', 'Hubungkan layanan', "サービスを接続", "Conectar servicio", "连接服务"),
+  // a key the page shows kept for a connection without the AI seeing it (server/src/chat/captured-keys.ts)
+  capture_key: t('키 받아 두기', 'Keep the new key', 'Simpan kunci baru', "新しいキーを受け取る", "Guardar la clave nueva", "保存新密钥"),
   // the person's own team chat rooms (server/src/chat/room-tools.ts): "대화방 읽기 · 마케팅", "대화방 찾기 "예산""
   rooms: t('대화 찾기', 'Find in conversations', 'Cari di percakapan', "トークを探す", "Buscar en conversaciones", "在聊天中查找"),
   room_read: t('대화 읽기', 'Read conversation', 'Baca percakapan', "トークを読む", "Leer conversación", "读取聊天"),
@@ -193,6 +195,8 @@ export const STEP_TEXT = {
   connectNotConnected: t('연결 안 됨', 'Not connected', 'Tidak terhubung', "未接続", "No conectado", "未连接"),
   // the key is saved, its quick check got no clear answer: the AI confirms it with a real call next, never "not connected"
   // (docs/decisions/20261129-connector-honest-status.md)
+  /** detail of a capture_key step: how long the key is, never the key */
+  keyCaptured: t('{n}자 · AI에게 안 보임', '{n} characters · hidden from the AI', '{n} karakter · tersembunyi dari AI', "{n}文字 · AIには見えません", "{n} caracteres · oculta a la IA", "{n} 个字符 · AI 看不到"),
   connectUnconfirmed: t('저장됨 · 확인 전', 'Saved · not checked yet', 'Tersimpan · belum dicek', "保存済み · 未確認", "Guardado · sin comprobar", "已保存 · 尚未确认"),
   webSearch: t('웹 검색: {q}', 'Web search: {q}', 'Cari di web: {q}', "Web検索：{q}", "Búsqueda web: {q}", "网页搜索：{q}"),
   /** a search still running whose query is not known yet (Codex names it only at the end) */
@@ -944,7 +948,7 @@ export function localizeStep(step: { kind: string; tool?: string; label: string;
   else if (tool !== 'box_shell' && FILE_STEP_VERB[tool]) label = reverb(FILE_STEP_VERB[tool]!, step.label, locale, LEGACY_VERBS[tool])
   // a personal skill saved, fixed or deleted (a write, edit or delete_files step the server relabelled)
   if ((label === null || label === step.label) && (tool === 'write' || tool === 'edit' || tool === 'delete_files')) label = retemplate(['skillSaved', 'skillFixed', 'skillDeleted'], step.label, locale)
-  const details: StepTextKey[] = tool === 'connect_service' ? ['connectConnected', 'connectNotConnected'] : ['notAnswered', 'webSearchRefused']
+  const details: StepTextKey[] = tool === 'connect_service' ? ['connectConnected', 'connectNotConnected'] : tool === 'capture_key' ? ['keyCaptured'] : ['notAnswered', 'webSearchRefused']
   let detail = step.detail !== undefined ? (retemplate(details, step.detail, locale) ?? step.detail) : undefined
   // a dev-environment command: plain words on the line (the AI's description, else what kind of command it is), and the
   // command itself only in the opened part (people are not developers); its " (job)" / " (background)" ending (English

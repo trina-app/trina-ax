@@ -18,7 +18,7 @@ import { checkHostName, isLocalAddress, isPublicAddress } from '../../tools/web-
 import { errorForLog, secretHider, SecretTooLarge } from './hide'
 import { MCP_CALL_IDLE_MS, MCP_CALL_TIMEOUT_MS, MAX_SCHEMA_CHARS, MCP_LIST_TIMEOUT_MS, McpClient, McpError } from './mcp'
 import { NetError, serviceRequest, TIMEOUT_MS, type NetOptions, type NetResponse } from './net'
-import { codeParts, refusalCode, refusalOf, refusalReason, refusesToken, wrongBase } from './refusal'
+import { baseNotEndpoint, codeParts, refusalCode, refusalOf, refusalReason, refusesToken, wrongBase } from './refusal'
 import { authorizationUrl, CALLBACK_PATH, canonicalResource, chooseClient, discover, documentOrigins, GrantError, issuerMatches, loopbackClient, loopbackPortOk, loopbackRedirect, manualServer, MAX_SCOPE_CHARS, needsHttpsAddress, NoSignInFound, ownClient, revoke, tokenRequest, type OAuthClient, type OAuthSecret, type OAuthServer, type OAuthTokens, type OwnClient } from './oauth'
 import {
   accessOf, activeUser, addressAad, clientAad, clientInfo, connectionAad, disabledTools, flowAad, getRow, isAdmin, MAX_DISABLED_TOOLS, mayUse, offByTeam, requestSignedIn, savedTools, SecretBox, secretHere, selectRows, setAccess, StoreError, templateClientAad, templateCovers, toolListsOf, usable, view,
@@ -1277,11 +1277,15 @@ export class Integrations {
         if (res.status === 401 || res.status === 403) {
           // a 403 to a key or sign-in that works is no bad key (refusal.ts): no "sign in again" for it
           const refusal = refusalOf(res, this.hider([row]))
-          // the answer says the key is for another path (or a 403 at a site's first page): the address is wrong
-          const wrong = wrongBase(row.url, res.status, refusal.said)
-          const code = wrong ?? refusalCode(res.status, refusal)
+          // the answer says the key is for a path no call under this address reaches: the address is wrong. A path below
+          // the base (its calls reach it) or a bare 403 at the first page: the base is no endpoint, which says nothing
+          // about the key; "not checked yet", the AI's first real call decides (refusal.ts baseNotEndpoint;
+          // docs/decisions/20261201-connect-check-and-card-outcome.md). A refused token is checked first: it is the key.
+          const wrong = refusesToken(res) ? null : wrongBase(row.url, res.status, refusal.said, true)
+          const below = !wrong && !refusesToken(res) && refusal.error !== 'insufficient_scope' && baseNotEndpoint(row.url, res.status, `${refusal.said} ${answerText(res)}`)
+          const code = wrong ?? (below ? `http_status:${res.status}` : refusalCode(res.status, refusal))
           this.logRefused(row, res.status, code)
-          this.setStatus(row, wrong || codeParts(code).reason === 'no_access' ? 'error' : 'needs_auth', code)
+          this.setStatus(row, wrong || below || codeParts(code).reason === 'no_access' ? 'error' : 'needs_auth', code)
         } else if (res.status >= 200 && res.status < 300 && !/^text\/html/i.test(res.headers['content-type'] ?? '')) this.setStatus(row, 'connected', null)
         // anything else at the base address (a web page, a redirect to a login page, a 404, a 5xx) says nothing about the
         // key: no API documents its base as an endpoint, and a site's page answers without one. "Not checked yet" (store.ts unconfirmedRow), still offered to the AI,
@@ -1922,6 +1926,9 @@ export class Integrations {
 /** reasons a check fails for now while the service and its saved tools may still work: no answer in time, not
  * reachable, a list over the limits, the service busy or failing (HTTP 408, 429, 5xx). Not a refused key or sign-in,
  * an address that is not allowed, a redirect or a bad certificate: those stop the calls too. */
+/** the start of an answer's body as text, only for reading the paths it names (refusal.ts baseNotEndpoint: a JSON error
+ * may list them in a field of its own); never stored, logged or shown. An HTML page is not read. */
+const answerText = (res: { headers: Record<string, string>; body: Buffer }): string => /^text\/html/i.test(res.headers['content-type'] ?? '') ? '' : res.body.subarray(0, 4096).toString('utf8')
 const PASSING = /^(timeout|list_timeout|call_idle|unreachable|too_large|http_status:(408|429|5\d\d))$/
 
 /** What a failure says about the connection (null: nothing to record, e.g. the call was stopped). */

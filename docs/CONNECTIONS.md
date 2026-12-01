@@ -59,6 +59,12 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
 
 ## Where the surfaces are
 
+- Chat, a key the AI makes (decision 20261201-ai-moves-web-key): with a browser in the chat (the app's browser, a Chrome
+  profile, an app on the computer that drives one) the AI makes the key on the service's site itself and connects with
+  no card: `capture_key` keeps it sealed for that answer, `connect_service` `capturedKey` saves it when the address is on
+  the key's own site and the person named the service (or a listed service's own site made it); otherwise the card,
+  with its reason on top (`server/src/chat/captured-keys.ts`).
+
 - Welcome tools step (`web/src/components/onboarding/ToolsStep.tsx`): owner, computer only; a phone walks past it
   (`web/src/lib/welcome.ts:87`). Rows: Notion, Higgsfield, Google Drive, Gmail (where the server can connect them);
   everything else, Slack included, is behind Other tools (Settings › Connectors).

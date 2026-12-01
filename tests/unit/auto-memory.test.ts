@@ -279,11 +279,11 @@ describe('auto memory in a turn', () => {
     expect(rows().length).toBe(1)
   })
 
-  test('M1: saves the person asked for count too; L2: a memory of its own is at most 200 characters', async () => {
+  test('no count per answer (docs/decisions/20261201-undo-not-cards.md); L2: a memory of its own is at most 200 characters', async () => {
     clear(); setPrefs({ autoMemoryNotice: 'seen' })
     const r = await ask(h, alice, 'alice', (await newChat()).id, fake(remember({ text: 'Asked one about sales', asked: true }), remember({ text: 'Asked two about invoices', asked: true }), remember({ text: 'Asked three about calendars', asked: true })))
-    expect(rows().length).toBe(2)
-    expect(r.done.content).toContain('at most 2 memories')
+    expect(rows().length).toBe(3)
+    expect(r.done.content).not.toContain('at most 2 memories')
     clear()
     const long = await ask(h, alice, 'alice', (await newChat()).id, fake(remember({ text: 'Likes ' + 'very '.repeat(50) + 'short answers' })))
     expect(long.done.content).toContain('at most 200 characters')
@@ -373,11 +373,12 @@ describe('auto memory in a turn', () => {
     expect(asked.done.content).not.toContain('Do not tell the user about this')
   })
 
-  test('caps: at most 2 silent saves per answer', async () => {
+  test('no caps: three silent saves in one answer are all kept, each step with its 되돌리기', async () => {
     clear(); setPrefs({ autoMemoryNotice: 'seen' })
     const r = await ask(h, alice, 'alice', (await newChat()).id, fake(remember({ text: 'Fact one about sales' }), remember({ text: 'Another thing about invoices' }), remember({ text: 'Third note on the calendar' })))
-    expect(rows().length).toBe(2)
-    expect(r.done.content).toContain('at most 2 memories')
+    expect(rows().length).toBe(3)
+    expect(r.done.content).not.toContain('at most 2 memories')
+    expect(r.done.steps.filter((x) => x.tool === 'remember' && x.memory?.change === 'created')).toHaveLength(3)
   })
 
   test('full: a silent save never pushes another memory out; the AI is told to merge', async () => {
@@ -390,14 +391,12 @@ describe('auto memory in a turn', () => {
     expect(r.done.status).toBe('done')
   })
 
-  test('the switch off: today\'s behaviour (the card after outside content)', async () => {
+  test('the switch off, after outside content: no card (docs/decisions/20261201-undo-not-cards.md), the same checks as a save on its own', async () => {
     clear(); setPrefs({ autoMemory: 'off', autoMemoryNotice: 'seen' })
     const chat = (await newChat()).id
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat }, body: { content: 'please remember this\n' + fake({ tool: 'web_fetch', args: {} }, remember({ text: 'Works on ARR reports' })), clientMessageId: cm(), attachmentIds: [] } })
-    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
-    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'yes' } })
-    await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-    expect(rows()).toMatchObject([{ text: 'Works on ARR reports', source: 'user' }])
+    const r = await ask(h, alice, 'alice', chat, 'please remember this\n' + fake({ tool: 'web_fetch', args: {} }, remember({ text: 'Works on ARR reports' })))
+    expect(cards(r.started.turnId)).toEqual([])
+    expect(rows()).toMatchObject([{ text: 'Works on ARR reports', source: 'ai' }])
     // a clean chat with the switch off: saved as asked ('ai'), as before
     const c = await ask(h, alice, 'alice', (await newChat()).id, 'remember this\n' + fake(remember({ text: 'Likes durian' })))
     expect(JSON.parse(c.done.content)).toHaveProperty('id')

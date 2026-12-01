@@ -43,6 +43,7 @@ import { LanguageSelect } from '../components/LanguageSelect'
 import { toast } from '../store/ui'
 import { ChangePasswordForm } from './Auth'
 import { MyCredentials } from './admin/Credentials'
+import { passwordRefusal, ReauthDialog, type ReauthProof } from './admin/common'
 import { BrowserSettings } from './BrowserSettings'
 import { browserTabShown, chromeLinkHere } from './settingsTabs'
 import { browserSettingsBridge, clientKind, desktop, storeApp } from '../lib/desktop'
@@ -214,24 +215,40 @@ function Profile() {
   }
   // a phone: the photo's sheet starts from our device rows (components/DevicePick.tsx), never iOS's raw menu
   const device = useDevicePick({ onFiles: (f) => void choose(f[0]), accept: PHOTO_ACCEPT, testIds: 'profile-photo' })
-  const save = async (e?: React.FormEvent) => {
-    e?.preventDefault()
-    if (!changed || !name.trim() || busy) return
+  const emailChanged = (email.trim() || null) !== (me.user.email ?? null)
+  // the email signs the account in: a change asks for the password again (or, without one, a Google check) before
+  // anything is saved (server/src/routes/auth.ts updateMe)
+  const [askEmail, setAskEmail] = useState(false)
+  /** the words of a refused password, for the dialog (it stays open); null when saved or failed otherwise */
+  const run = async (proof?: ReauthProof): Promise<string | null> => {
     setBusy(true)
     try {
+      // the email first (the one field of the older call): a refused password leaves the rest unsaved too, for another
+      // try in the dialog
+      const next = emailChanged ? await api.call(API.updateMe, { body: { email: email.trim() || null, ...proof } }) : null
+      setAskEmail(false)
       if (profileChanged) await api.call(API.updateMyProfile, { body: { name: name.trim(), title: title.trim() } })
       if (photo === 'remove') await api.call(API.deleteMyAvatar)
       else if (photo) await api.call(API.putMyAvatar, { query: { type: photo.type }, body: photo.blob })
-      // the email is the one field of the older call
-      if ((email.trim() || null) !== (me.user.email ?? null)) signedIn(await api.call(API.updateMe, { body: { email: email.trim() || null } }))
-      else signedIn(await api.call(API.me))
+      signedIn(next && !profileChanged && !photo ? next : await api.call(API.me))
       setPhoto(null)
       toast({ level: 'success', text: t('common.saved') })
+      return null
     } catch (e) {
+      const refused = passwordRefusal(e, locale)
+      if (refused) return refused
+      setAskEmail(false)
       toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      return null
     } finally {
       setBusy(false)
     }
+  }
+  const save = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!changed || !name.trim() || busy) return
+    if (emailChanged) return setAskEmail(true)
+    await run()
   }
   const theme = me.user.prefs.theme ?? 'system'
   const phone = useMediaQuery('(max-width: 767.98px)')
@@ -322,6 +339,9 @@ function Profile() {
             </SettingsBarAction>
           )}
         </form>
+        {askEmail && (
+          <ReauthDialog title={t('settings.emailReauthTitle')} body={t('settings.emailReauthBody')} confirm={t('common.save')} onClose={() => setAskEmail(false)} onConfirm={run} />
+        )}
         {phone ? (
           // the username and the role to read, as list rows
           <PhoneSection className="mb-0">

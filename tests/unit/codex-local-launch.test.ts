@@ -16,6 +16,7 @@ import { testConfig } from './a-lib'
 import { OpsService } from '../../server/src/system/ops'
 import * as systemEngines from '../../server/src/system/engines'
 /** the pinned Claude Code (versions.json): a fake engine prints it, so the admin check calls it supported */
+const CODEX_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['codex-cli']
 const CLAUDE_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
 
 // Real launcher, synthetic login only. The server-prepared home must survive until exec,
@@ -140,9 +141,9 @@ describe('Codex executable selection across diagnostics, runtime and launcher', 
   })
 
   test('an explicit executable overrides .local/bin and PATH', async () => {
-    const explicit = executable(path.join(dir, 'override/codex'), 'codex-cli 0.163.0')
+    const explicit = executable(path.join(dir, 'override/codex'), `codex-cli ${CODEX_PIN}`)
     ctx.config.engine.codexBin = explicit
-    await selected(explicit, '0.163.0', 'ok')
+    await selected(explicit, CODEX_PIN, 'ok')
   })
 
   test('a missing explicit executable never falls back to a supported PATH executable', async () => {

@@ -54,8 +54,9 @@
     given password or code, and a push never previews a message that gives one (security review of this change).
 - **Left out:** a secret drawn only as a picture (a QR code on a 2FA set-up page, a canvas) is not in the page text, so
   a screenshot of it shared into the chat is saved. The person's own message keeps what they wrote (their chat, as in Claude). The engine's own session
-  file keeps the AI's tool input as the engine writes it. A key that a page generates stays hidden in text, so the AI
-  cannot copy it elsewhere; the person pastes it (the connect card) or the AI reads it from a screenshot.
+  file keeps the AI's tool input as the engine writes it. A key that a page generates stays hidden in text; since
+  [20261201-ai-moves-web-key](20261201-ai-moves-web-key.md) the AI moves it into a connection with capture_key without
+  seeing it.
 - **Tests:** tests/unit/browser-like-claude.test.ts (one rule everywhere, no refusal wording, held-out phrasings in the
   app languages for what counts as a secret and what does not), b-browser-key-guard.test.ts (a typed password and code
   hidden in the answer and every record; a key page read every way with nothing refused), page-keys*.test.ts,

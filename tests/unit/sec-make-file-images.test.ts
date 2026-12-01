@@ -4,7 +4,8 @@
 // was read with the person's own access and baked into a file everyone can read, while the pre-call check only knew
 // the output and `source`, and the image never joined the chat's read scope. Now every embedded image (and the
 // --reference-doc template) is a source of the new file: the server asks after the images are resolved and before
-// anything is placed, and a call that has nobody to ask (no chat turn) is refused when it would widen.
+// anything is placed, and a call that has nobody to ask (no chat turn) is refused when it would widen. In a chat,
+// since docs/decisions/20261201-no-taint-cards.md, a team folder the person opens is theirs to save from (no card).
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -65,36 +66,32 @@ function docxHasPng(rel: string): boolean {
 }
 
 describe('make_file: embedded images are sources of the new file', () => {
-  test('only a finance image, output in shared/: a server card; declined = nothing written', async () => {
+  // In a chat, a team folder the person opens and their own files are theirs to save anywhere they may write since
+  // docs/decisions/20261201-no-taint-cards.md: an embedded image still joins the chat's read scope (later saves weigh
+  // it, and a private source in the same chat asks as for any save), but asks nothing by itself. Outside a chat turn the
+  // tool's own check still refuses a wider save (below).
+  test('a finance image bob opens, output in shared/: saved with the image, no card; the image joined the read scope', async () => {
     const r = await turn(fake({ tool: 'make_file', args: { format: 'docx', content: '# Q update\n\n![chart](groups/finance/secret-chart.png)\n', output: 'shared/q-update.docx' }, sayResult: true }), 'skip')
-    expect(r.cards.length).toBe(1)
-    expect(r.cards[0]!.origin).toBe('server')
-    expect(r.cards[0]!.question).toContain('부서 › finance')
-    expect(r.cards[0]!.question).toContain('전사 공유에 q-update.docx 저장할까요?')
-    expect(r.content).toContain('did not allow saving')
-    expect(exists('shared/q-update.docx')).toBe(false)
-    // the image joined the chat's read scope, so later saves in this chat take it into account
+    expect(r.cards.length).toBe(0)
+    expect(exists('shared/q-update.docx')).toBe(true)
+    expect(docxHasPng('shared/q-update.docx')).toBe(true)
     expect(readScope(h.ctx.db, r.chatId)).toEqual([{ type: 'folder', id: 'f_groups_finance' }])
-    const a = h.ctx.db.query("SELECT ok FROM tool_events WHERE turn_id = ? AND tool = 'make_file'").get(r.turnId) as { ok: number }
-    expect(a.ok).toBe(0)
   })
 
-  test('the PDF path is checked the same way', async () => {
-    const r = await turn(fake({ tool: 'make_file', args: { format: 'pdf', content: '# Q\n\n![c](groups/finance/secret-chart.png)\n', output: 'shared/q-update.pdf' }, sayResult: true }), 'skip')
-    expect(exists('shared/q-update.pdf')).toBe(false)
+  test('the PDF path and an image relative to the source file: the same, no card', async () => {
+    fs.writeFileSync(path.join(h.team, 'shared/outline.md'), '# Outline\n\n![c](../groups/finance/secret-chart.png)\n')
+    const r = await turn(fake({ tool: 'make_file', args: { format: 'docx', source: 'shared/outline.md', output: 'shared/outline.docx' }, sayResult: true }), 'skip')
+    expect(r.cards.length).toBe(0)
+    expect(exists('shared/outline.docx')).toBe(true)
+    const p = await turn(fake({ tool: 'make_file', args: { format: 'pdf', content: '# Q\n\n![c](groups/finance/secret-chart.png)\n', output: 'shared/q-update.pdf' }, sayResult: true }), 'skip')
+    expect(p.cards.length).toBe(0)
     if (!findConverters(null).typst) {
-      // no typst on this machine (a Mac without `brew install typst`, a Linux test box without the release bundle): no
-      // PDF can be made. The person is asked only about a file the server can make, so the call ends before the card,
-      // with nothing written and advice that fits this platform. The card itself needs typst (macOS with Homebrew's
-      // typst; the Linux bundle ships it: MYCEL_TYPST_BIN).
-      expect(r.content).toContain(missingConverter('typst'))
-      expect(r.cards.length).toBe(0)
-      if (process.platform !== 'darwin') expect(r.content).not.toContain('brew')
+      // no typst on this machine: no PDF can be made, with advice that fits this platform
+      expect(p.content).toContain(missingConverter('typst'))
+      if (process.platform !== 'darwin') expect(p.content).not.toContain('brew')
       return
     }
-    expect(r.content).toContain('did not allow saving')
-    expect(r.cards.length).toBe(1)
-    expect(r.cards[0]!.question).toContain('부서 › finance')
+    expect(exists('shared/q-update.pdf')).toBe(true)
   })
 
   test('a missing converter: Homebrew advice on a Mac only; a Linux server gets it with its bundle', () => {
@@ -106,39 +103,13 @@ describe('make_file: embedded images are sources of the new file', () => {
     }
   })
 
-  test('an image relative to the source file counts too', async () => {
-    fs.writeFileSync(path.join(h.team, 'shared/outline.md'), '# Outline\n\n![c](../groups/finance/secret-chart.png)\n')
-    const r = await turn(fake({ tool: 'make_file', args: { format: 'docx', source: 'shared/outline.md', output: 'shared/outline.docx' }, sayResult: true }), 'skip')
-    expect(r.cards.length).toBe(1)
-    expect(r.cards[0]!.question).toContain('부서 › finance')
-    expect(exists('shared/outline.docx')).toBe(false)
-  })
-
-  test('allowed by the person: saved with the image, one card', async () => {
-    const r = await turn(fake({ tool: 'make_file', args: { format: 'docx', content: '# Q\n\n![chart](groups/finance/secret-chart.png)\n', output: 'shared/q-allowed.docx' }, sayResult: true }), 'save')
-    expect(r.cards.length).toBe(1)
-    expect(exists('shared/q-allowed.docx')).toBe(true)
-    expect(docxHasPng('shared/q-allowed.docx')).toBe(true)
-  })
-
-  test('no card when nothing is narrower: a shared image into shared/, a finance image into finance', async () => {
+  test('no card for a shared image into shared/, a finance image into finance, or his own image', async () => {
     const a = await turn(fake({ tool: 'make_file', args: { format: 'docx', content: '# P\n\n![p](shared/public.png)\n', output: 'shared/p.docx' }, sayResult: true }), null)
     const b = await turn(fake({ tool: 'make_file', args: { format: 'docx', content: '# F\n\n![c](groups/finance/secret-chart.png)\n', output: 'groups/finance/f.docx' }, sayResult: true }), null)
-    expect(a.cards.length + b.cards.length).toBe(0)
+    const c = await turn(fake({ tool: 'make_file', args: { format: 'docx', content: '# Me\n\n![me](users/bob/private.png)\n', output: 'shared/me.docx' }, sayResult: true }), null)
+    expect(a.cards.length + b.cards.length + c.cards.length).toBe(0)
     expect(exists('shared/p.docx')).toBe(true)
     expect(exists('groups/finance/f.docx')).toBe(true)
-  })
-
-  test('a folder allowed for one source is asked again for a new narrower source (the personal image)', async () => {
-    const r = await turn(fake(
-      { tool: 'read', args: { file_path: 'groups/finance/budget.md' } },
-      { tool: 'write', args: { file_path: 'shared/sum.md', content: 'summary' }, sayResult: true },
-      { tool: 'make_file', args: { format: 'docx', content: '# Me\n\n![me](users/bob/private.png)\n', output: 'shared/me.docx' }, sayResult: true },
-    ), 'save')
-    expect(r.cards.length).toBe(2)
-    expect(r.cards[0]!.question).toContain('부서 › finance')
-    expect(r.cards[0]!.question).not.toContain('내 개인 폴더')
-    expect(r.cards[1]!.question).toContain('내 개인 폴더') // bob's locale is Korean: "my personal folder"
     expect(exists('shared/me.docx')).toBe(true)
   })
 })
