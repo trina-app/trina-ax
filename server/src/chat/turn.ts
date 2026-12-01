@@ -82,6 +82,7 @@ import { describeSchedule, scheduledRunBlock, SHARED_RUN_ALLOWANCE, type Schedul
 import { callKey, COVER_TOOLS, runAllowance, ScheduleCover } from './schedule-cover'
 import { safeModel, type EngineConfs } from './engines'
 import { AUTO_WHAT, aiCalled, engineError, OWN_FOLDER_WORDS, stepLabel, tr, turnLimitError } from './i18n'
+import { cardEnd, cardLead, type CardOutcome } from './card-lead'
 import { HELD_MAX_FILES, heldFile, heldFileOk, heldNote, heldPreview, heldRefusal, type HeldFile } from './skill-held'
 import { placeWords } from './place-words'
 import { recordSkillUse } from '../admin/skill-usage'
@@ -827,6 +828,13 @@ export class TurnExec {
   private lastInterim = ''
   private lastInterimStep = ''
   private interimDropped = 0
+  /** A card never shows alone (chat/card-lead.ts, docs/decisions/20261201-card-never-alone.md): the last card this answer
+   * raised, where the answer's text and steps stood once it opened (after the server's line, if it wrote one), and
+   * whether it waits after the answer (cardLater, askLater) and how it closed; leadStart/leadEnd: the server's line (its
+   * separator included) while nothing follows it: the AI's next words take its place */
+  private lastCard: { id: string; at: number; steps: number; waiting: boolean; closed?: CardOutcome } | null = null
+  private leadStart = 0
+  private leadEnd: number | null = null
   /** The final answer's English lead (docs/decisions/20261122-final-answer-english-lead.md): the script whose final
    * answers lose leading working notes in Latin letters (chat/narration.ts leadScript; null: off) and the person's message */
   private lead: { script: AnswerScript | null; said: string } = { script: null, said: '' }
@@ -2827,6 +2835,17 @@ export class TurnExec {
   /** Engine text: let out (streamed and saved) through the redactor; the end that could start a secret waits. */
   appendText(t: string) {
     // after interim pieces left, the reply's leading separator has nothing above it
+    // the server's line for a card (cardOpens) stands in for the AI's words until they come: they take its place
+    if (this.leadEnd !== null) {
+      if (this.writtenText.length !== this.leadEnd) this.leadEnd = null
+      else if (!t.trim()) return
+      else {
+        this.leadEnd = null
+        this.discardTextFrom(this.leadStart)
+        if (this.lastCard && this.lastCard.at > this.leadStart) this.lastCard.at = this.leadStart
+        if (this.content.trim() && !this.content.endsWith('\n') && /^\S/.test(t)) t = '\n\n' + t
+      }
+    }
     if (this.interimDropped && !this.writtenText) { t = t.replace(/^\s+/, ''); if (!t) return }
     if (this.pieceStart === null && t) this.pieceStart = this.writtenText.length
     this.emitText(this.answerText.push(this.fileLinks.push(this.narration.push(t))))
@@ -6287,6 +6306,7 @@ export class TurnExec {
    */
   askLater(request: Extract<TurnRequest, { kind: 'ask_user' }>): boolean {
     if (this.stopReason || this.abort.signal.aborted) return false
+    this.cardOpens(request, true)
     saveQuestion(this.rt.db, { request, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
     this.questionsLeft++
     this.rt.hub.publish(this.spec.userId, { type: 'turn.request', data: { turnId: this.id, chatId: this.spec.chatId, messageId: this.spec.assistantId, request } })
@@ -6427,6 +6447,56 @@ export class TurnExec {
     return `<answered_cards>\nThis message is the user's answer to the card${out.length > 1 ? 's' : ''} your call${out.length > 1 ? 's' : ''} raised in an earlier answer (the card waited until they answered). Each call, with their answer:\n${out.join('\n')}\nGo on from there.\n</answered_cards>`
   }
 
+  /** Visible words of the answer from text offset `at` and step index `steps` on: text, or an interim piece that shows
+   * at its step's place (docs/decisions/20261125-interim-text-inline.md) */
+  private wordsSince(at: number, steps: number): boolean {
+    return !!this.writtenText.slice(Math.min(at, this.writtenText.length)).trim() || this.steps.slice(steps).some((st) => st.interim && !st.parentId)
+  }
+  /**
+   * A card opens (every kind: waitForPerson, askLater). The owner: "왜 설명도 안 해 주고 카드만 띄우냐" (an answer that
+   * was only a connect card). When the AI wrote no visible words for the call that raises it (the text and interim
+   * pieces since the main AI's step before that call) and no earlier card of this answer still waits with nothing
+   * written since, the server writes one plain line in the chat's language: what is needed and what the card is for
+   * (chat/card-lead.ts). It stands in for the AI: the AI's next words take its place (appendText).
+   * docs/decisions/20261201-card-never-alone.md
+   */
+  private cardOpens(request: TurnRequest, waiting: boolean) {
+    try {
+      const prev = this.lastCard
+      if (prev?.id === request.requestId) return
+      const prevOpen = !!prev && (prev.waiting || this.requests.has(prev.id) || this.exclusiveCard !== null)
+      const main = this.steps.map((st, i) => [st, i] as const).filter(([st]) => !st.parentId && st.kind !== 'thinking')
+      // the step before the call raising the card (that call is the newest main step: a sub-agent's card, its sub-task)
+      const before = main.length >= 2 ? main[main.length - 2]! : null
+      let at = before ? (before[0].textAt ?? 0) : 0, from = before ? before[1] + 1 : 0
+      if (prev && prev.at > at) { at = prev.at; from = Math.max(from, prev.steps) }
+      const said = this.wordsSince(at, from) || (prevOpen && !this.wordsSince(prev!.at, prev!.steps))
+      // (text still held back: the AI's words are on their way, the line would land above them)
+      if (!said && this.writtenText === this.content) {
+        const line = cardLead(request, this.spec.locale)
+        const sep = !this.content.trim() ? '' : this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+        // the line is the answer's own (no piece of the AI: a later call never takes it out as interim text)
+        if (this.pieceStart !== null && this.pieceStart >= this.content.length) this.pieceStart = null
+        this.leadStart = this.content.length
+        this.emitText((this.content.trim() ? sep : '') + line)
+        this.leadEnd = this.content.length
+      }
+      this.lastCard = { id: request.requestId, at: this.content.length, steps: this.steps.length, waiting }
+    } catch (e) { this.rt.log.warn('writing a card\'s line failed', { err: e, turn: this.id }) }
+  }
+  /** The end: an answer whose last card has no visible words after it gets one line on what became of the card
+   * (answered, still waiting, closed without an answer); a card waiting after the answer that already has words (the
+   * server's line or the AI's) needs none. docs/decisions/20261201-card-never-alone.md */
+  private cardEndWords() {
+    const c = this.lastCard
+    if (!c || this.wordsSince(c.at, c.steps)) return
+    const outcome: CardOutcome = c.waiting ? 'waiting' : c.closed ?? (this.requests.has(c.id) ? 'open' : 'answered')
+    if (outcome === 'waiting' && this.content.trim()) return
+    const sep = !this.content.trim() ? '' : this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+    if (!this.content.trim() && this.content) this.discardTextFrom(0)
+    this.emitText(sep + cardEnd(outcome, this.spec.locale))
+  }
+
   /** Show a card and wait for the answer; null = skipped / timed out / turn ended. The stall guard pauses meanwhile. */
   waitForPerson(request: TurnRequest, o: { window?: string | null; timeoutMs: number; exclusive?: boolean; askedAt?: number }): Promise<unknown> {
     // a server card never shows a chat place as a raw path (chat:files/<id>/…, chat:work/…): its words, as a step's
@@ -6453,13 +6523,22 @@ export class TurnExec {
         request = { ...request, question: `${CHANGED_MARK}${tr('cardChangedSince', this.spec.locale)}\n\n${request.question}` }
       }
     }
+    // never a card alone: a plain line first when the AI wrote nothing about it (chat/card-lead.ts)
+    this.cardOpens(request, false)
     // a safety card that waits after the answer ends (the call ends having done nothing)
-    if (this.cardLater(request, o)) return Promise.resolve(null)
+    if (this.cardLater(request, o)) { if (this.lastCard?.id === request.requestId) this.lastCard.waiting = true; return Promise.resolve(null) }
     const held = this.exclusiveCard
     if (held) {
       return held.then(() => this.waitForPerson('expiresAt' in request && request.expiresAt ? { ...request, expiresAt: new Date(Date.now() + o.timeoutMs).toISOString() } as TurnRequest : request, o))
     }
     const shown = this.showCard(request, o)
+    // how it closed, for the end's line (cardEndWords); before the caller reads it (askPerson takes the reason away)
+    shown.then(() => {
+      const c = this.lastCard
+      if (c?.id !== request.requestId) return
+      const m = this.cardMissing.get(request.requestId)
+      c.closed = m === 'timeout' ? 'timeout' : m ? 'ended' : 'answered'
+    }, () => undefined)
     if (o.exclusive) {
       const closed: Promise<void> = shown.then(() => undefined, () => undefined).then(() => { if (this.exclusiveCard === closed) this.exclusiveCard = null })
       this.exclusiveCard = closed
@@ -6843,6 +6922,7 @@ export class TurnExec {
   private finishState(): MessageStatus {
     // stopped or failed with a status line held: it is dropped like before a call (anything else goes out)
     this.finishStep('text', () => { if (this.stopReason || this.error) this.emitText(this.answerText.push(this.fileLinks.push(this.narration.toolStart()))); this.flushText(); this.endInterimFallback(); this.dropFinalLead() })
+    this.finishStep('card words', () => this.cardEndWords())
     if (this.narration.dropped) this.rt.log.info('status lines left out of the answer', { turn: this.id, pieces: this.narration.dropped })
     this.finishStep('held answers', () => this.dropHeldAnswers())
     // the whole answer once more: an escaped or base64 form of a secret cut across two pieces (message.done below
