@@ -6,11 +6,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EngineStatusCache, type EngineEnv } from '../../server/src/admin/engines'
+/** the pinned Claude Code (versions.json): a fake engine prints it, so the admin check calls it supported */
+const CLAUDE_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-cache-'))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 const claude = path.join(dir, 'claude')
-fs.writeFileSync(claude, '#!/bin/sh\necho "2.1.305 (Claude Code)"\n', { mode: 0o755 })
+fs.writeFileSync(claude, `#!/bin/sh\necho "${CLAUDE_PIN} (Claude Code)"\n`, { mode: 0o755 })
 
 // managed mode: the status follows the team's connections (none usable: not_logged_in; one: ok)
 let usable = 0
