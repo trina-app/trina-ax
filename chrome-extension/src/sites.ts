@@ -16,6 +16,9 @@ export interface SiteRules {
   anySite?: boolean
   /** hosts allowed exactly (not their subdomains): the page the person asked about from the side panel */
   exact?: readonly string[]
+  /** standalone calls only (docs/decisions/20261201-chrome-standalone-local-mcp.md): this computer's addresses the
+   * person allowed, each as name:port (loopbackKey). Absent (team calls): this computer stays a hard block. */
+  loopback?: readonly string[]
 }
 
 export type SiteVerdict =
@@ -24,6 +27,8 @@ export type SiteVerdict =
   | { kind: 'blank' }
   | { kind: 'blocked'; message: string }
   | { kind: 'need'; host: string; office?: true }
+  /** standalone only: an address of this computer the person has not allowed on that port yet */
+  | { kind: 'need'; host: string; loopback: true }
 
 const norm = (h: string) => h.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
 
@@ -158,6 +163,16 @@ export function allowed(host: string, rules: SiteRules): boolean {
   return Boolean(rules.anySite) && !sensitive(host)
 }
 
+/** An address of this computer as the person names it (localhost, *.localhost, 127.x, ::1), with its port always
+ * written: each port of this computer is its own site (another program, another page) */
+export function loopbackKey(u: URL): string | null {
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+  const name = norm(u.hostname)
+  if (!isLoopbackName(name)) return null
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80')
+  return `${name.includes(':') ? `[${name}]` : name}:${port}`
+}
+
 /** The verdict for a page address: blank, hard-blocked, allowed, or the site the person must allow first. */
 export function checkUrl(raw: string, rules: SiteRules, teamHosts: readonly string[]): SiteVerdict {
   if (isBlank(raw)) return { kind: 'blank' }
@@ -167,6 +182,13 @@ export function checkUrl(raw: string, rules: SiteRules, teamHosts: readonly stri
   } catch {
     return { kind: 'blocked', message: BLOCK.scheme }
   }
+  // a standalone call: this computer's addresses are asked per port (never covered by "all sites"); team calls keep
+  // the hard block below. Only names that are this computer's by themselves: a public name answering from here (DNS
+  // rebinding) is still stopped by the guard (documentSourceVerdict).
+  const lb = rules.loopback ? loopbackKey(u) : null
+  // a team's own address stays a hard block, also when it is served from this computer
+  if (lb && isTeamHost(u.hostname, teamHosts)) return { kind: 'blocked', message: BLOCK.team(u.host) }
+  if (lb) return rules.loopback!.includes(lb) ? { kind: 'ok', host: lb } : { kind: 'need', host: lb, loopback: true }
   const block = hardBlock(u, teamHosts)
   if (block) return { kind: 'blocked', message: block }
   const host = hostKey(u)

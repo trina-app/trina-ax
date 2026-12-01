@@ -862,6 +862,22 @@ bun run chrome:bump patch     # 또는 minor, major
 
 태그를 옮기거나 다시 달지 않는다. 고치면 새 번호다(`chrome:bump patch`).
 
+### 팀 없이 쓰기의 설치 파일 (standalone setup files)
+
+같은 태그가 확장 zip 옆에 **로컬 프로그램**도 낸다([결정](decisions/20261201-chrome-standalone-local-mcp.md)): job
+`local program (Mac)`(macos-14, 몇 분)이 `bun chrome-extension/local/build.ts`로 `trina-chrome-darwin-arm64`,
+`trina-chrome-darwin-x64`(ad hoc 서명)와 두 파일의 sha256이 박힌 `install.sh`를 만들고, GitHub Release `chrome-v<버전>`에
+붙인다. 이 파일들은 **바꾸지 않는다**(다시 돌려도 없는 파일만 올린다): 그 버전의 팝업이 보여 주는 명령이 바로 이 바이트를 검사한다.
+
+- 팝업의 명령: `curl -fsSL https://trina.app/chrome/<버전>/install.sh | sh`. `trina.app/chrome/<버전>/<파일>`은
+  `https://github.com/trina-app/trina-ax/releases/download/chrome-v<버전>/<파일>`로 가는 리다이렉트이고,
+  `trina.app/chrome/uninstall`은 확장 README의 "Remove it" 절로 간다(확장을 지우면 Chrome이 연다). trina.app의 Worker에 둔
+  규칙 한 줄이다. **처음 한 번**: 이 리다이렉트가 없으면 명령이 404다. 스토어에 0.10.0 이상을 내기 전에 만든다.
+- 확인: 릴리스 뒤 `curl -fsSL https://trina.app/chrome/<버전>/install.sh | head -5`가 그 버전을 말하고, 빈 HOME에서
+  `HOME=$(mktemp -d) sh install.sh --dry-run`이 "Would …" 줄을 낸다.
+- Developer ID 서명과 공증은 아직 없다(ad hoc). `curl`로 받은 파일에는 격리 표시가 없어 그대로 돈다. 릴리스용 맥 러너가
+  서명하게 되면 이 job에 붙인다.
+
 ### 처음 한 번 (대표)
 
 비밀값은 대표만 만든다. 아래 이름 그대로 넣으면 워크플로가 읽는다. 값은 화면·채팅에 붙여 넣지 않는다.

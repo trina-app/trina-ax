@@ -9,7 +9,7 @@ import { classifyIp, isLoopbackIp } from '../../desktop/src/common/netaddr'
 import { redactUrl } from '../../desktop/src/common/input'
 import { sameSite } from '../../desktop/src/common/site-permissions'
 import { cdp, type Target } from './cdp'
-import { allowed, checkUrl, hostKey, isTeamHost, isThisComputer, keyMatches, office, splitHost } from './sites'
+import { allowed, checkUrl, hostKey, isTeamHost, isThisComputer, keyMatches, loopbackKey, office, splitHost } from './sites'
 import { live } from './state'
 import { addNotice, autoAttachParams, pushConsole, type TabState } from './tabs'
 
@@ -66,7 +66,7 @@ export async function onRequestPaused(st: TabState, target: Target, params: { re
   if (verdict === 'go' && st.busy > 0 && !target.sessionId && params.resourceType === 'Document' && params.frameId === st.mainFrameId) {
     const v = checkUrl(params.request.url, st.rules, teamHosts())
     if (v.kind === 'need') {
-      st.blockedNav = v.office ? { host: v.host, office: true } : { host: v.host }
+      st.blockedNav = 'office' in v && v.office ? { host: v.host, office: true } : { host: v.host }
       verdict = 'fail'
     } else if (v.kind === 'blocked') verdict = 'fail'
   }
@@ -85,7 +85,12 @@ export function requestVerdict(raw: string, st: Pick<TabState, 'scripted' | 'rul
     return 'go'
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'ws:' && u.protocol !== 'wss:') return 'go'
-  if (isTeamHost(u.hostname, hosts) || isThisComputer(u.hostname)) return 'fail'
+  if (isTeamHost(u.hostname, hosts)) return 'fail'
+  // this computer: only a port the person allowed in a standalone call (sites.ts loopbackKey), never otherwise
+  if (isThisComputer(u.hostname)) {
+    const lb = st.rules.loopback ? loopbackKey(new URL(raw.replace(/^ws(s?):/, 'http$1:'))) : null
+    return lb && st.rules.loopback!.includes(lb) ? 'go' : 'fail'
+  }
   const host = hostKey(u)
   if (!st.scripted) return 'go'
   if (sameSite(host, st.host.replace(/^www\./, ''))) return 'go'
@@ -108,7 +113,7 @@ export async function checkDocumentSource(st: TabState, response: { url?: string
   const urlPort = Number(u.port || (u.protocol === 'https:' ? 443 : 80))
   if (response.remotePort !== undefined && response.remotePort !== urlPort) return
   const host = hostKey(u)
-  const bad = documentSourceVerdict(host, ip, st.rules)
+  const bad = documentSourceVerdict(loopbackKey(u) ?? host, ip, st.rules)
   if (!bad) return
   const text = `[blocked] ${redactUrl(response.url).slice(0, 300)} answered from ${bad === 'loopback' ? 'this computer' : 'an office-network address'} (${ip}); the page was stopped. Do not open it again; tell the user.`
   pushConsole(st, { level: 'error', text, host: st.host })
@@ -118,8 +123,9 @@ export async function checkDocumentSource(st: TabState, response: { url?: string
 }
 
 /** null: fine. loopback: a page served from this computer. office: from the office network, not allowed as such. */
-export function documentSourceVerdict(host: string, ip: string, rules: { office?: readonly string[] }): 'loopback' | 'office' | null {
-  if (isLoopbackIp(ip)) return 'loopback'
+export function documentSourceVerdict(host: string, ip: string, rules: { office?: readonly string[]; loopback?: readonly string[] }): 'loopback' | 'office' | null {
+  // a page of this computer the person allowed by its own name and port (standalone): not a rebinding
+  if (isLoopbackIp(ip)) return rules.loopback?.includes(host) ? null : 'loopback'
   if (classifyIp(ip) !== 'private') return null
   // an office address the person allowed, or the page was asked for by its office name or IP (allowed by its own card)
   if ((rules.office ?? []).some((k) => keyMatches(k, host))) return null

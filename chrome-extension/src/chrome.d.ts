@@ -24,6 +24,10 @@ declare namespace chrome {
       readonly onDisconnect: Event<(port: Port) => void>
     }
     function connectNative(application: string): Port
+    /** the computer's system (the popup offers the standalone setup only where it works) */
+    function getPlatformInfo(): Promise<{ os: 'mac' | 'win' | 'linux' | 'cros' | 'android' | 'openbsd' | 'fuchsia'; arch: string }>
+    /** the page Chrome opens after the extension is removed (how to remove the local helper too) */
+    function setUninstallURL(url: string): Promise<void>
     const onMessage: Event<(message: any, sender: MessageSender, sendResponse: (r?: unknown) => void) => boolean | void>
     /** a long-lived channel from an extension page (the side panel) to the worker: its end tells the page closed */
     interface Port { name: string; sender?: MessageSender; postMessage(m: unknown): void; disconnect(): void; onDisconnect: Event<(p: Port) => void>; onMessage: Event<(m: any, p: Port) => void> }

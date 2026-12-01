@@ -13,6 +13,7 @@ import { clickAt, movePointer, typeText, wheel, type Point } from './input-event
 import { aiTabId, sha256Hex } from './ids'
 import { markScripted } from './guard'
 import { checkUrl, normalizeUrl, originOf, type SiteRules } from './sites'
+import { maskTokens, SCRIPT_REFUSED, scriptRefused } from './local-rules'
 import { live } from './state'
 import { createRunTab, isPersonTab, resolveRunTab, runTabs, useTab, type Run } from './runs'
 import { forgetTab, pageOutline, rememberRead } from './outline'
@@ -42,6 +43,8 @@ export interface CallCtx {
   notes: string[]
   /** the tabs this call touched (the popup counts them) */
   tabs: Set<number>
+  /** a call of the person's own AI app on this computer (standalone, native port), not of a team */
+  local?: boolean
 }
 
 /** at most this many bytes of files in one file_upload in Chrome (they cross into the page as base64) */
@@ -160,7 +163,7 @@ function permit(url: string, rules: SiteRules, tool: string): void {
     return
   }
   if (v.kind === 'blocked') throw new ToolError(v.message)
-  if (v.kind === 'need') throw new SiteNeeded(v.host, v.office)
+  if (v.kind === 'need') throw new SiteNeeded(v.host, 'office' in v ? v.office : undefined)
 }
 
 // ------------------------------------------------------------------ batch and single
@@ -585,6 +588,8 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
       return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} ${secret ? `: ${secretTyped(secret, String(value).length)}` : `to ${JSON.stringify(value)}`}`)
     }
     case 'javascript_tool': {
+      // standalone: never on a banking, payment or crypto site, even one the person allowed (local-rules.ts)
+      if (ctx.local && scriptRefused(pageUrl)) return err(SCRIPT_REFUSED)
       // from now on this document's requests to sites the person has not allowed fail (guard.ts)
       await markScripted(st)
       // replMode = DevTools console semantics: top-level await, last expression value; in the page's own world
@@ -606,13 +611,15 @@ async function exec(ctx: CallCtx, st: TabState, call: ParsedBrowserCall, pageUrl
     }
     case 'read_network_requests': {
       const i = call.input
+      if (ctx.local && scriptRefused(pageUrl)) return err(SCRIPT_REFUSED)
       if (i.requestId) {
         const entry = st.network.get(i.requestId)
         if (!entry) throw new ToolError(`No request ${i.requestId} on this page.`)
         const body = await cdp<{ body: string; base64Encoded: boolean }>(st.target, 'Network.getResponseBody', { requestId: entry.id }).catch(() => null)
         if (!body) throw new ToolError(`The body of ${i.requestId} is not available (not finished, or evicted).`)
         const text = body.base64Encoded ? new TextDecoder().decode(Uint8Array.from(atob(body.body), (c) => c.charCodeAt(0))) : body.body
-        return ok(`${entry.method} ${redactUrl(entry.url)} → ${entry.status ?? 'pending'}\n\n${text.length > 20_000 ? `${text.slice(0, 20_000)}\n… (truncated)` : text}`)
+        const shown = ctx.local ? maskTokens(text) : text
+        return ok(`${entry.method} ${redactUrl(entry.url)} → ${entry.status ?? 'pending'}\n\n${shown.length > 20_000 ? `${shown.slice(0, 20_000)}\n… (truncated)` : shown}`)
       }
       // method, address (auth values redacted), status and type: never headers or cookies
       let rows = [...st.network.values()].map((r) => ({ ...r, url: redactUrl(r.url) }))

@@ -242,3 +242,24 @@ describe('build and signing agree with the app', () => {
     expect(sign).toContain('--timestamp')
   })
 })
+
+describe('the Developer ID Mac build (dist:mac:release)', () => {
+  test('every universal helper the app puts in Contents/MacOS is in its x64ArchFiles (else the universal merge stops)', async () => {
+    // the devid config needs the notarization key's names at load time; dummy values, nothing is signed here
+    const keep = { APPLE_API_KEY: process.env.APPLE_API_KEY, APPLE_API_KEY_ID: process.env.APPLE_API_KEY_ID, APPLE_API_ISSUER: process.env.APPLE_API_ISSUER }
+    for (const k of Object.keys(keep)) process.env[k] ||= 'test'
+    try {
+      const devid = (await import('../../desktop/electron-builder.devid.config')).default
+      const base = (await import('../../desktop/electron-builder.config')).default
+      const helpers = base.mac.extraFiles.map((f) => f.to).filter((to) => to.startsWith('MacOS/'))
+      expect(helpers).toContain('MacOS/mycel-term')
+      const glob = new Bun.Glob(devid.mac.x64ArchFiles)
+      for (const to of helpers) expect({ to, covered: glob.match(`Contents/${to}`) }).toEqual({ to, covered: true })
+      expect(glob.match(`Contents/PlugIns/${macShareExtension().executable}.appex/Contents/MacOS/${macShareExtension().executable}`)).toBe(true)
+      // the app's own program is not universal-as-is: lipo joins it
+      expect(glob.match(`Contents/MacOS/${PRODUCT.displayName}`)).toBe(false)
+    } finally {
+      for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    }
+  })
+})

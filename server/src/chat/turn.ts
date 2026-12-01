@@ -138,6 +138,7 @@ import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
 import { listedTools } from '../mcp/protocol'
+import { replayedTools } from '../engine/session-tools'
 import { dropKept } from '../integrations/connections/kept'
 import { makeHandler } from '../mcp/protocol'
 import { hasCredentialFor, resolveCredential, SOON_MS, type CredEngine } from '../credentials/resolve'
@@ -1910,6 +1911,10 @@ export class TurnExec {
           if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
           let proxyToken: string | undefined
           let tokenKind: 'oauth' | 'api-key' = 'oauth'
+          // a resumed session sends again the tools its transcript recorded on earlier turns, also ones this turn does not
+          // list (engine/session-tools.ts): the lockdown takes them too; calling one is still checked (QA 2026-12-01)
+          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
+          const replayed = [...replayedTools(resumedStash)]
           if (managed) {
             const c = this.pickCredential('claude-code', exclude)
             if (!c) break
@@ -1917,8 +1922,8 @@ export class TurnExec {
             // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
             // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
             if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
-            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
-          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
+            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
+          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
           this.lockdown = { webSearch, subagents, team: new Set(turnTools), toolSearch: claudeToolSearch(claude) }
           // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
           // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
@@ -1926,7 +1931,6 @@ export class TurnExec {
           // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
           // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
           this.files.engineSession(sid, resume)
-          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
           this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
           // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
           // the first launch only, later launches of this turn resume what it already counted
