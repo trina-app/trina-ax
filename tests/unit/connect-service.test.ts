@@ -336,7 +336,7 @@ describe('the card', () => {
     // removed the way Settings removes one: audited as alice
     expect(h.ctx.db.query("SELECT actor_id, action FROM audit_log WHERE target = ? AND action = 'integration.delete'").get(first.body.integrationId)).toEqual({ actor_id: 'alice', action: 'integration.delete' })
     const m = await doneOf(t.messageId)
-    expect(m.content).toContain('{"skipped":true,"lastProblem":"refused:401"}')
+    expect(m.content).toContain('{"skipped":true,"happened":"Nothing was connected: the person pressed Not now on the card, after the service did not accept what was entered (refused:401); that entry was not kept.","lastProblem":"refused:401"}')
     expect(m.content).not.toContain('was added')
   })
 
@@ -355,7 +355,7 @@ describe('the card', () => {
     expect(await open('alice', t.chatId)).toEqual([card.requestId])
     expect((await post('alice', t.turnId, { action: 'skip', requestId: card.requestId })).body).toEqual({ state: 'skipped' })
     const m = await doneOf(t.messageId)
-    expect(m.content).toContain('{"skipped":true}')
+    expect(m.content).toContain('{"skipped":true,"happened":"Nothing was connected: the person pressed Not now on the card."}')
     expect(stepOf(m).detail).toBe('Not connected')
     expect(rowsAt(url)).toEqual([])
     expect(leaksIn([t.turnId])).toEqual([])
@@ -376,7 +376,7 @@ describe('the card', () => {
     expect(await open('alice', t.chatId)).toEqual([card.requestId])
     // nobody finishes it: when the card's time is up the AI is told skipped
     const m = await doneOf(t.messageId)
-    expect(m.content).toContain('{"skipped":true}')
+    expect(m.content).toContain('{"skipped":true,"happened":"Nothing was connected: the card closed with no answer (its time ran out, or the answer was stopped)."}')
     expect(stepOf(m).detail).toBe('Not connected')
     expect(rowsAt(`${svc.base}/mcp-key?x=2`)).toEqual([])
   })
@@ -526,7 +526,7 @@ describe('the card, finished in other ways', () => {
       d.complete('alice', 'cs-drive-card', f.flowId)
       expect((await post('alice', t.turnId, { action: 'done', requestId: card.requestId })).body).toEqual({ state: 'connected' })
       const m = await doneOf(t.messageId)
-      expect(resultOf(m)).toEqual({ connected: true, name: 'Google Drive', status: 'connected', tools: [...DRIVE_TOOL_NAMES] })
+      expect(resultOf(m)).toEqual({ connected: true, happened: 'Google Drive is connected: the person finished the sign-in on the card and it works now.', name: 'Google Drive', status: 'connected', tools: [...DRIVE_TOOL_NAMES] })
       expect(stepOf(m).detail).toBe('Connected')
     } finally {
       await d.disconnect('alice').catch(() => {})
@@ -1234,7 +1234,7 @@ describe('Google for the team from a chat (#253)', () => {
       expect((await post('carol', t.turnId, { action: 'connect', requestId: card.requestId })).status).toBe(400)
       expect((await post('carol', t.turnId, { action: 'done', requestId: card.requestId })).body.state).toBe('retry')
       await post('carol', t.turnId, { action: 'skip', requestId: card.requestId })
-      expect(resultOf(await doneOf(t.messageId))).toEqual({ skipped: true })
+      expect(resultOf(await doneOf(t.messageId))).toEqual({ skipped: true, happened: 'Nothing was connected: the person pressed Not now on the card.' })
       const m = await start('alice', { name: 'Gmail', why: 'to read the invoice' })
       const own = await cardOf(m.turnId)
       expect(own).toMatchObject({ target: 'google_app', googleApp: 'gmail', name: 'Gmail', scope: 'personal', why: 'to read the invoice' })
@@ -1244,7 +1244,7 @@ describe('Google for the team from a chat (#253)', () => {
       expect((await post('alice', m.turnId, { action: 'connect', requestId: own.requestId })).status).toBe(400)
       expect((await post('alice', m.turnId, { action: 'done', requestId: own.requestId })).body.state).toBe('retry')
       await post('alice', m.turnId, { action: 'skip', requestId: own.requestId })
-      expect(resultOf(await doneOf(m.messageId))).toEqual({ skipped: true })
+      expect(resultOf(await doneOf(m.messageId))).toEqual({ skipped: true, happened: 'Nothing was connected: the person pressed Not now on the card.' })
     })
   })
 
@@ -1258,7 +1258,7 @@ describe('Google for the team from a chat (#253)', () => {
       expect((await post('alice', t.turnId, { action: 'done', requestId: card.requestId })).body.state).toBe('retry')
       await post('alice', t.turnId, { action: 'skip', requestId: card.requestId })
       const m = await doneOf(t.messageId)
-      expect(resultOf(m)).toEqual({ skipped: true })
+      expect(resultOf(m)).toEqual({ skipped: true, happened: 'Nothing was connected: the person pressed Not now on the card.' })
       expect(m.content).not.toContain('team@acme.example')
     })
   })
