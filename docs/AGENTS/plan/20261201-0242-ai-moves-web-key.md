@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 02:42
 - Branch: `fix/ai-moves-web-key`
-- Status: in progress
+- Status: done
 - Where: server (chat tools, connect_service, prompt), shared (tool input), web (connect card copy), docs. Why: the
   person asked Trina to connect a service and make the key itself, and Trina only showed the connect card again with
   no words (see docs/REPOSITORY-RULES.md)
@@ -71,4 +71,17 @@ person, is never in a tool result, step, tool_event, audit line or log, and join
 connections and browser keys, the e2e above.
 
 ## Result
+
+Built as planned, in one branch with four merged parts (each with its own plan and decision):
+- capture_key + connect_service capturedKey (this plan; decision 20261201-ai-moves-web-key). After the security
+  review a key goes with no card only to its own site and only for a service the person named (or a listed service
+  whose own site made it); a team connection, another site or a scheduled run gets the card with its reason.
+- The connect check judged by real calls, and card outcomes that reach the AI after its turn ended
+  (20261201-0245-connect-check-and-card-outcome).
+- Cards never alone, and cards that wait inside their call so the answer goes on (20261201-0244-card-never-alone).
+- Undo instead of cards for reversible actions (20261201-0323-undo-not-cards) and no room-read card in the person's
+  own chat (…-no-taint-cards).
+Different from the plan: the AI pressing Allow on a sign-in page stays out (the return address is the team's own,
+which the AI's browsers block by design). The extension changed only through shared step labels and the trash step
+field: 0.9.7, not submitted to the store.
 
