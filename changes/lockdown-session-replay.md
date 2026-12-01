@@ -1,1 +1,0 @@
-- An answer after a card choice, an approval or any later message in a chat no longer ends with "The answer was stopped for safety" when an earlier answer of the chat had a tool this one does not (a chat title, a disconnected service, the browser).

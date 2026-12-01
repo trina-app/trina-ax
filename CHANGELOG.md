@@ -5,6 +5,15 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.32.1 — 2026-12-02
+
+- Admin notes: 0.32.1 is an app update (no root change since 0.26.0). No migration; the reader level stays 9, so going back to 0.32.0 needs no backup.
+- **Trina AX in Chrome now works with your own Claude Code, Codex or Claude app, without a Trina team.** On a Mac, the extension's first screen offers "Use with Claude Code or Codex": paste one command into Terminal, press **Done — check**, and your AI app can open, read and act on pages in your real Chrome, signed in as you, each task in its own background window. The first time it needs a site, a small window asks you (Allow once, Always allow, Don't allow). Nothing goes to Trina: no account, no server.
+- **Connect all your profiles at once.** "Connect all profiles" turns on every Chrome, Edge and Brave profile that has the extension with no click, and opens the store page in each one that does not (one Add to Chrome there; it connects right after). Skip any profile you want to keep out. Your AI app can do the same with `connect_all_browser_profiles`.
+- Each profile keeps its own allowed sites, listed in the popup with ×. "Use these site settings in my other profiles" asks in each other profile before copying anything.
+- A follow-up question in a chat that already has its title no longer ends with "The answer was stopped for safety".
+- An answer after a card choice, an approval or any later message in a chat no longer ends with "The answer was stopped for safety" when an earlier answer of the chat had a tool this one does not (a chat title, a disconnected service, the browser).
+
 ## 0.32.0 — 2026-12-01
 
 - Admin notes: 0.32.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). Migrations 473_b and 474_b only add columns/indexes (reader level 1); the reader level stays 9, so going back to 0.31.0 needs no backup. This release carries the Windows installer again (the last one was 0.20.1).
