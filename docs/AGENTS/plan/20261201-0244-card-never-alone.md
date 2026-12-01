@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 02:44
 - Branch: `fix/card-outcome-and-lead`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (turn, prompt, i18n). Why: the chat runtime decides what an answer holds (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: an answer with a card now always has a plain line; no API change
 
@@ -63,4 +63,8 @@ raises no card, so no line.
 
 ## Result
 
-(at the end)
+Built as planned. Root cause: the connect rule ("call it before you write anything … never announce a connect card"),
+the waiting notes ("at most one short line", so none), and no server guarantee. New chat/card-lead.ts (a line per
+TurnRequest kind, an outcome line), turn.ts cardOpens/cardEndWords, CARD_NOT_ALONE_RULE. The server's line stands in
+for the AI until its words come (they replace it with a reset), so a turn that speaks never says it twice. Added on
+the same branch: cards wait inside the call (A1, A2, A4, A5). The connect rule itself is reworded on another branch.
