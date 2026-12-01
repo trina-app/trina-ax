@@ -60,8 +60,9 @@ export default {
     ...base.mac,
     target: [{ target: 'dmg', arch: ['universal'] }, { target: 'zip', arch: ['universal'] }],
     extraFiles: [...base.mac.extraFiles, { from: `native-build/share/${SHARE_APPEX}`, to: `PlugIns/${SHARE_APPEX}` }],
-    // universal already (build.sh), like the two helpers
-    x64ArchFiles: `Contents/{MacOS/{dictation,chrome-host},PlugIns/${SHARE_APPEX}/Contents/MacOS/*}`,
+    // universal already (build.sh), like the helpers in Contents/MacOS (the base config's list, with the terminal's
+    // mycel-term): a universal file that is not named here stops @electron/universal ("same in both x64 and arm64")
+    x64ArchFiles: `Contents/{MacOS/{dictation,chrome-host,mycel-term},PlugIns/${SHARE_APPEX}/Contents/MacOS/*}`,
     // "Developer ID Application: Trina Inc. (YWW96288YY)"; electron-builder adds the certificate type itself
     identity: `Trina Inc. (${TEAM_ID})`,
     type: 'distribution',
