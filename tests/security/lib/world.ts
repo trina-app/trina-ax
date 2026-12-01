@@ -260,10 +260,8 @@ export async function buildWorld(inst: Instance, options: { sharedSubscriptions?
       { say: C.aliceAnswer },
     ),
   })
-  // the message carries an attachment (outside content), so the server asks before `remember` keeps anything (with
-  // auto memory off, as here: docs/decisions/20261122-auto-memory.md; on, it would keep it without a card)
-  const confirm = await sockets.alice.next('turn.request', (f) => f.data.turnId === sent.turnId, 30_000)
-  await alice.ok('POST', `/api/turns/${sent.turnId}/answer`, { kind: 'ask_user', requestId: confirm.data.request.requestId, answer: 'yes' })
+  // `remember` keeps it with no card, also after outside content (an attachment): the step has Undo
+  // (docs/decisions/20261201-undo-not-cards.md B6)
   await sockets.alice.next('message.done', (f) => f.data.messageId === sent.assistantMessage.id, 30_000)
   const artifact = (await alice.ok('GET', `/api/chats/${chatA}/artifacts`)).items[0].versions[0].id
   const memory = (await alice.ok('GET', '/api/memories')).items.find((m: any) => m.text.includes(C.aliceMemory))?.id
