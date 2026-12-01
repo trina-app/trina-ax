@@ -133,6 +133,12 @@ export const BROWSER_BRIDGE_VERSION = 1
  * terminal_run, terminal_stop; docs/decisions/20261130-desktop-terminal-ai.md). The app reports it only where its
  * terminal runs (not in the store builds); the server offers the terminal tools only to such a window. */
 export const TERMINAL_BRIDGE_VERSION = 2
+/** The pane version of a desktop app whose terminal also works in shared, project-shared and side chats and runs
+ * terminal_files (docs/decisions/20261201-terminal-shared-heavy-jobs.md): it shows the shared chat's name on its bar
+ * (BrowserCall.shared) and copies files between the team and the chat's folder on the computer. The server offers the
+ * terminal tools in a shared chat, and terminal_files anywhere, only to such a window; a private chat still needs
+ * TERMINAL_BRIDGE_VERSION. */
+export const TERMINAL_BRIDGE_VERSION_SHARED = 3
 /** DesktopBridge.googleSignIn: the app takes the one-time code of a Google sign-in done in the system browser
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */

@@ -3,7 +3,7 @@
 // proxies) the window long-polls these endpoints instead. Owner: B (server/src/routes/browser.ts).
 import { z } from 'zod'
 import { Uuid7 } from '../ids'
-import { endpoint, empty, stream } from './endpoint'
+import { binary, endpoint, empty, stream } from './endpoint'
 
 /** Tool names as the engine sees them (same set as the Claude desktop app; ported from Saram desktop/pane-tools). */
 export const BrowserToolName = z.enum([
@@ -13,13 +13,16 @@ export const BrowserToolName = z.enum([
 ])
 export type BrowserToolName = z.infer<typeof BrowserToolName>
 /** The desktop terminal's tools (shared/src/terminal-tools.ts): sent on the same browser.call channel, only to a desktop
- * window whose pane version is TERMINAL_BRIDGE_VERSION or more (docs/decisions/20261130-desktop-terminal-ai.md) */
-export const TerminalToolName = z.enum(['terminal_read', 'terminal_run', 'terminal_stop'])
+ * window whose pane version is TERMINAL_BRIDGE_VERSION or more (docs/decisions/20261130-desktop-terminal-ai.md);
+ * terminal_files, and every terminal tool in a shared chat, only TERMINAL_BRIDGE_VERSION_SHARED or more
+ * (docs/decisions/20261201-terminal-shared-heavy-jobs.md) */
+export const TerminalToolName = z.enum(['terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files'])
 export type TerminalToolName = z.infer<typeof TerminalToolName>
 /** What a terminal tool call ended in (the audit log's result): read; ran (the person approved, the line was typed);
  * declined (the person said no); timeout (no answer); guard (refused before the question); interrupted / closed
- * (terminal_stop); refused (the person's tab, or one they typed in); cancelled (the answer was stopped); error. */
-export const TerminalOutcome = z.enum(['read', 'ran', 'declined', 'timeout', 'guard', 'interrupted', 'closed', 'refused', 'cancelled', 'error'])
+ * (terminal_stop); refused (the person's tab, or one they typed in); cancelled (the answer was stopped); copied
+ * (terminal_files: the person approved, and the files went in or out); error. */
+export const TerminalOutcome = z.enum(['read', 'ran', 'declined', 'timeout', 'guard', 'interrupted', 'closed', 'refused', 'cancelled', 'copied', 'error'])
 export type TerminalOutcome = z.infer<typeof TerminalOutcome>
 /** what a browser.call may name: a browser tool, or a terminal tool for the desktop app */
 export const BrowserCallTool = z.union([BrowserToolName, TerminalToolName])
@@ -65,6 +68,11 @@ export const BrowserCall = z.object({
     /** with `here`: the site of the page the person asked about there counts as allowed for the call (exactly that host,
      * not its subdomains); not sent for a profile limited to its own sites. An older extension ignores it */
     pageSite: z.literal(true).optional() }).optional(),
+  /** a terminal tool's call in a shared, project-shared or side chat (docs/decisions/20261201-terminal-shared-heavy-jobs.md):
+   * the chat's title (secrets hidden, at most 120 characters), so the desktop's bar says the run is for that shared
+   * chat. Absent in the person's own private chat. Sent only to an app of TERMINAL_BRIDGE_VERSION_SHARED or more (an
+   * older app ignores it) */
+  shared: z.object({ chat: z.string().max(120) }).optional(),
 })
 export type BrowserCall = z.infer<typeof BrowserCall>
 
@@ -122,9 +130,35 @@ export const BrowserUploadTicket = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export const BROWSER_UPLOAD_MAX_FILES = 20
 export const BROWSER_UPLOAD_MAX_BYTES = 100_000_000
 
+/**
+ * terminal_files (shared/src/terminal-tools.ts TerminalFilesInput; docs/decisions/20261201-terminal-shared-heavy-jobs.md).
+ * The server sends browser.call { tool: 'terminal_files', args } with exactly one of:
+ *   - `in`: team files for the chat's folder on the computer, each as a single-use download ticket of file_upload
+ *     ({ name, ticket, size, sha256 }; GET BROWSER_UPLOAD_PATH/:ticket through the team page's session, as file_upload);
+ *     the app asks on its bar, writes each with `wx` (never overwrites: a taken name gets " (2)").
+ *   - `out`: files of the chat's folder on the computer for the team, each with a single-use upload ticket
+ *     ({ path, ticket }; path relative to the chat's folder); the app asks on its bar, reads the file and sends its bytes
+ *     once with PUT TERMINAL_FILES_PATH/:ticket (application/octet-stream) through the team page's session. The server
+ *     keeps the bytes for the call, and saves them where the chat saves files once the call's result comes; the tool's
+ *     result names the saved paths.
+ * Its result is a normal BrowserResult with terminal.outcome 'copied' (or declined, timeout, guard, error).
+ */
+export const TERMINAL_FILES_PATH = '/api/terminal/files'
+/** at most this many bytes in one terminal_files `out` file, and this many waiting on the whole server */
+export const TERMINAL_FILES_OUT_MAX_BYTES = 100_000_000
+export const TERMINAL_FILES_OUT_PENDING_BYTES = 300_000_000
+/** at most this many files in one terminal_files call (in or out) */
+export const TERMINAL_FILES_MAX = 20
+/** what PUT TERMINAL_FILES_PATH/:ticket answers: the bytes the server kept for the call */
+export const TerminalFileReceived = z.object({ size: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+export type TerminalFileReceived = z.infer<typeof TerminalFileReceived>
+
 export const BROWSER = {
   pollCalls: endpoint({ method: 'GET', path: '/api/browser/calls', auth: 'user', owner: 'B', query: PollQuery, response: z.object({ calls: z.array(BrowserCall) }), summary: 'Long-poll fallback: pending browser.call for this window (waits up to waitMs).' }),
   /** the bytes behind a file_upload ticket (single use, the person's own, until the call's deadline); any failure is 404 */
   browserUpload: endpoint({ method: 'GET', path: `${BROWSER_UPLOAD_PATH}/:ticket`, auth: 'user', owner: 'B', response: stream(false), summary: 'One file of a file_upload call for the desktop app (application/octet-stream, single use).' }),
+  /** one file of a terminal_files `out` call from the desktop app (single use, the person's own, until the call's
+   * deadline, at most TERMINAL_FILES_OUT_MAX_BYTES); any ticket failure is 404, a body over the cap 413 */
+  terminalFileOut: endpoint({ method: 'PUT', path: `${TERMINAL_FILES_PATH}/:ticket`, auth: 'user', owner: 'B', body: binary(TERMINAL_FILES_OUT_MAX_BYTES), response: TerminalFileReceived, summary: 'One file of a terminal_files out call from the desktop app (application/octet-stream, single use); the server saves it where the chat saves files when the call ends.' }),
   postResult: endpoint({ method: 'POST', path: '/api/browser/results', auth: 'user', owner: 'B', body: BrowserResult, response: empty, status: 204, summary: 'Long-poll fallback: browser.result.' }),
 } as const
