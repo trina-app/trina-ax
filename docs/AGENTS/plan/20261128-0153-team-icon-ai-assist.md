@@ -168,3 +168,11 @@ Changes, general (nothing keyed to a site):
 - The 9 logo-task failures a reviewer saw on this Mac: a worktree without `native/bin` (the fake engine's turns need
   the native helpers; `b-onboarding-file-rank` fails the same way there). After `bash native/build.sh` all pass under
   Bun 1.3.12 and 1.4.4; CI builds the native helpers before the unit shards.
+
+## Follow-up: the CI step in the merge queue (2026-12-01)
+
+Run 46590072350 (queue, shard 1): the browser and ffmpeg installed, but the SVG cases found "no headless browser". The
+named browser was refused by `trustedBrowser`, correctly: the runner image's `/opt` is 0777 without the sticky bit, and
+the server never runs a browser below a folder anyone may write. The step now installs to `/srv/trina-ci` (root's,
+0755 up to `/`), and the required cases print why a named browser is not taken (its real path, each folder's mode and
+owner). Shard 2's failure in that run was a Bun 1.3.12 segfault in the security suite, not this PR.
