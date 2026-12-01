@@ -8,7 +8,7 @@
 트리나, Claude Code, Codex, 크롬 옆 패널 어디서든 시키면 돼요.<br>
 AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보던 탭도 그대로예요.
 
-[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (Google 심사가 끝나면 열려요) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
+[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.9.3, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
 
 </div>
 
@@ -73,7 +73,7 @@ AI에게 브라우저를 맡기는 방법 네 가지를 나란히 놓았어요. 
 | **이런 분께** | 어떤 AI 앱이든 내 크롬 프로필에서 일하게 하고, 허용은 팀이 같이 관리하고 싶은 팀 | 자체 AI가 들어 있는 브라우저 하나로 끝내고 싶은 분 | 코딩 AI로 별도 브라우저를 무료로 움직이고 싶은 개발자 | Claude 요금제를 쓰고, 내 크롬에서 Claude를 쓰고 싶은 분 |
 | ***어디서 도나요*** | | | | |
 | 로그인해 둔 내 크롬 그대로 | ✓ 크롬, 엣지, 브레이브 | – 자체 브라우저 앱 [A1] | – 자체 브라우저 앱, 크롬 설정을 가져와요 [E1] | ✓ [C2] |
-| 설치 | Chrome 웹 스토어 (심사 중) | 다운로드, 맥·Windows [A1] | 다운로드, 맥·Windows [E2] | Chrome 웹 스토어 [C3] |
+| 설치 | Chrome 웹 스토어 | 다운로드, 맥·Windows [A1] | 다운로드, 맥·Windows [E2] | Chrome 웹 스토어 [C3] |
 | AI가 서버에서 돌아도 되나요 | ✓ [T1] | 일부: Linux 컴퓨터가 내 맥의 Aside를 움직여요 [A7] | ? | ? |
 | ***내 옆에서 일할 때*** | | | | |
 | 프로필 여러 개, 한 작업 안에서 단계마다 고르기 | ✓ [T1] | 일부: 세션마다 프로필 하나 [A5] | 일부: 공간을 만들 때 프로필을 정해요 [E1] | ? [C2] |
@@ -101,7 +101,7 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 - **Aside:** 이 벤치마크에서 가장 높은 숫자를 밝혔어요. 자체 AI, 메모리, 비밀번호 보관함까지 갖춘 브라우저이고 Windows 앱도 있어요. 이미 내고 있는 ChatGPT·Claude 요금제로 쓸 수 있고, 팀 서버가 필요 없어요.
 - **ego lite:** 무료이고 팀 서버가 필요 없어요. 어떤 코딩 AI로든 분리된 공간에서 여러 일을 동시에 돌려요.
 - **Claude in Chrome:** Anthropic이 직접 만들었고 이미 Chrome 웹 스토어에 있어요. Claude 요금제만 있으면 따로 설정할 게 없고, Claude Code에 들어 있어요(`claude --chrome`). 예약 작업과 작업 녹화도 돼요.
-- **Trina AX in Chrome은 트리나 AX 팀이 있어야 해요.** 스토어 등록은 아직 심사 중이고, 일하는 동안 크롬의 "디버깅" 막대가 보이고, 앱에서 프로필을 연결하는 건 지금은 맥만 돼요.
+- **Trina AX in Chrome은 트리나 AX 팀이 있어야 해요.** 일하는 동안 크롬의 "디버깅" 막대가 보이고, 앱에서 프로필을 연결하는 건 지금은 맥만 돼요.
 
 <sub>출처, 2026-11-30에 읽음.
 [A1] [aside.com](https://aside.com) ·
@@ -154,8 +154,8 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 
 ## 설치
 
-1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (Google 심사가 끝나면 열려요). 엣지와 브레이브에도 깔려요.
-2. **그 전에는 직접 설치:** 빌드하고([DEVELOPING.md](DEVELOPING.md#build)), `chrome://extensions`를 열어 **개발자 모드**를 켠 다음 **압축해제된 확장 프로그램을 로드합니다**에서 `chrome-extension/dist`를 고르면 돼요.
+1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.9.3, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
+2. **개발자라면 직접 설치:** 빌드하고([DEVELOPING.md](DEVELOPING.md#build)), `chrome://extensions`를 열어 **개발자 모드**를 켠 다음 **압축해제된 확장 프로그램을 로드합니다**에서 `chrome-extension/dist`를 고르면 돼요.
 
 트리나 AX 팀이 있어야 해요. 호스팅이든 우리 서버든 괜찮아요. 확장 프로그램은 무료예요.
 
