@@ -32,6 +32,13 @@ In:
 - The connect-time check: judged by a real call; "wrong address" only when it really is (helper branch).
 - Card outcomes reach the AI truthfully, also after its turn ended (helper branch).
 
+- Batch 2 of the Claude-parity audit (2026-12-01): no card ends a turn (every card waits inside its call and the
+  model goes on with the real outcome, ask_user too; a timeout says what is pending; cards queue instead of "busy"),
+  and reversible actions run with Undo instead of a card (trash, stop sharing, own and project skills, memory, big
+  downloads and many files, moves, schedules that send nothing), the room-read taint card and the regex place-matching
+  go, widening and pick cards only where other people are involved (helper branches fix/card-outcome-and-lead,
+  fix/no-taint-cards, fix/undo-not-cards). Measured with the audit's 25 held-out tasks before and after.
+
 Out: the AI pressing Allow on a sign-in (OAuth) consent page in its own browser: the sign-in returns to the team's own
 address, which every AI browser blocks by design (decision 20261128-trina-in-chrome); left for its own decision.
 
