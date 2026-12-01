@@ -244,9 +244,11 @@ A person says in a chat "connect Higgsfield" (or Notion, Linear, GitHub, any MCP
 Drive). The AI looks up the service's official address itself, fills in the connection with the `connect_service`
 tool, and the chat shows a card. The person does one thing on the card: paste the key, sign in, or press Connect. They
 never have to open Settings. A key whose check could not tell closes the card as saved and the AI confirms it with a
-real read call (see "Not checked yet" below). The AI calls the tool before it writes anything about connecting and never announces a
-connect card: the card shows itself when there is one, and only the result says what happened (a refusal says "No card
-was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the tool and the card's endpoint),
+real read call (see "Not checked yet" below). With a browser in the chat (the desktop app's, a Chrome profile, an app on
+the computer that drives a browser) the AI does it all itself, with no card: it opens the service's key page, signs in,
+makes a new key, keeps it with `capture_key` and passes the handle as `capturedKey` (see "The AI makes the key" below).
+A card always comes with one plain sentence of the AI before it, and the AI says only what the result says
+(docs/decisions/20261201-ai-moves-web-key.md). Code: `server/src/chat/connect-service.ts` (the tool and the card's endpoint),
 `POST /api/turns/:id/connect` (`server/src/routes/chats.ts`), the card in the web app. Contract: `ConnectServiceInput`
 (`shared/src/tools.ts`), `ConnectServiceRequest` (`shared/src/api/ws.ts`), `TurnConnectBody` / `TurnConnectResult`
 (`shared/src/api/chats.ts`).
@@ -265,6 +267,13 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
   A service the person already uses is not connected twice: a working one gets no card, their own that needs a
   sign-in or key gets a card for that same connection (`reconnect`). A team connection is never named to someone who
   may not use it. docs/DECISIONS.md "The chat's connect card trusts the app's list".
+- **The AI makes the key.** `capture_key` (`server/src/chat/captured-keys.ts`) reads the tab itself (or the newest page an
+  app on the computer returned) and keeps the key it shows in a handle: in the server's memory only, for one answer of
+  one person, 10 minutes at most, gone once it connected. The AI hears its length and site. `connect_service` with
+  `capturedKey` saves the connection through the card's own path (`connectSecret`), with no card, when the address is
+  on the key's own site (same registrable domain) or a listed service's official address; anywhere else the card shows,
+  its first line saying why (`connect.lead`), and the person pastes. A key the service does not take: nothing new is
+  kept and the AI says the service's reason. docs/decisions/20261201-ai-moves-web-key.md.
 - **The key never reaches the AI.** It is not in the tool's input or result, the steps, the audit lines
   (`tool_events`), the engine's session file, the logs, the realtime events, the admin audit or any error text. The
   card seals it in the browser for the purpose `'integration.secret'` (the same sealing as AI connections) and sends it
