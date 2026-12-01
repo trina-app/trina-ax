@@ -320,7 +320,7 @@ function withheldOut(db: Database, r: MessageRow, viewer: MemberRow, people: Map
 function shownOut(db: Database, rows: readonly MessageRow[], viewer: MemberRow, links: LinkPrep | null): RoomMessage[] {
   const ids = rows.map((r) => r.id)
   const files = new Map<string, RoomFile[]>()
-  const fileRows = db.query(`SELECT * FROM room_files WHERE message_id IN (${ids.map(() => '?').join(',')}) ORDER BY created_at, id`).all(...ids) as FileRow[]
+  const fileRows = db.query(`SELECT * FROM room_files WHERE message_id IN (${ids.map(() => '?').join(',')}) ORDER BY position, created_at, id`).all(...ids) as FileRow[]
   // a project room's file (kept in the team folder) as this viewer may see it now
   const shown = filesOutFor(db, fileRows, viewer.user_id)
   fileRows.forEach((f, i) => {

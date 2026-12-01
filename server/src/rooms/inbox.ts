@@ -195,7 +195,7 @@ export function roomRowOut(db: Database, row: RoomRow): NonNullable<InboxNotific
   // (a file kept in the team folder, room_file_refs, is shown to each person by their own access to its path
   // (rooms/store.ts filesOutFor): never named here)
   const fileRows = !seen && line ? [] : db.query(`SELECT f.name, EXISTS(SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = f.id) AS ref FROM room_files f
-    WHERE f.message_id = ? ORDER BY f.rowid`).all(newest.id) as { name: string; ref: number }[]
+    WHERE f.message_id = ? ORDER BY f.position, f.rowid`).all(newest.id) as { name: string; ref: number }[]
   const files = fileRows.length
   const plain = fileRows.find((r) => !r.ref)
   const fileName = seen && plain ? plainLabel(plain.name, NAME_MAX) : ''

@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import crypto from 'node:crypto'
 import { API, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type BrowserCall, type ChromeServerFrame } from '@mycel/shared/api'
+import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { BrowserUploads } from '../../server/src/realtime/browser-uploads'
 import { CHROME_WINDOW_PREFIX } from '../../server/src/realtime/call-relay'
@@ -433,6 +434,15 @@ describe('app-led linking (server side)', () => {
     expect(page.headers.get('access-control-allow-origin')).toBeNull()
     const other = await h.req(null, API.chromeLinks.path, { method: 'OPTIONS', headers: { origin: EXT, 'access-control-request-method': 'GET' } })
     expect(other.headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  test('the popup asks whether the page in front is a team: /api/health answers our extension ids cross-origin, nobody else', async () => {
+    const ours = `chrome-extension://${CHROME_EXTENSION_IDS.chromeStore}`
+    const r = await h.req(null, API.health.path, { headers: { origin: ours } })
+    expect(r.status).toBe(200)
+    expect(r.headers.get('access-control-allow-origin')).toBe(ours)
+    expect(r.headers.get('access-control-allow-credentials')).toBeNull()
+    for (const o of [EXT, 'https://evil.example']) expect((await h.req(null, API.health.path, { headers: { origin: o } })).headers.get('access-control-allow-origin')).toBeNull()
   })
 
   test('rename from the popup (label frame) and from Settings (pushed to the extension)', async () => {
