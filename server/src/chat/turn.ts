@@ -3725,14 +3725,15 @@ export class TurnExec {
 
   /**
    * Does the room card apply in this turn? A room's messages came into the chat (chat/read-rooms.ts: chats.rooms_seen, a
-   * ✦ side chat, another person's message quoted on the branch) AND the chat is not the person's own: a chat other
-   * people share (their words and the room's reach them) or a restricted run (a draft, a judge). In the person's own
+   * ✦ side chat, another person's message quoted on the branch) AND the turn is not the person's own chat with them
+   * there: a chat other people share (their words and the room's reach them), a restricted run (a draft, a judge) or a
+   * scheduled run (nobody watches it; its task's card covers what it may do, chat/schedule-cover.ts). In the person's own
    * chat a change after a room read runs like any other change, as in Claude Code (docs/decisions/
    * 20261201-no-taint-cards.md): Undo, versions and the trash are there, and what reaches other people keeps its own
    * card (posting and sending as the person, a save of private content where more people see it).
    */
   roomCardOn(): boolean {
-    return (!!this.shared || this.restricted) && readRooms(this)
+    return (!!this.shared || this.restricted || this.spec.clientKind === 'schedule') && readRooms(this)
   }
 
   /**
@@ -5535,8 +5536,10 @@ export class TurnExec {
     const w = widening(this.rt.db, this.spec.chatId, segs, extra)
     if (!w) return null
     // only private content asks (docs/decisions/20261201-no-taint-cards.md): the person's own things and the team's
-    // places they can open themselves are theirs to save anywhere they may write, as in Claude Code
-    const narrower = this.withoutTeamRoomsAdminsSee(rules, w.narrower.filter((s) => this.privateSource(s, me)), segs)
+    // places they can open themselves are theirs to save anywhere they may write, as in Claude Code. A scheduled run
+    // keeps the check its task's card set (chat/schedule-cover.ts: the save folder and the places it may take from)
+    const own = this.spec.clientKind === 'schedule' ? w.narrower : w.narrower.filter((s) => this.privateSource(s, me))
+    const narrower = this.withoutTeamRoomsAdminsSee(rules, own, segs)
     if (!narrower.length) return null
     const dir = segs.slice(0, -1).join('/')
     const allowed = this.widenAllowed.get(dir)

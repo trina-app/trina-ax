@@ -806,15 +806,14 @@ describe('second review round', () => {
     } finally { h.ctx.services.turnToolProviders = savedProviders; fs.rmSync(abs(), { force: true }) }
   })
 
-  test('a scheduled run in a chat that read rooms: the room\'s words go to no wider team folder (nobody is there to say yes); my own files go', async () => {
+  test('a scheduled run in a chat that read rooms changes no team file (nobody is there to say yes); a new file of my own goes', async () => {
     fs.writeFileSync(abs(), 'original\n')
     const roomId = await teamRoom(['alice', 'erin'])
     const chat = await newChat('alice')
     await turn('alice', chat, fake({ tool: 'room_read', args: { room: roomId } }, { say: 'read' }))
     const row = h.rt().store.chatRow(chat)!
-    // "매일 저녁 방 대화 요약해서 내 폴더에 저장": my own folder needs no card, so the run saves it; Company-wide is wider
-    // than the room, so the wider-audience card would ask and nobody is there (no room card: docs/decisions/
-    // 20261201-no-taint-cards.md)
+    // "매일 저녁 방 대화 요약해서 내 폴더에 저장": a new file in my own folder needs no card (docs/DECISIONS.md "대화방을 읽은
+    // 뒤 카드 줄이기"), so the run saves it
     const own = `users/alice/room-digest-${uuidv7().slice(-6)}.md`
     const started = h.rt().createTurn({ chat: row, userId: 'alice', locale: 'en', windowId: null, clientKind: 'schedule', engine: row.engine as 'claude-code', model: null,
       user: { parentId: row.active_leaf_id, content: fake({ tool: 'read', args: { file_path: target } }, { tool: 'write', args: { file_path: target, content: 'scheduled change' }, sayResult: true }, { tool: 'write', args: { file_path: own, content: 'digest\n' } }, { say: 'done' }), attachments: [], clientMessageId: cm() } })
@@ -826,18 +825,23 @@ describe('second review round', () => {
     // bug 1 (docs/DECISIONS.md "Refusals say why, who and what next"): the text says nobody was asked, never that the
     // user refused, and what the user can do instead
     const said = done.data.message.content as string
-    expect(said).toContain(`Nothing was saved to '${target}'. Why: nobody could be asked: this is a scheduled run with nobody watching`)
+    expect(said).toContain('Not done (write): nothing was changed. Why: nobody could be asked: this is a scheduled run with nobody watching')
     expect(said).toContain('The user did not refuse anything')
     expect(said).not.toContain('did not allow')
-    expect(said).toContain("Next step: save it in the user's personal folder (users/alice) instead and say so")
+    expect(said).toContain("Next step: a scheduled run that read a room changes nothing but new files in the user's own folder (nobody is there to answer the card): save it as a new file in users/alice instead and say so, or the user can do it in a chat")
     fs.rmSync(abs(), { force: true })
     fs.rmSync(path.join(h.team, own), { force: true })
-    // a file of mine that was there before: it goes too (no room card)
+    // the room card alone (my own folder needs no wider-audience card) for a file of mine that was there before: the
+    // same reason (a new one would need no card at all)
     fs.writeFileSync(path.join(h.team, 'users/alice/run-note.md'), 'mine\n')
     const again = h.rt().createTurn({ chat: h.rt().store.chatRow(chat)!, userId: 'alice', locale: 'en', windowId: null, clientKind: 'schedule', engine: row.engine as 'claude-code', model: null,
       user: { parentId: h.rt().store.chatRow(chat)!.active_leaf_id, content: fake({ tool: 'read', args: { file_path: 'users/alice/run-note.md' } }, { tool: 'write', args: { file_path: 'users/alice/run-note.md', content: 'x' }, sayResult: true }, { say: 'done' }), attachments: [], clientMessageId: cm() } })
-    await ws.alice!.next('message.done', (f) => f.data.message.turnId === again.turnId, 30_000)
-    expect(fs.readFileSync(path.join(h.team, 'users/alice/run-note.md'), 'utf8')).toBe('x')
+    const ownSaid = (await ws.alice!.next('message.done', (f) => f.data.message.turnId === again.turnId, 30_000)).data.message.content as string
+    expect(fs.readFileSync(path.join(h.team, 'users/alice/run-note.md'), 'utf8')).toBe('mine\n')
+    expect(ownSaid).toContain('Not done (write): nothing was changed. Why: nobody could be asked: this is a scheduled run')
+    expect(ownSaid).toContain("This chat holds messages from the user's team chat rooms")
+    expect(ownSaid).not.toContain('did not allow')
+    expect(events(again.turnId).find((e) => e.tool === 'write')!.summary).toBe('write -> nobody to ask (scheduled run) (after a room read)')
     fs.rmSync(path.join(h.team, 'users/alice/run-note.md'), { force: true })
     // a task whose card allowed a save folder but not this room (docs/DECISIONS.md "Scheduled tasks: saving and sending
     // allowed on the card"): a new file there is refused with that reason; a file outside it keeps the reason above
@@ -849,7 +853,7 @@ describe('second review round', () => {
     expect(fs.existsSync(path.join(h.team, 'shared/rooms-scope/digest.md'))).toBe(false)
     expect(scoped).toContain("Not saved: 'shared/rooms-scope/digest.md'. Why: not available in this scheduled run: this run read the room")
     expect(scoped).toContain("which the task's card does not list")
-    expect(scoped).toContain(`Nothing was saved to '${target}'. Why: nobody could be asked: this is a scheduled run`)
+    expect(scoped).toContain('Not done (write): nothing was changed. Why: nobody could be asked: this is a scheduled run')
     expect(scoped).not.toContain('did not allow')
     h.ctx.db.query('DELETE FROM schedules WHERE id = ?').run(s.id)
     fs.rmSync(path.join(h.team, 'shared/rooms-scope'), { recursive: true, force: true })
@@ -858,15 +862,13 @@ describe('second review round', () => {
   // bug 1 at the other cards a run reaches: the wider-audience card and the skill-write card
   test('a scheduled run that would save where more people see it, or into skills/: nobody was asked, and the text says so', async () => {
     if (!ws.carol) { ws.carol = await h.ws('carol'); await ws.carol.next('hello') }
-    // private content: a 1:1 chat with erin (carol's own files would be hers to put anywhere: docs/decisions/
-    // 20261201-no-taint-cards.md)
-    const dm = (await h.api('carol').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
-    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'only for carol', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    fs.mkdirSync(path.join(h.team, 'users/carol'), { recursive: true })
+    fs.writeFileSync(path.join(h.team, 'users/carol/private-notes.md'), 'only carol\n')
     const chat = await newChat('carol')
     const row = h.rt().store.chatRow(chat)!
     const started = h.rt().createTurn({ chat: row, userId: 'carol', locale: 'ko', windowId: null, clientKind: 'schedule', engine: row.engine as 'claude-code', model: null,
       user: { parentId: row.active_leaf_id, content: fake(
-        { tool: 'room_read', args: { room: dm } },
+        { tool: 'read', args: { file_path: 'users/carol/private-notes.md' } },
         { tool: 'write', args: { file_path: 'shared/weekly-from-run.md', content: 'summary' }, sayResult: true },
         { tool: 'write', args: { file_path: 'skills/from-run.md', content: '# rule\n' }, sayResult: true },
         { say: 'done' }), attachments: [], clientMessageId: cm() } })
@@ -883,6 +885,7 @@ describe('second review round', () => {
     expect(said).not.toContain('did not allow')
     const skillLine = events(started.turnId).filter((e) => e.tool === 'write').map((e) => e.summary)
     expect(skillLine).toContain('write -> nobody to ask (scheduled run) (team skills)')
+    fs.rmSync(path.join(h.team, 'users/carol/private-notes.md'), { force: true })
   })
 })
 
@@ -962,12 +965,13 @@ describe('connected services after a room read in my own chat (no room card: doc
       expect(line.summary).toContain('refused (write policy deny)')
     } finally { await h.api('alice').call(API.updateIntegration, { params: { id: made[0]! }, body: { writePolicy: 'ask' } }) }
     expect(created()).not.toContain('denied')
-    // a scheduled run: no card anyone would have to answer; a team connection's write is still not the run's to make
+    // a scheduled run: unchanged (nobody answers the room card, so neither the read nor the write is done)
+    const before = svc.calls.length
     const row = h.rt().store.chatRow(chat)!
     const started = h.rt().createTurn({ chat: row, userId: 'alice', locale: 'en', windowId: null, clientKind: 'schedule', engine: row.engine as 'claude-code', model: null,
       user: { parentId: row.active_leaf_id, content: fake({ tool: 'my_tasks__search_tasks', args: { q: 'plan' } }, { tool: 'team_board__create_task', args: { title: 'scheduled' } }, { say: 'done' }), attachments: [], clientMessageId: cm() } })
     await ws.alice!.next('message.done', (f) => f.data.message.turnId === started.turnId, 30_000)
+    expect(svc.calls.length).toBe(before)
     expect(cards(started.turnId)).toHaveLength(0)
-    expect(created()).not.toContain('scheduled')
   })
 })

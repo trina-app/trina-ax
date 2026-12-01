@@ -14,14 +14,16 @@
   longer changes what the AI may do in the person's own chat. Every later change runs as it would without the read:
   writes, edits, moves, commands (with the network the dev environment allows), connections, `connect_service`,
   `copy_files`, `move_skill`. Undo, file versions and the trash are there. The room card (`TurnExec.confirmRoomChange`)
-  stays where the person's own chat is not the only place the result goes: a chat other people share, and a restricted
-  run (a draft, a judge) — `TurnExec.roomCardOn`. The shared-chat place card (B8) is unchanged.
+  stays where the turn is not the person's own chat with them there (`TurnExec.roomCardOn`): a chat other people share,
+  a restricted run (a draft, a judge), and a scheduled run (nobody watches it; what its task's card allowed still goes,
+  chat/schedule-cover.ts; scheduled tasks are row B9, other work). The shared-chat place card (B8) is unchanged.
 - **Rule 2, the wider-audience card asks only for private content.** `widenNeed` leaves out the person's own folder,
   browser and connections, this chat's own files in a chat only they are in, and every team place (folder, team root,
   team connection, team Drive) they can open themselves. A room's or a Slack conversation's messages, another
   person's files (a share of them too), another chat's files or words, and a team place they cannot open themselves
   still ask when the target's people cannot open them. So the card is about other people's private content reaching
-  people who cannot open its place, never about the person's own choice of where to put their work.
+  people who cannot open its place, never about the person's own choice of where to put their work. A scheduled run
+  keeps the check as its task's card set it (the save folder and the places it may take from).
 - **Rule 3, no phrase matching for the save card.** The wider-audience card no longer looks for "save it to X" in the
   person's message (chat/explicit-place.ts). With Rule 2 it only asks for content an explicit ask never skipped anyway
   (another person's words make the phrase check fail). The move card (tools/file-moves.ts) still uses it until that

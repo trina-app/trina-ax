@@ -314,13 +314,14 @@ describe('M3: a scheduled run that saves into a shared folder (R)', () => {
     await socks.alice!.next('message.done', (f) => f.data.message.turnId === started.turnId, 30_000)
     return { asked: socks.alice!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === started.turnId) }
   }
-  test('the owner\'s own files: saved there with no card, with or without "Always allow" for wider saves', async () => {
+  // (a scheduled run keeps the check its task's card set, own files too: docs/decisions/20261201-no-taint-cards.md)
+  test('without "Always allow" for wider saves: nothing saved there, nobody asked; with it: saved, no card', async () => {
     const work = folder('sched'), priv = `users/alice/private-sched-${n}/p.md`
     wr(priv, 'private\n')
     shareDir(work, ['bob'])
     const off = await scheduled(fake(read(priv), write(`${work}/daily.md`), { say: 'done' }))
     expect(off.asked).toBe(false)
-    expect(exists(`${work}/daily.md`)).toBe(true)
+    expect(exists(`${work}/daily.md`)).toBe(false)
     keepAlways(db(), 'alice', 'save_wider', null)
     try {
       const on = await scheduled(fake(read(priv), write(`${work}/daily2.md`), { say: 'done' }))

@@ -144,11 +144,11 @@ describe('a new team skill after reading something fewer people can see', () => 
 
   test('a scheduled run with "Always allow" for skill saves on: the wider-audience check still stops it (nobody saw a card)', async () => {
     keepAlways(h.ctx.db, 'carol', 'skill_save', null)
-    // (a scheduled run reads no file shared with the person: its private content is a 1:1 chat with erin)
-    const dm = (await h.api('carol').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
-    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'Visit form: date, shop', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    // (a scheduled run keeps the wider-audience check its task's card set, the person's own files too: docs/decisions/
+    // 20261201-no-taint-cards.md)
+    put('users/carol/visit-notes.md', 'Visit form: date, shop, what was delivered.\n')
     try {
-      const prompt = fake({ tool: 'room_read', args: { room: dm } }, { tool: 'write', args: { file_path: 'skills/visit-report-7/SKILL.md', content: skill('visit-report-7') }, sayResult: true })
+      const prompt = fake({ tool: 'read', args: { file_path: 'users/carol/visit-notes.md' } }, { tool: 'write', args: { file_path: 'skills/visit-report-7/SKILL.md', content: skill('visit-report-7') }, sayResult: true })
       const s = h.rt().schedules.create('carol', { title: 'Visit skill', prompt, repeat: 'daily', time: '09:00' }, undefined,
         { allowedUrls: [], writeConnections: [], save: null, sources: [], personalSends: [] })
       const { chatId } = h.rt().schedules.runNow('carol', s.id)

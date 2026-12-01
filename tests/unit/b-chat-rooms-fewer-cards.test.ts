@@ -446,6 +446,25 @@ describe('outside names, round 2 (review of #290)', () => {
 
 
 // TC-1295: in the Everyone room's side chat, the AI once said the chat is open next to the room "for everyone"
+describe('a scheduled run keeps the room card (nobody watches it: docs/decisions/20261201-no-taint-cards.md)', () => {
+  test('a scheduled run never gets a team folder\'s cover, but saves a new file in my own folder', async () => {
+    const roomId = await teamRoom()
+    const dir = folder()
+    createGrant(h.ctx.db, h.ctx.files.fx, h.ctx.files.rules(), { userId: 'alice', roomId, folder: dir, turnId: null, since: new Date().toISOString() })
+    const chat = await sideChat('alice', roomId)
+    await run('alice', chat, fake(roomRead(roomId), { say: 'read' }))
+    const own = `users/alice/scheduled-${uuidv7().slice(-6)}.md`
+    const row = h.rt().store.chatRow(chat)!
+    const started = h.rt().createTurn({ chat: row, userId: 'alice', locale: 'en', windowId: null, clientKind: 'schedule', engine: row.engine as 'claude-code', model: null,
+      user: { parentId: row.active_leaf_id, content: fake(write(`${dir}/scheduled.md`), write(own, 'daily summary\n'), { say: 'done' }), attachments: [], clientMessageId: cm() } })
+    await ws.alice!.next('message.done', (f) => f.data.message.turnId === started.turnId, 30_000)
+    expect(exists(`${dir}/scheduled.md`)).toBe(false)
+    expect(read(own)).toBe('daily summary\n')
+    expect(ws.alice!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === started.turnId)).toBe(false)
+    fs.rmSync(at(own), { force: true })
+  })
+})
+
 describe('the side chat is private to the asker (TC-1295)', () => {
   test('in a side chat of the room everyone is in, the instructions the AI gets say only the asker sees it', async () => {
     const everyone = (h.ctx.db.query("SELECT id FROM rooms WHERE kind = 'all'").get() as { id: string }).id
