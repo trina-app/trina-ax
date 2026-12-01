@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 06:59
 - Branch: `feat/extension-panel-redesign`
-- Status: in progress
+- Status: done
 - Where: `chrome-extension/` (panel, popup look). Why: the extension is its own surface (docs/REPOSITORY-RULES.md)
 - Version impact: extension minor (a file attach and a labelled AI picker are new features of the panel); app none
 
@@ -55,4 +55,12 @@ conflicts in shipped.json, solved at merge by bumping again.
 `bun run typecheck`, chrome-ext unit tests, the new e2e look test, the panel e2e, `bun run check:prepush`.
 
 ## Result
+
+Built as planned. Reference: Aside's composer (one box, quiet pill controls under the words, a menu with a line per
+choice). After review: a menu closes on click (not mousedown, which ate the click), focus returns to the control that
+was redrawn, Escape returns to the opener, the menus are plain button groups (no menu role without arrow keys), switching
+to a local engine drops attachments it cannot take, a file over 50 MB is named and not sent, a remembered AI that can
+no longer run falls back to the team AI, a starter leaves the person's draft alone, the not-ready screen disables the
+box. Extension 0.10.0. The real-server panel e2e (tests/e2e/chrome-panel.test.ts) fails the same way on origin/dev on
+this Mac (the AI's clicks never reach the page): not this change.
 
