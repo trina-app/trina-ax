@@ -554,7 +554,7 @@ const ONCE_WORDS = new RegExp(['\uB0B4\uC77C', '\uBAA8\uB808', '\u660E\u65E5', '
 const TIME_CUE = new RegExp(['\\d', '\uC544\uCE68', '\uC800\uB141', '\uC624\uC804', '\uC624\uD6C4', '\uC810\uC2EC', '\u671D', '\u591C', '\u65E9\u4E0A', '\u665A\u4E0A', '\\b(morning|evening|noon|night|pagi|sore|malam|tarde|noche)\\b'].join('|'), 'iu')
 
 export function askedInOwnWords(ctx: AppContext, turnId: string | null | undefined, userId: string, person: TurnPerson, task: { prompt: string; title: string }, o: { sends: boolean; urls: readonly string[]; longQuery: number; sharedChat: ChatRow | null }): boolean {
-  if (!turnId || person.unattended || !person.allSitesHere?.() || person.roomsSeen) return false
+  if (!turnId || person.unattended || !person.allSitesHere?.()) return false
   // never for a task that says to send. In a shared chat its runs post their result there, to the people who are in it
   // already and asked with the person (the owner, 2026-11-23: only a send to others outside asks); its runs still send,
   // post and share nothing anywhere else (quiet), and a guest among the people keeps the card (below)

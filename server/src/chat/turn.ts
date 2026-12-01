@@ -23,9 +23,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
 import { recordSent, webEcho } from '../tools/connection-urls'
-import { carriesAddress, normUrl, rememberUrls } from '../tools/url-gate'
-import { webAllowAll } from '../tools/web-allow-all'
-import { ownFolderUndoable } from '../devenv/track'
+import { normUrl, rememberUrls } from '../tools/url-gate'
 import { GUEST_ANSWER_STEP_LIMIT, UNATTENDED_ANSWER_STEP_LIMIT } from '@mycel/shared/api'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
 import type { ApiErrorBody, Attachment, ConfirmDetail as ConfirmDetailT, Effort, EngineId, FileChange, FileChangeSummary, Locale, MessageStatus, OpenTurnRequest, Step, TurnRequest, TurnStopReason } from '@mycel/shared/api'
@@ -61,8 +59,7 @@ import { CONTEXT_RECOVER_MAX, contextRecoverBlock } from './context-recover'
 import { apiTimeContext, buildSubagentPrompt, buildTurnContext, forkNote, sinceOwnBlock, buildTurnPrompt, continuationBlock, contextTokensFor, stoppedAnswerBlock, historyTrimmed, instructionFiles, neutralizeTags, promptBudget, skillBlock, skillHintsBlock, type PromptInput } from './prompt'
 import { sessionPicturesKept, setApiVisionTurn, textTokens, turnImageCaps } from '../files/vision'
 import { sideRoomOf } from './side-room'
-import { activeProjectOf } from '../rooms/project-link'
-import { BROWSER_BRIDGE_VERSION, isProjectPlainName, STEP_TEXT } from '@mycel/shared'
+import { BROWSER_BRIDGE_VERSION, STEP_TEXT } from '@mycel/shared'
 import { saveAudienceNote } from './save-audience'
 import { roomCopiesOf, roomCopyNote } from './room-copies'
 import { quotesAppOnBranch, readRooms, ROOM_NAMES_ONLY, withoutQuoteLines } from './read-rooms'
@@ -108,7 +105,7 @@ import { globFolderPrefix, noSearchPath, PROJECT_SEARCH_NOTE, SKIP_OWN, wholeTea
 import type { SharedConnections, ToolCard } from '../services'
 import { ConnectOutcome, type ConnectCard } from './connect-service'
 import { commandMode, devEnvFlag, devEnvUi } from '../devenv/setting'
-import { chatRunsLive, devEnvDownReason } from '../devenv/srt/runner'
+import { devEnvDownReason } from '../devenv/srt/runner'
 import type { SharedRun } from '../devenv/srt/runner'
 import { addSources, clearScope, sourceKey, sourceLabel, sourceOf, sourceViewerCount, widening, type ReadSource } from './read-scope'
 import { authorize } from '../policy/authorize'
@@ -173,10 +170,9 @@ import { demoFakesOf } from '../demo/fakes'
 import { bannerSourceFor } from '../tools/demo-banner'
 import { getUser } from '../auth/users'
 import { findRoomFile, localTime } from '../rooms/reader'
-import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROOMS_SEEN_BROWSER_READ_TOOLS, ROOMS_SEEN_OWN_CARD_TOOLS, ROOMS_SEEN_READ_ONLY_TOOLS } from '../rooms/ai-tools'
+import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROOMS_SEEN_BROWSER_READ_TOOLS, ROOMS_SEEN_READ_ONLY_TOOLS } from '../rooms/ai-tools'
 import { auditOnceUse, authorsWrite, everyoneWrites, folderAudience, folderId, grantFor, grantsOn, readersOf, ruledBetween, within } from '../rooms/ai-grants'
 import { privateToMe, sharedWithAnyoneAt } from '../files/share-readers'
-import { explicitPlaceAsk } from './explicit-place'
 import { madeInChat, wholeSavedInTurn } from './shared-actions'
 import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
@@ -3580,17 +3576,8 @@ export class TurnExec {
   get roomsSeen(): boolean {
     return !!(this.rt.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(this.spec.chatId) as { rooms_seen: number } | null)?.rooms_seen
   }
-  /** A tool whose own card is the call's only one (rooms/ai-tools.ts ROOMS_SEEN_OWN_CARD_TOOLS, a connection's tools),
-   * in the person's own chat that has read rooms (chat/read-rooms.ts) with the person there to answer (not a scheduled
-   * run or a draft): no room card (confirmRoomChange); the tool's card asks every time and leads with the room line
-   * (TurnPerson.roomsSeen, chat/tools.ts). */
-  ownCard(tool: string): boolean {
-    return (ROOMS_SEEN_OWN_CARD_TOOLS.has(tool) || !!this.toolSet?.connection(tool)) && !this.shared && !this.restricted && this.spec.clientKind !== 'schedule' && readRooms(this)
-  }
   /** a connection tool's call that only reads (chat/tools.ts ChatToolSet.readsOnly); false for anything else */
   readsOnly(name: string, args: unknown): boolean { return this.toolSet?.readsOnly(name, args) ?? false }
-  /** ...that may go without the room card: a read by the service's own mark, not api_request's GET (ChatToolSet.readsFree) */
-  readsFree(name: string, args: unknown): boolean { return this.toolSet?.readsFree(name, args) ?? false }
   /** what the room card shows of a call, in words (roomChangeDetails), with stored secrets hidden */
   /** A team path as this person's cards say it ("전사 공유 › 영업 › 보고서.pptx", place-words.ts). */
   place(path: string): string { return placeWords(this.rt.db, path, this.spec.locale, this.spec.userId) }
@@ -3737,12 +3724,23 @@ export class TurnExec {
   }
 
   /**
-   * The person's own chat that has read rooms (chat/read-rooms.ts: chats.rooms_seen, a ✦ side chat, another person's
-   * message quoted on the branch): a call that may change something (any tool outside rooms/ai-tools.ts
-   * ROOMS_SEEN_READ_ONLY_TOOLS, connections and later tools included) waits for the person to allow it on a server card,
-   * whatever the room's messages said: one of them may be another member telling the AI to write, move or send
-   * something. The same call allowed once in this answer goes on without a second card. Returns the refusal for the
-   * AI, or null.
+   * Does the room card apply in this turn? A room's messages came into the chat (chat/read-rooms.ts: chats.rooms_seen, a
+   * ✦ side chat, another person's message quoted on the branch) AND the chat is not the person's own: a chat other
+   * people share (their words and the room's reach them) or a restricted run (a draft, a judge). In the person's own
+   * chat a change after a room read runs like any other change, as in Claude Code (docs/decisions/
+   * 20261201-no-taint-cards.md): Undo, versions and the trash are there, and what reaches other people keeps its own
+   * card (posting and sending as the person, a save of private content where more people see it).
+   */
+  roomCardOn(): boolean {
+    return (!!this.shared || this.restricted) && readRooms(this)
+  }
+
+  /**
+   * After a room read in a chat other people share, or in a restricted run (roomCardOn): a call that may change
+   * something (any tool outside rooms/ai-tools.ts ROOMS_SEEN_READ_ONLY_TOOLS, connections and later tools included)
+   * waits for the person to allow it on a server card, whatever the room's messages said: one of them may be another
+   * member telling the AI to write, move or send something. The same call allowed once in this answer goes on without a
+   * second card. Returns the refusal for the AI, or null.
    *
    * New team files (docs/DECISIONS.md "대화방에서 새 파일은 미리 허용"): a call that only makes new files, or changes a file
    * this same answer made (roomGrantTarget), in a folder every member of the room may write, goes on without a card
@@ -3753,56 +3751,23 @@ export class TurnExec {
    * files it copies from and what else its bytes come from (`read`: a room file's room, chat/room-tools.ts): when it
    * needs the wider-audience card too, that card alone is asked (with what the call writes, no "always"), and its yes
    * is this call's room yes (one card per call). `main`: the main AI's own call (its step line says what let it
-   * through). `noCover`: asked again at write time (recheckRoomCover): no cover, no widening.
-   *
-   * The person's own chat (docs/DECISIONS.md "대화방을 읽은 뒤 카드 줄이기"): a new file in their own folder, or one this
-   * answer made, needs no card (ownFolderTarget: nobody else reads it; never skills, instruction files, .attachments or
-   * a file that was there before the answer). A new team file is covered as in a room, for the rooms its read scope holds
-   * (every member of each may write the folder): [이번만 허용] for the rest of the answer, and in a ✦ side chat that read
-   * its own room only, that room's grant ([이 방에서는 항상 허용], sideGrantRoom). Nothing is covered once the chat used
-   * something from outside the team (chats.room_outside, kept until a new session: noteRoomTool, noteOwnReads).
+   * through). `noCover`: asked again at write time (recheckRoomCover): no cover, no widening. A new file in the person's
+   * own folder, or one this answer made there, needs no card (ownFolderTarget: nobody else reads it; never skills,
+   * instruction files, .attachments or a file that was there before the answer).
    */
   async confirmRoomChange(tool: string, input: unknown, o: { widen?: WidenOf; main?: boolean; noCover?: boolean; send?: string | null } = {}): Promise<string | null> {
-    // once a room's messages came into the chat (chat/read-rooms.ts: a room read, kept for the rest of the chat; a side
-    // chat; a quote on this branch) (docs/DECISIONS.md "내 AI 채팅에서 대화방 읽기")
-    if (ROOMS_SEEN_READ_ONLY_TOOLS.has(tool) || (this.browser && ROOMS_SEEN_BROWSER_READ_TOOLS.has(tool)) || !readRooms(this)) return null
-    // a connection's read the service marks read-only goes on without a card (ownCard: the person there to answer)
-    // unless its arguments carry an address or a random-looking part (tools/url-gate.ts carriesAddress: then this card);
-    // its arguments go to the service the person or the team connected. api_request's GET or HEAD asks here (the method
-    // is the AI's choice; some APIs act on a GET)
-    if (this.ownCard(tool) && this.readsFree(tool, input) && !carriesAddress(input)) return null
+    if (ROOMS_SEEN_READ_ONLY_TOOLS.has(tool) || (this.browser && ROOMS_SEEN_BROWSER_READ_TOOLS.has(tool)) || !this.roomCardOn()) return null
     // a skill, team rule or instruction file changes from a room only with all of its new content on the card
     const w = roomChangeWrites(tool, this.cardInput(tool, input), (p) => this.visibleTree(p), this.spec.userId)
     if (!w.shown && w.targets.some(instructionLike)) {
       return `Not done (${tool}): this chat holds ${othersSource(this, 'messages from the user\'s team chat rooms (other people\'s words)')}, so a skill, team rule or instruction file (skills/, a person's skills, CLAUDE.md, AGENTS.md, GEMINI.md, SKILL.md) is changed here only when the user can see all of its new content on the confirmation card, and this call's content cannot be shown there (it comes from a file, a template or the web, or files are moved, copied or renamed into place). Nothing was changed. Tell the user so: they can do it in a new chat, or you can write the content out with write or edit.`
     }
-    // a tool with its own card asks there alone, every time, with this card's line (ownCard); after the rule above, so a
-    // move or copy of a skill or instruction file is still refused
-    if (this.ownCard(tool) && !this.readsOnly(tool, input)) return null
     let args = ''
     // (box_shell's request_sites is not part of what the room card asked: the same command again with the sites it
     // needs goes on under the person's yes and asks only the site card; QA b4s S4-E: one curl, three cards)
     try { args = JSON.stringify(roomCardInput(tool, input) ?? null) } catch { args = String(input) }
     const key = `${tool}\u0000${args}`
-    const command = tool === 'box_shell' && input && typeof input === 'object' ? (input as { command?: unknown }).command : undefined
-    if (this.roomAllowed.has(key)) {
-      // the person allowed it on the card: not a command that goes on the promise of undo
-      if (typeof command === 'string' && o.main !== false) this.boxUndo.delete(command)
-      return null
-    }
-    // a dev-environment command in the person's own chat with no project (a ✦ side chat too) whose changes in the own
-    // folder can all be undone (versions, the trash: devenv/track.ts withOwnFolderWindow) goes on without the room card
-    // (docs/decisions/20261122-ask-less-side-chat-runs.md rule 2); its window checks again before it runs and puts back
-    // what the person's AI follows. Anything else keeps the card
-    if (typeof command === 'string' && o.main !== false) {
-      if (this.ownBoxRun(input) && ownFolderUndoable(this.rt.ctx, this.spec.userId).ok) {
-        this.boxUndo.add(command)
-        this.coverStep(tool, 'ownUndoStep')
-        return null
-      }
-      // asked on the card: not a command that went on the promise of undo
-      this.boxUndo.delete(command)
-    }
+    if (this.roomAllowed.has(key)) return null
     // one answer asks once about one target (#381; QA b3s TC-b3s-23: four cards for one banner edit): a command that
     // makes only the files an earlier command of this answer was allowed to make, and a rename in place of a file this
     // answer made, go on under that yes (sameAnswerTarget)
@@ -3880,22 +3845,6 @@ export class TurnExec {
     // file the same people could read anyway; an existing file, a skill or instruction file still asks
     // (not kept for the turn: the same call once the file exists asks)
     if (!need && !o.noCover && this.askedToSave() && this.newPlainFile(tool, input, o.widen)) return null
-    // a private channel linked to a team project (docs/decisions/20261119-channel-project-link.md D7, the coordinator's
-    // narrow rule): in that channel's own side chat, a NEW document or media file in the linked project's folder that the
-    // person's own message asked to save needs no room card. The wider-audience card is kept: when people outside the
-    // channel can open the place, that card asks (with its counts); its yes is this call's
-    if (!o.noCover && this.askedToSave() && this.linkedProjectPlain(tool, input, o.widen)) {
-      if (need) {
-        // the room's card too (room: true, the #678 combined-card rule): "Always allow" for saving wider alone never
-        // skips it, so other people's channel words never reach people outside the channel with no card at all
-        const side = sideRoomOf(this.rt.db, this.spec.chatId, this.spec.userId)?.id ?? ''
-        const why = !sameRoomOnly(this, side) ? tr(seenWhy(this, 'roomsSeenWhy'), L) : ''
-        const no = await this.askWidening(need, { details: widenDetails, extra: instruction, ...(why ? { why } : {}), room: true })
-        if (no) return refuse(no.end, { also: `The same card also asked because more people can see '${need.segs.join('/')}' (${need.viewers}) than can see what this chat read; do not save it anywhere else that more people can see`, names: [need.segs.join('/')] })
-        this.roomAllowed.add(key)
-      }
-      return null
-    }
     // the person's "Always allow" for changes after a room read (chat/always-allow.ts; the owner, 2026-11-13): no room
     // card; a save where more people can see still has its own card (with its own "Always allow")
     const roomAlways = alwaysHere(this.alwaysPlace(), 'room_change')
@@ -4090,47 +4039,6 @@ export class TurnExec {
     return SAVE_ASK.test(said) && !SAVE_NOT.test(said)
   }
 
-  /**
-   * The linked project's rule (docs/decisions/20261119-channel-project-link.md D7): this turn is the side chat of a
-   * private channel with an active link to a team project the person can open and write (judged now), and the call
-   * makes a NEW file whose name is a document or media kind (shared/src/files/plain-kinds.ts) inside that project's
-   * folder, as the file layer resolves it for the person: no hidden segment, skill, instruction file or managed folder, not
-   * a path an AI turn put in the trash, and a target folder whose readers are no wider than the project folder's own (a
-   * subfolder with an extra share or rule asks). Never a confidential chat, a scheduled run, safe operations, save_url, an
-   * edit, a move or a copy (writeTargetOf's tools only, or a save_room_file / save_chat_file target). The caller checked
-   * the person's own message asked to save. Fails closed.
-   */
-  private linkedProjectPlain(tool: string, input: unknown, widen?: WidenOf): boolean {
-    try {
-      if (!widen || this.spec.clientKind === 'schedule' || safeOpsEnabled() || confidentialChat(this.rt.db, this.spec.chatId)) return false
-      const side = sideRoomOf(this.rt.db, this.spec.chatId, this.spec.userId)
-      if (!side || side.kind !== 'group') return false
-      const p = activeProjectOf(this.rt.db, side.id)
-      if (!p) return false
-      const t = WIDEN_TARGET_TOOLS.has(tool) ? (widen.target ? { path: widen.target, mayBeNew: true } : null) : writeTargetOf(tool, input, (src) => this.sourceRel(src))
-      if (!t?.mayBeNew) return false
-      const fx = this.rt.files.fx, rules = this.rt.files.rules(), me = this.livePrincipal()
-      const project = p.folder_path.split('/')
-      if (!rules.canList(me, project) || !atLeast(rules.access(me, project), 'write')) return false
-      const r = authorize(fx, rules, me, t.path, 'write', { createDirs: true })
-      if (r.exists || componentC(this.rt.ctx).files.aiTrashed(r.rel)) return false
-      const segs = r.segs, folder = segs.slice(0, -1)
-      const fold = (x: string) => { const n = x.normalize('NFC'); return fx.caseInsensitive ? n.toLowerCase() : n }
-      if (folder.length < project.length || project.some((x, i) => fold(x) !== fold(folder[i]!))) return false
-      if (segs.some((x) => x.startsWith('.')) || inSkills(r.rel) || instructionLike(r.rel)) return false
-      if (fx.managed?.managerOf(segs) || fx.managed?.managerOf(folder)) return false
-      if (!isProjectPlainName(segs.at(-1)!)) return false
-      // another project's folder inside this one: never (one project per folder; a nested one would be its own)
-      if (this.rt.db.query('SELECT folder_path AS f FROM projects WHERE id <> ?').all(p.id).some((x) => { const f = fold((x as { f: string }).f); const k = fold(r.rel); return k === f || k.startsWith(f + '/') })) return false
-      // the target folder's readers no wider than the project folder's own (the same reader as widening())
-      if (folder.length > project.length) {
-        const base = new Set(readersOf(this.rt.db, rules, project))
-        if (readersOf(this.rt.db, rules, folder).some((id) => !base.has(id))) return false
-      }
-      return true
-    } catch { return false }
-  }
-
   /** A write of a file that is not there yet (no skill, instruction file, hidden name or project folder): what an
    * explicit save may add without the room card. */
   private newPlainFile(tool: string, input: unknown, widen?: WidenOf): boolean {
@@ -4158,62 +4066,6 @@ export class TurnExec {
    * (instructionLike), never in a confidential chat. A file that was there before this answer always asks, and so do save_url (the name it saves
    * under comes from what it downloads), edit_files, moves, copies, renames and every other tool. Fails closed.
    */
-
-  /**
-   * After a room read, may a dev-environment command go on without the room card once its own-folder changes can be
-   * undone (docs/decisions/20261122-ask-less-side-chat-runs.md rule 2)? Only where what it shows and changes reaches
-   * nobody but the person: the person's own live chat (a ✦ side chat too), not shared with anyone, not a restricted or
-   * scheduled run, not a guest, not a confidential chat, and the commands run in the chat's own work folder (no project:
-   * a project folder is the team's). Such a run writes only the chat's work folder and the person's own folder. A
-   * foreground command only (a job or a dev server writes after the call's window). The card stays when the command
-   * itself uses the network (shellUsesNetwork) or "Allow all websites" is on for the person, so a room message cannot
-   * send the person's files out without a card; and for the rest of the answer once a command's change to what the AI
-   * follows was put back (boxUndone). The words of a command never show all it reaches (git -C . push, a script written
-   * by one command and run by the next), so such a run also has no network at all (devenv/tool.ts mustUndo): one that
-   * failed asks the card when the AI calls it again (boxOffline), and so does a call that asks for sites; and while a job
-   * or dev server of this chat runs (it has the network, and a command could change its code). Fails closed.
-   */
-  private ownBoxRun(input: unknown): boolean {
-    try {
-      const d = this.devEnv
-      if (!d || d.project || d.shared || this.shared || this.restricted || this.boxUndone || isGuestUser(this.rt.db, this.spec.userId)) return false
-      const a = input && typeof input === 'object' ? input as { command?: unknown; job?: unknown; background?: unknown; request_sites?: unknown } : null
-      if (!a || typeof a.command !== 'string' || a.job === true || a.background === true || this.boxOffline.has(a.command)) return false
-      // a call that asks for sites wants the network, which a run without the card never has (devenv/tool.ts)
-      if (Array.isArray(a.request_sites) && a.request_sites.length) return false
-      if (shellUsesNetwork(a.command) || webAllowAll(this.rt.db, this.spec.userId)) return false
-      if (!LIVE_CLIENTS.has(this.spec.clientKind ?? '')) return false
-      // a job or dev server of this chat or of the person runs (or waits) with the network: a command could change the
-      // code it runs (a hot reload, files in the person's own folder)
-      if (chatRunsLive(this.rt.ctx, this.spec.chatId, this.spec.userId)) return false
-      return !confidentialChat(this.rt.db, this.spec.chatId)
-    } catch { return false }
-  }
-  /** the commands that went on without the room card because their changes can be undone (ownBoxRun); box_shell's
-   * window checks that again (devenv/tool.ts BoxShellHost.mustUndo) */
-  readonly boxUndo = new Set<string>()
-  /** a command that went without the card changed what the AI follows and it was put back: the card for the rest */
-  boxUndone = false
-  /** the commands that went without the card (so with no network: devenv/tool.ts) and failed: the card next time, and
-   * then the network the person allows */
-  readonly boxOffline = new Set<string>()
-
-  /**
-   * copy_files of this chat's own places (chat:work/, chat:files/) after a room read (chat/places-copy.ts roomCard, QA
-   * TC-f2-c02): true when every target (`targets`: the paths the copies land at) is a NEW file in the person's own folder
-   * that write's exception lets go without a card (ownFolderPlace: nobody else reads it; never skills, instruction files,
-   * hidden, plugin or project folders, a path the AI put in the trash, a file there already, a confidential chat). The
-   * step then says "내 폴더라 묻지 않고 저장" (`main`: the main AI's own call). Fails closed.
-   */
-  ownFolderCopy(targets: readonly string[], main = true): boolean {
-    try {
-      if (!targets.length || confidentialChat(this.rt.db, this.spec.chatId)) return false
-      // save_work_file: a target that is there already never qualifies (WIDEN_TARGET_TOOLS in ownFolderPlace)
-      if (!targets.every((p) => this.ownFolderPlace('save_work_file', p, true))) return false
-      if (main) this.coverStep('copy_files', 'ownFolderStep')
-      return true
-    } catch { return false }
-  }
 
   private ownFolderTarget(tool: string, input: unknown, widen?: WidenOf): string[] | null {
     try {
@@ -4426,7 +4278,7 @@ export class TurnExec {
 
   /** The step of a call let through without a card says why ("항상 허용으로 진행", "이번만 허용으로 진행", "내 폴더라 묻지 않고
    * 저장", "이 대화에서 허용한 대로 진행"). */
-  private coverStep(tool: string, why: 'roomGrantStep' | 'roomOnceStep' | 'ownFolderStep' | 'ownUndoStep' | 'chatOnceStep') {
+  private coverStep(tool: string, why: 'roomGrantStep' | 'roomOnceStep' | 'ownFolderStep' | 'chatOnceStep') {
     const said = tr(why, this.spec.locale)
     // a tool that labels its own step patches it once per call (save_room_file): the words go with that patch
     if (SELF_LABELLED_TOOLS.has(tool)) { this.stepSuffixes.set(tool, [...(this.stepSuffixes.get(tool) ?? []), said]); return }
@@ -5567,9 +5419,10 @@ export class TurnExec {
   }
 
   /**
-   * Before the AI saves at `target`: when more people can read the target than can read what this chat read (plus
-   * `extraSources`, files a tool copies from), the server asks the person (never left to the AI's own ask_user).
-   * Returns the refusal text for the tool, or null to go ahead. Paths the policy refuses are left to the tool.
+   * Before the AI saves at `target`: when private content this chat read (plus `extraSources`, files a tool copies
+   * from) would reach people who cannot open its place (widenNeed, privateSource), the server asks the person (never
+   * left to the AI's own ask_user). The person's own files and team files they can open never ask. Returns the refusal
+   * text for the tool, or null to go ahead. Paths the policy refuses are left to the tool.
    */
   async confirmWidening(target: string, extraSources: string[] = [], binding?: string, call?: { tool: string; args: unknown; main?: boolean }, read: readonly ReadSource[] = []): Promise<string | null> {
     // a new file of this chat (chat:files/<name>, files/place-output.ts): exactly the chat's people see it, so what goes
@@ -5577,10 +5430,6 @@ export class TurnExec {
     if (isReservedPlace(target)) return this.confirmChatTarget(target, extraSources, read, call?.tool ?? 'make_file', call?.main !== false)
     const need = this.widenNeed(target, extraSources, binding, read)
     if (!need) return null
-    // the person's own message of this turn asked to save there and named the place (docs/decisions/
-    // 20261122-ask-less-explicit-save.md, QA TC-ask2-2, -8, -13): no card, as after any explicit ask. Only the main AI,
-    // never a publication's binding, never where other people's words are in the chat (chat/explicit-place.ts)
-    if (!binding && call && call.main !== false && explicitPlaceAsk(this, need.dir)) return null
     // a project chat saving into its own project's folder what was made from the person's own files: no card when the
     // people who would newly see it are all people of this chat (docs/decisions/20261123-do-then-undo.md); the file keeps
     // its versions and the trash
@@ -5599,7 +5448,17 @@ export class TurnExec {
     // a no (or no answer) for this folder earlier in this answer stands: no second card for the same place
     const before = binding ? undefined : this.widenRefused.get(need.dir)
     if (before) return before
-    const no = await this.askWidening(need, { binding })
+    // what the call writes, as the room card showed it (QA TC-4815: the text formatted, no size, no row that repeats the
+    // place), so the yes is given seeing the private content that goes wider; a skill or instruction file says so
+    let card: { details?: ConfirmDetailT[]; extra?: string } = {}
+    if (call && !binding) {
+      try {
+        const instruction = roomChangeWrites(call.tool, this.cardInput(call.tool, call.args), (p) => this.visibleTree(p), this.spec.userId).targets.some(instructionLike)
+        const details = this.widenCardDetails(call.tool, this.roomCardDetails(call.tool, call.args), need, instruction)
+        card = { ...(details.length ? { details } : {}), ...(instruction ? { extra: tr('roomAiConfirmInstruction', this.spec.locale) } : {}) }
+      } catch { card = {} }
+    }
+    const no = await this.askWidening(need, { binding, ...card })
     if (no && !binding && (no.end === 'declined' || no.end === 'timeout')) this.widenRefused.set(need.dir, no.text)
     return no?.text ?? null
   }
@@ -5675,7 +5534,9 @@ export class TurnExec {
     }
     const w = widening(this.rt.db, this.spec.chatId, segs, extra)
     if (!w) return null
-    const narrower = this.withoutTeamRoomsAdminsSee(rules, w.narrower, segs)
+    // only private content asks (docs/decisions/20261201-no-taint-cards.md): the person's own things and the team's
+    // places they can open themselves are theirs to save anywhere they may write, as in Claude Code
+    const narrower = this.withoutTeamRoomsAdminsSee(rules, w.narrower.filter((s) => this.privateSource(s, me)), segs)
     if (!narrower.length) return null
     const dir = segs.slice(0, -1).join('/')
     const allowed = this.widenAllowed.get(dir)
@@ -5691,6 +5552,23 @@ export class TurnExec {
     // who at the place cannot see where it came from, by the same reader as the read scope's own check (the chat's creator)
     const blind = new Set(missingReaders(this.rt.db, rules, narrower, readersOf(this.rt.db, rules, segs), this.chatReader()).flatMap((m) => m.missing)).size
     return { segs, dir, narrower, viewers: w.targetViewers, blind }
+  }
+
+  /**
+   * Is `s` private content for the wider-audience card (docs/decisions/20261201-no-taint-cards.md)? Not the person's
+   * own folder, browser or connection, not this chat's own files in a chat only they are in, and not a team place
+   * (folder, root, name, team connection, team Drive) they can open themselves: they may put those anywhere they may
+   * write. A room's or a Slack conversation's messages, another person's files (a share of them too), another chat's
+   * files or words, and a team place they cannot open themselves (a shared chat's other people read it) are. An error:
+   * private (the card asks).
+   */
+  private privateSource(s: ReadSource, me: Principal): boolean {
+    try {
+      if (s.type === 'room' || s.type === 'slack' || s.type === 'chat_text') return true
+      if (s.type === 'user') return s.id !== me.id
+      if (s.type === 'chat') return !(s.id === this.spec.chatId && !this.shared && !this.otherAuthors)
+      return !this.seesSource(s, me)
+    } catch { return true }
   }
 
   /** The person whose reads a chat's read scope holds: its creator, as the read scope's own check takes it (read-scope.ts). */

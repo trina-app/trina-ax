@@ -176,9 +176,12 @@ describe('in a real answer, once picked: no card', () => {
     } finally { clear() }
   })
 
-  test('save_wider: what a group file says, saved where the whole team sees it', async () => {
+  test('save_wider: what a 1:1 chat says, saved where the whole team sees it', async () => {
     try {
-      const read = { tool: 'read', args: { file_path: 'groups/marketing/campaign-brief.md' } }
+      // (a team file alice can open no longer asks: docs/decisions/20261201-no-taint-cards.md; other people's words do)
+      const dm = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+      await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'our campaign brief', clientMessageId: 'cm-' + crypto.randomUUID(), mentions: [], fileIds: [] } })
+      const read = { tool: 'room_read', args: { room: dm } }
       const first = await turn('alice', fake(read, { tool: 'write', args: { file_path: 'shared/aa-wider-1.md', content: 'from the brief\n' } }, { say: 'done' }), '__always')
       expect(first.cards.map(values)).toEqual([['save', '__always', 'skip']])
       expect(fs.existsSync(abs('shared/aa-wider-1.md'))).toBe(true)

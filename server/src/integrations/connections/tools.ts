@@ -738,8 +738,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
       next: 'say so in the summary; the user can ask for it in a chat, or make the task again with its card', names: [row.name],
     }), 'refused (quiet scheduled task)')
   }
-  const roomsSeen = !!tc.files.person?.roomsSeen
-  if (b.scheduled && row.write_policy === 'allow' && row.scope === 'team' && !roomsSeen) {
+  if (b.scheduled && row.write_policy === 'allow' && row.scope === 'team') {
     if (scheduleMayWrite(ctx, b.turnId, row.id)) return false
     throw new CallError(`this is a scheduled run and this scheduled task may not send to ${row.name} (its card offers sending only to the connections the task names, and only when the user allows it there), so nothing was sent. Say so in the summary; the user can do it in a chat, or edit the task in Scheduled tasks (or create it again) naming ${row.name} and allow sending to it.`, 'refused (scheduled run not allowed)')
   }
@@ -756,7 +755,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   const ownAllow = (row.scope === 'personal' && row.owner_user_id === b.userId && row.write_policy === 'allow')
     || (teamOn && memberAllows(ctx.db, row, b.userId))
   const allowed = !b.scheduled && ((row.scope === 'team' && row.write_policy === 'allow') || ownAllow)
-  const outside = !b.scheduled && !freely && (roomsSeen || outsideSeen(ctx.db, b.chatId))
+  const outside = !b.scheduled && !freely && outsideSeen(ctx.db, b.chatId)
   // a team file to attach that the person's own message of this turn did not bring (named, attached, or made in this
   // answer), or any team file in a chat that holds other people's words (TurnPerson.attachAsks): the card, also where
   // an admin's rule sends without asking, and never the explicit-ask skip. The person's own Always allow for this
@@ -777,7 +776,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   // (an admin who chose "ask" for a team connection is asked of every change there, the create tier too: createTierOk)
   // (othersInChat, not othersWords: a shared chat itself is not another person's words; their messages, a room read or
   // content they wrote are: QA batch 5 flow 3, where every create in a shared chat nobody else wrote in still asked)
-  if (sent.create && createTierOk(row) && sent.tool && !sent.request && !sent.attach?.length && !b.scheduled && live && !roomsSeen && !tc.files.person?.unattended
+  if (sent.create && createTierOk(row) && sent.tool && !sent.request && !sent.attach?.length && !b.scheduled && live && !tc.files.person?.unattended
     && !outsideSeen(ctx.db, b.chatId) && tc.files.person?.othersInChat?.() === false && !(sharedMode && guestShared(b))) { sent.tier = true; return false }
   // a shared chat: a call that acts on the person's own things and sends nothing to other people (Sent.ownAct) goes
   // without its card once the person chose Always allow for that tool, or for every change at their own connection (its
@@ -831,8 +830,8 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   const L = person.locale
   // the card shows: the name of the thing it changes, when it can be read (its first line; the id stays below)
   const named = await sent.named?.().catch(() => null) ?? null
-  // why it asks, unless the room line says it already (after a room read): only where outside content still asks
-  const lead = outside && !person.roomsSeen ? `${say(allowed ? 'outsideAsks' : 'outsideAsksOnce', L)}\n\n` : ''
+  // why it asks: only where outside content still asks
+  const lead = outside ? `${say(allowed ? 'outsideAsks' : 'outsideAsksOnce', L)}\n\n` : ''
   // a demo server's practice connection (practiceRow): the card says first that nothing really goes out
   const practice = practiceRow(row) ? `${say('practiceLead', L)}\n\n` : ''
   // code that an app on the person's computer runs (Aside's Repl): what it does in plain words, the code under its lines
@@ -1410,9 +1409,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           args = { ...rest, return_base64: true }
         }
         if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc)
-        // after a room read, a tool that was a write when the turn began raised no room card: it asks even if the
-        // service calls it read-only now
-        if (!t.readOnly || (tc.files.person?.roomsSeen && !tool.readOnly)) {
+        if (!t.readOnly) {
           // the files to attach come first on the card, by name, size and place; the rest shows the handles as sent
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
           const withFiles = (L: Locale, l: { fields: CardLine[]; exact: boolean }) => (files.length ? { ...l, fields: [...attachedLines(ctx, files, L, tc.userId), ...handlesAsFiles(ctx, files, l.fields, L, tc.userId)] } : l)
@@ -1681,7 +1678,6 @@ function apiRequestTool(ctx: AppContext, b: BuildCtx, rows: Row[]): TurnTool {
     // run's result also counts a failed GET as a look-up (chat/schedule-outcome.ts); that never hides a refused change
     // of our own tools, only a call to this API
     readOnly: (args) => { const m = (args as { method?: unknown } | null)?.method; return typeof m === 'string' && ['GET', 'HEAD'].includes(m.toUpperCase()) },
-    readsNeedCard: true,
     call: hiding(ctx, [], async (raw, tc, h) => {
       const svc = integrationsOf(ctx)
       const input = raw && typeof raw === 'object' && typeof (raw as { method?: unknown }).method === 'string' ? { ...(raw as object), method: (raw as { method: string }).method.toUpperCase() } : raw

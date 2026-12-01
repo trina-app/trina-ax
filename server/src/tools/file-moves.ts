@@ -143,7 +143,7 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
    * The read rules (other people's words, outside content) are chat/always-allow.ts autoHere's. Fails closed. */
   function ownMoveFloor(tc: ToolCtx, items: readonly string[], folder: string, lost: number): boolean {
     try {
-      if (lost > 0 || tc.person?.roomsSeen || !items.length) return false
+      if (lost > 0 || !items.length) return false
       if (!items.every((p) => inOwnFolder(p, tc.user.id))) return false
       // the folder as it is on disk (another case or Unicode form on a case-insensitive disk), as the folder rules read it
       const rules = ctx.files.rules()
@@ -235,8 +235,7 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     }
     if (!ok.length) throw new ToolError(`nothing was ${verb}:\n${lines(failed)}`)
 
-    // who can see them: one question for the whole call, on the server's card; after a room read this card stands in
-    // for the room card, so it asks even when nobody's access changes (TurnPerson.roomsSeen)
+    // who can see them: one question for the whole call, on the server's card
     const { added, lost, total, isNew } = svc.audienceChange(tc.user.id, ok, folder, mode)
     const L = tc.person?.locale ?? teamDefaultLocale(ctx.db)
     const where = `${folder || 'the team root'}${isNew ? ' (a new folder)' : ''}`
@@ -254,8 +253,8 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     // skipped. Never when someone loses access (a move out of a shared place), after a room read, or under the many-items
     // card (that one still asks); the person's words alone, never other people's (TurnPerson.explicitPlace), and the
     // files the person's too: named, attached or made in this answer (a place they named does not cover files the AI chose)
-    const asked = added > 0 && !lost && !tc.person?.roomsSeen && !tc.person?.unattended && !(bulk?.ask) && !!tc.person?.explicitPlace?.(folder, ok)
-    const audienceCard = !asked && (added > 0 || lost > 0 || !!tc.person?.roomsSeen)
+    const asked = added > 0 && !lost && !tc.person?.unattended && !(bulk?.ask) && !!tc.person?.explicitPlace?.(folder, ok)
+    const audienceCard = !asked && (added > 0 || lost > 0)
     if (bulk?.ask && !audienceCard) {
       const no = await bulkAsk(tc, bulk, ok.map(nameOf), { move: { to: placeWords(ctx.db, folder, L, tc.user.id) }, floorFree: ownMoveFloor(tc, ok, folder, lost) })
       if (no) throw new ToolError(no)
@@ -408,7 +407,7 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
       // a rename changes who sees nothing and is undone by a rename (plan section 4, `files.bulk.rename`); auto mode
       // only for items in the person's own folder (a new name others see may carry private words: floor 2), never after
       // a room read
-      const no = await bulkAsk(tc, plan, items.filter((it) => shared.has(it.path)).map((it) => `${nameOf(it.path)} → ${it.new_name.normalize('NFC')}`), { floorFree: !tc.person?.roomsSeen && items.every((it) => inOwnFolder(it.path, tc.user.id)) })
+      const no = await bulkAsk(tc, plan, items.filter((it) => shared.has(it.path)).map((it) => `${nameOf(it.path)} → ${it.new_name.normalize('NFC')}`), { floorFree: items.every((it) => inOwnFolder(it.path, tc.user.id)) })
       if (no) return { no }
     }
     plan.b.done += plan.shared.length

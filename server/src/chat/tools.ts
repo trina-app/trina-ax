@@ -113,7 +113,6 @@ import { WALK_MAX } from '../files/access-routes'
 import { projectMembersTool } from './project-members'
 import { folderAccessOff, folderAccessTool } from './folder-access-tool'
 import { readRooms, withoutQuoteLines } from './read-rooms'
-import { seenWhy } from './grant-reads'
 import { WEB_ACCESS_CHANGED } from '../admin/settings'
 import { isGuestUser } from '../credentials/guest-ai'
 import { afterSkillWrite, beforeSkillWrite, deletePersonalSkills } from './personal-skills'
@@ -188,8 +187,6 @@ export interface ChatToolSet extends TurnToolSet {
   connection(name: string): boolean
   /** a connection tool's call that only reads; false for a write and for any tool that is not a connection's */
   readsOnly(name: string, input: unknown): boolean
-  /** ...and that may go without the room card after a room read (the service's own mark, not api_request's method) */
-  readsFree(name: string, input: unknown): boolean
   /** a per-person tool's own words for the room card (TurnTool.card), or null for the shared ones */
   card?(name: string, input: unknown, locale: Locale): ToolCard | null
 }
@@ -354,7 +351,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // copy_files between the team folder, this chat's files (chat:files/) and its work folder (chat:work/): a call that
   // names a chat place runs the places copy (chat/places-copy.ts); any other the team copy, unchanged
   const teamCopy = tools.get(COPY_FILES_TOOL)
-  if (teamCopy) tools.set(COPY_FILES_TOOL, withPlaces(exec, teamCopy, (files, call) => toolContext(exec, files, call).files.person))
+  if (teamCopy) tools.set(COPY_FILES_TOOL, withPlaces(exec, teamCopy))
   // a chat place as an input file of a registered tool (query_data): the main AI only (a sub-agent's view has none)
   // (a tool set built for a listing only, as tests and the tool-list check do, has no turn files)
   if (exec.files) exec.files.placeInput = (value, dest, max, signal) => stagePlaceInput(exec, exec.files, value, dest, max, signal)
@@ -369,10 +366,6 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       caller: (files) => callerOf(files, exec.files),
       redact: (s) => exec.redact(s),
       unattended: person.unattended,
-      // the command went without the room card on the promise that its own-folder changes can be undone (chat/turn.ts ownBoxRun)
-      mustUndo: (command) => exec.boxUndo.has(command),
-      reverted: () => { exec.boxUndone = true },
-      offlineFailed: (command) => { exec.boxOffline.add(command) },
       // the bulk card (devenv/bulk.ts): keep many new files in the project folder? "Always allow" keeps them from then
       // on (kind bulk_files); a scheduled run asks nobody (false unless that choice was made)
       keepBulk: async (ask) => {
@@ -451,7 +444,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the connections' tools by name, with whether a call only reads (integrations/connections/tools.ts): after a room
   // read their reads skip the room card and their writes ask on their own card (chat/turn.ts confirmRoomChange). Only
   // the integrations provider's, and only those that say: any other tool keeps the room card (fails closed)
-  const connections = new Map<string, { readOnly: NonNullable<TurnTool['readOnly']>; card: boolean }>()
+  const connections = new Map<string, { readOnly: NonNullable<TurnTool['readOnly']> }>()
   /** every tool of the integrations provider (a connected service's: call_tool, api_request, its own tools …) */
   const serviceTools = new Set<string>()
   // every tool a provider added (they act at outside services): their arguments have stored keys hidden (hideKeys)
@@ -476,7 +469,7 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       outside.add(t.name)
       if (t.label) labels.set(t.name, t.label.bind(t))
       if (t.card) cards.set(t.name, t.card.bind(t))
-      if (p.name === 'integrations' && t.readOnly !== undefined) connections.set(t.name, { readOnly: t.readOnly, card: t.readsNeedCard === true })
+      if (p.name === 'integrations' && t.readOnly !== undefined) connections.set(t.name, { readOnly: t.readOnly })
       if (p.name === 'integrations') serviceTools.add(t.name)
     }
     if (built.prompt) prompt.push(built.prompt)
@@ -664,7 +657,6 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     card(name, input, locale) { try { return cards.get(name)?.(input, locale) ?? null } catch { return null } },
     connection: (name) => connections.has(name),
     readsOnly: (name, input) => readsOnly(name, input),
-    readsFree: (name, input) => connections.get(name)?.card === false && readsOnly(name, input),
     list: () => [...tools.values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
     has: (n) => tools.has(n),
     callStarted: () => exec.ownCallStarted(),
@@ -1270,23 +1262,6 @@ function mainOnlyPlace(main: boolean, p: TurnPerson): TurnPerson {
   return rest
 }
 
-/** The person for a call whose own card stands in for the room card after a room read (chat/turn.ts ownCard): the
- * tool asks every time (roomsSeen), each of its cards leads with the room card's line, and a card that shows no details
- * of its own shows what the room card would have (the folder and every file of a move, a video's file), so its one yes
- * is given seeing all of it. */
-function roomLinePerson(exec: TurnExec, p: TurnPerson, call: { tool: string; args: unknown }): TurnPerson {
-  const lead = `${tr(seenWhy(exec, 'roomsSeenWhy'), p.locale)}\n\n`
-  const extra = (e?: ConfirmExtra): ConfirmExtra => (e?.details?.length ? e : { ...e, details: exec.roomCardDetails(call.tool, call.args) })
-  return {
-    ...p, roomsSeen: true,
-    // every way a card is raised (askConfirm uses confirmWhy first): a method left unwrapped would show a card without
-    // the line or the details
-    confirm: (question, allow, deny, e) => p.confirm(lead + question, allow, deny, extra(e)),
-    ...(p.confirmWhy ? { confirmWhy: (question: string, allow: string, deny: string, e?: ConfirmExtra) => p.confirmWhy!(lead + question, allow, deny, extra(e)) } : {}),
-    ...(p.choose ? { choose: (question: string, options: { label: string; value: string }[], e?: ConfirmExtra) => p.choose!(lead + question, options, extra(e)) } : {}),
-  }
-}
-
 /** `call`: the tool call this context is for: a room call a grant or [이번만] let through is checked again after the
  * tool's own wider-audience card (it may have waited: make_file's pictures and template) */
 export function toolContext(exec: TurnExec, files: TurnFiles, call?: { tool: string; args: unknown }): TurnToolContext {
@@ -1295,11 +1270,10 @@ export function toolContext(exec: TurnExec, files: TurnFiles, call?: { tool: str
     signal: exec.abort.signal,
     files: {
       signal: exec.abort.signal,
-      // after a room read, a tool with its own card asks there alone, with the room card's line (chat/turn.ts ownCard)
-      // (any other call after a room read gets the room card first, every time: confirmRoomChange; roomCardEach tells a
-      // tool's own "many items" card not to ask a second time, tools/file-moves.ts)
+      // where the room card asks before each call (a shared chat that read rooms: chat/turn.ts roomCardOn), roomCardEach
+      // tells a tool's own "many items" card not to ask a second time (tools/file-moves.ts)
       // (a sub-agent's call never counts as the person's explicit ask: explicitPlace is the main AI's alone)
-      user: exec.livePrincipal(), turnId: exec.spec.turnId, files, person: mainOnlyPlace(files === exec.files, call && exec.ownCard(call.tool) ? roomLinePerson(exec, turnPerson(exec), call) : call && readRooms(exec) ? { ...turnPerson(exec), roomCardEach: true } : turnPerson(exec)),
+      user: exec.livePrincipal(), turnId: exec.spec.turnId, files, person: mainOnlyPlace(files === exec.files, call && exec.roomCardOn() ? { ...turnPerson(exec), roomCardEach: true } : turnPerson(exec)),
       // files a tool copies bytes from (make_file's embedded images and template), checked before the new file is placed
       // a save a scheduled task's card covered: checked again right before the file is placed (after a conversion)
       ...(call ? { beforePlace: () => { const no = exec.scheduleCover?.recheck(callKey(call.tool, call.args)); if (no) throw new ToolError(no) } } : {}),
@@ -1585,9 +1559,7 @@ function moveSkillTool(exec: TurnExec): Tool {
       const head = copy
         ? plan.name !== plan.skill.name ? skillText('copyConfirmNamed', L, { name: plan.skill.name, as: plan.name, from, to: dest }) : skillText('copyConfirm', L, { name: plan.skill.name, from, to: dest })
         : skillText('moveConfirm', L, { name: plan.skill.name, from, to: dest })
-      // after a room read this card is the call's only one (chat/turn.ts ownCard): it leads with the room card's line
       const question = [
-        exec.ownCard('move_skill') ? tr(seenWhy(exec, 'roomsSeenWhy'), L) : '',
         `${head}\n${changeLine(plan, L)}\n${editorsLine(plan, L)}`,
         plan.shadows ? skillText('moveShadows', L, { name: plan.name, where: plan.shadows }) : '',
         why,
@@ -1621,7 +1593,7 @@ function moveSkillTool(exec: TurnExec): Tool {
           // in plain words first (the skill, what it does, who follows it), the rest behind "자세히"; several of one answer
           // to the same place are one card (AskUserRequest.batch, skills/lean-card.ts)
           batch: skillBatch({ tool: 'move_skill', to: plan.to, copy, name: plan.name, text: plan.text, followers: plan.afterPeople,
-            warn: [exec.ownCard('move_skill') ? tr(seenWhy(exec, 'roomsSeenWhy'), L) : '', plan.lost ? changeLine(plan, L) : '', plan.editorsGained ? editorsLine(plan, L) : '', plan.shadows ? skillText('moveShadows', L, { name: plan.name, where: plan.shadows }) : '', copyCodeLine(plan, L)] }, L),
+            warn: [plan.lost ? changeLine(plan, L) : '', plan.editorsGained ? editorsLine(plan, L) : '', plan.shadows ? skillText('moveShadows', L, { name: plan.name, where: plan.shadows }) : '', copyCodeLine(plan, L)] }, L),
           ...(narrowHint ? { note: more.note ? `${narrowHint}\n${more.note}`.slice(0, 300) : narrowHint } : {}),
           expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),
         } as TurnRequest, { timeoutMs: rt.askUserTimeoutMs() }),

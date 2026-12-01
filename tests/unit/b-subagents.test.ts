@@ -154,7 +154,11 @@ describe('the same person, the same checks', () => {
   test('a child\'s save to a wider folder asks the person (the same card); declined, nothing is saved', async () => {
     const chat = await newChat()
     const target = `shared/sub-wider-${Date.now()}.md`
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ agents: [{ id: 'toolu_W1', steps: [read('groups/marketing/campaign-brief.md'), write(target, 'brief copy')] }] }, { say: 'done' }), clientMessageId: cm(), attachmentIds: [] } })
+    // private content in the chat: a 1:1 chat with erin (a team file alice can open would ask nothing: docs/decisions/
+    // 20261201-no-taint-cards.md)
+    const dm = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'the campaign brief', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'room_read', args: { room: dm } }, { agents: [{ id: 'toolu_W1', steps: [write(target, 'brief copy')] }] }, { say: 'done' }), clientMessageId: cm(), attachmentIds: [] } })
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
     expect(card.data.request.kind).toBe('ask_user')
     await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'skip' } })

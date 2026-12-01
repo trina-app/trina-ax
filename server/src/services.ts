@@ -180,13 +180,9 @@ export interface TurnTool {
    * call one click away (ConfirmDetail.exact). null: the shared words. Words only: it decides nothing */
   card?(args: unknown, locale: Locale): ToolCard | null
   /** a connection's tool (integrations/connections/tools.ts): does this call only read (true), or change something at
-   * the service, where the tool asks on its own card (false)? After a room read, a read goes on without the room card
-   * and a write asks on the connection's card alone (chat/turn.ts confirmRoomChange, TurnPerson.roomsSeen). Only the
-   * integrations provider's tools are taken at their word; any other tool keeps the room card */
+   * the service, where the tool asks on its own card (false)? Only the integrations provider's tools are taken at their
+   * word (chat/tools.ts ChatToolSet.readsOnly) */
   readOnly?: boolean | ((args: unknown) => boolean)
-  /** its reads still raise the room card after a room read: a read only by the AI's choice of method (api_request's GET
-   * or HEAD; some APIs change something on a GET), not by the service's own mark */
-  readsNeedCard?: boolean
   /** the connection a call changes something at (a write), else null (a read, or not a connection's tool): a scheduled
    * run that read a room skips the room card for it only when its task's card allowed it (chat/schedule-cover.ts) */
   sendsTo?(args: unknown): string | null

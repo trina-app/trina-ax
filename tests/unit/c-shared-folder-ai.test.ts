@@ -437,10 +437,10 @@ describe('the mark (T13): names and contents in a shared folder are the sharer\'
     // a change whose card nobody answers: the card's sentence and the refusal name the shared file
     const w = await turn(`go on\n${fake({ tool: 'write', args: { file_path: 'shared/after-listed.md', content: 'x' }, sayResult: true })}`, first.chatId)
     expect(w.cards).toHaveLength(1)
-    // (the wider-audience card says why under its buttons, QA TC-4815)
-    expect(w.cards[0]!.note).toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
-    expect(w.cards[0]!.note).not.toContain(tr('roomsSeenWhy', 'ko').slice(0, 12))
-    expect(w.content).toContain('a file someone shared with the user')
+    // (the wider-audience card for alice's shared file; bob's own chat has no room card, so no line under its buttons:
+    // docs/decisions/20261201-no-taint-cards.md)
+    expect(w.cards[0]!.note ?? '').not.toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
+    expect(w.cards[0]!.note ?? '').not.toContain(tr('roomsSeenWhy', 'ko').slice(0, 12))
     expect(w.content).not.toContain('team chat rooms')
     expect(fs.existsSync(abs('shared/after-listed.md'))).toBe(false)
   })

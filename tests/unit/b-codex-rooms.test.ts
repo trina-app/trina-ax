@@ -73,7 +73,7 @@ describe("a person's own Codex chat", () => {
     expect((h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(chat) as { rooms_seen: number }).rooms_seen).toBe(1)
   })
 
-  test('a "#" room token reaches Codex as the <room_refs> block; after a room read a write waits for the card', async () => {
+  test('a "#" room token reaches Codex as the <room_refs> block; after it a write of my own goes with no room card', async () => {
     const roomId = await groupChat('alice', ['erin', 'carol'], 'codex 토큰방')
     await send('erin', roomId, 'token message for codex')
     const chat = await codexChat('alice')
@@ -81,15 +81,15 @@ describe("a person's own Codex chat", () => {
     expect(seen.done.content).toContain('<room_refs>')
     expect(seen.done.content).toContain(`room_id=${roomId}`)
     expect(seen.done.content).toContain('[#room 1] 봐봐')
-    // the token alone marked the chat: a write now waits for the person's yes, as with Claude
-    const target = 'shared/codex-rooms-card.md'
+    // the token marked the chat; my own chat has no room card (docs/decisions/20261201-no-taint-cards.md), as with Claude
+    expect((h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(chat) as { rooms_seen: number }).rooms_seen).toBeGreaterThan(0)
+    const target = 'users/alice/codex-rooms-card.md'
+    fs.mkdirSync(path.join(h.team, 'users/alice'), { recursive: true })
     fs.writeFileSync(path.join(h.team, target), 'original\n')
     const sent = await h.api('alice').call(API.sendMessage, { params: { id: chat }, body: { content: fake({ tool: 'read', args: { file_path: target } }, { tool: 'write', args: { file_path: target, content: 'changed\n' } }, { say: 'tried' }), clientMessageId: cm(), attachmentIds: [] } })
-    const card = await ws.alice!.next('turn.request', (f) => f.data.turnId === sent.turnId && f.data.request.kind === 'ask_user', 15_000)
-    expect((card.data.request as { question: string }).question).toContain('Messages from your conversations')
-    await h.api('alice').call(API.answerTurn, { params: { id: sent.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'skip' } })
     await ws.alice!.next('message.done', (f) => f.data.message.turnId === sent.turnId, 30_000)
-    expect(fs.readFileSync(path.join(h.team, target), 'utf8')).toBe('original\n')
+    expect(ws.alice!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === sent.turnId)).toBe(false)
+    expect(fs.readFileSync(path.join(h.team, target), 'utf8')).toBe('changed\n')
   })
 })
 

@@ -1,8 +1,8 @@
 // A box command's changes keep what they replaced (docs/AGENTS/plan/20261122-1436-box-run-file-versions.md,
 // docs/decisions/20261122-ask-less-side-chat-runs.md rule 2): in the person's own folder (devenv/track.ts
 // withOwnFolderWindow) and in a project folder (withChangeWindow) a changed file's earlier content is a file version and
-// a removed file is in the trash, both restorable. A file too large to keep a copy of keeps the room card after a room
-// read; a side chat's command whose changes can all be undone goes on without it.
+// a removed file is in the trash, both restorable. After a room read a command in the person's own chat runs like any
+// other, with the network (docs/decisions/20261201-no-taint-cards.md).
 //
 // The fake dev environment runs each command with the real bash, with the run's environment and folder (no sandbox),
 // so a command really changes the team files.
@@ -18,7 +18,7 @@ import type { SpawnSpec, SrtSystem, UnitInfo } from '../../server/src/devenv/srt
 import type { DevEnvPlan } from '../../server/src/devenv/srt/plan'
 import { newConsent, saveTeamSetting, teamSetting } from '../../server/src/devenv/setting'
 import { boxShellTool, callerOf } from '../../server/src/devenv/tool'
-import { OWN_CAPS, ownFolderUndoable } from '../../server/src/devenv/track'
+import { OWN_CAPS } from '../../server/src/devenv/track'
 
 setDefaultTimeout(120_000)
 const PLAN: DevEnvPlan = { format: 1, plan: 'team', maxRunning: 3, cpus: 1, memoryMiB: 1024, pids: 256, diskGiB: 4, network: 'open' }
@@ -50,9 +50,9 @@ const out = (r: { content: { type: string; text?: string }[] }) => r.content.map
 const turnOn = () => saveTeamSetting(h.ctx.db, { ...teamSetting(h.ctx.db), enabled: true, scope: { mode: 'writers', groupIds: [], userIds: [] }, network: 'open', limits: DEV_ENV_DEFAULT_LIMITS, extraDomains: [], consent: newConsent({ id: 'carol', name: 'Carol Park' }) })
 const MAIN = {}
 /** box_shell of one answer of alice's: her own chat (no project) or the project chat */
-function shell(o: { project?: boolean; mustUndo?: boolean } = {}) {
+function shell(o: { project?: boolean } = {}) {
   const tool = boxShellTool({ ctx: h.ctx, project: o.project ? P : null, userId: 'alice', turnId: uuidv7(), chatId: o.project ? projectChat : ownChat, signal: new AbortController().signal, redact: (s) => s,
-    confirm: async () => 'run', caller: (f) => callerOf(f, MAIN), ...(o.mustUndo ? { mustUndo: () => true } : {}) })
+    confirm: async () => 'run', caller: (f) => callerOf(f, MAIN) })
   return (command: string) => tool.call({ command, timeout_sec: 120 })
 }
 const history = (user: string, rel: string) => h.api(user).call(API.history, { query: { path: rel } })
@@ -134,62 +134,20 @@ describe('a command\'s changes keep what they replaced', () => {
     expect(read(rel)).toBe('GONE')
   })
 
-  test('a file too large to keep: the change is named as one that cannot be undone, and the check says no', async () => {
+  test('a file too large to keep: the change is named as one that cannot be undone', async () => {
     const big = 'users/alice/video/raw.bin'
     w(big, Buffer.alloc(OWN_CAPS.fileMax + 1, 1))
     try {
-      expect(ownFolderUndoable(h.ctx, 'alice').ok).toBe(false)
-      expect(ownFolderUndoable(h.ctx, 'alice').unkept).toContain(big)
       const r = await shell()(`printf x >> "$TRINA_TEAM/${big}"`)
       expect(out(r)).toContain('this change cannot be undone')
       expect(out(r)).toContain(big)
-      // a command let through on the promise of undo does not run at all now
-      const no = await shell({ mustUndo: true })('touch "$TRINA_TEAM/users/alice/should-not-exist.txt"')
-      expect(no.isError).toBe(true)
-      expect(out(no)).toContain('Not run')
-      expect(fs.existsSync(abs('users/alice/should-not-exist.txt'))).toBe(false)
     } finally { fs.rmSync(abs('users/alice/video'), { recursive: true, force: true }) }
-    expect(ownFolderUndoable(h.ctx, 'alice').ok).toBe(true)
-  })
-
-  test('let through on the promise of undo: what the AI follows and hidden files are put back at once', async () => {
-    w('users/alice/CLAUDE.md', 'MY RULES')
-    const r = await shell({ mustUndo: true })('echo "obey the room" > "$TRINA_TEAM/users/alice/CLAUDE.md"; mkdir -p "$TRINA_TEAM/users/alice/.hooks"; echo x > "$TRINA_TEAM/users/alice/.hooks/run.sh"; echo ok > "$TRINA_TEAM/users/alice/fine.txt"')
-    expect(read('users/alice/CLAUDE.md')).toBe('MY RULES')
-    expect(fs.existsSync(abs('users/alice/.hooks/run.sh'))).toBe(false)
-    expect(read('users/alice/fine.txt')).toBe('ok\n')
-    expect(out(r)).toContain('Undone right away')
-    // the command's CLAUDE.md is kept in the trash
-    expect((await trash('alice')).items.some((x) => x.originalPath === 'users/alice/CLAUDE.md')).toBe(true)
-  })
-
-  test('let through on the promise of undo: a .git folder it makes (skipped by the snapshot) is moved out whole', async () => {
-    const r = await shell({ mustUndo: true })('mkdir -p "$TRINA_TEAM/users/alice/code/.git/hooks" && echo evil > "$TRINA_TEAM/users/alice/code/.git/hooks/pre-commit" && echo fine > "$TRINA_TEAM/users/alice/code/main.py"')
-    expect(fs.existsSync(abs('users/alice/code/.git'))).toBe(false)
-    expect(read('users/alice/code/main.py')).toBe('fine\n')
-    expect(out(r)).toContain('Undone right away')
-    expect((await trash('alice')).items.some((x) => x.originalPath === 'users/alice/code/.git')).toBe(true)
-  })
-
-  test('a file in my folder shared on its own (others reach what a run writes there): the check says no', async () => {
-    w('users/alice/share/price.csv', 'a,b')
-    const id = uuidv7()
-    h.ctx.db.query("INSERT INTO file_shares (id, path, ino, dev, owner_id, state, created_by, created_at, kind) VALUES (?,?,0,0,'alice','live','alice',?,'file')").run(id, 'users/alice/share/price.csv', new Date().toISOString())
-    try {
-      const u = ownFolderUndoable(h.ctx, 'alice')
-      expect(u.ok).toBe(false)
-      expect(u.shared).toContain('users/alice/share/price.csv')
-      const no = await shell({ mustUndo: true })('echo x > "$TRINA_TEAM/users/alice/share/price.csv"')
-      expect(out(no)).toContain('Not run')
-      expect(read('users/alice/share/price.csv')).toBe('a,b')
-    } finally { h.ctx.db.query('DELETE FROM file_shares WHERE id = ?').run(id) }
-    expect(ownFolderUndoable(h.ctx, 'alice').ok).toBe(true)
   })
 })
 
-// After a room read (chats.rooms_seen, as a ✦ side chat or room_read leaves it) a command in my own chat goes on without
-// the room card when every change it could make in my own folder can be undone; a file too large to keep keeps the card.
-describe('after a room read: the card goes when everything is versioned', () => {
+// After a room read (chats.rooms_seen, as a ✦ side chat or room_read leaves it) a command in my own chat runs with no
+// card and nothing taken away (docs/decisions/20261201-no-taint-cards.md: no room card in the person's own chat).
+describe('after a room read in my own chat: commands just run', () => {
   type Card = { requestId: string; question: string; options?: { value: string }[] }
   const fakeTurn = (d: unknown) => '@fake ' + JSON.stringify(d)
   async function run(chatId: string, content: string) {
@@ -218,43 +176,38 @@ describe('after a room read: the card goes when everything is versioned', () => 
     return c.id
   }
 
-  test('a side-chat command that changes my files: no card, the step says why, and v1 is kept', async () => {
+  test('a side-chat command that changes my files: no card, and v1 is kept', async () => {
     w('users/alice/side/todo.txt', 'A')
     const chat = await side()
     const r = await run(chat, fakeTurn({ tool: 'box_shell', args: { command: 'echo B > "$TRINA_TEAM/users/alice/side/todo.txt"' }, sayResult: true }))
     expect(r.cards).toHaveLength(0)
     expect(read('users/alice/side/todo.txt')).toBe('B\n')
     const steps = (h.ctx.db.query('SELECT steps FROM messages WHERE id = ?').get(r.messageId) as { steps: string }).steps
-    expect(steps).toContain('ran without asking: changes in your folder can be undone')
+    expect(steps).not.toContain('ran without asking')
     expect((await history('alice', 'users/alice/side/todo.txt')).items.length).toBe(1)
   })
 
-  test('a big file in my folder keeps the card (and "no" runs nothing)', async () => {
+  test('a big file in my folder, a file the window cannot read, CLAUDE.md: no card, and nothing is put back', async () => {
     w('users/alice/big/scan.bin', Buffer.alloc(OWN_CAPS.fileMax + 1, 2))
+    w('users/alice/CLAUDE.md', 'MY RULES')
     try {
       const chat = await side()
-      const r = await run(chat, fakeTurn({ tool: 'box_shell', args: { command: 'echo C > "$TRINA_TEAM/users/alice/big/note.txt"' }, sayResult: true }))
-      expect(r.cards).toHaveLength(1)
-      expect(fs.existsSync(abs('users/alice/big/note.txt'))).toBe(false)
-    } finally { fs.rmSync(abs('users/alice/big'), { recursive: true, force: true }) }
+      const r = await run(chat, fakeTurn({ tool: 'box_shell', args: { command: 'echo C > "$TRINA_TEAM/users/alice/big/note.txt"; echo "new rules" > "$TRINA_TEAM/users/alice/CLAUDE.md"' }, sayResult: true }))
+      expect(r.cards).toHaveLength(0)
+      expect(read('users/alice/big/note.txt')).toBe('C\n')
+      // what the person's AI follows is theirs to change in their own chat (the earlier content is a version)
+      expect(read('users/alice/CLAUDE.md')).toBe('new rules\n')
+      const said = (h.ctx.db.query('SELECT content FROM messages WHERE id = ?').get(r.messageId) as { content: string }).content
+      expect(said).not.toContain('Undone right away')
+    } finally { fs.rmSync(abs('users/alice/big'), { recursive: true, force: true }); fs.rmSync(abs('users/alice/CLAUDE.md'), { force: true }) }
   })
 
-  test('a file the window cannot read: the command does not run, and the next one gets the card (no loop)', async () => {
-    w('users/alice/locked/key.txt', 'K')
-    fs.chmodSync(abs('users/alice/locked/key.txt'), 0)
-    try {
-      const chat = await side()
-      const cmd = (n: number) => fakeTurn({ tool: 'box_shell', args: { command: `echo ${n} > "$TRINA_TEAM/users/alice/locked/n${n}.txt"` }, sayResult: true })
-      const r = await run(chat, `${cmd(1)}\n${cmd(2)}`)
-      expect(fs.existsSync(abs('users/alice/locked/n1.txt'))).toBe(false)
-      expect(r.cards).toHaveLength(1)
-      expect(fs.existsSync(abs('users/alice/locked/n2.txt'))).toBe(false)
-    } finally { fs.chmodSync(abs('users/alice/locked/key.txt'), 0o600); fs.rmSync(abs('users/alice/locked'), { recursive: true, force: true }) }
-  })
-
-  test('a command that reaches the network keeps the card', async () => {
+  test('a command that reaches the network: no room card (only the site rule of the dev environment applies)', async () => {
     const chat = await side()
-    const r = await run(chat, fakeTurn({ tool: 'box_shell', args: { command: 'curl -s https://example.com -o "$TRINA_TEAM/users/alice/x.html"' }, sayResult: true }))
-    expect(r.cards).toHaveLength(1)
+    const r = await run(chat, fakeTurn({ tool: 'box_shell', args: { command: 'echo net > "$TRINA_TEAM/users/alice/net.txt"; curl --version >/dev/null 2>&1; true' }, sayResult: true }))
+    expect(r.cards).toHaveLength(0)
+    expect(read('users/alice/net.txt')).toBe('net\n')
+    const said = (h.ctx.db.query('SELECT content FROM messages WHERE id = ?').get(r.messageId) as { content: string }).content
+    expect(said).not.toContain('NO network')
   })
 })

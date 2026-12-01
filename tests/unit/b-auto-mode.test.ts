@@ -289,7 +289,7 @@ describe('in a real answer', () => {
     } finally { clean() }
   })
 
-  test('a save auto mode approved is not kept as the person\'s approval for the chat (security review)', async () => {
+  test('a save of her own note where more people see: no card for auto mode to approve, nothing kept for the chat', async () => {
     clean()
     team('allowed'); person('alice', 1)
     try {
@@ -300,7 +300,9 @@ describe('in a real answer', () => {
       const r = await turn('alice', fake({ tool: 'read', args: { file_path: 'users/alice/am-src.md' } }, { tool: 'write', args: { file_path: 'shared/am-wider.md', content: 'from my note\n' } }, { say: 'done' }), 'skip')
       expect(r.cards).toEqual([])
       expect(fs.existsSync(abs('shared/am-wider.md'))).toBe(true)
-      expect(autoRows().map((d) => d.kind)).toContain('save_wider')
+      // her own files are hers to put anywhere (docs/decisions/20261201-no-taint-cards.md): no card, so auto mode
+      // approved nothing
+      expect(autoRows().map((d) => d.kind)).not.toContain('save_wider')
       expect(db().query("SELECT COUNT(*) AS n FROM chat_card_approvals WHERE chat_id = ? AND kind = 'save_wider'").get(r.chatId)).toEqual({ n: 0 })
     } finally { clean() }
   })

@@ -2,7 +2,8 @@
 // skill saved after the AI read something fewer people can see shows the skill card alone, and that card also says
 // what the wider-audience card said (what was read, where it goes, how many people see it there). One yes covers both;
 // "Always allow skill edits I ask for" covers both after that. A save outside skills/ still gets the wider-audience card.
-// The fake engine through the real launcher and gate; the narrower place is carol's own folder (carol is an admin: only admins write skills/).
+// The fake engine through the real launcher and gate; the narrower place is a file dana shared with carol alone (carol is
+// an admin: only admins write skills/; her own files would ask nothing since docs/decisions/20261201-no-taint-cards.md).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -48,16 +49,19 @@ async function turn(content: string, answers: string[]) {
   }
 }
 const clearAlways = () => h.ctx.db.query('DELETE FROM card_always_allow').run()
-const NOTES = 'users/carol/visit-notes.md'
+const NOTES = 'users/dana/visit-notes.md'
 const skill = (name: string) => `---\nname: ${name}\ndescription: Write a visit report\n---\nUse the visit form.\n`
-/** read carol's own notes, then save a new team skill */
+/** read the notes dana shared with carol, then save a new team skill */
 const readThenSave = (name: string, sayResult = true) => fake(
   { tool: 'read', args: { file_path: NOTES } },
   { tool: 'write', args: { file_path: `skills/${name}/SKILL.md`, content: skill(name) }, sayResult },
 )
 
 describe('a new team skill after reading something fewer people can see', () => {
-  beforeAll(() => put(NOTES, 'Visit form: date, shop, what was delivered.\n'))
+  beforeAll(async () => {
+    put(NOTES, 'Visit form: date, shop, what was delivered.\n')
+    await h.api('dana').call(API.putFileShares, { body: { path: NOTES, add: [{ subjectType: 'user', subjectId: 'carol' }], remove: [] } })
+  })
 
   test('one card: the skill card says who will see it and what was read; one yes saves', async () => {
     try {
@@ -140,8 +144,12 @@ describe('a new team skill after reading something fewer people can see', () => 
 
   test('a scheduled run with "Always allow" for skill saves on: the wider-audience check still stops it (nobody saw a card)', async () => {
     keepAlways(h.ctx.db, 'carol', 'skill_save', null)
+    // (a scheduled run reads no file shared with the person: its private content is a 1:1 chat with erin)
+    const dm = (await h.api('carol').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'Visit form: date, shop', clientMessageId: cm(), mentions: [], fileIds: [] } })
     try {
-      const s = h.rt().schedules.create('carol', { title: 'Visit skill', prompt: readThenSave('visit-report-7'), repeat: 'daily', time: '09:00' }, undefined,
+      const prompt = fake({ tool: 'room_read', args: { room: dm } }, { tool: 'write', args: { file_path: 'skills/visit-report-7/SKILL.md', content: skill('visit-report-7') }, sayResult: true })
+      const s = h.rt().schedules.create('carol', { title: 'Visit skill', prompt, repeat: 'daily', time: '09:00' }, undefined,
         { allowedUrls: [], writeConnections: [], save: null, sources: [], personalSends: [] })
       const { chatId } = h.rt().schedules.runNow('carol', s.id)
       await waitFor(() => { const t = h.ctx.db.query('SELECT status FROM turns WHERE chat_id = ?').get(chatId) as { status: string } | null; return !!t && ['done', 'error', 'stopped', 'interrupted'].includes(t.status) }, { timeoutMs: 60_000 })
