@@ -1,15 +1,17 @@
 # Chrome Web Store › Privacy practices
 
-Answers for the developer console's "Privacy practices" tab. Keep them true to the code (`chrome-extension/src/`);
-change them in the same PR as a change of permissions or of what is sent.
+Answers for the developer console's "Privacy practices" tab. Keep them true to the code (`chrome-extension/src/`,
+`chrome-extension/local/`); change them in the same PR as a change of permissions or of what is sent.
+Written for 0.10.x: the extension works in two ways, with the user's Trina AX team, or alone with an AI app on the
+same computer (Claude Code, Codex, Claude). Re-check every line against the 0.10 code before pasting.
 
 ## Single purpose
 
-Let the user's own AI operate tabs of this browser when the user asks it to: their Trina AX team's AI (asked in the team's
-chat), or an AI app on this computer that the user set up for it (Claude Code, Codex or the Claude desktop app, through a
-small local program the user installs with one command): open pages, read them, click and type, and attach files the user
-chose, in a separate window per task that the user can see and stop; and, when the user asks it to find a page they
-visited, look it up in this profile's history.
+Let the user's own AI operate tabs of this browser when the user asks it to: the AI of the user's Trina AX team (in
+their team's chat), or an AI app on the same computer such as Claude Code, Codex or Claude, through a small helper
+program the user installed. The AI opens pages, reads them, clicks and types, and attaches files the user chose in the
+team chat, in a separate window per task that the user can see and stop; and, when the user asks it to find a page they
+visited, it looks it up in this profile's history.
 
 ## Permission justifications
 
@@ -26,14 +28,20 @@ visited, look it up in this profile's history.
   closes a task's window after ten minutes without work.
 - **activeTab:** When the user clicks the extension's icon, the popup reads the address of the tab in front to offer
   "Connect to <that team address>". Nothing else of the tab is read.
-- **nativeMessaging:** Three uses, each with a program on the user's own computer that Chrome starts for this extension's
-  ids only (the program's manifest lists them): (1) linking this browser profile through the user's Trina AX desktop app
-  (a one-time number and a hash of a secret only the extension keeps; it gets back a one-time code for the user's team);
-  (2) the side panel's chat with the user's own Claude Code or Codex, run by that desktop app; (3) when the user turned on
-  "Use with Claude Code or Codex" and installed the local program with its setup command: that program relays the browser
-  calls of the user's own AI app on this computer (open, read, click, type in the AI's task windows) and their answers.
-  Nothing of this goes to Trina or anyone else; what the AI app receives goes from it to the AI provider the user chose.
-
+- **nativeMessaging:** Used for three things, all on the user's own computer, all with programs the user installed.
+  (1) Standalone use: the extension talks to the small helper program the user installed with the one setup command
+  (`trina-chrome`, registered with Chrome as a native messaging host for this extension's id only). The helper relays
+  the browser calls of the AI app the user runs on the same computer (Claude Code, Codex, Claude) to the extension and
+  the results back. It listens on a socket only this operating-system user can open, opens no network port and talks
+  to no server. The user turns it on per browser profile ("Use with Claude Code or Codex" or "Connect all
+  profiles"), sees which app is connected ("Claude Code connected") and can disconnect it. Which sites the AI may use
+  is decided only by the extension from its own storage, never by the helper or the AI app. (2) Linking this profile
+  through the user's own Trina AX desktop app on the same computer, when the user presses Connect for this profile in
+  the app: the extension sends the app a one-time number the app put in the pair page's address and a hash of a secret
+  only the extension keeps, and gets back a one-time code for the user's team. (3) The side panel's choice of an AI
+  running on the same computer (Claude Code or Codex through the desktop app), which sends the panel's question and the
+  answer between the extension and the app. Nothing else goes over native messaging. Chrome starts these programs only
+  for this extension's id.
 - **identity, identity.email (optional):** Only to name this browser profile after the Google account it is signed in
   to, so the user and their AI can tell several profiles apart. `identity` alone gives nothing;
   `identity.email` is asked at the user's Connect click, in the same prompt as the team address and only once, and only
@@ -48,26 +56,36 @@ visited, look it up in this profile's history.
   the matching pages' title, address, last visit time and visit count to the user's own team server, as the answer to
   that one request; banking, payment, crypto, sign-in and account-security pages, the team's own pages and non-web
   addresses are left out, and secret-looking parts of addresses (tokens, codes, session ids) are removed first.
-  Incognito windows are never in the history. The user can turn it off per profile in their team's Settings ›
+  In standalone use the same list goes to the user's AI app on the same computer instead of a team server, under the
+  same filters. Incognito windows are never in the history. The user can turn it off per profile in their team's Settings ›
   Browser, which also drops the permission.
-- **sidePanel:** The extension's chat with the user's team AI opens in Chrome's side panel when the user clicks the
+- **sidePanel:** The extension's chat opens in Chrome's side panel when the user clicks the
   extension's icon or presses its shortcut (0.6.0). It signs in with this profile's existing link to the team (no new
-  sign-in) and talks only to the team server. Only when the user leaves "This page" on (or presses Screenshot), the tab
+  sign-in) and talks only to the team server, or, when the user picks a local AI in the panel (Mac, desktop app), to
+  that app on the same computer. The panel has a labelled "answering AI" menu, a "+" to attach a screenshot or a file
+  (team AI only) and folds its steps once an answer ends. Only when the user leaves "This page" on (or presses Screenshot), the tab
   in front's title, address (without its query) and selected text (or a screenshot of it) are attached to that message
   for the user's team.
-- **Host permissions (optional, one origin):** Asked at Connect for the user's own team address only (the
+- **Host permissions (optional, one origin):** Asked at Connect for the user's own team address only, and not at all
+  when the extension is used alone with an AI app on the computer (the
   `optional_host_permissions` patterns let the user grant that one https address, or localhost for developers). Used
   to read the team's connect page address (for the one-time code), to talk to the team server (link, WebSocket, file
   downloads for file_upload), and nothing else. No other site's data is read through host permissions; pages the AI
   works on are reached through the debugger on the AI's own task tabs.
 - **Remote code:** No. All code ships in the package. The extension evaluates JavaScript in a web page only when the
-  user's AI calls its `javascript_tool` on a site the user allowed (with an AI app on this computer: never on banking,
-  payment or crypto sites, even allowed ones); that code is data the AI sends for that one page, it never runs in the
-  extension's own context, and the user sees each call in their chat or AI app.
+  user's AI calls its `javascript_tool` on a site the user allowed; that code is data the AI sends for that one page,
+  it never runs in the extension's own context, and the user sees each call in the chat (team) or in their AI app
+  (standalone). In standalone use the same holds: the code comes from the user's own AI app, runs only in the page, only
+  on a site the user allowed in this profile, and never on banking, payment or crypto sites even if allowed.
+
+## Data usage (what the extension handles)
+
+Check these types in the form (the same answers for both ways of use; only where the data goes differs):
+
 - **Website content:** Yes. Text, structure and screenshots of pages in the AI's task tabs are sent to the user's own
-  team server, only as the answer to the user's own AI request in their chat, or (without a team) to the local program
-  on the user's computer, which passes them only to the user's own AI app that asked; from the side panel also the text
-  the user selected on the page or a screenshot they took, only with that message.
+  team server, or, used alone, to the user's own AI app on the same computer, only as the answer to the user's own AI
+  request in their chat or app; from the side panel also the text the
+  user selected on the page or a screenshot they took, only with that message.
 - **Web history:** Yes, limited: the addresses of the tabs the AI drives (its task windows, or the tab the user asked
   about from the side panel) are sent with the AI's results, and the title and address of the tab in front when the
   user sends a side-panel message with "This page" on. From 0.6.0, and only after the user allowed the optional `history` permission: the title, address, last
@@ -91,11 +109,12 @@ visited, look it up in this profile's history.
 - **Health, financial and payment information, location:** Not collected by the extension. (Banking, payment and
   crypto sites need the user's explicit permission per site.)
 
-Where the data goes: only to the team server the user connected (their organization's own Trina AX address, hosted or
-self-hosted), or, when the user set it up for an AI app on their computer, to the local program the user installed, which
-hands it to that AI app (Claude Code, Codex, Claude) on the same computer; the AI app sends it to the AI provider the user
-chose with that app. The extension sends nothing to the developer or to third parties itself. Site permissions for that
-use stay in the extension's own storage, per profile. The team's server passes what
+Where the data goes: with a team, only to the team server the user connected (their organization's own Trina AX
+address, hosted or self-hosted). Used alone with Claude Code, Codex or Claude, only to that app on the user's computer
+through the local helper (no network port, no Trina server); from there the app passes what the user's request needs to
+the AI provider the user chose (Anthropic, OpenAI), as with any tool of that app. In standalone use the site rules
+(allowed sites, "all sites" in this profile) are kept in the extension's local storage in that profile and are never
+sent anywhere; the helper and the local MCP server log no page text, typed text or addresses. The extension sends nothing to the developer or to third parties itself. In team use the team's server passes what
 the AI needs for the user's request (for example a page's text or a screenshot) to the AI model provider the team
 chose, which processes it only to produce the answer, as the privacy policy's "Trina AX in Chrome (browser extension)"
 section says.

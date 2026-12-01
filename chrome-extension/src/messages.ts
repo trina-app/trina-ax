@@ -7,7 +7,7 @@ export type Locale = (typeof LOCALES)[number]
 
 const en = {
   extName: '{app} in Chrome',
-  extDescription: 'Lets the {app} AI work in tabs of this browser when you ask it to, with the sites you are signed in to.',
+  extDescription: "Lets Claude Code, Codex, Claude or your {app} team's AI work in this browser's tabs, with the sites you are signed in to.",
   actionTitle: '{app} in Chrome',
   notLinkedTitle: 'Connect this browser to your team',
   notLinkedBody: 'The AI can then use tabs in this browser when you ask it to. Each task works in its own window, and you can stop it at any time.',
@@ -193,7 +193,7 @@ export type MessageKey = keyof typeof en
 
 const ko: Record<MessageKey, string> = {
   extName: 'Chrome용 {app}',
-  extDescription: '요청하면 {app} AI가 이 브라우저의 탭에서, 로그인해 둔 사이트로 일해요.',
+  extDescription: "Claude Code, Codex, Claude, 우리 팀 {app}의 AI가 이 브라우저의 탭에서, 로그인해 둔 사이트로 일해요.",
   actionTitle: 'Chrome용 {app}',
   notLinkedTitle: '이 브라우저를 팀에 연결해요',
   notLinkedBody: '연결하면 요청할 때 AI가 이 브라우저의 탭을 써요. 작업마다 자기 창에서 일하고, 언제든 멈출 수 있어요.',
@@ -377,7 +377,7 @@ const ko: Record<MessageKey, string> = {
 
 const ja: Record<MessageKey, string> = {
   extName: '{app} for Chrome',
-  extDescription: '頼んだときに、{app} の AI がこのブラウザのタブで、ログイン済みのサイトを使って作業します。',
+  extDescription: "Claude Code・Codex・Claude、またはチームの {app} の AI が、このブラウザのタブでログイン済みのサイトを使って作業します。",
   actionTitle: '{app} for Chrome',
   notLinkedTitle: 'このブラウザをチームにつなぎます',
   notLinkedBody: 'つなぐと、頼んだときに AI がこのブラウザのタブを使います。作業ごとに専用のウィンドウで動き、いつでも止められます。',
@@ -561,7 +561,7 @@ const ja: Record<MessageKey, string> = {
 
 const zh_CN: Record<MessageKey, string> = {
   extName: '{app} Chrome 版',
-  extDescription: '在你要求时，让 {app} 的 AI 在这个浏览器的标签页里，用你已登录的网站完成工作。',
+  extDescription: "让 Claude Code、Codex、Claude 或你团队的 {app} AI 在这个浏览器的标签页里，用你已登录的网站工作。",
   actionTitle: '{app} Chrome 版',
   notLinkedTitle: '把这个浏览器连接到你的团队',
   notLinkedBody: '连接后，你提出要求时 AI 会使用这个浏览器的标签页。每个任务都在自己的窗口里进行，你随时可以让它停下。',
@@ -745,7 +745,7 @@ const zh_CN: Record<MessageKey, string> = {
 
 const es: Record<MessageKey, string> = {
   extName: '{app} en Chrome',
-  extDescription: 'La IA de {app} trabaja en pestañas de este navegador cuando se lo pidas, con los sitios donde ya iniciaste sesión.',
+  extDescription: "Claude Code, Codex, Claude o la IA de tu equipo de {app} trabajan en las pestañas de este navegador, con tus sesiones.",
   actionTitle: '{app} en Chrome',
   notLinkedTitle: 'Conecta este navegador con tu equipo',
   notLinkedBody: 'Así la IA podrá usar pestañas de este navegador cuando se lo pidas. Cada tarea trabaja en su propia ventana y puedes detenerla cuando quieras.',
@@ -929,7 +929,7 @@ const es: Record<MessageKey, string> = {
 
 const id: Record<MessageKey, string> = {
   extName: '{app} di Chrome',
-  extDescription: 'AI {app} bekerja di tab browser ini saat Anda memintanya, dengan situs yang sudah Anda masuki.',
+  extDescription: "Biarkan Claude Code, Codex, Claude, atau AI tim {app} Anda bekerja di tab browser ini, dengan situs tempat Anda sudah masuk.",
   actionTitle: '{app} di Chrome',
   notLinkedTitle: 'Hubungkan browser ini ke tim Anda',
   notLinkedBody: 'Setelah terhubung, AI dapat memakai tab di browser ini saat Anda memintanya. Setiap tugas berjalan di jendelanya sendiri, dan Anda dapat menghentikannya kapan saja.',
