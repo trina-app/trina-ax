@@ -5,10 +5,8 @@ Codex, Claude로 쓰기). `chrome-v0.10.x` 릴리스와 같이 제출하고, 설
 명령이 실제로 돼야 해요).
 
 - **이름:** Chrome용 Trina AX
-- **간단한 설명 (132자 이하, 매니페스트의 ko 설명과 같음):** 0.10.0에서는 그대로예요.
-  "요청하면 Trina AX AI가 이 브라우저의 탭에서, 로그인해 둔 사이트로 일해요."
-  지금도 맞는 문장이고 코드의 `extDescription`에서 만들어져서, 바꾸려면 코드 PR이 필요해요. 다음 코드 변경 때 쓸
-  제안(76자): "Claude Code, Codex, Claude, 우리 팀 Trina AX의 AI가 이 브라우저의 탭에서, 로그인해 둔 사이트로 일해요."
+- **간단한 설명 (132자 이하, 매니페스트의 ko 설명, 코드의 `extDescription`) 0.10.1부터:**
+  "Claude Code, Codex, Claude, 우리 팀 Trina AX의 AI가 이 브라우저의 탭에서, 로그인해 둔 사이트로 일해요."
 - **카테고리:** 생산성 › 워크플로 및 계획
 - **언어:** 한국어
 
@@ -25,7 +23,7 @@ Claude Code · Codex · Claude로 시작하기 (Mac)
 2. "Claude Code · Codex와 쓰기"를 고르고, 나오는 명령 한 줄을 복사해서 터미널에 한 번 붙여 넣어요. Mac에 작은 도우미
    프로그램이 깔리고, 쓰고 있는 Claude Code, Codex, Claude 데스크톱 앱에 Trina AX가 자동으로 들어가요. Node도 관리자
    암호도 필요 없어요. 명령은 이렇게 생겼어요.
-   curl -fsSL https://trina.app/chrome/0.10.0/install.sh | sh
+   curl -fsSL https://trina.app/chrome/0.10.1/install.sh | sh
 3. AI 앱을 완전히 종료했다가 다시 열고, 확장 프로그램에서 "확인"을 눌러요.
 4. AI에게 "내 Chrome에서 example.com 열어서 요약해 줘"라고 말해 보세요.
 5. Chrome 프로필이 여러 개예요(회사용, 개인용)? "모든 프로필 연결"을 누르면 확장 프로그램이 있는 프로필은 한 번에

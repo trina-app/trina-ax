@@ -24,6 +24,9 @@ https://github.com/user-attachments/assets/ba21aaa7-630c-4547-b33e-a1cbef0eab63
 
 <br>
 
+> [!NOTE]
+> Trina AX está en pleno desarrollo: las funciones y las pantallas cambian a menudo, y algunas cosas pueden dejar de funcionar entre una versión y otra.
+
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
 
 ## Se configura una vez. Lo usa todo tu equipo.
@@ -60,31 +63,37 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 ## Lo que hace cada uno con Trina
 
-**Retoma el trabajo de un compañero donde lo dejó.** Abre la sesión de IA de un compañero en un proyecto del equipo y continúa. Ahí tienes toda la conversación y todas las respuestas anteriores. La IA responde a cada pregunta nueva con los permisos de quien la hace. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
+### Retoma el trabajo de un compañero donde lo dejó
 
-<img src="docs/images/readme/v4/shared-sessions.gif" width="100%" alt="Mina abre la sesión de proyecto de Sam y sigue editando las tarjetas promocionales. Lo que pide ella se hace con sus propios permisos.">
+Abre la sesión de IA de un compañero en un proyecto del equipo y continúa. Ahí tienes toda la conversación y todas las respuestas anteriores. La IA responde a cada pregunta nueva con los permisos de quien la hace. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
 
-**Pregunta aparte en cualquier conversación y envía la respuesta con un clic.** Un chat lateral que solo ves tú. Con un clic, la respuesta de Trina llega a la conversación.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina abre la sesión Expo card news que Leo y Sam empezaron en el proyecto Food expo, lee sus mensajes con las tarjetas promocionales abiertas al lado y pide un titular más corto. La respuesta de Trina se hace con los permisos de Mina y abre la nueva portada."></picture>
 
-<img src="docs/images/readme/v4/room-share.gif" width="100%" alt="En la conversación Expo booth crew, Mina le pide a Trina, en un chat lateral que solo ve ella, que convierta las normas para expositores en una lista de verificación, y luego la envía a la conversación.">
+### Pregunta aparte en cualquier conversación y envía la respuesta con un clic
 
-**La IA de cada persona ve solo lo que esa persona puede abrir.** Si Mina no puede abrir Finance, su IA tampoco. [Cómo funcionan los permisos](docs/PERMISSIONS.md)
+Cada conversación tiene un chat lateral que solo ves tú. Pregúntale ahí a Trina sobre la conversación o sobre un archivo que haya en ella, y con un clic la respuesta llega a la conversación.
 
-<img src="docs/images/readme/v4/folder-access.gif" width="100%" alt="Un admin cambia quién puede abrir la carpeta Sales y luego mira qué puede abrir Mina: Finance no está en su lista.">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="En el grupo Expo booth crew, Mina abre el PDF con las normas para expositores del recinto, le pide a Trina, en un chat lateral que solo ve ella, una lista de verificación de una página para el stand y envía la respuesta al grupo con un clic. Sam responde."></picture>
+
+### La IA de cada persona ve solo lo que esa persona puede abrir
+
+Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. Si Mina no puede abrir Finance, su IA tampoco. [Cómo funcionan los permisos](docs/PERMISSIONS.md)
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="Un admin abre los permisos de carpetas, deja la carpeta Sales como editor para el grupo Sales y lector para todos los demás, y luego mira qué puede abrir Mina: Finance está en «No puede abrir»."></picture>
 
 **Encuentra archivos por lo que contienen.** Cada noche, la IA del equipo lee los archivos nuevos y modificados de las carpetas compartidas, de grupo y de proyecto. De cada uno guarda una línea que dice qué es. Así, un escaneo llamado `temp.pdf` o una foto llamada `IMG_2031.jpg` se encuentran por su contenido. Este proceso usa la cuenta de IA del equipo y nunca lee las carpetas personales. En una prueba con 2.238 archivos ficticios, Claude Code encontró el archivo correcto en 181 de 184 preguntas con estas líneas, y en 172 sin ellas.
 
 <table>
 <tr>
-<td width="50%"><b>Tareas programadas.</b> Pide algo una vez y Trina lo repite con la frecuencia que elijas, en la zona horaria del equipo.<br><br><img src="docs/images/readme/v4/scheduled-list.webp" alt="La página de tareas programadas: seis tareas, cada una con lo que hace, cuándo se repite y su última ejecución"></td>
-<td width="50%"><b>Invitados.</b> Invita a personas de fuera de la empresa a un chat de grupo o a un proyecto, y decide si pueden usar la IA.<br><br><img src="docs/images/readme/v4/guest-room.webp" alt="El chat de grupo Launch email con Morgan Reyes, invitado de una agencia: opciones de asunto, una mención y la respuesta de Trina"></td>
+<td width="50%"><h4>Tareas programadas</h4>Pide algo una vez y Trina lo repite con la frecuencia que elijas, en la zona horaria del equipo.<br><br><img src="docs/images/readme/v4/scheduled-list.webp" alt="La página de tareas programadas: seis tareas, cada una con lo que hace, cuándo se repite y su última ejecución"></td>
+<td width="50%"><h4>Invitados</h4>Invita a personas de fuera de la empresa a un chat de grupo o a un proyecto, y decide si pueden usar la IA.<br><br><img src="docs/images/readme/v4/guest-room.webp" alt="El chat de grupo Launch email con Morgan Reyes, invitado de una agencia: opciones de asunto, una mención y la respuesta de Trina"></td>
 </tr>
 <tr>
-<td width="50%"><b>Uso y límites.</b> Respuestas, tokens y coste estimado por persona. Límites de tokens por persona, grupo o equipo.<br><br><img src="docs/images/readme/v4/usage-v2.webp" alt="La página Uso de Administración: tokens, respuestas y coste estimado por persona"></td>
-<td width="50%"><b>Busca en todo.</b> ⌘K en chats, historial, proyectos, archivos, skills y tareas programadas.<br><br><img src="docs/site/images/search/palette.webp" alt="La búsqueda ⌘K en chats, historial, proyectos, archivos, skills y tareas programadas"></td>
+<td width="50%"><h4>Uso y límites</h4>Respuestas, tokens y coste estimado por persona. Límites de tokens por persona, grupo o equipo.<br><br><img src="docs/images/readme/v4/usage-v2.webp" alt="La página Uso de Administración: tokens, respuestas y coste estimado por persona"></td>
+<td width="50%"><h4>Busca en todo</h4>⌘K en chats, historial, proyectos, archivos, skills y tareas programadas.<br><br><img src="docs/site/images/search/palette.webp" alt="La búsqueda ⌘K en chats, historial, proyectos, archivos, skills y tareas programadas"></td>
 </tr>
 <tr>
-<td colspan="2"><b>Chat de equipo como Slack, pero con la IA de Trina.</b> Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil. Desde cualquier conversación, pregunta a Trina en un chat lateral que solo ves tú.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
+<td colspan="2"><h4>Chat de equipo como Slack, pero con la IA de Trina</h4>Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil. Desde cualquier conversación, pregunta a Trina en un chat lateral que solo ves tú.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
 </tr>
 </table>
 
@@ -94,6 +103,56 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 - **Encuentra archivos de trabajo.** La app de escritorio busca los archivos de trabajo recientes de tu ordenador y añade los que elijas.
 - **Documentos.** Trina lee el texto de documentos Hangul (HWP/HWPX) y previsualiza PDF y PowerPoint.
 - **En cualquier dispositivo.** Mac, Windows, Linux, iPhone, Android y cualquier navegador, en seis idiomas.
+
+<br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
+
+## Cómo está construido
+
+Un servidor ejecuta Claude Code y Codex como motor para todo el equipo. Los dispositivos de todos se comunican con ese servidor, y el servidor se comunica con la cuenta de IA que conecta tu equipo.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Los dispositivos de todos (Mac, Windows, iPhone, Android, navegador) se conectan al servidor de Trina del equipo. Dentro, una única comprobación de permisos está delante del motor (Claude Code o Codex; con su propia cuenta del sistema y su sandbox en Linux), la unidad del equipo y las apps conectadas. El servidor envía las peticiones a la cuenta de IA que conecta el equipo."></picture>
+
+### La IA no tiene acceso propio
+
+Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. La misma pregunta, «Resume nuestra política de incorporación», solo puede usar un archivo de RR. HH. si la hace alguien con permiso para leerlo. Una skill es una instrucción a la que se tiene acceso, no un permiso adicional. Cuando la IA reparte parte de una petición grande entre IA auxiliares, cada una trabaja como la misma persona, con la misma comprobación de acceso en cada petición de archivos.
+
+### El motor se ejecuta en un sandbox (servidores Linux)
+
+En un servidor Linux, el motor se ejecuta con su propia cuenta dentro de un sandbox de bubblewrap, Landlock y seccomp. Su shell y sus herramientas de archivos integradas están desactivadas: solo llega a los archivos a través de las herramientas de Trina. Este sandbox existe solo en Linux: un Mac de oficina ejecuta el motor como el usuario que ha iniciado sesión, y el modo de desarrollo no aísla las cuentas como en producción.
+
+### Los secretos no aparecen en las respuestas
+
+Cuando la IA inicia sesión en un sitio por ti, nunca repite un secreto que le hayas dado: la respuesta, los pasos, los registros y los logs muestran `[hidden key]`, y de una contraseña escrita solo se ve su longitud. El servidor del equipo también oculta todo lo que parezca una clave, un token o una contraseña en lo que lee el navegador, antes de que llegue a la IA, a los registros del chat o a los logs.
+
+### Compartir con más gente pide confirmación, y el acceso queda registrado
+
+El servidor pide confirmación cuando un contenido restringido está a punto de escribirse donde más personas pueden verlo. El propietario y los administradores solo abren un proyecto del equipo después de añadirse a sí mismos, algo que ven sus miembros y que queda en el registro de actividad. La IA nunca abre direcciones de la red de la oficina, locales ni de metadatos de la nube, y una dirección web que haya escrito ella misma te pide confirmación la primera vez para cada sitio.
+
+### Tu cuenta de IA, tu factura
+
+Trina ofrece el espacio de trabajo, no la IA: conecta cuentas y planes de Claude u OpenAI cuyo uso tengas autorizado. El uso de la IA se factura en la cuenta que conectes, con límites de tokens por persona, grupo o equipo. Las preguntas, el historial de conversación relevante y el contenido de archivos y herramientas que necesita cada petición van a ese proveedor.
+
+### Código abierto y autoalojable
+
+Trina AX es de código abierto bajo AGPL-3.0, y el autoalojamiento es gratis y sin límite de usuarios. Ejecútalo en tu propio servidor Linux, un PC con Windows, Docker o un Mac de oficina, o deja que Trina lo aloje. Autoalojar no significa funcionar sin conexión: el proveedor de IA que conectes sigue recibiendo lo que necesita cada petición. [Seguridad y permisos](docs/security-and-permissions.md)
+
+<details>
+<summary><b>Datos, límites y lo que no prometemos</b></summary>
+
+### Lo que no prometemos
+
+- Autoalojar no significa funcionar sin conexión: el contexto que necesita cada petición se envía al proveedor de IA que conectes, y las integraciones configuradas reciben sus propias peticiones. Cada búsqueda web de Codex envía la conversación hasta ese momento al servicio de búsqueda de OpenAI. Si un administrador permite OpenRouter para la voz, el sonido de los archivos de vídeo y audio se envía a OpenRouter. Cada 30 minutos, el servidor consulta a `updates.trina.app` cuál es su propia dirección pública (se desactiva con `MYCEL_EXIT_ADDRESS_CHECK=off`). [Detalles](docs/security-and-permissions.md)
+- Quienes operan el servidor pueden leer los archivos y chats almacenados. Si usas el alojamiento de Trina, eso incluye a los operadores de Trina. Los administradores de la app no tienen un visor para consultar las conversaciones privadas de todos.
+- Quitar el acceso a una carpeta no borra las respuestas anteriores. La confirmación al compartir con más personas no es una solución universal de prevención de pérdida de datos.
+- No ofrecemos certificaciones de seguridad, respuestas perfectas, ahorros garantizados ni decisiones automáticas en materia legal, financiera o de RR. HH. Revisa los resultados y los límites de tu despliegue.
+- Los servidores Linux no hacen OCR: la IA ve las fotos y las páginas escaneadas como imágenes, pero no se pueden buscar como texto. Los Mac de oficina todavía no leen vídeo.
+- La lectura de texto HWP/HWPX funciona para cualquier equipo. Las [vistas previas y la creación de documentos Hangul](resources/hwp/README.md) necesitan el plugin opcional HWP Preview (macOS, o Linux con glibc 2.39 o posterior; no Debian 12).
+- Conexiones: primero va la conexión propia de cada persona, si cumple los requisitos. Después, una asignada a esa persona, a un grupo y, por último, a todo el equipo. En los equipos de Trina recién creados, una conexión de la empresa puede servir a todo el equipo por defecto. Las opciones ya guardadas se conservan. **Este ajuste del software no concede ningún permiso conforme a los términos de Anthropic u OpenAI.** [Detalles de conexión](docs/FAQ.md)
+- El autoalojamiento en Linux requiere Debian 12/13 o Ubuntu 24.04, systemd con cgroup v2, amd64 o arm64, 4 GB de RAM y 20 GB de disco. Tu equipo de TI se encarga de la instalación, las actualizaciones y la restauración de copias de seguridad.
+
+</details>
 
 <br>
 
@@ -124,32 +183,6 @@ bun install --frozen-lockfile && bun run demo   # → http://127.0.0.1:19760 · 
 ```
 
 Requiere Bun 1.3.12 y Go 1.27+. No es una instalación para producción. [Guía paso a paso](docs/QUICKSTART.md)
-
-<br>
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/divider-dark.png"><img src="docs/images/readme/v4/divider-light.png" width="100%" alt=""></picture>
-
-## Cómo funciona
-
-Un servidor ejecuta Claude Code y Codex como motor. Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. En un servidor Linux, el motor se ejecuta con su propia cuenta dentro de un sandbox de bubblewrap, Landlock y seccomp. Su shell y sus herramientas de archivos integradas están desactivadas: solo llega a los archivos a través de las herramientas de Trina. [Seguridad y permisos](docs/security-and-permissions.md)
-
-Trina ofrece el espacio de trabajo, no la IA: conecta cuentas y planes de Claude u OpenAI cuyo uso tengas autorizado. El uso de la IA se factura en la cuenta que conectes.
-
-<details>
-<summary><b>Datos, límites y lo que no prometemos</b></summary>
-
-### Lo que no prometemos
-
-- Autoalojar no significa funcionar sin conexión: el contexto que necesita cada petición se envía al proveedor de IA que conectes, y las integraciones configuradas reciben sus propias peticiones. Cada búsqueda web de Codex envía la conversación hasta ese momento al servicio de búsqueda de OpenAI. Si un administrador permite OpenRouter para la voz, el sonido de los archivos de vídeo y audio se envía a OpenRouter. Cada 30 minutos, el servidor consulta a `updates.trina.app` cuál es su propia dirección pública (se desactiva con `MYCEL_EXIT_ADDRESS_CHECK=off`). [Detalles](docs/security-and-permissions.md)
-- Quienes operan el servidor pueden leer los archivos y chats almacenados. Si usas el alojamiento de Trina, eso incluye a los operadores de Trina. Los administradores de la app no tienen un visor para consultar las conversaciones privadas de todos.
-- Quitar el acceso a una carpeta no borra las respuestas anteriores. La confirmación al compartir con más personas no es una solución universal de prevención de pérdida de datos.
-- No ofrecemos certificaciones de seguridad, respuestas perfectas, ahorros garantizados ni decisiones automáticas en materia legal, financiera o de RR. HH. Revisa los resultados y los límites de tu despliegue.
-- Los servidores Linux no hacen OCR: la IA ve las fotos y las páginas escaneadas como imágenes, pero no se pueden buscar como texto. Los Mac de oficina todavía no leen vídeo.
-- La lectura de texto HWP/HWPX funciona para cualquier equipo. Las [vistas previas y la creación de documentos Hangul](resources/hwp/README.md) necesitan el plugin opcional HWP Preview (macOS, o Linux con glibc 2.39 o posterior; no Debian 12).
-- Conexiones: primero va la conexión propia de cada persona, si cumple los requisitos. Después, una asignada a esa persona, a un grupo y, por último, a todo el equipo. En los equipos de Trina recién creados, una conexión de la empresa puede servir a todo el equipo por defecto. Las opciones ya guardadas se conservan. **Este ajuste del software no concede ningún permiso conforme a los términos de Anthropic u OpenAI.** [Detalles de conexión](docs/FAQ.md)
-- El autoalojamiento en Linux requiere Debian 12/13 o Ubuntu 24.04, systemd con cgroup v2, amd64 o arm64, 4 GB de RAM y 20 GB de disco. Tu equipo de TI se encarga de la instalación, las actualizaciones y la restauración de copias de seguridad.
-
-</details>
 
 <br>
 

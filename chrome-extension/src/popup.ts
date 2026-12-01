@@ -6,6 +6,8 @@ import { extLocale, t, uiLanguage, useLocale } from './i18n'
 import type { Locale } from './messages'
 import { connectFailureKey } from './pair-errors'
 import { plainHost, probeTeam } from './pairing'
+import { localSetupCommand } from '../../shared/src/chrome-local'
+import type { LocalStatus } from './local'
 const app = document.getElementById('app')!
 /** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
  * report: Connect on a non-team tab opened <site>/connect-chrome, a 404) */
@@ -29,6 +31,14 @@ let asking = false
 let pageLocale: Locale | null = null
 /** the page in front's address is allowed already (Chrome then asks nothing for it at Connect) */
 let originGranted = false
+/** the team Connect screen was opened from the first screen (standalone is the first choice when nothing is linked) */
+let teamOpen = false
+/** the standalone setup opened from a team-linked screen */
+let localOpen = false
+/** the last Check's result was shown (a failure line) */
+let checked = false
+let copied = false
+let offered = false
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
@@ -97,6 +107,9 @@ function render(s: PopupStatus) {
     )
     return
   }
+  const localOn = s.local.state === 'ready' || s.local.state === 'connecting'
+  if (!s.linked && localOn) return renderLocal(s)
+  if (!s.linked && !teamOpen && s.pair.state === 'none') return renderChoice(s)
   if (!s.linked) {
     app.append(el('h1', { textContent: t('notLinkedTitle') }), el('p', { textContent: t('notLinkedBody') }))
     // a check that failed for another address says nothing on a page that answered as a team
@@ -124,11 +137,115 @@ function render(s: PopupStatus) {
     }
     app.append(el('p', { cls: 'note', textContent: t('stopHint') }))
   } else if (s.stopped) app.append(el('p', { textContent: t('stopped') }))
-  app.append(
-    el('p', { cls: 'note', textContent: t('groupHint') }),
-    el('hr'),
-    el('button', { cls: 'link', textContent: t('disconnect'), onclick: async () => render(await ask({ type: 'disconnect' })) }),
-  )
+  app.append(el('p', { cls: 'note', textContent: t('groupHint') }), el('hr'))
+  // the person's own AI apps on this computer as well (standalone beside the team link)
+  if (localOn) app.append(...localBlock(s))
+  else if (localOpen) app.append(...setupBlock(s))
+  else if (s.platform === 'mac') app.append(el('button', { cls: 'link', textContent: t('localUseToo'), onclick: () => ((localOpen = true), render(s)) }))
+  app.append(el('button', { cls: 'link', textContent: t('disconnect'), onclick: async () => render(await ask({ type: 'disconnect' })) }))
+}
+
+// ------------------------------------------------------------------ standalone (docs/decisions/20261201-chrome-standalone-local-mcp.md)
+
+const OS_NAMES: Record<string, string> = { win: 'Windows', linux: 'Linux', cros: 'ChromeOS' }
+
+/** The first screen when nothing is linked: "Claude Code · Codex" open (on a Mac), the team's Connect folded. */
+function renderChoice(s: PopupStatus) {
+  app.append(el('h1', { textContent: t('localChoice') }), ...setupBlock(s), el('hr'),
+    el('button', { cls: 'link', textContent: t('teamChoice'), onclick: () => ((teamOpen = true), render(s)) }))
+}
+
+/** The command, Copy and Check (Mac); elsewhere one line that it comes later. */
+function setupBlock(s: PopupStatus): Node[] {
+  if (s.platform !== 'mac') return [el('p', { textContent: t('localSoon', [OS_NAMES[s.platform] ?? s.platform]) })]
+  const command = localSetupCommand(s.version)
+  const code = el('code', { cls: 'cmd', textContent: command })
+  const copy = el('button', { textContent: copied ? t('localCopied') : t('localCopy'), onclick: async () => {
+    await navigator.clipboard.writeText(command).catch(() => {})
+    copied = true
+    copy.textContent = t('localCopied')
+  } })
+  const out: Node[] = [el('p', { textContent: t('localPaste') }), el('div', { cls: 'cmd-row' }, code, copy)]
+  const check = el('button', { cls: 'primary', textContent: t('localCheck'), onclick: async () => {
+    check.disabled = true
+    check.textContent = t('localChecking')
+    checked = true
+    render(await ask({ type: 'localCheck' }))
+  } })
+  check.dataset.testid = 'local-check'
+  out.push(check)
+  const why = checked ? checkFailure(s.local) : null
+  if (why) out.push(el('p', { cls: 'error', textContent: why }))
+  out.push(el('p', { cls: 'note', textContent: t('localDesktopToo') }))
+  return out
+}
+
+function checkFailure(l: LocalStatus): string | null {
+  switch (l.state) {
+    case 'missing': return l.tries >= 2 ? t('localRestartChrome') : t('localMissing')
+    case 'blocked': return t('localBlocked')
+    case 'mismatch': return l.older === 'helper' ? t('localHelperOld') : t('localExtensionOld')
+    case 'off': case 'connecting': return t('localMissing')
+    default: return null
+  }
+}
+
+/** Standalone on and nothing linked to a team: the whole popup */
+function renderLocal(s: PopupStatus) {
+  app.append(el('h1', { textContent: t('localReadyTitle') }), ...localBlock(s), el('hr'),
+    el('button', { cls: 'link', textContent: t('teamChoice'), onclick: async () => { teamOpen = true; render({ ...s, local: { ...s.local, state: 'off' } }) } }))
+}
+
+const hhmm = (ms: number) => new Date(ms).toLocaleTimeString(uiLanguage(), { hour: '2-digit', minute: '2-digit' })
+
+/** This profile, the AI apps connected now, the tasks with Stop, Connect all profiles, the allowed sites, Stop using. */
+function localBlock(s: PopupStatus): Node[] {
+  const l = s.local
+  const out: Node[] = []
+  if (l.profile) out.push(el('p', { cls: 'note', textContent: t('localProfile', [l.profile.email && l.profile.email !== l.profile.name ? `${l.profile.name} (${l.profile.email})` : l.profile.name]) }))
+  if (l.state !== 'ready') out.push(el('div', { cls: 'status' }, el('span', { cls: 'dot' }), el('span', { textContent: t('localOffline') })))
+  for (const c of l.clients) {
+    out.push(el('div', { cls: 'run' },
+      el('div', { cls: 'run-text' }, el('div', { cls: 'run-title', textContent: t('localConnectedApp', [c.name]) }), el('div', { cls: 'note', textContent: t('localSince', [hhmm(c.since)]) })),
+      el('button', { textContent: t('localDisconnectApp'), onclick: async () => render(await ask({ type: 'localDisconnect', client: c.id })) }),
+    ))
+  }
+  if (!l.clients.length && l.state === 'ready') out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
+  if (!s.linked) out.push(...runRows(s))
+  const all = el('button', { textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
+  all.dataset.testid = 'local-connect-all'
+  out.push(all)
+  // the sites the AI may use here without asking, each with ×; "all sites"; copy them to my other profiles
+  out.push(el('p', { cls: 'label', textContent: t('localSitesTitle') }))
+  if (!l.sites.length && !l.allSites) out.push(el('p', { cls: 'note', textContent: t('localNoSites') }))
+  for (const site of l.sites) {
+    out.push(el('div', { cls: 'site' }, el('span', { textContent: site }),
+      el('button', { cls: 'x', textContent: '×', ariaLabel: t('localRemoveSite', [site]), title: t('localRemoveSite', [site]), onclick: async () => render(await ask({ type: 'localRemoveSite', host: site })) })))
+  }
+  const box = el('input', { type: 'checkbox', checked: l.allSites, onchange: async () => render(await ask({ type: 'localAllSites', on: box.checked })) })
+  box.id = 'all-sites'
+  out.push(el('label', { cls: 'check', htmlFor: 'all-sites' }, box, el('span', { textContent: t('localAllSites') })))
+  if (l.sites.length || l.allSites) {
+    out.push(offered ? el('p', { cls: 'note', textContent: t('localOffered') })
+      : el('button', { cls: 'link', textContent: t('localOffer'), onclick: async () => { offered = true; render(await ask({ type: 'localOffer' })) } }))
+  }
+  out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: async () => { checked = false; render(await ask({ type: 'localOff' })) } }))
+  if (l.helperVersion) out.push(el('p', { cls: 'note small', textContent: t('localHelperVersion', [l.helperVersion]) }))
+  return out
+}
+
+/** the tasks working now, each with Stop (the team screen shows the same rows) */
+function runRows(s: PopupStatus): Node[] {
+  if (!s.runs.length) return s.stopped ? [el('p', { textContent: t('stopped') })] : []
+  const out: Node[] = [el('p', { textContent: t('workingTitle') })]
+  for (const r of s.runs) {
+    out.push(el('div', { cls: 'run' },
+      el('div', { cls: 'run-text' }, el('div', { cls: 'run-title', textContent: r.title || '…' }), el('div', { cls: 'note', textContent: r.tabs <= 1 ? t('runTabsOne') : t('runTabsMany', [String(r.tabs)]) })),
+      el('button', { cls: 'stop', textContent: t('stop'), onclick: async () => render(await ask({ type: 'stop', runId: r.id })) }),
+    ))
+  }
+  out.push(el('p', { cls: 'note', textContent: t('stopHint') }))
+  return out
 }
 
 /** Connect to a team: the page in front when it answered as a team (one button, another address under a link), else

@@ -13,6 +13,8 @@ import { installTabListeners, setUserStopHandler } from './tabs'
 import { answerAsk } from './history'
 import { PANEL_COMMAND, panelMessage } from './panel-worker'
 import { installPanelPorts } from './panel-targets'
+import { answerAsk as answerLocalAsk, askView, checkLocal, connectAll, disconnectClient, localStatus, offerToOthers, removeLocalSite, setLocalAllSites, skipProfile, startLocal, turnOffLocal, type LocalStatus } from './local'
+import { CHROME_LOCAL_UNINSTALL_URL } from '../../shared/src/chrome-local'
 
 export interface PopupStatus {
   linked: boolean
@@ -38,6 +40,12 @@ export interface PopupStatus {
   /** the person's language as the team told it (also the last team's, after Disconnect): the popup speaks it (else
    * the language of the team page in front at Connect, else the browser's) */
   locale?: string
+  /** standalone: the person's own AI apps on this computer (local.ts) */
+  local: LocalStatus
+  /** mac, win, linux, cros: the setup command is offered on a Mac only for now */
+  platform: string
+  /** this extension's version: the setup command of the same version */
+  version: string
 }
 
 installTabListeners()
@@ -57,11 +65,12 @@ setBusyRuns(() => new Set(runningCalls().map((c) => c.run.id)))
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name !== 'reconnect') return
   void connect()
+  void startLocal()
   // a task's window closes after ten minutes without a call
   void sweepRuns(new Set(runningCalls().map((c) => c.run.id)))
 })
-chrome.runtime.onStartup.addListener(() => void connect())
-chrome.runtime.onInstalled.addListener(() => void connect())
+chrome.runtime.onStartup.addListener(() => { void connect(); void startLocal() })
+chrome.runtime.onInstalled.addListener(() => { void connect(); void startLocal() })
 void chrome.alarms.create('reconnect', { periodInMinutes: 1 })
 
 /** `asking`: the popup that asks is waiting on Chrome's prompt now: no "not allowed" before the prompt was answered */
@@ -87,6 +96,9 @@ async function status(asking = false): Promise<PopupStatus> {
     pair: await pairState(),
     renameFailed: (() => { const f = renameFailed; renameFailed = false; return f })(),
     ...(locale ? { locale } : {}),
+    local: await localStatus(),
+    platform: await Promise.resolve().then(() => chrome.runtime.getPlatformInfo()).then((p) => p.os, () => 'mac'),
+    version: chrome.runtime.getManifest().version,
   }
 }
 
@@ -98,8 +110,36 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     void panelMessage(msg).then((r) => reply(r ?? null), () => reply(null))
     return true
   }
+  // standalone (local.ts): the ask window, the profiles page and the popup
+  if (msg?.type === 'localAskView') { reply(askView(String(msg.id ?? ''))); return false }
+  if (msg?.type === 'localAskAnswer') {
+    if (['once', 'always', 'all', 'no'].includes(msg.decision)) answerLocalAsk(String(msg.id ?? ''), msg.decision)
+    reply({})
+    return false
+  }
+  if (msg?.type === 'localStatus') { void localStatus().then(reply, () => reply(null)); return true }
+  if (msg?.type === 'localConnectAll') { void connectAll(true).then(() => reply({}), () => reply({})); return true }
+  if (msg?.type === 'localSkip') { void skipProfile(String(msg.key ?? ''), msg.skip === true).then(() => reply({}), () => reply({})); return true }
   void (async () => {
     switch (msg?.type) {
+      case 'localCheck':
+        await checkLocal()
+        break
+      case 'localOff':
+        await turnOffLocal()
+        break
+      case 'localRemoveSite':
+        await removeLocalSite(String(msg.host ?? ''))
+        break
+      case 'localAllSites':
+        await setLocalAllSites(msg.on === true)
+        break
+      case 'localOffer':
+        await offerToOthers()
+        break
+      case 'localDisconnect':
+        disconnectClient(String(msg.client ?? ''))
+        break
       case 'pair': {
         const origin = teamOrigin(String(msg.origin ?? ''))
         if (origin) await startPairing(origin, String(msg.label ?? ''))
@@ -145,5 +185,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 refreshBadge()
 void connect()
+void startLocal()
+// removing the extension opens how to remove the helper on this computer too
+try { void chrome.runtime.setUninstallURL(CHROME_LOCAL_UNINSTALL_URL).catch(() => {}) } catch { /* an older browser */ }
 // a worker that starts again holds no debugger: any this extension still has from before goes (the Chrome bar too)
 void sweepStray()

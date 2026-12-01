@@ -1,0 +1,344 @@
+// The local MCP server (stdio, JSON-RPC 2.0) one AI session runs (Claude Code, Codex, Claude; docs/decisions/
+// 20261201-chrome-standalone-local-mcp.md). It reaches the extension of each connected browser profile through that
+// profile's helper socket (peers.ts) and sends the team mode's browser frames. This session is one run of its own
+// (`mcp:local:<random>`): its own background window and tab group in each profile it uses, titled after the app. It
+// decides nothing about sites: the extension asks the person and the call waits.
+import { uuidv7 } from '../../../shared/src/ids'
+import { CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, protocolsMeet, type LocalProfile } from '../../../shared/src/chrome-local'
+import { browserDataDirs, browserRunning, chromeStoreUrl, listProfiles, type BrowserId, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
+import { historyRange, historyText } from '../../../server/src/chrome/history'
+import type { BrowserResult, ChromeHistoryResult } from '../../../shared/src/api'
+import { checklistText, ConnectAll, opener, profileKey } from './connect-all'
+import { connectPeer, liveProfiles, socketFiles, type Peer } from './peers'
+import { randomHex, type Paths } from './paths'
+import { BROWSER_TOOL_NAMES, CONNECT_ALL, CONNECT_PROFILE, EXT, HISTORY_TOOL, INSTRUCTIONS, LIST_PROFILES, TOOLS } from './tools'
+import { VERSION } from './host'
+
+type Json = Record<string, unknown>
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
+export interface ToolOut { content: Content[]; isError?: boolean }
+
+export interface McpDeps {
+  paths: Paths
+  env: ChromeEnv
+  ids: string[]
+  now?: () => number
+  /** how long a call may take (the extension waits up to 3 minutes for the person's answer to a site) */
+  callMs?: number
+  /** how long to wait for a profile after opening Chrome */
+  chromeWaitMs?: number
+  /** how long connect tools wait before answering with the checklist */
+  connectWaitMs?: number
+  open?: (browser: BrowserId, dir: string, url: string) => Promise<boolean>
+}
+
+const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05']
+export const STOPPED_TEXT = 'The user stopped the AI in their browser. Do not retry; ask the user what to do next.'
+/** a session's run is finished after a minute without a call (its window may go to another task) and closed after two */
+export const RUN_IDLE = { ms: 60_000, closeMs: 120_000 }
+
+const text = (t: string, isError = false): ToolOut => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) })
+
+/** the name the person knows the app by */
+export function clientName(info: unknown): string {
+  const n = String((info as Json | undefined)?.name ?? '').toLowerCase()
+  if (n.includes('claude-code') || n === 'claude code') return 'Claude Code'
+  if (n.includes('codex')) return 'Codex'
+  if (n.includes('claude')) return 'Claude'
+  if (n.includes('cursor')) return 'Cursor'
+  const raw = String((info as Json | undefined)?.name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  return raw.slice(0, 40) || 'AI app'
+}
+
+/** a profile the person named: its name, account or key, without case */
+export function matchProfile<T extends { key: string; name: string; email?: string }>(list: T[], want: string): T | null {
+  const w = want.trim().toLowerCase()
+  if (!w) return null
+  return list.find((p) => p.key.toLowerCase() === w) ?? list.find((p) => p.name.toLowerCase() === w) ?? list.find((p) => p.email?.toLowerCase() === w)
+    ?? (list.filter((p) => p.name.toLowerCase().includes(w)).length === 1 ? list.find((p) => p.name.toLowerCase().includes(w))! : null)
+}
+
+const described = (p: { name: string; email?: string }) => (p.email && p.email !== p.name ? `"${p.name}" (${p.email})` : `"${p.name}"`)
+
+export class LocalMcp {
+  private peers = new Map<string, Peer>()
+  private name = 'AI app'
+  private runId = `${LOCAL_RUN_PREFIX}${randomHex(8)}`
+  private chatId = uuidv7()
+  private last: string | null = null
+  private used = new Set<string>()
+  private pending = new Map<string, { resolve: (r: BrowserResult) => void; peer: Peer }>()
+  private histories = new Map<string, (r: ChromeHistoryResult) => void>()
+  private idle: ReturnType<typeof setTimeout> | null = null
+  private idleClose: ReturnType<typeof setTimeout> | null = null
+  private stopped = false
+  /** helpers whose person pressed Disconnect for this app: not joined again by this session */
+  private refused = new Set<string>()
+
+  constructor(private d: McpDeps) {}
+  private now() { return (this.d.now ?? Date.now)() }
+
+  /** one JSON-RPC message in; its answer (null for a notification) */
+  async handle(msg: Json): Promise<Json | null> {
+    const id = msg.id
+    const method = String(msg.method ?? '')
+    const reply = (result: unknown) => ({ jsonrpc: '2.0', id, result })
+    if (id === undefined || id === null) return null
+    switch (method) {
+      case 'initialize': {
+        const p = (msg.params ?? {}) as Json
+        this.name = clientName(p.clientInfo)
+        const asked = String(p.protocolVersion ?? '')
+        return reply({ protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0], capabilities: { tools: {} }, serverInfo: { name: 'trina-chrome', version: VERSION }, instructions: INSTRUCTIONS })
+      }
+      case 'ping':
+        return reply({})
+      case 'tools/list':
+        return reply({ tools: TOOLS })
+      case 'tools/call': {
+        const p = (msg.params ?? {}) as Json
+        const out = await this.call(String(p.name ?? ''), (p.arguments ?? {}) as Json).catch((e) => text(`Error: ${String((e as Error)?.message ?? e)}`, true))
+        return reply(out)
+      }
+      default:
+        return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown method ${method}` } }
+    }
+  }
+
+  async call(name: string, args: Json): Promise<ToolOut> {
+    if (name === LIST_PROFILES) return this.list()
+    if (name === CONNECT_PROFILE) return this.connect(String(args.profile ?? ''))
+    if (name === CONNECT_ALL) return this.connectAll(Array.isArray(args.skip) ? args.skip.map(String) : [])
+    if (name === HISTORY_TOOL) return this.history(args)
+    if (!BROWSER_TOOL_NAMES.has(name)) return text(`Unknown tool ${name}.`, true)
+    const { profile: want, ...rest } = args
+    const peer = await this.pick(typeof want === 'string' ? want : '')
+    if ('error' in peer) return text(peer.error, true)
+    return this.browser(peer.peer, name, rest)
+  }
+
+  // ---------------------------------------------------------------- profiles
+
+  /** The helpers answering now, by profile key (new ones joined, closed ones dropped) */
+  async refresh(): Promise<Map<string, Peer>> {
+    const known = new Set([...this.peers.values()].map((p) => p.path))
+    for (const [k, p] of this.peers) if (p.closed) this.peers.delete(k)
+    for (const file of socketFiles(this.d.paths.run)) {
+      if (known.has(file) || this.refused.has(file)) continue
+      const p = await connectPeer(file)
+      if (!p) continue
+      if (!protocolsMeet(p.hello, { protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL })) { p.close(); continue }
+      const key = p.hello.profile?.key ?? `unknown/${file}`
+      const old = this.peers.get(key)
+      if (old && !old.closed) { p.close(); continue }
+      this.peers.set(key, p)
+      p.send({ type: 'client', name: this.name })
+      p.onLine((m) => this.fromPeer(p, m))
+      p.onClose(() => {
+        for (const [cid, w] of this.pending) if (w.peer === p) { this.pending.delete(cid); w.resolve({ callId: cid, ok: false, content: [{ type: 'text', text: 'The browser profile closed (Chrome quit, or the extension restarted) before the call finished. Try again.' }] }) }
+      })
+    }
+    return this.peers
+  }
+
+  private fromPeer(p: Peer, m: Json) {
+    if (m.type === 'browser.result') {
+      const r = m.result as BrowserResult
+      const w = this.pending.get(r?.callId)
+      if (w) { this.pending.delete(r.callId); w.resolve(r) }
+    } else if (m.type === 'history.result') {
+      const f = this.histories.get(String(m.id))
+      if (f) { this.histories.delete(String(m.id)); f(m as unknown as ChromeHistoryResult) }
+    } else if (m.type === 'run.stopped' && m.runId === this.runId && m.closed !== true) this.stopped = true
+    else if (m.type === 'disconnected') this.refused.add(p.path)
+  }
+
+  private profilesOf(peers: Map<string, Peer>): LocalProfile[] {
+    return [...peers.values()].map((p) => p.hello.profile ?? { key: p.path, browser: 'chrome', dir: '', name: 'Chrome profile' })
+  }
+
+  /** The profile a call goes to: the one named, else this session's last, else the only one. No profile at all: wait a
+   * little (an extension restarting), then open Chrome when it is not running. */
+  async pick(want: string): Promise<{ peer: Peer } | { error: string }> {
+    let peers = await this.refresh()
+    if (!peers.size) {
+      const end = this.now() + 10_000
+      while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = await this.refresh() }
+    }
+    if (!peers.size) {
+      const opened = await this.openChromeIfClosed()
+      if (opened) {
+        const end = this.now() + (this.d.chromeWaitMs ?? 20_000)
+        while (!peers.size && this.now() < end) { await new Promise((r) => setTimeout(r, 500)); peers = await this.refresh() }
+      }
+    }
+    if (!peers.size) return { error: this.noProfileText() }
+    const list = this.profilesOf(peers)
+    const byKey = (k: string) => [...peers.entries()].find(([key]) => key === k)?.[1]
+    if (want) {
+      const m = matchProfile(list, want)
+      if (m) return { peer: byKey(m.key)! }
+      const other = matchProfile(listProfiles(this.d.env, this.d.ids).map((p) => ({ ...p, key: profileKey(p.browser, p.dir) })), want)
+      if (other) return { error: `The browser profile ${described(other)} is not connected yet. Call ${CONNECT_PROFILE} with it, then try again.` }
+      return { error: `No browser profile named "${want}". Connected: ${list.map(described).join(', ')}.` }
+    }
+    if (this.last && peers.has(this.last)) return { peer: peers.get(this.last)! }
+    if (peers.size === 1) return { peer: [...peers.values()][0]! }
+    return { error: `Several browser profiles are connected: ${list.map(described).join(', ')}. Pass \`profile\` with the one the user means (ask them if it is not clear).` }
+  }
+
+  private noProfileText(): string {
+    const all = listProfiles(this.d.env, this.d.ids)
+    if (!all.length) return `No Chrome, Edge or Brave profile was found on this computer. Ask the user to install Chrome and the ${EXT} extension (${chromeStoreUrl('chrome')}).`
+    if (!all.some((p) => p.installed)) return `The ${EXT} extension is not installed in any browser profile. Ask the user to add it (${chromeStoreUrl('chrome')}), or call ${CONNECT_ALL}.`
+    if (!this.anyBrowserRunning()) return 'Chrome is not open. Ask the user to open Chrome, then try again.'
+    return `No browser profile is connected. Call ${CONNECT_ALL} (or ${CONNECT_PROFILE}), or ask the user to click the ${EXT} icon and press "Use with Claude Code or Codex".`
+  }
+
+  private anyBrowserRunning(): boolean {
+    const { dirs } = browserDataDirs(this.d.env)
+    return Object.values(dirs).some((d) => d && browserRunning(d))
+  }
+
+  /** Chrome closed: open the profile that has the extension (the first one) so its helper comes up */
+  private async openChromeIfClosed(): Promise<boolean> {
+    if (this.anyBrowserRunning()) return false
+    const p = listProfiles(this.d.env, this.d.ids).find((x) => x.installed)
+    if (!p) return false
+    return (this.d.open ?? opener(this.d.env))(p.browser, p.dir, `chrome-extension://${p.id}/pair.html#local`)
+  }
+
+  async list(): Promise<ToolOut> {
+    const peers = await this.refresh()
+    const live = new Map(this.profilesOf(peers).map((p) => [p.key, p]))
+    const lines: string[] = []
+    for (const p of live.values()) lines.push(`- ${described(p)} · ${p.browser} · id ${p.key} · connected`)
+    for (const p of listProfiles(this.d.env, this.d.ids)) {
+      const key = profileKey(p.browser, p.dir)
+      if (live.has(key)) continue
+      lines.push(`- ${described({ name: p.name || p.email || p.dir, email: p.email })} · ${p.browser} · id ${key} · not connected (${p.installed ? 'extension installed' : 'extension not installed'})`)
+    }
+    if (!lines.length) return text(this.noProfileText())
+    return text(`The user's browser profiles on this computer:\n${lines.join('\n')}${[...live.keys()].length ? '' : `\nNone is connected: call ${CONNECT_ALL}.`}`)
+  }
+
+  private connectDeps() {
+    return { env: this.d.env, ids: this.d.ids, live: () => liveProfiles(this.d.paths.run), ...(this.d.open ? { open: this.d.open } : {}) }
+  }
+
+  async connect(want: string): Promise<ToolOut> {
+    const all = listProfiles(this.d.env, this.d.ids).map((p) => ({ ...p, key: profileKey(p.browser, p.dir), name: p.name || p.email || p.dir }))
+    const m = matchProfile(all, want)
+    if (!m) return text(`No browser profile named "${want}" on this computer. Call ${LIST_PROFILES} to see them.`, true)
+    const job = new ConnectAll(this.connectDeps(), { skip: all.filter((p) => p.key !== m.key).map((p) => p.key), stores: true })
+    const rows = (await job.run(this.d.connectWaitMs ?? 50_000)).filter((r) => r.key === m.key)
+    return text(checklistText(rows))
+  }
+
+  async connectAll(skipWords: string[]): Promise<ToolOut> {
+    const all = listProfiles(this.d.env, this.d.ids).map((p) => ({ ...p, key: profileKey(p.browser, p.dir), name: p.name || p.email || p.dir }))
+    const skip = skipWords.map((w) => matchProfile(all, w)?.key).filter((k): k is string => !!k)
+    const job = new ConnectAll(this.connectDeps(), { skip, stores: true })
+    const rows = await job.run(this.d.connectWaitMs ?? 50_000)
+    return text(`${checklistText(rows)}\nProfiles that need the extension connect by themselves once the user presses Add to Chrome there.`)
+  }
+
+  // ---------------------------------------------------------------- calls
+
+  private touch(key: string) {
+    this.used.add(key)
+    if (this.idle) clearTimeout(this.idle)
+    if (this.idleClose) clearTimeout(this.idleClose)
+    this.idle = setTimeout(() => this.endRun(false), RUN_IDLE.ms)
+    this.idleClose = setTimeout(() => this.endRun(true), RUN_IDLE.closeMs)
+  }
+
+  /** this session's run ends in every profile it used (close: its window closes) */
+  endRun(close: boolean) {
+    for (const k of this.used) this.peers.get(k)?.send({ type: 'run.end', runId: this.runId, close })
+    if (close) this.used.clear()
+  }
+
+  async browser(peer: Peer, tool: string, args: Json): Promise<ToolOut> {
+    if (this.stopped) { this.stopped = false; return text(STOPPED_TEXT, true) }
+    const key = peer.hello.profile?.key ?? peer.path
+    this.last = key
+    this.touch(key)
+    const callId = `c${randomHex(10)}`
+    const ms = this.d.callMs ?? 6 * 60_000
+    const result = await new Promise<BrowserResult>((resolve) => {
+      const timer = setTimeout(() => { this.pending.delete(callId); peer.send({ type: 'browser.cancel', callId }); resolve({ callId, ok: false, content: [{ type: 'text', text: 'The browser call took too long and was stopped.' }] }) }, ms + 5000)
+      this.pending.set(callId, { resolve: (r) => { clearTimeout(timer); resolve(r) }, peer })
+      peer.send({ type: 'browser.call', call: { callId, turnId: uuidv7(), chatId: this.chatId, tool, args, deadline: this.now() + ms, run: { id: this.runId, title: this.name } } })
+    })
+    this.touch(key)
+    if (result.stopped) return text(STOPPED_TEXT, true)
+    const content: Content[] = result.content.map((c) => (c.type === 'image' ? { type: 'image', data: c.data, mimeType: c.mime } : { type: 'text', text: c.text }))
+    return { content: content.length ? content : [{ type: 'text', text: result.error ?? (result.ok ? 'Done.' : 'It did not work.') }], ...(result.ok ? {} : { isError: true }) }
+  }
+
+  async history(args: Json): Promise<ToolOut> {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    const now = this.now()
+    const range = historyRange({ when: args.when as never, from: args.from as string | undefined, to: args.to as string | undefined }, tz, now)
+    if ('error' in range) return text(range.error, true)
+    const peers = await this.refresh()
+    if (!peers.size) return text(this.noProfileText(), true)
+    let targets = [...peers.entries()]
+    if (typeof args.profile === 'string' && args.profile) {
+      const m = matchProfile(this.profilesOf(peers), args.profile)
+      if (!m) return text(`No connected browser profile named "${args.profile}".`, true)
+      targets = targets.filter(([k]) => k === m.key)
+    }
+    const max = Math.min(100, Math.max(1, Number(args.max_results ?? 25) || 25))
+    const query = String(args.query ?? '').slice(0, 200)
+    const results = await Promise.all(targets.map(async ([, p]) => {
+      const id = `h${randomHex(10)}`
+      const r = await new Promise<ChromeHistoryResult | null>((resolve) => {
+        const timer = setTimeout(() => { this.histories.delete(id); resolve(null) }, 55_000)
+        this.histories.set(id, (x) => { clearTimeout(timer); resolve(x) })
+        p.send({ type: 'history.search', id, text: query, startTime: range.start, ...(range.end !== undefined ? { endTime: range.end } : {}), max, closed: args.recently_closed === true, ask: true, deadline: now + 50_000 })
+      })
+      return { label: p.hello.profile?.name ?? 'Chrome profile', r }
+    }))
+    const notes: string[] = []
+    const ok = results.filter((x): x is { label: string; r: ChromeHistoryResult } => !!x.r && x.r.outcome === 'ok')
+    for (const x of results) {
+      if (!x.r) notes.push(`Profile "${x.label}": no answer in time. The user may still be looking at the browser's question; ask them, then search again.`)
+      else if (x.r.outcome === 'denied') notes.push(`Profile "${x.label}": the user did not allow history search. Do not search there again unless they ask.`)
+      else if (x.r.outcome === 'needed') notes.push(`Profile "${x.label}": the browser is asking the user to allow history search. Tell them to look at their browser.`)
+      else if (x.r.outcome !== 'ok') notes.push(`Profile "${x.label}": history search did not work there.`)
+    }
+    return text(historyText({ results: ok, notes, range, query, tz, teamHosts: [], max }).text)
+  }
+
+  /** stdin closed: this session's windows close */
+  close() {
+    this.endRun(true)
+    for (const p of this.peers.values()) p.close()
+  }
+}
+
+/** Run the server on stdin/stdout (one JSON-RPC message per line) */
+export function runMcp(d: McpDeps, io: { stdin: NodeJS.ReadableStream; stdout: NodeJS.WritableStream; exit: (code: number) => void }): LocalMcp {
+  const server = new LocalMcp(d)
+  let buf = ''
+  const out = (m: unknown) => io.stdout.write(`${JSON.stringify(m)}\n`)
+  io.stdin.on('data', (c: Buffer) => {
+    buf += c.toString('utf8')
+    for (;;) {
+      const i = buf.indexOf('\n')
+      if (i < 0) break
+      const line = buf.slice(0, i).trim()
+      buf = buf.slice(i + 1)
+      if (!line) continue
+      let msg: Json
+      try { msg = JSON.parse(line) } catch { out({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); continue }
+      void server.handle(msg).then((r) => { if (r) out(r) })
+    }
+  })
+  const end = () => { server.close(); setTimeout(() => io.exit(0), 200) }
+  io.stdin.on('end', end)
+  io.stdin.on('close', end)
+  return server
+}
