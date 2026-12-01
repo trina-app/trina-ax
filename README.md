@@ -5,7 +5,7 @@
 <h1>Trina AX</h1>
 
 <b>The AI your whole team shares.</b><br>
-Trina AX puts your team's files, skills and tools on one server. Everyone's AI starts from them.<br>Pick up a teammate's AI session where they left off. Every file it opens is checked as the person who asked.
+Trina AX puts your team's files, skills and tools on one server. Everyone's AI starts from them.<br>Pick up a teammate's AI session where they left off. It can open only the files the person asking can open.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-en.png" height="40" alt="Try it in 1 minute, no sign-up"></a>
 
@@ -40,8 +40,8 @@ One person sets things up on the team server. Everyone's AI has it from their fi
 | | Set up once | Everyone gets |
 | --- | --- | --- |
 | **AI&nbsp;account** | The owner or an admin connects a Claude or OpenAI API key, or a plan whose terms allow it. | Answers for the whole team, with token limits per person, group or team. |
-| **Google** | Share Drive folders with the team, or connect one team account (a shared mailbox or calendar) for Gmail, Calendar, Docs and Sheets. | The people you choose use them in their chats. Anyone can still connect their own Google account. |
-| **Apps** | Add Higgsfield, Notion, Linear, Figma and more from the app list, or any MCP server by its address, such as Bright Data. | The app's tools in everyone's chats: one team sign-in, or each person signs in as themselves. |
+| **Google** | Share Drive folders, or connect one team Google account for Gmail, Calendar, Docs and Sheets. | The people you choose use them in their chats; anyone can add their own account. |
+| **Apps** | Pick Higgsfield, Notion, Linear, Figma and more, or add any MCP server by its address. | The app's tools in everyone's chats, with one team sign-in or each person's own. |
 | **Your company API** | Add its address, a key and a few notes. | The AI calls your own system, only under that address. |
 | **Slack** | The owner or an admin adds it once. | Ask Trina in a DM or any channel it's invited to, with your own access. |
 | **Skills** | Write a `SKILL.md`, or bring the skills in your `.claude` or `.codex` folder. | Everyone's AI follows the same steps. Type `/` to use one. |
@@ -63,15 +63,15 @@ One person sets things up on the team server. Everyone's AI has it from their fi
 
 ## What everyone does with it
 
-### Learn from how teammates use AI, and pick up where they left off
+### See how teammates use AI, and pick up where they left off
 
 Open a teammate's AI session in a team project to see exactly what they asked and how the AI did it, learn from it, and keep going from there. Each new answer runs with your own access. Share any other session with people or groups, like a file in Google Drive.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina opens the Expo card news session that Leo and Sam started in the Food expo project and reads what they asked, with their card news open beside it: a dark cover that says “Food arrives cold, every time.” She asks for a countdown cover, and Trina's answer, run with her access, turns card 1 into a light cream card with a giant “2 days to go” and booth B14."></picture>
 
-### One team brain, working on everyone's own computer
+### One team brain on the server, hands on your computer
 
-Your team's AI runs on the team server, with the team's files, chats, skills and connections, and decides each step there. Your computer carries out only the steps it is sent: browser steps on sites you allowed (in the desktop app's browser or your own signed-in Chrome), apps you connected, and terminal lines you approve with Run. Every AI terminal command is recorded in the admin activity log, and on the web the AI checks with you before it buys, pays, deletes for good or posts as you.
+Your team's AI runs on the team server, with the team's files, chats, skills and connections, and decides each step there. Your computer only does what the server asks: open sites you allowed (in the desktop app or your own Chrome), use apps you connected, and run commands you approve with Run. Every AI terminal command is recorded in the admin activity log, and on websites the AI checks with you before it buys, pays, deletes for good or posts as you.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="In the desktop app, Mina asks Trina to register the expo booth staff on Dawnroute's event desk, a page on the office network, from the team's Booth shift plan. Trina finds the plan in the team files on the server, asks once before opening the office address, then fills in and saves the form in the browser pane on Mina's computer: 4 people saved for booth B14."></picture>
 
@@ -94,13 +94,13 @@ Share folders with people and groups as you would in Google Drive: viewer or edi
 </tr>
 <tr>
 <td width="50%"><h4>Ask beside any room</h4>A side chat only you see; one click sends Trina's answer into the room.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="The exhibitor rules PDF from the Expo booth crew group, with Trina's side chat beside it: a booth checklist answer and Send to chat"></td>
-<td width="50%"><h4>Team chat like Slack, but with Trina AI</h4>Channels for everyone and each group, private channels, direct messages, group chats, threads and @mentions, on the web, desktop and phone. Ask Trina beside any of them, in a side chat only you see.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="The Marketing channel in the team chat: channels and direct messages on the left, reactions and @mentions, an answer sent to the channel, and a thread open on the right"></td>
+<td width="50%"><h4>Team chat like Slack, but with Trina AI</h4>Channels for everyone and each group, private channels, direct messages, group chats, threads and @mentions, on the web, desktop and phone.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="The Marketing channel in the team chat: channels and direct messages on the left, reactions and @mentions, an answer sent to the channel, and a thread open on the right"></td>
 </tr>
 </table>
 
 - **Every change is kept.** By a person or their AI; bring back any version.
 - **In-app browser.** In the desktop app, Trina opens websites in a pane beside your chat, reads them, clicks and fills in forms while you watch; Stop ends it. It asks before a new site unless you allow all websites.
-- **Your AI apps, in your own browser.** Link your Chrome, Edge or Brave profiles to Trina once; then Trina's AI, Claude Code, Codex and Claude can all work in them, signed in as you. Pick the account for each step, run several sessions side by side (each in its own window), and approve a new site once for every app. [Trina AX in Chrome](chrome-extension/README.md): what it does and how it compares with Aside and Playwright MCP · [How](docs/site/agents/mcp-connector.md#your-browser-profiles)
+- **Your AI apps, in your own browser.** Link your Chrome, Edge or Brave profiles once, and Trina's AI, Claude Code, Codex and Claude can work in them, signed in as you. [Trina AX in Chrome](chrome-extension/README.md)
 - **Apps post into rooms.** Sentry, GitHub, Stripe, Jira and HubSpot updates arrive as cards.
 - **Find work files.** The desktop app finds recent work files on your computer and adds the ones you pick.
 - **Documents.** Reads Hangul (HWP/HWPX) text; previews PDF and PowerPoint.
@@ -118,7 +118,7 @@ One server runs Claude Code and Codex as the engine for the whole team. Everyone
 
 ### The AI has no access of its own
 
-Every file request, from a person or their AI, goes through one permission check on the server. The same question, "Summarize our onboarding policy," can use an HR file only for a person permitted to read it. A skill is an accessible instruction, not extra authority. When the AI hands part of a big request to helper AIs, each helper works as the same person, with the same access check on every file request.
+Every file request, from a person or their AI, goes through one permission check on the server. The same question, "Summarize our onboarding policy," can use an HR file only for a person permitted to read it. A skill tells the AI how to do a task; it never gives extra access. When the AI hands part of a big request to helper AIs, each helper works as the same person, with the same access check on every file request.
 
 ### The engine runs in a sandbox (Linux servers)
 

@@ -5,7 +5,7 @@
 <h1>Trina AX</h1>
 
 <b>팀 모두가 같이 쓰는 AI</b><br>
-트리나 AX는 팀의 파일, 스킬, 도구를 서버 하나에 모아요. 모두의 AI가 그걸 바탕으로 일해요.<br>동료가 하던 AI 세션을 그대로 이어받을 수 있어요. AI가 여는 파일은 모두 물어본 사람의 권한으로 확인해요.
+트리나 AX는 팀의 파일, 스킬, 도구를 서버 하나에 모아요. 모두의 AI가 그걸 바탕으로 일해요.<br>동료가 하던 AI 세션을 그대로 이어받을 수 있어요. AI는 물어본 사람이 열 수 있는 파일만 열 수 있어요.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-ko.png" height="40" alt="가입 없이 1분 만에 써 보기"></a>
 
@@ -40,8 +40,8 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 | | 한 번 설정 | 팀 모두에게 |
 | --- | --- | --- |
 | **AI&nbsp;계정** | 소유자나 관리자가 Claude나 OpenAI API 키, 또는 약관이 허용하는 요금제를 연결해요. | 팀원 모두가 AI에게 물어볼 수 있어요. 토큰 한도는 사람별, 그룹별, 팀 전체로 걸 수 있어요. |
-| **Google** | 드라이브 폴더를 팀과 공유하거나, 공용 메일함이나 캘린더 같은 팀 계정 하나를 Gmail, Calendar, Docs, Sheets용으로 연결해요. | 고른 사람은 자기 채팅에서 써요. 각자 자기 Google 계정을 따로 연결할 수도 있어요. |
-| **앱** | 앱 목록에서 Higgsfield, Notion, Linear, Figma 등을 고르거나, 주소만 있으면 어떤 MCP 서버든(예: Bright Data) 추가해요. | 누구나 채팅에서 그 앱의 도구를 써요. 팀 계정 하나로 로그인하거나, 각자 자기 계정으로 로그인해요. |
+| **Google** | 구글 드라이브 폴더를 공유하거나, 팀 구글 계정 하나를 Gmail, Calendar, Docs, Sheets용으로 연결해요. | 고른 사람이 채팅에서 써요. 각자 자기 계정도 연결할 수 있어요. |
+| **앱** | Higgsfield, Notion, Linear, Figma 등을 고르거나, 주소로 어떤 MCP 서버든 추가해요. | 모두의 채팅에서 그 앱의 도구를 써요. 팀 계정 하나로, 또는 각자 로그인해요. |
 | **회사&nbsp;API** | 주소, 키, 쓰는 법 몇 줄만 적어요. | AI가 회사 시스템을 호출해요. 그 주소 아래로만요. |
 | **Slack** | 소유자나 관리자가 한 번 추가해요. | DM이나 트리나를 초대한 채널에서 트리나에게 물어요. 내 권한으로요. |
 | **스킬** | `SKILL.md`를 쓰거나, `.claude`·`.codex` 폴더의 스킬을 그대로 가져와요. | 모두의 AI가 같은 순서로 일해요. `/`를 눌러 써요. |
@@ -65,19 +65,19 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 ### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
 
-팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 Google Drive 파일처럼 사람이나 그룹에 공유할 수 있어요.
+팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 구글 드라이브 파일처럼 사람이나 그룹에 공유할 수 있어요.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina가 Food expo 프로젝트에서 Leo와 Sam이 시작한 Expo card news 세션을 열어, 옆에 카드뉴스(어두운 표지에 “Food arrives cold, every time.”)를 띄운 채 두 사람이 뭘 물었는지 읽어요. Mina가 카운트다운 표지를 부탁하자, Mina의 권한으로 처리된 트리나의 답이 1장을 크림색 바탕에 큼직한 “2 days to go”와 B14 부스 번호로 바꿔요."></picture>
 
 ### 두뇌는 팀 서버에, 손은 내 컴퓨터에
 
-팀의 AI는 팀의 파일, 채팅, 스킬, 연결과 함께 팀 서버에서 돌고, 무엇을 할지도 서버에서 정해요. 내 컴퓨터는 받은 단계만 실행해요. 허용한 사이트에서의 브라우저 동작(데스크톱 앱 브라우저나 로그인된 내 크롬), 연결한 앱, 그리고 내가 ‘실행’을 눌러 승인한 터미널 명령만요. AI가 실행한 터미널 명령은 모두 관리자 활동 기록에 남고, 웹에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
+트리나 AI는 팀 서버에서 돌아요. 팀 파일, 채팅, 스킬, 연결한 앱도 다 거기 있어요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고(데스크톱 앱이나 내 크롬), 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. AI가 실행한 터미널 명령은 모두 관리자 활동 기록에 남고, 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="데스크톱 앱에서 Mina가 트리나에게 팀의 Booth shift plan을 보고 사무실 네트워크에 있는 Dawnroute 행사 페이지(Event desk)에 박람회 부스 인원을 등록해 달라고 해요. 트리나는 서버의 팀 파일에서 계획표를 찾고, 사무실 주소를 열기 전에 한 번 묻고, Mina 컴퓨터의 브라우저 창에서 양식을 채워 저장해요. B14 부스에 4명이 저장돼요."></picture>
 
 ### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 
-구글 드라이브처럼 폴더를 사람이나 그룹에 공유하고, 보기·편집 권한을 주거나 몇 사람만 열 수 있게 제한해요. 사람이든 그 사람의 AI든 파일을 열 때마다 서버의 권한 확인 한 곳을 거치니까, 각자의 AI는 그 사람이 열 수 있는 것만 열어요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
+폴더를 사람이나 그룹에 공유하고, 보기·편집 권한을 주거나 몇 사람만 열 수 있게 제한해요. 사람이든 그 사람의 AI든 파일을 열 때마다 서버의 권한 확인 한 곳을 거치니까, 각자의 AI는 그 사람이 열 수 있는 것만 열어요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="관리자 › 폴더 권한에서 관리자가 Sales 폴더의 공유 창(Sales 그룹은 편집, 나머지 모두는 보기, 접근 제한 켬)을 열어 본 뒤, Mina가 열 수 있는 것을 확인해요. Finance는 ‘열 수 없음’ 쪽에 있어요."></picture>
 
@@ -94,13 +94,13 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 </tr>
 <tr>
 <td width="50%"><h4>대화방 옆에서 묻기</h4>나만 보는 옆 채팅에서 묻고, 클릭 한 번이면 트리나의 답이 대화방에 올라가요.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crew 대화방의 참가 규정 PDF와 그 옆의 트리나 옆 채팅: 부스 체크리스트 답과 '대화에 보내기' 버튼"></td>
-<td width="50%"><h4>Slack 같은 팀 채팅에 트리나 AI까지</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 대화, 스레드, @멘션이 다 있어요. 웹, 데스크톱, 휴대폰에서 쓰고, 어느 대화에서든 옆에 나만 보는 채팅을 열어 트리나에게 물어봐요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
+<td width="50%"><h4>Slack 같은 팀 채팅에 트리나 AI까지</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 대화, 스레드, @멘션이 다 있어요. 웹, 데스크톱, 휴대폰에서 써요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
 </tr>
 </table>
 
 - **바뀐 내용은 모두 남아요.** 사람이 바꿨든 그 사람의 AI가 바꿨든, 어느 버전으로든 되돌릴 수 있어요.
 - **앱 안 브라우저:** 데스크톱 앱에서는 트리나가 채팅 옆 창에 웹사이트를 열어 읽고, 클릭하고, 양식을 채워요. 지켜보다가 ‘멈추기’를 누르면 거기서 끝나요. 새 사이트는 열기 전에 물어봐요. 모든 웹사이트를 허용해 두면 묻지 않아요.
-- **내 크롬에서도:** 크롬, 엣지, 브레이브 프로필을 트리나에 한 번 연결하면 트리나, Claude Code, Codex가 내 계정으로 로그인된 채로 그 안에서 일해요. 단계마다 프로필을 고르고, 여러 일을 각자 다른 창에서 동시에 해요. [Trina AX in Chrome 소개와 벤치마크](chrome-extension/README.ko.md)
+- **내 크롬에서도:** 크롬, 엣지, 브레이브 프로필을 한 번 연결하면 트리나, Claude Code, Codex가 내 계정으로 로그인된 채로 그 안에서 일해요. [Trina AX in Chrome](chrome-extension/README.ko.md)
 - **앱 소식이 대화방에.** Sentry, GitHub, Stripe, Jira, HubSpot 소식이 카드로 올라와요.
 - **업무 파일 찾기:** 데스크톱 앱이 내 컴퓨터의 최근 업무 파일을 찾아 주고, 고른 것만 올려요.
 - **문서:** 한글(HWP/HWPX) 문서 내용을 읽고, PDF와 PPT는 미리 볼 수 있어요.
@@ -118,7 +118,7 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 ### AI에게는 따로 주어진 권한이 없어요
 
-사람이든 그 사람의 AI든, 파일을 열 때마다 서버의 권한 확인 한 곳을 거쳐요. “입사 정책을 요약해 줘”라는 같은 질문이라도, 인사 파일은 그걸 읽을 권한이 있는 사람이 물을 때만 써요. 스킬은 접근할 수 있는 지침일 뿐, 권한을 더해 주지 않아요. AI가 큰 요청의 일부를 도우미 AI에게 나눠 맡겨도, 도우미는 모두 같은 사람으로 일하고 파일을 요청할 때마다 같은 권한 확인을 거쳐요.
+사람이든 그 사람의 AI든, 파일을 열 때마다 서버의 권한 확인 한 곳을 거쳐요. “입사 정책을 요약해 줘”라는 같은 질문이라도, 인사 파일은 그걸 읽을 권한이 있는 사람이 물을 때만 써요. 스킬은 일하는 방법을 적은 글일 뿐, 권한을 늘려 주지 않아요. AI가 큰 요청의 일부를 도우미 AI에게 나눠 맡겨도, 도우미는 모두 같은 사람으로 일하고 파일을 요청할 때마다 같은 권한 확인을 거쳐요.
 
 ### 엔진은 샌드박스 안에서 돌아요(리눅스 서버)
 

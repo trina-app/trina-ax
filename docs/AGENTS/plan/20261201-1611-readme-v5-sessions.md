@@ -60,3 +60,10 @@ Out:
   or posting (`docs/security-and-permissions.md`, `server/src/chat/web-action-rule.ts`).
 - The room side chat is a grid cell with a still (`room-side-chat.webp`); the room-share clips are removed.
 - `bun run check:docs` and `bun run check:prepush` OK.
+- UX review fixes: feature headings "See how teammates use AI, and pick up where they left off" and "One team brain on the
+  server, hands on your computer"; simpler wording (hero, skills, the computer only does what the server asks,
+  "on websites", one-line Chrome bullet); the duplicate side-chat sentence left the team-chat cell; shorter Google and
+  Apps cells; Korean wording. Clips: shared-sessions in a 1600×900 window (cursor starts on Expo card news, 2672×1992,
+  4.3 MB), the demo's "Booth shift plan" session renamed "Shift swaps", your-computer re-recorded from the typed request
+  with wider form fields and the plan read directly (1.2 MB). The garbled glob label (`Find files "Bb ooth"` for a
+  `[Bb]ooth` pattern) is an app label issue, avoided here, not fixed.

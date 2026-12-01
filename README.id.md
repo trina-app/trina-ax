@@ -5,7 +5,7 @@
 <h1>Trina AX</h1>
 
 <b>AI yang dipakai seluruh tim Anda.</b><br>
-Trina AX menyatukan file, skill, dan alat tim Anda di satu server. AI setiap orang mulai dari situ.<br>Lanjutkan sesi AI rekan kerja dari titik terakhirnya. Setiap file yang dibuka AI dicek dengan akses orang yang bertanya.
+Trina AX menyatukan file, skill, dan alat tim Anda di satu server. AI setiap orang mulai dari situ.<br>Lanjutkan sesi AI rekan kerja dari titik terakhirnya. AI hanya bisa membuka file yang bisa dibuka orang yang bertanya.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-id.png" height="40" alt="Coba dalam 1 menit, tanpa daftar"></a>
 
@@ -40,8 +40,8 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 | | Atur sekali | Yang didapat semua orang |
 | --- | --- | --- |
 | **Akun&nbsp;AI** | Owner atau admin menghubungkan kunci API Claude atau OpenAI, atau paket yang ketentuannya mengizinkan. | Jawaban untuk seluruh tim, dengan batas token per orang, grup, atau tim. |
-| **Google** | Bagikan folder Drive ke tim, atau hubungkan satu akun tim (kotak masuk atau kalender bersama) untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat mereka. Siapa pun tetap bisa menghubungkan akun Google-nya sendiri. |
-| **Aplikasi** | Tambahkan Higgsfield, Notion, Linear, Figma, dan lainnya dari daftar aplikasi, atau server MCP apa pun lewat alamatnya, seperti Bright Data. | Alat dari aplikasi itu ada di chat semua orang: satu login untuk tim, atau setiap orang masuk dengan akunnya sendiri. |
+| **Google** | Bagikan folder Drive, atau hubungkan satu akun Google tim untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat; siapa pun bisa menambah akunnya sendiri. |
+| **Aplikasi** | Pilih Higgsfield, Notion, Linear, Figma, dan lainnya, atau tambahkan server MCP apa pun lewat alamatnya. | Alat aplikasi ada di chat semua orang, dengan satu login tim atau login masing-masing. |
 | **API perusahaan Anda** | Tambahkan alamat, kunci, dan beberapa catatan. | AI memanggil sistem Anda sendiri, hanya di bawah alamat itu. |
 | **Slack** | Owner atau admin menambahkannya sekali. | Tanya Trina lewat pesan langsung atau di kanal mana pun tempat Trina diundang, dengan akses Anda sendiri. |
 | **Skill** | Tulis `SKILL.md`, atau bawa skill dari folder `.claude` atau `.codex` Anda. | AI semua orang mengikuti langkah yang sama. Ketik `/` untuk memakai salah satunya. |
@@ -63,15 +63,15 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 ## Cara semua orang memakainya
 
-### Belajar dari cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
+### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
 Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka minta dan bagaimana AI mengerjakannya, belajar darinya, lalu lanjutkan dari situ. Setiap jawaban baru berjalan dengan akses Anda sendiri. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina membuka sesi Expo card news yang dimulai Leo dan Sam di proyek Food expo dan membaca apa yang mereka minta, dengan konten carousel terbuka di sampingnya: sampul gelap bertuliskan “Food arrives cold, every time.”. Ia meminta sampul hitung mundur, dan jawaban Trina, yang berjalan dengan akses Mina, mengubah kartu 1 menjadi kartu krem dengan “2 days to go” besar dan booth B14."></picture>
 
-### Satu otak untuk tim, bekerja di komputer masing-masing
+### Satu otak tim di server, tangan di komputer Anda
 
-AI tim Anda berjalan di server tim bersama file, chat, skill, dan koneksi tim, dan memutuskan setiap langkah di sana. Komputer Anda hanya menjalankan langkah yang dikirimkan: langkah browser di situs yang Anda izinkan (di browser aplikasi desktop atau Chrome Anda yang sudah masuk), aplikasi yang Anda hubungkan, dan baris terminal yang Anda setujui dengan Jalankan. Setiap perintah terminal dari AI tercatat di log aktivitas admin, dan di web AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
+AI tim Anda berjalan di server tim, bersama file, chat, skill, dan koneksi tim, dan memutuskan setiap langkah di sana. Komputer Anda hanya melakukan yang diminta server: membuka situs yang Anda izinkan (di aplikasi desktop atau Chrome Anda sendiri), memakai aplikasi yang Anda hubungkan, dan menjalankan perintah yang Anda setujui dengan Jalankan. Setiap perintah terminal dari AI tercatat di log aktivitas admin, dan di situs web AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="Di aplikasi desktop, Mina meminta Trina mendaftarkan staf booth pameran di Event desk Dawnroute, halaman di jaringan kantor, berdasarkan Booth shift plan tim. Trina menemukan rencana itu di file tim di server, bertanya sekali sebelum membuka alamat kantor, lalu mengisi dan menyimpan formulir di panel browser di komputer Mina: 4 orang tersimpan untuk booth B14."></picture>
 
@@ -94,7 +94,7 @@ Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, at
 </tr>
 <tr>
 <td width="50%"><h4>Tanya di samping ruang mana pun</h4>Chat samping yang hanya Anda lihat; satu klik mengirim jawaban Trina ke ruang itu.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="PDF aturan peserta pameran dari ruang Expo booth crew, dengan chat samping Trina di sebelahnya: jawaban berupa daftar periksa booth dan tombol kirim ke ruang"></td>
-<td width="50%"><h4>Chat tim seperti Slack, tetapi dengan Trina AI</h4>Saluran untuk semua orang dan untuk setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel. Tanya Trina di samping obrolan mana pun, di chat samping yang hanya Anda lihat.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
+<td width="50%"><h4>Chat tim seperti Slack, tetapi dengan Trina AI</h4>Saluran untuk semua orang dan untuk setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
 </tr>
 </table>
 
@@ -117,7 +117,7 @@ Satu server menjalankan Claude Code dan Codex sebagai mesin untuk seluruh tim. P
 
 ### AI tidak punya akses sendiri
 
-Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Pertanyaan yang sama, "Ringkas kebijakan onboarding kita", hanya bisa memakai file HR jika yang bertanya memang boleh membacanya. Skill adalah instruksi yang bisa diakses, bukan wewenang tambahan. Saat AI menyerahkan sebagian permintaan besar ke AI pembantu, setiap pembantu bekerja sebagai orang yang sama, dengan pengecekan akses yang sama di setiap permintaan file.
+Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Pertanyaan yang sama, "Ringkas kebijakan onboarding kita", hanya bisa memakai file HR jika yang bertanya memang boleh membacanya. Skill memberi tahu AI cara mengerjakan tugas; skill tidak pernah memberi akses tambahan. Saat AI menyerahkan sebagian permintaan besar ke AI pembantu, setiap pembantu bekerja sebagai orang yang sama, dengan pengecekan akses yang sama di setiap permintaan file.
 
 ### Mesin berjalan di sandbox (server Linux)
 

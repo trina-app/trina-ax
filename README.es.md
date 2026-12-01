@@ -5,7 +5,7 @@
 <h1>Trina AX</h1>
 
 <b>La IA que todo tu equipo comparte.</b><br>
-Trina AX reúne los archivos, las skills y las herramientas de tu equipo en un solo servidor. La IA de cada persona parte de ahí.<br>Retoma la sesión de IA de un compañero donde la dejó. Cada archivo que abre la IA se comprueba con los permisos de quien preguntó.
+Trina AX reúne los archivos, las skills y las herramientas de tu equipo en un solo servidor. La IA de cada persona parte de ahí.<br>Retoma la sesión de IA de un compañero donde la dejó. La IA solo puede abrir los archivos que puede abrir quien pregunta.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-es.png" height="40" alt="Pruébalo en 1 minuto, sin registro"></a>
 
@@ -40,8 +40,8 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 | | Se configura una vez | Lo que recibe cada uno |
 | --- | --- | --- |
 | **Cuenta&nbsp;de&nbsp;IA** | El propietario o un admin conecta una clave de API de Claude u OpenAI, o un plan cuyas condiciones lo permitan. | Respuestas para todo el equipo, con límites de tokens por persona, grupo o equipo. |
-| **Google** | Comparte carpetas de Drive con el equipo, o conecta una cuenta del equipo (un buzón o un calendario compartido) para Gmail, Calendar, Docs y Sheets. | Las personas que elijas lo usan en sus chats. Cada uno puede conectar además su propia cuenta de Google. |
-| **Apps** | Añade Higgsfield, Notion, Linear, Figma y más desde la lista de apps, o cualquier servidor MCP por su dirección, como Bright Data. | Las herramientas de la app en los chats de todos: el equipo inicia sesión una sola vez, o cada persona con su cuenta. |
+| **Google** | Comparte carpetas de Drive o conecta una cuenta de Google del equipo para Gmail, Calendar, Docs y Sheets. | Las personas que elijas lo usan en sus chats; cada uno puede añadir su propia cuenta. |
+| **Apps** | Elige Higgsfield, Notion, Linear, Figma y más, o añade cualquier servidor MCP por su dirección. | Las herramientas de la app en los chats de todos, con una sesión del equipo o la de cada persona. |
 | **La API de tu empresa** | Añade su dirección, una clave y unas notas. | La IA llama a tu propio sistema, solo bajo esa dirección. |
 | **Slack** | El propietario o un admin lo añade una vez. | Pregunta a Trina por mensaje directo o en cualquier canal al que la hayan invitado, con tus propios permisos. |
 | **Skills** | Escribe un `SKILL.md`, o trae las skills de tu carpeta `.claude` o `.codex`. | La IA de todos sigue los mismos pasos. Escribe `/` para usar una. |
@@ -63,15 +63,15 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 ## Lo que hace cada uno con Trina
 
-### Aprende de cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
+### Mira cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
 
 Abre la sesión de IA de un compañero en un proyecto del equipo para ver exactamente qué pidió y cómo lo hizo la IA, aprende de ello y continúa desde ahí. Cada respuesta nueva se hace con tus propios permisos. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina abre la sesión Expo card news que Leo y Sam empezaron en el proyecto Food expo y lee lo que pidieron, con las tarjetas abiertas al lado: una portada oscura con «Food arrives cold, every time.». Pide una portada de cuenta atrás, y la respuesta de Trina, hecha con los permisos de Mina, convierte la tarjeta 1 en una tarjeta crema con un enorme «2 days to go» y el stand B14."></picture>
 
-### Un cerebro para todo el equipo, trabajando en el ordenador de cada uno
+### Un cerebro del equipo en el servidor, manos en tu ordenador
 
-La IA de tu equipo funciona en el servidor del equipo, con sus archivos, chats, skills y conexiones, y decide allí cada paso. Tu ordenador solo ejecuta los pasos que recibe: pasos del navegador en sitios que permitiste (en el navegador de la app de escritorio o en tu propio Chrome con tus sesiones), apps que conectaste y líneas de terminal que apruebas con Ejecutar. Cada comando de terminal de la IA queda en el registro de actividad de administración, y en la web te pregunta antes de comprar, pagar, borrar algo para siempre o publicar en tu nombre.
+La IA de tu equipo funciona en el servidor del equipo, con sus archivos, chats, skills y conexiones, y decide allí cada paso. Tu ordenador solo hace lo que pide el servidor: abrir sitios que permitiste (en la app de escritorio o en tu propio Chrome), usar apps que conectaste y ejecutar comandos que apruebas con Ejecutar. Cada comando de terminal de la IA queda en el registro de actividad de administración, y en los sitios web te pregunta antes de comprar, pagar, borrar algo para siempre o publicar en tu nombre.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="En la app de escritorio, Mina pide a Trina que registre al personal del stand en el Event desk de Dawnroute, una página de la red de la oficina, a partir del Booth shift plan del equipo. Trina encuentra el plan en los archivos del equipo en el servidor, pregunta una vez antes de abrir la dirección de la oficina y luego rellena y guarda el formulario en el panel del navegador del ordenador de Mina: 4 personas guardadas para el stand B14."></picture>
 
@@ -94,7 +94,7 @@ Comparte carpetas con personas y grupos como en Google Drive: lector o editor, o
 </tr>
 <tr>
 <td width="50%"><h4>Pregunta al lado de cualquier conversación</h4>Un chat lateral que solo ves tú; con un clic, la respuesta de Trina llega a la conversación.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="El PDF de normas para expositores de la conversación Expo booth crew, con el chat lateral de Trina al lado: una checklist del stand y el botón para enviarla a la conversación"></td>
-<td width="50%"><h4>Chat de equipo como Slack, pero con la IA de Trina</h4>Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil. Desde cualquier conversación, pregunta a Trina en un chat lateral que solo ves tú.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
+<td width="50%"><h4>Chat de equipo como Slack, pero con la IA de Trina</h4>Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
 </tr>
 </table>
 
@@ -117,7 +117,7 @@ Un servidor ejecuta Claude Code y Codex como motor para todo el equipo. Los disp
 
 ### La IA no tiene acceso propio
 
-Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. La misma pregunta, «Resume nuestra política de incorporación», solo puede usar un archivo de RR. HH. si la hace alguien con permiso para leerlo. Una skill es una instrucción a la que se tiene acceso, no un permiso adicional. Cuando la IA reparte parte de una petición grande entre IA auxiliares, cada una trabaja como la misma persona, con la misma comprobación de acceso en cada petición de archivos.
+Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. La misma pregunta, «Resume nuestra política de incorporación», solo puede usar un archivo de RR. HH. si la hace alguien con permiso para leerlo. Una skill le dice a la IA cómo hacer una tarea; nunca da acceso extra. Cuando la IA reparte parte de una petición grande entre IA auxiliares, cada una trabaja como la misma persona, con la misma comprobación de acceso en cada petición de archivos.
 
 ### El motor se ejecuta en un sandbox (servidores Linux)
 
