@@ -1,12 +1,12 @@
-# Desktop terminal: Always allow for runs, the terminal in shared chats, heavy jobs on the person's computer
+# Desktop terminal: Always allow for runs (desktop only), then shared chats and heavy jobs
 
-- Date (UTC): 2026-12-01 15:43
-- Branch: `feat/terminal-always-shared` (this plan only; the build goes in the PRs listed under Steps)
+- Date (UTC): 2026-12-01 15:43 (revised after two reviews, product and security, the same day)
+- Branch: `feat/terminal-always-shared`. It holds this plan only; the build is in two PRs.
 - Status: draft
-- Where: desktop (E), shared, server chat (B), web settings. Why: the owner's three decisions of 2026-12-01 on the
-  terminal released in 0.32.0 (#847, #850, #894). Code owner: pras. Product owner: Dion.
-- Version impact: minor. People get a new choice (Always allow for runs), shared and project chats get the terminal,
-  and the bridge version goes up. Older apps keep working (see Risks).
+- Where: desktop (E), shared, server chat (B). Why: the owner's three decisions of 2026-12-01 about the terminal that
+  shipped in 0.32.0 (#847, #850, #894). Code owner: pras. Product owner: Dion.
+- Version impact: minor. People get a new choice (Always allow), and shared chats get the terminal. Older apps keep
+  working (see Risks).
 
 ## Goal
 
@@ -14,448 +14,461 @@ The owner's decisions on 2026-12-01:
 
 1. "항상 허용은 있어야지." `terminal_run` gets Always allow, as in Claude Code and the Claude app.
 2. "공유세션은 왜 또 안되니? 메일도 보고 다 보는데." The terminal tools work in shared and project chats, the same way the
-   person's own connections (mail) do.
-3. Phones and the web have no terminal. Heavy jobs (video rendering, builds) should prefer the person's computer when
+   person's own connections do.
+3. Phones and the web have no terminal. Heavy jobs such as video rendering should prefer the person's computer when
    their desktop app is on. The server (2 CPUs, no GPU) is the fallback.
 
-These replace three rules of [20261130-desktop-terminal-ai](../../decisions/20261130-desktop-terminal-ai.md): "No
-Always", "only in the person's own private chat", and "the tools in a scheduled run" (that one changes only in part,
-see (f)). The rules already in force still apply: Claude Code is the floor, Always allow means done (Rule A), local
-apps get lean security, and fixes cover the general class.
+These decisions replace two rules of [20261130-desktop-terminal-ai](../../decisions/20261130-desktop-terminal-ai.md):
+"No Always" and "only in the person's own private chat". The rules already in force still apply:
+
+- Claude Code is the floor.
+- Always allow means done (Rule A).
+- Local apps get lean security.
+- Fixes cover the general class.
+
+## Scope
+
+- **PR 1: Always allow, desktop only.** Claude Code's prefix rules, kept per person, per computer and per folder
+  (subfolders included). Compound commands are split. A short list of commands that never get Always. Claude Code's
+  read-only set. Rules live only in the desktop app. Windows asks every time for now.
+- **PR 2: shared chats and heavy jobs.** The existing once-per-person notice. One prompt line about heavy jobs. The
+  smallest possible files in and out. A "running on <name>'s computer" status that teammates see.
+- **Deferred:**
+  - routing from a phone or the web to the desktop;
+  - device specs in the prompt;
+  - scheduled runs;
+  - people's own deny or ask rules;
+  - a PowerShell tokenizer.
 
 ## What Claude Code does (code.claude.com/docs/en/permissions, read 2026-12-01)
 
-We copy this model. Where we differ, the difference is listed under (b).
+- **Rules.** `Bash(npm run build)` matches only that exact line. `Bash(npm run *)` matches every line that starts that
+  way. A trailing ` *` also matches the bare command: `ls *` matches `ls`, but not `lsof`. `:*` at the end means the
+  same as ` *`. The docs say: put the `*` after the subcommand.
+- **Order.** Deny, then ask, then allow. The first match wins, and an allow rule never makes an exception to the other
+  two.
+- **Compound commands.** Split on `&&`, `||`, `;`, `|`, `|&`, `&` and newlines. Every part must be allowed, by a rule
+  or by the read-only set. A deny or ask rule applies inside a subshell, inside `$(…)` and inside loops too. A trailing
+  `&&` cannot be parsed, so no rule covers it.
+- **"Don't ask again".** Saves one rule per part that needed approval, at most 5, in the form `npm test *`. The option
+  is offered only when the rule can show everything it allows.
+- **Stripped before matching:**
+  - the wrappers `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin` and `noglob`;
+  - bare `xargs` (`xargs` with flags is not stripped);
+  - a leading assignment of a known-safe variable. An allow rule never matches past any other assignment.
+- **Always asked:** exec wrappers (`watch`, `setsid`, `ionice`, `flock`), `find -exec`, `find -delete` and the like,
+  lines that cannot be parsed, and lines over 10,000 characters.
+- **Not a boundary.** `/usr/bin/curl`, `sh -c '…'` and `git -C . push` are not matched by a rule for the plain
+  command. The docs say plainly that rules are not a security boundary.
+- **The read-only set runs without asking inside the working folders:** `ls`, `cat`, `head`, `tail`, `grep`, `wc`,
+  `which`, `diff`, `stat`, `du`, `cd`, `pwd`, `echo`, and git's read commands. These still ask: write-capable flags
+  with unquoted globs, `ps e`, and writes to `PATH` or `IFS`. `cd` combined with `git` into another folder asks too,
+  because git hooks could run.
+- **Redirects.** A `>`, `>>` or `2>` target is checked as a file write: it must be inside the working folders, and a
+  target starting with `~` or holding a glob asks. A `<` target is checked as a read. `/dev/null` and `2>&1` are free.
+  `tee` targets are checked.
+- **Where rules live.** Per repository, in `.claude/settings.local.json`. The `/permissions` dialog lists them and
+  removes them.
 
-- **Rules:** `Bash(npm run build)` matches only that exact command. `Bash(npm run *)` matches every command that
-  starts with that text. A trailing ` *` also matches the bare command: `ls *` matches `ls`, but not `lsof`.
-  `Bash(ls*)` has no space, so it does match `lsof`. `:*` at the end means the same as ` *`. A `*` can also go in the
-  middle or at the start. The docs warn: put the `*` after the subcommand.
-- **Order:** deny, then ask, then allow. The first match wins, however specific the other rules are. An allow rule
-  never makes an exception to a deny or ask rule.
-- **Compound commands:** Claude Code splits on `&&`, `||`, `;`, `|`, `|&`, `&` and newlines. Every part must be
-  allowed, either by a rule or as a read-only command. A deny or ask rule applies when any part matches, including a
-  part inside a subshell, a `$(…)` or a loop. A trailing `&&` with nothing after it cannot be parsed, so no allow rule
-  covers it.
-- **Saving from the prompt:** "Yes, and don't ask again" saves one rule for each part that needed approval, at most 5,
-  never one rule for the whole compound line. The saved form is like `npm test *`. Claude Code offers this button
-  only when the rule can show everything it would allow.
-- **Stripped before matching:** the wrappers `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin`,
-  `noglob`, and bare `xargs` (not `xargs` with flags). A leading assignment of a known-safe environment variable is
-  stripped too. An allow rule never matches past an assignment of any other variable, while a deny rule does.
-- **Always asked, whatever the rules say:** exec wrappers (`watch`, `setsid`, `ionice`, `flock`), `find` with
-  `-exec`, `-delete` or `-fprint` (and similar), commands that cannot be parsed, and lines over 10,000 characters.
-- **Not covered by a rule:** the same program in another form (`/usr/bin/curl`, `sh -c '…'`, `git -C . push`). The
-  docs say plainly that rules are not a security boundary around a program.
-- **Read-only commands run without asking:** `ls`, `cat`, `head`, `tail`, `grep`, `wc`, `which`, `diff`, `stat`,
-  `du`, `cd`, `pwd`, `echo`, and git's read forms, within the working folders. Unquoted globs with write-capable
-  flags, `ps e` and writes to `PATH` or `IFS` still ask.
-- **Redirects:** a `>`, `>>` or `2>` target is checked as a file write: it must be in the working folders, and a
-  target that starts with `~` or holds a glob asks. A `<` target is checked as a read. `/dev/null` and `2>&1` are not
-  checked. `tee` targets are checked as well.
-- **Where rules are kept:** per repository (`.claude/settings.local.json`). `/permissions` lists every rule with its
-  source and can remove it.
+## PR 1: Always allow, on the desktop only
 
-## Decisions this plan makes
+### (a) Scope and storage
 
-### (a) Rule scope and where the rules live
-
-- **A rule is `{ pattern, folder }`**, for example `npm run *` in `~/work/site`. `pattern` uses Claude Code's syntax
-  without the tool name. `folder` is the real path (symlinks resolved) of the folder the run starts in: the folder
-  linked to the chat's project on this computer, or the home folder for a chat without a project. This is Claude
-  Code's per-repository scope; our "repository" is the project's folder. A rule covers runs that start in that folder
-  only, not in its subfolders.
-- **Per person, per computer.** Rules are kept by the desktop app in `<user data>/terminal.json` (`Saved` becomes
-  v: 3 and gains `rules: Record<"<team>/<userId>", Rule[]>`), next to the project folders, which are per computer
-  already. The `userId` is whoever is signed in to the team window that got the call (the app knows this already; see
-  `teams-store.ts` `browser-owner.json`). A rule never covers another person signed in on the same computer, and it
-  never covers another computer.
-- **The desktop app is the authority. The server only keeps a copy.** Every `terminal_run` comes from the team server
-  through the team page. If a call could add or widen a rule, a compromised page (XSS) or server could approve its own
-  commands. So:
-  - a rule is added only by the person's press on the pane's own bar (main.ts `fromTerm`), never by a call;
-  - the server and the page can only narrow. A call may carry `revoked: string[]` (rule ids removed in web Settings)
-    and `alwaysOk: false` (the team's Always switch is off, or the chat is confidential: `alwaysPlaceOf`). The app
-    applies both before matching;
-  - after each run, the app sends its current rule list with the result (`terminal.rules`). The server keeps that copy
-    for Settings and for the audit log.
-- **Seeing and removing rules:**
-  - The pane's menu gets "Allowed commands": the rules of this computer for the signed-in person, grouped by folder,
-    each with Remove. This list is the authority.
-  - Web Settings › Allowed for Trina gets a "Terminal" group with one row per rule, using the server's copy: computer
-    name, folder, pattern, date, and Remove. Remove there deletes the server row and puts the rule id in that
-    computer's revoked list. The app drops the rule on its next terminal call, or on its next start (pane hello).
-  - Both lists say: "Rules apply on this computer only."
-  - The server's copy uses `card_always_allow` rows with kind `terminal:<computerId>:<ruleId>` and the rule in the
-    detail. If the table has no column for that, add one small table. Check the highest migration number on `dev`
-    first (703 on 2026-12-01).
-- **The computer id** is a random id that the app makes once and keeps in `<user data>`. It is not a hardware id. The
-  computer name is the OS host name, shortened. Both go in the pane hello, and only for an app with terminal v3.
+- **A rule is `{ pattern, folder }`.** `pattern` uses Claude Code's syntax without the tool name. `folder` is the real
+  path (symlinks resolved) of the folder the run starts in. That folder is the chat's project folder on this computer,
+  or the home folder for a chat without a project.
+- **Subfolders.** A rule covers runs whose resolved working folder is the rule's folder or one under it, as Claude Code
+  does with working folders.
+- **A rule made in the home folder covers only the home folder itself**, not every folder under it. Without that
+  exception, one home-folder rule would cover the whole disk.
+- **Where rules are kept.** Rules are kept per person and per computer, only by the desktop app, in
+  `<user data>/terminal.json`. `Saved` goes to v: 3 and gains `rules: Record<"<team>/<userId>", Rule[]>`.
+- **Which person.** The `userId` is the app's own `me`: the user the team window signed in as (`app-window.ts`, the
+  same value `checkBrowserOwner` uses). It is never a value from the call.
+- **No server copy.** There is no `revoked`, no `alwaysOk` and no computer id.
+- **The team's Always switch and confidential chats.** The server already refuses or allows the call itself.
+  - With the team's Always switch off, the server sends `alwaysOff: true`. This narrows only: a forged `false` gives
+    nothing the person did not make themselves.
+  - With that flag, the bar shows no Always button, and existing rules still do not run without a click.
+  - Confidential chats have no terminal at all (unchanged).
+- **Seeing and removing rules.**
+  - In the app, Settings › Allowed for Trina (the team page inside the desktop app) gets a group, "Terminal on this
+    computer". It reads `terminal.rules()` and calls `terminal.removeRule(id)` through the desktop bridge. The bridge
+    has no add call.
+  - A plain browser has no bridge, so it does not show the group.
+  - The pane's menu gets the same list as "Allowed commands".
+  - Both lists say: "Rules work only on this computer."
 
 ### (b) Matching
 
-New pure module `shared/src/terminal-rules.ts`, used by the desktop. The server uses it only to check and show the
-copy. In order:
+New pure module `desktop/src/common/terminal-rules.ts`, run only by the desktop app.
 
-1. **The guard (`checkCommand`) runs first and is unchanged.** It refuses multi-line commands, here-documents,
-   continuations, prompt and hook names, and bidi controls. A refused line is never asked and never matched.
-2. **Parse.** For macOS and Linux shells, a conservative POSIX tokenizer handles quotes, escapes and the separators
-   `&&`, `||`, `;`, `|`, `|&` and `&`. For Windows PowerShell, a separate tokenizer handles `;`, `|`, `&&` and `||`,
-   and matches case-insensitively. If parsing fails, no rule matches and the line is asked, as in Claude Code.
-3. **Hard-ask forms.** No rule can approve these. The line goes to the bar with Run and Don't run only, plus one line
-   saying why. This is Claude Code's always-ask set, widened only where we do not parse deeper (we ask instead of
-   descending):
-   - `$(…)`, backticks, `<(…)`, `>(…)`, `( … )`, `{ …; }`, `if`, `for`, `while`, `until`, `case`, `function`;
-   - `eval`, `exec`, `source`, `.`, and `sh`, `bash`, `zsh`, `fish`, `pwsh` or `powershell` with `-c` or
-     `-Command` or `-EncodedCommand`;
-   - PowerShell `iex`, `Invoke-Expression`, the call operator `&`, and script blocks;
-   - `sudo`, `doas`, `su`, `pkexec` and `runas`;
-   - exec wrappers (`watch`, `setsid`, `flock`, `ionice`), `env` followed by a command, and `xargs` with flags;
+1. **The guard runs first and is unchanged** (`checkCommand`). A line it refuses is never asked and never matched.
+2. **Windows: ask every time.** There is no Always and no read-only set. This also covers the `.cmd` and BatBadBut
+   argument-quoting problem. The PowerShell tokenizer is deferred.
+3. **fish: ask every time.** Rules are matched only when the tab's shell is bash, zsh or sh.
+4. **Refused by the tokenizer; the line is asked.** These lines are asked with Run and Don't run only, and no Always:
+   - a no-break space, a zero-width character or any other Unicode space or format character outside quotes. Inside
+     quotes too, if it is next to an operator;
+   - an unquoted `#`. Interactive zsh does not treat it as a comment, so we never do either;
+   - `!` unquoted or inside double quotes (history expansion), or a leading `^`;
+   - any unquoted `(`, `)`, `{` or `}`. This covers subshells, groups, `$(…)`, `<(…)`, functions and brace expansion;
+   - backticks anywhere outside single quotes;
+   - a `$` in the command word, or an unquoted glob in the command word;
+   - anything else the tokenizer cannot place.
+5. **Split, then check each part.** The line is split on `&&`, `||`, `;`, `|`, `|&` and `&`. A trailing operator with
+   nothing after it is asked. Every part must be allowed, by a rule for the folder or by the read-only set (d). If one
+   part is not allowed, the whole line is asked.
+6. **Normalize each part before matching.**
+   - Strip Claude Code's wrappers (with their own options) and bare `xargs`.
+   - Strip leading assignments of a fixed safe list: `NODE_ENV`, `CI`, `FORCE_COLOR`, `NO_COLOR`, `TZ`, `LANG`,
+     `LC_*`, `DEBUG`, `RUST_LOG`, `RUST_BACKTRACE`, `PYTHONUNBUFFERED`, `PORT` and `HOST`.
+   - Any other assignment stops a match.
+   - The command word is matched as written: `npm *` never matches `/tmp/npm` or `./npm`.
+7. **Paths and flags that leave the folder.** In a part that a rule or the read-only set would cover, the line is
+   asked when either of these holds:
+   - Any argument that names a path resolves outside the working folder. A path-like argument is absolute, starts with
+     `~`, contains `..`, or exists relative to the folder. It is resolved with realpath; a symlink on the way is
+     refused (asked).
+   - Any flag can move the folder: `--prefix`, `-C`, `--cwd`, `--dir`, `--manifest-path`, `--git-dir`,
+     `--work-tree`, `--global`, `-g`.
+8. **`cd` and redirects.**
+   - A `cd` target and every `>`, `>>`, `2>`, `<` and `tee` target are resolved with realpath.
+   - A symlink anywhere on the way is asked.
+   - A target outside the working folder is asked. `/dev/null` and `n>&m` are free.
+   - A later part that runs `git` after a `cd` that changed the folder is asked, as in Claude Code.
+9. **The no-Always list (always asked, even when a rule matches).** Claude Code's always-ask set, plus first-run
+   installs:
+   - `eval`, `exec`, `source`, `.`, and a shell with `-c` (`sh`, `bash`, `zsh`, `fish`);
+   - `sudo`, `doas`, `su`, `pkexec`;
+   - `watch`, `setsid`, `flock`, `ionice`, `env` followed by a command, `xargs` with flags;
    - `find` with `-exec`, `-execdir`, `-ok`, `-delete`, `-fprint*` or `-files0-from`;
-   - `alias`, `unalias`, `export`, `set`, `unset`, `declare`, `typeset`, `readonly`, `shopt` and `setopt`, and any
-     assignment to `PATH`, `IFS`, `LD_*` or `DYLD_*`;
-   - a `$` variable or a glob in the command word.
-4. **Split, then check each part.** A part is allowed when a rule for the run's folder matches it, or when it is a
-   no-op `cd` (see 6). Every part must be allowed. If one is not, the whole line is asked. Claude Code's deny and ask
-   rules have one equivalent here: the hard-ask list in step 3, which wins over any rule. People get no deny or ask
-   rules of their own in this work (open question 6).
-5. **Normalize before matching**, as Claude Code does:
-   - strip the wrappers `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin` and `noglob` (with their
-     own options), and bare `xargs`;
-   - strip leading assignments of a fixed safe list: `NODE_ENV`, `CI`, `FORCE_COLOR`, `NO_COLOR`, `TZ`, `LANG`,
-     `LC_*`, `DEBUG`, `RUST_LOG`, `RUST_BACKTRACE`, `PYTHONUNBUFFERED`, `PORT`, `HOST`;
-   - any other assignment stops an allow match. `NODE_OPTIONS`, `GIT_*`, `BASH_ENV` and the like are never stripped.
-6. **`cd`.** `cd <relative path>` counts as allowed when the path has no `..`, `~`, `$`, glob or leading `/`. It stays
-   inside the folder. Any other `cd` must match a rule. One extra rule, as in Claude Code: `cd` followed by `git` in
-   another part is asked, because git hooks of another folder could run.
-7. **Redirects.** A `>`, `>>`, `2>` or `<` target, and a `tee` file, must be a plain relative path inside the folder.
-   `/dev/null` and `n>&m` are fine. Otherwise the line is asked. Here-strings are refused by the guard already.
-8. **Paths and aliases.**
-   - The command word is matched as written. `npm …` never matches `/tmp/npm …` or `./npm …`, and a rule saved for a
-     path matches only that path.
-   - Aliases and functions in the person's own startup files are the person's own. We match text, not what an alias
-     expands to, as Claude Code does. The AI cannot define aliases or functions: that is on the hard-ask list, and the
-     guard blocks the hook names.
-9. **Matching the pattern.** Claude Code's three rules apply: `*` matches any text, including spaces. A trailing ` *`
-   that is the only `*` also matches the bare command. The space before `*` counts. `:*` at the end means ` *`.
-10. **Length.** A line over 4,000 characters is refused by the guard already, which is stricter than Claude Code's
-    10,000.
-11. **The rule the bar offers** (Claude Code's "don't ask again" shape):
-    - one rule for each part that needed approval, at most 5;
-    - each rule is the program and its subcommand, then ` *`. The second word counts as a subcommand only when it is a
-      plain word: not a flag, not a path, no `=`, no quote. Examples: `npm run *`, `git commit *`, `cargo build *`;
-    - for runners whose second word is code or a script (`node`, `python`, `python3`, `bun`, `deno`, `ruby`, `perl`,
-      `npx`, `bunx`, `pnpm dlx`, `uvx`, `docker exec`, `docker run`, `devbox run`, `mise exec`, `direnv exec`, and the
-      shells), the rule is the exact part with no `*`;
-    - the list is in one place, with a test; no service or tool name is special-cased anywhere else;
-    - a part on the hard-ask list never gets a rule, and if any part is hard-ask, the bar offers no Always.
+   - `alias`, `unalias`, `export`, `set`, `unset`, `declare`, `typeset`, `readonly`, `shopt`, `setopt`, and assignments
+     to `PATH`, `IFS`, `LD_*` or `DYLD_*`;
+   - **installs, asked every time on purpose:** `brew install`, `npm i`/`install`/`ci`/`add`, `pnpm add`/`install`,
+     `yarn add`/`install`, `bun add`/`install`, `pip`/`pip3 install`, `uv pip install`, `cargo install`,
+     `go install`, `gem install`, `apt`/`apt-get`. A first render on a new computer will therefore ask once or twice
+     before Always takes over. The help line says so.
+10. **Which parts may get a rule ending in ` *`.** There is a fixed allowlist, in one table with a test.
+    - The program alone, for example `ffmpeg *`, `ffprobe *`, `magick *`, `make *`.
+    - The program with a subcommand, for example `npm run *`, `npm test *`, `npm start *`, `pnpm run *`, `yarn run *`,
+      `bun run *`, `bun test *`, `git commit *`, `git add *`, `git checkout *`, `git switch *`, `git pull *`,
+      `git push *`, `cargo build *`, `cargo test *`, `cargo check *`, `go build *`, `go test *`.
+    - Package runners when the package is already in the folder. `npx`/`bunx <pkg> <subcommand> *`, for example
+      `npx remotion render *` or `npx hyperframes render *`, is allowed when `<pkg>` is a plain name and
+      `node_modules/.bin/<pkg>` exists under the folder's realpath (so nothing is downloaded). The same holds for
+      `pnpm exec`. Otherwise the rule is the exact part.
+    - **Exact rules only (no `*`):** `npm exec`, `pnpm exec` (without the local package), `pnpm dlx`, `yarn dlx`,
+      `go run`, `cargo run`, `uv run`, `node`, `python`, `python3`, `bun <file>`, `deno run`, `ruby`, `perl`,
+      `docker run`, `docker exec`, `devbox run`, `mise exec`, `direnv exec`, and every part not in the table.
+    - At most 5 rules per answer, one per part that needed approval, as in Claude Code.
+    - A line with any part on the no-Always list or refused by the tokenizer gets no Always button at all.
+11. **Pattern semantics.** Claude Code's: `*` matches any text, including spaces. A trailing ` *` that is the only
+    `*` also matches the bare command. The space before `*` counts. `:*` at the end means ` *`.
 
-### (c) Shared and project chats
+### (c) The run itself (security fixes)
 
-- **Where the tools are offered.** Shared chats, project-shared chats and a room's side chat (✦) get all three tools,
-  as the person's own connections do (`SHARED_TOOLS` in `rooms/ai-tools.ts`; `SHARED_PROMPT_SECTIONS.terminal`).
-  Still off:
-  - Slack, guest turns (`GUEST_TURN_TOOLS`), confidential, template and restricted runs, and sub-agents (unchanged);
-  - scheduled runs (see (f)).
-- **Whose computer.** Only ever the message sender's own computer, with the sender's own rules:
-  - The server sends the call for the turn's `spec.userId` to that person's own window: the one that sent the turn, or
-    under (f) their own online desktop. The relay is already keyed by user and window, and no other user's window can
-    be picked.
-  - The app checks that the call's user is the person signed in to that window. If not, it refuses: outcome
-    `refused`, reason `another person`.
-  - The rules used are those under `<team>/<that userId>`.
-  - Another member's message starts that member's own turn, on their own window, with their own rules. Shared chats run
-    one turn at a time and queue other sends ([20261118-shared-chat-queued-sends](../../decisions/20261118-shared-chat-queued-sends.md)),
-    so another member's message never joins my turn.
-- **What others in the chat see:**
-  - the step line ("Run in terminal · npm run build", redacted as now);
-  - the AI's answer, which may quote output;
-  - in the step, "Ran by the user's rule" or "The user allowed it".
-- **What others never see:**
-  - The tab's raw output is not stored in the step `detail` or anywhere else on the server, as the audit rule already
-    says. Check `addStep` for the terminal tools and add a test.
-  - What `terminal_read` and `terminal_run` bring in joins the answer's read record as the asker's own
-    (`{ type: 'user', id, via: 'terminal' }`, a k group), like the in-app browser. Someone who sees the chat later does
-    not see that answer.
-- **The notice: once per person, like a connection (mail).**
-  - Before the first terminal tool in any shared chat, the asker alone gets the one notice: "Other people in this chat
-    can also see what the AI reads from and runs in your terminal." with one button, Continue. The Korean is "이
-    채팅의 다른 사람도 AI가 내 터미널에서 읽고 실행한 내용을 볼 수 있어요." / 계속.
-  - It is kept once per person, not per place, following [20261130-shared-notice-once-team-change-always](../../decisions/20261130-shared-notice-once-team-change-always.md).
-    The row is `card_always_allow` kind `seen:terminal:*`, `OwnService` gains `'terminal'`, and the code path is
-    `confirmSharedConnection` with `notice: 'terminal'`.
-  - Settings › Allowed for Trina lists it ("Terminal · notice seen in shared chats") and can reset it.
-  - Nothing reaches the desktop before the press, and no press means nothing runs.
-  - The Drive and Slack "fresh" rule (ask again while a guest is here or someone else wrote) does not apply. The
-    terminal is the person's own connection, and mail has no fresh rule. This is open question 2.
-- **Another member's message would make the AI run something on the sender's computer** (a long turn that reads the
-  chat, a later turn whose history holds a teammate's request, or a scheduled run):
-  - Long turn or a later turn of the sender: it is the sender's turn. A command that matches the sender's rule runs.
-    Anything else waits for the sender's click on their own pane, as in a private chat. In a shared chat the bar adds
-    the chat's name and "shared chat", so the sender knows where the request came from.
-  - The member who wrote cannot answer the bar and cannot make a rule.
-  - Scheduled runs: off in this work (f).
-- **Prompt injection and Rule A.** A sender's Always is enough. This is what Rule A means here:
-  - A run that matches the person's rule goes without asking in every chat they use. That includes a shared chat where
-    a teammate's message, a guest's message, a web page, a file, a room read or the terminal's own output steered the
-    AI to it.
-  - We add no injection check, cap or "after other people's words" card on top of a rule. This is the same as the
-    person's own connections (`ownAlwaysCovers`), and as Aside's code tool through the local relay, whose Always holds
-    in shared chats.
-  - What limits the damage is the rule's shape: a prefix, one folder, every part of a compound line checked, and a
-    hard-ask list that no rule can cover. `npm run *` never lets through `npm run x && curl … | sh`. But it does let
-    through any script in that folder's `package.json`, and a teammate who can change that file (a shared repository)
-    can change what runs.
-  - The Always button says it in plain words. The Settings help says: "A rule runs matching commands without asking,
-    in every chat, also when someone else's message asked for it."
-  - Not covered by a rule: asked every time, on the person's own bar only.
+- **One folder per call.** The call's folder is resolved once, with realpath at the start. That value is used for
+  matching, for the bar and for the tab's working folder. Nothing is looked up a second time.
+- **Tabs are keyed by person.** The key is `team/userId/chat`, not `team/chat`.
+- **A change of signed-in person ends tabs.** When `checkBrowserOwner` sees another person or a sign-out for a team,
+  every tab of the previous person in that team closes. That includes the person's own tabs, so the AI of the next
+  person cannot read them.
+- **The person check.** The app compares the call's user with its own `me` for that window. If they differ, the call
+  is refused with outcome `refused` and reason `another person`.
+- **The done cache.** It is keyed by `team + userId + callId`, not by `callId` alone.
+- **Git in AI tabs never runs repository programs for a read.** AI tabs start with `GIT_PAGER=cat`, `PAGER=cat` and
+  `GIT_CONFIG_COUNT`/`KEY`/`VALUE` set to `core.fsmonitor=false`, `core.pager=cat` and `diff.external=`. These are
+  command-line-level config, so they beat the repository's own.
+- **Git reads with filters.** `git diff`, `git show` and `git log -p` count as read-only only when the folder's
+  repository config has no `diff.*.textconv` or `filter.*` entry. The app reads that config with plain file reads, not
+  by running git. Otherwise the line is asked.
+- **The person's own tabs are unchanged.**
 
-### (d) Audit
+### (d) The read-only set (Claude Code's floor)
 
-- Keep the `ai.terminal` row as it is. Add these fields to `detail`:
-  - `rule`: the pattern that allowed a run, or missing when the person clicked Run;
-  - `ruleFolder`: shortened, as on the bar;
-  - `added`: the rules the person saved with this press;
-  - `computer`: the computer name;
-  - `shared: true` in a shared chat.
-- New `result` values:
-  - `ran` stays, with `rule` telling a click from a rule;
-  - `server_rule` gains the reasons `notice declined` and `no computer`.
-- Admin › Audit (`web/src/pages/admin/Audit.tsx`) shows "Rule" as its own field in the row's details, and `rule:` in
-  the one-line summary when it is set.
-- Removing a rule, from the pane or from web Settings, writes `ai.terminal.rule_removed` with the pattern and folder.
-  The pane's removals reach the server with the next result.
-- Still never stored: any output.
+- **The set:** `ls`, `cat`, `head`, `tail`, `grep`, `wc`, `which`, `diff`, `stat`, `du`, `pwd`, `echo`, `cd`, and
+  `git status`, `log`, `diff`, `show`, `branch`, `rev-parse`.
+- **The same limits as Claude Code:**
+  - every path argument inside the folder, by realpath, with no symlinks on the way;
+  - `which -i` and `--read-functions` are asked;
+  - unquoted globs on write-capable commands are asked.
+- **A part that writes is never covered.** Any redirect other than `/dev/null` or `n>&m`, `tee`, or a write flag
+  (`git branch -d`/`-D`/`-m`, `sort -o`, `sed -i`) is asked or must match a rule.
+- **Off on Windows and fish.**
 
-### (e) The desktop pane
+### (e) The pane bar
 
-- **The bar today:** "<App> wants to run", then the exact line in mono, "in <folder>", then Don't run / Run.
-- **New, when the line can get a rule:** a third button, "Always allow". Under the buttons, one line shows the exact
-  rule or rules in mono, with the folder: "Always allow: `npm run *` in ~/work/site". The button text never shortens
-  the rule. Long rules wrap; they are never cut.
-- When the line cannot get a rule (hard-ask, or `alwaysOk: false`), there is no third button. In the hard-ask case,
-  one quiet line says why: "Runs other commands, so it is asked every time."
-- **In a shared chat**, the bar's first line becomes "<App> wants to run (shared chat '<name>')".
-- **A run that matched a rule** shows no bar. The AI's new tab gets a small tag, "by rule `npm run *`", and the tab's
-  tooltip names the rule. The pane's menu › Allowed commands lists the rules and can remove each.
-- Keyboard: Enter is still Run. Always allow has no default key, so it cannot be pressed by accident.
-- Every string in the five languages (`desktop/src/common/i18n.ts`), plus `docs/ASKS.md` (`desktop.terminal.run`
-  changes, `desktop.terminal.always` is new).
-- Check 1440 and 390 wide, light and dark (ui-polish).
+- **Today:** "<App> wants to run", the exact line in mono, "in <folder>", and the buttons Don't run / Run.
+- **New:** a third button, **Always allow**. One plain line under the buttons:
+  - English: "Won't ask again for commands that start with **ffmpeg** in the folder **Site**." With two or more
+    rules: "…that start with **npm run** or **git commit**…".
+  - Korean: "**Site** 폴더에서 **ffmpeg**(으)로 시작하는 명령은 다시 묻지 않아요."
+  - An exact rule reads: "Won't ask again for this exact command in the folder **Site**."
+- A "Details" toggle shows each raw pattern (`ffmpeg *`) and the full folder path in mono.
+- **No Always button** for a hard-ask line, on Windows or fish, or with `alwaysOff`. In the hard-ask case one quiet
+  line says why ("This kind of command is asked every time.").
+- **Click guard.** Clicks are ignored for 1 s after the bar's content changes, so a click meant for the previous
+  question never answers a new one.
+- **The answer carries what was shown.** It holds the exact pattern list that was on the bar, and the app adds exactly
+  that. If it differs from the current offer, the press counts as Don't run and the bar shows the question again.
+- **A run that matched a rule** shows no bar. The new AI tab is tagged "by rule" and its tooltip names the rule.
+- **Keyboard.** Enter stays Run. Always allow has no key.
+- **Text.** All five languages (`desktop/src/common/i18n.ts`), plus `docs/ASKS.md`: `desktop.terminal.run` is updated
+  and `desktop.terminal.always` is new.
+- **Check:** 1440 and 390 widths, light and dark.
 
-### (f) Heavy jobs on the person's computer
+### (f) Audit (server, from what the result reports)
 
-- **How the AI knows the computer is there.**
-  - The terminal v3 app sends `computer: { id, name, os, arch, cpus, memGB, gpu? }` in its bridge info. `gpu` is
-    Apple silicon or the main GPU's name where one call can get it cheaply.
-  - The server takes, for the turn's person, the window that sent the turn when it is a terminal v3 desktop.
-  - Otherwise (a phone, the web, or another browser), it takes their most recently active connected desktop window
-    with terminal v3 (`hub.connectedWindows`, `paneVersion`).
-  - The prompt's environment section then says: "The user's computer <name> (<os>, <cpus> cores, <mem> GB[, GPU]) is
-    available through the terminal tools; the folder for this chat is <short folder>".
-  - With no such window it says nothing, and the tools are not offered.
-- **Preference** (prompt wording, general and not tied to one tool):
-  - For heavy work (rendering video, building apps, long CPU or GPU jobs), when the user's computer is available and
-    the sources are in that folder, run it there with `terminal_run`, follow it with `terminal_read`, and say where the
-    result is.
-  - Use the server's own tools when no computer is available, when the person declined or did not answer, when the run
-    failed, or when the job is one only the server does (for example `save_promo_video`'s own MP4).
-- **From a phone or the web,** the call goes to that online desktop window, as a Chrome profile is reached from a phone
-  turn today (`browserWindow`):
-  - A run that matches a rule goes.
-  - Any other run waits on that computer's bar. The phone's step says "Waiting for your OK on <computer>".
-  - After 3 minutes with no answer, it ends as `timeout` and the AI falls back to the server.
-  - This is open question 4.
-- **Scheduled runs: off** in this work. Nobody is at the bar, and the decision of 11-30 kept them out. Open question 5
-  recommends allowing only rule-matched runs later.
-- **Files in and out.** A render whose sources are team files needs them on the computer, and needs the result back in
-  the chat. That is PR 3: one tool, `terminal_files { in?: team paths, out?: paths under the folder }`.
-  - The desktop app downloads team files the person may read into the folder, and uploads finished files to the chat's
-    files through the team page session, as work files already do.
-  - A size cap and no symlink escape apply.
-  - In a shared chat, an upload goes through the same read record.
-  - This is open question 7. Phase 1 works only for sources already in the folder.
+- The `ai.terminal` row stays, with new detail fields:
+  - `rule`: the pattern that allowed the run, or missing when the person clicked Run;
+  - `ruleFolder`: shortened;
+  - `tabBy`: `ai` or `person`, for read and stop.
+- When the person pressed Always, one more row: `ai.terminal.rule_added`, with the pattern and folder.
+- **Removals.** A rule removed in the pane or through the bridge is queued in the app. It goes once, with the next
+  result of that same person, as `ai.terminal.rule_removed`, like the site Always of
+  [20261125-one-site-always-desktop-browser](../../decisions/20261125-one-site-always-desktop-browser.md). A sign-out
+  drops the queue.
+- Admin › Audit shows "Rule" as its own field in the row's details. Output is still never stored.
 
-### (g) Codex and the other engines
+## PR 2: shared chats and heavy jobs
 
-- The three tools are server tools in the turn's tool set (`chat/tools.ts`). Every engine gets the same tools: the
-  Claude Code login engine, Codex and the API engine. Rules, matching and the bar are in the desktop app, so they do
-  not depend on the engine.
-- Neither engine's own shell is used for this. Claude Code's Bash and Codex's local shell run on the server, not on the
-  person's computer, and their own approval settings (Claude Code's `permissions`, Codex's approval policy) do not
-  apply to the person's computer.
-- Test: the tool list of a Codex turn and of an API-engine turn in a desktop chat holds `terminal_*`, and the same rule
-  runs the same line with no bar under each engine.
+### (g) Shared, project and side chats
 
-### (h) Tests
+- **Where the tools are offered.** The three tools are offered when the turn comes from the sender's own desktop app
+  with terminal v3. That covers shared chats, project-shared chats and a room's side chat. They go in `SHARED_TOOLS`,
+  and `SHARED_PROMPT_SECTIONS` gains `terminal`.
+- **Still off:** Slack, a guest's own turn, confidential, template and restricted runs, sub-agents and scheduled runs.
+- **A turn resumed after a server restart counts as scheduled,** so it has no terminal. Find the restart path in
+  `turn.ts` or `runtime.ts` and make `terminalOff` refuse it.
+- **Whose computer.** Only ever the sender's own: the server sends the call to the window that sent the turn, and the
+  app checks its own `me` (c).
+  - Another member's message starts that member's own turn, and shared chats run one turn at a time.
+  - A regenerate or retry pressed by B is B's turn: B's window and B's rules, never A's. A test covers it.
+- **The notice.** The existing once-per-person notice is reused (`confirmSharedConnection` with `notice: 'terminal'`;
+  `OwnService` gains `'terminal'`; the row is `card_always_allow` `seen:terminal:*`). It reads: "Other people in this
+  chat can also see what the AI reads from and runs in your terminal.", with Continue. Settings lists it and can reset
+  it. Nothing reaches the desktop before the press.
+- **Status that teammates see.** While a terminal tool runs, the step everyone in the chat sees reads "Running on
+  Dion's computer · npm run build" ("Dion님의 컴퓨터에서 실행 중 · …"). Afterwards it reads "Ran on Dion's computer".
+  This uses the shared step view (`sv`). The command is redacted as now.
+- **Rule A.** A run that matches the sender's rule goes with no click in a shared chat too. That holds even when a
+  teammate's message, a page, a file or the terminal's output steered the AI there. This is the same as the person's
+  own connections (`ownAlwaysCovers`) and Aside's Always in shared chats. Nothing is added on top.
+  - What limits the damage is the rule's shape (b).
+  - What a `package.json` script does is the folder's own: a teammate who can change that file can change what
+    `npm run *` runs. The help line says so in plain words.
+  - Anything a rule does not cover waits for the sender's click on their own pane, and the bar names the chat.
 
-Unit tests:
+### (h) What others can see: the honest version
+
+The 11-30 sentence "terminal content never reaches other people" no longer holds in shared chats. This is what
+actually happens:
+
+- **What everyone now in the chat can see:**
+  - the steps ("Running on <name>'s computer · <command>");
+  - the AI's answers, which may quote the output;
+  - the sender's **later** answers in the same chat. Shared chats keep one engine session per person
+    ([20261123-shared-chat-own-session](../../decisions/20261123-shared-chat-own-session.md)), so output from an
+    earlier turn stays in the sender's session, and a later answer can quote it. The notice says "can also see", and
+    it means this.
+- **What other people's turns never get:**
+  - Another member's turn has their own session. It never holds the sender's tool results.
+  - The step `detail` holds no output.
+  - A test checks both: after A's `terminal_run`, B's turn's prompt and session hold none of the tab's text.
+- **People who join later.** What the terminal tools bring in joins the answer's read record as the sender's own
+  (`{ type: 'user', id, via: 'terminal' }`, a k group). A resumed session carries the record forward (own-session
+  rule). So a person added later, who could not use it, does not see those answers. A test checks this for a later
+  answer of A as well.
+- **What we do not promise:** that people who were in the chat when the answer came never see output. They do, through
+  the answer. Rule A: it is the sender's own output, in a chat the sender chose to use.
+
+### (i) Heavy jobs
+
+- **One prompt line** in the environment section, present only when the terminal tools are offered: "For heavy work
+  (rendering video, building, long CPU jobs), prefer the user's computer through the terminal tools, in this chat's
+  folder; use the server's own tools when the computer is not available, the user declines, or the run fails."
+- **Folder sync: there is none.** Checked on dev at `5b529c65f1`:
+  - The desktop app does not sync or mount team or project folders on the computer: no sync client, no WebDAV, FUSE or
+    File Provider in `desktop/src` or `desktop/native`.
+  - A project gets only a folder *linked* on that computer, which the person picks for the terminal
+    ([20261130-desktop-terminal](../../decisions/20261130-desktop-terminal.md)). It holds what the person put there,
+    not the team's files.
+  - The team-file mounts in `docs/DECISIONS.md` are the server's dev environment, not the desktop.
+  - The only ways across today are the browser's `file_upload` temporary files (`desktop/src/common/upload-files.ts`,
+    team files to the computer, written with `wx`) and "Find work files on this computer" (`work-files.ts`, files from
+    the computer into the team).
+- **So the smallest files in and out: one tool, `terminal_files`.**
+  - **`in`: team paths, copied to the working folder.**
+    - The server checks that the person may read them and sends single-use tickets, as `file_upload` does.
+    - Always asked on the pane bar, with no Always: "Copy 3 files to **Site**: a.mp4, logo.png, …".
+    - Written with `wx`: never overwrite. A name that is taken gets ` (2)`.
+    - Never a dot-path, `node_modules` or `.git` at any depth. Targets are resolved with realpath, and symlinks are
+      refused.
+    - The size and count caps are those of `file_upload`.
+  - **`out`: paths under the working folder, added to this chat's files.**
+    - Added through the team page's session (the work-files add path).
+    - Asked on the pane bar.
+    - Realpath; no symlink out of the folder; never a dot-path, `node_modules` or `.git`; the same caps.
+    - In a shared chat the file lands where everyone in the chat sees it. The bar says so.
+
+### (j) Codex and the other engines
+
+The tools are server tools in the turn's tool set, and every engine gets the same set: the Claude Code login engine,
+Codex and the API engine. Rules and the bar are in the app, so they do not depend on the engine.
+
+Test: a Codex turn's and an API-engine turn's tool list in a desktop chat holds `terminal_*`, and a rule-matched line
+runs with no bar under each.
+
+## Tests
+
+PR 1 unit tests:
 
 - **`tests/unit/e-terminal-rules.test.ts` (new):**
-  - the Claude Code table (`npm run build` and `npm run *`; `git log * main`; `ls *` against `lsof`; `ls*`;
-    `* --version`; `:*`);
-  - compound lines: every part must match; `safe && other` asks; a trailing `&&` asks;
-  - pipes, `;`, `&` and `|&`;
-  - the hard-ask list: each item, including inside quotes where the shell would still run it;
-  - wrappers stripped (`timeout 30 npm test`); `xargs -n1` not stripped;
-  - safe and unsafe env prefixes (`NODE_ENV=test` against `NODE_OPTIONS=…`, `PATH=…`);
-  - paths: `/usr/bin/npm` and `./npm` against `npm *`;
-  - `cd` inside the folder, `cd ..`, `cd ~`, and `cd x && git …`;
-  - redirects: in the folder, `/dev/null`, `2>&1`, `~/x`, `../x`, a glob, and `tee`;
-  - the folder scope (realpath, a symlinked folder, a subfolder does not count);
-  - the offered rule (subcommand ` *`; the exact line for runners; at most 5 rules; none when any part is hard-ask);
-  - PowerShell: case-insensitive, splits, `iex`, `&`, `-EncodedCommand`;
-  - unparseable lines ask;
-  - the guard runs first.
-- **`tests/unit/e-terminal-guard.test.ts`:** unchanged cases still pass, and a guard-refused line never reaches
-  matching.
+  - the Claude Code pattern table: exact, ` *`, `ls *` against `lsof`, `ls*`, `:*`;
+  - compound lines: every part must match, a trailing `&&` asks;
+  - characters refused by the tokenizer: `#`, `!` unquoted and inside double quotes, leading `^`, `( ) { }` anywhere
+    unquoted, backticks, NBSP and zero-width characters, `$` in the command word;
+  - fish and Windows: always asked;
+  - wrappers and `xargs`; safe and unsafe environment variables;
+  - paths written as `/usr/bin/x` and `./x`;
+  - path arguments and flags that leave the folder (`--prefix`, `-C`, `--cwd`, `--manifest-path`, `-g`);
+  - `cd` and redirect targets: inside, outside, a symlink, `/dev/null`, `2>&1`, `tee`; `cd x && git …`;
+  - the folder scope: a subfolder counts, home covers only itself, symlinked folders are resolved;
+  - the no-Always list, installs included;
+  - the ` *` allowlist and the exact-only runners;
+  - `npx remotion render *` only when `node_modules/.bin/remotion` is in the folder;
+  - at most 5 rules;
+  - the read-only set and its write exclusions;
+  - git reads with `textconv` or `filter` asked.
+- **`tests/unit/e-terminal-guard.test.ts`:** unchanged, plus: a line the guard refuses never reaches matching.
 - **`tests/unit/e-terminal-store.test.ts` (new):**
-  - `terminal.json` v2 → v3 keeps the folders;
-  - rules are kept per `<team>/<userId>`; another person signed in gets none;
-  - `revoked` and `alwaysOk: false` narrow; a call can never add a rule;
-  - the copy sent with a result.
-- **`tests/unit/b-terminal-audit.test.ts`:** `rule`, `added`, `computer`, `shared`; no output in any row or step;
-  `rule_removed`.
+  - v2 → v3 keeps the folders;
+  - rules are kept per `<team>/<userId>` from the app's `me`;
+  - the bridge lists and removes, and has no add;
+  - `alwaysOff` narrows;
+  - the removal queue goes once, with the same person's result, and a sign-out drops it.
+- **`tests/unit/e-terminal-tabs.test.ts` (new):**
+  - tabs keyed by person;
+  - a change of person closes the previous person's tabs;
+  - the call's user differs from `me`: refused;
+  - the done cache key;
+  - one realpath per call;
+  - the AI tab's git environment.
+- **`tests/unit/b-terminal-audit.test.ts`:** `rule`, `ruleFolder`, `tabBy`, `rule_added`, `rule_removed`; no output
+  anywhere.
+
+PR 2 unit tests:
+
 - **`tests/unit/b-terminal-shared.test.ts` (new):**
-  - offered in shared, project and side chats from a v3 window, and not from a v2 window in a shared chat;
-  - nothing goes out before the notice; Continue is kept once per person across chats and projects; Settings reset;
-  - another member's turn uses only their own window and rules;
-  - a guest's own turn has no tools;
-  - the read record (`via: 'terminal'`);
-  - confidential, Slack, scheduled and sub-agent stay off.
+  - offered in shared, project and side chats from a v3 window; not from v2; off for Slack, a guest's turn,
+    confidential, scheduled, a restart resume and a sub-agent;
+  - nothing goes out before the notice; the notice once per person across chats; Settings reset;
+  - a regenerate by B runs as B;
+  - the "Running on <name>'s computer" step in the others' view;
+  - B's turn and session hold none of A's output;
+  - no output in step `detail`;
+  - the read record `via: 'terminal'` on A's answer and on A's later resumed answer: a person added later does not see
+    them.
 - **`tests/unit/b-shared-connector-warning.test.ts`:** the terminal notice next to the browser's.
-- **`tests/unit/b-terminal-route.test.ts` (new):**
-  - a phone turn picks the person's most recent v3 desktop window, never another person's;
-  - with no window: no tools, and the prompt says nothing;
-  - a timeout leads to the server fallback wording;
-  - the prompt line for the computer.
-- **`tests/unit/b-ai-allowances-terminal.test.ts` (new):** the Settings list and Remove (server copy, revoked id sent
-  with the next call), and the notice row.
-- **Engine parity:** the Codex and API-engine tool lists hold `terminal_*` (the existing engine tool-list test file).
-- **`tests/unit/e-browser-tools.test.ts` and `tests/unit/windows-cadence.test.ts`:** the bridge version goes up to 3.
-  The constant names are unchanged.
+- **`tests/unit/e-terminal-files.test.ts` (new):**
+  - `in`: always asked, never overwrites, refuses dot-paths, `node_modules`, `.git`, symlinks and over-cap files;
+  - `out`: inside the folder only.
+- **Engine parity:** the tool lists of the Codex and API engines.
+- **Bridge version:** `tests/unit/e-browser-tools.test.ts` and `tests/unit/windows-cadence.test.ts` follow
+  `TERMINAL_BRIDGE_VERSION` 3.
 
 Desktop e2e, `desktop/e2e/terminal-ai.spec.ts` (with `fake-team-server.ts`):
 
-- the Always button shows the exact rule; the next matching run has no bar and its tab is tagged;
+- the Always button and its plain line, and the Details toggle with the pattern;
+- the next matching run has no bar and its tab is tagged;
 - a non-matching compound line asks;
-- remove the rule from the pane, then the line asks again;
-- a revoked id from the fake server drops the rule;
-- the shared-chat label on the bar;
-- the "another person" refusal.
+- removing the rule in the pane, or through the bridge, makes the line ask again;
+- the 1 s click guard;
+- a change of the signed-in person closes the tabs;
+- files `in` asks, and `wx` keeps the old file.
 
-Checks: `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, `go test` (helper
-unchanged), the full `tests/unit` and `tests/security`, and the web e2e for Settings and Audit.
+Checks: `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, the full
+`tests/unit` and `tests/security`, and the web e2e for Settings and Audit. A fresh Opus security review of each PR
+before the batch.
 
-### (i) Version impact
+## Steps
 
-Minor: a new visible choice (Always allow), shared chats gain the terminal, and a new bridge field and version.
-
-- An old app (terminal v2) works with a new server: private chats as in 0.32.0, without Always, and no terminal in
-  shared chats.
-- A new app works with an old server: its rules still match, and the extra result fields are ignored.
-- No migration, unless the server's copy needs its own table (then check the highest number on `dev`).
-
-## Steps (one plan, three PRs into one batch)
-
-1. **PR 1 (desktop and shared): rules.** `shared/src/terminal-rules.ts`, the v3 store, the bar's Always, the pane's
-   Allowed commands, `revoked` and `alwaysOk`, the rule copy and `computer` in results and bridge info, and
-   `TERMINAL_BRIDGE_VERSION` 3. Server: pass `alwaysOk` and `revoked`, keep the copy, add the audit fields, and the web
-   Settings rows and Audit field. Decision file `docs/decisions/20261201-terminal-always-allow.md`.
-2. **PR 2 (server): shared chats.** `terminalOff` allows shared, project and side chats for v3. Add
-   `confirmSharedTerminal` (notice `terminal`), the read record `via: 'terminal'`, no output in steps, the bar's
-   shared label (a call field `chatName` and `shared`), the prompt sections, and the
-   user-check refusal in the app. Decision file `docs/decisions/20261201-terminal-shared-chats.md`.
-3. **PR 3 (server and desktop): heavy jobs.** The computer line in the prompt, phone and web routing to the online
-   desktop, the fallback wording, and `terminal_files` if the owner says yes (open question 7). Decision file
-   `docs/decisions/20261201-terminal-heavy-jobs.md`.
-4. Each PR adds a `changes/<topic>.md`, updates `docs/ASKS.md` and updates the docs line on surfaces in
-   `docs/CONNECTIONS.md` ("Where the surfaces are": the terminal is desktop-only, and since PR 3 phone and web reach
-   the person's online desktop). The approved heads go in one batch PR to `dev`, as the batch rule says.
+1. **PR 1:** (a)–(f). New decision file `docs/decisions/20261201-terminal-always-allow.md`, `changes/terminal-always.md`
+   and `docs/ASKS.md`.
+2. **PR 2:** (g)–(j). Bump `TERMINAL_BRIDGE_VERSION` to 3. New decision file
+   `docs/decisions/20261201-terminal-shared-heavy-jobs.md`, `changes/terminal-shared.md`, and `docs/ASKS.md` (the
+   notice; `desktop.terminal.files`). Add one line to `docs/CONNECTIONS.md` "Where the surfaces are": the terminal is
+   desktop only and works in shared chats.
+3. Both PRs go in one batch to `dev`, as the batch rule says.
 
 ## Files this touches (for coordination with pras)
 
-Desktop (E):
+PR 1, desktop and audit:
 
-- `desktop/src/main/terminal.ts`: the v3 store, matching in `aiRun`, the Always answer, `revoked` and `alwaysOk`,
-  the user check, and the rule copy and computer in results
-- `desktop/src/common/terminal.ts`: `TermState.ask` gains the offered rules and the shared label; the rules view
-- `desktop/src/common/terminal-guard.ts`: no rule change; only an export, if the matcher needs one
-- `desktop/src/ui/terminal.ts`, `desktop/src/ui/ui.css`: the Always button, the rule line, the tab tag, and the
-  Allowed commands panel
-- `desktop/src/preload/ui.ts`: `term.answer(id, yes, always?)`, `term.rules()`, `term.removeRule(id)`
-- `desktop/src/main/main.ts`: the `fromTerm` handlers, `paneVersion`, and `computer` in the bridge info
+- `desktop/src/common/terminal-rules.ts` (new)
+- `desktop/src/main/terminal.ts`: the v3 store, matching, the Always answer, keys by person, the person check, the
+  done cache, one realpath, the git environment, the removal queue
+- `desktop/src/common/terminal.ts`: types and `TermState.ask` (the offered rules, the plain line)
+- `desktop/src/common/terminal-guard.ts`: no change, unless an export is needed
+- `desktop/src/ui/terminal.ts`, `desktop/src/ui/ui.css`: the button, the plain line, Details, the click guard, the tab
+  tag, Allowed commands
+- `desktop/src/preload/ui.ts`: `term.answer(id, yes, rulesShown?)`, `term.rules()`, `term.removeRule(id)`
+- `desktop/src/main/main.ts`: `fromTerm` handlers, and the bridge's `terminal.rules` and `terminal.removeRule`
+- `desktop/src/main/app-window.ts`: `checkBrowserOwner` also closes the terminal tabs
 - `desktop/src/common/i18n.ts`
 - `desktop/e2e/terminal-ai.spec.ts`, `desktop/e2e/fake-team-server.ts`
-
-Shared:
-
-- `shared/src/terminal-rules.ts` (new), `shared/src/index.ts`
-- `shared/src/terminal-tools.ts`: the descriptions mention Always and shared chats
-- `shared/src/api/browser.ts`: the call's `revoked`, `alwaysOk`, `shared` and `chatName`; the result's
-  `terminal.rule`, `added`, `rules` and `computer`
-- `shared/src/desktop-bridge.ts`: `TERMINAL_BRIDGE_VERSION = 3`, the `computer` type
-- `shared/src/api/ai-allowances.ts`: the terminal rule rows and Remove
-
-Server (B):
-
-- `server/src/chat/terminal-tools.ts`: `terminalOff`, the shared gate, audit fields, call extras, the copy, routing
-- `server/src/chat/turn.ts`: `confirmSharedTerminal`, choosing the terminal window for phone and web turns
-- `server/src/chat/browser-notice.ts`: `OwnService` gains `'terminal'`
-- `server/src/integrations/connections/tool-allow.ts`: only if the copy's rows are kept through it
-- `server/src/chat/tools.ts`: the terminal `add()` in shared chats
-- `server/src/rooms/ai-tools.ts`: `SHARED_TOOLS` gains `terminal_*`
-- `server/src/chat/prompt.ts`: the shared section, the computer line, the heavy-job preference
-- `server/src/chat/i18n.ts`: the notice, the step words, the waiting line
-- `server/src/routes/rooms.ts` (AI_ALLOWANCES): list and remove the terminal rows
-- `server/src/realtime/hub.ts`: only if `computer` has to be kept from the hello
-
-Web:
-
-- `web/src/components/settings/AiAllowances.tsx`
+- `shared/src/api/browser.ts`: the call's `alwaysOff`; the result's `terminal.rule`, `added`, `removed`, `tabBy`
+- `shared/src/desktop-bridge.ts`: the bridge's rule list and remove types
+- `server/src/chat/terminal-tools.ts`: pass `alwaysOff`; the audit fields and rows
+- `web/src/components/settings/AiAllowances.tsx`: "Terminal on this computer", through the bridge
 - `web/src/pages/admin/Audit.tsx`
 - `web/src/i18n/{en,ko,es,id,ja,zh}.ts`
-- `web/src/lib/browserRelay.ts`: check that the new call fields pass through unchanged (expected: no change)
 
-Docs and tests:
+PR 2, server and desktop:
 
-- `docs/decisions/` (three new files), `docs/ASKS.md`, `docs/CONNECTIONS.md`, `changes/*.md`
-- the tests listed in (h)
+- `server/src/chat/terminal-tools.ts`: `terminalOff` (shared allowed, restart resume refused), the shared gate, the
+  `sv` status
+- `server/src/chat/turn.ts`: `confirmSharedTerminal`, `via: 'terminal'` in the read record, no output in `detail`
+- `server/src/chat/browser-notice.ts`: `OwnService` gains `'terminal'`
+- `server/src/chat/tools.ts`, `server/src/rooms/ai-tools.ts` (`SHARED_TOOLS`)
+- `server/src/chat/prompt.ts`: the shared section, the heavy-job line
+- `server/src/chat/i18n.ts`: the notice and the "Running on <name>'s computer" step
+- `server/src/chat/terminal-files.ts` (new; tickets as in `chat/browser-upload.ts`)
+- `shared/src/terminal-tools.ts`: descriptions, and `terminal_files` input
+- `shared/src/api/browser.ts`: the `terminal_files` name and outcome
+- `shared/src/desktop-bridge.ts`: `TERMINAL_BRIDGE_VERSION = 3`
+- `desktop/src/main/terminal.ts`: `terminal_files` in and out, the bar's file question
+- `desktop/src/common/upload-files.ts`: reuse only
+- `desktop/src/main/work-files.ts`: reuse the add path; touched only if a small export is needed
+- `desktop/src/ui/terminal.ts`, `desktop/src/common/i18n.ts`
+- `web/src/i18n/*.ts`
+- `web/src/lib/browserRelay.ts`: check that the new fields pass through (expected: no change)
+- the docs and tests above
+
+Coordinate the order with pras: PR 1 first. Nobody else should edit `desktop/src/main/terminal.ts` while it is open.
 
 ## Risks
 
-- **Security.** A rule is code execution with no click, in any chat, after anyone's words (Rule A, accepted on
-  purpose). Two things keep it in check:
-  - Only the pane's own bar creates rules. Calls and the page can only narrow.
-  - The rule's narrowness, the compound split and the hard-ask list (fixed lists, tested).
-  - A fresh Opus security review of PR 1 and PR 2 is needed before the batch.
-- **Text matching is not a sandbox.** The Claude Code docs say the same. What a `package.json` script, a Makefile
-  target or an alias does is the person's own. The Settings help says so in one sentence.
-- **Shared chats show output to others.** The notice covers it, and the read record keeps it from people who join
-  later.
-- **Phone routing** can run on a computer nobody is at, for rule-matched lines (open question 4).
-- **Old apps and stores.** A v2 app is never offered the terminal in a shared chat. Store builds still have no terminal.
-- **pras's area.** All desktop and terminal files above. Coordinate the order (PR 1 first) so that two branches do not
-  edit `terminal.ts` at the same time.
+- **A rule runs code with no click, in any chat, after anyone's words.** This is Rule A, on purpose. The rule's shape,
+  the tokenizer refusals, the no-Always list and calls that can only narrow keep it in check.
+- **Text matching is not a sandbox.** The Claude Code docs say the same. What a project's scripts do is the project's
+  own.
+- **Shared chats.** Current members see the output the AI quotes. Section (h) states exactly what they see.
+- **Old apps.**
+  - A v2 app: private chats as in 0.32.0, without Always, and no terminal in shared chats.
+  - A new app with an old server: its rules still match, and the extra result fields are ignored.
+  - Store builds still have no terminal.
+- **No migration.**
 
-## Open questions for the owner (one recommendation each)
+## Owner questions
 
-1. **Per computer or across computers?** Recommend per computer, per folder, as asked. A rule made on the MacBook
-   does not run on the office Mac.
-2. **The shared-chat notice:** once per person, as for mail (recommended), or "fresh" like Drive and Slack (again in
-   each answer while a guest is here or someone else wrote)?
-3. **Rule A in shared chats:** a rule-matched run goes with no click even when a teammate's or a guest's message asked
-   for it. Recommend yes. That is what "Always allow means done" says. The alternative is to also require the
-   `room_change` Always, as the in-app browser's actions do.
-4. **Phone and web:** run rule-matched lines on the person's online desktop, while other lines wait on that computer's
-   bar and fall back to the server after 3 minutes. Recommend yes.
-5. **Scheduled runs:** recommend keeping them off now, and later allowing only rule-matched runs on an online desktop.
-6. **The person's own deny and ask rules** (Claude Code has them): recommend later. The fixed hard-ask list covers
-   this work.
-7. **Files in and out for heavy jobs** (`terminal_files`, PR 3): recommend yes, as a separate PR.
-8. **Claude Code's read-only set** (`ls`, `cat`, `git status`, … inside the folder, with no click and no rule): Claude
-   Code is the floor, so recommend yes, folder-bound. It may go in PR 1 or wait for a later PR.
-9. **Unchanged from 11-30:** should the person see their own terminal audit rows?
+Only one needs the owner. Everything else is the normal thing, decided above.
+
+1. **Guests and a rule.** In a shared chat where a guest is present, a run that matches the sender's rule goes with no
+   click even when the guest's message led to it. That is Rule A, and the person's own connections and Aside work
+   that way with guests today. Recommendation: yes, keep it the same. The alternative: in chats with a guest, a rule
+   needs a click.
 
 ## Result
 
