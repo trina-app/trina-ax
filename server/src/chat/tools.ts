@@ -2486,11 +2486,15 @@ async function captureFromTab(exec: TurnExec, args: Record<string, unknown>, cal
   const tabId = typeof args.tabId === 'string' || typeof args.tabId === 'number' ? args.tabId : undefined
   const ref = typeof args.ref === 'string' && args.ref ? args.ref : undefined
   const near = typeof args.near === 'string' ? args.near.slice(0, 200) : undefined
+  // the tab's origin before and after the read must be one: a page that moves on to another site meanwhile never lends
+  // that site's name to its key
+  const before = await tabOrigin(call, tabId)
   const read = await call('read_page', { ...(tabId !== undefined ? { tabId } : {}), ...(ref ? { ref_id: ref } : {}), ...KEY_CHECK_READ })
   if (!read.ok) return { ...text(read.stopped ? CHROME_STOPPED : 'Nothing was captured: the page could not be read. Read it again with read_page, then call capture_key.', true), summary: `${CAPTURE_KEY_TOOL} -> page not read` }
   const raw = read.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')
   // the tab's origin as the browser reports it (never words on the page); unknown: the key goes only through the card
-  const origin = await tabOrigin(call, tabId)
+  const after = await tabOrigin(call, tabId)
+  const origin = before && after === before ? before : null
   return keepCaptured(exec, raw, origin, near, ranIn)
 }
 

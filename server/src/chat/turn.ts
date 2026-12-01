@@ -988,7 +988,9 @@ export class TurnExec {
     // Stop authorizing tools/model requests immediately, even if process termination takes longer.
     this.activeCore?.turns.invalidate(this.id, reason)
     try { revokeProxyTokens(this.rt.db, this.id) } catch {}
-    for (const [id] of this.requests) this.closeRequest(id, null, 'turn_ended')
+    // a card that can wait after the answer stays open (its open_questions row: a restart or update keeps it), unless
+    // the person pressed Stop
+    for (const [id, r] of this.requests) { if (r.later && reason !== 'stopped') this.keepLater(id); else this.closeRequest(id, null, 'turn_ended') }
     // answers held for a slot never reach their tool (a card the person answered before the stop)
     this.dropHeldAnswers()
     try { this.handle?.kill() } catch { this.quarantine() }
@@ -6468,7 +6470,13 @@ export class TurnExec {
     if (later) o = { ...o, later }
     const held = this.exclusiveCard
     if (held) {
-      return held.then(() => this.waitForPerson('expiresAt' in request && request.expiresAt ? { ...request, expiresAt: new Date(Date.now() + o.timeoutMs).toISOString() } as TurnRequest : request, o))
+      // the wait counts from when the call asked, not from when the card ahead closed: a queue of cards never outlasts
+      // the engine's limit for one tool call (one minute at least once it shows)
+      const queuedAt = Date.now()
+      return held.then(() => {
+        const left = Math.max(60_000, o.timeoutMs - (Date.now() - queuedAt))
+        return this.waitForPerson('expiresAt' in request && request.expiresAt ? { ...request, expiresAt: new Date(Date.now() + left).toISOString() } as TurnRequest : request, { ...o, timeoutMs: left })
+      })
     }
     const shown = this.showCard(request, o)
     // how it closed, for the end's line (cardEndWords); before the caller reads it (askPerson takes the reason away)

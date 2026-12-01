@@ -553,7 +553,7 @@ function scopeNote(db: Database, userId: string, save: SaveFolder | null, source
 const RUN_SEND_KINDS = ['post_to_room', 'post_files', 'share_files', 'share_folder'] as const
 
 export function madeWithoutCard(ctx: AppContext, turnId: string | null | undefined, userId: string, person: TurnPerson, task: { prompt: string; title: string }, o: { sends: boolean; urls: readonly string[]; longQuery: number; sharedChat: ChatRow | null }): boolean {
-  if (!turnId || person.unattended || !person.allSitesHere?.()) return false
+  if (!turnId || person.unattended || !person.allSitesHere?.() || person.othersWords?.()) return false
   if (o.sends || o.longQuery || RUN_SEND_KINDS.some((k) => person.alwaysOn?.(k))) return false
   const m = ctx.db.query('SELECT m.auto_sent, t.chat_id FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE t.id = ?').get(turnId) as { auto_sent: number | null; chat_id: string } | null
   if (!m || m.auto_sent) return false
