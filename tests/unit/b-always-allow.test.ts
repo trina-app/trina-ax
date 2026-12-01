@@ -57,22 +57,22 @@ const clear = () => h.ctx.db.query('DELETE FROM card_always_allow').run()
 describe('where it applies', () => {
   test('the person\'s own app: offered; a scheduled run, a Slack question, a restricted turn: never', () => {
     clear()
-    for (const k of ['web', 'desktop', 'mobile']) expect(alwaysHere(place({ clientKind: k }), 'remember'), k).toBe('offer')
-    for (const k of ['slack', null]) expect(alwaysHere(place({ clientKind: k }), 'remember'), String(k)).toBeNull()
+    for (const k of ['web', 'desktop', 'mobile']) expect(alwaysHere(place({ clientKind: k }), 'project_members'), k).toBe('offer')
+    for (const k of ['slack', null]) expect(alwaysHere(place({ clientKind: k }), 'project_members'), String(k)).toBeNull()
     // a scheduled run: nobody to answer, so never offered (owner 2026-11-14: a choice already made holds there)
-    expect(alwaysHere(place({ clientKind: 'schedule' }), 'remember')).toBeNull()
-    expect(alwaysHere(place({ restricted: true }), 'remember')).toBeNull()
-    expect(alwaysHere(null, 'remember')).toBeNull()
+    expect(alwaysHere(place({ clientKind: 'schedule' }), 'project_members')).toBeNull()
+    expect(alwaysHere(place({ restricted: true }), 'project_members')).toBeNull()
+    expect(alwaysHere(null, 'project_members')).toBeNull()
     // on for alice: also in her own scheduled run (owner 2026-11-14), only hers: carol's run asks as before, and a
     // restricted or confidential turn still never; another kind is not covered
-    keepAlways(h.ctx.db, 'alice', 'remember', null)
-    expect(alwaysHere(place(), 'remember')).toBe('on')
-    expect(alwaysHere(place({ clientKind: 'schedule' }), 'remember')).toBe('on')
-    expect(alwaysHere(place({ clientKind: 'schedule', userId: 'carol' }), 'remember')).toBeNull()
+    keepAlways(h.ctx.db, 'alice', 'project_members', null)
+    expect(alwaysHere(place(), 'project_members')).toBe('on')
+    expect(alwaysHere(place({ clientKind: 'schedule' }), 'project_members')).toBe('on')
+    expect(alwaysHere(place({ clientKind: 'schedule', userId: 'carol' }), 'project_members')).toBeNull()
     expect(alwaysHere(place({ clientKind: 'schedule' }), 'video')).toBeNull()
-    expect(alwaysHere(place({ clientKind: 'schedule', restricted: true }), 'remember')).toBeNull()
+    expect(alwaysHere(place({ clientKind: 'schedule', restricted: true }), 'project_members')).toBeNull()
     // and in a ✦ side chat or after a room read, in her own app, a grant is only hers: carol is offered it
-    expect(alwaysHere(place({ userId: 'carol' }), 'remember')).toBe('offer')
+    expect(alwaysHere(place({ userId: 'carol' }), 'project_members')).toBe('offer')
   })
 
   test('the team\'s switch off: no "Always allow" and the rows are ignored, kept; on again, they count', () => {
@@ -130,9 +130,9 @@ describe('the card', () => {
 
   test('the card\'s own answers stay as they were: yes, no and no answer pass through; four answers are not buttons', async () => {
     clear()
-    expect(await withAlways(place(), 'remember', YES_NO, 'yes', async () => 'yes')).toBe('yes')
-    expect(await withAlways(place(), 'remember', YES_NO, 'yes', async () => null)).toBeNull()
-    expect(alwaysOn(h.ctx.db, 'alice', 'remember')).toBe(false)
+    expect(await withAlways(place(), 'project_members', YES_NO, 'yes', async () => 'yes')).toBe('yes')
+    expect(await withAlways(place(), 'project_members', YES_NO, 'yes', async () => null)).toBeNull()
+    expect(alwaysOn(h.ctx.db, 'alice', 'project_members')).toBe(false)
     const three = [{ label: 'Send', value: 'send' }, { label: 'Send with files', value: 'send_files' }, { label: 'No', value: 'no' }]
     let extra: { buttons?: true } = {}
     await withAlways(place(), 'post_to_room', three, 'send', async (_o, e) => { extra = e; return 'no' })
@@ -143,17 +143,17 @@ describe('the card', () => {
 describe('Settings › 트리나에게 허용한 것', () => {
   test('listed among the allowances; deleted by its own person only; a made-up kind or another person\'s: 404', async () => {
     clear()
-    keepAlways(h.ctx.db, 'alice', 'remember', null)
+    keepAlways(h.ctx.db, 'alice', 'project_members', null)
     keepAlways(h.ctx.db, 'alice', 'skill_save', null)
     const items = (await h.api('alice').call(API.listAiAllowances)).items
-    expect(items.filter((i) => i.kind === 'card').map((i) => i.id).sort()).toEqual(['card:remember', 'card:skill_save'])
+    expect(items.filter((i) => i.kind === 'card').map((i) => i.id).sort()).toEqual(['card:project_members', 'card:skill_save'])
     expect((await h.api('bob').call(API.listAiAllowances)).items.filter((i) => i.kind === 'card')).toEqual([])
-    expect((await h.req('bob', '/api/ai-allowances/card:remember', { method: 'DELETE', headers: { 'x-mycel-csrf': '1' } })).status).toBe(404)
+    expect((await h.req('bob', '/api/ai-allowances/card:project_members', { method: 'DELETE', headers: { 'x-mycel-csrf': '1' } })).status).toBe(404)
     expect((await h.req('alice', '/api/ai-allowances/card:not_a_kind', { method: 'DELETE', headers: { 'x-mycel-csrf': '1' } })).status).toBe(404)
-    await h.api('alice').call(API.deleteAiAllowance, { params: { id: 'card:remember' } })
-    expect(alwaysOn(h.ctx.db, 'alice', 'remember')).toBe(false)
+    await h.api('alice').call(API.deleteAiAllowance, { params: { id: 'card:project_members' } })
+    expect(alwaysOn(h.ctx.db, 'alice', 'project_members')).toBe(false)
     expect(alwaysOn(h.ctx.db, 'alice', 'skill_save')).toBe(true)
-    expect(dropAlways(h.ctx.db, 'alice', 'card:remember')).toBe(false)
+    expect(dropAlways(h.ctx.db, 'alice', 'card:project_members')).toBe(false)
   })
 
   test('every kind has its plain words in every language of the app', async () => {

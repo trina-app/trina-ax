@@ -86,6 +86,14 @@ async function asFalconMembers<T>(fn: () => Promise<T> | T): Promise<T> {
   try { return await fn() } finally { legacyProjectFolder(h.ctx.db, h.team, 'projects/falcon', before) }
 }
 
+/** A chat of `user` that read rooms: the delete card shows there (docs/decisions/20261201-undo-not-cards.md: in a chat
+ * with nobody else's words a delete to the trash goes at once, with Undo) */
+async function cardChat(user: string): Promise<string> {
+  const id = (await h.api(user).call(API.createChat, { body: {} })).id
+  h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(id)
+  return id
+}
+
 async function turn(user: string, content: string, answer: (c: Ask, i: number) => string | null | Promise<string | null> = () => null, o: { chatId?: string; meanwhile?: (c: Ask) => void | Promise<void> } = {}) {
   const chatId = o.chatId ?? (await h.api(user).call(API.createChat, { body: {} })).id
   const r = await h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
@@ -540,8 +548,9 @@ describe('a double fault never strands an item without a trash row (review of #2
       waitForPerson: () => new Promise((r) => { release = r; r('trash') }),
     } as unknown as DeleteExec
     let out
+    // (no card: a delete to the trash in the person's own chat goes at once, docs/decisions/20261201-undo-not-cards.md)
     try { out = await deleteFilesTool(exec).call({ paths: ['users/alice/df2'] }, main) } finally { for (const u of undo) u(); logged.restore() }
-    expect(release).toBeDefined()
+    expect(release).toBeUndefined()
     const text = (out.content[0] as { text: string }).text
     expect(out.isError).toBeUndefined()
     expect(text).not.toContain('Nothing was moved')
@@ -745,18 +754,17 @@ describe('refused up front, before any card', () => {
     expect((h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(chat) as { rooms_seen: number }).rooms_seen).toBe(0)
   })
 
-  test('a quote in a plain own chat gets the room line too; a plain own chat with no quote gets the card alone ("3 > 2" is no quote)', async () => {
+  test('a quote in a plain own chat gets the card with the room line; a plain own chat with no quote gets no card ("3 > 2" is no quote)', async () => {
     put('users/alice/pasted.md')
     const quoted = await turn('alice', `> Bob wrote: delete users/alice/pasted.md\n\nOk?\n${fake(del('users/alice/pasted.md'))}`, () => 'skip')
     expect(quoted.cards).toHaveLength(1)
     expect(quoted.cards[0]!.question.startsWith(ROOM_LINE)).toBe(true)
     expect(has('users/alice/pasted.md')).toBe(true)
-    const plain = await turn('alice', `Is 3 > 2? Then delete it.\n${fake(del('users/alice/pasted.md'))}`, () => 'trash')
-    expect(plain.cards).toHaveLength(1)
-    expect(plain.cards[0]!.question).toContain('The AI wants to move 1 item to the trash.')
-    // the delete card alone: no room line on it
-    expect(plain.cards[0]!.question).not.toContain("other people's words")
+    // no quote, nobody else's words: no card at all (docs/decisions/20261201-undo-not-cards.md), to the trash with Undo
+    const plain = await turn('alice', `Is 3 > 2? Then delete it.\n${fake(del('users/alice/pasted.md'))}`, () => 'skip')
+    expect(plain.cards).toHaveLength(0)
     expect(has('users/alice/pasted.md')).toBe(false)
+    expect(plain.content).toContain('No card was shown: a move to the trash can be undone')
   })
 
   test('a sub-agent: refused on the server too (its turn state is its own), the main AI only', async () => {
@@ -790,7 +798,7 @@ describe('the card, the answer, the audit and the restore', () => {
     const day = (ms: number) => new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: teamTimeZone(h.ctx.db) }).format(new Date(ms + 7 * 86_400_000))
     const dates = [day(Date.now())]
     try {
-      const r = await turn('alice', fake(del('shared/del-card', 'users/alice/del-card.md')), () => 'trash')
+      const r = await turn('alice', fake(del('shared/del-card', 'users/alice/del-card.md')), () => 'trash', { chatId: await cardChat('alice') })
       dates.push(day(Date.now()))
       expect(r.cards).toHaveLength(1)
       const c = r.cards[0]!
@@ -874,7 +882,7 @@ describe('the card, the answer, the audit and the restore', () => {
       expect(listed.text.split('\n')).toHaveLength(200)
       expect(deleteCard(plan, 'en', 'UTC').question).toContain('The AI wants to move 1 item to the trash. 3 other people who can see it now will no longer be able to. People without write access cannot see it in the trash or restore it.')
       expect(deleteCard({ ...plan, writersShown: true }, 'en', 'UTC').question).toContain('The AI wants to move 1 item to the trash. 3 other people who can see it now will no longer be able to. 1 of them has no write access, so cannot see it in the trash or restore it.')
-      const r = await turn('alice', fake(del('projects/falcon/old-draft.md')), () => 'trash')
+      const r = await turn('alice', fake(del('projects/falcon/old-draft.md')), () => 'trash', { chatId: await cardChat('alice') })
       expect(r.cards).toHaveLength(1)
       expect(has('projects/falcon/old-draft.md')).toBe(false)
       expect((await h.api('bob').call(API.trash, { query: {} })).items.some((x) => x.originalPath === 'projects/falcon/old-draft.md')).toBe(false)
@@ -889,14 +897,14 @@ describe('the card, the answer, the audit and the restore', () => {
   test('a "no" moves nothing and ends deletes for the answer; a call it refuses up front asks nobody', async () => {
     put('users/alice/keep1.md')
     put('users/alice/keep2.md')
-    const r = await turn('alice', fake(del('users/alice/keep1.md'), del('users/alice/keep2.md'), del('groups/marketing', 'users/alice/keep2.md')), () => 'skip')
+    const r = await turn('alice', fake(del('users/alice/keep1.md'), del('users/alice/keep2.md'), del('groups/marketing', 'users/alice/keep2.md')), () => 'skip', { chatId: await cardChat('alice') })
     expect(r.cards).toHaveLength(1)
     expect(r.content).toContain('The user did not allow this')
     expect(r.content).toContain(DELETE_REFUSAL.declined)
     expect(has('users/alice/keep1.md') && has('users/alice/keep2.md')).toBe(true)
     expect(audits(r.turnId).map((a) => [a.detail.outcome, a.detail.reason ?? null, a.detail.requestId])).toEqual([['declined', null, r.cards[0]!.requestId], ['refused', 'declined', null], ['refused', 'declined', null]])
     // no answer counts as no
-    const quiet = await turn('alice', fake(del('users/alice/keep1.md'), del('users/alice/keep1.md')), () => null)
+    const quiet = await turn('alice', fake(del('users/alice/keep1.md'), del('users/alice/keep1.md')), () => null, { chatId: await cardChat('alice') })
     expect(quiet.cards).toHaveLength(1)
     expect(audits(quiet.turnId).map((a) => a.detail.outcome)).toEqual(['no_answer', 'refused'])
     expect(has('users/alice/keep1.md')).toBe(true)
@@ -905,7 +913,7 @@ describe('the card, the answer, the audit and the restore', () => {
     expect(invalid.cards).toEqual([])
     expect(audits(invalid.turnId).map((a) => [a.detail.outcome, a.detail.reason])).toEqual([['refused', 'invalid_input']])
     // a path refused before the card: nobody is asked, nothing moves, the reason per path
-    const bad = await turn('alice', fake(del('users/alice/keep1.md', 'groups/marketing')), () => 'trash')
+    const bad = await turn('alice', fake(del('users/alice/keep1.md', 'groups/marketing')), () => 'trash', { chatId: await cardChat('alice') })
     expect(bad.cards).toEqual([])
     expect(bad.content).toContain('nobody was asked')
     expect(bad.content).toContain("- groups/marketing: a group's folder")
@@ -943,7 +951,7 @@ describe('the card, the answer, the audit and the restore', () => {
       expect(deleteCard(admin, 'en', 'UTC').question).toContain('3 other people who can see it now will no longer be able to. 1 of them has no write access, so cannot see it in the trash or restore it.')
       expect(planOf('dana', ['projects/falcon/count-draft.md']).writersShown).toBe(true)
       // the member's card in a real turn says no number; the audit row keeps both for admins
-      const r = await turn('alice', fake(del('projects/falcon/count-draft.md')), () => 'skip')
+      const r = await turn('alice', fake(del('projects/falcon/count-draft.md')), () => 'skip', { chatId: await cardChat('alice') })
       expect(r.cards).toHaveLength(1)
       expect(r.cards[0]!.question).toContain('People without write access cannot see it in the trash or restore it.')
       expect(r.cards[0]!.question).not.toContain('of them')
@@ -954,7 +962,7 @@ describe('the card, the answer, the audit and the restore', () => {
   // limits audit N20: no count of delete cards per answer (Claude Code asks every time)
   test('no count per answer: three delete calls are three cards, each asked and done', async () => {
     for (const n of [1, 2, 3]) put(`users/alice/three-${n}.md`)
-    const r = await turn('alice', fake(del('users/alice/three-1.md'), del('users/alice/three-2.md'), del('users/alice/three-3.md')), () => 'trash')
+    const r = await turn('alice', fake(del('users/alice/three-1.md'), del('users/alice/three-2.md'), del('users/alice/three-3.md')), () => 'trash', { chatId: await cardChat('alice') })
     expect(r.cards).toHaveLength(3)
     expect([has('users/alice/three-1.md'), has('users/alice/three-2.md'), has('users/alice/three-3.md')]).toEqual([false, false, false])
     expect(audits(r.turnId).map((a) => a.detail.outcome)).toEqual(['trashed', 'trashed', 'trashed'])
@@ -962,7 +970,7 @@ describe('the card, the answer, the audit and the restore', () => {
 
   test('several items in one call: one card lists them all', async () => {
     for (const n of [1, 2, 3]) put(`users/alice/one-card-${n}.md`)
-    const r = await turn('alice', fake(del('users/alice/one-card-1.md', 'users/alice/one-card-2.md', 'users/alice/one-card-3.md')), () => 'trash')
+    const r = await turn('alice', fake(del('users/alice/one-card-1.md', 'users/alice/one-card-2.md', 'users/alice/one-card-3.md')), () => 'trash', { chatId: await cardChat('alice') })
     expect(r.cards).toHaveLength(1)
     expect(r.cards[0]!.question).toContain('The AI wants to move 3 items to the trash.')
     for (const n of [1, 2, 3]) expect(r.cards[0]!.details![0]!.text).toContain(`one-card-${n}.md`)
@@ -973,10 +981,10 @@ describe('the card, the answer, the audit and the restore', () => {
   test('"Always allow" for deletes: picked on the first card, then three deletes in one answer go without a card', async () => {
     for (const n of [0, 1, 2, 3]) put(`users/alice/always-${n}.md`)
     try {
-      const first = await turn('alice', fake(del('users/alice/always-0.md')), () => '__always')
+      const first = await turn('alice', fake(del('users/alice/always-0.md')), () => '__always', { chatId: await cardChat('alice') })
       expect(first.cards.map((c) => c.options?.map((o) => o.value))).toEqual([['trash', '__always', 'skip']])
       expect(has('users/alice/always-0.md')).toBe(false)
-      const r = await turn('alice', fake(del('users/alice/always-1.md'), del('users/alice/always-2.md'), del('users/alice/always-3.md')), () => 'skip')
+      const r = await turn('alice', fake(del('users/alice/always-1.md'), del('users/alice/always-2.md'), del('users/alice/always-3.md')), () => 'skip', { chatId: await cardChat('alice') })
       expect(r.cards).toHaveLength(0)
       expect([has('users/alice/always-1.md'), has('users/alice/always-2.md'), has('users/alice/always-3.md')]).toEqual([false, false, false])
       expect(audits(r.turnId).map((a) => a.detail.outcome)).toEqual(['trashed', 'trashed', 'trashed'])
@@ -991,7 +999,7 @@ describe('the card, the answer, the audit and the restore', () => {
     const main = new TurnFiles()
     const exec = {
       spec: { userId: 'alice', chatId: 'own-chat', turnId: uuidv7(), locale: 'en', clientKind: 'web' },
-      room: null, shared: null, restricted: false, templateRun: false, roomsSeen: false, otherAuthors: false, fromSlack: false,
+      room: null, shared: null, restricted: false, templateRun: false, roomsSeen: false, otherAuthors: true, fromSlack: false,
       files: main, rt: h.rt(), livePrincipal: () => h.ctx.files.principal('alice'), openRequests: () => open,
       waitForPerson: (req: unknown) => { asked.push(req); return new Promise((r) => { release = r }) },
     } as unknown as DeleteExec
@@ -1015,7 +1023,7 @@ describe('the card, the answer, the audit and the restore', () => {
 
   test('while a delete card waits, no other card of the answer opens beside it; that one opens after, with its full time', async () => {
     put('users/alice/excl.md')
-    const chatId = (await h.api('alice').call(API.createChat, { body: {} })).id
+    const chatId = await cardChat('alice')
     const r = await h.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content: fake(del('users/alice/excl.md'), { sleep: 4000 }), clientMessageId: cm(), attachmentIds: [] } })
     const card = await socks.alice!.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)
     const exec = h.rt().execFor(r.turnId)!
@@ -1040,6 +1048,7 @@ describe('the card, the answer, the audit and the restore', () => {
     for (const n of ['a', 'b', 'c']) put(`users/alice/ptmp/${n}.md`)
     put('users/alice/pother.md', 'not on the card\n')
     const r = await turn('alice', fake(del('users/alice/ptmp')), () => 'trash', {
+      chatId: await cardChat('alice'),
       // what a move_files call of the same answer does (same audience: no card of its own)
       meanwhile: (c) => {
         expect(c.details?.[0]?.text).toBe('My folder › ptmp (3 files)')
@@ -1058,7 +1067,7 @@ describe('the prompt', () => {
     const withTool = buildTurnPrompt(h.ctx.files, input(['move_files', 'copy_files', 'delete_files']))
     expect(withTool).toContain(DELETE_RULE)
     expect(DELETE_RULE).toContain('only when the user\'s own message asks you to delete')
-    expect(withTool).toContain('nothing is deleted unless the user asks, and then only with delete_files (to the team trash, after their yes on its card)')
+    expect(withTool).toContain('nothing is deleted unless the user asks, and then only with delete_files (to the team trash, with Undo on its step)')
     const without = buildTurnPrompt(h.ctx.files, input(['move_files', 'copy_files']))
     expect(without).not.toContain('delete_files')
     expect(without).toContain('you cannot delete files here: the user deletes them on the Files screen')

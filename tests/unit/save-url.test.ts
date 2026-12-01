@@ -93,7 +93,7 @@ function setup(user: Person = 'alice', o: { unattended?: boolean; locale?: 'ko' 
   const chat = A.chat(user)
   const turnId = A.turn(user, chat)
   const cards: Cards = { asked: [], kinds: [], answer: true, widen: [], widenRefusal: null }
-  const person: TurnPerson = { locale: o.locale ?? 'en', async confirm(q, _a, _d, e) { cards.asked.push(q); cards.kinds.push(e?.always); cards.atCard?.(); return cards.answer }, *turnUrls() {}, unattended: o.unattended, ...(o.alwaysOn !== undefined ? { alwaysOn: (k: string) => o.alwaysOn! && k === 'big_download' } : {}) }
+  const person: TurnPerson = { locale: o.locale ?? 'en', async confirm(q, _a, _d, e) { cards.asked.push(q); cards.kinds.push(e?.always); cards.atCard?.(); return cards.answer }, *turnUrls() {}, unattended: o.unattended, ...(o.alwaysOn !== undefined ? { alwaysOn: () => o.alwaysOn! } : {}) }
   const t: ToolCtx = { user: A.ctx.files.principal(user), turnId, files: new TurnFiles(), person, signal: new AbortController().signal, confirmWidening: async (target) => { cards.widen.push(target); return cards.widenRefusal } }
   const allow = (...urls: string[]) => rememberUrls(A.ctx.db, chat, urls, 'allowed')
   const run = (url: string, save_as?: string, extra: SaveUrlOptions = {}) => saveUrl(A.ctx, { url, ...(save_as !== undefined ? { save_as } : {}) }, t, { ...OPTS, ...extra })
@@ -233,51 +233,26 @@ describe('before anything is fetched', () => {
   })
 })
 
-describe('size: no limit, a card over the line, the disk as the only hard stop', () => {
-  test('over the line by Content-Length: the person sees the size and the free disk; declined = nothing saved', async () => {
-    const s = setup('alice', { locale: 'ko' })
-    s.allow(at('/big.png'))
-    s.cards.answer = false
-    await expect(s.run(at('/big.png'), 'shared/big/a.png', { askAbove: 100_000 })).rejects.toThrow(/chose not to download/)
-    expect(s.cards.asked[0]).toContain('이 파일은 293 KB예요. 서버 디스크 여유는 200.0 GB예요. 받을까요?')
-    // the "big_download" kind for Always allow (docs/DECISIONS.md "Always allow on every card")
-    expect(s.cards.kinds[0]).toBe('big_download')
-    expect(has('shared/big/a.png')).toBe(false)
-    s.cards.answer = true
-    const r = await s.run(at('/big.png'), 'shared/big/a.png', { askAbove: 100_000 })
-    expect(r.structured.size).toBe(BIG.length)
-    expect(r.summary).toContain('large file confirmed by the user')
+describe('size: no card (docs/decisions/20261201-undo-not-cards.md), the disk as the only stop', () => {
+  test('a big file by Content-Length: saved with no card, also in a scheduled run', async () => {
+    for (const unattended of [false, true]) {
+      const s = setup('alice', { locale: 'ko', unattended })
+      s.allow(at('/big.png'))
+      s.cards.answer = false
+      const r = await s.run(at('/big.png'), `shared/big/a-${unattended}.png`)
+      expect(r.structured.size).toBe(BIG.length)
+      expect(r.summary).not.toContain('large file confirmed')
+      expect(s.cards.asked).toEqual([])
+    }
   })
-  test('unknown length: the download stops at the line, asks, and goes on after "Download"', async () => {
+  test('unknown length (streamed): saved with no card and no stop in the middle', async () => {
     const s = setup()
     s.allow(at('/stream.png'))
-    let atCard = -1
-    s.cards.atCard = () => {
-      const dir = workLeft()[0]!
-      atCard = fs.statSync(path.join(A.data, 'work', dir, 'body')).size
-    }
-    const r = await s.run(at('/stream.png'), 'shared/big/b.png', { askAbove: 120_000 })
-    expect(s.cards.asked[0]).toContain('has passed 1 GB')
-    expect(atCard).toBe(120_000) // nothing past the line before the answer
+    s.cards.answer = false
+    const r = await s.run(at('/stream.png'), 'shared/big/b.png')
+    expect(s.cards.asked).toEqual([])
     expect(r.structured.size).toBe(BIG.length)
     expect(read('shared/big/b.png').equals(BIG)).toBe(true)
-  })
-  test('a scheduled run skips a file over the line, with a note', async () => {
-    const s = setup('alice', { unattended: true })
-    s.allow(at('/big.png'))
-    await expect(s.run(at('/big.png'), 'shared/big/c.png', { askAbove: 100_000 })).rejects.toThrow(/scheduled run.*skipped/)
-    expect(s.cards.asked).toEqual([])
-  })
-  test('a scheduled run of a person whose Always for big downloads is on: the file is saved (Rule A, ask registry violation 4)', async () => {
-    const s = setup('alice', { unattended: true, alwaysOn: true })
-    s.allow(at('/big.png'))
-    const r = await s.run(at('/big.png'), 'shared/big/d.png', { askAbove: 100_000 })
-    expect(r.structured.size).toBe(BIG.length)
-    // (the person's confirm answers yes under Always: no card is raised in the run)
-    expect(s.cards.kinds).toEqual(['big_download'])
-    const off = setup('alice', { unattended: true, alwaysOn: false })
-    off.allow(at('/big.png'))
-    await expect(off.run(at('/big.png'), 'shared/big/e.png', { askAbove: 100_000 })).rejects.toThrow(/scheduled run.*skipped/)
   })
   test('the disk reserve (one rule with the AI\'s writes): 5% of the disk, at least 2 GiB, at most 10 GiB', () => {
     expect(diskReserve(20 * 1024 ** 3)).toBe(2 * 1024 ** 3)

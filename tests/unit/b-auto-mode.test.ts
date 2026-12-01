@@ -69,7 +69,7 @@ describe('settings', () => {
     try {
       expect(autoModeTeam(db())).toBe('off')
       expect(autoModeOn(db(), 'alice')).toBe(false)
-      expect(autoHere(place(), 'big_download')).toBeNull()
+      expect(autoHere(place(), 'move_files', FREE)).toBeNull()
     } finally { updateTeamSettings(db(), { roomAlwaysAllow: true }) }
     expect(autoModeOn(db(), 'alice')).toBe(true)
     clean()
@@ -83,10 +83,10 @@ describe('settings', () => {
       expect(autoModeAvailable(db(), 'erin')).toBe(false)
       expect(setAutoMode(db(), 'erin', true, 'settings')).toBe(false)
     } finally { db().query("UPDATE users SET guest = 0 WHERE id = 'erin'").run() }
-    expect(autoHere(place({ guestAmong: () => true }), 'big_download')).toBeNull()
+    expect(autoHere(place({ guestAmong: () => true }), 'move_files', FREE)).toBeNull()
     // no way to tell: fails closed
-    expect(autoHere(place({ guestAmong: undefined }), 'big_download')).toBeNull()
-    expect(autoHere(place({ guestAmong: () => { throw new Error('x') } }), 'big_download')).toBeNull()
+    expect(autoHere(place({ guestAmong: undefined }), 'move_files', FREE)).toBeNull()
+    expect(autoHere(place({ guestAmong: () => { throw new Error('x') } }), 'move_files', FREE)).toBeNull()
     clean()
   })
 
@@ -107,13 +107,13 @@ describe('where it applies', () => {
   test('the person\'s own app only: never a scheduled run, Slack, a restricted turn (a draft) or a confidential chat', async () => {
     clean()
     team('allowed'); person('alice', 1)
-    for (const k of ['web', 'desktop', 'mobile']) expect(autoHere(place({ clientKind: k }), 'big_download'), k).toBe('auto')
-    for (const k of ['schedule', 'slack', null]) expect(autoHere(place({ clientKind: k }), 'big_download'), String(k)).toBeNull()
-    expect(autoHere(place({ restricted: true }), 'big_download')).toBeNull()
-    expect(autoHere(null, 'big_download')).toBeNull()
+    for (const k of ['web', 'desktop', 'mobile']) expect(autoHere(place({ clientKind: k }), 'move_files', FREE), k).toBe('auto-if')
+    for (const k of ['schedule', 'slack', null]) expect(autoHere(place({ clientKind: k }), 'move_files', FREE), String(k)).toBeNull()
+    expect(autoHere(place({ restricted: true }), 'move_files', FREE)).toBeNull()
+    expect(autoHere(null, 'move_files', FREE)).toBeNull()
     const conf = (await h.api('alice').call(API.createChat, { body: {} })).id
     db().query('INSERT INTO safe_ops_chats (chat_id, material) VALUES (?, 1)').run(conf)
-    try { expect(autoHere(place({ chatId: conf }), 'big_download')).toBeNull() } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(conf) }
+    try { expect(autoHere(place({ chatId: conf }), 'move_files', FREE)).toBeNull() } finally { db().query('DELETE FROM safe_ops_chats WHERE chat_id = ?').run(conf) }
     clean()
   })
 
@@ -126,11 +126,8 @@ describe('where it applies', () => {
     expect(autoHere(place({ reads: () => ({ others: true, outside: false }) }), 'move_files', FREE)).toBeNull()
     expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'move_files', FREE)).toBeNull()
     expect(autoHere(place({ reads: undefined }), 'move_files', FREE)).toBeNull()
-    // an auto kind needs no floor and may follow content from outside, never other people's words (security review:
-    // a tool's own card can stand in for the room card)
-    expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'bulk_files')).toBe('auto')
-    expect(autoHere(place({ reads: () => ({ others: true, outside: false }) }), 'bulk_files')).toBeNull()
-    expect(autoHere(place({ reads: undefined }), 'bulk_files')).toBeNull()
+    // no kind is plain auto any more: big_download and bulk_files lost their cards (docs/decisions/20261201-undo-not-cards.md)
+    expect(CARD_ALWAYS_KINDS.filter((k) => AUTO_KINDS[k] === 'auto')).toEqual([])
     clean()
   })
 
@@ -142,9 +139,9 @@ describe('where it applies', () => {
     expect(autoHere(shared, 'save_wider', FREE)).toBe('auto-if')
     // someone else wrote there: their words are in the chat
     expect(autoHere({ ...shared, reads: () => ({ others: true, outside: false }) }, 'save_wider', FREE)).toBeNull()
-    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: false }) }, 'big_download')).toBeNull()
+    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: false }) }, 'move_files', FREE)).toBeNull()
     // a guest among the people: nothing
-    expect(autoHere({ ...shared, guestAmong: () => true }, 'big_download')).toBeNull()
+    expect(autoHere({ ...shared, guestAmong: () => true }, 'move_files', FREE)).toBeNull()
     clean()
   })
 
@@ -152,7 +149,7 @@ describe('where it applies', () => {
     clean()
     team('default')
     const floor = CARD_ALWAYS_KINDS.filter((k) => AUTO_KINDS[k] === 'ask')
-    expect(floor).toEqual(expect.arrayContaining(['delete_files', 'video', 'post_to_room', 'post_files', 'share_files', 'share_folder', 'folder_access', 'project_members', 'skill_save', 'dev_login', 'remember', 'room_change', 'shared_read', 'shared_save']))
+    expect(floor).toEqual(expect.arrayContaining(['delete_files', 'video', 'post_to_room', 'post_files', 'share_files', 'share_folder', 'folder_access', 'project_members', 'skill_save', 'dev_login', 'schedule_create', 'room_change', 'shared_read', 'shared_save']))
     for (const k of floor) expect(autoHere(place(), k, FREE), k).toBeNull()
     clean()
   })
@@ -161,14 +158,14 @@ describe('where it applies', () => {
     clean()
     team('allowed'); person('alice', 1)
     let paused = 0
-    for (let i = 0; i < AUTO_DAY_LIMIT; i++) db().query("INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES ('alice', 'ai.auto_allow', 'alice', ?, ?)").run(JSON.stringify({ kind: 'big_download', chatId: 'chat-auto-many' }), new Date().toISOString())
-    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'big_download')).toBeNull()
+    for (let i = 0; i < AUTO_DAY_LIMIT; i++) db().query("INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES ('alice', 'ai.auto_allow', 'alice', ?, ?)").run(JSON.stringify({ kind: 'move_files', chatId: 'chat-auto-many' }), new Date().toISOString())
+    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'move_files', FREE)).toBeNull()
     expect(paused).toBe(1)
     // a check only (a summary's label): no pause step
-    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'big_download', undefined, { quiet: true })).toBeNull()
+    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'move_files', FREE, { quiet: true })).toBeNull()
     expect(paused).toBe(1)
     // another chat is not paused
-    expect(autoHere(place({ chatId: 'chat-auto-other' }), 'big_download')).toBe('auto')
+    expect(autoHere(place({ chatId: 'chat-auto-other' }), 'move_files', FREE)).toBe('auto-if')
     clean()
   })
 })
@@ -218,7 +215,7 @@ describe('withAlways: precedence and audit', () => {
     clean()
     person('alice', 1)
     let asked = 0
-    await withAlways(place(), 'big_download', YES_NO, 'yes', async () => { asked++; return 'no' })
+    await withAlways(place(), 'move_files', YES_NO, 'yes', async () => { asked++; return 'no' }, 'cardAlways', FREE)
     expect(asked).toBe(1)
     clean()
   })

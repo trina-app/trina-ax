@@ -97,26 +97,14 @@ describe('in my own chat', () => {
     expect((await stepOf('bob', r.chatId, r.answerId)).shared!.who.map((w) => w.subjectId).sort()).toEqual(['alice', 'tess'])
   })
 
-  test('my words do not name the person (or the file): one card with the rows; Keep sharing changes nothing, Stop sharing does', async () => {
+  // docs/decisions/20261201-undo-not-cards.md: a stop only takes access away and its card has Undo, so it never asks
+  test('my words do not name the person or the file (held-out phrasing): no card, stopped, the record for the card with Undo', async () => {
     const id = shared('bob', 'users/bob/budget.xlsx', [user('tess')])
-    const kept = await turn('bob', `그거 그만 공유해줘\n${stop({ paths: ['users/bob/budget.xlsx'], people: ['Tess Yoon'] })}`, { answer: 'no' })
-    expect(kept.card!.origin).toBe('server')
-    expect(kept.card!.options!.map((x) => x.value)).toEqual(['stop', 'no'])
-    expect(kept.card!.share).toMatchObject({ op: 'stop', files: [{ name: 'budget.xlsx' }], who: [{ name: 'Tess Yoon' }] })
-    expect(kept.card!.share!.files[0]!.place).not.toContain('users/')
-    expect(kept.content).toContain('chose to keep sharing')
-    expect(opens('tess', id)).toBe('open')
-    expect((await stepOf('bob', kept.chatId, kept.answerId)).shared).toBeUndefined()
-    const done = await turn('bob', `그거 그만 공유해줘\n${stop({ paths: ['users/bob/budget.xlsx'], people: ['Tess Yoon'] })}`, { answer: 'stop' })
+    const done = await turn('bob', `그거 그만 공유해줘\n${stop({ paths: ['users/bob/budget.xlsx'], people: ['Tess Yoon'] })}`)
+    expect(cardsTo('bob', done.turnId)).toBe(0)
     expect(JSON.parse(done.content).status).toBe('stopped')
     expect(opens('tess', id)).toBe('no_access')
-  })
-
-  test('"don\'t stop sharing" in my words is no explicit ask: the card stays', async () => {
-    const id = shared('bob', 'users/bob/dont.txt', [user('tess')])
-    const r = await turn('bob', `don't stop sharing dont.txt with Tess Yoon\n${stop({ paths: ['users/bob/dont.txt'], people: ['Tess Yoon'] })}`, { answer: 'no' })
-    expect(r.card).not.toBeNull()
-    expect(opens('tess', id)).toBe('open')
+    expect((await stepOf('bob', done.chatId, done.answerId)).shared).toMatchObject({ op: 'stop', outcome: 'done', who: [{ name: 'Tess Yoon' }] })
   })
 
   test('who can still open it goes on the record: through a group still on the file', async () => {
@@ -136,25 +124,13 @@ describe('in my own chat', () => {
     expect(opens('erin', id)).toBe('open')
   })
 
-  test('a chat marked as holding other people\'s words (chats.others_words): a stop with nobody named asks; file and person named runs', async () => {
+  test('a chat marked as holding other people\'s words (chats.others_words): a stop with nobody named runs too, with no card', async () => {
     const id = shared('bob', 'users/bob/marked.txt', [user('tess')])
     const first = await turn('bob', fake({ say: 'hi' }))
-    const mark = () => h.ctx.db.query('UPDATE chats SET others_words = 1 WHERE id = ?').run(first.chatId)
-    mark()
-    // the file is named, nobody is: "everyone on it" is not a name there, so the card
-    const all = await turn('bob', `Stop sharing marked.txt\n${stop({ paths: ['users/bob/marked.txt'] })}`, { chat: first.chatId, answer: 'no' })
-    expect(all.card!.options!.map((x) => x.value)).toEqual(['stop', 'no'])
-    expect(opens('tess', id)).toBe('open')
-    // the person named, the file not: the card too
-    mark()
-    const noFile = await turn('bob', `Stop sharing it with Tess Yoon\n${stop({ paths: ['users/bob/marked.txt'], people: ['Tess Yoon'] })}`, { chat: first.chatId, answer: 'no' })
-    expect(noFile.card).not.toBeNull()
-    expect(opens('tess', id)).toBe('open')
-    // both named in my own words: no card
-    mark()
-    const named = await turn('bob', `Stop sharing marked.txt with Tess Yoon\n${stop({ paths: ['users/bob/marked.txt'], people: ['Tess Yoon'] })}`, { chat: first.chatId })
-    expect(cardsTo('bob', named.turnId)).toBe(0)
-    expect(JSON.parse(named.content).status).toBe('stopped')
+    h.ctx.db.query('UPDATE chats SET others_words = 1 WHERE id = ?').run(first.chatId)
+    const all = await turn('bob', `Stop sharing marked.txt\n${stop({ paths: ['users/bob/marked.txt'] })}`, { chat: first.chatId })
+    expect(cardsTo('bob', all.turnId)).toBe(0)
+    expect(JSON.parse(all.content).status).toBe('stopped')
     expect(opens('tess', id)).toBe('no_access')
   })
 

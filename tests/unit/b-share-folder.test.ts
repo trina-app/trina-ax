@@ -122,7 +122,7 @@ describe('sharing a folder: always the card', () => {
     expect(JSON.parse(asked.content).note).toContain('without a confirmation card')
   })
 
-  test('"Always allow" for folder shares: picked on the card it shares and is kept; then no card, also after other people\'s words in my own chat; a stop still asks unless named', async () => {
+  test('"Always allow" for folder shares: picked on the card it shares and is kept; then no card, also after other people\'s words in my own chat; a stop needs no card at all', async () => {
     const kind = () => h.ctx.db.query("SELECT 1 FROM card_always_allow WHERE user_id = 'bob' AND kind = 'share_folder'").get()
     try {
       const one = folder('bob', 'AlwaysF')
@@ -145,11 +145,10 @@ describe('sharing a folder: always the card', () => {
       const after = await turn('bob', `go on\n${sf({ folder: three, add: ['Tess Yoon'] })}`, { chat })
       expect(cardsTo('bob', after.turnId)).toBe(0)
       expect(peopleOn('bob', three)).toEqual(['tess'])
-      // a stop has no "Always allow": not named in my message, the card
-      const stop = await turn('bob', `stop it\n${sf({ folder: three, stop: true })}`, { answer: 'no' })
-      expect(stop.card).not.toBeNull()
-      expect(stop.card!.options!.map((o) => o.value)).toEqual(['yes', 'no'])
-      expect(peopleOn('bob', three)).toEqual(['tess'])
+      // a stop: no card, not even unnamed (docs/decisions/20261201-undo-not-cards.md); its record has the server's Undo
+      const stop = await turn('bob', `stop it\n${sf({ folder: three, stop: true })}`)
+      expect(cardsTo('bob', stop.turnId)).toBe(0)
+      expect(peopleOn('bob', three)).toEqual([])
     } finally { h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'bob' AND kind = 'share_folder'").run() }
   })
 
@@ -282,25 +281,15 @@ describe('stopping and taking people off: narrowing, server Undo', () => {
     expect(peopleOn('bob', dir)).toEqual(['tess'])
   })
 
-  test('a common word in a sentence does not name the folder: the stop asks on a card', async () => {
+  test('a folder not named in the asker\'s words (a common word): no card either; the server Undo puts it back (docs/decisions/20261201-undo-not-cards.md)', async () => {
     const dir = `users/bob/Work`
     put(`${dir}/x.md`)
     fileSharesOf(h.ctx).put('bob', dir, [user('tess')], [], 'en')
-    const r = await turn('bob', `stop sharing Work with Tess Yoon\n${sf({ folder: dir, remove: ['Tess Yoon'] })}`, { answer: 'no' })
-    expect(r.card).not.toBeNull()
-    expect(r.card!.share).toMatchObject({ op: 'stop', who: [{ name: 'Tess Yoon' }] })
-    expect(peopleOn('bob', dir)).toEqual(['tess'])
-    // quoted, it is named: no card
-    const q = await turn('bob', `stop sharing "Work" with Tess Yoon\n${sf({ folder: dir, remove: ['Tess Yoon'] })}`)
-    expect(cardsTo('bob', q.turnId)).toBe(0)
+    const r = await turn('bob', `take Tess off that one\n${sf({ folder: dir, remove: ['Tess Yoon'] })}`)
+    expect(cardsTo('bob', r.turnId)).toBe(0)
     expect(peopleOn('bob', dir)).toEqual([])
-  })
-
-  test('"don\'t" in the asker\'s words keeps the card', async () => {
-    const dir = folder('bob', 'Dont')
-    fileSharesOf(h.ctx).put('bob', dir, [user('tess')], [], 'en')
-    const r = await turn('bob', `don't stop sharing ${dir} with Tess Yoon\n${sf({ folder: dir, remove: ['Tess Yoon'] })}`, { answer: 'no' })
-    expect(r.card).not.toBeNull()
+    const rec = (await stepOf('bob', r.chatId, r.answerId))!.shared!
+    expect(undoShares(h.ctx, 'bob', rec.undo!.id, 'en')).toMatchObject({ restored: 1, skipped: 0 })
     expect(peopleOn('bob', dir)).toEqual(['tess'])
   })
 

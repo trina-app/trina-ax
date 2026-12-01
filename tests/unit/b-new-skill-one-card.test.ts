@@ -194,11 +194,13 @@ describe('a new team skill with a form file', () => {
   })
 })
 
-test('the instructions: ask the name once, one SKILL.md with the form in it, other files first, plain words', async () => {
+test('the instructions: no question for the name (the AI picks one: docs/decisions/20261201-undo-not-cards.md), one SKILL.md with the form in it, other files first, plain words', async () => {
   const r = await turn(fake({ echo: 'system' }), ['skip'])
   expect(r.content).toContain(NEW_SKILL_RULE)
-  expect(NEW_SKILL_RULE).toContain('ask once for the name with ask_user before you save')
+  expect(NEW_SKILL_RULE).toContain('pick a short name yourself')
+  expect(NEW_SKILL_RULE).toContain('do not ask for it')
+  expect(NEW_SKILL_RULE).not.toContain('ask_user')
   expect(NEW_SKILL_RULE).toContain('Keep a new skill in one SKILL.md')
   expect(NEW_SKILL_RULE).toContain('write that file first')
-  expect(NEW_SKILL_RULE).toContain("do not paste the file's text")
+  expect(NEW_SKILL_RULE).toContain("Do not paste the file's text")
 })
