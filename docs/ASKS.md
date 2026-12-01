@@ -282,6 +282,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.settings.browser.clearSites` | `web/src/pages/BrowserSettings.tsx:300` | Clear all always-allowed sites of the desktop app. | Clear all always allowed sites? / 항상 허용한 사이트를 모두 지울까요? | Clear all / Cancel | n/a (removes Always) | n/a | n/a | hidden for guests | other:revoke | OK |
 | `ui.settings.google.connect` | `web/src/components/settings/GoogleAccount.tsx:90` | Settings › Security & devices › Connect Google: password again (or a Google check without a password), then Google's own account page. | Connect a Google account / Google 계정 연결 (`settings.google.connectTitle`) | Connect / Cancel | none | n/a | n/a | same | security | OK |
 | `ui.settings.google.disconnect` | `web/src/components/settings/GoogleAccount.tsx:79` | Settings › Security & devices › Disconnect Google (only with a password set). | Disconnect Google? / Google 연결을 끊을까요? (`settings.google.disconnectTitle`) | Disconnect / Cancel | none | n/a | n/a | same | security | OK |
+| `ui.settings.profile.emailReauth` | `web/src/pages/Settings.tsx:320` | Settings › Profile: Save with a changed email (a sign-in name); password again, or a Google check without a password (the server refuses the change without it). | Confirm it's you / 본인 확인 (`settings.emailReauthTitle`) | Save / Cancel | none | n/a | n/a | same | security | OK |
 | `ui.settings.security.signOutDevice` | `web/src/pages/Settings.tsx:655` | Sign out another device (phone only). | Sign out on {device}? / {device}에서 로그아웃할까요? | Sign out / Cancel | none | n/a | n/a | same | other:mistap | OK |
 | `ui.settings.memory.clear` | `web/src/pages/Settings.tsx:827` | Settings › Memory › Forget everything. | Forget everything? / 메모리를 모두 지울까요? | Forget everything / Cancel | none | n/a | n/a | hidden for guests | irreversible | OK |
 | `ui.settings.memory.forget` | `web/src/pages/Settings.tsx:872` | Forget one memory (phone only). | Forget this memory? / 이 메모리를 잊게 할까요? | Forget / Cancel | none | n/a | n/a | hidden for guests | irreversible | OK |
@@ -573,7 +574,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/pages/Files.tsx` | 14 | `ui.files.bulkMove.narrow`, `ui.files.bulkMove.widen`, `ui.files.bulkShare`, `ui.files.uploadClash`, `ui.files.move.widen`, `ui.files.move.narrow`, `ui.files.share`, `ui.files.trashUndo.widen`, `ui.files.restoreVersion`, `ui.files.restoreVersion.widen`, `ui.files.trash.restore.widen` |
 | `web/src/pages/Projects.tsx` | 1 | `not-an-ask` |
 | `web/src/pages/SentFiles.tsx` | 2 | `ui.sentFiles.delete` |
-| `web/src/pages/Settings.tsx` | 3 | `ui.settings.security.signOutDevice`, `ui.settings.memory.clear`, `ui.settings.memory.forget` |
+| `web/src/pages/Settings.tsx` | 4 | `ui.settings.profile.emailReauth`, `ui.settings.security.signOutDevice`, `ui.settings.memory.clear`, `ui.settings.memory.forget` |
 | `web/src/pages/SlackLink.tsx` | 1 | `slack.link` |
 | `web/src/pages/admin/Credentials.tsx` | 2 | `ui.admin.credentials.delete`, `ui.settings.providers.deleteMine` |
 | `web/src/pages/admin/FolderSharing.tsx` | 4 | `ui.admin.folderSharing.discard`, `ui.admin.folderSharing.save` |

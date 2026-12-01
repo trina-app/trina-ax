@@ -1733,6 +1733,8 @@ export const en: Record<MessageKey, string> = {
   'settings.apps': 'Apps',
   'settings.email': 'Email',
   'settings.emailHint': 'Optional. No emails are sent.',
+  'settings.emailReauthTitle': 'Confirm it\'s you',
+  'settings.emailReauthBody': 'Your email also signs you in, so we check that it is you before it changes.',
   'profile.photo': 'Photo',
   'profile.photoChoose': 'Choose a photo',
   'profile.photoChange': 'Change photo',

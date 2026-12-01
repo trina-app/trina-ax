@@ -1706,6 +1706,8 @@ export const ja: Record<MessageKey, string> = {
   'settings.apps': "アプリ",
   'settings.email': "メールアドレス",
   'settings.emailHint': "任意です。メールは送信されません。",
+  'settings.emailReauthTitle': 'ご本人の確認',
+  'settings.emailReauthBody': 'メールアドレスはサインインにも使うため、変更する前にご本人か確認します。',
   'profile.photo': '写真',
   'profile.photoChoose': '写真を選ぶ',
   'profile.photoChange': '写真を変更',

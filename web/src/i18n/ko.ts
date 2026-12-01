@@ -1733,6 +1733,8 @@ export const ko = {
   'settings.apps': '앱',
   'settings.email': '이메일',
   'settings.emailHint': '선택 사항이에요. 메일은 보내지 않아요.',
+  'settings.emailReauthTitle': '본인 확인',
+  'settings.emailReauthBody': '이메일로도 로그인할 수 있어서, 바꾸기 전에 본인인지 한 번 더 확인해요.',
   'profile.photo': '사진',
   'profile.photoChoose': '사진 고르기',
   'profile.photoChange': '사진 바꾸기',
