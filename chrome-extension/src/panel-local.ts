@@ -53,12 +53,15 @@ export interface LocalDeps {
   store: { get(k: string): Promise<Record<string, unknown>>; set(o: Record<string, unknown>): Promise<void> }
   link: () => Promise<Pick<LinkInfo, 'origin' | 'label' | 'locale'> | null>
   now?: () => number
+  /** Chrome's name for this computer's system (chrome.runtime.getPlatformInfo: mac, win, linux, cros…) */
+  platform?: () => Promise<string>
 }
 const chromeDeps = (): LocalDeps => ({
   sendNative: (m) => chrome.runtime.sendNativeMessage(CHROME_NATIVE_HOST, m),
   connectNative: () => chrome.runtime.connectNative(CHROME_NATIVE_HOST) as unknown as NativePort,
   store: { get: (k) => chrome.storage.local.get(k), set: (o) => chrome.storage.local.set(o) },
   link: () => loadLink(),
+  platform: () => chrome.runtime.getPlatformInfo().then((p) => p.os),
 })
 
 const NAMES: Record<LocalEngineId, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
@@ -164,22 +167,36 @@ export class LocalEngine {
     this.emit({ type: 'state' })
   }
 
+  /** No answer from a desktop app. On a Mac: install or open it (the steps). Elsewhere the panel's engines are not
+   * there yet (the Windows app registers no native helper, a Linux app runs no engines for the panel): say so, never
+   * "install the app for Mac" to someone whose Windows app is open (QA TC-9638). */
+  private async noApp(name: string, steps: boolean) {
+    // (a system Chrome cannot name counts as a Mac: the steps that were there before)
+    const os = await Promise.resolve().then(() => this.d.platform?.() ?? 'mac').catch(() => 'mac')
+    if (os !== 'mac') {
+      this.block = 'unsupported'
+      return this.set({ ready: false, title: lt('localUnsupportedTitle'), body: lt('localUnsupportedBody', [name]) })
+    }
+    this.block = 'no_app'
+    this.set({ ready: false, title: lt('localNoAppTitle'), body: lt('localNoAppBody', [name]), ...(steps ? { steps: [lt('localNoApp1'), lt('localNoApp2')] } : {}), retry: true })
+  }
+
   /** ask the desktop app whether this CLI can answer here (retry: ask the CLI again, not the app's cache) */
   async start(): Promise<void> {
     const fresh = !this.st.ready && this.st.title !== lt('localLoading')
     const name = NAMES[this.id]
     const l = await this.d.link().catch(() => null)
     this.origin = l?.origin ?? null
-    if (!this.origin) { this.block = 'no_app'; this.set({ ready: false, title: lt('localNoAppTitle'), body: lt('localNoAppBody', [name]), retry: true }); return }
+    if (!this.origin) return this.noApp(name, false)
     let reply: unknown
     try { reply = await this.d.sendNative({ type: 'engine.status', engine: this.id, origin: this.origin, ...(fresh ? { fresh: true } : {}) }) } catch { reply = { type: 'error', reason: 'app_not_running' } }
     const s = LocalEngineStatus.safeParse(reply)
     if (!s.success) {
       const reason = (reply as { reason?: unknown } | null)?.reason
       // an app that answers but knows no engines (older), else no app at all
-      this.block = reason === 'refused' ? 'old_app' : 'no_app'
-      if (reason === 'refused') this.set({ ready: false, title: lt('localOldAppTitle'), body: lt('localOldAppBody', [name]), retry: true })
-      else this.set({ ready: false, title: lt('localNoAppTitle'), body: lt('localNoAppBody', [name]), steps: [lt('localNoApp1'), lt('localNoApp2')], retry: true })
+      if (reason !== 'refused') return this.noApp(name, true)
+      this.block = 'old_app'
+      this.set({ ready: false, title: lt('localOldAppTitle'), body: lt('localOldAppBody', [name]), retry: true })
       return
     }
     this.mcp = s.data.mcp ?? null

@@ -64,6 +64,7 @@ export const TEXT = {
   siteOnce: t('이번만 허용', 'Allow once', 'Izinkan sekali', "今回だけ許可", "Permitir una vez", "仅本次允许"),
   siteAlways: t('항상 허용', 'Always allow', 'Selalu izinkan', "常に許可", "Permitir siempre", "始终允许"),
   siteAllInProfile: t('이 프로필에서 모든 사이트 허용', 'Allow all sites in this profile', 'Izinkan semua situs di profil ini', "このプロフィールですべてのサイトを許可", "Permitir todos los sitios en este perfil", "在此配置文件中允许所有网站"),
+  siteAllProfiles: t('모든 프로필에서 모든 사이트 허용', 'Allow all sites in every profile', 'Izinkan semua situs di semua profil', "すべてのプロフィールですべてのサイトを許可", "Permitir todos los sitios en todos los perfiles", "在所有配置文件中允许所有网站"),
   siteDeny: t('허용 안 함', "Don't allow", 'Jangan izinkan', "許可しない", "No permitir", "不允许"),
   /** a picked option on the AI's question card in a shared chat whose labels may hold what others may not see
    * (chat/open-questions.ts labelsHidden) */
