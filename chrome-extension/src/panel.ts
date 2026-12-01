@@ -1,9 +1,11 @@
 // The side panel (docs/decisions/20261129-chrome-side-panel.md): a chat right in Chrome, about the page the person is
 // on. The screen only; whose AI answers is an engine (panel-engine.ts): the team's Trina AI (panel-trina.ts) in this
-// version, signed in with this profile's link (no sign-in in the profile), the same chats as the app. A turn sent here
-// works in this profile, on the tab the person is on (panel-targets.ts, runs.ts hereRun). Lean: recent chats, one chat,
-// the composer with "this page" and a screenshot, the AI's cards (a question, a site), Stop, and "Open in <app>" for
-// everything else. All words from messages.ts (i18n.ts). Never innerHTML.
+// version, signed in with this profile's link (no sign-in in the profile), the same chats as the app, or the person's
+// own Claude Code or Codex through the desktop app (panel-local.ts). A turn sent here works in this profile, on the tab
+// the person is on (panel-targets.ts, runs.ts hereRun). Lean: recent chats, one chat, one composer box ("this page",
+// attach, whose AI answers, send/stop), the AI's cards (a question, a site), and "Open in <app>" for everything else.
+// In Trina AX's look (theme.css = the web app's tokens; panel.css), the web app's chat pieces: answers as plain text,
+// steps folded into "N steps" once an answer ends, a round send. All words from messages.ts (i18n.ts). Never innerHTML.
 import type { PanelStatus, PageContext } from './panel-worker'
 import { pageToAttach } from './panel-page'
 import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage } from './panel-engine'
@@ -11,6 +13,8 @@ import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
 import { t, uiLanguage, useLocale } from './i18n'
 import { parse, stepLine, withoutImages, type Block, type Inline } from './panel-md'
+import { icon, type IconName } from './panel-icons'
+import { SMALL_UPLOAD_MAX } from '../../shared/src/api/common'
 
 const app = document.getElementById('app')!
 const trina = new TrinaEngine()
@@ -18,6 +22,8 @@ const trina = new TrinaEngine()
 const local = [new LocalEngine('claude-code'), new LocalEngine('codex')]
 const engines: PanelEngine[] = [trina, ...local]
 let engine: PanelEngine = engines[0]!
+/** the person's last pick of whose AI answers, in this profile */
+const ENGINE_KEY = 'panelEngine'
 
 let status: PanelStatus = { linked: false, online: false }
 let started = false
@@ -31,6 +37,13 @@ let draft = ''
 let aboutPage = true
 let page: PageContext | null = null
 let shot: { blob: Blob; name: string } | null = null
+/** files from the computer, sent with the next message (an engine that takes them only) */
+let files: File[] = []
+const FILES_MAX = 5
+/** the open menu over the composer */
+let menu: 'engine' | 'attach' | null = null
+/** answers whose folded step list the person opened */
+const openSteps = new Set<string>()
 let busySending = false
 let note = ''
 
@@ -152,11 +165,14 @@ async function takeShot() {
 }
 
 // ---------------------------------------------------------------- sending
-async function send() {
-  const text = draft.trim()
-  if ((!text && !shot) || busySending || engine.state().ready !== true) return
+async function send(starter?: string) {
+  // a starter goes as it is, with the page; the person's own draft stays in the box
+  if (starter !== undefined) aboutPage = true
+  const text = (starter ?? draft).trim()
+  if ((!text && !shot && !files.length) || busySending || engine.state().ready !== true) return
   busySending = true
   note = ''
+  menu = null
   render()
   try {
     const got = aboutPage && chromeWindow !== null ? await ask<PageContext | null>({ type: 'panel.page', windowId: chromeWindow, selection: true }).catch(() => null) : null
@@ -165,15 +181,16 @@ async function send() {
     const p = pageToAttach(got)
     const win = chromeWindow
     const r = await engine.send(chat?.id ?? null, {
-      text, page: p, screenshot: shot?.blob ?? null,
+      text, page: p, screenshot: shot?.blob ?? null, ...(files.length ? { files } : {}),
       // the tab the AI works on for this answer: the one in front now, in this window (panel-targets.ts)
       beforeSend: async (chatId) => { if (win !== null) await ask({ type: 'panel.send', chatId, windowId: win }).catch(() => null) },
     })
     if (!chat || chat.id !== r.chat.id) { messages = []; cards = [] }
     chat = r.chat
     for (const m of r.messages) if (!messages.some((x) => x.id === m.id)) messages.push(m)
-    draft = ''
+    if (starter === undefined) draft = ''
     shot = null
+    files = []
     aboutPage = false
   } catch (e) {
     note = engine.sendError?.(e) ?? t('panelSendFailed')
@@ -237,19 +254,59 @@ function tableNode(b: Extract<Block, { t: 'table' }>): HTMLElement {
 
 const appUrl = (chatId?: string) => engine.appUrl(chatId) ?? '#'
 
+/** a button with only an icon: its words are its label and tooltip */
+function iconButton(name: IconName, label: string, onclick: () => void, o: { cls?: string; testId?: string; pressed?: boolean } = {}): HTMLButtonElement {
+  const b = el('button', { type: 'button', cls: o.cls ?? 'icon', title: label, ariaLabel: label, onclick }, icon(name))
+  if (o.testId) { b.dataset.testid = o.testId; b.dataset.key = o.testId }
+  if (o.pressed !== undefined) b.setAttribute('aria-pressed', String(o.pressed))
+  return b
+}
+
+function fileChip(name: string, href?: string | null): HTMLElement {
+  const kids = [icon('file', 'sm'), el('span', { textContent: name })]
+  return href ? el('a', { cls: 'file', href, target: '_blank', rel: 'noopener', title: name }, ...kids) : el('span', { cls: 'file', title: name }, ...kids)
+}
+
+function stepRow(s: PanelMessage['steps'][number], live: boolean): HTMLElement {
+  // a team path in words, as the web app's step list says it ("파일 읽기 · 첨부한 파일 › page.txt", never users/<id>/.attachments/…)
+  const mark = s.status === 'running' && live ? icon('loader', 'sm spin') : s.status === 'error' ? icon('alert', 'sm bad') : icon('check', 'sm ok')
+  return el('li', { cls: `step ${s.status}` }, mark, el('span', { textContent: stepLine(s, uiLanguage()) }))
+}
+
+/** The AI's steps as the web app shows them: while it works, the last three (with how many came before); once it ends,
+ * one quiet "N steps" line that opens the whole list. */
+function stepsNode(m: PanelMessage): HTMLElement[] {
+  if (!m.steps.length) return []
+  const live = m.status === 'streaming'
+  if (live) {
+    const tail = m.steps.slice(-3)
+    return [el('ul', { cls: 'steps' },
+      ...(m.steps.length > 3 ? [el('li', { cls: 'step more', textContent: t('panelMoreSteps', [String(m.steps.length - 3)]) })] : []),
+      ...tail.map((s) => stepRow(s, true)))]
+  }
+  const open = openSteps.has(m.id)
+  const n = m.steps.length
+  const toggle = el('button', { type: 'button', cls: 'steps-toggle', ariaExpanded: String(open), onclick: () => {
+    if (openSteps.has(m.id)) openSteps.delete(m.id); else openSteps.add(m.id)
+    renderMessages()
+  } }, icon(open ? 'chevronDown' : 'chevronRight', 'sm'), el('span', { textContent: n === 1 ? t('panelStepsOne') : t('panelStepsMany', [String(n)]) }),
+  ...(m.steps.some((s) => s.status === 'error') && m.status === 'error' ? [icon('alert', 'sm bad')] : []))
+  toggle.dataset.testid = 'panel-steps-toggle'
+  toggle.dataset.key = `steps-${m.id}`
+  return [toggle, ...(open ? [el('ul', { cls: 'steps' }, ...m.steps.map((s) => stepRow(s, false)))] : [])]
+}
+
 function messageNode(m: PanelMessage): HTMLElement {
   if (m.role === 'user') {
     return el('div', { cls: 'msg user' },
       ...(m.content ? [el('div', { cls: 'bubble', textContent: m.content })] : []),
-      ...(m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => el('span', { cls: 'file', textContent: a.name })))] : []))
+      ...(m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => fileChip(a.name)))] : []))
   }
-  // a team path in words, as the web app's step list says it ("파일 읽기 · 첨부한 파일 › page.txt", never users/<id>/.attachments/…)
-  const steps = m.steps.slice(-3).map((s) => el('div', { cls: `step ${s.status}`, textContent: stepLine(s, uiLanguage()) }))
-  const more = m.steps.length > 3 ? [el('div', { cls: 'step more', textContent: t('panelMoreSteps', [String(m.steps.length - 3)]) })] : []
-  const body = m.content ? blockNodes(parse(engine.id === 'trina' ? m.content : withoutImages(m.content))) : m.status === 'streaming' ? [el('p', { cls: 'dim', textContent: t('panelWorking') })] : []
+  const body = m.content ? blockNodes(parse(engine.id === 'trina' ? m.content : withoutImages(m.content)))
+    : m.status === 'streaming' ? [el('p', { cls: 'working', role: 'status' }, icon('loader', 'sm spin'), t('panelWorking'))] : []
   const end = m.status === 'error' ? [el('p', { cls: 'error', textContent: m.error?.message || t('panelError') })] : m.status === 'stopped' ? [el('p', { cls: 'dim', textContent: t('panelStopped') })] : []
-  const files = m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => el('a', { cls: 'file', textContent: a.name, href: appUrl(m.chatId), target: '_blank', rel: 'noopener' })))] : []
-  return el('div', { cls: 'msg ai' }, ...more, ...steps, el('div', { cls: 'md' }, ...body), ...files, ...end)
+  const out = m.attachments.length ? [el('div', { cls: 'files' }, ...m.attachments.map((a) => fileChip(a.name, engine.appUrl(m.chatId))))] : []
+  return el('div', { cls: 'msg ai' }, ...stepsNode(m), el('div', { cls: 'md' }, ...body), ...out, ...end)
 }
 
 function cardNode(c: PanelCard): HTMLElement {
@@ -260,7 +317,7 @@ function cardNode(c: PanelCard): HTMLElement {
     const opts = q.options ?? []
     const row = el('div', { cls: 'card-actions' })
     for (const o of opts) {
-      const b = el('button', { textContent: o.label, onclick: () => {
+      const b = el('button', { type: 'button', cls: 'btn', textContent: o.label, onclick: () => {
         if (!q.multiple) return void answer(c, { kind: 'ask_user', answer: o.value })
         if (picked.has(o.value)) picked.delete(o.value); else picked.add(o.value)
         b.classList.toggle('on', picked.has(o.value))
@@ -274,9 +331,9 @@ function cardNode(c: PanelCard): HTMLElement {
         e.preventDefault()
         const v = input.value.trim()
         void answer(c, { kind: 'ask_user', answer: q.multiple ? [...picked, ...(v ? [v] : [])] : v || null })
-      } }, input, el('button', { type: 'submit', cls: 'primary', textContent: t('panelAnswer') })))
+      } }, input, el('button', { type: 'submit', cls: 'btn primary', textContent: t('panelAnswer') })))
     }
-    box.append(el('button', { cls: 'link', textContent: t('panelSkip'), onclick: () => void answer(c, { kind: 'ask_user', answer: null }) }))
+    box.append(el('button', { type: 'button', cls: 'link', textContent: t('panelSkip'), onclick: () => void answer(c, { kind: 'ask_user', answer: null }) }))
     return box
   }
   if (c.kind === 'browser_site' && 'host' in c) {
@@ -285,72 +342,163 @@ function cardNode(c: PanelCard): HTMLElement {
     return el('div', { cls: 'card' },
       el('div', { cls: 'card-q', textContent: b.profile ? t('panelSiteAskIn', [b.host, b.profile]) : t('panelSiteAsk', [b.host]) }),
       el('div', { cls: 'card-actions' },
-        el('button', { cls: 'primary', textContent: t('panelAllowOnce'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'once' }) }),
-        ...(site && !b.noAlways ? [el('button', { textContent: t('panelAllowAlways', [site]), onclick: () => void answer(c, { kind: 'browser_site', decision: 'always' }) })] : []),
-        ...(b.allSites ? [el('button', { textContent: t('panelAllowAll'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'all' }) })] : []),
-        el('button', { textContent: t('panelDeny'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'deny' }) }),
+        el('button', { type: 'button', cls: 'btn primary', textContent: t('panelAllowOnce'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'once' }) }),
+        ...(site && !b.noAlways ? [el('button', { type: 'button', cls: 'btn', textContent: t('panelAllowAlways', [site]), onclick: () => void answer(c, { kind: 'browser_site', decision: 'always' }) })] : []),
+        ...(b.allSites ? [el('button', { type: 'button', cls: 'btn', textContent: t('panelAllowAll'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'all' }) })] : []),
+        el('button', { type: 'button', cls: 'btn', textContent: t('panelDeny'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'deny' }) }),
       ),
       // "모든 프로필에 적용": the same for every profile of the person, now and later, only where the server says it takes
       // that answer (docs/decisions/20261130-browser-all-profiles.md)
-      ...(b.allProfiles ? [el('button', { cls: 'link', textContent: t('panelAllowAllProfiles'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'all_profiles' }) })] : []))
+      ...(b.allProfiles ? [el('button', { type: 'button', cls: 'link', textContent: t('panelAllowAllProfiles'), onclick: () => void answer(c, { kind: 'browser_site', decision: 'all_profiles' }) })] : []))
   }
   // a card the panel does not show (a connection, a dev-environment site): the app answers it
   return el('div', { cls: 'card' }, el('div', { cls: 'card-q', textContent: t('panelCardInApp') }),
-    el('a', { cls: 'button primary', href: appUrl(chat?.id), target: '_blank', rel: 'noopener', textContent: t('panelOpenInApp') }))
+    el('a', { cls: 'btn primary', href: appUrl(chat?.id), target: '_blank', rel: 'noopener', textContent: t('panelOpenInApp') }))
 }
 
 function header(): HTMLElement {
+  const list = view === 'list'
+  const open = engine.appUrl(chat?.id)
   return el('header', {},
-    el('button', { cls: 'icon', title: t('panelChats'), ariaLabel: t('panelChats'), textContent: '☰', onclick: () => { view = view === 'list' ? 'chat' : 'list'; if (view === 'list') void loadChats().then(() => render()); render() } }),
-    el('div', { cls: 'title', textContent: view === 'list' ? t('panelChats') : chat?.title || t('panelNewChat') }),
-    ...(engines.length > 1 ? [enginePicker()] : []),
-    el('button', { cls: 'icon', title: t('panelNewChat'), ariaLabel: t('panelNewChat'), textContent: '＋', onclick: newChat }),
-    el('a', { cls: 'icon', title: t('panelOpenInApp'), ariaLabel: t('panelOpenInApp'), textContent: '↗', href: appUrl(chat?.id), target: '_blank', rel: 'noopener' }),
-    el('button', { cls: 'icon', title: t('panelBrowser'), ariaLabel: t('panelBrowser'), textContent: '⋯', onclick: () => { view = view === 'menu' ? 'chat' : 'menu'; render() } }),
+    iconButton('history', t('panelChats'), () => { view = list ? 'chat' : 'list'; menu = null; if (view === 'list') void loadChats().then(() => render()); render() }, { testId: 'panel-chats', pressed: list }),
+    el('div', { cls: 'title', textContent: list ? t('panelChats') : chat?.title || t('panelNewChat') }),
+    iconButton('newChat', t('panelNewChat'), newChat, { testId: 'panel-new' }),
+    // the engine's own app (the team's Trina AX); none for the local engines
+    ...(open ? [el('a', { cls: 'icon', title: t('panelOpenInApp'), ariaLabel: t('panelOpenInApp'), href: open, target: '_blank', rel: 'noopener' }, icon('external'))] : []),
+    iconButton('more', t('panelBrowser'), () => { view = view === 'menu' ? 'chat' : 'menu'; menu = null; render() }, { pressed: view === 'menu' }),
   )
 }
 
-/** Whose AI answers (shown once there is more than one engine): a new chat with the picked one. */
-function enginePicker(): HTMLElement {
-  const sel = el('select', { cls: 'engine', ariaLabel: t('panelEngine'), onchange: () => {
-    const next = engines.find((x) => x.id === sel.value)
-    if (!next || next === engine) return
-    useEngine(next)
-    chats = []
-    newChat()
-    void engine.start().then(async () => { if (engine.state().ready) await loadChats(); render() })
-  } }, ...engines.map((x) => el('option', { value: x.id, textContent: x.label(), selected: x === engine })))
-  return sel
+// ---------------------------------------------------------------- whose AI answers
+const engineIcon = (e: PanelEngine): IconName => (e.id === 'trina' ? 'users' : 'laptop')
+
+async function pickEngine(next: PanelEngine) {
+  menu = null
+  focusNext = 'panel-engine'
+  if (next === engine) return render()
+  useEngine(next)
+  chats = []
+  // words only to the local engines: nothing attached may look as if it went with the message
+  if (!next.takesFiles) { shot = null; files = [] }
+  void chrome.storage.local.set({ [ENGINE_KEY]: next.id }).catch(() => {})
+  newChat()
+  await engine.start()
+  if (engine.state().ready) await loadChats()
+  render()
 }
 
-/** The popup's linked screen (name, tasks with Stop, Disconnect) or its Connect screen, inside the panel. */
-function popupFrame(): HTMLElement {
-  return el('iframe', { cls: 'popup', src: 'popup.html?in=panel', title: t('panelBrowser') })
+/** ask the desktop app again which local engines can answer (the menu's lines follow); quiet, no prompt */
+function probeLocal() {
+  for (const e of local) if (e !== engine) void e.start().then(() => { if (menu === 'engine') render() })
+}
+
+/** "답하는 AI: Trina AX ▾": a labelled button in the composer's row; its menu names each AI with one line under it, and
+ * an AI that cannot run here is shown greyed with the reason (no desktop app on a Mac) */
+function enginePicker(): HTMLElement {
+  const b = el('button', { type: 'button', cls: 'pick', title: t('panelEngine'), ariaExpanded: String(menu === 'engine'), onclick: () => {
+    menu = menu === 'engine' ? null : 'engine'
+    if (menu) { probeLocal(); focusNext = `engine-${engine.id}` }
+    render()
+  } })
+  b.setAttribute('aria-controls', 'panel-menu')
+  const [before, after] = t('panelEngineButton', ['\u0000']).split('\u0000')
+  b.append(el('span', {}, before ?? '', el('b', { textContent: engine.label() }), after ?? ''), icon('chevronDown', 'sm'))
+  b.dataset.testid = 'panel-engine'
+  b.dataset.key = 'panel-engine'
+  return b
+}
+
+function engineMenu(): HTMLElement {
+  // a plain group of buttons (no menu role: Tab moves through them, Escape closes); the open one has focus
+  const box = el('div', { cls: 'menu', id: 'panel-menu', role: 'group' }, el('p', { cls: 'head', id: 'panel-menu-head', textContent: t('panelEngine') }))
+  box.setAttribute('aria-labelledby', 'panel-menu-head')
+  for (const e of engines) {
+    const a = e.availability()
+    const on = e === engine
+    const row = el('button', { type: 'button', cls: 'opt', ariaPressed: String(on), onclick: () => { if (!a.disabled) void pickEngine(e) } },
+      icon(engineIcon(e)),
+      el('span', { cls: 'opt-text' },
+        el('span', { cls: 'opt-name', textContent: e.label() }),
+        el('span', { cls: a.disabled ? 'opt-why' : 'opt-desc', textContent: a.disabled ?? e.describe() }),
+        ...(a.hint && !a.disabled ? [el('span', { cls: 'opt-why', textContent: a.hint })] : [])),
+      ...(on ? [icon('check', 'check')] : []))
+    if (a.disabled) row.setAttribute('aria-disabled', 'true')
+    row.dataset.engine = e.id
+    row.dataset.key = `engine-${e.id}`
+    box.append(row)
+  }
+  return box
+}
+
+// ---------------------------------------------------------------- the composer
+function attachMenu(): HTMLElement {
+  const picker = el('input', { type: 'file', multiple: true, hidden: true, onchange: () => {
+    // one file up to the team's small-upload size (50 MB, SMALL_UPLOAD_MAX); a bigger one is named, not sent
+    const got = Array.from(picker.files ?? [])
+    const big = got.filter((f) => f.size > SMALL_UPLOAD_MAX)
+    note = big.length ? t('panelFileTooBig', [big.map((f) => f.name).join(', ')]) : ''
+    files = [...files, ...got.filter((f) => f.size <= SMALL_UPLOAD_MAX)].slice(0, FILES_MAX)
+    menu = null
+    focusNext = 'panel-attach'
+    render()
+  } })
+  const row = (key: string, name: IconName, label: string, onclick: () => void, disabled = false) => {
+    const b = el('button', { type: 'button', cls: 'opt', onclick: () => { if (!disabled) onclick() } }, icon(name), el('span', { cls: 'opt-text' }, el('span', { textContent: label })))
+    if (disabled) b.setAttribute('aria-disabled', 'true')
+    b.dataset.key = key
+    return b
+  }
+  return el('div', { cls: 'menu narrow', id: 'panel-menu', role: 'group', ariaLabel: t('panelAttach') },
+    row('attach-shot', 'camera', t('panelScreenshot'), () => { menu = null; focusNext = 'panel-attach'; void takeShot() }, !pageToAttach(page)),
+    row('attach-file', 'paperclip', t('panelAttachFile'), () => picker.click(), files.length >= FILES_MAX),
+    picker)
 }
 
 function actButton(): HTMLButtonElement {
-  return running()
-    ? el('button', { cls: 'stop', textContent: t('panelStop'), onclick: () => void stop() })
-    : el('button', { cls: 'primary send', textContent: t('panelSend'), disabled: busySending || (!draft.trim() && !shot), onclick: () => void send() })
+  if (running()) { const b = iconButton('stop', t('panelStop'), () => void stop(), { cls: 'round stop' }); b.classList.add('stop'); return b }
+  const b = iconButton('arrowUp', t('panelSend'), () => void send(), { cls: 'round send' })
+  b.disabled = busySending || engine.state().ready !== true || (!draft.trim() && !shot && !files.length)
+  return b
 }
 
 function composer(): HTMLElement {
-  const box = el('textarea', { value: draft, rows: 2, placeholder: t('panelPlaceholder'), oninput: () => { draft = box.value; const b = app.querySelector<HTMLButtonElement>('.act button.send'); if (b) b.disabled = !draft.trim() && !shot } })
+  const ready = engine.state().ready === true
+  const ph = t('panelPlaceholder', [engine.label()])
+  // not ready: the box waits (the screen above says what it needs), only the picker works
+  const box = el('textarea', { value: draft, rows: 1, placeholder: ph, ariaLabel: ph, disabled: !ready, oninput: () => {
+    draft = box.value
+    const b = app.querySelector<HTMLButtonElement>('.act button.send')
+    if (b) b.disabled = busySending || engine.state().ready !== true || (!draft.trim() && !shot && !files.length)
+  } })
   box.onkeydown = (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() } }
-  const sendBtn = actButton()
   const chips = el('div', { cls: 'chips' })
   // no "this page" chip on a page the AI never uses (the team's own, a browser page): nothing of it goes with a message
-  const shown = pageToAttach(page)
+  const shown = ready ? pageToAttach(page) : null
   if (shown) {
-    const label = aboutPage ? t('panelThisPage', [shown.title || shown.url]) : t('panelAskAboutPage')
-    chips.append(el('button', { cls: `chip${aboutPage ? ' on' : ''}`, title: shown.url, ariaPressed: String(aboutPage), textContent: label, onclick: () => { aboutPage = !aboutPage; render() } }))
-    chips.append(el('button', { cls: 'chip', textContent: t('panelScreenshot'), onclick: () => void takeShot() }))
+    if (aboutPage) {
+      chips.append(el('span', { cls: 'chip on', title: shown.url }, icon('globe', 'sm'), el('span', { textContent: shown.title || shown.url }),
+        el('button', { type: 'button', cls: 'x', ariaLabel: `${t('panelRemove')}: ${t('panelThisPage', [shown.title || shown.url])}`, onclick: () => { aboutPage = false; render() } }, icon('x', 'sm'))))
+    } else {
+      chips.append(el('button', { type: 'button', cls: 'chip off', title: shown.url, onclick: () => { aboutPage = true; render() } }, icon('plus', 'sm'), el('span', { textContent: t('panelAskAboutPage') })))
+    }
   }
-  if (shot) chips.append(el('span', { cls: 'chip on' }, shot.name, el('button', { cls: 'x', ariaLabel: t('panelRemove'), textContent: '×', onclick: () => { shot = null; render() } })))
-  const out = el('footer', {}, chips)
+  const removable = (name: string, drop: () => void, ic: IconName) => el('span', { cls: 'chip', title: name }, icon(ic, 'sm'), el('span', { textContent: name }),
+    el('button', { type: 'button', cls: 'x', ariaLabel: `${t('panelRemove')}: ${name}`, onclick: () => { drop(); render() } }, icon('x', 'sm')))
+  if (shot) chips.append(removable(shot.name, () => { shot = null }, 'camera'))
+  files.forEach((f, i) => chips.append(removable(f.name, () => { files = files.filter((_, k) => k !== i) }, 'file')))
+  // the box's row: attach (an engine that takes files), whose AI answers, send/stop
+  const attach = engine.takesFiles && ready ? [(() => {
+    const b = iconButton('plus', t('panelAttach'), () => { menu = menu === 'attach' ? null : 'attach'; focusNext = menu ? (pageToAttach(page) ? 'attach-shot' : 'attach-file') : null; render() }, { cls: 'round plain', testId: 'panel-attach' })
+    b.setAttribute('aria-controls', 'panel-menu')
+    b.setAttribute('aria-expanded', String(menu === 'attach'))
+    return b
+  })()] : []
+  const bar = el('div', { cls: 'bar' }, ...attach, ...(engines.length > 1 ? [enginePicker()] : []), el('span', { cls: 'spacer' }), el('span', { cls: 'act' }, actButton()))
+  const frame = el('div', { cls: 'box' }, chips, box, bar, ...(menu === 'engine' ? [engineMenu()] : menu === 'attach' && engine.takesFiles ? [attachMenu()] : []))
+  const out = el('footer', {})
   if (aboutPage && chat?.shared) out.append(el('p', { cls: 'note', textContent: t('panelSharedNote') }))
-  if (note) out.append(el('p', { cls: 'error', textContent: note }))
-  out.append(el('div', { cls: 'row' }, box, el('div', { cls: 'act' }, sendBtn)))
+  if (note) out.append(el('p', { cls: 'error', role: 'alert', textContent: note }))
+  out.append(frame)
   // the person's own Claude Code or Codex without <app>: plain words and one Set up button (the desktop app does it)
   const local = engine instanceof LocalEngine ? engine : null
   const hint = local?.note() ?? null
@@ -358,10 +506,45 @@ function composer(): HTMLElement {
     out.append(el('div', { cls: 'setup' },
       el('p', { cls: 'note', textContent: hint.text, ...(hint.running ? { role: 'status' } : {}) }),
       ...(hint.result ? [el('p', { cls: 'error', textContent: hint.result })] : []),
-      ...(hint.action ? [el('button', { cls: 'primary', textContent: hint.action, onclick: () => void local.setup() })] : [])))
+      ...(hint.action ? [el('button', { type: 'button', cls: 'btn primary', textContent: hint.action, onclick: () => void local.setup() })] : [])))
   }
   queueMicrotask(() => { if (document.activeElement === document.body) box.focus() })
   return out
+}
+
+/** An empty chat: the mark, one question, and three things to ask about the page in front (sent with the page). */
+function emptyNode(): HTMLElement {
+  const shown = pageToAttach(page)
+  return el('section', { cls: 'empty' },
+    el('img', { cls: 'mark', src: 'icons/icon-48.png', alt: '' }),
+    el('h1', { textContent: t('panelEmptyTitle') }),
+    ...(shown ? [el('ul', { cls: 'starters' }, ...(['panelStarter1', 'panelStarter2', 'panelStarter3'] as const).map((k) => {
+      const b = el('button', { type: 'button', cls: 'starter', disabled: engine.state().ready !== true, onclick: () => void send(t(k)) }, el('span', { textContent: t(k) }), icon('arrowRight', 'sm'))
+      b.dataset.testid = 'panel-starter'
+      return el('li', {}, b)
+    }))] : []))
+}
+
+/** The engine is not ready (no sign-in, no desktop app, no CLI): what stops it and the steps, in the chat's place; the
+ * composer stays, so another AI can be picked from it. */
+function notReadyNode(): HTMLElement {
+  const st = engine.state()
+  if (st.ready) return el('div')
+  return el('section', { cls: 'empty' },
+    el('h1', { textContent: st.title }),
+    ...(st.body ? [el('p', { textContent: st.body })] : []),
+    ...(st.steps?.length ? [el('ol', {}, ...st.steps.map((x) => el('li', { textContent: x })))] : []),
+    ...(st.retry ? [el('div', {}, el('button', { type: 'button', cls: 'btn primary', textContent: t('panelRetry'), onclick: async () => { await engine.start(); if (engine.state().ready) await loadChats(); render() } }))] : []))
+}
+
+/** the control that gets the focus after the next drawing (a menu's first row when it opens, the button that opened it
+ * when it closes); else the one that had it before, found again by its data-key */
+let focusNext: string | null = null
+const focusedKey = () => (document.activeElement as HTMLElement | null)?.dataset?.key ?? null
+function restoreFocus(before: string | null) {
+  const key = focusNext ?? before
+  focusNext = null
+  if (key) app.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus()
 }
 
 let lastScroll = 0
@@ -369,45 +552,44 @@ function render(scrollEnd = false) {
   useLocale(status.locale)
   document.documentElement.lang = uiLanguage()
   const keep = document.activeElement instanceof HTMLTextAreaElement ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null
+  const before = focusedKey()
   const list = app.querySelector('.messages')
   const atEnd = !list || list.scrollHeight - list.scrollTop - list.clientHeight < 40
   lastScroll = list?.scrollTop ?? lastScroll
   app.replaceChildren()
   if (!status.linked) {
-    app.append(el('section', { cls: 'empty' },
+    app.append(el('section', { cls: 'unlinked' },
       el('h1', { textContent: t('panelNotLinkedTitle') }), el('p', { textContent: t('panelNotLinkedBody') })), popupFrame())
-    return
-  }
-  const st = engine.state()
-  if (st.ready !== true) {
-    app.append(header(), el('section', { cls: 'empty' },
-      el('h1', { textContent: st.title }),
-      ...(st.body ? [el('p', { textContent: st.body })] : []),
-      ...(st.steps?.length ? [el('ol', {}, ...st.steps.map((x) => el('li', { textContent: x })))] : []),
-      ...(st.retry ? [el('button', { cls: 'primary', textContent: t('panelRetry'), onclick: async () => { await engine.start(); if (engine.state().ready) await loadChats(); render() } })] : [])))
     return
   }
   app.append(header())
   if (view === 'menu') { app.append(popupFrame()); return }
   if (view === 'list') {
     app.append(el('nav', { cls: 'chats' },
-      ...(chats.length ? chats.map((c) => el('button', { cls: `chat-row${chat?.id === c.id ? ' current' : ''}`, onclick: () => void openChat(c.id) },
+      ...(chats.length ? chats.map((c) => el('button', { type: 'button', cls: `chat-row${chat?.id === c.id ? ' current' : ''}`, onclick: () => void openChat(c.id) },
         el('span', { cls: 'chat-title', textContent: c.title || t('panelNewChat') }), ...(c.runState !== 'idle' ? [el('span', { cls: 'dot on' })] : [])))
         : [el('p', { cls: 'dim', textContent: t('panelNoChats') })]),
-      el('a', { cls: 'link', href: appUrl(), target: '_blank', rel: 'noopener', textContent: t('panelAllChats') })))
+      ...(engine.appUrl() ? [el('a', { cls: 'link', href: appUrl(), target: '_blank', rel: 'noopener', textContent: t('panelAllChats') })] : [])))
     return
   }
-  if (!status.online) app.append(el('p', { cls: 'banner', textContent: t('panelOffline') }))
+  if (!status.online) app.append(el('p', { cls: 'banner', role: 'status', textContent: t('panelOffline') }))
   const body = el('main', { cls: 'messages' })
   app.append(body, composer())
   fillMessages(body)
   body.scrollTop = scrollEnd || atEnd ? body.scrollHeight : lastScroll
-  if (keep) { const ta = app.querySelector('textarea'); if (ta) { ta.focus(); ta.setSelectionRange(keep.start, keep.end) } }
+  if (keep && !focusNext) { const ta = app.querySelector('textarea'); if (ta) { ta.focus(); ta.setSelectionRange(keep.start, keep.end) } }
+  else restoreFocus(before)
+}
+
+/** The popup's linked screen (name, tasks with Stop, Disconnect) or its Connect screen, inside the panel. */
+function popupFrame(): HTMLElement {
+  return el('iframe', { cls: 'popup', src: 'popup.html?in=panel', title: t('panelBrowser') })
 }
 
 function fillMessages(body: HTMLElement) {
   body.replaceChildren()
-  if (!messages.length) body.append(el('section', { cls: 'empty' }, el('h1', { textContent: t('panelEmptyTitle') }), el('p', { textContent: t('panelEmptyBody') })))
+  if (engine.state().ready !== true) { body.append(notReadyNode()); return }
+  if (!messages.length) body.append(emptyNode())
   for (const m of messages) body.append(messageNode(m))
   for (const c of cards) body.append(cardNode(c))
 }
@@ -418,18 +600,41 @@ function renderMessages() {
   const body = app.querySelector<HTMLElement>('main.messages')
   if (!body || view !== 'chat') return render()
   const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40
+  const before = focusedKey()
   fillMessages(body)
   if (atEnd) body.scrollTop = body.scrollHeight
+  restoreFocus(before)
   const slot = app.querySelector<HTMLElement>('.act')
   if (slot) slot.replaceChildren(actButton())
 }
+
+// a menu over the composer closes on a click elsewhere (after that click did its own work) and on Escape (the focus goes
+// back to the button that opened it)
+document.addEventListener('click', (e) => {
+  if (!menu) return
+  const target = e.target as Element | null
+  // a target the click already redrew (it was taken out of the page) did its own work, the menu's state with it
+  if (!target?.isConnected || target.closest('.menu, .pick, [data-testid="panel-attach"]')) return
+  menu = null
+  render()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !menu) return
+  focusNext = menu === 'engine' ? 'panel-engine' : 'panel-attach'
+  menu = null
+  render()
+})
 
 // ---------------------------------------------------------------- start
 async function begin() {
   started = true
   await engine.start()
+  // the AI picked last time cannot run in this browser any more (no desktop app): the team's AI, the choice kept
+  if (engine.availability().disabled) { useEngine(trina); await engine.start() }
   if (engine.state().ready) await loadChats()
   render()
+  // which of the other AIs can answer here: the picker greys out the ones that cannot (no desktop app on a Mac)
+  probeLocal()
 }
 
 let port: chrome.runtime.Port | null = null
@@ -446,7 +651,9 @@ async function start() {
   const named = Number(new URLSearchParams(location.search).get('window'))
   chromeWindow = Number.isInteger(named) && named > 0 ? named : (await chrome.windows.getCurrent().catch(() => null))?.id ?? null
   connectPort()
-  useEngine(engines[0]!)
+  // whose AI answered last time in this profile (the team's by default)
+  const saved = await chrome.storage.local.get(ENGINE_KEY).then((v) => v[ENGINE_KEY]).catch(() => null)
+  useEngine(engines.find((e) => e.id === saved) ?? engines[0]!)
   status = await ask<PanelStatus>({ type: 'panel.status' })
   render()
   if (status.linked) await begin()
