@@ -77,30 +77,31 @@ describe('every card kind has its line in every app language', () => {
 // a turn with a fake engine: the calls written so the message quotes no address as the person's own words
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d).replace(/\//g, '\\u002f')).join('\n')
 const cm = () => 'cm-' + crypto.randomUUID()
+/** a server confirmation every admin still gets: a team skill (it changes everyone's AI; docs/decisions/20261201-undo-not-cards.md) */
+const skillWrite = (name: string, more: Record<string, unknown> = {}) => ({ tool: 'write', args: { file_path: `skills/${name}/SKILL.md`, content: `---\nname: ${name}\ndescription: A team skill\n---\nDo the thing.\n` }, ...more })
 
 describe('a turn that shows a card always has words', () => {
   let h: Harness
-  let alice: TestSocket
+  let carol: TestSocket
   beforeAll(async () => {
     // safety cards wait inside their call here (with a short limit); the AI's questions wait after the answer
     h = await startHarness({ name: 'card-never-alone', askUserTimeoutMs: 1500, stallTimeoutMs: 60_000 })
-    alice = await h.ws('alice', { windowId: 'win-cna-main' })
-    await alice.next('hello')
+    carol = await h.ws('carol', { windowId: 'win-cna-main' })
+    await carol.next('hello')
   })
-  afterAll(async () => { alice?.close(); await h?.close() })
+  afterAll(async () => { carol?.close(); await h?.close() })
 
-  const put = (rel: string) => { const f = path.join(h.team, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x\n') }
   async function turn(locale: Locale, content: string, onCard?: (turnId: string, r: TurnRequest) => Promise<void>) {
-    h.ctx.db.query('UPDATE users SET locale = ? WHERE id = ?').run(locale, 'alice')
-    const chat = await h.api('alice').call(API.createChat, { body: {} })
-    const from = alice.frames.length
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
-    const card = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
+    h.ctx.db.query('UPDATE users SET locale = ? WHERE id = ?').run(locale, 'carol')
+    const chat = await h.api('carol').call(API.createChat, { body: {} })
+    const from = carol.frames.length
+    const r = await h.api('carol').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+    const card = (await carol.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
     if (onCard) await onCard(r.turnId, card)
-    const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
+    const done = (await carol.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
     // what the stream showed agrees with what was saved (the server's line taken back by a reset when words came)
     let streamed = ''
-    for (const f of alice.frames.slice(from)) {
+    for (const f of carol.frames.slice(from)) {
       if (f.type !== 'message.delta' || f.data.messageId !== r.assistantMessage.id) continue
       streamed = f.data.reset ? streamed.slice(0, f.data.offset) : streamed + f.data.text
     }
@@ -135,18 +136,16 @@ describe('a turn that shows a card always has words', () => {
 
   test('a server confirmation nobody answers: its line, then that nothing was done (es, ja)', async () => {
     for (const L of ['es', 'ja'] as const) {
-      put(`users/alice/CNA-${L}/old.txt`)
-      const { card, done } = await turn(L, fake({ tool: 'delete_files', args: { paths: [`users/alice/CNA-${L}/old.txt`] } }))
+      const { card, done } = await turn(L, fake(skillWrite(`cna-none-${L}`)))
       expect(card).toMatchObject({ kind: 'ask_user', origin: 'server' })
       expect(done.content).toBe(`${cardLead(card, L)}\n\n${cardEnd('timeout', L)}`)
     }
   })
 
   test('a server confirmation answered with no words after: its line, then the answer was taken (id)', async () => {
-    put('users/alice/CNA-id/old.txt')
-    const { card, done } = await turn('id', fake({ tool: 'delete_files', args: { paths: ['users/alice/CNA-id/old.txt'] } }), async (turnId, r) => {
+    const { card, done } = await turn('id', fake(skillWrite('cna-yes-id')), async (turnId, r) => {
       const yes = r.kind === 'ask_user' ? r.options?.[0]?.value : null
-      await h.api('alice').call(API.answerTurn, { params: { id: turnId }, body: { kind: 'ask_user', requestId: r.requestId, answer: yes ?? null } })
+      await h.api('carol').call(API.answerTurn, { params: { id: turnId }, body: { kind: 'ask_user', requestId: r.requestId, answer: yes ?? null } })
     })
     expect(done.content).toBe(`${cardLead(card, 'id')}\n\n${cardEnd('answered', 'id')}`)
   })
@@ -164,25 +163,24 @@ describe('a turn that shows a card always has words', () => {
 // still open after the wait stays open (kept with its call) and the AI goes on with the rest of the work.
 describe('a card answered mid-answer is the same call\'s result, and the answer goes on', () => {
   let h: Harness
-  let alice: TestSocket
+  let carol: TestSocket
   beforeAll(async () => {
     h = await startHarness({ name: 'card-waits-in-call', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000, safetyCardsWait: true })
-    alice = await h.ws('alice', { windowId: 'win-cwic-main' })
-    await alice.next('hello')
+    carol = await h.ws('carol', { windowId: 'win-cwic-main' })
+    await carol.next('hello')
   })
-  afterAll(async () => { alice?.close(); await h?.close() })
+  afterAll(async () => { carol?.close(); await h?.close() })
 
   const abs = (rel: string) => path.join(h.team, ...rel.split('/'))
-  const put = (rel: string) => { fs.mkdirSync(path.dirname(abs(rel)), { recursive: true }); fs.writeFileSync(abs(rel), 'x\n') }
   const rows = (table: string, chatId: string) => (h.ctx.db.query(`SELECT COUNT(*) n FROM ${table} WHERE chat_id = ?`).get(chatId) as { n: number }).n
   /** one turn: the card, then (answer) the press while the call waits; the finished answer and what the chat holds */
   async function turn(content: string, answer?: (r: TurnRequest) => unknown) {
-    const chat = await h.api('alice').call(API.createChat, { body: {} })
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
-    const card = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
-    if (answer) await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: card.kind as 'ask_user', requestId: card.requestId, answer: answer(card) as string } })
-    const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
-    const closed = alice.frames.some((f) => f.type === 'turn.request.closed' && f.data.requestId === card.requestId && f.data.reason !== 'answered')
+    const chat = await h.api('carol').call(API.createChat, { body: {} })
+    const r = await h.api('carol').call(API.sendMessage, { params: { id: chat.id }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+    const card = (await carol.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
+    if (answer) await h.api('carol').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: card.kind as 'ask_user', requestId: card.requestId, answer: answer(card) as string } })
+    const done = (await carol.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
+    const closed = carol.frames.some((f) => f.type === 'turn.request.closed' && f.data.requestId === card.requestId && f.data.reason !== 'answered')
     return { chatId: chat.id, card, done, closed, users: (h.ctx.db.query("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND role = 'user'").get(chat.id) as { n: number }).n }
   }
   const NEXT = { say: '\n\nNEXT-STEP' }
@@ -198,12 +196,11 @@ describe('a card answered mid-answer is the same call\'s result, and the answer 
     expect(rows('open_questions', t.chatId)).toBe(0)
   })
 
-  test('a server confirmation (delete) pressed yes: the same call runs it and the answer goes on', async () => {
-    put('users/alice/CWIC/yes.txt')
-    const t = await turn(fake({ tool: 'delete_files', args: { paths: ['users/alice/CWIC/yes.txt'] }, sayResult: true }, NEXT), firstOption)
+  test('a server confirmation (a team skill) pressed yes: the same call saves it and the answer goes on', async () => {
+    const t = await turn(fake(skillWrite('cwic-yes', { sayResult: true }), NEXT), firstOption)
     expect(t.card).toMatchObject({ kind: 'ask_user', origin: 'server' })
     expect(t.card).not.toHaveProperty('expiresAt')
-    expect(fs.existsSync(abs('users/alice/CWIC/yes.txt'))).toBe(false)
+    expect(fs.existsSync(abs('skills/cwic-yes/SKILL.md'))).toBe(true)
     expect(t.done.content).not.toContain('waiting_for_user')
     expect(t.done.content).toContain('NEXT-STEP')
     expect(t.users).toBe(1)
@@ -211,43 +208,40 @@ describe('a card answered mid-answer is the same call\'s result, and the answer 
   })
 
   test('pressed no: the call says the person said no, in the same answer, and the answer goes on', async () => {
-    put('users/alice/CWIC/no.txt')
-    const t = await turn(fake({ tool: 'delete_files', args: { paths: ['users/alice/CWIC/no.txt'] }, sayResult: true }, NEXT), lastOption)
-    expect(fs.existsSync(abs('users/alice/CWIC/no.txt'))).toBe(true)
-    expect(t.done.content).toContain('The user did not allow this')
+    const t = await turn(fake(skillWrite('cwic-no', { sayResult: true }), NEXT), lastOption)
+    expect(fs.existsSync(abs('skills/cwic-no/SKILL.md'))).toBe(false)
+    expect(t.done.content).not.toContain('waiting_for_user')
     expect(t.done.content).toContain('NEXT-STEP')
     expect(rows('open_questions', t.chatId)).toBe(0)
   })
 
   test('nobody presses within the wait: the card stays open (kept with its call), the AI is told so and goes on', async () => {
     for (const [what, ds] of [
-      ['delete', [{ tool: 'delete_files', args: { paths: ['users/alice/CWIC/later.txt'] }, sayResult: true }]],
+      ['team skill', [skillWrite('cwic-later', { sayResult: true })]],
       ['question', [{ tool: 'ask_user', args: { question: 'Which month?', allowText: true }, sayResult: true }]],
     ] as const) {
-      put('users/alice/CWIC/later.txt')
       const t = await turn(fake(...ds, NEXT))
       expect(t.closed, what).toBe(false)
       expect(rows('open_questions', t.chatId), what).toBe(1)
       expect(t.done.content, what).toMatch(/waiting_for_user|"asked":true/)
       expect(t.done.content, what).not.toContain('End your answer')
       expect(t.done.content, what).toContain('NEXT-STEP')
-      expect(fs.existsSync(abs('users/alice/CWIC/later.txt'))).toBe(true)
+      expect(fs.existsSync(abs('skills/cwic-later/SKILL.md'))).toBe(false)
     }
   })
 
-  test('two deletes in one answer: the second card waits its turn behind the first, never refused as busy', async () => {
-    put('users/alice/CWIC/a.txt'); put('users/alice/CWIC/b.txt')
-    const chat = await h.api('alice').call(API.createChat, { body: {} })
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ agents: [], alongside: [{ tool: 'delete_files', args: { paths: ['users/alice/CWIC/a.txt'] } }, { tool: 'delete_files', args: { paths: ['users/alice/CWIC/b.txt'] }, delay: 300 }] }, NEXT), clientMessageId: cm(), attachmentIds: [] } })
+  test('two server cards at once (calls side by side): both asked and answered, neither refused', async () => {
+    const chat = await h.api('carol').call(API.createChat, { body: {} })
+    const r = await h.api('carol').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ agents: [], alongside: [skillWrite('cwic-a'), skillWrite('cwic-b', { delay: 300 })] }, NEXT), clientMessageId: cm(), attachmentIds: [] } })
     const answeredIds = new Set<string>()
     for (let i = 0; i < 2; i++) {
-      const c = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId && !answeredIds.has(f.data.request.requestId), 20_000)).data.request as TurnRequest
+      const c = (await carol.next('turn.request', (f) => f.data.turnId === r.turnId && !answeredIds.has(f.data.request.requestId), 20_000)).data.request as TurnRequest
       answeredIds.add(c.requestId)
-      await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: c.requestId, answer: firstOption(c) as string } })
+      await h.api('carol').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: c.requestId, answer: firstOption(c) as string } })
     }
-    const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
-    expect(fs.existsSync(abs('users/alice/CWIC/a.txt'))).toBe(false)
-    expect(fs.existsSync(abs('users/alice/CWIC/b.txt'))).toBe(false)
+    const done = (await carol.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)).data.message as Message
+    expect(fs.existsSync(abs('skills/cwic-a/SKILL.md'))).toBe(true)
+    expect(fs.existsSync(abs('skills/cwic-b/SKILL.md'))).toBe(true)
     expect(done.content).toContain('NEXT-STEP')
     expect(done.content).not.toContain('another card is waiting')
   })

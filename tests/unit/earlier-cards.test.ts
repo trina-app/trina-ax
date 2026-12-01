@@ -99,23 +99,23 @@ describe('a card whose result never reached the AI', () => {
     expect((await doneOf(next.messageId)).content).not.toContain('<earlier_cards>')
   })
 
-  test('any other card (a delete card) open when the answer is stopped: the next message says it closed unanswered', async () => {
-    const rel = 'shared/earlier-cards-note.txt'
+  test('any other card (a team skill save, as an admin) open when the answer is stopped: the next message says it closed unanswered', async () => {
+    // (a delete to the trash asks no card since docs/decisions/20261201-undo-not-cards.md; a team skill still does)
+    const rel = 'skills/earlier-cards/SKILL.md'
     const abs = path.join(h.team, ...rel.split('/'))
-    fs.mkdirSync(path.dirname(abs), { recursive: true })
-    fs.writeFileSync(abs, 'x\n')
-    const chat = await h.api('alice').call(API.createChat, { body: {} })
-    const t = await say(chat.id, { tool: 'delete_files', args: { paths: [rel] }, sayResult: true })
+    const chat = await h.api('carol').call(API.createChat, { body: {} })
+    const r = await h.api('carol').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'write', args: { file_path: rel, content: '---\nname: earlier-cards\ndescription: A team skill\n---\nDo the thing.\n' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
+    const t = { turnId: r.turnId, messageId: r.assistantMessage.id }
     await cardOf(t.turnId)
-    await h.api('alice').call(API.stop, { params: { id: chat.id } })
+    await h.api('carol').call(API.stop, { params: { id: chat.id } })
     await doneOf(t.messageId)
     await idle(chat.id)
-    const next = await say(chat.id, { echo: 'message' })
-    const m = await doneOf(next.messageId)
+    const n = await h.api('carol').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ echo: 'message' }), clientMessageId: cm(), attachmentIds: [] } })
+    const m = await doneOf(n.assistantMessage.id)
     expect(m.content).toContain('<earlier_cards>')
-    expect(m.content).toContain('delete_files')
+    expect(m.content).toContain('write')
     expect(m.content).toContain('the card closed unanswered when your answer ended; nothing was done through it')
-    expect(fs.existsSync(abs)).toBe(true)
+    expect(fs.existsSync(abs)).toBe(false)
   })
 
   test('the words: answered, timed out, closed; a describer that throws falls back; tags in a card are neutralized', () => {

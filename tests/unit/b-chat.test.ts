@@ -513,11 +513,15 @@ describe('memories', () => {
   })
 
   test('a safety check of the server takes only its own options: typed text is refused and the card stays open', async () => {
-    // a server card: a delete in a chat that read rooms (docs/decisions/20261201-undo-not-cards.md)
+    // a server card: a delete in a chat that holds another person's words (docs/decisions/20261201-undo-not-cards.md;
+    // a room read in the person's own chat asks nothing since 20261201-no-taint-cards.md)
     fs.mkdirSync(path.join(h.team, 'users/alice'), { recursive: true })
     fs.writeFileSync(path.join(h.team, 'users/alice/safety-check.md'), 'x\n')
     const chat = await newChat()
-    h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chat.id)
+    const q = uuidv7(), a = uuidv7()
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'bob', 'Hi all', 'done')").run(q, chat.id)
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', 'Hello.', 'done')").run(a, chat.id, q)
+    h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a, chat.id)
     const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'delete it\n' + fake({ tool: 'delete_files', args: { paths: ['users/alice/safety-check.md'] }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
     expect(card.data.request).toMatchObject({ kind: 'ask_user', origin: 'server' })

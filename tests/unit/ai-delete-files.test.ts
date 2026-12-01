@@ -86,11 +86,21 @@ async function asFalconMembers<T>(fn: () => Promise<T> | T): Promise<T> {
   try { return await fn() } finally { legacyProjectFolder(h.ctx.db, h.team, 'projects/falcon', before) }
 }
 
+/** another person's words in the chat (a message of Bob's and its answer, the chat's newest): a delete to the trash asks
+ * on its card there (docs/decisions/20261201-undo-not-cards.md; a room read in the person's own chat asks nothing since
+ * 20261201-no-taint-cards.md) */
+function othersWrote(chatId: string) {
+  const q = uuidv7(), a = uuidv7()
+  h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'bob', 'Hi all', 'done')").run(q, chatId)
+  h.ctx.db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', 'Hello.', 'done')").run(a, chatId, q)
+  h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a, chatId)
+}
 /** A chat of `user` that read rooms: the delete card shows there (docs/decisions/20261201-undo-not-cards.md: in a chat
  * with nobody else's words a delete to the trash goes at once, with Undo) */
 async function cardChat(user: string): Promise<string> {
   const id = (await h.api(user).call(API.createChat, { body: {} })).id
   h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(id)
+  othersWrote(id)
   return id
 }
 
