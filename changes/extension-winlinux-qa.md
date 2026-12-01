@@ -1,4 +1,0 @@
-- Chrome extension 0.10.3: the side panel opens with Ctrl+Shift+Y on Windows and Linux (Alt+Shift+T is Chrome's own key there; a Mac keeps Alt+Shift+T), and the popup shows the key Chrome really gave it.
-- Choosing "Apply to all profiles" on a site card now shows as "Chose Allow all sites in every profile" in the chat, in your language, instead of the raw word "all_profiles".
-- The side panel's Claude Code and Codex say "Only on a Mac for now" on Windows and Linux instead of asking you to install the Mac app, and the popup no longer offers linking from the desktop app on Windows.
-- The extension keeps one language through Connect: the popup follows your team page only when that page is in front, and the "connected" page speaks your account's language.
