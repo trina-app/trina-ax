@@ -71,7 +71,11 @@ export const CARD_LATER_TOOLS: ReadonlySet<string> = new Set(['delete_files', 's
  * (StoredStep.sv: shown to a viewer who may list them all); a command's always (20261118-devenv-shared-chats.md). */
 export const PATH_LABEL_TOOLS: ReadonlySet<string> = new Set(['read', 'list', 'glob', 'grep', 'write', 'edit', 'edit_files', 'make_file', 'edit_hwp', 'edit_office', 'comment_docx', 'hwp_render',
   'stamp_pdf', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'resize_images', 'unzip_file', 'make_zip', 'move_files', 'copy_files', 'rename_file', 'rename_files', 'delete_files', 'save_url'])
-export const OPEN_LABEL_TOOLS: ReadonlySet<string> = new Set(['box_shell'])
+export const OPEN_LABEL_TOOLS: ReadonlySet<string> = new Set(['box_shell',
+  // the sender's desktop terminal in a shared chat: "Running on Dion's computer · npm run build" (its line names the
+  // command, as box_shell's; never the output, which is never on the step: chat/terminal-tools.ts,
+  // docs/decisions/20261201-terminal-shared-heavy-jobs.md)
+  'terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files'])
 /** Fails closed: every step but those above shows the generic verb to the others, stored rows too. */
 export const stepRepeatsCard = (step: { kind: string; tool?: string }, pathKept = false): boolean => {
   const tool = step.tool
