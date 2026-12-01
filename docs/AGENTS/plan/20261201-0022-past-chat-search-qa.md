@@ -27,7 +27,7 @@ In:
    of this feature and the existing ones) is in that set.
 2. The tool's result is facts only (what was found, or "No chats match …"); how to answer and when to search again
    are in PAST_CHATS_RULE (instructions), never in the result.
-3. Migration 704: `chats.from_search` (0/1), set when a chat's first message came from ⌘K (`origin: 'search'`). Such a
+3. Migration 473: `chats.from_search` (0/1), set when a chat's first message came from ⌘K (`origin: 'search'`). Such a
    chat is left out of search_chats while its only question is that one; once the person goes on in it, it is a chat
    like any other. ⌘K's own chat list is unchanged.
 
@@ -46,7 +46,7 @@ Adds to docs/decisions/20261130-past-chat-search.md (a "QA fixes" line), no new 
 
 ## Risks
 
-Migration number: highest on dev is 703; 704 is checked against open PRs. Additive column, default 0.
+Migration number: component B is 200–299 and 400–499; its highest on dev is 472, so 473 (checked against open PRs). Additive column, default 0.
 
 ## Tests
 

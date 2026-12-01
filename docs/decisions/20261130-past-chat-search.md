@@ -59,7 +59,7 @@
 - **QA fixes (2026-12-01, plan [20261201-0022-past-chat-search-qa](../AGENTS/plan/20261201-0022-past-chat-search-qa.md)):**
   `search_chats` is a read, so it never waits for the room card after a room read (ROOMS_SEEN_READ_ONLY_TOOLS); its
   result holds facts only (no "say so", "try …": a model echoed one as answer text), how to answer is in the
-  instructions; a chat whose first message came from ⌘K "Ask Trina" (`chats.from_search`, migration 704) is no hit
+  instructions; a chat whose first message came from ⌘K "Ask Trina" (`chats.from_search`, migration 473) is no hit
   while that find-a-chat question is its only one.
 - **Left out:** ⌘K's own chat rows jumping to the matched message, threads under answers, MCP connections, a Settings
   switch, scheduled runs.
