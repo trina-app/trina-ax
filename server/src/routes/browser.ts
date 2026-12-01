@@ -6,6 +6,7 @@ import { API, BrowserUploadTicket } from '@mycel/shared/api'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import { getChatRuntime } from '../chat/runtime'
+import { ownWindow, windowOf } from '../http/window-owner'
 
 /** Screenshots come back base64 inside the result (contract: up to 20 MB of image data). */
 export const BROWSER_RESULT_LIMIT = 25 * 1024 * 1024
@@ -17,7 +18,8 @@ export const browserRoutes: RouteModule = {
     const rt = getChatRuntime(ctx)
     kit.handle(API.pollCalls, async ({ c, query, auth }) => {
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(query.windowId)) fail('validation', undefined, { fields: { 'query.windowId': 'bad window id' } })
-      const calls = await rt.relay.poll(auth.user.id, query.windowId, query.waitMs ?? 25_000, c.req.raw.signal, query.pane)
+      // only the sign-in that owns this window polls it (docs/decisions/20261201-window-session-binding.md)
+      const calls = await rt.relay.poll(auth.user.id, ownWindow(rt.hub, auth, query.windowId), query.waitMs ?? 25_000, c.req.raw.signal, query.pane)
       return { calls }
     })
     // file_upload's files, one ticket each (realtime/browser-uploads.ts): the person's own, once, after the file is
@@ -32,8 +34,9 @@ export const browserRoutes: RouteModule = {
         headers: { 'content-type': 'application/octet-stream', 'content-length': String(got.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'attachment' },
       })
     })
-    kit.handle(API.postResult, ({ body, auth }) => {
-      if (!rt.relay.result(auth.user.id, body)) fail('not_found')
+    // the result names its window (x-mycel-window), which this sign-in owns; only the window the call went to answers it
+    kit.handle(API.postResult, ({ c, body, auth }) => {
+      if (!rt.relay.result(auth.user.id, body, windowOf(c, rt.hub, auth) ?? undefined)) fail('not_found')
     }, { jsonLimit: BROWSER_RESULT_LIMIT })
   },
 }

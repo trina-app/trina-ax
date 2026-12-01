@@ -7,7 +7,7 @@ import { accessRequestsOf } from '../chat/access-requests'
 import { markTeamShares } from '../chat/team-shares'
 import { redactorFor } from '../integrations/connections/redact'
 import { searchForms, searchWords } from '@mycel/shared'
-import { ACCESS_TARGET_ID, API, CHAT_FILE_EDIT_MAX, DEFAULT_LOCALE, WINDOW_HEADER, type Attachment, type Chat, type Effort, type EngineId, type Locale, type Message, type UserRef } from '@mycel/shared/api'
+import { ACCESS_TARGET_ID, API, CHAT_FILE_EDIT_MAX, DEFAULT_LOCALE, type Attachment, type Chat, type Effort, type EngineId, type Locale, type Message, type UserRef } from '@mycel/shared/api'
 import type { Context } from 'hono'
 import type { RouteModule } from './module'
 import type { AppContext } from '../context'
@@ -77,13 +77,12 @@ import { adoptLeftoverFolders } from '../chat/members-only-once'
 import { dismissUpdateNotice, joinUpdateNoticeProjects, updateNoticeProjects } from '../chat/old-projects'
 import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
+import { windowOf } from '../http/window-owner'
 
-const WINDOW_RE = /^[A-Za-z0-9_-]{8,64}$/
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
  * may differ from the server's). */
 export const turnZone = (z: string | undefined) => canonicalTimeZone(z) ?? undefined
-export const windowOf = (c: Context<AppEnv>) => { const w = c.req.header(WINDOW_HEADER); return w && WINDOW_RE.test(w) ? w : null }
 
 /** The chat for this request (chat/shared.ts chatFor): the caller's own, or a shared project chat they see, with the
  * access `mode` needs. */
@@ -900,7 +899,7 @@ export const chatsRoutes: RouteModule = {
       }
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
       try {
-        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
+        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
           user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId } })
         // sent: their place in line is gone (more of theirs waiting go to the back); the others hear how many still wait
         if (a.shared && rt.sharedWaiting.sent(chat.id, auth.user.id)) rt.publishChat(auth.user.id, chat.id, 'updated')
@@ -944,7 +943,7 @@ export const chatsRoutes: RouteModule = {
       busy(a, c.get('locale'), auth.user.id)
       checkBudget(ctx, auth.user.id, c.get('locale'))
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
-      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
+      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
     })
 
     // a shared chat: one's own messages only
@@ -973,7 +972,7 @@ export const chatsRoutes: RouteModule = {
       }
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
       try {
-        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
+        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c, rt.hub, auth), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
           user: { parentId: target.parent_id, content: body.content, attachments: atts, clientMessageId: body.clientMessageId } })
       } catch (e) {
         discardCopies(ctx, auth.user.id, picked, atts)
@@ -1000,11 +999,11 @@ export const chatsRoutes: RouteModule = {
       const a = chatOf(rt, c, auth, params.id, 'view')
       const chat = a.row
       // the AI's questions that wait after their answer ended (chat/open-questions.ts): the caller's own only
-      const later = openQuestionsOf(ctx.db, chat.id, auth.user.id, windowOf(c))
+      const later = openQuestionsOf(ctx.db, chat.id, auth.user.id, windowOf(c, rt.hub, auth))
       if (a.shared && rt.activeTurnUser(chat.id) !== auth.user.id) return { items: later }
       const turnId = rt.activeTurn(chat.id)
       const exec = turnId ? rt.execFor(turnId) : undefined
-      return { items: [...(exec ? exec.cardsFor(windowOf(c)) : []), ...later] }
+      return { items: [...(exec ? exec.cardsFor(windowOf(c, rt.hub, auth)) : []), ...later] }
     })
 
     /**
@@ -1036,7 +1035,9 @@ export const chatsRoutes: RouteModule = {
         const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, a.row, {}, locale)
         const hidden = labelsHidden(ctx.db, a.shared, q.messageId)
         // a browser site's call runs again in the window whose browser it was for
-        rt.createTurn({ chat: a.row, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: ready.window ?? windowOf(c), clientKind: auth.session.client, engine, model, effort, substitutedFrom,
+        rt.createTurn({ chat: a.row, userId: auth.user.id, locale: rt.userLocale(auth.user.id), // the waiting questions' window only when this sign-in owns it (another sign-in's window is never steered from
+        // here: docs/decisions/20261201-window-session-binding.md), else the request's own window
+        windowId: ready.window && rt.hub.ownsWindow(auth.user.id, ready.window, auth.session.id) ? ready.window : windowOf(c, rt.hub, auth), clientKind: auth.session.client, engine, model, effort, substitutedFrom,
           // from the chat's newest answer: a waiting call's card stays open while the chat goes on (the person wrote
           // instead of pressing), and a late press continues the conversation there, never as a branch from the asking
           // answer (docs/decisions/20261122-late-card-answer-resumes.md); with nothing after it, that is the asking answer
@@ -1066,7 +1067,7 @@ export const chatsRoutes: RouteModule = {
       const later = !exec?.openRequest(body.requestId) ? openQuestion(ctx.db, params.id, body.requestId, auth.user.id) : null
       if (later && later.request.kind !== body.kind) fail('conflict', tr('requestClosed', c.get('locale')))
       // a card for one desktop window (a browser site) is answered from that window only, as when it waited in its call
-      if (later?.window && windowOf(c) !== later.window) fail('conflict', tr('requestClosed', c.get('locale')))
+      if (later?.window && windowOf(c, rt.hub, auth) !== later.window) fail('conflict', tr('requestClosed', c.get('locale')))
       if (later) return answerLater(c, auth, params.id, body.requestId, later, value)
       const done = exec ? exec.answer(body.requestId, body.kind, value) : 'closed'
       if (done === 'closed') fail('conflict', tr('requestClosed', c.get('locale')))
