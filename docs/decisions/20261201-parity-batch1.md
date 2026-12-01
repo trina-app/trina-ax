@@ -28,7 +28,7 @@
 - **Rule, a card press:** the engine message for a press is the card's answer as data (`<answered_cards>`,
   `<answered_questions>`), never the label. A press is not the person's words for the answer's language: the message
   they typed before it is.
-- **Rule, addresses:** a web address, an e-mail address or a path is a name, never words of a language, in the script
+- **Rule, addresses:** a web address or an e-mail address is a name, never words of a language, in the script
   checks (chat/narration.ts `withoutAddresses`).
 - **Rule, text:** C1 one more question when no option fits, never the same question twice, no hard stop; C2 an edit,
   move or rename picks the best fit and says which (Undo), share, post and delete still ask which one; C3 one offer to

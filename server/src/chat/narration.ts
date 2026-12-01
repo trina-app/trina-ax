@@ -467,12 +467,13 @@ export function languageSwitchNote(message: string, previous: string | null | un
  * language the person writes in (QA TC-f1c-01: a Korean question under such a quote got an English answer). */
 export const ownWords = (m: string): string => m.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n')
 
-/** The text without web addresses, e-mail addresses and paths: names in Latin letters whatever language the sentence
+/** The text without web addresses and e-mail addresses: names in Latin letters whatever language the sentence
  * around them is in, so they never decide the script (messageScript, narrationScript, languageSwitchNote). */
 export const withoutAddresses = (m: string): string => m.replace(/\S+/g, (w) => (ADDRESS.test(w) ? ' ' : w))
-/** one whitespace-free word that is an address: a link, an e-mail address or a path (a word, so a long message of one
- * run of letters is checked in one pass, never backtracked over) */
-const ADDRESS = /^\W*(?:(?:https?:\/\/|www\.)|[^\s@]+@[^\s@]+\.[^\s@]+$|[^/]*\/)/i
+/** one whitespace-free word that is an address: a link or an e-mail address (a word, so a long message of one run of
+ * letters is checked in one pass, never backtracked over). Not paths: a quoted path is often the person's own file name
+ * in their language */
+const ADDRESS = /^\W*(?:(?:https?:\/\/|www\.)|[^\s@]+@[^\s@]+\.[^\s@]+$)/i
 
 /** A message that quotes something ("> " lines) and has words of the person's own in a clear script: the answer follows
  * those words, never the quote (said next to the message, in its own block, like languageSwitchNote). */
