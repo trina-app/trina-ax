@@ -54,7 +54,7 @@ export const PDF_WORDS: Record<'edited' | 'merged' | 'part', Record<Locale, stri
   part: { ko: '부분', en: 'part', id: 'bagian', ja: 'パート', es: 'parte', zh: '部分' },
 }
 
-export const EDIT_PDF_DESCRIPTION = 'Change an existing PDF and save the result as a new PDF next to it (the original stays as it is; a PDF you made in this turn is changed in place unless you give output). ' +
+export const EDIT_PDF_DESCRIPTION = 'Change an existing PDF: with replace: true the file itself (a new version), else the result is a new PDF next to it (a PDF you made in this turn is changed in place unless you give output). ' +
   'A file of this chat (chat:files/<file_id>/<name>, read it first) is changed in place instead: without output it gets a new version, opened from the same file in the chat, and the earlier version stays; never make a second copy of it. ' +
   'Every call that changes a file saves it: never call it just to try something out. ' +
   'operations, applied in order: remove_pages, keep_pages (extract pages), reorder_pages, rotate_pages, insert_pdf (pages of another PDF at a position), ' +
@@ -66,7 +66,7 @@ export const EDIT_PDF_DESCRIPTION = 'Change an existing PDF and save the result 
   'Pages are written like "1,3-5,last", "2-last" or "all"; each operation sees the pages as they are after the ones before it. ' +
   'Positions are a preset or { x_mm, y_mm } from the top-left of the page as it is shown. Works on scanned PDFs too. ' +
   'Words that are part of a picture (a scanned page) and the PDF\'s pictures cannot be changed. A PDF locked with a password cannot be changed. ' +
-  'Replace a team PDF (replace: true) only when the user explicitly asks for that, after reading it. ' +
+  'To change the PDF itself ("fix this PDF", "add the date to it"), read it, then use replace: true: it gets a new version and the earlier one stays in its history; give output for a separate copy. ' +
   'After adding text, a stamp or a watermark, read the changed page of the new file with pages and as_images to check it before you answer.'
 export const MERGE_PDFS_DESCRIPTION = 'Join several PDFs into one new PDF, in the order given (a { path, pages } entry takes only those pages). ' +
   'The files stay as they are; the new file is "<first name> (merged).pdf" next to the first one unless you give output.'

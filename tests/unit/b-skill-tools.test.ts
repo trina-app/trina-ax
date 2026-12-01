@@ -80,14 +80,17 @@ const newChat = async (user: string, engine?: EngineId) => (await h.api(user).ca
 const events = (turnId: string, tool: string) => h.ctx.db.query('SELECT summary, ok, parent_tool_use_id AS parent FROM tool_events WHERE turn_id = ? AND tool = ? ORDER BY id').all(turnId, tool) as { summary: string; ok: number; parent: string | null }[]
 
 describe('offered to every engine under the same names', () => {
-  test('Claude Code: our skill and find_skills are allowed, its own Skill and ToolSearch stay denied', async () => {
+  test('Claude Code: our skill and find_skills are allowed, its own Skill stays denied; ToolSearch loads our tools on demand', async () => {
     const r = await send('alice', await newChat('alice'), fake({ echo: 'tools' }, SEP, { echo: 'args' }))
     const [tools, argsJson] = r.content.split('\n----\n')
     expect(tools!.split(',')).toEqual(expect.arrayContaining(['skill', 'find_skills']))
     const argv = JSON.parse(argsJson!) as string[]
     const flag = (f: string) => argv[argv.indexOf(f) + 1]!.split(',')
     expect(flag('--allowedTools')).toEqual(expect.arrayContaining(['mcp__team__skill', 'mcp__team__find_skills']))
-    expect(flag('--disallowedTools')).toEqual(expect.arrayContaining(['Skill', 'ToolSearch']))
+    expect(flag('--disallowedTools')).toEqual(expect.arrayContaining(['Skill']))
+    // ToolSearch reads only the tools the turn already has (the ones loaded on demand): offered, not denied
+    expect(flag('--disallowedTools')).not.toContain('ToolSearch')
+    expect(flag('--tools')).toContain('ToolSearch')
     expect(flag('--tools')).not.toContain('Skill')
     expect(argv).toContain('--disable-slash-commands')
     // the model proxy's names for this turn: the same tools; a request naming Claude Code's own Skill is refused
@@ -97,7 +100,12 @@ describe('offered to every engine under the same names', () => {
     expect(policy.team).toEqual(expect.arrayContaining(['skill', 'find_skills']))
     expect(checkToolNames({ tools: [{ name: 'mcp__team__skill' }, { name: 'mcp__team__find_skills' }] }, policy)).toBeNull()
     expect(checkToolNames({ tools: [{ name: 'Skill' }] }, policy)).toContain('Skill')
-    expect(checkToolNames({ tools: [{ name: 'ToolSearch' }] }, policy)).toContain('ToolSearch')
+    // Claude Code's ToolSearch only with a token that loads tools on demand (engine/claude.ts CLAUDE_TOOL_SEARCH)
+    expect(policy.toolSearch).toBe(true)
+    expect(checkToolNames({ tools: [{ name: 'ToolSearch' }, { name: 'mcp__team__skill', defer_loading: true }] }, policy)).toBeNull()
+    expect(checkToolNames({ tools: [{ name: 'ToolSearch' }] }, { ...policy, toolSearch: false })).toContain('ToolSearch')
+    expect(toolPolicyOf({ tools: JSON.stringify({ agent: false, webSearch: true, toolSearch: true }) }).toolSearch).toBe(true)
+    expect(toolPolicyOf({ tools: JSON.stringify({ agent: false, webSearch: true }) }).toolSearch).toBeUndefined()
   })
 
   test('Codex: the team server\'s enabled tools include them', async () => {

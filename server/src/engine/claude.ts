@@ -55,6 +55,15 @@ export const CLAUDE_BUILTIN_DENIED = ['Artifact', 'AskUserQuestion', 'Bash', 'Cr
 // cc-plugin-agents-md would feed AGENTS.md files into the context. They are switched off explicitly.
 export const CLAUDE_BUILTIN_PLUGINS_OFF = ['cc-plugin-agents-md@builtin', 'cc-plugin-plugin-authoring@builtin']
 export const CLAUDE_LOCK_SETTINGS = { autoMemoryEnabled: false, disableAllHooks: true, includeGitInstructions: false, enabledPlugins: Object.fromEntries(CLAUDE_BUILTIN_PLUGINS_OFF.map((p) => [p, false])) }
+/**
+ * Claude Code's own tool search (docs/decisions/20261201-parity-batch1.md): the large and rarely needed tools of our MCP
+ * server (ON_DEMAND_TOOLS, mcp/protocol.ts listedTools) are listed by name only and loaded with ToolSearch when a
+ * request needs one, as Claude Code does with every MCP server; the everyday tools carry `anthropic/alwaysLoad` and go
+ * with every request as before. ToolSearch only reads the tool list the engine already has. Not with an
+ * Anthropic-compatible gateway: its models may not take the tool references a search answers with.
+ */
+export const CLAUDE_TOOL_SEARCH = 'ToolSearch'
+export const claudeToolSearch = (conf: Pick<ClaudeConf, 'authMode' | 'gatewayModels'>): boolean => conf.authMode === 'local-login' || !conf.gatewayModels
 /** exactly what the engine may call */
 export const CLAUDE_ALLOWED_TOOLS = [...Object.keys(FILE_TOOLS).map((t) => TEAM_TOOL_PREFIX + t), ...ENGINE_BUILTIN_ALLOWED]
 
@@ -191,11 +200,12 @@ export function buildClaudeLaunch(i: {
   // a gateway has no "Claude Code default": the turn names the gateway's default model
   const gw = conf.authMode !== 'local-login' ? conf.gatewayModels : undefined
   const model = i.model ?? gw?.default
+  const search = claudeToolSearch(conf)
   const args = [
     '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--include-hook-events',
-    '--tools', [...(web ? ENGINE_BUILTIN_ALLOWED : []), ...(sub ? [CLAUDE_AGENT_TOOL] : [])].join(','),
-    '--allowedTools', [...CLAUDE_ALLOWED_TOOLS.filter(t => web || t !== 'WebSearch'), ...(i.extraTools ?? []).map((t) => TEAM_TOOL_PREFIX + t), ...(sub ? [CLAUDE_AGENT_TOOL] : [])].join(','),
-    '--disallowedTools', [...CLAUDE_BUILTIN_DENIED, ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL])].join(','),
+    '--tools', [...(web ? ENGINE_BUILTIN_ALLOWED : []), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
+    '--allowedTools', [...CLAUDE_ALLOWED_TOOLS.filter(t => web || t !== 'WebSearch'), ...(i.extraTools ?? []).map((t) => TEAM_TOOL_PREFIX + t), ...(sub ? [CLAUDE_AGENT_TOOL] : []), ...(search ? [CLAUDE_TOOL_SEARCH] : [])].join(','),
+    '--disallowedTools', [...CLAUDE_BUILTIN_DENIED.filter((t) => !search || t !== CLAUDE_TOOL_SEARCH), ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL])].join(','),
     '--strict-mcp-config', '--mcp-config', '{MCP_CONFIG}',
     '--setting-sources', '',
     '--settings', JSON.stringify(CLAUDE_LOCK_SETTINGS),
@@ -220,7 +230,9 @@ export function buildClaudeLaunch(i: {
   // /tmp/cc-socks-<uid>, so CLAUDE_CODE_TMPDIR is set too (macOS spike 2026-10-21)
   const tmp = path.join(i.chatDir, '.tmp') // created by the launcher
   const env: Record<string, string> = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, ...CLAUDE_LOCK_ENV,
-    MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) }
+    MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS),
+    // on by name, not Claude Code's "auto": the model proxy is not Anthropic's own address, where auto stays off
+    ENABLE_TOOL_SEARCH: search ? 'true' : 'false' }
   const tz = engineTimeZone() // the team's time zone (system/time-zone.ts): a Linux server itself runs in UTC
   if (tz) env.TZ = tz
   if (conf.authMode === 'local-login') {

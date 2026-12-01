@@ -55,7 +55,7 @@ const YES_NO = [{ label: 'Yes', value: 'yes' }, { label: 'No', value: 'no' }]
 const clear = () => h.ctx.db.query('DELETE FROM card_always_allow').run()
 
 describe('where it applies', () => {
-  test('the person\'s own app: offered; a scheduled run, a Slack question, a restricted turn: never', () => {
+  test('the person\'s own app: offered; a scheduled run, a Slack question, a restricted turn: never offered (a choice made holds in the first two)', () => {
     clear()
     for (const k of ['web', 'desktop', 'mobile']) expect(alwaysHere(place({ clientKind: k }), 'project_members'), k).toBe('offer')
     for (const k of ['slack', null]) expect(alwaysHere(place({ clientKind: k }), 'project_members'), String(k)).toBeNull()
@@ -68,6 +68,10 @@ describe('where it applies', () => {
     keepAlways(h.ctx.db, 'alice', 'project_members', null)
     expect(alwaysHere(place(), 'project_members')).toBe('on')
     expect(alwaysHere(place({ clientKind: 'schedule' }), 'project_members')).toBe('on')
+    // and in a question she asks from Slack (parity audit B15): her own choice holds there too, never offered
+    expect(alwaysHere(place({ clientKind: 'slack' }), 'project_members')).toBe('on')
+    expect(alwaysHere(place({ clientKind: 'slack', userId: 'carol' }), 'project_members')).toBeNull()
+    expect(alwaysHere(place({ clientKind: null }), 'project_members')).toBeNull()
     expect(alwaysHere(place({ clientKind: 'schedule', userId: 'carol' }), 'project_members')).toBeNull()
     expect(alwaysHere(place({ clientKind: 'schedule' }), 'video')).toBeNull()
     expect(alwaysHere(place({ clientKind: 'schedule', restricted: true }), 'project_members')).toBeNull()

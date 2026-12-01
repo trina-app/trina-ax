@@ -18,7 +18,8 @@
 // - What: a team folder (never the team root, users/, a project's folder or skills/, whose managers are picked on
 //   Admin › Members), one person or group (never "everyone": General access and Limit access are not the AI's), view
 //   or edit. A guest only where they have a rule already (their one project: the save refuses anywhere else).
-// - The card every time (M8): no "Always allow" kind, no explicit-ask skip, for adds, changes and removals alike. It
+// - The card unless the person chose "Always allow" for folder access (see above; the M8 "card every time" is older), no
+//   explicit-ask skip, for adds, changes and removals alike. It
 //   shows the folder and the person in the server's words, how many people open it now and after, who gets and loses
 //   access (from the same preview as Admin › Folder permissions: admin/access-explain.ts explainEdit). When the change
 //   takes the folder from someone while files inside are shared one by one, the PERSON picks on the card whether those

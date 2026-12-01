@@ -24,11 +24,10 @@ import crypto from 'node:crypto'
 import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
 import { recordSent, webEcho } from '../tools/connection-urls'
 import { normUrl, rememberUrls } from '../tools/url-gate'
-import { GUEST_ANSWER_STEP_LIMIT, UNATTENDED_ANSWER_STEP_LIMIT } from '@mycel/shared/api'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
 import type { ApiErrorBody, Attachment, ConfirmDetail as ConfirmDetailT, Effort, EngineId, FileChange, FileChangeSummary, Locale, MessageStatus, OpenTurnRequest, Step, TurnRequest, TurnStopReason } from '@mycel/shared/api'
 import { writeEngineModelUsage } from './turn-models'
-import { buildClaudeLaunch, CLAUDE_EFFORT, SUBSCRIPTION_DEFAULT_MODEL, type ClaudeConf } from '../engine/claude'
+import { buildClaudeLaunch, CLAUDE_EFFORT, claudeToolSearch, SUBSCRIPTION_DEFAULT_MODEL, type ClaudeConf } from '../engine/claude'
 import { buildCodexLaunch, CODEX_VERSION, prepareCodexTurn, type CodexConf } from '../engine/codex'
 import { ClaudeStreamParser, hitList } from '../engine/claude-parse'
 import { Utf8Lines, Utf8Text } from '../engine/lines'
@@ -56,7 +55,7 @@ import { folderLinkOf } from '../files/shared-folder-reads'
 import { folderSharesOf } from '../files/folder-shares'
 import { SERVER_OWN_FOLDERS } from '../files/own-folders'
 import { CONTEXT_RECOVER_MAX, contextRecoverBlock } from './context-recover'
-import { apiTimeContext, buildSubagentPrompt, buildTurnContext, forkNote, sinceOwnBlock, buildTurnPrompt, continuationBlock, contextTokensFor, stoppedAnswerBlock, historyTrimmed, instructionFiles, neutralizeTags, promptBudget, skillBlock, skillHintsBlock, type PromptInput } from './prompt'
+import { apiTimeContext, buildSubagentPrompt, buildTurnContext, contextBaseline, type ContextBaseline, forkNote, sinceOwnBlock, buildTurnPrompt, continuationBlock, contextTokensFor, stoppedAnswerBlock, historyTrimmed, instructionFiles, neutralizeTags, promptBudget, skillBlock, skillHintsBlock, type PromptInput } from './prompt'
 import { sessionPicturesKept, setApiVisionTurn, textTokens, turnImageCaps } from '../files/vision'
 import { sideRoomOf } from './side-room'
 import { BROWSER_BRIDGE_VERSION, STEP_TEXT } from '@mycel/shared'
@@ -89,7 +88,7 @@ import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
 import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -309,14 +308,6 @@ export function phoneTurn(clientKind: string | null | undefined, mobileWindow: (
   return clientKind === 'mobile' || (clientKind === 'web' && mobileWindow())
 }
 
-/** Tool rounds of one answer: the team limit, at most GUEST_ANSWER_STEP_LIMIT for a guest and
- * UNATTENDED_ANSWER_STEP_LIMIT for a run nobody watches (docs/decisions/20261118-limits-caps.md). */
-export function answerStepCap(team: number, o: { guest: boolean; unattended: boolean }): number {
-  let n = team
-  if (o.guest) n = Math.min(n, GUEST_ANSWER_STEP_LIMIT)
-  if (o.unattended) n = Math.min(n, UNATTENDED_ANSWER_STEP_LIMIT)
-  return n
-}
 
 /** Tools whose calls get no step under the answer (their tool_end then finds no step and changes nothing). */
 const HIDDEN_STEP_TOOLS = new Set(['set_title', 'todo_write'])
@@ -813,7 +804,7 @@ export class TurnExec {
   /** that stretch, taken out of the answer while a continuation writes the answer; put back if it writes nothing */
   private staleText: { at: number; text: string; interim: number } | null = null
   /** what this Claude attempt was started with (the init check, docs/DECISIONS.md "Sub-agents") */
-  private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string> } = { webSearch: true, subagents: false }
+  private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string>; toolSearch?: boolean } = { webSearch: true, subagents: false }
   /** the folder of the chat's project (loose files saved there get no placement note), null: none */
   projectFolder: string | null = null
   /** the chat's project whose skills this turn uses (docs/DECISIONS.md "Project skills": never in a room), null: none */
@@ -1128,8 +1119,11 @@ export class TurnExec {
     const chat = rt.store.chatRow(spec.chatId)
     const userMsg = rt.store.messageRow(spec.userMessageId)
     if (!chat || !userMsg) { this.error = engineError('crash', spec.locale); return }
-    this.narration = new NarrationHold(narrationScript(spec.locale, userMsg.content, this.previousUserText(userMsg.parent_id)), userMsg.content)
-    this.lead = { script: leadScript(spec.locale, userMsg.content, this.previousUserText(userMsg.parent_id)), said: userMsg.content }
+    // a press on a card (its choices only, no typed words) says nothing about the language: the person's last typed
+    // message does (parity audit, T06/T22: an English button label turned a Korean chat English)
+    const typed = this.typedText(userMsg)
+    this.narration = new NarrationHold(narrationScript(spec.locale, typed, this.previousUserText(userMsg.parent_id)), typed)
+    this.lead = { script: leadScript(spec.locale, typed, this.previousUserText(userMsg.parent_id)), said: typed }
     if (this.oldRoomSession) { this.error = engineError('crash', spec.locale); return }
     // a shared project chat is never confidential (read-only while safe operations are on), and runs only while its
     // person still sees its project (access may have gone while the turn waited in the queue)
@@ -1573,9 +1567,10 @@ export class TurnExec {
     // what a general-purpose sub-agent may use, and the instructions every sub-agent gets (memories and history never)
     let turnTools = [...Object.keys(FILE_TOOLS), ...extraTools]
     let childTools = turnTools.filter((t) => !PARENT_ONLY_TOOLS.has(t))
-    // each sub-agent gets the answer's own cap (QA TC-4911), which is 150 for a guest and a run nobody watches
+    // each sub-agent gets the answer's own cap (QA TC-4911): the team's, for every answer (the 150 for guests and runs
+    // nobody watches went with the parity audit, 2026-12-01: Claude Code has no such cap)
     const subagentLaunch = () => subagents
-      ? { agents: buildAgentDefinitions({ tools: turnTools, webSearch, maxTurns: answerStepCap(rt.maxEngineTurns, { guest: isGuestUser(rt.db, spec.userId), unattended: spec.clientKind === 'schedule' || this.slackChat }) }), prompt: buildSubagentPrompt(rt.files, { ...promptInput(false), memories: [], browser: false }, childTools) }
+      ? { agents: buildAgentDefinitions({ tools: turnTools, webSearch, toolSearch: !!claude && claudeToolSearch(claude), maxTurns: rt.maxEngineTurns }), prompt: buildSubagentPrompt(rt.files, { ...promptInput(false), memories: [], browser: false }, childTools) }
       : undefined
     // the answer before this message: a resumed session ends there, so it remembers what that answer's session did
     const before = userMsg.parent_id ? rt.store.messageRow(userMsg.parent_id) : null
@@ -1713,17 +1708,22 @@ export class TurnExec {
     const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
-    const switched = languageSwitchNote(userMsg.content, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(userMsg.content)
+    const switched = languageSwitchNote(typed, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(typed)
     // the pages of this chat (artifact keys) as this person sees them: a turn that did not make a page changes it by its
     // key instead of making a second one (scenario QA S-033; tools/artifact.ts pagesBlock)
     let pages = ''
     if (toolSet.has('artifact') && !this.restricted) { try { pages = componentC(rt.ctx).artifacts.pagesBlock(spec.userId, spec.chatId) } catch (e) { rt.log.warn('chat pages block failed', { err: e, turn: this.id }) } }
     // a fork's first answer (chat/fork.ts): this chat is now the person's own copy of the shared chat (said once)
     const forkTitle = chat.fork_title ?? ''
+    // a press on a card: its answer goes in the blocks above as data (answered_cards, answered_questions), never as the
+    // button's label in the app's language, which the model read as the person's words (parity audit T06, T22)
+    // (only when the blocks say what was pressed: the AI's question answered, or the safety cards' calls run again now;
+    // a regenerate of a press keeps the label, its calls ran earlier)
+    const pressOnly = !typed && (!!answeredQ || waited.calls.length > 0)
     // a fork of the person's own chat ("Fork"): its note says so, not a shared chat's (the chat it came from as it is
     // now; gone: by whether the copy holds anyone else's words)
     const forkLine = (resumed: boolean) => forkFirst ? `${forkNote({ title: forkTitle, name: this.principal?.name ?? '', resumed, ...(resumed ? { skills: skillList.lines } : {}), ...(forkOwn ? { own: forkOwn } : {}) })}\n\n` : ''
-    const message = (claude ? '' : forkLine(false)) + skillNotShared + scheduled + continued + answered + (refs ? `${refs}\n\n` : '') + (hints ? `${hints}\n\n` : '') + (invokedBlock ? `${invokedBlock}\n\n` : '') + (switched ? `${switched}\n\n` : '') + (pages ? `${pages}\n\n` : '') + composeMessage(asSent, atts)
+    const message = (claude ? '' : forkLine(false)) + skillNotShared + scheduled + continued + answered + (refs ? `${refs}\n\n` : '') + (hints ? `${hints}\n\n` : '') + (invokedBlock ? `${invokedBlock}\n\n` : '') + (switched ? `${switched}\n\n` : '') + (pages ? `${pages}\n\n` : '') + composeMessage(pressOnly ? { ...asSent, content: '' } : asSent, atts)
     // a resumed Claude session keeps its first system prompt: what changes per turn travels with the message, with the
     // skills added, changed or removed since that session's instructions listed them
     const claudeMessage = (resumed: boolean, sessionId: string) => {
@@ -1737,7 +1737,7 @@ export class TurnExec {
       if (forkSkills) { try { recordListed(rt.db, spec.chatId, skills, sessionId) } catch (e) { rt.log.warn('skill list record failed', { err: e, turn: this.id }) } }
       const before = forkSkills ? null : listedFor(rt.db, spec.chatId, sessionId, spec.userId)
       const changes = before === null ? '' : skillChangesText(before === 'stale' ? 'stale' : skillChanges(before, skills), neutralizeTags)
-      return `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null, skillChanges: guestTurn ? '' : changes })}\n\n${since}${forkSkills ? forkLine(true) : forkLine(false)}${unfinished}${message}`
+      return `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null, skillChanges: guestTurn ? '' : changes }, this.knownContext(sessionId))}\n\n${since}${forkSkills ? forkLine(true) : forkLine(false)}${unfinished}${message}`
     }
     // the API engine's model may read much less than the window made for Claude (a local Ollama / LM Studio model:
     // 4k-32k tokens). Its context size, learned from its server (engine/api-context.ts), bounds the history: what the
@@ -1881,7 +1881,7 @@ export class TurnExec {
       // continuation after a connect gets only what the answer has left
       // A guest, and a run nobody watches (a scheduled run, one asked from Slack), keep the old default as a ceiling
       // (docs/decisions/20261118-limits-caps.md); a chat someone watches gets the team limit
-      const maxTurns = answerStepCap(rt.maxEngineTurns, { guest: isGuestUser(rt.db, spec.userId), unattended: spec.clientKind === 'schedule' || this.slackChat })
+      const maxTurns = rt.maxEngineTurns
       let turnsLeft = maxTurns
       // the same answer going on after a service was connected on its card (owner decision 2026-11-12): the server's
       // note is the resumed session's message, at most CONTINUE_MAX times per answer
@@ -1943,9 +1943,9 @@ export class TurnExec {
             // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
             // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
             if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
-            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
-          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
-          this.lockdown = { webSearch, subagents, team: new Set(turnTools) }
+            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
+          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
+          this.lockdown = { webSearch, subagents, team: new Set(turnTools), toolSearch: claudeToolSearch(claude) }
           // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
           // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
           this.files.subagents ||= subagents
@@ -1963,8 +1963,11 @@ export class TurnExec {
             this.files.carriedBytes = carried.bytes
           }
           this.launchModel = model ?? null
+          const systemPrompt = continuePrompt(!resume, sid)
+          // a fresh session: which lines of the turn context its instructions hold, so its later turns leave them out
+          if (!resume) this.keepContextBaseline(sid, () => contextBaseline(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null }, systemPrompt))
           const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
-            turnId: spec.turnId, chatDir, token, systemPrompt: continuePrompt(!resume, sid), message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
+            turnId: spec.turnId, chatDir, token, systemPrompt, message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
             stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
             // a pick of work files from names or a skill version's line (not the folder plan, which reads files): low effort, quick; else the depth
             // the person chose (보통 and nothing chosen: no flag)
@@ -2063,7 +2066,7 @@ export class TurnExec {
             turnsLeft -= used
             const setAside = this.setAsideStale()
             toolsNow()
-            continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added, this.savedSince, setAside)}`
+            continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null }, this.knownContext(sid))}\n\n${continueAfterConnect(names, added, this.savedSince, setAside)}`
             resume = true
             rt.log.info('answer goes on after a connect', { turn: this.id, tools: added.length, continuations })
             if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
@@ -2099,7 +2102,7 @@ export class TurnExec {
         // it was a fixed 30)
         this.launchModel = api.model
         await runApiAgent({ conf: api, systemPrompt: prompt(true, true, null, true), message: `${apiTime}\n\n${message}`, rpc: handler, emit: (e) => this.onEvent(e, errors), signal: this.abort.signal, publicOrigins: rt.ctx.config.publicOrigins, locale: spec.locale,
-          maxSteps: answerStepCap(rt.maxEngineTurns, { guest: isGuestUser(rt.db, spec.userId), unattended: spec.clientKind === 'schedule' || this.slackChat }),
+          maxSteps: rt.maxEngineTurns,
           beforeRound: () => this.checkBudget(), toolsChanged: () => this.toolsChanged(), activity: () => this.sign(), toolBudget: apiToolBudget,
           images, onImagesRefused: () => setApiVisionTurn(spec.turnId, false) })
       } finally { this.continueMode = null; this.connectedSince = []; this.savedSince.clear(); setApiVisionTurn(spec.turnId, false) }
@@ -2943,13 +2946,40 @@ export class TurnExec {
   /** The person's message before this one (a short "ok" or "continue" answers in that message's language), or null. */
   private previousUserText(parentId: string | null): string | null {
     let cur = parentId
-    for (let i = 0; cur && i < 4; i++) {
+    // a press on a card is not the person's words: the message they typed before it is (typedText)
+    for (let i = 0; cur && i < 12; i++) {
       const r = this.rt.store.messageRow(cur)
       if (!r) return null
-      if (r.role === 'user') return r.content
+      if (r.role === 'user' && this.typedText(r)) return r.content
       cur = r.parent_id
     }
     return null
+  }
+  /** The file beside a session's stash that lists what its first instructions hold of the turn context (as line keys,
+   * prompt.ts contextBaseline: a key per section); gone with the chat's sessions folder. */
+  private contextBaselineFile(sid: string) { return this.rt.sessionStash(this.spec.chatId, sid).replace(/\.jsonl$/, '.context.json') }
+  private keepContextBaseline(sid: string, lines: () => ContextBaseline) {
+    try {
+      const f = this.contextBaselineFile(sid)
+      fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 })
+      const tmp = `${f}.tmp-${process.pid}`
+      fs.writeFileSync(tmp, JSON.stringify({ v: 2, ...lines() }), { mode: 0o600 })
+      fs.renameSync(tmp, f)
+    } catch (e) { this.rt.log.warn('turn context baseline not kept', { err: e, turn: this.id }) }
+  }
+  /** What a resumed session's first instructions hold of the turn context (null: unknown, everything is said) */
+  private knownContext(sid: string): ContextBaseline | null {
+    try {
+      const v = JSON.parse(fs.readFileSync(this.contextBaselineFile(sid), 'utf8')) as { v?: number; sections?: unknown }
+      if (v?.v !== 2 || !v.sections || typeof v.sections !== 'object') return null
+      return { sections: Object.fromEntries(Object.entries(v.sections as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string')) }
+    } catch { return null }
+  }
+  /** The words the person typed in a user message: '' for a message that is only a press on a card (its choices,
+   * chat/open-questions.ts cardAnswerOf), whose text is the card's button label in the app's language. */
+  private typedText(m: Pick<MessageRow, 'id' | 'content'>): string {
+    try { if (cardAnswerOf(this.rt.db, m.id, () => this.spec.locale)) return '' } catch { /* the message as it is */ }
+    return m.content
   }
 
   /** Discard the answer text from `at` on (streamed and saved), the part still held back included. */
@@ -5088,7 +5118,7 @@ export class TurnExec {
     if (!this.shared) return null
     // this answer saved a version of a chat file (everyone who sees the file opens it), so it never becomes one hidden
     // from people added later (noteSharedReads): said as it is, never "could not check" (QA TC-6962)
-    if ((this.files?.chatVersionsMade.size ?? 0) > 0) return `Nothing was fetched from ${neutralizeTags(c.name)}: this answer already saved a new version of a file of this chat, which everyone in it opens, so what a connected service returns cannot join this answer. Answer without it; the user can ask for it in a new message. Next time, use connected services before you change a chat file.`
+    if ((this.files?.chatVersionsMade.size ?? 0) > 0) return `Nothing was fetched from ${neutralizeTags(c.name)}: this answer already saved a new version of a file of this chat, which everyone in it opens, so what a connected service returns cannot join this answer. Answer without it; the user can ask for it in a new message.`
     const failed = () => this.sharedConnText(c.name, 'failed')
     let audience: string[], someMissing: boolean
     try {
@@ -6147,7 +6177,6 @@ export class TurnExec {
       guestAmong: () => this.guestAmong(),
       reads: () => ({ others: !!this.otherAuthors || readRooms(this), outside: this.tainted || this.othersWords }),
       ranAuto: (kind) => this.ranAuto(kind),
-      autoPaused: () => this.autoPausedOnce(),
     }
   }
 
@@ -6170,13 +6199,6 @@ export class TurnExec {
     this.autoRan = false
     return RAN_UNDER_AUTO
   }
-  /** Auto mode reached its limit in this chat: one step that says it paused (the cards show again) */
-  private autoPausedOnce() {
-    if (this.autoPauseShown) return
-    this.autoPauseShown = true
-    this.addStep({ kind: 'tool', tool: 'auto_mode', label: tr('autoModePaused', this.spec.locale), status: 'ok' })
-  }
-  private autoPauseShown = false
 
   /** Someone outside the team (a guest) is in this turn: the person, someone who sees this shared chat, or a member of
    * the room of this side chat. It no longer limits "Always allow" (docs/decisions/20261123-one-always-allow.md); a share
@@ -6353,7 +6375,7 @@ export class TurnExec {
         // (the step says so, as the call's own "no" did)
         this.onEvent({ type: 'tool_start', id, name: TEAM_TOOL_PREFIX + c.tool, summary: '', input: c.args as Record<string, unknown> }, errors)
         this.onEvent({ type: 'tool_end', id, ok: true, output: 'Not done: the user said no on the card.' }, errors)
-        out.push(`- ${c.tool} ${argsAi}: the user answered ${JSON.stringify(c.answer ?? null)}, which is the card's no. It did not run and nothing was done. Do not do it another way unless the user asks again.`)
+        out.push(`- ${c.tool} ${argsAi}: the user answered ${JSON.stringify(c.answer ?? null)}, which is the card's no. It did not run and nothing was done. Do not get the same result another way; ask what they want instead.`)
         continue
       }
       let said = '', ok = false, tookLast = false
@@ -6792,7 +6814,9 @@ export class TurnExec {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     // a chat several people write in keeps each other person's own newest session (chat/shared.ts ownSessionOn)
     const keep = this.shared || this.othersWrote ? othersSessionFiles(this.rt.db, this.spec.chatId, this.spec.userId) : new Set<string>()
-    for (const f of fs.readdirSync(dir)) if (f !== `${sid}.jsonl` && !keep.has(path.join(dir, f)) && !f.includes('.tmp-')) fs.rmSync(path.join(dir, f), { force: true })
+    // (a kept session's file of its first instructions' context, keepContextBaseline, stays with it)
+    const sessionOf = (f: string) => f.replace(/\.context\.json$/, '.jsonl')
+    for (const f of fs.readdirSync(dir)) if (sessionOf(f) !== `${sid}.jsonl` && !keep.has(path.join(dir, sessionOf(f))) && !f.includes('.tmp-')) fs.rmSync(path.join(dir, f), { force: true })
     const file = this.rt.sessionStash(this.spec.chatId, sid)
     const tmp = `${file}.tmp-${process.pid}`
     fs.writeFileSync(tmp, bytes, { mode: 0o600 })

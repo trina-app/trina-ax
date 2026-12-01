@@ -1,0 +1,112 @@
+// The desktop terminal dock's pure parts (desktop/src/common/terminal.ts, docs/decisions/20261130-desktop-terminal.md):
+// the chat of a page address, the shell and its environment, the helper's frames, the kept output, the dock's height;
+// and how the dock is wired (its own page, its own sender check, its own CSP). The dock itself is checked in
+// desktop/e2e/terminal.spec.ts, the helper in desktop/native/term (go test).
+import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { asTermPlace, chatOfUrl, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
+import { STRINGS } from '../../desktop/src/common/i18n'
+
+const desktop = join(import.meta.dir, '../../desktop')
+
+describe('chat of a team page address', () => {
+  test('an AI chat', () => {
+    expect(chatOfUrl('https://acme.trina.app/c/0193abcd-ef')).toBe('0193abcd-ef')
+    expect(chatOfUrl('https://acme.trina.app/c/abc/files?x=1')).toBe('abc')
+  })
+  test('not a chat', () => {
+    for (const u of ['https://acme.trina.app/rooms/abc', 'https://acme.trina.app/c/', 'https://acme.trina.app/cc/abc', 'not a url', 'https://acme.trina.app/c/a%2Fb']) expect(chatOfUrl(u)).toBeNull()
+  })
+})
+
+describe('shell', () => {
+  test('macOS and Linux: $SHELL as a login shell, else the account shell, else the system default', () => {
+    expect(shellCommand('darwin', { SHELL: '/opt/homebrew/bin/fish' }, '/bin/zsh')).toEqual(['/opt/homebrew/bin/fish', '-l'])
+    expect(shellCommand('darwin', {}, '/bin/bash')).toEqual(['/bin/bash', '-l'])
+    expect(shellCommand('darwin', { SHELL: 'zsh' }, null)).toEqual(['/bin/zsh', '-l'])
+    expect(shellCommand('linux', {}, undefined)).toEqual(['/bin/bash', '-l'])
+  })
+  test('Windows: Windows PowerShell', () => {
+    expect(shellCommand('win32', { SystemRoot: 'D:\\Win' }, null)).toEqual(['D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', '-NoLogo'])
+  })
+  test("the environment: without the app's own variables, with the terminal's", () => {
+    const env = shellEnv(
+      { PATH: '/usr/bin', HOME: '/h', MYCEL_DESKTOP_USER_DATA: '/x', ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--inspect', CHROME_DESKTOP: 'x', TERM: 'dumb' },
+      { platform: 'darwin', program: 'TrinaAX', version: '1.2.3' },
+    )
+    expect(env).toEqual({ PATH: '/usr/bin', HOME: '/h', TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'en_US.UTF-8', TERM_PROGRAM: 'TrinaAX', TERM_PROGRAM_VERSION: '1.2.3' })
+    expect(shellEnv({ LANG: 'ko_KR.UTF-8' }, { platform: 'darwin', program: 'p', version: 'v' }).LANG).toBe('ko_KR.UTF-8')
+    expect(shellEnv({ Path: 'C:\\x' }, { platform: 'win32', program: 'p', version: 'v' })).toEqual({ Path: 'C:\\x', TERM_PROGRAM: 'p', TERM_PROGRAM_VERSION: 'v' })
+  })
+})
+
+describe('helper frames', () => {
+  test('encode and read back across cut chunks', () => {
+    const a = encodeFrame('d', new TextEncoder().encode('ls\r'))
+    const b = resizeFrame(120, 40)
+    const all = new Uint8Array([...a, ...b])
+    const r = new FrameReader()
+    const got = [...r.push(all.slice(0, 3)), ...r.push(all.slice(3, 9)), ...r.push(all.slice(9))]
+    expect(got.map((f) => f.type)).toEqual(['d', 'r'])
+    expect(new TextDecoder().decode(got[0].data)).toBe('ls\r')
+    expect([...got[1].data]).toEqual([0, 120, 0, 40])
+  })
+  test('resize is kept within limits', () => {
+    expect([...resizeFrame(0, 99999).slice(5)]).toEqual([0, 2, 3, 232])
+    expect([...resizeFrame(Number.NaN, 24).slice(5)]).toEqual([0, 80, 0, 24])
+  })
+  test('an empty close frame', () => {
+    expect([...encodeFrame('c')]).toEqual([99, 0, 0, 0, 0])
+  })
+})
+
+describe('kept output and the dock', () => {
+  test('keeps the end, at most max characters', () => {
+    const t = new TailText(10)
+    t.push('abcdef')
+    t.push('ghijkl')
+    expect(t.text()).toBe('cdefghijkl')
+    t.push('0123456789XYZ')
+    expect(t.text()).toBe('3456789XYZ')
+  })
+  test('height within limits', () => {
+    expect(termHeight(null, 900)).toBe(TERM_HEIGHT.default)
+    expect(termHeight(10, 900)).toBe(TERM_HEIGHT.min)
+    expect(termHeight(5000, 900)).toBe(900 - TERM_HEIGHT.keep)
+    expect(termHeight(300, 200)).toBe(TERM_HEIGHT.min)
+  })
+  test('width on the right within limits; the page keeps its part', () => {
+    expect(termWidth(null, 1400)).toBe(TERM_WIDTH.default)
+    expect(termWidth(5000, 1400)).toBe(1400 - TERM_WIDTH.keep)
+    expect(termWidth(10, 1400)).toBe(TERM_WIDTH.min)
+  })
+  test('the place is one of three', () => {
+    expect(asTermPlace('right')).toBe('right')
+    expect(asTermPlace('window')).toBe('window')
+    expect(asTermPlace('left')).toBeNull()
+    expect(asTermPlace(undefined)).toBeNull()
+  })
+  test('home folder as ~', () => {
+    expect(shortFolder('/Users/a/dev', '/Users/a')).toBe('~/dev')
+    expect(shortFolder('/Users/ab', '/Users/a')).toBe('/Users/ab')
+    expect(shortFolder('C:\\Users\\a\\x', 'C:\\Users\\a')).toBe('~\\x')
+  })
+})
+
+describe('wiring', () => {
+  const main = readFileSync(join(desktop, 'src/main/main.ts'), 'utf8')
+  test('only the dock page reaches the pty: every ui:term-* handler checks fromTerm', () => {
+    const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
+    expect(parts.length).toBeGreaterThan(8)
+    for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
+    expect(main).not.toMatch(/bridge:term/)
+  })
+  test("the dock's CSP adds inline styles only; scripts stay 'self'", () => {
+    expect(main).toContain(`const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")`)
+    expect(main).toMatch(/script-src 'self';/)
+  })
+  test('the strings are in every language', () => {
+    for (const s of Object.values(STRINGS)) for (const k of ['menu.terminal', 'term.newTab', 'term.closeTab', 'term.projectFolder', 'term.noProject', 'term.placeWindow', 'term.empty', 'term.unavailable'] as const) expect(s[k]).toBeTruthy()
+  })
+})

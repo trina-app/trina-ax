@@ -24,6 +24,7 @@ const SAME: Record<string, string> = {
   'desktop:menu.zoom': 'id es',
   'desktop:pane.title': 'id',
   'desktop:signin.emailLabel': 'id',
+  'desktop:term.window': 'id es',
   'desktop:workFiles.desktop': 'id',
   'web:activity.chip.admin': 'id',
   'web:activity.detail.item': 'id',

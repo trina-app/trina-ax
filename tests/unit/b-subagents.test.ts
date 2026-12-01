@@ -98,7 +98,7 @@ describe('sub-tasks under the answer', () => {
       expect(childPrompt).toContain(`Answer in English unless the user writes in another language or asks otherwise.\n${SUBAGENT_LANGUAGE_RULE}`)
       expect(childPrompt).not.toContain(LANGUAGE_RULE)
       const args = JSON.parse(argsJson!) as string[]
-      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,Agent')
+      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,Agent,ToolSearch')
       expect(args).toContain('--restricted')
       expect(args[args.indexOf('--agents') + 1]).toBe('./.turn/agents.json')
       // the main AI is told how to use them
@@ -115,7 +115,7 @@ describe('sub-tasks under the answer', () => {
       const r = await ask(h, alice, 'alice', chat.id, fake({ echo: 'args' }, { say: '\n----\n' }, { echo: 'agents' }, { say: '\n----\n' }, { echo: 'system' }))
       const [argsJson, agents, system] = r.done.content.split('\n----\n')
       const args = JSON.parse(argsJson!) as string[]
-      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch')
+      expect(args[args.indexOf('--tools') + 1]).toBe('WebSearch,ToolSearch')
       expect(args[args.indexOf('--disallowedTools') + 1]!.split(',')).toContain('Agent')
       expect(args).not.toContain('--agents')
       expect(agents).toBe('(no --agents)')
@@ -173,7 +173,7 @@ describe('the same person, the same checks', () => {
     h.ctx.db.query('INSERT OR IGNORE INTO safe_ops_chats (chat_id) VALUES (?)').run(chat.id)
     const r = await ask(h, alice, 'alice', chat.id, fake({ echo: 'args' }, { agents: [{ id: 'toolu_C1', steps: [{ tool: 'web_fetch', args: { url: 'https://example.com/' } }] }] }))
     const args = JSON.parse(r.done.content) as string[]
-    expect(args[args.indexOf('--tools') + 1]).toBe('Agent')
+    expect(args[args.indexOf('--tools') + 1]).toBe('Agent,ToolSearch')
     expect(r.done.steps.find((s) => s.parentId === 'toolu_C1')!.status).toBe('error')
   })
 

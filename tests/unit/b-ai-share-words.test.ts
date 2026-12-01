@@ -49,9 +49,11 @@ describe('the rules', () => {
 
   test('several files of one name: the one of this chat without asking; otherwise choices by name, place and who shared it', () => {
     expect(SAME_NAME_RULE).toContain('if one was made, read or attached in this chat, use it without asking and say which')
-    // TC-4091 (the owner's rule, 2026-11-16): reading may answer each one, labelled; an action always asks which one
+    // TC-4091 (the owner's rule, 2026-11-16): reading may answer each one, labelled; parity audit C2 (2026-12-01): an
+    // edit, move or rename picks the best fit and says which (it can be undone), what reaches others or deletes asks
     expect(SAME_NAME_RULE).toContain('to only read or summarise, you may answer for each of them, each part labelled by its place in words and, for a file shared with the user, who shared it and when')
-    expect(SAME_NAME_RULE).toContain('To act on one (share, stop sharing, post, edit, delete, move, rename), never pick: ask which one')
+    expect(SAME_NAME_RULE).toContain('To change, move or rename one, pick the one that fits best among the files the user may edit and say which by its place in words')
+    expect(SAME_NAME_RULE).toContain('To share, stop sharing, post or delete one, ask which one')
     // only the files the user can do that to are choices; one is used without asking; none is said with the next step
     expect(SAME_NAME_RULE).toContain('offer as choices only the files the user can do that to')
     expect(SAME_NAME_RULE).toContain('If only one of them can be, use it without asking and say which by its place in words; if none can, say so plainly with the next step.')

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { API } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
-import { inOwnScript, leadScript, NarrationHold, narrationScript } from '../../server/src/chat/narration'
+import { inOwnScript, languageSwitchNote, leadScript, NarrationHold, narrationScript, withoutAddresses } from '../../server/src/chat/narration'
 import { deliveredArgs } from '../../server/src/chat/turn'
 import { TEAM_TOOL_PREFIX } from '@mycel/shared'
 
@@ -668,5 +668,23 @@ describe('the answer script follows the message, whatever the app language (2026
     expect(h.active).toBe(true)
     expect(h.inOwnScript('출처 원문을 직접 확인하겠습니다.')).toBe(true)
     expect(h.inOwnScript("The 2026 report exists; I'll read the original press release.")).toBe(false)
+  })
+})
+
+// parity audit 2026-12-01 (T10): a Korean request with a long address and a user name counted as English, so the
+// English working note before a call ("Site is blocked; request access.") stayed at the top of the Korean answer
+describe('addresses are names, not words of a language', () => {
+  const t10 = 'https://practicetestautomation.com/practice-test-login/ 에 student / Password123 으로 로그인하고, 로그인 성공 페이지 내용을 parity 폴더에 파일로 저장해 줘.'
+  test('a Korean request with a URL or an e-mail address is Korean', () => {
+    expect(narrationScript('en', t10, null)).toBe('ko')
+    expect(leadScript('en', t10, null)).toBe('ko')
+    expect(narrationScript('en', 'test@example.com 주소로 이번 달 보고서를 보내 줘', null)).toBe('ko')
+    expect(withoutAddresses('see https://a.example/x?y=1 and www.b.example, mail c.d@e.example')).not.toMatch(/example/)
+  })
+  test('an English request with an address stays English; a press-like label after a Korean message still switches when typed', () => {
+    expect(narrationScript('en', 'Fill in the form at https://httpbin.org/forms/post and submit it', null)).toBeNull()
+    expect(languageSwitchNote('Please move both files to the trash now', '파일 두 개를 지워 줘')).toContain('another language')
+    // a Korean message with an English address is not "another language" after a Korean one
+    expect(languageSwitchNote(t10, '파일을 정리해 줘')).toBeNull()
   })
 })

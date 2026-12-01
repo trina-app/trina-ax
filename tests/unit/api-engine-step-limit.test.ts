@@ -1,7 +1,7 @@
 // The API engine's tool rounds per answer (limits audit 1 #31): the team's answerStepLimit, as Claude Code's
 // --max-turns, not a fixed 30. A fake OpenAI-compatible server stands in for the model; the turn is a real chat turn.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { API, GUEST_ANSWER_STEP_LIMIT, UNATTENDED_ANSWER_STEP_LIMIT, type EngineId } from '@mycel/shared/api'
+import { API, type EngineId } from '@mycel/shared/api'
 import { setSetting } from '../../server/src/admin/settings'
 import { waitFor } from '../lib/wait'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
@@ -78,11 +78,10 @@ describe('API engine: tool rounds per answer', () => {
   })
 
   test('a guest never runs on the API engine (credentials/guest-ai.ts), so no round of theirs goes past the guest cap', async () => {
-    // the API engine's call takes the same answerStepCap as Claude Code's (guest: at most 150) in case that rule changes;
-    // today the turn ends before any model request
+    // the turn ends before any model request
     try {
       await setLimit(500)
-      rounds(GUEST_ANSWER_STEP_LIMIT + 5, 'never said')
+      rounds(155, 'never said')
       const left = script.length
       const { done, lists } = await answer('go through them', 'erin', erin)
       expect(done.error).toMatchObject({ params: { reason: 'guest_no_ai' } })
@@ -91,11 +90,11 @@ describe('API engine: tool rounds per answer', () => {
     } finally { clear(); script.length = 0 }
   })
 
-  test('a scheduled run on the API engine takes at most 150 rounds; a watched chat gets the team limit', async () => {
+  test('a scheduled run on the API engine takes the team limit, as a watched chat does (parity audit D2: no 150 cap)', async () => {
     try {
-      await setLimit(500)
+      await setLimit(60)
       setSetting(h.ctx.db, 'defaultEngine', 'api')
-      rounds(UNATTENDED_ANSWER_STEP_LIMIT + 5, 'never said')
+      rounds(65, 'never said')
       const s = h.rt().schedules.create('alice', { title: 'API rounds', prompt: 'go through them', repeat: 'daily', time: '09:00' }, undefined,
         { allowedUrls: [], writeConnections: [], save: null, sources: [], personalSends: [] })
       const { chatId } = h.rt().schedules.runNow('alice', s.id)
@@ -105,13 +104,13 @@ describe('API engine: tool rounds per answer', () => {
         return !!turn && ['done', 'error', 'stopped', 'interrupted'].includes(turn.status)
       }, { timeoutMs: 120_000 })
       expect(turn!).toMatchObject({ engine: 'api', status: 'done', stop_reason: 'tool_limit' })
-      expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM tool_events WHERE turn_id = ? AND tool = 'list'").get(turn!.id) as { n: number }).n).toBe(UNATTENDED_ANSWER_STEP_LIMIT)
-      // the same team limit in a chat someone watches: past 150
+      expect((h.ctx.db.query("SELECT COUNT(*) AS n FROM tool_events WHERE turn_id = ? AND tool = 'list'").get(turn!.id) as { n: number }).n).toBe(60)
+      // the same team limit in a chat someone watches
       script.length = 0
-      rounds(160, 'all 160 done')
+      rounds(50, 'all 50 done')
       const watched = await answer('go through them')
-      expect(watched.done).toMatchObject({ status: 'done', content: 'all 160 done' })
-      expect(watched.lists).toBe(160)
+      expect(watched.done).toMatchObject({ status: 'done', content: 'all 50 done' })
+      expect(watched.lists).toBe(50)
     } finally { clear(); setSetting(h.ctx.db, 'defaultEngine', 'claude-code'); script.length = 0 }
   })
 })

@@ -42,6 +42,12 @@ export const RAW_FILES = [
   'desktop/build-resources/icon.png',
   'desktop/build-resources/installer.nsh',
   'desktop/scripts/ensure-electron.ts',
+  // the terminal dock's pty helper (desktop/native/term/build.sh win builds it into the app)
+  'desktop/native/term/build.sh',
+  'desktop/native/term/go.mod',
+  'desktop/native/term/go.sum',
+  'desktop/native/term/main.go',
+  'desktop/native/term/pty_windows.go',
   'scripts/release-notices.ts',
   'LICENSE',
   'NOTICE',

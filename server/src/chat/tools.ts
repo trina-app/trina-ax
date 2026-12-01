@@ -2108,8 +2108,8 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           if (refusal) return { ...text(`The script was not run: it contains the address ${href.slice(0, 200)}, and ${refusal}.`, true), summary: `${name} -> script address ${href.slice(0, 300)} not allowed (address check)` }
         }
       }
-      // the stored keys and key-like text are hidden before anything sees the result; a page that shows a key gets no
-      // screenshot or script, and the AI hands over (chat/browser-keys.ts, docs/decisions/20261124-browser-key-guard.md)
+      // the stored keys and key-like text are hidden before anything sees the result (chat/browser-keys.ts,
+      // docs/decisions/20261124-browser-key-guard.md; the hand-over on a page that shows a key went on 2026-11-30)
       const files = upload
       // file_upload: each file's single-use ticket, bound to this call (its deadline, its person and window), in place
       // of the path the AI gave (realtime/browser-uploads.ts)

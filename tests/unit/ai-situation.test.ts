@@ -288,9 +288,11 @@ describe('built from real state', () => {
     expect(t).toContain('Role: the team\'s owner. They can open Admin')
     expect(t).toContain('App: the Trina AX phone app.')
     expect(t).toContain('and Admin is in that list too')
-    // a resumed session gets it in front of the message too
+    // a resumed session: the block is in its first instructions and unchanged, so the message's context does not repeat
+    // it (docs/decisions/20261201-parity-batch1.md); a changed block comes whole
     const m = (await ask(h, dana, 'dana', d.id, fake({ echo: 'message' }), { client: 'mobile' })).done.content
-    expect(m).toContain('Role: the team\'s owner.')
+    expect(m).toStartWith('<turn_context>')
+    expect(m).not.toContain('Role: the team\'s owner.')
   })
 
   test('a shared chat carries the block as the person\'s own chat does (docs/decisions/20261126-shared-chat-everything.md)', () => {
