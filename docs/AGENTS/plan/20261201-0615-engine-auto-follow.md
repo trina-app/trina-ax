@@ -230,5 +230,14 @@ Part 1, as built:
   report job still pushes the branch, tries `gh pr create --draft`, and otherwise opens an issue with the compare link.
   Either way a person pushes once to start CI, because a GITHUB_TOKEN change starts none. Turning the setting on is the
   owner's call.
-- **workflow_dispatch needs the file on the default branch (main).** The proof run was a temporary `push` trigger on
-  this branch (dry run), removed before the PR.
+- **`workflow_dispatch` needs the file on the default branch (main).** The proof was a temporary `push` trigger on this
+  branch, run dry and removed before the PR. It forced Claude Code 2.1.333; the check found Codex 0.172.0 itself.
+  - Run 46645057632 showed the pipeline works end to end. Its gates were red because the macOS runner lacked pandoc,
+    and the Codex fixtures hard-coded the pin; both are fixed.
+  - Run 46651614966: Codex 0.172.0 gate green (managed-real 19/19, engine unit tests 188/0), and the report printed
+    the draft PR it would open.
+  - Run 46655776511: Claude Code 2.1.333 gate green (sub-agent lockdown 41/41 plain and `--oauth`, sign-in up to the
+    paste prompt passed, engine unit tests 188/0). Its Codex job got no hosted macOS arm64 runner ("capacity
+    constraints"), which is GitHub's side.
+- `lock-engines.ts` sends the job token to GitHub's API: anonymous calls from a hosted runner hit the rate limit (403).
+- Not touched: `dev-build.yml`, `ci.yml`, release workflows. Parts 2 and 3 below stay plan items.
