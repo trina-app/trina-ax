@@ -598,6 +598,14 @@ export class ChatRuntime {
     queueMicrotask(() => this.schedule())
   }
   /** The turn holds no slot now (it waits for a person, or for a slot after an answer). */
+  /** The asker typed in a chat whose answer to them is running (the send is refused with 409, the app resends it): their
+   * cards waiting inside their calls end their wait, like Claude Code (TurnExec.movedOn). After the current task: the
+   * caller may be inside a transaction that the 409 rolls back, and what a card keeps is written to the database. */
+  askerTyped(chatId: string, userId: string): void {
+    queueMicrotask(() => {
+      for (const e of this.running.values()) if (e.spec.chatId === chatId && e.spec.userId === userId) { try { e.movedOn() } catch (err) { this.log.warn('ending a card wait after a new message failed', { err, turn: e.id }) } }
+    })
+  }
   isParked(exec: TurnExec): boolean { return this.running.get(exec.id) === exec && this.parked.has(exec.id) }
   /** The last open card of a parked turn closed (its answer already held, TurnExec.heldAnswers): it needs a slot to go
    * on. True when it has one now (the answers went on); false: it waits first in line and grantResumes calls
@@ -1135,7 +1143,7 @@ export class ChatRuntime {
       if (this.activeTurn(chat.id) || this.db.query("SELECT 1 FROM turns WHERE chat_id=? AND status IN ('queued','running')").get(chat.id)) {
         // the asker typed instead of pressing a card that waits inside its call: like Claude Code, that is a "no", so the
         // answer ends soon and this message goes next (the app holds and resends it). Only the person the turn answers
-        if (o.user) for (const e of this.running.values()) if (e.spec.chatId === chat.id && e.spec.userId === o.userId) e.movedOn()
+        if (o.user) this.askerTyped(chat.id, o.userId)
         throw new HttpError('conflict')
       }
       queueSeq = this.queueStore.admit(o.userId)

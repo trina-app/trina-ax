@@ -276,6 +276,8 @@ function busyCheck(rt: ChatRuntime, a: ChatAccess, locale: Locale, me: string) {
   if (rt.endingUnconfirmed(a.row.id)) fail('conflict', tr('earlierAnswerEnding', locale), { params: { reason: 'earlier_answer_ending' } })
   const runner = rt.activeTurnUser(a.row.id)
   if (a.shared && runner && runner !== me) fail('conflict', tr('sharedChatBusy', locale, { name: rt.store.userRef(runner)?.name ?? '' }), { params: { reason: 'shared_chat_busy' } })
+  // the asker typed instead of pressing a card that waits inside its call: that ends the wait (ChatRuntime.askerTyped)
+  rt.askerTyped(a.row.id, me)
   fail('conflict', tr('turnInProgress', locale))
 }
 
