@@ -43,7 +43,6 @@ import { questionsWaitInCall } from './open-questions'
 import { getTemplate, templatesOf } from '../integrations/connections/templates'
 import { DRIVE_TOOL_NAMES } from '../tools/drive'
 import { tr } from './i18n'
-import { seenWhy } from './grant-reads'
 import { refusal, SCREEN } from '../policy/refusal'
 import type { TurnExec } from './turn'
 import { checkEntrance, type Entrance } from '../integrations/connections/entrance'
@@ -579,8 +578,6 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
     return { content: json({ skipped: true, reason: 'a scheduled run: nobody is there to finish a card. Say in the result that the person can ask you to connect it in a chat.' }), summary: `${CONNECT_TOOL} -> skipped (scheduled run)` }
   }
-  // after a room read this card is the call's only one (chat/turn.ts ownCard): the room card's line goes on top
-  if (exec.ownCard(CONNECT_TOOL)) card = { ...card, lead: tr(seenWhy(exec, 'roomsSeenWhy'), L) }
   // a reconnect card is for the person's own connection: another key or sign-in goes to it, and Not now never removes it
   const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null, replaceKey: !!card.replaceKey }
   exec.connectCards.set(card.requestId, kept)

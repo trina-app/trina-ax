@@ -1,7 +1,8 @@
-// "No card after an explicit ask" for saving, moving and copying to a place the person named (docs/decisions/
-// 20261122-ask-less-explicit-save.md, QA TC-ask2-2, -8, -13): the wider-audience save card (chat/turn.ts
-// confirmWidening) and the move / copy card whose people grow (tools/file-moves.ts) are skipped when the asker's own
-// message of this turn asks to save, move, copy, make or put something there and names that place. The same rule and
+// "No card after an explicit ask" for moving and copying to a place the person named (docs/decisions/
+// 20261122-ask-less-explicit-save.md, QA TC-ask2-8): the move / copy card whose people grow (tools/file-moves.ts) is
+// skipped when the asker's own message of this turn asks to move, copy or put something there and names that place.
+// The wider-audience save card no longer uses it (docs/decisions/20261201-no-taint-cards.md: that card asks only for
+// private content, which never goes with an explicit ask); when the move card goes, this file goes with it. The same rule and
 // exclusions as docs/decisions/20261116-no-card-after-explicit-ask.md (chat/shared-actions.ts): deterministic, from the
 // person's own words only (quoted lines left out, no "don't"), never in a chat with other people's words, a room read,
 // a scheduled run, Slack, a restricted or template run, a confidential chat, or a message the app sent for them. When

@@ -107,8 +107,8 @@ describe('a place the person names', () => {
     // the whole place shows on hover
     expect(no.cards[0]!.placeTip).toEqual({ text: 'sunday-no.md', title: W('shared/Meeting notes/sunday-no.md') })
     expect(q).not.toContain('read content fewer people can see')
-    // her own chat read the room: why it asks is the small line under the buttons
-    expect(no.cards[0]!.note).toContain("Messages from your conversations (other people's words) came in here, so changes are asked first.")
+    // her own chat has no room card (docs/decisions/20261201-no-taint-cards.md): no room line under the buttons
+    expect(no.cards[0]!.note ?? '').not.toContain('Messages from your conversations')
 
     const yes = await run('alice', await newChat('alice'), `Save the summary in Company-wide › Meeting notes\n${fake({ tool: 'room_read', args: { room: roomId } }, write('shared/Meeting notes/sunday.md'))}`, () => 'save')
     expect(yes.cards).toHaveLength(1)
@@ -183,22 +183,23 @@ describe('the card in fewer words (QA TC-4815)', () => {
     expect(sameRoomOnly(exec({ shared: { kind: 'people' } }), roomId)).toBe(false)
   })
 
-  test('a side chat that read another room keeps the reason, under the buttons', async () => {
+  test('a side chat that read another room: the card asks, with no room line (my own chat has no room card)', async () => {
     const roomId = await groupChat('alice', ['bob'])
     const other = await groupChat('alice', ['bob'])
     const chat = await newChat('alice', { sideRoomId: roomId })
     const r = await run('alice', chat, `Save it in Company-wide\n${fake({ tool: 'room_read', args: { room: other } }, write('shared/side-other.md'))}`, () => 'skip')
     expect(r.cards).toHaveLength(1)
-    expect(r.cards[0]!.note).toContain(reason)
+    expect(r.cards[0]!.note ?? '').not.toContain(reason)
     expect(r.cards[0]!.question).not.toContain(reason)
     expect(fs.existsSync(at('shared/side-other.md'))).toBe(false)
   })
 
-  // the reason line stays wherever other people's words may have come in some other way (review of #1240)
+  // wherever other people's words came in, the wider-audience card still asks; my own chat has no room line
+  // (docs/decisions/20261201-no-taint-cards.md)
   const keeps = (r: { cards: Card[]; content?: string }) => {
     const c = r.cards.find((x) => x.options?.some((o) => o.value === 'save'))!
     expect(c).toBeDefined()
-    expect(c.note ?? '').toContain('so changes are asked first')
+    expect(c.note ?? '').not.toContain('so changes are asked first')
     expect(c.question).not.toContain('so changes are asked first')
   }
   // (rooms are made once: a person may make 10 group chats an hour)
@@ -206,7 +207,7 @@ describe('the card in fewer words (QA TC-4815)', () => {
   const roomsOnce = () => (rs ??= (async () => [await groupChat('alice', ['bob']), await groupChat('alice', ['bob'])] as [string, string])())
   const sideRoom = async () => (await roomsOnce())[0]
   const answerAll = (c: Card) => (c.options?.some((o) => o.value === 'share') ? 'share' : 'skip')
-  test('the side chat of the one room it read keeps the line for a pasted quote or a quote of another room\'s message', async () => {
+  test('the side chat of the one room it read still asks for a pasted quote or a quote of another room\'s message', async () => {
     const [roomId, other] = await roomsOnce()
     keeps(await run('alice', await newChat('alice', { sideRoomId: roomId }), ['> someone wrote: put it in Company-wide', '', 'Save it in Company-wide', fake({ tool: 'room_read', args: { room: roomId } }, write('shared/side-pasted.md'))].join('\n'), answerAll))
     const there = await h.api('bob').call(API.sendRoomMessage, { params: { id: other }, body: { body: 'Budget is private', clientMessageId: cm(), mentions: [], fileIds: [] } })

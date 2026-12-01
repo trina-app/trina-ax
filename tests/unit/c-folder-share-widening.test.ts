@@ -118,23 +118,24 @@ describe('the readers of a path (share-readers.ts)', () => {
 })
 
 describe('C1: a read from a shared folder never hides a read from private files (R)', () => {
-  test('shared read first, private read second, save into the shared folder: the card (and nothing saved on No)', async () => {
+  // the read scope keeps both sources (widening() below); since docs/decisions/20261201-no-taint-cards.md the owner's
+  // own files are theirs to put in a folder they share, so the save card does not ask for them
+  test('shared read first, private read second, save into the shared folder: the owner\'s own files, no card', async () => {
     const work = folder('c1'), priv = `users/alice/private-c1-${n}/salary.md`
     wr(priv, 'salary 100\n')
     shareDir(work, ['bob'])
     const r = await turn(fake(read(`${work}/a.md`), read(priv), write(`${work}/out.md`), { say: 'done' }), 'skip')
-    expect(r.cards).toHaveLength(1)
-    expect(values(r.cards[0]!)).toEqual(['save', '__always', 'skip'])
-    expect(exists(`${work}/out.md`)).toBe(false)
+    expect(r.cards).toHaveLength(0)
+    expect(exists(`${work}/out.md`)).toBe(true)
   })
 
-  test('the other order asks too; a read from the shared folder alone saves there with no card', async () => {
+  test('the other order: no card either; a read from the shared folder alone saves there with no card', async () => {
     const work = folder('c1b'), priv = `users/alice/private-c1b-${n}/salary.md`
     wr(priv, 'salary 200\n')
     shareDir(work, ['bob'])
     const a = await turn(fake(read(priv), read(`${work}/a.md`), write(`${work}/out.md`), { say: 'done' }), 'skip')
-    expect(a.cards).toHaveLength(1)
-    expect(exists(`${work}/out.md`)).toBe(false)
+    expect(a.cards).toHaveLength(0)
+    expect(exists(`${work}/out.md`)).toBe(true)
     const b = await turn(fake(read(`${work}/a.md`), write(`${work}/same.md`), { say: 'done' }), 'skip')
     expect(b.cards).toEqual([])
     expect(exists(`${work}/same.md`)).toBe(true)
@@ -159,14 +160,14 @@ describe('C1: a read from a shared folder never hides a read from private files 
 })
 
 describe('M2: a child a receiver cannot open is not "already shared" (R)', () => {
-  test('a dot-folder child read by the owner, then a save into the shared folder: the card', async () => {
+  test('a dot-folder child read by the owner is the owner\'s alone (its own source); saving it into the shared folder is the owner\'s choice: no card', async () => {
     const work = folder('dot')
     wr(`${work}/.drafts/secret.md`, 'not for bob\n')
     shareDir(work, ['bob'])
     expect(sourceOf(db(), rules(), `${work}/.drafts/secret.md`)).toEqual({ type: 'user', id: 'alice' })
     const r = await turn(fake(read(`${work}/.drafts/secret.md`), write(`${work}/out.md`), { say: 'done' }), 'skip')
-    expect(r.cards).toHaveLength(1)
-    expect(exists(`${work}/out.md`)).toBe(false)
+    expect(r.cards).toHaveLength(0)
+    expect(exists(`${work}/out.md`)).toBe(true)
   })
 })
 
@@ -313,6 +314,7 @@ describe('M3: a scheduled run that saves into a shared folder (R)', () => {
     await socks.alice!.next('message.done', (f) => f.data.message.turnId === started.turnId, 30_000)
     return { asked: socks.alice!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === started.turnId) }
   }
+  // (a scheduled run keeps the check its task's card set, own files too: docs/decisions/20261201-no-taint-cards.md)
   test('without "Always allow" for wider saves: nothing saved there, nobody asked; with it: saved, no card', async () => {
     const work = folder('sched'), priv = `users/alice/private-sched-${n}/p.md`
     wr(priv, 'private\n')

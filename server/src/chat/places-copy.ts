@@ -22,8 +22,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { CopyFilesInput } from '@mycel/shared'
-import { CHAT_FILE_AI_MAX, type Locale } from '@mycel/shared/api'
-import { fillPlurals } from '@mycel/shared/plural'
+import { CHAT_FILE_AI_MAX } from '@mycel/shared/api'
 import { chatFilePath, isReservedPlace, parsePlace, workPlacePath, type Place } from '@mycel/shared/places'
 import type { McpContent } from '../turns'
 import type { ToolCtx, TurnFiles } from '../files/service'
@@ -40,12 +39,10 @@ import { authorize } from '../policy/authorize'
 import { atLeast } from '../policy/access'
 import { Denied, ToolError } from '../policy/errors'
 import { hiddenEntry } from '../policy/names'
-import { cardEndShort, cardNext, cardReason, endOfText, refusal } from '../policy/refusal'
+import { cardEndShort, endOfText } from '../policy/refusal'
 import { inAnySkills, inSkills, SKILL_FILES_REFUSAL } from '../skills/guard'
 import { componentC } from '../team-files/component'
 import { placeProduced } from '../tools/make-file'
-import { TEXT as MOVE_TEXT } from '../tools/file-moves'
-import { askConfirm } from '../tools/url-gate'
 import { confidentialChat } from '../safe-ops/confidential'
 import { isGuestUser } from '../credentials/guest-ai'
 import { mayRunCommands } from '../devenv/setting'
@@ -55,7 +52,6 @@ import { assertStorageRoomForAI } from '../system/storage'
 import { copiedInOf, writeIntoWork, type WorkSource, type WorkTarget } from '../devenv/work-write'
 import { addSources, sourceKey, type ReadSource } from './read-scope'
 import { chatFilesOf, seesChatFiles, type ChatFileRow } from './chat-files'
-import { placeWords } from './place-words'
 import { neutralizeTags } from './prompt'
 import type { Tool } from './tools'
 import { instructionLike, type TurnExec, type WidenOf } from './turn'
@@ -398,11 +394,7 @@ function sourceRefusal(exec: TurnExec, from: string, to: string): string | null 
 }
 
 /** copy_files, with the places copy for a call that names a chat place; the team copy (`team`) for any other. */
-/** `personOf`: the turn's person as a registered tool's call gets it (chat/tools.ts toolContext: after a room read,
- * copy_files' own card carries the room line) */
-export type PersonOf = (files: TurnFiles, call: { tool: string; args: unknown }) => ToolCtx['person']
-
-export function withPlaces(exec: TurnExec, team: Tool, personOf: PersonOf): Tool {
+export function withPlaces(exec: TurnExec, team: Tool): Tool {
   return {
     ...team,
     refuse(args, files) {
@@ -432,12 +424,12 @@ export function withPlaces(exec: TurnExec, team: Tool, personOf: PersonOf): Tool
       if (!namesPlace(args)) return team.call(args, files)
       const a = CopyFilesInput.safeParse(args)
       if (!a.success) return team.call(args, files)
-      return copyPlaces(exec, team, files, a.data.paths, a.data.to_folder, args, personOf)
+      return copyPlaces(exec, team, files, a.data.paths, a.data.to_folder, args)
     },
   }
 }
 
-async function copyPlaces(exec: TurnExec, team: Tool, files: TurnFiles, paths: string[], toFolder: string, args: unknown, personOf: PersonOf): Promise<Out> {
+async function copyPlaces(exec: TurnExec, team: Tool, files: TurnFiles, paths: string[], toFolder: string, args: unknown): Promise<Out> {
   const tool = COPY_FILES_TOOL
   try { exec.livePrincipal() } catch { return { ...text('Access denied: this account is disabled.', true), summary: `${tool} -> denied: account disabled` } }
   const no = targetRefusal(exec, files, toFolder)
@@ -455,13 +447,7 @@ async function copyPlaces(exec: TurnExec, team: Tool, files: TurnFiles, paths: s
     }
   }
   const folderShown = dest?.kind === 'work' ? workPlacePath(dest.rel) : dest?.kind === 'chatFiles' ? 'chat:files/' : clean(toFolder) || 'the team root'
-  // after a room read in the person's own chat: copy_files asks on its own card before anything goes to a team folder
-  // (as the team copy does: TurnPerson.roomsSeen)
   const chatOnes = uniq.filter((p) => !dest ? isReservedPlace(p) : true)
-  if (!dest && chatOnes.length) {
-    const asked = await roomCard(exec, files, personOf(files, { tool, args }), chatOnes, clean(toFolder))
-    if (asked) return { ...text([...extra, asked].filter(Boolean).join('\n\n'), true), summary: `${tool} -> refused (after a room read)` }
-  }
   for (const p of chatOnes) {
     if (exec.abort.signal.aborted) { items.push({ from: p, ok: false, error: 'cancelled' }); continue }
     try { items.push(await copyOne(exec, files, p, toFolder, dest, args)) } catch (e) {
@@ -480,23 +466,6 @@ async function copyPlaces(exec: TurnExec, team: Tool, files: TurnFiles, paths: s
   ].filter(Boolean).join('\n\n')
   const summary = `${tool} ${done.length}/${items.length} -> ${dest?.kind === 'work' ? 'chat:work/' : dest?.kind === 'chatFiles' ? 'chat:files/' : clean(toFolder)}`
   return { ...text(body, !done.length && !extra.length), summary }
-}
-
-/** After a room read in the person's own chat: the copy card before chat files or work files go to a team folder.
- * Null to go on, or the refusal. */
-async function roomCard(exec: TurnExec, files: TurnFiles, person: ToolCtx['person'], from: string[], folder: string): Promise<string | null> {
-  const main = files === exec.files
-  if (!exec.ownCard(COPY_FILES_TOOL) || !person?.roomsSeen) return null
-  // this chat's own files (what its commands made, what was sent or made here) as NEW files in the person's own folder:
-  // no card, as write's exception for a new file there (QA TC-f2-c02; chat/turn.ts ownFolderCopy)
-  const landing = landingPaths(exec, files, from, folder)
-  if (landing && exec.ownFolderCopy(landing, main)) return null
-  const L: Locale = person.locale ?? exec.spec.locale
-  const fill = (s: string, v: Record<string, string | number>) => fillPlurals(s, v, L).replace(/\{(\w+)\}/g, (_, k) => String(v[k]))
-  const question = [fill(MOVE_TEXT.copy[L], { n: from.length, to: placeWords(exec.rt.db, folder, L, exec.spec.userId) }), fill(MOVE_TEXT.askCopy[L], { count: from.length })].join(' ') + '\n\n' + from.slice(0, 10).map((p) => p.split('/').pop()).join('\n')
-  const end = await askConfirm(person, question, MOVE_TEXT.yesCopy[L], MOVE_TEXT.no[L], { always: 'move_files' })
-  if (end === 'yes') return null
-  return refusal({ done: end === 'declined' ? 'The user did not allow this, so nothing was copied.' : 'Nothing was copied.', why: cardReason(end), next: end === 'declined' ? 'ask the user what they want' : cardNext(end), names: [folder || '/'] })
 }
 
 /** Where each of these chat place sources lands in team folder `folder`, by the names copyOne gives them (a chat file

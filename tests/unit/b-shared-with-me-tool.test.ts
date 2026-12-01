@@ -282,9 +282,11 @@ describe('a file read through a grant is other people\'s words', () => {
     const write = fake({ tool: 'write', args: { file_path: 'groups/finance/after-shared.md', content: 'x' }, sayResult: true })
     const r = await turn('bob', `${read}\n${write}`, { answer: null })
     // (bob's language in the fixture is Korean)
-    // (the wider-audience card says why under its buttons, QA TC-4815)
-    expect(r.card!.note).toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
-    expect(r.card!.note).not.toContain(tr('roomsSeenWhy', 'ko').slice(0, 12))
+    // the wider-audience card asks (alice's file reaches more people); bob's own chat has no room card, so no line under
+    // its buttons (docs/decisions/20261201-no-taint-cards.md); the words below are the shared-chat room card's
+    expect(r.card).toBeTruthy()
+    expect(r.card!.note ?? '').not.toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
+    expect(r.card!.note ?? '').not.toContain(tr('roomsSeenWhy', 'ko').slice(0, 12))
     for (const l of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
       for (const k of ['sharedFileSeenWhy', 'sharedFileSeenConfirm', 'sharedFileSeenConfirmRead'] as const) {
         expect(tr(k, l).length).toBeGreaterThan(10)
@@ -329,10 +331,9 @@ describe('a file read through a grant is other people\'s words', () => {
     const audit = h.ctx.db.query("SELECT json_extract(detail, '$.outcome') o, json_extract(detail, '$.reason') r FROM audit_log WHERE action = 'files.ai_trash' AND json_extract(detail, '$.turnId') = ?").all(d.turnId)
     expect(audit).toEqual([{ o: 'no_answer', r: null }])
     const write = fake({ tool: 'write', args: { file_path: 'groups/finance/declined-after-shared.md', content: 'x' }, sayResult: true })
-    // (left unanswered: the card runs out, and the refusal says why every change here asks)
+    // (left unanswered: the wider-audience card runs out; nothing is saved, and the refusal names no team chat room)
     const w = await turn('bob', `${read}\n${write}`, { answer: null })
-    expect(w.card!.note).toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
-    expect(w.content).toContain('a file someone shared with the user')
+    expect(w.card).toBeTruthy()
     expect(w.content).not.toContain('team chat rooms')
     expect(fs.existsSync(path.join(h.ctx.files.fx.root, 'groups/finance/declined-after-shared.md'))).toBe(false)
   })

@@ -344,9 +344,9 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     // 20261201-undo-not-cards.md): a guest's own folder cannot be brought back by anyone; a chat that read rooms or
     // other people's messages. Everything else goes to the trash now, with Undo on the step
     const forGood = guest && plan.items.some((i) => inGuestOwn(i.rel, spec.userId))
-    const othersHere = roomsRead || !!exec.otherAuthors
+    // (a room read in the person's own chat is their own reading: no card for it, decision 20261201-no-taint-cards)
+    const othersHere = !!exec.otherAuthors || (roomsRead && !!exec.shared)
     if (!forGood && !othersHere) return trashed(user.id, plan, null, auditCall)
-    if (s.open || exec.openRequests().length) return refused('busy', paths)
     const card = deleteCard(plan, L, teamTimeZone(rt.db), Date.now(), (p) => placeWords(rt.db, p, L, spec.userId), guest ? spec.userId : null)
     // after a room read the card says why it asks, first (the members and folder access cards' line)
     const question = roomsRead ? `${tr(seenWhy(exec, 'roomsSeenWhy'), L)}\n\n${card.question}` : card.question

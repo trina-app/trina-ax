@@ -94,7 +94,7 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
    * The read rules (other people's words, outside content) are chat/always-allow.ts autoHere's. Fails closed. */
   function ownMoveFloor(tc: ToolCtx, items: readonly string[], folder: string, lost: number): boolean {
     try {
-      if (lost > 0 || tc.person?.roomsSeen || !items.length) return false
+      if (lost > 0 || !items.length) return false
       if (!items.every((p) => inOwnFolder(p, tc.user.id))) return false
       // the folder as it is on disk (another case or Unicode form on a case-insensitive disk), as the folder rules read it
       const rules = ctx.files.rules()
@@ -166,8 +166,7 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     }
     if (!ok.length) throw new ToolError(`nothing was ${verb}:\n${lines(failed)}`)
 
-    // who can see them: one question for the whole call, on the server's card; after a room read this card stands in
-    // for the room card, so it asks even when nobody's access changes (TurnPerson.roomsSeen)
+    // who can see them: one question for the whole call, on the server's card
     const { added, lost, total, isNew } = svc.audienceChange(tc.user.id, ok, folder, mode)
     const L = tc.person?.locale ?? teamDefaultLocale(ctx.db)
     const where = `${folder || 'the team root'}${isNew ? ' (a new folder)' : ''}`
@@ -181,8 +180,8 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     // 20261122-ask-less-explicit-save.md, QA TC-ask2-8): a card that would only say more people can see them there is
     // skipped. Never when someone loses access (a move out of a shared place) or after a room read; the person's words alone, never other people's (TurnPerson.explicitPlace), and the
     // files the person's too: named, attached or made in this answer (a place they named does not cover files the AI chose)
-    const asked = added > 0 && !lost && !tc.person?.roomsSeen && !tc.person?.unattended && !!tc.person?.explicitPlace?.(folder, ok)
-    const audienceCard = !asked && (added > 0 || lost > 0 || !!tc.person?.roomsSeen)
+    const asked = added > 0 && !lost && !tc.person?.unattended && !!tc.person?.explicitPlace?.(folder, ok)
+    const audienceCard = !asked && (added > 0 || lost > 0)
     if (audienceCard) {
       // a scheduled run has a person who is never asked (unattended): the same answer as no chat at all, unless their own
       // Always for moves holds there (Rule A: askConfirm below answers yes)
