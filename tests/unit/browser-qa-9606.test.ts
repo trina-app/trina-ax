@@ -96,7 +96,7 @@ async function ext(token: string): Promise<Ext> {
   const ws = new WebSocket(`${h.url.replace('http', 'ws')}${CHROME_WS_PATH}`, { headers: { origin: EXT }, protocols: [CHROME_WS_PROTOCOL] } as unknown as string[])
   const e = new Ext(ws)
   await new Promise<void>((res) => { ws.addEventListener('open', () => res()); ws.addEventListener('error', () => res()) })
-  e.send({ type: 'auth', token, version: '0.9.7' })
+  e.send({ type: 'auth', token, version: '0.9.8' })
   await e.until(() => e.frames.find((f) => f.type === 'hello'))
   return e
 }
@@ -104,7 +104,7 @@ async function link(user: string, label: string): Promise<{ token: string; linkI
   h.ctx.db.query('DELETE FROM login_attempts').run()
   const verifier = secret()
   const { code } = await h.api(user).call(API.chromePair, { body: { challenge: challengeOf(verifier) } })
-  const r = await h.req(null, API.chromeRedeem.path, { method: 'POST', headers: { 'content-type': 'application/json', origin: EXT }, body: JSON.stringify({ code, verifier, label, version: '0.9.7', browser: 'Chrome on Mac' }) })
+  const r = await h.req(null, API.chromeRedeem.path, { method: 'POST', headers: { 'content-type': 'application/json', origin: EXT }, body: JSON.stringify({ code, verifier, label, version: '0.9.8', browser: 'Chrome on Mac' }) })
   expect(r.status).toBe(200)
   return await r.json() as { token: string; linkId: string }
 }
