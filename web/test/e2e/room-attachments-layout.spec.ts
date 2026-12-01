@@ -89,9 +89,9 @@ for (const vp of [{ name: '1440', width: 1440, height: 900, phone: false }, { na
       // mixed: the picture first (one preview above the cards, never beside one), then the files in order
       const mixed = msg(page, '섞어서 보내요')
       const photo = await box(mixed.getByTestId('room-image'))
-      const firstCard = await box(mixed.getByTestId('room-file').first())
-      expect(photo.y + photo.height).toBeLessThanOrEqual(firstCard.y)
-      expect(Math.abs(photo.x - firstCard.x)).toBeLessThanOrEqual(1)
+      const firstBox = await box(mixed.getByTestId('room-file').first())
+      expect(photo.y + photo.height).toBeLessThanOrEqual(firstBox.y)
+      expect(Math.abs(photo.x - firstBox.x)).toBeLessThanOrEqual(1)
       // its second line: type and size; no folder text, no visible buttons until hover
       await expect(mixed.getByTestId('room-file-meta').first()).toHaveText(/^PDF · /)
       await expect(mixed.getByTestId('room-file').first()).not.toContainText('›')
@@ -107,14 +107,38 @@ for (const vp of [{ name: '1440', width: 1440, height: 900, phone: false }, { na
 
       // the actions: quiet until the card is hovered or focused (computer), kept for a screen reader on a phone
       const actions = mixed.getByTestId('room-file').first().getByTestId('room-file-actions')
+      const firstCard = mixed.getByTestId('room-file').first()
       if (vp.phone) {
         const a = await box(actions)
         expect(a.width).toBeLessThanOrEqual(1)
+        // a hardware keyboard (an iPad's) that reaches them sees them, in the card's row, and the card keeps its width
+        const w0 = (await box(firstCard)).width
+        await mixed.getByTestId('room-file-download').first().focus()
+        const shown = await box(actions)
+        expect(shown.width).toBeGreaterThan(20)
+        await expect(actions).toHaveCSS('opacity', '1')
+        expect(shown.x + shown.width).toBeLessThanOrEqual((await box(firstCard)).x + w0)
+        expect((await box(firstCard)).width).toBe(w0)
+        if (process.env.SHOTS_DIR) await firstCard.screenshot({ path: path.join(process.env.SHOTS_DIR, `attach-card-keyboard-${vp.name}.png`) })
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       } else {
         await page.mouse.move(0, 0)
         await expect(actions).toHaveCSS('opacity', '0')
-        await mixed.getByTestId('room-file').first().hover()
+        await firstCard.hover()
         await expect(actions).toHaveCSS('opacity', '1')
+        // the words give way: the name and its line end before the actions, never under them
+        const a = await box(actions)
+        for (const t of ['room-file-name', 'room-file-meta']) {
+          const b = await box(firstCard.getByTestId(t))
+          expect(b.x + b.width).toBeLessThanOrEqual(a.x)
+        }
+        // so does a long name: cut before the actions
+        const longCard = msg(page, '긴 이름').getByTestId('room-file').first()
+        await longCard.hover()
+        const la = await box(longCard.getByTestId('room-file-actions'))
+        const ln = await box(longCard.getByTestId('room-file-name'))
+        expect(ln.x + ln.width).toBeLessThanOrEqual(la.x)
+        await firstCard.hover()
         await page.mouse.move(0, 0)
         // reachable by Tab: focus inside the card shows them
         await mixed.getByTestId('room-file-open').first().focus()

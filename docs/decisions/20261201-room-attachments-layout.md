@@ -29,9 +29,11 @@
   always-visible download icon. Download, Save to team folder and, once saved, Open in team folder (a folder icon; the
   whole place in its tooltip and accessible name) sit in a small group at the card's right end, faded in on hover and on
   keyboard focus (`opacity`, never `display: none`: always in the Tab order, heard by a screen reader, and the card never
-  changes width). The menu (right-click, menu key, long press) has every one of them, as before.
+  changes width). While they show, the card's words give way (more padding on the right under the same hover and focus),
+  so the name is cut before the group, never covered by it. The menu (right-click, menu key, long press) has every one of them, as before.
 - **Phones, a deliberate trade:** on a touch screen the card shows no buttons at all (the group is screen-reader only,
-  1px), because an invisible button there would take a tap meant for the card, and the long-press menu has Download,
+  1px; a hardware keyboard that reaches them, such as an iPad's, shows them in the card's row with the focus ring: WCAG
+  2.4.7), because an invisible button there would take a tap meant for the card, and the long-press menu has Download,
   Save to team folder and Open in team folder. The card stays lean; the cost is one long press to download without
   opening.
 - **Not changed:** the ✦ side chat and the AI chat (their own fixed-size tiles in `components/chat/Messages.tsx`), the

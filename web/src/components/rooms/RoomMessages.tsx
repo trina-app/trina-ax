@@ -843,8 +843,9 @@ export function fileTypeLabel(name: string): string {
  * marks a card with a preview, lib/preview.ts roomFileOpens).
  * Its actions (download, "Save to team folder" or, once saved, "Open in team folder" with its place in the tooltip) sit in
  * a small group at its right end, seen on hover and keyboard focus with a mouse (opacity: always in the Tab order and
- * heard by a screen reader, and the card never changes width); on a touch screen they are kept for a screen reader only
- * and the long-press menu has every one of them (docs/decisions/20261201-room-attachments-layout.md). Each button is
+ * heard by a screen reader, and the card never changes width; the words give way to them, GIVE_WAY_*); on a touch
+ * screen they are kept for a screen reader only, shown in the card's row once a keyboard (an iPad's) reaches them, and
+ * the long-press menu has every one of them (docs/decisions/20261201-room-attachments-layout.md). Each button is
  * named by the words on it first, then what it does (WCAG 2.5.3). */
 function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: RoomFile; siblings: readonly RoomFile[]; aiMade?: boolean }) {
   const t = useT()
@@ -863,7 +864,7 @@ function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: 
     <span className={clsx(FILE_CARD, 'group/chip relative items-stretch')} data-testid="room-file" data-opens={opens ? '' : undefined} data-file-name={f.name} {...fileMenu.bind}>
       {fileMenu.menu}
       <Tooltip label={f.name}>
-        <button type="button" ref={viewer.ref} onClick={(e) => !fileMenu.guard(e) && (aiMade ? openMessageFile(roomPreview(roomId, f)) : viewer.open())} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-2 pr-3 text-left hover:bg-hover" data-testid="room-file-open" data-opens-in={aiMade ? 'panel' : 'viewer'}>
+        <button type="button" ref={viewer.ref} onClick={(e) => !fileMenu.guard(e) && (aiMade ? openMessageFile(roomPreview(roomId, f)) : viewer.open())} className={clsx('flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-2 pr-3 text-left hover:bg-hover', team ? GIVE_WAY_TWO : GIVE_WAY_ONE)} data-testid="room-file-open" data-opens-in={aiMade ? 'panel' : 'viewer'}>
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-subtle" aria-hidden><FileKindIcon name={f.name} size={18} /></span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm font-medium text-ink" data-testid="room-file-name">{f.name}</span>
@@ -878,7 +879,7 @@ function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: 
           {opens && <span className="sr-only">{t('common.preview')}</span>}
         </button>
       </Tooltip>
-      <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-sm group-focus-within/chip:opacity-100 group-hover/chip:opacity-100 pointer-coarse:sr-only" data-testid="room-file-actions">
+      <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-sm group-focus-within/chip:opacity-100 group-hover/chip:opacity-100 pointer-coarse:sr-only pointer-coarse:focus-within:not-sr-only pointer-coarse:focus-within:static pointer-coarse:focus-within:mr-2 pointer-coarse:focus-within:self-center pointer-coarse:focus-within:translate-y-0" data-testid="room-file-actions">
         {/* in the team folder where I can open it: opens it there (its place in the tooltip and name) */}
         {team?.saved && <InTeamLink path={team.saved} onOpen={team.open} />}
         {team && !team.saved && (
@@ -897,6 +898,12 @@ function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: 
     </span>
   )
 }
+
+/** While a card's actions show (hover, keyboard focus: a mouse's screen), its words give way to them: the name is cut
+ * before the group instead of under it, and the card keeps its width. Two actions (save or open in team folder, and
+ * download) or one (download only: a guest). Not on a touch screen, where a tap's focus shows no group. */
+const GIVE_WAY_TWO = 'pointer-fine:group-hover/chip:pr-[76px] pointer-fine:group-focus-within/chip:pr-[76px]'
+const GIVE_WAY_ONE = 'pointer-fine:group-hover/chip:pr-[46px] pointer-fine:group-focus-within/chip:pr-[46px]'
 
 const FILE_ACTION = 'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink'
 
