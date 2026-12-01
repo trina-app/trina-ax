@@ -37,15 +37,15 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-ko-dark.webp"><img src="docs/images/readme/v4/set-up-once-ko-light.webp" width="100%" alt="한 사람이 AI 계정, Google, 앱, 회사 API, Slack, 스킬, 팀 파일을 트리나 서버에 한 번 설정하면, Alex(맥), Mina(아이폰), Sam(Windows), Leo(브라우저), Jordan(안드로이드) 모두의 AI가 그걸 써요."></picture>
 
-| 한 번 설정 | 팀 모두에게 |
-| --- | --- |
-| **AI 계정:** 소유자나 관리자가 Claude나 OpenAI API 키, 또는 약관이 허용하는 요금제를 연결해요. | 팀원 모두가 AI에게 물어볼 수 있어요. 토큰 한도는 사람별, 그룹별, 팀 전체로 걸 수 있어요. |
-| **Google:** 드라이브 폴더를 팀과 공유하거나, 공용 메일함이나 캘린더 같은 팀 계정 하나를 Gmail, Calendar, Docs, Sheets용으로 연결해요. | 고른 사람은 자기 채팅에서 써요. 각자 자기 Google 계정을 따로 연결할 수도 있어요. |
-| **앱:** 앱 목록에서 Higgsfield, Notion, Linear, Figma 등을 고르거나, 주소만 있으면 어떤 MCP 서버든(예: Bright Data) 추가해요. | 누구나 채팅에서 그 앱의 도구를 써요. 팀 계정 하나로 로그인하거나, 각자 자기 계정으로 로그인해요. |
-| **회사 API:** 주소, 키, 쓰는 법 몇 줄. | AI가 회사 시스템을 호출해요. 그 주소 아래로만요. |
-| **Slack:** 소유자나 관리자가 한 번 추가해요. | DM이나 트리나를 초대한 채널에서 트리나에게 물어요. 내 권한으로요. |
-| **스킬:** `SKILL.md`를 쓰거나, `.claude`·`.codex` 폴더의 스킬을 그대로 가져와요. | 모두의 AI가 같은 순서로 일해요. `/`를 눌러 써요. |
-| **팀 파일:** 전사, 그룹, 프로젝트, 팀 스킬, 개인 폴더를 드라이브 하나에 둬요. | 모두의 AI가 팀 파일을 바로 쓰고, 그 사람이 열 수 있는 것만 열어요. |
+| | 한 번 설정 | 팀 모두에게 |
+| --- | --- | --- |
+| **AI&nbsp;계정** | 소유자나 관리자가 Claude나 OpenAI API 키, 또는 약관이 허용하는 요금제를 연결해요. | 팀원 모두가 AI에게 물어볼 수 있어요. 토큰 한도는 사람별, 그룹별, 팀 전체로 걸 수 있어요. |
+| **Google** | 드라이브 폴더를 팀과 공유하거나, 공용 메일함이나 캘린더 같은 팀 계정 하나를 Gmail, Calendar, Docs, Sheets용으로 연결해요. | 고른 사람은 자기 채팅에서 써요. 각자 자기 Google 계정을 따로 연결할 수도 있어요. |
+| **앱** | 앱 목록에서 Higgsfield, Notion, Linear, Figma 등을 고르거나, 주소만 있으면 어떤 MCP 서버든(예: Bright Data) 추가해요. | 누구나 채팅에서 그 앱의 도구를 써요. 팀 계정 하나로 로그인하거나, 각자 자기 계정으로 로그인해요. |
+| **회사&nbsp;API** | 주소, 키, 쓰는 법 몇 줄만 적어요. | AI가 회사 시스템을 호출해요. 그 주소 아래로만요. |
+| **Slack** | 소유자나 관리자가 한 번 추가해요. | DM이나 트리나를 초대한 채널에서 트리나에게 물어요. 내 권한으로요. |
+| **스킬** | `SKILL.md`를 쓰거나, `.claude`·`.codex` 폴더의 스킬을 그대로 가져와요. | 모두의 AI가 같은 순서로 일해요. `/`를 눌러 써요. |
+| **팀&nbsp;파일** | 전사, 그룹, 프로젝트, 팀 스킬, 개인 폴더를 드라이브 하나에 둬요. | 모두의 AI가 팀 파일을 바로 쓰고, 그 사람이 열 수 있는 것만 열어요. |
 
 <table>
 <tr>
@@ -63,11 +63,11 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 ## 모두가 트리나로 하는 일
 
-### 동료가 하던 일, 그대로 이어서
+### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
 
-팀 프로젝트에서 동료의 AI 세션을 열면 지금까지의 대화와 답이 모두 보이고, 바로 이어서 물을 수 있어요. 새 답은 물어본 사람의 권한으로 처리돼요. 그 밖의 세션도 Google Drive 파일처럼 사람이나 그룹에 공유할 수 있어요.
+팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 Google Drive 파일처럼 사람이나 그룹에 공유할 수 있어요.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina가 Food expo 프로젝트에서 Leo와 Sam이 시작한 Expo card news 세션을 열어, 옆에 카드뉴스를 띄운 채 두 사람의 대화를 읽고 헤드라인을 더 짧게 해 달라고 해요. 트리나의 답은 Mina의 권한으로 처리되고, 새 표지를 열어 보여 줘요."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina가 Food expo 프로젝트에서 Leo와 Sam이 시작한 Expo card news 세션을 열어, 옆에 카드뉴스(어두운 표지에 “Food arrives cold, every time.”)를 띄운 채 두 사람이 뭘 물었는지 읽어요. Mina가 카운트다운 표지를 부탁하자, Mina의 권한으로 처리된 트리나의 답이 1장을 크림색 바탕에 큼직한 “2 days to go”와 B14 부스 번호로 바꿔요."></picture>
 
 ### 대화 중에 옆에서 묻고, 답은 클릭 한 번으로 보내요
 
@@ -75,11 +75,11 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="Expo booth crew 그룹 대화에서 Mina가 행사장의 참가 규정 PDF를 열고, 자기만 보는 옆 채팅에서 트리나에게 한 장짜리 부스 체크리스트를 부탁한 뒤, 클릭 한 번으로 그 답을 그룹에 보내요. Sam이 답장해요."></picture>
 
-### 내 AI도 내가 열 수 있는 것만 봐요
+### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 
-사람이든 그 사람의 AI든, 파일을 열 때마다 서버의 권한 확인 한 곳을 거쳐요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
+구글 드라이브처럼 폴더를 사람이나 그룹에 공유하고, 보기·편집 권한을 주거나 몇 사람만 열 수 있게 제한해요. 사람이든 그 사람의 AI든 파일을 열 때마다 서버의 권한 확인 한 곳을 거치니까, 각자의 AI는 그 사람이 열 수 있는 것만 열어요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="관리자가 폴더 권한 화면에서 Sales 폴더를 Sales 그룹은 편집, 나머지 모두는 보기로 정한 뒤, Mina가 열 수 있는 것을 확인해요. Finance는 '열 수 없음' 쪽에 있어요."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="관리자 › 폴더 권한에서 관리자가 Sales 폴더의 공유 창(Sales 그룹은 편집, 나머지 모두는 보기, 접근 제한 켬)을 열어 본 뒤, Mina가 열 수 있는 것을 확인해요. Finance는 ‘열 수 없음’ 쪽에 있어요."></picture>
 
 **파일을 내용으로 찾아요.** 밤마다 팀 AI가 공유·그룹·프로젝트 폴더의 새 파일과 바뀐 파일을 읽고, 파일마다 무엇인지 한 줄씩 적어 둬요. 그래서 `temp.pdf`라는 스캔본이나 `IMG_2031.jpg`라는 사진도 내용으로 찾을 수 있어요. 이 작업은 팀 AI 계정으로 하고, 개인 폴더는 읽지 않아요. 가상 파일 2,238개로 시험했을 때 Claude Code는 질문 184개 중 이 한 줄 설명이 있으면 181개, 없으면 172개에서 맞는 파일을 찾았어요.
 

@@ -37,15 +37,15 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-id-dark.webp"><img src="docs/images/readme/v4/set-up-once-id-light.webp" width="100%" alt="Satu orang mengatur akun AI, Google, aplikasi, API perusahaan, Slack, skill, dan file tim sekali saja di server Trina, lalu AI Alex di Mac, Mina di iPhone, Sam di Windows, Leo di browser, dan Jordan di Android bisa memakai semuanya."></picture>
 
-| Atur sekali | Yang didapat semua orang |
-| --- | --- |
-| **Akun AI.** Owner atau admin menghubungkan kunci API Claude atau OpenAI, atau paket yang ketentuannya mengizinkan. | Jawaban untuk seluruh tim, dengan batas token per orang, grup, atau tim. |
-| **Google.** Bagikan folder Drive ke tim, atau hubungkan satu akun tim (kotak masuk atau kalender bersama) untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat mereka. Siapa pun tetap bisa menghubungkan akun Google-nya sendiri. |
-| **Aplikasi.** Higgsfield, Notion, Linear, Figma, dan lainnya dari daftar aplikasi, atau server MCP apa pun lewat alamatnya, seperti Bright Data. | Alat dari aplikasi itu ada di chat semua orang: satu login untuk tim, atau setiap orang masuk dengan akunnya sendiri. |
-| **API perusahaan Anda.** Alamat, kunci, dan beberapa catatan. | AI memanggil sistem Anda sendiri, hanya di bawah alamat itu. |
-| **Slack.** Owner atau admin menambahkannya sekali. | Tanya Trina lewat pesan langsung atau di kanal mana pun tempat Trina diundang, dengan akses Anda sendiri. |
-| **Skill.** Tulis `SKILL.md`, atau bawa skill dari folder `.claude` atau `.codex` Anda. | AI semua orang mengikuti langkah yang sama. Ketik `/` untuk memakai salah satunya. |
-| **File tim.** Satu drive: seluruh perusahaan, grup, proyek, skill tim, dan folder pribadi. | AI setiap orang mulai dari file tim, dan hanya membuka apa yang boleh dibuka orang itu. |
+| | Atur sekali | Yang didapat semua orang |
+| --- | --- | --- |
+| **Akun&nbsp;AI** | Owner atau admin menghubungkan kunci API Claude atau OpenAI, atau paket yang ketentuannya mengizinkan. | Jawaban untuk seluruh tim, dengan batas token per orang, grup, atau tim. |
+| **Google** | Bagikan folder Drive ke tim, atau hubungkan satu akun tim (kotak masuk atau kalender bersama) untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat mereka. Siapa pun tetap bisa menghubungkan akun Google-nya sendiri. |
+| **Aplikasi** | Tambahkan Higgsfield, Notion, Linear, Figma, dan lainnya dari daftar aplikasi, atau server MCP apa pun lewat alamatnya, seperti Bright Data. | Alat dari aplikasi itu ada di chat semua orang: satu login untuk tim, atau setiap orang masuk dengan akunnya sendiri. |
+| **API perusahaan Anda** | Tambahkan alamat, kunci, dan beberapa catatan. | AI memanggil sistem Anda sendiri, hanya di bawah alamat itu. |
+| **Slack** | Owner atau admin menambahkannya sekali. | Tanya Trina lewat pesan langsung atau di kanal mana pun tempat Trina diundang, dengan akses Anda sendiri. |
+| **Skill** | Tulis `SKILL.md`, atau bawa skill dari folder `.claude` atau `.codex` Anda. | AI semua orang mengikuti langkah yang sama. Ketik `/` untuk memakai salah satunya. |
+| **File&nbsp;tim** | Satu drive berisi folder seluruh perusahaan, grup, proyek, skill tim, dan folder pribadi. | AI setiap orang mulai dari file tim, dan hanya membuka apa yang boleh dibuka orang itu. |
 
 <table>
 <tr>
@@ -63,11 +63,11 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 ## Cara semua orang memakainya
 
-### Lanjutkan pekerjaan rekan dari titik terakhirnya
+### Belajar dari cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
-Buka sesi AI rekan kerja di proyek tim, lalu lanjutkan. Seluruh percakapan dan semua jawaban sejauh ini tetap terlihat. AI menjawab setiap pertanyaan baru dengan akses orang yang bertanya. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
+Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka minta dan bagaimana AI mengerjakannya, belajar darinya, lalu lanjutkan dari situ. Setiap jawaban baru berjalan dengan akses Anda sendiri. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina membuka sesi Expo card news yang dimulai Leo dan Sam di proyek Food expo, membaca giliran mereka dengan konten carousel terbuka di sampingnya, lalu meminta judul yang lebih pendek. Jawaban Trina berjalan dengan akses Mina dan membuka sampul barunya."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina membuka sesi Expo card news yang dimulai Leo dan Sam di proyek Food expo dan membaca apa yang mereka minta, dengan konten carousel terbuka di sampingnya: sampul gelap bertuliskan “Food arrives cold, every time.”. Ia meminta sampul hitung mundur, dan jawaban Trina, yang berjalan dengan akses Mina, mengubah kartu 1 menjadi kartu krem dengan “2 days to go” besar dan booth B14."></picture>
 
 ### Tanya di samping ruang mana pun, kirim dengan satu klik
 
@@ -75,11 +75,11 @@ Setiap ruang punya chat samping yang hanya Anda lihat. Tanyakan ke Trina di sana
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="Di grup Expo booth crew, Mina membuka PDF aturan peserta pameran dari pihak venue, meminta Trina di chat samping yang hanya ia lihat untuk membuat daftar periksa stan satu halaman, lalu mengirim jawabannya ke grup dengan satu klik. Sam membalas."></picture>
 
-### AI setiap orang hanya melihat apa yang boleh dibuka orang itu
+### Bagikan folder seperti di Google Drive. AI setiap orang mendapat akses yang sama
 
-Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Mina tidak bisa membuka Finance, jadi AI-nya juga tidak bisa. [Cara kerja izin](docs/PERMISSIONS.md)
+Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, atau batasi folder hanya untuk beberapa orang. AI setiap orang bisa membuka persis apa yang bisa dibuka orang itu, karena setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Mina tidak bisa membuka Finance, jadi AI-nya juga tidak bisa. [Cara kerja izin](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="Admin membuka izin folder, mengatur folder Sales menjadi Editor untuk grup Sales dan Viewer untuk semua orang lain, lalu mengecek apa yang bisa dibuka Mina: Finance ada di bagian yang tidak bisa dibuka."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="Di Admin › Izin folder, admin membuka dialog Bagikan untuk folder Sales (Editor untuk grup Sales, Viewer untuk semua orang lain, akses dibatasi), lalu mengecek apa yang bisa dibuka Mina: Finance ada di bagian yang tidak bisa dibuka."></picture>
 
 **File ditemukan dari isinya.** Setiap malam, AI tim membaca file baru dan yang berubah di folder bersama, grup, dan proyek, lalu menulis keterangan satu baris untuk setiap file. Jadi, hasil pindai bernama `temp.pdf` atau foto bernama `IMG_2031.jpg` tetap ditemukan dari isinya. Fitur ini memakai akun AI tim dan tidak pernah membaca folder pribadi. Dalam pengujian dengan 2.238 file fiktif, Claude Code menemukan file yang tepat untuk 181 dari 184 pertanyaan dengan keterangan ini, dan 172 tanpa keterangan.
 

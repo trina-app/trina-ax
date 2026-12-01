@@ -37,15 +37,15 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-es-dark.webp"><img src="docs/images/readme/v4/set-up-once-es-light.webp" width="100%" alt="Una persona configura una vez en el servidor de Trina la cuenta de IA, Google, las apps, la API de la empresa, Slack, las skills y los archivos del equipo, y todo llega a la IA de Alex en Mac, Mina en iPhone, Sam en Windows, Leo en el navegador y Jordan en Android."></picture>
 
-| Se configura una vez | Lo que recibe cada uno |
-| --- | --- |
-| **Cuenta de IA.** El propietario o un admin conecta una clave de API de Claude u OpenAI, o un plan cuyas condiciones lo permitan. | Respuestas para todo el equipo, con límites de tokens por persona, grupo o equipo. |
-| **Google.** Comparte carpetas de Drive con el equipo, o conecta una cuenta del equipo (un buzón o un calendario compartido) para Gmail, Calendar, Docs y Sheets. | Las personas que elijas lo usan en sus chats. Cada uno puede conectar además su propia cuenta de Google. |
-| **Apps.** Higgsfield, Notion, Linear, Figma y más desde la lista de apps, o cualquier servidor MCP por su dirección, como Bright Data. | Las herramientas de la app en los chats de todos: el equipo inicia sesión una sola vez, o cada persona con su cuenta. |
-| **La API de tu empresa.** Una dirección, una clave y unas notas. | La IA llama a tu propio sistema, solo bajo esa dirección. |
-| **Slack.** El propietario o un admin lo añade una vez. | Pregunta a Trina por mensaje directo o en cualquier canal al que la hayan invitado, con tus propios permisos. |
-| **Skills.** Escribe un `SKILL.md`, o trae las skills de tu carpeta `.claude` o `.codex`. | La IA de todos sigue los mismos pasos. Escribe `/` para usar una. |
-| **Archivos del equipo.** Una sola unidad: toda la empresa, grupos, proyectos, skills del equipo y carpetas personales. | La IA de cada persona parte de los archivos del equipo y abre solo lo que esa persona puede abrir. |
+| | Se configura una vez | Lo que recibe cada uno |
+| --- | --- | --- |
+| **Cuenta&nbsp;de&nbsp;IA** | El propietario o un admin conecta una clave de API de Claude u OpenAI, o un plan cuyas condiciones lo permitan. | Respuestas para todo el equipo, con límites de tokens por persona, grupo o equipo. |
+| **Google** | Comparte carpetas de Drive con el equipo, o conecta una cuenta del equipo (un buzón o un calendario compartido) para Gmail, Calendar, Docs y Sheets. | Las personas que elijas lo usan en sus chats. Cada uno puede conectar además su propia cuenta de Google. |
+| **Apps** | Añade Higgsfield, Notion, Linear, Figma y más desde la lista de apps, o cualquier servidor MCP por su dirección, como Bright Data. | Las herramientas de la app en los chats de todos: el equipo inicia sesión una sola vez, o cada persona con su cuenta. |
+| **La API de tu empresa** | Añade su dirección, una clave y unas notas. | La IA llama a tu propio sistema, solo bajo esa dirección. |
+| **Slack** | El propietario o un admin lo añade una vez. | Pregunta a Trina por mensaje directo o en cualquier canal al que la hayan invitado, con tus propios permisos. |
+| **Skills** | Escribe un `SKILL.md`, o trae las skills de tu carpeta `.claude` o `.codex`. | La IA de todos sigue los mismos pasos. Escribe `/` para usar una. |
+| **Archivos del equipo** | Una sola unidad con carpetas de toda la empresa, de grupos, de proyectos, de skills del equipo y personales. | La IA de cada persona parte de los archivos del equipo y abre solo lo que esa persona puede abrir. |
 
 <table>
 <tr>
@@ -63,11 +63,11 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 ## Lo que hace cada uno con Trina
 
-### Retoma el trabajo de un compañero donde lo dejó
+### Aprende de cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
 
-Abre la sesión de IA de un compañero en un proyecto del equipo y continúa. Ahí tienes toda la conversación y todas las respuestas anteriores. La IA responde a cada pregunta nueva con los permisos de quien la hace. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
+Abre la sesión de IA de un compañero en un proyecto del equipo para ver exactamente qué pidió y cómo lo hizo la IA, aprende de ello y continúa desde ahí. Cada respuesta nueva se hace con tus propios permisos. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina abre la sesión Expo card news que Leo y Sam empezaron en el proyecto Food expo, lee sus mensajes con las tarjetas promocionales abiertas al lado y pide un titular más corto. La respuesta de Trina se hace con los permisos de Mina y abre la nueva portada."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina abre la sesión Expo card news que Leo y Sam empezaron en el proyecto Food expo y lee lo que pidieron, con las tarjetas abiertas al lado: una portada oscura con «Food arrives cold, every time.». Pide una portada de cuenta atrás, y la respuesta de Trina, hecha con los permisos de Mina, convierte la tarjeta 1 en una tarjeta crema con un enorme «2 days to go» y el stand B14."></picture>
 
 ### Pregunta aparte en cualquier conversación y envía la respuesta con un clic
 
@@ -75,11 +75,11 @@ Cada conversación tiene un chat lateral que solo ves tú. Pregúntale ahí a Tr
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="En el grupo Expo booth crew, Mina abre el PDF con las normas para expositores del recinto, le pide a Trina, en un chat lateral que solo ve ella, una lista de verificación de una página para el stand y envía la respuesta al grupo con un clic. Sam responde."></picture>
 
-### La IA de cada persona ve solo lo que esa persona puede abrir
+### Comparte carpetas como en Google Drive. La IA de cada persona tiene el mismo acceso
 
-Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. Si Mina no puede abrir Finance, su IA tampoco. [Cómo funcionan los permisos](docs/PERMISSIONS.md)
+Comparte carpetas con personas y grupos como en Google Drive: lector o editor, o limita una carpeta a unas pocas personas. La IA de cada persona abre exactamente lo que esa persona puede abrir, porque cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. Si Mina no puede abrir Finance, su IA tampoco. [Cómo funcionan los permisos](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="Un admin abre los permisos de carpetas, deja la carpeta Sales como editor para el grupo Sales y lector para todos los demás, y luego mira qué puede abrir Mina: Finance está en «No puede abrir»."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="En Administración › Permisos de carpetas, un admin abre el diálogo Compartir de la carpeta Sales (editor para el grupo Sales, lector para todos los demás, acceso limitado) y luego mira qué puede abrir Mina: Finance está en «No puede abrir»."></picture>
 
 **Encuentra archivos por lo que contienen.** Cada noche, la IA del equipo lee los archivos nuevos y modificados de las carpetas compartidas, de grupo y de proyecto. De cada uno guarda una línea que dice qué es. Así, un escaneo llamado `temp.pdf` o una foto llamada `IMG_2031.jpg` se encuentran por su contenido. Este proceso usa la cuenta de IA del equipo y nunca lee las carpetas personales. En una prueba con 2.238 archivos ficticios, Claude Code encontró el archivo correcto en 181 de 184 preguntas con estas líneas, y en 172 sin ellas.
 
