@@ -7,7 +7,6 @@
 // The two definitions here are the only sub-agents a turn has (`--agents`, with Claude Code's built-in ones switched
 // off): Claude Code's own names, so a call without subagent_type runs ours. Their `tools` name our tools exactly;
 // never a built-in file tool (a definition that lists Glob or Grep gets them back even with Bash denied).
-import { BOOKKEEPING_TOOLS } from '../engine/bookkeeping-tools'
 import { CLAUDE_AGENT_TOOL_NAMES, ENGINE_BUILTIN_ALLOWED, READ_ONLY_TOOLS, SUBAGENT_TYPES, TEAM_TOOL_PREFIX } from '@mycel/shared'
 import { BROWSER_TOOL_NAMES } from '../realtime/browser-tools'
 import { TerminalToolName } from '@mycel/shared/api'
@@ -97,7 +96,7 @@ export function buildAgentDefinitions(o: { tools: string[]; webSearch: boolean; 
  * children's own tools are not in this event: the model proxy checks every request (managed mode).
  */
 export function initProblem(init: { tools: string[]; agents: string[]; mcpServers?: string[] }, o: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string>; toolSearch?: boolean }): string | null {
-  const extra = init.tools.filter((t) => !(t.startsWith(TEAM_TOOL_PREFIX) && (!o.team || o.team.has(t.slice(TEAM_TOOL_PREFIX.length)) || BOOKKEEPING_TOOLS.has(t.slice(TEAM_TOOL_PREFIX.length))))
+  const extra = init.tools.filter((t) => !(t.startsWith(TEAM_TOOL_PREFIX) && (!o.team || o.team.has(t.slice(TEAM_TOOL_PREFIX.length))))
     && !(o.webSearch && (ENGINE_BUILTIN_ALLOWED as readonly string[]).includes(t))
     && !(o.toolSearch && t === 'ToolSearch')
     && !(o.subagents && CLAUDE_AGENT_TOOL_NAMES.includes(t)))

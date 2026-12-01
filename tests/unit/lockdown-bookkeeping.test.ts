@@ -1,13 +1,12 @@
 // A later answer is never stopped for a bookkeeping tool the session still carries (engine/bookkeeping-tools.ts; plan
 // docs/AGENTS/plan/20261201-1027-lockdown-bookkeeping-tools.md). QA 2026-12-01: a follow-up in a chat whose first answer
 // had named it stopped "for safety": the resumed Claude Code session sent mcp__team__set_title again, a tool only a
-// chat's first answer is offered. The model proxy's check and the init check let the bookkeeping names through on any
+// chat's first answer is offered. The model proxy's check lets the bookkeeping names through (the engine's init lists the tools our server lists now) on any
 // turn; every other team tool still needs the turn's own list; a call of one the turn does not offer answers plainly.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { API } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { checkToolNames } from '../../server/src/proxy/model-proxy'
-import { initProblem } from '../../server/src/chat/subagents'
 import { BOOKKEEPING_TOOLS } from '../../server/src/engine/bookkeeping-tools'
 
 setDefaultTimeout(120_000)
@@ -22,11 +21,6 @@ describe('the lockdown checks', () => {
     // never a server tool or another server's tool of that name
     expect(checkToolNames({ tools: [{ name: 'set_title' }] }, policy)).toContain('set_title')
     expect(checkToolNames({ tools: [{ name: 'mcp__team__set_title', type: 'web_search_20250305' }] }, policy)).not.toBeNull()
-  })
-  test('the init check: the same', () => {
-    const o = { webSearch: false, subagents: false, team: new Set(team), toolSearch: true }
-    expect(initProblem({ tools: ['mcp__team__read', 'mcp__team__set_title', 'mcp__team__todo_write'], agents: [] }, o)).toBeNull()
-    expect(initProblem({ tools: ['mcp__team__read', 'mcp__team__web_fetch'], agents: [] }, o)).toContain('mcp__team__web_fetch')
   })
   test('the list is bookkeeping only: nothing that reaches outside the chat', () => {
     expect([...BOOKKEEPING_TOOLS].sort()).toEqual(['set_title', 'todo_write'])
