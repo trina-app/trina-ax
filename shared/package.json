@@ -13,6 +13,7 @@
     ".": "./src/index.ts",
     "./hwp": "./src/hwp.ts",
     "./chrome-native": "./src/chrome-native.ts",
+    "./device": "./src/device.ts",
     "./local-engine": "./src/local-engine.ts",
     "./sensitive-sites": "./src/sensitive-sites.ts",
     "./file-scan": "./src/file-scan.ts",

@@ -61,7 +61,7 @@ import { siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { chromeWindowOf } from '../chrome/links'
 import { addLinkSite, allowAllInLink } from '../chrome/store'
 import { coveredByAll, setAllProfiles, teamAllowsProfileAll } from '../chrome/all-sites'
-import { ownListRefusal, pickProfile as pickChromeProfile } from '../chrome/profiles'
+import { ownListRefusal, pickProfile as pickChromeProfile, profileWhere } from '../chrome/profiles'
 import { coversTeam } from '../chrome/team-hosts'
 import { cardEndShort, endOfText, KEEP_READ_LINE, leftGroupNote, lostAccessNote, regrantLine, projectNotFoundNote, readOnlyNote, readOnlySkillLine, type CardOutcome } from '../policy/refusal'
 import { chatVersionPlace, mayReplace, placeArg, placeWriteRefusal, type TurnFiles } from '../files/service'
@@ -2049,7 +2049,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           profile = picked.profile
           win = chromeWindowOf(profile.linkId)
           // the step says which profile it ran in (two profiles of one person look the same otherwise)
-          ranIn = at.ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profile.label }))
+          ranIn = at.ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profileWhere(profile) }))
         }
         // a scheduled run: no script of the AI's own in the person's signed-in pages (nobody watches it)
         if (profile && spec.clientKind === 'schedule' && (name === 'javascript_tool' || (name === 'browser_batch' && Array.isArray(args.actions) && args.actions.some((a) => (a as { name?: unknown })?.name === 'javascript_tool')))) {

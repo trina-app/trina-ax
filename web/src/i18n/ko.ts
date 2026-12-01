@@ -4011,6 +4011,8 @@ export const ko = {
   'integrations.kind.mcp.desc': 'Notion, Linear, GitHub처럼 MCP를 지원하는 서비스예요. 쓸 수 있는 도구는 서비스가 알려 줘요.',
   'integrations.kind.http.desc': '회사 API 같은 일반 REST API예요. 주소와 키, 사용법을 넣어요.',
   'integrations.status.connected': '연결됨',
+  "integrations.devices.missing": "설치 안 됨",
+  "integrations.devices.here": "{name} (이 컴퓨터)",
   'integrations.status.needs_auth': '로그인 필요',
   "integrations.status.needs_key": "새 키 필요",
   'integrations.status.error': '오류',

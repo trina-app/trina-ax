@@ -4011,6 +4011,8 @@ export const id: Record<MessageKey, string> = {
   'integrations.kind.mcp.desc': 'Layanan yang mendukung MCP, seperti Notion, Linear, atau GitHub. Layanan itu sendiri memberi tahu alat yang tersedia.',
   'integrations.kind.http.desc': 'REST API biasa, seperti API perusahaan Anda. Masukkan alamat, kunci, dan cara memakainya.',
   'integrations.status.connected': 'Terhubung',
+  "integrations.devices.missing": "Belum terpasang",
+  "integrations.devices.here": "{name} (komputer ini)",
   'integrations.status.needs_auth': 'Perlu masuk',
   "integrations.status.needs_key": "Perlu kunci baru",
   'integrations.status.error': 'Galat',

@@ -180,20 +180,7 @@ export class ChromeProfilesHost {
    * never share one id (review). */
   computerId(): string | null {
     if (this.computer !== undefined) return this.computer
-    const local = this.env.platform === 'win32' && this.env.env.LOCALAPPDATA ? path.join(this.env.env.LOCALAPPDATA, this.d.dataDirName) : this.d.userData
-    const file = path.join(local, 'chrome', 'computer-id')
-    try {
-      const v = fs.readFileSync(file, 'utf8').trim()
-      if (/^[0-9a-f]{32}$/.test(v)) return (this.computer = v)
-    } catch { /* not made yet */ }
-    try {
-      const v = crypto.randomBytes(16).toString('hex')
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-      fs.writeFileSync(file, v + '\n', { mode: 0o600 })
-      return (this.computer = v)
-    } catch {
-      return (this.computer = null)
-    }
+    return (this.computer = readComputerId({ platform: this.env.platform, env: this.env.env, userData: this.d.userData, dataDirName: this.d.dataDirName }))
   }
 
   /** open a profile: the store page without the extension, the pair page with a fresh nonce with it */
@@ -247,5 +234,26 @@ export class ChromeProfilesHost {
     if (!a || a.page !== from) return
     const code = r && typeof r === 'object' && typeof (r as { code?: unknown }).code === 'string' ? (r as { code: string }).code : null
     a.resolve(code ? { code } : null)
+  }
+}
+
+/** This computer's id for its browser profiles and its device facts (32 random hex, kept in the app's folder; docs/
+ * decisions/20261130-browser-qa-run2.md, 20261201-device-facts-phase0.md): made once, read after that. null: it cannot be
+ * kept (a read-only folder). On Windows it is kept in the local (not roaming) app data: a roaming profile copies the
+ * app's folder to every computer the person signs in to, and two computers must never share one id (review). */
+export function readComputerId(o: { platform: NodeJS.Platform | string; env: NodeJS.ProcessEnv | Record<string, string | undefined>; userData: string; dataDirName: string }): string | null {
+  const local = o.platform === 'win32' && o.env.LOCALAPPDATA ? path.join(o.env.LOCALAPPDATA, o.dataDirName) : o.userData
+  const file = path.join(local, 'chrome', 'computer-id')
+  try {
+    const v = fs.readFileSync(file, 'utf8').trim()
+    if (/^[0-9a-f]{32}$/.test(v)) return v
+  } catch { /* not made yet */ }
+  try {
+    const v = crypto.randomBytes(16).toString('hex')
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(file, v + '\n', { mode: 0o600 })
+    return v
+  } catch {
+    return null
   }
 }

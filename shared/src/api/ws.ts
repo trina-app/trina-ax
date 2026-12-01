@@ -57,6 +57,12 @@ export const WsConnectQuery = z.object({
   after: z.coerce.number().int().nonnegative().optional(),
   /** the desktop app's in-app browser version (BROWSER_BRIDGE_VERSION) when the page runs in it; absent: 0 */
   pane: z.coerce.number().int().min(0).max(1000).optional(),
+  /** the desktop app's hello (DesktopBridge.device; docs/decisions/20261201-device-facts-phase0.md): its computer's plain
+   * name ("MacBook Pro"), its system's version ("Windows 11") and the computer's random id. Display facts only, cleaned
+   * by the server (shared/src/device.ts withHello); a page outside the desktop app sends none. */
+  dn: z.string().max(80).optional(),
+  dv: z.string().max(80).optional(),
+  dc: z.string().max(64).optional(),
 })
 export type WsConnectQuery = z.infer<typeof WsConnectQuery>
 
