@@ -6,7 +6,7 @@
 - Where: `chrome-extension/` (extension + new `chrome-extension/local/`, the program on the person's computer) and the
   `chrome-v*` release workflow. Why: the extension and its local helper ship and version together
   (docs/REPOSITORY-RULES.md).
-- Version impact: extension **minor** (0.9.6 → 0.10.0: a new way to use it and new screens; no new permission,
+- Version impact: extension **minor** (0.9.6 → 0.10.1: a new way to use it and new screens; no new permission,
   `nativeMessaging` is already in the manifest). Server and desktop app: none.
 
 ## Goal
@@ -52,7 +52,7 @@ popup closes the loop ("Claude Code connected").
    - **Windows, Linux, ChromeOS:** one line "Claude Code · Codex: coming soon for <OS>" and today's team Connect. No
      command that cannot work there.
 3. **Terminal: the one command, pinned to the extension's own version:**
-   `curl -fsSL https://trina.app/chrome/0.10.0/install.sh | sh`
+   `curl -fsSL https://trina.app/chrome/0.10.1/install.sh | sh`
    (`trina.app/chrome/<v>/*` is a Cloudflare redirect to the immutable assets of the GitHub Release `chrome-v<v>`; the
    popup builds the command from its own manifest version). It prints 4–6 plain lines: the program's sha256, Chrome
    (and Edge/Brave) registered, added to Claude Code / Codex / Claude desktop (each only when found), and the last line
@@ -263,8 +263,8 @@ standalone mode, Firefox/Safari.
 
 - **Store review:** no new permission, but a new mode, a new page (`ask.html`) and `debugger` mean a careful review;
   allow days. Texts above must match the code.
-- **Release dependency:** the command works only once `chrome-v0.10.0` is tagged (release workflow: zip, binaries,
-  `install.sh`, store upload) and the trina.app redirect exists. The popup of 0.10.0 must not reach people before its
+- **Release dependency:** the command works only once `chrome-v0.10.1` is tagged (release workflow: zip, binaries,
+  `install.sh`, store upload) and the trina.app redirect exists. The popup of 0.10.1 must not reach people before its
   release assets exist — the same tag does both, so they arrive together.
 - **Editing AI app configs:** only through the apps' own commands where they exist; Claude desktop JSON merged with a
   0600 backup; uninstall removes only our entry.
@@ -307,7 +307,7 @@ same-user risk. Updates `docs/CONNECTIONS.md` (a new connection mode: personal, 
 
 Built as planned for step 1 (Mac): the local program (`chrome-extension/local/`, one signed-ad-hoc executable per
 architecture, helper + MCP + install/uninstall + Connect all), the extension's standalone transport, ask window, popup
-screens and `profiles.html`, extension 0.10.0, the release job that attaches the setup files to `chrome-v<version>`.
+screens and `profiles.html`, extension 0.10.1, the release job that attaches the setup files to `chrome-v<version>`.
 Differences: the helper and MCP server keep using the folder they are installed in (found from their own path), not
 `$HOME`; site settings stay per profile with "Use these site settings in my other profiles" as an offer each profile
 answers. Tests: unit (rules, helper/MCP, setup), e2e on this Mac with four throwaway profiles in Playwright's Chromium

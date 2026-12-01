@@ -80,4 +80,4 @@
   reading a page of this computer after the site question), `tests/e2e/chrome-standalone-real.test.ts` (the same on the
   real Google Chrome, each port of this computer asked on its own). The helper and the MCP server find their folder from
   their own path (`~/.trina-chrome/bin/trina-chrome`), so a browser started with another HOME still reaches them.
-- **Version impact:** minor (extension 0.10.0: a new way to use it and new screens; no new permission).
+- **Version impact:** minor (extension 0.10.1: a new way to use it and new screens; no new permission).
