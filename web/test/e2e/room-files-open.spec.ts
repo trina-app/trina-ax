@@ -139,11 +139,7 @@ test('a chip opens its file in the viewer: the page only in the sandbox frame, a
   await page.keyboard.press('ArrowRight')
   await expect(page.getByRole('dialog', { name: '파일 보기: acme-handbook.pdf' })).toBeVisible()
   await expect(viewer(page).locator('.react-pdf__Page canvas').first()).toBeVisible({ timeout: 15_000 })
-  // the photo, on the picture stage
-  await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
-  await expect(page.getByTestId('image-viewer-original')).toHaveAttribute('data-state', 'shown')
-  // Markdown
+  // Markdown (the message's photo is shown above its files, so it comes before the page: below)
   await page.keyboard.press('ArrowRight')
   await expect(viewer(page).getByRole('heading', { name: 'acme 회의 메모' })).toBeVisible()
   await audit(page, 'viewer with Markdown')
@@ -155,9 +151,12 @@ test('a chip opens its file in the viewer: the page only in the sandbox frame, a
   expect(isRoomDownload(zip, 505)).toBe(true)
   await page.keyboard.press('Escape')
   await expect(viewer(page)).toHaveCount(0)
-  // the photo from its thumbnail: the image viewer, as before
+  // the photo from its thumbnail: the image viewer, as before, on the picture stage; → the page after it
   await page.getByTestId('room-image').click()
   await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
+  await expect(page.getByTestId('image-viewer-original')).toHaveAttribute('data-state', 'shown')
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('dialog', { name: '파일 보기: acme-deck.html' })).toBeVisible()
   await page.keyboard.press('Escape')
   // the bytes the viewer drew were read through the room, inline; the zip's never
   expect(served).toEqual(expect.arrayContaining(['acme-deck.html', 'acme-handbook.pdf', 'acme-logo.png?thumb=1', 'acme-logo.png', 'acme-notes.md']))
@@ -199,6 +198,9 @@ test('download from the chip, the viewer and the panel', async ({ page }) => {
   await openRoom(page)
   const dl = chip(page, 'acme-handbook.pdf').getByTestId('room-file-download')
   await expect(dl).toHaveAccessibleName('acme-handbook.pdf 내려받기')
+  // on the card's hover (its actions fade in), then on the icon for its tooltip
+  await chip(page, 'acme-handbook.pdf').hover()
+  await expect(chip(page, 'acme-handbook.pdf').getByTestId('room-file-actions')).toHaveCSS('opacity', '1')
   await dl.hover()
   await expect(page.getByRole('tooltip')).toHaveText('내려받기')
   const [fromChip] = await Promise.all([page.waitForEvent('download'), dl.click()])

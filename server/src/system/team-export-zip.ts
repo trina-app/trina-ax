@@ -200,7 +200,7 @@ export async function* teamExportEntries(o: TeamExportZipInput): AsyncGenerator<
         ? '(SELECT rr.path FROM room_file_refs rr WHERE rr.room_file_id = f.id) AS team_ref, (SELECT rr.ino FROM room_file_refs rr WHERE rr.room_file_id = f.id) AS team_ino, (SELECT rr.dev FROM room_file_refs rr WHERE rr.room_file_id = f.id) AS team_dev'
         : 'NULL AS team_ref, NULL AS team_ino, NULL AS team_dev'
       const filesOf = has(db, 'room_files') ? db.query(`SELECT f.id, f.message_id, f.name, f.size, f.user_id, f.created_at, ${refCol} FROM room_files f
-        JOIN room_messages m ON m.id = f.message_id AND m.deleted_at IS NULL WHERE f.room_id = ? ORDER BY f.created_at, f.id`) : null
+        JOIN room_messages m ON m.id = f.message_id AND m.deleted_at IS NULL WHERE f.room_id = ? ORDER BY ${has(db, 'room_files', 'position') ? 'm.seq, f.position, ' : ''}f.created_at, f.id`) : null
       // where a project room's file is now: at its stored place when that is still the same file (inode), else found by
       // its inode among the team files (moved or renamed since: the room follows it the same way, rooms/file-refs.ts)
       let byInode: Map<string, string> | null = null
