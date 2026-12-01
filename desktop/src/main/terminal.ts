@@ -548,15 +548,18 @@ export class TerminalHost {
     const home = realFolder(homedir())
     const shell = shellKind(this.shellArgv()[0] ?? '')
     // the team's Always switch off: no rule of the person's holds (Claude Code's read-only set still does)
-    const rules = call.alwaysOff ? [] : this.rules(team, me)
-    const decision = decide({ command, folder, home, platform: process.platform, shell, rules })
+    // a call that does not say whom it is for (a server before this version): the person check cannot be made, so
+    // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
+    const unchecked = call.user === undefined
+    const rules = call.alwaysOff || unchecked ? [] : this.rules(team, me)
+    const decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
     let rule: string | undefined
     let added: TermRule[] | undefined
     if (decision.kind === 'allow') {
       rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
     } else {
       const offer = call.alwaysOff ? [] : decision.offer.slice(0, OFFER_MAX)
-      const why: NoAlways | 'off' | undefined = call.alwaysOff ? 'off' : decision.why
+      const why: NoAlways | 'off' | undefined = call.alwaysOff && !unchecked ? 'off' : decision.why
       const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), answer: () => {} }
       const said = await new Promise<Answer>((resolve) => {
         const timer = setTimeout(() => ask.answer('timeout'), ASK_WAIT_MS)

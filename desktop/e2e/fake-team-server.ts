@@ -231,7 +231,7 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
   }
   if (p === '/test/upload-hits') return json({ hits: uploadHits })
   if (p === '/test/call' && req.method === 'POST') {
-    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; chatId?: string; deadlineMs?: number; user?: string; alwaysOff?: true }
+    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; chatId?: string; deadlineMs?: number; user?: string | null; alwaysOff?: true }
     const windowId = b.windowId ?? t.lastWindow
     if (!windowId) return json({ error: 'no window connected' }, 409)
     const call: BrowserCall = {
@@ -243,7 +243,9 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
       args: b.args ?? {},
       deadline: Date.now() + t.skewMs + (b.deadlineMs ?? 120_000),
       // the terminal tools: the person the call is for, and the team's Always switch off (terminal-ai.spec.ts)
-      ...(b.user ? { user: b.user } : {}),
+      // (a terminal call names the signed-in person, 'owner' unless the test says another; null: an older server that
+      // names nobody)
+      ...(b.user === null ? {} : b.user ? { user: b.user } : b.tool.startsWith('terminal_') ? { user: 'owner' } : {}),
       ...(b.alwaysOff ? { alwaysOff: true as const } : {}),
     }
     if (!sendCall(t, call, windowId)) return json({ error: 'window not connected' }, 409)

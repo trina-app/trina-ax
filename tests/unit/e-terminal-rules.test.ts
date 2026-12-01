@@ -280,3 +280,41 @@ describe('the words for the person', () => {
     expect(t.map((x) => (x.t === 'w' ? x.w.raw : x.t))).toEqual(['git', 'commit', '-m', "'a b'"])
   })
 })
+
+// The security review of #918 (2026-12-01): each line was shown to run with no question; now it is asked (or refused).
+describe('security review of #918: every exploit line is asked', () => {
+  const asked = (c: string, rules: TermRule[]) => expect(d(c, rules).kind, c).toBe('ask')
+  test('A. xargs is never stripped: what it runs comes from its input', () => {
+    asked("echo '\\x2fUsers\\x2fme\\x2f.ssh\\x2fid' | xargs cat", [rule('cat *'), rule('echo *')])
+    asked('printf x | xargs cat', [rule('cat *'), rule('printf *')])
+    asked('ls | xargs rm', [rule('rm *')])
+    expect(d('xargs cat', [rule('cat *')])).toMatchObject({ kind: 'ask', why: 'never' })
+  })
+  test('B. paths inside a word: after -X, after = or :, file: URLs, ~/ and .. anywhere', () => {
+    const r = [rule('ffmpeg *'), rule('cat *'), rule('npm run *'), rule('make *'), rule('curl *')]
+    for (const c of ['cat -f/tmp/x', 'ffmpeg -i in.mp4 -o/etc/x', 'curl file:///Users/me/.ssh/id_rsa', 'curl file:/etc/passwd', 'curl -o x FILE:///etc/hosts', 'ffmpeg -i x:/etc/passwd out/a.mp4', 'npm run build --out=a/../../x', 'make OUT=x/~/y', 'ffmpeg -vf movie=/etc/passwd out/a.mp4', 'ffmpeg -filter_complex [0]movie=/Users/me/x[a] out/a.mp4', 'ffmpeg -i a,/etc/x out/a.mp4'])
+      asked(c, r)
+    // an address on the network is not a path here
+    expect(d('curl -O https://x.example/a/b.mp4', r).kind).toBe('allow')
+  })
+  test('C. an unquoted glob with a slash (through a symlink)', () => {
+    asked('cat lin*/.zshrc', [rule('cat *')])
+    asked('cat lin?/x', [rule('cat *')])
+  })
+  test('D. a wrapper\'s own options are checked before it is stripped', () => {
+    asked('command time -o ~/.zshrc npm run build', [rule('npm run *')])
+    asked('time -o /tmp/x npm run build', [rule('npm run *')])
+    expect(d('time -o out/t.txt npm run build', [rule('npm run *')]).kind).toBe('allow')
+  })
+  test('E. git branch is read-only only without a name', () => {
+    expect(d('git branch -a').kind).toBe('allow')
+    expect(d('git branch evil').kind).toBe('ask')
+    expect(d('git branch --list x').kind).toBe('ask')
+  })
+  test('F. the ` *` table is the plan\'s; options that run a program or read it from the input are never covered', () => {
+    expect(d('git rebase main')).toEqual({ kind: 'ask', offer: ['git rebase main'] })
+    expect(d('swift build')).toEqual({ kind: 'ask', offer: ['swift build'] })
+    for (const c of ['make -f -', 'make --file=-', 'make --eval=x', 'swift -', 'git rebase -x "id" main', 'git rebase --exec=id main', 'git -c core.pager=id log', 'git -ccore.pager=id log', 'git commit --template=/tmp/x', 'git pull --upload-pack=x', 'npm run build --script-shell=python3', 'cargo build --config build.rustc-wrapper=x', 'go test -exec x ./...', 'magick |id out.png', 'ffmpeg -i concat:a.mp4 out/b.mp4', 'cat x | make -f -'])
+      expect(d(c, [rule('make *'), rule('git *'), rule('npm run *'), rule('cargo build *'), rule('go test *'), rule('magick *'), rule('ffmpeg *'), rule('cat *')]).kind, c).toBe('ask')
+  })
+})

@@ -206,6 +206,15 @@ test('Always allow: the rule, the next run without a question, compound lines, r
       expect(outcome(await result(ACME, c.callId))?.outcome).toBe('declined')
     }
 
+    // a call that names nobody (an older server): even a line the rule covers is asked, with no Always
+    const nobody = await call(ACME, 'terminal_run', { command: 'ffmpeg -version' }, { chatId: chat, user: null })
+    await expect(term.getByTestId('term-ask-line')).toHaveText('ffmpeg -version')
+    await expect(term.getByTestId('term-ask-always')).toBeHidden()
+    await expect(term.getByTestId('term-ask-why')).toBeVisible()
+    await settled(term)
+    await term.getByTestId('term-ask-deny').click()
+    expect(outcome(await result(ACME, nobody.callId))?.outcome).toBe('declined')
+
     // the team page lists the rule through the bridge (list and remove only)
     const listed = await page.evaluate(() => (window as any).mycelDesktop.terminalRules.list())
     expect(listed.map((r: { pattern: string }) => r.pattern)).toEqual(['ffmpeg *'])
@@ -246,7 +255,7 @@ test('a call for another person is refused; another person signing in closes the
     await toggle(app)
     await expect(term.getByTestId('term-tab')).toHaveCount(1)
     await signIn(page, 'bob')
-    const read = await run(ACME, 'terminal_read', {}, { chatId: chat })
+    const read = await run(ACME, 'terminal_read', {}, { chatId: chat, user: 'bob' })
     expect(text(read)).toContain('This chat has no terminal tab')
     await expect(term.getByTestId('term-tab')).toHaveCount(0)
   } finally {

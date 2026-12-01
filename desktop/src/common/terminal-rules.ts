@@ -45,7 +45,7 @@ export interface MatchInput {
 }
 
 /** why a line is asked without an Always button */
-export type NoAlways = 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable'
+export type NoAlways = 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'person'
 
 export type Decision =
   /** every part covered: `rules` are the patterns that covered parts (none: the read-only set alone) */
@@ -258,11 +258,14 @@ interface Normal {
   words: Word[]
   /** a leading assignment of a variable that is not on the safe list */
   unsafeEnv: string | null
+  /** the stripped wrappers' own options and values (`time -o ~/.zshrc`): their paths are checked like the command's */
+  wrapperArgs: Word[]
 }
 
 function normalize(p: Part): Normal {
   let words = [...p.words]
   let unsafeEnv: string | null = null
+  const wrapperArgs: Word[] = []
   for (let guard = 0; guard < 20 && words.length; guard++) {
     const w = words[0]!
     const name = assignmentOf(w)
@@ -284,14 +287,15 @@ function normalize(p: Part): Normal {
       if (words[i]?.value === '--') i++
       // timeout's duration
       if (cmd === 'timeout' && i < words.length) i++
+      wrapperArgs.push(...words.slice(1, i))
       words = words.slice(i)
       continue
     }
-    // bare xargs (no flags) runs its argument as the command
-    if (cmd === 'xargs' && words[1] && !words[1].value.startsWith('-')) { words = words.slice(1); continue }
+    // (xargs is never stripped: what it runs comes from its input, which the line does not show; security review of
+    // #918: `echo '\x2f…' | xargs cat`. It is on the never-covered list.)
     break
   }
-  return { words, unsafeEnv }
+  return { words, unsafeEnv, wrapperArgs }
 }
 
 // ------------------------------------------------------------------ what is never covered
@@ -337,6 +341,16 @@ function never(n: Normal, piped = false): boolean {
   // a runner whose program comes from its input (no script at all, `-`, or nothing but flags after a pipe)
   if (RUNNERS.has(c) && (w.length === 1 || w.slice(1).some((x) => x.value === '-') || (piped && !w.slice(1).some((x) => !x.value.startsWith('-'))))) return true
   if (c === 'find' && w.slice(1).some((x) => FIND_ACTIONS.test(x.value))) return true
+  // options that run a program the line does not show, or read the program from the input (security review of #918)
+  const rest = w.slice(1).map((x) => x.value)
+  if (c === 'git' && rest.some((v) => /^(-c|-x|--exec|--exec-path|--upload-pack|--receive-pack|--config-env|--template)(=|$)/.test(v) || /^-c./.test(v))) return true
+  if ((c === 'make' || c === 'gmake') && rest.some((v, i) => /^(--eval|-E$)/.test(v) || v === '-' || /^(--file|--makefile)=-$/.test(v) || (/^-f$/.test(v) && rest[i + 1] === '-'))) return true
+  if (c === 'swift' && rest.some((v) => v === '-')) return true
+  if (piped && rest.includes('-')) return true
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(c) && rest.some((v) => /^--(script-shell|shell|node-options|shell-emulator|preload|require|eval|print)(=|$)/.test(v) || /^-[er]$/.test(v))) return true
+  if (c === 'cargo' && rest.some((v) => /^(--config|-Z)(=|$)/.test(v))) return true
+  if (c === 'go' && rest.some((v) => /^-(toolexec|exec|overlay)(=|$)/.test(v))) return true
+  if ((c === 'magick' || c === 'ffmpeg' || c === 'ffprobe') && rest.some((v) => /^\|/.test(v) || /^(msl|ephemeral|fd|pipe|subfile|concat|tee|cache|crypto|data):/i.test(v) || v.startsWith('@'))) return true
   const inst = INSTALL[c]
   if (inst && w[1] && inst.has(w[1].value)) return true
   // a bare `yarn` installs
@@ -382,9 +396,32 @@ function pathLike(value: string, cwd: string): boolean {
   try { return value !== '.' && value.length < 256 && !!lstatSync(join(cwd, value)) } catch { return false }
 }
 
-/** every path the part names stays in the folder (its arguments, an option's value after `=`, its redirect targets) */
+/** Paths written inside a word (security review of #918): after `-X` (`-f/tmp/x`), after `=` or `:`, after a
+ * `file:` scheme (`file:///Users/…`, `file:/…`), and any `~/` or `..` step anywhere. Each is a path the shell will not
+ * show as one: absolute ones (and `~/`) must be inside the folder; a `..` step anywhere is not read here. */
+function embedded(value: string): { abs: string[]; unsure: boolean } {
+  const abs: string[] = []
+  if (/(^|\/)\.\.(\/|$)/.test(value) || value.includes('~/')) return { abs, unsure: true }
+  // file: URLs name a path on this computer
+  const file = /^file:(\/\/[^/]*)?(\/.*)$/i.exec(value)
+  if (file) abs.push(file[2]!)
+  // -X/abs (a short option and its value in one word)
+  const short = /^-[A-Za-z0-9_]+(\/.*)$/.exec(value)
+  if (short) abs.push(short[1]!)
+  // after = : , ( [ and the like: an absolute path starts there (a URL's `//host` is not one of them)
+  for (const m of value.matchAll(/[=:,;(\[{'"@](\/(?!\/)[^\s,;'"\])}]*)/g)) abs.push(m[1]!)
+  return { abs, unsure: false }
+}
+
+/** every path the part names stays in the folder (its arguments, an option's value after `=`, its redirect targets,
+ * the wrappers' own options, and paths written inside a word) */
 function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: string): boolean {
-  for (const w of n.words.slice(1)) {
+  for (const w of [...n.wrapperArgs, ...n.words.slice(1)]) {
+    // an unquoted glob with a slash: what it matches is not known here (`lin*/.zshrc` through a symlink)
+    if (w.glob && w.value.includes('/')) return false
+    const inside = embedded(w.value)
+    if (inside.unsure) return false
+    for (const a of inside.abs) if (!insideFolder(resolve(a), folder)) return false
     const vals = [w.value]
     const eq = w.value.indexOf('=')
     if (w.value.startsWith('-') && eq > 0) vals.push(w.value.slice(eq + 1))
@@ -399,7 +436,8 @@ function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: stri
     if (!r.target) continue
     const v = r.target.value
     if (v === '/dev/null') continue
-    if (r.target.glob || v === '' ) return false
+    if (r.target.glob || v === '') return false
+    if (embedded(v).unsure) return false
     if (!insideFolder(absOf(v, cwd, home), folder)) return false
   }
   return true
@@ -454,7 +492,7 @@ function readOnly(n: Normal, p: Part, gitAfterCd: boolean, cwd: string): boolean
     const sub = w[1]?.value
     if (!sub || !GIT_READS.has(sub) || gitAfterCd) return false
     if (w.slice(2).some((x) => /^--output(=|$)|^-o$|^--ext-diff$|^--textconv$|^--exec/.test(x.value))) return false
-    if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value))) return false
+    if (sub === 'branch' && w.slice(2).some((x) => GIT_BRANCH_WRITES.test(x.value) || !x.value.startsWith('-'))) return false
     if ((sub === 'diff' || sub === 'show' || sub === 'log') && gitRunsPrograms(cwd)) return false
     return true
   }
@@ -488,20 +526,17 @@ export function validPattern(p: unknown): p is string {
 }
 
 /** programs whose whole use may get `<program> *` */
-const PROGRAM_STAR = new Set(['ffmpeg', 'ffprobe', 'magick', 'make', 'remotion', 'hyperframes', 'tsc', 'eslint', 'prettier', 'vite', 'next', 'jest', 'vitest', 'playwright', 'pytest', 'ruff', 'black', 'cmake', 'ninja', 'gradle', './gradlew', 'mvn', 'swift', 'xcodebuild'])
+const PROGRAM_STAR = new Set(['ffmpeg', 'ffprobe', 'magick', 'make'])
 /** program + subcommand that may get `<program> <subcommand> *` (everything else: the exact part) */
 const SUB_STAR: Record<string, Set<string>> = {
-  npm: new Set(['run', 'run-script', 'test', 't', 'start', 'stop', 'restart']),
-  pnpm: new Set(['run', 'test', 't', 'start', 'build', 'dev', 'lint']),
-  yarn: new Set(['run', 'test', 'start', 'build', 'dev', 'lint']),
-  bun: new Set(['run', 'test', 'build']),
-  git: new Set(['status', 'log', 'diff', 'show', 'add', 'commit', 'checkout', 'switch', 'restore', 'fetch', 'pull', 'push', 'stash', 'merge', 'rebase', 'tag', 'branch']),
-  cargo: new Set(['build', 'test', 'check', 'fmt', 'clippy', 'doc', 'bench']),
-  go: new Set(['build', 'test', 'vet', 'fmt']),
-  deno: new Set(['task', 'test', 'fmt', 'lint']),
-  docker: new Set(['build', 'ps', 'logs', 'images']),
-  remotion: new Set(['render', 'still', 'studio']),
-  hyperframes: new Set(['render', 'preview']),
+  // the plan's list (security review of #918: nothing more)
+  npm: new Set(['run', 'test', 'start']),
+  pnpm: new Set(['run']),
+  yarn: new Set(['run']),
+  bun: new Set(['run', 'test']),
+  git: new Set(['commit', 'add', 'checkout', 'switch', 'pull', 'push']),
+  cargo: new Set(['build', 'test', 'check']),
+  go: new Set(['build', 'test']),
 }
 const PLAIN = /^[a-z][a-z0-9._:-]*$/
 const PKG = /^[a-z0-9][a-z0-9._-]*$/

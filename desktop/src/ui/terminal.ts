@@ -210,7 +210,7 @@ function render() {
     }
     const why = s.ask.why
     askWhy.hidden = !why
-    askWhy.textContent = !why ? '' : why === 'off' ? tr('term.whyOff') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
+    askWhy.textContent = !why ? '' : why === 'off' ? tr('term.whyOff') : why === 'person' ? tr('term.whyPerson') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
   } else {
     askId = ''
     askOffer = []

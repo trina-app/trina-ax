@@ -56,7 +56,7 @@ export interface TermState {
     offer: string[]
     /** why there is no Always button: the platform or shell, a form that is asked every time, a path or flag outside
      * the folder, too many parts, or the team's switch is off */
-    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off'
+    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person'
   } | null
   /** the signed-in person's rules on this computer (the pane's Allowed commands) */
   rules: { id: string; pattern: string; folder: string; name: string }[]

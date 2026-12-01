@@ -67,6 +67,24 @@
 - **Rule, Always allow means done (Rule A):** a matching rule runs with no click in every chat the person uses,
   also when another person's message, a page, a file or the terminal's own output led the AI to it. Nothing is added on
   top of a rule.
+- **Rule, security review of #918 (2026-12-01):** each of these was shown to run with no question, and now asks:
+  - `xargs` is never stripped and never covered: what it runs comes from its input (`echo '\x2f…' | xargs cat`).
+  - Paths written inside a word: after a short option (`-f/tmp/x`), after `=`, `:`, `,` and the like
+    (`movie=/etc/passwd`), a `file:` URL (`file:///Users/…`, `file:/…`), and `~/` or a `..` step anywhere.
+  - An unquoted glob with a slash (`lin*/.zshrc` through a symlink).
+  - The stripped wrappers' own options are checked like the command's (`command time -o ~/.zshrc npm run build`).
+  - `git branch` is read-only only without a name.
+  - The ` *` table is the plan's list only (`npm run/test/start`, `pnpm run`, `yarn run`, `bun run/test`,
+    `git commit/add/checkout/switch/pull/push`, `cargo build/test/check`, `go build/test`, `ffmpeg`, `ffprobe`,
+    `magick`, `make`); everything else gets the exact part (`git rebase main`, `swift build`).
+  - Never covered: options that run a program the line does not show or read it from the input: git `-c`, `-x`,
+    `--exec`, `--upload-pack`, `--receive-pack`, `--template`; `make -f -` and `--eval`; `swift -`; any `-` after a
+    pipe; `npm`/`pnpm`/`yarn`/`bun` `--script-shell`, `--node-options` and the like; `cargo --config`; `go -exec`,
+    `-toolexec`; ffmpeg, ffprobe and magick inputs that are protocols or pipes (`concat:`, `|cmd`, `@list`).
+  - A call that does not name its person (a server before this version) gets no rule, no read-only set and no Always:
+    every run is asked, as in 0.32.0.
+  - Limit, said plainly: the app knows the shell it starts (`$SHELL` as a login shell). A startup file that replaces it
+    with another shell (`exec fish` in `.zshrc`) is not seen; rules are still matched as for the shell started.
 - **Audit:** the `ai.terminal` row gains `rule` (what covered a run without a click; none when the person clicked),
   `tabBy` (a read or stop of the person's tab or the AI's), and two rows: `ai.terminal.rule_added` and
   `ai.terminal.rule_removed` (removals in the pane or Settings go with that person's next result). Admin › Audit shows
