@@ -1568,3 +1568,49 @@ body.term[data-place='window'] .term-bar {
   padding: 16px;
   color: var(--muted);
 }
+
+.term-ask {
+  flex: 0 0 auto;
+  margin: 0 8px 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-line);
+  border-radius: 8px;
+  background: var(--warn-bg);
+  font-size: 13px;
+}
+.term-ask[hidden] {
+  display: none;
+}
+.term-ask-line {
+  display: block;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  font: 12px/1.4 Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.term-ask-where {
+  color: var(--muted);
+  font-size: 12px;
+}
+.term-ask-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.term-ask-btn {
+  border: 1px solid var(--field-border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.term-ask-run {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}

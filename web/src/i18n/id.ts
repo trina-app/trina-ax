@@ -4297,6 +4297,7 @@ export const id: Record<MessageKey, string> = {
   'audit.act.ai.always_allow': "Menyalakan atau mematikan \"Selalu izinkan\" untuk satu jenis kartu konfirmasi",
   "audit.act.ai.auto_allow": "Mode otomatis menyetujui kartu konfirmasi",
   "audit.act.ai.auto_mode": "Menyalakan atau mematikan mode otomatis",
+  "audit.act.ai.terminal": "AI memakai terminal desktop",
   "audit.act.admin.auto_mode": "Mengubah pengaturan mode otomatis tim",
   'audit.act.integration.delete': 'Menghapus koneksi MCP',
   "localApps.title": "Aplikasi di komputer Anda",

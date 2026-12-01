@@ -1888,6 +1888,14 @@ export class AppWindow {
     return { id, name: typeof p?.name === 'string' ? p.name.slice(0, 200) : '' }
   }
 
+  /** The AI asks to run a line (main/terminal.ts): the pane shows the question; the window asks for attention when the
+   * person is elsewhere (it never takes the focus by itself). */
+  terminalAsking() {
+    if (this.win.isDestroyed()) return
+    if (!this.win.isFocused()) this.win.flashFrame(true)
+    if (this.o.terminal?.place === 'window' && this.termWin && !this.termWin.isDestroyed() && !this.termWin.isFocused()) this.termWin.flashFrame(true)
+  }
+
   /** Send to the pane's page (it may be loading or gone). */
   sendTerm(channel: string, payload: unknown) {
     this.send(this.term, channel, payload)
