@@ -2,11 +2,11 @@
 
 - Date (UTC): 2026-12-01 06:15
 - Branch: `feat/engine-auto-follow`
-- Status: draft (waiting for review, nothing built)
+- Status: part 1 built (owner OK 2026-12-01); parts 2 and 3 stay plan items (security review and the owner's choice)
 - Where: `.github/workflows/engine-follow.yml` (new), `scripts/ci/engine-follow.ts` (new), `tests/engine/`,
   `native/cmd/mycel-ctl/` (part 2). Why: the Claude Code pin sat at 2.1.305 from 10-21 to 12-01 while 2.1.333 came out,
   and a moved pin never reached an installed server (see docs/REPOSITORY-RULES.md).
-- Version impact: part 1 none (CI and tests only). Part 2 patch: installed Linux servers get the kit's pinned engines
+- Version impact: part 1 none (CI and tests only; no user-visible change, so no changes/ file). Part 2 patch: installed Linux servers get the kit's pinned engines
   with an app update. Part 3 (optional) minor: the office Mac stops its own Claude Code from updating itself, which
   the person can see.
 
@@ -210,4 +210,25 @@ Proposal:
 
 ## Result
 
-(filled in at the end)
+Part 1, as built:
+- `.github/workflows/engine-follow.yml`:
+  - runs daily at 21:30 UTC, plus `workflow_dispatch` (force a version; `dry_run` defaults to on);
+  - check (ubuntu) → gate (macos-15, one job per engine) → report (ubuntu, the only job with write access).
+  - The schedule runs main's copy of the file against dev's pins and code (`TARGET_REF`).
+- `scripts/ci/engine-follow.ts`: `check` (Claude `stable`, Codex latest release), `fetch` (checked binaries),
+  `prepare`, `summary` and `redact`. `scripts/ci/engine-follow-report.sh` opens the draft PR or the issue.
+- **Gate:**
+  - Claude: the sub-agent lockdown with and without `--oauth`, the sign-in up to the paste prompt, the engine unit
+    tests. A new built-in plugin fails here as well, because the server stops a turn whose init lists one.
+  - Codex: `managed-real.ts` and the engine unit tests.
+  - Codex catalog: CI has no account, so the catalog comes from `codex debug models --bundled`. The PR says a person
+    replaces it with one from an account.
+- **`managed-real.ts` was red on the pin 0.163.0** (see Risks). It now allows exactly `web.run`, which this managed turn
+  has on purpose, and checks the team namespace against what the server's tool connection actually served the turn,
+  captured when the bridge connected, instead of a stale table. 19/19 on 0.163.0 and on 0.172.0.
+- **This repository does not let Actions open PRs** (`can_approve_pull_request_reviews: false`, the same setting). The
+  report job still pushes the branch, tries `gh pr create --draft`, and otherwise opens an issue with the compare link.
+  Either way a person pushes once to start CI, because a GITHUB_TOKEN change starts none. Turning the setting on is the
+  owner's call.
+- **workflow_dispatch needs the file on the default branch (main).** The proof run was a temporary `push` trigger on
+  this branch (dry run), removed before the PR.
