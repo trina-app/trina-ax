@@ -27,7 +27,7 @@ import type { ToolCard, TurnTool, TurnToolContext, TurnToolResult } from '../ser
 import { newId } from '../db'
 import { PANE_TOOLS, scriptsOf, urlsOf } from '../realtime/browser-tools'
 import { BatchResume } from '../realtime/browser-batch'
-import { guardedBrowserCall, guardSummary, KEY_CHECK_READ, maskBrowserResult, type BrowserCall } from './browser-keys'
+import { guardedBrowserCall, guardSummary, KEY_CHECK_READ, type BrowserCall } from './browser-keys'
 import { CAPTURE_KEY_DESCRIPTION, CAPTURE_KEY_SCHEMA, CAPTURE_KEY_TOOL, candidatesIn, capturedText, existingVault, keyVault, pick } from './captured-keys'
 import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
@@ -2554,10 +2554,10 @@ async function captureFromTab(exec: TurnExec, args: Record<string, unknown>, cal
   const ref = typeof args.ref === 'string' && args.ref ? args.ref : undefined
   const near = typeof args.near === 'string' ? args.near.slice(0, 200) : undefined
   const read = await call('read_page', { ...(tabId !== undefined ? { tabId } : {}), ...(ref ? { ref_id: ref } : {}), ...KEY_CHECK_READ })
-  if (!read.ok) return { ...text(`Nothing was captured: the page could not be read (${maskBrowserResult({ ...read, content: [] }).result.error ?? 'browser error'}).`, true), summary: `${CAPTURE_KEY_TOOL} -> page not read` }
+  if (!read.ok) return { ...text(read.stopped ? CHROME_STOPPED : 'Nothing was captured: the page could not be read. Read it again with read_page, then call capture_key.', true), summary: `${CAPTURE_KEY_TOOL} -> page not read` }
   const raw = read.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')
-  // the tab's origin (tabs_context), else the address the outline starts with
-  const origin = (await tabOrigin(call, tabId)) ?? (/^(https?:\/\/[^\s]+)/.exec(raw)?.[1] ?? null)
+  // the tab's origin as the browser reports it (never words on the page); unknown: the key goes only through the card
+  const origin = await tabOrigin(call, tabId)
   return keepCaptured(exec, raw, origin, near, ranIn)
 }
 

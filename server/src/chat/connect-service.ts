@@ -50,7 +50,8 @@ import { checkEntrance, type Entrance } from '../integrations/connections/entran
 import { gateUrl, opaqueParts, siteOf } from '../tools/url-gate'
 import { egressOf } from '../tools/egress'
 import { turnPerson } from './tools'
-import { existingVault, mayGoTo, type CapturedKey } from './captured-keys'
+import { existingVault, mayGoTo, namedBy, type CapturedKey } from './captured-keys'
+import { ownRecentMessages } from './typed-secrets'
 
 /** The connections connect_service checks a new one against, as this person may use them now, and how many count
  * toward the limit of `scope` as service.ts create counts them (personalCounts): a member's connection made from an
@@ -645,9 +646,17 @@ async function connectCaptured(exec: TurnExec, viewer: Viewer, card: Card, exist
   if (card.target !== 'service' || !s || !keyedAuth(s.auth) || card.addressKey) {
     return { lead: tr('connectCapturedNotKey', L, { name: card.name }), note: `The captured key was not used: ${card.name} does not take a key this way (${s?.auth === 'oauth' ? 'the person signs in at the service' : 'it has no key field'}), so the card shows its own way. Say so in one line.` }
   }
-  if (!mayGoTo(k, s.url)) {
-    return { lead: tr('connectCapturedOtherSite', L, { site: k.site ?? '?', host }), note: `The captured key came from ${from}, which is not ${host}'s own site, so it was not sent there: the card asks the person to paste it. Say that in one line.` }
+  // a scheduled run: nobody asked for it now, and nobody could answer the card
+  if (spec.clientKind === 'schedule') return { result: { content: [{ type: 'text', text: 'Not connected: a key made in a scheduled run is not put into a connection. Say in the result that the person can ask you to connect it in a chat.' }], isError: true, summary: `${CONNECT_TOOL} -> captured key refused (scheduled run)` } }
+  const said = (() => { try { return ownRecentMessages(rt.db, spec.chatId, spec.userId) } catch { return [] } })()
+  if (!mayGoTo(k, s.url, (site) => namedBy(said, site, card.name))) {
+    const sameSite = !!k.site && k.site === siteOf(s.url)
+    return sameSite
+      ? { lead: tr('connectCapturedConfirm', L, { host }), note: `The key was made on ${from}, the service's own site, but the person never named this service in their messages, so it was not connected on its own: the card asks the person to paste the key they see on the page. Say that in one line.` }
+      : { lead: tr('connectCapturedOtherSite', L, { site: k.site ?? '?', host }), note: `The captured key came from ${from}, which is not ${host}'s own site, so it was not sent there: the card asks the person to paste it. Say that in one line.` }
   }
+  // a team connection: the admin's own click on its card (who may use it is chosen there)
+  if (card.scope === 'team') return { lead: tr('connectCapturedTeam', L, { host }), note: 'A team connection is added on its card by the admin (who may use it is chosen there): the card asks them to paste the key they see on the page. Say that in one line.' }
   const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null, replaceKey: !!card.replaceKey }
   const notConnected = () => exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, label) }))
   let res: TurnConnectResult

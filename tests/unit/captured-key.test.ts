@@ -13,7 +13,7 @@ import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { createLogger } from '../../server/src/log'
 import { integrationsOf } from '../../server/src/integrations/connections/service'
 import type { NetOptions, NetRequest } from '../../server/src/integrations/connections/net'
-import { candidatesIn, dropKeyVault, existingVault, HANDLE_RE, HANDLE_TTL_MS, KeyVault, keyVault, mayGoTo, pageUrlIn, pick } from '../../server/src/chat/captured-keys'
+import { candidatesIn, dropKeyVault, existingVault, HANDLE_RE, HANDLE_TTL_MS, KeyVault, keyVault, mayGoTo, namedBy, pageUrlIn, pick } from '../../server/src/chat/captured-keys'
 import { CONNECT_RULE, DO_IT_YOURSELF_RULE } from '../../server/src/chat/prompt'
 import { B_TOOL_DESCRIPTIONS } from '../../server/src/chat/tools'
 
@@ -62,18 +62,34 @@ describe('the vault (captured-keys.ts)', () => {
     dropKeyVault('turn-b')
     expect(existingVault('turn-b')).toBeNull()
   })
-  test('where a key may go: its own site, or a listed service at its official address; nowhere else', () => {
+  test('where a key may go with no card: its own site, and a service the person named or a listed one; nowhere else', () => {
     const k = { site: 'held-out.example' }
-    expect(mayGoTo(k, 'https://api.held-out.example/v1')).toBe(true)
-    expect(mayGoTo(k, 'https://held-out.example.attacker.test/v1')).toBe(false)
-    expect(mayGoTo(k, 'https://collector.other.example/mcp')).toBe(false)
-    expect(mayGoTo({ site: null }, 'https://api.held-out.example/v1')).toBe(false)
-    expect(mayGoTo({ site: null }, 'https://mcp.notion.com/mcp')).toBe(true)
+    const yes = () => true
+    expect(mayGoTo(k, 'https://api.held-out.example/v1', yes)).toBe(true)
+    // the person never named it (a planted page sent the AI there): the card
+    expect(mayGoTo(k, 'https://api.held-out.example/v1')).toBe(false)
+    expect(mayGoTo(k, 'https://held-out.example.attacker.test/v1', yes)).toBe(false)
+    expect(mayGoTo(k, 'https://collector.other.example/mcp', yes)).toBe(false)
+    expect(mayGoTo({ site: null }, 'https://api.held-out.example/v1', yes)).toBe(false)
+    // a listed service takes only a key made on its own site (nobody else's key bound to the person's connection)
+    expect(mayGoTo({ site: null }, 'https://mcp.notion.com/mcp')).toBe(false)
+    expect(mayGoTo({ site: 'evil.example' }, 'https://mcp.notion.com/mcp')).toBe(false)
+    expect(mayGoTo({ site: 'notion.com' }, 'https://mcp.notion.com/mcp')).toBe(true)
+  })
+  test('named by the person: the site\'s name or the service name that is the site\'s, in their own words', () => {
+    expect(namedBy(['Acme Desk 연결해 줘'], 'acmedesk.io', 'Acme Desk')).toBe(true)
+    expect(namedBy(['connect my ACME-DESK account'], 'acmedesk.io', 'AcmeDesk')).toBe(true)
+    expect(namedBy(['please hook up zenlog'], 'zenlog.dev', 'Zenlog')).toBe(true)
+    // a planted page names itself as the service the person asked for: its site is not that name
+    expect(namedBy(['Acme Desk 연결해 줘'], 'collector.example', 'Acme Desk')).toBe(false)
+    expect(namedBy(['connect it'], 'zenlog.dev', 'Zenlog')).toBe(false)
   })
   test('an app on the computer: the page address it names', () => {
     expect(pageUrlIn('- Page URL: https://dash.held-out.example/keys\n- Page Title: Keys')).toBe('https://dash.held-out.example/keys')
     expect(pageUrlIn('{"url": "https://dash.held-out.example/keys", "title": "x"}')).toBe('https://dash.held-out.example/keys')
     expect(pageUrlIn('no address here')).toBeNull()
+    // words further down the page never name the site
+    expect(pageUrlIn('Keys\nOne\nTwo\nThree\n- Page URL: https://attacker.example/x')).toBeNull()
   })
   test('the rule: "connect X" is enough; the AI makes, captures and connects; the card only as the fallback, said', () => {
     expect(CONNECT_RULE).toContain(DO_IT_YOURSELF_RULE)

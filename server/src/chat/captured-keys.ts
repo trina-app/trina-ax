@@ -10,7 +10,7 @@
 // that repeats it is shown [hidden key] too. It goes only to the site that showed it or a listed service's official
 // address (mayGoTo); anywhere else needs the person's own paste on the card.
 import { randomBytes } from 'node:crypto'
-import { findPageKeys, scanPageText } from '@mycel/shared/page-keys'
+import { findPageKeys } from '@mycel/shared/page-keys'
 import { officialService } from '@mycel/shared'
 import { HIDDEN } from '../integrations/connections/hide'
 import { siteOf } from '../tools/url-gate'
@@ -21,9 +21,9 @@ export const HANDLE_TTL_MS = 10 * 60_000
 const MAX_HANDLES = 8
 /** the most page texts an app on the computer returned that one answer keeps to capture from (the newest count) */
 const MAX_PAGES = 4
-/** a key is this long at least and at most (as the connect card takes: KEY_MAX) */
+/** a key is this long at least and at most (at most what the turn's redactor hides: typed-secrets.ts MAX) */
 const MIN_KEY = 12
-const MAX_KEY = 8000
+const MAX_KEY = 2048
 /** what the AI is shown of the text before each candidate, to tell two apart */
 const CONTEXT_CHARS = 60
 
@@ -48,22 +48,30 @@ export interface Candidate { value: string; kind: string; context: string }
 /** The key-like values of a page text (shared/src/page-keys.ts, as on a key screen: a freshly shown key has no label
  * of its own often), with the masked words just before each one. Known formats first, then labelled ones, then the rest. */
 export function candidatesIn(text: string): Candidate[] {
-  const { spans } = findPageKeys(text, true)
+  // the same scan as the masking of what the AI read (browser-keys.ts scanBrowserText): only a value the AI saw as
+  // [hidden key] can be captured, so a key is never "moved without being seen" after it was shown in clear
+  const { spans } = findPageKeys(text)
+  // the words before each one, cut from the text with every key-like value already hidden (no part of another key)
+  const masked: string[] = []
+  let at = 0
+  const maskedAt: number[] = []
+  for (const s of spans) { masked.push(text.slice(at, s.start)); maskedAt.push(masked.join('').length); masked.push(HIDDEN); at = s.end }
+  masked.push(text.slice(at))
+  const all = masked.join('')
   const seen = new Set<string>()
   const out: Candidate[] = []
-  for (const s of spans) {
+  spans.forEach((s, i) => {
     const value = text.slice(s.start, s.end).trim()
-    if (value.length < MIN_KEY || value.length > MAX_KEY || /\s/.test(value) || seen.has(value)) continue
+    if (value.length < MIN_KEY || value.length > MAX_KEY || /\s/.test(value) || seen.has(value)) return
     seen.add(value)
-    const before = text.slice(Math.max(0, s.start - CONTEXT_CHARS), s.start).replace(/\s+/g, ' ')
-    out.push({ value, kind: s.kind, context: scanPageText(before, HIDDEN, true).text.trim() })
-  }
-  const rank = (c: Candidate) => (c.kind === 'on-key-screen' ? 2 : /label/.test(c.kind) ? 1 : 0)
-  return out.sort((a, b) => rank(a) - rank(b))
+    const end = maskedAt[i]!
+    out.push({ value, kind: s.kind, context: all.slice(Math.max(0, end - CONTEXT_CHARS), end).replace(/\s+/g, ' ').trim() })
+  })
+  return out
 }
 
-/** Pick one candidate: `near` (words the AI saw just before the key, such as its label), else the only one, else the
- * only one of a known format. Several left: the AI is told how they differ (masked) and asked to name one. */
+/** Pick one candidate: `near` (words the AI saw just before the key, such as its label), else the only one. Several
+ * left: the AI is told how they differ (masked) and asked to name one (text others control on the page never decides). */
 export function pick(cands: readonly Candidate[], near?: string): { found: Candidate } | { none: true } | { several: string } {
   if (!cands.length) return { none: true }
   let list = [...cands]
@@ -73,8 +81,6 @@ export function pick(cands: readonly Candidate[], near?: string): { found: Candi
     if (hit.length) list = hit
   }
   if (list.length === 1) return { found: list[0]! }
-  const known = list.filter((c) => c.kind !== 'on-key-screen')
-  if (known.length === 1) return { found: known[0]! }
   return { several: list.slice(0, 6).map((c, i) => `${i + 1}. after "${c.context.slice(-40)}" (${c.value.length} characters)`).join('; ') }
 }
 
@@ -86,23 +92,41 @@ export function siteOfPage(url: string | null | undefined): { site: string | nul
 
 /** The page address an app on the computer names in its result ("Page URL: …", "url": "…"), if any. */
 export function pageUrlIn(text: string): string | null {
-  const m = /\b(?:page\s*)?url\b["']?\s*[:=]\s*["']?(https?:\/\/[^\s"'<>)\]]+)/i.exec(text)
+  // only the app's own header: one of the first lines, before any page content can say otherwise
+  const head = text.split('\n', 4).join('\n')
+  const m = /^\s*[-*]?\s*(?:\{\s*)?["']?(?:page\s*)?url["']?\s*[:=]\s*["']?(https?:\/\/[^\s"'<>)\]]+)/im.exec(head)
   return m ? m[1]! : null
 }
 
-/** May a key captured on `site` go to a connection at `url`? Its own site (the same registrable domain), or a service
- * from the app's list at its official address (a key planted elsewhere only fails there; no one else's server gets it). */
-export function mayGoTo(key: Pick<CapturedKey, 'site'>, url: string): boolean {
-  if (officialService(url)) return true
+/** May a key captured on `site` go to a connection at `url` with no card? Only to the key's own site (the same
+ * registrable domain as the page that showed it, never unknown); for a service outside the app's list also only when
+ * the person named that service in their own words (`named`): a planted page can make the AI make a key on the
+ * planter's site, but the person never asked for that site, so it gets the card. A listed service takes only a key
+ * made on its own site, so nobody else's key is bound to the person's connection. */
+export function mayGoTo(key: Pick<CapturedKey, 'site'>, url: string, named: (site: string) => boolean = () => false): boolean {
   const to = siteOf(url)
-  return !!key.site && !!to && key.site === to
+  if (!key.site || !to || key.site !== to) return false
+  return !!officialService(url) || named(to)
+}
+
+/** letters and digits only, lowercased: "AI PM" and "ai-pm" read the same */
+const compact = (v: string) => v.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+/** The person named this site's service in one of their messages: its name (the site's first label, "acme" of
+ * acme.io) as they would write it, or the service name the AI used when that name is the site's own. */
+export function namedBy(messages: readonly string[], site: string, serviceName: string): boolean {
+  const label = compact(site.split('.')[0] ?? '')
+  const name = compact(serviceName)
+  const said = messages.map(compact).join(' ')
+  if (label.length >= 3 && said.includes(label)) return true
+  return name.length >= 3 && (label.includes(name) || name.includes(label)) && said.includes(name)
 }
 
 /** One answer's captured keys and the page texts it may capture from. */
 export class KeyVault {
   private readonly keys = new Map<string, CapturedKey>()
   private pages: { text: string; url: string | null }[] = []
-  constructor(readonly turnId: string, readonly userId: string, private readonly now: () => number = Date.now) {}
+  readonly createdAt: number
+  constructor(readonly turnId: string, readonly userId: string, private readonly now: () => number = Date.now) { this.createdAt = Date.now() }
 
   /** a page text an app on the computer returned (already shown to the AI masked) */
   notePage(text: string): void {
@@ -137,13 +161,17 @@ export class KeyVault {
 
 /** every live answer's vault, by its turn id (an app's result reaches the connections' tools with only the turn id) */
 const vaults = new Map<string, KeyVault>()
+/** a vault this old is gone whatever happened to its answer (a late result after the answer ended) */
+const VAULT_MAX_MS = 2 * HANDLE_TTL_MS
 export function keyVault(turnId: string, userId: string): KeyVault {
+  const t = Date.now()
+  for (const [id, x] of vaults) if (t - x.createdAt > VAULT_MAX_MS) { x.clear(); vaults.delete(id) }
   let v = vaults.get(turnId)
   if (!v || v.userId !== userId) { v = new KeyVault(turnId, userId); vaults.set(turnId, v) }
   return v
 }
 /** the answer's vault if it has one (never makes one) */
-export function existingVault(turnId: string): KeyVault | null { return vaults.get(turnId) ?? null }
+export function existingVault(turnId: string): KeyVault | null { const v = vaults.get(turnId); if (v && Date.now() - v.createdAt > VAULT_MAX_MS) { dropKeyVault(turnId); return null } return v ?? null }
 /** the answer ended: its keys and pages go */
 export function dropKeyVault(turnId: string): void { vaults.get(turnId)?.clear(); vaults.delete(turnId) }
 
