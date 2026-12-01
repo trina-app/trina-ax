@@ -138,6 +138,7 @@ import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
 import { listedTools } from '../mcp/protocol'
+import { replayedTools } from '../engine/session-tools'
 import { dropKept } from '../integrations/connections/kept'
 import { makeHandler } from '../mcp/protocol'
 import { hasCredentialFor, resolveCredential, SOON_MS, type CredEngine } from '../credentials/resolve'
@@ -149,6 +150,8 @@ import { APP_PROFILE_ID, sharedChatLabel, type ChromeProfile } from '../chrome/p
 import { mayAttachChatFile, mayWriteChatVersion, resolvePlace } from '../files/places'
 import { chatPlaces } from './place-ctx'
 import { situationOf } from './situation'
+import { changedFrom, keepTurnDevice, otherDevices, previousDevice, type DevicePrompt } from './device-line'
+import { computerKeyOf, computerNameOf, profileOnComputer, type DeviceFacts } from '@mycel/shared/device'
 import { appMapView } from './app-map'
 import { isFreeRoam, isManaged } from '../app-config'
 import { demoRestError, freeRoamTurnError } from '../demo/free-roam'
@@ -214,6 +217,11 @@ export { noSearchPath } from './search-path'
  * than any silent stretch of a working engine (Claude Code's own Bash tool stops at 10 minutes; a model stream sends
  * bytes every few seconds), shorter than the 20 minutes that used to end every answer. */
 export const STALL_TIMEOUT_MS = 15 * 60_000
+/** a stream-json line that is only Claude Code's keep_alive (2.1.333): no sign of life for the stall guard */
+export function isKeepAliveLine(line: string): boolean {
+  if (!line.includes('keep_alive')) return false
+  try { const j = JSON.parse(line); return !!j && typeof j === 'object' && j.type === 'keep_alive' } catch { return false }
+}
 /** Launcher hard stop of one engine launch. The server's stall guard ends a hung engine, and the launcher ends it when
  * the server's connection goes; this only catches a server that is alive but stuck. Far above any real answer. */
 export const LAUNCHER_BACKSTOP_MS = 12 * 60 * 60_000
@@ -555,6 +563,9 @@ export class TurnExec {
   /** the turn was sent from this linked profile's side panel (chrome/panel.ts): its calls there work on the person's own
    * tab in that window (BrowserCall.run.here), and it is the profile a call goes to first */
   chromePanel: string | null = null
+  /** the device this message came from, the person's others online and a device change (chat/device-line.ts; null: none
+   * known, a scheduled run, Slack) */
+  devicePrompt: DevicePrompt | null = null
   /** public sites the person allowed once in this answer on the Chrome site card, per profile (chat/tools.ts) */
   readonly chromeOnce = new Map<string, Set<string>>()
   /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
@@ -1147,7 +1158,16 @@ export class TurnExec {
     const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
     const up = new Set(online.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
-    this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId) }))
+    // the device this message came from (realtime/hub.ts; display facts, docs/decisions/20261201-device-facts-phase0.md):
+    // which computer each profile is on, so a call without `profile` stays on this computer (chrome/profiles.ts
+    // pickProfile) and one on another computer names it
+    const nowDevice: DeviceFacts | null = spec.windowId ? rt.hub.deviceOfWindow(spec.userId, spec.windowId) ?? null : null
+    const devicesOnline = rt.hub.devicesOf(spec.userId)
+    const here = nowDevice ? computerKeyOf(nowDevice) : null
+    const computerName = (l: { app_profile: string | null; browser: string | null }) => computerNameOf({ appProfile: l.app_profile, browser: l.browser }, devicesOnline.map((d) => d.device))
+    this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId),
+      // the panel's own profile is where the person is
+      here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here, devicesOnline.map((d) => d.device)), device: computerName(l) }))
     // profiles are offered when one is open now, or in the desktop app (its own browser is open; a closed profile is
     // listed as not open, and a call naming it is refused with how to open it)
     const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || this.desktop)
@@ -1161,6 +1181,13 @@ export class TurnExec {
     this.browserWindow = this.appWindow ?? (viaProfiles ? (panelOnline ?? online[0]!).windowId : null)
     this.browserVia = viaProfiles ? 'chrome' : this.desktop ? 'app' : null
     this.browser = !!this.browserWindow
+    // the device section (chat/device-line.ts): never for a scheduled run or Slack (nobody is at a device); the person's
+    // other devices only in their own chats; the turn keeps its device for the next message's "device changed" note
+    if (nowDevice && spec.clientKind !== 'schedule' && spec.clientKind !== 'slack') {
+      const prev = previousDevice(rt.db, spec.chatId, spec.userId, spec.turnId)
+      keepTurnDevice(rt.db, spec.turnId, nowDevice)
+      this.devicePrompt = { current: nowDevice, others: this.shared ? [] : otherDevices(devicesOnline.map((d) => d.device), nowDevice), changedFrom: changedFrom(prev, nowDevice), appBrowser: !!this.appWindow }
+    }
     // file_upload where any of this turn's browsers runs it (an older desktop app's own browser refuses it per call)
     this.browserUpload = this.browser && [this.browserWindow, ...online.map((o) => o.windowId)].some((w) => rt.relay.paneVersion(spec.userId, w) >= BROWSER_BRIDGE_VERSION)
     if (this.stopReason) return
@@ -1519,9 +1546,10 @@ export class TurnExec {
       user: this.principal!, groupNames: rt.groupNames(this.principal!), locale: spec.locale, timeZone: rt.timeZone, personTimeZone: spec.timeZone,
       // a shared chat: only the asker's memories kept in this very chat (their words are in its transcript), never their
       // private ones; a guest's none (docs/decisions/20261125-auto-memory-shared-chats.md; prompt.ts promptMemories)
-      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
+      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
+      device: this.devicePrompt,
       // ...from a phone or tablet while browser profiles are linked on a computer: the real reason (prompt.ts phoneBrowserRule)
       ...(this.onPhone && !this.browser ? { browserOnPhone: linksOf(rt.db, spec.userId).map((l) => (this.shared ? sharedChatLabel(l.label) : l.label)) } : {}),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)
@@ -1910,6 +1938,10 @@ export class TurnExec {
           if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
           let proxyToken: string | undefined
           let tokenKind: 'oauth' | 'api-key' = 'oauth'
+          // a resumed session sends again the tools its transcript recorded on earlier turns, also ones this turn does not
+          // list (engine/session-tools.ts): the lockdown takes them too; calling one is still checked (QA 2026-12-01)
+          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
+          const replayed = [...replayedTools(resumedStash)]
           if (managed) {
             const c = this.pickCredential('claude-code', exclude)
             if (!c) break
@@ -1917,8 +1949,8 @@ export class TurnExec {
             // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
             // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
             if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
-            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
-          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
+            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
+          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
           this.lockdown = { webSearch, subagents, team: new Set(turnTools), toolSearch: claudeToolSearch(claude) }
           // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
           // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
@@ -1926,7 +1958,6 @@ export class TurnExec {
           // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
           // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
           this.files.engineSession(sid, resume)
-          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
           this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
           // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
           // the first launch only, later launches of this turn resume what it already counted
@@ -2561,10 +2592,14 @@ export class TurnExec {
       if (next.done) break
       const e = next.value
       // every line or event of the engine is a sign of life (partial messages and tool input included, which give no
-      // EngineEvent of their own)
-      this.sign()
+      // EngineEvent of their own), except Claude Code's keep_alive lines (2.1.333 stream-json): they say only that the
+      // process runs, and would keep a hung answer from ever reaching the stall guard
+      if (e.ev === 'stdout') {
+        const lines = out.push(Buffer.from(e.b64, 'base64')).filter((l) => l.trim())
+        if (!lines.length || !lines.every(isKeepAliveLine)) this.sign()
+        for (const l of lines) onLine(l)
+      } else this.sign()
       if (e.ev === 'started') { this.enginePgid = e.pgid; this.engineStarted = true; core.turns.bind(this.id, e.pgid) }
-      else if (e.ev === 'stdout') { for (const l of out.push(Buffer.from(e.b64, 'base64'))) if (l.trim()) onLine(l) }
       else if (e.ev === 'stderr') err.push(Buffer.from(e.b64, 'base64'))
       else if (e.ev === 'exit' || e.ev === 'error') {
         exit = e

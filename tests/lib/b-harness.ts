@@ -109,7 +109,7 @@ export interface Harness {
   api(user: string, o?: { window?: string; client?: ClientKind }): ApiClient
   /** raw request (status checks) */
   req(user: string | null, p: string, init?: RequestInit & { window?: string; client?: ClientKind }): Promise<Response>
-  ws(user: string, o?: { windowId?: string; epoch?: string; after?: number; client?: ClientKind; origin?: string | null; bearer?: boolean; pane?: number; userAgent?: string }): Promise<TestSocket>
+  ws(user: string, o?: { windowId?: string; epoch?: string; after?: number; client?: ClientKind; origin?: string | null; bearer?: boolean; pane?: number; userAgent?: string; query?: Record<string, string> }): Promise<TestSocket>
   rt(): ReturnType<typeof getChatRuntime>
   close(): Promise<void>
 }
@@ -272,6 +272,7 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
       if (w.epoch !== undefined) q.set('epoch', w.epoch)
       if (w.after !== undefined) q.set('after', String(w.after))
       if (w.pane !== undefined) q.set('pane', String(w.pane))
+      for (const [k, v] of Object.entries(w.query ?? {})) q.set(k, v)
       const h: Record<string, string> = w.bearer ? {} : headers(user, undefined, w.client)
       if (w.origin !== null && !w.bearer) h.origin = w.origin ?? url
       if (w.client && w.bearer) h['x-test-client'] = w.client

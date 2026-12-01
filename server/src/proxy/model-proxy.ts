@@ -14,6 +14,8 @@ import { confidentialTurn, externalSearch } from "../safe-ops/confidential"
 // proxy token comes in the OWN_LOGIN_TURN_HEADER header (ANTHROPIC_CUSTOM_HEADERS). No usage is counted here (the
 // turn's own result does) and a refusal or limit of the Mac's login is passed back as it came (Claude Code refreshes
 // on a 401 by itself).
+import { BOOKKEEPING_TOOLS } from '../engine/bookkeeping-tools'
+import { isReplayable } from '../engine/session-tools'
 import crypto from 'node:crypto'
 import net from 'node:net'
 import type { IncomingMessage } from 'node:http'
@@ -43,13 +45,15 @@ export const OWN_LOGIN_UPSTREAM = 'https://api.anthropic.com'
  * (a server named "team__x" gives mcp__team__x__<tool>) is refused too; absent (a token from before): any mcp__team__. */
 /** `toolSearch`: Claude Code's ToolSearch, which only reads the tools the engine already has (engine/claude.ts
  * CLAUDE_TOOL_SEARCH) */
-export interface ToolPolicy { agent: boolean; webSearch: boolean; team?: readonly string[]; toolSearch?: boolean }
+/** `replayed`: the full names a resumed engine session sends again because its transcript recorded them on an earlier
+ * turn (engine/session-tools.ts replayedTools): allowed as client tools only; calling one is checked elsewhere */
+export interface ToolPolicy { agent: boolean; webSearch: boolean; team?: readonly string[]; toolSearch?: boolean; replayed?: readonly string[] }
 
 export function issueProxyToken(db: Database, turnId: string, userId: string, o: { ttlMs?: number; budgetUsd?: number; credentialId?: string; family?: Family; tools?: ToolPolicy } = {}) {
   const token = 'mpx_' + crypto.randomBytes(32).toString('base64url')
   db.query('INSERT INTO proxy_tokens (token_hash, turn_id, user_id, expires_at, budget_usd, credential_id, family, tools) VALUES (?,?,?,?,?,?,?,?)')
     .run(h(token), turnId, userId, new Date(Date.now() + (o.ttlMs ?? 30 * 60_000)).toISOString(), o.budgetUsd ?? null, o.credentialId ?? null, o.family ?? null,
-      o.tools ? JSON.stringify({ agent: !!o.tools.agent, webSearch: !!o.tools.webSearch, ...(o.tools.team ? { team: [...o.tools.team] } : {}), ...(o.tools.toolSearch ? { toolSearch: true } : {}) }) : null)
+      o.tools ? JSON.stringify({ agent: !!o.tools.agent, webSearch: !!o.tools.webSearch, ...(o.tools.team ? { team: [...o.tools.team] } : {}), ...(o.tools.toolSearch ? { toolSearch: true } : {}), ...(o.tools.replayed?.length ? { replayed: [...o.tools.replayed] } : {}) }) : null)
   // the turn remembers the connection of its latest attempt (usage per connection: Admin > Usage)
   if (o.credentialId) db.query('UPDATE turns SET credential_id = ? WHERE id = ?').run(o.credentialId, turnId)
   return token
@@ -111,7 +115,8 @@ export function toolPolicyOf(row: Pick<TokenRow, 'tools'>): ToolPolicy {
     if (v && typeof v === 'object') {
       // a policy whose `team` is not a list of names allows no team tool (fails closed)
       const team = v.team === undefined ? undefined : Array.isArray(v.team) ? v.team.filter((x: unknown): x is string => typeof x === 'string') : []
-      return { agent: v.agent === true, webSearch: v.webSearch === true, ...(team ? { team } : {}), ...(v.toolSearch === true ? { toolSearch: true } : {}) }
+      const replayed = Array.isArray(v.replayed) ? v.replayed.filter((x: unknown): x is string => typeof x === 'string') : []
+      return { agent: v.agent === true, webSearch: v.webSearch === true, ...(team ? { team } : {}), ...(v.toolSearch === true ? { toolSearch: true } : {}), ...(replayed.length ? { replayed } : {}) }
     }
   } catch {}
   return { agent: false, webSearch: true }
@@ -143,14 +148,17 @@ export function checkToolNames(body: unknown, policy: ToolPolicy): string | null
   if (!Array.isArray(tools)) return null
   const bad: string[] = []
   const team = policy.team ? new Set(policy.team) : null
-  const ours = (name: string) => name.startsWith('mcp__team__') && (!team || team.has(name.slice('mcp__team__'.length)))
+  // a resumed session's recorded tools (engine/session-tools.ts): ours and Claude Code's Agent / WebSearch / ToolSearch;
+  // a bookkeeping tool (engine/bookkeeping-tools.ts) on any turn, offered or not (#903)
+  const replayed = new Set((policy.replayed ?? []).filter(isReplayable))
+  const ours = (name: string) => name.startsWith('mcp__team__') && (!team || team.has(name.slice('mcp__team__'.length)) || BOOKKEEPING_TOOLS.has(name.slice('mcp__team__'.length)))
   for (const t of tools as Record<string, unknown>[]) {
     const type = t && typeof t === 'object' ? t.type : undefined
     const name = t && typeof t === 'object' ? t.name : undefined
     if (typeof type === 'string' && /^web_search_\d+$/.test(type)) { if (!policy.webSearch) bad.push(`${type}`); continue }
     // a name is allowed only for a tool of ours (a client tool: no type, or custom), never for a server tool of that name
     const client = type === undefined || type === null || type === 'custom'
-    if (typeof name === 'string' && client && (ours(name) || (name === 'Agent' && policy.agent) || (name === 'WebSearch' && policy.webSearch) || (name === 'ToolSearch' && policy.toolSearch === true))) continue
+    if (typeof name === 'string' && client && (ours(name) || (name === 'Agent' && policy.agent) || (name === 'WebSearch' && policy.webSearch) || (name === 'ToolSearch' && policy.toolSearch === true) || replayed.has(name))) continue
     // tool search (#883): Claude Code's placeholder for the deferred list, in its exact shape, on a tool-search turn only
     if (policy.toolSearch === true && t && typeof t === 'object' && isDeferredPlaceholder(t)) continue
     bad.push(typeof name === 'string' ? name : String(type))

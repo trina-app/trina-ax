@@ -40,6 +40,8 @@ import { downMessage, libraryRequest, LibraryDown } from '../google-apps/transpo
 import { demoFakesOf } from '../../demo/fakes'
 import { workspaceLibraryOf } from '../google-apps/library'
 import { getChatRuntime } from '../../chat/runtime'
+import { connectedElsewhere, deviceStates, writeDeviceState } from './device-state'
+import type { DeviceFacts } from '@mycel/shared/device'
 import { isGuestUser } from '../../credentials/guest-ai'
 import { connectorIconsOf, iconFromUpload, readIcon, saveChoice, wantsIcon } from './icon'
 import { TEXT as ICON_TEXT } from '../../admin/team-icon'
@@ -1176,8 +1178,18 @@ export class Integrations {
   // ---------------- checking ----------------
   /** `total`: how many tools the server offers when it keeps fewer (null: all of them); `totalMore`: the service offers
    * more than `total` (the check stopped with pages of its list unread) */
-  private setStatus(row: Row, status: Row['status'], reason: string | null, extra: { tools?: string; total?: number | null; totalMore?: boolean; dropped?: number } = {}) {
+  private setStatus(row: Row, status: Row['status'], reason: string | null, extra: { tools?: string; total?: number | null; totalMore?: boolean; dropped?: number } = {}, via: LocalVia | null = null) {
     const now = iso(this.now())
+    // an app on the computer: the computer it ran on keeps its own state (device-state.ts); a failure there leaves the
+    // connection connected while another of the person's computers found it working (docs/decisions/
+    // 20261201-device-facts-phase0.md)
+    if (row.local_app && via && row.owner_user_id) {
+      const device = this.deviceOf(row.owner_user_id, via.windowId)
+      if (device) {
+        writeDeviceState(this.db, row.id, device, status, reason, now, this.onlineKeys(row.owner_user_id))
+        if (status !== 'connected' && extra.tools === undefined && connectedElsewhere(deviceStates(this.db, row.id), device)) return
+      }
+    }
     const was = status === 'needs_auth' ? this.db.query('SELECT status FROM integrations WHERE id=? AND version=?').get(row.id, row.version) as { status: Row['status'] } | null : null
     const r = extra.tools !== undefined
       ? this.db.query('UPDATE integrations SET status=?, last_error=?, tools_json=?, tools_total=?, tools_total_more=?, tools_dropped=?, tools_updated_at=?, updated_at=? WHERE id=? AND version=?')
@@ -1205,10 +1217,19 @@ export class Integrations {
   /** a call's failure -> what the connection's status says */
   /** A call that was tried and failed (only calls come here): it counts as the last time it was used, so its details say
    * when it was last tried, never "Not used yet" (QA retest 2026-11-12) */
-  private noteFailure(row: Row, e: unknown) {
+  private noteFailure(row: Row, e: unknown, via: LocalVia | null = null) {
     this.db.query('UPDATE integrations SET last_used_at=? WHERE id=?').run(iso(this.now()), row.id)
     const s = statusOf(e)
-    if (s) this.setStatus(row, s.status, s.reason)
+    if (s) this.setStatus(row, s.status, s.reason, {}, via)
+  }
+
+  /** the person's devices online now, by key (device-state.ts writeDeviceState) */
+  private onlineKeys(userId: string): Set<string> {
+    try { return new Set(getChatRuntime(this.ctx).hub.devicesOf(userId).map((d) => d.key)) } catch { return new Set() }
+  }
+  /** the device a desktop window runs on (realtime/hub.ts display facts), or null (no window, no chat runtime) */
+  private deviceOf(userId: string, windowId: string): DeviceFacts | null {
+    try { return getChatRuntime(this.ctx).hub.deviceOfWindow(userId, windowId) ?? null } catch { return null }
   }
 
   /** Check the connection now; MCP: save its tool list. Returns the row as stored afterwards. An MCP server with a
@@ -1220,7 +1241,7 @@ export class Integrations {
     // an app on the computer is checked only through a desktop window of its owner; from anywhere else nothing about it
     // is known, and nothing changes
     if (row.local_app && !via) return getRow(this.db, row.id) ?? row
-    if (row.local_app && !localSpecOf(row)) { this.setStatus(row, 'error', 'local_failed'); return getRow(this.db, row.id) ?? row }
+    if (row.local_app && !localSpecOf(row)) { this.setStatus(row, 'error', 'local_failed', {}, via); return getRow(this.db, row.id) ?? row }
     try {
       if (row.kind === 'mcp') {
         // one deadline for the whole check: every request of it ends by then, and no new session or token refresh
@@ -1242,7 +1263,7 @@ export class Integrations {
         // more than the server keeps (its hard ceiling): the total is saved so Settings and the AI's instructions can
         // say "1,000 of 1,200", or "1,000 of more than 1,000" when reading stopped with pages left (mcp.ts listTools);
         // how many were left out as too large, so an empty list says why (ConnectionPage.tsx)
-        this.setStatus(row, 'connected', null, { tools: JSON.stringify(tools), total: more ? Math.max(total, tools.length) : null, totalMore: unread, dropped: dropped.length })
+        this.setStatus(row, 'connected', null, { tools: JSON.stringify(tools), total: more ? Math.max(total, tools.length) : null, totalMore: unread, dropped: dropped.length }, via)
         // Microsoft 365 whose account is not known yet (signed in before it was named at sign-in, or Graph did not
         // answer then): named now; after a try Graph did not answer, not again for MS_NAME_RETRY_MS
         const now = getRow(this.db, row.id)
@@ -1287,7 +1308,7 @@ export class Integrations {
       let reason = s?.reason ?? (row.kind === 'mcp' ? 'not_mcp' : 'unreachable')
       // a site's own first page saved as an MCP server's address: said in plain words, the address from its docs is needed
       if (!kept && row.kind === 'mcp' && sitePage(row.url, reason)) reason = 'not_endpoint'
-      this.setStatus(row, kept ? 'connected' : s?.status ?? 'error', reason)
+      this.setStatus(row, kept ? 'connected' : s?.status ?? 'error', reason, {}, via)
     }
     return getRow(this.db, row.id) ?? row
   }
@@ -1427,12 +1448,14 @@ export class Integrations {
     try {
       const r = await this.withMcp(row, (c) => c.callTool(tool, args, signal), Infinity, via)
       this.used(row)
+      // a call that ran on a computer: that computer found it working
+      if (row.local_app && via && row.owner_user_id) { const d = this.deviceOf(row.owner_user_id, via.windowId); if (d) writeDeviceState(this.db, row.id, d, 'connected', null, iso(this.now()), this.onlineKeys(row.owner_user_id)) }
       return r
     } catch (e) {
       // a Google app's answer too large (a big Gmail attachment) says nothing about the connection; an app on the
       // computer reached from elsewhere, or not let run there, neither
       const notHere = e instanceof LocalError && (e.failure === 'offline' || e.failure === 'not_desktop' || e.failure === 'declined' || e.failure === 'unconfirmed' || e.failure === 'too_old')
-      if (!signal?.aborted && !notHere && !(row.google_app && e instanceof NetError && e.reason === 'too_large')) this.noteFailure(row, e)
+      if (!signal?.aborted && !notHere && !(row.google_app && e instanceof NetError && e.reason === 'too_large')) this.noteFailure(row, e, via)
       // stopped here (Stop, the turn's end): not the service's timeout
       if (signal?.aborted && !(e instanceof CallError)) throw new CallError(`the call to ${row.name} was stopped because the answer was stopped`, 'stopped')
       throw e instanceof CallError ? e : new CallError(callMessage(e, row), kindOf(e), e instanceof McpError && e.code === 'rpc')

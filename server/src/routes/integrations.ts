@@ -12,6 +12,8 @@ import { templatesOf } from '../integrations/connections/templates'
 import { githubAppView } from '../integrations/github/app'
 import { microsoftAppView } from '../integrations/microsoft/app'
 import { afterTeamConnection } from '../integrations/service-requests'
+import { windowOf } from '../http/window-owner'
+import { getChatRuntime } from '../chat/runtime'
 import { templatesSeen } from '../onboarding/member-welcome'
 import type { AuthInfo } from '../services'
 import { say, type TextKey } from '../integrations/connections/text'
@@ -19,11 +21,13 @@ import { CALLBACK_PATH, CLIENT_METADATA_PATH, clientMetadata, documentOriginAt, 
 
 export const INTEGRATION_CALLBACK = CALLBACK_PATH
 const viewer = (auth: AuthInfo) => ({ id: auth.user.id, role: auth.user.role })
-/** the desktop window a request came from (its x-mycel-window, from a desktop session only): where an app on the
- * person's computer is checked (integrations/connections/local.ts); null from the web or the phone app */
-const desktopWindow = (c: AppContextC, auth: AuthInfo): { windowId: string; turnId: null } | null => {
-  const w = c.req.header('x-mycel-window') ?? ''
-  return auth.session.client === 'desktop' && /^[A-Za-z0-9_-]{8,64}$/.test(w) ? { windowId: w, turnId: null } : null
+/** the desktop window a request came from (its x-mycel-window, from a desktop session only, which owns that window:
+ * http/window-owner.ts): where an app on the person's computer is checked (integrations/connections/local.ts); null
+ * from the web or the phone app; another sign-in's window: 403 */
+const desktopWindow = (c: AppContextC, auth: AuthInfo, ctx: AppContext): { windowId: string; turnId: null } | null => {
+  if (auth.session.client !== 'desktop') return null
+  const w = windowOf(c, getChatRuntime(ctx).hub, auth)
+  return w ? { windowId: w, turnId: null } : null
 }
 /** a sign-in the service did not finish, in words (never a code, never the service's answer); one this browser may not
  * finish (a used or expired link, a web or phone sign-in in a browser without the person's session) says to go back to
@@ -60,9 +64,9 @@ export function registerIntegrationRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.deleteIntegrationIcon, ({ c, auth, params }) => svc().removeIcon(viewer(auth), params.id, c.get('locale')))
   kit.handle(API.setIntegrationTool, ({ c, auth, params, body }) => svc().setTool(viewer(auth), params.id, body.name, body.enabled, c.get('locale')))
   kit.handle(API.stopAlwaysAllow, ({ c, auth, params }) => svc().stopAlwaysAllow(viewer(auth), params.id, c.get('locale')))
-  kit.handle(API.refreshIntegration, ({ c, auth, params }) => svc().refresh(viewer(auth), params.id, c.get('locale'), desktopWindow(c, auth)))
-  kit.handle(API.createLocalIntegration, ({ c, auth, body }) => svc().createLocal(viewer(auth), body, c.get('locale'), desktopWindow(c, auth)))
-  kit.handle(API.updateLocalIntegration, ({ c, auth, params, body }) => svc().updateLocal(viewer(auth), params.id, body.spec, c.get('locale'), desktopWindow(c, auth)))
+  kit.handle(API.refreshIntegration, ({ c, auth, params }) => svc().refresh(viewer(auth), params.id, c.get('locale'), desktopWindow(c, auth, ctx)))
+  kit.handle(API.createLocalIntegration, ({ c, auth, body }) => svc().createLocal(viewer(auth), body, c.get('locale'), desktopWindow(c, auth, ctx)))
+  kit.handle(API.updateLocalIntegration, ({ c, auth, params, body }) => svc().updateLocal(viewer(auth), params.id, body.spec, c.get('locale'), desktopWindow(c, auth, ctx)))
   // the desktop app's return port counts only from a desktop session (what the app said at sign-in, as for its browser
   // tools); from any other session it is dropped, whatever the body says
   kit.handle(API.authorizeIntegration, ({ c, auth, params, body }) => svc().authorize(viewer(auth), auth.session.id, params.id, linkBase(c, ctx), c.get('locale'),

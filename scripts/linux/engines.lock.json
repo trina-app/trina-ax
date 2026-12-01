@@ -1,16 +1,16 @@
 {
   "format": 1,
   "claude": {
-    "version": "2.1.305",
+    "version": "2.1.333",
     "linux-amd64": {
-      "url": "https://downloads.claude.ai/claude-code-releases/2.1.305/linux-x64/claude",
-      "sha256": "86cb722ab68348877dba7971e4d0c659919e05e6228c05e006e83da320e656ef",
-      "size": 290532720
+      "url": "https://downloads.claude.ai/claude-code-releases/2.1.333/linux-x64/claude",
+      "sha256": "d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b",
+      "size": 414204472
     },
     "linux-arm64": {
-      "url": "https://downloads.claude.ai/claude-code-releases/2.1.305/linux-arm64/claude",
-      "sha256": "5265a60217e667b75e126e887b49ac0f168ad8bb13c605c3e3df528519876dc0",
-      "size": 290447544
+      "url": "https://downloads.claude.ai/claude-code-releases/2.1.333/linux-arm64/claude",
+      "sha256": "98fbb6645712107686cffc5813b1cf9048611ebf5b7dcc2fe843cebf95ff75b2",
+      "size": 397076048
     }
   },
   "codex": {

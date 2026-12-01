@@ -100,7 +100,7 @@
 //   @fake {"webSearch": {"query", "hits", "wrote", "textLinks"}}  (Claude) the main AI's WebSearch, like the child step
 //                                            above: the server's hits in the structured result (tool_use_result), then
 //                                            a short pause (the model reads the result before its next call)
-//   @fake {"init": {"tools": [...], "agents": [...]}}  what the init event reports (lockdown check tests)
+//   @fake {"init": {"tools": [...], "agents": [...], "plugins": [...]}}  what the init event reports (lockdown check tests)
 //   @fake {"echo": "agents" | "subagentPrompt" | "args"}  say the --agents file, the sub-agents' instructions, argv
 // Every team tool call carries Claude Code's _meta {"claudecode/toolUseId": <the tool_use id>}.
 // Like Claude Code it honours --max-turns: a tool call past that many ends the run with result subtype
@@ -131,6 +131,10 @@ const out = (o: unknown) => {
 // ---------------- what we were given ----------------
 let system = ''
 let message = stdin
+// `--input-format stream-json` (the file list's reader): the user message's text blocks, as Claude Code reads them
+if (arg('--input-format') === 'stream-json') {
+  message = stdin.split('\n').flatMap((l) => { try { const j = JSON.parse(l); const c = j?.message?.content; return typeof c === 'string' ? [c] : Array.isArray(c) ? c.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text)) : [] } catch { return [] } }).join('\n')
+}
 let bridge: { command: string; args: string[] } | null = null
 let sessionId = ''
 let resumed = false
@@ -207,7 +211,7 @@ let toolN = resumed ? 1000 * history.filter((h) => h.role === 'user').length : 0
 if (codex) out({ type: 'thread.started', thread_id: sessionId })
 else {
   const init = ownWords(message).split('\n').filter((l) => l.startsWith('@fake ')).map((l) => { try { return JSON.parse(l.slice(6)) } catch { return {} } }).find((d) => d.init)?.init
-  out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: init?.tools ?? [], ...(init?.agents ? { agents: init.agents } : {}) })
+  out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: init?.tools ?? [], ...(init?.agents ? { agents: init.agents } : {}), ...(init?.plugins ? { plugins: init.plugins } : {}) })
 }
 
 // consecutive says form one text block, like one Claude message part (a tool call closes it)
