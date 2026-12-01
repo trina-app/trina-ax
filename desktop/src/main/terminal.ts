@@ -2,7 +2,7 @@
 // (desktop/native/term), tabs grouped by AI chat. Only the dock's own page reaches this (main.ts fromTerm); nothing
 // here is sent to the team server.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { homedir, userInfo } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -569,6 +569,9 @@ export class TerminalHost {
       if (!io) return result('This desktop app window cannot reach the team server for files.', false, 'error')
       const folder = realFolder(key === this.key ? this.folder().path : homedir())
       const home = realFolder(homedir())
+      // never the home folder (a chat with no folder linked): `out` could send the person's keychains, cookies or keys,
+      // `in` would drop files there (security review of #919; the read-only set stays out of it for the same reason)
+      if (folder === home) return result('Not copied: this chat has no folder on the computer, only the home folder. Ask the user to link a folder first (the folder button of the terminal pane, in a chat of a project), then copy into or out of that folder.', false, 'guard')
       const shared = call.shared?.chat
       const base = { id: `a${++this.seq}`, callId: call.callId, key, person: me, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer: [] as string[], ...(shared ? { shared } : {}), answer: () => {} }
       if ('in' in c.input) {
@@ -601,7 +604,10 @@ export class TerminalHost {
       for (const f of list) {
         const abs = outFile(folder, f.path)
         if (!abs) return result(`Not copied: "${f.path}" is not a file inside ${shortFolder(folder, homedir())} (outside it, through a symlink, a hidden file, node_modules or .git, or not there). Nothing was copied.`, false, 'guard')
-        const size = statSync(abs).size
+        const st = lstatSync(abs)
+        // a hard link to a file elsewhere (two or more links): refused before the question too
+        if (st.nlink !== 1) return result(`Not copied: "${f.path}" is a hard link to a file that may live outside the folder. Nothing was copied.`, false, 'guard')
+        const size = st.size
         if (size > TERMINAL_FILES_OUT_MAX_BYTES) return result(`Not copied: "${f.path}" is larger than ${Math.round(TERMINAL_FILES_OUT_MAX_BYTES / 1e6)} MB. Nothing was copied.`, false, 'guard')
         files.push({ path: f.path, abs, size })
       }
@@ -615,9 +621,8 @@ export class TerminalHost {
         let bytes: Buffer
         try {
           if (!abs) throw new Error('gone')
-          bytes = readFileSync(abs)
-          if (bytes.length > TERMINAL_FILES_OUT_MAX_BYTES) throw new Error('too large')
-          const res = await io.put(`${TERMINAL_FILES_PATH}/${encodeURIComponent(list[i]!.ticket)}`, bytes)
+          bytes = readOneLink(abs, TERMINAL_FILES_OUT_MAX_BYTES)
+          const res = await io.put(`${TERMINAL_FILES_PATH}/${encodeURIComponent(list[i]!.ticket)}`, bytes, call.window)
           if (!res.ok) throw new Error(String(res.status))
           const got = TerminalFileReceived.safeParse(await res.json())
           if (!got.success || got.data.size !== bytes.length || got.data.sha256 !== createHash('sha256').update(bytes).digest('hex')) throw new Error('changed')
@@ -687,12 +692,14 @@ type Answer = 'ran' | 'declined' | 'timeout' | 'cancelled'
 
 /** a terminal tool call as the app gets it (BrowserCall): the person it is for, the team's Always switch, a shared
  * chat's name */
-type AiCall = { callId: string; chatId: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string } }
+type AiCall = { callId: string; chatId: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean; shared?: { chat: string }; window?: string }
 
 /** the team server through the team page's own session (main.ts): terminal_files' tickets */
 export interface TeamIo {
   get(path: string): Promise<Response>
-  put(path: string, body: Uint8Array): Promise<Response>
+  /** `window`: the team page's own window id (BrowserCall.window), sent as x-mycel-window: the server takes a ticket only
+   * from the window the call went to */
+  put(path: string, body: Uint8Array, window?: string): Promise<Response>
 }
 
 /** A file name the AI may write into the folder: its last part only, never hidden (a dot first), never node_modules or
@@ -700,7 +707,7 @@ export interface TeamIo {
 export function safeFileName(name: string): string | null {
   const last = name.split(/[\\/]/).filter(Boolean).pop() ?? ''
   const clean = last.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '').trim()
-  if (!clean || clean.startsWith('.') || clean === 'node_modules' || clean.length > 200 || /[<>:"|?*]/.test(clean)) return null
+  if (!clean || clean.startsWith('.') || clean.toLowerCase() === 'node_modules' || clean.length > 200 || /[<>:"|?*]/.test(clean)) return null
   return clean
 }
 
@@ -722,12 +729,38 @@ export function writeNew(folder: string, name: string, bytes: Uint8Array): strin
   return null
 }
 
+/** an app's own data (keychains, cookies, settings): never sent, in any folder (security review of #919) */
+const APP_DATA = new Set(['library', 'appdata', 'application support'])
+
+/** Read a file that may go out from one handle: opened without following a symlink (O_NOFOLLOW), and on that same
+ * handle a regular file with one link only (a hard link to a file elsewhere has two or more), at most `max` bytes. A
+ * swap after the checks cannot change what is read (security review of #919). Throws otherwise. */
+export function readOneLink(abs: string, max: number): Buffer {
+  const fd = openSync(abs, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.nlink !== 1) throw new Error('not a plain file of its own')
+    if (st.size > max) throw new Error('too large')
+    const buf = Buffer.alloc(st.size)
+    let at = 0
+    while (at < st.size) {
+      const n = readSync(fd, buf, at, st.size - at, at)
+      if (n <= 0) break
+      at += n
+    }
+    if (at !== st.size) throw new Error('changed while read')
+    return buf
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** A file of the folder that may go out: a relative path inside it with no symlink on the way, no hidden part, no
  * node_modules or .git, a plain file. Its absolute path, or null. */
 export function outFile(folder: string, rel: string): string | null {
   if (!rel || isAbsolute(rel) || rel.startsWith('~')) return null
   const parts = rel.split(/[\\/]/).filter((x) => x && x !== '.')
-  if (!parts.length || parts.some((x) => x === '..' || x.startsWith('.') || x === 'node_modules')) return null
+  if (!parts.length || parts.some((x) => x === '..' || x.startsWith('.') || x.toLowerCase() === 'node_modules' || APP_DATA.has(x.toLowerCase()))) return null
   const abs = join(folder, ...parts)
   if (!insideFolder(abs, folder)) return null
   try {

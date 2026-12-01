@@ -4,6 +4,7 @@
 // PUT /api/terminal/files/:ticket: one file of a terminal_files out call from the desktop app (realtime/terminal-out.ts).
 // Contract: shared/src/api/browser.ts
 import { API, BrowserUploadTicket } from '@mycel/shared/api'
+import { WINDOW_HEADER } from '@mycel/shared/api/common'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import { getChatRuntime } from '../chat/runtime'
@@ -38,7 +39,7 @@ export const browserRoutes: RouteModule = {
     kit.handle(API.terminalFileOut, async ({ c, body, auth }) => {
       const ticket = c.req.param('ticket') ?? ''
       if (!BrowserUploadTicket.safeParse(ticket).success) return fail('not_found')
-      const r = await rt.relay.terminalOut.receive(ticket, auth.user.id, body)
+      const r = await rt.relay.terminalOut.receive(ticket, auth.user.id, c.req.header(WINDOW_HEADER) ?? null, body)
       if (r.ok) return { size: r.size, sha256: r.sha256 }
       if (r.why === 'too_large') return fail('payload_too_large')
       if (r.why === 'busy') return fail('unavailable')

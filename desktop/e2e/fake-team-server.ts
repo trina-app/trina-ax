@@ -77,8 +77,11 @@ const TEAMS = [team('Acme', 19151), team('Beta', 19152), team('Lan', 19156, { po
 let lanControl: (t: Team, up: boolean) => Promise<void> = async () => {}
 /** file_upload tickets (any team port), single use */
 const uploads = new Map<string, { bytes: Buffer; user: string }>()
-/** terminal_files out: the bytes the desktop app sent, by ticket */
+/** terminal_files out: the bytes the desktop app sent, by ticket, and the window each ticket is for */
 const terminalOut = new Map<string, Buffer>()
+const outWindows = new Map<string, string>()
+/** chats (by id) that are in the project "Demo" besides proj-* (POST /test/project-chat) */
+const projectChats = new Set<string>()
 const uploadHits: { ticket: string; session: boolean }[] = []
 const json = (v: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -165,7 +168,7 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
   // the terminal pane asks for the chat's project (terminal.spec.ts): a chat named proj-* is in the project "Demo"
   if (p.startsWith('/api/chats/')) {
     const id = decodeURIComponent(p.slice('/api/chats/'.length))
-    return json({ id, title: id, projectId: id.startsWith('proj-') ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
+    return json({ id, title: id, projectId: id.startsWith('proj-') || projectChats.has(id) ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
   }
   if (p === '/api/projects/0193c0de-0000-7000-8000-00000000d3e0') return json({ id: '0193c0de-0000-7000-8000-00000000d3e0', name: 'Demo' })
   if (p === '/api/me') {
@@ -238,9 +241,16 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     const ticket = p.slice('/api/terminal/files/'.length)
     if (!/^[A-Za-z0-9_-]{43}$/.test(ticket) || !sessionCookie(req) || terminalOut.has(ticket)) return new Response('not found', { status: 404 })
     if (!req.headers.get('x-mycel-csrf')) return json({ error: { code: 'csrf', message: 'csrf' } }, 403)
+    // the window the call went to (as the real server: realtime/terminal-out.ts)
+    const want = outWindows.get(ticket)
+    if (want && req.headers.get('x-mycel-window') !== want) return new Response('not found', { status: 404 })
     const bytes = Buffer.from(await req.arrayBuffer())
     terminalOut.set(ticket, bytes)
     return json({ size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+  }
+  if (p === '/test/project-chat' && req.method === 'POST') {
+    projectChats.add(((await req.json()) as { id: string }).id)
+    return json({ ok: true })
   }
   if (p === '/test/terminal-out') {
     const ticket = url.searchParams.get('ticket') ?? ''
@@ -248,9 +258,10 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     return json({ base64: b ? b.toString('base64') : null })
   }
   if (p === '/test/call' && req.method === 'POST') {
-    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; chatId?: string; deadlineMs?: number; user?: string | null; alwaysOff?: true; shared?: { chat: string } }
+    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; chatId?: string; deadlineMs?: number; user?: string | null; alwaysOff?: true; shared?: { chat: string }; window?: string }
     const windowId = b.windowId ?? t.lastWindow
     if (!windowId) return json({ error: 'no window connected' }, 409)
+    if (b.tool === 'terminal_files' && b.window && Array.isArray(b.args?.out)) for (const o of b.args.out as { ticket: string }[]) outWindows.set(o.ticket, b.window)
     const call: BrowserCall = {
       callId: b.callId ?? crypto.randomUUID(),
       turnId: b.turnId ?? uuidv7(),
@@ -265,6 +276,8 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
       ...(b.user === null ? {} : b.user ? { user: b.user } : b.tool.startsWith('terminal_') ? { user: 'owner' } : {}),
       ...(b.alwaysOff ? { alwaysOff: true as const } : {}),
       ...(b.shared ? { shared: b.shared } : {}),
+      // terminal_files: the page's own window id (the real team page adds it, web/src/lib/browserRelay.ts)
+      ...(b.window ? { window: b.window } : {}),
     }
     if (!sendCall(t, call, windowId)) return json({ error: 'window not connected' }, 409)
     return json({ callId: call.callId, turnId: call.turnId })

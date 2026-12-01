@@ -59,10 +59,12 @@ export class TerminalOutTickets {
    * ticket, another person's (it stays usable), expired. `too_large` / `busy`: over a file's cap or the server's; the
    * ticket is used up and nothing is kept.
    */
-  async receive(id: string, userId: string, body: AsyncIterable<Uint8Array>): Promise<ReceiveResult> {
+  async receive(id: string, userId: string, windowId: string | null | undefined, body: AsyncIterable<Uint8Array>): Promise<ReceiveResult> {
     this.sweep()
     const t = this.tickets.get(id)
-    if (!t || t.userId !== userId) return { ok: false, why: 'not_found' }
+    // the person's own, and from the window the call went to (its x-mycel-window, which the team page puts on the call
+    // for its app): another window of the same person, or none, is the same 404 (it stays usable)
+    if (!t || t.userId !== userId || !windowId || t.windowId !== windowId) return { ok: false, why: 'not_found' }
     this.tickets.delete(id)
     let size = 0
     let reserved = 0

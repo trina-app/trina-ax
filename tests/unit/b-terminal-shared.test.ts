@@ -47,7 +47,9 @@ function serve(sock: TestSocket, user: string, window: string) {
       void (async () => {
         if (call.tool === 'terminal_files' && Array.isArray(call.args.out)) {
           for (const o of call.args.out as { path: string; ticket: string }[]) {
-            await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', body: `bytes of ${o.path}`, headers: { 'content-type': 'application/octet-stream' } })
+            // another window of the same person (or none) gets 404, and the ticket stays usable (security review of #919)
+            wrongWindow.push((await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', body: 'not this window', headers: { 'content-type': 'application/octet-stream', 'x-mycel-window': 'another-window-1' } })).status)
+            await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', body: `bytes of ${o.path}`, headers: { 'content-type': 'application/octet-stream', 'x-mycel-window': window } })
           }
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: 'Sent 1 file.' }], terminal: { outcome: 'copied' } } })
           return
@@ -78,6 +80,8 @@ beforeAll(async () => {
 })
 afterAll(async () => { for (const s of stops) s(); for (const s of [aliceDesk, aliceOld, bobDesk, aliceWeb, bobWeb]) s?.close(); await h?.close() })
 
+/** the statuses of terminal_files out PUTs from a window the call did not go to */
+const wrongWindow: number[] = []
 const db = () => h.ctx.db
 const newProject = async (name: string) => {
   const p = (await oldProject(h, 'alice', { name, folderPath: 'projects/falcon', instructions: '' })).id
@@ -248,6 +252,8 @@ describe('terminal_files', () => {
     expect((await h.req('alice', `${BROWSER_UPLOAD_PATH}/${item.ticket}`)).status).toBe(404)
     const row = db().query('SELECT detail FROM audit_log WHERE action = ? AND detail LIKE ? ORDER BY id DESC').get(TERMINAL_AUDIT_ACTION, `%${s.turnId}%`) as { detail: string }
     expect(JSON.parse(row.detail)).toMatchObject({ tool: 'terminal_files', result: 'copied', files: { dir: 'in', count: 1, names: ['todo.md'] } })
+    // where it came from, its size and hash, as file_upload's audit line (security review of #919)
+    expect(JSON.parse(row.detail).files.from).toBe(`users/alice/todo.md ${item.size} B sha256 ${item.sha256.slice(0, 16)}`)
   })
 
   test('out: each file comes once through its ticket and is saved in the person\'s own folder of a private chat, never over a file', async () => {
@@ -259,6 +265,7 @@ describe('terminal_files', () => {
     const item = (call.args.out as { path: string; ticket: string }[])[0]!
     expect(item.path).toBe('out/render.mp4')
     expect(d.content).toContain('saved as users/alice/render (2).mp4')
+    expect(wrongWindow.at(-1)).toBe(404)
     expect(fs.readFileSync(path.join(h.team, 'users', 'alice', 'render.mp4'), 'utf8')).toBe('old')
     expect(fs.readFileSync(path.join(h.team, 'users', 'alice', 'render (2).mp4'), 'utf8')).toBe('bytes of out/render.mp4')
     // the ticket was used up

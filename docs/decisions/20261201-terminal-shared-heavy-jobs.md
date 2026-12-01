@@ -41,6 +41,14 @@
   is checked again after the answer, read, and sent once with `PUT /api/terminal/files/:ticket` (the CSRF header a
   session's change needs); the server's answer must name the same size and sha256. In a shared chat the bar says that
   everyone in the chat will see the files.
+- **Rule, security review of #919 (2026-12-01):** `terminal_files` works only in a folder linked to the chat's
+  project: in the home folder (no folder linked) `in` and `out` are refused with "link a folder first" (it could send
+  keychains, cookies or keys). `Library`, `AppData` and `Application Support` path parts are refused in every folder,
+  and `node_modules` and `.git` in any case. An `out` file is opened once without following a symlink (O_NOFOLLOW),
+  must be a regular file with one link (no hard link to a file elsewhere) on that handle, and is read from it. The team
+  page puts its own window id on a `terminal_files` call (`BrowserCall.window`); the app sends it as `x-mycel-window`
+  with each file and the server takes a ticket only from the window the call went to. The audit row of `in` names each
+  file's team path, size and sha256, as file_upload's line.
 - **Rule, heavy jobs:** when the terminal tools are offered, the instructions say: "For heavy work (rendering video,
   building, long CPU jobs), prefer the user's computer through the terminal tools, in this chat's folder; use the
   server's own tools when the computer is not available, the user declines, or the run fails."

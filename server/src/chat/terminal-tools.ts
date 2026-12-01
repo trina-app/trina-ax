@@ -16,6 +16,7 @@ import { tr } from './i18n'
 import { labelName } from './shared'
 import { mainOnly } from './shared-actions'
 import { planTerminalFiles, saveTerminalOut } from './terminal-files'
+import { uploadSummary } from './browser-upload'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 
@@ -48,11 +49,11 @@ export function terminalOff(exec: Exec, tool?: TerminalToolName): string | null 
  * tab's output, never a file's bytes (terminal_files: how many files and their names). `result`: the desktop's outcome,
  * or `server_rule` when the server refused before sending. */
 export const TERMINAL_AUDIT_ACTION = 'ai.terminal'
-export function auditTerminal(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, e: { tool: TerminalToolName; args: Record<string, unknown>; result: TerminalOutcome | 'server_rule'; tab?: string; reason?: string; tabBy?: 'person' | 'ai'; rule?: string; files?: { dir: 'in' | 'out'; names: string[]; saved?: number } }) {
+export function auditTerminal(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, e: { tool: TerminalToolName; args: Record<string, unknown>; result: TerminalOutcome | 'server_rule'; tab?: string; reason?: string; tabBy?: 'person' | 'ai'; rule?: string; files?: { dir: 'in' | 'out'; names: string[]; saved?: number; from?: string } }) {
   const command = e.tool === 'terminal_run' && typeof e.args.command === 'string' ? exec.redact(e.args.command.slice(0, 4000)) : undefined
   const asked = typeof e.args.tab === 'string' || typeof e.args.tab === 'number' ? String(e.args.tab).slice(0, 40) : undefined
   const tab = e.tab ?? asked
-  const files = e.files ? { dir: e.files.dir, count: e.files.names.length, names: e.files.names.slice(0, 20).map((n) => exec.redact(n.slice(-200))), ...(e.files.saved !== undefined ? { saved: e.files.saved } : {}) } : undefined
+  const files = e.files ? { dir: e.files.dir, count: e.files.names.length, names: e.files.names.slice(0, 20).map((n) => exec.redact(n.slice(-200))), ...(e.files.saved !== undefined ? { saved: e.files.saved } : {}), ...(e.files.from ? { from: exec.redact(e.files.from) } : {}) } : undefined
   try {
     audit(exec.rt.db, {
       actor: exec.spec.userId,
@@ -157,7 +158,9 @@ export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
       }
       // out: what came from the computer saved where this chat saves files (every check of a save there)
       const out = plan?.dir === 'out' ? await saveTerminalOut(exec, callId, plan.folder(), r) : null
-      auditTerminal(exec, { tool: name, args, result: r.terminal?.outcome ?? 'error', tab: r.terminal?.tab, tabBy: r.terminal?.tabBy, rule: r.terminal?.rule, ...(named ? { files: { ...named, ...(out ? { saved: out.saved.length } : {}) } } : {}) })
+      // in: where each file came from, its size and hash, as file_upload's audit line (never its content)
+      const from = plan?.dir === 'in' ? uploadSummary(plan.files) : undefined
+      auditTerminal(exec, { tool: name, args, result: r.terminal?.outcome ?? 'error', tab: r.terminal?.tab, tabBy: r.terminal?.tabBy, rule: r.terminal?.rule, ...(named ? { files: { ...named, ...(out ? { saved: out.saved.length } : {}), ...(from ? { from } : {}) } } : {}) })
       // the rules the person added with this answer's Always allow, and the ones they removed on that computer since
       // their last result: one row each in the team's audit log
       for (const x of r.terminal?.added ?? []) auditRule(exec, 'rule_added', x)

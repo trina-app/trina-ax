@@ -31,6 +31,7 @@ import { instructionLike, type TurnExec } from './turn'
 
 /** A path in the chat's folder on the computer the AI may name for `out`: relative, no `..`, no hidden part, never
  * node_modules or .git at any depth (the desktop checks again, with the real path). The reason, or null. */
+const APP_DATA = new Set(['library', 'appdata', 'application support'])
 export function outPathRefusal(p: string): string | null {
   if (!p.trim() || p.length > 1200) return 'an empty or too long path'
   if (/[\u0000-\u001f\u007f]/.test(p)) return 'a path with control characters'
@@ -39,7 +40,9 @@ export function outPathRefusal(p: string): string | null {
   if (!segs.length) return 'not a file'
   if (segs.some((s) => s === '..')) return 'a path that leaves the chat\'s folder'
   if (segs.some((s) => s.startsWith('.'))) return 'a hidden file or folder'
-  if (segs.some((s) => s === 'node_modules' || s.toLowerCase() === '.git')) return 'node_modules or .git'
+  if (segs.some((s) => s.toLowerCase() === 'node_modules' || s.toLowerCase() === '.git')) return 'node_modules or .git'
+  // an app's own data (keychains, cookies, settings): never, in any folder (security review of #919)
+  if (segs.some((s) => APP_DATA.has(s.toLowerCase()))) return 'an app\'s own data (Library, AppData, Application Support)'
   return null
 }
 

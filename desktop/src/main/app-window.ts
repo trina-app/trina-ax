@@ -13,7 +13,7 @@ import { applyMePolicy } from '../common/me-policy'
 import { PRODUCT } from '@mycel/shared/product'
 import { WEB_ALLOW_ALL_RISK } from '@mycel/shared/web-allow-all'
 import { APP_RETURN_PROOF_HEADER, type DesktopConnection, type DesktopPaneState } from '@mycel/shared/desktop-bridge'
-import { CSRF_HEADER } from '@mycel/shared/api/common'
+import { CSRF_HEADER, WINDOW_HEADER } from '@mycel/shared/api/common'
 import { CLAIM_DRIVE_FLOW_PATH, GOOGLE_APP_RETURN_PATH, Me } from '@mycel/shared/api/auth'
 import { Health } from '@mycel/shared/api/system'
 import { answersAgain, asksOutside, certTrouble, checkTeam, desktopPagePath, googleSignInCode, hostLineNow, hostOf, isShownTeamStart, isSignInPath, signInCode, officeCertPage, offlineRetryDelay, onThisComputer, originOf, parseTeamAddress, readDesktopLink, retypablePath, startupLinkTarget, teamLabel, type AddressError, type CertTrouble, type HealthAnswer } from '../common/address'
@@ -1339,10 +1339,10 @@ export class AppWindow {
         if (!t || !path.startsWith('/api/')) return Promise.reject(new Error('no team page'))
         return t.session.fetch(t.origin + path, { redirect: 'error', cache: 'no-store', headers: { accept: 'application/octet-stream' }, signal: AbortSignal.timeout(120_000) })
       },
-      put: (path, body) => {
+      put: (path, body, window) => {
         const t = at()
         if (!t || !path.startsWith('/api/')) return Promise.reject(new Error('no team page'))
-        return t.session.fetch(t.origin + path, { method: 'PUT', body: Buffer.from(body.buffer, body.byteOffset, body.byteLength) as unknown as BodyInit, redirect: 'error', cache: 'no-store', headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1', accept: 'application/json' }, signal: AbortSignal.timeout(300_000) })
+        return t.session.fetch(t.origin + path, { method: 'PUT', body: Buffer.from(body.buffer, body.byteOffset, body.byteLength) as unknown as BodyInit, redirect: 'error', cache: 'no-store', headers: { 'content-type': 'application/octet-stream', [CSRF_HEADER]: '1', accept: 'application/json', ...(window && /^[A-Za-z0-9_-]{8,64}$/.test(window) ? { [WINDOW_HEADER]: window } : {}) }, signal: AbortSignal.timeout(300_000) })
       },
     }
   }
