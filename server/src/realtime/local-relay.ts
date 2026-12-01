@@ -28,8 +28,9 @@ export class LocalRelay extends CallRelay<LocalCall, LocalResult> {
       name: (call) => `local ${String(call.message.method ?? 'message').slice(0, 40)}`,
     }, { callTimeoutMs: 16 * 60_000, ...o })
     hub.onClientFrame((s, f) => {
-      if (f.type === 'local.ack') this.ack(s.userId, f.callId)
-      else if (f.type === 'local.result') this.result(s.userId, f.result)
+      // only the window the call went to answers it (docs/decisions/20261201-window-session-binding.md)
+      if (f.type === 'local.ack') this.ack(s.userId, f.callId, s.windowId)
+      else if (f.type === 'local.result') this.result(s.userId, f.result, s.windowId)
     })
   }
 

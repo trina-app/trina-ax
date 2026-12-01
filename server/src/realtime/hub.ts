@@ -20,6 +20,14 @@ export const REPLAY_MAX_EVENTS = 20_000
 export const REPLAY_MAX_BYTES = 16 * 1024 * 1024
 /** Open windows per person; past this the oldest one is closed (a team member can't pile up sockets). */
 export const MAX_SOCKETS_PER_USER = 50
+/** Window ids a person's sign-ins own at once (docs/decisions/20261201-window-session-binding.md); past this the
+ * longest-unused one without an open socket is forgotten. */
+export const MAX_OWNED_WINDOWS_PER_USER = 500
+/** A window id with no open socket and no use (poll, request) for this long is forgotten: its session may claim it again,
+ * and so may another (a window gone this long has no call left: calls fail after a minute without their window). */
+export const WINDOW_OWNER_IDLE_MS = 12 * 60 * 60_000
+/** Why a window id is refused to a sign-in (WebSocket close reason, HTTP 403 message). */
+export const WINDOW_OF_ANOTHER_SIGN_IN = 'This window id belongs to another sign-in. Reload the page to get a new one.'
 /** Merged delta entries stop growing past this (a new entry starts). */
 const MAX_MERGED_DELTA = 256 * 1024
 
@@ -62,11 +70,16 @@ interface Socket {
 const PANEL_EVENTS: ReadonlySet<string> = new Set(['message.created', 'message.delta', 'message.step', 'message.done', 'message.attachments', 'turn.busy', 'queue.position', 'chat.updated', 'turn.request', 'turn.request.closed'])
 const panelHears = (s: Socket, type: string) => !s.panel || PANEL_EVENTS.has(type)
 
+/** The sign-in (session) a window id belongs to: the first one that used it (docs/decisions/20261201-window-session-binding.md). */
+interface WindowOwner { sessionId: string; seen: number }
+
 interface UserState {
   seq: number
   buffer: Entry[]
   bytes: number
   sockets: Map<string, Socket>
+  /** window id -> the session that owns it (WebSocket, long-poll, x-mycel-window): never another session's */
+  owners: Map<string, WindowOwner>
   lastActive: number
   /** the last forgetReplay: its run (Hub.run) and the seq it was at */
   forgot?: { run: number; seq: number }
@@ -88,6 +101,9 @@ export interface HubOptions {
   /** does this person still see this chat, for the replay (chat/threads.ts chatVisibleTo; tests of the hub alone hand
    * in their own) */
   chatVisible?: (userId: string, chatId: string) => boolean
+  /** is this session still signed in (its row is there and not expired)? Asked only when another session claims a window
+   * id the first one owns. Default: the sessions table; an error counts as signed in (the claim is refused). */
+  sessionLive?: (sessionId: string) => boolean
 }
 
 export class Hub implements RealtimeHub {
@@ -112,6 +128,7 @@ export class Hub implements RealtimeHub {
       maxBufferedBytes: o.maxBufferedBytes ?? WS_MAX_BUFFERED_BYTES,
       now: o.now ?? Date.now,
       chatVisible: o.chatVisible ?? ((userId, chatId) => chatVisibleTo(this.ctx, userId, chatId)),
+      sessionLive: o.sessionLive ?? ((sessionId) => this.sessionInStore(sessionId)),
     }
     this.pinger = setInterval(() => this.pingAll(), this.o.pingIntervalMs)
     this.sweeper = setInterval(() => this.sweep(), 60_000)
@@ -155,19 +172,69 @@ export class Hub implements RealtimeHub {
   }
 
   /** Mark a buffered browser.call as received by its window (not re-sent on resume). */
-  ackBrowserCall(userId: string, callId: string) {
+  ackBrowserCall(userId: string, callId: string, windowId: string) {
     const u = this.users.get(userId)
     if (!u) return
     for (let i = u.buffer.length - 1; i >= 0; i--) {
       const e = u.buffer[i]!
-      if (e.ev.type === 'browser.call' && e.ev.data.call.callId === callId) { e.acked = true; return }
+      // only the window the call was sent to
+      if (e.ev.type === 'browser.call' && e.ev.data.call.callId === callId) { if (e.window === windowId) e.acked = true; return }
     }
   }
 
   private state(userId: string): UserState {
     let u = this.users.get(userId)
-    if (!u) { u = { seq: 0, buffer: [], bytes: 0, sockets: new Map(), lastActive: this.o.now() }; this.users.set(userId, u) }
+    if (!u) { u = { seq: 0, buffer: [], bytes: 0, sockets: new Map(), owners: new Map(), lastActive: this.o.now() }; this.users.set(userId, u) }
     return u
+  }
+
+  // ---------------- window owners (docs/decisions/20261201-window-session-binding.md) ----------------
+  /**
+   * The window id is this session's from now on, or already was: true. False when another session of the person owns it
+   * and is still signed in: that session's window is never reached, polled, answered for or taken over from here. An id
+   * whose owner signed out (or expired, or was revoked) goes to the new session.
+   */
+  claimWindow(userId: string, windowId: string, sessionId: string): boolean {
+    const u = this.state(userId)
+    const now = this.o.now()
+    const own = u.owners.get(windowId)
+    if (own && own.sessionId !== sessionId) {
+      const open = u.sockets.get(windowId)
+      const held = (open && !open.closed && open.sessionId === own.sessionId) || this.o.sessionLive(own.sessionId)
+      if (held) return false
+    }
+    if (own && own.sessionId === sessionId) { own.seen = now; u.owners.delete(windowId); u.owners.set(windowId, own) }
+    else u.owners.set(windowId, { sessionId, seen: now })
+    this.capOwners(u)
+    return true
+  }
+
+  /** The session that owns this window id (undefined: nobody yet, or forgotten). */
+  windowOwner(userId: string, windowId: string): string | undefined { return this.users.get(userId)?.owners.get(windowId)?.sessionId }
+
+  /** Does this session own this window id now? (no claim: a read for routes that only check) */
+  ownsWindow(userId: string, windowId: string, sessionId: string): boolean { return this.windowOwner(userId, windowId) === sessionId }
+
+  private sessionInStore(sessionId: string): boolean {
+    try {
+      const row = this.ctx.db.query('SELECT expires_at FROM sessions WHERE id = ?').get(sessionId) as { expires_at: string } | null
+      return !!row && Date.parse(row.expires_at) > this.o.now()
+    } catch { return true }
+  }
+
+  private capOwners(u: UserState) {
+    if (u.owners.size <= MAX_OWNED_WINDOWS_PER_USER) return
+    // oldest use first (claimWindow moves a used id to the end); never one with an open socket
+    for (const [w] of u.owners) {
+      if (u.owners.size <= MAX_OWNED_WINDOWS_PER_USER) break
+      const s = u.sockets.get(w)
+      if (s && !s.closed) continue
+      u.owners.delete(w)
+    }
+  }
+
+  private releaseSession(u: UserState, sessionId: string) {
+    for (const [w, o] of [...u.owners]) if (o.sessionId === sessionId) u.owners.delete(w)
   }
 
   private emit(userId: string, input: ServerEventInput, window: string | null, data?: string): number {
@@ -258,6 +325,9 @@ export class Hub implements RealtimeHub {
     const windowId = q.data.windowId
     const u = this.state(userId)
     u.lastActive = this.o.now()
+    // a window id another sign-in owns is refused, never taken over (4409: the page takes a new id, as a duplicated tab
+    // does); the same sign-in's newer connection replaces its older one as before
+    if (!this.claimWindow(userId, windowId, auth.session.id)) { conn.close(WsClose.replaced, WINDOW_OF_ANOTHER_SIGN_IN); return }
     const prev = u.sockets.get(windowId)
     if (prev) { prev.closed = true; u.sockets.delete(windowId); try { prev.conn.close(WsClose.replaced, 'replaced by a newer connection') } catch {} }
     const exp = auth.session.expiresAt ? Date.parse(auth.session.expiresAt) : NaN
@@ -381,7 +451,7 @@ export class Hub implements RealtimeHub {
     if (f.data.type === 'ping') { this.sendFrame(s, { type: 'pong', t: f.data.t }); return }
     // a browser profile's side panel only listens (no typing, looking or presence of its own): docs/decisions/20261129-chrome-side-panel.md
     if (s.panel) return
-    if (f.data.type === 'browser.ack') this.ackBrowserCall(s.userId, f.data.callId)
+    if (f.data.type === 'browser.ack') this.ackBrowserCall(s.userId, f.data.callId, s.windowId)
     for (const h of this.frameHandlers) try { h({ userId: s.userId, windowId: s.windowId }, f.data) } catch (e) { this.ctx.log.error('client frame handler failed', { err: e }) }
   }
 
@@ -419,6 +489,7 @@ export class Hub implements RealtimeHub {
     if (u) {
       for (const s of [...u.sockets.values()]) this.endSocket(u, s, reason)
       u.sockets.clear()
+      u.owners.clear()
     }
     // also with no window open (presence: an account turned off while its last window's grace runs)
     for (const l of this.userEndedListeners) try { l(userId, reason) } catch (e) { this.ctx.log.error('user ended listener failed', { err: e }) }
@@ -428,6 +499,7 @@ export class Hub implements RealtimeHub {
   disconnectSession(sessionId: string, reason: SessionEndReason = 'logout') {
     for (const u of this.users.values()) {
       for (const [w, s] of [...u.sockets]) if (s.sessionId === sessionId) { u.sockets.delete(w); this.endSocket(u, s, reason) }
+      this.releaseSession(u, sessionId)
     }
   }
 
@@ -507,7 +579,7 @@ export class Hub implements RealtimeHub {
    * 4401) before anything else is sent to it, and by the keep-alive / sweep timers when nothing is sent.
    */
   private expire(u: UserState, now: number) {
-    for (const [w, s] of [...u.sockets]) if (s.expiresAt <= now) { u.sockets.delete(w); this.endSocket(u, s, 'expired') }
+    for (const [w, s] of [...u.sockets]) if (s.expiresAt <= now) { u.sockets.delete(w); this.endSocket(u, s, 'expired'); this.releaseSession(u, s.sessionId) }
   }
 
   private pingAll() {
@@ -567,6 +639,11 @@ export class Hub implements RealtimeHub {
     const now = this.o.now()
     for (const u of this.users.values()) {
       this.expire(u, now)
+      for (const [w, o] of [...u.owners]) {
+        const s = u.sockets.get(w)
+        if (s && !s.closed) { o.seen = now; continue }
+        if (now - o.seen > WINDOW_OWNER_IDLE_MS) u.owners.delete(w)
+      }
       if (u.sockets.size) continue
       if (now - u.lastActive > Math.max(this.o.replayMinMs, 10 * 60_000) && (!u.buffer.length || now - u.buffer[u.buffer.length - 1]!.at > this.o.replayMinMs)) {
         // keep the seq counter so a later resume in this epoch is answered with resync, not with a wrong replay
