@@ -1,8 +1,8 @@
 # Phone: 활동 (Activity) becomes a bottom tab, out of 나 (Me)
 
 - Date (UTC): 2026-12-01 11:40
-- Branch: `plan/mobile-activity-tab` (build branch: `feat/mobile-activity-tab`)
-- Status: draft (proposal only; waiting for the owner's pick between A and B)
+- Branch: `feat/mobile-activity-tab`
+- Status: done (the owner picked A; built in this branch)
 - Where: Team AX core web app (`web/src/`). Why: the phone app is the web app in a web view (mobile/README.md), so the
   phone's tabs are `web/src/lib/tabs.ts` and `web/src/components/BottomTabs.tsx`. `mobile/` needs no change.
 - Version impact: minor. A visible change to the phone's main navigation; no API change, no migration.
@@ -12,6 +12,14 @@
 The owner (2026-12-01): 내 활동 sits inside Settings (나), which is inconvenient; it should be in the main navigation,
 "maybe together with things like Files". 활동 is where mentions, thread replies, DMs and the app's own notices land,
 the thing a person opens several times a day. Today it is two taps away behind 나, next to profile and logout.
+
+## Chosen (the owner, 2026-12-01)
+
+Option A, like Slack: tabs Trina · Chats · Projects · Files · Activity; the Me tab removed, Me opened from the photo
+at the top right; the unread count moves to Activity; the Activity row leaves Me. (A detour through "Files inside Me"
+was withdrawn the same hour.) Added after an independent review, to help people who are not developers find
+settings: the photo always in the same top-right place on every tab's own top, and a one-time line at the end of
+Activity: "Settings are under your photo, top right." An admin dot on the photo was asked for too; see Result.
 
 ## Today (dev at 5b529c65f1)
 
@@ -166,4 +174,12 @@ New: `docs/decisions/<date>-phone-activity-tab.md`. Supersedes the "A sixth phon
 
 ## Result
 
-Not built yet (proposal).
+Built as A (decision [20261201-phone-activity-tab.md](../../decisions/20261201-phone-activity-tab.md)). Differences
+from the sketch above:
+
+- Me opens as a page pushed on the tab on show (the tab stays marked), not as a sheet with no tab marked: Back and ‹
+  then work as on every other page. Opened from outside it is a stack of no tab; Android's Back there goes to 트리나.
+- The photo's label reuses `tabs.me` ("Me"); no `tabs.openMe` string. One new string: `feed.meHint`.
+- No admin dot: there is no cheap pending-for-admins count on the client (no join requests; problem reports go to the
+  control plane; access requests are already in Activity's count; Admin's overview costs about ten requests).
+- Saved stacks of the old Me tab move to Activity from the first Activity entry on (`migrateStacks`).

@@ -1,9 +1,11 @@
-// A phone's tabs (docs/DECISIONS.md "Phone tabs: 트리나 · 대화 · 파일 · 나", "Projects: a place of their own…", "Phones:
-// the 트리나 tab as before the redesign"): 트리나 · 대화 · 프로젝트 · 파일 · 나. 트리나 opens on Home's message box with ☰,
+// A phone's tabs (docs/decisions/20261201-phone-activity-tab.md, "Projects: a place of their own…", "Phones: the 트리나
+// tab as before the redesign"): 트리나 · 대화 · 프로젝트 · 파일 · 활동, and 나 from my photo at the right of each tab's top. 트리나 opens on Home's message box with ☰,
 // which opens the history drawer (검색, 예약 작업, 팀 스킬, the history, my status, 삭제한 기록); `/new` comes back to `/`;
 // every "new chat with something ready" lands on that box with it (a file asked about, a scheduled task's start
-// sentence, /?prompt= and /?project= links); 프로젝트 is every project and its page; 파일 is the team folder's places; 나
-// is headed 나 with the team's row, 활동, the status and away; Back stays in each tab. Screenshots of each tab at 390,
+// sentence, /?prompt= and /?project= links); 프로젝트 is every project and its page; 파일 is the team folder's places; 활동
+// is every notice, with the count; 나 is headed 나 with ‹, the team's row, the status and away; Back stays in each tab;
+// a notice's link opens in 활동; stacks kept from the old 나 tab move to 활동; a one-time line under 활동 says where
+// Settings went. Screenshots of each tab at 390,
 // light and dark, go to SHOTS when it is set.
 import { expect, test, type Page } from '@playwright/test'
 import { CSRF_HEADER, PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
@@ -48,13 +50,13 @@ async function shot(page: Page, name: string) {
   await page.emulateMedia({ colorScheme: 'light' })
 }
 
-test('트리나 · 대화 · 프로젝트 · 파일 · 나; 트리나 is Home\'s box with ☰, the drawer holds the history and its rows', async ({ page }) => {
+test('트리나 · 대화 · 프로젝트 · 파일 · 활동; 트리나 is Home\'s box with ☰, the drawer holds the history and its rows', async ({ page }) => {
   await start(page)
   const launch = await project(page, 'Acme launch')
   for (const n of [1, 2]) await chat(page, `Launch plan ${n}`, launch)
   for (const n of [1, 2, 3]) await chat(page, `Weekly notes ${n}`)
   await page.goto('/')
-  await expect(tabs(page).getByTestId('bottom-tab-label')).toHaveText([ai, t['tabs.chats'], t['projects.title'], t['sidebar.files'], t['tabs.me']])
+  await expect(tabs(page).getByTestId('bottom-tab-label')).toHaveText([ai, t['tabs.chats'], t['projects.title'], t['sidebar.files'], t['inbox.title']])
   await expect(tabs(page).getByTestId('tab-ai')).toHaveAttribute('aria-current', 'page')
   await expect(page.getByTestId('composer-input')).toBeVisible()
   await expect(page.getByTestId('topbar-title')).toHaveText(ai)
@@ -190,15 +192,17 @@ test('프로젝트 is every project and its page; Back stays in each tab', async
   await expect(tabs(page).getByTestId('tab-projects')).toHaveAttribute('aria-current', 'page')
 })
 
-test('나: headed 나, the team with 팀원 초대 and 관리자 (owner), 활동, status and away; a member sees no invite or Admin', async ({ page }) => {
+test('나 from my photo: headed 나 with ‹ back, the team with 팀원 초대 and 관리자 (owner), status and away, no 활동 row; a member sees no invite or Admin', async ({ page }) => {
   await start(page)
   await page.goto('/')
-  await tabs(page).getByTestId('tab-me').click()
+  await page.getByTestId('me-open').click()
+  await expect(page).toHaveURL(/\/settings$/)
   await expect(page.getByTestId('settings-title')).toHaveText(t['tabs.me'])
+  await expect(page.getByTestId('settings-leave')).toContainText(ai)
   await expect(page.getByTestId('settings-team')).toBeVisible()
   await expect(page.getByTestId('settings-invite')).toBeVisible()
   await expect(page.getByTestId('settings-admin')).toBeVisible()
-  await expect(page.getByTestId('settings-inbox')).toBeVisible()
+  await expect(page.getByTestId('settings-inbox')).toHaveCount(0)
   await expect(page.getByTestId('settings-status')).toHaveText(new RegExp(t['status.set']))
   await expect(page.getByTestId('settings-away')).toHaveText(t['presence.setAway'])
   await shot(page, 'me-tab')
@@ -219,4 +223,86 @@ test('a member\'s 나 has no 팀원 초대 or 관리자; 대화 is unchanged', a
   await tabs(page).getByTestId('tab-chats').click()
   await expect(page).toHaveURL(/\/rooms$/)
   await shot(page, 'chats-tab')
+})
+
+test('my photo: the same place at the right end of every tab\'s top, none on a page under it; it opens 나 on that tab, ‹ goes back', async ({ page }) => {
+  await start(page)
+  await project(page, 'Acme launch')
+  await page.goto('/')
+  const right: number[] = []
+  for (const [id, path] of [['tab-ai', /\/$/], ['tab-chats', /\/rooms$/], ['tab-projects', /\/projects$/], ['tab-files', /\/files$/], ['tab-activity', /\/activity$/]] as const) {
+    await tabs(page).getByTestId(id).click()
+    await expect(page).toHaveURL(path)
+    const photo = page.getByTestId('me-open')
+    await expect(photo).toHaveCount(1)
+    const box = (await photo.boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(44)
+    right.push(Math.round(box.x + box.width))
+    await shot(page, `${id.slice(4)}-root`)
+  }
+  // one place on every tab (the bar's right edge, 4 px in)
+  expect(new Set(right).size).toBe(1)
+  expect(right[0]).toBeGreaterThan(380)
+  // 활동 stays marked under 나; ‹ names it and goes back
+  await page.getByTestId('me-open').click()
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(tabs(page).getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('settings-leave')).toContainText(t['inbox.title'])
+  await shot(page, 'me-from-activity')
+  await page.getByTestId('settings-leave').click()
+  await expect(page).toHaveURL(/\/activity$/)
+  // a page under a tab: no photo
+  await tabs(page).getByTestId('tab-projects').click()
+  await page.getByTestId('projects-panel-row').first().click()
+  await expect(page).toHaveURL(/\/projects\/.+/)
+  await expect(page.getByTestId('me-open')).toHaveCount(0)
+})
+
+test('활동 is a tab with the count; its one-time line says Settings are under the photo, then never again', async ({ page }) => {
+  await start(page)
+  await page.goto('/')
+  await tabs(page).getByTestId('tab-activity').click()
+  await expect(page).toHaveURL(/\/activity$/)
+  await expect(page.getByTestId('topbar-back')).toHaveCount(0)
+  await expect(page.getByTestId('topbar-title')).toHaveText(t['inbox.title'])
+  await expect(page.getByTestId('activity-me-hint')).toHaveText(t['feed.meHint'])
+  await shot(page, 'activity-tab')
+  await page.reload()
+  await expect(page.getByTestId('activity-tools')).toBeVisible()
+  await expect(page.getByTestId('activity-me-hint')).toHaveCount(0)
+})
+
+test('links from notifications: a notice opens in 활동 (Back stays there); a Settings page opens 나 on no tab, ‹ leads to 트리나', async ({ page }) => {
+  await start(page)
+  // a notice by its id (what a phone notification's tap opens): 활동, its list, marked
+  await page.goto('/activity/n-unknown')
+  await expect(page).toHaveURL(/\/activity\?n=n-unknown$/)
+  await expect(tabs(page).getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('topbar-back')).toHaveCount(0)
+  // a scheduled task's result opens Settings › 알림 (server push-events.ts): 나 with its list under it, no tab marked
+  await page.goto('/settings/notifications')
+  await expect(page.getByTestId('notifications')).toBeVisible()
+  await expect(tabs(page).locator('[aria-current="page"]')).toHaveCount(0)
+  await expect(page.getByTestId('settings-back')).toContainText(t['tabs.me'])
+  await page.getByTestId('settings-back').click()
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page.getByTestId('settings-leave')).toContainText(ai)
+  await page.getByTestId('settings-leave').click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(tabs(page).getByTestId('tab-ai')).toHaveAttribute('aria-current', 'page')
+})
+
+test('a stack kept from the old 나 tab (this browser tab, before the update) comes back under 활동', async ({ page }) => {
+  await start(page)
+  await page.goto('/')
+  const me = ((await (await page.request.get('/api/me')).json()) as { user: { id: string } }).user.id
+  // what the 나 tab had saved: its list, then 활동 and its Mentions tab
+  await page.evaluate((user) => sessionStorage.setItem('mycel.tabStacks.v3', JSON.stringify({ user, stacks: { me: [{ k: 'a', p: '/settings' }, { k: 'b', p: '/activity' }, { k: 'c', p: '/activity?tab=mentions' }] } })), me)
+  await tabs(page).getByTestId('tab-activity').click()
+  await expect(page).toHaveURL(/\/activity\?tab=mentions$/)
+  await expect(page.getByTestId('activity-tab-mentions')).toHaveAttribute('aria-selected', 'true')
+  await expect(tabs(page).getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page')
+  // nothing of 나 was put back: the tab's root is 활동 (one screen whatever its filter)
+  await page.goBack()
+  await expect(page).not.toHaveURL(/\/settings/)
 })

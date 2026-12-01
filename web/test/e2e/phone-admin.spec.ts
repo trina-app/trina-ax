@@ -182,8 +182,7 @@ test('Settings: a section pushes, so Back returns to the list (it left Settings 
 })
 
 test('Settings › Notifications from the Activity page\'s gear: ‹ Activity, and Back returns there (no list put between)', async ({ page }) => {
-  await openTab(page, 'me')
-  await page.getByTestId('settings-inbox').click()
+  await openTab(page, 'activity')
   await expect(page).toHaveURL(/\/activity$/)
   await page.getByTestId('activity-settings-phone').click()
   await expect(page).toHaveURL(/\/settings\/notifications$/)

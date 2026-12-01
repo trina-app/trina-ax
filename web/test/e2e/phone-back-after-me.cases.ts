@@ -1,4 +1,5 @@
-// Android Back after 나 (QA TC-404): 트리나 → 나 → 프로젝트 (or 대화) in 나's own tab bar → Back left the app. The page
+// Android Back after 나 (QA TC-404): 트리나 → 나 → 프로젝트 (or 대화) in 나's own tab bar → Back left the app. 나 opens
+// from my photo now (docs/decisions/20261201-phone-activity-tab.md), on top of 트리나's stack: Back from it returns there. The page
 // skipped telling the app where Back goes on 프로젝트's root (the same answer as 나's root: no Back, not home), and
 // Android's app forgets what it heard when the WebView reports some same-document moves as a load start
 // (mobile/App.tsx onLoadStart), so it fell back to the WebView's history and left. The page now tells the app again on
@@ -51,9 +52,12 @@ export function backAfterMeCases() {
 
   for (const [id, path] of [['projects', '/projects'], ['chats', '/rooms']] as const) {
     test(`트리나 → 나 → ${id} in 나's bar: its root tells the app again, so Back goes to 트리나`, async ({ page }) => {
-      await tab(page, 'me').click()
+      await page.getByTestId('me-open').click()
       await expect(page).toHaveURL(/\/settings$/)
-      expect(await lastNav(page, '/settings')).toMatchObject({ canGoBack: false, home: false })
+      // 나 is on 트리나's stack: Back returns to 트리나
+      const me = await lastNav(page, '/settings')
+      expect(me).toMatchObject({ canGoBack: true, home: true })
+      expect(androidBack(me)).toBe('back')
       await tab(page, id).click()
       await expect(page).toHaveURL(new RegExp(`${path}$`))
       // the same answer as 나's root, but sent again for this screen
@@ -70,7 +74,7 @@ export function backAfterMeCases() {
   }
 
   test('나 › 보안 → Back → 나 → 프로젝트: still tells the app, Back goes to 트리나', async ({ page }) => {
-    await tab(page, 'me').click()
+    await page.getByTestId('me-open').click()
     await expect(page).toHaveURL(/\/settings$/)
     await page.getByTestId('settings-dialog').getByText(/^(Security & devices|보안·기기)$/).first().click()
     await expect(page).toHaveURL(/\/settings\/security/)

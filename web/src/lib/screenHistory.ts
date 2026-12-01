@@ -55,7 +55,8 @@ export function knownTab(sc: Partial<Pick<Scr, 'tab' | 'root' | 'trail'>>): Tab 
   const tab = sc.tab ?? null
   const first = sc.root ?? sc.trail?.[0]
   // 프로젝트 is a tab again (docs/DECISIONS.md "Projects: a place of their own"): an entry of the older 프로젝트 tab
-  // (before 2026-11-08; its first screen the team folder) is not one of its stacks
+  // (before 2026-11-08; its first screen the team folder) is not one of its stacks. An entry of the 나 tab (gone since
+  // docs/decisions/20261201-phone-activity-tab.md) takes its first screen's: 활동 when it started there, else none
   const older = tab === 'projects' && !!first && screenOf(first.p).tab !== 'projects'
   if (tab === null || (isTabNow(tab) && !older)) return tab
   return first ? screenOf(first.p).tab : null
@@ -110,11 +111,27 @@ export function planFor(trail: readonly Item[], target: Item, kind: 'push' | 're
 
 type Saved = { user: string; stacks: Partial<Record<Tab, Item[]>> }
 
+/** The stacks saved before 나 stopped being a tab (docs/decisions/20261201-phone-activity-tab.md): what the 나 stack
+ * had from 활동 on is 활동's now (unless 활동 has a stack of its own already), the Settings pages before it are no tab's
+ * and are dropped. Pure: unit tested. */
+export function migrateStacks(stacks: Record<string, Item[] | undefined>): Partial<Record<Tab, Item[]>> {
+  const out: Record<string, Item[] | undefined> = { ...stacks }
+  const me = out.me
+  delete out.me
+  if (Array.isArray(me) && !out.activity?.length) {
+    const at = me.findIndex((x) => typeof x?.p === 'string' && screenOf(x.p).tab === 'activity')
+    if (at >= 0) out.activity = me.slice(at)
+  }
+  for (const k of Object.keys(out)) if (!isTabNow(k)) delete out[k]
+  return out as Partial<Record<Tab, Item[]>>
+}
+
 function loadSaved(user: string): Saved {
   try {
     const v = JSON.parse(sessionStorage.getItem(TAB_STACKS_KEY) ?? 'null') as Saved | null
     // (an old 멘션·스레드 page kept in 대화's stack is no longer 대화's: docs/decisions/20261126-one-activity.md)
     if (v && v.user === user && v.stacks && typeof v.stacks === 'object') {
+      v.stacks = migrateStacks(v.stacks as Record<string, Item[] | undefined>)
       const chats = v.stacks.chats
       if (Array.isArray(chats) && chats.some((x) => oldChatsActivity(x.p))) {
         const kept = chats.filter((x) => !oldChatsActivity(x.p))
