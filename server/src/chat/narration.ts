@@ -469,10 +469,10 @@ export const ownWords = (m: string): string => m.split('\n').filter((l) => !/^\s
 
 /** The text without web addresses, e-mail addresses and paths: names in Latin letters whatever language the sentence
  * around them is in, so they never decide the script (messageScript, narrationScript, languageSwitchNote). */
-export const withoutAddresses = (m: string): string => m
-  .replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ')
-  .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, ' ')
-  .replace(/[\w.-]+(?:\/[\w.-]*)+/g, ' ')
+export const withoutAddresses = (m: string): string => m.replace(/\S+/g, (w) => (ADDRESS.test(w) ? ' ' : w))
+/** one whitespace-free word that is an address: a link, an e-mail address or a path (a word, so a long message of one
+ * run of letters is checked in one pass, never backtracked over) */
+const ADDRESS = /^\W*(?:(?:https?:\/\/|www\.)|[^\s@]+@[^\s@]+\.[^\s@]+$|[^/]*\/)/i
 
 /** A message that quotes something ("> " lines) and has words of the person's own in a clear script: the answer follows
  * those words, never the quote (said next to the message, in its own block, like languageSwitchNote). */

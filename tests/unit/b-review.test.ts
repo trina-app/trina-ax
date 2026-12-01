@@ -347,7 +347,9 @@ describe('app review fixes', () => {
     expect(message).toStartWith('<turn_context>')
     expect(message).toContain('Prefers bullet points')
     expect(message).toContain(answerLanguageLine('en'))
-    expect(message).toContain(WRITE_ACCESS_RULE) // B-W4-2: a resumed session also gets the write-access rule
+    // B-W4-2: the write-access rule is in the session's first instructions, so the context does not repeat it
+    // (docs/decisions/20261201-parity-batch1.md); a session whose first instructions are unknown gets it again
+    expect(message).not.toContain(WRITE_ACCESS_RULE)
     expect(message).toContain('@fake') // the person's own message follows the block
   })
 
