@@ -406,6 +406,9 @@ export const UpdateMeBody = z.object({
   /** a language, or null = follow the team default */
   locale: Locale.nullable().optional(),
   email: z.email().nullable().optional(),
+  /** the re-check for an e-mail change (the e-mail is a sign-in name): the current password, or for an account without
+   * one a Google check's id (auth/reauth.ts). Needed only when `email` differs from the one stored; ignored otherwise */
+  ...ReauthFields,
   /** engine / model null = back to the team default ("내 기본 엔진/모델"); ignored for people who may not pick */
   /** `away` is not set here (PUT /api/me/away tells the team at once); one sent is dropped */
   prefs: UserPrefs.omit({ away: true }).extend({ textSize: TextSize.optional(), engine: EngineId.nullable().optional(), model: z.string().max(100).nullable().optional(), effort: Effort.nullable().optional(), listFolds: ListFolds.nullable().optional(), historyView: HistoryView.nullable().optional(), mentionAllAsk: z.literal('off').nullable().optional(), goalCard: z.literal('hidden').nullable().optional(), preparedCard: z.literal('hidden').nullable().optional(), autoMemory: z.literal('off').nullable().optional() }).optional(),

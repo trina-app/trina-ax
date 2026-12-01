@@ -1733,6 +1733,8 @@ export const id: Record<MessageKey, string> = {
   'settings.apps': 'Aplikasi',
   'settings.email': 'Email',
   'settings.emailHint': 'Opsional. Tidak ada email yang dikirim.',
+  'settings.emailReauthTitle': 'Pastikan ini Anda',
+  'settings.emailReauthBody': 'Email Anda juga dipakai untuk masuk, jadi sebelum diubah kami memastikan ini memang Anda.',
   'profile.photo': 'Foto',
   'profile.photoChoose': 'Pilih foto',
   'profile.photoChange': 'Ganti foto',

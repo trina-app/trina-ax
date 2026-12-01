@@ -1704,6 +1704,8 @@ export const zh: Record<MessageKey, string> = {
   "settings.apps": "应用",
   "settings.email": "邮箱",
   "settings.emailHint": "可选。不会发送任何邮件。",
+  'settings.emailReauthTitle': '确认是你本人',
+  'settings.emailReauthBody': '邮箱也可用于登录，所以更改前要先确认是你本人。',
   "profile.photo": "照片",
   "profile.photoChoose": "选择照片",
   "profile.photoChange": "更换照片",
