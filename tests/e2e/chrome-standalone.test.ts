@@ -1,0 +1,241 @@
+// End to end: <app> in Chrome without a team (docs/decisions/20261201-chrome-standalone-local-mcp.md), on this Mac.
+// A throwaway HOME and a throwaway Chromium user data folder with four profiles (Local State); the setup script
+// (install.sh, the compiled program from chrome-extension/local/dist) installed into that HOME with fake `claude` and
+// `codex` commands that only record their arguments, and a Claude desktop settings file with another server in it.
+// Then: the popup's Check turns standalone on in "Work" (named from Local State); the MCP tool
+// connect_all_browser_profiles links "Home" with no click, opens the store page in "Side" (the unpacked extension comes
+// with it, as after Add to Chrome) and links it right after, and leaves "Spare" alone; then the real `claude -p` (this
+// Mac's own sign-in; the MCP given with --mcp-config --strict-mcp-config, so no real setting changes) opens a page of this
+// computer, the extension asks in its own window (answered here: Always allow), and the answer has the page's secret
+// word. Codex the same way when it is installed. Never the real Chrome profiles, HOME or AI app settings.
+// Run: bun chrome-extension/build.ts && bun chrome-extension/local/build.ts && bun test ./tests/e2e/chrome-standalone.test.ts
+// (macOS; Playwright's Chromium: `bunx playwright install chromium` in tests/).
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { chromium, type Browser, type Page } from '@playwright/test'
+import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
+
+setDefaultTimeout(300_000)
+const ROOT = path.join(import.meta.dir, '..', '..')
+const EXT = path.join(ROOT, 'chrome-extension', 'dist')
+const LOCAL = path.join(ROOT, 'chrome-extension', 'local', 'dist')
+const DEV = CHROME_EXTENSION_IDS.dev
+const CLAUDE = [path.join(os.homedir(), '.local', 'bin', 'claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude'].find((f) => fs.existsSync(f))
+const CODEX = ['/opt/homebrew/bin/codex', '/usr/local/bin/codex', path.join(os.homedir(), '.local', 'bin', 'codex')].find((f) => fs.existsSync(f))
+
+let home: string
+let ud: string
+let work: string
+let browser: ChildProcess | undefined
+let cdp: Browser
+let env: Record<string, string>
+let bin: string
+let server: ReturnType<typeof Bun.serve>
+const SECRET = `PERIWINKLE-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+
+const until = async <T>(f: () => T | Promise<T>, what: string, ms = 30_000): Promise<NonNullable<T>> => {
+  const end = Date.now() + ms
+  for (;;) {
+    const v = await f()
+    if (v) return v as NonNullable<T>
+    if (Date.now() > end) throw new Error(`timed out: ${what}`)
+    await Bun.sleep(250)
+  }
+}
+const pages = () => cdp.contexts().flatMap((c) => c.pages())
+const devtools = () => `http://127.0.0.1:${fs.readFileSync(path.join(ud, 'DevToolsActivePort'), 'utf8').split('\n')[0]}`
+/** every page of every profile (Playwright's CDP connection shows only the first profile's) */
+const targets = async () => (await (await fetch(`${devtools()}/json/list`)).json()) as { url: string; type: string; webSocketDebuggerUrl: string }[]
+/** click in a page of any profile by its devtools socket */
+async function clickIn(wsUrl: string, selector: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(wsUrl)
+    const t = setTimeout(() => { ws.close(); resolve(false) }, 3000)
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: `(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true })()`, returnByValue: true } }))
+    ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.id === 1) { clearTimeout(t); ws.close(); resolve(m.result?.result?.value === true) } }
+    ws.onerror = () => { clearTimeout(t); resolve(false) }
+  })
+}
+const program = () => path.join(home, '.trina-chrome', 'bin', 'trina-chrome')
+
+/** one MCP session of the program, as an AI app runs it */
+function mcpSession() {
+  const p = spawn(program(), ['mcp'], { env, stdio: ['pipe', 'pipe', 'inherit'] })
+  let buf = ''
+  const waiting = new Map<number, (m: any) => void>()
+  p.stdout!.on('data', (c) => {
+    buf += c.toString()
+    for (;;) {
+      const i = buf.indexOf('\n')
+      if (i < 0) break
+      const m = JSON.parse(buf.slice(0, i))
+      buf = buf.slice(i + 1)
+      waiting.get(m.id)?.(m)
+    }
+  })
+  let n = 0
+  const rpc = (method: string, params: unknown = {}) => new Promise<any>((resolve) => {
+    const id = ++n
+    waiting.set(id, resolve)
+    p.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+  })
+  return { rpc, close: () => { p.stdin!.end(); setTimeout(() => p.kill(), 1000) } }
+}
+
+beforeAll(async () => {
+  if (process.platform !== 'darwin') throw new Error('macOS only for now')
+  for (const f of [path.join(EXT, 'manifest.json'), path.join(LOCAL, 'install.sh')]) if (!fs.existsSync(f)) throw new Error(`build first: ${f}`)
+  if (!JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8')).key) throw new Error('the extension build has no dev key')
+  // short paths: a Unix socket path must stay under 104 bytes
+  home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tcs-')))
+  ud = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tcs-ud-')))
+  work = fs.mkdtempSync(path.join(os.tmpdir(), 'tcs-cwd-'))
+  fs.writeFileSync(path.join(ud, 'Local State'), JSON.stringify({ profile: { info_cache: {
+    Default: { name: 'Work' }, 'Profile 2': { name: 'Home' }, 'Profile 3': { name: 'Side' }, 'Profile 4': { name: 'Spare' },
+  } } }))
+  // fake AI app commands: they only record how they were called
+  const fake = path.join(home, 'fakebin')
+  fs.mkdirSync(fake)
+  for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(fake, name), `#!/bin/sh\necho "${name} $*" >> "${home}/calls.log"\n`, { mode: 0o755 })
+  const desktopDir = path.join(home, 'Library', 'Application Support', 'Claude')
+  fs.mkdirSync(desktopDir, { recursive: true })
+  fs.writeFileSync(path.join(desktopDir, 'claude_desktop_config.json'), JSON.stringify({ mcpServers: { other: { command: '/bin/echo', env: { KEY: 'x' } } } }))
+  bin = chromium.executablePath()
+  env = { HOME: home, PATH: `${fake}:/usr/bin:/bin:/usr/sbin:/sbin`, MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHROME_BINARIES: `chrome=${bin}`, TRINA_CHROME_FROM: LOCAL }
+  const r = spawnSync('/bin/sh', [path.join(LOCAL, 'install.sh'), '--dev', '--profiles=none'], { env, encoding: 'utf8', timeout: 120_000 })
+  console.log(r.stdout, r.stderr)
+  expect(r.status).toBe(0)
+  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(`<!doctype html><title>Local test page</title><h1>Hello</h1><p>The secret word is ${SECRET}.</p>`, { headers: { 'content-type': 'text/html' } }) })
+  browser = spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Default', `--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--window-position=-3000,-3000', '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: { ...process.env, ...env } })
+  await until(() => fs.existsSync(path.join(ud, 'DevToolsActivePort')), 'browser up')
+  // "Home" opened once the way a person would: it has the extension (zero-click path); "Side" never opened (store path)
+  await new Promise((res) => spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Profile 2', 'about:blank'], { stdio: 'ignore', env: { ...process.env, ...env } }).on('exit', res))
+  const prefs = (dir: string) => { try { return fs.readFileSync(path.join(ud, dir, 'Preferences'), 'utf8').includes(DEV) || fs.readFileSync(path.join(ud, dir, 'Secure Preferences'), 'utf8').includes(DEV) } catch { return false } }
+  await until(() => prefs('Default') && prefs('Profile 2'), 'the extension in Work and Home', 60_000)
+  for (let i = 0; ; i++) {
+    try { cdp = await chromium.connectOverCDP(devtools(), { timeout: 60_000 }); break } catch (e) { if (i >= 2) throw e }
+  }
+})
+
+afterAll(async () => {
+  await cdp?.close().catch(() => {})
+  browser?.kill()
+  server?.stop(true)
+  await Bun.sleep(500)
+  for (const d of [home, ud, work]) if (d && path.isAbsolute(d) && d.startsWith(fs.realpathSync(os.tmpdir()))) fs.rmSync(d, { recursive: true, force: true })
+})
+
+test('the setup registers the helper for our ids and adds the MCP to Claude Code, Codex and Claude desktop', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_local.json'), 'utf8'))
+  expect(m.path).toBe(program())
+  expect(m.allowed_origins).toContain(`chrome-extension://${DEV}/`)
+  expect(m.allowed_origins.every((o: string) => /^chrome-extension:\/\/[a-p]{32}\/$/.test(o))).toBe(true)
+  const calls = fs.readFileSync(path.join(home, 'calls.log'), 'utf8')
+  expect(calls).toContain(`claude mcp add --scope user trina-chrome -- ${program()} mcp`)
+  expect(calls).toContain(`codex mcp add trina-chrome -- ${program()} mcp`)
+  const cfgFile = path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+  const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'))
+  expect(cfg.mcpServers.other).toEqual({ command: '/bin/echo', env: { KEY: 'x' } })
+  expect(cfg.mcpServers['trina-chrome']).toEqual({ command: program(), args: ['mcp'] })
+  expect(fs.statSync(`${cfgFile}.bak`).mode & 0o777).toBe(0o600)
+  expect(fs.statSync(path.join(home, '.trina-chrome')).mode & 0o777).toBe(0o700)
+})
+
+let popup: Page
+let popupProfile = 'Work'
+test('Done — check in the popup turns standalone on, named from Local State', async () => {
+  popup = await cdp.contexts()[0]!.newPage()
+  await popup.goto(`chrome-extension://${DEV}/popup.html`)
+  await popup.getByText('Use with Claude Code or Codex').first().waitFor()
+  expect(await popup.locator('code.cmd').textContent()).toMatch(/^curl -fsSL https:\/\/trina\.app\/chrome\/\d+\.\d+\.\d+\/install\.sh \| sh$/)
+  await popup.click('[data-testid=local-check]')
+  await popup.getByText('Ready for Claude Code · Codex').waitFor({ timeout: 15_000 })
+  // the popup opened in whichever profile Chrome had in front: it names that one, from Local State
+  await popup.getByText(/This profile: (Work|Home)/).waitFor()
+  popupProfile = /This profile: (Work|Home)/.exec(await popup.locator('main').innerText())![1]!
+  const sock = fs.readdirSync(path.join(home, '.trina-chrome', 'run')).filter((f) => f.endsWith('.sock'))
+  expect(sock.length).toBe(1)
+  expect(fs.statSync(path.join(home, '.trina-chrome', 'run', sock[0]!)).mode & 0o777).toBe(0o600)
+})
+
+test('connect_all_browser_profiles: Home with no click, Side after its store page, Spare skipped', async () => {
+  const s = mcpSession()
+  await s.rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'e2e' } })
+  const r = await s.rpc('tools/call', { name: 'connect_all_browser_profiles', arguments: { skip: ['Spare'] } })
+  const t = r.result.content[0].text as string
+  console.log(t)
+  expect(t).toMatch(/Work · chrome: connected/)
+  expect(t).toMatch(/Home · chrome: connected/)
+  expect(t).toMatch(/Spare · chrome: skipped/)
+  // Side: its store page opened in that profile (the unpacked extension comes with it, as after Add to Chrome), then it
+  // links by itself
+  await until(async () => /"Side" · chrome · id chrome\/Profile 3 · connected/.test((await s.rpc('tools/call', { name: 'list_browser_profiles', arguments: {} })).result.content[0].text), 'Side connected', 90_000)
+  const list = (await s.rpc('tools/call', { name: 'list_browser_profiles', arguments: {} })).result.content[0].text as string
+  expect(list).toMatch(/"Spare" · chrome · id chrome\/Profile 4 · not connected/)
+  expect((await targets()).some((p) => p.url.includes('chromewebstore.google.com'))).toBe(true)
+  s.close()
+})
+
+const asked: string[] = []
+/** answer the extension's site question in its window (Always allow) whenever one opens */
+function answerAsks(stop: { done: boolean }, decision = 'always') {
+  void (async () => {
+    while (!stop.done) {
+      for (const p of await targets().catch(() => [])) {
+        if (!p.url.includes('/ask.html')) continue
+        if (await clickIn(p.webSocketDebuggerUrl, `[data-decision=${decision}]`)) asked.push(p.url)
+      }
+      await Bun.sleep(300)
+    }
+  })()
+}
+
+function mcpConfig(): string {
+  const f = path.join(work, 'mcp.json')
+  fs.writeFileSync(f, JSON.stringify({ mcpServers: { 'trina-chrome': { command: program(), args: ['mcp'], env } } }))
+  return f
+}
+
+test.skipIf(!CLAUDE)('claude -p opens a page of this computer in a profile and reads it after the site question', async () => {
+  asked.length = 0
+  const url = `http://localhost:${server.port}/`
+  const stop = { done: false }
+  answerAsks(stop)
+  const p = spawn(CLAUDE!, ['-p', `Use only the trina-chrome tools. In my browser profile named ${popupProfile}, open ${url} and tell me the secret word written on that page. Reply with just the word.`,
+    '--mcp-config', mcpConfig(), '--strict-mcp-config', '--dangerously-skip-permissions', '--model', 'sonnet', '--verbose', '--output-format', 'stream-json'], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  p.stdout!.on('data', (c) => (out += c))
+  p.stderr!.on('data', (c) => (out += c))
+  const code = await new Promise((res) => p.on('exit', res))
+  stop.done = true
+  // the tool calls it made and its answer
+  for (const l of out.split('\n')) { try { const m = JSON.parse(l); for (const c of m.message?.content ?? []) if (c.type === 'tool_use') console.log('tool', c.name, JSON.stringify(c.input).slice(0, 200)); else if (c.type === 'tool_result') console.log('  →', JSON.stringify(c.content).slice(0, 300)); if (m.type === 'result') console.log('result', m.result) } catch { if (l.trim()) console.log(l.slice(0, 300)) } }
+  console.log('asks answered:', asked.length)
+  expect(code).toBe(0)
+  expect(out).toContain(SECRET)
+  expect(asked.length).toBeGreaterThan(0)
+  // Always allow is kept in that profile only, per port: its popup lists it
+  await popup.reload()
+  await popup.getByText(`localhost:${server.port}`).waitFor({ timeout: 10_000 })
+}, 600_000)
+
+test.skipIf(!CODEX)('codex exec reads the same page through the same tools', async () => {
+  const url = `http://localhost:${server.port}/`
+  const stop = { done: false }
+  answerAsks(stop)
+  const cfg = (k: string, v: unknown) => ['-c', `mcp_servers.trina_chrome.${k}=${JSON.stringify(v)}`]
+  const envToml = `{ ${Object.entries(env).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', ')} }`
+  const p = spawn(CODEX!, ['exec', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', ...cfg('command', program()), ...cfg('args', ['mcp']), '-c', `mcp_servers.trina_chrome.env=${envToml}`, ...cfg('default_tools_approval_mode', 'approve'),
+    `Use only the trina_chrome tools. In my browser profile named ${popupProfile === 'Work' ? 'Home' : 'Work'}, open ${url} and tell me the secret word written on that page. Reply with just the word.`], { cwd: work, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  p.stdout!.on('data', (c) => (out += c))
+  p.stderr!.on('data', (c) => (out += c))
+  const code = await new Promise((res) => p.on('exit', res))
+  stop.done = true
+  console.log(out.slice(-3000))
+  expect(code).toBe(0)
+  expect(out).toContain(SECRET)
+})
