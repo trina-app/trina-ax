@@ -4,7 +4,8 @@
 import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { claudeSections, CLAUDE_GUIDES, codexTagVersion, compareVersions, moveGuidePins, newerThan, redact, setPin, summarize } from '../../scripts/ci/engine-follow'
+import { alreadyOpen, checkCatalogFile, checkGateArtifact, claudeSections, CLAUDE_GUIDES, codexTagVersion, compareVersions, moveGuidePins, newerThan, readGateResult, redact, setPin, summarize } from '../../scripts/ci/engine-follow'
+import os from 'node:os'
 import { grantOf, loadWorkflows } from '../../scripts/ci/workflow-permissions'
 
 const ROOT = path.join(import.meta.dir, '..', '..')
@@ -80,27 +81,105 @@ describe('moving the pin', () => {
   })
 })
 
+describe('the duplicate check fails closed', () => {
+  test('a failed or unreadable lookup counts as open (skip the version); only two clean zeros mean nothing is open', () => {
+    const calls: string[][] = []
+    const gh = (answers: { exitCode: number; stdout: string }[]) => (a: string[]) => { calls.push(a); return answers.shift() ?? { exitCode: 1, stdout: '' } }
+    expect(alreadyOpen('claude', '2.1.340', gh([{ exitCode: 0, stdout: '0\n' }, { exitCode: 0, stdout: '0\n' }]))).toBe(false)
+    expect(alreadyOpen('claude', '2.1.340', gh([{ exitCode: 0, stdout: '1\n' }]))).toBe(true)
+    expect(alreadyOpen('claude', '2.1.340', gh([{ exitCode: 1, stdout: '' }]))).toBe(true) // gh failed: treated as open
+    expect(alreadyOpen('codex', '0.180.0', gh([{ exitCode: 0, stdout: '0' }, { exitCode: 4, stdout: '' }]))).toBe(true)
+    expect(alreadyOpen('codex', '0.180.0', gh([{ exitCode: 0, stdout: '' }]))).toBe(true) // no answer
+    expect(alreadyOpen('codex', '0.180.0', gh([{ exitCode: 0, stdout: 'rate limited' }]))).toBe(true)
+    expect(calls[0]).toContain('"Claude Code 2.1.340" in:title')
+  })
+})
+
+describe('the gate\'s artifact is data, never code', () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ef-gate-'))
+  const locked = (v: string, extra: Record<string, unknown> = {}) => ({ client_version: v, models: [{ slug: 'gpt-x', shell_type: 'disabled', tool_mode: 'direct', apply_patch_tool_type: null, ...extra }] })
+  test('only result.txt, catalog.json and logs/gate-*.log, as regular files', () => {
+    const d = tmp()
+    fs.writeFileSync(path.join(d, 'result.txt'), 'engine=codex\nversion=0.180.0\nok=true\nsteps=units:success\n')
+    fs.mkdirSync(path.join(d, 'logs')); fs.writeFileSync(path.join(d, 'logs', 'gate-units.log'), 'PASS')
+    fs.writeFileSync(path.join(d, 'catalog.json'), JSON.stringify(locked('0.180.0')))
+    expect(checkGateArtifact(d)).toEqual(['catalog.json', 'logs/gate-units.log', 'result.txt'])
+    for (const [name, make] of [
+      ['a planted script', () => { fs.mkdirSync(path.join(d, 'scripts/ci'), { recursive: true }); fs.writeFileSync(path.join(d, 'scripts/ci/engine-follow.ts'), 'evil') }],
+      ['a symlink', () => fs.symlinkSync('/etc/passwd', path.join(d, 'logs', 'gate-x.log'))],
+      ['an archive', () => fs.writeFileSync(path.join(d, 'changed.tgz'), 'x')],
+      ['another file', () => fs.writeFileSync(path.join(d, 'logs', 'notes.txt'), 'x')],
+    ] as const) {
+      make()
+      expect(() => checkGateArtifact(d), name).toThrow()
+      for (const p of ['scripts', 'logs/gate-x.log', 'changed.tgz', 'logs/notes.txt']) fs.rmSync(path.join(d, p), { recursive: true, force: true })
+    }
+    expect(checkGateArtifact(d)).toHaveLength(3)
+  })
+  test('result.txt must name what the check job asked for; anything odd is refused', () => {
+    const want = { engine: 'codex' as const, version: '0.180.0' }
+    expect(readGateResult('engine=codex\nversion=0.180.0\nok=true\nsteps=codex-managed:success units:success\n', want)).toEqual({ ok: true, steps: 'codex-managed:success units:success' })
+    for (const bad of ['engine=claude\nversion=0.180.0\nok=true\n', 'engine=codex\nversion=0.181.0\nok=true\n', 'engine=codex\nversion=0.180.0\nok=yes\n',
+      'engine=codex\nversion=0.180.0\nok=true\nsteps=$(curl evil)\n']) expect(() => readGateResult(bad, want), bad).toThrow()
+  })
+  test('the Codex catalog: that version\'s, every model locked, a regular file', () => {
+    const d = tmp(), f = path.join(d, 'catalog.json')
+    fs.writeFileSync(f, JSON.stringify(locked('0.180.0')))
+    expect(checkCatalogFile(f, '0.180.0').models[0].slug).toBe('gpt-x')
+    expect(() => checkCatalogFile(f, '0.181.0')).toThrow()
+    fs.writeFileSync(f, JSON.stringify(locked('0.180.0', { shell_type: 'unified_exec' })))
+    expect(() => checkCatalogFile(f, '0.180.0')).toThrow()
+    fs.writeFileSync(f, 'not json')
+    expect(() => checkCatalogFile(f, '0.180.0')).toThrow()
+    fs.rmSync(f); fs.symlinkSync(path.join(d, 'elsewhere.json'), f)
+    expect(() => checkCatalogFile(f, '0.180.0')).toThrow()
+  })
+})
+
 describe('the workflow', () => {
   const wf = loadWorkflows(ROOT)['engine-follow.yml']!
   const text = fs.readFileSync(path.join(ROOT, '.github/workflows/engine-follow.yml'), 'utf8')
+  const report = fs.readFileSync(path.join(ROOT, 'scripts/ci/engine-follow-report.sh'), 'utf8')
+  const code = (t: string) => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  const jobs = wf.jobs as Record<string, any>
   test('read-only by default; write access only in the report job; no secrets but the job token', () => {
     expect(grantOf(wf.permissions)).toEqual({ contents: 1 })
-    for (const [id, job] of Object.entries(wf.jobs ?? {})) {
+    for (const [id, job] of Object.entries(jobs)) {
       const g = grantOf(job.permissions) ?? {}
       if (id === 'report') expect(g).toEqual({ contents: 2, 'pull-requests': 2, issues: 2 })
       else expect(Object.values(g).every((n) => n <= 1), id).toBe(true)
     }
     expect([...text.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1])).toEqual([])
-    const code = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
-    expect(code).not.toMatch(/dev-build\.yml|gh pr merge|--admin|bun run queue|enqueue/)
+    expect(code(text)).not.toMatch(/dev-build\.yml|gh pr merge|--admin|bun run queue|enqueue/)
+  })
+  test('the report job: no stored credentials, the token in its last step only', () => {
+    const steps = jobs.report.steps as any[]
+    expect(steps.find((s) => String(s.uses ?? '').startsWith('actions/checkout@')).with['persist-credentials']).toBe(false)
+    const withToken = steps.filter((s) => JSON.stringify(s.env ?? {}).includes('github.token'))
+    expect(withToken).toHaveLength(1)
+    expect(withToken[0]).toBe(steps[steps.length - 1])
+    expect(withToken[0].run).toBe('bash scripts/ci/engine-follow-report.sh publish')
+    expect(JSON.stringify(jobs.report.env ?? {})).not.toContain('token')
+    for (const id of ['check', 'gate', 'bump']) {
+      const co = (jobs[id].steps as any[]).find((s) => String(s.uses ?? '').startsWith('actions/checkout@'))
+      expect(co.with['persist-credentials'], id).toBe(false)
+    }
+  })
+  test('nothing a gate uploaded is unpacked or run', () => {
+    for (const t of [code(text), code(report)]) {
+      expect(t).not.toMatch(/\btar\b|\bunzip\b|changed\.tgz/)
+      expect(t).not.toMatch(/(bash|sh|bun|source|\.)\s+"?\$(dir|GATES|BUMPS|bump)\b/)
+    }
+    expect(code(report)).toMatch(/check-gate "\$dir"/)
+    expect(code(report)).toContain('--catalog-file "$dir/catalog.json"')
+    expect(jobs.bump.permissions).toEqual({ contents: 'read' })
   })
   test('every action is pinned by its commit', () => {
     for (const m of text.matchAll(/uses:\s*(\S+)/g)) expect(m[1], m[1]).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/)
   })
   test('the PR is a draft; a manual run writes nothing unless asked', () => {
-    const report = fs.readFileSync(path.join(ROOT, 'scripts/ci/engine-follow-report.sh'), 'utf8')
     expect(report).toContain('gh pr create --draft')
-    expect(report).not.toMatch(/gh pr merge|--admin|gh pr ready/)
+    expect(code(report)).not.toMatch(/gh pr merge|--admin|gh pr ready/)
     expect(text).toMatch(/dry_run:[\s\S]*?default: true/)
     expect(text).toContain("DRY_RUN: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)) && '0' || '1' }}")
   })

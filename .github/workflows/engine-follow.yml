@@ -5,6 +5,9 @@
 #   Codex CLI:   tests/engine/managed-real.ts (the real binary, a fake Responses service) and the engine unit tests.
 # Green: a DRAFT bump PR into dev (versions.json, engines.lock.json, the guides' install line or the Codex catalog),
 # labelled needs-human-login-check. Red: one issue per engine version with the failing output, secrets blanked.
+# The gate jobs run the new engine, so nothing they upload is ever run: the bump job makes every bump file with this
+# repository's code (read-only token), the report job reads the gates' text and copies the bump's exact files, and only
+# its last step has the token.
 #
 # What it never does: hold a Claude or ChatGPT login (Trina owns none; the real lockdown-claude.ts / lockdown-codex.ts
 # runs, the one real setup-token sign-in and a Codex catalog from an account's models_cache.json are a person's, listed
@@ -194,9 +197,8 @@ jobs:
             echo "steps=subagents:${SUB:-skipped} subagents-oauth:${SUBOAUTH:-skipped} sign-in:${LOGIN:-skipped} codex-managed:${MANAGED:-skipped} units:${UNITS:-skipped}"
           } > "$RUNNER_TEMP/out/result.txt"
           for f in "$RUNNER_TEMP"/gate-*.log; do [[ -f "$f" ]] && bun scripts/ci/engine-follow.ts redact "$f" > "$RUNNER_TEMP/out/logs/$(basename "$f")"; done
-          # the changed files the report job commits (versions.json, the guides, a Codex catalog)
-          git ls-files -m -o --exclude-standard -- versions.json docs scripts/office/README.txt scripts/linux/engines scripts/linux/engines.lock.json > "$RUNNER_TEMP/out/changed.txt"
-          tar -czf "$RUNNER_TEMP/out/changed.tgz" -T "$RUNNER_TEMP/out/changed.txt"
+          # the only file besides text: the Codex catalog, which the bump job checks as data and writes again itself
+          if [[ "$ENGINE" == codex && -f "scripts/linux/engines/codex-$VERSION.model_catalog.json" ]]; then cp "scripts/linux/engines/codex-$VERSION.model_catalog.json" "$RUNNER_TEMP/out/catalog.json"; fi
           cat "$RUNNER_TEMP/out/result.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: env.VERSION != ''
@@ -205,9 +207,45 @@ jobs:
           path: ${{ runner.temp }}/out
           retention-days: 14
 
+  # Nothing a gate uploaded is run: it ran the new engine. This job makes the bump with this repository's code
+  # (prepare + lock-engines.ts) and takes from the gate only result.txt (checked) and the Codex catalog (checked as
+  # data, written again). Read-only: its token only reads GitHub's release API.
+  bump:
+    name: Make the bump
+    needs: [check, gate]
+    if: always() && (needs.check.outputs.claude != '' || needs.check.outputs.codex != '')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CLAUDE_V: ${{ needs.check.outputs.claude }}
+      CODEX_V: ${{ needs.check.outputs.codex }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TARGET_REF }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: gate-*
+          path: ${{ runner.temp }}/gates
+      - name: Versions, lock and the guides or the Codex catalog, from this checkout's code
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/engine-follow-report.sh bump "$RUNNER_TEMP/gates" "$RUNNER_TEMP/bumps"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bumps
+          path: ${{ runner.temp }}/bumps
+          if-no-files-found: ignore
+          retention-days: 14
+
   report:
     name: Draft PR or issue
-    needs: [check, gate]
+    needs: [check, gate, bump]
     if: always() && (needs.check.outputs.claude != '' || needs.check.outputs.codex != '')
     runs-on: ubuntu-24.04
     permissions:
@@ -224,14 +262,22 @@ jobs:
         with:
           ref: ${{ env.TARGET_REF }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: gate-*
           path: ${{ runner.temp }}/gates
-      - name: Draft PR or issue per engine
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bumps
+          path: ${{ runner.temp }}/bumps
+        continue-on-error: true
+      - name: Local branches and texts (no token)
+        run: bash scripts/ci/engine-follow-report.sh build "$RUNNER_TEMP/gates" "$RUNNER_TEMP/bumps"
+      - name: Push and open the drafts or issues (the only step with the token)
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/engine-follow-report.sh "$RUNNER_TEMP/gates"
+        run: bash scripts/ci/engine-follow-report.sh publish

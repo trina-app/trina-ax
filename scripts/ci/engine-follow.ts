@@ -5,13 +5,14 @@
 //   bun scripts/ci/engine-follow.ts check [--claude <v>] [--codex <v>]     newer stable releases than versions.json
 //   bun scripts/ci/engine-follow.ts fetch --engine claude|codex --version <v> --out <dir>   the macOS arm64 binary,
 //                                                                          checked (manifest checksum / GitHub digest)
-//   bun scripts/ci/engine-follow.ts prepare --engine claude|codex --version <v> [--codex-bin <path>]
+//   bun scripts/ci/engine-follow.ts prepare --engine claude|codex --version <v> [--codex-bin <path> | --catalog-file <f>]
 //                                                                          versions.json (+ the guides' install line, or
 //                                                                          the Codex catalog from the bundled list)
 //   bun scripts/ci/engine-follow.ts summary --engine claude|codex --from <v> --to <v>     the release notes between,
 //                                                                          with the items that touch the locked profile
 //   bun scripts/ci/engine-follow.ts redact <file>                          a log with secrets and sign-in values blanked
 //   bun scripts/ci/engine-follow.ts verify-lock                           engines.lock.json matches versions.json
+//   bun scripts/ci/engine-follow.ts check-gate <dir> --engine e --version v   a gate artifact's files and result, checked
 //
 // `check` writes claude=<v> / codex=<v> (empty: nothing newer, or a PR / issue for it is open already) to $GITHUB_OUTPUT.
 import crypto from 'node:crypto'
@@ -147,14 +148,65 @@ export async function latestCodex(): Promise<string | null> {
   return rel?.prerelease || rel?.draft ? null : codexTagVersion(String(rel?.tag_name ?? ''))
 }
 
-/** an open PR or issue of this workflow names that version already: nothing to do again */
-function alreadyOpen(engine: Engine, v: string): boolean {
+export type GhList = (args: string[]) => { exitCode: number; stdout: string }
+const ghList: GhList = (args) => { const r = Bun.spawnSync(['gh', ...args], { stdout: 'pipe', stderr: 'pipe' }); return { exitCode: r.exitCode, stdout: r.stdout.toString() } }
+/** An open PR or issue of this workflow names that version already: nothing to do again. A failed or unreadable
+ * lookup counts as open (fail closed): the run skips that version rather than opening a second PR or issue. */
+export function alreadyOpen(engine: Engine, v: string, gh: GhList = ghList): boolean {
   const title = `${engine === 'claude' ? 'Claude Code' : 'Codex CLI'} ${v}`
   for (const kind of ['pr', 'issue']) {
-    const r = Bun.spawnSync(['gh', kind, 'list', '--state', 'open', '--search', `"${title}" in:title`, '--json', 'number', '--jq', 'length'], { stdout: 'pipe', stderr: 'pipe' })
-    if (r.exitCode === 0 && Number(r.stdout.toString().trim()) > 0) return true
+    const r = gh([kind, 'list', '--state', 'open', '--search', `"${title}" in:title`, '--json', 'number', '--jq', 'length'])
+    const n = Number(r.stdout.trim())
+    if (r.exitCode !== 0 || r.stdout.trim() === '' || !Number.isInteger(n)) { console.error(`${kind} lookup for "${title}" failed: treated as open`); return true }
+    if (n > 0) return true
   }
   return false
+}
+
+/** what a gate job's artifact may hold, at these exact paths (the gate ran the new engine, so nothing in it is code
+ * to run; the report job only reads result.txt and the logs as text, and takes the Codex catalog as checked data) */
+const GATE_FILES = /^(result\.txt|catalog\.json|logs\/gate-[a-z-]+\.log)$/
+const MAX_GATE_FILE = 8 * 1024 * 1024
+/** Lists a downloaded gate artifact and refuses anything but regular files at the allowed paths (no symlink, no
+ * folder outside logs/, no "..", no file over 8 MB). Returns the relative paths. */
+export function checkGateArtifact(dir: string): string[] {
+  const out: string[] = []
+  const walk = (rel: string) => {
+    for (const name of fs.readdirSync(path.join(dir, rel))) {
+      const r = rel ? `${rel}/${name}` : name
+      if (name === '..' || name === '.' || r.includes('..')) throw new Error(`gate artifact: bad name ${JSON.stringify(r)}`)
+      const st = fs.lstatSync(path.join(dir, r))
+      if (st.isSymbolicLink()) throw new Error(`gate artifact: ${r} is a symlink`)
+      if (st.isDirectory()) { if (r !== 'logs') throw new Error(`gate artifact: unexpected folder ${r}`); walk(r); continue }
+      if (!st.isFile()) throw new Error(`gate artifact: ${r} is not a regular file`)
+      if (!GATE_FILES.test(r)) throw new Error(`gate artifact: unexpected file ${r}`)
+      if (st.size > MAX_GATE_FILE) throw new Error(`gate artifact: ${r} is too big`)
+      out.push(r)
+    }
+  }
+  walk('')
+  return out.sort()
+}
+
+/** A gate's result.txt, strictly: engine and version must be the ones the (trusted) check job asked for */
+export function readGateResult(text: string, want: { engine: Engine; version: string }): { ok: boolean; steps: string } {
+  const kv = Object.fromEntries(text.split('\n').filter(Boolean).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1)] }))
+  if (kv.engine !== want.engine || kv.version !== want.version) throw new Error(`gate result is for ${kv.engine} ${kv.version}, not ${want.engine} ${want.version}`)
+  if (kv.ok !== 'true' && kv.ok !== 'false') throw new Error('gate result: ok is not true or false')
+  const steps = String(kv.steps ?? '')
+  if (!/^[a-z: -]{0,300}$/.test(steps)) throw new Error('gate result: bad steps line')
+  return { ok: kv.ok === 'true', steps }
+}
+
+/** The Codex catalog a gate made from its binary's bundled list, as data: a regular file, JSON, that version's,
+ * every model locked (no shell, no apply_patch, direct tools). Returns the parsed catalog. */
+export function checkCatalogFile(file: string, version: string): any {
+  const st = fs.lstatSync(file)
+  if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_GATE_FILE) throw new Error('catalog: not a regular file of a sane size')
+  const j = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (j?.client_version !== version) throw new Error(`catalog: client_version ${String(j?.client_version)}, not ${version}`)
+  checkLockedCatalog(j)
+  return j
 }
 
 async function sha256File(f: string): Promise<string> {
@@ -241,14 +293,23 @@ if (import.meta.main) {
     } else {
       // the locked catalog from the list this Codex carries (no account in CI): marked as such in the PR, a person
       // replaces it with an account's models_cache.json of this version before merging (lock-engines.ts --codex-models)
+      const f = path.join(ENGINES_DIR, path.basename(codexCatalogName(v)))
+      const given = arg('--catalog-file')
+      if (given) {
+        // the report side: a catalog a gate made, checked as data and written by this code (never copied as it came)
+        const catalog = checkCatalogFile(given, v)
+        fs.writeFileSync(f, JSON.stringify(catalog, null, 1) + '\n')
+        console.log(`${path.relative(REPO, f)} (checked, from the gate): ${checkLockedCatalog(catalog).join(', ')}`)
+        console.log(`${PIN_KEY[e]}: ${before} -> ${v}`)
+        process.exit(0)
+      }
       const bin = arg('--codex-bin')
-      if (!bin) throw new Error('--codex-bin <path> (the catalog comes from its bundled list)')
+      if (!bin) throw new Error('--codex-bin <path> (the catalog comes from its bundled list) or --catalog-file <file>')
       const r = Bun.spawnSync([bin, 'debug', 'models', '--bundled'], { stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', HOME: fs.mkdtempSync(path.join(process.env.RUNNER_TEMP ?? '/tmp', 'codex-home-')) } })
       if (r.exitCode !== 0) throw new Error(`codex debug models --bundled failed: ${redact(r.stderr.toString()).slice(0, 300)}`)
       const cache = { client_version: v, models: JSON.parse(r.stdout.toString()).models }
       const catalog = catalogFromCache(cache, v)
       const models = checkLockedCatalog(catalog)
-      const f = path.join(ENGINES_DIR, path.basename(codexCatalogName(v)))
       fs.writeFileSync(f, JSON.stringify(catalog, null, 1) + '\n')
       console.log(`${path.relative(REPO, f)} (from the bundled list): ${models.join(', ')}`)
     }
@@ -270,10 +331,17 @@ if (import.meta.main) {
       sections.sort((a, b) => compareVersions(b.version, a.version))
     }
     console.log(summarize(e, sections, from, to))
+  } else if (cmd === 'check-gate') {
+    // check-gate <dir> --engine e --version v: the artifact's listing, then its result (prints ok=true|false and steps)
+    const dir = process.argv[3]!
+    checkGateArtifact(dir)
+    const r = readGateResult(fs.readFileSync(path.join(dir, 'result.txt'), 'utf8'), { engine: engineArg(), version: arg('--version') ?? '' })
+    console.log(`ok=${r.ok}\nsteps=${r.steps}`)
   } else if (cmd === 'verify-lock') {
     // engines.lock.json in shape and on versions.json's pins (the report job commits the gate's lock as it came)
-    const v = versions()
-    checkEnginesLock(JSON.parse(fs.readFileSync(DEFAULT_LOCK, 'utf8')), { claude: pinnedVersion(v, 'claude-code'), codex: pinnedVersion(v, 'codex-cli') })
+    const vf = arg('--versions'), lf = arg('--lock')
+    const v = vf ? JSON.parse(fs.readFileSync(vf, 'utf8')) as Record<string, string> : versions()
+    checkEnginesLock(JSON.parse(fs.readFileSync(lf ?? DEFAULT_LOCK, 'utf8')), { claude: pinnedVersion(v, 'claude-code'), codex: pinnedVersion(v, 'codex-cli') })
     console.log('engines.lock.json matches versions.json')
   } else if (cmd === 'redact') {
     process.stdout.write(redact(fs.readFileSync(process.argv[3]!, 'utf8')))
