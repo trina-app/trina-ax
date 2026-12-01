@@ -116,7 +116,8 @@ describe('the setup script', () => {
     expect(s).toContain('[ "$got" != "$want" ]')
     expect(s).not.toContain('sudo ')
   })
-  test('a program that does not match its checksum is not installed', () => {
+  // the script itself stops on any system but macOS (it says so), so it runs only there
+  test.skipIf(process.platform !== 'darwin')('a program that does not match its checksum is not installed', () => {
     const from = fs.mkdtempSync(path.join(os.tmpdir(), 'tci-from-'))
     for (const a of ['arm64', 'x64']) fs.writeFileSync(path.join(from, `trina-chrome-darwin-${a}`), '#!/bin/sh\necho ran > "$HOME/ran"\n', { mode: 0o755 })
     const script = path.join(from, 'install.sh')
