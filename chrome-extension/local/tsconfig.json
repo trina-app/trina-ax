@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["bun"],
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "paths": { "@mycel/shared": ["../../shared/src/index.ts"], "@mycel/shared/*": ["../../shared/src/*"] }
+  },
+  "include": ["src/**/*.ts", "build.ts"]
+}

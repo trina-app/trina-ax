@@ -1,0 +1,403 @@
+// Standalone mode in the worker (docs/decisions/20261201-chrome-standalone-local-mcp.md): this profile's link to the
+// person's own AI apps on this computer (Claude Code, Codex, Claude), through the local helper Chrome starts for our ids
+// only (CHROME_LOCAL_HOST, chrome-extension/local/). One native port, open while standalone is on: the team mode's call
+// frames come over it and go to the same call handler (calls.ts) with this profile's own standalone settings
+// (local-rules.ts), whatever the call carries. A site nobody allowed opens a small window here (ask.html) and the call
+// waits for the person's answer. Nothing of this leaves the computer.
+import { CHROME_LOCAL_HOST, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, LocalHostFrame, protocolsMeet, type ConnectRow, type LocalClient, type LocalProfile, type LocalSiteSettings } from '../../shared/src/chrome-local'
+import { ChromeServerFrame, type ChromeClientFrame } from '../../shared/src/api/chrome'
+import type { BrowserCall, BrowserResult } from '../../shared/src/api/browser'
+import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
+import { allRuns, endRun, finishRun } from './runs'
+import { forgetRun } from './outline'
+import { searchHistory } from './history'
+import { live } from './state'
+import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offerSites, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
+
+/** off: standalone is not on here; connecting; ready; missing: Chrome found no helper (the setup command was not run, or
+ * it was removed); blocked: Chrome refused it (a managed browser's policy, or this copy's id is not in its list);
+ * mismatch: one side is too old (`older` says which) */
+export type LocalState = 'off' | 'connecting' | 'ready' | 'missing' | 'blocked' | 'mismatch'
+
+export interface LocalStatus {
+  state: LocalState
+  older?: 'helper' | 'extension'
+  profile: LocalProfile | null
+  helperVersion?: string
+  clients: LocalClient[]
+  sites: string[]
+  allSites: boolean
+  progress: { rows: ConnectRow[]; done: boolean } | null
+  skip: string[]
+  /** Check found nothing twice in a row: the popup says to restart Chrome */
+  tries: number
+}
+
+const st = {
+  state: 'off' as LocalState,
+  older: undefined as 'helper' | 'extension' | undefined,
+  profile: null as LocalProfile | null,
+  helperVersion: undefined as string | undefined,
+  clients: [] as LocalClient[],
+  progress: null as { rows: ConnectRow[]; done: boolean } | null,
+  tries: 0,
+}
+let port: chrome.runtime.Port | null = null
+let backoff = 1000
+const MAX_BACKOFF_MS = 5 * 60_000
+let retry: ReturnType<typeof setTimeout> | undefined
+/** answers of Allow once, per run */
+const once = new Map<string, { g: OnceGrants; until: number }>()
+
+// ------------------------------------------------------------------ settings
+
+export async function loadSettings(): Promise<LocalSettings> {
+  try { return parseSettings((await chrome.storage.local.get(LOCAL_SETTINGS_KEY))[LOCAL_SETTINGS_KEY]) } catch { return { ...EMPTY } }
+}
+async function saveSettings(s: LocalSettings) { await chrome.storage.local.set({ [LOCAL_SETTINGS_KEY]: s }).catch(() => {}) }
+
+// ------------------------------------------------------------------ the port
+
+function post(m: unknown, on: chrome.runtime.Port | null = port) {
+  try { on?.postMessage(m) } catch { /* closed: onDisconnect follows */ }
+}
+
+/** a fresh random mark in this install's own storage: the helper finds which profile folder holds it */
+async function writeMark(): Promise<string | undefined> {
+  const b = crypto.getRandomValues(new Uint8Array(32))
+  const mark = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  try { await chrome.storage.local.set({ localMark: mark }); return mark } catch { return undefined }
+}
+
+/** Open the port when standalone is on (alarms, start-up and wake-ups call it freely). `force`: the person pressed
+ * Check, or turned it on: try even after Chrome said the helper is missing. */
+let starting: Promise<void> | null = null
+export function startLocal(force = false): Promise<void> {
+  // start-up, install, the alarm and Check may all ask at once: one port per profile, never two helpers
+  if (starting) return starting
+  starting = openPort(force).finally(() => { starting = null })
+  return starting
+}
+
+async function openPort(force: boolean): Promise<void> {
+  const s = await loadSettings()
+  if (!s.on && !force) { st.state = 'off'; return }
+  if (port) return
+  if (!force && (st.state === 'missing' || st.state === 'blocked' || st.state === 'mismatch')) return
+  clearTimeout(retry)
+  st.state = 'connecting'
+  const mark = await writeMark()
+  let p: chrome.runtime.Port
+  try {
+    p = chrome.runtime.connectNative(CHROME_LOCAL_HOST)
+  } catch {
+    st.state = 'missing'
+    return
+  }
+  port = p
+  p.onMessage.addListener((m: unknown) => onFrame(m, p))
+  p.onDisconnect.addListener(() => {
+    const why = String(chrome.runtime.lastError?.message ?? '')
+    if (port === p) port = null
+    st.clients = []
+    if (/not found/i.test(why)) { st.state = 'missing'; st.tries++; return }
+    if (/forbidden/i.test(why)) { st.state = 'blocked'; return }
+    if (st.state === 'mismatch') return
+    st.state = 'connecting'
+    void loadSettings().then((now) => {
+      if (!now.on) { st.state = 'off'; return }
+      retry = setTimeout(() => void startLocal(), backoff)
+      backoff = Math.min(MAX_BACKOFF_MS, backoff * 2)
+    })
+  })
+  post({ type: 'local.hello', protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL, version: chrome.runtime.getManifest().version, ...(mark ? { mark } : {}) })
+}
+
+function stopPort() {
+  clearTimeout(retry)
+  const p = port
+  port = null
+  try { p?.disconnect() } catch { /* gone */ }
+}
+
+function onFrame(m: unknown, from: chrome.runtime.Port) {
+  // a port that is not this profile's live one any more says nothing
+  if (from !== port) return
+  const local = LocalHostFrame.safeParse(m)
+  if (local.success) {
+    const f = local.data
+    switch (f.type) {
+      case 'local.ready':
+        if (!protocolsMeet(f, { protocol: CHROME_LOCAL_PROTOCOL, minProtocol: CHROME_LOCAL_MIN_PROTOCOL })) return mismatch(f)
+        st.state = 'ready'
+        st.older = undefined
+        st.tries = 0
+        st.profile = f.profile
+        st.helperVersion = f.version
+        backoff = 1000
+        void loadSettings().then((s) => { if (!s.on) void saveSettings({ ...s, on: true }) })
+        return
+      case 'local.mismatch':
+        return mismatch(f)
+      case 'local.clients':
+        st.clients = f.clients
+        return
+      case 'local.progress':
+        st.progress = { rows: f.rows, done: f.done }
+        return
+      case 'local.offer':
+        void askOffer(f.from, f.settings)
+        return
+    }
+    return
+  }
+  if (st.state !== 'ready') return
+  const r = ChromeServerFrame.safeParse(m)
+  if (!r.success) return
+  const f = r.data
+  switch (f.type) {
+    case 'browser.call':
+      void runLocalCall(f.call, from)
+      break
+    case 'browser.cancel':
+      cancelCall(`local:${f.callId}`)
+      break
+    case 'run.end':
+      if (!f.runId.startsWith(LOCAL_RUN_PREFIX)) break
+      void finishRun(f.runId, f.close).catch(() => {})
+      forgetRun(f.runId)
+      break
+    case 'history.search': {
+      // a team's own addresses never show (when this profile is also linked to a team)
+      const hosts = live.link ? [...live.link.teamHosts, new URL(live.link.origin).hostname] : []
+      const send = (x: ChromeClientFrame) => post(x, from)
+      // the AI apps on this computer search this profile's history only after its person said yes here, once (Chrome's
+      // own permission, perhaps given for a team, is not enough)
+      void historyAllowed(f.ask).then((ok) => ok ? searchHistory(f, hosts, 0, send) : send({ type: 'history.result', id: f.id, outcome: ok === false ? 'denied' : 'needed' }))
+      break
+    }
+    default:
+      // hello, label, locale, history.access: a team's frames, never taken from this port
+      break
+  }
+}
+
+function mismatch(f: { protocol: number; minProtocol: number; version: string }) {
+  st.state = 'mismatch'
+  st.helperVersion = f.version
+  st.older = f.protocol < CHROME_LOCAL_MIN_PROTOCOL ? 'helper' : 'extension'
+  stopPort()
+}
+
+// a standalone run the person stopped: its AI app hears it (and says so to the person)
+setRunStoppedHandler((runId, closed) => { if (runId.startsWith(LOCAL_RUN_PREFIX)) post({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
+
+// ------------------------------------------------------------------ calls
+
+const errorResult = (callId: string, text: string, extra: Partial<BrowserResult> = {}): BrowserResult => ({ callId, ok: false, content: [{ type: 'text', text }], error: text.slice(0, 4000), ...extra })
+
+/** One call from the person's AI app: only a standalone run's, under this profile's own settings; a site nobody allowed
+ * asks the person here, then the call goes on (at most 4 asks in one call). */
+export async function runLocalCall(call: BrowserCall, on: chrome.runtime.Port | null = port): Promise<void> {
+  const id = call.callId
+  // every answer goes back on the port the call came in on
+  const post = (m: unknown) => { try { on?.postMessage(m) } catch { /* closed */ } }
+  if (!call.run || !call.run.id.startsWith(LOCAL_RUN_PREFIX)) {
+    post({ type: 'browser.result', result: errorResult(id, 'This call names no task of an AI app on this computer; nothing was done.') })
+    return
+  }
+  // the call's own site lists, "all sites" and side-panel flags are never read here (the transport decides); the deadline
+  // in this computer's clock, as the call handler counts it in the team's
+  const inner: BrowserCall = {
+    callId: `local:${id}`, turnId: call.turnId, chatId: call.chatId, tool: call.tool, args: call.args,
+    deadline: call.deadline + live.clockOffset,
+    run: { id: call.run.id, title: call.run.title.slice(0, 80) },
+  }
+  let acked = false
+  for (let i = 0; i < 5; i++) {
+    const s = await loadSettings()
+    const o = once.get(call.run.id)
+    const rules = rulesFor(s, o && o.until > Date.now() ? o.g : undefined)
+    const result = await new Promise<BrowserResult>((resolve) => handleCall(inner, (f) => {
+      if (f.type === 'browser.ack') { if (!acked) { acked = true; post({ type: 'browser.ack', callId: id }) } }
+      else if (f.type === 'browser.result') resolve(f.result)
+    }, { local: true, rules }))
+    if (!result.needSite || i === 4) {
+      post({ type: 'browser.result', result: { ...result, callId: id } })
+      return
+    }
+    const host = result.needSite.host
+    const left = call.deadline - Date.now()
+    const d = await askSite(host, call.run.title, Math.min(ASK_MS, Math.max(5000, left - 5000)))
+    if (d === 'no' || d === 'none') {
+      const text = d === 'no'
+        ? `The user did not allow ${host} in this browser profile (they pressed "Don't allow"). Do not try it again in this task; tell the user what you could not do without it.`
+        : `The user did not answer the question about ${host} in their browser in time; nothing was done there. Tell them to look at their browser, then try again.`
+      post({ type: 'browser.result', result: errorResult(id, text) })
+      return
+    }
+    if (d === 'once') {
+      const prev = once.get(call.run.id)
+      once.set(call.run.id, { g: addOnce(prev && prev.until > Date.now() ? prev.g : { sites: [], office: [], loopback: [] }, host), until: Date.now() + ONCE_MS })
+      while (once.size > 100) once.delete(once.keys().next().value!)
+    } else await saveSettings(applyDecision(await loadSettings(), host, d))
+  }
+}
+
+// ------------------------------------------------------------------ asking the person (ask.html)
+
+/** how long a call waits for the person's answer */
+export const ASK_MS = 3 * 60_000
+type Answer = AskDecision | 'none'
+export interface AskView {
+  kind: AskKind | 'offer' | 'history'
+  host?: string
+  app?: string
+  profile?: string
+  /** "Allow all sites in this profile" is offered */
+  all?: boolean
+  /** an offer: the other profile's name and the sites it would add here (banking, payment, crypto and this computer's
+   * addresses are never copied: each is asked in this profile) */
+  from?: string
+  sites?: string[]
+}
+const asks = new Map<string, { view: AskView; resolve: (a: Answer) => void; windowId?: number }>()
+/** one window per host: a second call needing the same site waits on the same answer */
+const byHost = new Map<string, Promise<Answer>>()
+
+function openAsk(view: AskView, ms: number): Promise<Answer> {
+  const id = crypto.randomUUID()
+  let resolve!: (a: Answer) => void
+  const p = new Promise<Answer>((r) => { resolve = r })
+  const entry = { view, resolve: (a: Answer) => resolve(a), windowId: undefined as number | undefined }
+  asks.set(id, entry)
+  const timer = setTimeout(() => entry.resolve('none'), ms)
+  void p.then(async () => {
+    clearTimeout(timer)
+    asks.delete(id)
+    if (entry.windowId !== undefined) await chrome.windows.remove(entry.windowId).catch(() => {})
+  })
+  void chrome.windows.create({ url: chrome.runtime.getURL(`ask.html#id=${id}`), type: 'popup', width: 440, height: 400, focused: true }).then(async (w) => {
+    entry.windowId = w.id
+    // the person may be in their AI app, not in Chrome: the Dock icon calls them
+    if (w.id !== undefined) await chrome.windows.update(w.id, { focused: true, drawAttention: true }).catch(() => {})
+  }, () => entry.resolve('none'))
+  return p
+}
+
+async function askSite(host: string, app: string, ms: number): Promise<Answer> {
+  const open = byHost.get(host)
+  if (open) return open
+  const kind = askKind(host)
+  const p = openAsk({ kind, host, app: app || 'An AI app', profile: st.profile?.name, all: offersAll(kind) }, ms)
+  byHost.set(host, p)
+  void p.finally(() => byHost.delete(host))
+  return p
+}
+
+/** Standalone history search: this profile's person allowed it in the extension's own window (kept); `ask` false (no
+ * window may open now): null when not allowed yet */
+async function historyAllowed(ask: boolean): Promise<boolean | null> {
+  if ((await loadSettings()).history) return true
+  if (!ask) return null
+  const d = await openAsk({ kind: 'history' }, ASK_MS)
+  if (d === 'none') return null
+  if (d === 'no') return false
+  await saveSettings({ ...(await loadSettings()), history: true })
+  return true
+}
+
+let offerOpen = false
+let offers: number[] = []
+/** Another profile offers its site settings: this profile's person copies them with their own click, or not. One open
+ * offer at a time, five an hour (the AI side can at most make one appear). */
+async function askOffer(from: string, settings: LocalSiteSettings) {
+  const now = Date.now()
+  offers = offers.filter((t) => now - t < 3_600_000)
+  if (offerOpen || offers.length >= 5) return
+  offers.push(now)
+  offerOpen = true
+  try {
+    const copied = offerSites(settings)
+    if (!copied.length) return
+    const d = await openAsk({ kind: 'offer', from: from.slice(0, 120), sites: copied }, ASK_MS)
+    if (d === 'always') await saveSettings(mergeOffer(await loadSettings(), settings))
+  } finally {
+    offerOpen = false
+  }
+}
+
+/** window closed by the person: a no */
+chrome.windows.onRemoved.addListener((windowId) => {
+  for (const a of asks.values()) if (a.windowId === windowId) a.resolve('no')
+})
+
+/** the ask window's own requests (ask-page.ts) */
+export function askView(id: string): AskView | null { return asks.get(id)?.view ?? null }
+export function answerAsk(id: string, d: AskDecision) { asks.get(id)?.resolve(d) }
+
+// ------------------------------------------------------------------ the popup and the profiles page
+
+export async function localStatus(): Promise<LocalStatus> {
+  const s = await loadSettings()
+  return {
+    state: s.on || port ? st.state : st.state === 'missing' || st.state === 'blocked' || st.state === 'mismatch' ? st.state : 'off',
+    ...(st.older ? { older: st.older } : {}),
+    profile: st.profile,
+    ...(st.helperVersion ? { helperVersion: st.helperVersion } : {}),
+    clients: st.clients,
+    sites: [...s.sites, ...s.office, ...s.loopback],
+    allSites: s.allSites,
+    progress: st.progress,
+    skip: s.skip,
+    tries: st.tries,
+  }
+}
+
+/** Check (popup) or the profile page `pair.html#local`: turn on, connect, and wait a little for the helper's answer */
+export async function checkLocal(waitMs = 4000): Promise<LocalStatus> {
+  if (port && st.state === 'ready') return localStatus()
+  stopPort()
+  await startLocal(true)
+  const end = Date.now() + waitMs
+  while (Date.now() < end && st.state === 'connecting') await new Promise((r) => setTimeout(r, 100))
+  if (st.state === 'ready') st.tries = 0
+  else if (st.state === 'connecting') st.tries++
+  return localStatus()
+}
+
+/** "Stop using with Claude Code": off in this profile; its allowed sites are forgotten and its tasks' windows close */
+export async function turnOffLocal(): Promise<void> {
+  const s = await loadSettings()
+  await saveSettings({ ...EMPTY, skip: s.skip })
+  stopPort()
+  st.state = 'off'
+  st.clients = []
+  st.progress = null
+  once.clear()
+  for (const r of await allRuns().catch(() => [])) if (r.id.startsWith(LOCAL_RUN_PREFIX)) await endRun(r.id).catch(() => {})
+}
+
+export async function removeLocalSite(host: string) { await saveSettings(removeSite(await loadSettings(), host)) }
+export async function setLocalAllSites(on: boolean) { await saveSettings({ ...(await loadSettings()), allSites: on }) }
+export function disconnectClient(client: string) { post({ type: 'local.disconnect', client }) }
+
+/** "Use these site settings in my other profiles": an offer each other profile's person answers there */
+export async function offerToOthers(): Promise<void> {
+  post({ type: 'local.offer', from: st.profile?.name ?? 'Chrome', settings: offerOf(await loadSettings()) })
+}
+
+/** "Connect all profiles" (profiles.html): the helper opens each profile; the rows come back as local.progress */
+export async function connectAll(stores: boolean): Promise<void> {
+  if (st.state !== 'ready') await checkLocal()
+  st.progress = { rows: [], done: false }
+  post({ type: 'local.connectAll', skip: (await loadSettings()).skip, stores })
+}
+
+export async function skipProfile(key: string, skip: boolean): Promise<void> {
+  const s = await loadSettings()
+  const list = skip ? [...new Set([...s.skip, key])].slice(-200) : s.skip.filter((k) => k !== key)
+  await saveSettings({ ...s, skip: list })
+  post({ type: 'local.skip', key, skip })
+  if (st.progress) st.progress = { ...st.progress, rows: st.progress.rows.map((r) => (r.key === key && (skip ? r.state !== 'connected' : r.state === 'skipped') ? { ...r, state: skip ? 'skipped' : 'install' } : r)) }
+}

@@ -1,4 +1,5 @@
 // Minimal MCP (JSON-RPC 2.0) server side: initialize, tools/list, tools/call, ping.
+import { BOOKKEEPING_TOOLS, bookkeepingNotOffered } from '../engine/bookkeeping-tools'
 import { internalErrorText } from '../tools/internal-error'
 import { z } from 'zod'
 import { EDIT_FILES_TOOL, EditFilesInput, FILE_TOOLS } from '@mycel/shared'
@@ -108,6 +109,12 @@ export function makeHandler(files: FileService, db: Database, ctx: ToolCtx, extr
     const withNote = (r: CallResult): CallResult => {
       const add = [hidden && !r.result.isError ? hidden : null, copyLine].filter((x): x is string => !!x)
       return add.length ? { ...r, result: { ...r.result, content: [...r.result.content, ...add.map((text) => ({ type: 'text' as const, text }))] } } : r
+    }
+    // a bookkeeping tool this turn does not offer (engine/bookkeeping-tools.ts): a resumed session still carries it; a
+    // plain answer, never an unknown-tool error
+    if (extra && !extra.has(name) && BOOKKEEPING_TOOLS.has(name)) {
+      audit.run(ctx.turnId, ctx.user.id, name.slice(0, 64), `${name} -> not offered this turn`, 1)
+      return { result: { content: [{ type: 'text' as const, text: bookkeepingNotOffered(name) }] } }
     }
     if (extra?.has(name)) {
       const out: Awaited<ReturnType<TurnToolSet['call']>> = await extra.call(name, params?.arguments ?? {}, caller).catch((e) => ({ content: [{ type: 'text' as const, text: internalErrorText(name, e, { turnId: ctx.turnId, userId: ctx.user.id }) }], isError: true, summary: `${name} -> internal: ${String(e?.message ?? e).slice(0, 200)}` }))

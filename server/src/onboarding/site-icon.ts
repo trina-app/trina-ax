@@ -47,7 +47,14 @@ const DARK_MARK = 0.6
 const TILE_LIGHT = [0xff, 0xff, 0xff] as const
 const TILE_DARK = [0x1d, 0x19, 0x16] as const
 
-export type IconSource = 'manifest' | 'apple' | 'icon' | 'logo' | 'ico'
+/** Where a candidate came from. Named by the site: `manifest` (its web app manifest), `apple` (a link
+ * rel=apple-touch-icon), `icon` and `ico` (a link rel=icon). Guessed by the rules: `logo` (an <img>, og:logo or JSON-LD
+ * logo named logo), `apple-root` and `ico-root` (the standard /apple-touch-icon.png and /favicon.ico tried when the page
+ * names none). `unknown`: a stored tag this version does not know (site-icon-ai.ts treats it as guessed). */
+export type IconSource = 'manifest' | 'apple' | 'icon' | 'logo' | 'ico' | 'apple-root' | 'ico-root' | 'unknown'
+const ICON_SOURCES: ReadonlySet<string> = new Set<IconSource>(['manifest', 'apple', 'icon', 'logo', 'ico', 'apple-root', 'ico-root', 'unknown'])
+/** A stored source tag (the staged icon's meta file) as a known one, else `unknown`. */
+export const iconSourceOf = (raw: unknown): IconSource => (typeof raw === 'string' && ICON_SOURCES.has(raw) ? raw as IconSource : 'unknown')
 export interface IconCandidate { url: string; source: IconSource; size: number }
 export interface SiteIcon { bytes: Uint8Array<ArrayBuffer>; type: TeamIconType; width: number; height: number; url: string; source: IconSource }
 
@@ -136,8 +143,9 @@ export function iconCandidates(html: string, pageUrl: string): { manifest: strin
     if (size === 0 || size >= SITE_ICON_MIN_SIDE) icon.push({ url, source: 'icon', size })
   }
   const origin = page.origin
-  if (!apple.length) apple.push({ url: `${origin}/apple-touch-icon.png`, source: 'apple', size: 180 })
-  if (!ico.length) ico.push({ url: `${origin}/favicon.ico`, source: 'ico', size: 0 })
+  // the standard root addresses when the page names none: tried, but the page did not name them (their own tags)
+  if (!apple.length) apple.push({ url: `${origin}/apple-touch-icon.png`, source: 'apple-root', size: 180 })
+  if (!ico.length) ico.push({ url: `${origin}/favicon.ico`, source: 'ico-root', size: 0 })
   // the JSON-LD organization's logo first (the company says it is its logo), then og:logo and the <img> logos
   for (const m of text.matchAll(/"logo"\s{0,20}:\s{0,20}(?:\{[^{}]{0,400}?"url"\s{0,20}:\s{0,20})?"(https?:[^"\s]{1,1000})"/gi)) {
     const url = absolute(m[1]!.replace(/\\\//g, '/'), base)

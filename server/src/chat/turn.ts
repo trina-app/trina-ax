@@ -138,6 +138,7 @@ import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
 import { listedTools } from '../mcp/protocol'
+import { replayedTools } from '../engine/session-tools'
 import { dropKept } from '../integrations/connections/kept'
 import { makeHandler } from '../mcp/protocol'
 import { hasCredentialFor, resolveCredential, SOON_MS, type CredEngine } from '../credentials/resolve'
@@ -166,6 +167,7 @@ import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../o
 import { shareJudgeOf, shareJudgeSystemPrompt, type ShareJudgeScope } from '../skills/share-judge'
 import { proposeFromChat } from '../skills/suggestions'
 import { fileRankOf, fileRankSystemPrompt, type FileRankScope } from '../onboarding/file-rank'
+import { isTeamIconMaterial, LOGO_LOOK, noteTeamIconSearch } from '../onboarding/site-icon-ai'
 import { shareMergeOf, shareMergeSystemPrompt, type ShareMergeScope } from '../skills/share-merge'
 import { backdateChat, DEMO_REPLAY_TOOL, demoReplayFor, runReplay } from '../demo/replay'
 import { demoFakesOf } from '../demo/fakes'
@@ -591,6 +593,9 @@ export class TurnExec {
   /** a draft, judge or merge chat: none of the team's instructions, project, attachments, browser, sub-agents or web
    * search */
   get restricted(): boolean { return !!this.profileDraft || !!this.skillDraft || !!this.shareJudge || !!this.shareMerge || !!this.fileRank }
+  /** the team logo's AI help (onboarding/site-icon-ai.ts), a file-rank marking of its own kind: restricted like the
+   * others, with logo_look and the engine's own web search as its only tools (chat/tools.ts) */
+  get teamIconAi(): boolean { return !!this.fileRank && isTeamIconMaterial(this.fileRank.material) }
   /** a seeded past chat of the demo replayed this turn: how many days ago it says it was (demo/replay.ts) */
   private replayDaysAgo = 0
   /** office-network hosts the person allowed "once" in this turn */
@@ -1389,7 +1394,8 @@ export class TurnExec {
     const guestPrompt = guestTurn ? guestPromptOf(rt.db, spec.userId) ?? { places: [], inviter: null } : null
     // a free-roam demo (docs/decisions/20261119-demo-free-roam-a.md): no web search and no sub-agents either
     const freeRoam = isFreeRoam(rt.ctx.config)
-    const webSearch = !this.templateScope && !this.restricted && !confidential && !guestTurn && !freeRoam
+    // (the team logo's AI help is restricted and searches: its whole task is finding the logo on the web)
+    const webSearch = !this.templateScope && (!this.restricted || this.teamIconAi) && !confidential && !guestTurn && !freeRoam
     const subagents = !!claude && !guestTurn && !freeRoam && !this.templateScope && !this.restricted && getTeamSettings(rt.db).aiSubagents
       && !(claude.authMode === 'local-login' && confidential && !LOCAL_LOGIN_CONFIDENTIAL_SUBAGENTS)
     // the skills of this turn (chat/skill-list.ts), one walk for the instructions, the hints and "/name": every skill
@@ -1905,6 +1911,10 @@ export class TurnExec {
           if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
           let proxyToken: string | undefined
           let tokenKind: 'oauth' | 'api-key' = 'oauth'
+          // a resumed session sends again the tools its transcript recorded on earlier turns, also ones this turn does not
+          // list (engine/session-tools.ts): the lockdown takes them too; calling one is still checked (QA 2026-12-01)
+          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
+          const replayed = [...replayedTools(resumedStash)]
           if (managed) {
             const c = this.pickCredential('claude-code', exclude)
             if (!c) break
@@ -1912,8 +1922,8 @@ export class TurnExec {
             // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
             // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
             if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
-            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
-          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
+            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
+          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
           this.lockdown = { webSearch, subagents, team: new Set(turnTools), toolSearch: claudeToolSearch(claude) }
           // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
           // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
@@ -1921,7 +1931,6 @@ export class TurnExec {
           // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
           // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
           this.files.engineSession(sid, resume)
-          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
           this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
           // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
           // the first launch only, later launches of this turn resume what it already counted
@@ -1940,7 +1949,7 @@ export class TurnExec {
             stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
             // a pick of work files from names or a skill version's line (not the folder plan, which reads files): low effort, quick; else the depth
             // the person chose (보통 and nothing chosen: no flag)
-            ...(this.fileRank && (!('kind' in this.fileRank.material) || this.fileRank.material.kind === 'skill-note') ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
+            ...(this.fileRank && (!('kind' in this.fileRank.material) || this.fileRank.material.kind === 'skill-note' || this.teamIconAi) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
             ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
           }, claude)
           const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })
@@ -2162,7 +2171,7 @@ export class TurnExec {
         prepareCodexTurn(codex, chatDir)
         // Codex's own web search, cached index only (docs/DECISIONS.md "Codex web search"): never in an approved
         // template run or a confidential chat; the model proxy refuses its searches for a token without it as well
-        const webSearch = !this.templateScope && !this.restricted && !confidentialChat(rt.db, spec.chatId) && !isGuestUser(rt.db, spec.userId) && !isFreeRoam(rt.ctx.config)
+        const webSearch = !this.templateScope && (!this.restricted || this.teamIconAi) && !confidentialChat(rt.db, spec.chatId) && !isGuestUser(rt.db, spec.userId) && !isFreeRoam(rt.ctx.config)
         const parser = new CodexEventParser()
         const errors: EngineEvent[] = []
         this.attemptHadOutput = false
@@ -2712,6 +2721,7 @@ export class TurnExec {
             if (e.summary && e.output === undefined) recordSent(this.rt.db, this.spec.chatId, { query: e.summary })
           }
           if (ask?.refused) { patch.status = 'error'; patch.detail = tr('webSearchRefused', this.spec.locale) }
+          if (this.teamIconAi) this.auditTaskSearch(e.id, tool, patch.status === 'ok', patch.sources?.length ?? 0, e.summary)
         }
         this.searchQueries.delete(e.id)
         this.redactorNow = null // a call may have refreshed a token: read the secrets again
@@ -2791,6 +2801,18 @@ export class TurnExec {
     if (stats) t.stats = { ...t.stats, ...stats }
     this.updateStep(id, { ...patch, subtask: subtaskOf(t.stats) })
     this.auditSubtask(id, subtaskSummary({ type: t.type, description: t.description, end: { ok, toolUses: t.stats.toolUses, ms: t.stats.ms }, hideDescription: this.roomsSeen }), ok)
+  }
+
+  /** A web search of the team logo's AI task (onboarding/site-icon-ai.ts): the engine's own search leaves no audit line
+   * in any turn (tool_events has our tools and sub-tasks) and this hidden chat's steps are deleted with it, so the
+   * task's searches are written here (the query and the number of hits, never their text) and counted for its log. */
+  private auditTaskSearch(id: string, tool: string, ok: boolean, hits: number, summary: string | undefined) {
+    noteTeamIconSearch(this.spec.chatId)
+    const q = (this.searchQueries.get(id) || summary || '').slice(0, 200)
+    try {
+      this.rt.db.query('INSERT INTO tool_events (turn_id, user_id, tool, summary, ok, tool_use_id, parent_tool_use_id) VALUES (?,?,?,?,?,?,NULL)')
+        .run(this.id, this.spec.userId, tool, this.redact(`web search ${JSON.stringify(q)} -> ${ok ? 'ok' : 'error'}${hits ? `, ${hits} results` : ''}`).slice(0, 1000), ok ? 1 : 0, id.slice(0, 200))
+    } catch (err) { this.rt.log.warn('team logo search audit row failed', { err, turn: this.id }) }
   }
 
   private auditSubtask(id: string, summary: string, ok: boolean) {
@@ -3679,7 +3701,7 @@ export class TurnExec {
     // ...and so does the person's own browsing history (search_browser_history: its titles are text sites wrote)
     const history = tool === 'search_browser_history'
     if (BROWSER_TOOL_NAMES.has(tool) || history) addSources(this.rt.db, this.spec.chatId, [{ type: 'user', id: this.spec.userId, via: 'browser' }])
-    if (tool === 'WebSearch' || tool === 'web_search' || tool === 'web_fetch' || BROWSER_TOOL_NAMES.has(tool) || history) return this.taint()
+    if (tool === 'WebSearch' || tool === 'web_search' || tool === 'web_fetch' || tool === LOGO_LOOK || BROWSER_TOOL_NAMES.has(tool) || history) return this.taint()
     if (['read', 'grep', 'glob', 'list'].includes(tool)) {
       const a = (input ?? {}) as Record<string, unknown>
       const p = String(a.file_path ?? a.path ?? '')
