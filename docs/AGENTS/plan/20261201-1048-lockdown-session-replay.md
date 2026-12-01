@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01
 - Branch: `fix/lockdown-session-replay` (on top of #903 `fix/lockdown-bookkeeping-tools`)
-- Status: in progress
+- Status: done
 - Where: trina-ax `server/src/engine/session-tools.ts` (new), `server/src/proxy/model-proxy.ts`,
   `server/src/chat/subagents.ts` (initProblem), `server/src/chat/turn.ts`. Why: the engine lockdown is core chat
   (see docs/REPOSITORY-RULES.md)
@@ -54,4 +54,6 @@ offers it. The recorded names come from our own server's earlier lists in the sa
 
 ## Result
 
-(filled in at the end)
+Built as planned: engine/session-tools.ts replayedTools/isReplayable; ToolPolicy.replayed (model proxy) and
+lockdown.replayed (init check) from the resumed stash, read before the token is issued in chat/turn.ts;
+tests/unit/lockdown-session-replay.test.ts (record reader, proxy and init checks, a resumed turn through the runtime).
