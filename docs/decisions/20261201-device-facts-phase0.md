@@ -19,7 +19,7 @@
   routing decision uses them. Claimed text is cleaned of control, format and bidi characters and capped at 40.
 - **Rule: a Device section in every turn** (`server/src/chat/device-line.ts`, in the first instructions and in each
   `<turn_context>`): the device the message came from, the person's other devices online (not in a shared chat), and,
-  when the person's previous message in this chat came from another device (`turns.device`, migration 704; the web
+  when the person's previous message in this chat came from another device (`turns.device`, migration 475; the web
   page and the desktop app on one computer count as one), a note that earlier files, paths, programs and browsers are
   that device's. Never for a scheduled run or Slack (nobody is at a device). Claude Code's floor: it states the
   platform and OS in every session.

@@ -7,7 +7,7 @@
 -- integration_device_state: an app on the computer (integrations.local_app) as each of its owner's devices last found
 -- it. A check or call on one computer writes only its own row, so a failure on Windows no longer turns the Mac's
 -- "Connected" into "not installed". device_key: "c:<computer id>" from a desktop app that says it, else "os:<system>".
--- 704: 703 is the highest number on dev. Additive only (reader 1): an older build ignores both.
+-- 475: 474 is the highest b on dev. Additive only (reader 1): an older build ignores both.
 ALTER TABLE turns ADD COLUMN device TEXT;
 CREATE TABLE integration_device_state (
   integration_id TEXT NOT NULL REFERENCES integrations(id) ON DELETE CASCADE,

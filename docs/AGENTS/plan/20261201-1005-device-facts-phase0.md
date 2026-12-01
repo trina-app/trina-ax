@@ -49,7 +49,7 @@ purpose (a device parameter, remote switch, in-use bar), window↔session bindin
 3. Web: the realtime client sends `dn`/`dv`/`dc` on connect; integrations take this computer's state; one line in
    the connector page/row; Settings › Browser names the computer.
 4. Server: hub keeps device facts per socket; `chat/device-line.ts` builds the section; turns store their device;
-   profiles carry their computer, `pickProfile` prefers this one; migration 704 (`integration_device_state`,
+   profiles carry their computer, `pickProfile` prefers this one; migration 475 (`integration_device_state`,
    `turns.device`); connection service writes per device; tools.ts tells the AI per device.
 5. Docs: decision file, `docs/CONNECTIONS.md`, `changes/device-facts-phase0.md`.
 6. Tests: unit (UA parse, hello, device section, device-change note, pickProfile preference, per-device writes), e2e
@@ -61,7 +61,7 @@ purpose (a device parameter, remote switch, in-use bar), window↔session bindin
 
 ## Risks
 
-- Migration 704 (703 is the highest on dev at 601afe407b/c3ce6e1533); additive (reader 1).
+- Migration 475 (474 is the highest component-B number on dev); additive (reader 1).
 - Claimed values (name, computer id) are display facts; cleaned of control/bidi characters and capped.
 - Prompt size: the device section is a few lines; other devices only in the person's own chats.
 - Stage 1 (window↔session binding) touches `hub.attach`; this branch adds one field there and rebases if it lands first.

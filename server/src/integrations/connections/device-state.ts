@@ -1,4 +1,4 @@
-// An app on the computer, per device (docs/decisions/20261201-device-facts-phase0.md, migration 704): what each of its
+// An app on the computer, per device (docs/decisions/20261201-device-facts-phase0.md, migration 475): what each of its
 // owner's computers last found when it checked or ran it. The connection's own row says one state for the person; a
 // failure on one computer used to overwrite another's "Connected" (2026-12-01: Aside failed on Windows, the Mac then
 // showed "not installed"). Here each computer writes only its own row, and the connection's row stays connected while

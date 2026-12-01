@@ -18,7 +18,7 @@ export interface DevicePrompt {
   appBrowser: boolean
 }
 
-/** What a turn keeps of its device (turns.device, migration 704): the facts as JSON. */
+/** What a turn keeps of its device (turns.device, migration 475): the facts as JSON. */
 export const deviceColumn = (f: DeviceFacts) => JSON.stringify(f)
 
 /** The device facts of a turns.device value, or null (none kept, or not readable). */

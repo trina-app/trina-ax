@@ -104,7 +104,7 @@ export function computerKeyOf(f: DeviceFacts): { computer?: string; os: DeviceOs
   return { ...(f.computer ? { computer: f.computer } : {}), os: f.os }
 }
 
-/** One sentence about a device for the AI: "the Trina AX desktop app 0.31.0 on Windows 11 (Windows PC)". */
+/** One sentence about a device for the AI: "the <app> desktop app 0.31.0 on Windows 11 (Windows PC)". */
 export function describeDevice(f: DeviceFacts, product: string): string {
   const sys = f.osVersion ?? osWord(f.os)
   switch (f.kind) {
