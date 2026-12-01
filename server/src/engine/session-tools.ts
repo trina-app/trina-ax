@@ -2,7 +2,7 @@
 // session in its transcript and a resumed session replays that list (prompt_snapshot_tool_replay), also a tool our
 // tool server no longer lists on this turn (set_title after the chat got its title, a disconnected service's tools,
 // browser tools after a phone turn, Agent when sub-agents are off). The lockdown of a resumed turn (model proxy
-// checkToolNames, the init check) takes these names as well, or the answer stops "for safety" (QA 2026-12-01).
+// checkToolNames) takes these names as well, or the answer stops "for safety" (QA 2026-12-01).
 // Calling one is still checked: our tool server runs only the turn's own tools, Claude Code's deny list refuses an
 // Agent or WebSearch the turn does not offer. Plan: docs/AGENTS/plan/20261201-1048-lockdown-session-replay.md.
 import { TEAM_TOOL_PREFIX } from '@mycel/shared'

@@ -795,7 +795,7 @@ export class TurnExec {
   /** that stretch, taken out of the answer while a continuation writes the answer; put back if it writes nothing */
   private staleText: { at: number; text: string; interim: number } | null = null
   /** what this Claude attempt was started with (the init check, docs/DECISIONS.md "Sub-agents") */
-  private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string>; toolSearch?: boolean; replayed?: ReadonlySet<string> } = { webSearch: true, subagents: false }
+  private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string>; toolSearch?: boolean } = { webSearch: true, subagents: false }
   /** the folder of the chat's project (loose files saved there get no placement note), null: none */
   projectFolder: string | null = null
   /** the chat's project whose skills this turn uses (docs/DECISIONS.md "Project skills": never in a room), null: none */
@@ -1924,7 +1924,7 @@ export class TurnExec {
             if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
             proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
           } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
-          this.lockdown = { webSearch, subagents, team: new Set(turnTools), toolSearch: claudeToolSearch(claude), replayed: new Set(replayed) }
+          this.lockdown = { webSearch, subagents, team: new Set(turnTools), toolSearch: claudeToolSearch(claude) }
           // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
           // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
           this.files.subagents ||= subagents

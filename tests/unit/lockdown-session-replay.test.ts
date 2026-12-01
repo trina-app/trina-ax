@@ -10,7 +10,6 @@ import { API } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { checkToolNames, toolPolicyOf } from '../../server/src/proxy/model-proxy'
-import { initProblem } from '../../server/src/chat/subagents'
 import { replayedTools } from '../../server/src/engine/session-tools'
 
 setDefaultTimeout(120_000)
@@ -44,12 +43,6 @@ describe('the session record', () => {
     expect(checkToolNames({ tools: [{ name: 'mcp__team__drive_list', type: 'bash_20250124' }] }, policy)).not.toBeNull()
     // without the record (a fresh session), the turn's list only
     expect(checkToolNames({ tools: [{ name: 'mcp__team__drive_list' }] }, { ...policy, replayed: undefined })).toContain('mcp__team__drive_list')
-  })
-  test('the init check: the same', () => {
-    const o = { webSearch: false, subagents: false, team: new Set(['read']), toolSearch: true, replayed: replayedTools(enc(recorded)) }
-    expect(initProblem({ tools: ['mcp__team__read', 'mcp__team__drive_list', 'Agent'], agents: [] }, o)).toBeNull()
-    expect(initProblem({ tools: ['mcp__team__post_to_room'], agents: [] }, o)).toContain('mcp__team__post_to_room')
-    expect(initProblem({ tools: ['Bash'], agents: [] }, { ...o, replayed: new Set(['Bash']) })).toContain('Bash')
   })
 })
 
