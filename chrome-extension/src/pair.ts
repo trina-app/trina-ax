@@ -35,9 +35,25 @@ async function ask(msg: unknown): Promise<ChromeNativeReply | { type: 'failed'; 
   }
 }
 
+/** After a Connect: the person's language as the team tells it (its hello, a moment after the link is saved), so the
+ * "connected" page speaks the language the popup and the team's page spoke, not the browser's (QA TC-9640: Korean
+ * Chrome, English account, a Korean "connected" page between English screens). Waits at most `ms`. */
+async function speakLinkLanguage(ms = 3000) {
+  const until = Date.now() + ms
+  for (;;) {
+    const l = await loadLink().catch(() => null)
+    if (l?.locale || Date.now() >= until) {
+      if (l?.locale) { useLocale(l.locale); document.documentElement.lang = uiLanguage(); document.title = t('extName') }
+      return
+    }
+    await new Promise((r) => setTimeout(r, 150))
+  }
+}
+
 /** "Connected to <team> (<address>)", the profile's name and a close button; or why it did not work */
 async function showResult(r: 'linked' | 'full' | 'failed') {
   history.replaceState(null, '', location.pathname)
+  if (r === 'linked') await speakLinkLanguage()
   const link = r === 'linked' ? await loadLink().catch(() => null) : null
   if (link) show(t('pairAppDone', [`${link.team.name} (${new URL(link.origin).host})`]), t('linkedBody', [link.label ?? '']))
   else show(t('pairAppTitle'), r === 'full' ? t('linksFull') : t('pairFailed'), true)
@@ -85,6 +101,7 @@ async function start() {
   await chrome.runtime.sendMessage({ type: 'linked' }).catch(() => {})
   const link = (await chrome.storage.local.get('link')).link as { linkId?: string; label?: string; user?: { name?: string } } | undefined
   if (link?.linkId) await ask({ type: 'linked', nonce, linkId: link.linkId })
+  await speakLinkLanguage()
   // the team and its address in plain sight: the person sees where this browser now answers
   show(t('pairAppDone', [`${r.team} (${new URL(origin).host})`]), t('pairAppDoneBody', [String(link?.label || r.label)]))
   await closeSoon()

@@ -38,7 +38,7 @@ Stop any task from the extension's icon.
 
 With a Trina AX team
 Trina AX is an AI workspace for teams. Open your team in a tab, click the extension and press Connect. Then your team
-chat can work in your browser, and the side panel (click the icon or press Alt+Shift+T) lets you ask about the page you
+chat can work in your browser, and the side panel (click the icon or press Alt+Shift+T on a Mac, Ctrl+Shift+Y on Windows and Linux) lets you ask about the page you
 are on, attach a screenshot or a file, and choose which AI answers. Site approvals and the audit log stay with your
 team.
 

@@ -13,6 +13,8 @@ declare namespace chrome {
     const lastError: { message?: string } | undefined
     function getManifest(): { version: string; name: string }
     function getURL(path: string): string
+    /** the system Chrome runs on (mac, win, linux, cros, android, openbsd, fuchsia) */
+    function getPlatformInfo(): Promise<{ os: string; arch: string }>
     function sendMessage<T = unknown>(message: unknown): Promise<T>
     /** one message to a native messaging host (Chrome starts it, for the ids its manifest allows only) */
     function sendNativeMessage(application: string, message: unknown): Promise<unknown>
@@ -98,6 +100,8 @@ declare namespace chrome {
 
   export namespace commands {
     const onCommand: Event<(command: string, tab?: tabs.Tab) => void>
+    /** the extension's commands with the key Chrome assigned ('' when none: taken by Chrome or another extension) */
+    function getAll(): Promise<{ name?: string; shortcut?: string; description?: string }[]>
   }
 
   export namespace tabs {
