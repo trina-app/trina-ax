@@ -1,5 +1,5 @@
 // Two phone screens (below 768 px), rendered and pressed:
-// - the 나 tab opens the Settings list (/settings), which starts with the person's photo, name and title (or role)
+// - the photo in a tab's top bar opens the Settings list (/settings; 나 is no tab), which starts with the person's photo, name and title (or role)
 //   linking to the profile, leaves out its own 프로필 row there and starts on its title (no ring on a ←); a computer
 //   keeps its start;
 // - the profile's Save shows only once something changed;
@@ -13,9 +13,10 @@ import { act } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import type { Me, TreeResponse } from '@mycel/shared/api'
-import { useLocaleStore } from '../../src/i18n'
+import { translate, useLocaleStore } from '../../src/i18n'
 import { useSession } from '../../src/store/session'
 import { BottomTabs } from '../../src/components/BottomTabs'
+import { PhoneTopBar } from '../../src/components/PhoneTopBar'
 import SettingsDialog from '../../src/components/settings/SettingsDialog'
 import SettingsPane from '../../src/pages/Settings'
 import { DialogHost } from '../../src/components/ui'
@@ -71,10 +72,24 @@ beforeEach(() => {
   useSession.setState({ status: { kind: 'signed-in', me: me('재무 매니저') } } as never)
 })
 
-test('the 나 tab opens the Settings list, not the profile', () => {
+test('나 is no tab: the photo at the right of a tab\'s top bar opens the Settings list (a push), not the profile', async () => {
   const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/rooms']}><BottomTabs /></MemoryRouter>)
-  const tab = /<a [^>]*data-testid="tab-me"[^>]*>/.exec(html)?.[0] ?? ''
-  expect(tab).toContain('href="/settings"')
+  expect(html).not.toContain('data-testid="tab-me"')
+  let seen = null as { path: string; type: string } | null
+  function Where() {
+    const l = useLocation()
+    seen = { path: l.pathname, type: useNavigationType() }
+    return null
+  }
+  const m = await mount(<MemoryRouter initialEntries={['/rooms']}><PhoneTopBar /><Where /></MemoryRouter>)
+  try {
+    const photo = m.get('me-open')
+    expect(photo.getAttribute('aria-label')).toBe(translate('ko', 'tabs.me'))
+    await act(async () => void photo.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true })))
+    expect(seen).toEqual({ path: '/settings', type: 'PUSH' })
+  } finally {
+    await m.unmount()
+  }
 })
 
 describe('Settings on a phone', () => {

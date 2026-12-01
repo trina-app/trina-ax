@@ -8,7 +8,8 @@
 // canGoBack: an overlay's entry is on show (Back closes it, lib/backCloses.ts), or the phone's stack has entries under
 // this one (lib/screenHistory.ts `scr`: its first entry is the tab's root, where Back stops). On a computer-width page
 // (an Android tablet) there is no stack: the router's own entries. home: on the start tab, or in no tab (the sign-in
-// pages, a page of its own): Back with nothing under it leaves the app there.
+// pages, a page of its own): Back with nothing under it leaves the app there. On a phone 나 (isMePath) is no tab's but
+// never home: opened from outside, Back at its list goes to the start tab (a tablet's width keeps leaving, as before).
 // An app without nav-v1 hears none of it (lib/mobile.ts setAppNav), and its Back walks the history as before.
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -18,7 +19,7 @@ import { HISTORY_STEPS_EVENT, historyStepping } from './historySteps'
 import { setAppNav, type AppNav } from './mobile'
 import { navigateTo } from './nav'
 import { isOverlay, isPhone, knownTab, switchTab, type Scr } from './screenHistory'
-import { START_TAB, TAB_ROOT, tabOf } from './tabs'
+import { isMePath, START_TAB, TAB_ROOT, tabOf } from './tabs'
 
 /** Where Back goes from the history entry on show (its state, its path, a phone-width page or not). Pure: unit tested. */
 export function appNavOf(state: unknown, path: string, phone: boolean): AppNav {
@@ -26,7 +27,9 @@ export function appNavOf(state: unknown, path: string, phone: boolean): AppNav {
   const sc = phone && s.scr && Array.isArray(s.scr.trail) && s.scr.trail.length ? s.scr : null
   // the tab marked in the bar (components/BottomTabs.tsx): the stack's
   const tab = !phone ? null : sc ? knownTab(sc) : tabOf(path)
-  const home = tab === null || tab === START_TAB
+  // 나 opened from outside (a link, a notification) is a stack of no tab: Back at its root goes to the start tab, as
+  // from another tab's root, never out of the app
+  const home = tab === START_TAB || (tab === null && !(phone && isMePath(path)))
   if (isOverlay(state)) return { canGoBack: true, home }
   const idx = typeof s.idx === 'number' ? s.idx : 0
   // the stack's first entry (an entry that does not say: as far back as its trail goes, as the history reads it)

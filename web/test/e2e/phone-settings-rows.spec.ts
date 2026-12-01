@@ -347,7 +347,7 @@ test.describe('TC-263: phone Settings has no duplicate entries or loops (owner, 
   })
 
   test('2. Activity › ⚙ — no Notifications ↔ Activity loop; the unread count is not repeated there', async ({ page }) => {
-    await me(page, 'settings-inbox')
+    await openTab(page, 'activity')
     await expect(page).toHaveURL(/\/activity$/)
     const length = await page.evaluate(() => history.length)
     await page.getByTestId('activity-settings-phone').click()
