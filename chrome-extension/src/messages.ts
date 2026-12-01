@@ -156,8 +156,7 @@ const en = {
   askNo: "Don't allow",
   askAll: "Allow all sites in this profile",
   askOfferTitle: "Copy the site settings of \"$1\" here?",
-  askOfferBody: "$1 allowed sites will be added to this profile. Nothing here is removed.",
-  askOfferAll: "It also allows all sites.",
+  askOfferBody: "These $1 sites will be added to this profile. Nothing here is removed. Banking, payment and this computer's addresses are never copied: they are asked here.",
   askCopy: "Copy",
   askNotNow: "Not now",
   askDone: "Done. You can close this window.",
@@ -177,6 +176,8 @@ const en = {
   pairLocalWorking: "Connecting this profile to Claude Code · Codex…",
   pairLocalDone: "This profile is ready for Claude Code · Codex.",
   pairLocalFailed: "This profile could not reach the helper on this computer",
+  askHistoryTitle: "Let your AI apps on this computer search this profile's history?",
+  askHistoryBody: "Claude Code, Codex or Claude asked to find a page you visited. They get the page title, address and visit time of matches only; banking, payment and account pages are left out. Chrome may ask you once more.",
 } as const
 
 export type MessageKey = keyof typeof en
@@ -332,8 +333,7 @@ const ko: Record<MessageKey, string> = {
   askNo: "허용 안 함",
   askAll: "이 프로필의 모든 사이트 허용",
   askOfferTitle: "\"$1\"의 사이트 설정을 여기에 복사할까요?",
-  askOfferBody: "허용한 사이트 $1개가 이 프로필에 더해져요. 여기 있던 건 지워지지 않아요.",
-  askOfferAll: "모든 사이트 허용도 함께 켜져요.",
+  askOfferBody: "아래 사이트 $1개가 이 프로필에 더해져요. 여기 있던 건 지워지지 않아요. 은행·결제 사이트와 이 컴퓨터의 주소는 복사하지 않고 여기서 따로 물어봐요.",
   askCopy: "복사",
   askNotNow: "나중에",
   askDone: "됐어요. 이 창은 닫아도 돼요.",
@@ -353,6 +353,8 @@ const ko: Record<MessageKey, string> = {
   pairLocalWorking: "이 프로필을 Claude Code · Codex와 연결하는 중…",
   pairLocalDone: "이 프로필은 Claude Code · Codex와 쓸 준비가 됐어요.",
   pairLocalFailed: "이 프로필이 이 컴퓨터의 도우미에 닿지 못했어요",
+  askHistoryTitle: "이 컴퓨터의 AI 앱이 이 프로필의 방문 기록을 찾아도 될까요?",
+  askHistoryBody: "Claude Code · Codex · Claude가 예전에 본 페이지를 찾으려고 해요. 찾은 페이지의 제목, 주소, 방문 시각만 받고, 은행·결제·계정 페이지는 빠져요. Chrome이 한 번 더 물어볼 수 있어요.",
 }
 
 const ja: Record<MessageKey, string> = {
@@ -506,8 +508,7 @@ const ja: Record<MessageKey, string> = {
   askNo: "許可しない",
   askAll: "このプロファイルのすべてのサイトを許可",
   askOfferTitle: "「$1」のサイト設定をここにコピーしますか？",
-  askOfferBody: "許可したサイト $1 件がこのプロファイルに追加されます。ここにある設定は消えません。",
-  askOfferAll: "すべてのサイトの許可もオンになります。",
+  askOfferBody: "次の $1 件のサイトがこのプロファイルに追加されます。ここにある設定は消えません。銀行・決済サイトとこのコンピュータのアドレスはコピーせず、ここで改めて確認します。",
   askCopy: "コピー",
   askNotNow: "今はしない",
   askDone: "完了しました。このウィンドウは閉じてかまいません。",
@@ -527,6 +528,8 @@ const ja: Record<MessageKey, string> = {
   pairLocalWorking: "このプロファイルを Claude Code・Codex につないでいます…",
   pairLocalDone: "このプロファイルは Claude Code・Codex で使う準備ができました。",
   pairLocalFailed: "このプロファイルからこのコンピュータのヘルパーに届きませんでした",
+  askHistoryTitle: "このコンピュータの AI アプリにこのプロファイルの履歴を検索させますか？",
+  askHistoryBody: "Claude Code・Codex・Claude が以前見たページを探そうとしています。渡すのは一致したページのタイトル、アドレス、訪問時刻だけで、銀行・決済・アカウントのページは除きます。Chrome がもう一度確認することがあります。",
 }
 
 const zh_CN: Record<MessageKey, string> = {
@@ -680,8 +683,7 @@ const zh_CN: Record<MessageKey, string> = {
   askNo: "不允许",
   askAll: "允许此个人资料中的所有网站",
   askOfferTitle: "把“$1”的网站设置复制到这里吗？",
-  askOfferBody: "$1 个已允许的网站会加入这个个人资料。这里原有的设置不会被删除。",
-  askOfferAll: "同时会允许所有网站。",
+  askOfferBody: "以下 $1 个网站会加入这个个人资料。这里原有的设置不会被删除。银行、支付网站和这台电脑上的地址不会被复制，会在这里单独询问。",
   askCopy: "复制",
   askNotNow: "以后再说",
   askDone: "完成。可以关闭这个窗口了。",
@@ -701,6 +703,8 @@ const zh_CN: Record<MessageKey, string> = {
   pairLocalWorking: "正在把这个个人资料连接到 Claude Code · Codex…",
   pairLocalDone: "这个个人资料已可配合 Claude Code · Codex 使用。",
   pairLocalFailed: "这个个人资料无法连接到这台电脑上的辅助程序",
+  askHistoryTitle: "允许这台电脑上的 AI 应用搜索此个人资料的浏览记录吗？",
+  askHistoryBody: "Claude Code、Codex 或 Claude 想找到你之前访问过的页面。它们只会得到匹配页面的标题、地址和访问时间；银行、支付和账号页面不会包含在内。Chrome 可能还会再问你一次。",
 }
 
 const es: Record<MessageKey, string> = {
@@ -854,8 +858,7 @@ const es: Record<MessageKey, string> = {
   askNo: "No permitir",
   askAll: "Permitir todos los sitios en este perfil",
   askOfferTitle: "¿Copiar aquí los ajustes de sitios de \"$1\"?",
-  askOfferBody: "Se añadirán $1 sitios permitidos a este perfil. No se quita nada de aquí.",
-  askOfferAll: "También permite todos los sitios.",
+  askOfferBody: "Se añadirán estos $1 sitios a este perfil. No se quita nada de aquí. Los sitios de bancos y pagos y las direcciones de este ordenador nunca se copian: se preguntan aquí.",
   askCopy: "Copiar",
   askNotNow: "Ahora no",
   askDone: "Hecho. Puedes cerrar esta ventana.",
@@ -875,6 +878,8 @@ const es: Record<MessageKey, string> = {
   pairLocalWorking: "Conectando este perfil con Claude Code · Codex…",
   pairLocalDone: "Este perfil está listo para Claude Code · Codex.",
   pairLocalFailed: "Este perfil no pudo comunicarse con el programa auxiliar de este ordenador",
+  askHistoryTitle: "¿Dejar que tus apps de IA de este ordenador busquen en el historial de este perfil?",
+  askHistoryBody: "Claude Code, Codex o Claude quieren encontrar una página que visitaste. Solo reciben el título, la dirección y la hora de visita de las coincidencias; se excluyen las páginas de bancos, pagos y cuentas. Chrome puede preguntarte una vez más.",
 }
 
 const id: Record<MessageKey, string> = {
@@ -1028,8 +1033,7 @@ const id: Record<MessageKey, string> = {
   askNo: "Jangan izinkan",
   askAll: "Izinkan semua situs di profil ini",
   askOfferTitle: "Salin pengaturan situs dari \"$1\" ke sini?",
-  askOfferBody: "$1 situs yang diizinkan akan ditambahkan ke profil ini. Tidak ada yang dihapus di sini.",
-  askOfferAll: "Ini juga mengizinkan semua situs.",
+  askOfferBody: "$1 situs berikut akan ditambahkan ke profil ini. Tidak ada yang dihapus di sini. Situs bank, pembayaran, dan alamat komputer ini tidak pernah disalin: akan ditanyakan di sini.",
   askCopy: "Salin",
   askNotNow: "Nanti saja",
   askDone: "Selesai. Anda dapat menutup jendela ini.",
@@ -1049,6 +1053,8 @@ const id: Record<MessageKey, string> = {
   pairLocalWorking: "Menghubungkan profil ini ke Claude Code · Codex…",
   pairLocalDone: "Profil ini siap untuk Claude Code · Codex.",
   pairLocalFailed: "Profil ini tidak dapat menjangkau program pembantu di komputer ini",
+  askHistoryTitle: "Izinkan aplikasi AI di komputer ini mencari riwayat profil ini?",
+  askHistoryBody: "Claude Code, Codex, atau Claude ingin menemukan halaman yang pernah Anda kunjungi. Mereka hanya menerima judul, alamat, dan waktu kunjungan halaman yang cocok; halaman bank, pembayaran, dan akun tidak disertakan. Chrome mungkin bertanya sekali lagi.",
 }
 
 export const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, ko, ja, zh_CN, es, id }

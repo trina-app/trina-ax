@@ -12,7 +12,7 @@ import { allRuns, endRun, finishRun } from './runs'
 import { forgetRun } from './outline'
 import { searchHistory } from './history'
 import { live } from './state'
-import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
+import { addOnce, applyDecision, askKind, EMPTY, LOCAL_SETTINGS_KEY, mergeOffer, offerOf, offerSites, offersAll, ONCE_MS, parseSettings, removeSite, rulesFor, type AskDecision, type AskKind, type LocalSettings, type OnceGrants } from './local-rules'
 
 /** off: standalone is not on here; connecting; ready; missing: Chrome found no helper (the setup command was not run, or
  * it was removed); blocked: Chrome refused it (a managed browser's policy, or this copy's id is not in its list);
@@ -58,10 +58,9 @@ async function saveSettings(s: LocalSettings) { await chrome.storage.local.set({
 
 // ------------------------------------------------------------------ the port
 
-function post(m: unknown) {
-  try { port?.postMessage(m) } catch { /* closed: onDisconnect follows */ }
+function post(m: unknown, on: chrome.runtime.Port | null = port) {
+  try { on?.postMessage(m) } catch { /* closed: onDisconnect follows */ }
 }
-const sendFrame = (f: ChromeClientFrame) => post(f)
 
 /** a fresh random mark in this install's own storage: the helper finds which profile folder holds it */
 async function writeMark(): Promise<string | undefined> {
@@ -72,7 +71,15 @@ async function writeMark(): Promise<string | undefined> {
 
 /** Open the port when standalone is on (alarms, start-up and wake-ups call it freely). `force`: the person pressed
  * Check, or turned it on: try even after Chrome said the helper is missing. */
-export async function startLocal(force = false): Promise<void> {
+let starting: Promise<void> | null = null
+export function startLocal(force = false): Promise<void> {
+  // start-up, install, the alarm and Check may all ask at once: one port per profile, never two helpers
+  if (starting) return starting
+  starting = openPort(force).finally(() => { starting = null })
+  return starting
+}
+
+async function openPort(force: boolean): Promise<void> {
   const s = await loadSettings()
   if (!s.on && !force) { st.state = 'off'; return }
   if (port) return
@@ -88,7 +95,7 @@ export async function startLocal(force = false): Promise<void> {
     return
   }
   port = p
-  p.onMessage.addListener((m: unknown) => onFrame(m))
+  p.onMessage.addListener((m: unknown) => onFrame(m, p))
   p.onDisconnect.addListener(() => {
     const why = String(chrome.runtime.lastError?.message ?? '')
     if (port === p) port = null
@@ -113,7 +120,9 @@ function stopPort() {
   try { p?.disconnect() } catch { /* gone */ }
 }
 
-function onFrame(m: unknown) {
+function onFrame(m: unknown, from: chrome.runtime.Port) {
+  // a port that is not this profile's live one any more says nothing
+  if (from !== port) return
   const local = LocalHostFrame.safeParse(m)
   if (local.success) {
     const f = local.data
@@ -148,7 +157,7 @@ function onFrame(m: unknown) {
   const f = r.data
   switch (f.type) {
     case 'browser.call':
-      void runLocalCall(f.call)
+      void runLocalCall(f.call, from)
       break
     case 'browser.cancel':
       cancelCall(`local:${f.callId}`)
@@ -161,7 +170,10 @@ function onFrame(m: unknown) {
     case 'history.search': {
       // a team's own addresses never show (when this profile is also linked to a team)
       const hosts = live.link ? [...live.link.teamHosts, new URL(live.link.origin).hostname] : []
-      void searchHistory(f, hosts, 0, sendFrame)
+      const send = (x: ChromeClientFrame) => post(x, from)
+      // the AI apps on this computer search this profile's history only after its person said yes here, once (Chrome's
+      // own permission, perhaps given for a team, is not enough)
+      void historyAllowed(f.ask).then((ok) => ok ? searchHistory(f, hosts, 0, send) : send({ type: 'history.result', id: f.id, outcome: ok === false ? 'denied' : 'needed' }))
       break
     }
     default:
@@ -186,8 +198,10 @@ const errorResult = (callId: string, text: string, extra: Partial<BrowserResult>
 
 /** One call from the person's AI app: only a standalone run's, under this profile's own settings; a site nobody allowed
  * asks the person here, then the call goes on (at most 4 asks in one call). */
-export async function runLocalCall(call: BrowserCall): Promise<void> {
+export async function runLocalCall(call: BrowserCall, on: chrome.runtime.Port | null = port): Promise<void> {
   const id = call.callId
+  // every answer goes back on the port the call came in on
+  const post = (m: unknown) => { try { on?.postMessage(m) } catch { /* closed */ } }
   if (!call.run || !call.run.id.startsWith(LOCAL_RUN_PREFIX)) {
     post({ type: 'browser.result', result: errorResult(id, 'This call names no task of an AI app on this computer; nothing was done.') })
     return
@@ -236,16 +250,16 @@ export async function runLocalCall(call: BrowserCall): Promise<void> {
 export const ASK_MS = 3 * 60_000
 type Answer = AskDecision | 'none'
 export interface AskView {
-  kind: AskKind | 'offer'
+  kind: AskKind | 'offer' | 'history'
   host?: string
   app?: string
   profile?: string
   /** "Allow all sites in this profile" is offered */
   all?: boolean
-  /** an offer: the other profile's name and how many settings */
+  /** an offer: the other profile's name and the sites it would add here (banking, payment, crypto and this computer's
+   * addresses are never copied: each is asked in this profile) */
   from?: string
-  count?: number
-  allSites?: boolean
+  sites?: string[]
 }
 const asks = new Map<string, { view: AskView; resolve: (a: Answer) => void; windowId?: number }>()
 /** one window per host: a second call needing the same site waits on the same answer */
@@ -281,6 +295,18 @@ async function askSite(host: string, app: string, ms: number): Promise<Answer> {
   return p
 }
 
+/** Standalone history search: this profile's person allowed it in the extension's own window (kept); `ask` false (no
+ * window may open now): null when not allowed yet */
+async function historyAllowed(ask: boolean): Promise<boolean | null> {
+  if ((await loadSettings()).history) return true
+  if (!ask) return null
+  const d = await openAsk({ kind: 'history' }, ASK_MS)
+  if (d === 'none') return null
+  if (d === 'no') return false
+  await saveSettings({ ...(await loadSettings()), history: true })
+  return true
+}
+
 let offerOpen = false
 let offers: number[] = []
 /** Another profile offers its site settings: this profile's person copies them with their own click, or not. One open
@@ -292,8 +318,9 @@ async function askOffer(from: string, settings: LocalSiteSettings) {
   offers.push(now)
   offerOpen = true
   try {
-    const count = settings.sites.length + settings.office.length + settings.loopback.length
-    const d = await openAsk({ kind: 'offer', from: from.slice(0, 120), count, allSites: settings.allSites }, ASK_MS)
+    const copied = offerSites(settings)
+    if (!copied.length) return
+    const d = await openAsk({ kind: 'offer', from: from.slice(0, 120), sites: copied }, ASK_MS)
     if (d === 'always') await saveSettings(mergeOffer(await loadSettings(), settings))
   } finally {
     offerOpen = false

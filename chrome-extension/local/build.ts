@@ -43,6 +43,10 @@ trina_chrome_setup() {
   if [ "$(uname -m)" = "arm64" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then arch="arm64"; fi
   if [ "$arch" = "arm64" ]; then want="$sum_arm64"; else want="$sum_x64"; fi
   dir="$HOME/.trina-chrome"
+  if [ -L "$dir" ] || [ -L "$dir/bin" ]; then
+    echo "! $dir is a link to somewhere else, so nothing was installed. Remove it and run the same command again."
+    exit 1
+  fi
   mkdir -p "$dir/bin"
   chmod 700 "$dir"
   tmp="$(mktemp "$dir/bin/.download.XXXXXX")"

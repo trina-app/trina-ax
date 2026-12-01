@@ -4,7 +4,7 @@
 // never covered by "all sites", banking/payment/crypto never by "all sites" nor for scripts, tokens hidden in network
 // bodies; and team calls keep their hard block on this computer (sites.ts, guard.ts).
 import { describe, expect, test } from 'bun:test'
-import { addOnce, applyDecision, askKind, EMPTY, maskTokens, mergeOffer, offersAll, parseSettings, removeSite, rulesFor, scriptRefused } from '../../chrome-extension/src/local-rules'
+import { addOnce, applyDecision, askKind, EMPTY, maskTokens, mergeOffer, offerSites, offersAll, parseSettings, removeSite, rulesFor, scriptRefused } from '../../chrome-extension/src/local-rules'
 import { checkUrl, loopbackKey } from '../../chrome-extension/src/sites'
 import { documentSourceVerdict, requestVerdict } from '../../chrome-extension/src/guard'
 
@@ -44,14 +44,22 @@ describe('what the ask offers and keeps', () => {
     expect(applyDecision(on, 'example.com', 'no')).toEqual(on)
     expect(addOnce({ sites: [], office: [], loopback: [] }, 'localhost:5173')).toEqual({ sites: [], office: [], loopback: ['localhost:5173'] })
   })
-  test('remove and copy from another profile (added, never removed; this computer only as ports)', () => {
+  test('remove; copying another profile\'s offer adds only plain and office sites, never banks, ports or "all sites"', () => {
     const s = { ...on, sites: ['a.com'], loopback: ['localhost:1'] }
     expect(removeSite(s, 'a.com').sites).toEqual([])
     expect(removeSite(s, 'localhost:1').loopback).toEqual([])
-    const merged = mergeOffer(s, { sites: ['b.com', 'localhost:9'], office: [], loopback: ['localhost:2', 'evil.com'], allSites: false })
+    const offer = { sites: ['b.com', 'chase.com', 'localhost:9'], office: ['10.0.0.5'], loopback: ['localhost:2'], allSites: true }
+    expect(offerSites(offer)).toEqual(['b.com', '10.0.0.5'])
+    const merged = mergeOffer(s, offer)
     expect(merged.sites).toEqual(['a.com', 'b.com'])
-    expect(merged.loopback).toEqual(['localhost:1', 'localhost:2'])
+    expect(merged.office).toEqual(['10.0.0.5'])
+    expect(merged.loopback).toEqual(['localhost:1'])
+    expect(merged.allSites).toBe(false)
     expect(mergeOffer(s, { bad: true } as never)).toEqual(s)
+  })
+  test('history search is its own yes, kept', () => {
+    expect(parseSettings({ on: true, history: true }).history).toBe(true)
+    expect(parseSettings({ on: true, history: 'yes' }).history).toBeUndefined()
   })
 })
 
@@ -90,5 +98,7 @@ describe('scripts and network bodies', () => {
     const out = maskTokens(body)
     for (const secret of ['abcdef123456', 'zzzzzzzzzz', 'abc.def.ghijklmnop', 'sflKxwRJSMeKKF2QT4fwpMeJf36P', 'abcdef0123']) expect(out).not.toContain(secret)
     expect(out).toContain('"user":"kim"')
+    // a key inside a longer word is not a secret's name
+    expect(maskTokens('inside=abcdefgh')).toBe('inside=abcdefgh')
   })
 })

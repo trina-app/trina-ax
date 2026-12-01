@@ -186,6 +186,8 @@ export function checkUrl(raw: string, rules: SiteRules, teamHosts: readonly stri
   // the hard block below. Only names that are this computer's by themselves: a public name answering from here (DNS
   // rebinding) is still stopped by the guard (documentSourceVerdict).
   const lb = rules.loopback ? loopbackKey(u) : null
+  // a team's own address stays a hard block, also when it is served from this computer
+  if (lb && isTeamHost(u.hostname, teamHosts)) return { kind: 'blocked', message: BLOCK.team(u.host) }
   if (lb) return rules.loopback!.includes(lb) ? { kind: 'ok', host: lb } : { kind: 'need', host: lb, loopback: true }
   const block = hardBlock(u, teamHosts)
   if (block) return { kind: 'blocked', message: block }

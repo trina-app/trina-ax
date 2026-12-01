@@ -208,6 +208,7 @@ export function runHost(d: HostDeps): void {
   }
 
   function fromSession(s: Session, m: unknown) {
+    const sock = s.sock
     const o = m as Record<string, unknown> | null
     if (o?.type === 'client') {
       const first = s.name === null
@@ -222,6 +223,14 @@ export function runHost(d: HostDeps): void {
     }
     const out = admitFromSession(m, s, { calls: callOwner, histories: historyOwner })
     if (!out) return
+    // past what Chrome takes from a helper (1 MB): answered at once, never left waiting
+    if (!frame(out)) {
+      if (out.type === 'browser.call') {
+        const callId = (out.call as { callId: string }).callId
+        sock.write(`${JSON.stringify({ type: 'browser.result', result: { callId, ok: false, content: [{ type: 'text', text: 'This call is too large to send to the browser (over 1 MB). Send less at once.' }], error: 'too large' } })}\n`)
+      }
+      return
+    }
     if (out.type === 'browser.call') {
       const call = out.call as { callId: string; run: { id: string } }
       callOwner.set(call.callId, s)

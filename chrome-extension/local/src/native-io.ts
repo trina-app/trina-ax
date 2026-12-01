@@ -1,3 +1,5 @@
+import { StringDecoder } from 'node:string_decoder'
+
 // Chrome's native messaging framing on stdin/stdout: each message is a 4-byte length in this computer's byte order and
 // that many bytes of UTF-8 JSON. Chrome takes at most 1 MB per message from a host; it may send a host larger ones (a
 // screenshot in a result), up to MAX_IN here.
@@ -37,9 +39,11 @@ export class FrameReader {
 /** Newline-separated JSON on a socket: one object per line, a line past `max` closes the reader */
 export class LineReader {
   private buf = ''
+  /** a character split across two chunks stays whole (Korean page text) */
+  private dec = new StringDecoder('utf8')
   constructor(private onLine: (m: unknown) => void, private onTooLong: () => void, private max = 70 * 1024 * 1024) {}
   push(chunk: Buffer | string) {
-    this.buf += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+    this.buf += typeof chunk === 'string' ? chunk : this.dec.write(chunk)
     for (;;) {
       const i = this.buf.indexOf('\n')
       if (i < 0) { if (this.buf.length > this.max) { this.buf = ''; this.onTooLong() } return }

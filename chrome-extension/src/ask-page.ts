@@ -43,7 +43,17 @@ async function start() {
     document.title = t('askOfferTitle', [v.from ?? ''])
     const no = button(t('askNotNow'), 'no', id)
     actions.append(no, button(t('askCopy'), 'always', id, 'primary'))
-    app.replaceChildren(el('h1', document.title), el('p', t('askOfferBody', [String(v.count ?? 0)])), ...(v.allSites ? [el('p', t('askOfferAll'), 'note')] : []), actions)
+    const list = el('ul', undefined, 'note')
+    for (const h of v.sites ?? []) list.append(el('li', h))
+    app.replaceChildren(el('h1', document.title), el('p', t('askOfferBody', [String(v.sites?.length ?? 0)])), list, actions)
+    no.focus()
+    return
+  }
+  if (v.kind === 'history') {
+    document.title = t('askHistoryTitle')
+    const no = button(t('askNo'), 'no', id)
+    actions.append(no, button(t('askAlways'), 'always', id, 'primary'))
+    app.replaceChildren(el('h1', document.title), el('p', t('askHistoryBody')), actions)
     no.focus()
     return
   }

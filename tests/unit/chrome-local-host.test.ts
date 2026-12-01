@@ -63,6 +63,13 @@ describe('framing', () => {
     r.push('{"a":1}\n{"b"')
     r.push(':2}\nnot json\n')
     expect(got).toEqual([{ a: 1 }, { b: 2 }])
+    // a character cut between two chunks stays whole
+    const kr = Buffer.from('{"t":"café ✓ 😀"}\n', 'utf8')
+    const r2got: unknown[] = []
+    const r2 = new LineReader((m) => r2got.push(m), () => {})
+    r2.push(kr.subarray(0, 8))
+    r2.push(kr.subarray(8))
+    expect(r2got).toEqual([{ t: 'café ✓ 😀' }])
     r.push('x'.repeat(30))
     expect(got.at(-1)).toBe('long')
   })

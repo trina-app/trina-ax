@@ -24,7 +24,12 @@
   window in that profile (Allow once · Always allow · Don't allow, and "Allow all sites in this profile" for a plain
   public site); the call waits up to 3 minutes. No "every profile" switch: "Use these site settings in my other
   profiles" sends an offer that each other profile's own window asks its person to copy (one open offer, five an hour).
-  Nothing about sites is kept in a file the AI could write.
+  An offer can appear from any program of this user, so it copies only what its window lists: plain public sites and
+  office addresses; banking, payment and crypto sites, this computer's ports and "all sites" are never copied (each is
+  asked in that profile). Nothing about sites is kept in a file the AI could write.
+- **Rule, history:** the AI apps on this computer search a profile's history only after its person said yes in the
+  extension's own window once (kept in that profile), whatever Chrome's permission already allows (a team may have
+  asked for it).
 - **Rule, this computer:** standalone calls may open `localhost`, `*.localhost`, `127.x` and `[::1]` after the ask, keyed by
   name and port (each port its own; never covered by "all sites"). A public name answering from a loopback address (DNS
   rebinding) is still stopped; team calls keep the hard block.

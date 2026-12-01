@@ -83,8 +83,8 @@ export function addToClaudeDesktop(home: string, program: string): 'added' | 'ab
     const raw = fs.readFileSync(file, 'utf8')
     try { cfg = raw.trim() ? JSON.parse(raw) : {} } catch { return 'unreadable' }
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return 'unreadable'
-    // it may hold other servers' keys: the backup is this user's only
-    writeFileAtomic(`${file}.bak`, raw, 0o600)
+    // it may hold other servers' keys: the backup is this user's only; the first one is kept (the settings before us)
+    if (!fs.existsSync(`${file}.bak`)) writeFileAtomic(`${file}.bak`, raw, 0o600)
   }
   const servers = (cfg.mcpServers && typeof cfg.mcpServers === 'object' ? cfg.mcpServers : {}) as Record<string, unknown>
   cfg.mcpServers = { ...servers, [CHROME_LOCAL_MCP_NAME]: { command: program, args: ['mcp'] } }

@@ -16,6 +16,8 @@ export interface LocalSettings {
   allSites: boolean
   /** profiles "Connect all" leaves alone (keys `<browser>/<folder>`) */
   skip: string[]
+  /** the person let their AI apps on this computer search this profile's browsing history */
+  history?: boolean
 }
 
 export const LOCAL_SETTINGS_KEY = 'standalone'
@@ -26,7 +28,7 @@ const strings = (v: unknown, max = LIST_MAX): string[] => (Array.isArray(v) ? v.
 
 export function parseSettings(v: unknown): LocalSettings {
   const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
-  return { on: o.on === true, sites: strings(o.sites), office: strings(o.office), loopback: strings(o.loopback, 200), allSites: o.allSites === true, skip: strings(o.skip, 200) }
+  return { on: o.on === true, sites: strings(o.sites), office: strings(o.office), loopback: strings(o.loopback, 200), allSites: o.allSites === true, skip: strings(o.skip, 200), ...(o.history === true ? { history: true } : {}) }
 }
 
 /** What one person allowed for a while (Allow once): per run, ten minutes */
@@ -84,16 +86,20 @@ export function removeSite(s: LocalSettings, host: string): LocalSettings {
   return { ...s, sites: s.sites.filter((x) => x !== host), office: s.office.filter((x) => x !== host), loopback: s.loopback.filter((x) => x !== host) }
 }
 
-/** The settings another profile offers, as this profile would keep them once its person pressed Copy: added to its own
- * (nothing of this profile's is removed) */
-export function mergeOffer(s: LocalSettings, offer: LocalSiteSettings): LocalSettings {
+/** What another profile's offer may add here: plain public sites and office addresses only. Banking, payment and crypto
+ * sites, this computer's addresses and "all sites" are never copied (each is asked in this profile), so one click on an
+ * offer (which any program of this user could make appear) never grants more than the list it shows. */
+export function offerSites(offer: LocalSiteSettings): string[] {
   const o = LocalSiteSettings.safeParse(offer)
-  if (!o.success) return s
+  if (!o.success) return []
+  return [...new Set([...o.data.sites, ...o.data.office].filter((h) => { const k = askKind(h); return k === 'site' || k === 'office' }))].slice(0, LIST_MAX)
+}
+
+/** The settings after this profile's person pressed Copy on an offer: offerSites added, nothing of this profile's removed */
+export function mergeOffer(s: LocalSettings, offer: LocalSiteSettings): LocalSettings {
   let out = s
-  for (const h of o.data.sites) if (askKind(h) !== 'loopback') out = { ...out, sites: add(out.sites, h) }
-  for (const h of o.data.office) out = { ...out, office: add(out.office, h) }
-  for (const h of o.data.loopback) if (askKind(h) === 'loopback') out = { ...out, loopback: add(out.loopback, h) }
-  return o.data.allSites ? { ...out, allSites: true } : out
+  for (const h of offerSites(offer)) out = askKind(h) === 'office' ? { ...out, office: add(out.office, h) } : { ...out, sites: add(out.sites, h) }
+  return out
 }
 
 /** What this profile offers to another */
@@ -116,7 +122,7 @@ export function scriptRefused(pageUrl: string): boolean {
 }
 
 const SECRET_KEYS = 'access_token|id_token|refresh_token|auth_token|session_token|sessionid|session_id|sid|csrf_token|xsrf_token|api_key|apikey|client_secret|password|passwd|secret|token'
-const KEY_VALUE = new RegExp(`((?:["']?)(?:${SECRET_KEYS})(?:["']?)\\s*[:=]\\s*["']?)([^"'&\\s,;}<]{6,})`, 'gi')
+const KEY_VALUE = new RegExp(`((?:["']?)\\b(?:${SECRET_KEYS})\\b(?:["']?)\\s*[:=]\\s*["']?)([^"'&\\s,;}<]{6,})`, 'gi')
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g
 
