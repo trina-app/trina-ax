@@ -1,4 +1,4 @@
-/* The side panel in Trina AX's look: the web app's tokens (theme.css), its type sizes (body and rows 15px, labels and
+/* The side panel in <app>'s look: the web app's tokens (theme.css), its type sizes (body and rows 15px, labels and
    meta 13px, badges 12px, a header's name 17px; docs/DESIGN-SYSTEM.md "Typography") and its chat pieces (answers as
    plain text, the person's words in a quiet bubble, one composer box with its buttons inside, a round send). Light and
    dark from the system setting. No colour of its own: every colour is a --c-* token. */
@@ -140,7 +140,7 @@ textarea::placeholder { color: var(--c-faint); }
 .round.stop { background: var(--c-ink); color: var(--c-canvas); }
 .round.stop:hover { opacity: .8; }
 .round.stop svg { fill: currentColor; stroke: none; width: 12px; height: 12px; }
-/* "답하는 AI: Trina AX ▾": whose AI answers, a labelled control in the box's row */
+/* "답하는 AI: <app> ▾": whose AI answers, a labelled control in the box's row */
 .pick { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 32px; padding: 0 8px 0 10px; border-radius: 16px; border: none; background: none;
   color: var(--c-muted); font-size: 13px; }
 .pick > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

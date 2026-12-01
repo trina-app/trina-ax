@@ -1,6 +1,6 @@
-/* The popup: plain and readable, in Trina AX's colours (theme.css), light and dark from the system setting. */
+/* The popup: plain and readable, in <app>'s colours (theme.css), light and dark from the system setting. */
 @import url('theme.css');
-/* the popup's names for Trina AX's tokens (theme.css: the web app's colours, light and dark from the system) */
+/* the popup's names for <app>'s tokens (theme.css: the web app's colours, light and dark from the system) */
 :root {
   --bg: var(--c-surface); --text: var(--c-ink); --dim: var(--c-muted); --line: var(--c-line); --accent: var(--c-accent);
   --accent-text: var(--c-accent-ink); --stop: var(--c-danger); --field: var(--c-subtle); --ok: var(--c-ok); --off: var(--c-faint);

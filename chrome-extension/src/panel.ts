@@ -4,7 +4,7 @@
 // own Claude Code or Codex through the desktop app (panel-local.ts). A turn sent here works in this profile, on the tab
 // the person is on (panel-targets.ts, runs.ts hereRun). Lean: recent chats, one chat, one composer box ("this page",
 // attach, whose AI answers, send/stop), the AI's cards (a question, a site), and "Open in <app>" for everything else.
-// In Trina AX's look (theme.css = the web app's tokens; panel.css), the web app's chat pieces: answers as plain text,
+// In <app>'s look (theme.css = the web app's tokens; panel.css), the web app's chat pieces: answers as plain text,
 // steps folded into "N steps" once an answer ends, a round send. All words from messages.ts (i18n.ts). Never innerHTML.
 import type { PanelStatus, PageContext } from './panel-worker'
 import { pageToAttach } from './panel-page'
@@ -363,7 +363,7 @@ function header(): HTMLElement {
     iconButton('history', t('panelChats'), () => { view = list ? 'chat' : 'list'; menu = null; if (view === 'list') void loadChats().then(() => render()); render() }, { testId: 'panel-chats', pressed: list }),
     el('div', { cls: 'title', textContent: list ? t('panelChats') : chat?.title || t('panelNewChat') }),
     iconButton('newChat', t('panelNewChat'), newChat, { testId: 'panel-new' }),
-    // the engine's own app (the team's Trina AX); none for the local engines
+    // the engine's own app (the team's <app>); none for the local engines
     ...(open ? [el('a', { cls: 'icon', title: t('panelOpenInApp'), ariaLabel: t('panelOpenInApp'), href: open, target: '_blank', rel: 'noopener' }, icon('external'))] : []),
     iconButton('more', t('panelBrowser'), () => { view = view === 'menu' ? 'chat' : 'menu'; menu = null; render() }, { pressed: view === 'menu' }),
   )
@@ -392,7 +392,7 @@ function probeLocal() {
   for (const e of local) if (e !== engine) void e.start().then(() => { if (menu === 'engine') render() })
 }
 
-/** "답하는 AI: Trina AX ▾": a labelled button in the composer's row; its menu names each AI with one line under it, and
+/** "답하는 AI: <app> ▾": a labelled button in the composer's row; its menu names each AI with one line under it, and
  * an AI that cannot run here is shown greyed with the reason (no desktop app on a Mac) */
 function enginePicker(): HTMLElement {
   const b = el('button', { type: 'button', cls: 'pick', title: t('panelEngine'), ariaExpanded: String(menu === 'engine'), onclick: () => {

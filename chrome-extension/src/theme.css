@@ -1,4 +1,4 @@
-/* Trina AX's colours in the extension's pages (the side panel and the popup): the web app's own tokens, copied from
+/* <app>'s colours in the extension's pages (the side panel and the popup): the web app's own tokens, copied from
    web/src/theme.edition.css (Signal Orange on warm paper; warm black in dark), light and dark from the system setting.
    tests/unit/chrome-ext-theme.test.ts keeps every value equal to the web app's, so the two never drift apart. */
 :root {
