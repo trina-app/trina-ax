@@ -80,7 +80,7 @@ describe('the person', () => {
   test('the app\'s own check, never the call: main.ts asks the window, the call\'s user must match', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
     expect(main).toContain('const me = await win!.terminalPerson()')
-    expect(main).toContain('return terminal.aiCall(team, me, call.data)')
+    expect(main).toContain('return terminal.aiCall(team, me, call.data, win!.teamIo())')
     const src = readFileSync(join(root, 'desktop/src/main/terminal.ts'), 'utf8')
     expect(src).toContain("if (call.user !== undefined && call.user !== me) return result('Not done: this computer is signed in as another person.', false, 'refused')")
     // the done cache: per team and person

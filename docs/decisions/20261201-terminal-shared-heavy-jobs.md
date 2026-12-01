@@ -32,6 +32,15 @@
   sender's later answers of the same session. Another member's turn has its own session and never holds it.
 - **Rule, the call:** in a shared chat the call carries `shared: { chat: <title> }` (secrets hidden, 120 characters),
   so the desktop's bar names the chat.
+- **Rule, the desktop app (pane version 3):** the bar shows "Asked in the shared chat "<title>"" under the question.
+  `terminal_files` is asked every time on the pane's own bar, with Copy or Send and no Always (the press settles for a
+  second, as every question of the bar). In: each ticket is fetched once through the team page's session and checked
+  (size and sha256), the name is its last part only (never hidden, `node_modules`, control or invisible characters) and
+  is written with `wx` into the chat's folder (its real path), a taken name gets " (2)". Out: each path must be a plain
+  file inside the folder by its real path, with no symlink on the way and no hidden part, `node_modules` or `.git`; it
+  is checked again after the answer, read, and sent once with `PUT /api/terminal/files/:ticket` (the CSRF header a
+  session's change needs); the server's answer must name the same size and sha256. In a shared chat the bar says that
+  everyone in the chat will see the files.
 - **Rule, heavy jobs:** when the terminal tools are offered, the instructions say: "For heavy work (rendering video,
   building, long CPU jobs), prefer the user's computer through the terminal tools, in this chat's folder; use the
   server's own tools when the computer is not available, the user declines, or the run fails."
@@ -50,5 +59,5 @@
 - **Left out:** routing from a phone or the web to the desktop, device specs in the prompt, scheduled runs, folder
   sync.
 - **Tests:** tests/unit/b-terminal-shared.test.ts, tests/unit/b-terminal-files.test.ts,
-  tests/unit/b-terminal-audit.test.ts.
+  tests/unit/b-terminal-audit.test.ts, desktop/e2e/terminal-ai.spec.ts (the shared chat label, files in and out).
 - **Version impact:** minor (a new place for the terminal tools and a new tool).

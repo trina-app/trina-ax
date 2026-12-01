@@ -21,7 +21,9 @@ const ACCEPTED: Record<string, string> = {
   [`0.1.0: redeem body .label: the pattern ^[^\\u0000-\\u001f\\u007f\\u2028\\u2029]+$ is new`]: 'cleanLabel in 0.1.0 strips these characters',
   // the desktop terminal's tools (docs/decisions/20261130-desktop-terminal-ai.md) share browser.call's schema but go only
   // to the desktop app's own window: the relay refuses them for a linked Chrome (server/src/realtime/browser-relay.ts)
-  [`0.1.0: server frame [browser.call].call.tool: "terminal_read", "terminal_run", "terminal_stop" not read`]: 'never sent to an extension',
+  // (terminal_files since docs/decisions/20261201-terminal-shared-heavy-jobs.md: the same channel, the same refusal)
+  [`0.1.0: server frame [browser.call].call.tool: "terminal_read", "terminal_run", "terminal_stop", "terminal_files" not read`]: 'never sent to an extension',
+  [`0.10.1: server frame [browser.call].call.tool: "terminal_read", "terminal_run", "terminal_stop", "terminal_files" not read`]: 'never sent to an extension',
 }
 
 describe('older extension versions still work with this server', () => {

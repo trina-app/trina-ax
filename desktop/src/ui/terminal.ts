@@ -57,7 +57,9 @@ const askPatterns = h('code', { class: 'term-ask-patterns', 'data-testid': 'term
 const askDetails = h('details', { class: 'term-ask-details', 'data-testid': 'term-ask-details' }, h('summary', {}), askPatterns)
 const askNote = h('div', { class: 'term-ask-note' })
 const askWhy = h('div', { class: 'term-ask-why', 'data-testid': 'term-ask-why' })
-const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy)
+// a shared chat's question says which chat asked
+const askShared = h('div', { class: 'term-ask-shared', 'data-testid': 'term-ask-shared' })
+const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askShared, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy)
 let askId = ''
 let askOffer: string[] = []
 /** when the question on the bar last changed: a press within a second of it is not taken (one meant for the question
@@ -189,10 +191,15 @@ function render() {
     if (changed) askChanged = Date.now()
     askId = s.ask.id
     askOffer = [...s.ask.offer]
-    askText.textContent = tr(s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
-    // the line exactly as it will be typed (text, never markup)
+    const kind = s.ask.kind ?? 'run'
+    askText.textContent = tr(kind === 'in' ? 'term.filesIn' : kind === 'out' ? 'term.filesOut' : s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
+    askShared.hidden = !s.ask.shared
+    askShared.textContent = s.ask.shared ? tr('term.askShared', { chat: s.ask.shared }) : ''
+    // the line exactly as it will be typed, or the files one per line (text, never markup)
     askLine.textContent = s.ask.command
-    askWhere.textContent = tr('term.askWhere', { folder: s.ask.folder })
+    askWhere.textContent = kind === 'in' ? tr('term.filesWhere', { folder: s.ask.folder }) : kind === 'out' ? `${tr('term.filesOutWhere', { folder: s.ask.folder })}${s.ask.shared ? ` ${tr('term.filesOutShared')}` : ''}` : tr('term.askWhere', { folder: s.ask.folder })
+    askRun.textContent = tr(kind === 'in' ? 'term.copy' : kind === 'out' ? 'term.send' : 'term.askRun')
+    askDeny.textContent = tr(kind === 'run' ? 'term.askDeny' : 'term.dontCopy')
     const offer = s.ask.offer
     askAlways.hidden = !offer.length
     askAlways.textContent = tr('term.askAlways')

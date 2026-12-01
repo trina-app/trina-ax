@@ -77,6 +77,8 @@ const TEAMS = [team('Acme', 19151), team('Beta', 19152), team('Lan', 19156, { po
 let lanControl: (t: Team, up: boolean) => Promise<void> = async () => {}
 /** file_upload tickets (any team port), single use */
 const uploads = new Map<string, { bytes: Buffer; user: string }>()
+/** terminal_files out: the bytes the desktop app sent, by ticket */
+const terminalOut = new Map<string, Buffer>()
 const uploadHits: { ticket: string; session: boolean }[] = []
 const json = (v: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } })
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -230,8 +232,23 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     return new Response(new Uint8Array(u.bytes), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'content-length': String(u.bytes.length) } })
   }
   if (p === '/test/upload-hits') return json({ hits: uploadHits })
+  // terminal_files out (terminal-ai.spec.ts): one file per ticket through the signed-in page's session, with the CSRF
+  // header a session's change needs (as the real server, routes/browser.ts terminalFileOut)
+  if (p.startsWith('/api/terminal/files/') && req.method === 'PUT') {
+    const ticket = p.slice('/api/terminal/files/'.length)
+    if (!/^[A-Za-z0-9_-]{43}$/.test(ticket) || !sessionCookie(req) || terminalOut.has(ticket)) return new Response('not found', { status: 404 })
+    if (!req.headers.get('x-mycel-csrf')) return json({ error: { code: 'csrf', message: 'csrf' } }, 403)
+    const bytes = Buffer.from(await req.arrayBuffer())
+    terminalOut.set(ticket, bytes)
+    return json({ size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+  }
+  if (p === '/test/terminal-out') {
+    const ticket = url.searchParams.get('ticket') ?? ''
+    const b = terminalOut.get(ticket)
+    return json({ base64: b ? b.toString('base64') : null })
+  }
   if (p === '/test/call' && req.method === 'POST') {
-    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; chatId?: string; deadlineMs?: number; user?: string | null; alwaysOff?: true }
+    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; chatId?: string; deadlineMs?: number; user?: string | null; alwaysOff?: true; shared?: { chat: string } }
     const windowId = b.windowId ?? t.lastWindow
     if (!windowId) return json({ error: 'no window connected' }, 409)
     const call: BrowserCall = {
@@ -247,6 +264,7 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
       // names nobody)
       ...(b.user === null ? {} : b.user ? { user: b.user } : b.tool.startsWith('terminal_') ? { user: 'owner' } : {}),
       ...(b.alwaysOff ? { alwaysOff: true as const } : {}),
+      ...(b.shared ? { shared: b.shared } : {}),
     }
     if (!sendCall(t, call, windowId)) return json({ error: 'window not connected' }, 409)
     return json({ callId: call.callId, turnId: call.turnId })

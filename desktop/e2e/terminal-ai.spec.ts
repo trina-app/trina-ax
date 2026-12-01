@@ -3,6 +3,9 @@
 // terminal_read needs no approval and marks the text as data; terminal_run waits for Run on the pane's own bar and types
 // exactly that one line in a new AI tab of that chat; terminal_stop acts only on the AI's tabs the person did not type in;
 // the injection guard refuses before anything is asked or typed.
+import { rmSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { ACME, addTeam, call, close, launch, newUserData, result, run, signIn, stopLeftoverApps, text, uuid7, view } from './helpers'
 
@@ -19,8 +22,8 @@ test('read, run with approval, stop; the guard; chats and the person\'s tabs sta
   const app = await launch(newUserData(), { MYCEL_DESKTOP_TEST_SHELL: '/bin/sh' })
   try {
     const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
-    // the app tells the page it has the terminal (pane version 2)
-    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(2)
+    // the app tells the page it has the terminal, shared chats and terminal_files included (pane version 3)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(3)
     const chat = uuid7()
     await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
     await toggle(app)
@@ -258,6 +261,73 @@ test('a call for another person is refused; another person signing in closes the
     const read = await run(ACME, 'terminal_read', {}, { chatId: chat, user: 'bob' })
     expect(text(read)).toContain('This chat has no terminal tab')
     await expect(term.getByTestId('term-tab')).toHaveCount(0)
+  } finally {
+    await close(app)
+  }
+})
+
+// docs/decisions/20261201-terminal-shared-heavy-jobs.md: a shared chat's question names the chat; terminal_files copies
+// team files into the folder (asked every time, never over a file that is there, never a hidden name) and sends files
+// of the folder to the team (asked; a symlink out of the folder or a hidden file is refused before the question).
+test('shared chat label; terminal_files in and out', async () => {
+  const app = await launch(newUserData(), { MYCEL_DESKTOP_TEST_SHELL: '/bin/sh' })
+  try {
+    const page = await signIn(await addTeam(app, 'acme.localhost:19151', ACME))
+    const chat = uuid7()
+    await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
+    const term = await dock(app)
+    const outcome = (r: { result: unknown }) => (r.result as { terminal?: { outcome: string } }).terminal?.outcome
+
+    // a run asked for a shared chat says which one
+    const shared = await call(ACME, 'terminal_run', { command: 'printf shared' }, { chatId: chat, shared: { chat: 'Launch room' } })
+    await expect(term.getByTestId('term-ask-shared')).toContainText('Launch room')
+    await settled(term)
+    await term.getByTestId('term-ask-deny').click()
+    expect(outcome(await result(ACME, shared.callId))).toBe('declined')
+
+    // in: the folder is this chat's (home, no project here): a temp name so nothing of the person's is touched
+    const name = `trina-e2e-${uuid7()}.txt`
+    const up = async (body: string) => (await fetch('http://127.0.0.1:19151/test/upload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, base64: Buffer.from(body).toString('base64') }) })).json()
+    const t1 = await up('first')
+    const into = await call(ACME, 'terminal_files', { in: [t1] }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-line')).toHaveText(name)
+    await expect(term.getByTestId('term-ask-always')).toBeHidden()
+    await settled(term)
+    await term.getByTestId('term-ask-run-confirm').click()
+    const r1 = await result(ACME, into.callId)
+    expect(outcome(r1)).toBe('copied')
+    expect(text(r1)).toContain(name)
+    // the same name again: never overwritten, it gets " (2)"
+    const t2 = await up('second')
+    const again = await call(ACME, 'terminal_files', { in: [t2] }, { chatId: chat })
+    await settled(term)
+    await term.getByTestId('term-ask-run-confirm').click()
+    const r2 = await result(ACME, again.callId)
+    const second = name.replace('.txt', ' (2).txt')
+    expect(text(r2)).toContain(second)
+    // a hidden name is refused before any question
+    const t3 = await up('x')
+    const hidden = await run(ACME, 'terminal_files', { in: [{ ...t3, name: '.zshrc' }] }, { chatId: chat })
+    expect(outcome(hidden)).toBe('guard')
+
+    // out: the file goes to the team through the page's session (the CSRF header included)
+    const ticket = 'T'.repeat(43)
+    const out = await call(ACME, 'terminal_files', { out: [{ path: name, ticket }] }, { chatId: chat, shared: { chat: 'Launch room' } })
+    await expect(term.getByTestId('term-ask-line')).toHaveText(name)
+    await expect(term.getByTestId('term-ask-shared')).toContainText('Launch room')
+    await expect(term.getByTestId('term-ask-always')).toBeHidden()
+    await settled(term)
+    await term.getByTestId('term-ask-run-confirm').click()
+    expect(outcome(await result(ACME, out.callId))).toBe('copied')
+    const sent = await (await fetch(`http://127.0.0.1:19151/test/terminal-out?ticket=${ticket}`)).json()
+    expect(Buffer.from(sent.base64, 'base64').toString()).toBe('first')
+    // a hidden file or a path out of the folder: refused before the question
+    for (const path of ['.ssh/id_rsa', '../x.txt', '/etc/hosts', 'node_modules/x/y.js']) {
+      const no = await run(ACME, 'terminal_files', { out: [{ path, ticket: 'U'.repeat(43) }] }, { chatId: chat })
+      expect(outcome(no), path).toBe('guard')
+    }
+    // clean up the two files (absolute paths in the home folder, made by this test)
+    for (const f of [name, second]) rmSync(join(homedir(), f), { force: true })
   } finally {
     await close(app)
   }
