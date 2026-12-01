@@ -1047,6 +1047,10 @@ export const BULK_REPORT_RULE = 'After changing many files or items, also list i
  * that short. */
 /** Answers claimed what no action showed: a team time zone never read, "I'll show a connect card" after the call failed,
  * "nothing on file" without reading the room that held it (AI scenario check 2026-11-16, root cause #3). */
+/** A card never comes alone (owner, 2026-12-01: "왜 설명도 안 해 주고 카드만 띄우냐", an answer that was only a card;
+ * docs/decisions/20261201-card-never-alone.md). Every card kind; the server writes a plain line when the AI wrote none
+ * (chat/card-lead.ts), this keeps the AI's own words first. */
+export const CARD_NOT_ALONE_RULE = 'A card is never your whole answer. Before a call that may show the user a card (a question, a confirmation, a connection, a site to allow), write one short sentence in their language saying what you are doing and what the card is for; that is not asking first. After the card closes, say in one line what came of it (done, declined, not answered).'
 export const SHOWN_ONLY_RULE = 'Never claim you checked, set, found or will show something no action (this turn or earlier in this chat) or your instructions showed: a setting you did not read, a card after a failed call, page text you did not get, "nothing on file" for places you did not read (rooms included). Not checked? Say so.'
 /** QA TC-7043, TC-7263, TC-7276: the AI said the Korean text was clear while the frames showed boxes, described a video layout it never looked at, and reported a PDF done that still held what the person asked to leave out. General lines, no recipe. */
 export const OWN_OUTPUT_LOOK_RULE = 'Describe how something you made looks (a picture, a page, a slide, a video and where things sit in it) only after you looked at it (read it with pages, as_images or frames), and say what is actually visible there, including broken, box-shaped or missing letters, overlaps and anything cut off; never say it looks right unless you saw that. When the person asked to leave something out (a cost, a name, a margin), check the result for it before you say it is done.'
@@ -1781,6 +1785,7 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
     // A9 S17: answers left out the files that were already as asked
     BULK_REPORT_RULE,
     SHOWN_ONLY_RULE,
+    CARD_NOT_ALONE_RULE,
     OWN_OUTPUT_LOOK_RULE,
     FILE_NAMES_RULE,
     // scenario QA 11-22: never invent, numbers from files, check what was made against the request (before the link rule:

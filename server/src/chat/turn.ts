@@ -82,6 +82,7 @@ import { describeSchedule, scheduledRunBlock, SHARED_RUN_ALLOWANCE, type Schedul
 import { callKey, COVER_TOOLS, runAllowance, ScheduleCover } from './schedule-cover'
 import { safeModel, type EngineConfs } from './engines'
 import { AUTO_WHAT, aiCalled, engineError, OWN_FOLDER_WORDS, stepLabel, tr, turnLimitError } from './i18n'
+import { cardEnd, cardLead, type CardOutcome } from './card-lead'
 import { HELD_MAX_FILES, heldFile, heldFileOk, heldNote, heldPreview, heldRefusal, type HeldFile } from './skill-held'
 import { placeWords } from './place-words'
 import { recordSkillUse } from '../admin/skill-usage'
@@ -295,7 +296,7 @@ export function sharedNote(L: Locale, service: string): string {
 }
 /** openedAt: when the tool call asked (performance.now()), for the engine's tool timeout (ChatRuntime.slotWaitMaxMs) */
 /** `full`: the whole texts of the card's details it carries only the start of (chat/card-fold.ts), by detail index */
-interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null }
+interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null; later?: () => void }
 /** A card's answer and, with none, why there was none (policy/refusal.ts CardEnd): a refusal then says the real reason. */
 export interface CardAnswer { value: unknown; missing: Exclude<CardEnd, 'declined'> | null }
 
@@ -844,6 +845,13 @@ export class TurnExec {
   private lastInterim = ''
   private lastInterimStep = ''
   private interimDropped = 0
+  /** A card never shows alone (chat/card-lead.ts, docs/decisions/20261201-card-never-alone.md): the last card this answer
+   * raised, where the answer's text and steps stood once it opened (after the server's line, if it wrote one), and
+   * whether it waits after the answer (cardLater, askLater) and how it closed; leadStart/leadEnd: the server's line (its
+   * separator included) while nothing follows it: the AI's next words take its place */
+  private lastCard: { id: string; at: number; steps: number; waiting: boolean; closed?: CardOutcome } | null = null
+  private leadStart = 0
+  private leadEnd: number | null = null
   /** The final answer's English lead (docs/decisions/20261122-final-answer-english-lead.md): the script whose final
    * answers lose leading working notes in Latin letters (chat/narration.ts leadScript; null: off) and the person's message */
   private lead: { script: AnswerScript | null; said: string } = { script: null, said: '' }
@@ -2849,6 +2857,19 @@ export class TurnExec {
   /** Engine text: let out (streamed and saved) through the redactor; the end that could start a secret waits. */
   appendText(t: string) {
     // after interim pieces left, the reply's leading separator has nothing above it
+    // the server's line for a card (cardOpens) stands in for the AI's words until they come: they take its place
+    if (this.leadEnd !== null) {
+      if (this.writtenText.length !== this.leadEnd) this.leadEnd = null
+      else if (!t.trim()) return
+      else {
+        this.leadEnd = null
+        this.discardTextFrom(this.leadStart)
+        if (this.lastCard && this.lastCard.at > this.leadStart) this.lastCard.at = this.leadStart
+        // (a connect noted where the AI's words after its card begin: they begin where the line was)
+        if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+        if (this.content.trim() && !this.content.endsWith('\n') && /^\S/.test(t)) t = '\n\n' + t
+      }
+    }
     if (this.interimDropped && !this.writtenText) { t = t.replace(/^\s+/, ''); if (!t) return }
     if (this.pieceStart === null && t) this.pieceStart = this.writtenText.length
     this.emitText(this.answerText.push(this.fileLinks.push(this.narration.push(t))))
@@ -6314,17 +6335,23 @@ export class TurnExec {
   /** The AI's questions this turn left open for after its end (askLater) */
   questionsLeft = 0
   /**
-   * The main AI's ask_user in a chat a person watches (chat/open-questions.ts): the card is saved and shown, and the
-   * call returns at once, so the answer ends and holds nothing while the person takes their time. False: the answer is
-   * already stopping (no card).
+   * The main AI's ask_user in a chat a person watches. Like Claude Code's AskUserQuestion it waits inside the call and
+   * the answer is the call's result, so the AI goes on in the same answer (docs/decisions/20261201-card-never-alone.md
+   * "Cards wait inside the call"). Still open after the wait (or when the answer ends, not by the person's Stop): saved
+   * as a question after the answer (chat/open-questions.ts), still open with no time limit; its answer then comes as the
+   * person's next message ('later'). The card has no time limit of its own.
    */
-  askLater(request: Extract<TurnRequest, { kind: 'ask_user' }>): boolean {
-    if (this.stopReason || this.abort.signal.aborted) return false
-    saveQuestion(this.rt.db, { request, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
-    this.questionsLeft++
-    this.rt.hub.publish(this.spec.userId, { type: 'turn.request', data: { turnId: this.id, chatId: this.spec.chatId, messageId: this.spec.assistantId, request } })
-    this.cardsChanged(null, true)
-    return true
+  async askInCall(request: Extract<TurnRequest, { kind: 'ask_user' }>): Promise<{ answer: unknown } | 'later'> {
+    const { expiresAt: _no, ...open } = request
+    let kept = false
+    const later = () => {
+      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
+      this.questionsLeft++
+      kept = true
+      if (this.lastCard?.id === open.requestId) this.lastCard.waiting = true
+    }
+    const answer = await this.waitForPerson(open, { timeoutMs: this.rt.askUserTimeoutMs(), later })
+    return kept ? 'later' : { answer }
   }
 
   /** the main AI's call of a tool whose safety card may wait after the answer ends (chat/tools.ts CARD_LATER_TOOLS):
@@ -6355,12 +6382,16 @@ export class TurnExec {
   private alwaysOffer: CardAlwaysKind | null = null
 
   /**
-   * A safety card raised inside a CARD_LATER_TOOLS call of the main AI, in a chat a person watches: kept with the call
-   * (chat/open-questions.ts) and shown with no time limit; the call goes on as if nobody answered (it changes nothing
-   * before its card) and chat/tools.ts tells the AI to end its answer. The person's answer starts the next turn, which
-   * runs the call again (replayCalls). True: the card was kept.
+   * A safety card raised inside a CARD_LATER_TOOLS call of the main AI, in a chat a person watches. Like Claude Code's
+   * permission prompt it waits inside the call first (docs/decisions/20261201-card-never-alone.md "Cards wait inside the
+   * call"): an answer reaches the same call and the AI goes on in the same answer. Only when it is still open after the
+   * wait (or the answer ends meanwhile, not by the person's Stop) is it kept with the call (chat/open-questions.ts),
+   * still open with no time limit; the call goes on as if nobody answered (it changes nothing before its card) and
+   * chat/tools.ts tells the AI the card still waits. The person's later answer starts the next turn, which runs the call
+   * again (replayCalls). false: the card waits inside the call only; 'twin': this call already waits on this same card
+   * (nothing to show); else what keeps it (keep()).
    */
-  private cardLater(request: TurnRequest, o: { window?: string | null }): boolean {
+  private cardLater(request: TurnRequest, o: { window?: string | null }): false | 'twin' | (() => void) {
     const call = this.callNow
     // (callNow is set only for a call of a tool whose cards may wait: chat/tools.ts cardLaterTool)
     if (!call || call.deferred || questionsWaitInCall(this.spec.clientKind) || !this.rt.safetyCardsWait) return false
@@ -6381,22 +6412,20 @@ export class TurnExec {
     // call's too, so one press runs it once (QA batch 5 flow 3: "Create app" twice, the app made twice)
     let twin: string | null = null
     try { twin = waitingTwin(this.rt.db, { chatId: this.spec.chatId, userId: this.spec.userId, tool: call.name, args: call.args, request: card as TurnRequest, window: o.window ?? null }) } catch (e) { this.rt.log.warn('waiting card lookup failed', { err: e, turn: this.id }) }
-    if (twin) { call.deferred = twin; this.cardMissing.set(request.requestId, 'ended'); return true }
+    if (twin) { call.deferred = twin; this.cardMissing.set(request.requestId, 'ended'); return 'twin' }
     const window = o.window ?? null
     // what the replay needs (open-questions.ts CallMeta): the first asking turn (a card re-raised while the call runs
     // again keeps it), the Always kind this card offers, the answers its earlier cards already took
     const asked: AskedIn = this.askedIn ?? { turnId: this.id, userMessageId: this.spec.userMessageId, assistantId: this.spec.assistantId }
     const prior = this.replaying ? this.replaying.answers.filter((x) => x.used).map(({ card: c, answer }) => ({ card: c, answer })) : []
     const always = this.alwaysOffer
-    saveQuestion(this.rt.db, { request: card as TurnRequest, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId, call: { tool: call.name, args: call.args, window, asked, ...(always ? { always } : {}), ...(prior.length ? { prior } : {}) } })
-    call.deferred = request.requestId
-    this.questionsLeft++
-    const ev = { type: 'turn.request' as const, data: { turnId: this.id, chatId: this.spec.chatId, messageId: this.spec.assistantId, request: card as TurnRequest } }
-    if (window) this.rt.hub.publishTo(this.spec.userId, window, ev)
-    else this.rt.hub.publish(this.spec.userId, ev)
-    this.cardsChanged(window, true)
-    this.cardMissing.set(request.requestId, 'ended')
-    return true
+    // (shown already, with no time limit: waitForPerson; the app keeps it open as it is)
+    return () => {
+      saveQuestion(this.rt.db, { request: card as TurnRequest, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId, call: { tool: call.name, args: call.args, window, asked, ...(always ? { always } : {}), ...(prior.length ? { prior } : {}) } })
+      call.deferred = request.requestId
+      this.questionsLeft++
+      if (this.lastCard?.id === request.requestId) this.lastCard.waiting = true
+    }
   }
 
   /** The step of a call whose card waits after the answer: it says so (not a refusal) */
@@ -6466,8 +6495,64 @@ export class TurnExec {
     return `<answered_cards>\nThis message is the user's answer to the card${out.length > 1 ? 's' : ''} your call${out.length > 1 ? 's' : ''} raised in an earlier answer (the card waited until they answered). Each call, with their answer:\n${out.join('\n')}\nGo on from there.\n</answered_cards>`
   }
 
+  /** Visible words of the answer from text offset `at` and step index `steps` on: text, or an interim piece that shows
+   * at its step's place (docs/decisions/20261125-interim-text-inline.md) */
+  private wordsSince(at: number, steps: number): boolean {
+    return !!this.writtenText.slice(Math.min(at, this.writtenText.length)).trim() || this.steps.slice(steps).some((st) => st.interim && !st.parentId)
+  }
+  /**
+   * A card opens (every kind: waitForPerson, askLater). The owner: "왜 설명도 안 해 주고 카드만 띄우냐" (an answer that
+   * was only a connect card). When the AI wrote no visible words for the call that raises it (the text and interim
+   * pieces since the main AI's step before that call) and no earlier card of this answer still waits with nothing
+   * written since, the server writes one plain line in the chat's language: what is needed and what the card is for
+   * (chat/card-lead.ts). It stands in for the AI: the AI's next words take its place (appendText).
+   * docs/decisions/20261201-card-never-alone.md
+   */
+  private cardOpens(request: TurnRequest, waiting: boolean) {
+    try {
+      const prev = this.lastCard
+      if (prev?.id === request.requestId) return
+      const prevOpen = !!prev && (prev.waiting || this.requests.has(prev.id) || this.exclusiveCard !== null)
+      const main = this.steps.map((st, i) => [st, i] as const).filter(([st]) => !st.parentId && st.kind !== 'thinking')
+      // the step before the call raising the card (that call is the newest main step: a sub-agent's card, its sub-task)
+      const before = main.length >= 2 ? main[main.length - 2]! : null
+      let at = before ? (before[0].textAt ?? 0) : 0, from = before ? before[1] + 1 : 0
+      if (prev && prev.at > at) { at = prev.at; from = Math.max(from, prev.steps) }
+      const said = this.wordsSince(at, from) || (prevOpen && !this.wordsSince(prev!.at, prev!.steps))
+      // (text still held back: the AI's words are on their way, the line would land above them)
+      if (!said && this.writtenText === this.content) {
+        const line = cardLead(request, this.spec.locale)
+        // the line is the answer's own (no piece of the AI: a later call never takes it out as interim text)
+        if (this.pieceStart !== null && this.pieceStart >= this.content.length) this.pieceStart = null
+        // the line of an earlier card with nothing after it: this card's line takes its place (one line, the current card)
+        if (this.leadEnd !== null && this.leadEnd === this.writtenText.length) {
+          this.discardTextFrom(this.leadStart)
+          if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+        } else this.leadStart = this.content.length
+        const sep = !this.content.trim() ? '' : this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+        this.emitText(sep + line)
+        this.leadEnd = this.content.length
+      }
+      this.lastCard = { id: request.requestId, at: this.content.length, steps: this.steps.length, waiting }
+    } catch (e) { this.rt.log.warn('writing a card\'s line failed', { err: e, turn: this.id }) }
+  }
+  /** The end: an answer whose last card has no visible words after it gets one line on what became of the card
+   * (answered, still waiting, closed without an answer); a card waiting after the answer that already has words (the
+   * server's line or the AI's) needs none. docs/decisions/20261201-card-never-alone.md */
+  private cardEndWords() {
+    const c = this.lastCard
+    if (!c || this.wordsSince(c.at, c.steps)) return
+    // (a card still open now that can wait after the answer is kept with it below, not closed)
+    const keeps = !!this.requests.get(c.id)?.later && this.stopReason !== 'stopped'
+    const outcome: CardOutcome = c.waiting || keeps ? 'waiting' : c.closed ?? (this.requests.has(c.id) ? 'open' : 'answered')
+    if (outcome === 'waiting' && this.content.trim()) return
+    const sep = !this.content.trim() ? '' : this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+    if (!this.content.trim() && this.content) this.discardTextFrom(0)
+    this.emitText(sep + cardEnd(outcome, this.spec.locale))
+  }
+
   /** Show a card and wait for the answer; null = skipped / timed out / turn ended. The stall guard pauses meanwhile. */
-  waitForPerson(request: TurnRequest, o: { window?: string | null; timeoutMs: number; exclusive?: boolean; askedAt?: number }): Promise<unknown> {
+  waitForPerson(request: TurnRequest, o: { window?: string | null; timeoutMs: number; exclusive?: boolean; askedAt?: number; later?: false | (() => void) }): Promise<unknown> {
     // a server card never shows a chat place as a raw path (chat:files/<id>/…, chat:work/…): its words, as a step's
     // (cardPlaceWords; QA re-smoke: an edit_pdf card in a shared chat named "chat:files/<uuid>/…")
     request = cardPlaceWords(request, this.spec.locale)
@@ -6492,25 +6577,40 @@ export class TurnExec {
         request = { ...request, question: `${CHANGED_MARK}${tr('cardChangedSince', this.spec.locale)}\n\n${request.question}` }
       }
     }
+    // never a card alone: a plain line first when the AI wrote nothing about it (chat/card-lead.ts)
+    this.cardOpens(request, false)
     // a safety card that waits after the answer ends (the call ends having done nothing)
-    if (this.cardLater(request, o)) return Promise.resolve(null)
+    const later = o.later ?? this.cardLater(request, o)
+    if (later === 'twin') { if (this.lastCard?.id === request.requestId) this.lastCard.waiting = true; return Promise.resolve(null) }
+    // a card that can wait after the answer shows with no time limit of its own (the app keeps it open past the wait)
+    if (later && 'expiresAt' in request && request.expiresAt) { const { expiresAt: _no, ...open } = request; request = open as TurnRequest }
+    if (later) o = { ...o, later }
     const held = this.exclusiveCard
     if (held) {
       return held.then(() => this.waitForPerson('expiresAt' in request && request.expiresAt ? { ...request, expiresAt: new Date(Date.now() + o.timeoutMs).toISOString() } as TurnRequest : request, o))
     }
     const shown = this.showCard(request, o)
+    // how it closed, for the end's line (cardEndWords); before the caller reads it (askPerson takes the reason away)
+    shown.then(() => {
+      const c = this.lastCard
+      if (c?.id !== request.requestId) return
+      const m = this.cardMissing.get(request.requestId)
+      c.closed = m === 'timeout' ? 'timeout' : m ? 'ended' : 'answered'
+    }, () => undefined)
     if (o.exclusive) {
       const closed: Promise<void> = shown.then(() => undefined, () => undefined).then(() => { if (this.exclusiveCard === closed) this.exclusiveCard = null })
       this.exclusiveCard = closed
     }
     return shown
   }
-  private showCard(asked: TurnRequest, o: { window?: string | null; timeoutMs: number; askedAt?: number }): Promise<unknown> {
+  private showCard(asked: TurnRequest, o: { window?: string | null; timeoutMs: number; askedAt?: number; later?: false | (() => void) }): Promise<unknown> {
     // a detail longer than the card carries (a write of millions of characters): its start, the rest on request
     const { request, full } = foldCardDetails(asked)
+    const later = o.later || undefined
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.closeRequest(request.requestId, null, 'timeout'), o.timeoutMs)
-      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer })
+      // still open after the wait: a card that can wait after the answer is kept (cardLater), any other closes
+      const timer = setTimeout(() => (later ? this.keepLater(request.requestId) : this.closeRequest(request.requestId, null, 'timeout')), o.timeoutMs)
+      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}) })
       // a card of a call of the engine: kept until the call's result reaches it (chat/earlier-cards.ts)
       const call = CARDS_NOW.getStore()
       if (call && this.raisedCards) { call.add(request.requestId); this.raisedCards.set(request.requestId, { request, tool: TOOL_NOW.getStore() ?? null, delivered: false, closed: null, answer: undefined }) }
@@ -6587,19 +6687,34 @@ export class TurnExec {
   /** the whole text of a detail an open card carries only the start of (chat/card-fold.ts), or null */
   cardDetailText(requestId: string, index: number): string | null { return this.requests.get(requestId)?.full?.get(index) ?? null }
 
-  private closeRequest(requestId: string, value: unknown, reason: 'answered' | 'timeout' | 'turn_ended') {
+  /** A card still open after its wait inside the call, or at the answer's end (not the person's Stop): kept with its
+   * call or as a question after the answer (cardLater, askInCall), still open in the app; the call goes on with no
+   * answer and is told the card still waits */
+  private keepLater(requestId: string) {
+    const r = this.requests.get(requestId)
+    if (!r?.later) return
+    try { r.later() } catch (e) { this.rt.log.warn('keeping a card after its wait failed', { err: e, turn: this.id }); return this.closeRequest(requestId, null, 'timeout') }
+    this.closeRequest(requestId, null, 'kept')
+  }
+
+  private closeRequest(requestId: string, value: unknown, reason: 'answered' | 'timeout' | 'turn_ended' | 'kept') {
     const r = this.requests.get(requestId)
     if (!r) return
     this.requests.delete(requestId)
     clearTimeout(r.timer)
     const raised = this.raisedCards?.get(requestId)
-    if (raised) { raised.closed = reason; raised.answer = value }
+    // a card kept open after its wait goes on through open_questions (its press replays the call): not an earlier card
+    if (raised && reason === 'kept') raised.delivered = true
+    else if (raised) { raised.closed = reason; raised.answer = value }
     this.humanWaits = Math.max(0, this.humanWaits - 1)
     this.sign()
-    const ev = { type: 'turn.request.closed' as const, data: { turnId: this.id, requestId, reason } }
-    if (r.window) this.rt.hub.publishTo(this.spec.userId, r.window, ev)
-    else this.rt.hub.publish(this.spec.userId, ev)
-    this.cardsChanged(r.window, false)
+    // a card kept after its wait stays open in the app (keepLater): nothing closes, the chat still waits
+    if (reason !== 'kept') {
+      const ev = { type: 'turn.request.closed' as const, data: { turnId: this.id, requestId, reason } }
+      if (r.window) this.rt.hub.publishTo(this.spec.userId, r.window, ev)
+      else this.rt.hub.publish(this.spec.userId, ev)
+      this.cardsChanged(r.window, false)
+    }
     if (reason !== 'answered') this.cardMissing.set(requestId, reason === 'timeout' ? 'timeout' : 'ended')
     // A card of a turn that holds no slot closed (answered or timed out): its answer reaches the engine only once the
     // turn has a slot again. Another card still open: the answer waits with the turn. The last one: the turn takes the
@@ -6896,13 +7011,15 @@ export class TurnExec {
   private finishState(): MessageStatus {
     // stopped or failed with a status line held: it is dropped like before a call (anything else goes out)
     this.finishStep('text', () => { if (this.stopReason || this.error) this.emitText(this.answerText.push(this.fileLinks.push(this.narration.toolStart()))); this.flushText(); this.endInterimFallback(); this.dropFinalLead() })
+    this.finishStep('card words', () => this.cardEndWords())
     if (this.narration.dropped) this.rt.log.info('status lines left out of the answer', { turn: this.id, pieces: this.narration.dropped })
     this.finishStep('held answers', () => this.dropHeldAnswers())
     // the whole answer once more: an escaped or base64 form of a secret cut across two pieces (message.done below
     // carries the saved answer, which the apps show in place of the streamed one)
     this.redactorNow = null
     this.content = this.redact(this.content)
-    for (const [id] of this.requests) this.finishStep('card', () => this.closeRequest(id, null, 'turn_ended'))
+    // a card that can wait after the answer stays open with its call (keepLater), unless the person pressed Stop
+    for (const [id, r] of this.requests) this.finishStep('card', () => (r.later && this.stopReason !== 'stopped' ? this.keepLater(id) : this.closeRequest(id, null, 'turn_ended')))
     this.finishStep('earlier cards', () => this.keepUndelivered())
     this.finishStep('relay', () => this.rt.relay.cancelTurn(this.id))
     this.finishStep('local relay', () => this.rt.localRelay.cancelTurn(this.id))

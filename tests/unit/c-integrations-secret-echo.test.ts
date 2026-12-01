@@ -148,7 +148,8 @@ describe('a turn that repeats the stored key', () => {
     expect(t.deltas.length).toBeGreaterThan(5)
     for (const d of t.deltas) expect(leaks(d.text)).toEqual([])
     let joined = ''
-    for (const d of t.deltas) { expect(d.offset).toBe(joined.length); joined += d.text }
+    // (a reset takes text out from its offset: the server's line for the card, replaced by the AI's words)
+    for (const d of t.deltas) { if ((d as { reset?: boolean }).reset) { joined = joined.slice(0, d.offset); continue } expect(d.offset).toBe(joined.length); joined += d.text }
     expect(joined).toBe(t.done.content)
     expect(t.stored.content).toBe(t.done.content)
     expect(t.done.content).toContain(`The string you sent (${HIDDEN}) matched`)

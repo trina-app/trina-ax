@@ -54,8 +54,9 @@ export interface AnsweredQuestion {
   hidden?: true
 }
 
-/** Tools whose safety cards (delete, share, a website, a browser site) wait after the answer ends: the call raises
- * its card before it changes anything, so it can end and run again with the answer (chat/turn.ts cardLater) */
+/** Tools whose safety cards (delete, share, a website, a browser site) can wait after the answer ends: the call raises
+ * its card before it changes anything, so when nobody answers within the wait inside the call (an answer there is the
+ * call's own result) it can end and run again with the later answer (chat/turn.ts cardLater) */
 export const CARD_LATER_TOOLS: ReadonlySet<string> = new Set(['delete_files', 'share_with_person', 'share_folder', 'stop_sharing', 'web_fetch', 'save_url', ...BROWSER_TOOL_NAMES,
   // since docs/decisions/20261122-late-card-answer-resumes.md: each asks before it changes anything (a room post, members,
   // folder access, a skill's files or place, a scheduled task, a memory). A connected service's tools join by their
