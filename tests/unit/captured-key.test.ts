@@ -20,7 +20,8 @@ import { B_TOOL_DESCRIPTIONS } from '../../server/src/chat/tools'
 setDefaultTimeout(90_000)
 
 /** a fresh random key of a shape no list knows, so only the key screen finds it (like a new service's key) */
-const fresh = (prefix: string) => `${prefix}${[...crypto.getRandomValues(new Uint8Array(24))].map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[b % 57]).join('')}`
+/** (a real key mixes digits and both cases; a random run that came out all letters would read as a word) */
+const fresh = (prefix: string) => `${prefix}${[...crypto.getRandomValues(new Uint8Array(24))].map((b, i) => (i % 4 === 3 ? '23456789'[b % 8] : 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[b % 49])).join('')}`
 
 describe('the vault (captured-keys.ts)', () => {
   test('candidates: a new key on the page, its label kept masked; ordinary text passes', () => {
