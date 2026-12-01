@@ -11,7 +11,7 @@ import path from 'node:path'
 import { API, AUTO_KINDS, CARD_ALWAYS_KINDS, type CardAlwaysKind, type TurnRequest } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { RAN_UNDER_AUTO, autoHere, keepAlways, withAlways, type AlwaysPlace } from '../../server/src/chat/always-allow'
-import { AUTO_DAY_LIMIT, autoModeAvailable, autoModeOn, autoModeTeam, recentAutoApprovals, setAutoMode } from '../../server/src/chat/auto-mode'
+import { autoModeAvailable, autoModeOn, autoModeTeam, recentAutoApprovals, setAutoMode } from '../../server/src/chat/auto-mode'
 import { getTeamSettings, updateTeamSettings } from '../../server/src/admin/settings'
 import { AUTO_WHAT } from '../../server/src/chat/i18n'
 
@@ -117,19 +117,20 @@ describe('where it applies', () => {
     clean()
   })
 
-  test('an auto-if kind needs the call\'s floor and a chat that read nothing of other people or from outside', () => {
+  test('an auto-if kind needs the call\'s floor and a chat that read nothing from outside', () => {
     clean()
     team('allowed'); person('alice', 1)
     expect(autoHere(place(), 'move_files', FREE)).toBe('auto-if')
     expect(autoHere(place(), 'move_files')).toBeNull()
     expect(autoHere(place(), 'move_files', { floorFree: false })).toBeNull()
-    expect(autoHere(place({ reads: () => ({ others: true, outside: false }) }), 'move_files', FREE)).toBeNull()
+    // other people's words in a real chat are outside content too (the turn's reads): the auto-if kinds ask
+    expect(autoHere(place({ reads: () => ({ others: true, outside: true }) }), 'move_files', FREE)).toBeNull()
     expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'move_files', FREE)).toBeNull()
     expect(autoHere(place({ reads: undefined }), 'move_files', FREE)).toBeNull()
-    // an auto kind needs no floor and may follow content from outside, never other people's words (security review:
-    // a tool's own card can stand in for the room card)
+    // an auto kind needs no floor and may follow content from outside and other people's words: the person's own
+    // switch holds (parity audit B14, 2026-12-01; the room-read exclusion went)
     expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'bulk_files')).toBe('auto')
-    expect(autoHere(place({ reads: () => ({ others: true, outside: false }) }), 'bulk_files')).toBeNull()
+    expect(autoHere(place({ reads: () => ({ others: true, outside: true }) }), 'bulk_files')).toBe('auto')
     expect(autoHere(place({ reads: undefined }), 'bulk_files')).toBeNull()
     clean()
   })
@@ -141,8 +142,8 @@ describe('where it applies', () => {
     const shared = place({ chatId: 'chat-auto-shared', reads: () => ({ others: false, outside: false }) })
     expect(autoHere(shared, 'save_wider', FREE)).toBe('auto-if')
     // someone else wrote there: their words are in the chat
-    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: false }) }, 'save_wider', FREE)).toBeNull()
-    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: false }) }, 'big_download')).toBeNull()
+    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: true }) }, 'save_wider', FREE)).toBeNull()
+    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: true }) }, 'big_download')).toBe('auto')
     // a guest among the people: nothing
     expect(autoHere({ ...shared, guestAmong: () => true }, 'big_download')).toBeNull()
     clean()
@@ -157,18 +158,11 @@ describe('where it applies', () => {
     clean()
   })
 
-  test(`after ${AUTO_DAY_LIMIT} approvals in one chat in one day the cards come back there, with one pause line`, () => {
+  test('no daily count: after many approvals in one chat the auto kinds still go (parity audit B14)', () => {
     clean()
     team('allowed'); person('alice', 1)
-    let paused = 0
-    for (let i = 0; i < AUTO_DAY_LIMIT; i++) db().query("INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES ('alice', 'ai.auto_allow', 'alice', ?, ?)").run(JSON.stringify({ kind: 'big_download', chatId: 'chat-auto-many' }), new Date().toISOString())
-    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'big_download')).toBeNull()
-    expect(paused).toBe(1)
-    // a check only (a summary's label): no pause step
-    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'big_download', undefined, { quiet: true })).toBeNull()
-    expect(paused).toBe(1)
-    // another chat is not paused
-    expect(autoHere(place({ chatId: 'chat-auto-other' }), 'big_download')).toBe('auto')
+    for (let i = 0; i < 40; i++) db().query("INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES ('alice', 'ai.auto_allow', 'alice', ?, ?)").run(JSON.stringify({ kind: 'big_download', chatId: 'chat-auto-many' }), new Date().toISOString())
+    expect(autoHere(place({ chatId: 'chat-auto-many' }), 'big_download')).toBe('auto')
     clean()
   })
 })

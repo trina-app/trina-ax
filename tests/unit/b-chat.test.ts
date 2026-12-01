@@ -8,7 +8,7 @@ import { API, ApiError, CHAT_ERROR_MESSAGES, uuidv7, type Attachment, type Messa
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import type { TurnToolProvider } from '../../server/src/services'
-import { answerLanguageLine, FIND_FILE_RULE, LANGUAGE_RULE, NO_BROWSER_RULE, SUBAGENT_LANGUAGE_RULE, WRITE_ACCESS_RULE } from '../../server/src/chat/prompt'
+import { answerLanguageLine, CONTEXT_CHANGES_HEAD, FIND_FILE_RULE, LANGUAGE_RULE, NO_BROWSER_RULE, SUBAGENT_LANGUAGE_RULE, WRITE_ACCESS_RULE } from '../../server/src/chat/prompt'
 import { FILE_TOOLS } from '../../shared/src/tools'
 import { unansweredStep } from '../../shared/src/step-labels'
 import { MEMORY_HEADROOM_MIB, setAvailableMemoryForTests, setLimitsPlatformForTests } from '../../server/src/system/limits'
@@ -617,6 +617,26 @@ describe('instructions', () => {
     // what the person asks for in another language (an English email in a Korean chat), code, file names and quotes
     // are content, not narration
     expect(LANGUAGE_RULE).toContain('Content the user asks for in another language (an email, a translation), code, names of existing files and quotes stay as they are.')
+  })
+
+  // parity audit 2026-12-01: about 10,000 of a resumed turn's 11,000 context characters repeated the session's first
+  // instructions, with every message, and they stayed in the conversation
+  test('a resumed session\'s turn context leaves out what its first instructions hold word for word; the time and the language lines stay', async () => {
+    const chat = await newChat()
+    const first = (await ask(h, alice, 'alice', chat.id, fake({ echo: 'system' }))).done.content
+    expect(first).toContain(WRITE_ACCESS_RULE)
+    const message = (await ask(h, alice, 'alice', chat.id, fake({ echo: 'message' }))).done.content
+    expect(message).toStartWith(`<turn_context>\n${CONTEXT_CHANGES_HEAD}`)
+    expect(message).not.toContain(WRITE_ACCESS_RULE)
+    expect(message).not.toContain('## Where you run')
+    expect(message).toContain('Now: ')
+    expect(message).toContain(LANGUAGE_RULE)
+    // a session whose first instructions are not known (its file lost): the whole context, as before
+    const sessions = path.join(h.ctx.config.dataDir, 'sessions', chat.id)
+    for (const f of fs.readdirSync(sessions)) if (f.endsWith('.context.json')) fs.rmSync(path.join(sessions, f))
+    const whole = (await ask(h, alice, 'alice', chat.id, fake({ echo: 'message' }))).done.content
+    expect(whole).toStartWith('<turn_context>\nCurrent context from the server for this message (it replaces earlier context; the user did not write this block):')
+    expect(whole).toContain(WRITE_ACCESS_RULE)
   })
 
   // asked for a file that is there, the AI wrote a new one or asked where it was (docs/AGENTS/plan/20261111-0843-find-

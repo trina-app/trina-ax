@@ -18,6 +18,13 @@ import { LINK_BUDGET, rememberUrls, type TurnPerson } from '../../server/src/too
 import { noteEgressIp } from '../../server/src/tools/egress'
 import { makeCApp, type CApp, type Person } from '../lib/c-app'
 
+// The budget's mechanism with an operator's numbers (MYCEL_WEB_LINK_BUDGET="30,150,8", what shipped before the parity
+// audit): the shipped default counts nothing for an answer the person watches (tools/url-gate.ts DEFAULT_LINK_BUDGET)
+const OPERATOR_BUDGET = { turn: 30, chat: 150, unattended: 8 }
+const shippedBudget = { ...LINK_BUDGET }
+beforeAll(() => { Object.assign(LINK_BUDGET, OPERATOR_BUDGET) })
+afterAll(() => { Object.assign(LINK_BUDGET, shippedBudget) })
+
 setDefaultTimeout(30_000)
 
 const CDN = 'cdn.higgsfield.test'

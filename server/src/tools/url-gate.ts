@@ -94,15 +94,17 @@ export const MAX_SEEN_PER_FETCH = 500
 
 /** Learned links (search results, links of fetched pages, addresses from connections for save_url) the AI may open
  * without a card: `turn` per answer and `chat` per chat; `unattended` per answer where nobody can be asked (a
- * scheduled run, a call outside a turn), which stays what every answer had before 2026-11-01 (8 / 30): nobody sees
- * those steps as they happen. The echo check (tools/connection-urls.ts) is what lets a watched answer have more: a
- * learned link that carries what the AI sent always asks, so the budget only bounds which links the AI picks
- * (docs/DECISIONS.md "Web links: a bigger budget"). The one place these numbers are set. */
-export const DEFAULT_LINK_BUDGET = { turn: 30, chat: 150, unattended: 8 } as const
+ * scheduled run, a call outside a turn): nobody sees those steps as they happen. The echo check
+ * (tools/connection-urls.ts) is what lets an answer have more: a learned link that carries what the AI sent always
+ * asks, so the budget only bounds which links the AI picks (docs/DECISIONS.md "Web links: a bigger budget"). An answer
+ * the person watches has no budget since the parity audit (docs/decisions/20261201-parity-batch1.md: Claude Code counts
+ * no links; 30 per answer and 150 per chat before), and a run nobody watches has what a watched answer had (8 before).
+ * The one place these numbers are set. */
+export const DEFAULT_LINK_BUDGET = { turn: Infinity, chat: Infinity, unattended: 30 } as const
 export interface LinkBudget { turn: number; chat: number; unattended: number }
 /** Operators can change them with MYCEL_WEB_LINK_BUDGET="<per answer>,<per chat>[,<per unattended run>]" (e.g.
- * "30,150,8"); 0 asks for every one. Without the third number a run nobody watches gets the smaller of 8 and the
- * per-answer number. */
+ * "30,150,8"); 0 asks for every one. Without the third number a run nobody watches gets the smaller of the default and
+ * the per-answer number. */
 export function linkBudgetFrom(v: string | undefined): LinkBudget {
   const m = /^\s*(\d{1,4})\s*,\s*(\d{1,4})\s*(?:,\s*(\d{1,4})\s*)?$/.exec(v ?? '')
   if (!m) return { ...DEFAULT_LINK_BUDGET }
@@ -1062,7 +1064,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   if (unattended) {
     const b = budgetFor(true)
     throw new ToolError((why === 'budget'
-      ? `this address came from a web page or search result, the AI already opened as many of those without asking as allowed where nobody can confirm them (${b.turn} per ${person ? person.unattendedLabel ?? 'scheduled run' : 'answer'}, ${b.chat} per chat), and nobody can confirm it here, so it was not opened`
+      ? `this address came from a web page or search result, the AI already opened as many of those without asking as allowed where nobody can confirm them (${b.turn} per ${person ? person.unattendedLabel ?? 'scheduled run' : 'answer'}${Number.isFinite(b.chat) ? `, ${b.chat} per chat` : ''}), and nobody can confirm it here, so it was not opened`
       : why === 'noEgress'
         ? 'this server does not know its own public internet address yet, so every web address needs a person to confirm it, and nobody can confirm it here, so it was not opened. It is not because of this address or the instruction' + (person?.unattendedLabel ? '' : ' (a plain address the task\'s card listed opens in its runs; one typed only in a chat, or with a random-looking part, does not)') + '; tell the user the server could not open web addresses this time'
         : why === 'echo'

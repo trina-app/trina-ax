@@ -63,9 +63,10 @@ export interface AgentDefinition {
  * the turn's other tools); `webSearch`: the turn has Claude Code's WebSearch (not in confidential chats or approved
  * template runs). Claude Code never gives a child a tool its main session lacks; the lists say it a second time.
  */
-export function buildAgentDefinitions(o: { tools: string[]; webSearch: boolean; maxTurns?: number }): Record<(typeof SUBAGENT_TYPES)[number], AgentDefinition> {
+export function buildAgentDefinitions(o: { tools: string[]; webSearch: boolean; maxTurns?: number; toolSearch?: boolean }): Record<(typeof SUBAGENT_TYPES)[number], AgentDefinition> {
   const ours = [...new Set(o.tools)].filter((t) => !PARENT_ONLY_TOOLS.has(t))
-  const web = o.webSearch ? [...ENGINE_BUILTIN_ALLOWED] : []
+  // the tools on demand load the same way in a child (engine/claude.ts CLAUDE_TOOL_SEARCH)
+  const web = [...(o.webSearch ? ENGINE_BUILTIN_ALLOWED : []), ...(o.toolSearch ? ['ToolSearch'] : [])]
   const denied = ['Agent', ...[...PARENT_ONLY_TOOLS].filter((t) => o.tools.includes(t)).map((t) => TEAM_TOOL_PREFIX + t)]
   const rooms = ours.includes('room_read') ? ", and reading the user's team chat rooms" : ''
   const base = { model: 'inherit' as const, maxTurns: o.maxTurns ?? MAX_SUBAGENT_TURNS, omitClaudeMd: true as const, disallowedTools: denied }
@@ -87,15 +88,16 @@ export function buildAgentDefinitions(o: { tools: string[]; webSearch: boolean; 
 
 /**
  * Claude Code's own report of what it started with (system/init) against the lockdown: besides our mcp__team__ tools
- * only WebSearch (when the turn has it) and the Agent tool (when the turn has sub-agents; 2.1.305 lists it as Task),
- * no sub-agent definitions besides ours (a managed-settings or disk definition would show here), and no tool server
+ * only WebSearch (when the turn has it), ToolSearch (when it loads tools on demand) and the Agent tool (when the turn
+ * has sub-agents; 2.1.305 lists it as Task), no sub-agent definitions besides ours (a managed-settings or disk definition would show here), and no tool server
  * besides ours. `team`: the exact names our tool connection lists this turn (without the prefix), so a tool of another
  * server whose name only starts like ours (a server named "team__x") is caught too. null = fine, else why not. The
  * children's own tools are not in this event: the model proxy checks every request (managed mode).
  */
-export function initProblem(init: { tools: string[]; agents: string[]; mcpServers?: string[] }, o: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string> }): string | null {
+export function initProblem(init: { tools: string[]; agents: string[]; mcpServers?: string[] }, o: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string>; toolSearch?: boolean }): string | null {
   const extra = init.tools.filter((t) => !(t.startsWith(TEAM_TOOL_PREFIX) && (!o.team || o.team.has(t.slice(TEAM_TOOL_PREFIX.length))))
     && !(o.webSearch && (ENGINE_BUILTIN_ALLOWED as readonly string[]).includes(t))
+    && !(o.toolSearch && t === 'ToolSearch')
     && !(o.subagents && CLAUDE_AGENT_TOOL_NAMES.includes(t)))
   if (extra.length) return `engine tools outside the lockdown: ${extra.slice(0, 10).join(', ').slice(0, 300)}`
   const agents = init.agents.filter((a) => !(o.subagents && (SUBAGENT_TYPES as readonly string[]).includes(a)))

@@ -188,7 +188,7 @@ describe('fetching (local test servers stand in for public sites)', () => {
   let http: ReturnType<typeof Bun.serve>, https: ReturnType<typeof Bun.serve>
   let seenHosts: string[] = []
   const T: FetchOptions = { testAllow: (ip) => ip === '127.0.0.1', lookup: async () => [{ address: '127.0.0.1', family: 4 }], insecureTlsForTests: true, timeoutMs: 3000 }
-  const big = 'A'.repeat(6 * 1024 * 1024)
+  const big = 'A'.repeat(11 * 1024 * 1024)
   // 100,000 characters, each 10-character piece numbered, an emoji at 39,999-40,000 (a pair across the default cut)
   const long = Array.from({ length: 10_000 }, (_, i) => String(i).padStart(9, '0') + '.').join('').replace(/^([^]{39999})../, '$1😀')
   beforeAll(() => {
@@ -290,18 +290,18 @@ describe('fetching (local test servers stand in for public sites)', () => {
     expect(wrapExternal(await webFetch(H('/json'), T)).split('\n')[0]).toBe(`Fetched ${H('/json')}.`)
   })
 
-  test('a page over the size limit says only its first 5 MB were read, and reads on inside them', async () => {
-    const b = await webFetch(H('/big'), { ...T, maxChars: 200_000, offset: 5 * 1024 * 1024 - 100 })
-    expect(b).toMatchObject({ sizeCut: true, truncated: true, offset: 5 * 1024 * 1024 - 100, total: 5 * 1024 * 1024 })
+  test('a page over the size limit says only its first 10 MB were read, and reads on inside them', async () => {
+    const b = await webFetch(H('/big'), { ...T, maxChars: 200_000, offset: 10 * 1024 * 1024 - 100 })
+    expect(b).toMatchObject({ sizeCut: true, truncated: true, offset: 10 * 1024 * 1024 - 100, total: 10 * 1024 * 1024 })
     expect(b.text.length).toBe(100)
-    expect(fetchedLine(b, 'u')).toBe('Fetched u: characters 5242780-5242880 of 5242880 (the end of the page). The page is larger than 5 MB: only its first 5 MB were read, and this is the end of that part.')
+    expect(fetchedLine(b, 'u')).toBe('Fetched u: characters 10485660-10485760 of 10485760 (the end of the page). The page is larger than 10 MB: only its first 10 MB were read, and this is the end of that part.')
   })
 
-  test('textPart never splits a surrogate pair; the time limit is 30 s', () => {
+  test('textPart never splits a surrogate pair; the time limit is 60 s (as Claude Code\'s fetch)', () => {
     expect(textPart('ab😀cd', 0, 3)).toEqual({ from: 0, text: 'ab' })
     expect(textPart('ab😀cd', 3, 10)).toEqual({ from: 2, text: '😀cd' })
     expect(textPart('abc', 7, 10)).toEqual({ from: 3, text: '' })
-    expect(FETCH_TIMEOUT_MS).toBe(30_000)
+    expect(FETCH_TIMEOUT_MS).toBe(60_000)
   })
 
   test('limits: decompression bomb', async () => {

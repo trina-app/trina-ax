@@ -19,6 +19,13 @@ import { webFetch, type FetchOptions } from '../../server/src/tools/web-fetch'
 import { TEXT as GATE_TEXT } from '../../server/src/tools/url-gate'
 import { checkReadable, MIGRATIONS_DIR, openDb, readMigrations } from '../../server/src/db'
 
+// The budget's mechanism with an operator's numbers (MYCEL_WEB_LINK_BUDGET="30,150,8", what shipped before the parity
+// audit): the shipped default counts nothing for an answer the person watches (tools/url-gate.ts DEFAULT_LINK_BUDGET)
+const OPERATOR_BUDGET = { turn: 30, chat: 150, unattended: 8 }
+const shippedBudget = { ...LINK_BUDGET }
+beforeAll(() => { Object.assign(LINK_BUDGET, OPERATOR_BUDGET) })
+afterAll(() => { Object.assign(LINK_BUDGET, shippedBudget) })
+
 setDefaultTimeout(60_000)
 
 let h: Harness
@@ -315,6 +322,7 @@ test('migration 329: chat_seen_urls.echo, additive, no newer reader needed; an o
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('the numbers in use', () => {
-  expect(LINK_BUDGET).toEqual({ turn: 30, chat: 150, unattended: 8 })
+test('the numbers in use (an operator\'s budget here; the shipped default counts nothing for a watched answer)', () => {
+  expect(LINK_BUDGET).toEqual(OPERATOR_BUDGET)
+  expect(shippedBudget).toEqual({ turn: Infinity, chat: Infinity, unattended: 30 })
 })

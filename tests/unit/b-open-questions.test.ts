@@ -81,6 +81,26 @@ describe('ask_user waits as long as it takes', () => {
     expect(again.status).toBe(409)
   })
 
+  // parity audit 2026-12-01 (T06, T22): the press reached the model as the button's English label, so a Korean chat
+  // went on in English. The engine message carries the card's answer as data, never the label as the person's words
+  test('a press on a card: the engine message has the answer as data, not the button\'s label', async () => {
+    const chat = await newChat()
+    // the label is a fake-engine line: if it reached the engine, the engine would echo the whole message
+    const label = fake({ echo: 'message' })
+    const r = await send(chat.id, fake({ tool: 'ask_user', args: { question: '어느 색?', options: [{ label, value: 'blue' }, { label: 'Red', value: 'red' }] }, sayResult: true }))
+    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
+    await doneOf(r.assistantMessage.id)
+    expect(await waitFor(() => h.rt().runState(chat.id) === 'idle', { timeoutMs: 10_000 })).toBe(true)
+    const from = alice.frames.length
+    await answer(r.turnId, card.data.request.requestId, 'blue')
+    const next = await nextTurn(chat.id, from)
+    // the person sees their pick as before
+    expect(next.user).toMatchObject({ role: 'user', content: label })
+    // the engine got the turn context and the answer block, and no label: no directive, so it echoes the first line
+    expect((await doneOf(next.answer.id)).content).toBe('echo: <turn_context>')
+    expect(answeredNote(h.ctx.db, next.user.id)).toContain('"answer":"blue"')
+  })
+
   test('Claude resumes its session with the answer, and the engine message names the question', async () => {
     const chat = await newChat()
     const r = await send(chat.id, fake({ tool: 'ask_user', args: { question: 'Your note?', allowText: true }, sayResult: true }))

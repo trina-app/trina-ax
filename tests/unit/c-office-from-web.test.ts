@@ -56,7 +56,7 @@ beforeAll(async () => {
         '/broken.zip': [DAMAGED_ZIP, OCTET], '/old.xls': [XLS, { 'content-type': 'application/vnd.ms-excel' }], '/old-sheet': [XLS, OCTET], '/letter.doc': [DOC, OCTET], '/macro.doc': [DOC_MACROS, OCTET],
         '/setup.bin': [MSI, OCTET], '/sales.csv': [CSV, { 'content-type': 'application/vnd.ms-excel' }], '/export': [CSV, { 'content-type': 'text/csv; charset=utf-8' }],
         '/table.csv': [Buffer.from('<!doctype html><html><body>sign in</body></html>'), { 'content-type': 'text/csv' }],
-        '/big.docx': [Buffer.concat([DOCX, Buffer.alloc(6 * 1024 * 1024)]), OCTET],
+        '/big.docx': [Buffer.concat([DOCX, Buffer.alloc(11 * 1024 * 1024)]), OCTET],
         // JavaScript libraries for HTML pages (docs/decisions/20261120-team-scripts-in-previews.md)
         '/npm/three/build/three.min.js': [JS, { 'content-type': 'application/javascript; charset=utf-8' }], '/lib.mjs': [JS, { 'content-type': 'text/plain' }],
         '/three': [JS, { 'content-type': 'text/javascript' }], '/fake.js': [Buffer.from('<!doctype html><html>blocked</html>'), { 'content-type': 'text/javascript' }],
@@ -226,13 +226,13 @@ describe('web_fetch: the text of Office files and tables, the list of a zip (QA 
     expect((await webFetch(at('/sales.csv'), T)).text).toContain('Kim,Seoul,1200')
     expect(extracted).toEqual(['download.docx', 'download.docx', 'download.xls', 'download.csv'])
   })
-  test('a zip: the list of its files, never their contents; a file over 5 MB points to save_url; programs and old Word files are not read', async () => {
+  test('a zip: the list of its files, never their contents; a file over 10 MB points to save_url; programs and old Word files are not read', async () => {
     const r = await webFetch(at('/reports.zip'), T)
     expect(r.text).toContain('A ZIP archive with 2 files')
     expect(r.text).toContain('- 보고서/1월.txt (3 B)')
     expect(r.text).not.toContain('one')
     expect(r.text).toContain('unzip_file')
-    expect(await failure(webFetch(at('/big.docx'), T))).toMatch(/larger than 5 MB.*save_url/)
+    expect(await failure(webFetch(at('/big.docx'), T))).toMatch(/larger than 10 MB.*save_url/)
     expect(await failure(webFetch(at('/app.zip'), T))).toMatch(/a program package/)
     expect(await failure(webFetch(at('/letter.doc'), T))).toMatch(/cannot be read as text here/)
     // without an extractor (a caller that never reads documents): refused as before
