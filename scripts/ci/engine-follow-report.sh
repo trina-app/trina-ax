@@ -69,13 +69,13 @@ build)
       body="$RUNNER_TEMP/pr-$engine.md"
       # checked with this checkout's code before anything is committed: the lock matches the new versions.json
       bun scripts/ci/engine-follow.ts verify-lock --lock "$bump/scripts/linux/engines.lock.json" --versions "$bump/versions.json"
-      here=$(git rev-parse HEAD)
-      git switch -q -C "$branch" origin/dev
-      while read -r f; do cp "$bump/$f" "$f"; done < <(bump_files "$engine" "$version")
-      mapfile -t files < <(bump_files "$engine" "$version")
-      git add -- "${files[@]}"
-      git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "$name $version: move the pin (engine follow)"
-      git switch -q --detach "$here"
+      # the branch in its own worktree: this checkout (and this script) stay as they are
+      wt="$RUNNER_TEMP/bump-wt-$engine"
+      git worktree add -q -f -B "$branch" "$wt" origin/dev
+      while read -r f; do cp "$bump/$f" "$wt/$f"; done < <(bump_files "$engine" "$version")
+      while read -r f; do git -C "$wt" add -- "$f"; done < <(bump_files "$engine" "$version")
+      git -C "$wt" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "$name $version: move the pin (engine follow)"
+      git worktree remove -f "$wt"
       {
         echo "Opened by the daily engine follow ($RUN_URL). **Draft: not ready until a person did the checks below.**"
         echo
@@ -125,7 +125,11 @@ publish)
   [ -f "$PLAN" ] || exit 0
   label() { gh label create "$1" --color "$2" --description "$3" >/dev/null 2>&1 || true; }
   while IFS=$'\t' read -r kind branch title body; do
-    if [ "$DRY" = 1 ]; then echo "=== DRY RUN: would open a ${kind/pr/draft PR} '$title'${branch:+ from $branch}"; head -c 6000 "$body"; echo; continue; fi
+    if [ "$DRY" = 1 ]; then
+      if [ "$kind" = pr ]; then echo "=== DRY RUN: would push $branch and open the draft PR '$title' (or, as Actions may not open PRs here, an issue with the compare link)"
+      else echo "=== DRY RUN: would open or comment on the issue '$title'"; fi
+      head -c 6000 "$body"; echo; continue
+    fi
     if [ "$kind" = pr ]; then
       label engine-bump 1D76DB "A pinned AI engine moves"
       label needs-human-login-check D93F0B "A person must run the login-bound engine checks first"
