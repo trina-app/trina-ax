@@ -94,9 +94,10 @@ afterAll(async () => {
 
 test('both profiles link with no click, named from Local State', async () => {
   const profiles = host.list()
+  // (each row also carries its key on this computer, decision 20261130-browser-qa-run2)
   expect(profiles).toEqual([
-    { browser: 'chrome', dir: 'Default', name: 'Work', installed: true },
-    { browser: 'chrome', dir: 'Profile 2', name: 'Home', installed: true },
+    { browser: 'chrome', dir: 'Default', name: 'Work', installed: true, key: expect.stringMatching(/^[0-9a-f]{32}:chrome\/Default$/) },
+    { browser: 'chrome', dir: 'Profile 2', name: 'Home', installed: true, key: expect.stringMatching(/^[0-9a-f]{32}:chrome\/Profile 2$/) },
   ])
   expect(await host.connect({ browser: 'chrome', dir: 'Default' })).toBe('pair')
   await until(async () => (await h.api('alice').call(API.chromeLinks, {})).links.length === 1, 'first link')
