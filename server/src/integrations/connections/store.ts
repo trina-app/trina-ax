@@ -2,6 +2,7 @@
 // AES-256-GCM encrypted with the Vault primitive in a dedicated key directory (<secrets>/integrations/connections),
 // the AAD binding each secret to its connection ("<scope>:<owner or team>:<id>") or sign-in flow; the directory is
 // checked like Drive's (owned by the server account, 0700, no links). Who may use a connection is decided here.
+import { deviceStates, deviceStatesView } from './device-state'
 import { isGuestUser } from '../../credentials/guest-ai'
 import type { Database } from 'bun:sqlite'
 import crypto from 'node:crypto'
@@ -394,6 +395,8 @@ export function view(db: Database, row: Row, viewer: Viewer, locale: Locale): In
     oauthClient: manage && !row.template_id ? clientView(row.oauth_client, row.oauth_client_enc, row.url) : null,
     // the viewer's own Always allow on a team connection, while its address is the one they chose it for (tools.ts gate)
     ...(manage && row.local_app ? ((spec) => (spec ? { local: spec } : {}))(localSpecOf(row)) : {}),
+    // each computer's own state, for its owner (integration_device_state, docs/decisions/20261201-device-facts-phase0.md)
+    ...(manage && row.local_app ? ((d) => (d.length ? { devices: deviceStatesView(d, (reason) => reasonText(reason, locale, { address: true, key: true }, row.name, false)) } : {}))(deviceStates(db, row.id)) : {}),
     ...(row.scope === 'team' ? { alwaysAllowedByMe: (db.query('SELECT url FROM integration_user_allow WHERE integration_id = ? AND user_id = ?').get(row.id, viewer.id) as { url: string } | null)?.url === row.url } : {}),
   }
 }

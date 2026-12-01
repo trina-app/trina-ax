@@ -25,7 +25,7 @@ import { AppDetail, Detail, ExtLink } from './AppDetail'
 import { CardMenu, type CardMenuItem } from './AppConnectorCard'
 import { Note } from './GoogleAppConnector'
 import { SignInPanel, type IntegrationActions } from './IntegrationRow'
-import { LocalAppDetails, LocalAppWhere, localAppsBridge } from './LocalApp'
+import { LocalAppDetails, LocalAppDevices, LocalAppWhere, localAppsBridge } from './LocalApp'
 import { localAppLogo, localAppOf } from '../../lib/localApps'
 import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
 
@@ -283,6 +283,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
         status={(flow || failing || unsure || note || alert || teamOff || i.kind === 'local') ? (
           <>
             {i.kind === 'local' && <LocalAppWhere />}
+            {i.kind === 'local' && <LocalAppDevices i={i} />}
             {teamOff && <Note tone="warn" testId="integration-personal-off">{t('connectors.page.personalOff')}</Note>}
             {flow && <SignInPanel flow={flow} name={i.name} url={i.url} onRetry={() => void actions.signIn.start(i.id)} onCancel={actions.signIn.cancel} />}
             {trouble && !flow && !elsewhereOnly && (checkAgainFixes(i, manage) ? (

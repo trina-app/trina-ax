@@ -3962,6 +3962,8 @@ export const zh: Record<MessageKey, string> = {
   "integrations.kind.mcp.desc": "支持MCP的服务，例如Notion、Linear或GitHub。服务会列出它提供的工具。",
   "integrations.kind.http.desc": "普通的REST API，例如你们公司自己的API。输入其地址、密钥和使用方法。",
   "integrations.status.connected": "已连接",
+  "integrations.devices.missing": "未安装",
+  "integrations.devices.here": "{name}(这台电脑)",
   "integrations.status.needs_auth": "需要登录",
   "integrations.status.needs_key": "需要新的密钥",
   "integrations.status.error": "错误",

@@ -3967,6 +3967,8 @@ export const ja: Record<MessageKey, string> = {
   'integrations.kind.mcp.desc': "Notion、Linear、GitHubなど、MCP対応のサービスです。利用可能なツールはサービスが提示します。",
   'integrations.kind.http.desc': "会社独自のAPIなど、通常のREST APIです。アドレス、キー、使用方法を入力してください。",
   'integrations.status.connected': "接続済み",
+  "integrations.devices.missing": "未インストール",
+  "integrations.devices.here": "{name}(このパソコン)",
   'integrations.status.needs_auth': "ログインが必要",
   "integrations.status.needs_key": "新しいキーが必要",
   'integrations.status.error': "エラー",
