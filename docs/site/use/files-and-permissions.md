@@ -122,8 +122,8 @@ The people you added now show under **People with access** with **Can view**. Ea
   answer says what changed: the file and where it is, who can view it, and one button. After a share the button is
   **Manage access**, which opens this dialog. After a stop it is **Undo**, and the card says who can still open the
   file and why (for example through a group it is still shared with, or because they can open its folder). Trina asks
-  first before it shares a file, unless your message named the file and the person. Stopping needs no question when
-  your message named them. When someone can already open the file, the card says so and nothing changes for them.
+  first before it shares a file, unless your message named the file and the person. Stopping never asks: it only takes
+  access away, and its card has **Undo**. When someone can already open the file, the card says so and nothing changes for them.
 - When Trina can't share a file, the card says why and has the next step as its one button: **Ask Mina** for a file
   Mina owns (she gets the request in **Activity** and decides), or **Ask an admin** when the team turned off member
   sharing (the team's owner and admins get a message from you asking to turn it back on).
@@ -162,7 +162,7 @@ dates, and each file to view or download. They never see the folders above it.
 In **Admin › Team settings**, the switch is **Members can share files and folders they own**, and **Remove all file
 shares** counts files and folders apart.
 
-You can also ask Trina: "share the folder Work with Jun". Trina shows a card first, with the folder, where it is and what it holds (choosing **Always allow** for sharing files does not cover folders). The card offers **Always allow** for folder shares; once you choose it, Trina shares your folders without asking. Asking it to stop sharing (or to take someone off) works right away when your message names the folder: its name in quotes, like `"Work"`, or where it is, and the card that says so has **Undo**.
+You can also ask Trina: "share the folder Work with Jun". Trina shows a card first, with the folder, where it is and what it holds (choosing **Always allow** for sharing files does not cover folders). The card offers **Always allow** for folder shares; once you choose it, Trina shares your folders without asking. Asking it to stop sharing (or to take someone off) works right away, and the card that says so has **Undo**.
 
 ### Files shared with you
 
