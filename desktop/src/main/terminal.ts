@@ -9,7 +9,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { asTermPlace, FrameReader, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
-import type { BrowserResult, TerminalOutcome } from '@mycel/shared/api'
+import type { BrowserResult, TerminalOutcome } from '@mycel/shared/api/browser'
 import { asTerminalData, checkCommand, lastLines } from '../common/terminal-guard'
 
 interface Tab {
