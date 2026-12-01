@@ -145,6 +145,16 @@ describe('B9: a schedule asks only when its runs may send or post as the person'
   const create = (args: Record<string, unknown>) => fake({ tool: 'schedule_create', args: { repeat: 'daily', time: '09:00', ...args }, sayResult: true })
   const clear = () => h.ctx.db.query("DELETE FROM card_always_allow WHERE user_id = 'alice'").run()
 
+  // a task that runs on its own later, asked for where other people's words are (a room read): their words may have
+  // asked for it, so its card stays (independent review of the merged batch, H1)
+  test('after a room read: the card, whatever the task', async () => {
+    const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+    h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chat)
+    const r = await turn('alice', create({ title: 'R1', prompt: 'tidy my notes folder' }), { chat, answer: 'deny' })
+    expect(r.cards).toHaveLength(1)
+    expect(r.steps.find((s) => s.tool === 'schedule_create')?.scheduled).toBeUndefined()
+  })
+
   test('held-out phrasings and none at all: made at once, quiet, with Pause and Delete on its step', async () => {
     for (const [words, title] of [['', 'Q1'], ['평일마다 정리해 줘', 'Q2'], ['keep an eye on my notes for me', 'Q3']] as const) {
       const r = await turn('alice', `${words}\n${create({ title, prompt: 'summarize my notes folder' })}`)
