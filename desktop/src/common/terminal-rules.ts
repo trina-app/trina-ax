@@ -588,28 +588,31 @@ function packageScripts(cwd: string): Set<string> {
 /** Only an exact rule may cover this part (final pass of #918, the allowlist model): a build tool, runner or git with
  * an option before `--` (git commit's `-m <one word>` is the one option a ` *` rule takes), or `<pm> run <name>` where
  * `<name>` is not a script of the folder's package.json (bun and yarn would start any program of that name). */
-function onlyExact(n: Normal, cwd: string): boolean {
+function onlyExact(n: Normal, cwd: string, changedBefore = false): boolean {
   const w = n.words
   if (!w.length || !BUILD_TOOLS.has(w[0]!.value)) return false
   const c = w[0]!.value
   if (RUNNERS_OF_SCRIPTS.has(c) && w[1]?.value === 'run') {
     const name = w[2]
-    if (!name || name.quoted || !packageScripts(cwd).has(name.value)) return true
+    // (a part before it that is not read-only may change package.json first: `git checkout other && … bun run sh`)
+    if (changedBefore || !name || name.quoted || !packageScripts(cwd).has(name.value)) return true
   }
   for (let i = 1; i < w.length; i++) {
     const v = w[i]!.value
-    if (v === '--') return false
+    // git passes words after `--` on (git pull -- --upload-pack=…): for git an option anywhere keeps a ` *` rule off
+    if (v === '--' && c !== 'git') return false
+    if (v === '--') continue
     if (c === 'git' && w[1]?.value === 'commit' && v === '-m' && i + 1 < w.length && !w[i + 1]!.value.startsWith('-')) { i++; continue }
     if (v.startsWith('-')) return true
   }
   return false
 }
 
-function offerFor(n: Normal, folder: string, cwd: string = folder): string | null {
+function offerFor(n: Normal, folder: string, cwd: string = folder, changedBefore = false): string | null {
   const w = n.words
   if (!w.length || n.unsafeEnv || w[0]!.quoted) return null
   // options of a build tool, or a run of something that is not the folder's script: only the exact line
-  if (onlyExact(n, cwd)) {
+  if (onlyExact(n, cwd, changedBefore)) {
     const exact = textOf(n)
     return exact.includes('*') ? null : exact
   }
@@ -670,6 +673,8 @@ export function decide(i: MatchInput): Decision {
   let allCovered = true
   let cwd = i.folder
   let movedCd = false
+  /** a part before this one was not read-only (it may have changed the folder's files) */
+  let changedBefore = false
   for (const p of parts) {
     const n = normalize(p)
     if (!n.words.length) { allCovered = false; why ??= 'form'; continue }
@@ -697,15 +702,17 @@ export function decide(i: MatchInput): Decision {
       continue
     }
     const text = textOf(n)
-    const starOk = !onlyExact(n, cwd)
+    const starOk = !onlyExact(n, cwd, changedBefore)
     const hit = n.unsafeEnv ? undefined : rules.find((r) => (starOk || !r.pattern.includes('*')) && patternMatches(r.pattern, text))
     if (hit) {
       if (!used.includes(hit)) used.push(hit)
       if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }
+      changedBefore = true
       continue
     }
     allCovered = false
-    const offer = offerFor(n, i.folder, cwd)
+    const offer = offerFor(n, i.folder, cwd, changedBefore)
+    changedBefore = true
     if (!offer) why ??= 'unshowable'
     else if (!offers.includes(offer)) offers.push(offer)
     if (c.value === 'cd') { movedCd = true; cwd = absOf(n.words[1]?.value ?? i.home, cwd, i.home) }

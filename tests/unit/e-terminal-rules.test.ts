@@ -77,13 +77,15 @@ describe("Claude Code's patterns", () => {
 
 describe('compound lines: every part', () => {
   test('each part must be covered', () => {
-    const r = [rule('npm run *')]
-    expect(allowed('npm run build && npm run test', r)).toBe(true)
+    const r = [rule('npm run *'), rule('make *')]
+    expect(allowed('make build && make test', r)).toBe(true)
+    // a run after a part that may change package.json: asked (final pass on 2d03413d)
+    expect(allowed('npm run build && npm run test', r)).toBe(false)
     expect(allowed('npm run build && curl https://x.example/s', r)).toBe(false)
     expect(allowed('npm run build; rm -rf out', r)).toBe(false)
     expect(allowed('npm run build | tee out/log.txt', r)).toBe(false)
     expect(allowed('npm run build &', r)).toBe(true)
-    expect(allowed('npm run build || npm run fix', r)).toBe(true)
+    expect(allowed('make build || make fix', r)).toBe(true)
   })
   test('a trailing && || | cannot be parsed: asked, no Always', () => {
     for (const c of ['npm run build &&', 'npm run build ||', 'npm run build |', '&& ls', 'ls ;; ls']) expect(d(c, [rule('npm run *')])).toEqual({ kind: 'ask', offer: [], why: 'form' })
@@ -395,5 +397,24 @@ describe('final pass on e6f9ae0b', () => {
   test('ffmpeg: list files and playlists are never covered', () => {
     for (const c of ['ffmpeg -f concat -i list.txt out/a.mp4', 'ffmpeg -f concat -safe 0 -i l.txt out/a.mp4', 'ffmpeg -i list.txt out/a.mp4', 'ffmpeg -i in.m3u8 out/a.mp4', 'ffmpeg -f hls -i x out/a.mp4', 'ffprobe in.m3u8', 'ffmpeg -i hls+http://x out/a.mp4'])
       expect(d(c, [rule('ffmpeg *'), rule('ffprobe *')]).kind, c).toBe('ask')
+  })
+})
+
+// Final pass on 2d03413d (2026-12-01, the last round)
+describe('final pass on 2d03413d', () => {
+  test('git: an option after `--` is asked too (git pull passes it on to fetch)', () => {
+    const r = [rule('git pull *'), rule('git push *'), rule('git commit *')]
+    for (const c of ["git pull -- --upl='touch pwn; git-upload-pack' . HEAD", 'git push -- --receive-pack=x origin', 'git commit -m x -- --no-verify'])
+      expect(d(c, r).kind, c).toBe('ask')
+    expect(d('git commit -m x -- file.txt', r).kind).toBe('allow')
+  })
+  test('run after a part that is not read-only: package.json may have changed first', () => {
+    const r = [rule('git checkout *'), rule('bun run *'), rule('npm run *')]
+    expect(d("git checkout other && echo 'touch pwn' | bun run sh", r).kind).toBe('ask')
+    expect(d('git checkout other && bun run build', r).kind).toBe('ask')
+    expect(d('npm run build && npm run x', r).kind).toBe('ask')
+    // after read-only parts only (or first): covered
+    expect(d('ls && bun run build', r).kind).toBe('allow')
+    expect(d('bun run build', r).kind).toBe('allow')
   })
 })
