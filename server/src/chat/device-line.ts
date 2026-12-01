@@ -78,5 +78,8 @@ export function deviceSection(d: DevicePrompt | null | undefined): string {
   }
   if (f.kind === 'desktop' && lacks(f, 'chromeLink')) lines.push(`- Linking a Chrome, Edge or Brave profile from this desktop app needs a newer app (${DESKTOP_ABILITIES.chromeLink} or later). In this one, the user links a profile from the browser itself: install the ${P} extension there and press Connect in it.`)
   lines.push('- Never guess why something on a device failed (not installed, another computer, an old version): say what the result said, or what this section says.')
+  // held-out run 2026-12-01: the AI promised "restart the app and it updates" for a Windows app whose system had no newer
+  // release, and repeated version notes the question did not ask for
+  lines.push('- Whether a newer app is released for a given system is not known here: never promise that restarting or updating brings a newer version; say the app updates itself when a newer version is out for that system. Mention other devices, versions or app limits only when they matter to what the user asked.')
   return lines.join('\n')
 }
