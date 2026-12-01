@@ -27,7 +27,8 @@ import type { ToolCard, TurnTool, TurnToolContext, TurnToolResult } from '../ser
 import { newId } from '../db'
 import { PANE_TOOLS, scriptsOf, urlsOf } from '../realtime/browser-tools'
 import { BatchResume } from '../realtime/browser-batch'
-import { guardedBrowserCall, guardSummary, type BrowserCall } from './browser-keys'
+import { guardedBrowserCall, guardSummary, KEY_CHECK_READ, maskBrowserResult, type BrowserCall } from './browser-keys'
+import { CAPTURE_KEY_DESCRIPTION, CAPTURE_KEY_SCHEMA, CAPTURE_KEY_TOOL, candidatesIn, capturedText, existingVault, keyVault, pick } from './captured-keys'
 import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
@@ -164,7 +165,7 @@ export const B_TOOL_DESCRIPTIONS = {
   forget: 'Forget one memory by its id (the ids are shown in the memories block of your instructions).',
   ask_user: 'Ask the user a question on a card, only when a clear request cannot just be done with sensible defaults (see the rule on acting first). When more than one thing is unclear (which file, and to whom or where), ask about all of them in this one question (options for the likeliest pairs, and allowText for the rest) rather than guessing the rest. Offer options when you can; allowText also shows a text box on the card. The user can always answer in their own words from the message box instead. In a chat the user watches the card waits as long as they need (minutes or days) and the call returns {"asked": true} at once: end your answer right after it; their answer comes as their next message in this chat (or {"skipped": true} for a skipped question), and you go on from there. Elsewhere (a scheduled run, a question from Slack) it waits for the answer and returns {"answer": ...} with an option value or the user\'s own text (a list of them when multiple), or {"skipped": true} when nobody answers in time.',
   todo_write: 'Keep a to-do list for this answer: the user sees it as a checklist under your answer that updates in place. Use it for work of 3 or more steps, or when the user gives several things to do: write the list before you start, mark an item in_progress just before you work on it (one at a time) and completed as soon as it is done, and add items you find on the way. Each call replaces the whole list. content: the task in the imperative ("Read the March invoices"); activeForm: the same while under way ("Reading the March invoices"). Skip it for a single or quick task, or a plain question.',
-  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http; for a key, also the service\'s own page where the key is made (keyPage), or else a help page about getting it (keyHelp). The user then pastes their key into the card or signs in there. The key never reaches you: never ask for it in the chat. Returns {"connected": true, "name", "status", "tools"} once it works, or {"skipped": true} when the user does not finish the card (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why (a field to fix, a connection that already exists, or what is not allowed). The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
+  connect_service: 'Connect a service for the user (by its MCP endpoint or HTTP API: Notion, Linear, GitHub, Higgsfield, any other), or their Google Drive (target google_drive). Gmail, Google Calendar, Google Docs and Google Sheets are built into the app: give only the name (no address; never look one up), and the result says how they connect. For others, give the address the service\'s docs name for connecting AI tools (MCP; leave kind and auth out and the app asks the service whether it takes a key or a sign-in), or its API base with kind http. A key you made on the service\'s own site and kept with capture_key goes in as capturedKey: saved and checked with no card (you never see it). Without it the user pastes their key into a card or signs in there (pass the service\'s own page where the key is made as keyPage, or a help page about it as keyHelp). Never ask for a key in the chat. Returns {"connected": true, "name", "status", "tools", "note"} once it works; {"saved": true, "connected": false, "verify"} when it is saved but its check was not clear (confirm with one read call); {"connected": false, "reason"} when the service did not take a captured key; {"skipped": true, "reason"} when the user closed the card or it ran out (lastProblem: what last went wrong on it; switchToKey: call it again with auth bearer); without a card, a text says why. Say exactly what it returned. The result says when its tools are offered: in most chats this same answer goes on with them (then do what the request needed them for), else from the user\'s next message.',
   set_title: 'Name this new chat: a short title in the user\'s language that says what the person wants (2-60 characters). Call it once, early in your answer. Never put keys, tokens, passwords, personal data or quotes of the message in it.',
   skill: 'Load one of the user\'s skills (a saved team or personal workflow) by its name as listed under Team skills in your instructions, and get its full steps. Call it when a request matches a skill, before you follow it; then follow the steps and say which skill you used. A folder skill\'s other files are read with read, relative to the folder the result names.',
   find_skills: 'Search the skills the user can use by words (their names, descriptions and folders), best first, at most 10; with no word in common it lists the skills the user uses most. Use it when no skill in your instructions\' list clearly fits but the request looks like a saved workflow (the list may be cut). Then load the one that fits with skill.',
@@ -444,6 +445,12 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
     return { ...s, properties: { ...props, profile: { type: 'string', description: `Which of the user's browser profiles (its name, account email or id, listed in the Browser rules)${exec.appWindow ? ', or "app" for the browser built into this desktop app' : ''}. Omit: the profile this answer used last, else the user's open profile.` } } }
   }
   if (exec.browser) for (const t of PANE_TOOLS) if (t.name !== 'file_upload' || exec.browserUpload) add(browserTool(exec, t.name as BrowserToolName, t.description, schemaOf(t)), { browser: true })
+  // capture_key (chat/captured-keys.ts): where a key can go into a connection (connect_service) and a browser can show
+  // one: this turn's browser, else an app on the person's computer that may drive theirs
+  if (tools.has('connect_service')) {
+    if (exec.browser) add(captureKeyTool(exec, (t) => schemaOf(t as (typeof PANE_TOOLS)[number])), { browser: true })
+    else if (exec.desktop && hasLocalApp(exec.rt.db, exec.spec.userId)) add(captureKeyTool(exec, null))
+  }
   // per-person tools (external-service connections), built from saved data at the start of the turn
   const prompt: string[] = []
   const context: string[] = []
@@ -1977,19 +1984,21 @@ function bTools(exec: TurnExec): Tool[] {
 // A name is looked up in DNS (is it the office network?) only after the address card passed: the name itself can
 // carry data to the attacker's DNS server even when the person declines (docs/DECISIONS.md "Outbound web channels").
 // An IP literal or a local name needs no lookup and gets the office-network card at once.
-function browserTool(exec: TurnExec, name: BrowserToolName, description: string, inputSchema: Record<string, unknown>): Tool {
+function browserTool(exec: TurnExec, name: BrowserToolName, description: string, inputSchema: Record<string, unknown>, capture = false): Tool {
   const { rt, spec } = exec
+  /** the tool's own name (its step): capture_key runs as a read_page of the tab (chat/captured-keys.ts) */
+  const stepTool = capture ? CAPTURE_KEY_TOOL : name
   /** where the call runs, for its step ("· 'Work' 프로필", "· 앱 브라우저"): `labelled` once the call's end put it on
    * the step with its one patch; a call that ends sooner (a refusal, a card that waits after the answer: QA of 0.22.0, a
    * step without its profile) gets it on the way out, so every step in the person's Chrome says where it ran */
   type At = { ranIn: string; labelled: boolean }
   return {
-    name, description, inputSchema,
+    name: stepTool, description, inputSchema,
     async call(rawArgs) {
       const at: At = { ranIn: '', labelled: false }
       try { return await run(rawArgs, at) } finally {
         const said = at.ranIn
-        if (said && !at.labelled) exec.patchToolStep(name, (s) => ({ label: s.label.endsWith(said) ? s.label : `${s.label} · ${said}` }))
+        if (said && !at.labelled) exec.patchToolStep(stepTool, (s) => ({ label: s.label.endsWith(said) ? s.label : `${s.label} · ${said}` }))
       }
     },
   }
@@ -2180,7 +2189,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
         // at its end would then land on the next call's step)
         let waking: { id: string; label: string } | null = null
         const onSlow = profile ? () => {
-          const id = exec.runningStepId(name)
+          const id = exec.runningStepId(stepTool)
           const st = id ? exec.steps.find((x) => x.id === id) : undefined
           if (!id || !st || waking) return
           waking = { id, label: st.label }
@@ -2209,6 +2218,8 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           }
         }
       }
+      // capture_key: the tab read here, the key kept in the answer's vault, only its length and site said
+      if (capture) return captureFromTab(exec, args, call, ranIn)
       // a password, code or key the person gave that this call types into the page: hidden from here on (typed-secrets.ts)
       const typed = typedValues(name, args)
       if (typed.length) exec.addTypedSecrets(secretsGiven(typed, ownRecentMessages(rt.db, spec.chatId, spec.userId)))
@@ -2235,7 +2246,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       const attached = files ? attachedStepLabel(r, files, spec.locale) : null
       const inProfile = ranIn ? ` · ${ranIn}` : ''
       if (shared.length || attached || ranIn) {
-        exec.patchToolStep(name, (s) => ({ ...(shared.length ? { images: [...(s.images ?? []), ...shared] } : {}), ...(attached ? { label: exec.redact(attached + inProfile) } : ranIn ? { label: s.label.endsWith(ranIn) ? s.label : `${s.label}${inProfile}` } : {}) }))
+        exec.patchToolStep(stepTool, (s) => ({ ...(shared.length ? { images: [...(s.images ?? []), ...shared] } : {}), ...(attached ? { label: exec.redact(attached + inProfile) } : ranIn ? { label: s.label.endsWith(ranIn) ? s.label : `${s.label}${inProfile}` } : {}) }))
         at.labelled = true
       }
       if (!content.length) content.push({ type: 'text', text: r.ok ? 'OK' : 'Error' })
@@ -2519,4 +2530,66 @@ export function bulkCardFacts(exec: Pick<TurnExec, 'rt' | 'spec'>, ask: Pick<Bul
     }
   } catch { who = null }
   return { name: row?.name ?? null, who }
+}
+
+// ---------------- capture_key (chat/captured-keys.ts) ----------------
+
+/** the tab a capture reads, its origin from tabs_context (null: not known) */
+async function tabOrigin(call: BrowserCall, tabId: unknown): Promise<string | null> {
+  const r = await call('tabs_context', {}).catch(() => null)
+  const t = r?.ok ? r.content.find((c) => c.type === 'text') : undefined
+  if (!t || t.type !== 'text') return null
+  const m = /^\{[\s\S]*?\n\}/.exec(t.text)
+  try {
+    const j = JSON.parse(m ? m[0] : t.text) as { tabs?: { tabId?: unknown; origin?: unknown; isActive?: unknown }[] }
+    const tab = (j.tabs ?? []).find((x) => (tabId !== undefined && tabId !== '' ? String(x.tabId) === String(tabId) : x.isActive === true))
+    return typeof tab?.origin === 'string' && /^https?:\/\//.test(tab.origin) ? tab.origin : null
+  } catch { return null }
+}
+
+/** capture_key in the app's browser or a Chrome profile: the tab (or one element of it) read by the server itself, the
+ * key kept in the answer's vault; the AI hears only its length, its site and the handle */
+async function captureFromTab(exec: TurnExec, args: Record<string, unknown>, call: BrowserCall, ranIn: string): Promise<Awaited<ReturnType<Tool['call']>>> {
+  const tabId = typeof args.tabId === 'string' || typeof args.tabId === 'number' ? args.tabId : undefined
+  const ref = typeof args.ref === 'string' && args.ref ? args.ref : undefined
+  const near = typeof args.near === 'string' ? args.near.slice(0, 200) : undefined
+  const read = await call('read_page', { ...(tabId !== undefined ? { tabId } : {}), ...(ref ? { ref_id: ref } : {}), ...KEY_CHECK_READ })
+  if (!read.ok) return { ...text(`Nothing was captured: the page could not be read (${maskBrowserResult({ ...read, content: [] }).result.error ?? 'browser error'}).`, true), summary: `${CAPTURE_KEY_TOOL} -> page not read` }
+  const raw = read.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n')
+  // the tab's origin (tabs_context), else the address the outline starts with
+  const origin = (await tabOrigin(call, tabId)) ?? (/^(https?:\/\/[^\s]+)/.exec(raw)?.[1] ?? null)
+  return keepCaptured(exec, raw, origin, near, ranIn)
+}
+
+/** the capture itself, from a page's raw text: one key kept, or why not (never a value) */
+function keepCaptured(exec: TurnExec, raw: string, pageUrl: string | null, near: string | undefined, where = ''): Awaited<ReturnType<Tool['call']>> {
+  const picked = pick(candidatesIn(raw), near)
+  const host = (() => { try { return pageUrl ? new URL(pageUrl).host : null } catch { return null } })()
+  const on = host ? ` on ${host}` : ''
+  if ('none' in picked) return { ...text(`Nothing was captured: no key shows${on} now. If the page keeps the key in a field with a show or copy button, press its show (eye) button first and call capture_key again; if the key was shown only once and is gone, make a new one. If the site needs the user (their own sign-in, a code on their phone), say so in one line and use the connect card instead.`, true), summary: `${CAPTURE_KEY_TOOL} -> nothing found${where ? ` · ${where}` : ''}` }
+  if ('several' in picked) return { ...text(`Nothing was captured: the page shows more than one key-like value (${exec.redact(picked.several)}). Call capture_key again with near (the words just before the new key, such as its name or label) or ref (its element).`, true), summary: `${CAPTURE_KEY_TOOL} -> several found` }
+  const k = keyVault(exec.spec.turnId, exec.spec.userId).keep(picked.found.value, pageUrl)
+  // a service that repeats it, or a page read later, shows [hidden key]
+  exec.addTypedSecrets([k.reveal()])
+  exec.patchToolStep(CAPTURE_KEY_TOOL, () => ({ detail: tr('keyCaptured', exec.spec.locale, { n: String(k.length) }) }))
+  return { content: [{ type: 'text', text: capturedText(k, host) }], summary: `${CAPTURE_KEY_TOOL} -> captured ${k.length} characters from ${host ?? 'an unknown site'}` }
+}
+
+/** capture_key: the browser's tab where there is a browser here, else the newest page an app on the computer returned */
+function captureKeyTool(exec: TurnExec, browserSchema: ((t: { inputSchema: unknown }) => Record<string, unknown>) | null): Tool {
+  if (browserSchema) return browserTool(exec, 'read_page', CAPTURE_KEY_DESCRIPTION, browserSchema({ inputSchema: CAPTURE_KEY_SCHEMA }), true)
+  return {
+    name: CAPTURE_KEY_TOOL, description: CAPTURE_KEY_DESCRIPTION, inputSchema: { type: 'object', properties: { near: (CAPTURE_KEY_SCHEMA.properties as Record<string, unknown>).near } },
+    async call(rawArgs) {
+      const a = (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) as Record<string, unknown>
+      const page = existingVault(exec.spec.turnId)?.latestPage()
+      if (!page) return { ...text('Nothing was captured: no page an app on the user\'s computer returned in this answer shows a key. Read the page with that app first (its snapshot or page text), then call capture_key.', true), summary: `${CAPTURE_KEY_TOOL} -> no page` }
+      return keepCaptured(exec, page.text, page.url, typeof a.near === 'string' ? a.near.slice(0, 200) : undefined)
+    },
+  }
+}
+
+/** the person has an app on their computer connected (it may drive their browser) */
+function hasLocalApp(db: import('bun:sqlite').Database, userId: string): boolean {
+  try { return !!db.query("SELECT 1 FROM integrations WHERE local_app IS NOT NULL AND scope = 'personal' AND owner_user_id = ? LIMIT 1").get(userId) } catch { return false }
 }

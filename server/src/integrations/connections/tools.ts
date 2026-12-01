@@ -37,6 +37,8 @@ import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
 import { approved, approvalsFor, dropApprovals, noteApproval } from '../../chat/card-approvals'
 import { HIDDEN } from './hide'
+import { scanBrowserText } from '../../chat/browser-keys'
+import { keyVault } from '../../chat/captured-keys'
 import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, say, type TextKey } from './text'
 import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, toolTitle, type CardLine, type ChangeAction, type FieldWords, type ToolKind, type ValueWords } from './card-lines'
 import { activeDemoFakes } from '../../demo/fakes'
@@ -1498,7 +1500,11 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         if (sent && !isError) keepMade(ctx, current, b, t.name, sent, raw)
         // a Gmail attachment: its bytes as text or a picture (the existing readers), never base64 to the model
         const attachment = current.google_app && t.name === ATTACHMENT_TOOL && !isError ? await readAttachment(ctx, tc, { chatId: chat, integrationId: current.id }, h.hide(raw), fileName) : null
-        const text = h.hide(attachment ? attachment.text : raw)
+        const shown = h.hide(attachment ? attachment.text : raw)
+        // an app on the person's computer (it may drive their browser): a key its page shows reaches the AI as [hidden key]
+        // like the other browsers' results (chat/browser-keys.ts), and capture_key may keep it for a connection
+        // (chat/captured-keys.ts) without the AI seeing it
+        const text = current.local_app ? localPageText(shown, tc.turnId, tc.userId) : shown
         // the addresses the answer names (as the AI sees them) may be saved with save_url without a card
         rememberConnectionUrls(ctx.db, chat, answerUrls(text, links.map(h.hide)), { integrationId: current.id, userId: tc.userId, turnId: tc.turnId })
         const images = [...(attachment?.images ?? []), ...await modelImages(ctx, tc, kept)]
@@ -2215,4 +2221,12 @@ export function guideSection(rows: readonly Pick<Row, 'name' | 'instructions'>[]
 export function registerIntegrations(ctx: AppContext): void {
   const list = (ctx.services.turnToolProviders ??= [])
   if (!list.some((p) => p.name === 'integrations')) list.push(integrationToolProvider(ctx))
+}
+
+/** An app on the computer's answer with the key-like values of its page hidden (shared/src/page-keys.ts), noted for
+ * capture_key in this answer's vault when it holds one. */
+function localPageText(text: string, turnId: string, userId: string): string {
+  const s = scanBrowserText(text)
+  if (s.hidden) keyVault(turnId, userId).notePage(text)
+  return s.hidden ? s.text : text
 }

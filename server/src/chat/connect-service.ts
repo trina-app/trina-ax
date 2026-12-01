@@ -50,6 +50,7 @@ import { checkEntrance, type Entrance } from '../integrations/connections/entran
 import { gateUrl, opaqueParts, siteOf } from '../tools/url-gate'
 import { egressOf } from '../tools/egress'
 import { turnPerson } from './tools'
+import { existingVault, mayGoTo, type CapturedKey } from './captured-keys'
 
 /** The connections connect_service checks a new one against, as this person may use them now, and how many count
  * toward the limit of `scope` as service.ts create counts them (personalCounts): a member's connection made from an
@@ -225,7 +226,7 @@ export function noEntrance(url: string, browser: { any: boolean; app: boolean; c
     browser.app ? `in this app's own browser (profile app) ask them to sign in right there` : '',
     browser.chrome ? `in their linked Chrome ask them in one line to open ${site} in their own Chrome window and sign in (it shares the sign-in with the tabs you use)` : '',
   ].filter(Boolean).join('; ')
-  return `${head} Look for the connect address yourself in the person's browser, only on ${site}: open it with your browser tools. If it shows a sign-in page (only then; being signed in already is usual): ${signIn}, then wait until they say they did (a card with one choice, or their own reply); when they gave you their sign-in in this chat, sign in with it instead. Then follow ${site}'s own menus (settings, integrations, API, developer, help) for an address for connecting AI tools or the page where a key is made, about 6 pages at most. Read and navigate only: never create a key, save a setting, invite anyone or pay. Never read, copy or say a key; an address that holds one (shown as [hidden key]) is never passed on: call connect_service with the address without it and auth bearer, so the person pastes the key on the card. The page that shows the address is not the key page unless the key is made right there: follow its link to where keys are made. Found: call connect_service with that address, and keyPage (the page where the key is made, if you opened it) or else keyHelp (a help page about getting the key). Not found: say in one line what you looked at, then ${ask}`
+  return `${head} Look for the connect address yourself in the person's browser, only on ${site}: open it with your browser tools. If it shows a sign-in page (only then; being signed in already is usual): ${signIn}, then wait until they say they did (a card with one choice, or their own reply); when they gave you their sign-in in this chat, sign in with it instead. Then follow ${site}'s own menus (settings, integrations, API, developer, help) for an address for connecting AI tools and the page where a key is made, about 6 pages at most. Do not save other settings, invite anyone or pay. A key never goes into your answer or into connect_service's fields; an address that holds one (shown as [hidden key]) is never passed on as it is. Found an address that takes a key: make a new key on ${site}'s key page, keep it with capture_key at once and call connect_service with that address, auth bearer (or header) and capturedKey; when you cannot make or capture one, call it without capturedKey and with keyPage (the page where the key is made) or keyHelp, and say in one line why the person pastes it. Not found: say in one line what you looked at, then ${ask}`
 }
 
 /** Before the card, the one address the AI gave is asked how it connects (entrance.ts), never other paths. That address
@@ -312,6 +313,13 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   if (!a.success) return early(zodText(a.error), 'invalid input')
   const viewer = activeUser(db, spec.userId)
   if (!viewer) return early('Access denied: this account is disabled.', 'account disabled')
+  // a key the AI made on the service's site and kept with capture_key (chat/captured-keys.ts): only this person's, in this
+  // answer, while it lives
+  let captured: CapturedKey | null = null
+  if (a.data.capturedKey) {
+    captured = existingVault(spec.turnId)?.get(a.data.capturedKey, viewer.id) ?? null
+    if (!captured) return early('No card: that capturedKey is not a key captured in this answer (a handle lasts for one answer and 10 minutes, and goes once it connected). Capture the key again with capture_key, or make a new one on the page.', 'captured key gone')
+  }
   const target = a.data.target ?? 'service'
   // Slack is never a connection: it is read through the person's Slack link (docs/SLACK.md "Marketplace-safe reading"); without
   // this the AI offered a card for Slack that does nothing (2026-11-13)
@@ -546,6 +554,14 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     if (links.dropped.length) note = [note, ...links.dropped, 'You may name the page in words after the card, as what it is.'].filter(Boolean).join(' ')
   }
   const shownLabel = stepLabel(CONNECT_TOOL, { name: card.name, target: card.target }, L, NO_BROWSER_TOOLS)
+  // the captured key: saved as if the person had pasted it on the card, with no card, where it may go; else the card,
+  // whose first line says why (the AI says it too)
+  if (captured) {
+    const direct = await connectCaptured(exec, viewer, card, existing, captured, shownLabel)
+    if (direct.result) return direct.result
+    if (direct.lead) card = { ...card, lead: direct.lead }
+    note = [note, direct.note].filter(Boolean).join(' ')
+  }
   // a scheduled run: nobody is there to finish a card (waitForPerson would answer at once)
   if (spec.clientKind === 'schedule') {
     exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
@@ -615,6 +631,45 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     : kept.changed ? 'the connection this card made was changed or removed in Settings › Connectors or Admin while the card was open, so the card connected nothing; ask the person whether to connect it again' : undefined
   const lastProblem = made?.last_error ? codeOnly(made.last_error) : kept.lastProblem
   return { content: json({ skipped: true, ...(reason ? { reason } : {}), ...(lastProblem ? { lastProblem } : {}), ...(switchToKey ? { switchToKey: true } : {}), ...(note ? { note } : {}) }), summary: `${CONNECT_TOOL} -> skipped` }
+}
+
+/** connect_service with a captured key: the connection made or updated with it and checked, with no card, when the
+ * key may go there (captured-keys.ts mayGoTo) and the service takes a key; `result` is what the AI is told. Without
+ * `result`: the card is shown instead, with `lead` as its first line and `note` for the AI. */
+async function connectCaptured(exec: TurnExec, viewer: Viewer, card: Card, existing: Row | null, k: CapturedKey, label: string): Promise<{ result?: ToolOut; lead?: string; note?: string }> {
+  const { rt, spec } = exec
+  const L = spec.locale
+  const s = card.service
+  const host = (() => { try { return s ? new URL(s.url).host : card.name } catch { return card.name } })()
+  const from = k.site ?? 'a page whose site is not known'
+  if (card.target !== 'service' || !s || !keyedAuth(s.auth) || card.addressKey) {
+    return { lead: tr('connectCapturedNotKey', L, { name: card.name }), note: `The captured key was not used: ${card.name} does not take a key this way (${s?.auth === 'oauth' ? 'the person signs in at the service' : 'it has no key field'}), so the card shows its own way. Say so in one line.` }
+  }
+  if (!mayGoTo(k, s.url)) {
+    return { lead: tr('connectCapturedOtherSite', L, { site: k.site ?? '?', host }), note: `The captured key came from ${from}, which is not ${host}'s own site, so it was not sent there: the card asks the person to paste it. Say that in one line.` }
+  }
+  const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null, replaceKey: !!card.replaceKey }
+  const notConnected = () => exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, label) }))
+  let res: TurnConnectResult
+  try { res = await connectSecret(rt.ctx, exec, viewer, card, kept, k.reveal(), {}, L, false) } catch (e) {
+    notConnected()
+    const why = exec.redact(e instanceof Error ? e.message : String(e)).slice(0, 300)
+    return { result: { content: [{ type: 'text', text: `Nothing was saved with the captured key: ${why}. Say so in one line.` }], isError: true, summary: `${CONNECT_TOOL} -> captured key not saved` } }
+  }
+  const made = kept.integrationId ? getRow(rt.db, kept.integrationId) : null
+  const vault = existingVault(spec.turnId)
+  if (res.state === 'connected' && made) {
+    vault?.used(k.id)
+    const tools = toolNames(exec, made)
+    return { result: connectedResult(exec, { name: made.name, status: made.status, ...(tools ? { tools } : {}), note: `Saved with the key you made on ${from} (you never saw it) and checked by ${made.name}: it works. Say that you made the key and connected it.` }, false, label) }
+  }
+  if (res.state === 'unconfirmed' && made) { vault?.used(k.id); return { result: unconfirmedResult(exec, made, label) } }
+  // the service did not take it: a connection this call made that never worked goes again (as "Not now" on the card)
+  const lastProblem = made?.last_error ? codeOnly(made.last_error) : res.state === 'retry' && res.lastError ? oneLine(exec.redact(res.lastError)).slice(0, 200) : null
+  if (made && kept.created && made.status !== 'connected') { try { await integrationsOf(rt.ctx).remove(viewer, made.id) } catch { /* left in Settings; said below */ } }
+  notConnected()
+  const kept2 = kept.replaceKey ? ' The old key is unchanged and keeps working.' : made && !kept.created ? '' : ' Nothing new was saved.'
+  return { result: { content: json({ connected: false, saved: false, reason: `${host} did not take the key captured from ${from}${lastProblem ? ` (${lastProblem})` : ''}.${kept2} Say exactly that in one line; then make a new key on the page and capture it again, or call connect_service without capturedKey so the person pastes one on the card.` }), summary: `${CONNECT_TOOL} -> captured key not taken` } }
 }
 
 /** A Google app as it is for this person right now, in the words the AI is told (null: it could not be read).
@@ -693,15 +748,15 @@ function current(ctx: AppContext, card: Card, kept: ConnectCard, L: Locale): Row
 }
 /** the card closes and the waiting tool learns it is connected (a card that closed meanwhile changes nothing) */
 const closeConnected = (exec: TurnExec, requestId: string, outcome: ConnectOutcome) => { exec.answer(requestId, CONNECT_TOOL, outcome) }
-const stateOfView = (v: Integration, requestId: string, exec: TurnExec, oauth: boolean): TurnConnectResult => {
+const stateOfView = (v: Integration, requestId: string, exec: TurnExec, oauth: boolean, close = true): TurnConnectResult => {
   if (v.status === 'connected') {
-    closeConnected(exec, requestId, { outcome: 'connected', integrationId: v.id })
+    if (close) closeConnected(exec, requestId, { outcome: 'connected', integrationId: v.id })
     return { state: 'connected', integrationId: v.id, status: v.status }
   }
   // saved, but the quick check got no clear answer: never "could not connect", the card closes and the AI confirms it
   // with a real call (an OAuth service still to sign in to is signed in to first: it has no key yet)
   if (v.unconfirmed && (!oauth || v.hasSecret)) {
-    closeConnected(exec, requestId, { outcome: 'unconfirmed', integrationId: v.id })
+    if (close) closeConnected(exec, requestId, { outcome: 'unconfirmed', integrationId: v.id })
     return { state: 'unconfirmed', integrationId: v.id, status: v.status, lastError: v.lastError }
   }
   // a sign-in service is added first and signed in to next; a failed check keeps the card for another key
@@ -733,6 +788,16 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
     if (!split || typeof split !== 'object' || split.url !== s.url) return { state: 'retry', lastError: tr('connectAddressMismatch', L) }
     fullUrl = full
   }
+  return connectSecret(ctx, exec, viewer, card, kept, secret, { fullUrl, access: body.access, saveAnyway: body.saveAnyway }, L, true)
+}
+
+/** The connection made or updated with a key in hand: the card's key (connect above) or one the AI captured on the
+ * service's own site (connectCaptured below; `close` false: there is no card to close). Every check, the sealing and the
+ * audit as in Settings (service.ts create / update, templates.ts connect). */
+async function connectSecret(ctx: AppContext, exec: TurnExec, viewer: Viewer, card: Card, kept: ConnectCard, secret: string | undefined, o: { fullUrl?: string; access?: 'me' | 'everyone'; saveAnyway?: boolean }, L: Locale, close: boolean): Promise<TurnConnectResult> {
+  const s = card.service!
+  const fullUrl = o.fullUrl
+  const body = { access: o.access, saveAnyway: o.saveAnyway }
   const svc = integrationsOf(ctx)
   // and again as it is now, after opening the key: nothing waits between this and the store's write
   const mine = current(ctx, card, kept, L)
@@ -748,7 +813,7 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
     kept.integrationId = v.id
     kept.version = getRow(ctx.db, v.id)?.version ?? null
     // a key that is already there was replaced; a check after a new key happens in update, a sign-in after it
-    return stateOfView(v, card.requestId, exec, s.auth === 'oauth')
+    return stateOfView(v, card.requestId, exec, s.auth === 'oauth', close)
   }
   const access = card.scope === 'team' ? accessFor(body.access ?? 'me', viewer.id) : undefined
   let v: Integration
@@ -783,7 +848,7 @@ async function connect(ctx: AppContext, exec: TurnExec, viewer: Viewer, body: Ex
     kept.created = true
   }
   kept.version = getRow(ctx.db, v.id)?.version ?? null
-  return stateOfView(v, card.requestId, exec, s.auth === 'oauth')
+  return stateOfView(v, card.requestId, exec, s.auth === 'oauth', close)
 }
 
 async function done(ctx: AppContext, exec: TurnExec, viewer: Viewer, requestId: string, card: Card, kept: ConnectCard, L: Locale): Promise<TurnConnectResult> {

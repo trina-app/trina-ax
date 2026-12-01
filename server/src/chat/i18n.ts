@@ -190,6 +190,11 @@ export const TEXT = {
   connectConnected: STEP_TEXT.connectConnected,
   connectNotConnected: STEP_TEXT.connectNotConnected,
   connectUnconfirmed: STEP_TEXT.connectUnconfirmed,
+  keyCaptured: STEP_TEXT.keyCaptured,
+  /** the first line of a connect card shown because the key the AI captured may not go there (chat/connect-service.ts) */
+  connectCapturedOtherSite: t('AI가 만든 키는 {site} 사이트에서 나와서 {host} 주소로는 바로 보내지 않았어요. 키를 확인하고 여기에 붙여 넣어 주세요.', 'The key the AI made came from {site}, so it was not sent to {host} on its own. Check the key and paste it here.', 'Kunci yang dibuat AI berasal dari {site}, jadi tidak langsung dikirim ke {host}. Periksa kuncinya dan tempel di sini.', "AIが作ったキーは{site}のものなので、{host}へは自動で送っていません。キーを確認してここに貼り付けてください。", "La clave que creó la IA viene de {site}, así que no se envió sola a {host}. Revise la clave y péguela aquí.", "AI 创建的密钥来自 {site}，所以没有自动发送到 {host}。请确认密钥后粘贴到这里。"),
+  /** …because the service does not take a key (it signs in, say) */
+  connectCapturedNotKey: t('{name} 서비스는 키로 연결하지 않아요. 아래 방법으로 연결해 주세요.', '{name} does not connect with a key. Connect it the way shown below.', '{name} tidak terhubung dengan kunci. Hubungkan dengan cara di bawah.', "{name}はキーでは接続しません。下の方法で接続してください。", "{name} no se conecta con una clave. Conéctelo como se indica abajo.", "{name} 不通过密钥连接。请按下面的方式连接。"),
   // a path in a tool call that named a file copied into this shared chat was the chat's copy (chat/copy-paths.ts;
   // review of #355): the AI tells the person, the creator too, that their own team file did not change
   copyPathMapped: t('이 경로는 이 채팅의 사본이에요. 원본 파일은 그대로예요.', 'This path is this chat\'s copy. The original file is unchanged.', 'Jalur ini adalah salinan di chat ini. File aslinya tidak berubah.', 'このパスはこのチャットのコピーです。元のファイルはそのままです。', 'Esta ruta es la copia de este chat. El archivo original no cambia.', '此路径是此聊天中的副本。原文件保持不变。'),

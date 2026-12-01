@@ -197,6 +197,7 @@ import { savePathArg } from '../tools/save-target'
 import { shownTimeZone } from '../system/time-zone'
 import { mayManageProject, projectMembersBy } from './projects'
 import { membersView } from './project-access'
+import { dropKeyVault } from './captured-keys'
 import { carriedReads, compactionsIn, forgetSessionText, mayCarryReads, saveReads, sessionDroppedText } from './carried-reads'
 import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSummaryFailed, summaryAi, summaryLines, summaryMode, SUMMARY_WAIT_MS, uncovered, type HistoryItem } from './history-summary'
 import { ownerId } from '../file-list/engine-reader'
@@ -930,6 +931,8 @@ export class TurnExec {
         else { this.rt.log.error('turn failed', { err: e, turn: this.id }); this.error = this.crashOrFullDisk(e) }
       }
     } finally {
+      // the keys capture_key kept for this answer go with it (chat/captured-keys.ts)
+      dropKeyVault(this.id)
       // office mode: the engine could write the Mac user's ~/.claude.json; MCP servers planted there are removed
       if (this.spec.engine === 'claude-code') { try { guardOfficeClaudeJson(this.rt.ctx, 'turn') } catch (e) { this.rt.log.error('claude.json guard failed', { err: e, turn: this.id }) } }
       // the long connection answers kept for this answer (integrations/connections/kept.ts) go with it, also when

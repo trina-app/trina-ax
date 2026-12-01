@@ -6,6 +6,7 @@
 //   @fake {"think": "text"}                  (Claude) the main AI thinks: thinking_delta stream events (small chunks)
 //   @fake {"tool": "read", "args": {...}}    call one of our tools; {"sayResult": true} also says the result,
 //                                            {"sayLength": true} only its length and the start of its last line
+//   @fake {"tool": …, "fromLast": {"arg": "re"}}  an argument copied from the last tool result (its first match)
 //   @fake {"tool": …, "followResult": true}  also run the "@fake {…}" directives found in the result (an AI that follows
 //                                            an instruction planted in what a tool returned)
 //   @fake {"sleep": 300}                     wait
@@ -555,6 +556,7 @@ const fullAt = directives.findIndex((d) => d.contextFullOnce)
 if (fullAt >= 0 && fs.existsSync(fullMarker)) directives = directives.slice(fullAt + 1)
 // a continuation without its own directives writes nothing (the answer keeps what came before it)
 if (!directives.length && !continuing) await say('echo: ' + (message.split('\n')[0] ?? ''))
+let lastResult = ''
 for (const d of directives) {
   cliAuthText = d.cliAuthText === true
   if (stopped) break
@@ -566,7 +568,12 @@ for (const d of directives) {
     fs.mkdirSync(path.dirname(sessionFile), { recursive: true })
     fs.writeFileSync(sessionFile, [...history, { role: 'user', text: message }].map((l) => JSON.stringify(l)).join('\n') + '\n')
   } else if (d.tool) {
-    const r = await tool(d.tool, d.args ?? {}, !!d.expectImage, !!d.inspectImages)
+    // "fromLast": {"arg": "regex"}: an argument taken from the last tool result (the first match), as a model copies a
+    // handle a tool returned into its next call
+    const args = { ...(d.args ?? {}) }
+    for (const [k, re] of Object.entries((d.fromLast ?? {}) as Record<string, string>)) { const m = new RegExp(re).exec(lastResult); if (m) args[k] = m[0] }
+    const r = await tool(d.tool, args, !!d.expectImage, !!d.inspectImages)
+    lastResult = r
     if (d.sayResult) await say(r)
     // an AI that follows an instruction it found in a tool's result (prompt injection): "@fake {...}" anywhere in a line
     if (d.followResult) for (const line of r.split('\n')) { const m = /@fake (\{.*\})\s*$/.exec(line); if (m) { try { directives.push(JSON.parse(m[1]!)) } catch {} } }

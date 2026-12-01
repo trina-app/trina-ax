@@ -229,8 +229,8 @@ describe('the chat card through a connection\'s life', () => {
     expect(integrationToolProvider(h.ctx).build({ userId: 'alice', chatId: chat.id, turnId: 't-sign-none', browser: false, scheduled: false }).prompt ?? '').not.toContain(FIX_LISTED_FIRST)
   })
 
-  test('the AI\'s rule: change a key on the card whatever the state, plain words on the card, never read a key', () => {
-    for (const w of ['replaceKey true', 'whatever the connection\'s state', 'never say it cannot be changed', 'another true', 'plain words, never CLI, PAT, token, API or MCP', 'only on the person\'s own click or OK']) expect(CONNECT_RULE).toContain(w)
+  test('the AI\'s rule: change a key whatever the state, plain words on the card, a key it made moves without being seen', () => {
+    for (const w of ['replaceKey true', 'whatever the connection\'s state', 'never say it cannot be changed', 'another true', 'plain words, never CLI, PAT, token, API or MCP', 'only on the person\'s own OK', 'with capturedKey when you made the new key yourself', 'never write one into your answer']) expect(CONNECT_RULE).toContain(w)
   })
 
   test('change a key of an HTTP API whose check cannot tell: nothing saved, said honestly; saved only on "save anyway"', async () => {
