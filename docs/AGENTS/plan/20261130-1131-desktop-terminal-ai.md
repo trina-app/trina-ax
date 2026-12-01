@@ -62,5 +62,5 @@ go to the AI without a question (owner decision, as in Claude Desktop), but only
 ## Result
 
 PR 2: https://github.com/trina-app/trina-ax/pull/850 (stacked on #847). Built as planned. Also: the three tools are
-parent-only (`PARENT_ONLY_TOOLS`), every AI terminal action is in the audit log (`ai.terminal`, admins), and the Chrome extension was bumped to 0.9.2 (`chrome:bump patch`) because it bundles
+parent-only (`PARENT_ONLY_TOOLS`), every AI terminal action is in the audit log (`ai.terminal`, admins), and the Chrome extension was bumped to 0.9.7 (`chrome:bump patch`) because it bundles
 the `browser.call` schema; no extension release was made.
