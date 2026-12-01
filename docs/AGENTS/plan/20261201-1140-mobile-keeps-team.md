@@ -2,10 +2,11 @@
 
 - Date (UTC): 2026-12-01 11:40
 - Branch: `fix/mobile-keeps-team`
-- Status: draft
+- Status: done
 - Where: `mobile/` (phone app). Why: the app sometimes opens on "Join your team" although the person is still signed
   in, and they must paste the team again (see docs/REPOSITORY-RULES.md)
-- Version impact: patch (phone app 1.0.16): a bug fix, no new feature and no protocol change; server none
+- Version impact: patch: a phone app bug fix, no protocol change; server none. It needs the next phone store build
+  (`VERSION` is already 1.0.15 on dev and unreleased per the repository; 1.0.16 if 1.0.15 was uploaded meanwhile)
 
 ## Goal
 
@@ -65,7 +66,7 @@ Out: server changes; push or WebView cookie changes; a "sign out of this phone" 
    `{ kind: 'team', origin } | { kind: 'none' } | { kind: 'unreadable' }`. `none` only when every store answered "not
    found"; any thrown read is `unreadable`, never `none`. `src/team.ts` becomes a thin native wrapper.
 2. Two copies of the team address (it is not a secret): the keychain/keystore item, and a small file
-   `team.json` in the app's documents (`expo-file-system`; iOS default file protection is "until first unlock", so it
+   `team-ax-team.json` in the app's documents (`expo-file-system`; iOS default file protection is "until first unlock", so it
    is readable while locked; Android internal storage). Written as temp file + rename, so an app killed during a write
    leaves the old or the new copy, never half of one. Read order: SecureStore, then the file. One readable copy is
    enough; when they differ, SecureStore wins and the file is rewritten. A copy found alone is written back to the
@@ -79,9 +80,8 @@ Out: server changes; push or WebView cookie changes; a "sign out of this phone" 
    `SecureStore.setItemAsync(` outside it.
 4. `App.tsx` launch: `team` state gets a fourth value, `unreadable`. Then the app shows the wait spinner (not
    `<Setup>`), and reads again on `AppState` `active`, and every 2 s for up to 30 s while active; after that it shows a
-   small "Could not open this phone's saved team. Try again" screen with a Try again button, never the Join screen.
-   A launch that starts in the background (`AppState.currentState !== 'active'`) does not decide: it waits for `active`
-   before the first read.
+   small "Your team is not open yet / Try again" screen, never the Join screen. (No separate background gate: with
+   (2) and (3) a background read succeeds, and a failed one is `unreadable` and read again at `active`.)
 5. Launch side effects only after a sure read: `wasReinstalled`, `startRemovals`, `labels.tidy`, `owedSignOut` and the
    notification-tap handler run once `readTeam` answered `team` or `none`, never on `unreadable`. `wasReinstalled`
    returns false without writing the marker when the keychain read threw.
@@ -94,7 +94,7 @@ Out: server changes; push or WebView cookie changes; a "sign out of this phone" 
 
 ## Decisions
 
-`docs/decisions/20261201-phone-keeps-team.md`: the phone app forgets a team only when the person leaves it; storage
+`docs/decisions/20261201-mobile-keeps-team.md`: the phone app forgets a team only when the person leaves it; storage
 read errors and server answers never mean "no team"; the team address is kept in two places and readable after the
 first unlock.
 
@@ -125,4 +125,9 @@ first unlock.
 
 ## Result
 
-Filled in at the end.
+Built as planned: `mobile/src/team-store.ts` (pure: `readTeam`, `writeTeam`, `moveKeychain`), `mobile/src/secure.ts`
+(`secureSlot`, `SECURE_KEYS`, `moveSecureItems`), `mobile/src/team.ts` on top of them, `App.tsx` launch with the
+`unreadable` state and the Try again screen (six languages), `install.ts` says no on an unreadable keychain, tests in
+`tests/unit/mobile-team-store.test.ts`. The keychain move runs at each launch before the team read until it finished;
+each item is updated in place (expo-secure-store's add answers "duplicate" and updates `kSecAttrAccessible`) and read
+back, so a failure keeps the old value and the move runs again. PR: see the branch.

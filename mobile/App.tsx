@@ -27,7 +27,8 @@ import { takesClear, takesSync } from './src/badge'
 import { DARK, LIGHT, frame, insetScript, isDark, padding, pageInsets, type Insets, type Padding, type Palette } from './src/look'
 import { currentDevice, leaveTeam, rememberDevice, startRemovals } from './src/device'
 import { fill, inputError, offlineError, stringsFor, type Strings } from './src/strings'
-import { checkTeam, leftSessions, pageLanguageOf, readTeamInput, rememberPageLanguage, rememberSelfPadded, savedTeamSince, savedTeamUrl, saveTeamUrl, selfPaddedTeam } from './src/team'
+import { checkTeam, leftSessions, pageLanguageOf, readTeamInput, rememberPageLanguage, rememberSelfPadded, savedTeam, savedTeamSince, saveTeamUrl, selfPaddedTeam } from './src/team'
+import { moveSecureItems } from './src/secure'
 import { LinkGate, readAppLink, type LinkOffer } from './src/team-link'
 import { ReinstallSignOut, reinstallDone, wasReinstalled } from './src/install'
 import { reinstallDeps } from './src/files'
@@ -108,6 +109,8 @@ function clearWebCookies(): Promise<void> {
 }
 /** Asks the page of the team being left to sign out (TeamWeb); the server's status, 0 without an answer. */
 type Leaving = (origin: string) => Promise<number>
+/** How long the app reads the saved team again while on screen before it shows Try again. */
+const RETRY_FOR_MS = 30_000
 const osScheme = (): string | null => { try { return NativeAppearance?.getColorScheme() ?? Appearance.getColorScheme() ?? null } catch { return Appearance.getColorScheme() ?? null } }
 function usePhoneScheme(): string | null {
   const [scheme, setScheme] = useState(osScheme)
@@ -137,7 +140,11 @@ function useAndroidKeyboard(): number {
 const bootstrap = (config: MobileConfig, ready = false, document?: string) => `if(window.top===window.self){${document ? documentScript(document) : ''}Object.defineProperty(window,'mycelMobile',{value:Object.freeze(${JSON.stringify(config)}),configurable:true});${ready ? "window.dispatchEvent(new Event('mycel:mobile-ready'));" : ''}}true;`
 
 export default function App() {
-  const [team, setTeam] = useState<TeamAddress | null | undefined>()
+  // undefined: not read yet; 'unreadable': the phone's storage did not answer (locked, a keystore error): read again,
+  // never "no team" (docs/AGENTS/plan/20261201-1140-mobile-keeps-team.md); null: surely no team (first run)
+  const [team, setTeam] = useState<TeamAddress | null | undefined | 'unreadable'>()
+  // the saved team was still unreadable after RETRY_FOR_MS on screen: a Try again screen (never "Join your team")
+  const [stuck, setStuck] = useState(false), readAgain = useRef<() => void>(() => {})
   // the page's language (language-v1): the native screens use it; null until this team's page said (then the phone's)
   const [pageLanguage, setPageLanguage] = useState<PageLocale | null>(null)
   const t = stringsFor(pageLanguage ?? language), words = useRef(t)
@@ -187,8 +194,37 @@ export default function App() {
     void shares.ingest().finally(tidyAppGroup)
     // back to the app: a share may have come meanwhile (the iPhone extension opens the app; Android may only resume it)
     const shareCheck = AppState.addEventListener('change', state => { if (state === 'active') void shares.ingest() })
-    let off = () => {}
-    void Promise.all([savedTeamUrl(), savedTeamSince(), selfPaddedTeam()]).then(async ([origin, chosen, pads]) => {
+    let off = () => {}, stopped = false, reading = false, decided = false, onScreenSince = 0
+    let retry: ReturnType<typeof setTimeout> | null = null
+    // Only a sure read decides: a team, or surely none. A read that failed (iOS started the closed app in the background
+    // for a silent sync while the phone is locked; a keystore error) is read again: at every return to the screen, and
+    // every 2 s while on screen; after RETRY_FOR_MS on screen a Try again screen. Nothing below runs before a sure read.
+    const read = async () => {
+      if (stopped || decided || reading) return
+      reading = true
+      if (retry) { clearTimeout(retry); retry = null }
+      try {
+        // iPhone, once: the items written before this build move to "readable after the first unlock", before anything
+        // else writes them (src/secure.ts; tried again at the next launch when it could not finish)
+        await moveSecureItems().catch(() => false)
+        const saved = await savedTeam()
+        if (stopped) return
+        if (saved.kind === 'unreadable') {
+          setTeam(t => t === undefined ? 'unreadable' : t)
+          if (AppState.currentState === 'active') {
+            if (!onScreenSince) onScreenSince = Date.now()
+            if (Date.now() - onScreenSince >= RETRY_FOR_MS) setStuck(true)
+            else retry = setTimeout(() => void read(), 2000)
+          }
+          return
+        }
+        decided = true; foreground.remove()
+        await launch(saved.kind === 'team' ? saved.origin : null)
+      } finally { reading = false }
+    }
+    readAgain.current = () => { setStuck(false); onScreenSince = 0; void read() }
+    const foreground = AppState.addEventListener('change', state => { if (state === 'active') { onScreenSince = 0; void read() } })
+    const launch = (origin: string | null) => Promise.all([savedTeamSince(), selfPaddedTeam()]).then(async ([chosen, pads]) => {
       since.current = chosen; hasTeam.current = !!origin; padsAtLaunch.current = pads
       const deps = reinstallDeps()
       const reinstalled = await wasReinstalled(deps, { ios: Platform.OS === 'ios', hasTeam: !!origin }).catch(() => false)
@@ -207,7 +243,8 @@ export default function App() {
       setTeam(origin ? { origin, entryPath: '/' } : null)
       off = onNotificationTap(() => since.current, () => device.current, path => { if (hasTeam.current) setOpened(o => ({ path, n: (o?.n ?? 0) + 1 })) })
     })
-    return () => { off(); shareCheck.remove() }
+    void read()
+    return () => { stopped = true; if (retry) clearTimeout(retry); foreground.remove(); off(); shareCheck.remove() }
   }, [])
   /** Leave the team on this phone: notifications stop, the phone is removed from the team (now, or at a later start if
    * that server cannot be reached), and it is signed out of it (QA TC-369: the WebView kept the session, and switching
@@ -232,7 +269,7 @@ export default function App() {
   const switching = useRef(new OneSwitch())
   function connect(address: TeamAddress): Promise<boolean> {
     return switching.current.run(async () => {
-      const old = team && team.origin !== address.origin ? team.origin : null
+      const old = team && team !== 'unreadable' && team.origin !== address.origin ? team.origin : null
       // the sign-out is owed before the new team is saved: an app stopped in between still signs out at the next visit
       const undo = old ? await oweForSwitch(leftSessions, old).catch(() => null) : null
       // the new team is saved first: if that fails (an address the store refuses), the phone is still in the old team
@@ -250,7 +287,7 @@ export default function App() {
   // Android: the status bar icons and the three-button bar's contrast scrim follow the look (React Native set the scrim
   // once, from the phone's look at launch)
   return <SafeAreaProvider><Words.Provider value={t}><Look.Provider value={dark ? DARK : LIGHT}>{Platform.OS === 'android' && <><StatusBar style={dark ? 'light' : 'dark'} /><NavigationBar style={dark ? 'light' : 'dark'} /></>}
-    {team === undefined ? <Center><ActivityIndicator color={product.accent} /></Center>
+    {team === undefined || team === 'unreadable' ? <Center>{stuck ? <SavedTeamStuck onRetry={() => readAgain.current()} /> : <ActivityIndicator color={product.accent} />}</Center>
       : team === null ? <Setup current={null} onDone={connect} />
       : <>
         <TeamWeb key={team.origin} address={team} hidden={adding || !!link} pads={padsAtLaunch.current === team.origin} signOut={owed.current?.origin === team.origin ? owed.current : signOut.current} leaving={leaving} opened={opened} onDevice={id => { device.current = id }} onAppearance={look => setPage(p => p?.dark === look.dark && p.system === look.system ? p : look)}
@@ -261,7 +298,7 @@ export default function App() {
           onSame={address => { setAdding(false); setOpened(o => ({ path: address.entryPath, n: (o?.n ?? 0) + 1 })) }}
           onDone={connect} /></View>}
       </>}
-    {team !== undefined && link && <View style={StyleSheet.absoluteFill}><LinkAsk key={link.id} offer={link} gate={gate.current} current={team?.origin ?? null}
+    {team !== undefined && team !== 'unreadable' && link && <View style={StyleSheet.absoluteFill}><LinkAsk key={link.id} offer={link} gate={gate.current} current={team?.origin ?? null}
       // an answer counts only while its link is still the one on screen (a newer link replaced it otherwise; a link that
       // came while this one's switch waited stays open after it)
       onClose={() => { if (linkRef.current?.id === link.id) setLink(null) }}
@@ -274,6 +311,16 @@ export default function App() {
 function Center({ children }: { children: ReactNode }) {
   const i = useSafeAreaInsets(), c = useContext(Look)
   return <View style={[s.fill, s.center, { backgroundColor: c.canvas, paddingTop: i.top + 24, paddingBottom: i.bottom + 24, paddingLeft: i.left + 24, paddingRight: i.right + 24 }]}>{children}</View>
+}
+/** The saved team could not be read for a while (src/team-store.ts 'unreadable'): never "Join your team"; the app keeps
+ * reading it at every return to the screen, and Try again reads it now. */
+function SavedTeamStuck({ onRetry }: { onRetry: () => void }) {
+  const c = useContext(Look), t = useContext(Words)
+  return <>
+    <Text style={[s.title, s.centerText, { color: c.ink }]} accessibilityRole="header" testID="saved-team-unreadable">{t.savedTeamTitle}</Text>
+    <Text style={[s.hint, s.centerText, { color: c.muted }]}>{t.savedTeamHint}</Text>
+    <Pressable style={s.button} onPress={onRetry} testID="saved-team-retry" accessibilityRole="button"><Text style={s.buttonText}>{t.retry}</Text></Pressable>
+  </>
 }
 /** A sleeping free trial team is starting while it is added (about a minute): a calm wait, not an error; the add goes
  * on by itself when it answers (src/team-check.ts, QA wake gap 1). */
