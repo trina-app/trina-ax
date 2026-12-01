@@ -51,8 +51,8 @@ export const SYNC_EVERY_MS=5_000,SYNC_BADGE_EVERY_MS=15_000,SYNC_GAP_MS=30_000,S
 const SYNC_KEEP_MS=2*86400_000,SYNC_TTL_S=86400
 /** A room message's files for its push line (push-preview.ts): pictures, and a name only for a file kept in the room
  * (never a team-folder file's, room_file_refs: each person sees those by their own access). */
-function roomPreviewFiles(db:Database,messageId:string):PreviewFile[]{
-  const rows=db.query('SELECT f.name,f.kind,EXISTS(SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id=f.id) ref FROM room_files f WHERE f.message_id=? ORDER BY f.rowid').all(messageId) as {name:string;kind:string;ref:number}[]
+export function roomPreviewFiles(db:Database,messageId:string):PreviewFile[]{
+  const rows=db.query('SELECT f.name,f.kind,EXISTS(SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id=f.id) ref FROM room_files f WHERE f.message_id=? ORDER BY f.position,f.rowid').all(messageId) as {name:string;kind:string;ref:number}[]
   return rows.map(r=>({name:r.name,image:r.kind==='image',named:!r.ref}))
 }
 /** A phone's notification extension asks for at most this many room push titles a minute (the gateway sends a phone at

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 04:49
 - Branch: `feat/room-attachments-layout`
-- Status: draft
+- Status: done
 - Where: `web/src/components/rooms/RoomMessages.tsx` (+ a small server change in `server/src/rooms/`). Why: room
   messages with several files look ragged and out of order (see docs/REPOSITORY-RULES.md: rooms are component B).
 - Version impact: patch — a layout fix and a sort-order fix, one additive column; no API shape change, no new feature.
@@ -41,7 +41,7 @@ We put pictures first (one block), then the files, each group in attach order, s
 ## Scope
 
 In:
-- **Order:** keep attach order on the server. New additive migration `704_b_room_file_position.sql`: `room_files.position
+- **Order:** keep attach order on the server. New additive migration `474_b_room_file_position.sql`: `room_files.position
   INTEGER` (NULL for old rows). `RoomService.send` sets it from the index in `fileIds`. Every read of a message's files
   orders by `position` first, then `created_at, id` (old messages keep today's order).
 - **Layout** (`Files`): one column, left-aligned, even gaps (`gap-1.5`):
@@ -66,13 +66,19 @@ Out:
 
 ## Steps
 
-1. Migration 704 (check `server/migrations/` on fresh `dev` again before the PR) and `position` set in
-   `RoomService.send`; reads in `rooms/store.ts`, `rooms/link-previews.ts`, `chat/post-to-room.ts`, `rooms/search.ts`
-   (where they list a message's files) order by `position`. Unit test: send 3 files whose uploads finish in reverse
-   order, read the message, get attach order.
+1. migration 474 (check `server/migrations/` on fresh `dev` again before the PR) and `position` set in
+   `RoomService.send` (each id's index in `fileIds`, the first index when an id repeats); reads in `rooms/store.ts`,
+   `rooms/link-previews.ts`, `chat/post-to-room.ts`, `rooms/inbox.ts`, `notifications/push-service.ts` (was rowid) and
+   `system/team-export-zip.ts` order by `position`. Not `rooms/search.ts` (it orders search hits, not one message's
+   files). `position` stays out of the API (`fileOut` maps fields one by one). Unit test: send 3 files whose uploads
+   finish in reverse order, read the message and the phone notice's files, get attach order.
 2. `Files`: pictures group, then a stacked column of `FileCard`s; `FileChip` becomes `FileCard` (fixed width, two lines,
    hover actions). `RoomVideo`'s "cannot decode" fallback becomes the card.
 3. `InTeamLink`: from a labelled link on the card to an icon button in the hover group (place in tooltip/aria-label).
+   The group hides with `opacity-0` + `group-hover:` / `group-focus-within:` (as the old save button did), never
+   `display: none`: in the Tab order, read by screen readers, the card's width fixed. On touch screens it is
+   screen-reader only (`pointer-coarse:sr-only`): the lean card, the long-press menu has every action (a deliberate
+   trade, written in the decision file, as is "pictures first" being our choice).
 4. Update the tests that read `room-file-in-team` / `room-file-download` as always visible (they hover first).
 5. New e2e `web/test/e2e/room-attachments-layout.spec.ts` at 1440 and 390, light and dark: 1 picture, several pictures,
    files only, mixed (3 PDFs + 1 picture: pictures first, files in order, every card the same width and the same left
@@ -89,7 +95,7 @@ Out:
 
 ## Risks
 
-- Migration number clash: 703 is the highest on dev now; re-check before opening the PR.
+- Migration number: component B owns 200–299 and 400–499 (check:migrations), so 474 (473 is the highest B on dev), not 704; re-checked against dev and open PRs before the PR.
 - Phones: a 300px card fits a 390 screen; `max-w-full` keeps it inside narrower columns (thread panel).
 - Five app languages: the type label is the file extension (no new words); no new i18n keys expected, at most an
   aria label reuse.
@@ -103,4 +109,7 @@ Out:
 
 ## Result
 
-(filled in at the end)
+Built as planned, with the review's fixes folded in above. Differences: the Tooltip now shows its label for words cut
+with "…" (`saysIt` treats a truncated span as not saying it), so a long file name's tooltip appears; the old "Here
+only" short words on phones are gone (the full words fit the card's second line and truncate there). The Inbox line
+(`rooms/inbox.ts`, rowid) orders by `position` too. PR: see the pull request that links this plan.

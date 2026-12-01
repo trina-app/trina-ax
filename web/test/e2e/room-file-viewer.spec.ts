@@ -1,7 +1,7 @@
 // The room file viewer (components/ImageViewer.tsx's document mode, components/ViewerDocument.tsx): a file chip's name
 // in a room, DM, group chat or thread opens the file over the whole window, like Slack, in the same list as the pane's
 // pictures. A PDF shows its pages (FileBody, the side panel's body, read through the room), ← → walk the pictures and
-// files together in message order ("1 / 5"), the bar says who sent it, when and where ("#디자인 리뷰에서"), and has the
+// files together in the order they are shown (a message's pictures first, "1 / 5"), the bar says who sent it, when and where ("#디자인 리뷰에서"), and has the
 // download, 패널에서 열기 and ✕. A file with no preview here (a ZIP, a Hangul file while the HWP preview is off) is its
 // card at once, with nothing read; a download-only file is the card too, never drawn. A file whose message is deleted
 // while open says it is no longer available. Esc, ✕ and Back close it and focus goes back to the chip; the chip's own
@@ -160,7 +160,8 @@ test('a PDF from a room message opens in the viewer: its pages, who, when and wh
   await expect(page.getByTestId('image-viewer-sent')).toContainText('벤')
   await expect(page.getByTestId('image-viewer-sent').locator('time')).toHaveCount(1)
   await expect(page.getByTestId('image-viewer-where')).toHaveText('#디자인 리뷰에서')
-  await expect(page.getByTestId('image-viewer-count')).toHaveText('1 / 5')
+  // the message's photo comes first (pictures before files, docs/decisions/20261201-room-attachments-layout.md)
+  await expect(page.getByTestId('image-viewer-count')).toHaveText('2 / 5')
   // its actions: download, 패널에서 열기, ✕; no picture zoom, 복사 or new tab
   await expect(page.getByTestId('image-viewer-download')).toBeVisible()
   await expect(page.getByTestId('image-viewer-panel')).toHaveAccessibleName('패널에서 열기')
@@ -171,30 +172,29 @@ test('a PDF from a room message opens in the viewer: its pages, who, when and wh
   expect(await icon('image-viewer-panel')).toMatch(/minimize/)
   expect(await icon('image-viewer-column')).toMatch(/panel-right/)
   await expect(page.getByTestId('image-viewer-thread')).toHaveCount(0)
-  await expect(page.getByTestId('image-viewer-next')).toHaveAccessibleName('다음 이미지')
+  await expect(page.getByTestId('image-viewer-prev')).toHaveAccessibleName('이전 이미지')
   await audit(page, 'viewer with a PDF')
   // the bytes were read through the room, inline
   expect(served).toContain('acme-handbook.pdf')
   // the bar's download is the room's, as an attachment
   const [d] = await Promise.all([page.waitForEvent('download'), page.getByTestId('image-viewer-download').click()])
   expect(isRoomDownload(d, 502)).toBe(true)
-  // → the photo of the same message, on the picture stage; ← back to the PDF
+  // ← the photo of the same message (shown above its files), on the picture stage; → back to the PDF
   await viewer(page).getByTestId('image-viewer-stage').focus()
-  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowLeft')
   await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
   await expect(viewer(page)).toHaveAttribute('data-mode', 'image')
   await expect(page.getByTestId('image-viewer-original')).toHaveAttribute('data-state', 'shown')
-  await expect(page.getByTestId('image-viewer-count')).toHaveText('2 / 5')
+  await expect(page.getByTestId('image-viewer-count')).toHaveText('1 / 5')
   await expect(page.getByTestId('image-viewer-zoom')).toBeVisible()
   await expect(page.getByTestId('image-viewer-where')).toHaveText('#디자인 리뷰에서')
   await expect(page.getByTestId('image-viewer-panel')).toHaveCount(0)
-  await expect(page.getByTestId('image-viewer-prev')).toHaveAccessibleName('이전 파일')
-  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByTestId('image-viewer-next')).toHaveAccessibleName('다음 파일')
+  await page.keyboard.press('ArrowRight')
   await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
-  await expect(page.getByTestId('image-viewer-count')).toHaveText('1 / 5')
+  await expect(page.getByTestId('image-viewer-count')).toHaveText('2 / 5')
   await expect(pdfPages(page).first()).toBeVisible({ timeout: 15_000 })
   // the keys go on working after the step (the focus is in the viewer, on the document)
-  await page.keyboard.press('ArrowRight')
   await page.keyboard.press('ArrowRight')
   await expect(fileDialog(page, 'acme-assets.zip')).toBeVisible()
   await page.keyboard.press('ArrowRight')
@@ -241,6 +241,7 @@ test("the chip's download icon still downloads, without opening anything", async
   for (const [name, n] of [['acme-handbook.pdf', 502], ['acme-assets.zip', 505]] as const) {
     const dl = chip(timeline(page), name).getByTestId('room-file-download')
     await expect(dl).toHaveAccessibleName(`${name} 내려받기`)
+    await chip(timeline(page), name).hover()
     const [d] = await Promise.all([page.waitForEvent('download'), dl.click()])
     expect(d.suggestedFilename()).toBe(name)
     expect(isRoomDownload(d, n)).toBe(true)
@@ -287,16 +288,16 @@ test("a thread's files are its own list: its root's and its replies', not the ti
   await openChip(thread, 'acme-reply.md')
   await expect(fileDialog(page, 'acme-reply.md')).toBeVisible()
   await expect(viewer(page).getByRole('heading', { name: 'acme 답장 메모' })).toBeVisible()
-  // the root's PDF and photo, then the reply's notes
+  // the root's photo and PDF (the photo shown first), then the reply's notes
   await expect(page.getByTestId('image-viewer-count')).toHaveText('3 / 3')
   await expect(page.getByTestId('image-viewer-next')).toHaveCount(0)
   await page.keyboard.press('ArrowLeft')
-  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
-  await page.keyboard.press('ArrowLeft')
   await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
   await expect(page.getByTestId('image-viewer-count')).toHaveText('1 / 3')
   await page.keyboard.press('ArrowLeft')
-  await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(chip(thread, 'acme-reply.md').getByTestId('room-file-open')).toBeFocused()
 })
@@ -344,12 +345,12 @@ test('a file whose message is deleted while it is open says it is no longer avai
   await expect(card(page).getByTestId('file-viewer-card-download')).toHaveCount(0)
   await expect(page.getByTestId('image-viewer-download')).toHaveCount(0)
   await expect(page.getByTestId('image-viewer-panel')).toHaveCount(0)
-  // the photo before it and the held PDF after it are still a step away (the ZIP went with the message)
+  // the PDF before it and the held PDF after it are still a step away (the ZIP went with the message)
   await page.keyboard.press('ArrowRight')
   await expect(fileDialog(page, 'acme-held.pdf')).toBeVisible()
   await expect(page.getByTestId('image-viewer-count')).toHaveText('3 / 3')
   await page.keyboard.press('ArrowLeft')
-  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
+  await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
 })
 
 test('a Hangul file shows its pages while the HWP preview is on; off, its card, with no page asked for', async ({ page }) => {
@@ -430,7 +431,7 @@ test("the file's thread is beside it; a reply from the viewer is in the room's t
   await box.click()
   await page.keyboard.type('acme 확인했어요')
   await page.keyboard.press('ArrowLeft')
-  await expect(page.getByTestId('image-viewer-count')).toHaveText('1 / 5')
+  await expect(page.getByTestId('image-viewer-count')).toHaveText('2 / 5')
   await page.keyboard.press('Enter')
   await expect.poll(() => room.sent.length).toBe(1)
   expect(room.sent[0]).toMatchObject({ body: 'acme 확인했어요', threadRootId: id(1) })
@@ -478,7 +479,7 @@ test("More emoji in the column's thread opens the picker over the viewer, with t
   // ← → in the picker are not the viewer's steps
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowRight')
-  await expect(page.getByTestId('image-viewer-count')).toHaveText('1 / 5')
+  await expect(page.getByTestId('image-viewer-count')).toHaveText('2 / 5')
   await pop.getByTestId('emoji-results').locator('[data-emoji="😭"]').click()
   await expect(pop).toHaveCount(0)
   await expect(viewer(page)).toBeVisible()
@@ -506,9 +507,9 @@ test('a step to another message moves the thread with it: a reply marked in its 
   await expect(column(page).getByTestId('room-message')).toContainText('압축 파일이랑 메모예요')
   await expect(column(page).getByTestId('thread-count')).toHaveText('아직 답글이 없어요')
   await expect(column(page).getByTestId('room-input')).toBeVisible()
-  // ← to the photo: the first message's thread again
+  // ← to the PDF: the first message's thread again
   await viewer(page).getByTestId('image-viewer-prev').click()
-  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
+  await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
   await expect(column(page).getByTestId('room-message')).toHaveCount(2)
   await expect(column(page).getByTestId('room-message').first()).toContainText('자료 올려요')
 })
@@ -543,9 +544,11 @@ test('the Trina side chat stays across ← →, quoting nothing new; the toggle 
   await page.getByTestId('image-viewer-ask-trina').click()
   await expect(column(page).getByTestId('side-chat-quote-file')).toHaveText('acme-handbook.pdf')
   await column(page).getByTestId('side-chat-input').fill('acme 일정 알려 줘')
-  // → the photo, → the ZIP (by the edge arrow: the focus is in the side chat's box)
-  await viewer(page).getByTestId('image-viewer-next').click()
+  // ← the photo, then → → the ZIP (by the edge arrows: the focus is in the side chat's box)
+  await viewer(page).getByTestId('image-viewer-prev').click()
   await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
+  await viewer(page).getByTestId('image-viewer-next').click()
+  await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
   await viewer(page).getByTestId('image-viewer-next').click()
   await expect(fileDialog(page, 'acme-assets.zip')).toBeVisible()
   await expect(column(page)).toHaveAttribute('data-show', 'trina')
@@ -563,7 +566,7 @@ test('the Trina side chat stays across ← →, quoting nothing new; the toggle 
   // the focus is still in the viewer: the keys step
   await viewer(page).getByTestId('image-viewer-stage').focus()
   await page.keyboard.press('ArrowLeft')
-  await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
+  await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
   await page.keyboard.press('ArrowRight')
   await expect(fileDialog(page, 'acme-assets.zip')).toBeVisible()
   await expect.poll(async () => (await stageBox(page)).width).toBe(1440)
@@ -676,13 +679,14 @@ test.describe('a phone (390 px)', () => {
       el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(x)], changedTouches: [touch(x)] }))
       el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [], changedTouches: [touch(x + dx)] }))
     }, dx)
-    await swipe(-150)
+    // a swipe right: the photo before it (shown above the message's files)
+    await swipe(150)
     await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
-    // the photo has no arrows on a touch screen either: ← (a keyboard) steps back
-    await expect(page.getByTestId('image-viewer-prev')).toBeHidden()
-    await page.keyboard.press('ArrowLeft')
+    // the photo has no arrows on a touch screen either: → (a keyboard) steps on
+    await expect(page.getByTestId('image-viewer-next')).toBeHidden()
+    await page.keyboard.press('ArrowRight')
     await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
-    await swipe(-150)
+    await swipe(150)
     await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
     await page.getByTestId('image-viewer-close').click()
     await expect(viewer(page)).toHaveCount(0)
@@ -844,7 +848,7 @@ test.describe('a phone (390 px), the conversation', () => {
     // the handle's keys are the sheet's: → does not step to the next file under it
     await handle.focus()
     await page.keyboard.press('ArrowRight')
-    await expect(page.getByTestId('image-viewer-count')).toHaveText('1 / 5')
+    await expect(page.getByTestId('image-viewer-count')).toHaveText('2 / 5')
     // Enter on the handle: the whole height, and back
     await page.keyboard.press('Enter')
     await expect(sheet(page)).toHaveAttribute('data-size', 'full')
@@ -881,17 +885,17 @@ test.describe('a phone (390 px), the conversation', () => {
     await expect(sheet(page)).toBeVisible()
     await page.goBack()
     await expect(sheet(page)).toHaveCount(0)
-    // a swipe left on the PDF: the photo
+    // a swipe right on the PDF: the photo before it
     const body = viewer(page).getByTestId('file-viewer-body')
-    await touchSwipe(page, body, -160)
+    await touchSwipe(page, body, 160)
     await expect(page.getByRole('dialog', { name: '이미지 보기: acme-logo.png' })).toBeVisible()
     // the photo's 💬 opens the same message's thread
     await page.getByTestId('image-viewer-thread').tap()
     await expect(column(page).getByTestId('room-message').first()).toContainText('자료 올려요')
     await page.goBack()
     await expect(sheet(page)).toHaveCount(0)
-    // a swipe right on the photo: back to the PDF
-    await touchSwipe(page, page.getByTestId('image-viewer-stage'), 160)
+    // a swipe left on the photo: on to the PDF
+    await touchSwipe(page, page.getByTestId('image-viewer-stage'), -160)
     await expect(fileDialog(page, 'acme-handbook.pdf')).toBeVisible()
   })
 })
@@ -912,11 +916,9 @@ test('screenshots of the room file viewer (SHOTS_DIR)', async ({ page }) => {
   await page.screenshot({ path: `${dir}/room-file-viewer-bar-icons-1440-light.png`, clip: { x: 1080, y: 0, width: 360, height: 56 } })
   // the ZIP's card at 1440 light
   await page.keyboard.press('ArrowRight')
-  await page.keyboard.press('ArrowRight')
   await expect(card(page)).toBeVisible()
   await page.screenshot({ path: `${dir}/room-file-viewer-card-1440-light.png` })
   // the column hidden at 1440 light, on the PDF
-  await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('ArrowLeft')
   await expect(pdfPages(page).first()).toBeVisible({ timeout: 15_000 })
   await page.getByTestId('image-viewer-column').click()
