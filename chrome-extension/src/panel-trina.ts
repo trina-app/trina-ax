@@ -38,7 +38,11 @@ export class TrinaEngine implements PanelEngine {
   /** this panel's window in the team's realtime hub: its sends name it, so the AI's cards and calls find it */
   private readonly windowKey = `panel-${crypto.getRandomValues(new Uint32Array(2)).join('')}`
 
+  readonly takesFiles = true
   label() { return t('panelEngineTrina') }
+  describe() { return t('panelEngineTrinaDesc') }
+  /** the team's AI is always offered; a sign-in that did not work shows on its own screen with Try again */
+  availability() { return {} }
 
   state(): PanelEngineState {
     if (this.signIn) return { ready: true }
@@ -168,6 +172,7 @@ export class TrinaEngine implements PanelEngine {
       const host = m.page ? (() => { try { return new URL(m.page!.url).hostname } catch { return 'page' } })() : 'page'
       ids.push(await this.upload(c.id, new File([m.screenshot], `screenshot-${host}.png`, { type: 'image/png' })))
     }
+    for (const f of m.files ?? []) ids.push(await this.upload(c.id, f))
     await m.beforeSend?.(c.id)
     const started = await this.api<{ userMessage: PanelMessage | null; assistantMessage: PanelMessage }>('POST', `/api/chats/${c.id}/messages`, {
       content: m.text, attachmentIds: ids, clientMessageId: crypto.randomUUID(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
