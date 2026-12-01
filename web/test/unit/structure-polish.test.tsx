@@ -581,23 +581,15 @@ describe('P3: a project room made on purpose stays listed (TC-6733)', () => {
   })
 })
 
-describe('P3: the file chip\'s folder link in a department room (TC-6732)', () => {
-  test('"Chat attachments" is whole: the group\'s name is the part that is cut', async () => {
+describe('P3: the file card\'s team-folder action (TC-6732; since 20261201-room-attachments-layout an icon)', () => {
+  test('no place text on the card: the whole place is in its accessible name, "Chat attachments" included', async () => {
     signIn()
-    const m = await mount(<InTeamLink path="groups/QA-Team3/Chat attachments/zq-dept.txt" onOpen={() => {}} place="QA-Team3 › Chat attachments" />)
+    const m = await mount(<InTeamLink path="groups/QA-Team3/Chat attachments/zq-dept.txt" onOpen={() => {}} />)
     try {
-      expect(m.get('room-file-in-team-head').textContent).toBe('QA-Team3')
-      expect(m.get('room-file-in-team-head').getAttribute('class')).toContain('truncate')
-      expect(m.get('room-file-in-team-tail').textContent).toBe(' › Chat attachments')
-      expect(m.get('room-file-in-team-tail').getAttribute('class')).toContain('shrink-0')
-    } finally { await m.unmount() }
-  })
-  test('a one-folder place stays one truncating name', async () => {
-    signIn()
-    const m = await mount(<InTeamLink path="shared/Quotes/a.txt" onOpen={() => {}} />)
-    try {
-      expect(m.find('room-file-in-team-place')).toBeNull()
-      expect(m.get('room-file-in-team').textContent).toContain('Quotes')
+      const b = m.get('room-file-in-team')
+      expect(b.textContent).toBe('')
+      expect(b.getAttribute('aria-label')).toContain('Chat attachments')
+      expect(b.getAttribute('aria-label')).toContain('QA-Team3')
     } finally { await m.unmount() }
   })
 })

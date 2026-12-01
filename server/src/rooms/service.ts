@@ -833,7 +833,13 @@ export class Rooms {
       // an answer of my own AI chat: audited without its content or anyone's name; a DM's or group chat's id would let
       // admins see who talks to whom, so only its kind (store.ts roomAuditRef)
       if (answer) audit(this.db, { actor: userId, action: 'room.answer_share', target: id, detail: { ...roomAuditRef(room), people: answer.people, confirmed: answer.confirmed ?? answer.people > 0, cut: answer.cut, files: fileIds.length, ...(answer.via ? { via: answer.via } : {}), ...(answer.plain ? { ownWords: true } : {}), ...(answer.openedDm ? { openedDm: true } : {}), ...(answer.always ? { always: true } : {}), ...(mentions.length ? { mentions: mentions.length } : {}), ...(b.mentionsAll && aiPost ? { mentionsAll: true } : {}) } })
-      if (fileIds.length) this.db.query(`UPDATE room_files SET message_id = ? WHERE id IN (${fileIds.map(() => '?').join(',')})`).run(id, ...fileIds)
+      if (fileIds.length) {
+        this.db.query(`UPDATE room_files SET message_id = ? WHERE id IN (${fileIds.map(() => '?').join(',')})`).run(id, ...fileIds)
+        // the order they were attached in (an upload's row is written when it finishes, so created_at is the finish
+        // order): each file's place in fileIds, a repeated id at its first place (the Set above keeps the first) (migration 474)
+        const place = this.db.query('UPDATE room_files SET position = ? WHERE id = ? AND message_id = ?')
+        fileIds.forEach((fid, i) => place.run(i, fid, id))
+      }
       // sending in the room means I have seen the room up to here (KakaoTalk): my read position moves to my message;
       // a reply moves my place in its thread instead (the room may be out of sight, on a phone it is)
       if (root) this.follow(root, userId, seq, mentions)
