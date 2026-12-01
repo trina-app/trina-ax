@@ -249,13 +249,17 @@ async function start() {
   // front (QA TC-9640)
   const teamPageLocale = async () => (tab?.id !== undefined ? extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) : null)
   // a team answers at once; a slow one is offered as soon as it answered (the field shows until then)
-  void isTeam.then((ok) => {
+  // (its language with it: the Connect screen is drawn once, in that language, not first in Chrome's)
+  const teamReady = isTeam.then(async (ok) => {
+    if (!ok) return
+    const l = await teamPageLocale()
     // (not under the person's hands: once they typed an address, the field stays)
-    if (!ok || typed.trim()) return
+    if (typed.trim()) return
+    if (l) pageLocale = l
     activeOrigin = front
-    void teamPageLocale().then((l) => { if (l) pageLocale = l }).finally(() => void refresh())
+    void refresh()
   })
-  await Promise.race([isTeam, new Promise((r) => setTimeout(r, 1500))])
+  await Promise.race([teamReady, new Promise((r) => setTimeout(r, 1500))])
   await refresh()
   // the state changes while the popup is open (online, working, pairing finished)
   setInterval(() => {
