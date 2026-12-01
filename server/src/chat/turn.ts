@@ -825,6 +825,9 @@ export class TurnExec {
   private redactorNow: Redactor | null = null
   /** secrets the person gave that the AI typed into a web page this turn (chat/typed-secrets.ts): hidden like stored keys */
   private readonly typedSecrets = new Set<string>()
+  /** the cards waiting inside their calls now, by tool, arguments and window: a second identical call shares the card
+   * (cardLater 'twin'), so one press runs it once */
+  private readonly inCallCards = new Map<string, string>()
   /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets), read once a turn */
   private givenNow: string[] | null = null
   private storedNow: Redactor | null = null
@@ -6295,7 +6298,12 @@ export class TurnExec {
     // call's too, so one press runs it once (QA batch 5 flow 3: "Create app" twice, the app made twice)
     let twin: string | null = null
     try { twin = waitingTwin(this.rt.db, { chatId: this.spec.chatId, userId: this.spec.userId, tool: call.name, args: call.args, request: card as TurnRequest, window: o.window ?? null }) } catch (e) { this.rt.log.warn('waiting card lookup failed', { err: e, turn: this.id }) }
+    // ...or on a card still waiting inside its own call in this answer (two parallel calls of the same thing)
+    const key = `${call.name}\n${raw}\n${o.window ?? ''}`
+    const live = this.inCallCards.get(key)
+    if (!twin && live && this.requests.has(live) && sameCard(this.requests.get(live)!.request, card as TurnRequest)) twin = live
     if (twin) { call.deferred = twin; this.cardMissing.set(request.requestId, 'ended'); return 'twin' }
+    this.inCallCards.set(key, request.requestId)
     const window = o.window ?? null
     // what the replay needs (open-questions.ts CallMeta): the first asking turn (a card re-raised while the call runs
     // again keeps it), the Always kind this card offers, the answers its earlier cards already took
@@ -6594,6 +6602,7 @@ export class TurnExec {
   private closeRequest(requestId: string, value: unknown, reason: 'answered' | 'timeout' | 'turn_ended' | 'kept') {
     const r = this.requests.get(requestId)
     if (!r) return
+    for (const [k, id] of this.inCallCards) if (id === requestId) this.inCallCards.delete(k)
     this.requests.delete(requestId)
     clearTimeout(r.timer)
     const raised = this.raisedCards?.get(requestId)
