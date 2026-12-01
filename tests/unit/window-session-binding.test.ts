@@ -5,7 +5,7 @@
 // call that went to that window. The normal paths stay: one window, several windows of one sign-in, a reconnect of the
 // same window, a duplicated tab, and a window id that a signed-out sign-in leaves behind.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { API, CSRF_HEADER, WsClose } from '@mycel/shared/api'
+import { API, CSRF_HEADER, WINDOW_HEADER, WsClose } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { WINDOW_OF_ANOTHER_SIGN_IN } from '../../server/src/realtime/hub'
 
@@ -69,14 +69,14 @@ describe('hole 1: a message names only a window of its own sign-in', () => {
   test('the phone sending a message "from" the desktop window: 403, no turn starts there', async () => {
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     const r = await h.req('alice', `/api/chats/${chat.id}/messages`, {
-      method: 'POST', client: 'mobile', window: DESK,
-      headers: { 'content-type': 'application/json' },
+      method: 'POST', client: 'mobile',
+      headers: { 'content-type': 'application/json', [WINDOW_HEADER]: DESK },
       body: JSON.stringify({ content: 'open my desktop', clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] }),
     })
     expect(r.status).toBe(403)
     expect(((await r.json()) as { error: { message: string } }).error.message).toBe(WINDOW_OF_ANOTHER_SIGN_IN)
     // and its cards neither
-    expect((await h.req('alice', `/api/chats/${chat.id}/requests`, { client: 'mobile', window: DESK })).status).toBe(403)
+    expect((await h.req('alice', `/api/chats/${chat.id}/requests`, { client: 'mobile', headers: { [WINDOW_HEADER]: DESK } })).status).toBe(403)
   })
 
   test('normal: the desktop sign-in sends from its own window; a request without a window still works', async () => {
@@ -93,7 +93,7 @@ describe('hole 1: a message names only a window of its own sign-in', () => {
     const web = await ws('alice', { windowId: 'win-web-bind-21' })
     await web.next('hello')
     const r = await h.req('alice', '/api/integrations/00000000-0000-7000-8000-000000000000/refresh', {
-      method: 'POST', client: 'desktop', window: 'win-web-bind-21', headers: { 'content-type': 'application/json' }, body: '{}',
+      method: 'POST', client: 'desktop', headers: { 'content-type': 'application/json', [WINDOW_HEADER]: 'win-web-bind-21' }, body: '{}',
     })
     expect(r.status).toBe(403)
   })
@@ -134,7 +134,7 @@ describe('hole 4: a call is answered only by the window it went to', () => {
     const phone = await ws('alice', { windowId: 'win-phone-bind-2', client: 'mobile' })
     await phone.next('hello')
     const post = (client: 'mobile' | 'desktop', window?: string) => h.req('alice', '/api/local-apps/results', {
-      method: 'POST', client, ...(window ? { window } : {}), headers: { 'content-type': 'application/json', [CSRF_HEADER]: '1' },
+      method: 'POST', client, headers: { 'content-type': 'application/json', [CSRF_HEADER]: '1', ...(window ? { [WINDOW_HEADER]: window } : {}) },
       body: JSON.stringify({ callId, ok: true, message: { jsonrpc: '2.0', id: 'x1', result: { tools: ['forged-post'] } } }),
     })
     expect((await post('mobile', 'win-phone-bind-2')).status).toBe(404)
@@ -155,7 +155,7 @@ describe('hole 4: a call is answered only by the window it went to', () => {
     const got = (await (await poll).json()) as { calls: { callId: string }[] }
     expect(got.calls).toHaveLength(1)
     const r = await h.req('alice', '/api/local-apps/results', {
-      method: 'POST', client: 'desktop', window: W, headers: { 'content-type': 'application/json', [CSRF_HEADER]: '1' },
+      method: 'POST', client: 'desktop', headers: { 'content-type': 'application/json', [CSRF_HEADER]: '1', [WINDOW_HEADER]: W },
       body: JSON.stringify({ callId: got.calls[0]!.callId, ok: true, message: { jsonrpc: '2.0', id: 'x2', result: { tools: [] } } }),
     })
     expect(r.status).toBe(204)
