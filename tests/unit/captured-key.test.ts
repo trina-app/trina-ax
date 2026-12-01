@@ -79,8 +79,8 @@ describe('the vault (captured-keys.ts)', () => {
     expect(CONNECT_RULE).toContain(DO_IT_YOURSELF_RULE)
     for (const w of ['"connect X" is enough, never wait for "do it yourself"', 'capture_key', 'capturedKey', 'confirm it with one real read call', 'Show the card (connect_service without capturedKey) only when you truly cannot', 'say in one plain line why, before the card']) expect(DO_IT_YOURSELF_RULE).toContain(w)
     expect(B_TOOL_DESCRIPTIONS.connect_service).toContain('capturedKey')
-    // general words only: no service or site of one case
-    for (const w of [/ai ?pm/i, /potenlab/i]) { expect(DO_IT_YOURSELF_RULE).not.toMatch(w); expect(CONNECT_RULE).not.toMatch(w) }
+    // general words only: no host or address of any one service in the rule
+    expect(DO_IT_YOURSELF_RULE).not.toMatch(/https?:|\.(com|app|io|ai)\b/)
   })
 })
 
