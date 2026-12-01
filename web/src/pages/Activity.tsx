@@ -459,8 +459,9 @@ function ActivityPage() {
 }
 
 /** A phone's line at the end of 활동, once on this browser: Settings are under the photo at the top right (MeButton.tsx;
- * docs/decisions/20261201-phone-activity-tab.md: 나 is no tab any more). Marked seen as it shows; it stays for this
- * visit. Storage blocked: never shown (a line every visit would be noise). */
+ * docs/decisions/20261201-phone-activity-tab.md: 나 is no tab any more). Marked seen only once it has scrolled into view
+ * (a long list may keep it below the fold for several visits); it stays for this visit. No IntersectionObserver: seen as
+ * it shows. Storage blocked: never shown (a line every visit would be noise). */
 function MeHint() {
   const t = useT()
   const [show] = useState(() => {
@@ -470,15 +471,27 @@ function MeHint() {
       return false
     }
   })
+  const ref = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    if (!show) return
-    try {
-      localStorage.setItem(ME_HINT_SEEN_KEY, '1')
-    } catch { /* blocked */ }
+    const el = ref.current
+    if (!show || !el) return
+    const seen = () => {
+      try {
+        localStorage.setItem(ME_HINT_SEEN_KEY, '1')
+      } catch { /* blocked */ }
+    }
+    if (typeof IntersectionObserver === 'undefined') return seen()
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return
+      seen()
+      io.disconnect()
+    })
+    io.observe(el)
+    return () => io.disconnect()
   }, [show])
   if (!show) return null
   return (
-    <p className="mt-6 flex items-center justify-center gap-2 px-4 text-center text-sm text-muted text-balance break-keep" data-testid="activity-me-hint">
+    <p ref={ref} className="mt-6 flex items-center justify-center gap-2 px-4 text-center text-sm text-muted text-balance break-keep" data-testid="activity-me-hint">
       <CircleUserRound size={16} className="shrink-0" aria-hidden />
       <span>{t('feed.meHint')}</span>
     </p>

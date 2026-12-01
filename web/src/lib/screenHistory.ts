@@ -112,15 +112,16 @@ export function planFor(trail: readonly Item[], target: Item, kind: 'push' | 're
 type Saved = { user: string; stacks: Partial<Record<Tab, Item[]>> }
 
 /** The stacks saved before 나 stopped being a tab (docs/decisions/20261201-phone-activity-tab.md): what the 나 stack
- * had from 활동 on is 활동's now (unless 활동 has a stack of its own already), the Settings pages before it are no tab's
- * and are dropped. Pure: unit tested. */
+ * had from 활동 on is 활동's now (unless 활동 has a stack of its own already), each run of one screen kept once (its
+ * latest: 활동 and 활동 › Mentions are one screen), the Settings pages before it are no tab's and are dropped. Pure:
+ * unit tested. */
 export function migrateStacks(stacks: Record<string, Item[] | undefined>): Partial<Record<Tab, Item[]>> {
   const out: Record<string, Item[] | undefined> = { ...stacks }
   const me = out.me
   delete out.me
   if (Array.isArray(me) && !out.activity?.length) {
     const at = me.findIndex((x) => typeof x?.p === 'string' && screenOf(x.p).tab === 'activity')
-    if (at >= 0) out.activity = me.slice(at)
+    if (at >= 0) out.activity = me.slice(at).filter((x, i, all) => i === all.length - 1 || !sameScreen(x.p, all[i + 1]!.p))
   }
   for (const k of Object.keys(out)) if (!isTabNow(k)) delete out[k]
   return out as Partial<Record<Tab, Item[]>>

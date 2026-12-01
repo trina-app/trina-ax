@@ -270,9 +270,26 @@ test('활동 is a tab with the count; its one-time line says Settings are under 
   await expect(page.getByTestId('topbar-title')).toHaveText(t['inbox.title'])
   await expect(page.getByTestId('activity-me-hint')).toHaveText(t['feed.meHint'])
   await shot(page, 'activity-tab')
+  // marked seen once it has been in view (an IntersectionObserver's answer comes a frame later)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('mycel.meHint.seen'))).toBe('1')
   await page.reload()
-  await expect(page.getByTestId('activity-tools')).toBeVisible()
+  // the list has loaded (a row or its empty state) before the line is looked for, so its absence means something
+  await expect(page.getByTestId('notification-item').or(page.getByText(t['notifications.empty'])).first()).toBeVisible()
   await expect(page.getByTestId('activity-me-hint')).toHaveCount(0)
+})
+
+test('the one-time line below the fold is not marked seen until it scrolls into view', async ({ page }) => {
+  await start(page)
+  // a short window: the line sits under the empty state, out of view
+  await page.setViewportSize({ width: 390, height: 420 })
+  await page.goto('/activity')
+  await expect(page.getByText(t['notifications.empty'])).toBeVisible()
+  const hint = page.getByTestId('activity-me-hint')
+  await expect(hint).toHaveCount(1)
+  await expect(hint).not.toBeInViewport()
+  expect(await page.evaluate(() => localStorage.getItem('mycel.meHint.seen'))).toBeNull()
+  await hint.scrollIntoViewIfNeeded()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('mycel.meHint.seen'))).toBe('1')
 })
 
 test('links from notifications: a notice opens in 활동 (Back stays there); a Settings page opens 나 on no tab, ‹ leads to 트리나', async ({ page }) => {
@@ -305,7 +322,7 @@ test('a stack kept from the old 나 tab (this browser tab, before the update) co
   await expect(page).toHaveURL(/\/activity\?tab=mentions$/)
   await expect(page.getByTestId('activity-tab-mentions')).toHaveAttribute('aria-selected', 'true')
   await expect(tabs(page).getByTestId('tab-activity')).toHaveAttribute('aria-current', 'page')
-  // nothing of 나 was put back: the tab's root is 활동 (one screen whatever its filter)
-  await page.goBack()
-  await expect(page).not.toHaveURL(/\/settings/)
+  // nothing of 나 was put back, and 활동 twice (one screen whatever its filter) is one entry: the latest
+  const trail = await page.evaluate(() => (history.state as { scr?: { trail?: { p: string }[] } } | null)?.scr?.trail?.map((x) => x.p) ?? [])
+  expect(trail).toEqual(['/activity?tab=mentions'])
 })

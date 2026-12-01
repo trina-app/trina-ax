@@ -185,6 +185,9 @@ from the sketch above:
 - Saved stacks of the old Me tab move to Activity from the first Activity entry on (`migrateStacks`).
 - Leaving a tab drops Me's pages from the top of its stack (`withoutMe`), so a tab comes back where it was before Me
   opened.
+- Review follow-ups: the one-time line is marked seen only once it has scrolled into view (IntersectionObserver); the
+  Me-root Back rule applies at phone width only (a tablet leaves the app as before); a moved Me stack keeps Activity
+  once where it followed itself.
 - Checks: typecheck, check:prepush, web unit tests and the phone e2e (chromium; WebKit for Back and the phone cases).
   Seven e2e failures that also fail on dev at 5b529c65f1 are left as they are (auth.spec ×4, account-settings recents
   ⋯, phone-admin-bar TC-377, phone-admin-system TC-269); two stale "‹ Settings" checks next to this work now expect

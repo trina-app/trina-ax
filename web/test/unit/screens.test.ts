@@ -232,6 +232,8 @@ describe('a navigation on a phone', () => {
 
   test('stacks saved under the gone 나 tab: what began at 활동 goes to 활동, Settings pages are dropped', () => {
     expect(migrateStacks({ me: items('/settings', '/activity', '/rooms/r1'), chats: items('/rooms') })).toEqual({ activity: items('/settings', '/activity', '/rooms/r1').slice(1), chats: items('/rooms') })
+    // 활동 twice in a row (its list, then a filter of it) is one screen: kept once, the latest
+    expect(migrateStacks({ me: items('/settings', '/activity', '/activity?tab=mentions', '/rooms/r1') })).toEqual({ activity: items('/settings', '/activity', '/activity?tab=mentions', '/rooms/r1').slice(2) })
     expect(migrateStacks({ me: items('/settings', '/settings/memory') })).toEqual({})
     // 활동's own stack (saved after the update) wins over the old one
     expect(migrateStacks({ me: items('/activity'), activity: items('/activity', '/rooms/r2') })).toEqual({ activity: items('/activity', '/rooms/r2') })

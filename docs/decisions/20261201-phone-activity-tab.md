@@ -23,14 +23,15 @@
     after where it goes) and the phone's own Back return there. Leaving that tab drops 나's pages from the top of its
     stack (`withoutMe`), so the tab comes back where it was before 나 opened, as Slack's You closes. 나 opened from outside (a link, a notification) is a
     stack of no tab: no tab is marked, ‹ falls back to 트리나, and Android's Back at its list goes to the start tab,
-    never out of the app (`lib/appNav.ts`, `isMePath`). Settings sections and Admin keep their parents
+    never out of the app (`lib/appNav.ts`, `isMePath`; phone width only, a tablet leaves as before). Settings sections and Admin keep their parents
     (`lib/screens.ts`, tab `null`).
   - **A one-time line** at the end of 활동 on a phone: "Settings are under your photo, top right." (`feed.meHint`). It
-    shows on the first visit and is marked seen at once (localStorage `mycel.meHint.seen`), so it never shows again on
+    shows until it has scrolled into view once (IntersectionObserver; localStorage `mycel.meHint.seen`), then never again on
     that browser. Storage blocked: never shown.
   - **Kept history after the update:** an entry of the old 나 tab takes its first screen's tab (`knownTab`): 활동 when
     it started there, else none. A saved 나 stack (sessionStorage) gives what it had from 활동 on to 활동, unless 활동
-    has its own, and drops the Settings pages before it (`migrateStacks`).
+    has its own, with 활동 kept once where it followed itself (`/activity`, then `/activity?tab=mentions`), and drops the
+    Settings pages before it (`migrateStacks`).
 - **Why:** 활동 is visited several times a day; Settings rarely. Slack, Claude and ChatGPT put settings behind the
   person's photo or name. The phone and the computer now show the same five places.
 - **Left out:**
