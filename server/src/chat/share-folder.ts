@@ -14,9 +14,9 @@
 //   teammate, their alias for it, or "team members"), the folder is theirs and was named or taken from this chat; the card that
 //   says what was done then has its undo. Never in a run, from Slack, for a waiting call run again, with a guest in the
 //   shared chat. A folder the AI left out is the one this chat used (guessFolder); only with none at all it asks.
-// - A removal or a stop only narrows access, so it runs without a card when the asker's own message of this turn names
-//   the folder (namesFolder) and, for a removal, every person; otherwise one card. Its record carries the server's undo
-//   snapshot (files/share-undo.ts): Undo puts back the grants that are still valid, quietly, for the actor only, once.
+// - A removal or a stop only narrows access, so it runs without a card (docs/decisions/20261201-undo-not-cards.md). Its
+//   record carries the server's undo snapshot (files/share-undo.ts): Undo puts back the grants that are still valid,
+//   quietly, for the actor only, once.
 // - A folder is "named" only by its path, its place in words, a quoted name or the app's own mention (M9): "Work" or
 //   "Reports" in a sentence never count. What looking_at reported is never the person's word (namesFolder reads the
 //   asker's own message only).
@@ -50,7 +50,7 @@ import { folderAccessOff } from './folder-access-tool'
 import { findGroups, isGuest, recipientWords } from './share-with-person'
 import { matchOnFile } from './stop-sharing'
 import { seenWhy } from './grant-reads'
-import { actionOff, askerPicks, askerText, asksFor, fold, asksToSend, attachedPaths, guestInShared, mainOnly, namedInFull, namesFolder, namesRecipient, othersWordsIn, ownWords, saysDont, SHARE_ASK, unaskedSideShare } from './shared-actions'
+import { actionOff, askerPicks, askerText, asksFor, fold, asksToSend, attachedPaths, guestInShared, mainOnly, namedInFull, namesFolder, namesRecipient, othersWordsIn, ownWords, SHARE_ASK, unaskedSideShare } from './shared-actions'
 import { RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
@@ -308,7 +308,10 @@ export function shareFolderTool(exec: TurnExec): Tool {
         // offered on its first showing, final once on in every chat; never the explicit-ask skip). A removal or a stop:
         // none when the asker's own message names the folder and, for a removal, every person, with no "don't" ----
         const alwaysOk = !strict || asksToSend(db, askerMessageId(exec))
-        const narrowOk = !adding && folderNamed && !saysDont(said) && (stop || who.every((w) => namedInFull(said, recipientWords(db, w))))
+        // a removal or a stop only narrows access and its card has Undo (the server's snapshot): no card (docs/decisions/
+        // 20261201-undo-not-cards.md; where other people's words are in the turn with a guest here, `others` above still
+        // wants the folder named by the asker)
+        const narrowOk = !adding
         // an add the asker's own message asked for, naming or clearly referring to everyone (docs/decisions/
         // 20261123-do-then-undo.md): their own folder, named or the one this chat used; the card that says what was done
         // has its undo. Never in a run nobody watches, from Slack, a waiting call run again, or with a guest here

@@ -5888,7 +5888,8 @@ export class TurnExec {
    * server's card with what changes, for everyone (admins too). Yes = an approval for exactly those bytes (the file
    * layer refuses the save without it); no, no answer, a scheduled run or anything that goes wrong = nothing written,
    * and the refusal is audited. Returns the refusal for the tool, or null to go ahead (also when the target is not
-   * under skills/, or the tool itself will refuse the call: the tool reports that).
+   * under skills/, or the tool itself will refuse the call: the tool reports that). A project's skills save with no card
+   * (docs/decisions/20261201-undo-not-cards.md); a team's and a group's keep it.
    */
   async confirmSkillWrite(tool: string, args: unknown, files: TurnFiles = this.files): Promise<{ refusal: string; summary: string } | null> {
     // one skill card at a time (the AI often saves a new skill's files in parallel calls): a later call then sees the
@@ -6021,6 +6022,16 @@ export class TurnExec {
     // SKILL.md was saved: no card of its own. The wider-audience check after this still runs (that card's yes covers it)
     if (tool === 'write' && !r.exists && folder && this.skillHeldYes?.get(r.rel) === approval && fs.existsSync(path.join(fs_.fx.root, folder, 'SKILL.md'))) {
       this.skillHeldYes.delete(r.rel)
+      this.files.skillApprovals.set(r.rel, approval)
+      return null
+    }
+    // a project's skills (docs/decisions/20261201-undo-not-cards.md, like Claude Code's project .claude/skills): saved with
+    // no card, as any file of the project; the step's file history undoes it. Team and group skills keep their card (they
+    // change the AI of people outside the chat). A name a wider skill already has keeps its card (it would never run).
+    // Where more people can see than can see the chat's sources, the wider-audience check after this still asks. In a chat
+    // that holds other people's words (a room read, a quote, another author) the card stays: their words may have asked
+    if (project && !dead && !problem && !this.otherAuthors && !readRooms(this)) {
+      if (folder && manifest && !r.exists) { this.skillHeld?.delete(folder); (this.skillSaved ??= new Set()).add(folder) }
       this.files.skillApprovals.set(r.rel, approval)
       return null
     }

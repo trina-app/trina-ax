@@ -71,7 +71,7 @@ describe('server and relay texts', () => {
     checkTable('url gate', URL_GATE_TEXT, 2)
     checkTable('file moves', FILE_MOVE_TEXT)
     checkTable('delete_files card', DELETE_TEXT)
-    checkTable('save_url cards and refusals', SAVE_URL_TEXT, 6)
+    checkTable('save_url cards and refusals', SAVE_URL_TEXT, 3)
     checkTable('scheduled task card', SCHEDULE_CARD_TEXT, 10)
     checkTable('external-service connections', INTEGRATION_TEXT)
     checkTable('team logo', TEAM_ICON_TEXT)

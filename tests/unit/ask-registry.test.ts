@@ -243,8 +243,8 @@ describe('ask registry (docs/ASKS.md)', () => {
 
   test('the auto guard fails on a missing value, a disagreement and a floor kind', () => {
     const row = (k: string) => MD.split('\n').find((l) => l.startsWith(`| \`${k}\``))!
-    const blank = MD.replace(row('always:big_download'), row('always:big_download').replace(/ auto \|$/, '  |'))
-    expect([...autoOf(blank)].filter(([, v]) => !v).map(([k]) => k)).toEqual(['always:big_download'])
+    const blank = MD.replace(row('always:move_files'), row('always:move_files').replace(/ auto-if \|$/, '  |'))
+    expect([...autoOf(blank)].filter(([, v]) => !v).map(([k]) => k)).toEqual(['always:move_files'])
     const wrong = MD.replace(row('always:post_to_room'), row('always:post_to_room').replace(/ ask \|$/, ' auto-if |'))
     expect(autoProblems(wrong, entries).join('\n')).toContain('always:post_to_room: the auto column says auto-if, AUTO_KINDS says ask')
     const floor = MD.replace(row('always:video'), row('always:video').replace(/ ask \|$/, ' auto |'))

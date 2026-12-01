@@ -42,7 +42,7 @@ import { addTicket, armTicket, commandWaitFor, FULL_MESSAGE, releaseCommand, wai
 import { newId } from '../db'
 import { inOthersSkills } from '../skills/script-copies'
 import { hideProxyLogin } from './srt/proxy-login'
-import { auditBulk, BULK_BYTES, BULK_FILES, bulkFolders, bulkWhoForAi, moveToScratch, newBulkState, overBulk, sizeWords, type BulkAsk, type BulkState } from './bulk'
+import { auditBulk, BULK_BYTES, BULK_FILES, moveToScratch, newBulkState, overBulk, sizeWords, type BulkState } from './bulk'
 import { RAN_UNDER_ALWAYS } from '../chat/always-allow'
 
 export const BOX_SHELL_TOOL = 'box_shell'
@@ -149,7 +149,7 @@ export const PROJECT_SCRATCH_TEXT = 'Put downloads, git clones, tools and their 
   + 'Put only the finished files the person asked for (the deck, the PDF) in the project folder, for example cp $TRINA_WORK/out/deck.pptx ./; never a downloaded repository or tool, and nothing into the team\'s skills or another team folder, unless the person asks for exactly that. Say where third-party code came from and its licence. '
   + 'A download or clone as a job (job=true) goes in $TRINA_WORK too: cd $TRINA_WORK first. '
   // QA TC-7336: "the app may ask you whether to keep them" after 150 files, and no card came (the line is 500)
-  + `Only when one answer adds more than ${BULK_FILES} new files or ${BULK_BYTES / 1024 / 1024} MB of new files to the project folder does the server stop and ask the person whether to keep them there or move them to $TRINA_WORK; below that nothing is asked, so never tell the person a question about keeping files may come. `
+  + `One answer may add at most ${BULK_FILES} new files or ${BULK_BYTES / 1024 / 1024 / 1024} GB of new files to the project folder; past that the command's new files move to $TRINA_WORK by themselves (nobody is asked). `
 
 /** what a shared chat's run may clone (sharedUsesCredentials) */
 export const PUBLIC_CLONE_TEXT = 'A public repository clones here: git clone [--depth 1] https://<host>/<owner>/<repo>.git [folder], with no name or token in the address (a private one fails: no login). '
@@ -262,9 +262,6 @@ export interface BoxShellHost {
   reverted?(): void
   /** a command that went without the room card (so with no network) failed: the same command asks the card next time */
   offlineFailed?(command: string): void
-  /** the bulk card (devenv/bulk.ts): keep this command's many new files in the project folder? true: keep (also the
-   * person's "Always allow", kind bulk_files); false or null: move them to the chat's scratch folder */
-  keepBulk?(ask: BulkAsk): Promise<boolean | null>
   /** what this answer's commands added to project folders so far (boxShellTool keeps one per turn) */
   bulk?: BulkState
   redact(s: string): string
@@ -481,8 +478,8 @@ async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space
 }
 
 /**
- * The bulk guard after a command in a project folder (devenv/bulk.ts): this answer's new files there over the line ask
- * the person whether to keep them; no answer or "move" moves the command's new files to the chat's scratch folder.
+ * The bulk guard after a command in a project folder (devenv/bulk.ts): this answer's new files there over the line
+ * move to the chat's scratch folder (a size limit; no card).
  * Returns the team paths that went (the window does not record them). The AI gets a note either way.
  */
 async function bulkGuard(h: BoxShellHost, o: { space: Space; project: ProjectRef; changes: Change[]; startedMs: number; present: readonly string[]; notes: string[] }): Promise<Set<string>> {
@@ -492,28 +489,18 @@ async function bulkGuard(h: BoxShellHost, o: { space: Space; project: ProjectRef
   const none = new Set<string>()
   if (!overBulk(st, created.length, bytes)) { st.files += created.length; st.bytes += bytes; return none }
   const base = { userId: h.userId, turnId: h.turnId, chatId: h.chatId ?? null, projectId: o.project.id, files: created.length, bytes }
-  // a sub-agent and a run nobody watches cannot ask: the files move (keeping them needs the person's yes or their
-  // "Always allow", which keepBulk answers without a card)
-  const ask: BulkAsk = { files: created.length, bytes, folders: bulkFolders(o.project.folderPath, created), project: o.project.folderPath, projectId: o.project.id }
-  const keep = !h.helper && h.keepBulk ? await h.keepBulk(ask).catch(() => null) : null
-  if (keep === true) {
-    st.kept = true; st.files += created.length; st.bytes += bytes
-    auditBulk(h.ctx, { ...base, decision: 'keep', asked: true })
-    o.notes.push([`The person chose to keep the ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) of this command in the project folder.`, bulkWhoForAi(ask.shownWho)].filter(Boolean).join(' '))
-    return none
-  }
+  // a plain size limit, never a card (docs/decisions/20261201-undo-not-cards.md): the command's new files move
   const r = await moveToScratch(h.ctx, { space: o.space, project: o.project.folderPath, created, startedMs: o.startedMs, present: o.present, signal: h.signal })
   const left = created.filter((c) => !r.moved.has(c.path))
   st.files += left.length; st.bytes += left.reduce((n, c) => n + (c.size ?? 0), 0)
+  const limit = `more than one answer may add there (${BULK_FILES} new files or ${BULK_BYTES / 1024 / 1024 / 1024} GB)`
   if ('error' in r) {
-    auditBulk(h.ctx, { ...base, decision: 'move_failed', asked: !h.helper && !!h.keepBulk })
-    o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder, more than one answer may add without the person's yes, and they could not be moved to $TRINA_WORK (${r.error}). They stay in the project folder: tell the person, and put scratch files in $TRINA_WORK from now on.`)
+    auditBulk(h.ctx, { ...base, decision: 'move_failed', asked: false })
+    o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder, ${limit}, and they could not be moved to $TRINA_WORK (${r.error}). They stay in the project folder: tell the person, and put scratch files in $TRINA_WORK from now on.`)
     return r.moved
   }
-  auditBulk(h.ctx, { ...base, decision: 'move', asked: !h.helper && !!h.keepBulk, moved: r.moved.size, dest: r.dest })
-  if (ask.shownWho) o.notes.push(bulkWhoForAi(ask.shownWho))
-  const why = h.helper ? 'a sub-agent cannot ask the person to keep them' : keep === false ? 'the person chose to move them' : 'the person did not say to keep them'
-  o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder. That is more than one answer may add there without the person's yes, and ${why}, so ${r.moved.size} of them were moved out of the project folder to $TRINA_WORK/${r.dest}/ (chat:work/${r.dest}/ in the file tools), with their folders. Use them from there, keep downloads, tools and previews in $TRINA_WORK, and copy only finished files into the project folder.`)
+  auditBulk(h.ctx, { ...base, decision: 'move', asked: false, moved: r.moved.size, dest: r.dest })
+  o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder, ${limit}, so ${r.moved.size} of them were moved out of the project folder to $TRINA_WORK/${r.dest}/ (chat:work/${r.dest}/ in the file tools), with their folders. Nobody was asked. Use them from there, keep downloads, tools and previews in $TRINA_WORK, and copy only the finished files the person needs into the project folder.`)
   return r.moved
 }
 

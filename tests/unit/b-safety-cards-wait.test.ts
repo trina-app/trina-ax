@@ -50,6 +50,9 @@ const trashed = (rel: string) => h.ctx.db.query('SELECT turn_id FROM trash_items
 /** Ask in a new chat: the card opens, the answer ends with it open (the call did nothing), the turn holds nothing */
 async function askAndWait(content: string) {
   const chatId = await newChat()
+  // a delete to the trash asks on its card only where other people's words are in the chat (docs/decisions/
+  // 20261201-undo-not-cards.md): these cases need that card, so the chat is marked as having read rooms
+  h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chatId)
   const r = await h.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
   const card = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
   const done = await doneOf(r.assistantMessage.id)

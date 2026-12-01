@@ -48,7 +48,7 @@ export function AutoModeSettings() {
         <ul className="divide-y divide-line md:rounded-xl md:border md:border-line" data-testid="auto-mode-recent">
           {state.recent.map((r, i) => (
             <li key={`${r.at}-${i}`} className="py-2.5 md:px-4" data-testid="auto-mode-recent-row">
-              <p className="text-sm [overflow-wrap:anywhere]">{t(`allowances.card.${r.kind}` as 'allowances.card.remember')}</p>
+              <p className="text-sm [overflow-wrap:anywhere]">{t(`allowances.card.${r.kind}` as 'allowances.card.delete_files')}</p>
               <p className="mt-0.5 text-xs text-muted">
                 {r.chatId && r.chatTitle !== null ? <Link className="underline" to={`/c/${r.chatId}`}>{r.chatTitle}</Link> : t('allowances.auto.someChat')} · {formatMonthDay(r.at, locale)}
               </p>

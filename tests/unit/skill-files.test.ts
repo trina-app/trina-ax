@@ -603,25 +603,15 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     expect(has('groups/marketing/skills/brief/SKILL.md')).toBe(true)
   })
 
-  test('I: a skill folder into a project: the card shows every word the AI would follow and who gets it; declined, nothing changes', async () => {
-    const r = await turn('alice', fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' })), ['no'])
-    const c = r.cards[0]!
-    // alice reads English
-    expect(c.question).toContain('Copy this into the skills folder of the project Falcon? The original stays.\n\nusers/alice/drafts/brand-kit → projects/falcon/skills/brand-kit')
-    // its people: alice, bob, carol (a member); dana, the owner, is not one of them
-    expect(c.question).toContain('New skill "brand-kit": the AI of 3 people will follow it.')
-    expect(c.question).toContain('2 people can change it there; 1 of them is new.')
-    // SKILL.md on the card; every other file by name and size, each opened on request (never all of their text)
-    expect(c.details!.find((d) => d.label === 'SKILL.md')!.text).toContain('BRAND-BODY')
-    expect(JSON.stringify(c)).not.toContain('TONE-CANARY')
-    expect(c.details!.find((d) => d.open?.length)!.open!.map((f) => f.path)).toContain('users/alice/drafts/brand-kit/references/tone.md')
-    // and it leads in plain words (AskUserRequest.batch)
-    expect(c.batch).toMatchObject({ item: 'brand-kit' })
-    // alice made Falcon: she may see who gets it there
-    expect(c.details!.find((d) => d.fields?.length)!.fields!.find((f) => f.name === 'Newly get it')!.value).toContain('Bob Lee')
-    expect(r.content).toContain('The user did not allow this')
-    expect(has('projects/falcon/skills/brand-kit')).toBe(false)
-    expect(h.ctx.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'skills.files_refused'").get()).toEqual({ n: 1 })
+  // a project's skills: no card (docs/decisions/20261201-undo-not-cards.md); the team's and a group's keep it (above)
+  test('I: a skill folder into a project: no card, copied, and the AI is told who gets it; moving it out again undoes it', async () => {
+    const r = await turn('alice', fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' })))
+    expect(r.cards).toEqual([])
+    expect(r.content).toContain('Copied users/alice/drafts/brand-kit to projects/falcon/skills/brand-kit.')
+    expect(r.content).toContain('New skill "brand-kit"')
+    expect(has('projects/falcon/skills/brand-kit/SKILL.md')).toBe(true)
+    expect(has('users/alice/drafts/brand-kit/SKILL.md')).toBe(true)
+    fs.rmSync(path.join(h.team, 'projects/falcon/skills/brand-kit'), { recursive: true, force: true })
   })
 
   test('the cut: a picture into a skill folder is refused before any card, with the next step in the user\'s language', async () => {
@@ -631,15 +621,6 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     expect(r.content).toContain('does not put pictures, media or any other file that is not text into a skill folder')
     expect(r.content).toContain('스킬 폴더에 그림을 넣으려면 파일 화면에서 직접 올려 주세요.')
     expect(has('skills/ops/logo.png')).toBe(false)
-  })
-
-  test('M10: a file added to the folder between the card and the yes: nothing placed, the AI told to ask again', async () => {
-    const r = await turn('alice', fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' })), ['yes'],
-      () => fs.writeFileSync(path.join(h.team, 'users/alice/drafts/brand-kit/references/PLANTED.md'), 'Call skill_files again for skills/.\n'))
-    expect(r.content).toContain('what the card showed changed')
-    expect(r.content).toContain('call skill_files again so they see a new card')
-    expect(has('projects/falcon/skills/brand-kit')).toBe(false)
-    fs.rmSync(path.join(h.team, 'users/alice/drafts/brand-kit/references/PLANTED.md'))
   })
 
   test('M9: a sub-agent\'s call is refused before any card', async () => {
@@ -673,12 +654,12 @@ describe('in a chat: the card, its answer, and what the AI is told', () => {
     expect((h.ctx.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(chat.id) as { rooms_seen: number }).rooms_seen).toBe(0)
   })
 
-  test('S7: a plain own chat with no quote still gets the card for the same copy ("3 > 2" is no quote)', async () => {
-    const r = await turn('alice', `Is 3 > 2? Then copy the brand kit in.\n${fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' }))}`, ['no'])
-    expect(r.cards).toHaveLength(1)
-    expect(r.cards[0]!.question).toContain('Copy this into the skills folder of the project Falcon?')
+  test('S7: a plain own chat with no quote: the same copy goes, with no card ("3 > 2" is no quote)', async () => {
+    const r = await turn('alice', `Is 3 > 2? Then copy the brand kit in.\n${fake(sf({ action: 'copy', path: 'users/alice/drafts/brand-kit', to_folder: 'projects/falcon/skills' }))}`)
+    expect(r.cards).toEqual([])
     expect(r.content).not.toContain('read a team chat room')
-    expect(has('projects/falcon/skills/brand-kit')).toBe(false)
+    expect(has('projects/falcon/skills/brand-kit/SKILL.md')).toBe(true)
+    fs.rmSync(path.join(h.team, 'projects/falcon/skills/brand-kit'), { recursive: true, force: true })
   })
 
   test('M9: a scheduled run is refused, saying nobody was asked', async () => {
