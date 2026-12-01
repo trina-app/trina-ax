@@ -14,6 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { chromium, type BrowserContext, type Page, type Worker } from '@playwright/test'
 import { API } from '@mycel/shared/api'
+import { MESSAGES } from '../../chrome-extension/src/messages'
 import { startHarness, type Harness } from '../lib/b-harness'
 
 setDefaultTimeout(180_000)
@@ -66,15 +67,20 @@ async function popupOn(front: Page): Promise<Page> {
   await front.bringToFront()
   // Chrome's own idea of the active tab follows a moment later
   const want = front.url()
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; ; i++) {
+    if (i === 100) throw new Error('the page did not come to the front')
     const active = await sw.evaluate(async () => (await (globalThis as unknown as { chrome: { tabs: { query(q: unknown): Promise<{ url?: string }[]> } } }).chrome.tabs.query({ active: true, currentWindow: true }))[0]?.url)
     if (active === want) break
     await Bun.sleep(100)
   }
   await p.reload({ waitUntil: 'commit' })
-  // the popup reads the page in front once, as it starts; then it comes forward to be read and clicked (a background
-  // tab does not paint in headless Chromium)
-  await Bun.sleep(1500)
+  // the popup reads the page in front once, as it starts: it stays behind until it rendered its first screen (and the
+  // check of a team, at most 1.5 s before that), then comes forward to be read and clicked (a background tab does not
+  // paint in headless Chromium)
+  for (let i = 0; i < 100; i++) {
+    if (await p.evaluate(() => !!document.querySelector('button.primary, #team-address')).catch(() => false)) break
+    await Bun.sleep(100)
+  }
   await p.bringToFront()
   await p.waitForSelector('h1')
   // the check of the page in front (at most 3 s) has finished when a Connect button or the address field shows
@@ -89,9 +95,10 @@ test('a website in front: no "Connect to <site>", the team address field; its ty
   await web.goto(siteUrl())
   const pop = await popupOn(web)
   expect(await pop.locator('button.primary').count()).toBe(0)
-  expect(await pop.locator('label[for="team-address"]').innerText()).toBe('팀 주소')
+  // (the popup speaks the language of the page in front, else the browser's: Korean or English here)
+  expect([MESSAGES.ko.teamAddress, MESSAGES.en.teamAddress]).toContain(await pop.locator('label[for="team-address"]').innerText())
   expect(await pop.locator('#team-address').getAttribute('placeholder')).toBe('yourteam.trina.app')
-  expect(await pop.locator('body').innerText()).toContain('데스크톱 앱')
+  expect(await pop.locator('body').innerText()).toMatch(/데스크톱 앱|desktop app/)
   if (SHOTS) {
     await pop.setViewportSize({ width: 320, height: 640 })
     await pop.screenshot({ path: path.join(SHOTS, 'no-team.png') })
@@ -103,11 +110,11 @@ test('a website in front: no "Connect to <site>", the team address field; its ty
   await pop.locator('#team-address').fill('not an address')
   await pop.locator('form button[type="submit"]').click()
   await pop.waitForSelector('p.error')
-  expect(await pop.locator('p.error').innerText()).toContain('주소가 올바르지 않아요')
+  expect([MESSAGES.ko.badAddress, MESSAGES.en.badAddress]).toContain(await pop.locator('p.error').innerText())
   // the website's own address typed in: Chrome allows it (already allowed here), the check says it is not a team
   await pop.locator('#team-address').fill(siteUrl())
   await pop.locator('form button[type="submit"]').click()
-  await pop.waitForFunction(() => document.body.innerText.includes('팀 주소가 아니에요'), null, { timeout: 15_000 })
+  await pop.waitForFunction((t) => t.some((x) => document.body.innerText.includes(x)), [MESSAGES.ko.pairNotTeam, MESSAGES.en.pairNotTeam], { timeout: 15_000 })
   await Bun.sleep(500)
   expect(connectTabs()).toEqual([])
   if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, 'not-team.png') })
