@@ -4251,6 +4251,7 @@ export const ja: Record<MessageKey, string> = {
   'audit.act.ai.always_allow': "確認カードの種類ごとの「常に許可」をオン/オフ",
   "audit.act.ai.auto_allow": "自動モードが確認カードを承認",
   "audit.act.ai.auto_mode": "自動モードをオン/オフ",
+  "audit.act.ai.terminal": "AI がデスクトップのターミナルを使った",
   "audit.act.admin.auto_mode": "チームの自動モード設定を変更",
   'audit.act.integration.delete': "MCPの接続を削除",
   "localApps.title": "パソコンのアプリ",
