@@ -1035,7 +1035,9 @@ export const chatsRoutes: RouteModule = {
         const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, a.row, {}, locale)
         const hidden = labelsHidden(ctx.db, a.shared, q.messageId)
         // a browser site's call runs again in the window whose browser it was for
-        rt.createTurn({ chat: a.row, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: ready.window ?? windowOf(c, rt.hub, auth), clientKind: auth.session.client, engine, model, effort, substitutedFrom,
+        rt.createTurn({ chat: a.row, userId: auth.user.id, locale: rt.userLocale(auth.user.id), // the waiting questions' window only when this sign-in owns it (another sign-in's window is never steered from
+        // here: docs/decisions/20261201-window-session-binding.md), else the request's own window
+        windowId: ready.window && rt.hub.ownsWindow(auth.user.id, ready.window, auth.session.id) ? ready.window : windowOf(c, rt.hub, auth), clientKind: auth.session.client, engine, model, effort, substitutedFrom,
           // from the chat's newest answer: a waiting call's card stays open while the chat goes on (the person wrote
           // instead of pressing), and a late press continues the conversation there, never as a branch from the asking
           // answer (docs/decisions/20261122-late-card-answer-resumes.md); with nothing after it, that is the asking answer

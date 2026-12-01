@@ -74,7 +74,7 @@ describe('hole 1: a message names only a window of its own sign-in', () => {
       body: JSON.stringify({ content: 'open my desktop', clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] }),
     })
     expect(r.status).toBe(403)
-    expect(((await r.json()) as { message: string }).message).toBe(WINDOW_OF_ANOTHER_SIGN_IN)
+    expect(((await r.json()) as { error: { message: string } }).error.message).toBe(WINDOW_OF_ANOTHER_SIGN_IN)
     // and its cards neither
     expect((await h.req('alice', `/api/chats/${chat.id}/requests`, { client: 'mobile', window: DESK })).status).toBe(403)
   })
