@@ -3,7 +3,8 @@
 // person's own chat and of a shared chat (or one someone else wrote in) has it: never a team chat room, a scheduled or
 // template run, a confidential chat, a draft or a sub-agent (subagents.ts PARENT_ONLY_TOOLS; a call from one is refused
 // here too). Those are refused before any card, with the reason and where to do it instead: a card nobody can answer
-// is never raised. A chat that has read rooms (chat/read-rooms.ts: a room read, a ✦ side chat, a quoted message) puts
+// is never raised. No card for the person's own folder or a project's skills (docs/decisions/20261201-undo-not-cards.md).
+// A chat that has read rooms (chat/read-rooms.ts: a room read, a ✦ side chat, a quoted message) puts
 // nothing into a skill folder (other people's words could have asked for it), and neither does a chat other people wrote
 // in (their messages are such words: docs/decisions/20261126-shared-chat-everything.md). The card is the server's (origin
 // 'server'), raised for every call unless the person chose "Always allow" for it (withAlways), which also lifts the
@@ -35,7 +36,7 @@ import type { TurnExec } from './turn'
 
 export const SKILL_FILES_TOOL = 'skill_files'
 
-export const SKILL_FILES_DESCRIPTION = 'Move, copy or rename one file or folder that touches a skill folder (skills/, a group\'s or a project\'s skills: what people\'s AI follows), when the user asks: rename a group\'s or a project\'s folder that holds skills (e.g. projects/quotes to "quotes-2026"; only when nobody gains or loses anything) or a skill\'s own folder (its SKILL.md name line changes with it); take files, skills or rules out of a skill folder (move, a file copied out, or the skills folder renamed; the card says who stops getting them); or put a whole SKILL.md folder of text files into one (the card shows its SKILL.md, lists every file, each opened on request, and says who gets it; no size limit for the card). Never a picture, media or any other file that is not text into a skill folder: the user uploads those on the Files screen. One item per call; for several (three skills into the team\'s skills), make all the calls together in the same reply, so the user answers them on one card. Nothing changes until the user says yes on the server\'s card; you do not need to ask first. A whole skill to another level goes with move_skill, a text file or rule in a skill folder with write / edit. Everything else is refused with the reason: tell the user that in their words, with the next step it gives.'
+export const SKILL_FILES_DESCRIPTION = 'Move, copy or rename one file or folder that touches a skill folder (skills/, a group\'s or a project\'s skills: what people\'s AI follows), when the user asks: rename a group\'s or a project\'s folder that holds skills (e.g. projects/quotes to "quotes-2026"; only when nobody gains or loses anything) or a skill\'s own folder (its SKILL.md name line changes with it); take files, skills or rules out of a skill folder (move, a file copied out, or the skills folder renamed; the card says who stops getting them); or put a whole SKILL.md folder of text files into one (the card shows its SKILL.md, lists every file, each opened on request, and says who gets it; no size limit for the card). Never a picture, media or any other file that is not text into a skill folder: the user uploads those on the Files screen. One item per call; for several (three skills into the team\'s skills), make all the calls together in the same reply, so the user answers them on one card. For a team\'s or a group\'s skills nothing changes until the user says yes on the server\'s card; the user\'s own and a project\'s go at once. You do not need to ask first. A whole skill to another level goes with move_skill, a text file or rule in a skill folder with write / edit. Everything else is refused with the reason: tell the user that in their words, with the next step it gives.'
 
 const schema = (s: z.ZodType) => { const j = z.toJSONSchema(s, { target: 'draft-7' }) as Record<string, unknown>; delete j.$schema; return j }
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }] as McpContent[], ...(isError ? { isError: true } : {}) })
@@ -137,7 +138,11 @@ export function skillFilesTool(exec: TurnExec) {
       // auto mode (plan section 4, `skill.files` auto-if): only inside the person's own folder, where nobody gains, loses
       // or may newly change a skill (a team, group or project level always asks: floor 8)
       const floorFree = inOwnFolder(plan.from, user.id) && inOwnFolder(plan.to, user.id) && !plan.lostIds.length && !plan.gainedIds.length && !plan.editorsGainedIds.length
-      const answer = await withAlways(exec.alwaysPlace?.(), 'skill_files', [{ label: yes, value: 'yes' }, { label: st('fileNo', L), value: 'no' }], 'yes', (options, more) => exec.waitForPerson({
+      // no card for the person's own skills or a project's (docs/decisions/20261201-undo-not-cards.md: a move or rename
+      // there is undone by moving it back, like a file of the project); a team's or a group's skills keep the card, as
+      // they change the AI of people outside the chat
+      const noCard = floorFree || plan.level?.level === 'project' || plan.level?.level === 'personal'
+      const answer = noCard ? 'yes' : await withAlways(exec.alwaysPlace?.(), 'skill_files', [{ label: yes, value: 'yes' }, { label: st('fileNo', L), value: 'no' }], 'yes', (options, more) => exec.waitForPerson({
         kind: 'ask_user', origin: 'server', requestId: uuidv7(), question: card, multiple: false, allowText: false,
         options, details, ...more, ...(lean ? { batch: lean } : {}),
         expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),

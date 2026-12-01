@@ -171,8 +171,9 @@ Press **Share** (**Save** when it was shared already). Leaving with changes you 
   notice that the others in it can see what the AI gets, with **Continue**. Sending a mail or a file still asks you on
   its card, and a team file that some people in the chat can't open asks you first. Nobody else's message can use your
   tools. Your memories from other chats stay out.
-- **Everything else works here too.** The AI can name the chat, move or rename skills, put team files in the trash,
-  change a project's members or who can open a folder (each on its usual card, which only you see), read your team chat
+- **Everything else works here too.** The AI can name the chat, move or rename skills, put team files in the trash
+  (right away, with **Undo** on its step; on a card once someone else wrote in the chat), change a project's members
+  or who can open a folder (each on its usual card, which only you see), read your team chat
   rooms, files teammates shared with you, what you have open, your folders, your Google Drive and Slack, and connect a
   new service on its card. When it would bring in something some people in the chat can't open (a room some of them
   aren't in, a file shared with you alone), it asks you first. A file you attached before the chat was shared can go in
@@ -347,7 +348,7 @@ Start a chat from the project's page, or move a chat in with **Move to project**
   **In trash**: its page says who moved it there and when, and that an admin or its creator can restore it. Nobody
   opens its files, chats or instructions until then. An admin or its creator restores it on its page or in
   **Files › Trash**, where it is one row with the project's name. **Delete for good** is for admins only.
-- Instructions you did not write all by yourself count as outside content. The AI asks before it remembers anything after reading them.
+- Instructions you did not write all by yourself count as outside content. After reading them, the AI never keeps their words or addresses as a memory; what it does keep shows on its step with **Undo**.
 - **Chats in a team project are shared with its members.** A small chip after **+** in the project's message box says
   who will see the chat you're starting (for example **👥 3 people**). Press it to keep that chat to yourself (**🔒 Only
   me**); the next new chat starts shared again. A chat only you see shows a lock. Every question shows the picture and

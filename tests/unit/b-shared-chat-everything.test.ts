@@ -193,14 +193,16 @@ describe('room names and files before the card (security review of #662)', () =>
 })
 
 describe('trash (item 8)', () => {
-  test('another person\'s team file goes to the trash behind the delete card (no: it stays)', async () => {
+  test('a team file goes to the trash with no card in a shared chat nobody else wrote in; Undo brings it back (docs/decisions/20261201-undo-not-cards.md)', async () => {
     const rel = `groups/marketing/trash-${uuidv7().slice(-6)}.md`
     fs.writeFileSync(path.join(h.team, rel), 'erin wrote this\n')
     const chat = await newShared()
     const r = await askCards('alice', chat.id, fake({ tool: 'delete_files', args: { paths: [rel] }, sayResult: true }), () => 'skip')
-    expect(r.cards.length).toBeGreaterThanOrEqual(1)
-    expect(r.cards[0]!.question).toContain('trash')
-    expect(fs.existsSync(path.join(h.team, rel))).toBe(true)
+    expect(r.cards).toHaveLength(0)
+    expect(fs.existsSync(path.join(h.team, rel))).toBe(false)
+    const row = h.ctx.db.query('SELECT id FROM trash_items WHERE original_path = ? AND restored_at IS NULL').get(rel) as { id: string }
+    await h.api('alice').call(API.restoreTrash, { params: { id: row.id } })
+    expect(fs.readFileSync(path.join(h.team, rel), 'utf8')).toBe('erin wrote this\n')
   })
 })
 

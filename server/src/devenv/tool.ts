@@ -31,7 +31,7 @@ import { DEV_ENV_MAX_USER_SITES, siteFromInput, userSiteProblem } from '@mycel/s
 import { FILE_VIEW_PATH } from '@mycel/shared/api'
 import fs from 'node:fs'
 import path from 'node:path'
-import { changesByOthers, markSeen, OwnNotUndoable, withChangeWindow, withOwnFolderWindow, type BlockedOffice, type ForeignChange } from './track'
+import { changesByOthers, markSeen, withChangeWindow, withOwnFolderWindow, type BlockedOffice, type ForeignChange } from './track'
 import type { Change } from './snapshot'
 import type { Step } from '@mycel/shared/api'
 import type { RunExit } from './srt/types'
@@ -42,7 +42,7 @@ import { addTicket, armTicket, commandWaitFor, FULL_MESSAGE, releaseCommand, wai
 import { newId } from '../db'
 import { inOthersSkills } from '../skills/script-copies'
 import { hideProxyLogin } from './srt/proxy-login'
-import { auditBulk, BULK_BYTES, BULK_FILES, bulkFolders, bulkWhoForAi, moveToScratch, newBulkState, overBulk, sizeWords, type BulkAsk, type BulkState } from './bulk'
+import { auditBulk, BULK_BYTES, BULK_FILES, moveToScratch, newBulkState, overBulk, sizeWords, type BulkState } from './bulk'
 import { RAN_UNDER_ALWAYS } from '../chat/always-allow'
 
 export const BOX_SHELL_TOOL = 'box_shell'
@@ -149,7 +149,7 @@ export const PROJECT_SCRATCH_TEXT = 'Put downloads, git clones, tools and their 
   + 'Put only the finished files the person asked for (the deck, the PDF) in the project folder, for example cp $TRINA_WORK/out/deck.pptx ./; never a downloaded repository or tool, and nothing into the team\'s skills or another team folder, unless the person asks for exactly that. Say where third-party code came from and its licence. '
   + 'A download or clone as a job (job=true) goes in $TRINA_WORK too: cd $TRINA_WORK first. '
   // QA TC-7336: "the app may ask you whether to keep them" after 150 files, and no card came (the line is 500)
-  + `Only when one answer adds more than ${BULK_FILES} new files or ${BULK_BYTES / 1024 / 1024} MB of new files to the project folder does the server stop and ask the person whether to keep them there or move them to $TRINA_WORK; below that nothing is asked, so never tell the person a question about keeping files may come. `
+  + `One answer may add at most ${BULK_FILES} new files or ${BULK_BYTES / 1024 / 1024 / 1024} GB of new files to the project folder; past that the command's new files move to $TRINA_WORK by themselves (nobody is asked). `
 
 /** what a shared chat's run may clone (sharedUsesCredentials) */
 export const PUBLIC_CLONE_TEXT = 'A public repository clones here: git clone [--depth 1] https://<host>/<owner>/<repo>.git [folder], with no name or token in the address (a private one fails: no login). '
@@ -255,16 +255,6 @@ export interface BoxShellHost {
   helper?: boolean
   /** the sub-agent's key (its Agent call id, '?' when not known) on a helper's call: in the audit line */
   agent?: string
-  /** this command went without the room card because its changes in the person's own folder can be undone
-   * (chat/turn.ts ownBoxRun): its window checks that again before it runs, and undoes guarded changes after it */
-  mustUndo?(command: string): boolean
-  /** a command that went without the room card changed what the AI follows (put back, or not), or could not run: the card from now on */
-  reverted?(): void
-  /** a command that went without the room card (so with no network) failed: the same command asks the card next time */
-  offlineFailed?(command: string): void
-  /** the bulk card (devenv/bulk.ts): keep this command's many new files in the project folder? true: keep (also the
-   * person's "Always allow", kind bulk_files); false or null: move them to the chat's scratch folder */
-  keepBulk?(ask: BulkAsk): Promise<boolean | null>
   /** what this answer's commands added to project folders so far (boxShellTool keeps one per turn) */
   bulk?: BulkState
   redact(s: string): string
@@ -274,16 +264,8 @@ export interface BoxShellHost {
  * in the chat may open, and never what is hidden or why. */
 export const lockedTopsNote = (folders: readonly string[]) => `Note: in this shared chat a command cannot add, rename or delete anything directly in ${folders.slice(0, 5).map((f) => `$TRINA_TEAM/${f}`).join(', ')}${folders.length > 5 ? ` and ${folders.length - 5} more` : ''} (a new file or folder there fails with "Permission denied"), and the files there are read-only; folders whose names start with a dot and skill folders there are read-only too, and a .git folder there is not available (git does not work at that level). Write in one of its other sub-folders or in $TMPDIR, and save a result with the file tools (write, edit, copy_files).`
 
-/** `lost`: changes whose earlier content was not kept (cannot be undone); `reverted`: changes undone at once (track.ts
- * ownGuarded, a command let through without the room card) */
-type Window = { changes: Change[]; background: Change[]; conflicts: string[]; lost?: Change[]; reverted?: Change[]; unreverted?: Change[]; blocked?: BlockedOffice[] }
-
-/** a command let through without the room card (its changes could be undone) whose own folder could not be kept when
- * it was about to start (a file grew past the limit meanwhile): nothing ran */
-export const NOT_UNDOABLE = 'Not run: this chat holds messages from the team\'s chat rooms (other people\'s words), and a command here goes without asking only while every file it could change in the person\'s own folder can be put back, which is not so now (a file there is too large to keep a copy of). Nothing was changed. Call box_shell again with the same command: the person is asked first.'
-
-/** a command let through without the room card runs with no network; when it fails, the AI may try again with the card */
-export const OFFLINE_RUN = 'Note: this chat holds messages from the team\'s chat rooms (other people\'s words), so this command ran without asking the person and with NO network (no site, not even npm, PyPI or GitHub). If it failed because it needs the network, call box_shell again with the same command: the person is asked first, and it runs with the network when they allow it.'
+/** `lost`: changes whose earlier content was not kept (cannot be undone) */
+type Window = { changes: Change[]; background: Change[]; conflicts: string[]; lost?: Change[]; blocked?: BlockedOffice[] }
 
 /** May the person of this call open the team file `rel` now (their own read access; false when it cannot be told)? */
 function personCanOpen(h: Pick<BoxShellHost, 'ctx' | 'userId'>, rel: string): boolean {
@@ -313,15 +295,13 @@ ${clip(h.redact(hideProxyLogin(e.stderr)))}`)
   if (w.background.length) parts.push(`Files changed in the background since the last command (${w.background.length}):\n${changeLines(w.background)}`)
   if (w.blocked?.length) parts.push(`Not kept, because the team's Office safety check refused them (links may only go to web pages or mail addresses; no embedded or linked objects, no fields that run something, no macros):\n${w.blocked.map((b) => `- ${b.path}: ${b.why} ${b.restored ? '(the version before is back)' : '(moved to the trash)'}`).join('\n')}`)
   if (w.conflicts.length) parts.push(`Someone saved some of these files while the command ran; their version is kept as: ${w.conflicts.join(', ')}`)
-  // what cannot be undone, and what was undone at once, said plainly (the person's earlier content is gone / kept)
+  // what cannot be undone, said plainly (the person's earlier content is gone / kept)
   // what can be put back (QA: the AI told the person a deleted file was gone for good)
   const gone = new Set((w.lost ?? []).map((c) => c.path))
   const kept = w.changes.filter((c) => c.action !== 'create' && !gone.has(c.path))
   if (kept.length) parts.push(`Undo: ${[kept.some((c) => c.action === 'update') ? 'the earlier content of each changed file is kept as a file version (File history)' : '', kept.some((c) => c.action === 'delete') ? 'each deleted file is in the trash' : ''].filter(Boolean).join(', and ')}; the person can restore them there.`)
   const lost = (w.lost ?? []).filter((c) => personCanOpen(h, c.path) || c.action === 'delete')
   if (lost.length) parts.push(`No earlier version was kept of these files (too large to keep a copy of): this change cannot be undone. Tell the person.\n${changeLines(lost, 10)}`)
-  if (w.reverted?.length) parts.push(`Undone right away: this chat holds other people's words from the team's chat rooms, so a command that went without asking may not change what the person's AI follows (skills, CLAUDE.md, AGENTS.md) or hidden files in the person's own folder. These changes were put back (the command's file is in the trash):\n${changeLines(w.reverted, 10)}\nIf the person wants them, call box_shell again with the same command after telling them: they are asked first.`)
-  if (w.unreverted?.length) parts.push(`This command changed what the person's AI follows or hidden files in their own folder, and these changes could not be put back (an earlier version is kept where there was one): tell the person to check them.\n${changeLines(w.unreverted, 10)}`)
   const failed = e.code !== 0 || (e.signal !== '' && !background)
   return { ...text(h.redact(parts.join('\n')), failed), summary: `${what} -> ${e.signal || 'exit ' + e.code} ${e.ms} ms, ${w.changes.length} files` }
 }
@@ -377,18 +357,15 @@ async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space
   // the person's own folder (users/<id>, written straight to the disk by a run of a chat that is not shared): a
   // foreground command's changes there keep the earlier content as versions and in the trash (track.ts
   // withOwnFolderWindow, docs/decisions/20261122-ask-less-side-chat-runs.md). Always outside the project window (one
-  // order: no wait on each other); a personal project's folder inside it is that window's. A command that went without
-  // the room card (`mustUndo`) runs with no network at all: what it does is not on a card, so it cannot send the
-  // person's files anywhere (a command's words never show all it reaches: git -C . push, a script written first)
+  // order: no wait on each other); a personal project's folder inside it is that window's
   const own = !space.shared && !jobName && !background
-  const mustUndo = own && !h.helper && !!h.mustUndo?.(input.command)
   const run = async (): Promise<Out> => { try { return await go() } finally { slot?.release() } }
   type Out = { kind: 'exit'; r: Awaited<ReturnType<typeof runCommand>> } | { kind: 'job'; r: Awaited<ReturnType<typeof submitJob>> } | { kind: 'server'; r: Awaited<ReturnType<typeof startServer>> }
   const go = async (): Promise<Out> => {
     const base = { space, turnId: h.turnId, command: input.command, shown, cwd, once: [...o.once] }
     if (jobName) return { kind: 'job', r: await submitJob(ctx, { ...base, name: jobName }) }
     if (background) return { kind: 'server', r: await startServer(ctx, { ...base, name: input.log_name ?? 'background', ...(input.port ? { port: input.port } : {}) }) }
-    return { kind: 'exit', r: await runCommand(ctx, { space, cwd, command: input.command, shown, timeoutMs, signal: h.signal, once: [...o.once], redact: h.redact, ...(mustUndo ? { offline: true } : {}) }) }
+    return { kind: 'exit', r: await runCommand(ctx, { space, cwd, command: input.command, shown, timeoutMs, signal: h.signal, once: [...o.once], redact: h.redact }) }
   }
   let w: Window & { value: Out }
   const by = { userId: h.userId, turnId: h.turnId }, extra = { command: input.command.slice(0, 500) }
@@ -402,17 +379,9 @@ async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space
   try {
     if (own) {
       const ex = o.tracked && o.tracked.folderPath.startsWith(`users/${h.userId}/`) ? [o.tracked.folderPath] : []
-      const ow = await withOwnFolderWindow(ctx, h.userId, by, extra, inner, { mustUndo, exclude: ex })
-      w = { ...ow.value, changes: [...ow.changes, ...ow.value.changes], lost: [...ow.lost, ...(ow.value.lost ?? [])], reverted: ow.reverted, unreverted: ow.unreverted, blocked: [...(ow.blocked ?? []), ...(ow.value.blocked ?? [])] }
-      if (ow.reverted.length || ow.unreverted.length) h.reverted?.()
+      const ow = await withOwnFolderWindow(ctx, h.userId, by, extra, inner, { exclude: ex })
+      w = { ...ow.value, changes: [...ow.changes, ...ow.value.changes], lost: [...ow.lost, ...(ow.value.lost ?? [])], blocked: [...(ow.blocked ?? []), ...(ow.value.blocked ?? [])] }
     } else w = await inner()
-  } catch (e) {
-    if (!(e instanceof OwnNotUndoable)) throw e
-    // let through without the room card because its changes could be undone, and now they could not: not run, and the
-    // card is back for the rest of the answer (the AI is told to call again: the person is asked then, no loop)
-    h.reverted?.()
-    audit(ctx.db, { actor: h.userId, action: 'dev_env.command', target: space.projectId, detail: { turnId: h.turnId, chatId: space.chatId, command: h.redact(input.command.slice(0, 2000)), cwd, runner: 'srt', result: { error: 'not_undoable' } } })
-    return { ...text(h.redact([...notes, NOT_UNDOABLE].join('\n')), true), summary: `${what} -> not run (own folder cannot be kept)` }
   } finally { slot?.release() }
   // a sub-agent's command does not use up the main AI's "changed by other people" note or the login card's check
   // (both are the main AI's; the helper never sees the card)
@@ -473,16 +442,13 @@ async function srtShell(h: BoxShellHost, input: BoxShellInput, o: { space: Space
     : e.signal === 'stopped' ? 'Stopped.'
     : e.signal === 'setting' ? 'Stopped: the dev environment setting or your access to this folder changed. Check the access, then try again.'
     : `Exit code ${e.code}.`
-  // a command that went without the room card ran with no network: when it failed, the same command asks the card next
-  // time and then runs with the network the person allows (the AI is told so; chat/turn.ts ownBoxRun)
-  if (mustUndo && (e.code !== 0 || e.signal !== '')) { h.offlineFailed?.(input.command); notes.push(OFFLINE_RUN) }
-  else if (e.code !== 0 && networkNow(ctx) === 'open' && (BLOCKED_SITE.test(e.stderr) || BLOCKED_SITE.test(e.stdout))) notes.push(blockedHint({ full: personNetNow(ctx, h.userId).full }))
+  if (e.code !== 0 && networkNow(ctx) === 'open' && (BLOCKED_SITE.test(e.stderr) || BLOCKED_SITE.test(e.stdout))) notes.push(blockedHint({ full: personNetNow(ctx, h.userId).full }))
   return answer(h, { notes, head, started, exit: e, w, background: false, what, space })
 }
 
 /**
- * The bulk guard after a command in a project folder (devenv/bulk.ts): this answer's new files there over the line ask
- * the person whether to keep them; no answer or "move" moves the command's new files to the chat's scratch folder.
+ * The bulk guard after a command in a project folder (devenv/bulk.ts): this answer's new files there over the line
+ * move to the chat's scratch folder (a size limit; no card).
  * Returns the team paths that went (the window does not record them). The AI gets a note either way.
  */
 async function bulkGuard(h: BoxShellHost, o: { space: Space; project: ProjectRef; changes: Change[]; startedMs: number; present: readonly string[]; notes: string[] }): Promise<Set<string>> {
@@ -492,28 +458,18 @@ async function bulkGuard(h: BoxShellHost, o: { space: Space; project: ProjectRef
   const none = new Set<string>()
   if (!overBulk(st, created.length, bytes)) { st.files += created.length; st.bytes += bytes; return none }
   const base = { userId: h.userId, turnId: h.turnId, chatId: h.chatId ?? null, projectId: o.project.id, files: created.length, bytes }
-  // a sub-agent and a run nobody watches cannot ask: the files move (keeping them needs the person's yes or their
-  // "Always allow", which keepBulk answers without a card)
-  const ask: BulkAsk = { files: created.length, bytes, folders: bulkFolders(o.project.folderPath, created), project: o.project.folderPath, projectId: o.project.id }
-  const keep = !h.helper && h.keepBulk ? await h.keepBulk(ask).catch(() => null) : null
-  if (keep === true) {
-    st.kept = true; st.files += created.length; st.bytes += bytes
-    auditBulk(h.ctx, { ...base, decision: 'keep', asked: true })
-    o.notes.push([`The person chose to keep the ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) of this command in the project folder.`, bulkWhoForAi(ask.shownWho)].filter(Boolean).join(' '))
-    return none
-  }
+  // a plain size limit, never a card (docs/decisions/20261201-undo-not-cards.md): the command's new files move
   const r = await moveToScratch(h.ctx, { space: o.space, project: o.project.folderPath, created, startedMs: o.startedMs, present: o.present, signal: h.signal })
   const left = created.filter((c) => !r.moved.has(c.path))
   st.files += left.length; st.bytes += left.reduce((n, c) => n + (c.size ?? 0), 0)
+  const limit = `more than one answer may add there (${BULK_FILES} new files or ${BULK_BYTES / 1024 / 1024 / 1024} GB)`
   if ('error' in r) {
-    auditBulk(h.ctx, { ...base, decision: 'move_failed', asked: !h.helper && !!h.keepBulk })
-    o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder, more than one answer may add without the person's yes, and they could not be moved to $TRINA_WORK (${r.error}). They stay in the project folder: tell the person, and put scratch files in $TRINA_WORK from now on.`)
+    auditBulk(h.ctx, { ...base, decision: 'move_failed', asked: false })
+    o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder, ${limit}, and they could not be moved to $TRINA_WORK (${r.error}). They stay in the project folder: tell the person, and put scratch files in $TRINA_WORK from now on.`)
     return r.moved
   }
-  auditBulk(h.ctx, { ...base, decision: 'move', asked: !h.helper && !!h.keepBulk, moved: r.moved.size, dest: r.dest })
-  if (ask.shownWho) o.notes.push(bulkWhoForAi(ask.shownWho))
-  const why = h.helper ? 'a sub-agent cannot ask the person to keep them' : keep === false ? 'the person chose to move them' : 'the person did not say to keep them'
-  o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder. That is more than one answer may add there without the person's yes, and ${why}, so ${r.moved.size} of them were moved out of the project folder to $TRINA_WORK/${r.dest}/ (chat:work/${r.dest}/ in the file tools), with their folders. Use them from there, keep downloads, tools and previews in $TRINA_WORK, and copy only finished files into the project folder.`)
+  auditBulk(h.ctx, { ...base, decision: 'move', asked: false, moved: r.moved.size, dest: r.dest })
+  o.notes.push(`This command added ${created.length} new files (${sizeWords(bytes) ?? 'under 1 KB'}) to the project folder, ${limit}, so ${r.moved.size} of them were moved out of the project folder to $TRINA_WORK/${r.dest}/ (chat:work/${r.dest}/ in the file tools), with their folders. Nobody was asked. Use them from there, keep downloads, tools and previews in $TRINA_WORK, and copy only the finished files the person needs into the project folder.`)
   return r.moved
 }
 

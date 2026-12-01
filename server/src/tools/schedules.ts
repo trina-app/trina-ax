@@ -22,7 +22,6 @@ import { usable, type Row } from '../integrations/connections/store'
 import { egressOf, egressSettled } from './egress'
 import type { ToolRegistry } from './registry'
 import { extractUrls, MAX_UNCONFIRMED_QUERY, opaqueParts, opensUnderAllSites, typedUrls, type ConfirmExtra, type TurnPerson } from './url-gate'
-import { asksFor, ownWords, SCHEDULE_ASK } from '../chat/shared-actions'
 import { isGuestUser } from '../credentials/guest-ai'
 import { cardSources, cleanPins, makeSaveFolder, MAX_PINS, MAX_SOURCES, resolveSaveFolder, saveFolderChanged, resolveSources, rowSends, rowSources, scopeKey, sourceForAi, sourceText, withRules, type PersonalSend, type SaveFolder, type SaveLapse, type ScopeSource } from '../chat/schedule-scope'
 import type { Database } from 'bun:sqlite'
@@ -95,14 +94,15 @@ export const TEXT = {
     es: '¿Cambiar esta tarea programada a lo siguiente? Ejecuta la instrucción de abajo por su cuenta, sin que nadie la vigile. Revise la instrucción y sus direcciones.\n\nTítulo: {title}\nHorario: {when}',
     zh: '要把此定时任务改成下面这样吗？它会在无人看管的情况下自动执行下面的指令。请检查指令和其中的地址。\n\n标题：{title}\n时间：{when}',
   } satisfies L5,
-  // under the buttons: why this card has no "Always allow" (a kept exception of Rule A, docs/ASKS.md schedule.create)
+  // under the buttons: why this card shows (its runs may send or post: docs/decisions/20261201-undo-not-cards.md); where the
+  // card offers "Always allow" its own line stands there instead
   everyTime: {
-    ko: '이 확인은 매번 나와요. 예약 작업은 아무도 보지 않을 때 실행되기 때문이에요.',
-    en: 'This card shows every time: a scheduled task runs when nobody is watching.',
-    id: 'Kartu ini muncul setiap kali: tugas terjadwal berjalan saat tidak ada yang mengawasi.',
-    ja: 'この確認は毎回表示されます。定期タスクは誰も見ていないときに実行されるためです。',
-    es: 'Esta tarjeta aparece cada vez: una tarea programada se ejecuta cuando nadie la vigila.',
-    zh: '每次都会显示此确认：定时任务会在无人看管时运行。',
+    ko: '이 작업은 아무도 보지 않을 때 실행되면서 다른 사람에게 보내거나 올릴 수 있어서 확인해요.',
+    en: 'This task runs when nobody is watching and may send or post for you, so it is checked with you first.',
+    id: 'Tugas ini berjalan saat tidak ada yang mengawasi dan dapat mengirim atau memposting atas nama Anda, jadi dicek dulu dengan Anda.',
+    ja: 'このタスクは誰も見ていないときに実行され、あなたとして送信や投稿をすることがあるため、先に確認します。',
+    es: 'Esta tarea se ejecuta cuando nadie la vigila y puede enviar o publicar por usted, así que se lo consultamos primero.',
+    zh: '此任务会在无人看管时运行，并可能以你的名义发送或发布，所以先和你确认。',
   } satisfies L5,
   project: { ko: '프로젝트: {name}', en: 'Project: {name}', id: 'Proyek: {name}', ja: 'プロジェクト：{name}', es: 'Proyecto: {name}', zh: '项目：{name}' } satisfies L5,
   question: {
@@ -538,31 +538,25 @@ function scopeNote(db: Database, userId: string, save: SaveFolder | null, source
 }
 
 /**
- * A task the person asked for in their own words is made without its card (docs/decisions/20261123-do-then-undo.md,
- * replacing the registry's "keep as is"; ChatGPT's Tasks do the same): the step then says it was made, with Pause and
- * Delete. Only when nothing about it reaches anyone the person did not see or name: the person's own message of this
- * turn (not sent for them, quoted lines left out) says when it runs or asks for a schedule, in a turn they watch from
- * their app (not Slack, a draft or a run), after no room read; the task sends nowhere (no connection it may send to,
- * no pinned recipient, no save folder or places for one); every address in it is one the person typed in this chat and
- * none has a random-looking part or a long query; and no guest sees the shared chat it runs in. Anything else: the card
- * (a task that sends to others with nobody watching stays on the floor).
+ * A task is made without its card unless its runs may send or post as the person (docs/decisions/
+ * 20261201-undo-not-cards.md, replacing the own-words rule of 20261123-do-then-undo.md: like Claude Code, only what
+ * reaches other people asks). The step then says it was made, with Pause and Delete, and its runs send, post and share
+ * nothing (quiet). The card shows when:
+ * - its runs may send: a connection it may send to, a pinned recipient of the person's own connection, or an "Always
+ *   allow" the person set for posting or sharing (a run posts or shares only under one of those);
+ * - its runs post where someone outside the team reads: a guest among the people of the shared chat it runs in;
+ * - what it saves or reads reaches other people: a save folder or room places for it (the card names them);
+ * - data could leave through an address: one the person did not type in this chat, a random-looking part, a long query;
+ * - nobody watches this turn (not the person's app), a room was read in this chat, or the message was not theirs.
+ * The person's "Always allow" for scheduled tasks (kind schedule_create) skips the card whatever the reason (Rule A).
  */
-/** Words of a task that send, post or share (then it keeps its card) */
-const SENDS_IN_TASK = /\b(send|post|share|e-?mail|mail|message|notify|forward|invite|publish|upload|tweet|slack|kirim|enviar|compartir)\b|\uBCF4\uB0B4|\uC62C\uB824|\uACF5\uC720|\uC804\uB2EC|\uAC8C\uC2DC|\u9001|\u5171\u6709|\u53D1|\u5206\u4EAB/iu
-const REPEAT_WORDS = new RegExp(['\uB9E4\uC77C', '\uB9E4\uC8FC', '\uB9E4\uB2EC', '\uB9E4\uC6D4', '\uB9E4\uB144', '\uD3C9\uC77C', '\uB9C8\uB2E4', '\u6BCE\u65E5', '\u6BCE\u9031', '\u6BCE\u6708', '\u6BCE\u671D', '\u5B9A\u671F', '\u6BCF\u5929', '\u6BCF\u5468', '\u6BCF\u6708', '\u5B9A\u65F6', '\\b(every|daily|weekly|monthly|hourly|weekdays|setiap|cada|todos los)\\b'].join('|'), 'iu')
-const ONCE_WORDS = new RegExp(['\uB0B4\uC77C', '\uBAA8\uB808', '\u660E\u65E5', '\u660E\u5929', '\\b(tomorrow|besok|ma\u00F1ana)\\b'].join('|'), 'iu')
-const TIME_CUE = new RegExp(['\\d', '\uC544\uCE68', '\uC800\uB141', '\uC624\uC804', '\uC624\uD6C4', '\uC810\uC2EC', '\u671D', '\u591C', '\u65E9\u4E0A', '\u665A\u4E0A', '\\b(morning|evening|noon|night|pagi|sore|malam|tarde|noche)\\b'].join('|'), 'iu')
+const RUN_SEND_KINDS = ['post_to_room', 'post_files', 'share_files', 'share_folder'] as const
 
-export function askedInOwnWords(ctx: AppContext, turnId: string | null | undefined, userId: string, person: TurnPerson, task: { prompt: string; title: string }, o: { sends: boolean; urls: readonly string[]; longQuery: number; sharedChat: ChatRow | null }): boolean {
-  if (!turnId || person.unattended || !person.allSitesHere?.() || person.roomsSeen) return false
-  // never for a task that says to send. In a shared chat its runs post their result there, to the people who are in it
-  // already and asked with the person (the owner, 2026-11-23: only a send to others outside asks); its runs still send,
-  // post and share nothing anywhere else (quiet), and a guest among the people keeps the card (below)
-  if (o.sends || o.longQuery || SENDS_IN_TASK.test(`${task.title}\n${task.prompt}`)) return false
-  const m = ctx.db.query('SELECT m.content, m.auto_sent, t.chat_id FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE t.id = ?').get(turnId) as { content: string | null; auto_sent: number | null; chat_id: string } | null
-  const said = ownWords(m?.content ?? '')
-  // (a repeat word, or "tomorrow" with a time: a bare "tomorrow" in a message is no schedule)
-  if (!m || m.auto_sent || !asksFor(SCHEDULE_ASK, said) || !(REPEAT_WORDS.test(said) || (ONCE_WORDS.test(said) && TIME_CUE.test(said)))) return false
+export function madeWithoutCard(ctx: AppContext, turnId: string | null | undefined, userId: string, person: TurnPerson, task: { prompt: string; title: string }, o: { sends: boolean; urls: readonly string[]; longQuery: number; sharedChat: ChatRow | null }): boolean {
+  if (!turnId || person.unattended || !person.allSitesHere?.() || person.othersInChat?.()) return false
+  if (o.sends || o.longQuery || RUN_SEND_KINDS.some((k) => person.alwaysOn?.(k))) return false
+  const m = ctx.db.query('SELECT m.auto_sent, t.chat_id FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE t.id = ?').get(turnId) as { auto_sent: number | null; chat_id: string } | null
+  if (!m || m.auto_sent) return false
   if (opaqueParts(`${task.title}\n${task.prompt}`).length) return false
   if (o.urls.length) {
     const typed = typedUrls(ctx.db, m.chat_id, userId)
@@ -586,7 +580,7 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
   reg.register({
     name: 'schedule_create',
     description: 'Create a scheduled task for the user: the server sends `prompt` for them on the schedule, each run in a new chat with their access (they see it in their chat list); a task made in a shared chat runs in that chat instead, as the user, and reads its messages like any turn there. ' +
-      'Use it when the user asks for something recurring or later ("every Monday at 9…", "tomorrow at 8…"). The user confirms it first on a card that shows the title, the schedule and the whole prompt; then confirm the schedule back in plain words. ' +
+      'Use it when the user asks for something recurring or later ("every Monday at 9…", "tomorrow at 8…"). A task whose runs only work for the user is made at once, and its step has Pause and Delete; the user confirms first on a card (title, schedule, whole prompt) only when its runs may send or post for them. Then confirm the schedule back in plain words. ' +
       'Runs are unattended (no questions, nothing that needs a confirmation), so write the prompt to work on its own. Only web addresses written in the prompt (shown on the card) open in a run without asking. ' +
       'A run sends or changes something at a connected service only when the task names that connection (in `connections`, or its name in the title or prompt) and the user allows it on the card; name one only when runs need to send there.',
     input: CreateInput,
@@ -633,10 +627,13 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
         ...(shared ? { sharedWith: new Audiences(ctx.db, ctx.files).ofChat(shared).length } : {}) })
       const options = scheduleOptions(L, offered.length > 0 || scope.sends.length > 0)
       // the person's own words asked for it and it sends nowhere: made without the card, undone from its step
-      const quiet = askedInOwnWords(ctx, t.turnId, t.user.id, person, parsed.data, { sends: offered.length > 0 || scope.sends.length > 0 || !!scope.save || scope.sources.length > 0, urls: card.urls, longQuery: card.longQuery.length, sharedChat: shared })
+      // made without the card unless its runs may send or post as the person (madeWithoutCard), undone from its step
+      const quiet = madeWithoutCard(ctx, t.turnId, t.user.id, person, parsed.data, { sends: offered.length > 0 || scope.sends.length > 0 || !!scope.save || scope.sources.length > 0, urls: card.urls, longQuery: card.longQuery.length, sharedChat: shared })
+      // the card offers "Always allow" for scheduled tasks (kind schedule_create); once on, its first answer (create, and
+      // send where it may) without the card (Rule A)
       const answer = quiet ? 'create' : person.choose
-        ? await person.choose(card.question, options, card.extra)
-        : (await person.confirm(card.question, TEXT.create[L], TEXT.deny[L], card.extra)) ? 'create' : null
+        ? await person.choose(card.question, options, { ...card.extra, always: 'schedule_create' })
+        : (await person.confirm(card.question, TEXT.create[L], TEXT.deny[L], { ...card.extra, always: 'schedule_create' })) ? 'create' : null
       if (answer !== 'create' && answer !== 'create_write') throw new ToolError('the user did not allow this scheduled task, so it was not created. Do not try again unless the user asks; tell the user it was not created.')
       // the card may have waited: its save folder must still be the one it showed (the same folder on disk, the same rules)
       let save = scope.save
@@ -667,7 +664,7 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
       const sendNote = sends.length ? ` Its runs may send to ${sends.map((r) => r.name).join(', ')} without asking.` : offered.length || scope.sends.length ? ' The user chose that its runs never send to connected services; tell the user if the task needs that.' : ''
       const scopeText = scopeNote(ctx.db, t.user.id, save, scope.sources, own, !!scope.save?.create)
       const here = shared ? ' Its runs are turns in this shared chat, as this user: they read this chat\'s messages, post their results here, and skip places some people here cannot open.' : ''
-      const quietNote = quiet ? ' It was made without a confirmation card because the user asked for it in their own words; the step under your answer shows it with Pause and Delete buttons. Say in one short sentence that it is made, when it first runs, and that they can pause or delete it there.' : ''
+      const quietNote = quiet ? ' It was made without a confirmation card because its runs send and post nothing; the step under your answer shows it with Pause and Delete buttons. Say in one short sentence that it is made, when it first runs, and that they can pause or delete it there.' : ''
       return { text: `Scheduled "${s.title}": ${describeSchedule(s)}. First run: ${local(s.next_run_at)}. Id ${s.id}. The user can turn it off on the Scheduled page.${quietNote}${here}${blocked}${longQuery}${sendNote}${scopeText}`, summary: `schedule_create ${s.id} ${timingOf(s).repeat} ${s.time}${shared ? ' in a shared chat' : ''} (${quiet ? 'asked in the user\'s own words, no card' : 'confirmed by the user'}${sends.length ? `, may send to ${sends.length} connections` : ''}${scope.save ? ', save folder' : ''}${own.length ? `, ${own.length} pinned own connections` : ''})`, structured: { id: s.id, nextRunAt: s.next_run_at }, stepScheduled: { id: s.id, title: s.title, nextRunAt: s.next_run_at, ...(quiet ? { quiet: true as const } : {}) } }
     },
   })

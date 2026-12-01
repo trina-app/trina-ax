@@ -184,16 +184,13 @@ describe('the turn path', () => {
     expect(readScope(h.ctx.db, chat.id)).toContainEqual({ type: 'folder', id: 'f_groups_marketing' })
   })
 
-  test('the read scope makes saving into a wider folder ask first (the attachment alone, no read by the AI)', async () => {
+  test('an attached team file I can open, saved where more people see: no card (docs/decisions/20261201-no-taint-cards.md)', async () => {
     const chat = await newChat()
     const a = await attachOk('alice', chat.id, 'groups/marketing/campaigns/naver-plan.md')
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'write', args: { file_path: 'shared/naver-copy.md', content: 'copied' } }, { say: 'ok' }), clientMessageId: cm(), attachmentIds: [a.id] } })
-    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)
-    expect(card.data.request.kind).toBe('ask_user')
-    expect(JSON.stringify(card.data.request)).toContain('Company-wide › naver-copy.md')
-    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'skip' } })
-    await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-    expect(fs.existsSync(path.join(h.team, 'shared/naver-copy.md'))).toBe(false)
+    const { done } = await send('alice', chat.id, fake({ tool: 'write', args: { file_path: 'shared/naver-copy.md', content: 'copied' } }, { say: 'ok' }), [a.id])
+    expect(done.content).toContain('ok')
+    expect(alice.frames.some((f) => f.type === 'turn.request' && f.data.turnId === done.turnId)).toBe(false)
+    expect(fs.readFileSync(path.join(h.team, 'shared/naver-copy.md'), 'utf8')).toBe('copied')
   })
 
   test('a file changed after attaching: the current version, said in the steps', async () => {

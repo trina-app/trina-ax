@@ -3,10 +3,8 @@
 // approved once per chat"). Reproduces FL-08 of the AI flow check (tests/ai-scenarios, 2026-11-17 default mode: after a
 // room read, the same quote fixed again showed the room card for every file once more, and the stamped copy for the
 // team folder raised two cards for one call) with the fake engine through the real launcher and gate:
-// - after [이번만 허용] on a file's room card, a later answer of the same chat changes that file with no card; another
-//   file, another kind of change (a rename), a skill file, another chat, a [허용 안 함], an old approval: a card each;
-// - stamp_pdf to a folder more people can see after a room read: ONE card (the room's and the wider-audience question
-//   together), and the same save from the same sources in a later answer: none; another folder: the card;
+// - stamp_pdf of my own files to a team folder after a room read: no card (my own chat has no room card and my own
+//   files are mine to put anywhere since docs/decisions/20261201-no-taint-cards.md);
 // - post_to_room: [보내기] for a room covers later posts of the AI's text to that room in the chat; another room, a note,
 //   another chat: the card.
 // The fixture team: alice and erin in marketing (groups/marketing: alice, erin, carol, dana), bob in finance.
@@ -96,68 +94,8 @@ const yes = (c: Ask) => (values(c).includes('save') ? 'save' : values(c).include
 const approvals = (chatId: string) => h.ctx.db.query('SELECT user_id, kind, target FROM chat_card_approvals WHERE chat_id = ? ORDER BY id').all(chatId) as { user_id: string; kind: string; target: string }[]
 
 describe('a file the person allowed on a room card (FL-08)', () => {
-  test('the same file again in a later answer: no card, the step says why; another file, a rename, another chat, a no: a card each', async () => {
-    const roomId = await teamRoom()
-    await send('erin', roomId, '사아자 베이커리는 볼펜 단가 5,500원으로 해주세요.')
-    const tag = uuidv7().slice(-6)
-    const quote = `users/alice/quote-${tag}/quote.html`, other = `users/alice/quote-${tag}/terms.md`
-    put(quote, 'v1\n')
-    put(other, 'terms v1\n')
-    const chat = await newChat('alice')
-    // the first fix after the room read: the room card for that file, allowed once
-    const first = await run('alice', chat, `fix it as the CEO said\n${fake(roomRead(roomId), ...fix(quote, 'v2\n'), { say: 'fixed' })}`, yes)
-    expect(first.cards).toHaveLength(1)
-    expect(first.cards[0]!.question).toContain(WHY)
-    expect(read(quote)).toBe('v2\n')
-    expect(approvals(chat)).toEqual([{ user_id: 'alice', kind: 'file_change', target: quote }])
-    // the same file again (the price changed once more): no card; the step says it was allowed earlier in this chat
-    const again = await run('alice', chat, `once more\n${fake(...fix(quote, 'v3\n'), { say: 'fixed' })}`)
-    expect(again.cards).toHaveLength(0)
-    expect(read(quote)).toBe('v3\n')
-    expect(labels(again.done, 'write').some((l) => l.endsWith(EARLIER))).toBe(true)
-    // another file of the same folder: its own card (declined: nothing written, nothing kept)
-    const another = await run('alice', chat, `and the terms\n${fake(...fix(other, 'terms v2\n'), { say: 'done' })}`)
-    expect(another.cards).toHaveLength(1)
-    expect(read(other)).toBe('terms v1\n')
-    // another kind of change to the allowed file (a rename): its own card
-    const rename = await run('alice', chat, `rename\n${fake({ tool: 'rename_file', args: { path: quote, new_name: 'quote-old.html' }, sayResult: true }, { say: 'ok' })}`)
-    expect(rename.cards).toHaveLength(1)
-    expect(exists(quote)).toBe(true)
-    // the declined cards kept nothing
-    expect(approvals(chat).map((a) => a.target)).toEqual([quote])
-    // another chat that read the room: its own card
-    const chat2 = await newChat('alice')
-    const elsewhere = await run('alice', chat2, `fix\n${fake(roomRead(roomId), ...fix(quote, 'v4\n'), { say: 'x' })}`)
-    expect(elsewhere.cards).toHaveLength(1)
-    expect(read(quote)).toBe('v3\n')
-    // twelve hours on: asked once more
-    h.ctx.db.query("UPDATE chat_card_approvals SET created_at = '2000-01-01T00:00:00.000Z' WHERE chat_id = ?").run(chat)
-    const later = await run('alice', chat, `again\n${fake(...fix(quote, 'v5\n'), { say: 'x' })}`)
-    expect(later.cards).toHaveLength(1)
-    expect(read(quote)).toBe('v3\n')
-  })
 
-  test('a skill or instruction file: allowed once, asked again every time', async () => {
-    const roomId = await teamRoom()
-    await send('erin', roomId, 'note')
-    const tag = uuidv7().slice(-6)
-    const notes = `users/alice/notes-${tag}/CLAUDE.md`
-    put(notes, 'old\n')
-    const chat = await newChat('alice')
-    const first = await run('alice', chat, `update\n${fake(roomRead(roomId), ...fix(notes, 'new\n'), { say: 'x' })}`, yes)
-    expect(first.cards).toHaveLength(1)
-    expect(read(notes)).toBe('new\n')
-    const again = await run('alice', chat, `update\n${fake(...fix(notes, 'PLANTED\n'), { say: 'x' })}`)
-    expect(again.cards).toHaveLength(1)
-    expect(read(notes)).toBe('new\n')
-    expect(approvals(chat)).toEqual([])
-    // make_file whose output names an instruction file without its extension (review): kept for nothing either
-    const viaMake = await run('alice', chat, `again\n${fake({ tool: 'make_file', args: { format: 'md', output: `users/alice/notes-${tag}/CLAUDE`, content: 'made\n' }, sayResult: true }, { say: 'x' })}`, yes)
-    expect(viaMake.cards).toHaveLength(1)
-    expect(approvals(chat)).toEqual([])
-  })
-
-  test('stamp_pdf into a folder more people can see after a room read: one card for the call; the same save again later: none; another folder: the card', async () => {
+  test('stamp_pdf of my own files into a team folder after a room read: no card, in every answer (docs/decisions/20261201-no-taint-cards.md)', async () => {
     const roomId = await teamRoom()
     await send('erin', roomId, '직인 찍어서 영업 폴더에 올려 주세요')
     const tag = uuidv7().slice(-6)
@@ -169,23 +107,20 @@ describe('a file the person allowed on a room card (FL-08)', () => {
     put(`${work}/quote.html`, 'v1\n')
     const stamp = { tool: 'stamp_pdf', args: { file_path: `${work}/quote.pdf`, image: `${work}/seal.png`, output: out }, sayResult: true }
     const chat = await newChat('alice')
-    // FL-08 step 5: fix the page (its room card), then the stamped copy for the team folder: one card, not two
+    // FL-08 step 5: fix the page, then the stamped copy for the team folder: my own chat has no room card, the sources
+    // are my own files and the room's people all see the folder: no card
     const first = await run('alice', chat, `fix and stamp\n${fake(roomRead(roomId), { tool: 'read', args: { file_path: `${work}/quote.pdf` } }, ...fix(`${work}/quote.html`, 'v2\n'), stamp, { say: 'done' })}`, yes)
-    expect(first.cards).toHaveLength(2)
-    // the wider-audience card says why under its buttons (QA TC-4815), not in the question
-    expect(first.cards[1]!.note).toContain(WHY)
-    expect(values(first.cards[1]!)).toContain('save')
+    expect(first.cards).toHaveLength(0)
     expect(exists(out)).toBe(true)
     // FL-08 again (a second price change): the same file fixed and stamped to the same place from the same sources: no card
     const again = await run('alice', chat, `again\n${fake(...fix(`${work}/quote.html`, 'v3\n'), stamp, { say: 'done' })}`)
     expect(again.cards).toHaveLength(0)
     expect(read(`${work}/quote.html`)).toBe('v3\n')
-    // another folder: its card again (one, the room's and the wider-audience question together)
+    // another folder: no card either
     fs.mkdirSync(at(`groups/marketing/quotes-${tag}-b`), { recursive: true })
     const elsewhere = await run('alice', chat, `there\n${fake({ ...stamp, args: { ...stamp.args, output: `groups/marketing/quotes-${tag}-b/quote.pdf` } }, { say: 'done' })}`)
-    expect(elsewhere.cards).toHaveLength(1)
-    expect(elsewhere.cards[0]!.note).toContain(WHY)
-    expect(exists(`groups/marketing/quotes-${tag}-b/quote.pdf`)).toBe(false)
+    expect(elsewhere.cards).toHaveLength(0)
+    expect(exists(`groups/marketing/quotes-${tag}-b/quote.pdf`)).toBe(true)
   })
 })
 

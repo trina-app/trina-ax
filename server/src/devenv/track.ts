@@ -16,12 +16,10 @@ import type { FileChange } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { atomicWrite, conflictCopyName, fileEvent, onFileEvent, recordConflictCopy, saveVersion, trashBytes, trashRow } from '../files/store'
 import { moveIntoTrash, treeSize } from '../team-files/place'
-import { instructionLike } from '../tools/rename-pattern'
 import { publishChanges } from '../team-files/changes'
 import { getSetting, getTeamSettings, setSetting } from '../admin/settings'
 import { sharesTrashed } from '../files/shares'
-import { ownSharedFolders } from '../files/share-readers'
-import { diffSnapshots, keepable, PROJECT_CAPS, readInside, SnapshotStore, takeSnapshot, type Change, type Manifest, type StoreCaps } from './snapshot'
+import { diffSnapshots, PROJECT_CAPS, readInside, SnapshotStore, takeSnapshot, type Change, type Manifest, type StoreCaps } from './snapshot'
 import crypto from 'node:crypto'
 import { OFFICE_WRITE_MAX } from '../files/extract'
 import { assertSafeTeamFile, bytesReader, contentKind, officeKind } from '../files/office-exit'
@@ -335,74 +333,16 @@ export function markSeen(ctx: AppContext, projectId: string, userId: string, las
 // foreground command's leftover processes end with it (Linux: the run unit's KillMode=control-group; a Mac team server:
 // run-wrap-mac ends every process of the run's slot account).
 
-/** Could every change a run makes in the own folder be undone now; what could not be kept, and why. `shared`: files or
- * folders there that other people (or a link) reach and that a run may still write. */
-export interface OwnUndo { ok: boolean; unkept: string[]; skipped: string[]; truncated: boolean; shared?: string[] }
 const under = (r: string, xs: readonly string[]) => xs.some((x) => r === x || r.startsWith(x + '/'))
-const undoOf = (m: Manifest, exclude: readonly string[] = []): OwnUndo => {
-  const unkept = (m.unkept ?? []).filter((r) => !under(r, exclude)), skipped = (m.skipped ?? []).filter((r) => !under(r, exclude))
-  return { ok: !m.truncated && !unkept.length && !skipped.length, unkept: unkept.slice(0, 10), skipped: skipped.slice(0, 10), truncated: m.truncated }
-}
 const ownFolder = (userId: string) => `users/${userId}`
 const ownThere = (ctx: AppContext, userId: string) => { try { return fs.lstatSync(path.join(ctx.files.fx.root, ownFolder(userId))).isDirectory() } catch { return false } }
 /** the manifest as it is saved: without the report of one snapshot */
 const bare = (m: Manifest): Manifest => ({ at: m.at, files: m.files, truncated: m.truncated })
 const hashesOf = (m: Manifest | null) => new Set(Object.values(m?.files ?? {}).map((e) => e.sha256).filter((h): h is string => !!h))
 
-/** Folders of the own folder a run cannot write (srt/access.ts): its skills and the folders the person shares. A change
- * there cannot happen, so nothing there keeps the card. */
-export function ownReadOnly(ctx: AppContext, userId: string): string[] {
-  let shared: string[] = []
-  try { shared = ownSharedFolders(ctx.db, userId) } catch {}
-  return [`${ownFolder(userId)}/skills`, ...shared]
-}
-
-/** Shares in the own folder a run may still write (a file shared on its own, a folder shared by link only): what a
- * command writes there reaches other people, so a command never goes without the card while one is live. */
-function ownWritableShares(ctx: AppContext, userId: string, readOnly: readonly string[]): string[] {
-  const pre = `${ownFolder(userId)}/`
-  const rows = ctx.db.query("SELECT path FROM file_shares WHERE state = 'live' AND substr(path, 1, length(?)) = ?").all(pre, pre) as { path: string }[]
-  return rows.map((r) => r.path).filter((p) => !under(p, readOnly))
-}
-
-/**
- * Could every change a command makes in the person's own folder be undone now (stat only: nothing is read or kept
- * here; the command's window reads and keeps, and checks again: OwnNotUndoable)? Not when a file there is over
- * OWN_CAPS.fileMax or past the store's total, a folder skipped by name holds something (node_modules, .git, .env*), the
- * folder has more files than a snapshot lists, or something there is shared and still writable in a run. Folders a run
- * cannot write are left out. No folder yet: yes (a command can only make new files there). The room card is skipped
- * only on a yes (chat/turn.ts ownBoxRun). Fails closed.
- */
-export function ownFolderUndoable(ctx: AppContext, userId: string): OwnUndo {
-  try {
-    if (!ownThere(ctx, userId)) return { ok: true, unkept: [], skipped: [], truncated: false }
-    const ro = ownReadOnly(ctx, userId)
-    const shared = ownWritableShares(ctx, userId, ro)
-    const k = keepable(ctx.files.fx.root, ownFolder(userId), OWN_CAPS, ro)
-    return { ok: !k.truncated && !k.unkept.length && !k.skipped.length && !shared.length, unkept: k.unkept.slice(0, 10), skipped: k.skipped.slice(0, 10), truncated: k.truncated, shared: shared.slice(0, 10) }
-  } catch (e) {
-    ctx.log.warn('dev env: own folder check failed', { err: e })
-    return { ok: false, unkept: [], skipped: [], truncated: true }
-  }
-}
-
-/** A command let through without the room card because its changes could be undone (OwnWindowOptions.mustUndo), whose
- * own folder can no longer be fully kept when it is about to start: it does not run. */
-export class OwnNotUndoable extends Error {
-  constructor(readonly undo: OwnUndo) { super('the own folder cannot be fully kept now') }
-}
-
-/** `reverted`: changes undone right after the command (OwnWindowOptions.mustUndo: an instruction file or a hidden file);
- * `unreverted`: such changes that could not be undone (kept as versions or in the trash where they could) */
-export interface OwnWindowResult<T> { value: T; changes: Change[]; lost: Change[]; conflicts: string[]; reverted: Change[]; unreverted: Change[]; blocked?: BlockedOffice[] }
-/** `mustUndo`: the command went without the room card on the promise that its changes can be undone (chat/turn.ts
- * ownBoxRun). `exclude`: team paths inside the own folder another window records (a personal project's folder). */
-export interface OwnWindowOptions { mustUndo?: boolean; exclude?: readonly string[] }
-
-/** What a command let through without the room card may not change in the own folder even though it can be undone:
- * what the person's AI follows (skills, CLAUDE.md, AGENTS.md ...: chat/turn.ts asks with the whole content on the card
- * after a room read) and hidden files and folders (tool settings, hooks, .git). */
-export const ownGuarded = (rel: string) => instructionLike(rel) || /(^|\/)CLAUDE\.local\.md$/i.test(rel) || rel.split('/').slice(2).some((x) => x.startsWith('.'))
+export interface OwnWindowResult<T> { value: T; changes: Change[]; lost: Change[]; conflicts: string[]; blocked?: BlockedOffice[] }
+/** `exclude`: team paths inside the own folder another window records (a personal project's folder). */
+export interface OwnWindowOptions { exclude?: readonly string[] }
 
 /** The folders above `segs` as real folders under `root` (made where missing, never through a link the box swapped in):
  * false when one is not a folder. */
@@ -444,17 +384,12 @@ function revert(ctx: AppContext, s: ProjectState, c: { path: string; action: Cha
 
 /**
  * Run `fn` (one foreground box command) inside a change window of the person's own folder. Commands of one person wait
- * for each other here. `mustUndo`: when the start snapshot cannot keep everything, `fn` is not called and OwnNotUndoable
- * is thrown; after the command, its changes to guarded paths (ownGuarded) are undone.
+ * for each other here.
  */
 export function withOwnFolderWindow<T>(ctx: AppContext, userId: string, by: Actor, extra: Record<string, unknown>, fn: () => Promise<T>, o: OwnWindowOptions = {}): Promise<OwnWindowResult<T>> {
   // no own folder yet: nothing there to lose (a command that makes one is the person's new files; the next window takes
-  // them as its baseline). A command let through on the promise of undo gets an empty one first, so its guard holds
-  if (!ownThere(ctx, userId) && o.mustUndo) { try { fs.mkdirSync(path.join(ctx.files.fx.root, ownFolder(userId)), { mode: 0o700 }) } catch {} }
-  if (!ownThere(ctx, userId)) {
-    if (o.mustUndo) return Promise.reject(new OwnNotUndoable({ ok: false, unkept: [], skipped: [], truncated: true }))
-    return fn().then((value) => ({ value, changes: [], lost: [], conflicts: [], reverted: [], unreverted: [] }))
-  }
+  // them as its baseline)
+  if (!ownThere(ctx, userId)) return fn().then((value) => ({ value, changes: [], lost: [], conflicts: [] }))
   const s = state(ctx, `own:${userId}`, ownFolder(userId), OWN_CAPS)
   const exclude = o.exclude ?? []
   const run = async (): Promise<OwnWindowResult<T>> => {
@@ -464,36 +399,15 @@ export function withOwnFolderWindow<T>(ctx: AppContext, userId: string, by: Acto
     // not use up its total)
     try { s.store.prune(hashesOf(prev)) } catch {}
     const start = takeSnapshot(root, s.folder, prev, s.store, { report: true })
-    const ro = [...exclude, ...ownReadOnly(ctx, userId)]
-    if (o.mustUndo) {
-      const u = undoOf(start, ro)
-      const shared = ownWritableShares(ctx, userId, ro)
-      if (!u.ok || shared.length) { s.store.save(bare(start)); throw new OwnNotUndoable({ ...u, ok: false, shared }) }
-    }
     const outside = new Map<string, { sha256: string; userId: string; turnId: string | null }>()
     s.outside = outside
     let value: T | undefined, failed: unknown = null, threw = false
     // what the command wrote is there even when it failed or was stopped: recorded either way
     try { value = await fn() } catch (e) { threw = true; failed = e }
     const diff = (m: Manifest) => diffSnapshots(start, m).filter((c) => !under(c.path, exclude)).filter((c) => { const x = outside.get(c.path); return !x || x.sha256 !== c.after })
-    let end = takeSnapshot(root, s.folder, start, s.store, { report: !!o.mustUndo })
+    let end = takeSnapshot(root, s.folder, start, s.store)
     let changes = diff(end)
     s.outside = null
-    const reverted: Change[] = [], unreverted: Change[] = []
-    if (o.mustUndo) {
-      // a folder skipped by name (.git, .env, .cache) the command made or filled: not in the snapshot, so moved out whole
-      const before = new Set(start.skipped ?? [])
-      const madeSkipped = (end.skipped ?? []).filter((r) => !before.has(r) && !under(r, ro) && ownGuarded(r))
-      const tries: { c: Change; folder: boolean }[] = [...changes.filter((c) => ownGuarded(c.path)).map((c) => ({ c, folder: false })),
-        ...madeSkipped.map((r) => ({ c: { path: r, action: 'create' as const, before: null, after: null, size: null }, folder: (() => { try { return fs.lstatSync(path.join(root, r)).isDirectory() } catch { return false } })() }))]
-      for (const t of tries) {
-        let ok = false
-        try { ok = revert(ctx, s, { path: t.c.path, action: t.folder ? 'folder' : t.c.action, before: t.c.before }, by) } catch (e) { ctx.log.warn('dev env: a guarded change was not undone', { err: e, path: t.c.path }) }
-        ;(ok ? reverted : unreverted).push(t.c)
-      }
-      // after any attempt: what is on the disk now decides what is recorded (a half-done undo is a change like any other)
-      if (tries.length) { end = takeSnapshot(root, s.folder, end, s.store); changes = diff(end) }
-    }
     // Office files the command wrote into the person's own folder: the same check as at the work folder's exit
     const g = await guardOffice(ctx, s, changes, by)
     if (g.touched) { end = takeSnapshot(root, s.folder, end, s.store); changes = diff(end) }
@@ -509,7 +423,7 @@ export function withOwnFolderWindow<T>(ctx: AppContext, userId: string, by: Acto
       try { s.store.prune(hashesOf(end)) } catch {}
     }
     if (threw) throw failed
-    return { value: value as T, changes, lost, conflicts, reverted, unreverted, ...(g.blocked.length ? { blocked: g.blocked } : {}) }
+    return { value: value as T, changes, lost, conflicts, ...(g.blocked.length ? { blocked: g.blocked } : {}) }
   }
   const p = s.queue.then(run, run)
   s.queue = p.catch(() => {})

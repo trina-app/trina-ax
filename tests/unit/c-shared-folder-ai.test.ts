@@ -400,7 +400,7 @@ describe('the mark (T13): names and contents in a shared folder are the sharer\'
     expect(shareRow('users/bob/ledger-1.txt')).not.toBeNull()
   })
 
-  test('after a listing, a later answer: a team file change waits for the room card, delete_files refuses', async () => {
+  test('after a listing, a later answer: a team file change waits for its card; his own file goes to the trash with Undo', async () => {
     const dir = folder(), id = shareDir(dir)
     bucket()
     const first = await turn(`look\n${fake({ tool: 'list', args: { path: `/f/${id}` } })}`)
@@ -408,10 +408,11 @@ describe('the mark (T13): names and contents in a shared folder are the sharer\'
     expect(later.cards).toHaveLength(1)
     expect(fs.existsSync(abs('shared/after-folder-list.md'))).toBe(false)
     wr('users/bob/keep-me.md', 'keep')
-    // (since #1338 the delete asks on its card; left unanswered, nothing goes)
+    // a listing in bob's own chat is his own reading: his own file goes to the trash with Undo, no card
+    // (docs/decisions/20261201-no-taint-cards.md, 20261201-undo-not-cards.md)
     const del = await turn(`go on\n${fake({ tool: 'delete_files', args: { paths: ['users/bob/keep-me.md'] }, sayResult: true })}`, first.chatId)
-    expect(del.cards).toHaveLength(1)
-    expect(fs.existsSync(abs('users/bob/keep-me.md'))).toBe(true)
+    expect(del.cards).toHaveLength(0)
+    expect(fs.existsSync(abs('users/bob/keep-me.md'))).toBe(false)
   })
 
   // QA TC-4482: the words name the real source. A listing (or a read) inside a folder shared with the person marks the chat
@@ -429,18 +430,18 @@ describe('the mark (T13): names and contents in a shared folder are the sharer\'
     expect(seenWhy(gexec(first.chatId), 'roomsSeenWhy')).toBe('sharedFileSeenWhy')
     wr('users/bob/keep-listed.md', 'keep')
     const del = await turn(`go on\n${fake({ tool: 'delete_files', args: { paths: ['users/bob/keep-listed.md'] }, sayResult: true })}`, first.chatId)
-    expect(del.cards).toHaveLength(1)
-    expect(del.cards[0]!.question).toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
+    // (his own chat: to the trash with Undo, no card; nothing names team chat rooms)
+    expect(del.cards).toHaveLength(0)
     expect(del.content).not.toContain('team chat rooms')
     expect(scheduledDelete({ ...(gexec(first.chatId) as object), roomsSeen: true }, 'bob', db())).toBeNull() // the person's Always holds after a room or shared-file read (Rule A, decision 20261123-ask-registry-findings)
-    expect(fs.existsSync(abs('users/bob/keep-listed.md'))).toBe(true)
+    expect(fs.existsSync(abs('users/bob/keep-listed.md'))).toBe(false)
     // a change whose card nobody answers: the card's sentence and the refusal name the shared file
     const w = await turn(`go on\n${fake({ tool: 'write', args: { file_path: 'shared/after-listed.md', content: 'x' }, sayResult: true })}`, first.chatId)
     expect(w.cards).toHaveLength(1)
-    // (the wider-audience card says why under its buttons, QA TC-4815)
-    expect(w.cards[0]!.note).toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
-    expect(w.cards[0]!.note).not.toContain(tr('roomsSeenWhy', 'ko').slice(0, 12))
-    expect(w.content).toContain('a file someone shared with the user')
+    // (the wider-audience card for alice's shared file; bob's own chat has no room card, so no line under its buttons:
+    // docs/decisions/20261201-no-taint-cards.md)
+    expect(w.cards[0]!.note ?? '').not.toContain(tr('sharedFileSeenWhy', 'ko').slice(0, 20))
+    expect(w.cards[0]!.note ?? '').not.toContain(tr('roomsSeenWhy', 'ko').slice(0, 12))
     expect(w.content).not.toContain('team chat rooms')
     expect(fs.existsSync(abs('shared/after-listed.md'))).toBe(false)
   })
