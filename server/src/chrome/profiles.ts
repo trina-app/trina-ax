@@ -14,7 +14,13 @@ export const NOT_LINKED = `A profile the user names that is not among their link
 /** `app`: the desktop app's own browser next to the chat, one more choice in a desktop-app turn (id APP_PROFILE_ID) */
 /** `allSites`: "Allow all sites in this profile" holds (chrome/all-sites.ts linkAllowsAll; the chat's own rule is the
  * caller's) */
-export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean }
+/** `here`: the profile is on the computer this message came from (true), on another one (false), or it can't be told
+ * (null or absent: treated as here, as before devices were known); `device`: that computer's plain name ("MacBook Pro",
+ * "Windows PC"), when known (docs/decisions/20261201-device-facts-phase0.md) */
+export interface ChromeProfile { linkId: string; label: string; email: string | null; online: boolean; sites: string[]; onlyListed: boolean; allSites?: boolean; app?: boolean; here?: boolean | null; device?: string | null }
+
+/** "Work" on another computer as a step and the AI say it: "Work · MacBook Pro"; on this computer (or unknown) the name only */
+export const profileWhere = (p: Pick<ChromeProfile, 'label' | 'here' | 'device'>) => (p.here === false && p.device ? `${p.label} · ${p.device}` : p.label)
 
 /** the id the AI names the desktop app's own browser by (`profile: "app"`); never a link id (those are uuids) */
 export const APP_PROFILE_ID = 'app'
@@ -88,7 +94,8 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
   let open = ps.filter((p) => !p.app && ready(p))
   if (hosts.length) {
     const pinned = ps.filter((p) => !p.app && siteCovers(p.sites, hosts[0]!))
-    const pinnedOpen = pinned.filter((p) => ready(p))
+    // ...on this computer: a profile kept on another computer is used only when named (below)
+    const pinnedOpen = pinned.filter((p) => ready(p) && p.here !== false)
     if (pinnedOpen.length === 1) return { profile: pinnedOpen[0]!, args }
     if (pinnedOpen.length > 1) return { refused: `Several open browser profiles have ${hosts[0]} among their sites (${pinnedOpen.map((p) => `"${p.label}"`).join(', ')}): pass \`profile\` with the one whose account this step needs. If the task does not say which account, ${ask}.`, why: 'which one' }
     // the profiles that kept the site are closed: an open one does the call (below), not one limited to its own sites
@@ -99,9 +106,14 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
       return { refused: `The address belongs to the browser profile "${pinned[0]!.label}", which is not open now. Do not use another profile instead; tell the user to open it.${app}`, why: 'pinned offline' }
     }
   }
-  if (open.length === 1) return { profile: open[0]!, args }
-  if (open.length > 1) return { refused: `Several browser profiles are open (${open.map((p) => `"${p.label}"`).join(', ')}): pass \`profile\` with the one whose account this step needs. If the task does not say which account, ${ask}.`, why: 'which one' }
+  // the computer the person writes on first (docs/decisions/20261201-device-facts-phase0.md): a profile known to be on
+  // another computer is never picked by itself (the owner's Windows turn drove the Mac's Chrome without a word)
+  const near = open.filter((p) => p.here !== false)
+  const away = open.filter((p) => p.here === false)
+  if (near.length === 1) return { profile: near[0]!, args }
+  if (near.length > 1) return { refused: `Several browser profiles are open (${near.map((p) => `"${p.label}"`).join(', ')}): pass \`profile\` with the one whose account this step needs. If the task does not say which account, ${ask}.`, why: 'which one' }
   const app = ps.find((p) => p.app && ready(p))
   if (app) return { profile: app, args }
+  if (away.length) return { refused: `No browser profile is open on the computer the user writes from. ${away.map((p) => `"${p.label}"${p.device ? ` is on ${p.device}` : ''}`).join(', ')}: another computer. Do not use it on your own: ${ask} whether to do it there, naming that computer, and pass \`profile\` once they say yes; or they open a browser profile on this computer.`, why: 'other computer' }
   return { refused: 'None of the user\'s browser profiles is open now. Tell the user to open that browser (Chrome, Edge or Brave with the extension connects by itself), or to check Settings › Browser.', why: 'none open' }
 }

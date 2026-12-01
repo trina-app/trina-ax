@@ -4013,6 +4013,8 @@ export const en: Record<MessageKey, string> = {
   'integrations.kind.mcp.desc': 'A service that supports MCP, such as Notion, Linear or GitHub. The service lists the tools it offers.',
   'integrations.kind.http.desc': 'A plain REST API, such as your company\'s own. Enter its address, a key and how to use it.',
   'integrations.status.connected': 'Connected',
+  "integrations.devices.missing": "Not installed",
+  "integrations.devices.here": "{name} (this computer)",
   'integrations.status.needs_auth': 'Sign-in needed',
   "integrations.status.needs_key": "New key needed",
   'integrations.status.error': 'Error',

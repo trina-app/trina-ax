@@ -11,7 +11,7 @@ import type { Group, Integration, IntegrationAccess, IntegrationFlow, User } fro
 import { api, API, ApiError, errorText, isApiError } from '../../lib/api'
 import { closeSignInReturn, desktop, openSignInReturn } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
-import { audienceOf, authorizationUrl, awayFromComputer, flowReasonKey, signInReturnHost } from '../../lib/integrations'
+import { audienceOf, authorizationUrl, awayFromComputer, flowReasonKey, forThisComputer, signInReturnHost } from '../../lib/integrations'
 import { openSignInWindow, reserveSignInWindow as reserveWindow, signInPlace } from '../../lib/driveSignIn'
 import { CopySignInLink } from './CopySignInLink'
 import { useLocale, useT } from '../../i18n'
@@ -273,7 +273,8 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
   const refresh = async (i: Pick<Integration, 'id'>) => {
     setChecking(i.id)
     try {
-      const r = await api.call(API.refreshIntegration, { params: { id: i.id }, body: {} })
+      // an app on the computer: this computer's own check (lib/integrations.ts forThisComputer)
+      const r = forThisComputer(await api.call(API.refreshIntegration, { params: { id: i.id }, body: {} }))
       replace(r)
       // connected with a reason: the check failed, the tools saved before stay (the row says so)
       toast(r.status === 'connected' && !r.lastError ? { level: 'success', text: t('integrations.checked') } : { level: 'warn', text: t('integrations.checkFailed') })

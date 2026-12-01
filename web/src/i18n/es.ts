@@ -3967,6 +3967,8 @@ export const es: Record<MessageKey, string> = {
   'integrations.kind.mcp.desc': "Un servicio compatible con MCP, como Notion, Linear o GitHub. El servicio enumera sus herramientas disponibles.",
   'integrations.kind.http.desc': "Una API REST convencional, como la de su empresa. Introduzca la dirección, una clave y las instrucciones de uso.",
   'integrations.status.connected': "Conectado",
+  "integrations.devices.missing": "No instalado",
+  "integrations.devices.here": "{name} (este ordenador)",
   'integrations.status.needs_auth': "Se requiere iniciar sesión",
   "integrations.status.needs_key": "Se necesita una clave nueva",
   'integrations.status.error': "Error",

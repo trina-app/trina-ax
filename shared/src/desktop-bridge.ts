@@ -257,6 +257,10 @@ export interface DesktopBridge {
    * page), so it does not open in English in a Korean app. Read at each page load. Optional: absent when nothing was
    * chosen and in desktop apps before this addition. */
   locale?: string
+  /** This computer as the page tells the team server on connect (docs/decisions/20261201-device-facts-phase0.md): a
+   * plain name ("MacBook Pro", "Windows PC"; never the hostname), the system's version ("macOS 15.1", "Windows 11") and
+   * the computer's random id (the one its browser profile links carry). Optional: desktop apps before this addition. */
+  device?: { name: string; osVersion: string; computer?: string }
   browser: {
     /** BROWSER_BRIDGE_VERSION of this app (file_upload since 1). Absent in apps before it: 0. */
     version?: number

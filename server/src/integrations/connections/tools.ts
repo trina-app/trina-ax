@@ -37,7 +37,7 @@ import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
 import { approved, approvalsFor, dropApprovals, noteApproval } from '../../chat/card-approvals'
 import { HIDDEN } from './hide'
-import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, say, type TextKey } from './text'
+import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, reasonText, say, type TextKey } from './text'
 import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, toolTitle, type CardLine, type ChangeAction, type FieldWords, type ToolKind, type ValueWords } from './card-lines'
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
@@ -60,6 +60,7 @@ import { ATTACH_HOW, ATTACH_HOW_LOCAL, attachedLines, attachedSummary, handlesAs
 import { sourceOf, type ReadSource } from '../../chat/read-scope'
 import { linkBase, localTeamFiles, LOCAL_LINK_PATH, unlinked, withLinks } from './local-file-links'
 import { getChatRuntime } from '../../chat/runtime'
+import { deviceStates, stateOf, type DeviceStateRow } from './device-state'
 import { awayWords, localSpecOf, notReadyWords, offlineWords, turnAway, turnWindow, type LocalVia } from './local'
 import { PRODUCT } from '@mycel/shared'
 
@@ -1974,6 +1975,24 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         : row.scope === 'personal'
           ? '; in this shared chat it is the user\'s own: what it returns shows to everyone here (the first time they use it in any shared chat the server shows them a short notice; just call the tool, never ask in your own words first)'
           : '; what it returns shows to everyone in this shared chat (the first time the user uses it in any shared chat the server shows them a short notice; just call the tool)'
+      /** an app on the computer, per computer (device-state.ts, docs/decisions/20261201-device-facts-phase0.md): this
+       * computer's last check when it did not work, and the person's other computers'; '' for a person with one computer
+       * (nothing new to say) */
+      const turnDevice = b.desktop ? ((w) => (w ? getChatRuntime(ctx).hub.deviceOfWindow(b.userId, w) : undefined))(turnWindow(ctx.db, b.turnId)) : undefined
+      const localWhere = (row: Row): string => {
+        if (!row.local_app) return ''
+        const states = deviceStates(ctx.db, row.id)
+        // one computer: its status line says it all (T0: nothing new)
+        if (states.length < 2) return ''
+        const mine = stateOf(states, turnDevice)
+        const others = states.filter((r) => r !== mine && !(turnDevice && r.device_key === `os:${turnDevice.os ?? 'unknown'}`))
+        const said = (r: DeviceStateRow) => r.status === 'connected' ? 'works there' : r.reason === 'local_missing' ? 'not installed there' : `not working there ("${reasonText(r.reason, 'en', undefined, row.name)}")`
+        const parts = [
+          ...(mine && mine.status !== 'connected' ? [`its last check on this computer (${mine.device_name}): ${said(mine).replace(' there', ' here')}`] : []),
+          ...(others.length ? [`on the user's other computers: ${others.map((r) => `${r.device_name}: ${said(r)}`).join('; ')} (it runs only on the computer the user writes from; say which computer it is on, never guess)`] : []),
+        ]
+        return parts.length ? `; ${parts.join('; ')}` : ''
+      }
       const tools: TurnTool[] = []
       const taken = new Set<string>()
       const http: Row[] = []
@@ -2004,12 +2023,12 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         // member's, and the shared card asks the asker before its answer is shown to the others). Never a scheduled run or
         // a restricted one; elsewhere the AI is told the one known reason in plain words
         if (row.local_app && !b.desktop) {
-          lines.push(`- ${row.name} (an app on the user's own computer, personal connection): not usable in this answer, because ${awayWords(b.scheduled ? 'schedule' : turnAway(ctx.db, b.turnId))} Do not try another way`)
+          lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): not usable in this answer, because ${awayWords(b.scheduled ? 'schedule' : turnAway(ctx.db, b.turnId))} Do not try another way`)
           continue
         }
         if (row.local_app && !savedTools(ctx.db, row).length) {
           // in the words of its last check (not installed: with the app's download page; QA TC-9006)
-          lines.push(`- ${row.name} (an app on the user's own computer, personal connection): ${notReadyWords(row, localSpecOf(row), SCREEN.connectors(b.shared?.locale ?? 'en', row.name))}`)
+          lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): ${notReadyWords(row, localSpecOf(row), SCREEN.connectors(b.shared?.locale ?? 'en', row.name))}`)
           continue
         }
         if (row.kind === 'http') {
@@ -2052,7 +2071,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
             // a list saved before every tool was kept: checking the connection again gets the rest
             : ` (the service offers ${offered.total} tools; ${saved.length} were saved when the connection was last checked; if the user needs one that is not here, say so: whoever manages the connection can check it again in its settings)`
         const offNote = skipped ? ` (${skipped} more turned off by whoever manages this connection; do not try to reach them another way)` : ''
-        const shared = sharedAccount(row) + addedBy(row) + (row.local_app ? ', an app on the user\'s own computer that the desktop app runs; only you use it, not a sub-agent' : '')
+        const shared = sharedAccount(row) + addedBy(row) + (row.local_app ? `, an app on the user's own computer that the desktop app runs; only you use it, not a sub-agent${localWhere(row)}` : '')
         // no "MCP server" here: the AI repeated it to people ("Calendar MCP server", AI scenario CON-01.calendar,
         // 2026-11-17); the tool names say how to call them
         if (!entries.length && skipped && offered === null) lines.push(`- ${row.name} (${who} connection${shared}): every tool is turned off by whoever manages this connection (they can turn them on in its settings)`)

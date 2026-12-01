@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { PRODUCT } from '@mycel/shared'
 import { ChromeLinkLabel, ChromeSite, type ChromeAllProfiles, type ChromeLink } from '@mycel/shared/api'
 import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { computerNameOf, computerOfAppProfile, osOfBrowserLabel } from '@mycel/shared/device'
 import { linkOfProfile as sharedLinkOfProfile } from '@mycel/shared/api'
 import type { DesktopBrowserProfile } from '@mycel/shared'
 import { useLocale, useT } from '../../i18n'
@@ -91,6 +92,8 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
   const every = data?.allProfiles
   const everyOn = !!every?.on && every.offered
   const showEvery = !!every && (every.offered || every.on) && !!data?.links.length
+  // the profiles are on two or more computers: each row says which one (one computer: nothing new)
+  const computers = new Set((data?.links ?? []).map((l) => computerOfAppProfile(l.appProfile) ?? osOfBrowserLabel(l.browser)).filter(Boolean)).size > 1
   return (
     <section className="mb-8" data-testid="chrome-link" aria-labelledby="chrome-link-title">
       <h2 id="chrome-link-title" className="mb-1 text-title-sm font-semibold">{t('settings.chrome.title')}</h2>
@@ -123,7 +126,7 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
               // only a link the app made knows its profile for sure (review: a name or an account may be another
               // computer's, and the app's Connect would not renew an icon-made link)
               const own = l.appProfile ? profiles?.find((p) => p.key === l.appProfile) : undefined
-              return <LinkRow key={l.id} link={l} every={everyOn} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
+              return <LinkRow key={l.id} link={l} every={everyOn} computers={computers} busy={busy} startOpen={openIds.includes(l.id)} now={now} onDisconnect={onDisconnect} onPatch={onPatch}
                 {...(own && onConnectProfile ? { profile: own, connecting: connecting === profileKey(own) || connecting === 'all', anyConnecting: !!connecting, onReopen: () => onConnectProfile(own) } : {})} />
             })}
           </ul>
@@ -190,6 +193,15 @@ function ThisComputer({ profiles, links, connecting, onConnect, onConnectAll }: 
   )
 }
 
+/** The computer a link is on, as its row says it (docs/decisions/20261201-device-facts-phase0.md): this computer by
+ * the desktop app's own name with "(this computer)", another by its system ("Mac", "Windows PC"); null: not known. */
+function computerLabel(l: Pick<ChromeLink, 'appProfile' | 'browser'>, t: ReturnType<typeof useT>): string | null {
+  const d = desktop()
+  const mine = d?.device?.computer && computerOfAppProfile(l.appProfile) === d.device.computer ? d.device : null
+  if (mine) return t('integrations.devices.here', { name: mine.name })
+  return computerNameOf({ appProfile: l.appProfile, browser: l.browser }, [])
+}
+
 /** a profile's site choice: ask for each new site, all sites, only the listed ones */
 export type SiteMode = 'ask' | 'all' | 'listed'
 /** `every`: "Don't ask for sites in any profile" is on (and the team allows it): all sites unless limited to the list */
@@ -201,7 +213,7 @@ export const siteModePatch = (m: SiteMode, every = false): ChromeLinkPatch => (m
 
 /** One linked profile: its name (renamed in place), its state, Disconnect, its one site choice with the sites under it,
  * and history search. */
-function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen }: { link: ChromeLink; every?: boolean; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
+function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, onPatch, profile, connecting = false, anyConnecting = false, onReopen, computers = false }: { link: ChromeLink; every?: boolean; computers?: boolean; busy: string | null; startOpen: boolean; now: number; onDisconnect(l: ChromeLink): void; onPatch(l: ChromeLink, p: ChromeLinkPatch): Promise<boolean>; profile?: DesktopBrowserProfile; connecting?: boolean; anyConnecting?: boolean; onReopen?(): void }) {
   const t = useT()
   const locale = useLocale()
   const [adding, setAdding] = useState(startOpen)
@@ -210,7 +222,11 @@ function LinkRow({ link: l, every = false, busy, startOpen, now, onDisconnect, o
   const [siteError, setSiteError] = useState(false)
   const saving = busy === l.id || busy === `unlink:${l.id}`
   // the profile's account and browser, each once (not when the name says it already: "Work (ann@x.com)")
-  const extras = [l.email && !l.label.includes(l.email) ? l.email : null, l.browser && l.browser !== l.label ? l.browser : null].filter((x): x is string => !!x)
+  // the person's profiles are on two or more computers (`computers`): which one, "Chrome · MacBook Pro (this computer)"
+  // (docs/decisions/20261201-device-facts-phase0.md); one computer: as before
+  const where = computers ? computerLabel(l, t) : null
+  const browser = l.browser && l.browser !== l.label ? (where ? `${l.browser.replace(/ on (Mac|Windows|Linux|ChromeOS)$/, '')} · ${where}` : l.browser) : where
+  const extras = [l.email && !l.label.includes(l.email) ? l.email : null, browser].filter((x): x is string => !!x)
   const mode = siteModeOf(l, every)
   // the team does not let people allow all sites in a profile: that choice is not offered (one line says so)
   const allOffered = l.allSitesOffered !== false

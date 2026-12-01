@@ -3,6 +3,7 @@
 // keep-alive handling. Transport-agnostic: Bun WebSockets (routes/ws.ts) and the relay client's virtual sockets
 // both come in through attach().
 import { mobileUserAgent } from './device'
+import { deviceKey, deviceOfUserAgent, withHello, type DeviceFacts } from '@mycel/shared/device'
 import {
   ClientFrame, WS_BEARER_PREFIX, WS_MAX_BUFFERED_BYTES, WS_PING_INTERVAL_MS, WS_REPLAY_MIN_EVENTS, WS_REPLAY_MIN_MS,
   WsClose, WsConnectQuery, type ControlFrame, type ServerEvent, type ServerEventInput,
@@ -55,6 +56,9 @@ interface Socket {
   panel?: boolean
   /** a phone or tablet browser (its User-Agent, realtime/device.ts): its turns never use the person's linked profiles */
   mobile?: boolean
+  /** the device the window runs on (its User-Agent, and a desktop app's hello: shared/src/device.ts): display facts for
+   * the AI and Settings, never an access decision (docs/decisions/20261201-device-facts-phase0.md) */
+  device?: DeviceFacts
 }
 
 /** What a side panel's window hears: its chats, their answers and cards (docs/decisions/20261129-chrome-side-panel.md).
@@ -262,6 +266,7 @@ export class Hub implements RealtimeHub {
     if (prev) { prev.closed = true; u.sockets.delete(windowId); try { prev.conn.close(WsClose.replaced, 'replaced by a newer connection') } catch {} }
     const exp = auth.session.expiresAt ? Date.parse(auth.session.expiresAt) : NaN
     const s: Socket = { conn, userId, windowId, sessionId: auth.session.id, pane: q.data.pane ?? 0, origin: pageOrigin, expiresAt: Number.isFinite(exp) ? exp : Infinity, ready: false, closed: false, ...(auth.session.panel ? { panel: true } : {}), ...(mobileUserAgent(req.headers.get('user-agent'), req.headers.get('sec-ch-ua-mobile')) ? { mobile: true } : {}) }
+    s.device = s.panel ? { ...deviceOfUserAgent(req.headers.get('user-agent')), kind: 'panel' } : withHello(deviceOfUserAgent(req.headers.get('user-agent'), req.headers.get('sec-ch-ua-mobile')), { name: q.data.dn, osVersion: q.data.dv, computer: q.data.dc })
     u.sockets.set(windowId, s)
     while (u.sockets.size > MAX_SOCKETS_PER_USER) {
       const [, oldest] = u.sockets.entries().next().value as [string, Socket]
@@ -490,6 +495,24 @@ export class Hub implements RealtimeHub {
   originOfWindow(userId: string, windowId: string): string | null {
     const s = this.users.get(userId)?.sockets.get(windowId)
     return s && !s.closed ? s.origin : null
+  }
+  /** the device a window runs on (Socket.device), or undefined when the window has no open WebSocket */
+  deviceOfWindow(userId: string, windowId: string): DeviceFacts | undefined {
+    const s = this.users.get(userId)?.sockets.get(windowId)
+    return s && !s.closed ? s.device : undefined
+  }
+  /** The person's devices with a window open now, one per device (shared/src/device.ts deviceKey; the newest window's
+   * facts: an app updated since an older window opened says its new version), side panels left out (their browser
+   * profile says where they are). */
+  devicesOf(userId: string): { key: string; device: DeviceFacts; windows: string[] }[] {
+    const out = new Map<string, { key: string; device: DeviceFacts; windows: string[] }>()
+    for (const s of this.users.get(userId)?.sockets.values() ?? []) {
+      if (s.closed || !s.ready || !s.device || s.device.kind === 'panel') continue
+      const key = deviceKey(s.device)
+      const had = out.get(key)
+      if (had) { had.device = s.device; had.windows.push(s.windowId) } else out.set(key, { key, device: s.device, windows: [s.windowId] })
+    }
+    return [...out.values()]
   }
   /** the sign-in (session) a window is on: its desktop app's computer report is per sign-in (realtime/presence.ts) */
   sessionOfWindow(userId: string, windowId: string): string | undefined { return this.users.get(userId)?.sockets.get(windowId)?.sessionId }
