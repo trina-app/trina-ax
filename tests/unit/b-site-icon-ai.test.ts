@@ -31,9 +31,14 @@ const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).j
 const json = (o: unknown) => '```json\n' + JSON.stringify(o) + '\n```'
 const enc = (s: string) => new TextEncoder().encode(s)
 const BROWSER = htmlPdfUnavailable() === null ? findPdfBrowser() : null
-const withBrowser = BROWSER ? test : test.skip
 const FFMPEG = which('ffmpeg')
-if (!BROWSER) console.warn(`b-site-icon-ai: no headless browser in the isolation here (${htmlPdfUnavailable()}); the SVG drawing cases are skipped`)
+// CI's unit shards have no browser (their browser cases skip); its own step "SVG drawing in the locked browser"
+// (.github/workflows/ci.yml) installs the pinned chrome-headless-shell and ffmpeg and sets this, so there the drawing
+// cases must run: a missing browser, isolation or ffmpeg fails them instead of skipping
+const REQUIRED = process.env.MYCEL_TEST_REQUIRE_SVG_BROWSER === '1'
+const withBrowser = BROWSER || REQUIRED ? test : test.skip
+if (REQUIRED && (!BROWSER || !FFMPEG)) console.error(`b-site-icon-ai: the SVG drawing cases are required here, but ${!BROWSER ? `there is no browser in the isolation (${htmlPdfUnavailable()})` : 'there is no ffmpeg'}`)
+else if (!BROWSER) console.warn(`b-site-icon-ai: no headless browser in the isolation here (${htmlPdfUnavailable()}); the SVG drawing cases are skipped`)
 
 const mark = pngOf(128, 128, (x, y) => (Math.hypot(x - 64, y - 64) < 40 ? [255, 255, 255] : [14, 94, 78]))
 const ruleOf = (url: string, bytes = mark, source: SiteIcon['source'] = 'apple'): SiteIcon => ({ bytes, type: 'image/png', width: imageInfo(bytes)!.width, height: imageInfo(bytes)!.height, url, source })
@@ -62,11 +67,17 @@ describe('reading the answer and deciding (no server)', () => {
       const r = ruleOf(rule.url, mark, source)
       expect(decideTeamIcon({ rule: r, ruleShown: true, looks: [look('L1', r.url)] }, done({ logo: null })), source).toMatchObject({ outcome: 'rules', ai: 'declared' })
     }
-    const guessed = ruleOf(rule.url, mark, 'logo')
-    expect(decideTeamIcon({ rule: guessed, ruleShown: true, looks: [look('L1', guessed.url)] }, done({ logo: null, why: 'a product photo' }))).toEqual({ outcome: 'rejected', icon: null })
+    // guessed by the rules (an <img> named logo; the root /apple-touch-icon.png or /favicon.ico tried when the page names
+    // none) or a stored tag this version does not know: a "no" removes it
+    for (const source of ['logo', 'apple-root', 'ico-root', 'unknown'] as const) {
+      const guessed = ruleOf(rule.url, mark, source)
+      expect(decideTeamIcon({ rule: guessed, ruleShown: true, looks: [look('L1', guessed.url)] }, done({ logo: null, why: 'not the mark' })), source).toEqual({ outcome: 'rejected', icon: null })
+    }
     // a "no" to the rules' pick and another picture chosen: that picture, declared or not
     expect(decideTeamIcon(ruleSeen, done({ logo: 'L2', why: 'the real mark' }))).toMatchObject({ outcome: 'picked', icon: { url: other.url } })
     expect(declaredIcon('logo')).toBe(false)
+    expect(declaredIcon('ico-root')).toBe(false)
+    expect(declaredIcon('')).toBe(false)
     // "none" without having looked at the rules' picture: the rules stand
     expect(decideTeamIcon({ rule, ruleShown: false, looks: [] }, done({ logo: null }))).toMatchObject({ outcome: 'rules', ai: 'unclear', icon: { url: rule.url } })
     for (const ai of ['none', 'failed', 'timeout'] as const) expect(decideTeamIcon(ruleSeen, { ai })).toMatchObject({ outcome: 'rules', ai, icon: { url: rule.url } })
@@ -121,6 +132,13 @@ describe('SVG drawn in the locked browser (svg-raster.ts)', () => {
     expect(isSvgBytes(enc('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(true)
     expect(isSvgBytes(enc('﻿<?xml version="1.0"?>\n<!-- x --><svg viewBox="0 0 1 1"></svg>'))).toBe(true)
     expect(isSvgBytes(enc('<!doctype html><html><body><svg></svg></body></html>'))).toBe(false)
+    // a page that starts with a comment and has an inline <svg>: the first element after the prolog is <html>, not <svg>
+    expect(isSvgBytes(enc('<!-- built 2026 -->\n<html><head></head><body><svg viewBox="0 0 1 1"></svg></body></html>'))).toBe(false)
+    expect(isSvgBytes(enc('<!-- a -->\n<!DOCTYPE html>\n<svg viewBox="0 0 1 1"></svg>'))).toBe(false)
+    expect(isSvgBytes(enc('<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><svg/></html>'))).toBe(false)
+    expect(isSvgBytes(enc('<!-- note --><div><svg/></div>'))).toBe(false)
+    // a real SVG prolog: the declaration, comments, an SVG doctype with an internal subset, then the root
+    expect(isSvgBytes(enc('<?xml version="1.0"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [ <!ENTITY a "b"> ]>\n<!-- logo -->\n<svg width="10" height="10"/>'))).toBe(true)
     expect(isSvgBytes(makePng(8, 8))).toBe(false)
     expect(svgAspect('<svg width="300" height="60">')).toBe(5)
     expect(svgAspect('<svg width="100%" height="100%" viewBox="0 0 50 100">')).toBe(0.5)
@@ -139,6 +157,7 @@ describe('SVG drawn in the locked browser (svg-raster.ts)', () => {
   })
 
   withBrowser('drawn to a see-through PNG of its own shape; its scripts never run and nothing it names is fetched', async () => {
+    expect(BROWSER).not.toBeNull()
     let asked = 0
     const web = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch() { asked++; return new Response('x') } })
     try {
@@ -242,6 +261,8 @@ describe('logo_look: the guard on addresses the AI names, the checks, the cap', 
   })
 
   withBrowser('an SVG-only logo is drawn, then judged and tiled like any picture (ffmpeg); without ffmpeg a see-through drawing is refused in words', async () => {
+    // (CI's step: ffmpeg is there, so the drawn logo is tiled, never only the "refused in words" branch)
+    if (REQUIRED) expect(FFMPEG).not.toBeNull()
     const t = _teamIconTaskForTest('c-look-4', { net: net(), ffmpeg: FFMPEG, browser: BROWSER })
     try {
       const r = await lookFor('c-look-4', U('acme.example', '/logo.svg'), show)
@@ -392,6 +413,37 @@ describe('the logo task as a turn, and the two presses', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 
+  test('the replace never leaves a moment without a logo: the logo is never moved aside, the new file is renamed over it', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ticon-'))
+    const real = { rename: fs.renameSync, unlink: fs.unlinkSync, rm: fs.rmSync }
+    const seen: string[] = []
+    try {
+      const first = saveTeamIconIfAbsent(dir, makePng(100, 100, [1, 1, 1]), 'image/png')!
+      const target = teamIconFile(dir)
+      // every rename and removal while it runs: the logo file is there before and after each one, and only a temporary
+      // file is ever renamed (onto the logo), so no reader finds none
+      fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+        expect(fs.existsSync(target)).toBe(true)
+        seen.push(`${path.basename(String(from)).replace(/\.[0-9a-f]{12}\./, '.<id>.')} -> ${path.basename(String(to))}`)
+        real.rename(from, to)
+        expect(fs.existsSync(target)).toBe(true)
+      }) as typeof fs.renameSync
+      fs.rmSync = ((p: fs.PathLike, o?: fs.RmOptions) => { expect(String(p)).not.toBe(target); real.rm(p, o) }) as typeof fs.rmSync
+      fs.unlinkSync = ((p: fs.PathLike) => { expect(String(p)).not.toBe(target); real.unlink(p) }) as typeof fs.unlinkSync
+      const mine = replaceTeamIconIf(dir, makePng(120, 120, [3, 3, 3]), 'image/png', first.version)!
+      expect(seen).toEqual([`team-icon.<id>.tmp -> team-icon`])
+      expect(readTeamIcon(dir)!.version).toBe(mine.version)
+      // a mismatch renames nothing and leaves only the logo
+      seen.length = 0
+      expect(replaceTeamIconIf(dir, makePng(130, 130, [5, 5, 5]), 'image/png', first.version)).toBeNull()
+      expect(seen).toEqual([])
+      expect(fs.readdirSync(dir)).toEqual([path.basename(target)])
+    } finally {
+      fs.renameSync = real.rename; fs.unlinkSync = real.unlink; fs.rmSync = real.rm
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   const runState = async (user: string) => h.api(user).call(API.teamIconSiteRun)
   const audits = () => h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'team_icon.set' ORDER BY rowid DESC LIMIT 1").get() as { detail: string } | null
 
@@ -465,6 +517,36 @@ describe('the logo task as a turn, and the two presses', () => {
     expect(r.teamIconPending).toBe(true)
     expect(await waitFor(async () => (await runState('dana')).status === 'set', { timeoutMs: 30_000 })).toBe(true)
     expect(await runState('dana')).toMatchObject({ status: 'set', ai: 'picked' })
+  })
+
+  test('the onboarding press: the staged icon\'s source tag decides whether a "no" removes it; an unknown tag is not declared', async () => {
+    const { TEAM_ICON_AI_SITE } = await import('../../server/src/onboarding/welcome')
+    const { assetDir, stageSiteIcon } = await import('../../server/src/onboarding/brand-assets')
+    const pressWith = async (source: string) => {
+      // a fresh website run (asked once per website) while the team has no logo, a reading that staged an icon
+      const row = h.ctx.db.query("SELECT value FROM settings WHERE key = 'onboarding.welcome'").get() as { value: string } | null
+      if (row) { const v = JSON.parse(row.value); delete v[TEAM_ICON_AI_SITE]; h.ctx.db.query("UPDATE settings SET value = ? WHERE key = 'onboarding.welcome'").run(JSON.stringify(v)) }
+      if (readTeamIcon(h.ctx.config.dataDir)) fs.rmSync(teamIconFile(h.ctx.config.dataDir))
+      const chat = await h.api('dana').call(API.createChat, { body: {} })
+      h.ctx.db.query("INSERT INTO onboarding_profile_drafts (chat_id, user_id, source, website, site, created_at) VALUES (?, 'dana', 'website', ?, 'acme.example', ?)").run(chat.id, site(), new Date().toISOString())
+      h.ctx.db.query("INSERT INTO onboarding_brand_assets (chat_id, seq, kind, url, page_url, title, text, created_at) VALUES (?, 1, 'page', ?, ?, 'Acme', 'Acme makes quiet desk fans.', ?)").run(chat.id, site(), site(), new Date().toISOString())
+      stageSiteIcon(h.ctx.engineConfig.dataDir, chat.id, ruleOf(site('/touch.png')))
+      // the tag as the meta file holds it (an older or a damaged one: as written, not as the type allows)
+      const meta = path.join(assetDir(h.ctx.engineConfig.dataDir, chat.id), 'site-icon.json')
+      fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, 'utf8')), source }))
+      setSiteIconNetForTests(h.ctx, { net, ai: { ffmpeg: null, ask: fake({ tool: 'logo_look', args: { url: site('/touch.png') } }, { say: json({ logo: null, why: 'not sure' }) }) } })
+      expect((await h.api('dana').call(API.welcomeBrand, { body: { files: [] } })).teamIconPending).toBe(true)
+      expect(await waitFor(async () => (await runState('dana')).status !== 'running', { timeoutMs: 30_000 })).toBe(true)
+      return runState('dana')
+    }
+    // named by the page's markup: kept after a "no"
+    expect(await pressWith('apple')).toMatchObject({ status: 'set', ai: 'rules' })
+    expect(JSON.parse(audits()!.detail)).toMatchObject({ ai: 'rules (declared)' })
+    // the root guess, a tag this version does not know, or none: not declared, the "no" removes it
+    for (const source of ['ico-root', 'from-an-older-version', '']) {
+      expect(await pressWith(source), source).toMatchObject({ status: 'none' })
+      expect(readTeamIcon(h.ctx.config.dataDir), source).toBeNull()
+    }
   })
 
   test('without AI help (switched off for the test): the press is the rules alone, as before', async () => {

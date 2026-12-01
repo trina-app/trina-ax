@@ -19,8 +19,9 @@
 // (svg-raster.ts). A page gives the list of the icon and logo pictures it names, never its text.
 // Fail closed: no AI, an engine error, the time limit, an answer without JSON or with an unknown id, or a "none" from an
 // AI that never looked at the rule's picture: the rules' result stands, as without AI. A "none" never removes an icon the
-// website itself declares (apple-touch, manifest, link rel=icon, favicon.ico): the AI's no counts only for a picture the
-// rules guessed from the page (an <img> named logo), where a product photo once slipped through (decideTeamIcon).
+// website itself names (its markup's link rel=icon or apple-touch-icon, its manifest): the AI's no counts only for a
+// picture the rules guessed (an <img> named logo, where a product photo once slipped through; the root
+// /apple-touch-icon.png or /favicon.ico tried when the page names none) (decideTeamIcon).
 // The task runs on the engine's normal model class (Claude Code: Sonnet, low effort; Codex: its cheapest model, as
 // measured within the limit), never Claude's smallest: Haiku rejected valid icons and searched poorly (QA 2026-12-01).
 import { checkTeamIcon, imageInfo, type TeamIconType } from '@mycel/shared'
@@ -69,9 +70,10 @@ export function teamIconModelFor(engine: EngineId, confs: EngineConfs): string |
   return null
 }
 
-/** Where a rules' pick came from that the website itself declares as its icon (a link rel=icon or apple-touch-icon, its
- * manifest, its favicon.ico or the standard /apple-touch-icon.png): the site's own statement of its mark. Only a
- * picture the rules guessed from the page ('logo': an <img> whose alt, class or name says logo) can be a photo. */
+/** Where a rules' pick came from that the website itself names as its icon (its markup's link rel=icon or
+ * apple-touch-icon, its manifest): the site's own statement of its mark. Not declared: what the rules guessed (an <img>
+ * or og:logo named logo, where a product photo once slipped through; the root /apple-touch-icon.png and /favicon.ico
+ * tried when the page names none) and a stored tag this version does not know. */
 const DECLARED: ReadonlySet<IconSource> = new Set<IconSource>(['apple', 'manifest', 'icon', 'ico'])
 export const declaredIcon = (source: string): boolean => DECLARED.has(source as IconSource)
 
@@ -118,7 +120,7 @@ export function teamIconSystemPrompt(m: TeamIconMaterial, o: { history?: { role:
     '',
     '## How',
     m.rule
-      ? `1. Look at the rules' picture first: ${LOGO_LOOK} with exactly its address above. If it is this company's logo or app icon (its symbol, its initial or its name in its own brand look), answer with its id. An icon the website declares for itself (an apple-touch icon, its manifest's icon, its favicon) is the company's own mark even when it shows only a letter, a shape or the name on a coloured tile: keep it unless it clearly is something else. Not a logo: a product photo, a person, a banner or a scene, or another company's, a platform's or a hosting service's icon.`
+      ? `1. Look at the rules' picture first: ${LOGO_LOOK} with exactly its address above. If it is this company's logo or app icon (its symbol, its initial or its name in its own brand look), answer with its id. An icon the page's markup or manifest names for itself (named as apple, manifest, icon or ico) is the company's own mark even when it shows only a letter, a shape or the name on a coloured tile: keep it unless it clearly is something else. Not a logo: a product photo, a person, a banner or a scene, or another company's, a platform's or a hosting service's icon.`
       : `1. Look at the website's home page with ${LOGO_LOOK} to see the pictures it names, then look at the likeliest ones.`,
     `2. Not found yet: look at the likeliest pictures the home page names; when the site does not open or names none that fits, use web search for the company's logo (its app's store page, Wikipedia or Wikimedia Commons, its other domains, its brand or press page) and look at what you find. Find addresses with web search rather than guessing them. A square app icon or the symbol alone fits a small tile best; when the logo is only a wide wordmark, look for the company's app icon or its square profile picture instead.`,
     '3. Be quick: a few looks, then answer. Never answer with a picture you did not look at.',
@@ -328,7 +330,8 @@ export function decideTeamIcon(st: Pick<TaskState, 'rule' | 'ruleShown' | 'looks
   // "none" only when it saw the rule's picture (with no rule pick: nothing found either way); and never over an icon the
   // website declares itself: one weak look does not outweigh the site's own statement of its mark (the rules already
   // checked its size and shape), so a "no" that found nothing better keeps it ("declared"). A "no" removes only a
-  // picture the rules guessed from the page (an <img> named logo: the product photo of #711's QA)
+  // picture the rules guessed (an <img> named logo: the product photo of #711's QA; a root /favicon.ico the page never
+  // named; an unknown stored tag)
   if (v?.kind === 'none' && (st.ruleShown || !st.rule)) {
     if (!st.rule) return { outcome: 'rules', icon: null, ai: 'done' }
     return declaredIcon(st.rule.source) ? { outcome: 'rules', icon: rules, ai: 'declared' } : { outcome: 'rejected', icon: null }

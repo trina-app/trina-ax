@@ -35,8 +35,10 @@
   `{"logo": "L2" | null, "why": "…"}`.
 - **Rule, the server decides:** a known id → that picture (checked again as an upload would be). `null` **after the
   AI looked at the rules' pick** → nothing is set (the person uploads; "not found" in Admin), **unless the rules' pick
-  is an icon the website declares itself** (a link `rel=icon` or `apple-touch-icon`, its manifest's icon, its
-  `favicon.ico` or the standard `/apple-touch-icon.png`): then the rules' pick stays (audited `ai: rules (declared)`).
+  is an icon the website names itself** in its markup (a link `rel=icon` or `apple-touch-icon`) or its manifest: then
+  the rules' pick stays (audited `ai: rules (declared)`). The root `/apple-touch-icon.png` and `/favicon.ico` the rules
+  try when the page names none are their guesses (sources `apple-root`, `ico-root`), as is a stored tag this version does
+  not know (`unknown`, e.g. an older staged icon's): a "no" removes those.
   A `null` removes only a picture the rules guessed from the page (an `<img>` or `og:logo` named logo, source `logo`).
   No AI, an engine error, the time limit, no JSON, an unknown id, or a `null` without having looked at the rules' pick
   → **the rules' result** (fail closed = #711).
@@ -80,6 +82,13 @@
   this hidden chat's steps are deleted with it. The logo task now writes each of its searches to tool_events (tool
   `WebSearch` or `web_search`, the query and the number of hits, never their text) and logs its looks and searches
   ("team logo AI task"). The instructions now ask for web search instead of guessed addresses.
+- **Review follow-ups (2026-12-01):** an SVG is recognised only by its root: the first element after the prolog (the
+  XML declaration, comments, an SVG doctype) must be `<svg>`, so an HTML page that starts with a comment and holds an
+  inline `<svg>` is a page. `replaceTeamIconIf` writes the new logo to a temporary file and renames it over the old one
+  after comparing (one synchronous step; every writer of the logo is in the server process), so there is never a moment
+  without a logo. CI's unit shards have no browser, so a step of shard 1 installs the pinned chrome-headless-shell, its
+  libraries and ffmpeg from scripts/system/packages.json and runs the SVG cases with
+  `MYCEL_TEST_REQUIRE_SVG_BROWSER=1`, where a missing browser fails them instead of skipping them.
 - **Why the guard is enough against prompt injection:** website text and search results can make the AI ask for any
   address, but `logo_look` is the only way out and it refuses private, loopback, link-local, metadata and this server's
   own addresses on every hop; the AI has no other tool to send anything anywhere, and the only thing it controls is

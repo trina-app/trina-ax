@@ -22,7 +22,7 @@ import { egressOf, egressSettled, exitAddressCheckOff } from '../tools/egress'
 import { webScope } from '../onboarding/draft'
 import { readCompanyProfile } from '../onboarding/profile'
 import { markTeamIconAi, teamIconAiTried } from '../onboarding/welcome'
-import { fetchSiteIcon, type IconSource, type PickOptions, type SiteIcon } from '../onboarding/site-icon'
+import { fetchSiteIcon, iconSourceOf, type PickOptions, type SiteIcon } from '../onboarding/site-icon'
 import { runTeamIconAi, teamIconAiAvailable, type TeamIconAiOptions, type TeamIconAiOutcome } from '../onboarding/site-icon-ai'
 import type { NetOptions } from '../onboarding/brand-assets'
 import { getTeamSettings } from './settings'
@@ -174,7 +174,7 @@ export function startOnboardingIconAi(ctx: AppContext, rt: ChatRuntime | null, w
   if (!site?.own || teamIconAiTried(ctx, site.website) || !aiHelps(ctx, rt, who, locale)) return false
   markTeamIconAi(ctx, site.website)
   const info = staged ? imageInfo(staged.bytes) : null
-  const rule: SiteIcon | null = staged && info ? { bytes: staged.bytes, type: info.type, width: info.width, height: info.height, url: staged.url, source: (staged.source || 'icon') as IconSource } : null
+  const rule: SiteIcon | null = staged && info ? { bytes: staged.bytes, type: info.type, width: info.width, height: info.height, url: staged.url, source: iconSourceOf(staged.source) } : null
   runInBackground(ctx, rt, who, locale, site, null, async () => rule)
   return true
 }

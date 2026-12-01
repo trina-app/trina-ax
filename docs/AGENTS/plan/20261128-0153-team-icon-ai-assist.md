@@ -147,3 +147,15 @@ Changes, general (nothing keyed to a site):
   letter or a shape on a tile.
 - Tests: the decision table for every source, the admin press (declared kept and audited; a guessed product photo
   rejected end to end), the model per engine, the WebSearch launch flags and audit line.
+
+## Follow-up: review of a384e365b (2026-12-01)
+
+- Declared means named by the page's markup or its manifest only: the rules' root guesses get their own sources
+  (`apple-root`, `ico-root`), and a staged icon's stored tag goes through `iconSourceOf` (unknown: `unknown`, not
+  declared). Tests: the candidates' sources, the decision for every source, the onboarding press with a staged tag.
+- `isSvgBytes`: the first element after the prolog must be `<svg>` (an HTML page with a comment and an inline SVG is not).
+- `replaceTeamIconIf`: compare, then rename the synced temporary file over the logo (atomic; no moment without one).
+  Test: the logo file exists before and after every rename, only the temporary file is renamed.
+- CI: the unit shards have no browser or ffmpeg (the SVG cases skipped there). Shard 1 now installs both from the one
+  list and runs the SVG cases with `MYCEL_TEST_REQUIRE_SVG_BROWSER=1` (fail, never skip). Tried in an Ubuntu 24.04
+  container: 5 SVG cases pass with the pinned browser and ffmpeg; without them they fail.

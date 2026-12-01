@@ -35,9 +35,17 @@ let draws = 0
 
 /** Is it SVG by its bytes (an XML or <svg> start, a root <svg> element in the first 64 KiB)? Never by a name or a type. */
 export function isSvgBytes(b: Uint8Array): boolean {
-  const head = Buffer.from(b.buffer, b.byteOffset, Math.min(b.byteLength, 64 * 1024)).toString('utf8').replace(/^﻿/, '').trimStart()
-  if (!/^(<\?xml|<!--|<!doctype svg|<svg[\s>])/i.test(head)) return false
-  return /<svg[\s>]/i.test(head)
+  let head = Buffer.from(b.buffer, b.byteOffset, Math.min(b.byteLength, 64 * 1024)).toString('utf8').replace(/^﻿/, '')
+  // the prolog only: the XML declaration, comments, processing instructions, whitespace and an SVG doctype (an internal
+  // subset in brackets); the first element after it must be the <svg> root. An HTML page (a comment, then <html> or
+  // <!doctype html>, with an inline <svg> further down) is not an SVG
+  for (let i = 0; i < 64; i++) {
+    head = head.trimStart()
+    const m = /^(<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!doctype\s+svg\b(?:[^\[>]|\[[\s\S]*?\])*>)/i.exec(head)
+    if (!m) break
+    head = head.slice(m[0].length)
+  }
+  return /^<svg[\s>/]/i.test(head) || /^<[a-z][\w.-]*:svg[\s>/]/i.test(head)
 }
 
 const length = (raw: string | undefined): number | null => {
