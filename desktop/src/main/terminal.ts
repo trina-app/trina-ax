@@ -567,6 +567,8 @@ export class TerminalHost {
       // copies between the team and the chat's folder: asked every time on the pane's bar, never covered by a rule
       // (docs/decisions/20261201-terminal-shared-heavy-jobs.md)
       if (!io) return result('This desktop app window cannot reach the team server for files.', false, 'error')
+      // a call that does not name its person cannot be checked: no files (security review of #918)
+      if (call.user === undefined) return result('Not copied: this request does not say whom it is for (the team server is older than this app).', false, 'refused')
       const folder = realFolder(key === this.key ? this.folder().path : homedir())
       const home = realFolder(homedir())
       // never the home folder (a chat with no folder linked): `out` could send the person's keychains, cookies or keys,

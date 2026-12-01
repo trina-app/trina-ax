@@ -322,6 +322,8 @@ test('shared chat label; terminal_files in and out, only in a linked folder', as
     await term.getByTestId('term-ask-run-confirm').click()
     expect(text(await result(ACME, again.callId))).toContain('clip (2).txt')
     expect(readFileSync(join(folder, 'clip.txt'), 'utf8')).toBe('first')
+    // a call that names nobody (an older server): refused
+    expect(outcome(await run(ACME, 'terminal_files', { in: [await up('n.txt', 'x')] }, { chatId: chat, user: null }))).toBe('refused')
     // hidden names and node_modules in any case: refused before any question
     for (const name of ['.zshrc', 'NODE_MODULES']) expect(outcome(await run(ACME, 'terminal_files', { in: [await up(name, 'x')] }, { chatId: chat })), name).toBe('guard')
 
