@@ -69,11 +69,11 @@ Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka mint
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina membuka sesi Expo card news yang dimulai Leo dan Sam di proyek Food expo dan membaca apa yang mereka minta, dengan konten carousel terbuka di sampingnya: sampul gelap bertuliskan “Food arrives cold, every time.”. Ia meminta sampul hitung mundur, dan jawaban Trina, yang berjalan dengan akses Mina, mengubah kartu 1 menjadi kartu krem dengan “2 days to go” besar dan booth B14."></picture>
 
-### Tanya di samping ruang mana pun, kirim dengan satu klik
+### Satu otak untuk tim, bekerja di komputer masing-masing
 
-Setiap ruang punya chat samping yang hanya Anda lihat. Tanyakan ke Trina di sana, tentang percakapannya atau file di dalamnya, lalu cukup satu klik untuk mengirim jawabannya ke ruang itu.
+AI tim Anda berjalan di server tim bersama file, chat, skill, dan koneksi tim, dan memutuskan setiap langkah di sana. Komputer Anda hanya menjalankan langkah yang dikirimkan: langkah browser di situs yang Anda izinkan (di browser aplikasi desktop atau Chrome Anda yang sudah masuk), aplikasi yang Anda hubungkan, dan baris terminal yang Anda setujui dengan Jalankan. Setiap perintah terminal dari AI tercatat di log aktivitas admin, dan di web AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="Di grup Expo booth crew, Mina membuka PDF aturan peserta pameran dari pihak venue, meminta Trina di chat samping yang hanya ia lihat untuk membuat daftar periksa stan satu halaman, lalu mengirim jawabannya ke grup dengan satu klik. Sam membalas."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="Di aplikasi desktop, Mina meminta Trina mendaftarkan staf booth pameran di Event desk Dawnroute, halaman di jaringan kantor, berdasarkan Booth shift plan tim. Trina menemukan rencana itu di file tim di server, bertanya sekali sebelum membuka alamat kantor, lalu mengisi dan menyimpan formulir di panel browser di komputer Mina: 4 orang tersimpan untuk booth B14."></picture>
 
 ### Bagikan folder seperti di Google Drive. AI setiap orang mendapat akses yang sama
 
@@ -93,7 +93,8 @@ Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, at
 <td width="50%"><h4>Cari apa saja</h4>⌘K di seluruh chat, riwayat, proyek, file, skill, dan tugas terjadwal.<br><br><img src="docs/site/images/search/palette.webp" alt="Pencarian ⌘K di chat, riwayat, proyek, file, skill, dan tugas terjadwal"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>Chat tim seperti Slack, tetapi dengan Trina AI</h4>Saluran untuk semua orang dan untuk setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel. Tanya Trina di samping obrolan mana pun, di chat samping yang hanya Anda lihat.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
+<td width="50%"><h4>Tanya di samping ruang mana pun</h4>Chat samping yang hanya Anda lihat; satu klik mengirim jawaban Trina ke ruang itu.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="PDF aturan peserta pameran dari ruang Expo booth crew, dengan chat samping Trina di sebelahnya: jawaban berupa daftar periksa booth dan tombol kirim ke ruang"></td>
+<td width="50%"><h4>Chat tim seperti Slack, tetapi dengan Trina AI</h4>Saluran untuk semua orang dan untuk setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel. Tanya Trina di samping obrolan mana pun, di chat samping yang hanya Anda lihat.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
 </tr>
 </table>
 

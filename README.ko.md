@@ -69,11 +69,11 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina가 Food expo 프로젝트에서 Leo와 Sam이 시작한 Expo card news 세션을 열어, 옆에 카드뉴스(어두운 표지에 “Food arrives cold, every time.”)를 띄운 채 두 사람이 뭘 물었는지 읽어요. Mina가 카운트다운 표지를 부탁하자, Mina의 권한으로 처리된 트리나의 답이 1장을 크림색 바탕에 큼직한 “2 days to go”와 B14 부스 번호로 바꿔요."></picture>
 
-### 대화 중에 옆에서 묻고, 답은 클릭 한 번으로 보내요
+### 두뇌는 팀 서버에, 손은 내 컴퓨터에
 
-대화방마다 나만 보는 옆 채팅이 있어요. 거기서 대화 내용이나 대화방의 파일에 대해 트리나에게 묻고, 클릭 한 번이면 그 답이 대화방에 올라가요.
+팀의 AI는 팀의 파일, 채팅, 스킬, 연결과 함께 팀 서버에서 돌고, 무엇을 할지도 서버에서 정해요. 내 컴퓨터는 받은 단계만 실행해요. 허용한 사이트에서의 브라우저 동작(데스크톱 앱 브라우저나 로그인된 내 크롬), 연결한 앱, 그리고 내가 ‘실행’을 눌러 승인한 터미널 명령만요. AI가 실행한 터미널 명령은 모두 관리자 활동 기록에 남고, 웹에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="Expo booth crew 그룹 대화에서 Mina가 행사장의 참가 규정 PDF를 열고, 자기만 보는 옆 채팅에서 트리나에게 한 장짜리 부스 체크리스트를 부탁한 뒤, 클릭 한 번으로 그 답을 그룹에 보내요. Sam이 답장해요."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="데스크톱 앱에서 Mina가 트리나에게 팀의 Booth shift plan을 보고 사무실 네트워크에 있는 Dawnroute 행사 페이지(Event desk)에 박람회 부스 인원을 등록해 달라고 해요. 트리나는 서버의 팀 파일에서 계획표를 찾고, 사무실 주소를 열기 전에 한 번 묻고, Mina 컴퓨터의 브라우저 창에서 양식을 채워 저장해요. B14 부스에 4명이 저장돼요."></picture>
 
 ### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 
@@ -93,7 +93,8 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 <td width="50%"><h4>통합 검색</h4>⌘K로 채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 한 번에 찾아요.<br><br><img src="docs/site/images/search/palette.webp" alt="채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 찾는 ⌘K 검색"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>Slack 같은 팀 채팅에 트리나 AI까지</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 대화, 스레드, @멘션이 다 있어요. 웹, 데스크톱, 휴대폰에서 쓰고, 어느 대화에서든 옆에 나만 보는 채팅을 열어 트리나에게 물어봐요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
+<td width="50%"><h4>대화방 옆에서 묻기</h4>나만 보는 옆 채팅에서 묻고, 클릭 한 번이면 트리나의 답이 대화방에 올라가요.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crew 대화방의 참가 규정 PDF와 그 옆의 트리나 옆 채팅: 부스 체크리스트 답과 '대화에 보내기' 버튼"></td>
+<td width="50%"><h4>Slack 같은 팀 채팅에 트리나 AI까지</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 대화, 스레드, @멘션이 다 있어요. 웹, 데스크톱, 휴대폰에서 쓰고, 어느 대화에서든 옆에 나만 보는 채팅을 열어 트리나에게 물어봐요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
 </tr>
 </table>
 

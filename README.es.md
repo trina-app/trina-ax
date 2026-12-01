@@ -69,11 +69,11 @@ Abre la sesión de IA de un compañero en un proyecto del equipo para ver exacta
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina abre la sesión Expo card news que Leo y Sam empezaron en el proyecto Food expo y lee lo que pidieron, con las tarjetas abiertas al lado: una portada oscura con «Food arrives cold, every time.». Pide una portada de cuenta atrás, y la respuesta de Trina, hecha con los permisos de Mina, convierte la tarjeta 1 en una tarjeta crema con un enorme «2 days to go» y el stand B14."></picture>
 
-### Pregunta aparte en cualquier conversación y envía la respuesta con un clic
+### Un cerebro para todo el equipo, trabajando en el ordenador de cada uno
 
-Cada conversación tiene un chat lateral que solo ves tú. Pregúntale ahí a Trina sobre la conversación o sobre un archivo que haya en ella, y con un clic la respuesta llega a la conversación.
+La IA de tu equipo funciona en el servidor del equipo, con sus archivos, chats, skills y conexiones, y decide allí cada paso. Tu ordenador solo ejecuta los pasos que recibe: pasos del navegador en sitios que permitiste (en el navegador de la app de escritorio o en tu propio Chrome con tus sesiones), apps que conectaste y líneas de terminal que apruebas con Ejecutar. Cada comando de terminal de la IA queda en el registro de actividad de administración, y en la web te pregunta antes de comprar, pagar, borrar algo para siempre o publicar en tu nombre.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="En el grupo Expo booth crew, Mina abre el PDF con las normas para expositores del recinto, le pide a Trina, en un chat lateral que solo ve ella, una lista de verificación de una página para el stand y envía la respuesta al grupo con un clic. Sam responde."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="En la app de escritorio, Mina pide a Trina que registre al personal del stand en el Event desk de Dawnroute, una página de la red de la oficina, a partir del Booth shift plan del equipo. Trina encuentra el plan en los archivos del equipo en el servidor, pregunta una vez antes de abrir la dirección de la oficina y luego rellena y guarda el formulario en el panel del navegador del ordenador de Mina: 4 personas guardadas para el stand B14."></picture>
 
 ### Comparte carpetas como en Google Drive. La IA de cada persona tiene el mismo acceso
 
@@ -93,7 +93,8 @@ Comparte carpetas con personas y grupos como en Google Drive: lector o editor, o
 <td width="50%"><h4>Busca en todo</h4>⌘K en chats, historial, proyectos, archivos, skills y tareas programadas.<br><br><img src="docs/site/images/search/palette.webp" alt="La búsqueda ⌘K en chats, historial, proyectos, archivos, skills y tareas programadas"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>Chat de equipo como Slack, pero con la IA de Trina</h4>Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil. Desde cualquier conversación, pregunta a Trina en un chat lateral que solo ves tú.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
+<td width="50%"><h4>Pregunta al lado de cualquier conversación</h4>Un chat lateral que solo ves tú; con un clic, la respuesta de Trina llega a la conversación.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="El PDF de normas para expositores de la conversación Expo booth crew, con el chat lateral de Trina al lado: una checklist del stand y el botón para enviarla a la conversación"></td>
+<td width="50%"><h4>Chat de equipo como Slack, pero con la IA de Trina</h4>Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil. Desde cualquier conversación, pregunta a Trina en un chat lateral que solo ves tú.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
 </tr>
 </table>
 

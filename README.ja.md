@@ -69,11 +69,11 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="MinaがFood expoプロジェクトでLeoとSamが始めたExpo card newsのセッションを開き、横にカードニュース（暗い表紙に「Food arrives cold, every time.」）を開いたまま、2人の依頼を読みます。カウントダウンの表紙を頼むと、Minaの権限で処理されたトリナの回答で、1枚目がクリーム色の背景に大きな「2 days to go」とブースB14のカードに変わります。"></picture>
 
-### どのトークの横でも聞けて、ワンクリックで送れる
+### 頭脳はチームのサーバーに、手はあなたのパソコンに
 
-どのトークにも、自分にだけ見えるサイドチャットがあります。そこで会話やトーク内のファイルについてトリナに聞けば、その回答をワンクリックでトークに送れます。
+チームのAIは、チームのファイル・チャット・スキル・接続とともにチームのサーバーで動き、次に何をするかもサーバーで決めます。あなたのパソコンが実行するのは、送られてきた手順だけです。許可したサイトでのブラウザー操作（デスクトップアプリのブラウザーか、サインイン済みの自分のChrome）、接続したアプリ、そしてあなたが［実行］で承認したターミナルのコマンドです。AIが実行したターミナルのコマンドはすべて管理者のアクティビティログに残り、Webでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="Expo booth crewのグループで、Minaが会場の出展規定PDFを開き、自分にだけ見えるサイドチャットでトリナに1ページのブース用チェックリストを頼んで、その回答をワンクリックでグループに送ります。Samが返信します。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="デスクトップアプリで、MinaがチームのBooth shift planをもとに、社内ネットワークにあるDawnrouteのイベント窓口（Event desk）へ展示会ブースのスタッフを登録するようトリナに頼みます。トリナはサーバー上のチームのファイルから計画を見つけ、社内アドレスを開く前に一度確認し、Minaのパソコンのブラウザーパネルでフォームを入力して保存します。ブースB14に4人が保存されます。"></picture>
 
 ### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 
@@ -93,7 +93,8 @@ Googleドライブと同じように、フォルダーを人やグループに�
 <td width="50%"><h4>まとめて検索</h4>⌘Kで、チャット・履歴・プロジェクト・ファイル・スキル・予約タスクから探せます。<br><br><img src="docs/site/images/search/palette.webp" alt="チャット、履歴、プロジェクト、ファイル、スキル、予約タスクを横断して探す⌘K検索"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>Slackのようなチームチャットに、トリナが付いています</h4>全員用・グループ用のチャンネル、プライベートチャンネル、DM、グループトーク、スレッド、@メンションまでそろっています。Web・デスクトップ・スマホで使えて、どのトークでも、自分にだけ見えるサイドチャットでトリナに聞けます。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="チームチャットのMarketingチャンネル：左にチャンネルとDM、リアクションと@メンション、チャンネルに送られた回答、右に開いたスレッド"></td>
+<td width="50%"><h4>トークの横で聞く</h4>自分にだけ見えるサイドチャットでトリナに聞き、ワンクリックで回答をトークに送れます。<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crewのトークにある出展規定のPDFと、その横のトリナのサイドチャット：ブースのチェックリストの回答と［トークに送る］"></td>
+<td width="50%"><h4>Slackのようなチームチャットに、トリナが付いています</h4>全員用・グループ用のチャンネル、プライベートチャンネル、DM、グループトーク、スレッド、@メンションまでそろっています。Web・デスクトップ・スマホで使えて、どのトークでも、自分にだけ見えるサイドチャットでトリナに聞けます。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="チームチャットのMarketingチャンネル：左にチャンネルとDM、リアクションと@メンション、チャンネルに送られた回答、右に開いたスレッド"></td>
 </tr>
 </table>
 

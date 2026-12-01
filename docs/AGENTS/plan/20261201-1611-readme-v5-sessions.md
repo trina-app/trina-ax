@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 16:11
 - Branch: `docs/readme-v5-sessions`
-- Status: in progress
+- Status: done
 - Where: trina-ax root READMEs and `docs/images/readme/v5/shared-sessions-*.webp`. Why: the repository front page
   (docs only, no product code).
 - Version impact: none, README and images only.
@@ -23,8 +23,13 @@ In:
   enough to compare, and the new card holds for about 2 seconds at the end. Under 5 MB each.
 - New `###` heading, 2–3 sentence intro and alt text for the feature in README.md and the five translated READMEs.
 
+- Later owner asks in the same PR: "Set up once" names in their own first column; the folder-access clip shows the
+  whole window centred (no crop); the folder feature says folders are shared like Google Drive and each person's AI
+  gets the same access; the room side chat moves to the grid as a still, and a new main feature shows the AI on the
+  person's own computer (desktop app browser pane, recorded on the local dev server with a fictional office page).
+
 Out:
-- The other two clips and every other section.
+- Every other section; the architecture diagram (still accurate: files and chats live on the server).
 
 ## Steps
 
@@ -37,4 +42,21 @@ Out:
 
 ## Result
 
-(filled in at the end)
+- shared-sessions: Mina's request is now "Redesign the first card as a countdown: light cream background, a giant
+  centered "2 days to go", and the booth number under it." Before: Leo's dark teal cover; after: a cream card with a giant
+  "2", "days to go" and a B14 badge, held about 4 s. 2352×1992, 4.6 MB per theme.
+- folder-access: re-recorded in a 1200×900 window at scale 2 and shown whole: 2592×1992, 1.7 MB per theme, equal
+  96 px padding on every side (as the other clips).
+- your-computer: the desktop app (built from this branch, `bun build.ts`) on the local dev server, frames taken from
+  each view with `capturePage` at 2× and composited; the office page is a static fictional page on 127.0.0.1 named
+  `events.dawnroute.lan` through the app's test-only private-host mapping. Real AI; one "Allow once" for the office
+  address. 2592×1992, 1.3 MB per theme.
+- Claims for the new feature, checked on origin/dev: browser tools run in the desktop app (`server/src/realtime/browser-relay.ts`,
+  `shared/src/browser-tools.ts`), linked Chrome profiles (`chrome-extension/README.md`), the terminal is the desktop app's
+  own shell (`desktop/src/main/terminal.ts`, `docs/decisions/20261130-desktop-terminal.md`), every AI run waits for Run
+  and the AI terminal is private-chat only with an `ai.terminal` audit row and no stored output
+  (`server/src/chat/terminal-tools.ts`, `docs/decisions/20261130-desktop-terminal-ai.md`), apps on the computer
+  (`IntegrationKind` `local`, `desktop/src/main/local-apps.ts`), the web pauses before buying, paying, deleting for good
+  or posting (`docs/security-and-permissions.md`, `server/src/chat/web-action-rule.ts`).
+- The room side chat is a grid cell with a still (`room-side-chat.webp`); the room-share clips are removed.
+- `bun run check:docs` and `bun run check:prepush` OK.

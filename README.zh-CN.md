@@ -69,11 +69,11 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina 打开 Leo 和 Sam 在 Food expo 项目里开始的 Expo card news 会话，一边开着图文卡片（深色封面上写着“Food arrives cold, every time.”），一边读他们问了什么。她请 Trina 把封面改成倒计时，Trina 按她的权限处理，把第 1 张改成奶油色背景、超大的“2 days to go”和展位 B14。"></picture>
 
-### 在任何聊天旁边问 Trina，回答一键发出
+### 大脑在团队服务器上，双手在每个人自己的电脑上
 
-每个聊天旁边都有一个只有你能看到的侧边聊天。在那里问 Trina 这段对话或其中某个文件的事，点一下就能把回答发到聊天里。
+团队的 AI 带着团队的文件、聊天、技能和连接运行在团队服务器上，每一步做什么也在服务器上决定。你的电脑只执行发给它的步骤：在你允许的网站上的浏览器操作（桌面应用的浏览器或你已登录的 Chrome）、你连接的应用，以及你点“运行”批准的终端命令。AI 运行的每条终端命令都会记入管理员的活动日志；在网页上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="在 Expo booth crew 群聊里，Mina 打开场馆的参展规定 PDF，在只有她能看到的侧边聊天里请 Trina 做一页展位清单，再一键把回答发到群里；Sam 随后回复。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="在桌面应用里，Mina 请 Trina 根据团队的 Booth shift plan，在 Dawnroute 办公网络上的活动登记页（Event desk）登记展会展位的人员。Trina 在服务器上的团队文件里找到排班表，打开办公网络地址前先问一次，然后在 Mina 电脑上的浏览器面板里填好表单并保存：展位 B14 已保存 4 人。"></picture>
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 
@@ -93,7 +93,8 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 <td width="50%"><h4>全局搜索</h4>用 ⌘K 搜索聊天、历史、项目、文件、技能和定时任务。<br><br><img src="docs/site/images/search/palette.webp" alt="⌘K 搜索：聊天、历史、项目、文件、技能和定时任务"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>像 Slack 一样的团队聊天，自带 Trina AI</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。在任何聊天旁边，都能打开只有你能看到的侧边聊天问 Trina。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
+<td width="50%"><h4>在聊天旁边问</h4>侧边聊天只有你能看到；点一下，Trina 的回答就发到聊天里。<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crew 聊天里的参展规定 PDF，旁边是 Trina 的侧边聊天：一份展位清单的回答和“发送到聊天”按钮"></td>
+<td width="50%"><h4>像 Slack 一样的团队聊天，自带 Trina AI</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。在任何聊天旁边，都能打开只有你能看到的侧边聊天问 Trina。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
 </tr>
 </table>
 

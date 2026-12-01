@@ -69,11 +69,11 @@ Open a teammate's AI session in a team project to see exactly what they asked an
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina opens the Expo card news session that Leo and Sam started in the Food expo project and reads what they asked, with their card news open beside it: a dark cover that says “Food arrives cold, every time.” She asks for a countdown cover, and Trina's answer, run with her access, turns card 1 into a light cream card with a giant “2 days to go” and booth B14."></picture>
 
-### Ask beside any room, send in one click
+### One team brain, working on everyone's own computer
 
-Every room has a side chat only you see. Ask Trina there, about the conversation or a file in it, and one click sends the answer into the room.
+Your team's AI runs on the team server, with the team's files, chats, skills and connections, and decides each step there. Your computer carries out only the steps it is sent: browser steps on sites you allowed (in the desktop app's browser or your own signed-in Chrome), apps you connected, and terminal lines you approve with Run. Every AI terminal command is recorded in the admin activity log, and on the web the AI checks with you before it buys, pays, deletes for good or posts as you.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="In the Expo booth crew group, Mina opens the venue's exhibitor rules PDF, asks Trina in a side chat only she sees for a one-page booth checklist, and sends the answer to the group with one click; Sam replies."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="In the desktop app, Mina asks Trina to register the expo booth staff on Dawnroute's event desk, a page on the office network, from the team's Booth shift plan. Trina finds the plan in the team files on the server, asks once before opening the office address, then fills in and saves the form in the browser pane on Mina's computer: 4 people saved for booth B14."></picture>
 
 ### Share folders like Google Drive. Each person's AI gets the same access
 
@@ -93,7 +93,8 @@ Share folders with people and groups as you would in Google Drive: viewer or edi
 <td width="50%"><h4>Search everything</h4>⌘K across chats, history, projects, files, skills and scheduled tasks.<br><br><img src="docs/site/images/search/palette.webp" alt="The ⌘K search over chats, history, projects, files, skills and scheduled tasks"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>Team chat like Slack, but with Trina AI</h4>Channels for everyone and each group, private channels, direct messages, group chats, threads and @mentions, on the web, desktop and phone. Ask Trina beside any of them, in a side chat only you see.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="The Marketing channel in the team chat: channels and direct messages on the left, reactions and @mentions, an answer sent to the channel, and a thread open on the right"></td>
+<td width="50%"><h4>Ask beside any room</h4>A side chat only you see; one click sends Trina's answer into the room.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="The exhibitor rules PDF from the Expo booth crew group, with Trina's side chat beside it: a booth checklist answer and Send to chat"></td>
+<td width="50%"><h4>Team chat like Slack, but with Trina AI</h4>Channels for everyone and each group, private channels, direct messages, group chats, threads and @mentions, on the web, desktop and phone. Ask Trina beside any of them, in a side chat only you see.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="The Marketing channel in the team chat: channels and direct messages on the left, reactions and @mentions, an answer sent to the channel, and a thread open on the right"></td>
 </tr>
 </table>
 
