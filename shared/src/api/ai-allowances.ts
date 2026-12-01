@@ -24,7 +24,9 @@ export type RoomFilesAllowance = z.infer<typeof RoomFilesAllowance>
 /** The kinds of the AI's cards a person can answer with "Always allow" (docs/DECISIONS.md "Always allow on every card",
  * server/src/chat/always-allow.ts). After that answer the card of that kind is not raised for them again in the chats
  * they watch, until they take it back here. */
-export const CARD_ALWAYS_KINDS = ['room_change', 'remember', 'save_wider', 'post_to_room', 'shared_read', 'shared_save', 'move_files', 'skill_files', 'skill_save', 'delete_files', 'project_members', 'video', 'big_download', 'share_files', 'post_files', 'share_folder', 'folder_access', 'bulk_files', 'dev_login'] as const
+// (remember, big_download and bulk_files went with their cards on 2026-12-01: docs/decisions/20261201-undo-not-cards.md;
+// an older row of theirs is ignored, chat/always-allow.ts isKind)
+export const CARD_ALWAYS_KINDS = ['room_change', 'save_wider', 'post_to_room', 'shared_read', 'shared_save', 'move_files', 'skill_files', 'skill_save', 'delete_files', 'project_members', 'video', 'share_files', 'post_files', 'share_folder', 'folder_access', 'dev_login', 'schedule_create'] as const
 export const CardAlwaysKind = z.enum(CARD_ALWAYS_KINDS)
 export type CardAlwaysKind = z.infer<typeof CardAlwaysKind>
 
@@ -34,13 +36,12 @@ export type CardAlwaysKind = z.infer<typeof CardAlwaysKind>
  * table in docs/ASKS.md must say the same (tests/unit/ask-registry.test.ts). */
 export type AutoRule = 'auto' | 'auto-if' | 'ask'
 export const AUTO_KINDS: Readonly<Record<CardAlwaysKind, AutoRule>> = {
-  big_download: 'auto', bulk_files: 'auto',
   save_wider: 'auto-if', move_files: 'auto-if', skill_files: 'auto-if',
   // the floor (plan section 3): rooms and other people's words, memory after outside content, everything that sends,
   // shares, costs, deletes, signs in or changes other people's AI
-  room_change: 'ask', remember: 'ask', post_to_room: 'ask', shared_read: 'ask', shared_save: 'ask', skill_save: 'ask',
+  room_change: 'ask', post_to_room: 'ask', shared_read: 'ask', shared_save: 'ask', skill_save: 'ask',
   delete_files: 'ask', project_members: 'ask', video: 'ask', share_files: 'ask', post_files: 'ask', share_folder: 'ask',
-  folder_access: 'ask', dev_login: 'ask',
+  folder_access: 'ask', dev_login: 'ask', schedule_create: 'ask',
 }
 
 /** The team's auto mode (Admin › Team AI settings): `off` nobody can turn it on; `allowed` each person can, it starts

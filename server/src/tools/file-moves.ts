@@ -7,11 +7,8 @@
 // asks the person once for the whole call on its own card (never the AI's ask_user, so an instruction hidden in a
 // document cannot answer it). With nobody to ask (a scheduled run, no chat turn) such a call is refused, and the AI is
 // told that nobody was asked (not "the user did not allow this"; policy/refusal.ts).
-// Many changes in a place other people use (QA TC-r2u-25: 15 files of a folder 18 people see renamed and moved with no
-// card): past BULK_CHANGE_FREE items in one answer, moved or renamed where someone else can read them, the server asks
-// once on its own card that lists them; the yes covers the rest of that answer's moves and renames. The person's own
-// "Always allow" for moves (kind move_files, Rule A) goes without it; a run with nobody to ask (a scheduled task the
-// person set up, a call outside a chat) is not asked.
+// Many moves and renames in places other people use go without a card (docs/decisions/20261201-undo-not-cards.md: a move
+// or a rename is undone by moving or renaming it back; the "more than 3 in one answer" card of QA TC-r2u-25 is gone).
 // A target folder that is not there yet is made after the card (docs/DECISIONS.md "move_files and copy_files make the
 // target folder"); the card says it is new.
 // Skill folders (skills/, a group's, a project's: what people's AI follows) are out of reach here: a skill changes only
@@ -55,13 +52,6 @@ export function audienceResult(added: number, lost: number, total: number, mode:
   return `Who can see ${mode === 'move' ? 'them' : 'the copies'} now (the numbers the user's card showed; say these, never a count of your own): ${change}; ${persons(total + 1)} in all can see them in ${where}, the user included.`
 }
 
-/** The many-items card's own count for the AI, after the person's yes on it (QA S-122: the card said 17 people, the
- * answer counted 19): '' when no such card was shown in this call. */
-export function bulkResult(people: number | undefined): string {
-  if (people === undefined) return ''
-  return `The card the user said yes to told them ${persons(people)} other than them can see these places; when you say how many people, say this number, never a count of your own.`
-}
-
 export const FILE_MOVE_TOOL_NAMES = ['move_files', 'copy_files', 'rename_file', 'rename_files'] as const
 
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): Record<Locale, string> => ({ ko, en, id, ja, es, zh })
@@ -77,12 +67,6 @@ export const TEXT = {
   askCopy: t('복사할까요?', '{count, plural, one {Copy it?} other {Copy them?}}', 'Salin?', "{count, plural, one {コピーしますか？} other {コピーしますか？}}", "{count, plural, one {¿Copiarlo?} other {¿Copiarlos?}}", "{count, plural, one {要复制吗？} other {要复制吗？}}"),
   more: t('외 {n}개', 'and {n} more', 'dan {n} lainnya', "ほか{n}個", "y {n} más", "等另外{n}个"),
   // many moves or renames where other people look (QA TC-r2u-25): one card for the rest of the answer
-  bulkMove: t('AI가 {people}명이 함께 보는 곳에서 항목 {n}개를 {to} 폴더로 옮기려고 해요.', 'The AI wants to move {n, plural, one {# item} other {# items}} that {people, plural, one {# other person sees} other {# other people see}} to {to}.', 'AI ingin memindahkan {n} item yang juga dilihat {people} orang lain ke {to}.', "AIが、ほかの{people}人も見ている項目{n}個を{to}に移動しようとしています。", "La IA quiere mover a {to} {n, plural, one {# elemento} other {# elementos}} que {people, plural, one {ve otra persona} other {ven otras # personas}}.", "AI 想把另外{people}人也能看到的{n}个项目移到{to}。"),
-  bulkRename: t('AI가 {people}명이 함께 보는 곳에서 항목 {n}개의 이름을 바꾸려고 해요.', 'The AI wants to rename {n, plural, one {# item} other {# items}} that {people, plural, one {# other person sees} other {# other people see}}.', 'AI ingin mengganti nama {n} item yang juga dilihat {people} orang lain.', "AIが、ほかの{people}人も見ている項目{n}個の名前を変えようとしています。", "La IA quiere cambiar el nombre de {n, plural, one {# elemento} other {# elementos}} que {people, plural, one {ve otra persona} other {ven otras # personas}}.", "AI 想重命名另外{people}人也能看到的{n}个项目。"),
-  bulkEarlier: t('이 답변에서 이미 {n}개를 옮기거나 이름을 바꿨어요.', 'It already moved or renamed {n, plural, one {# item} other {# items}} in this answer.', 'Di jawaban ini sudah {n} item dipindahkan atau diganti namanya.', "この回答ですでに{n}個を移動または名前変更しました。", "En esta respuesta ya movió o cambió el nombre de {n, plural, one {# elemento} other {# elementos}}.", "这次回答中已经移动或重命名了{n}个项目。"),
-  bulkRest: t('허용하면 이 답변에서는 이 질문을 다시 하지 않아요. 진행할까요?', 'If you allow it, this answer won\'t ask this again. Go ahead?', 'Jika diizinkan, jawaban ini tidak akan menanyakan ini lagi. Lanjutkan?', "許可すると、この回答ではこの確認をもう一度しません。進めますか？", "Si lo permite, esta respuesta no volverá a preguntarlo. ¿Continuar?", "允许后，这次回答不会再问这个问题。要继续吗？"),
-  bulkList: t('바뀌는 항목', 'What changes', 'Yang berubah', "変わる項目", "Lo que cambia", "将更改的项目"),
-  bulkYes: t('진행하기', 'Go ahead', 'Lanjutkan', "進める", "Continuar", "继续"),
   yesMove: t('옮기기', 'Move', 'Pindahkan', "移動", "Mover", "移动"),
   yesCopy: t('복사하기', 'Copy', 'Salin', "コピー", "Copiar", "复制"),
   no: t('하지 않기', 'Don’t', 'Jangan', "実行しない", "No hacerlo", "不要"),
@@ -103,41 +87,8 @@ type Mode = 'move' | 'copy'
 const HOLDS_SCAN_MAX = 2000
 const INSTRUCTION_REFUSAL = 'rename_files does not make or move an instruction file (CLAUDE.md, AGENTS.md, GEMINI.md, SKILL.md or a skill), by its new name or inside a renamed folder; nothing was changed for this item. Use rename_file for it, one at a time'
 
-/** Moves and renames in places other people see that one answer makes without a card; past it, one card (QA TC-r2u-25) */
-export const BULK_CHANGE_FREE = 3
-/** item lines on that card (the rest: "and N more") */
-const BULK_LINES_MAX = 50
-/** answers whose count is kept (the oldest is forgotten past it: a long-gone turn) */
-const BULK_TURNS_MAX = 1000
-
 export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
   const svc = componentC(ctx).files
-  /** per answer: moves and renames so far in places other people see, and whether the person said yes to more */
-  const bulkTurns = new Map<string, { done: number; approved: boolean }>()
-  const bulkOf = (turnId: string) => {
-    let b = bulkTurns.get(turnId)
-    if (!b) {
-      bulkTurns.set(turnId, (b = { done: 0, approved: false }))
-      if (bulkTurns.size > BULK_TURNS_MAX) bulkTurns.delete(bulkTurns.keys().next().value!)
-    }
-    return b
-  }
-  /** This call's items that someone else can read (at the item, or at the target folder of a move) and how many people
-   * that is; `ask`: past BULK_CHANGE_FREE in this answer, not yet allowed. Nothing for a call nobody can be asked about
-   * (no chat turn, a scheduled run: the person set it up). */
-  function bulkPlan(tc: ToolCtx, paths: readonly string[], folder?: string) {
-    // the room card asked for this very call already (a chat that read rooms): not a second card
-    if (!tc.person || tc.person.unattended || tc.person.roomCardEach || !tc.turnId) return null
-    const b = bulkOf(tc.turnId)
-    // allowed for this answer: nothing left to count or ask
-    if (b.approved) return null
-    const target = folder !== undefined && svc.othersReading(tc.user.id, [folder], { any: true }) > 0
-    const shared = target ? [...paths] : svc.readByOthers(tc.user.id, paths)
-    if (!shared.length) return null
-    const extra = folder !== undefined ? [folder] : []
-    return { b, shared, ask: b.done + shared.length > BULK_CHANGE_FREE, people: () => svc.othersReading(tc.user.id, [...shared, ...extra]), said: undefined as number | undefined }
-  }
-  /** The card for many moves or renames; null on a yes (the rest of the answer goes on without it), else the refusal. */
   /** Auto mode's floor for a move or copy (plan section 4, `files.move` / `files.copy` auto-if): nobody loses access,
    * every item is in the person's own folder, no room was read, and nobody who can read the target folder is a guest.
    * The read rules (other people's words, outside content) are chat/always-allow.ts autoHere's. Fails closed. */
@@ -150,26 +101,6 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
       const segs = authorize(ctx.files.fx, rules, tc.user, folder, 'write', { createDirs: true }).segs
       return readersOf(ctx.db, rules, segs).every((id) => !isGuestUser(ctx.db, id))
     } catch { return false }
-  }
-  async function bulkAsk(tc: ToolCtx, plan: NonNullable<ReturnType<typeof bulkPlan>>, lines: string[], o: { move?: { to: string }; floorFree: boolean }): Promise<string | null> {
-    const L = tc.person!.locale ?? teamDefaultLocale(ctx.db)
-    const n = lines.length
-    // one count, shown on the card and given back to the AI (QA S-122: the card said 17 people, the answer 19)
-    const people = plan.people()
-    const lead = o.move ? fill(TEXT.bulkMove[L], { n, people, to: o.move.to }, L) : fill(TEXT.bulkRename[L], { n, people }, L)
-    const question = [lead, plan.b.done ? fill(TEXT.bulkEarlier[L], { n: plan.b.done }, L) : '', TEXT.bulkRest[L]].filter(Boolean).join(' ')
-    const text = lines.slice(0, BULK_LINES_MAX).join('\n') + (n > BULK_LINES_MAX ? `\n${fill(TEXT.more[L], { n: n - BULK_LINES_MAX }, L)}` : '')
-    // auto mode answers for this call only: the next many-items call of this answer is weighed (and asked) again
-    const byAuto = !tc.person!.alwaysOn?.('move_files') && !!tc.person!.autoOn?.('move_files', { floorFree: o.floorFree })
-    const end = await askConfirm(tc.person!, question, TEXT.bulkYes[L], TEXT.no[L], { always: 'move_files', auto: { floorFree: o.floorFree }, details: [{ label: TEXT.bulkList[L], text, noSize: true }] })
-    if (end === 'yes') { if (!byAuto) plan.b.approved = true; plan.said = people; return null }
-    const verb = o.move ? 'moved' : 'renamed'
-    return refusal({
-      done: end === 'declined' ? `The user did not allow this, so nothing was ${verb}.` : `Nothing was ${verb}.`,
-      why: cardReason(end),
-      also: `More than ${BULK_CHANGE_FREE} moves and renames in one answer in places other people see need the user's yes on one card first`,
-      next: end === 'declined' ? 'ask the user what they want; do not move or rename these items another way' : cardNext(end),
-    })
   }
   /** Who can give write access, the project's creator only when the person may read that project (policy/refusal.ts). */
   const readOnly = (msg: string, L: Locale, tc: ToolCtx) => {
@@ -246,20 +177,12 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     let underAlways = false
     // ...or auto mode did (chat/always-allow.ts autoHere)
     let underAuto = false
-    // many moves where other people look (QA TC-r2u-25; not copies: the originals stay): one card for the rest of the
-    // answer; when the card below asks anyway, its yes (which lists them too) stands for it
-    const bulk = mode === 'move' ? bulkPlan(tc, ok, folder) : null
     // the person's own message of this turn asked to save, move or copy there and named the place (docs/decisions/
     // 20261122-ask-less-explicit-save.md, QA TC-ask2-8): a card that would only say more people can see them there is
-    // skipped. Never when someone loses access (a move out of a shared place), after a room read, or under the many-items
-    // card (that one still asks); the person's words alone, never other people's (TurnPerson.explicitPlace), and the
+    // skipped. Never when someone loses access (a move out of a shared place) or after a room read; the person's words alone, never other people's (TurnPerson.explicitPlace), and the
     // files the person's too: named, attached or made in this answer (a place they named does not cover files the AI chose)
-    const asked = added > 0 && !lost && !tc.person?.roomsSeen && !tc.person?.unattended && !(bulk?.ask) && !!tc.person?.explicitPlace?.(folder, ok)
+    const asked = added > 0 && !lost && !tc.person?.roomsSeen && !tc.person?.unattended && !!tc.person?.explicitPlace?.(folder, ok)
     const audienceCard = !asked && (added > 0 || lost > 0 || !!tc.person?.roomsSeen)
-    if (bulk?.ask && !audienceCard) {
-      const no = await bulkAsk(tc, bulk, ok.map(nameOf), { move: { to: placeWords(ctx.db, folder, L, tc.user.id) }, floorFree: ownMoveFloor(tc, ok, folder, lost) })
-      if (no) throw new ToolError(no)
-    }
     if (audienceCard) {
       // a scheduled run has a person who is never asked (unattended): the same answer as no chat at all, unless their own
       // Always for moves holds there (Rule A: askConfirm below answers yes)
@@ -274,10 +197,8 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
       const count = ok.length
       const lead = TEXT[isNew ? (mode === 'move' ? 'moveNew' : 'copyNew') : mode][L]
       // the folder in words (전사 공유 › 영업, 팀 폴더 맨 위), not its path (chat/place-words.ts)
-      // (when this card stands for the "many items" card too, it says so: its yes covers the rest of the answer)
       const question = [fill(lead, { n: count, to: placeWords(ctx.db, folder, L, tc.user.id) }, L), added ? fill(TEXT.added[L], { n: added, count }, L) : '', lost ? fill(TEXT.lost[L], { n: lost, count }, L) : '',
-        bulk?.ask && bulk.b.done ? fill(TEXT.bulkEarlier[L], { n: bulk.b.done }, L) : '',
-        bulk?.ask ? TEXT.bulkRest[L] : fill(TEXT[mode === 'move' ? 'askMove' : 'askCopy'][L], { count }, L)].filter(Boolean).join(' ') + '\n\n' + names
+        fill(TEXT[mode === 'move' ? 'askMove' : 'askCopy'][L], { count }, L)].filter(Boolean).join(' ') + '\n\n' + names
       underAlways = !!tc.person.alwaysOn?.('move_files')
       const floorFree = ownMoveFloor(tc, ok, folder, lost)
       underAuto = !underAlways && !!tc.person.autoOn?.('move_files', { floorFree })
@@ -290,11 +211,8 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
         }))
       }
       confirmed = true
-      if (bulk?.ask) bulk.b.approved = true
     }
     if (asked) confirmed = true
-    // (counted before they run: an item that then fails still counts, so the card comes sooner, never later)
-    if (bulk) bulk.b.done += bulk.shared.length
     // a new target folder: made now (after the yes), then filled; recorded once something went in, else taken away
     // again (a folder, a group folder for a member, a folder into itself: refused per item below)
     let made: string[] = []
@@ -338,7 +256,6 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
       thereText,
       failed.length ? `Not ${verb}:\n${lines(failed)}` : '',
       done.length ? audienceResult(added, lost, total, mode, where) : '',
-      done.length ? bulkResult(bulk?.said) : '',
     ].filter(Boolean).join('\n\n')
     const summary = `${tool} ${done.length}/${done.length + failed.length + there.length} -> ${folder}${asked ? ` (asked for in the user's message: +${added})` : confirmed ? ` (${underAlways ? 'Always allow, no card' : underAuto ? 'auto mode, no card' : 'confirmed by the user'}: +${added} -${lost})` : ''}`
     if (!done.length) return { text, isError: true, summary }
@@ -399,22 +316,6 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     return false
   }
 
-  /** Many renames where other people look (QA TC-r2u-25): null to go on, else the refusal. Counts this call's items. */
-  async function renameBulk(items: { path: string; new_name: string }[], tc: ToolCtx): Promise<{ no: string } | { said?: number } | null> {
-    const plan = bulkPlan(tc, items.map((it) => it.path))
-    if (!plan) return null
-    if (plan.ask) {
-      const shared = new Set(plan.shared)
-      // a rename changes who sees nothing and is undone by a rename (plan section 4, `files.bulk.rename`); auto mode
-      // only for items in the person's own folder (a new name others see may carry private words: floor 2), never after
-      // a room read
-      const no = await bulkAsk(tc, plan, items.filter((it) => shared.has(it.path)).map((it) => `${nameOf(it.path)} → ${it.new_name.normalize('NFC')}`), { floorFree: !tc.person?.roomsSeen && items.every((it) => inOwnFolder(it.path, tc.user.id)) })
-      if (no) return { no }
-    }
-    plan.b.done += plan.shared.length
-    return plan.said === undefined ? null : { said: plan.said }
-  }
-
   /** rename_files: a list of renames, or a find/replace on the names directly inside one folder; each item on its own
    * (one that fails is reported, the rest go on), at most RENAME_FILES_MAX per call. */
   async function renameMany(a: { renames?: { path: string; new_name: string }[]; folder?: string; find?: string; replace?: string; at?: 'anywhere' | 'start' | 'end' }, tc: ToolCtx) {
@@ -439,8 +340,6 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
       items = all.slice(0, RENAME_FILES_MAX)
       left = all.length - items.length
     }
-    const bulk = await renameBulk(items, tc)
-    if (bulk && 'no' in bulk) return { text: bulk.no, isError: true, summary: `rename_files 0/${items.length} (not allowed)` }
     const done: { from: string; to: string }[] = []
     const failed: { path: string; error: string }[] = []
     for (const it of items) {
@@ -455,7 +354,6 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     const text = [
       done.length ? `Renamed ${done.length}${where ? ` in ${where}` : ''}:\n${done.map((d) => `- ${d.from} -> ${nameOf(d.to)}`).join('\n')}` : 'Nothing was renamed.',
       failed.length ? `Not renamed:\n${failed.map((f) => `- ${f.path}: ${f.error}`).join('\n')}` : '',
-      done.length ? bulkResult(bulk && 'said' in bulk ? bulk.said : undefined) : '',
       left ? `${left} more name${left === 1 ? '' : 's'} match: at most ${RENAME_FILES_MAX} are renamed per call. Call rename_files again with the same folder and find for the rest (a name renamed above is changed again only if its new name still matches).` : '',
     ].filter(Boolean).join('\n\n')
     const summary = `rename_files ${done.length}/${done.length + failed.length}${where ? ` in ${a.folder}` : ''}${left ? ` (${left} left)` : ''}`
@@ -471,11 +369,9 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     async run(a, tc) {
       const p = clean(a.path)
       // one at a time counts too: the fourth rename in this answer where other people look asks (QA TC-r2u-25)
-      const bulk = await renameBulk([{ path: p, new_name: a.new_name }], tc)
-      if (bulk && 'no' in bulk) throw new ToolError(bulk.no)
       try {
         const to = renameOne(p, a.new_name, tc, 'rename_file')
-        return { text: [`Renamed ${p} to ${to}.`, bulkResult(bulk && 'said' in bulk ? bulk.said : undefined)].filter(Boolean).join('\n\n'), summary: `rename_file ${p} -> ${to}`, structured: { path: to } }
+        return { text: `Renamed ${p} to ${to}.`, summary: `rename_file ${p} -> ${to}`, structured: { path: to } }
       } catch (e) {
         // an admin-only folder names the admins (B14); a read-only place says who can give write access (B2)
         if (e instanceof FileError) throw new ToolError(why(e, tc))

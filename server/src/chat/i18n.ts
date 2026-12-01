@@ -750,7 +750,6 @@ export function aiCalled(locale: Locale): string {
  * every card kind without a line of its own in chat/always-allow.ts KIND_NOTE (tests/unit/b-always-allow.test.ts). */
 export const ALWAYS_WHAT = {
   room_change: t('트리나가 대화를 읽은 뒤 파일을 바꿀 때', 'before it changes files after reading conversations', 'sebelum mengubah file setelah membaca percakapan', '会話を読んだ後にファイルを変えるとき', 'antes de cambiar archivos tras leer conversaciones', '在读过聊天后修改文件时'),
-  remember: t('기억해 둘 내용을 저장할 때', 'before it remembers something', 'sebelum mengingat sesuatu', '何かを覚えておくとき', 'antes de recordar algo', '在记住内容时'),
   shared_read: t('공유 대화에서 일부 사람이 못 여는 곳을 읽을 때', 'before it reads, in a shared chat, a place not everyone there can open', 'sebelum membaca, di obrolan bersama, tempat yang tidak bisa dibuka semua orang di sana', '共有チャットで一部の人が開けない場所を読むとき', 'antes de leer, en un chat compartido, un lugar que no todos allí pueden abrir', '在共享聊天中读取并非所有人都能打开的位置时'),
   shared_save: t('공유 대화에서 일부 사람이 못 여는 곳에 저장할 때', 'before it saves, in a shared chat, where not everyone there can open it', 'sebelum menyimpan, di obrolan bersama, di tempat yang tidak bisa dibuka semua orang di sana', '共有チャットで一部の人が開けない場所に保存するとき', 'antes de guardar, en un chat compartido, donde no todos allí pueden abrirlo', '在共享聊天中保存到并非所有人都能打开的位置时'),
   skill_files: t('스킬을 옮기거나 복사하거나 이름을 바꿀 때', 'before it moves, copies or renames skills', 'sebelum memindahkan, menyalin, atau mengganti nama skill', 'スキルを移動・コピー・名前変更するとき', 'antes de mover, copiar o renombrar habilidades', '在移动、复制或重命名技能时'),
@@ -758,16 +757,13 @@ export const ALWAYS_WHAT = {
   delete_files: t('파일을 휴지통으로 옮길 때', 'before it moves files to the trash', 'sebelum memindahkan file ke tempat sampah', 'ファイルをゴミ箱に移動するとき', 'antes de mover archivos a la papelera', '在把文件移到回收站时'),
   project_members: t('프로젝트 멤버를 바꿀 때', 'before it changes project members', 'sebelum mengubah anggota proyek', 'プロジェクトのメンバーを変えるとき', 'antes de cambiar los miembros de un proyecto', '在更改项目成员时'),
   video: t('크레딧을 쓰는 AI 영상을 만들 때', 'before it makes AI videos that use credits', 'sebelum membuat video AI yang memakai kredit', 'クレジットを使うAI動画を作るとき', 'antes de crear videos con IA que usan créditos', '在制作消耗点数的AI视频时'),
-  big_download: t('1GB 넘는 파일을 내려받을 때', 'before it downloads files over 1 GB', 'sebelum mengunduh file di atas 1 GB', '1GBを超えるファイルをダウンロードするとき', 'antes de descargar archivos de más de 1 GB', '在下载超过1GB的文件时'),
   share_files: t('내 파일을 사람들에게 공유할 때', 'before it shares your files with people', 'sebelum membagikan file Anda kepada orang lain', 'あなたのファイルを人に共有するとき', 'antes de compartir sus archivos con personas', '在把你的文件共享给别人时'),
-  bulk_files: t('프로젝트 폴더에 새 파일을 많이 둘 때', 'before it keeps many new files in a project folder', 'sebelum menyimpan banyak file baru di folder proyek', 'プロジェクトフォルダーに新しいファイルをたくさん置くとき', 'antes de dejar muchos archivos nuevos en una carpeta de proyecto', '在项目文件夹中保留大量新文件时'),
+  schedule_create: t('예약 작업을 만들 때', 'before it creates a scheduled task', 'sebelum membuat tugas terjadwal', '予約タスクを作るとき', 'antes de crear una tarea programada', '在创建定时任务时'),
   dev_login: t('팀원이 파일을 바꾼 뒤 개발 환경에서 로그인을 쓰는 명령을 실행할 때', 'before it runs a dev environment command that can use a login after teammates changed files', 'sebelum menjalankan perintah lingkungan pengembangan yang dapat memakai login setelah rekan tim mengubah file', 'チームメイトがファイルを変更した後、開発環境でログインを使うコマンドを実行するとき', 'antes de ejecutar en el entorno de desarrollo un comando que puede usar un inicio de sesión después de que sus compañeros cambiaran archivos', '在队友更改文件后，于开发环境中运行可能使用登录的命令时'),
 } as const
 
 /** What a card auto mode approved did, for its step (autoModeStep's {what}); only the kinds AUTO_KINDS lets go. */
 export const AUTO_WHAT = {
-  big_download: t('1GB 넘는 파일 내려받기', 'download a file over 1 GB', 'mengunduh file di atas 1 GB', '1GBを超えるファイルのダウンロード', 'descargar un archivo de más de 1 GB', '下载超过1GB的文件'),
-  bulk_files: t('새 파일을 프로젝트 폴더에 두기', 'keep the new files in the project folder', 'menyimpan file baru di folder proyek', '新しいファイルをプロジェクトフォルダーに置く', 'dejar los archivos nuevos en la carpeta del proyecto', '把新文件留在项目文件夹中'),
   save_wider: t('더 많은 사람이 보는 곳에 내 파일로 만든 것 저장', 'save what was made from your files where more people see it', 'menyimpan hasil dari file Anda di tempat yang dilihat lebih banyak orang', 'あなたのファイルから作ったものを、より多くの人が見る場所に保存', 'guardar lo hecho con sus archivos donde más personas lo ven', '把用你的文件做成的内容保存到更多人能看到的位置'),
   move_files: t('내 파일 옮기기·복사·이름 바꾸기', 'move, copy or rename your files', 'memindahkan, menyalin, atau mengganti nama file Anda', 'あなたのファイルの移動・コピー・名前変更', 'mover, copiar o renombrar sus archivos', '移动、复制或重命名你的文件'),
   skill_files: t('내 스킬 옮기기·복사·파일 바꾸기', 'move, copy or change files of your own skills', 'memindahkan, menyalin, atau mengubah file skill Anda sendiri', '自分のスキルの移動・コピー・ファイル変更', 'mover, copiar o cambiar archivos de sus propias habilidades', '移动、复制或更改你自己的技能文件'),

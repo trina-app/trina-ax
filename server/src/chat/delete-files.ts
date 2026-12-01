@@ -1,19 +1,19 @@
 // delete_files (docs/DECISIONS.md "AI가 휴지통으로 옮기기"): the AI moves files and folders to the team trash, exactly as
-// the Files screen's delete does (TeamFiles.remove, never FileService.deleteFile), after the person's yes on the
-// server's own card. In the person's own chat and in a shared chat or one other people wrote in (behind the same card:
-// docs/decisions/20261126-shared-chat-everything.md); refused up front, before any card, in a scheduled run, an approved
-// template run, a Slack thread, a confidential chat, a draft or judge chat, and for a sub-agent; the person's own
-// "Always allow" for deletes lifts the scheduled run (Rule A, docs/decisions/20261123-ask-registry-findings.md). A chat that has read rooms (chat/read-rooms.ts: a room
-// read, a side chat, a quoted message) or a file someone shared asks on the card, the room line first; the person's own
-// "Always allow" for deletes is final there too, as for members and folder access (the owner, 2026-11-11; docs/decisions/
-// 20261118-api-images-connector-cap-delete-cards.md). The card shows
-// exactly what goes: every path in full, the files in each folder, the other people whose files these are (as the file
-// history names them), how many people lose them and how many of those cannot restore them (that number only for the
-// owner and admins: it says how many people can write them; others read the rule), and the purge date of the team's
-// trash setting. The yes is bound to the plan (TeamFiles.planAiTrash: every entry on disk, who reads and writes
-// it, the trash setting), checked again around the move itself. No earlier answer, room grant or "always allow" covers
-// it; no count per answer (Claude Code asks every time), none after a "no", one card open at a time. One audit row per
-// call.
+// the Files screen's delete does (TeamFiles.remove, never FileService.deleteFile). Since 2026-12-01 (docs/decisions/
+// 20261201-undo-not-cards.md, like Claude Code: ask only before what cannot be taken back) a move to the trash runs at
+// once, with no card: the step under the answer has Undo (every item back from the trash, Step.trashed) and the AI says
+// until when it can be restored on Files › Trash. The server's card stays only (a) for a delete that cannot be brought
+// back (a guest's own folder: nobody can restore it) and (b) in a chat that holds other people's words (a room read, a
+// side chat, a quoted message, a file someone shared: chat/read-rooms.ts; another person wrote in the chat), where
+// their words may have asked for it; the room line leads that card. The person's own "Always allow" for deletes is
+// final on it (Rule A). Refused up front, before anything moves, in a scheduled run (unless that Always), an approved
+// template run, a Slack thread, a confidential chat, a draft or judge chat, and for a sub-agent; a guest's turn in a
+// shared chat keeps to the AI's own files. The card shows exactly what goes: every path in full, the files in each
+// folder, the other people whose files these are (as the file history names them), how many people lose them and how
+// many of those cannot restore them (that number only for the owner and admins), and the purge date of the team's trash
+// setting. Every move is bound to the plan (TeamFiles.planAiTrash: every entry on disk, who reads and writes it, the
+// trash setting), checked again around the move itself. After a "no" on a card no delete runs in that answer. One audit
+// row per call.
 import { internalWhy } from '../tools/internal-error'
 import { grantOnly, seenWhy, SHARED_FILE_SOURCE } from './grant-reads'
 import { tr } from './i18n'
@@ -40,9 +40,8 @@ import { emptyFolderMadeHere, ownHistory, ownMade, OWN_TRASH_MAX_ENTRIES } from 
 export const DELETE_FILES_TOOL = 'delete_files'
 
 export const DELETE_FILES_DESCRIPTION = 'Move files or folders of the team drive to the team trash, only when the user asked you to delete them, or to clean up files you made yourself in this chat (downloads, tools, previews that should not have gone into a team folder). ' +
-  'Files you made yourself in this chat, which nobody else changed, go to the trash without a card, in a shared chat too, up to 50,000 files and folders per call. ' +
-  'Give their full paths, all of them in one call when several go: one card lists them all. The user confirms on a card that lists every item, how many files each folder holds, whose files they are, ' +
-  'who loses them and until when they can be restored. Nothing is deleted for good: the trash keeps them for the team\'s set number of days. ' +
+  'It runs at once, with no card: nothing is deleted for good (the trash keeps them for the team\'s set number of days), the step under your answer has Undo, and the result says until when they can be restored. Files you made yourself in this chat, which nobody else changed, go up to 50,000 files and folders per call. ' +
+  'Give their full paths, all of them in one call when several go. The user confirms on a card first only when the files cannot be brought back (a guest\'s own folder) or this chat holds other people\'s words (a team chat room, someone else\'s message or shared file); that card lists every item, whose files they are, who loses them and until when they can be restored. ' +
   'Not for top-level folders, group, project or rule folders, skill folders, other people\'s folders or chat attachments; at most 200 files and folders per call, counted inside folders, for anything else.'
 
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): Record<Locale, string> => ({ ko, en, id, ja, es, zh })
@@ -96,7 +95,7 @@ export type DeleteRefusal = keyof typeof DELETE_REFUSAL
 export const OWN_OVERRIDES: ReadonlySet<DeleteRefusal> = new Set(['shared', 'scheduled', 'roomsSeen', 'sharedFile', 'slack'])
 
 /** What delete_files needs of the chat turn (chat/turn.ts TurnExec): narrow, so the rules here are tested on their own. */
-export type DeleteExec = Pick<TurnExec, 'spec' | 'shared' | 'restricted' | 'templateRun' | 'roomsSeen' | 'otherAuthors' | 'fromSlack' | 'files' | 'rt' | 'waitForPerson' | 'openRequests' | 'livePrincipal'> & Partial<Pick<TurnExec, 'alwaysPlace' | 'callNow'>>
+export type DeleteExec = Pick<TurnExec, 'spec' | 'shared' | 'restricted' | 'templateRun' | 'roomsSeen' | 'otherAuthors' | 'fromSlack' | 'files' | 'rt' | 'waitForPerson' | 'openRequests' | 'livePrincipal'> & Partial<Pick<TurnExec, 'alwaysPlace' | 'callNow' | 'patchToolStep'>>
 
 /** Why delete_files is refused in this turn whatever is asked, or null: only the person's own chat, with them there. */
 export function deleteFilesRefusal(exec: Pick<DeleteExec, 'spec' | 'shared' | 'restricted' | 'templateRun' | 'roomsSeen' | 'otherAuthors' | 'fromSlack' | 'rt'> & Partial<Pick<TurnExec, 'alwaysPlace' | 'files'>>): DeleteRefusal | null {
@@ -135,9 +134,12 @@ export function restoreUntilDay(purgeAt: string, timeZone: string): string {
   return zonedDay(new Date(purgeAt), timeZone)
 }
 
+/** Is `rel` in the guest's own folder (nobody else can write it, so nobody can bring it back from the trash)? */
+const inGuestOwn = (rel: string, guestId: string) => rel === `users/${guestId}` || rel.startsWith(`users/${guestId}/`)
+
 /** A guest's card lines: the project line for items outside their own folder, the own-folder line for items in it. */
 function guestUntil(plan: AiTrashPlan, guestId: string): ('untilGuestProject' | 'untilGuestOwn')[] {
-  const own = (rel: string) => rel === `users/${guestId}` || rel.startsWith(`users/${guestId}/`)
+  const own = (rel: string) => inGuestOwn(rel, guestId)
   return [
     ...(plan.items.some((i) => !own(i.rel)) ? ['untilGuestProject' as const] : []),
     ...(plan.items.some((i) => own(i.rel)) ? ['untilGuestOwn' as const] : []),
@@ -250,11 +252,12 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     const outcome = moved === plan.items.length && !done.stranded.length ? 'trashed' : moved ? 'partial' : done.changed.length ? 'changed' : 'failed'
     auditCall({ ...base, outcome, trashIds: done.trashed.map((x) => x.trashId), changed: done.changed, failed: done.failed.map((f) => f.path), stranded: done.stranded }, target)
     if (!moved) return result(`${NONE}: ${done.changed.length ? `${done.changed.map(neutralizeTags).join(', ')} changed while it was checked. Ask again with one call` : done.failed.map((f) => `${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('; ')}.`, done.changed.length ? 'changed' : 'failed')
+    if (done.trashed.length && !guest) exec.patchToolStep?.(DELETE_FILES_TOOL, () => ({ trashed: { ids: done.trashed.map((x) => x.trashId).slice(0, 200) } }))
     const timeZone = teamTimeZone(rt.db)
     const until = done.trashed[0] && restoreUntilDay(done.trashed[0].purgeAt, timeZone)
     const text = [
       `These were files you made yourself in this chat (nobody else changed them), so no card was shown. Moved to the team trash (${done.trashed.length}, ${plan.entries} files and folders in all):\n${done.trashed.map((x) => `- ${neutralizeTags(x.path)}`).join('\n')}`,
-      until ? `They can be restored until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in the app: ${DELETE_TEXT.where[spec.locale]}). Tell the user what went.` : '',
+      until ? `They can be restored until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in the app: ${DELETE_TEXT.where[spec.locale]}), or put back with Undo on the step under your answer. Tell the user what went.` : '',
       done.stranded.length ? `Moved out of its place but not listed in the trash (the server log says where): ${done.stranded.map((x) => neutralizeTags(x.path)).join(', ')}. Tell the user an admin can recover it.` : '',
       done.changed.length ? `Not moved, changed while it was checked (left where it was): ${done.changed.map(neutralizeTags).join(', ')}.` : '',
       done.failed.length ? `Not moved:\n${done.failed.map((f) => `- ${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('\n')}` : '',
@@ -316,7 +319,6 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     // shared file (the person's choice is final, docs/decisions/20261116-always-allow-final-rule-a.md); a card that does
     // show there leads with the room line
     const roomsRead = readRooms(exec)
-    if (s.open || exec.openRequests().length) return refused('busy', paths)
     let user
     try { user = exec.livePrincipal() } catch {
       auditCall({ outcome: 'refused', reason: 'account_disabled', paths: paths.slice(0, 50), requestId: null, trashIds: [] }, paths[0] ?? null)
@@ -336,6 +338,13 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     }
     const plan = planned.plan
     const L = spec.locale
+    // the card only where undo cannot help or someone else's words may have asked (docs/decisions/
+    // 20261201-undo-not-cards.md): a guest's own folder cannot be brought back by anyone; a chat that read rooms or
+    // other people's messages. Everything else goes to the trash now, with Undo on the step
+    const forGood = guest && plan.items.some((i) => inGuestOwn(i.rel, spec.userId))
+    const othersHere = roomsRead || !!exec.otherAuthors
+    if (!forGood && !othersHere) return trashed(user.id, plan, null, auditCall)
+    if (s.open || exec.openRequests().length) return refused('busy', paths)
     const card = deleteCard(plan, L, teamTimeZone(rt.db), Date.now(), (p) => placeWords(rt.db, p, L, spec.userId), guest ? spec.userId : null)
     // after a room read the card says why it asks, first (the members and folder access cards' line)
     const question = roomsRead ? `${tr(seenWhy(exec, 'roomsSeenWhy'), L)}\n\n${card.question}` : card.question
@@ -353,41 +362,54 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
       answer = await withAlways(exec.alwaysPlace?.(), 'delete_files', options, 'trash', ask)
     } finally { s.open = false }
     const picked = Array.isArray(answer) && answer.length === 1 ? answer[0] : answer
-    const base = { paths: plan.items.map((i) => i.rel), entries: plan.entries, lost: plan.lost, noRestore: plan.noRestore, retentionDays: plan.retentionDays, others: plan.others.length, requestId }
-    const target = plan.items[0]!.rel
     if (picked !== 'trash') {
       // "no", or no answer (closed, timed out, the answer stopped): no more delete cards in this answer
       s.declined = true
+      const base = { paths: plan.items.map((i) => i.rel), entries: plan.entries, lost: plan.lost, noRestore: plan.noRestore, retentionDays: plan.retentionDays, others: plan.others.length, requestId }
       // a card that waits after the answer ends (chat/open-questions.ts): this call deleted nothing, the next turn runs it
-      auditCall({ ...base, outcome: picked === null || picked === undefined ? (exec.callNow?.deferred === requestId ? 'deferred' : 'no_answer') : 'declined', trashIds: [] }, target)
+      auditCall({ ...base, outcome: picked === null || picked === undefined ? (exec.callNow?.deferred === requestId ? 'deferred' : 'no_answer') : 'declined', trashIds: [] }, plan.items[0]!.rel)
       return result(`The user did not allow this, so ${NONE.charAt(0).toLowerCase()}${NONE.slice(1)}. Do not delete or hide these another way (no move into another folder, no overwrite with empty content), and ask no other delete in this answer; ask the user what they want.`, 'not allowed by the user')
     }
-    // everything again, then the moves, in one synchronous block (TeamFiles.trashAiPlan)
+    return trashed(user.id, plan, requestId, auditCall)
+  }
+
+  /** The moves of a plan (TeamFiles.trashAiPlan: everything again, then the moves, in one synchronous block), the step's
+   * Undo, and what the AI is told. `requestId`: the card the person said yes to, or null (no card: undoable). */
+  function trashed(userId: string, plan: AiTrashPlan, requestId: string | null, auditCall: Audit) {
+    const svc = componentC(rt.ctx).files
+    const L = spec.locale
+    const base = { paths: plan.items.map((i) => i.rel), entries: plan.entries, lost: plan.lost, noRestore: plan.noRestore, retentionDays: plan.retentionDays, others: plan.others.length, requestId, ...(requestId ? {} : { card: false }) }
+    const target = plan.items[0]!.rel
     let done
-    try { done = svc.trashAiPlan(user.id, plan, spec.turnId) } catch (e) {
+    try { done = svc.trashAiPlan(userId, plan, spec.turnId) } catch (e) {
       auditCall({ ...base, outcome: 'failed', trashIds: [] }, target)
-      return result(`${NONE}: ${e instanceof ToolError ? e.message : internalWhy('delete_files', e, { turnId: spec.turnId, userId: user.id })}.`, 'failed')
+      return result(`${NONE}: ${e instanceof ToolError ? e.message : internalWhy('delete_files', e, { turnId: spec.turnId, userId })}.`, 'failed')
     }
     const trashIds = done.trashed.map((x) => x.trashId)
     const moved = done.trashed.length + done.stranded.length
-    // nothing moved: `changed` only when an item changed after the card; when every item failed otherwise, `failed`
+    // nothing moved: `changed` only when an item changed after the plan; when every item failed otherwise, `failed`
     const outcome = moved === plan.items.length && !done.stranded.length ? 'trashed' : moved ? 'partial' : done.changed.length ? 'changed' : 'failed'
     auditCall({ ...base, outcome, trashIds, changed: done.changed, failed: done.failed.map((f) => f.path), keptChanged: done.trashed.filter((x) => x.changed).map((x) => x.path), stranded: done.stranded }, target)
     if (!moved) {
-      return result(`${NONE}: ${done.changed.length ? `${done.changed.map(neutralizeTags).join(', ')} changed after the card was shown (a file or folder was added, removed or changed, or who can see it or the trash setting changed). Ask again with one call; the user confirms the current state on a new card` : done.failed.map((f) => `${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('; ')}.`, done.changed.length ? 'changed after the card' : 'failed')
+      const when = requestId ? 'after the card was shown' : 'while it was checked'
+      return result(`${NONE}: ${done.changed.length ? `${done.changed.map(neutralizeTags).join(', ')} changed ${when} (a file or folder was added, removed or changed, or who can see it or the trash setting changed). Ask again with one call${requestId ? '; the user confirms the current state on a new card' : ''}` : done.failed.map((f) => `${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('; ')}.`, done.changed.length ? `changed ${requestId ? 'after the card' : 'while checked'}` : 'failed')
     }
+    // the step's Undo: every item back from the trash (web Steps.tsx TrashUndo, through the Files screen's restore)
+    if (trashIds.length && !guest) exec.patchToolStep?.(DELETE_FILES_TOOL, () => ({ trashed: { ids: trashIds.slice(0, 200) } }))
     const timeZone = teamTimeZone(rt.db)
     const until = done.trashed[0] && restoreUntilDay(done.trashed[0].purgeAt, timeZone)
+    const undo = trashIds.length && !guest ? ' The step under your answer has an Undo button that puts them all back.' : ''
     const text = [
+      requestId ? '' : 'No card was shown: a move to the trash can be undone, so it ran at once.',
       done.trashed.length ? `Moved to the team trash (${done.trashed.length}):\n${done.trashed.map((x) => `- ${neutralizeTags(x.path)}${x.changed ? ' (it changed while it moved and could not go back: everything in it went to the trash; tell the user to check it there)' : ''}`).join('\n')}` : '',
       until ? (guest
         ? `The user is a guest and has no trash screen. Project files stay in the team trash until ${until} (in the team's time zone, ${timeZone}), and the people who can change the project's files can bring them back until then (an admin can empty the trash sooner); files from the user's own folder cannot be brought back. Tell the user what went.`
-        : `The user can restore each item until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in their app: ${DELETE_TEXT.where[L]}); an admin can empty the trash before then. Tell the user what went and how to restore it.`) : '',
+        : `The user can restore each item until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in their app: ${DELETE_TEXT.where[L]}); an admin can empty the trash before then.${undo} Tell the user in one or two short sentences what went and that they can undo it.`) : '',
       // a double fault (TeamFiles.remove): moved, but the trash list could not record it; the server log says where it is
       done.stranded.length ? `Moved out of its place but not listed in the trash (the server could not record it; it is kept in the server's trash storage, and the server log says where): ${done.stranded.map((x) => neutralizeTags(x.path)).join(', ')}. Tell the user it was removed from its folder and that an admin can recover it${guest ? '' : '; it is not in Files › Trash'}.` : '',
-      done.changed.length ? `Not moved, changed after the card was shown (left where it was): ${done.changed.map(neutralizeTags).join(', ')}.` : '',
+      done.changed.length ? `Not moved, changed ${requestId ? 'after the card was shown' : 'while it was checked'} (left where it was): ${done.changed.map(neutralizeTags).join(', ')}.` : '',
       done.failed.length ? `Not moved:\n${done.failed.map((f) => `- ${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('\n')}` : '',
     ].filter(Boolean).join('\n\n')
-    return { content: [{ type: 'text' as const, text }], summary: `${DELETE_FILES_TOOL} -> ${done.trashed.length}/${plan.items.length} to the trash${done.stranded.length ? `, ${done.stranded.length} out of place without a trash row` : ''} (confirmed by the user, ${plan.entries} entries)` }
+    return { content: [{ type: 'text' as const, text }], summary: `${DELETE_FILES_TOOL} -> ${done.trashed.length}/${plan.items.length} to the trash${done.stranded.length ? `, ${done.stranded.length} out of place without a trash row` : ''} (${requestId ? 'confirmed by the user' : 'no card, undoable'}, ${plan.entries} entries)` }
   }
 }

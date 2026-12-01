@@ -32,7 +32,7 @@ import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
-import { addressesIn, asksToRemember, pageFromHistory, AUTO_PER_ANSWER, AUTO_TEXT_MAX, autoCapReached, autoMemoryOn, chatMemories, contactNotOwn, copiedFromOutside, firstAutoMemory, fold, FORGET_PER_ANSWER, nearDuplicate, othersWords, outsideAddress, ownWords, resultText, secretIn } from './auto-memory'
+import { addressesIn, asksToRemember, pageFromHistory, AUTO_TEXT_MAX, autoMemoryOn, chatMemories, contactNotOwn, copiedFromOutside, firstAutoMemory, fold, FORGET_PER_ANSWER, nearDuplicate, othersWords, outsideAddress, ownWords, resultText, secretIn } from './auto-memory'
 import { isGroupSkill, isPersonalSkill, isProjectSkill, listSkills, ownPersonalSkill, readSkill, sameSkillName, skillAlias, skillFolder, skillIssues, type Skill, otherGroupSkills } from './skills'
 import { changeLine, editorsLine, levelFor, levelLabel, levelRef, levelsOf, MOVE_MAX_BYTES, MOVE_MAX_FILES, MOVE_TEXT_MAX, peopleNames, peopleText, planMove, raisesTrust, runCopy, runMove, seesWho, skillAt, type Level, type MovePlan } from '../skills/move'
 import { st as skillText } from '../skills/text'
@@ -41,7 +41,7 @@ import { audit as auditLog } from '../admin/audit'
 import { HttpError } from '../http/errors'
 import { foldKey } from '../policy/names'
 import { frequentSkills, matchSkills, resolveSkill, shortDescription, skillTag, skillTitleText, usageScores } from './skill-list'
-import { addSources, audiencePeople, pathAudience, sourceOf, type ReadSource } from './read-scope'
+import { addSources, sourceOf, type ReadSource } from './read-scope'
 import { authorize } from '../policy/authorize'
 import { savePathArg } from '../tools/save-target'
 import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../policy/access'
@@ -108,8 +108,6 @@ import { SHARE_JUDGE_REFUSAL } from '../skills/share-judge'
 import { FILE_RANK_REFUSAL } from '../onboarding/file-rank'
 import { mergeTargets, SHARE_MERGE_REFUSAL } from '../skills/share-merge'
 import { deleteFilesTool } from './delete-files'
-import { BULK_CARD_MS, bulkCard, type BulkAsk, type BulkWho } from '../devenv/bulk'
-import { WALK_MAX } from '../files/access-routes'
 import { projectMembersTool } from './project-members'
 import { folderAccessOff, folderAccessTool } from './folder-access-tool'
 import { readRooms, withoutQuoteLines } from './read-rooms'
@@ -373,17 +371,6 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
       mustUndo: (command) => exec.boxUndo.has(command),
       reverted: () => { exec.boxUndone = true },
       offlineFailed: (command) => { exec.boxOffline.add(command) },
-      // the bulk card (devenv/bulk.ts): keep many new files in the project folder? "Always allow" keeps them from then
-      // on (kind bulk_files); a scheduled run asks nobody (false unless that choice was made)
-      keepBulk: async (ask) => {
-        // the project's name and who sees its folder, from its real rules (QA TC-7335: "the whole team" for a project
-        // only its creator sees, and "My files › projects › <name>" for its name)
-        const facts = bulkCardFacts(exec, ask)
-        const card = bulkCard(ask, exec.spec.locale, facts)
-        ask.shownWho = facts.who
-        // a short wait: the project's other commands wait while the card is open (no answer: the files move)
-        return person.confirm(card.question, card.keep, card.move, { always: 'bulk_files', details: card.details, timeoutMs: BULK_CARD_MS })
-      },
       // `always`: the login card's "Always allow" (kind dev_login: Rule A, docs/decisions/
       // 20261122-always-allow-holds-everywhere.md M2), through the same yes / no card as every server card
       alwaysOn: (kind) => alwaysHere(exec.alwaysPlace?.(), kind) === 'on',
@@ -1202,7 +1189,12 @@ export function turnPerson(exec: TurnExec): TurnPerson {
     const v = Array.isArray(answer) && answer.length === 1 ? answer[0] : answer
     return { value: typeof v === 'string' && options.some((o) => o.value === v) ? v : null, missing }
   }
-  const choose = async (question: string, options: { label: string; value: string }[], extra?: ConfirmExtra): Promise<string | null> => (await pick(question, options, extra)).value
+  // with `always`: the card offers "Always allow" for that kind, its first option standing for the yes (withAlways)
+  const choose = async (question: string, options: { label: string; value: string }[], extra?: ConfirmExtra): Promise<string | null> => {
+    if (!extra?.always || !options.length) return (await pick(question, options, extra)).value
+    const v = await withAlways(exec.alwaysPlace?.(), extra.always, options, options[0]!.value, async (opts, more) => (await pick(question, opts, { ...extra, ...more })).value, 'cardAlways', extra.auto)
+    return typeof v === 'string' ? v : null
+  }
   const confirmWhy = async (question: string, allow: string, deny: string, extra?: ConfirmExtra): Promise<CardOutcome> => {
     // "Always allow" for this kind of card (chat/always-allow.ts): on, no card; else the card offers it
     let missing: CardAnswer['missing'] | undefined
@@ -1696,9 +1688,8 @@ function bTools(exec: TurnExec): Tool[] {
         // the person's stored connection keys are hidden before anything is kept, as in the answer and the steps
         // (redact.ts; QA TC-2981)
         const value = exec.redact(clean.text)
-        // the step's final words: patched onto it once (patchToolStep), or, when its card already changed it, onto the
-        // same step again by its id
-        let settle = (p: Partial<StoredStep>) => exec.patchToolStep('remember', () => p)
+        // the step's final words: patched onto it once (patchToolStep)
+        const settle = (p: Partial<StoredStep>) => exec.patchToolStep('remember', () => p)
         /** not kept, quietly: the step says so, the AI is told why (never a card: docs/decisions/20261122-auto-memory.md) */
         const skip = (why: string, summary: string, label?: string) => {
           settle({ label: (label ?? tr('notRemembered', L, { text: value })).slice(0, 500) })
@@ -1714,8 +1705,9 @@ function bTools(exec: TurnExec): Tool[] {
         if (!switchOn && !asksToRemember(withoutQuoteLines(rt.store.messageRow(askerMessageId(exec))?.content ?? '')))
           return skip('Not kept: the user turned automatic memory off, so memories are kept only when they ask in their own words. Do not call remember unless they do; they can say "remember this" or add it in Settings › Memory. Do not mention this unless they ask about memory.', 'auto memory off, not asked')
         // a page search_browser_history found in this answer, kept because the person's own message asks for it
-        // ("remember this page"): its title and address came from the history, so never silently, always on the memory
-        // card with the exact words (docs/decisions/20261129-browser-history-search.md); a private chat only
+        // ("remember this page"): its title and address came from the history, so it is never an automatic save; kept
+        // with its step's 되돌리기 (docs/decisions/20261129-browser-history-search.md, the card dropped by
+        // 20261201-undo-not-cards.md); a private chat only
         const pageCard = !exec.shared && exec.historyPages.size > 0 && pageFromHistory(value, [...exec.historyPages], rt.store.messageRow(askerMessageId(exec))?.content ?? '')
         const auto = switchOn && exec.autoMemoryPlace && !pageCard
         // a shared or project chat (docs/decisions/20261125-auto-memory-shared-chats.md): the memory is the asker's own;
@@ -1747,11 +1739,16 @@ function bTools(exec: TurnExec): Tool[] {
         }
         // (a model may send asked as the text "true")
         const asked = a.data.asked === true || a.data.asked === 'true'
-        let source: 'auto' | 'ai' | 'user' = auto && !asked ? 'auto' : 'ai'
-        if (auto) {
+        const source: 'auto' | 'ai' = auto && !asked ? 'auto' : 'ai'
+        // no card any more (docs/decisions/20261201-undo-not-cards.md, like Claude Code's memory): a save the switch or the
+        // place did not make automatic, in a chat that saw outside content or read rooms, gets the same checks as an
+        // automatic one (no secret, nothing from tool output), and its step has 되돌리기. A page from the browser
+        // history the person's own message asked to keep is theirs (its title and address came from their history)
+        const guarded = auto || (!pageCard && (exec.tainted || readRooms(exec)))
+        if (guarded) {
           // only what the person said or what the AI learned: never words, addresses, paths or names that came in
           // through tool output (mail, pages, files, rooms, connections). Nothing recorded (a restart): nothing to check
-          if (value.length > AUTO_TEXT_MAX) return skip(`Not kept: a memory kept without asking is one short line, at most ${AUTO_TEXT_MAX} characters (this is ${value.length}). Shorten it and call remember again.`, 'too long for auto')
+          if (auto && value.length > AUTO_TEXT_MAX) return skip(`Not kept: a memory kept without asking is one short line, at most ${AUTO_TEXT_MAX} characters (this is ${value.length}). Shorten it and call remember again.`, 'too long for auto')
           // a shared chat: only messages the asker wrote count as theirs, and what the others wrote here (their messages,
           // the answers to them, quoted lines) is read as tool output is
           const own = ownWords(rt.db, spec.chatId, spec.userId, !!sharedChat)
@@ -1792,10 +1789,8 @@ function bTools(exec: TurnExec): Tool[] {
             const addr = outsideAddress(value, outside, own)
             if (addr) return addressSkip('Not kept: it names an address, number, path or channel that only tool output showed.', 'address from tool output')
           }
-          // every save without a card counts, new or a change, asked or not (M1)
-          const cap = autoCapReached(rt.db, spec.userId, spec.turnId)
-          if (cap) return skip(cap === 'answer' ? `Not kept: at most ${AUTO_PER_ANSWER} memories per answer without asking. Keep only the most useful; merge with replaces.` : `Not kept: the daily number of memories kept without asking is reached. Keep this for later or merge it into an existing memory with replaces.`, `cap (${cap})`)
-          if (!target) {
+          // (no count per answer or per day any more: docs/decisions/20261201-undo-not-cards.md)
+          if (auto && !target) {
             // full: a silent save never pushes another memory out of the AI's instructions; merge or forget first
             // (the block: the person's own memories first, then the AI's, newest first: runtime.memoriesForPrompt)
             // (every memory of the person: in a shared chat `mine` is only this chat's, and the person's own private
@@ -1808,27 +1803,6 @@ function bTools(exec: TurnExec): Tool[] {
             // (a shared chat shows only this chat's memories: the person makes room in Settings › Memory)
             if (after < before + 1) return skip(sharedChat ? 'Not kept: the user\'s memory is full. Tell them in one short line that they can make room in Settings › Memory; do not try again here.' : 'Not kept: memory is full. Merge this into a related memory with replaces, or forget one that no longer matters, then call remember again.', 'memory full')
           }
-        } else if (pageCard || exec.tainted || readRooms(exec)) {
-          // a page from the history (above), or the switch off, or a place without auto memory (a scheduled run, rooms read): as before 2026-11-22, this
-          // conversation has seen outside content, or has read rooms: the person confirms before anything is kept
-          let stepId: string | null = null, final: Partial<StoredStep> | null = null
-          exec.patchToolStep('remember', (st) => { stepId = st.id; return final ?? { label: tr('rememberAsking', L, { text: value }).slice(0, 500) } })
-          settle = (p) => { final = p; if (stepId) exec.updateStep(stepId, p) }
-          const notKept = (answered: boolean) => settle({ label: tr('notRemembered', L, { text: value }).slice(0, 500), ...(answered ? {} : { detail: tr('notAnswered', L) }) })
-          let answer: unknown
-          try {
-            // "Always allow" for memories (chat/always-allow.ts): on, kept without the card
-            answer = await withAlways(exec.alwaysPlace?.(), 'remember', [{ label: tr('yes', L), value: 'yes' }, { label: tr('no', L), value: 'no' }], 'yes', (options, more) => exec.waitForPerson({
-              kind: 'ask_user', origin: 'server', requestId: uuidv7(), question: tr('rememberConfirm', L, { text: value }),
-              options, multiple: false, allowText: false, ...more,
-            } as TurnRequest, { timeoutMs: rt.askUserTimeoutMs() }))
-          } catch (e) { notKept(false); throw e }
-          if (answer !== 'yes' && !(Array.isArray(answer) && answer[0] === 'yes')) {
-            // "답하지 않음" only when the card ran out; a "no" is an answer
-            notKept(answer !== null && answer !== undefined)
-            return { ...text('The user did not confirm, so nothing was remembered. Do not try again unless the user asks.'), summary: 'remember -> not confirmed' }
-          }
-          source = 'user'
         }
         // the same words kept in another chat of the person (only now, after the checks, so a shared chat learns
         // nothing about private memories from a save that would not pass): nothing to add, and neither its id nor the
@@ -2502,21 +2476,4 @@ export function chatVersionRefusal(exec: TurnExec, files: TurnFiles, place: Extr
     if (e instanceof ToolError) return e.message
     return 'The chat file could not be checked, so nothing was changed. Try again.'
   }
-}
-
-/** The bulk card's facts (devenv/bulk.ts bulkCard): the project's name, and who can see its folder from the folder's real
- * rules (only the person, the whole team or a count; unsaid on a team past WALK_MAX or when it cannot be worked out). */
-export function bulkCardFacts(exec: Pick<TurnExec, 'rt' | 'spec'>, ask: Pick<BulkAsk, 'project' | 'projectId'>): { name: string | null; who: BulkWho } {
-  const db = exec.rt.db
-  const row = (ask.projectId ? db.query('SELECT name FROM projects WHERE id = ?').get(ask.projectId) : db.query('SELECT name FROM projects WHERE folder_path = ? AND trashed_with IS NULL').get(ask.project)) as { name: string } | null
-  let who: BulkWho = null
-  try {
-    const everyone = audiencePeople(db, WALK_MAX)
-    if (everyone) {
-      const a = pathAudience(db, exec.rt.files.rules(), ask.project.split('/').filter(Boolean), everyone)
-      const n = a.ids.size
-      who = n <= 1 ? { kind: 'only' } : a.wholeTeam ? { kind: 'team' } : { kind: 'some', n }
-    }
-  } catch { who = null }
-  return { name: row?.name ?? null, who }
 }

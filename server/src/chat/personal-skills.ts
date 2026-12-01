@@ -6,17 +6,14 @@
 //   explicitly asks for one (asksForSkill, its one use);
 // - for every save: the asker's own words only (auto memory's copy and address checks), AUTO_SKILLS_PER_ANSWER and
 //   AUTO_SKILLS_PER_DAY (different skills a day: refining one skill again counts once);
-// - a skill the AI made itself (`metadata: origin: auto`, written by the server) changes and goes to the trash with no
-//   card; any other personal skill (the person wrote it or asked for it) only after the person's yes on a server card
-//   that shows the change (and the file layer holds the approval for exactly those bytes: skills/guard.ts);
+// - every personal skill changes and goes to the trash with no card (docs/decisions/20261201-undo-not-cards.md; before,
+//   one the person wrote or asked for asked on a card): the step's 되돌리기 undoes it;
 // - after the save: the step "스킬 저장함 / 고침 / 지움: <name>" with 보기 and 되돌리기 (web Steps.tsx, the file routes).
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Step, TurnRequest } from '@mycel/shared/api'
-import crypto from 'node:crypto'
+import type { Step } from '@mycel/shared/api'
 import { sha256 } from '../files/store'
 import { readSkillTitle } from '@mycel/shared/api'
-import { lineDiff } from '../skills/diff'
 import { authorize } from '../policy/authorize'
 import { checkSkill } from './skills'
 import { audit } from '../admin/audit'
@@ -148,9 +145,9 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
   let before: string | null = null
   try { before = r.exists ? fs.readFileSync(r.abs, 'utf8') : null } catch { before = null }
   const theirs = before !== null && !originAuto(before)
-  // the switch: a new skill or a change to one the AI made needs it on, or the person's explicit ask; a change to the
-  // person's own skill asks on its card instead
-  if (!theirs && !place.on && !place.asked) return OFF
+  // the switch: any save or change needs it on, or the person's explicit ask (a change to the person's own skill went
+  // to a card before 2026-12-01; now it is held to the switch like the rest: docs/decisions/20261201-undo-not-cards.md)
+  if (!place.on && !place.asked) return OFF
   const auto = !place.asked
   let after: string
   if (tool === 'write') {
@@ -174,13 +171,10 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
   if (own) return own
   const cap = capReached(exec, [r.rel])
   if (cap) return cap
-  // a skill the AI did not make (the person wrote it or asked for it): only with the person's yes on the card, which
-  // shows the change; the yes is an approval for exactly these bytes (skills/guard.ts requireSkillApproval)
-  if (theirs) {
-    const no = await askOwnSkill(exec, 'change', [{ name, rel: r.rel, before: before!, after }])
-    if (no) return no
-    exec.files.skillApprovals.set(r.rel, sha256(Buffer.from(after, 'utf8')))
-  }
+  // a skill the AI did not make (the person wrote it or asked for it): no card (docs/decisions/20261201-undo-not-cards.md:
+  // the person's own skill, and the step's 되돌리기 restores the version before); the file layer still wants an approval
+  // for exactly these bytes (skills/guard.ts requireSkillApproval)
+  if (theirs) exec.files.skillApprovals.set(r.rel, sha256(Buffer.from(after, 'utf8')))
   PLANS.set(args, { name, title: titleOf(after, r.rel, name), rel: r.rel, change: before === null ? 'saved' : 'fixed', auto })
   return null
 }
@@ -195,29 +189,6 @@ export function titleOf(text: string, rel: string, name: string): string {
   // (not a "#" line inside a code block)
   const heading = /^#{1,3}[ \t]+(.+?)[ \t#]*$/m.exec(body.replace(/^(```|~~~)[\s\S]*?^\1/gm, ''))?.[1]?.replace(/[*_`]/g, '').trim()
   return readSkillTitle(heading) ?? name
-}
-
-/** The card for a change or a delete of the person's own skills that the AI did not make. null: yes. */
-async function askOwnSkill(exec: Exec, what: 'change' | 'delete', items: { name: string; rel: string; before: string; after?: string }[]): Promise<string | null> {
-  const L = exec.spec.locale
-  const names = items.map((i) => `"${titleOf(i.before, i.rel, i.name)}"`).join(', ')
-  const one = items[0]!
-  const d = what === 'change' ? lineDiff(one.before, one.after ?? '') : lineDiff(one.before, '')
-  const req = {
-    kind: 'ask_user', origin: 'server', requestId: crypto.randomUUID(),
-    question: tr(what === 'change' ? 'ownSkillChangeConfirm' : 'ownSkillDeleteConfirm', L, { names }),
-    options: [{ label: tr(what === 'change' ? 'ownSkillSave' : 'ownSkillDelete', L), value: 'save' }, { label: tr('ownSkillDont', L), value: 'skip' }],
-    multiple: false, allowText: false,
-    preview: { kind: 'skill_write', path: one.rel, isNew: false, skillName: one.name, diff: d.text, added: d.added, removed: d.removed, truncated: d.truncated },
-    expiresAt: new Date(Date.now() + exec.rt.askUserTimeoutMs()).toISOString(),
-  } as TurnRequest & { options: { label: string; value: string }[] }
-  const { value, missing } = await exec.askAlways('skill_save', req, 'save', { label: 'cardAlwaysSkills' })
-  const picked = Array.isArray(value) && value.length === 1 ? value[0] : value
-  if (picked === 'save') return null
-  audit(exec.rt.db, { actor: exec.spec.userId, action: 'skills.ai_write_refused', target: one.rel, detail: { what, turnId: exec.spec.turnId, answer: missing ? 'none' : 'declined' } })
-  return missing
-    ? `Nothing was ${what === 'change' ? 'changed' : 'deleted'}: ${names} ${items.length === 1 ? 'is a skill' : 'are skills'} the user wrote or asked for, and their yes on the card did not come (${missing}). Do not try again unless they ask.`
-    : `The user did not allow ${what === 'change' ? 'changing' : 'deleting'} their skill ${names}, so nothing was ${what === 'change' ? 'changed' : 'deleted'}. Do not try again unless they ask.`
 }
 
 /** Is this the first skill the AI keeps on its own for the person (the step's one-time line)? Marks it seen. */
@@ -250,8 +221,7 @@ export function afterSkillWrite(exec: Exec, tool: string, args: unknown, isError
   else exec.patchToolStep(tool, () => patch)
 }
 
-/** delete_files of the person's own skills (each folder holds only its SKILL.md), to the trash: one the AI made on its own
- * (`origin: auto`) with no card, any other only after the person's yes on a card that names it. One step "스킬 지움:
+/** delete_files of the person's own skills (each folder holds only its SKILL.md), to the trash with no card. One step "스킬 지움:
  * <names>" whose 되돌리기 restores every one. null: not such a call (delete_files itself goes on, and refuses skill folders). */
 export async function deletePersonalSkills(exec: Exec, args: unknown): Promise<{ text: string; isError?: boolean } | null> {
   const paths = (args as { paths?: unknown } | null)?.paths
@@ -274,14 +244,11 @@ export async function deletePersonalSkills(exec: Exec, args: unknown): Promise<{
   }
   const place = placeOf(exec)
   if ('refusal' in place) return { text: place.refusal, isError: true }
-  if (skills.some((x) => x.auto) && !place.on && !place.asked) return { text: OFF, isError: true }
+  if (!place.on && !place.asked) return { text: OFF, isError: true }
   const capped = capReached(exec, skills.map((x) => x.rel))
   if (capped) return { text: capped, isError: true }
-  const own = skills.filter((x) => !x.auto)
-  if (own.length) {
-    const no = await askOwnSkill(exec, 'delete', own.map((x) => ({ name: x.name, rel: x.rel, before: x.text })))
-    if (no) return { text: no, isError: true }
-  }
+  // the person's own skills go to the trash with no card, as the AI's (docs/decisions/20261201-undo-not-cards.md): the
+  // step's 되돌리기 brings every one back
   const done: string[] = [], trashIds: string[] = []
   for (const x of skills) {
     trashIds.push(rt.files.deleteFile(spec.userId, x.rel, spec.turnId))
