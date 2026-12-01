@@ -126,6 +126,39 @@ export function saveTeamIconIfAbsent(dataDir: string, bytes: Uint8Array<ArrayBuf
   return { bytes, type: r.type, width: r.width, height: r.height, version: versionOf(bytes) }
 }
 
+/**
+ * Store checked bytes as the logo only if the logo is still `expected` (its version; null: none), for a result that lands
+ * a while after the press (the team logo's AI help, admin/team-icon-site.ts): a logo someone set meanwhile always wins.
+ * The new bytes are written and synced to a temporary file first; then the logo there is read and compared, and the
+ * temporary file is renamed over it, which replaces it atomically: there is never a moment without a logo, and a crash
+ * leaves the old one or the new one. The compare and the rename are one synchronous step: every writer of the logo is
+ * in this server process (an upload's writeAtomic, saveTeamIconIfAbsent, removeTeamIcon), so none can land between
+ * them; an upload whose own rename comes later still wins, as the newer one. Null: the logo changed meanwhile, a
+ * failure (the old one stays), or the bytes are no logo.
+ */
+export function replaceTeamIconIf(dataDir: string, bytes: Uint8Array<ArrayBuffer>, type: string, expected: string | null): TeamIconFile | null {
+  if (expected === null) return saveTeamIconIfAbsent(dataDir, bytes, type)
+  const r = checkTeamIcon(bytes, type)
+  if (!r.ok) return null
+  const target = teamIconFile(dataDir)
+  const tmp = `${target}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  try {
+    const fd = fs.openSync(tmp, 'wx', 0o600)
+    try { fs.writeSync(fd, bytes); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+    // (synchronous from here to the rename: see above)
+    let old: Uint8Array | null = null
+    try { old = new Uint8Array(fs.readFileSync(target)) } catch { return null } // none now, or unreadable: changed
+    if (versionOf(old) !== expected) return null
+    fs.renameSync(tmp, target)
+    return { bytes, type: r.type, width: r.width, height: r.height, version: versionOf(bytes) }
+  } catch {
+    return null
+  } finally {
+    fs.rmSync(tmp, { force: true })
+    cache.delete(dataDir)
+  }
+}
+
 /** Remove the logo (the default icon again). False when there was none; 'stale' when `version` is given and the logo
  * now is another one (an undo never removes a newer logo). With a version it is not a check, then a remove (an upload's
  * rename could land between the two): the file is renamed aside first, so the bytes compared are the bytes removed;

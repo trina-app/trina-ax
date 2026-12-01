@@ -39,6 +39,9 @@ const en = {
   localApprove: 'Allow in {app}',
   localNoScreenshot: '$1 cannot take pictures from this panel yet: send words.',
   localNewChat: 'New chat',
+  localDescClaude: 'Your own Claude login on this Mac',
+  localDescCodex: 'Your own Codex login on this Mac',
+  localNeedsMacApp: 'Needs the {app} desktop app on a Mac',
 } as const
 
 export type LocalMessageKey = keyof typeof en
@@ -79,6 +82,9 @@ const ko: Record<LocalMessageKey, string> = {
   localApprove: '{app}에서 허용',
   localNoScreenshot: '$1은(는) 아직 이 패널에서 사진을 받을 수 없어요. 글로 보내 주세요.',
   localNewChat: '새 대화',
+  localDescClaude: '이 Mac의 내 Claude 로그인',
+  localDescCodex: '이 Mac의 내 Codex 로그인',
+  localNeedsMacApp: '{app} Mac 데스크톱 앱이 필요해요',
 }
 
 const ja: Record<LocalMessageKey, string> = {
@@ -117,6 +123,9 @@ const ja: Record<LocalMessageKey, string> = {
   localApprove: '{app} で許可',
   localNoScreenshot: '$1 はまだこのパネルから画像を受け取れません。文字で送ってください。',
   localNewChat: '新しいチャット',
+  localDescClaude: 'この Mac の自分の Claude ログイン',
+  localDescCodex: 'この Mac の自分の Codex ログイン',
+  localNeedsMacApp: 'Mac の {app} デスクトップアプリが必要です',
 }
 
 const zh_CN: Record<LocalMessageKey, string> = {
@@ -155,6 +164,9 @@ const zh_CN: Record<LocalMessageKey, string> = {
   localApprove: '在 {app} 中允许',
   localNoScreenshot: '$1 暂时无法从此面板接收图片，请发送文字。',
   localNewChat: '新对话',
+  localDescClaude: '此 Mac 上你自己的 Claude 登录',
+  localDescCodex: '此 Mac 上你自己的 Codex 登录',
+  localNeedsMacApp: '需要 Mac 上的 {app} 桌面应用',
 }
 
 const es: Record<LocalMessageKey, string> = {
@@ -193,6 +205,9 @@ const es: Record<LocalMessageKey, string> = {
   localApprove: 'Permitir en {app}',
   localNoScreenshot: '$1 aún no puede recibir imágenes desde este panel: envía texto.',
   localNewChat: 'Nuevo chat',
+  localDescClaude: 'Tu propio inicio de sesión de Claude en este Mac',
+  localDescCodex: 'Tu propio inicio de sesión de Codex en este Mac',
+  localNeedsMacApp: 'Necesita la app de escritorio de {app} en un Mac',
 }
 
 const id: Record<LocalMessageKey, string> = {
@@ -231,6 +246,9 @@ const id: Record<LocalMessageKey, string> = {
   localApprove: 'Izinkan di {app}',
   localNoScreenshot: '$1 belum bisa menerima gambar dari panel ini: kirim teks.',
   localNewChat: 'Chat baru',
+  localDescClaude: 'Login Claude Anda di Mac ini',
+  localDescCodex: 'Login Codex Anda di Mac ini',
+  localNeedsMacApp: 'Perlu aplikasi desktop {app} di Mac',
 }
 
 export const LOCAL_MESSAGES: Record<Locale, Record<LocalMessageKey, string>> = { en, ko, ja, zh_CN, es, id }
