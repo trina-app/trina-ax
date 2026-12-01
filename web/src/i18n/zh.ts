@@ -4248,6 +4248,7 @@ export const zh: Record<MessageKey, string> = {
   "audit.act.ai.always_allow": "开启或关闭了某类确认卡片的“始终允许”",
   "audit.act.ai.auto_allow": "自动模式批准了确认卡片",
   "audit.act.ai.auto_mode": "开启或关闭了自动模式",
+  "audit.act.ai.terminal": "AI 使用了桌面终端",
   "audit.act.admin.auto_mode": "更改了团队的自动模式设置",
   "audit.act.integration.delete": "删除了 MCP 连接",
   "localApps.title": "电脑上的应用",

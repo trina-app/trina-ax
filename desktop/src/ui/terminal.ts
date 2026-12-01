@@ -41,7 +41,18 @@ const folder = h('button', { type: 'button', class: 'term-btn term-folder', 'dat
 const placeBtn = h('button', { type: 'button', class: 'term-btn', 'data-testid': 'term-place', 'aria-haspopup': 'menu', onclick: () => ui.term.placeMenu() }, '⧉')
 const hide = h('button', { type: 'button', class: 'term-btn', 'data-testid': 'term-hide', onclick: () => ui.term.toggle() }, '✕')
 const body = h('div', { class: 'term-body', 'data-testid': 'term-body' })
-const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), folder, placeBtn, hide), body)
+// the AI asks to run one line in a new tab: the exact line, where it runs, Run / Don't run (one question at a time).
+// Only this bar answers it; the team page cannot (main.ts ui:term-answer, fromTerm)
+const askText = h('div', { class: 'term-ask-text' })
+const askLine = h('code', { class: 'term-ask-line', 'data-testid': 'term-ask-line' })
+const askWhere = h('div', { class: 'term-ask-where' })
+const askRun = h('button', { type: 'button', class: 'term-ask-btn term-ask-run', 'data-testid': 'term-ask-run-confirm' })
+const askDeny = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-deny' })
+const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askRun))
+let askId = ''
+askRun.addEventListener('click', () => askId && ui.term.answer(askId, true))
+askDeny.addEventListener('click', () => askId && ui.term.answer(askId, false))
+const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), folder, placeBtn, hide), askBar, body)
 root.replaceChildren(edge, main)
 
 // the edge: drag to change the height (screen coordinates: the view moves under the pointer), double-click: default
@@ -147,10 +158,20 @@ function render() {
   add.title = tr('term.newTab')
   hide.setAttribute('aria-label', tr('term.hide'))
   hide.title = tr('term.hide')
+  askRun.textContent = tr('term.askRun')
+  askDeny.textContent = tr('term.askDeny')
   placeBtn.setAttribute('aria-label', tr('term.place'))
   placeBtn.title = tr('term.place')
   if (!s) return
   document.body.dataset.place = s.place
+  askBar.hidden = !s.ask
+  if (s.ask) {
+    askId = s.ask.id
+    askText.textContent = tr(s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
+    // the line exactly as it will be typed (text, never markup)
+    askLine.textContent = s.ask.command
+    askWhere.textContent = tr('term.askWhere', { folder: s.ask.folder })
+  } else askId = ''
   edge.setAttribute('aria-orientation', s.place === 'right' ? 'vertical' : 'horizontal')
   edge.hidden = s.place === 'window'
   // a project's chat: the folder linked to the project (the button changes it); a chat without one: the home folder

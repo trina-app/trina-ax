@@ -125,6 +125,19 @@ export function toolPolicyOf(row: Pick<TokenRow, 'tools'>): ToolPolicy {
  * its requests come here with the turn's token: this one check covers forks, agent definitions from disk or managed
  * settings, the Glob / Grep exception and a changed Claude Code. null = fine, else why not.
  */
+/** Claude Code's stand-in for the deferred tool list on a tool-search turn (2.1.305 and 2.1.333 send it the same way):
+ * no type, an empty object schema, defer_loading, never called. Only that exact shape counts as it. */
+export const DEFERRED_PLACEHOLDER = 'DeferredToolPlaceholder'
+const PLACEHOLDER_KEYS = new Set(['name', 'description', 'input_schema', 'defer_loading'])
+function isDeferredPlaceholder(t: Record<string, unknown>): boolean {
+  if (t.name !== DEFERRED_PLACEHOLDER || t.defer_loading !== true || typeof t.description !== 'string' || t.description.length > 500) return false
+  if (Object.keys(t).some((k) => !PLACEHOLDER_KEYS.has(k))) return false
+  const s = t.input_schema as Record<string, unknown> | null | undefined
+  if (!s || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).some((k) => k !== 'type' && k !== 'properties') || s.type !== 'object') return false
+  const props = s.properties
+  return props === undefined || (!!props && typeof props === 'object' && !Array.isArray(props) && Object.keys(props).length === 0)
+}
+
 export function checkToolNames(body: unknown, policy: ToolPolicy): string | null {
   const tools = (body as { tools?: unknown } | null)?.tools
   if (!Array.isArray(tools)) return null
@@ -138,6 +151,8 @@ export function checkToolNames(body: unknown, policy: ToolPolicy): string | null
     // a name is allowed only for a tool of ours (a client tool: no type, or custom), never for a server tool of that name
     const client = type === undefined || type === null || type === 'custom'
     if (typeof name === 'string' && client && (ours(name) || (name === 'Agent' && policy.agent) || (name === 'WebSearch' && policy.webSearch) || (name === 'ToolSearch' && policy.toolSearch === true))) continue
+    // tool search (#883): Claude Code's placeholder for the deferred list, in its exact shape, on a tool-search turn only
+    if (policy.toolSearch === true && t && typeof t === 'object' && isDeferredPlaceholder(t)) continue
     bad.push(typeof name === 'string' ? name : String(type))
   }
   return bad.length ? `tools outside the lockdown: ${bad.slice(0, 10).map((b) => b.slice(0, 60)).join(', ')}` : null
