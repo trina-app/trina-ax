@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { outFile, readOneLink, safeFileName, writeNew } from '../../desktop/src/main/terminal'
+import { appDataRoots, outFile, readOneLink, safeFileName, underAppData, writeNew } from '../../desktop/src/main/terminal'
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'term-files-')))
 const folder = join(base, 'Site')
@@ -29,14 +29,26 @@ describe('out: one handle, one link', () => {
     expect(() => readOneLink(join(folder, 'sym.txt'), 100)).toThrow()
     expect(outFile(folder, 'sym.txt')).toBeNull()
   })
-  test('paths: hidden, node_modules in any case, an app\'s data, outside: refused', () => {
-    mkdirSync(join(folder, 'Library'), { recursive: true })
-    writeFileSync(join(folder, 'Library', 'Cookies'), 'c')
+  test('paths: hidden, node_modules in any case, outside: refused; a project folder named library is fine', () => {
+    mkdirSync(join(folder, 'src', 'library'), { recursive: true })
+    writeFileSync(join(folder, 'src', 'library', 'a.txt'), 'a')
     mkdirSync(join(folder, 'Node_Modules'), { recursive: true })
     writeFileSync(join(folder, 'Node_Modules', 'x.js'), 'x')
-    for (const p of ['Library/Cookies', 'Node_Modules/x.js', 'x/AppData/y', 'Application Support/z', '.env', '../outside/secret', '/etc/hosts', '~/x'])
+    for (const p of ['Node_Modules/x.js', '.env', '../outside/secret', '/etc/hosts', '~/x'])
       expect(outFile(folder, p), p).toBeNull()
     expect(outFile(folder, 'a.mp4')).toBe(join(folder, 'a.mp4'))
+    expect(outFile(folder, 'src/library/a.txt')).toBe(join(folder, 'src', 'library', 'a.txt'))
+  })
+  test('the person\'s app-data folders by their real path: nothing goes out of them, whatever its name', () => {
+    const home = join(base, 'home')
+    mkdirSync(join(home, 'Library', 'Cookies'), { recursive: true })
+    writeFileSync(join(home, 'Library', 'Cookies', 'c'), 'c')
+    const roots = appDataRoots(home, {}, 'darwin')
+    expect(underAppData(realpathSync(join(home, 'Library', 'Cookies')), roots)).toBe(true)
+    expect(outFile(join(home, 'Library'), 'Cookies/c', roots)).toBeNull()
+    expect(underAppData(join(folder, 'src', 'library'), roots)).toBe(false)
+    expect(appDataRoots('/home/x', { APPDATA: 'C:\\Users\\x\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' }, 'win32')).toContain('C:\\Users\\x\\AppData\\Roaming')
+    expect(appDataRoots('/home/x', {}, 'linux')).toContain('/home/x/.config')
   })
 })
 

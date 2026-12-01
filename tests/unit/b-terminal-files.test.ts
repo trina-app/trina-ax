@@ -51,8 +51,8 @@ describe('where the terminal tools are offered (terminalOff)', () => {
 
 describe('terminal_files: what the AI gives, what the app gets', () => {
   test('out paths: inside the folder, never hidden, node_modules or .git', () => {
-    for (const ok of ['out/video.mp4', 'render.mov', 'a b/c (1).png']) expect(outPathRefusal(ok)).toBeNull()
-    for (const bad of ['.env', 'out/.secret', 'node_modules/x.js', 'a/node_modules/b', '.git/config', 'a/.GIT/x', '../x', 'a/../../x', '/etc/passwd', '~/x', 'C:/x', 'a\\b', '', 'a\u0000b', 'Node_Modules/x.js', 'Library/Keychains/login.keychain-db', 'x/AppData/Local/y', 'me/Application Support/Google/Chrome/Cookies']) expect(outPathRefusal(bad)).not.toBeNull()
+    for (const ok of ['out/video.mp4', 'render.mov', 'a b/c (1).png', 'src/library/a.txt']) expect(outPathRefusal(ok)).toBeNull()
+    for (const bad of ['.env', 'out/.secret', 'node_modules/x.js', 'a/node_modules/b', '.git/config', 'a/.GIT/x', '../x', 'a/../../x', '/etc/passwd', '~/x', 'C:/x', 'a\\b', '', 'a\u0000b', 'Node_Modules/x.js']) expect(outPathRefusal(bad)).not.toBeNull()
   })
   test('the desktop parses the wire form: tickets, exactly one of in or out', () => {
     const t = 'A'.repeat(43)

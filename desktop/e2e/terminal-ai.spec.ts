@@ -268,8 +268,8 @@ test('a call for another person is refused; another person signing in closes the
 
 // docs/decisions/20261201-terminal-shared-heavy-jobs.md: a shared chat's question names the chat; terminal_files copies
 // team files into the chat's linked folder (asked every time, never over a file that is there, never a hidden name) and
-// sends files of that folder to the team (asked; a symlink or hard link out of the folder, a hidden file or an app's
-// data is refused before the question). In the home folder (no folder linked) both are refused (security review of
+// sends files of that folder to the team (asked; a symlink or hard link out of the folder or a hidden file is refused
+// before the question). In the home folder (no folder linked) both are refused (security review of
 // #919). The out file goes with the page's window id; another window's ticket is refused by the server.
 test('shared chat label; terminal_files in and out, only in a linked folder', async () => {
   const TEAM = 'a1b2c3d4e5f60719'
@@ -344,9 +344,7 @@ test('shared chat label; terminal_files in and out, only in a linked folder', as
     writeFileSync(join(outside, 'secret.txt'), 'secret')
     symlinkSync(join(outside, 'secret.txt'), join(folder, 'sym.txt'))
     linkSync(join(outside, 'secret.txt'), join(folder, 'hard.txt'))
-    mkdirSync(join(folder, 'Library'), { recursive: true })
-    writeFileSync(join(folder, 'Library', 'Cookies'), 'c')
-    for (const path of ['.ssh/id_rsa', '../x.txt', '/etc/hosts', 'Node_Modules/x/y.js', 'Library/Cookies', 'sym.txt', 'hard.txt']) {
+    for (const path of ['.ssh/id_rsa', '../x.txt', '/etc/hosts', 'Node_Modules/x/y.js', 'sym.txt', 'hard.txt']) {
       const no = await run(ACME, 'terminal_files', { out: [{ path, ticket: 'U'.repeat(43) }] }, { chatId: chat })
       expect(outcome(no), path).toBe('guard')
     }

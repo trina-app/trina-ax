@@ -62,8 +62,9 @@ export class TerminalOutTickets {
   async receive(id: string, userId: string, windowId: string | null | undefined, body: AsyncIterable<Uint8Array>): Promise<ReceiveResult> {
     this.sweep()
     const t = this.tickets.get(id)
-    // the person's own, and from the window the call went to (its x-mycel-window, which the team page puts on the call
-    // for its app): another window of the same person, or none, is the same 404 (it stays usable)
+    // the person's own (the ticket itself is the protection: random, single use, until the call's deadline); the window
+    // the call went to too (x-mycel-window, set by the team page, so it can be forged: not a security check of its own,
+    // it only keeps a mixed-up call of another window apart). Any mismatch is the same 404 and the ticket stays usable
     if (!t || t.userId !== userId || !windowId || t.windowId !== windowId) return { ok: false, why: 'not_found' }
     this.tickets.delete(id)
     let size = 0

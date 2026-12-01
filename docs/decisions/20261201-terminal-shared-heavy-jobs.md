@@ -43,12 +43,17 @@
   everyone in the chat will see the files.
 - **Rule, security review of #919 (2026-12-01):** `terminal_files` works only in a folder linked to the chat's
   project: in the home folder (no folder linked) `in` and `out` are refused with "link a folder first" (it could send
-  keychains, cookies or keys). `Library`, `AppData` and `Application Support` path parts are refused in every folder,
-  and `node_modules` and `.git` in any case. An `out` file is opened once without following a symlink (O_NOFOLLOW),
-  must be a regular file with one link (no hard link to a file elsewhere) on that handle, and is read from it. The team
-  page puts its own window id on a `terminal_files` call (`BrowserCall.window`); the app sends it as `x-mycel-window`
-  with each file and the server takes a ticket only from the window the call went to. The audit row of `in` names each
-  file's team path, size and sha256, as file_upload's line.
+  keychains, cookies or keys). The person's app-data folders are refused by their resolved real path, never by a
+  folder's name (`~/Library`, `~/.config`, `~/.local/share` on a Mac; `%APPDATA%`, `%LOCALAPPDATA%`, `~/AppData` on
+  Windows; the XDG folders on Linux): a linked folder inside one is refused for `in` and `out`, and an `out` file whose
+  real path is inside one is refused (a project's `src/library` is fine). `node_modules` and `.git` are refused in any
+  case. An `out` file is opened once without following a symlink (O_NOFOLLOW), must be a regular file with one link (no
+  hard link to a file elsewhere) on that handle, and is read from it. The audit row of `in` names each file's team
+  path, size and sha256, as file_upload's line.
+- **What protects an `out` ticket:** the ticket itself: 32 random bytes, single use, the person's own, ending at the
+  call's deadline. The team page also puts its own window id on a `terminal_files` call (`BrowserCall.window`), the app
+  sends it as `x-mycel-window` and the server compares it with the call's window; the page sets that value, so it can
+  be forged and is not counted as a separate security check (it only keeps a mixed-up call of another window apart).
 - **Rule, heavy jobs:** when the terminal tools are offered, the instructions say: "For heavy work (rendering video,
   building, long CPU jobs), prefer the user's computer through the terminal tools, in this chat's folder; use the
   server's own tools when the computer is not available, the user declines, or the run fails."

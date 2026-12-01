@@ -5,7 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { homedir, userInfo } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { asTermPlace, FrameReader, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
@@ -574,6 +574,7 @@ export class TerminalHost {
       // never the home folder (a chat with no folder linked): `out` could send the person's keychains, cookies or keys,
       // `in` would drop files there (security review of #919; the read-only set stays out of it for the same reason)
       if (folder === home) return result('Not copied: this chat has no folder on the computer, only the home folder. Ask the user to link a folder first (the folder button of the terminal pane, in a chat of a project), then copy into or out of that folder.', false, 'guard')
+      if (underAppData(folder)) return result('Not copied: the folder linked to this chat is inside the apps\' own data on this computer (keychains, cookies, settings). Ask the user to link a project folder instead.', false, 'guard')
       const shared = call.shared?.chat
       const base = { id: `a${++this.seq}`, callId: call.callId, key, person: me, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer: [] as string[], ...(shared ? { shared } : {}), answer: () => {} }
       if ('in' in c.input) {
@@ -731,8 +732,22 @@ export function writeNew(folder: string, name: string, bytes: Uint8Array): strin
   return null
 }
 
-/** an app's own data (keychains, cookies, settings): never sent, in any folder (security review of #919) */
-const APP_DATA = new Set(['library', 'appdata', 'application support'])
+/** The person's real app-data folders (keychains, cookies, settings): nothing goes out of or into them, whatever
+ * folder is linked (security reviews of #919: by the resolved real path, never by a folder's name, so a project's
+ * `src/library` is fine). */
+export function appDataRoots(home: string = homedir(), env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  const roots = platform === 'win32'
+    ? [env.APPDATA, env.LOCALAPPDATA, join(home, 'AppData')]
+    : platform === 'darwin'
+      ? [join(home, 'Library'), join(home, '.config'), join(home, '.local', 'share')]
+      : [env.XDG_CONFIG_HOME || join(home, '.config'), env.XDG_DATA_HOME || join(home, '.local', 'share'), join(home, '.mozilla'), join(home, '.pki')]
+  return [...new Set(roots.filter((r): r is string => !!r).map(realFolder))]
+}
+
+/** Is this real path one of the app-data folders, or inside one? */
+export function underAppData(real: string, roots: readonly string[] = appDataRoots()): boolean {
+  return roots.some((r) => real === r || real.startsWith(r.endsWith(sep) ? r : r + sep))
+}
 
 /** Read a file that may go out from one handle: opened without following a symlink (O_NOFOLLOW), and on that same
  * handle a regular file with one link only (a hard link to a file elsewhere has two or more), at most `max` bytes. A
@@ -759,12 +774,13 @@ export function readOneLink(abs: string, max: number): Buffer {
 
 /** A file of the folder that may go out: a relative path inside it with no symlink on the way, no hidden part, no
  * node_modules or .git, a plain file. Its absolute path, or null. */
-export function outFile(folder: string, rel: string): string | null {
+export function outFile(folder: string, rel: string, roots: readonly string[] = appDataRoots()): string | null {
   if (!rel || isAbsolute(rel) || rel.startsWith('~')) return null
   const parts = rel.split(/[\\/]/).filter((x) => x && x !== '.')
-  if (!parts.length || parts.some((x) => x === '..' || x.startsWith('.') || x.toLowerCase() === 'node_modules' || APP_DATA.has(x.toLowerCase()))) return null
+  if (!parts.length || parts.some((x) => x === '..' || x.startsWith('.') || x.toLowerCase() === 'node_modules')) return null
   const abs = join(folder, ...parts)
   if (!insideFolder(abs, folder)) return null
+  if (underAppData(realFolder(abs), roots)) return null
   try {
     const st = lstatSync(abs)
     return st.isFile() ? abs : null

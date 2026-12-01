@@ -74,8 +74,9 @@ export const BrowserCall = z.object({
    * older app ignores it) */
   shared: z.object({ chat: z.string().max(120) }).optional(),
   /** terminal_files: the team page's own window id, put on the call by the page when it hands the call to its app (never
-   * by the server). The app sends it as x-mycel-window with each `out` file; the server takes a ticket only from the
-   * window the call went to (docs/decisions/20261201-terminal-shared-heavy-jobs.md) */
+   * by the server). The app sends it as x-mycel-window with each `out` file and the server compares it with the call's
+   * window. The page sets it, so it is no security check of its own: the ticket is the protection
+   * (docs/decisions/20261201-terminal-shared-heavy-jobs.md) */
   window: z.string().min(8).max(64).optional(),
 })
 export type BrowserCall = z.infer<typeof BrowserCall>
