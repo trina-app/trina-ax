@@ -89,6 +89,8 @@ describe('where the icon is looked for (pure)', () => {
     const { manifest, candidates } = iconCandidates(page('<base href="https://cdn.acme.example/assets/"><link rel="manifest" href="app.webmanifest"><link rel="icon" href="i/512.png" sizes="512x512">'), 'https://www.acme.example/about/us')
     expect(manifest).toBe('https://cdn.acme.example/assets/app.webmanifest')
     expect(candidates.map((c) => c.url)).toEqual(['https://www.acme.example/apple-touch-icon.png', 'https://cdn.acme.example/assets/i/512.png', 'https://www.acme.example/favicon.ico'])
+    // the root addresses the page does not name are the rules' guesses, tagged apart from the icons it names
+    expect(candidates.map((c) => c.source)).toEqual(['apple-root', 'icon', 'ico-root'])
   })
 
   test('manifest: "any" before "maskable", largest first; SVG, "any" size, small icons and other types skipped; bad JSON is none', () => {
@@ -188,7 +190,8 @@ describe('fetching (web_fetch\'s rules, a local web)', () => {
     expect((await pick(page(`<link rel="manifest" href="${site('/site.webmanifest')}"><link rel="apple-touch-icon" href="/touch.png">`)))?.url).toBe(site('/icon-256.png'))
     expect((await pick(page('<link rel="apple-touch-icon" href="/touch.png"><link rel="icon" href="/icon-256.png" sizes="256x256">')))?.source).toBe('apple')
     const fromIco = await pick(page(''))
-    expect(fromIco?.source).toBe('ico')
+    // (the page names none: the site root's /favicon.ico, tagged as the rules' guess)
+    expect(fromIco?.source).toBe('ico-root')
     expect(imageInfo(fromIco!.bytes)).toEqual({ type: 'image/png', width: 128, height: 128 })
     // a manifest over 64 KiB is ignored; the page's own icons still count
     expect((await pick(page(`<link rel="manifest" href="/big.webmanifest"><link rel="icon" href="/icon-256.png" sizes="256x256">`)))?.url).toBe(site('/icon-256.png'))
@@ -200,7 +203,7 @@ describe('fetching (web_fetch\'s rules, a local web)', () => {
     for (const href of ['http://10.0.0.1/a.png', 'http://169.254.169.254/latest/meta-data', `http://private.example:${web.port}/touch.png`, `http://exit.example:${web.port}/touch.png`, '/to-private.png', '/html.png', '/vector.png', '/huge.png']) {
       // the page names only this one; what is left is the site root's /favicon.ico (its PNG entry)
       const got = await pick(page(`<link rel="apple-touch-icon" href="${href}">`))
-      expect({ href, source: got?.source }).toEqual({ href, source: 'ico' })
+      expect({ href, source: got?.source }).toEqual({ href, source: 'ico-root' })
     }
     // the private and exit hosts were never reached (the local server saw no request for them)
     expect(hits).not.toContain('/latest/meta-data')
@@ -209,7 +212,7 @@ describe('fetching (web_fetch\'s rules, a local web)', () => {
   test('a slow server stops at the deadline; at most one manifest and six image fetches', async () => {
     const t0 = Date.now()
     // the slow one is given up after its limit; the site root's /favicon.ico still comes in time
-    expect((await pick(page('<link rel="apple-touch-icon" href="/slow.png">'), { fetchMs: 300, deadline: Date.now() + 1500 }))?.source).toBe('ico')
+    expect((await pick(page('<link rel="apple-touch-icon" href="/slow.png">'), { fetchMs: 300, deadline: Date.now() + 1500 }))?.source).toBe('ico-root')
     expect(Date.now() - t0).toBeLessThan(2500)
     const fetched: string[] = []
     const many = Array.from({ length: 12 }, (_, i) => `<link rel="icon" href="/missing-${i}.png" sizes="${512 - i}x${512 - i}">`).join('')
@@ -270,6 +273,8 @@ describe('the onboarding press and the admin button (a team server)', () => {
       return new Response('nothing', { status: 404 })
     } })
     h = await startHarness({ name: 'b-site-icon', fetch: { ...net, timeoutMs: 3000 } })
+    // the rules alone here (the team's AI help: b-site-icon-ai.test.ts)
+    setSiteIconNetForTests(h.ctx, { net, ai: false })
   })
   afterAll(async () => { setSiteIconNetForTests(h?.ctx, null); await h?.close(); web?.stop(true) })
 
@@ -331,7 +336,7 @@ describe('the onboarding press and the admin button (a team server)', () => {
   test('admin button: members refused, not while the exit address is unknown, the saved website only, replaces an uploaded logo, one at a time, "not found" in plain words', async () => {
     const post = (who: string) => h.req(who, '/api/admin/team-icon/from-site', { method: 'POST' })
     expect((await post('alice')).status).toBe(403)
-    setSiteIconNetForTests(h.ctx, { net, site: () => site() })
+    setSiteIconNetForTests(h.ctx, { net, site: () => site(), ai: false })
     // the server does not know its own public address yet: refused, nothing fetched
     const notReady = await post('carol')
     expect(notReady.status).toBe(503)
@@ -352,7 +357,7 @@ describe('the onboarding press and the admin button (a team server)', () => {
     slow = 0
     expect([a.status, b.status].sort()).toEqual([200, 409])
     // nothing usable: one plain line
-    setSiteIconNetForTests(h.ctx, { net, site: () => `http://nothing.example:${port()}/` })
+    setSiteIconNetForTests(h.ctx, { net, site: () => `http://nothing.example:${port()}/`, ai: false })
     const none = await post('carol')
     expect(none.status).toBe(404)
     expect((await none.json()).error).toMatchObject({ params: { reason: 'not_found' }, message: '홈페이지에서 쓸 만한 아이콘을 찾지 못했어요. 로고 파일을 올려 주세요.' })
