@@ -54,8 +54,8 @@ Without AI (common at onboarding) nothing changes.
   everything else failed), a CSP `default-src 'none'`, a 10 s limit, one print slot (`tryRenderSlot`, skipped when
   busy). Size from the root `<svg>`'s width/height/viewBox (long side 512) so a wide wordmark stays wide and fails
   the square rule. ≤ 512 KiB of SVG. No browser or isolation: skipped.
-- **Budget:** at most one AI task per press, 60 s, the engine's small model (Claude Code `haiku`, Codex nano/mini,
-  as file-rank picks; else the person's model), low effort. One run at a time per server (the existing `busy`).
+- **Budget:** at most one AI task per press, 60 s. Claude Code: Sonnet at low effort (was Haiku; changed after the
+  Claude Code QA, below). Codex: nano/mini as file-rank picks (else the person's model). One run at a time per server (the existing `busy`).
 - **Background, never blocking:** onboarding's "저장하고 계속" answers at once with `teamIconPending: true` and the
   steps go on; the admin button answers `{ pending: true }`. The result lands later the same way as today
   (`saveTeamIconIfAbsent` at onboarding, a replace-if-unchanged in Admin), audited `team_icon.set` with
@@ -123,3 +123,27 @@ from app-store pages, Wikimedia Commons, the trademark office and the companies'
 none (only a 19 px wordmark and a 28 px favicon exist). Verify no: a product photo staged as the rules' pick for
 patagonia was rejected and the AI found the real mark instead. The onboarding press answered in 0.05 s; the logo
 landed 22–26 s later. Screenshots: the session scratchpad's ticon-ai-shots/.
+
+## Follow-up: the Claude Code QA (2026-12-01)
+
+The real Claude Code run (head c98177de0, the same 24 sites) failed the pass bar; nothing unsafe (no wrong logo, it
+failed closed, the hidden chat was deleted). (1) Haiku rejected 2 of 14 valid rule picks (a 180 px apple-touch icon, a
+192 px favicon) and both ended as none. (2) It recovered 3 to 5 of the 9 no-logo sites (Codex: 8 of 9), different ones
+per run. (3) In 42 turns the only tool events were logo_look.
+
+Changes, general (nothing keyed to a site):
+- **Web search:** checked, it is on in the Claude path (`--tools`/`--allowedTools` WebSearch, not disallowed,
+  `dontAsk`, the proxy token allows it; by hand, Claude Code with the turn's flags on Haiku made a real search). The
+  missing events are a recording gap: the engine's own tools never write tool_events, and the hidden chat's steps are
+  deleted. The logo task now writes each search to tool_events (query and hit count) and logs its looks and searches;
+  the instructions ask for web search rather than guessed addresses (Haiku guessed brandfetch-style URLs). Test: the
+  Claude turn's launch names WebSearch in `--tools` and `--allowedTools`, and a fake WebSearch leaves its audit line.
+- **Model:** Claude Code on Sonnet (`teamIconModelFor`; a gateway's sonnet model, else its default), low effort, 60 s.
+  Codex unchanged (cheapest model; 8 of 9 within the limit). `runFilesTurn` takes a `modelFor` for this.
+- **Verify veto:** a "no" with nothing better no longer removes an icon the website declares (apple-touch, manifest,
+  link rel=icon, favicon.ico): kept as `rules (declared)`. It removes only a guessed `<img>`/`og:logo` pick, where the
+  product photo came from. Chosen over a reason category because the reason is the same weak AI's word; the source is
+  a fact the server checked. The instructions say a declared icon is the company's own mark even when it is just a
+  letter or a shape on a tile.
+- Tests: the decision table for every source, the admin press (declared kept and audited; a guessed product photo
+  rejected end to end), the model per engine, the WebSearch launch flags and audit line.

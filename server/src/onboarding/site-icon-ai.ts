@@ -18,9 +18,14 @@
 // gets an id; the answer names one id, and only a picture this task made can be set. An SVG is drawn first
 // (svg-raster.ts). A page gives the list of the icon and logo pictures it names, never its text.
 // Fail closed: no AI, an engine error, the time limit, an answer without JSON or with an unknown id, or a "none" from an
-// AI that never looked at the rule's picture: the rules' result stands, as without AI.
+// AI that never looked at the rule's picture: the rules' result stands, as without AI. A "none" never removes an icon the
+// website itself declares (apple-touch, manifest, link rel=icon, favicon.ico): the AI's no counts only for a picture the
+// rules guessed from the page (an <img> named logo), where a product photo once slipped through (decideTeamIcon).
+// The task runs on the engine's normal model class (Claude Code: Sonnet, low effort; Codex: its cheapest model, as
+// measured within the limit), never Claude's smallest: Haiku rejected valid icons and searched poorly (QA 2026-12-01).
 import { checkTeamIcon, imageInfo, type TeamIconType } from '@mycel/shared'
 import type { EngineId, Locale } from '@mycel/shared/api'
+import type { EngineConfs } from '../chat/engines'
 import { PRODUCT } from '@mycel/shared'
 import type { AppContext } from '../context'
 import type { ChatRuntime } from '../chat/runtime'
@@ -30,8 +35,8 @@ import { newChatEngine } from '../admin/engine-choice'
 import { teamDefaultLocale } from '../admin/settings'
 import { attrsOf, BRAND_IMAGE_BYTES, fetchBytes, largestSrc, startTags, type NetOptions } from './brand-assets'
 import { answerJson } from './draft'
-import { aiAnswersNow, flat, noTag, runFilesTurn, type FilesTurnResult, type RankCaller } from './file-rank'
-import { icoPngEntry, iconCandidates, isIco, judgeIcon, manifestIcons, normaliseIcon, SITE_ICON_MANIFEST_BYTES, SITE_ICON_MIN_SIDE, SITE_ICON_MAX_RATIO, type SiteIcon } from './site-icon'
+import { aiAnswersNow, flat, noTag, runFilesTurn, smallModelFor, type FilesTurnResult, type RankCaller } from './file-rank'
+import { icoPngEntry, iconCandidates, isIco, judgeIcon, manifestIcons, normaliseIcon, SITE_ICON_MANIFEST_BYTES, SITE_ICON_MIN_SIDE, SITE_ICON_MAX_RATIO, type IconSource, type SiteIcon } from './site-icon'
 import { isSvgBytes, rasteriseSvg } from './svg-raster'
 
 export const TEAM_ICON_AI = {
@@ -48,6 +53,27 @@ export const TEAM_ICON_AI = {
 } as const
 
 export const LOGO_LOOK = 'logo_look'
+
+/** Claude Code's model for the task: the normal class, not the smallest (the owner puts accuracy before tokens; Haiku
+ * rejected valid site icons and found fewer logos, QA 2026-12-01). Low effort keeps it within the limit (turn.ts). */
+export const TEAM_ICON_CLAUDE_MODEL = 'sonnet'
+
+/** The task's model on `engine`: Claude Code's Sonnet (a gateway's sonnet model, else its default: null), Codex's
+ * cheapest (8 of 9 found within the limit, QA 2026-11-28; a larger one would risk the 60 s), else the person's (null). */
+export function teamIconModelFor(engine: EngineId, confs: EngineConfs): string | null {
+  if (engine === 'claude-code') {
+    const gw = confs.claude && confs.claude.authMode !== 'local-login' ? confs.claude.gatewayModels : undefined
+    return gw ? gw.sonnet ?? null : TEAM_ICON_CLAUDE_MODEL
+  }
+  if (engine === 'codex') return smallModelFor(engine, confs)
+  return null
+}
+
+/** Where a rules' pick came from that the website itself declares as its icon (a link rel=icon or apple-touch-icon, its
+ * manifest, its favicon.ico or the standard /apple-touch-icon.png): the site's own statement of its mark. Only a
+ * picture the rules guessed from the page ('logo': an <img> whose alt, class or name says logo) can be a photo. */
+const DECLARED: ReadonlySet<IconSource> = new Set<IconSource>(['apple', 'manifest', 'icon', 'ico'])
+export const declaredIcon = (source: string): boolean => DECLARED.has(source as IconSource)
 
 /** The marking's material (onboarding_file_ranks.material) of a logo task. */
 export interface TeamIconMaterial {
@@ -92,9 +118,9 @@ export function teamIconSystemPrompt(m: TeamIconMaterial, o: { history?: { role:
     '',
     '## How',
     m.rule
-      ? `1. Look at the rules' picture first: ${LOGO_LOOK} with exactly its address above. If it clearly is this company's logo or app icon (its symbol or its name in its own brand look), answer with its id. A product photo, a person, a banner or a scene, a generic icon (a cart, a globe, a letter in a plain circle that is not the brand's), or the icon of a platform or hosting service is not.`
+      ? `1. Look at the rules' picture first: ${LOGO_LOOK} with exactly its address above. If it is this company's logo or app icon (its symbol, its initial or its name in its own brand look), answer with its id. An icon the website declares for itself (an apple-touch icon, its manifest's icon, its favicon) is the company's own mark even when it shows only a letter, a shape or the name on a coloured tile: keep it unless it clearly is something else. Not a logo: a product photo, a person, a banner or a scene, or another company's, a platform's or a hosting service's icon.`
       : `1. Look at the website's home page with ${LOGO_LOOK} to see the pictures it names, then look at the likeliest ones.`,
-    `2. Not found yet: look at the likeliest pictures the home page names; when the site does not open or names none that fits, search the web for the company's logo and look at what you find. A square app icon or the symbol alone fits a small tile best; when the logo is only a wide wordmark, look for the company's app icon or its square profile picture instead.`,
+    `2. Not found yet: look at the likeliest pictures the home page names; when the site does not open or names none that fits, use web search for the company's logo (its app's store page, Wikipedia or Wikimedia Commons, its other domains, its brand or press page) and look at what you find. Find addresses with web search rather than guessing them. A square app icon or the symbol alone fits a small tile best; when the logo is only a wide wordmark, look for the company's app icon or its square profile picture instead.`,
     '3. Be quick: a few looks, then answer. Never answer with a picture you did not look at.',
     '',
     '## Answer',
@@ -116,6 +142,8 @@ interface TaskState {
   ruleShown: boolean
   looks: Look[]
   calls: number
+  /** the engine's own web searches in the task (turn.ts notes them: noteTeamIconSearch) */
+  searches: number
   net: NetOptions
   ffmpeg: string | null
   /** tests: a browser for SVG (default: the server's) */
@@ -123,6 +151,12 @@ interface TaskState {
 }
 /** the running tasks by chat id (the turn's tool and the waiting runner share it; deleted when the runner is done) */
 const tasks = new Map<string, TaskState>()
+
+/** The task's turn made one web search (turn.ts, for the task's log; the turn writes its audit line). */
+export function noteTeamIconSearch(chatId: string): void {
+  const st = tasks.get(chatId)
+  if (st) st.searches++
+}
 
 /** What logo_look gives the AI: words, and the picture it would set when there is one. */
 export type LookResult = { text: string; image?: { data: string; mimeType: TeamIconType }; isError?: boolean; summary: string }
@@ -279,7 +313,7 @@ export type TeamIconAiOutcome =
   /** the AI looked at the rule's picture and said none fits: nothing is set */
   | { outcome: 'rejected'; icon: null }
   /** no usable AI answer: the rules' result (or nothing) */
-  | { outcome: 'rules'; icon: { bytes: Uint8Array<ArrayBuffer>; type: TeamIconType; url: string } | null; ai: FilesTurnResult['ai'] | 'unclear' }
+  | { outcome: 'rules'; icon: { bytes: Uint8Array<ArrayBuffer>; type: TeamIconType; url: string } | null; ai: FilesTurnResult['ai'] | 'unclear' | 'declared' }
 
 export function decideTeamIcon(st: Pick<TaskState, 'rule' | 'ruleShown' | 'looks'>, ai: FilesTurnResult): TeamIconAiOutcome {
   const rules = st.rule ? { bytes: st.rule.bytes, type: st.rule.type, url: st.rule.url } : null
@@ -291,8 +325,14 @@ export function decideTeamIcon(st: Pick<TaskState, 'rule' | 'ruleShown' | 'looks
     const c = checkTeamIcon(l.bytes, l.type)
     if (c.ok) return { outcome: st.rule && l.url === st.rule.url ? 'checked' : 'picked', icon: { bytes: l.bytes, type: c.type, url: l.url } }
   }
-  // "none" only when it saw the rule's picture (with no rule pick: nothing found either way)
-  if (v?.kind === 'none' && (st.ruleShown || !st.rule)) return st.rule ? { outcome: 'rejected', icon: null } : { outcome: 'rules', icon: null, ai: 'done' }
+  // "none" only when it saw the rule's picture (with no rule pick: nothing found either way); and never over an icon the
+  // website declares itself: one weak look does not outweigh the site's own statement of its mark (the rules already
+  // checked its size and shape), so a "no" that found nothing better keeps it ("declared"). A "no" removes only a
+  // picture the rules guessed from the page (an <img> named logo: the product photo of #711's QA)
+  if (v?.kind === 'none' && (st.ruleShown || !st.rule)) {
+    if (!st.rule) return { outcome: 'rules', icon: null, ai: 'done' }
+    return declaredIcon(st.rule.source) ? { outcome: 'rules', icon: rules, ai: 'declared' } : { outcome: 'rejected', icon: null }
+  }
   return { outcome: 'rules', icon: rules, ai: 'unclear' }
 }
 
@@ -326,16 +366,18 @@ export interface TeamIconAiOptions {
 
 /** One logo task for `who` on `website`, after the rules gave `rule` (or nothing), fetching with `net`. Never throws. */
 export async function runTeamIconAi(ctx: AppContext, rt: ChatRuntime, who: RankCaller, input: { website: string; company: string; rule: SiteIcon | null; net: NetOptions }, locale: Locale, o: TeamIconAiOptions = {}): Promise<TeamIconAiOutcome> {
-  const st: TaskState = { rule: input.rule, ruleShown: false, looks: [], calls: 0, net: input.net, ffmpeg: o.ffmpeg === undefined ? which('ffmpeg') : o.ffmpeg, ...(o.browser !== undefined ? { browser: o.browser } : {}) }
+  const st: TaskState = { rule: input.rule, ruleShown: false, looks: [], calls: 0, searches: 0, net: input.net, ffmpeg: o.ffmpeg === undefined ? which('ffmpeg') : o.ffmpeg, ...(o.browser !== undefined ? { browser: o.browser } : {}) }
   const material: TeamIconMaterial = { kind: 'team-icon', locale: teamDefaultLocale(ctx.db), company: input.company, website: input.website, rule: input.rule ? { url: input.rule.url, source: input.rule.source } : null }
   let chatId: string | null = null
   try {
     const ul = rt.userLocale(who.id)
     const r = await runFilesTurn(ctx, rt, who, material, locale, {
-      ask: o.ask ?? TEXT.ask[ul], title: TEXT.title[ul], small: true, limitMs: Math.min(o.timeoutMs ?? TEAM_ICON_AI.ms, TEAM_ICON_AI.ms),
+      ask: o.ask ?? TEXT.ask[ul], title: TEXT.title[ul], modelFor: teamIconModelFor, limitMs: Math.min(o.timeoutMs ?? TEAM_ICON_AI.ms, TEAM_ICON_AI.ms),
       onChat: (id) => { chatId = id; tasks.set(id, st) }, ...(o.onAnswer ? { onAnswer: o.onAnswer } : {}),
     })
-    return decideTeamIcon(st, r)
+    const d = decideTeamIcon(st, r)
+    ctx.log.info('team logo AI task', { turn: r.ai, outcome: d.outcome === 'rules' ? `rules (${d.ai})` : d.outcome, looks: st.calls, pictures: st.looks.length, searches: st.searches, ruleShown: st.ruleShown })
+    return d
   } catch (err) {
     ctx.log.warn('the team logo AI task failed', { err })
     return decideTeamIcon(st, { ai: 'failed' })
@@ -347,8 +389,8 @@ export async function runTeamIconAi(ctx: AppContext, rt: ChatRuntime, who: RankC
 /** tests: the running tasks */
 export const _teamIconTasksForTest = () => tasks.size
 /** tests: a task of `chatId` without a turn (its looks, then its decision); the returned function ends it */
-export function _teamIconTaskForTest(chatId: string, o: { rule?: SiteIcon | null; net: NetOptions; ffmpeg?: string | null; browser?: string | null }): { state: Pick<TaskState, 'rule' | 'ruleShown' | 'looks' | 'calls'>; end: () => void } {
-  const st: TaskState = { rule: o.rule ?? null, ruleShown: false, looks: [], calls: 0, net: o.net, ffmpeg: o.ffmpeg === undefined ? which('ffmpeg') : o.ffmpeg, ...(o.browser !== undefined ? { browser: o.browser } : {}) }
+export function _teamIconTaskForTest(chatId: string, o: { rule?: SiteIcon | null; net: NetOptions; ffmpeg?: string | null; browser?: string | null }): { state: Pick<TaskState, 'rule' | 'ruleShown' | 'looks' | 'calls' | 'searches'>; end: () => void } {
+  const st: TaskState = { rule: o.rule ?? null, ruleShown: false, looks: [], calls: 0, searches: 0, net: o.net, ffmpeg: o.ffmpeg === undefined ? which('ffmpeg') : o.ffmpeg, ...(o.browser !== undefined ? { browser: o.browser } : {}) }
   tasks.set(chatId, st)
   return { state: st, end: () => { tasks.delete(chatId) } }
 }

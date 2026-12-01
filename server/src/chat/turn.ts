@@ -167,7 +167,7 @@ import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../o
 import { shareJudgeOf, shareJudgeSystemPrompt, type ShareJudgeScope } from '../skills/share-judge'
 import { proposeFromChat } from '../skills/suggestions'
 import { fileRankOf, fileRankSystemPrompt, type FileRankScope } from '../onboarding/file-rank'
-import { isTeamIconMaterial, LOGO_LOOK } from '../onboarding/site-icon-ai'
+import { isTeamIconMaterial, LOGO_LOOK, noteTeamIconSearch } from '../onboarding/site-icon-ai'
 import { shareMergeOf, shareMergeSystemPrompt, type ShareMergeScope } from '../skills/share-merge'
 import { backdateChat, DEMO_REPLAY_TOOL, demoReplayFor, runReplay } from '../demo/replay'
 import { demoFakesOf } from '../demo/fakes'
@@ -2714,6 +2714,7 @@ export class TurnExec {
             if (e.summary && e.output === undefined) recordSent(this.rt.db, this.spec.chatId, { query: e.summary })
           }
           if (ask?.refused) { patch.status = 'error'; patch.detail = tr('webSearchRefused', this.spec.locale) }
+          if (this.teamIconAi) this.auditTaskSearch(e.id, tool, patch.status === 'ok', patch.sources?.length ?? 0, e.summary)
         }
         this.searchQueries.delete(e.id)
         this.redactorNow = null // a call may have refreshed a token: read the secrets again
@@ -2793,6 +2794,18 @@ export class TurnExec {
     if (stats) t.stats = { ...t.stats, ...stats }
     this.updateStep(id, { ...patch, subtask: subtaskOf(t.stats) })
     this.auditSubtask(id, subtaskSummary({ type: t.type, description: t.description, end: { ok, toolUses: t.stats.toolUses, ms: t.stats.ms }, hideDescription: this.roomsSeen }), ok)
+  }
+
+  /** A web search of the team logo's AI task (onboarding/site-icon-ai.ts): the engine's own search leaves no audit line
+   * in any turn (tool_events has our tools and sub-tasks) and this hidden chat's steps are deleted with it, so the
+   * task's searches are written here (the query and the number of hits, never their text) and counted for its log. */
+  private auditTaskSearch(id: string, tool: string, ok: boolean, hits: number, summary: string | undefined) {
+    noteTeamIconSearch(this.spec.chatId)
+    const q = (this.searchQueries.get(id) || summary || '').slice(0, 200)
+    try {
+      this.rt.db.query('INSERT INTO tool_events (turn_id, user_id, tool, summary, ok, tool_use_id, parent_tool_use_id) VALUES (?,?,?,?,?,?,NULL)')
+        .run(this.id, this.spec.userId, tool, this.redact(`web search ${JSON.stringify(q)} -> ${ok ? 'ok' : 'error'}${hits ? `, ${hits} results` : ''}`).slice(0, 1000), ok ? 1 : 0, id.slice(0, 200))
+    } catch (err) { this.rt.log.warn('team logo search audit row failed', { err, turn: this.id }) }
   }
 
   private auditSubtask(id: string, summary: string, ok: boolean) {

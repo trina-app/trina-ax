@@ -13,9 +13,11 @@ import { makeJpeg, makePng, pngOf } from '../lib/images'
 import { noteEgressIp } from '../../server/src/tools/egress'
 import { getChatRuntime } from '../../server/src/chat/runtime'
 import { findPdfBrowser, htmlPdfUnavailable } from '../../server/src/files/html-pdf'
-import { decideTeamIcon, lookFor, pageLogoAddresses, parseTeamIconAnswer, runTeamIconAi, TEAM_ICON_AI, TEAM_ICON_REFUSAL, teamIconAiAvailable, teamIconSystemPrompt, _teamIconTaskForTest, _teamIconTasksForTest } from '../../server/src/onboarding/site-icon-ai'
+import { decideTeamIcon, declaredIcon, lookFor, pageLogoAddresses, parseTeamIconAnswer, runTeamIconAi, TEAM_ICON_AI, TEAM_ICON_CLAUDE_MODEL, TEAM_ICON_REFUSAL, teamIconAiAvailable, teamIconModelFor, teamIconSystemPrompt, _teamIconTaskForTest, _teamIconTasksForTest } from '../../server/src/onboarding/site-icon-ai'
+import { smallModelFor } from '../../server/src/onboarding/file-rank'
+import type { EngineConfs } from '../../server/src/chat/engines'
 import { drawnSize, isSvgBytes, rasteriseSvg, svgAspect } from '../../server/src/onboarding/svg-raster'
-import { judgeIcon, type SiteIcon } from '../../server/src/onboarding/site-icon'
+import { fetchSiteIcon, judgeIcon, type SiteIcon } from '../../server/src/onboarding/site-icon'
 import { readTeamIcon, replaceTeamIconIf, saveTeamIconIfAbsent, teamIconFile } from '../../server/src/admin/team-icon'
 import { setSiteIconNetForTests } from '../../server/src/admin/team-icon-site'
 import { updateTeamSettings } from '../../server/src/admin/settings'
@@ -34,7 +36,7 @@ const FFMPEG = which('ffmpeg')
 if (!BROWSER) console.warn(`b-site-icon-ai: no headless browser in the isolation here (${htmlPdfUnavailable()}); the SVG drawing cases are skipped`)
 
 const mark = pngOf(128, 128, (x, y) => (Math.hypot(x - 64, y - 64) < 40 ? [255, 255, 255] : [14, 94, 78]))
-const ruleOf = (url: string, bytes = mark): SiteIcon => ({ bytes, type: 'image/png', width: imageInfo(bytes)!.width, height: imageInfo(bytes)!.height, url, source: 'apple' })
+const ruleOf = (url: string, bytes = mark, source: SiteIcon['source'] = 'apple'): SiteIcon => ({ bytes, type: 'image/png', width: imageInfo(bytes)!.width, height: imageInfo(bytes)!.height, url, source })
 const look = (id: string, url: string, bytes = mark) => ({ id, url, bytes, type: 'image/png' as const, width: 128, height: 128 })
 
 describe('reading the answer and deciding (no server)', () => {
@@ -52,7 +54,19 @@ describe('reading the answer and deciding (no server)', () => {
     const done = (o: unknown) => ({ ai: 'done' as const, content: json(o) })
     expect(decideTeamIcon(ruleSeen, done({ logo: 'L1' }))).toMatchObject({ outcome: 'checked', icon: { url: rule.url } })
     expect(decideTeamIcon(ruleSeen, done({ logo: 'L2' }))).toMatchObject({ outcome: 'picked', icon: { url: other.url } })
-    expect(decideTeamIcon(ruleSeen, done({ logo: null }))).toEqual({ outcome: 'rejected', icon: null })
+    // a "no" that found nothing better never removes an icon the website declares itself (apple-touch, manifest, link
+    // rel=icon, favicon.ico): the rules' pick stays; it removes only a picture the rules guessed from the page (an <img>
+    // named logo, where #711's QA found a product photo)
+    expect(decideTeamIcon(ruleSeen, done({ logo: null, why: 'not sure' }))).toMatchObject({ outcome: 'rules', ai: 'declared', icon: { url: rule.url } })
+    for (const source of ['apple', 'manifest', 'icon', 'ico'] as const) {
+      const r = ruleOf(rule.url, mark, source)
+      expect(decideTeamIcon({ rule: r, ruleShown: true, looks: [look('L1', r.url)] }, done({ logo: null })), source).toMatchObject({ outcome: 'rules', ai: 'declared' })
+    }
+    const guessed = ruleOf(rule.url, mark, 'logo')
+    expect(decideTeamIcon({ rule: guessed, ruleShown: true, looks: [look('L1', guessed.url)] }, done({ logo: null, why: 'a product photo' }))).toEqual({ outcome: 'rejected', icon: null })
+    // a "no" to the rules' pick and another picture chosen: that picture, declared or not
+    expect(decideTeamIcon(ruleSeen, done({ logo: 'L2', why: 'the real mark' }))).toMatchObject({ outcome: 'picked', icon: { url: other.url } })
+    expect(declaredIcon('logo')).toBe(false)
     // "none" without having looked at the rules' picture: the rules stand
     expect(decideTeamIcon({ rule, ruleShown: false, looks: [] }, done({ logo: null }))).toMatchObject({ outcome: 'rules', ai: 'unclear', icon: { url: rule.url } })
     for (const ai of ['none', 'failed', 'timeout'] as const) expect(decideTeamIcon(ruleSeen, { ai })).toMatchObject({ outcome: 'rules', ai, icon: { url: rule.url } })
@@ -62,6 +76,19 @@ describe('reading the answer and deciding (no server)', () => {
     expect(decideTeamIcon({ rule: null, ruleShown: false, looks: [other] }, done({ logo: 'L2' }))).toMatchObject({ outcome: 'picked' })
     // a look whose bytes are no longer a logo (never in practice): not set
     expect(decideTeamIcon({ rule: null, ruleShown: false, looks: [{ ...other, bytes: enc('<svg/>') as Uint8Array<ArrayBuffer> }] }, done({ logo: 'L2' }))).toMatchObject({ outcome: 'rules', icon: null })
+  })
+
+  test('the model: Claude Code\'s normal class (Sonnet, a gateway\'s sonnet model, else its default), never its smallest; Codex as before', () => {
+    const local = { claude: { authMode: 'local-login' } } as unknown as EngineConfs
+    expect(teamIconModelFor('claude-code', local)).toBe(TEAM_ICON_CLAUDE_MODEL)
+    expect(TEAM_ICON_CLAUDE_MODEL).toBe('sonnet')
+    expect(teamIconModelFor('claude-code', local)).not.toBe(smallModelFor('claude-code', local))
+    expect(teamIconModelFor('claude-code', { claude: { authMode: 'managed', modelProxy: {} } } as unknown as EngineConfs)).toBe('sonnet')
+    expect(teamIconModelFor('claude-code', { claude: { authMode: 'managed', gatewayModels: { default: 'gw-big', sonnet: 'gw-mid', haiku: 'gw-small' } } } as unknown as EngineConfs)).toBe('gw-mid')
+    expect(teamIconModelFor('claude-code', { claude: { authMode: 'managed', gatewayModels: { default: 'gw-big' } } } as unknown as EngineConfs)).toBeNull()
+    const codex = { codexModels: ['gpt-5.5', 'gpt-5.5-mini'] } as unknown as EngineConfs
+    expect(teamIconModelFor('codex', codex)).toBe(smallModelFor('codex', codex))
+    expect(teamIconModelFor('api' as never, local)).toBeNull()
   })
 
   test('the instructions: the company and the rules\' pick as data, the material cannot be closed from a name', () => {
@@ -233,6 +260,7 @@ describe('the logo task as a turn, and the two presses', () => {
   let web: ReturnType<typeof Bun.serve>
   const site = (p = '/') => `http://www.acme.example:${web.port}${p}`
   const net = { testAllow: (ip: string) => ip === '127.0.0.1', lookup: async (host: string) => [{ address: host === 'private.example' ? '10.0.0.5' : '127.0.0.1', family: 4 }] }
+  const photo = pngOf(160, 160, (x, y) => [(x * 3) % 256, (y * 5) % 256, (x + y) % 256])
   const found = pngOf(200, 200, (x, y) => (x > 50 && x < 150 && y > 50 && y < 150 ? [250, 200, 0] : [20, 20, 120]))
   beforeAll(async () => {
     web = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(req) {
@@ -240,6 +268,9 @@ describe('the logo task as a turn, and the two presses', () => {
       if (u.pathname === '/') return new Response('<html><head><link rel="apple-touch-icon" href="/touch.png"></head><body></body></html>', { headers: { 'content-type': 'text/html' } })
       if (u.pathname === '/touch.png') return new Response(mark, { headers: { 'content-type': 'image/png' } })
       if (u.pathname === '/real-logo.png') return new Response(found, { headers: { 'content-type': 'image/png' } })
+      // a site that declares no icon: the rules guess an <img> named logo (here a product photo)
+      if (u.pathname === '/shop/') return new Response('<html><head></head><body><img class="logo" alt="Acme logo hoodie" src="/shop/photo.png"></body></html>', { headers: { 'content-type': 'text/html' } })
+      if (u.pathname === '/shop/photo.png') return new Response(photo, { headers: { 'content-type': 'image/png' } })
       return new Response('no', { status: 404 })
     } })
     h = await startHarness({ name: 'b-site-icon-ai', fetch: { ...net, timeoutMs: 3000 } })
@@ -261,6 +292,10 @@ describe('the logo task as a turn, and the two presses', () => {
     const argv = JSON.parse(args!) as string[]
     expect(argv[argv.indexOf('--disallowedTools') + 1]).not.toContain('WebSearch')
     expect(argv[argv.indexOf('--tools') + 1]).toContain('WebSearch')
+    expect(argv[argv.indexOf('--allowedTools') + 1]!.split(',')).toContain('WebSearch')
+    expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('dontAsk')
+    // the engine's normal model class, not its smallest (QA 2026-12-01: Haiku rejected valid icons and searched poorly)
+    expect(argv[argv.indexOf('--model') + 1]).toBe('sonnet')
     expect(argv[argv.indexOf('--disallowedTools') + 1]).toContain('WebFetch')
     expect(refused).toContain(TEAM_ICON_REFUSAL)
     // no JSON: the rules stand
@@ -268,16 +303,32 @@ describe('the logo task as a turn, and the two presses', () => {
     expect(await gone()).toBe(true)
     const listed = (await h.api('carol').call(API.listChats, { query: {} })).items.map((c) => c.title)
     expect(listed).not.toContain('팀 로고 찾기')
-    // on the engine's small model, low effort; the turn stays (the usage is the presser's)
-    expect(h.ctx.db.query("SELECT model FROM turns WHERE user_id = 'carol' ORDER BY started_at DESC LIMIT 1").get()).toEqual({ model: 'haiku' })
+    // on Sonnet, low effort; the turn stays (the usage is the presser's)
+    expect(h.ctx.db.query("SELECT model FROM turns WHERE user_id = 'carol' ORDER BY started_at DESC LIMIT 1").get()).toEqual({ model: 'sonnet' })
   })
 
-  test('verify: yes keeps the rules\' picture; no (after looking) sets nothing; "no" without looking keeps the rules', async () => {
-    const rule = ruleOf(site('/touch.png'))
+  test('the Claude turn searches the web: the search runs, is written to the audit (query and hits), and the AI picks from it', async () => {
+    let answer = ''
+    const r = await run(null, { onAnswer: (c) => { answer = c }, ask: fake({ webSearch: { query: 'Acme logo', hits: [{ title: 'Acme', url: site('/real-logo.png') }] } }, { tool: 'logo_look', args: { url: site('/real-logo.png') }, sayResult: true }, { say: json({ logo: 'L1' }) }) })
+    expect(answer).toContain('Picture L1 from')
+    expect(r).toMatchObject({ outcome: 'picked', icon: { url: site('/real-logo.png') } })
+    const turn = h.ctx.db.query("SELECT id FROM turns WHERE user_id = 'carol' ORDER BY started_at DESC LIMIT 1").get() as { id: string }
+    const rows = h.ctx.db.query('SELECT tool, summary, ok FROM tool_events WHERE turn_id = ? AND tool <> \'(connect)\' ORDER BY rowid').all(turn.id) as { tool: string; summary: string; ok: number }[]
+    expect(rows[0]).toMatchObject({ tool: 'WebSearch', ok: 1 })
+    expect(rows[0]!.summary).toBe('web search "Acme logo" -> ok, 1 results')
+    expect(rows.some((x) => x.tool === 'logo_look')).toBe(true)
+    expect(await gone()).toBe(true)
+  })
+
+  test('verify: yes keeps the rules\' picture; no (after looking) sets nothing for a guessed picture and keeps a declared icon; "no" without looking keeps the rules', async () => {
+    const rule = ruleOf(site('/touch.png'), mark, 'logo')
     const yes = await run(rule, { ask: fake({ tool: 'logo_look', args: { url: rule.url } }, { say: json({ logo: 'L1', why: 'the brand mark' }) }) })
     expect(yes).toMatchObject({ outcome: 'checked', icon: { url: rule.url } })
     const no = await run(rule, { ask: fake({ tool: 'logo_look', args: { url: rule.url } }, { say: json({ logo: null, why: 'a product photo' }) }) })
     expect(no).toEqual({ outcome: 'rejected', icon: null })
+    const declared = ruleOf(site('/touch.png'))
+    const weak = await run(declared, { ask: fake({ tool: 'logo_look', args: { url: declared.url } }, { say: json({ logo: null, why: 'just a letter' }) }) })
+    expect(weak).toMatchObject({ outcome: 'rules', ai: 'declared', icon: { url: declared.url } })
     const lazy = await run(rule, { ask: fake({ say: json({ logo: null }) }) })
     expect(lazy).toMatchObject({ outcome: 'rules', ai: 'unclear', icon: { url: rule.url } })
     expect(await gone()).toBe(true)
@@ -362,9 +413,18 @@ describe('the logo task as a turn, and the two presses', () => {
     expect(JSON.parse(audits()!.detail)).toMatchObject({ source: 'site', url: site('/real-logo.png'), ai: 'picked', before })
     // another person's run is theirs: dana sees none
     expect(await runState('dana')).toEqual({ status: 'idle' })
-    // the AI looks at the rules' picture and says it is no logo: nothing changes, "not found" in plain words
+    // the AI looks at the site's declared icon (its apple-touch icon), says no and finds nothing better: the rules' pick
+    // stays (one weak look does not outweigh the site's own icon), audited as such
+    setSiteIconNetForTests(h.ctx, { net, site: () => site(), ai: { ffmpeg: null, ask: fake({ tool: 'logo_look', args: { url: site('/touch.png') } }, { say: json({ logo: null, why: 'just a circle' }) }) } })
+    expect(await h.api('carol').call(API.teamIconFromSite)).toEqual({ pending: true })
+    expect(await waitFor(async () => (await runState('carol')).status !== 'running', { timeoutMs: 30_000 })).toBe(true)
+    expect(await runState('carol')).toMatchObject({ status: 'set', ai: 'rules' })
+    expect(JSON.parse(audits()!.detail)).toMatchObject({ source: 'site', url: site('/touch.png'), ai: 'rules (declared)' })
+    // a site that declares no icon: the rules guess an <img> named logo (a product photo); the AI looks and says no:
+    // nothing changes, "not found" in plain words
+    expect((await fetchSiteIcon(site('/shop/'), net, { ffmpeg: null }))?.source).toBe('logo')
     const now = readTeamIcon(h.ctx.config.dataDir)!.version
-    setSiteIconNetForTests(h.ctx, { net, site: () => site(), ai: { ffmpeg: null, ask: fake({ tool: 'logo_look', args: { url: site('/touch.png') } }, { say: json({ logo: null }) }) } })
+    setSiteIconNetForTests(h.ctx, { net, site: () => site('/shop/'), ai: { ffmpeg: null, ask: fake({ tool: 'logo_look', args: { url: site('/shop/photo.png') } }, { say: json({ logo: null, why: 'a product photo' }) }) } })
     expect(await h.api('carol').call(API.teamIconFromSite)).toEqual({ pending: true })
     expect(await waitFor(async () => (await runState('carol')).status !== 'running', { timeoutMs: 30_000 })).toBe(true)
     expect(await runState('carol')).toEqual({ status: 'none', message: '홈페이지에서 쓸 만한 아이콘을 찾지 못했어요. 로고 파일을 올려 주세요.' })

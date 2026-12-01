@@ -266,6 +266,9 @@ export interface RankOptions {
   purpose?: 'own'
   /** the task's chat id, as soon as it is made and before its turn starts (the logo task keeps its pictures by it) */
   onChat?: (chatId: string) => void
+  /** the task's own model on the engine (the logo task: onboarding/site-icon-ai.ts teamIconModelFor); before `small`,
+   * null: the person's */
+  modelFor?: (engine: EngineId, confs: EngineConfs) => string | null
 }
 
 /** The AI's picks among `entries`, for `who` (an owner or admin; with `purpose: 'own'` anyone but a guest, for their own
@@ -308,7 +311,7 @@ export async function runFilesTurn(ctx: AppContext, rt: ChatRuntime, who: RankCa
     const { engine } = picked
     // the pick of work files from names (o.small): the engine's smallest model, as the file list's reader picks it
     // (file-list/engine-reader.ts): Claude Code's Haiku, Codex's nano or mini; else the person's model, as before
-    const model = (o.small ? smallModelFor(engine, rt.engines.get()) : null) ?? picked.model
+    const model = (o.modelFor ? o.modelFor(engine, rt.engines.get()) : o.small ? smallModelFor(engine, rt.engines.get()) : null) ?? picked.model
     chatId = newId()
     const now = new Date().toISOString()
     ctx.db.transaction(() => {
