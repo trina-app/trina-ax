@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 /** the pinned Claude Code (versions.json): the fake engine prints it, so the admin screen calls it supported */
 const CLAUDE_PIN: string = JSON.parse(fs.readFileSync(path.join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
+/** the pinned Codex CLI and the others verified with the same profile (engine/codex.ts) */
+const CODEX_PIN: string = JSON.parse(fs.readFileSync(path.join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['codex-cli']
 import { recordSkillUse } from '../../server/src/admin/skill-usage'
 import { uuidv7 } from '@mycel/shared/api'
 import { buildApp } from '../../server/src/app'
@@ -18,6 +20,7 @@ import { OWNER_PW, addMember, harness, testConfig, withOwner, type Client, type 
 import { credentialsOf } from '../../server/src/credentials/store'
 import { addCred } from '../lib/credentials'
 import { checkEngine, engineEnv, T } from '../../server/src/admin/engines'
+import { CODEX_COMPATIBLE_VERSIONS } from '../../server/src/engine/codex'
 
 function fakeBin(dir: string, name: string, script: string): string {
   fs.mkdirSync(dir, { recursive: true })
@@ -37,7 +40,7 @@ describe('engines', () => {
     admin = (await addMember(h, owner, { username: 'adam', role: 'admin' })).client
     bins = path.join(h.ctx.config.dataDir, '..', 'bins')
     const claudeOk = fakeBin(bins, 'claude-ok', `case "$1" in --version) echo "${CLAUDE_PIN} (Claude Code)";; auth) echo '{"loggedIn": true, "authMethod": "claude.ai"}';; *) exit 2;; esac`)
-    const codexOk = fakeBin(bins, 'codex-ok', `case "$1" in --version) echo "codex-cli 0.163.0";; login) echo "Logged in using ChatGPT";; *) exit 2;; esac`)
+    const codexOk = fakeBin(bins, 'codex-ok', `case "$1" in --version) echo "codex-cli ${CODEX_PIN}";; login) echo "Logged in using ChatGPT";; *) exit 2;; esac`)
     h.ctx.config.engine = { authMode: 'local-login', claudeBin: claudeOk, codexBin: codexOk }
     fs.mkdirSync(path.join(h.ctx.config.dataDir, 'engine'), { recursive: true }) // lockdown results
     // the dev catalog chat/engines.ts locks from the owner's models cache (one place: <data>/codex-catalog.json)
@@ -48,7 +51,7 @@ describe('engines', () => {
 
   test('installed + logged in + pinned version -> ok, with models; no model call is made', async () => {
     const r = await admin.call('GET', '/api/admin/engines')
-    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', CLAUDE_PIN, 'local-login'], ['codex', 'ok', '0.163.0', 'local-login'], ['api', 'not_installed', null, 'api-key']])
+    expect(r.engines.map((e: any) => [e.id, e.status, e.version, e.authMode])).toEqual([['claude-code', 'ok', CLAUDE_PIN, 'local-login'], ['codex', 'ok', CODEX_PIN, 'local-login'], ['api', 'not_installed', null, 'api-key']])
     expect(r.engines[0].models.map((m: any) => m.id)).toEqual(['opus', 'sonnet', 'haiku'])
     expect(r.engines[1].models).toEqual([{ id: 'gpt-x', label: 'GPT-X' }])
     expect(r).toMatchObject({ defaultEngine: 'claude-code', defaultModel: null, concurrency: 3, accounts: [] })
@@ -62,10 +65,10 @@ describe('engines', () => {
     expect(out.detail).toContain('claude')
     h.ctx.config.engine.claudeBin = fakeBin(bins, 'claude-new', `case "$1" in --version) echo "2.2.0 (Claude Code)";; auth) echo '{"loggedIn": true}';; esac`)
     expect(await check('claude-code')).toMatchObject({ status: 'version_unsupported', version: '2.2.0' })
-    h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-out', `case "$1" in --version) echo "codex-cli 0.163.0";; login) echo "Not logged in"; exit 1;; esac`)
+    h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-out', `case "$1" in --version) echo "codex-cli ${CODEX_PIN}";; login) echo "Not logged in"; exit 1;; esac`)
     expect(await check('codex')).toMatchObject({ status: 'not_logged_in' })
     h.ctx.config.engine.codexBin = path.join(bins, 'codex-ok')
-    fs.writeFileSync(path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json'), JSON.stringify({ ok: false, version: '0.163.0' }))
+    fs.writeFileSync(path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json'), JSON.stringify({ ok: false, version: CODEX_PIN }))
     expect(await check('codex')).toMatchObject({ status: 'lockdown_failed' })
     fs.writeFileSync(path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json'), JSON.stringify({ ok: false, version: '0.162.0' }))
     expect(await check('codex')).toMatchObject({ status: 'ok' }) // a stale result is not the installed version's verdict
@@ -75,7 +78,7 @@ describe('engines', () => {
   })
   test('verified Codex versions are supported; an unverified version still warns', async () => {
     try {
-      for (const version of ['0.163.0', '0.164.0', '0.165.0', '0.162.0']) {
+      for (const version of [CODEX_PIN, ...CODEX_COMPATIBLE_VERSIONS, '0.162.0']) {
         h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-compatible', `case "$1" in --version) echo "codex-cli ${version}";; login) echo "Logged in using ChatGPT";; esac`)
         expect(await check('codex')).toMatchObject({ version, status: version === '0.162.0' ? 'version_unsupported' : 'ok' })
       }
@@ -84,7 +87,7 @@ describe('engines', () => {
   test('version diagnostics in every locale retain lockdown failures, including unknown versions', async () => {
     const result = path.join(h.ctx.config.dataDir, 'engine', 'lockdown-codex.json')
     try {
-      for (const version of ['0.163.0', '0.164.0', '0.165.0', '0.999.0']) {
+      for (const version of [CODEX_PIN, ...CODEX_COMPATIBLE_VERSIONS, '0.999.0']) {
         h.ctx.config.engine.codexBin = fakeBin(bins, 'codex-diagnostics', `case "$1" in --version) echo "codex-cli ${version}";; login) echo "Logged in using ChatGPT";; esac`)
         for (const locale of ['ko', 'en', 'id'] as const) {
           fs.rmSync(result, { force: true })
@@ -92,7 +95,7 @@ describe('engines', () => {
           const status = await checkEngine('codex', env, true, locale)
           expect(status.status).toBe(version === '0.999.0' ? 'version_unsupported' : 'ok')
           if (version === '0.999.0') {
-            for (const tested of ['0.163.0', '0.164.0', '0.165.0']) expect(status.detail).toContain(tested)
+            for (const tested of [CODEX_PIN, ...CODEX_COMPATIBLE_VERSIONS]) expect(status.detail).toContain(tested)
             expect(status.detail).not.toMatch(/\{\w+\}/)
           }
           for (const recorded of [version, null]) {

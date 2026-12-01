@@ -115,9 +115,12 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: native/go.sum
-      - name: Install and build the native helpers
+      - name: Install, the test tools, and the native helpers
         if: env.VERSION != ''
         run: |
+          # what the test fixtures and lock-engines.ts use (ci.yml installs the same on Linux)
+          brew install pandoc ripgrep poppler gnupg >/dev/null
+          rg --version | head -1; pandoc --version | head -1; gpg --version | head -1
           bun install --frozen-lockfile
           bash native/build.sh
       - name: Download the engine (checked against its manifest or GitHub's digest)
@@ -132,6 +135,8 @@ jobs:
         run: |
           if [[ "$ENGINE" == codex ]]; then bun scripts/ci/engine-follow.ts prepare --engine codex --version "$VERSION" --codex-bin "$ENGINE_BIN"
           else bun scripts/ci/engine-follow.ts prepare --engine claude --version "$VERSION"; fi
+          # the Linux download pins (the Claude manifest checked with gpg, the Codex digests from GitHub)
+          bun scripts/linux/lock-engines.ts
       # every gate step runs (continue-on-error) and keeps its output; the last step decides
       - id: sub
         name: Sub-agent lockdown (fake model)
@@ -188,7 +193,7 @@ jobs:
           } > "$RUNNER_TEMP/out/result.txt"
           for f in "$RUNNER_TEMP"/gate-*.log; do [[ -f "$f" ]] && bun scripts/ci/engine-follow.ts redact "$f" > "$RUNNER_TEMP/out/logs/$(basename "$f")"; done
           # the changed files the report job commits (versions.json, the guides, a Codex catalog)
-          git ls-files -m -o --exclude-standard -- versions.json docs scripts/office/README.txt scripts/linux/engines > "$RUNNER_TEMP/out/changed.txt"
+          git ls-files -m -o --exclude-standard -- versions.json docs scripts/office/README.txt scripts/linux/engines scripts/linux/engines.lock.json > "$RUNNER_TEMP/out/changed.txt"
           tar -czf "$RUNNER_TEMP/out/changed.tgz" -T "$RUNNER_TEMP/out/changed.txt"
           cat "$RUNNER_TEMP/out/result.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
