@@ -5,10 +5,14 @@ import type { PopupStatus } from './worker'
 import { extLocale, t, uiLanguage, useLocale } from './i18n'
 import type { Locale } from './messages'
 import { connectFailureKey } from './pair-errors'
-import { plainHost } from './pairing'
+import { plainHost, probeTeam } from './pairing'
 const app = document.getElementById('app')!
+/** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
+ * report: Connect on a non-team tab opened <site>/connect-chrome, a 404) */
 let activeOrigin: string | null = null
 let note = ''
+/** the team address being typed (kept across the popup's re-renders) */
+let typed = ''
 let otherOpen = false
 /** the name the person types for this browser profile at Connect (kept across re-renders); empty: the profile's Google
  * account, else "Chrome on Mac" */
@@ -95,45 +99,13 @@ function render(s: PopupStatus) {
   }
   if (!s.linked) {
     app.append(el('h1', { textContent: t('notLinkedTitle') }), el('p', { textContent: t('notLinkedBody') }))
-    if (s.pair.state === 'failed') app.append(el('p', { cls: 'error', textContent: t(connectFailureKey(s.pair)) }))
+    // a check that failed for another address says nothing on a page that answered as a team
+    if (s.pair.state === 'failed' && !(s.pair.reason && activeOrigin && !otherOpen)) app.append(el('p', { cls: 'error', textContent: t(connectFailureKey(s.pair)) }))
     if (s.pair.state === 'cancelled') app.append(el('p', { textContent: t('pairCancelled') }))
     if (s.denied && !asking) note = t('permissionDenied')
     if (note && !asking) app.append(el('p', { cls: 'error', textContent: note }))
-    // each browser profile is its own link, shown in the team's list: named after its Google account when the extension
-    // may read it (else left empty: Connect asks once), else "Chrome on Mac"; the person can type any name ("Work mail")
-    askEmail = s.askEmail
-    if (label === null) label = s.email ?? ''
-    const name = el('input', { type: 'text', value: label, maxLength: 60, spellcheck: false, placeholder: s.askEmail ? t('nameAuto') : s.suggestedLabel, oninput: () => (label = name.value) })
-    name.id = 'name'
-    app.append(el('label', { cls: 'field', htmlFor: 'name' }, el('span', { textContent: t('nameLabel') }), name))
-    if (s.askEmail) app.append(el('p', { cls: 'note', textContent: t('nameAutoHint') }))
-    if (activeOrigin) {
-      app.append(el('button', { cls: 'primary', textContent: t('connectTo', [new URL(activeOrigin).host]), onclick: () => connectTo(activeOrigin!) }))
-    } else app.append(el('p', { cls: 'note', textContent: t('openTeamFirst') }))
-    // Chrome's own prompt comes next, in the browser's language (we cannot change it): one line before it, in ours
-    const heads = chromeAsksLine(s.askEmail && !label.trim(), !!activeOrigin && originGranted)
-    if (heads) app.append(el('p', { cls: 'note', textContent: heads }))
-    if (otherOpen || !activeOrigin) {
-      // a text field, not type=url: "qa.trina.app" without https:// is fine (origin() adds it), and Chrome's own
-      // "Please enter a URL" bubble would stop it before our plain sentence (QA run 2)
-      const input = el('input', { type: 'text', inputMode: 'url', autocomplete: 'off', placeholder: t('addressPlaceholder'), spellcheck: false })
-      input.setAttribute('autocapitalize', 'off')
-      input.setAttribute('aria-label', t('otherAddress'))
-      const form = el('form', {
-        noValidate: true,
-        onsubmit: (e: Event) => {
-          e.preventDefault()
-          const o = origin(input.value)
-          if (!o) {
-            note = t('badAddress')
-            return void refresh()
-          }
-          connectTo(o)
-        },
-      }, input, el('button', { type: 'submit', textContent: t('connect') }))
-      app.append(form)
-      if (otherOpen) input.focus()
-    } else app.append(el('button', { cls: 'link', textContent: t('otherAddress'), onclick: () => ((otherOpen = true), void refresh()) }))
+    // the ways to connect, one after another (a way that needs no team can go first here)
+    app.append(...teamChoice(s))
     return
   }
   app.append(
@@ -157,6 +129,53 @@ function render(s: PopupStatus) {
     el('hr'),
     el('button', { cls: 'link', textContent: t('disconnect'), onclick: async () => render(await ask({ type: 'disconnect' })) }),
   )
+}
+
+/** Connect to a team: the page in front when it answered as a team (one button, another address under a link), else
+ * the "Team address" field with an example, checked before anything opens, and the desktop app's way. */
+function teamChoice(s: PopupStatus): Node[] {
+  const out: Node[] = []
+  // each browser profile is its own link, shown in the team's list: named after its Google account when the extension
+  // may read it (else left empty: Connect asks once), else "Chrome on Mac"; the person can type any name ("Work mail")
+  askEmail = s.askEmail
+  if (label === null) label = s.email ?? ''
+  const name = el('input', { type: 'text', value: label, maxLength: 60, spellcheck: false, placeholder: s.askEmail ? t('nameAuto') : s.suggestedLabel, oninput: () => (label = name.value) })
+  name.id = 'name'
+  out.push(el('label', { cls: 'field', htmlFor: 'name' }, el('span', { textContent: t('nameLabel') }), name))
+  if (s.askEmail) out.push(el('p', { cls: 'note', textContent: t('nameAutoHint') }))
+  // Chrome's own prompt comes next, in the browser's language (we cannot change it): one line before it, in ours
+  const heads = chromeAsksLine(s.askEmail && !(label ?? '').trim(), !!activeOrigin && originGranted)
+  if (activeOrigin) {
+    out.push(el('button', { cls: 'primary', textContent: t('connectTo', [new URL(activeOrigin).host]), onclick: () => connectTo(activeOrigin!) }))
+    if (heads) out.push(el('p', { cls: 'note', textContent: heads }))
+  }
+  if (otherOpen || !activeOrigin) {
+    // a text field, not type=url: "yourteam.trina.app" without https:// is fine (origin() adds it), and Chrome's own
+    // "Please enter a URL" bubble would stop it before our plain sentence (QA run 2)
+    const input = el('input', { type: 'text', inputMode: 'url', autocomplete: 'off', placeholder: t('addressPlaceholder'), spellcheck: false, value: typed, oninput: () => (typed = input.value) })
+    input.id = 'team-address'
+    input.setAttribute('autocapitalize', 'off')
+    const form = el('form', {
+      noValidate: true,
+      onsubmit: (e: Event) => {
+        e.preventDefault()
+        const o = origin(input.value)
+        if (!o) {
+          note = t('badAddress')
+          return void refresh()
+        }
+        connectTo(o)
+      },
+    }, input, el('button', { type: 'submit', textContent: t('connect') }))
+    out.push(el('label', { cls: 'field', htmlFor: 'team-address' }, el('span', { textContent: t('teamAddress') })), form)
+    if (!activeOrigin) {
+      out.push(el('p', { cls: 'note', textContent: t('openTeamFirst') }))
+      if (heads) out.push(el('p', { cls: 'note', textContent: heads }))
+    }
+    if (otherOpen) queueMicrotask(() => input.focus())
+  } else out.push(el('button', { cls: 'link', textContent: t('otherAddress'), onclick: () => ((otherOpen = true), void refresh()) }))
+  out.push(el('p', { cls: 'note', textContent: t('appConnectHint') }))
+  return out
 }
 
 /** The line before Connect on what Chrome's own prompt asks next and why; null when it asks nothing (the address is
@@ -206,13 +225,22 @@ async function start() {
   if (new URLSearchParams(location.search).get('in') === 'panel') document.body.classList.add('in-panel')
   // activeTab: the address of the page in front, given for this click only
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
-  activeOrigin = tab?.url ? origin(tab.url) : null
-  if (activeOrigin && !/^https?:\/\//.test(tab!.url!)) activeOrigin = null
-  if (activeOrigin) {
-    const u = new URL(activeOrigin)
+  const front = tab?.url && /^https?:\/\//.test(tab.url) ? origin(tab.url) : null
+  // the page in front is offered only when it answers as a team (the team answers its health check to this extension
+  // even before Chrome allows the address); any other site: the address field
+  const isTeam = front ? probeTeam(front).then((r) => r === 'ok', () => false) : Promise.resolve(false)
+  if (front) {
+    const u = new URL(front)
     originGranted = await chrome.permissions.contains({ origins: [`${u.protocol}//${u.hostname}/*`] }).catch(() => false)
   }
-  if (activeOrigin && tab?.id !== undefined) pageLocale = extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) ?? null
+  if (front && tab?.id !== undefined) pageLocale = extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) ?? null
+  // a team answers at once; a slow one is offered as soon as it answered (the field shows until then)
+  void isTeam.then((ok) => {
+    if (!ok) return
+    activeOrigin = front
+    void refresh()
+  })
+  await Promise.race([isTeam, new Promise((r) => setTimeout(r, 1500))])
   await refresh()
   // the state changes while the popup is open (online, working, pairing finished)
   setInterval(() => {

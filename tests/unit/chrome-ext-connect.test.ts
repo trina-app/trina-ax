@@ -20,6 +20,8 @@ const local = new Map<string, unknown>()
 let nextTab = 100
 const created: { id: number; url: string }[] = []
 const removed: number[] = []
+/** host permissions the extension gave back after a Connect to an address that is not a team */
+const givenBack: string[] = []
 const listeners = {
   added: [] as ((p: { origins?: string[]; permissions?: string[] }) => void)[],
   updated: [] as ((id: number, change: { url?: string }) => void)[],
@@ -27,7 +29,7 @@ const listeners = {
 }
 ;(globalThis as unknown as { chrome: unknown }).chrome = {
   storage: { local: store(local), session: store(session) },
-  permissions: { contains: async () => false, onAdded: { addListener: (f: never) => listeners.added.push(f) } },
+  permissions: { contains: async () => false, remove: async (p: { origins?: string[] }) => { givenBack.push(...(p.origins ?? [])); return true }, onAdded: { addListener: (f: never) => listeners.added.push(f) } },
   tabs: {
     create: async (o: { url: string }) => { const t = { id: nextTab++, url: o.url, index: 0, windowId: 1 }; created.push(t); return t },
     get: async (id: number) => ({ id, index: 0, windowId: 1 }),
@@ -57,6 +59,7 @@ afterEach(async () => {
   await pairing.cancelPairing()
   created.length = 0
   removed.length = 0
+  givenBack.length = 0
   probed.length = 0
   health = async () => Response.json({ ok: true, time: new Date().toISOString() })
 })
@@ -208,11 +211,24 @@ describe('an address that is not a team says so at once', () => {
     await pairing.cancelPairing()
   })
 
-  test('a sign-in gate in front of the team (a redirect, 401 or 403 with no cookies) is not "not a team": the tab shows it', async () => {
-    for (const r of [new Response(null, { status: 302, headers: { location: 'https://sso.example.com/' } }), new Response('no', { status: 401 }), new Response('no', { status: 403 })]) {
-      health = async () => r
-      expect(await pairing.probeTeam('https://gated.example.com')).toBe('ok')
+  test('a redirect, 401 or 403 is not a team (most websites redirect /api/health: the 0.9.3 404 tab); no tab, the address is given back', async () => {
+    const redirect = Object.defineProperty(new Response(null, { status: 200 }), 'type', { value: 'opaqueredirect' })
+    for (const r of [redirect, new Response(null, { status: 302, headers: { location: 'https://www.example.com/' } }), new Response('no', { status: 401 }), new Response('no', { status: 403 }), new Response('<html>404</html>', { status: 404 }), new Response('<html>ok</html>', { status: 200 })]) {
+      health = async () => r.clone()
+      expect(await pairing.probeTeam('https://naver.example.com')).toBe('notTeam')
     }
+    await pairing.startPairing('https://mail.example.com', '')
+    expect(pairTabs()).toEqual([])
+    expect(await pairing.pairState()).toEqual({ state: 'failed', reason: 'notTeam' })
+    expect(givenBack).toEqual(['https://mail.example.com/*'])
+  })
+
+  test('the linked team keeps its permission even when its check fails (down for a moment)', async () => {
+    local.set('link', { origin: 'https://linked.example.com', token: 't', linkId: 'l', user: { id: 'u', name: 'U' }, team: { name: 'T' }, label: 'x' })
+    health = async () => new Response('no', { status: 404 })
+    await pairing.startPairing('https://linked.example.com', '')
+    expect(givenBack).toEqual([])
+    local.delete('link')
   })
 
   test('older failures keep their sentence', () => {

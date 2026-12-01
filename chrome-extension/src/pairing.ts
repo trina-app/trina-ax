@@ -117,26 +117,37 @@ export const PROBE_TIMEOUT_MS = 8000
 
 /**
  * Is there a team at this address? Its public /api/health answers JSON with `ok` and `time` (shared/src/api/system.ts
- * Health). No cookies, nothing cached, no redirects followed (a team answers it itself). 'unreachable': no answer (a name
- * that does not exist, offline, too slow, or a gateway saying the server behind it is down); 'notTeam': an answer, but
- * not a team's (any other website).
+ * Health), cross-origin to this extension too (so the popup can ask before Chrome allows the address). No cookies,
+ * nothing cached, no redirects followed. Only that answer is a team: a redirect, 401 or 403 is not (most websites
+ * redirect an unknown path: naver.com, mail.google.com; counting it as "a team behind a sign-in gate" opened
+ * `<site>/connect-chrome` on a 404, the owner's 0.9.3 report). 'unreachable': no answer (a name that does not exist,
+ * offline, too slow, a gateway saying the server behind it is down); 'notTeam': any other answer.
  */
 export async function probeTeam(origin: string, ms = PROBE_TIMEOUT_MS): Promise<'ok' | PairProbeFailure> {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), ms)
   try {
     const res = await fetch(`${origin}/api/health`, { credentials: 'omit', cache: 'no-store', redirect: 'manual', signal: ctl.signal })
-    // a sign-in gate in front of the team (an access proxy redirects or refuses a caller with no cookies): the tab shows
-    // it, and the person signs in there
-    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || res.status === 401 || res.status === 403) return 'ok'
     if (res.status === 502 || res.status === 503 || res.status === 504) return 'unreachable'
-    if (!res.ok) return 'notTeam'
+    if (res.type === 'opaqueredirect' || res.status !== 200) return 'notTeam'
     const body = (await res.json().catch(() => null)) as { ok?: unknown; time?: unknown } | null
     return body && typeof body === 'object' && typeof body.ok === 'boolean' && typeof body.time === 'string' ? 'ok' : 'notTeam'
   } catch {
     return 'unreachable'
   } finally {
     clearTimeout(timer)
+  }
+}
+
+/** A Connect whose address was not a team: Chrome's permission for it goes again (it was granted for that Connect
+ * only), unless it is the team this install is linked to. */
+async function giveBack(origin: string) {
+  try {
+    if ((await loadLink())?.origin === origin) return
+    const u = new URL(origin)
+    await chrome.permissions.remove({ origins: [`${u.protocol}//${u.hostname}/*`] })
+  } catch {
+    // not held, or Chrome refused: nothing else to do
   }
 }
 
@@ -164,6 +175,7 @@ export function startPairing(origin: string, label: string): Promise<void> {
     const probe = await probeTeam(origin)
     if (probe !== 'ok') {
       await chrome.storage.session.set({ pairFailed: probe satisfies PairFailed })
+      await giveBack(origin)
       return
     }
     const { verifier, challenge } = await pkcePair()
