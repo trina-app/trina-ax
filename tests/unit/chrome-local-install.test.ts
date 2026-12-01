@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
 import { addToClaudeDesktop, hostManifest, install, removeFromClaudeDesktop, uninstall } from '../../chrome-extension/local/src/install'
-import { pathsFor } from '../../chrome-extension/local/src/paths'
+import { pathsFor, pathsOfProgram } from '../../chrome-extension/local/src/paths'
 import { installScript } from '../../chrome-extension/local/build'
 
 const STORE = CHROME_EXTENSION_IDS.chromeStore
@@ -127,5 +127,13 @@ describe('the setup script', () => {
     expect(fs.existsSync(path.join(home, 'ran'))).toBe(false)
     expect(fs.existsSync(path.join(home, '.trina-chrome', 'bin', 'trina-chrome'))).toBe(false)
     fs.rmSync(from, { recursive: true, force: true })
+  })
+})
+
+describe('where the program keeps its files', () => {
+  test('the helper and the MCP server use the folder they are installed in, whatever HOME started them', () => {
+    expect(pathsOfProgram('/Users/kim/.trina-chrome/bin/trina-chrome')).toEqual(pathsFor('/Users/kim'))
+    expect(pathsOfProgram('/tmp/x/trina-chrome-darwin-arm64')).toBeNull()
+    expect(pathsOfProgram('/Users/kim/elsewhere/bin/trina-chrome')).toBeNull()
   })
 })

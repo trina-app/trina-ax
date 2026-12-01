@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 06:45 (revised 07:40 after the independent plan review: GO with changes, all 8 taken)
 - Branch: `feat/chrome-standalone-local-mcp`
-- Status: in progress (owner: build step 1)
+- Status: done (step 1)
 - Where: `chrome-extension/` (extension + new `chrome-extension/local/`, the program on the person's computer) and the
   `chrome-v*` release workflow. Why: the extension and its local helper ship and version together
   (docs/REPOSITORY-RULES.md).
@@ -305,4 +305,13 @@ same-user risk. Updates `docs/CONNECTIONS.md` (a new connection mode: personal, 
 
 ## Result
 
-(at the end)
+Built as planned for step 1 (Mac): the local program (`chrome-extension/local/`, one signed-ad-hoc executable per
+architecture, helper + MCP + install/uninstall + Connect all), the extension's standalone transport, ask window, popup
+screens and `profiles.html`, extension 0.10.0, the release job that attaches the setup files to `chrome-v<version>`.
+Differences: the helper and MCP server keep using the folder they are installed in (found from their own path), not
+`$HOME`; site settings stay per profile with "Use these site settings in my other profiles" as an offer each profile
+answers. Tests: unit (rules, helper/MCP, setup), e2e on this Mac with four throwaway profiles in Playwright's Chromium
+(setup, Check, Connect all with a store page and a skip, MCP navigate after the site question, `claude -p`) and on the
+real Google Chrome 158 (Check, the ask per port, `claude -p`). Codex: wired and tested up to the call; this Mac's Codex
+account is at its usage limit until 2026-12-05, so no Codex answer was seen. Left for step 2: Windows, Linux, `.mcpb`,
+Developer ID notarization, the trina.app redirect (an ops step, see docs/RELEASE-CI.md 16).

@@ -15,6 +15,18 @@ export interface Paths { base: string; bin: string; run: string; program: string
 
 export function pathsFor(home: string = os.homedir()): Paths {
   const base = path.join(home, CHROME_LOCAL_DIR)
+  return pathsIn(base)
+}
+
+/** The program's own folder when it runs from ~/.trina-chrome/bin (the helper Chrome starts, the MCP an AI app starts):
+ * it keeps using the folder it was installed into, whatever HOME the process that started it has. */
+export function pathsOfProgram(execPath: string = process.execPath): Paths | null {
+  const bin = path.dirname(execPath)
+  const base = path.dirname(bin)
+  return path.basename(bin) === 'bin' && path.basename(base) === CHROME_LOCAL_DIR ? pathsIn(base) : null
+}
+
+function pathsIn(base: string): Paths {
   return { base, bin: path.join(base, 'bin'), run: path.join(base, 'run'), program: path.join(base, 'bin', 'trina-chrome'), devFlag: path.join(base, 'dev') }
 }
 

@@ -7,7 +7,7 @@
 //   trina-chrome uninstall | status | version
 import os from 'node:os'
 import path from 'node:path'
-import { browserEnv, extensionIds, pathsFor } from './paths'
+import { browserEnv, extensionIds, pathsFor, pathsOfProgram } from './paths'
 import { runHost, VERSION } from './host'
 import { runMcp } from './mcp'
 import { install, registerHost, status, uninstall } from './install'
@@ -16,7 +16,9 @@ import { liveProfiles } from './peers'
 import fs from 'node:fs'
 
 const home = os.homedir()
-const paths = pathsFor(home)
+const mode0 = process.argv[2] ?? ''
+// the helper and the MCP server use the folder they run from; install and uninstall use this HOME's
+const paths = (mode0 === 'mcp' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null) ?? pathsFor(home)
 const args = process.argv.slice(2)
 const flag = (name: string) => args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`))
 const value = (name: string) => flag(name)?.split('=')[1]
