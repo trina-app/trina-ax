@@ -67,9 +67,10 @@ export default {
     // entitlements). It reads sound from the app, never the microphone, so it needs no permission of its own.
     // The <app> in Chrome extension's native messaging helper (desktop/native/chrome-host/build.sh): Chrome starts it
     // for our extension ids and it relays to the running app's socket (desktop/src/common/chrome-pair.ts)
-    extraFiles: [{ from: 'native-build/dictation', to: 'MacOS/dictation' }, { from: 'native-build/chrome-host', to: 'MacOS/chrome-host' }],
+    // The terminal dock's pty helper (desktop/native/term/build.sh mac, one universal file; docs/decisions/20261130-desktop-terminal.md)
+    extraFiles: [{ from: 'native-build/dictation', to: 'MacOS/dictation' }, { from: 'native-build/chrome-host', to: 'MacOS/chrome-host' }, { from: 'native-build/term/darwin-universal/mycel-term', to: 'MacOS/mycel-term' }],
     // they are universal already, so the arm64 and x64 apps hold the same files: @electron/universal takes them as they are
-    x64ArchFiles: 'Contents/MacOS/{dictation,chrome-host}',
+    x64ArchFiles: 'Contents/MacOS/{dictation,chrome-host,mycel-term}',
     extraResources: Object.entries({ en: 'en', ko: 'ko', 'zh-Hans': 'zh-Hans', zh_CN: 'zh-Hans', ja: 'ja', es: 'es', es_419: 'es', id: 'id' })
       .map(([folder, lang]) => ({ from: `build-resources/mac-infoplist/${lang}.strings`, to: `${folder}.lproj/InfoPlist.strings` })),
   },
@@ -92,6 +93,8 @@ export default {
     target: [{ target: 'nsis', arch: ['x64'] }],
     signAndEditExecutable: true,
     artifactName: `${A}-\${version}-win-\${arch}.\${ext}`,
+    // the terminal dock's pty helper beside the app's program (desktop/native/term/build.sh win)
+    extraFiles: [{ from: 'native-build/term/windows-${arch}/mycel-term.exe', to: 'mycel-term.exe' }],
     // Authenticode signing with SSL.com eSigner, only when the release job sets MYCEL_WIN_SIGN_PROVIDER
     // (scripts/win-sign.ts, docs/RELEASE-CI.md 11장); otherwise unsigned as before. No publisherName: electron-updater
     // keeps asking for no Windows signature (updates are checked against the Ed25519-signed release instead).
@@ -122,6 +125,8 @@ export default {
     target: [{ target: 'deb', arch: ['x64', 'arm64'] }, { target: 'AppImage', arch: ['x64', 'arm64'] }],
     category: 'Office',
     executableName: LINUX_EXECUTABLE,
+    // the terminal dock's pty helper beside the app's program, per processor (desktop/native/term/build.sh linux)
+    extraFiles: [{ from: 'native-build/term/linux-${arch}/mycel-term', to: 'mycel-term' }],
     // the menu entry's file name (and its StartupWMClass) follows extraMetadata.desktopName, as Electron's app_id does
     syncDesktopName: true,
     artifactName: `${A}-\${version}-linux-\${arch}.\${ext}`,

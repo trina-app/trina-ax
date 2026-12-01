@@ -343,6 +343,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `desktop.update.mac` | `desktop/src/main/updater.ts:444` | A Mac build that cannot update itself: a newer version exists (once per version). | Version {version} is out. You have {current}. (`update.mac.*`) | Download / Later | per version | n/a | n/a | n/a | other:update | OK |
 | `desktop.linux.sandbox` | `desktop/src/main/main.ts:213` | The Linux AppImage on a system with no usable sandbox, at start. | {app} can't run safely on this system from the AppImage. / …AppImage로 안전하게 실행할 수 없어요. (`sandbox.*`) | Open the download page / Quit | none | n/a | n/a | n/a | security | OK |
 | `desktop.folder.refused` | `desktop/src/main/app-window.ts:1061` | The folder window picked the home folder or a blocked system folder (a hard block). | The whole home folder can't be picked / This folder can't be picked (`folderPick.*`) | Pick another folder / Cancel | none | n/a | n/a | n/a | security | OK |
+| `desktop.terminal.folder` | `desktop/src/main/main.ts:483` | The terminal pane's folder button in a chat of a project: the folder linked to that project on this computer, where new tabs of its chats open (docs/decisions/20261130-desktop-terminal.md). Not in a chat without a project (home folder). | Choose the folder to link to the project '{project}' on this computer / 이 컴퓨터에서 프로젝트 '{project}'와 연결할 폴더를 골라 주세요 (`term.pickFolder`) | Use this folder / Cancel | per project on this computer | the folder button again (another folder) | n/a | n/a | other:choice | OK |
 | `phone.team.outside` | `mobile/App.tsx:359` | Phone setup: an address that is not hosted. | This address is not run by Trina… (`outsideBody`) | Cancel / Connect | per address once saved | Change team address | n/a | n/a | security | OK |
 | `phone.team.renamed` | `mobile/App.tsx:359` | Phone setup: the team moved. | This team moved to {host}. Connect to the new address? (`renamed`) | Cancel / Connect | per address | Change team address | n/a | n/a | security | OK |
 | `phone.team.switch` | `mobile/App.tsx:359` | Phone setup: switching from the current team. | Leave {old} and connect to {new}? / {old}에서 나가고 {new}에 연결할까요? (`switchTitle`) | Cancel / Switch | none | n/a | n/a | n/a | irreversible (signs out) | OK |
@@ -469,7 +470,7 @@ lines than the row fails the test; fewer passes.
 | `desktop/src/main/app-window.ts` | 5 | `os.mac.notify`, `desktop.files.choose`, `desktop.folder.refused`, `desktop.browser.allowall`, `not-an-ask` |
 | `desktop/src/main/downloads.ts` | 1 | `desktop.downloads.save` |
 | `desktop/src/main/local-apps.ts` | 2 | `desktop.localapp.connect`, `helper` |
-| `desktop/src/main/main.ts` | 1 | `desktop.linux.sandbox` |
+| `desktop/src/main/main.ts` | 2 | `desktop.linux.sandbox`, `desktop.terminal.folder` |
 | `desktop/src/main/pane/net-guard.ts` | 3 | `desktop.site.web`, `desktop.site.private` |
 | `desktop/src/main/updater.ts` | 5 | `desktop.update.refused`, `desktop.update.move`, `desktop.update.failed`, `desktop.update.linux`, `desktop.update.mac` |
 | `desktop/src/main/work-files.ts` | 2 | `desktop.workfiles.pickroot`, `desktop.workfiles.pickfolder` |
