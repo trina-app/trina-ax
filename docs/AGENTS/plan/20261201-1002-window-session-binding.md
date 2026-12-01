@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 10:02
 - Branch: `fix/window-session-binding`
-- Status: in progress
+- Status: done
 - Where: server (realtime hub, call relays, chats/integrations/browser/local-apps routes). Why: the window id is a
   client claim today, so one sign-in of a person can act as another sign-in's window (security review of the "devices
   first-class" plan, R2).
@@ -70,4 +70,8 @@ Out (later stages): device keys and proofs (R1), the remote switch, the in-use b
 
 ## Result
 
-Filled in at the end.
+Built as planned in #899. The window helpers live in `server/src/http/window-owner.ts` (shared by chats, integrations,
+browser and local-apps routes). The independent security review found one more path: a late card answer started the
+next turn in the window of the waiting questions (`readyAnswers().window`) without checking the caller owns it; that turn
+now uses it only when this sign-in owns it, else the request's own window. Left as nice-to-haves: the Chrome side panel
+does not renew its window key on 4409 (its key is random per panel, so a collision needs another sign-in to know it).
