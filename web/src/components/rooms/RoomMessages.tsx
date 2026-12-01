@@ -34,7 +34,7 @@
 // over several messages copies their words as plain text, one message per block under its author and time
 // (lib/messageCopy.ts).
 import clsx from 'clsx'
-import { Download, FileText, FileX, FolderCheck, FolderInput, Play } from 'lucide-react'
+import { Download, FileX, FolderCheck, FolderInput, Play } from 'lucide-react'
 import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react'
 import { CHAT_FILES_FOLDER, chatFilesWord } from '@mycel/shared'
 import { parseMessageLinks, ROOM_QUOTE_EXCERPT_MAX, type Room, type RoomFile, type RoomMessage, type RoomQuote, type UserRef, type Locale } from '@mycel/shared/api'
@@ -66,6 +66,7 @@ import { ThreadLine } from '../ThreadLine'
 import type { MessageMention } from '../../lib/messageMarkdown'
 import { MENTION_ALL_WORDS, pickedInMessage, useMentionMenu } from './useMentionMenu'
 import { Tooltip } from '../Tooltip'
+import { FileKindIcon } from '../chat/TeamFilePicker'
 import { useViewerItem, useViewerMeta, ViewerMeta } from '../ImageViewer'
 import { roomFileItem, roomItem, type ViewerItem, type ViewerMetaValue } from '../../lib/imageViewer'
 import { itemImage, itemLink } from '../../lib/fileMenu'
@@ -653,32 +654,30 @@ function Quote({ q, onJump }: { q: RoomQuote; onJump?: () => void }) {
   )
 }
 
-/** `aiMade`: files an AI made (lib/messageFiles.ts): a document opens in the right panel, as in the chat it came from */
+/** A message's files, like Slack's (docs/decisions/20261201-room-attachments-layout.md): one column on the text's left
+ * edge, even gaps. Pictures (and videos with a frame) first, as one group: one picture is one bounded preview, two or more
+ * the even gallery (lib/imageGallery.ts). Then every other file as a card of one fixed width, one under another. Each
+ * group keeps the order the files were attached in (the server's order, migration 474). `aiMade`: files an AI made
+ * (lib/messageFiles.ts): a document opens in the right panel, as in the chat it came from. */
 function Files({ roomId, files, aiMade = false }: { roomId: string; files: RoomFile[]; aiMade?: boolean }) {
   const me = useMe()
-  // two or more pictures: an even gallery first, like Slack's (lib/imageGallery.ts), then the other files as chips
-  const pictures = files.filter((f) => !f.state && f.kind === 'image' && f.thumb)
+  const isPicture = (f: RoomFile) => !f.state && f.kind === 'image' && !!f.thumb
+  const media = files.filter((f) => isPicture(f) || roomVideoFrame(f, me))
+  const pictures = media.filter(isPicture)
   const gallery = pictures.length > 1
-  const chips = gallery ? files.filter((f) => !pictures.includes(f)) : files
+  const cards = files.filter((f) => !media.includes(f))
   return (
-    <>
+    <div className="mt-1 mb-0.5 flex min-w-0 flex-col items-start gap-1.5" data-testid="room-files">
       {gallery && <PictureGallery roomId={roomId} pictures={pictures} siblings={files} />}
-      {chips.length > 0 && (
-        <div className="mt-1 mb-0.5 flex flex-wrap items-start gap-2">
-          {chips.map((f) =>
-            f.state ? (
-              <GoneFile key={f.id} state={f.state} />
-            ) : f.kind === 'image' && f.thumb ? (
-              <RoomPicture key={f.id} roomId={roomId} f={f} siblings={files} />
-            ) : roomVideoFrame(f, me) ? (
-              <RoomVideo key={f.id} roomId={roomId} f={f} siblings={files} />
-            ) : (
-              <FileChip key={f.id} roomId={roomId} f={f} siblings={files} aiMade={aiMade} />
-            ),
-          )}
+      {media.map((f) =>
+        isPicture(f) ? (gallery ? null : <RoomPicture key={f.id} roomId={roomId} f={f} siblings={files} />) : <RoomVideo key={f.id} roomId={roomId} f={f} siblings={files} />,
+      )}
+      {cards.length > 0 && (
+        <div className="flex w-full flex-col items-start gap-1.5" data-testid="room-file-list">
+          {cards.map((f) => (f.state ? <GoneFile key={f.id} state={f.state} /> : <FileChip key={f.id} roomId={roomId} f={f} siblings={files} aiMade={aiMade} />))}
         </div>
       )}
-    </>
+    </div>
   )
 }
 
@@ -690,7 +689,7 @@ function PictureGallery({ roomId, pictures, siblings }: { roomId: string; pictur
   const t = useT()
   const rows = useMemo(() => galleryRows(pictures), [pictures])
   return (
-    <div className="mt-1 mb-0.5 flex w-full flex-col" style={{ maxWidth: GALLERY_PX, gap: GALLERY_GAP_PX }} data-testid="room-gallery" data-count={pictures.length}>
+    <div className="flex w-full flex-col" style={{ maxWidth: GALLERY_PX, gap: GALLERY_GAP_PX }} data-testid="room-gallery" data-count={pictures.length}>
       {rows.map((row, i) => (
         <div key={i} className="flex items-start" style={{ gap: GALLERY_GAP_PX }} data-testid="room-gallery-row">
           {row.map(({ file, ratio }) => <RoomPicture key={file.id} roomId={roomId} f={file} siblings={siblings} ratio={ratio} />)}
@@ -707,9 +706,9 @@ function PictureGallery({ roomId, pictures, siblings }: { roomId: string; pictur
 function GoneFile({ state }: { state: 'deleted' | 'unavailable' }) {
   const t = useT()
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-line px-3 py-1.5 text-xs text-faint" data-testid="room-file-gone" data-state={state}>
-      <FileX size={14} className="shrink-0" aria-hidden />
-      {t(state === 'deleted' ? 'rooms.file.deleted' : 'rooms.file.unavailable')}
+    <span className={clsx(FILE_CARD, 'items-center gap-2.5 border-dashed p-2 text-sm text-faint')} data-testid="room-file-gone" data-state={state}>
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-subtle" aria-hidden><FileX size={16} /></span>
+      <span className="min-w-0 truncate">{t(state === 'deleted' ? 'rooms.file.deleted' : 'rooms.file.unavailable')}</span>
     </span>
   )
 }
@@ -825,14 +824,29 @@ function RoomVideo({ roomId, f, siblings }: { roomId: string; f: RoomFile; sibli
   )
 }
 
-/** A file under a message: its name and size open it in the viewer (a file an AI made, `aiMade`: in the right panel, as
- * the chat it came from opens it, lib/messageFiles.ts, and it is not in the viewer's ← → list), in the pane's list with its pictures (a document as
- * the side panel draws it; one with no preview here, such as a ZIP, a Hangul file while the HWP preview is off or one
- * past the preview limit, as its card with the download: `data-opens` marks a chip with a preview, lib/preview.ts
- * roomFileOpens), "Save to team folder" (on hover and focus with a mouse; on a touch screen in the long-press menu) or
- * its place in the team folder, and a small download icon sits at its end (on phones 44px wide, so its tap area never reaches over
- * the name; touch-hit gives the height). Each button is named by the words on it first (the name and size), then what
- * it does: a screen reader and voice control hear those words (WCAG 2.5.3). */
+/** One width for every file card under a message, so a stack of them lines up whatever the names (phones: the column) */
+const FILE_CARD = 'flex w-[300px] max-w-full rounded-xl border border-line bg-surface'
+
+/** "report.final.pdf" -> "PDF": the file's type on its card's second line (none for a name without one) */
+export function fileTypeLabel(name: string): string {
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot + 1) : ''
+  return ext && ext.length <= 5 ? ext.toUpperCase() : ''
+}
+
+/** A file under a message, as a card of one fixed width (FILE_CARD): its type's icon, its name on one line (cut at the
+ * same width on every card; the whole name in the tooltip) and a muted line with its type and size ("PDF · 1.2 MB",
+ * "Only in this conversation" too where it applies). The card opens it in the viewer (a file an AI made, `aiMade`: in
+ * the right panel, as the chat it came from opens it, lib/messageFiles.ts, and it is not in the viewer's ← → list), in
+ * the pane's list with its pictures (a document as the side panel draws it; one with no preview here, such as a ZIP, a
+ * Hangul file while the HWP preview is off or one past the preview limit, as its card with the download: `data-opens`
+ * marks a card with a preview, lib/preview.ts roomFileOpens).
+ * Its actions (download, "Save to team folder" or, once saved, "Open in team folder" with its place in the tooltip) sit in
+ * a small group at its right end, seen on hover and keyboard focus with a mouse (opacity: always in the Tab order and
+ * heard by a screen reader, and the card never changes width; the words give way to them, GIVE_WAY_*); on a touch
+ * screen they are kept for a screen reader only, shown in the card's row once a keyboard (an iPad's) reaches them, and
+ * the long-press menu has every one of them (docs/decisions/20261201-room-attachments-layout.md). Each button is
+ * named by the words on it first, then what it does (WCAG 2.5.3). */
 function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: RoomFile; siblings: readonly RoomFile[]; aiMade?: boolean }) {
   const t = useT()
   const locale = useLocale()
@@ -844,72 +858,64 @@ function FileChip({ roomId, f, siblings, aiMade = false }: { roomId: string; f: 
   const fileMenu = useRoomFileMenu(f, make(useViewerMeta()), team)
   const download = () => startDownload(roomFileUrl(roomId, f.id, { download: '1' }), f.name)
   const opens = roomFileOpens(f, me)
-  const groupBase = useGroupFolderBase(roomId)
+  const type = fileTypeLabel(f.name)
+  const size = formatSize(f.size, locale)
   return (
-    <span className="group/chip inline-flex max-w-full items-stretch rounded-xl border border-line bg-surface text-xs" data-testid="room-file" data-opens={opens ? '' : undefined} data-file-name={f.name} {...fileMenu.bind}>
+    <span className={clsx(FILE_CARD, 'group/chip relative items-stretch')} data-testid="room-file" data-opens={opens ? '' : undefined} data-file-name={f.name} {...fileMenu.bind}>
       {fileMenu.menu}
-      <button type="button" ref={viewer.ref} onClick={(e) => !fileMenu.guard(e) && (aiMade ? openMessageFile(roomPreview(roomId, f)) : viewer.open())} className="inline-flex min-w-0 items-center gap-2 rounded-l-xl py-1.5 pr-1 pl-2.5 hover:bg-hover" data-testid="room-file-open" data-opens-in={aiMade ? 'panel' : 'viewer'}>
-        <FileText size={15} className="shrink-0 text-muted" aria-hidden />
-        <span className="max-w-[220px] truncate font-medium text-ink">{f.name}</span>
-        <span className="shrink-0 text-faint">{formatSize(f.size, locale)}</span>
-        {/* kept in the room where files otherwise go to a team folder (RoomFile.roomOnly), at every width: a phone shows
-            the short words ("Here only") so the name keeps its room, and hears the whole label */}
-        {f.roomOnly && (
-          <span className="shrink-0 text-faint" data-testid="room-file-room-only">
-            <span className="max-md:hidden">{t('rooms.file.roomOnly')}</span>
-            <span className="md:hidden" aria-hidden>{t('rooms.file.roomOnlyShort')}</span>
-            <span className="sr-only md:hidden">{t('rooms.file.roomOnly')}</span>
+      <Tooltip label={f.name}>
+        <button type="button" ref={viewer.ref} onClick={(e) => !fileMenu.guard(e) && (aiMade ? openMessageFile(roomPreview(roomId, f)) : viewer.open())} className={clsx('flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-2 pr-3 text-left hover:bg-hover', team ? GIVE_WAY_TWO : GIVE_WAY_ONE)} data-testid="room-file-open" data-opens-in={aiMade ? 'panel' : 'viewer'}>
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-subtle" aria-hidden><FileKindIcon name={f.name} size={18} /></span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium text-ink" data-testid="room-file-name">{f.name}</span>
+            <span className="truncate text-xs text-faint" data-testid="room-file-meta">
+              {type && <>{type}<span aria-hidden>{' · '}</span></>}
+              {size}
+              {/* kept in the room where files otherwise go to a team folder (RoomFile.roomOnly), at every width */}
+              {f.roomOnly && <span data-testid="room-file-room-only"><span aria-hidden>{' · '}</span>{t('rooms.file.roomOnly')}</span>}
+            </span>
           </span>
-        )}
-        {/* what the name does: a preview (a file without one opens its card, named by its name alone) */}
-        {opens && <span className="sr-only">{t('common.preview')}</span>}
-      </button>
-      {/* in the team folder where I can open it: a quiet link to it (its folder's name; the whole place in the tooltip) */}
-      {team?.saved && <InTeamLink path={team.saved} onOpen={team.open} place={f.teamFile ? placeUnder(team.saved, groupBase, locale) : null} />}
-      {/* not there yet: a small save icon beside the download, seen only on hover and keyboard focus with a mouse; its
-          place is kept (a fixed 24px) so the chip never changes width and a row of chips never re-wraps; on a touch
-          screen it is not there at all (the long-press menu has it) */}
-      {team && !team.saved && (
-        <Tooltip label={t('rooms.save.action')}>
-          <button type="button" onClick={team.save} aria-label={t('rooms.save.actionFor', { name: f.name })} className="inline-flex w-6 shrink-0 items-center justify-center text-faint opacity-0 hover:bg-hover hover:text-ink focus-visible:opacity-100 group-hover/chip:opacity-100 group-focus-within/chip:opacity-100 pointer-coarse:hidden" data-testid="room-file-save">
-            <FolderInput size={13} aria-hidden />
-          </button>
-        </Tooltip>
-      )}
-      <Tooltip label={t('common.download')}>
-        <button type="button" onClick={download} aria-label={t('rooms.downloadFile', { name: f.name })} className="touch-hit inline-flex shrink-0 items-center justify-center rounded-r-xl pr-2.5 pl-1.5 text-faint hover:bg-hover hover:text-ink max-md:min-w-11 max-md:px-0" data-testid="room-file-download">
-          <Download size={13} aria-hidden />
+          {/* what the card does: a preview (a file without one opens its card, named by its name alone) */}
+          {opens && <span className="sr-only">{t('common.preview')}</span>}
         </button>
       </Tooltip>
+      <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 opacity-0 shadow-sm group-focus-within/chip:opacity-100 group-hover/chip:opacity-100 pointer-coarse:sr-only pointer-coarse:focus-within:not-sr-only pointer-coarse:focus-within:static pointer-coarse:focus-within:mr-2 pointer-coarse:focus-within:self-center pointer-coarse:focus-within:translate-y-0" data-testid="room-file-actions">
+        {/* in the team folder where I can open it: opens it there (its place in the tooltip and name) */}
+        {team?.saved && <InTeamLink path={team.saved} onOpen={team.open} />}
+        {team && !team.saved && (
+          <Tooltip label={t('rooms.save.action')}>
+            <button type="button" onClick={team.save} aria-label={t('rooms.save.actionFor', { name: f.name })} className={FILE_ACTION} data-testid="room-file-save">
+              <FolderInput size={15} aria-hidden />
+            </button>
+          </Tooltip>
+        )}
+        <Tooltip label={t('common.download')}>
+          <button type="button" onClick={download} aria-label={t('rooms.downloadFile', { name: f.name })} className={FILE_ACTION} data-testid="room-file-download">
+            <Download size={15} aria-hidden />
+          </button>
+        </Tooltip>
+      </span>
     </span>
   )
 }
 
-/** A room file in the team folder where I can open it: its folder's name, the whole place in the tooltip and the
- * accessible name ("In team folder · Company-wide › Acme › Quotes"); a tap opens the file. `place`: a department room's
- * file in its group's folder reads "{group} › Chat attachments" (placeUnder). */
-export function InTeamLink({ path, onOpen, place }: { path: string; onOpen: () => void; place?: string | null }) {
+/** While a card's actions show (hover, keyboard focus: a mouse's screen), its words give way to them: the name is cut
+ * before the group instead of under it, and the card keeps its width. Two actions (save or open in team folder, and
+ * download) or one (download only: a guest). Not on a touch screen, where a tap's focus shows no group. */
+const GIVE_WAY_TWO = 'pointer-fine:group-hover/chip:pr-[76px] pointer-fine:group-focus-within/chip:pr-[76px]'
+const GIVE_WAY_ONE = 'pointer-fine:group-hover/chip:pr-[46px] pointer-fine:group-focus-within/chip:pr-[46px]'
+
+const FILE_ACTION = 'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink'
+
+/** A room file in the team folder where I can open it: a folder icon in the file card's actions, the whole place in the
+ * tooltip and the accessible name ("In team folder · Company-wide › Acme › Quotes"); a click opens the file. */
+export function InTeamLink({ path, onOpen }: { path: string; onOpen: () => void }) {
   const t = useT()
-  const found = folderOfPath(path, useFolderWords())
-  const where = place ? { short: place, full: found.full } : found
-  const label = t('rooms.save.inTeam', { folder: where.full })
-  const cut = where.short.lastIndexOf(' › ')
-  const head = cut > 0 ? where.short.slice(0, cut) : where.short
-  const tail = cut > 0 ? where.short.slice(cut + 3) : ''
+  const label = t('rooms.save.inTeam', { folder: folderOfPath(path, useFolderWords()).full })
   return (
     <Tooltip label={label}>
-      <button type="button" onClick={onOpen} aria-label={label} className={clsx('touch-hit inline-flex shrink-0 items-center gap-1 px-1.5 text-faint hover:bg-hover hover:text-ink', tail ? 'max-w-[220px]' : 'max-w-[140px]')} data-testid="room-file-in-team">
-        <FolderCheck size={13} className="shrink-0 text-accent-text" aria-hidden />
-        {/* a phone keeps the file's name readable: the icon alone, the place in its name. A place of several folders
-            keeps its last one whole ("Chat attachments") and cuts the name before it first (TC-6732) */}
-        {tail ? (
-          <span className="flex min-w-0 max-md:hidden" data-testid="room-file-in-team-place">
-            <span className="truncate" data-testid="room-file-in-team-head">{head}</span>
-            <span className="shrink-0 whitespace-nowrap" data-testid="room-file-in-team-tail">{` › ${tail}`}</span>
-          </span>
-        ) : (
-          <span className="truncate max-md:hidden">{where.short}</span>
-        )}
+      <button type="button" onClick={onOpen} aria-label={label} className={FILE_ACTION} data-testid="room-file-in-team">
+        <FolderCheck size={15} className="text-accent-text" aria-hidden />
       </button>
     </Tooltip>
   )
