@@ -386,6 +386,28 @@ jobs:
       # run are listed with their reason in scripts/ci/unit-shard.ts CI_SKIPPED and printed here
       - name: Unit + security tests, shard ${{ matrix.shard }} of 6
         run: bun scripts/ci/unit-shard.ts ${{ matrix.shard }} 6
+      # the shards above have no headless browser and no ffmpeg, so their browser cases skip. The SVG drawing of the team
+      # logo's AI help (server/src/onboarding/svg-raster.ts: the browser locked down, no network, scripts off) must run
+      # somewhere: here, once, with the pinned chrome-headless-shell and its libraries and ffmpeg from
+      # scripts/system/packages.json (groups browser and media), in a folder of its own that only this step names (the
+      # shards above never see it). MYCEL_TEST_REQUIRE_SVG_BROWSER=1: a missing browser, isolation or ffmpeg fails
+      # these cases instead of skipping them
+      - name: SVG drawing in the locked browser (team logo)
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          # the list read with this job's bun (PK_BUN: no jq needed)
+          bun=$(command -v bun)
+          pkgs=$(PK_BUN="$bun" bash scripts/system/packages.sh packages browser media)
+          for try in 1 2 3; do
+            sudo timeout -k 10 300 apt-get -o Acquire::Retries=3 install -y --no-install-recommends $pkgs && break
+            [ "$try" = 3 ] && exit 1; sleep $((try * 20))
+          done
+          # under /srv, not /opt: the runner image's /opt is 0777 without the sticky bit, and the server never runs a
+          # browser below a folder anyone may write (html-pdf.ts trustedBrowser; run 46597948046 showed it)
+          sudo PK_BUN="$bun" bash -c 'set -euo pipefail; umask 022; . scripts/system/packages.sh; pk_load; pk_browser_install /srv/trina-ci/chrome-headless-shell "$(pk_platform)"'
+          MYCEL_HTML_PDF_BROWSER=/srv/trina-ci/chrome-headless-shell/current/chrome-headless-shell MYCEL_TEST_REQUIRE_SVG_BROWSER=1 \
+            bun test tests/unit/b-site-icon-ai.test.ts -t 'SVG'
 
   other:
     name: fast fuzz, web
