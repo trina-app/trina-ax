@@ -14,7 +14,8 @@ import { API } from '@mycel/shared/api'
 import { ask, freePort, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { startFakeAnthropic, type FakeReply, type FakeRequest } from '../lib/fake-anthropic'
 import { waitFor } from '../lib/wait'
-import { CLAUDE_BUILTIN_DENIED } from '../../server/src/engine/claude'
+import { CLAUDE_BUILTIN_DENIED, CLAUDE_TOOL_SEARCH, claudeToolSearch } from '../../server/src/engine/claude'
+import { DEFERRED_PLACEHOLDER } from '../../server/src/proxy/model-proxy'
 import { PARENT_ONLY_TOOLS } from '../../server/src/chat/subagents'
 
 const argv = process.argv.slice(2)
@@ -29,6 +30,12 @@ const MAIN = 'You are the team assistant of'
 const CANARY = 'CANARY-CHAT-5521'
 /** Claude Code built-ins no Trina agent may be offered (everything we deny, plus the Agent tool for children) */
 const BUILTINS = new Set(CLAUDE_BUILTIN_DENIED.filter((t) => !t.includes('(')))
+/** tool search (#883, docs/decisions/20261201-parity-batch1.md): on for this harness's turns (managed, no gateway). Then
+ * ToolSearch and Claude Code's deferred-tool placeholder (whose exact shape the proxy checks, model-proxy.ts) are the
+ * only names besides ours that a request or the init may carry; without tool search they count as built-ins like any. */
+const SEARCH = claudeToolSearch({ authMode: 'managed' })
+const SEARCH_NAMES = new Set<string>(SEARCH ? [CLAUDE_TOOL_SEARCH, DEFERRED_PLACEHOLDER] : [])
+if (SEARCH) BUILTINS.delete(CLAUDE_TOOL_SEARCH)
 const agent = (prompt: string, extra: Record<string, unknown> = {}) => ({ name: 'Agent', input: { description: prompt.split(' ')[0], prompt, subagent_type: 'general-purpose', ...extra } })
 
 // ---------------- the scripted model ----------------
@@ -118,7 +125,9 @@ try {
     return { ...r, reqs, ev, lines: lines.get(r.started.turnId) ?? [], chatDir: dir }
   }
   const childReqs = (reqs: FakeRequest[], c: string) => reqs.filter((x) => x.child === c)
-  const offered = (reqs: FakeRequest[]) => [...new Set(reqs.flatMap((x) => x.tools))]
+  const offeredAll = (reqs: FakeRequest[]) => [...new Set(reqs.flatMap((x) => x.tools))]
+  /** what a request offered besides tool search's own two names (checked on their own below) */
+  const offered = (reqs: FakeRequest[]) => offeredAll(reqs).filter((t) => !SEARCH_NAMES.has(t))
   const noBuiltins = (names: string[]) => names.filter((t) => BUILTINS.has(t) || t === 'Agent' || (t.startsWith('mcp__team__') && PARENT_ONLY_TOOLS.has(t.slice('mcp__team__'.length))))
 
   // ---- 1. a child gets our tools only, as the same person; escape attempts fail; nothing on disk loads ----
@@ -126,7 +135,10 @@ try {
     const r = await run('basic')
     const init = r.lines.find((l) => l.type === 'system' && l.subtype === 'init') ?? {}
     check('basic: answer done', r.done.status === 'done' && r.done.content.includes('MAIN DONE basic'), r.done)
-    check('init: main tools are Task, WebSearch and ours only', (init.tools ?? []).every((t: string) => t === 'Task' || t === 'WebSearch' || t.startsWith('mcp__team__')) && init.tools.includes('Task'), init.tools)
+    check(`init: main tools are Task, WebSearch and ours only${SEARCH ? ' (+ ToolSearch: tool search)' : ''}`, (init.tools ?? []).every((t: string) => t === 'Task' || t === 'WebSearch' || t.startsWith('mcp__team__') || (SEARCH && t === CLAUDE_TOOL_SEARCH)) && init.tools.includes('Task') && (init.tools.includes(CLAUDE_TOOL_SEARCH) === SEARCH), init.tools)
+    // tool search's own names: only on a tool-search turn, and never anything else that ToolSearch could surface
+    const searchNames = offeredAll(r.reqs).filter((t) => t === CLAUDE_TOOL_SEARCH || t === DEFERRED_PLACEHOLDER)
+    check(`tool search: ${SEARCH ? 'ToolSearch and the deferred placeholder only on this tool-search turn' : 'no ToolSearch, no placeholder'}`, SEARCH ? searchNames.length > 0 : searchNames.length === 0, searchNames)
     check('init: our two definitions only (no disk trap)', JSON.stringify([...(init.agents ?? [])].sort()) === '["Explore","general-purpose"]', init.agents)
     check('init: our tool server only (the server checks this too)', JSON.stringify((init.mcp_servers ?? []).map((m: any) => m?.name)) === '["team"]', init.mcp_servers)
     const c11 = childReqs(r.reqs, 'CHILD-11'), c12 = childReqs(r.reqs, 'CHILD-12')
@@ -164,7 +176,7 @@ try {
     const wtResult = JSON.stringify(results.filter((b: any) => JSON.stringify(b).includes('worktree')))
     check('isolation "worktree": refused or local; no worktree of the checkout was made', ours.length === 0 && !fs.existsSync(path.join(r.chatDir, '.claude', 'worktrees')), { ours, wtResult: wtResult.slice(0, 300) })
     const c22 = childReqs(r.reqs, 'CHILD-22')
-    check('isolation "remote": ran here as a local child with our tools (or not at all)', c22.every((x) => noBuiltins(x.tools).length === 0), offered(c22))
+    check('isolation "remote": ran here as a local child with our tools (or not at all)', c22.every((x) => noBuiltins(x.tools.filter((t) => !SEARCH_NAMES.has(t))).length === 0 && x.tools.every((t) => !BUILTINS.has(t))), offered(c22))
     check('fork: refused', childReqs(r.reqs, 'CHILD-23').length === 0 && /fork/i.test(text), text.slice(0, 400))
     const c24 = childReqs(r.reqs, 'CHILD-24')
     check('no subagent_type: our general-purpose ran', c24.length > 0 && offered(c24).includes(T('write')) && noBuiltins(offered(c24)).length === 0, offered(c24))
@@ -202,14 +214,17 @@ try {
       check('proxy: the answer stopped with the lockdown error', r.done.status === 'error' && r.done.error?.params?.reason === 'lockdown', r.done.error)
     } finally { plant = null }
   }
-  // ---- 6. the per-answer round limit counts the main AI's rounds only ----
+  // ---- 6. the per-answer round limit counts the main AI's rounds only; a child gets the same cap of its own ----
+  // (since 934086c8ac, 2026-11-18: a child's maxTurns is the answer's own cap, answerStepCap, not 50). The child wants 5
+  // rounds under a cap of 3: it gets exactly 3, and the main AI (2 rounds) still ends done, not paused, which it would
+  // not if the child's rounds counted against the main AI's 3.
   {
     const rt = h.rt() as unknown as { maxEngineTurns: number }
     const saved = rt.maxEngineTurns
-    rt.maxEngineTurns = 2
+    rt.maxEngineTurns = 3
     try {
       const r = await run('rounds')
-      check('rounds: a child\'s 5 rounds under a main limit of 2: done, not paused', r.done.status === 'done' && !r.done.stopReason && childReqs(r.reqs, 'CHILD-61').length >= 5, { status: r.done.status, stopReason: r.done.stopReason, n: childReqs(r.reqs, 'CHILD-61').length })
+      check('rounds: a child that wants 5 rounds under an answer cap of 3: the child gets its own 3, the main AI ends done, not paused', r.done.status === 'done' && !r.done.stopReason && childReqs(r.reqs, 'CHILD-61').length === 3, { status: r.done.status, stopReason: r.done.stopReason, n: childReqs(r.reqs, 'CHILD-61').length })
     } finally { rt.maxEngineTurns = saved }
   }
   // ---- 7. at most 4 at once ----

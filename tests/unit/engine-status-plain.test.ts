@@ -9,6 +9,8 @@ import path from 'node:path'
 import { EngineStatus } from '@mycel/shared/api'
 import { writeApiEngine } from '../../server/src/engine/api-agent'
 import { checkEngine, classifyFailure, failedCheck, supportDetail, SUPPORT_DETAIL_MAX, T, type EngineEnv } from '../../server/src/admin/engines'
+/** the pinned Claude Code (versions.json): a fake engine prints it, so the admin check calls it supported */
+const CLAUDE_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-plain-'))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -26,7 +28,7 @@ const raw = (stdout: string, o: { stderr?: string; timedOut?: boolean; error?: s
 
 describe('a failed engine check shows a plain line', () => {
   test('stream JSON from `auth status`: the plain line names Claude Code; the JSON is only in errorDetail', async () => {
-    const claude = bin('claude-stream', `case "$1" in --version) echo "2.1.305 (Claude Code)";; auth) printf '%s' '${STREAM}';; esac`)
+    const claude = bin('claude-stream', `case "$1" in --version) echo "${CLAUDE_PIN} (Claude Code)";; auth) printf '%s' '${STREAM}';; esac`)
     for (const locale of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
       const s = await checkEngine('claude-code', env(claude), true, locale)
       expect(s.status).toBe('error')
@@ -49,9 +51,9 @@ describe('a failed engine check shows a plain line', () => {
   })
 
   test('a known reason has its plain line: signed out, no network, timeout', async () => {
-    const out = await checkEngine('claude-code', env(bin('claude-signedout', `case "$1" in --version) echo "2.1.305 (Claude Code)";; auth) echo "Invalid API key · Please run /login" >&2; exit 1;; esac`)), true, 'en')
+    const out = await checkEngine('claude-code', env(bin('claude-signedout', `case "$1" in --version) echo "${CLAUDE_PIN} (Claude Code)";; auth) echo "Invalid API key · Please run /login" >&2; exit 1;; esac`)), true, 'en')
     expect(out).toMatchObject({ status: 'not_logged_in', detail: T.claudeLogin!.en })
-    const net = await checkEngine('claude-code', env(bin('claude-offline', `case "$1" in --version) echo "2.1.305 (Claude Code)";; auth) echo "Error: getaddrinfo ENOTFOUND api.anthropic.com" >&2; exit 1;; esac`)), true, 'ko')
+    const net = await checkEngine('claude-code', env(bin('claude-offline', `case "$1" in --version) echo "${CLAUDE_PIN} (Claude Code)";; auth) echo "Error: getaddrinfo ENOTFOUND api.anthropic.com" >&2; exit 1;; esac`)), true, 'ko')
     expect(net).toMatchObject({ status: 'error', detail: T.checkNetwork!.ko.replace('{name}', 'Claude Code') })
     expect(failedCheck('Codex', raw('', { timedOut: true }), 'en')).toEqual({ status: 'error', detail: 'Checking Codex took too long. Try Check again in a moment.' })
     expect(classifyFailure(raw(STREAM))).toBe('unknown')

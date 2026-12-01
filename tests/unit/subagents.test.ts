@@ -194,7 +194,7 @@ describe('stream parser: sub-agent messages (review M2)', () => {
   test('child steps carry their parent; text, refusals and errors of children are dropped; totals from AgentOutput', () => {
     const p = new ClaudeStreamParser()
     const ev = lines.flatMap((l) => p.push(l))
-    expect(ev.find((e) => e.type === 'init')).toEqual({ type: 'init', tools: ['Task', 'mcp__team__read'], agents: ['Explore', 'general-purpose'], mcpServers: [] })
+    expect(ev.find((e) => e.type === 'init')).toEqual({ type: 'init', tools: ['Task', 'mcp__team__read'], agents: ['Explore', 'general-purpose'], mcpServers: [], plugins: [] })
     expect(new ClaudeStreamParser().push(L({ type: 'system', subtype: 'init', tools: [], mcp_servers: [{ name: 'team', status: 'connected' }, { name: 'x' }, 7] }))
       .find((e) => e.type === 'init')).toMatchObject({ mcpServers: ['team', 'x'] })
     expect(ev.filter((e) => e.type === 'text').map((e: any) => e.delta).join('')).toBe('Done.')
