@@ -14,7 +14,7 @@ import { AUTO_KINDS, CARD_ALWAYS_KINDS, type AutoRule, type CardAllowance, type 
 import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
 import { isConfidentialChat } from '../safe-ops/confidential'
-import { AUTO_DAY_LIMIT, autoCountToday, autoModeOn, noteAutoAllow } from './auto-mode'
+import { autoModeOn, noteAutoAllow } from './auto-mode'
 import { ALWAYS_WHAT, tr } from './i18n'
 
 /** The apps a person asks from and watches the answer in. */
@@ -45,8 +45,6 @@ export interface AlwaysPlace {
   reads?: () => { others: boolean; outside: boolean }
   /** auto mode approved a card of this kind (audited already): the turn shows its step and tells the AI (RAN_UNDER_AUTO) */
   ranAuto?: (kind: CardAlwaysKind) => void
-  /** auto mode reached its limit in this chat (AUTO_DAY_LIMIT): the turn says once that it paused */
-  autoPaused?: () => void
 }
 
 const isKind = (k: string): k is CardAlwaysKind => (CARD_ALWAYS_KINDS as readonly string[]).includes(k)
@@ -64,12 +62,15 @@ export function alwaysHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKi
   // a scheduled run (owner 2026-11-14, QA TC-320): nobody is there to answer a card, so only the choice its own person
   // already made counts ('on'); it is never offered, and no one else's choice is used (alwaysOn reads p.userId only)
   const scheduled = p.clientKind === 'schedule'
-  if (!scheduled && !LIVE_CLIENTS.has(p.clientKind ?? '')) return null
+  // a question from Slack (parity audit B15): the person's own Always holds there too, as in their scheduled runs; no
+  // card of ours shows in Slack, so it is never offered there
+  const away = scheduled || p.clientKind === 'slack'
+  if (!away && !LIVE_CLIENTS.has(p.clientKind ?? '')) return null
   if (!teamAllowsAlways(p.db) || isConfidentialChat(p.db, p.chatId)) return null
   // one Always for the person, for good, in every chat and in their scheduled runs: also in a shared chat with a guest
   // among the people and in a run another person's words steer (Rule A; the owner, 2026-11-23: no "Always in this
   // chat", docs/decisions/20261123-one-always-allow.md)
-  return alwaysOn(p.db, p.userId, kind) ? 'on' : scheduled ? null : 'offer'
+  return alwaysOn(p.db, p.userId, kind) ? 'on' : away ? null : 'offer'
 }
 
 /** What auto mode needs from the call to approve an `auto-if` card: the call's own floor check passed (the sources are
@@ -81,11 +82,11 @@ export interface AutoCall { floorFree: boolean }
  * The rule that applies ('auto' or 'auto-if'), or null for the card. Never reads or writes an Always. Only in a turn the
  * person watches from their own app (never a scheduled run, Slack, a draft or a confidential chat), with the team's
  * "Always allow" on, auto mode on for this person, no guest in the turn and nothing of other people read in the chat.
- * An `auto-if` kind also needs `call.floorFree` and a chat that read nothing from outside. `quiet`: a check only (no
- * pause step). After AUTO_DAY_LIMIT approvals in this chat
- * in one day, the cards come back. Fails closed on any missing input or error.
+ * An `auto-if` kind also needs
+ * `call.floorFree` and a chat that read nothing from outside. `quiet`: a check only (kept for callers; nothing to show
+ * since the daily pause went). Fails closed on any missing input or error.
  */
-export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind, call?: AutoCall, o: { quiet?: boolean } = {}): AutoRule | null {
+export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind, call?: AutoCall, _o: { quiet?: boolean } = {}): AutoRule | null {
   try {
     if (!p || p.restricted) return null
     if (!LIVE_CLIENTS.has(p.clientKind ?? '')) return null
@@ -95,11 +96,11 @@ export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind
     if (!autoModeOn(p.db, p.userId)) return null
     if (!p.guestAmong || p.guestAmong()) return null
     // other people's words in the chat (other authors, a room read): no kind goes, since their words may steer the
-    // call (a tool's own card can stand in for the room card); content from outside stops the auto-if kinds only
+    // call (a tool's own card can stand in for the room card; auto mode's intro says so); content from outside stops
+    // the auto-if kinds only. No daily count since the parity audit (B14, docs/decisions/20261201-parity-batch1.md)
     const r = p.reads?.()
     if (!r || r.others) return null
     if (rule === 'auto-if' && (call?.floorFree !== true || r.outside)) return null
-    if (autoCountToday(p.db, p.userId, p.chatId) >= AUTO_DAY_LIMIT) { if (!o.quiet) p.autoPaused?.(); return null }
     return rule
   } catch { return null }
 }

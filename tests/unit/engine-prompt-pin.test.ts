@@ -54,3 +54,15 @@ for (const engine of ['claude-code', 'codex'] as const) for (const user of ['ali
     expect(got).toBe(fs.readFileSync(file, 'utf8'))
   })
 }
+
+// Claude Code loads the large and rarely needed tools on demand (docs/decisions/20261201-parity-batch1.md): the
+// everyday ones carry anthropic/alwaysLoad and go with every request; the size each request carries is bounded
+test('the tool list: everyday tools always loaded, the large and rare ones on demand', async () => {
+  const list = JSON.parse(await echo('alice', 'claude-code', 'toolSchemas')) as { name: string; _meta?: Record<string, unknown> }[]
+  const always = list.filter((t) => t._meta?.['anthropic/alwaysLoad'] === true)
+  const onDemand = list.filter((t) => !t._meta)
+  for (const n of ['read', 'write', 'edit', 'list', 'glob', 'grep', 'ask_user', 'make_file', 'web_fetch']) expect(always.map((t) => t.name)).toContain(n)
+  for (const n of ['intro_deck', 'promo_video', 'edit_office', 'edit_pdf', 'schedule_create', 'connect_service', 'stop_sharing']) expect(onDemand.map((t) => t.name)).toContain(n)
+  // before: every tool, about 188,000 characters, with every request
+  expect(JSON.stringify(always).length).toBeLessThan(80_000)
+})

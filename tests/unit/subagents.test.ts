@@ -20,14 +20,15 @@ const base = { turnId: 't', chatDir, token: 'tok', systemPrompt: 'sys', message:
 const conf = { bin: '/x/claude', authMode: 'managed' as const, agentHome: '/nonexistent', modelProxy: { baseUrl: 'http://127.0.0.1:9' } }
 const val = (a: string[], f: string) => a[a.indexOf(f) + 1]!
 /** Claude Code's built-in tools that run commands or touch files outside our gate: never a child's, never the main AI's */
-const BUILTIN_FILE_AND_SHELL = ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'Edit', 'Write', 'WebFetch', 'NotebookEdit', 'LSP', 'Skill', 'ToolSearch']
+const BUILTIN_FILE_AND_SHELL = ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'Edit', 'Write', 'WebFetch', 'NotebookEdit', 'LSP', 'Skill']
 const turnTools = [...Object.keys(FILE_TOOLS), 'make_file', 'share_file', 'artifact', 'web_fetch', 'move_files', 'remember', 'forget', 'ask_user', 'connect_service', 'set_title', 'schedule_create', 'schedule_list', 'schedule_delete', 'generate_video', 'navigate', 'computer', 'my_aipm_list']
 
 describe('locked launch with the Agent tool', () => {
   const sub = { agents: buildAgentDefinitions({ tools: turnTools, webSearch: true }), prompt: 'CHILD RULES {CHAT_DIR}' }
   test('the Agent tool next to WebSearch; built-ins, the fork and nothing else denied; definitions and instructions as turn files', () => {
     const r = buildClaudeLaunch({ ...base, extraTools: ['make_file'], subagents: sub }, conf)
-    expect(val(r.args, '--tools')).toBe('WebSearch,Agent')
+    // (ToolSearch loads our tools on demand; it reads only the tools the engine already has)
+    expect(val(r.args, '--tools')).toBe('WebSearch,Agent,ToolSearch')
     expect(val(r.args, '--allowedTools').split(',')).toContain('Agent')
     const denied = val(r.args, '--disallowedTools').split(',')
     for (const t of [...BUILTIN_FILE_AND_SHELL, 'AskUserQuestion', 'Agent(fork)', 'EnterWorktree', 'SendMessage', 'TaskOutput', 'Monitor']) expect(denied).toContain(t)
@@ -49,7 +50,7 @@ describe('locked launch with the Agent tool', () => {
   })
   test('without sub-agents: the same lockdown, the Agent tool denied, no definitions', () => {
     const r = buildClaudeLaunch(base, conf)
-    expect(val(r.args, '--tools')).toBe('WebSearch')
+    expect(val(r.args, '--tools')).toBe('WebSearch,ToolSearch')
     expect(val(r.args, '--allowedTools').split(',')).not.toContain('Agent')
     expect(val(r.args, '--disallowedTools').split(',')).toContain('Agent')
     expect(r.args).toContain('--restricted')
@@ -61,7 +62,7 @@ describe('locked launch with the Agent tool', () => {
   })
   test('no web search (confidential chat, approved template): only the Agent tool, WebSearch denied', () => {
     const r = buildClaudeLaunch({ ...base, webSearch: false, subagents: { agents: buildAgentDefinitions({ tools: turnTools, webSearch: false }), prompt: 'x' } }, conf)
-    expect(val(r.args, '--tools')).toBe('Agent')
+    expect(val(r.args, '--tools')).toBe('Agent,ToolSearch')
     expect(val(r.args, '--disallowedTools').split(',')).toContain('WebSearch')
     expect(val(r.args, '--allowedTools').split(',')).not.toContain('WebSearch')
     const defs = JSON.parse(r.files!.find((f) => f.rel === '.turn/agents.json')!.content)
@@ -152,6 +153,13 @@ describe('init lockdown check', () => {
     expect(initProblem({ tools, agents: [] }, { webSearch: true, subagents: false })).toContain('Task')
     expect(initProblem({ tools: ['mcp__team__read', 'WebSearch'], agents: [] }, { webSearch: false, subagents: false })).toContain('WebSearch')
     expect(initProblem({ tools: ['mcp__team__read'], agents: ['Explore'] }, { webSearch: true, subagents: false })).toContain('Explore')
+  })
+  test('ToolSearch only in a turn that loads tools on demand; the children get it then too', () => {
+    expect(initProblem({ tools: [...tools, 'ToolSearch'], agents: [] }, { webSearch: true, subagents: true, toolSearch: true })).toBeNull()
+    expect(initProblem({ tools: [...tools, 'ToolSearch'], agents: [] }, { webSearch: true, subagents: true })).toContain('ToolSearch')
+    const on = buildAgentDefinitions({ tools: ['read', 'write'], webSearch: true, toolSearch: true })
+    for (const d of Object.values(on)) expect(d.tools).toContain('ToolSearch')
+    for (const d of Object.values(buildAgentDefinitions({ tools: ['read', 'write'], webSearch: true }))) expect(d.tools).not.toContain('ToolSearch')
   })
   test('only the names our tool connection lists, and no tool server besides ours (a server named "team__x")', () => {
     const team = new Set(['read', 'write', 'my_notion__search'])

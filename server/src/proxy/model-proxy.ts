@@ -41,13 +41,15 @@ export const OWN_LOGIN_UPSTREAM = 'https://api.anthropic.com'
 /** What one Claude attempt's model requests may name as tools (checkToolNames): `team` = the exact names (without
  * mcp__team__) the turn's tool connection lists, so a tool of another MCP server whose name only starts like ours
  * (a server named "team__x" gives mcp__team__x__<tool>) is refused too; absent (a token from before): any mcp__team__. */
-export interface ToolPolicy { agent: boolean; webSearch: boolean; team?: readonly string[] }
+/** `toolSearch`: Claude Code's ToolSearch, which only reads the tools the engine already has (engine/claude.ts
+ * CLAUDE_TOOL_SEARCH) */
+export interface ToolPolicy { agent: boolean; webSearch: boolean; team?: readonly string[]; toolSearch?: boolean }
 
 export function issueProxyToken(db: Database, turnId: string, userId: string, o: { ttlMs?: number; budgetUsd?: number; credentialId?: string; family?: Family; tools?: ToolPolicy } = {}) {
   const token = 'mpx_' + crypto.randomBytes(32).toString('base64url')
   db.query('INSERT INTO proxy_tokens (token_hash, turn_id, user_id, expires_at, budget_usd, credential_id, family, tools) VALUES (?,?,?,?,?,?,?,?)')
     .run(h(token), turnId, userId, new Date(Date.now() + (o.ttlMs ?? 30 * 60_000)).toISOString(), o.budgetUsd ?? null, o.credentialId ?? null, o.family ?? null,
-      o.tools ? JSON.stringify({ agent: !!o.tools.agent, webSearch: !!o.tools.webSearch, ...(o.tools.team ? { team: [...o.tools.team] } : {}) }) : null)
+      o.tools ? JSON.stringify({ agent: !!o.tools.agent, webSearch: !!o.tools.webSearch, ...(o.tools.team ? { team: [...o.tools.team] } : {}), ...(o.tools.toolSearch ? { toolSearch: true } : {}) }) : null)
   // the turn remembers the connection of its latest attempt (usage per connection: Admin > Usage)
   if (o.credentialId) db.query('UPDATE turns SET credential_id = ? WHERE id = ?').run(o.credentialId, turnId)
   return token
@@ -109,7 +111,7 @@ export function toolPolicyOf(row: Pick<TokenRow, 'tools'>): ToolPolicy {
     if (v && typeof v === 'object') {
       // a policy whose `team` is not a list of names allows no team tool (fails closed)
       const team = v.team === undefined ? undefined : Array.isArray(v.team) ? v.team.filter((x: unknown): x is string => typeof x === 'string') : []
-      return { agent: v.agent === true, webSearch: v.webSearch === true, ...(team ? { team } : {}) }
+      return { agent: v.agent === true, webSearch: v.webSearch === true, ...(team ? { team } : {}), ...(v.toolSearch === true ? { toolSearch: true } : {}) }
     }
   } catch {}
   return { agent: false, webSearch: true }
@@ -117,7 +119,8 @@ export function toolPolicyOf(row: Pick<TokenRow, 'tools'>): ToolPolicy {
 
 /**
  * The tool names a Claude turn's model request may carry (plan review M1): our mcp__team__ tools, the Agent tool when
- * the turn has sub-agents, WebSearch and its server tool (web_search_*) when the turn has search. A sub-agent's own tool
+ * the turn has sub-agents, WebSearch and its server tool (web_search_*) when the turn has search, ToolSearch when the
+ * turn loads tools on demand. A sub-agent's own tool
  * list is decided inside Claude Code and shows nowhere else (not in the init event; deny rules only refuse calls), and
  * its requests come here with the turn's token: this one check covers forks, agent definitions from disk or managed
  * settings, the Glob / Grep exception and a changed Claude Code. null = fine, else why not.
@@ -132,7 +135,9 @@ export function checkToolNames(body: unknown, policy: ToolPolicy): string | null
     const type = t && typeof t === 'object' ? t.type : undefined
     const name = t && typeof t === 'object' ? t.name : undefined
     if (typeof type === 'string' && /^web_search_\d+$/.test(type)) { if (!policy.webSearch) bad.push(`${type}`); continue }
-    if (typeof name === 'string' && (ours(name) || (name === 'Agent' && policy.agent) || (name === 'WebSearch' && policy.webSearch))) continue
+    // a name is allowed only for a tool of ours (a client tool: no type, or custom), never for a server tool of that name
+    const client = type === undefined || type === null || type === 'custom'
+    if (typeof name === 'string' && client && (ours(name) || (name === 'Agent' && policy.agent) || (name === 'WebSearch' && policy.webSearch) || (name === 'ToolSearch' && policy.toolSearch === true))) continue
     bad.push(typeof name === 'string' ? name : String(type))
   }
   return bad.length ? `tools outside the lockdown: ${bad.slice(0, 10).map((b) => b.slice(0, 60)).join(', ')}` : null

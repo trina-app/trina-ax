@@ -45,7 +45,7 @@ export const API_GROUNDING_RULES = [
   '- Give a link to a team file only by copying it exactly from a make_file or share_file result (or from this conversation). Never build a link yourself and never invent hosts, preview, Drive or download links. To link a file you saved with write or another tool, call share_file first.',
   // ("state facts, numbers and quotes only when…" is chat/prompt.ts NO_INVENT_RULE now, for every engine)
   '- If a tool returns an error, read it, fix the call and try again, or tell the user what went wrong. Do not say a step worked when its tool failed.',
-  '- When the user declines a card (a tool result says they said no), do not try to do the same thing another way; say it was not done.',
+  '- When the user declines a card (a tool result says they said no), do not get the same result another way; say it was not done and ask what they want instead.',
 ].join('\n')
 
 /** Added to the instructions when the model takes images (engine/api-vision.ts): a Chat Completions tool message holds

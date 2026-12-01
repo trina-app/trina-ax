@@ -3,10 +3,9 @@
 // with "continue" as before; each sub-agent gets the answer's cap (QA TC-4911: it had its own 50). Fake engine through
 // the real launcher and gate.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { ANSWER_STEP_LIMIT_MAX, API, ApiError, DEFAULT_ANSWER_STEP_LIMIT, UNATTENDED_ANSWER_STEP_LIMIT } from '@mycel/shared/api'
+import { ANSWER_STEP_LIMIT_MAX, API, ApiError, DEFAULT_ANSWER_STEP_LIMIT } from '@mycel/shared/api'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
-import { answerStepCap } from '../../server/src/chat/turn'
 import { MAX_SUBAGENT_TURNS } from '../../server/src/chat/subagents'
 import { DEFAULT_MAX_ENGINE_TURNS } from '../../server/src/chat/runtime'
 
@@ -86,15 +85,10 @@ describe('tool rounds per answer', () => {
     } finally { clear() }
   })
 
-  test('a run nobody watches (a scheduled run, one asked from Slack) takes at most 150 rounds; a watched chat the team limit', async () => {
-    expect(UNATTENDED_ANSWER_STEP_LIMIT).toBe(150)
-    expect(answerStepCap(500, { guest: false, unattended: false })).toBe(500)
-    expect(answerStepCap(500, { guest: false, unattended: true })).toBe(150)
-    expect(answerStepCap(40, { guest: false, unattended: true })).toBe(40)
-    expect(answerStepCap(2000, { guest: true, unattended: false })).toBe(150)
+  test('a run nobody watches (a scheduled run) takes the team limit too, as a watched chat does (parity audit D2: no 150 cap)', async () => {
     try {
       await setLimit(2000)
-      // the same team limit: a chat someone watches gets it, the scheduled run of that person gets 150
+      // the same team limit: a chat someone watches gets it, and so does the scheduled run of that person
       expect(await maxTurnsOfNextAnswer()).toBe('2000')
       const s = h.rt().schedules.create('carol', { title: 'Rounds check', prompt: fake({ echo: 'args' }), repeat: 'daily', time: '09:00' }, undefined,
         { allowedUrls: [], writeConnections: [], save: null, sources: [], personalSends: [] })
@@ -102,7 +96,7 @@ describe('tool rounds per answer', () => {
       await waitFor(() => { const t = h.ctx.db.query('SELECT status FROM turns WHERE chat_id = ?').get(chatId) as { status: string } | null; return !!t && ['done', 'error', 'stopped', 'interrupted'].includes(t.status) }, { timeoutMs: 60_000 })
       const m = h.ctx.db.query("SELECT content FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY rowid DESC LIMIT 1").get(chatId) as { content: string }
       const argv = JSON.parse(m.content) as string[]
-      expect(argv[argv.indexOf('--max-turns') + 1]).toBe('150')
+      expect(argv[argv.indexOf('--max-turns') + 1]).toBe('2000')
     } finally { clear() }
   })
 
