@@ -3,9 +3,9 @@
 // 20261201-undo-not-cards.md, like Claude Code: ask only before what cannot be taken back) a move to the trash runs at
 // once, with no card: the step under the answer has Undo (every item back from the trash, Step.trashed) and the AI says
 // until when it can be restored on Files › Trash. The server's card stays only (a) for a delete that cannot be brought
-// back (a guest's own folder: nobody can restore it) and (b) in a chat that holds other people's words (a room read, a
-// side chat, a quoted message, a file someone shared: chat/read-rooms.ts; another person wrote in the chat), where
-// their words may have asked for it; the room line leads that card. The person's own "Always allow" for deletes is
+// back (a guest's own folder: nobody can restore it) and (b) in a chat another person wrote in, or a shared chat that
+// read rooms (chat/read-rooms.ts), where their words may have asked for it; a room read in the person's own chat is
+// their own reading (docs/decisions/20261201-no-taint-cards.md). The person's own "Always allow" for deletes is
 // final on it (Rule A). Refused up front, before anything moves, in a scheduled run (unless that Always), an approved
 // template run, a Slack thread, a confidential chat, a draft or judge chat, and for a sub-agent; a guest's turn in a
 // shared chat keeps to the AI's own files. The card shows exactly what goes: every path in full, the files in each

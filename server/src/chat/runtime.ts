@@ -1132,8 +1132,12 @@ export class ChatRuntime {
       // no depth named (the server's own turns: drafts, merges, Slack): the chat's, else the team default
       } else effort = o.effort !== undefined ? o.effort ?? null : effortOf(chat.effort) ?? teamDefault(this.ctx).effort ?? null
       if (this.endingUnconfirmed(chat.id)) throw new HttpError('conflict', tr('earlierAnswerEnding', o.locale), { params: { reason: 'earlier_answer_ending' } })
-      if (this.activeTurn(chat.id) || this.db.query("SELECT 1 FROM turns WHERE chat_id=? AND status IN ('queued','running')").get(chat.id))
+      if (this.activeTurn(chat.id) || this.db.query("SELECT 1 FROM turns WHERE chat_id=? AND status IN ('queued','running')").get(chat.id)) {
+        // the asker typed instead of pressing a card that waits inside its call: like Claude Code, that is a "no", so the
+        // answer ends soon and this message goes next (the app holds and resends it). Only the person the turn answers
+        if (o.user) for (const e of this.running.values()) if (e.spec.chatId === chat.id && e.spec.userId === o.userId) e.movedOn()
         throw new HttpError('conflict')
+      }
       queueSeq = this.queueStore.admit(o.userId)
       // the next quiet moment gives the first in line a fresh grace period (shared-waiting.ts)
       this.sharedWaiting.turnStarted(chat.id)

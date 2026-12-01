@@ -6564,6 +6564,11 @@ export class TurnExec {
     return 'ok'
   }
 
+  /** The person sent a new message while cards of this answer waited: each card closes unanswered (its call learns the
+   * person did not press it; a card that can wait after the answer is kept), and the answer goes to its end. */
+  movedOn(): void {
+    for (const [id, r] of this.requests) { if (r.later) this.keepLater(id); else this.closeRequest(id, null, 'turn_ended') }
+  }
   openRequests(): { request: TurnRequest; window: string | null }[] { return [...this.requests.values()].map((r) => ({ request: r.request, window: r.window })) }
   /** The open cards one window of the person shows: all but a card for another desktop window alone. What GET
    * /api/chats/:id/requests and GET /api/rooms/:id/ai/requests answer: the events that opened them are not replayed

@@ -20,8 +20,8 @@
   card stays only where undo cannot help or where it protects someone else.
   - **Delete to the trash** (`delete_files`): no card. The step has Undo, which restores every item from the trash
     (`Step.trashed`, web `TrashUndo`), and the answer says until when Files › Trash keeps them. A card stays for a
-    delete nobody can bring back (a guest's own folder) and in a chat that holds other people's words (a room read,
-    another author). Their words may have asked for the delete; that part belongs to the room-read work (audit B1).
+    delete nobody can bring back (a guest's own folder) and in a chat another person wrote in (or a shared chat that read
+    rooms). A room read in the person's own chat is their own reading and asks nothing (decision 20261201-no-taint-cards).
   - **Stop sharing** (`stop_sharing`, the stop and remove part of `share_folder`): no card. The share card already has
     Undo.
   - **Skills:** the person's own skills (`users/<id>/skills`) and a project's skills save, change, move and go to the
