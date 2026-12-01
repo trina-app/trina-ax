@@ -24,10 +24,13 @@
     origin through the same relay as any browser call, so the extension and the desktop app need no change), and an app
     on the person's computer that drives their browser (Aside, ego lite: the newest page that app returned in this
     answer; key-like text in such an app's results is now hidden like the other browsers' results).
-  - **Where a handle may go:** a connection at the key's own site (the same registrable domain as the page that showed
-    it) or a listed service at its official address. Anywhere else the card is shown, its first line says why, and the
-    person pastes the key: an instruction planted in a page can make the AI capture a key, but never send it to a server
-    of the planter's choosing.
+  - **Where a handle may go with no card (security review):** only a connection on the key's own site (the same
+    registrable domain as the tab's origin, as the browser reports it; never words on the page), and only for a service
+    the person named in their own words (the site's name, or the service name that is the site's own) or a listed
+    service whose own site made the key. Anything else gets the card with its reason on top and the person pastes the
+    key: another site, a service the person never asked for (a planted page that sent the AI to its own site), a team
+    connection (the admin's own click), a scheduled run (refused). Only a value the AI saw as `[hidden key]` can be
+    captured; with several on the page the AI names the one (`near`, `ref`), never a guess by shape.
   - **Never seen, never kept elsewhere:** the value is a private field (no JSON, inspection or string form), never in a
     tool result, a step, tool_events, the audit, a log, an event or the engine's session; it joins the answer's redactor,
     so a service or page that repeats it shows `[hidden key]`. The connection's normal secret store is the only place it
