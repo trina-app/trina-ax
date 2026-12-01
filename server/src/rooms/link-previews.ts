@@ -117,7 +117,7 @@ export function prepareLinkPreviews(db: Database, rows: readonly MessageRow[]): 
   if (live.length) {
     // (a project room's file kept in the team folder is counted, never named: its name is the file's now, for whom
     // may open it)
-    for (const f of db.query(`SELECT message_id, name, kind, EXISTS (SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = room_files.id) ref FROM room_files WHERE message_id IN (${live.map(() => '?').join(',')}) ORDER BY created_at, id`).all(...live.map((m) => m.id)) as { message_id: string; name: string; kind: string; ref: number }[]) {
+    for (const f of db.query(`SELECT message_id, name, kind, EXISTS (SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = room_files.id) ref FROM room_files WHERE message_id IN (${live.map(() => '?').join(',')}) ORDER BY position, created_at, id`).all(...live.map((m) => m.id)) as { message_id: string; name: string; kind: string; ref: number }[]) {
       const x = files.get(f.message_id) ?? { count: 0 }
       x.count++
       if (!x.first && !f.ref) x.first = { name: f.name, kind: f.kind }
@@ -233,7 +233,7 @@ export function snapshotOf(db: Database, link: Pick<MessageLinkRef, 'roomId' | '
   const room = m ? db.query('SELECT * FROM rooms WHERE id = ?').get(m.room_id) as RoomRow | null : null
   const member = m ? db.query(`SELECT m.*, EXISTS (SELECT 1 FROM room_hidden_answers h WHERE h.room_id = m.room_id AND h.user_id = m.user_id) has_hidden FROM room_members m WHERE m.room_id = ? AND m.user_id = ?`).get(m.room_id, senderId) as MemberRow | null : null
   if (!m || !seesLinked(db, link, m, room ?? undefined, member ?? undefined) || !snapshotAllowed(m)) return null
-  const files = db.query('SELECT name, kind, EXISTS (SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = room_files.id) ref FROM room_files WHERE message_id = ? ORDER BY created_at, id').all(m.id) as { name: string; kind: string; ref: number }[]
+  const files = db.query('SELECT name, kind, EXISTS (SELECT 1 FROM room_file_refs rr WHERE rr.room_file_id = room_files.id) ref FROM room_files WHERE message_id = ? ORDER BY position, created_at, id').all(m.id) as { name: string; kind: string; ref: number }[]
   const named = files.find((f) => !f.ref)
   return {
     roomId: m.room_id, messageId: m.id, rootId: m.thread_root_id, kind: room!.kind,

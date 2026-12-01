@@ -1,9 +1,9 @@
 // "Save to team folder" on a room file (components/rooms/RoomMessages.tsx FileChip, components/FileMenu.tsx,
 // components/rooms/SaveToTeamSheet.tsx; docs/decisions/20261117-room-file-save-btn.md). On a computer the chip shows a
-// small save icon on hover beside the download; it opens "Where should this go?" with the suggested folder picked, the
+// small save icon on hover beside the download (the card's actions, docs/decisions/20261201-room-attachments-layout.md); it opens "Where should this go?" with the suggested folder picked, the
 // folder's audience outside the conversation, Cancel and Save; Save copies the message's files there and the chip
-// becomes a quiet "In team folder" link that opens the file. On a phone the icon is not shown: the long-press menu has
-// the action. A picture has it in its menu. A guest never sees it. The room and the save routes are answered through
+// card's action becomes a folder icon "In team folder · <place>" that opens the file. On a phone the card shows no
+// buttons: the long-press menu has the actions. A picture has it in its menu. A guest never sees it. The room and the save routes are answered through
 // page.route as the team server sends them (the server's checks: tests/unit/b-rooms-save-to-team.test.ts).
 // SHOTS_DIR=<folder>: the screens (team room, DM, thread × 1440 and 390 × light and dark; owner, member, guest).
 import fs from 'node:fs'
@@ -87,11 +87,12 @@ test('computer: the icon on hover, the sheet with the suggestion and its audienc
   const chip = page.getByTestId('room-file').filter({ hasText: QUOTE.name })
   await expect(chip).toBeVisible()
   const save = chip.getByTestId('room-file-save')
-  // quiet until the chip is hovered, and the chip keeps its width (no row re-wraps)
-  await expect(save).toHaveCSS('opacity', '0')
+  // quiet until the card is hovered (the actions' group fades in), and the card keeps its width
+  const actions = chip.getByTestId('room-file-actions')
+  await expect(actions).toHaveCSS('opacity', '0')
   const w0 = (await chip.boundingBox())!.width
   await chip.hover()
-  await expect(save).toHaveCSS('opacity', '1')
+  await expect(actions).toHaveCSS('opacity', '1')
   expect((await chip.boundingBox())!.width).toBe(w0)
   await expect(save).toHaveAccessibleName(`Save ${QUOTE.name} to team folder`)
   await save.click()
@@ -104,10 +105,12 @@ test('computer: the icon on hover, the sheet with the suggestion and its audienc
   await expect(sheet.getByTestId('room-save-files').locator('li')).toHaveCount(2)
   await page.getByTestId('room-save-confirm').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  expect(s.bodies).toEqual([{ fileIds: [QUOTE.id, PRICES.id], folder: FOLDER }])
+  expect(s.bodies).toEqual([{ fileIds: [QUOTE.id, PRICES.id], folder: FOLDER, askWiden: true }])
+  // the card shows no folder text (docs/decisions/20261201-room-attachments-layout.md): the place is the action's name
   await page.mouse.move(0, 0)
+  await expect(chip).not.toContainText('Quotes')
+  await chip.hover()
   const link = chip.getByTestId('room-file-in-team')
-  await expect(link).toHaveText('Quotes')
   await expect(link).toHaveAccessibleName(/^In team folder · .*Acme › Quotes$/)
   await expect(chip.getByTestId('room-file-save')).toHaveCount(0)
   await link.click()
@@ -129,20 +132,26 @@ test('computer: a picture has it in its right-click menu; a personal-looking fil
 
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-  test('no icon on the chip; the long-press menu saves; 44px targets', async ({ page }) => {
+  test('no buttons on the card (kept for a screen reader); the long-press menu saves and opens; 44px targets', async ({ page }) => {
     await reset(page, { teamLocale: 'en', usersFollowTeam: true })
     const s = await openRoom(page, { saved: [PRICES.id] })
     await signIn(page)
     await page.goto(`/rooms/${ROOM_ID}`)
     const chip = page.getByTestId('room-file').filter({ hasText: QUOTE.name })
     await expect(chip).toBeVisible()
-    await expect(chip.getByTestId('room-file-save')).toBeHidden()
-    // the saved one: its link takes taps from 44px
-    const inTeam = page.getByTestId('room-file').filter({ hasText: PRICES.name }).getByTestId('room-file-in-team')
-    await expect(inTeam).toBeVisible()
-    const after = await inTeam.evaluate((e) => { const st = getComputedStyle(e, '::after'); return { w: parseFloat(st.width), h: parseFloat(st.height) } })
-    expect(after.w).toBeGreaterThanOrEqual(44)
-    expect(after.h).toBeGreaterThanOrEqual(44)
+    // the actions are there for a screen reader only (1px, clipped): nothing to see or tap on the card
+    for (const c of [chip, page.getByTestId('room-file').filter({ hasText: PRICES.name })]) {
+      const box = (await c.getByTestId('room-file-actions').boundingBox())!
+      expect(box.width).toBeLessThanOrEqual(1)
+      expect(box.height).toBeLessThanOrEqual(1)
+    }
+    await expect(page.getByTestId('room-file').filter({ hasText: PRICES.name }).getByTestId('room-file-in-team')).toHaveAccessibleName(/^In team folder · /)
+    // the saved one: its long-press menu opens it in the team folder
+    await page.getByTestId('room-file').filter({ hasText: PRICES.name }).getByTestId('room-file-open').dispatchEvent('contextmenu')
+    await expect(page.getByTestId('file-menu-open-team')).toBeVisible()
+    await expect(page.getByTestId('file-menu-download')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('file-menu-open-team')).toHaveCount(0)
     // a long press on the chip
     await chip.getByTestId('room-file-open').dispatchEvent('contextmenu')
     const item = page.getByTestId('file-menu-save-team')
@@ -154,7 +163,7 @@ test.describe('phone', () => {
     await page.getByTestId('room-save-confirm').click()
     await expect(page.getByTestId('room-save-sheet')).toHaveCount(0)
     // the price list was there already: only the quote is copied
-    expect(s.bodies).toEqual([{ fileIds: [QUOTE.id], folder: FOLDER }])
+    expect(s.bodies).toEqual([{ fileIds: [QUOTE.id], folder: FOLDER, askWiden: true }])
   })
 })
 
@@ -189,7 +198,7 @@ test('QA 11-17: a bank book among other files leaves their suggestion alone and 
   }
   await page.getByTestId('room-save-confirm').click()
   await expect(page.getByTestId('room-save-sheet')).toHaveCount(0)
-  expect(s.bodies.at(-1)).toEqual({ fileIds: [MINUTES.id, MINUTES2.id], folder: MEETINGS })
+  expect(s.bodies.at(-1)).toEqual({ fileIds: [MINUTES.id, MINUTES2.id], folder: MEETINGS, askWiden: true })
   await expect(page.getByText('One file was the same as another, so it was saved once.')).toBeVisible()
   if (shots) await page.screenshot({ path: path.join(shots, 'qa1117-toast-1440-light.png') })
 })
