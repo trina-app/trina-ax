@@ -8,7 +8,7 @@
 Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
 so your mouse, your keyboard and the tab you are reading stay yours.
 
-[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live after Google's review) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
 
 </div>
 
@@ -75,7 +75,7 @@ not that it can't. Products change: check the linked pages.
 | **Best for** | Teams who want any AI app to work in their own Chrome profiles, with shared approvals | People who want an all-in-one AI browser with its own agent | Developers driving a separate browser from a coding agent, for free | Claude subscribers who want Claude in their own Chrome |
 | ***Where it runs*** | | | | |
 | Your own Chrome, already signed in | ✓ Chrome, Edge, Brave | – its own browser app [A1] | – its own browser app; imports your Chrome setup [E1] | ✓ [C2] |
-| Install | Chrome Web Store (in review) | Download, Mac and Windows [A1] | Download, Mac and Windows [E2] | Chrome Web Store [C3] |
+| Install | Chrome Web Store | Download, Mac and Windows [A1] | Download, Mac and Windows [E2] | Chrome Web Store [C3] |
 | The AI can run on a server | ✓ [T1] | Partly: a Linux host can drive Aside on your Mac [A7] | ? | ? |
 | ***Working beside you*** | | | | |
 | Several profiles, picked per step in one task | ✓ [T1] | Partly: one profile per session [A5] | Partly: a profile is set when a space starts [E1] | ? [C2] |
@@ -107,7 +107,7 @@ with ours.
 - **ego lite:** free, no team server, and it runs many tasks at once in isolated spaces from any coding agent.
 - **Claude in Chrome:** made by Anthropic, already in the Chrome Web Store, nothing else to set up if you have a Claude
   plan, and built into Claude Code (`claude --chrome`). It adds scheduled tasks and recorded workflows.
-- **Trina AX in Chrome needs a Trina AX team**, its store listing is still in review, Chrome shows its "debugging" bar
+- **Trina AX in Chrome needs a Trina AX team**, Chrome shows its "debugging" bar
   while it works, and linking profiles from the app is Mac-only for now.
 
 <sub>Sources, read 2026-11-30.
@@ -166,8 +166,8 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 ## Install
 
 1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
-   (the link works once Google's review is done). It also installs in Edge and Brave.
-2. **Until then, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
+   (version 0.9.3, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
+2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
 You need a Trina AX team, hosted or on your own server. The extension itself is free.
