@@ -231,6 +231,41 @@ func TestClaudeAuthorizeURLOnlyAnthropicManualRedirect(t *testing.T) {
 	}
 }
 
+// the short link Claude Code 2.1.330+ prints unless CLAUDE_CODE_FULL_SIGN_IN_LINK=1: <origin>/oauth/authorize?<packed
+// client and scopes><43-character code_challenge>, only for the manual redirect, on the same hosts
+func TestClaudeAuthorizeURLShortLink(t *testing.T) {
+	packed := "B" + strings.Repeat("aZ_-", 10) + "abc" // 1 + 40 + 3 = 44: the packed id and a 43-character challenge
+	short := "https://claude.ai/oauth/authorize?" + packed
+	for _, good := range []string{short, short + "&login_hint=x", strings.Replace(short, "claude.ai", "platform.claude.com", 1)} {
+		if got := claudeAuthorizeURL([]string{good}, nil); got != good {
+			t.Errorf("refused %q (got %q)", good, got)
+		}
+	}
+	for _, bad := range []string{
+		strings.Replace(short, "claude.ai", "evil.example", 1),
+		strings.Replace(short, "claude.ai", "claude.ai.evil.example", 1),
+		strings.Replace(short, "https://", "http://", 1),
+		strings.Replace(short, "claude.ai/", "claude.ai:8443/", 1),
+		strings.Replace(short, "/oauth/authorize", "/x/oauth/authorize", 1),
+		"https://claude.ai/oauth/authorize?short",
+		short + "&redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback",
+		short + "&client_id=c1",
+		short + "&state=st",
+		"https://claude.ai/oauth/authorize?" + packed + "%2F",
+	} {
+		if got := claudeAuthorizeURL([]string{bad}, []string{bad}); got != "" {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestClaudeLoginEnvAsksForTheFullLink(t *testing.T) {
+	env := strings.Join(claudeLoginEnv("http://127.0.0.1:1"), "\n")
+	if !strings.Contains(env, "\nCLAUDE_CODE_FULL_SIGN_IN_LINK=1") {
+		t.Fatalf("no CLAUDE_CODE_FULL_SIGN_IN_LINK in %q", env)
+	}
+}
+
 func TestClaudeScreenFailure(t *testing.T) {
 	cases := []struct {
 		text     string

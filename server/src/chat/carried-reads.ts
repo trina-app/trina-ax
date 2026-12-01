@@ -32,7 +32,8 @@ export const CARRIED_READS_PER_CHAT = 20_000
 
 /** the system lines with which Claude Code marks a compaction in its session file and its stream: compact_boundary (the
  * text before it is summarized away) and microcompact_boundary (old tool results, such as file text, cleared). Both
- * names checked in the shipped 2.1.327 binary, 2026-11-18 */
+ * names checked in the shipped 2.1.327 binary, 2026-11-18, and again in 2.1.333, 2026-12-01, whose compaction no longer
+ * re-attaches saved tool results: the rule here already counts any compaction as text the session lost) */
 export const COMPACTION_SUBTYPES: ReadonlySet<string> = new Set(['compact_boundary', 'microcompact_boundary'])
 
 /** How many compaction lines a session file has: each line parsed, a system line with one of those subtypes (the

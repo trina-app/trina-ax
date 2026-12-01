@@ -287,6 +287,8 @@ describe('engine environment and the admin model list', () => {
   test('every alias and the small fast model name a gateway model (missing ones are the default); no choice = the default', () => {
     const r = buildClaudeLaunch(base, { ...managed, gatewayModels: { default: PRO, haiku: FLASH } })
     expect(r.env).toMatchObject({ ANTHROPIC_DEFAULT_OPUS_MODEL: PRO, ANTHROPIC_DEFAULT_SONNET_MODEL: PRO, ANTHROPIC_DEFAULT_HAIKU_MODEL: FLASH, ANTHROPIC_SMALL_FAST_MODEL: FLASH })
+    // Claude Code 2.1.323+ would assume 1M for these unknown ids; the server budgets 200K (contextTokensFor)
+    expect(r.env.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBe('1')
     expect(arg(r.args, '--model')).toBe(PRO)
     const all = buildClaudeLaunch({ ...base, model: 'opus' }, { ...managed, gatewayModels: { default: PRO, opus: 'moonshotai/kimi-k3', sonnet: 'z-ai/glm-5.3', haiku: FLASH } })
     expect(all.env).toMatchObject({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'moonshotai/kimi-k3', ANTHROPIC_DEFAULT_SONNET_MODEL: 'z-ai/glm-5.3', ANTHROPIC_DEFAULT_HAIKU_MODEL: FLASH })
@@ -294,7 +296,7 @@ describe('engine environment and the admin model list', () => {
   })
   test('without the gateway: none of them, and no --model when nobody chose one', () => {
     const r = buildClaudeLaunch(base, managed)
-    for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL']) expect(r.env[k]).toBeUndefined()
+    for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_DISABLE_1M_CONTEXT']) expect(r.env[k]).toBeUndefined()
     expect(r.args).not.toContain('--model')
   })
   test('Admin > AI engines lists the gateway models (default first, once each) instead of opus / sonnet / haiku', async () => {

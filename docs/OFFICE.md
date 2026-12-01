@@ -57,7 +57,7 @@
 
 맥 미니에서 **AI가 쓸 Claude 로그인이 있는 그 사용자**로 로그인한 뒤, 터미널을 열고 한 줄씩 붙여 넣습니다.
 
-Claude Code가 없으면 `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305` 후 터미널을 다시 엽니다(이 소스의 검증 버전; 받은 ZIP의 `app/versions.json`이 다르면 그 버전 사용). 기본 local-login은 전용 Mac 사용자로 `claude`를 실행해 허용된 계정으로 로그인합니다. 구독이 팀 사용을 자동 허가하지 않으므로 계정·요금제의 약관을 확인하세요.
+Claude Code가 없으면 `curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333` 후 터미널을 다시 엽니다(이 소스의 검증 버전; 받은 ZIP의 `app/versions.json`이 다르면 그 버전 사용). 기본 local-login은 전용 Mac 사용자로 `claude`를 실행해 허용된 계정으로 로그인합니다. 구독이 팀 사용을 자동 허가하지 않으므로 계정·요금제의 약관을 확인하세요.
 
 **권장: 구독 토큰.** 대표님이 아무 맥에서나 `claude setup-token`을 실행하고(브라우저에서 구독 계정으로 승인) 나온
 `sk-ant-oat01-…` 한 줄을 파일 `claude-token.txt`에 넣어 AirDrop·USB로 맥 미니의 `다운로드`에 둡니다. 아래 설치 명령에

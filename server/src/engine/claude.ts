@@ -51,10 +51,20 @@ export const CLAUDE_BUILTIN_DENIED = ['Artifact', 'AskUserQuestion', 'Bash', 'Cr
   'PowerShell', 'PushNotification', 'Read', 'ReadMcpResourceTool', 'RemoteTrigger', 'ReportFindings', 'ScheduleWakeup', 'SendFeedback',
   'SendMessage', 'SendUserFile', 'ShareOnboardingGuide', 'Skill', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate',
   'TodoWrite', 'ToolSearch', 'WaitForMcpServers', 'WebFetch', 'Workflow', 'Write', 'Agent(fork)']
-// Claude Code 2.1.304 ships built-in plugins that load even with --setting-sources "" (seen in the lockdown run):
-// cc-plugin-agents-md would feed AGENTS.md files into the context. They are switched off explicitly.
-export const CLAUDE_BUILTIN_PLUGINS_OFF = ['cc-plugin-agents-md@builtin', 'cc-plugin-plugin-authoring@builtin']
-export const CLAUDE_LOCK_SETTINGS = { autoMemoryEnabled: false, disableAllHooks: true, includeGitInstructions: false, enabledPlugins: Object.fromEntries(CLAUDE_BUILTIN_PLUGINS_OFF.map((p) => [p, false])) }
+// Claude Code ships built-in plugins that load even with --setting-sources "" (seen in the lockdown runs: 2.1.304
+// cc-plugin-agents-md would feed AGENTS.md files into the context; 2.1.333 added cc-plugin-privacy and cc-plugin-verbs).
+// Settings have no "all built-in plugins off" (a wildcard in enabledPlugins makes the settings invalid), so EVERY
+// built-in plugin is named off: the registry of the pinned binary (2.1.333's own list, below) plus whatever the binary
+// in use lists itself (claudeBuiltinPlugins, asked once per binary). One that still loads stops the turn
+// (chat/subagents.ts initProblem). An id the binary does not know is ignored by it.
+export const CLAUDE_BUILTIN_PLUGINS_OFF = ['cc-plugin-sec-default', 'cc-plugin-agents-md', 'cc-plugin-telemetry', 'cc-plugin-privacy',
+  'cc-plugin-hipaa-default', 'cc-plugin-plugin-authoring', 'cc-plugin-mods-guide', 'cc-plugin-tips', 'cc-plugin-mermaid', 'cc-plugin-responsive-mode',
+  'cc-plugin-diff', 'cc-plugin-promos', 'cc-plugin-title-mark', 'cc-plugin-terminal-progress', 'cc-plugin-example-prompts', 'cc-plugin-verbs',
+  'cc-plugin-you-should-know', 'cc-plugin-easel', 'claude-platform', 'cc-plugin-keep-awake'].map((p) => `${p}@builtin`)
+const LOCK_SETTINGS_BASE = { autoMemoryEnabled: false, disableAllHooks: true, includeGitInstructions: false }
+const pluginsOff = (ids: readonly string[]) => Object.fromEntries([...new Set(ids)].sort().map((p) => [p, false]))
+/** the locked settings with the known built-in plugins off (claudeLockSettings adds the binary's own list) */
+export const CLAUDE_LOCK_SETTINGS = { ...LOCK_SETTINGS_BASE, enabledPlugins: pluginsOff(CLAUDE_BUILTIN_PLUGINS_OFF) }
 /**
  * Claude Code's own tool search (docs/decisions/20261201-parity-batch1.md): the large and rarely needed tools of our MCP
  * server (ON_DEMAND_TOOLS, mcp/protocol.ts listedTools) are listed by name only and loaded with ToolSearch when a
@@ -175,6 +185,45 @@ export function claudeKnowsThinkingDisplay(bin: string, ask: (bin: string) => Pr
   return knowsFlag('--thinking-display', bin, ask, (text) => /Allowed choices are[^\n]*\bsummarized\b/.test(text))
 }
 
+/** `<id>@builtin` ids in what `claude plugin list --json --available` printed (installed and available, on or off) */
+export function builtinPluginIds(text: string): string[] {
+  const ids = new Set<string>()
+  for (const m of text.matchAll(/"([A-Za-z0-9][A-Za-z0-9._-]{0,80}@builtin)"/g)) if (ids.size < 200) ids.add(m[1]!)
+  return [...ids]
+}
+const pluginsListed = new Map<string, string[]>()
+const pluginsAsked = new Set<string>()
+/** the binary's own built-in plugin list, in an empty home and config folder (no login, no network: nonessential
+ * traffic off), within 5 s; the user's or server's plugins never come into it */
+const askPlugins = (bin: string) => new Promise<string>((ok, no) => {
+  let home: string
+  try { home = fs.mkdtempSync(path.join(os.tmpdir(), 'mycel-plugins-')) } catch (e) { no(e); return }
+  const done = (f: () => void) => { try { fs.rmSync(home, { recursive: true, force: true }) } catch {} f() }
+  const child = execFile(bin, ['plugin', 'list', '--json', '--available'], { timeout: 5000, cwd: home, env: { PATH: '/usr/bin:/bin', HOME: home,
+    CLAUDE_CONFIG_DIR: path.join(home, 'config'), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1' } },
+    (e, out) => done(() => (e ? no(e) : ok(out))))
+  child.stdin?.end()
+})
+/**
+ * Every built-in plugin to switch off for `bin`: the known list, plus the ones the binary lists itself (asked in the
+ * background the first time; a changed file is asked again). Until the answer comes the known list stands alone, and a
+ * plugin it misses stops the turn at the init check (initProblem), so nothing runs with it.
+ */
+export function claudeBuiltinPlugins(bin: string, ask: (bin: string) => Promise<string> = askPlugins): string[] {
+  let key = bin
+  try { const st = fs.statSync(bin); key = `${fs.realpathSync(bin)}\0${st.size}\0${st.mtimeMs}` } catch {}
+  const listed = pluginsListed.get(key)
+  if (!listed && !pluginsAsked.has(key)) {
+    pluginsAsked.add(key)
+    void ask(bin).then((text) => { pluginsListed.set(key, builtinPluginIds(text)) }, () => { pluginsAsked.delete(key) })
+  }
+  return [...new Set([...CLAUDE_BUILTIN_PLUGINS_OFF, ...(listed ?? [])])]
+}
+/** the `--settings` of a launch of `bin`: hooks, auto memory and git instructions off, every built-in plugin off */
+export function claudeLockSettings(bin: string, ask?: (bin: string) => Promise<string>) {
+  return { ...LOCK_SETTINGS_BASE, enabledPlugins: pluginsOff(claudeBuiltinPlugins(bin, ask)) }
+}
+
 export function buildClaudeLaunch(i: {
   turnId: string; chatDir: string; token: string; systemPrompt: string; message: string
   sessionId: string; resume: boolean; stash: Buffer | null; model?: string; maxTurns: number; timeoutMs: number; proxyToken?: string
@@ -208,7 +257,7 @@ export function buildClaudeLaunch(i: {
     '--disallowedTools', [...CLAUDE_BUILTIN_DENIED.filter((t) => !search || t !== CLAUDE_TOOL_SEARCH), ...(web ? [] : ['WebSearch']), ...(sub ? [] : [CLAUDE_AGENT_TOOL])].join(','),
     '--strict-mcp-config', '--mcp-config', '{MCP_CONFIG}',
     '--setting-sources', '',
-    '--settings', JSON.stringify(CLAUDE_LOCK_SETTINGS),
+    '--settings', JSON.stringify(claudeLockSettings(conf.bin)),
     // restricted mode (2.1.248+): no command-running tools or WebFetch, no user / project / local settings files, and
     // the Agent tool's isolation "remote" (a cloud session, which a Mac's own login could open through the office
     // tunnel) runs as a local child instead (plan review M4; read from the 2.1.305 code)
@@ -259,6 +308,10 @@ export function buildClaudeLaunch(i: {
       env.ANTHROPIC_DEFAULT_SONNET_MODEL = gw.sonnet ?? gw.default
       env.ANTHROPIC_DEFAULT_HAIKU_MODEL = gw.haiku ?? gw.default
       env.ANTHROPIC_SMALL_FAST_MODEL = gw.haiku ?? gw.default
+      // Claude Code 2.1.323+ assumes a 1M context for a model id it does not know (every gateway id) and would compact
+      // only near 1M; gateway models are smaller, and the server budgets 200K for Claude Code (chat/prompt.ts
+      // contextTokensFor): back to 200K, as before
+      env.CLAUDE_CODE_DISABLE_1M_CONTEXT = '1'
     }
   }
   const loc = sessionLocation(conf, i.chatDir)
@@ -291,7 +344,7 @@ export function buildClaudeReaderLaunch(i: {
     '--disallowedTools', [...CLAUDE_BUILTIN_DENIED, 'WebSearch', CLAUDE_AGENT_TOOL].join(','),
     '--strict-mcp-config',
     '--setting-sources', '',
-    '--settings', JSON.stringify(CLAUDE_LOCK_SETTINGS),
+    '--settings', JSON.stringify(claudeLockSettings(conf.bin)),
     '--restricted',
     '--disable-slash-commands',
     '--permission-mode', 'dontAsk',
@@ -318,6 +371,7 @@ export function buildClaudeReaderLaunch(i: {
       env.ANTHROPIC_DEFAULT_SONNET_MODEL = gw.sonnet ?? gw.default
       env.ANTHROPIC_DEFAULT_HAIKU_MODEL = gw.haiku ?? gw.default
       env.ANTHROPIC_SMALL_FAST_MODEL = gw.haiku ?? gw.default
+      env.CLAUDE_CODE_DISABLE_1M_CONTEXT = '1'
     }
   }
   const modelToken = conf.authMode !== 'local-login' && i.proxyToken ? { kind: i.tokenKind ?? 'oauth', value: i.proxyToken } : undefined

@@ -202,14 +202,17 @@ try {
       check('proxy: the answer stopped with the lockdown error', r.done.status === 'error' && r.done.error?.params?.reason === 'lockdown', r.done.error)
     } finally { plant = null }
   }
-  // ---- 6. the per-answer round limit counts the main AI's rounds only ----
+  // ---- 6. the per-answer round limit counts the main AI's rounds only; a child gets the same cap of its own ----
+  // (since 934086c8ac, 2026-11-18: a child's maxTurns is the answer's own cap, answerStepCap, not 50). The child wants 5
+  // rounds under a cap of 3: it gets exactly 3, and the main AI (2 rounds) still ends done, not paused, which it would
+  // not if the child's rounds counted against the main AI's 3.
   {
     const rt = h.rt() as unknown as { maxEngineTurns: number }
     const saved = rt.maxEngineTurns
-    rt.maxEngineTurns = 2
+    rt.maxEngineTurns = 3
     try {
       const r = await run('rounds')
-      check('rounds: a child\'s 5 rounds under a main limit of 2: done, not paused', r.done.status === 'done' && !r.done.stopReason && childReqs(r.reqs, 'CHILD-61').length >= 5, { status: r.done.status, stopReason: r.done.stopReason, n: childReqs(r.reqs, 'CHILD-61').length })
+      check('rounds: a child that wants 5 rounds under an answer cap of 3: the child gets its own 3, the main AI ends done, not paused', r.done.status === 'done' && !r.done.stopReason && childReqs(r.reqs, 'CHILD-61').length === 3, { status: r.done.status, stopReason: r.done.stopReason, n: childReqs(r.reqs, 'CHILD-61').length })
     } finally { rt.maxEngineTurns = saved }
   }
   // ---- 7. at most 4 at once ----
