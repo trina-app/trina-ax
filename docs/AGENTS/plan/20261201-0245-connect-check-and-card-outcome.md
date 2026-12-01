@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 02:45
 - Branch: `fix/connect-check-wrong-base`
-- Status: in progress
+- Status: done
 - Where: server (integrations/connections, chat). Why: the owner's run on 0.31.0 (a key-based HTTP connector added from a
   chat's connect card) said "address wrong" for a key a later real call used, and the AI got "interrupted / no result"
   for two cards the person had filled in (see docs/REPOSITORY-RULES.md)
@@ -61,4 +61,9 @@ connect-continue, the new tests.
 
 ## Result
 
-Filled in at the end.
+Built as planned. refusal.ts wrongBase takes `under` (an HTTP API) and baseNotEndpoint; service.ts check stores
+`http_status:403` for a base 403 that points below the base or is bare at "/" (a JSON error's own path list is read
+too). chat/earlier-cards.ts keeps undelivered cards per chat and person (turn.ts runAsCall marks delivery,
+finish keeps the rest), and the next message carries `<earlier_cards>`. connect-service.ts: `happened` on every
+result and a describer for its card. Tests: connect-check-real-call, earlier-cards (new); pins updated in
+connect-lifecycle, connect-service, connect-continue.
