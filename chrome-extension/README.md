@@ -88,7 +88,7 @@ not that it can't. Products change: check the linked pages.
 | Finds pages from your browsing history | ✓ after you allow it [T2] | ✓ with memory on [A6] | Partly: memory "coming soon" [E1] | ? |
 | ***Team and cost*** | | | | |
 | Team approvals and audit log | ✓ per-profile site approvals, audit log [T1] | Partly: Enterprise controls who runs agents; credential use is logged [A2] | ? | Partly: admins turn it on or off and set site lists [C1] |
-| Price | Extension free; needs a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
+| Price | Free with your own Claude Code, Codex or Claude (Mac); team features need a Trina AX team (self-host free, [hosted plans](https://ax.trina.app/pricing)) | Free, $20, $200 a month, Enterprise [A2] | Free [E1] | Claude Pro, Max, Team or Enterprise plan [C1] |
 | AI model | Your team's: Claude Code, Codex or an API key | Your ChatGPT or Claude plan, or an API key [A2] | Any agent you bring [E1] | Claude [C1] |
 | ***Measured*** | | | | |
 | Our 40-task test (same AI for all) | 30/40, 42.9 s | 30/40, 58.7 s | 15/40\*, 257.1 s | Not measured |
@@ -107,7 +107,7 @@ with ours.
 - **ego lite:** free, no team server, and it runs many tasks at once in isolated spaces from any coding agent.
 - **Claude in Chrome:** made by Anthropic, already in the Chrome Web Store, nothing else to set up if you have a Claude
   plan, and built into Claude Code (`claude --chrome`). It adds scheduled tasks and recorded workflows.
-- **Trina AX in Chrome needs a Trina AX team**, Chrome shows its "debugging" bar
+- **Trina AX in Chrome without a team is Mac-only for now** (one setup command), Chrome shows its "debugging" bar
   while it works, and linking profiles from the app is Mac-only for now.
 
 <sub>Sources, read 2026-11-30.
@@ -170,9 +170,24 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
-You need a Trina AX team, hosted or on your own server. The extension itself is free.
+Use it with your own Claude Code, Codex or Claude app (no team, no account), or with a Trina AX team, hosted or on your
+own server. The extension itself is free.
 
 ## Quick start
+
+**With Claude Code, Codex or Claude, no team (Mac).** Click the extension's icon: the first screen shows one command.
+Paste it into Terminal once:
+
+```sh
+curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
+```
+
+It puts one small program in `~/.trina-chrome`, registers it with your browsers and adds it to Claude Code, Codex and the
+Claude desktop app when they are there (no sudo, only your own files). Quit your AI app and open it again, press
+**Done — check** in the extension, then ask: *"Open example.com in my Chrome and summarize it."* The first time the AI needs
+a site, a small window in that profile asks you. **Connect all profiles** turns on every Chrome, Edge and Brave profile
+that has the extension with no click, and opens the store page in the others. Windows and Linux: coming soon.
+Nothing goes to Trina: page text and screenshots go only to the AI app that asked.
 
 **In Trina.** On a Mac with the desktop app: Settings › Browser › **Connect all**. Anywhere else: open your team in
 the profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
@@ -205,13 +220,20 @@ More: [Trina AX MCP › Your browser profiles](../docs/site/agents/mcp-connector
 
 ## Privacy
 
-- The extension talks only to your own team's Trina address. It sends nothing to us or to anyone else.
-- What the AI needs for your request (a page's text, a screenshot) goes from your team's server to the AI provider your
-  team chose, only to answer you.
+- With a team, the extension talks only to your own team's Trina address. With Claude Code, Codex or Claude, it talks
+  only to the small program on your computer, which passes it to the AI app that asked. It sends nothing to us.
+- What the AI needs for your request (a page's text, a screenshot) goes to the AI provider you (or your team) chose, only
+  to answer you.
 - It never reads cookies or saved site data; it types a password or key only when you give it one, where you asked.
 - Browser history is used only after you allow it, and you can switch it off in Settings › Browser.
 
 Full policy: [trina.app/privacy](https://trina.app/privacy) (section "Trina AX in Chrome").
+
+## Remove it
+
+Remove the extension in `chrome://extensions`. If you set it up for Claude Code, Codex or Claude, also run
+`~/.trina-chrome/bin/trina-chrome uninstall`: it removes the program, its registration with your browsers and its entry
+in your AI apps, and nothing else.
 
 ## Limits
 

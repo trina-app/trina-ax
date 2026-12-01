@@ -115,9 +115,45 @@ jobs:
             chrome-extension/release/SHA256SUMS
           retention-days: 30
 
+  # the setup command's files (docs/decisions/20261201-chrome-standalone-local-mcp.md): the local program for each Mac
+  # architecture, signed ad hoc (Apple silicon runs nothing unsigned), and install.sh with their sha256 inside. Served as
+  # https://trina.app/chrome/<version>/<file> (a redirect to this release's assets), which the popup of this version shows.
+  local-program:
+    name: local program (Mac)
+    needs: build
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ needs.build.outputs.tag }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - name: Tests of the local program
+        run: bun test tests/unit/chrome-local-*.test.ts tests/unit/chrome-ext-local-rules.test.ts
+      - name: Build
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          bun chrome-extension/local/build.ts
+          for a in arm64 x64; do codesign --verify "chrome-extension/local/dist/trina-chrome-darwin-$a"; done
+          grep -q "version=\"$VERSION\"" chrome-extension/local/dist/install.sh
+          cat chrome-extension/local/dist/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chrome-local
+          path: |
+            chrome-extension/local/dist/install.sh
+            chrome-extension/local/dist/trina-chrome-darwin-arm64
+            chrome-extension/local/dist/trina-chrome-darwin-x64
+          retention-days: 30
+
   github-release:
     name: GitHub release
-    needs: build
+    needs: [build, local-program]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -127,6 +163,10 @@ jobs:
         with:
           name: chrome-extension
           path: out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chrome-local
+          path: out/local
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
@@ -137,9 +177,16 @@ jobs:
             # a run again: the release keeps the zip of its first run (the package the store got; a new build differs in
             # its file times). Delete the release by hand first to replace it.
             echo "the release $TAG exists: its zip stays as it is"
+            # the setup files only when they are missing (an older release made before them); never replaced: the
+            # setup command of this version checks these very bytes
+            have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            for f in install.sh trina-chrome-darwin-arm64 trina-chrome-darwin-x64; do
+              printf '%s\n' "$have" | grep -qx "$f" || gh release upload "$TAG" "out/local/$f" --repo "$GITHUB_REPOSITORY"
+            done
           else
             notes="The browser extension, version ${TAG#chrome-v}. Install it from the Chrome Web Store; this zip is the package the store got (SHA256SUMS). Changes: the merged pull requests that touched chrome-extension/ since the last chrome-v tag."
-            gh release create "$TAG" "out/$ZIP" out/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$TITLE" --notes "$notes"
+            (cd out/local && sha256sum install.sh trina-chrome-darwin-arm64 trina-chrome-darwin-x64 >> ../SHA256SUMS)
+            gh release create "$TAG" "out/$ZIP" out/SHA256SUMS out/local/install.sh out/local/trina-chrome-darwin-arm64 out/local/trina-chrome-darwin-x64 --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$TITLE" --notes "$notes"
           fi
 
   chrome-store:

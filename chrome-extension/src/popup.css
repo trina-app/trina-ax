@@ -35,3 +35,15 @@ hr { border: none; border-top: 1px solid var(--line); margin: 0; width: 100%; }
 .run-text { flex: 1; min-width: 0; }
 .run-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 p button.link { display: inline; padding: 0; }
+/* standalone: the setup command, the allowed sites */
+.cmd-row { display: flex; gap: 8px; align-items: stretch; }
+code.cmd { flex: 1; min-width: 0; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--field); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px; word-break: break-all; user-select: all; }
+.label { color: var(--text); font-weight: 600; font-size: 13px; }
+.site { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; padding: 2px 0; }
+.site span { overflow-wrap: anywhere; }
+button.x { padding: 0 8px; line-height: 22px; font-size: 16px; }
+label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text); }
+label.check input { flex: none; margin-top: 3px; }
+.small { font-size: 11px; }
+.rows { display: flex; flex-direction: column; gap: 8px; }

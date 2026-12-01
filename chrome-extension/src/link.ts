@@ -3,11 +3,12 @@
 // an alarm reconnects within a minute after Chrome put the worker to sleep. A revoked link (close 4401) is forgotten.
 import { CHROME_WS_PATH, CHROME_WS_PROTOCOL, ChromeServerFrame, ChromeWsClose, type ChromeClientFrame } from '../../shared/src/api/chrome'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
+import { LOCAL_RUN_PREFIX } from '../../shared/src/chrome-local'
 
 // a stopped run goes to the server: a person's own MCP app's run (its ids start with mcp:, made only by a server that
 // knows run.stopped) pauses that app's browser calls at once; a chat's run (only to a server whose hello said runStops:
 // an older one closes the socket on a frame it does not know) stops that chat's answer, and the AI asks what next
-setRunStoppedHandler((runId, closed) => { if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
+setRunStoppedHandler((runId, closed) => { if (runId.startsWith(LOCAL_RUN_PREFIX)) return; if (runId.startsWith('mcp:') || live.link?.runStops) send({ type: 'run.stopped', runId, ...(closed ? { closed: true as const } : {}) }) })
 import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } from './state'
 import { detachAll } from './tabs'
 import { closeAllRuns, finishRun } from './runs'
