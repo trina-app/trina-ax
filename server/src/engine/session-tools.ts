@@ -8,10 +8,12 @@
 import { TEAM_TOOL_PREFIX } from '@mycel/shared'
 
 /** Claude Code's own tools a replay may bring back (each denied by --disallowedTools on a turn that does not offer it) */
-const REPLAYABLE_BUILTINS: ReadonlySet<string> = new Set(['Agent', 'Task', 'WebSearch', 'ToolSearch'])
+const REPLAYABLE_BUILTINS: ReadonlySet<string> = new Set(['Agent', 'WebSearch', 'ToolSearch'])
 /** the transcript records that carry a tool list (a line without one of these words is not parsed) */
 const MARKERS = ['prompt_snapshot', 'api-request-shape', 'deferred_tools_record', 'tool_offer_record']
 const NAME_MAX = 200
+/** at most this many names (a session lists about 60 to 200 tools) */
+const NAMES_MAX = 1000
 /** a name a replay may bring back: one of our tools or Claude Code's Agent / WebSearch / ToolSearch, nothing else */
 export const isReplayable = (n: string): boolean => n.length <= NAME_MAX && (n.startsWith(TEAM_TOOL_PREFIX) || REPLAYABLE_BUILTINS.has(n))
 
@@ -19,7 +21,7 @@ const names = (list: unknown, out: Set<string>) => {
   if (!Array.isArray(list)) return
   for (const t of list) {
     const n = typeof t === 'string' ? t : t && typeof t === 'object' ? (t as { name?: unknown }).name : undefined
-    if (typeof n === 'string' && isReplayable(n)) out.add(n)
+    if (typeof n === 'string' && isReplayable(n) && out.size < NAMES_MAX) out.add(n)
   }
 }
 
