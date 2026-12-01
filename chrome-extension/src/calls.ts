@@ -11,7 +11,7 @@ import { live, refreshBadge } from './state'
 import { allRuns, endRun, hereRun, runFor } from './runs'
 import { panelTargetOf } from './panel-targets'
 import { takeNotices } from './tabs'
-import { hardBlock, hostKey, office, sensitive } from './sites'
+import { hardBlock, hostKey, office, sensitive, type SiteRules } from './sites'
 import { runTool, type CallCtx, type ToolOut } from './tools'
 
 export const STOPPED = 'The user stopped the AI in Chrome. Do not retry; ask the user what to do.'
@@ -43,12 +43,16 @@ export function runningCalls(): CallCtx[] {
   return [...running.values()]
 }
 
-export function handleCall(call: BrowserCall, send: Send): void {
+/** How a call came: `local`, the person's own AI app on this computer over the native port (local.ts); its `rules` are
+ * this profile's own standalone settings, never the call's `sites`/`office`/`anySite` (chosen by the transport) */
+export interface CallSource { local: true; rules: SiteRules }
+
+export function handleCall(call: BrowserCall, send: Send, source?: CallSource): void {
   send({ type: 'browser.ack', callId: call.callId })
   const prev = kept.get(call.callId)
   if (prev) return send({ type: 'browser.result', result: prev.result })
   if (running.has(call.callId)) return
-  void runOnce(call).then((result) => {
+  void runOnce(call, source).then((result) => {
     // a needSite answer is not kept: the server sends the same call again once the person allowed the site
     if (!result.needSite) keep(call.callId, result)
     send({ type: 'browser.result', result })
@@ -62,14 +66,15 @@ export function cancelCall(callId: string): void {
 
 /** Stop one run: its running calls end, and its calls for the next two minutes are refused with `why`. */
 /** told when the person stops a run (link.ts tells the server about an MCP app's run) */
-let onStopped: ((runId: string, closed: boolean) => void) | null = null
-export function setRunStoppedHandler(f: (runId: string, closed: boolean) => void) { onStopped = f }
+const onStopped: ((runId: string, closed: boolean) => void)[] = []
+/** each transport hears its own runs' stops (link.ts the team's, local.ts the standalone ones) */
+export function setRunStoppedHandler(f: (runId: string, closed: boolean) => void) { onStopped.push(f) }
 
 /** `closed`: the run's window closed (the person closed it, or quit the browser), not a Stop they pressed: an MCP app's
  * run is not held and its connection does not pause (its next call opens a new window, or hears the profile is closed) */
 export function stopRun(runId: string, why = STOPPED, closed = false): void {
   live.stoppedAt = Date.now()
-  try { onStopped?.(runId, closed) } catch { /* the server learns it from the next result */ }
+  for (const f of onStopped) try { f(runId, closed) } catch { /* the server learns it from the next result */ }
   const mcp = runId.startsWith('mcp:')
   const turns = new Set([...running.values()].filter((c) => c.run.id === runId).map((c) => c.turnId))
   const last = lastTurn.get(runId)
@@ -126,7 +131,7 @@ function changed() {
   refreshBadge()
 }
 
-async function runOnce(call: BrowserCall): Promise<BrowserResult> {
+async function runOnce(call: BrowserCall, source?: CallSource): Promise<BrowserResult> {
   // every call names its run (a chat, or a scheduled task's run): its own window and tabs
   if (!call.run) return errorResult(call.callId, 'This browser call names no run (no run); nothing was done. The team server is older than this extension.')
   const runId = call.run.id
@@ -147,7 +152,8 @@ async function runOnce(call: BrowserCall): Promise<BrowserResult> {
     callId: call.callId, turnId: call.turnId, run, abort: new AbortController(), cancelled: false, notes: [], tabs: new Set(),
     // the sites this profile may use (the server's list), and every public site when the person chose "Allow all sites
     // in this profile" (anySite: banking, payment and crypto still need their own Allow; hard blocks always apply)
-    rules: { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}), ...(here && call.run.pageSite ? { exact: panelPageSite(here.url) } : {}) },
+    rules: source ? source.rules : { sites: call.sites ?? [], office: call.office ?? [], ...(call.anySite ? { anySite: true } : {}), ...(here && call.run.pageSite ? { exact: panelPageSite(here.url) } : {}) },
+    ...(source ? { local: true } : {}),
   }
   running.set(call.callId, ctx)
   live.stoppedAt = 0
