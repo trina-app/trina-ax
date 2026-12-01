@@ -74,6 +74,12 @@ export const CLAUDE_LOCK_SETTINGS = { ...LOCK_SETTINGS_BASE, enabledPlugins: plu
  */
 export const CLAUDE_TOOL_SEARCH = 'ToolSearch'
 export const claudeToolSearch = (conf: Pick<ClaudeConf, 'authMode' | 'gatewayModels'>): boolean => conf.authMode === 'local-login' || !conf.gatewayModels
+/** the context the server budgets for a Claude Code turn (chat/prompt.ts contextTokensFor), and the window gateway
+ * turns hold Claude Code's auto-compaction to: 2.1.323+ assumes 1M for a model id it does not know (every gateway id),
+ * and CLAUDE_CODE_DISABLE_1M_CONTEXT alone does not bring an unknown model back to 200K (the 2.1.333 binary says so) */
+export const CLAUDE_CONTEXT_TOKENS = 200_000
+/** the environment of a gateway turn's context: no 1M, auto-compaction within the server's budget */
+export const GATEWAY_CONTEXT_ENV: Record<string, string> = { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(CLAUDE_CONTEXT_TOKENS) }
 /** exactly what the engine may call */
 export const CLAUDE_ALLOWED_TOOLS = [...Object.keys(FILE_TOOLS).map((t) => TEAM_TOOL_PREFIX + t), ...ENGINE_BUILTIN_ALLOWED]
 
@@ -309,9 +315,8 @@ export function buildClaudeLaunch(i: {
       env.ANTHROPIC_DEFAULT_HAIKU_MODEL = gw.haiku ?? gw.default
       env.ANTHROPIC_SMALL_FAST_MODEL = gw.haiku ?? gw.default
       // Claude Code 2.1.323+ assumes a 1M context for a model id it does not know (every gateway id) and would compact
-      // only near 1M; gateway models are smaller, and the server budgets 200K for Claude Code (chat/prompt.ts
-      // contextTokensFor): back to 200K, as before
-      env.CLAUDE_CODE_DISABLE_1M_CONTEXT = '1'
+      // only near 1M; gateway models are smaller, and the server budgets CLAUDE_CONTEXT_TOKENS: back to that, as before
+      Object.assign(env, GATEWAY_CONTEXT_ENV)
     }
   }
   const loc = sessionLocation(conf, i.chatDir)
@@ -371,7 +376,7 @@ export function buildClaudeReaderLaunch(i: {
       env.ANTHROPIC_DEFAULT_SONNET_MODEL = gw.sonnet ?? gw.default
       env.ANTHROPIC_DEFAULT_HAIKU_MODEL = gw.haiku ?? gw.default
       env.ANTHROPIC_SMALL_FAST_MODEL = gw.haiku ?? gw.default
-      env.CLAUDE_CODE_DISABLE_1M_CONTEXT = '1'
+      Object.assign(env, GATEWAY_CONTEXT_ENV)
     }
   }
   const modelToken = conf.authMode !== 'local-login' && i.proxyToken ? { kind: i.tokenKind ?? 'oauth', value: i.proxyToken } : undefined

@@ -18,7 +18,7 @@ import { buildSkillList, oneLine, shortDescription, skillTag, skillTitleText, ty
 import { authorize } from '../policy/authorize'
 import { readRegular } from '../files/store'
 import { shownTimeZone, zonedParts } from '../system/time-zone'
-import { MAX_CONCURRENT_SUBAGENTS } from '../engine/claude'
+import { CLAUDE_CONTEXT_TOKENS, MAX_CONCURRENT_SUBAGENTS } from '../engine/claude'
 import { PARENT_ONLY_TOOLS } from './subagents'
 import { BROWSER_TOOL_NAMES } from '../realtime/browser-tools'
 import { PROFILE_PATH, profileFactLines, readCompanyProfile } from '../onboarding/profile'
@@ -369,7 +369,7 @@ const LOCAL_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|
  * Codex 272,000 (its model catalog), the API engine LOCAL_CONTEXT_TOKENS for a local address, else
  * DEFAULT_CONTEXT_TOKENS. */
 export function contextTokensFor(engine: EngineId, model: string | null | undefined, o: { apiBaseUrl?: string | null } = {}): number {
-  if (engine === 'claude-code') return /\[1m\]/i.test(model ?? '') ? 1_000_000 : 200_000
+  if (engine === 'claude-code') return /\[1m\]/i.test(model ?? '') ? 1_000_000 : CLAUDE_CONTEXT_TOKENS
   if (engine === 'codex') return 272_000
   let host = ''
   try { host = o.apiBaseUrl ? new URL(o.apiBaseUrl).hostname : '' } catch {}

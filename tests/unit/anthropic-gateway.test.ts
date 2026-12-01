@@ -15,7 +15,8 @@ import { resolveCredential } from '../../server/src/credentials/resolve'
 import { checkCredential, createCredential, replaceSecret } from '../../server/src/credentials/service'
 import { getRow, metaOf, toCredential } from '../../server/src/credentials/store'
 import { formatProblem } from '../../server/src/credentials/validate'
-import { buildClaudeLaunch } from '../../server/src/engine/claude'
+import { buildClaudeLaunch, buildClaudeReaderLaunch } from '../../server/src/engine/claude'
+import { contextTokensFor } from '../../server/src/chat/prompt'
 import { checkProxyRequest, issueProxyToken, startModelProxy } from '../../server/src/proxy/model-proxy'
 import { addCred, testCredCtx } from '../lib/credentials'
 import { makeEnv, WORK } from '../lib/env'
@@ -289,6 +290,11 @@ describe('engine environment and the admin model list', () => {
     expect(r.env).toMatchObject({ ANTHROPIC_DEFAULT_OPUS_MODEL: PRO, ANTHROPIC_DEFAULT_SONNET_MODEL: PRO, ANTHROPIC_DEFAULT_HAIKU_MODEL: FLASH, ANTHROPIC_SMALL_FAST_MODEL: FLASH })
     // Claude Code 2.1.323+ would assume 1M for these unknown ids; the server budgets 200K (contextTokensFor)
     expect(r.env.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBe('1')
+    // and auto-compaction within the same budget the server's prompt maths uses
+    expect(r.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(String(contextTokensFor('claude-code', PRO)))
+    expect(r.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000')
+    const reader = buildClaudeReaderLaunch({ turnId: 't', chatDir: '/chats/c1', token: 'tok', systemPrompt: 's', message: 'm', model: 'x', timeoutMs: 1, proxyToken: 'mpx_1', tokenKind: 'api-key' }, { ...managed, gatewayModels: { default: PRO, haiku: FLASH } })
+    expect(reader.env).toMatchObject({ CLAUDE_CODE_DISABLE_1M_CONTEXT: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' })
     expect(arg(r.args, '--model')).toBe(PRO)
     const all = buildClaudeLaunch({ ...base, model: 'opus' }, { ...managed, gatewayModels: { default: PRO, opus: 'moonshotai/kimi-k3', sonnet: 'z-ai/glm-5.3', haiku: FLASH } })
     expect(all.env).toMatchObject({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'moonshotai/kimi-k3', ANTHROPIC_DEFAULT_SONNET_MODEL: 'z-ai/glm-5.3', ANTHROPIC_DEFAULT_HAIKU_MODEL: FLASH })
@@ -296,7 +302,7 @@ describe('engine environment and the admin model list', () => {
   })
   test('without the gateway: none of them, and no --model when nobody chose one', () => {
     const r = buildClaudeLaunch(base, managed)
-    for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_DISABLE_1M_CONTEXT']) expect(r.env[k]).toBeUndefined()
+    for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_DISABLE_1M_CONTEXT', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW']) expect(r.env[k]).toBeUndefined()
     expect(r.args).not.toContain('--model')
   })
   test('Admin > AI engines lists the gateway models (default first, once each) instead of opus / sonnet / haiku', async () => {
