@@ -101,7 +101,7 @@ describe('sub-agent definitions', () => {
     expect(d.Explore.tools).not.toContain('mcp__team__write')
   })
   test('the main AI\'s own tools: asking, memories, title, schedules, video, the browser', () => {
-    for (const t of ['ask_user', 'connect_service', 'set_title', 'remember', 'forget', 'generate_video', ...SCHEDULE_TOOL_NAMES, ...BROWSER_TOOL_NAMES]) expect(PARENT_ONLY_TOOLS.has(t)).toBe(true)
+    for (const t of ['ask_user', 'connect_service', 'set_title', 'remember', 'forget', 'generate_video', ...SCHEDULE_TOOL_NAMES, ...BROWSER_TOOL_NAMES, 'terminal_read', 'terminal_run', 'terminal_stop']) expect(PARENT_ONLY_TOOLS.has(t)).toBe(true)
     expect([...SCHEDULE_TOOLS]).toEqual([...SCHEDULE_TOOL_NAMES])
     for (const t of ['read', 'write', 'edit', 'make_file', 'web_fetch', 'artifact', 'share_file']) expect(PARENT_ONLY_TOOLS.has(t)).toBe(false)
   })

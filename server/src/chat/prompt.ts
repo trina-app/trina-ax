@@ -1459,6 +1459,7 @@ export const PARENT_ONLY_WORDS: Readonly<Record<string, string>> = {
   chat_file: 'files attached to this chat', save_chat_file: 'files attached to this chat', restore_chat_file: 'files attached to this chat', save_work_file: 'running commands in the dev environment', share_with_person: 'sharing with people', stop_sharing: 'sharing with people', share_folder: 'sharing with people',
   who_can_open: 'checking who can open something', looking_at: 'what the user has open', my_folders: 'the folders the user can open',
   answer_comments: 'comments on answers', connect_browser_profile: 'connecting browser profiles', search_browser_history: 'the user\'s browsing history',
+  terminal_read: 'the user\'s desktop terminal', terminal_run: 'the user\'s desktop terminal', terminal_stop: 'the user\'s desktop terminal',
 }
 /** the words for the browser's tools (realtime/browser-tools.ts BROWSER_TOOL_NAMES), which are many */
 const BROWSER_WORDS = 'the browser'

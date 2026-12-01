@@ -1,5 +1,5 @@
 {
-  "version": "0.9.6",
+  "version": "0.9.7",
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",
@@ -118,25 +118,37 @@
                   "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
                 },
                 "tool": {
-                  "type": "string",
-                  "enum": [
-                    "navigate",
-                    "read_page",
-                    "find",
-                    "get_page_text",
-                    "computer",
-                    "form_input",
-                    "javascript_tool",
-                    "read_console_messages",
-                    "read_network_requests",
-                    "resize_window",
-                    "tabs_context",
-                    "tabs_create",
-                    "tabs_select",
-                    "tabs_close",
-                    "browser_batch",
-                    "preview_start",
-                    "file_upload"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "navigate",
+                        "read_page",
+                        "find",
+                        "get_page_text",
+                        "computer",
+                        "form_input",
+                        "javascript_tool",
+                        "read_console_messages",
+                        "read_network_requests",
+                        "resize_window",
+                        "tabs_context",
+                        "tabs_create",
+                        "tabs_select",
+                        "tabs_close",
+                        "browser_batch",
+                        "preview_start",
+                        "file_upload"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "terminal_read",
+                        "terminal_run",
+                        "terminal_stop"
+                      ]
+                    }
                   ]
                 },
                 "args": {
@@ -621,6 +633,33 @@
                 },
                 "stopped": {
                   "type": "boolean"
+                },
+                "terminal": {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "ran",
+                        "declined",
+                        "timeout",
+                        "guard",
+                        "interrupted",
+                        "closed",
+                        "refused",
+                        "cancelled",
+                        "error"
+                      ]
+                    },
+                    "tab": {
+                      "type": "string",
+                      "maxLength": 40
+                    }
+                  },
+                  "required": [
+                    "outcome"
+                  ]
                 }
               },
               "required": [
