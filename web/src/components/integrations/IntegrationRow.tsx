@@ -214,7 +214,9 @@ export function useSignIn(onCompleted: (id: string) => void, onGone?: () => void
 
 /** Check again, delete, sign in, and what follows a save, for a list of connections (`add` / `replace`: one is new or
  * came back changed; `reload`: fetch the list again). */
-export function useIntegrationActions({ add, replace, reload }: { add: (i: Integration) => void; replace: (i: Integration) => void; reload: () => void }) {
+export function useIntegrationActions({ add, replace: put, reload }: { add: (i: Integration) => void; replace: (i: Integration) => void; reload: () => void }) {
+  // an app on the computer as this computer found it, whatever answer brings the row (lib/integrations.ts forThisComputer)
+  const replace = (i: Integration) => put(forThisComputer(i))
   const t = useT()
   const locale = useLocale()
   const [checking, setChecking] = useState<string | null>(null)

@@ -8,6 +8,8 @@ import {
   cleanClaim, computerNameOf, deviceKey, deviceOfUserAgent, describeDevice, lacks, macModelName, profileOnComputer, sameDevice, versionBelow, windowsVersionName, withHello, type DeviceFacts,
 } from '@mycel/shared/device'
 import { changedFrom, deviceSection, otherDevices } from '../../server/src/chat/device-line'
+import { Database } from 'bun:sqlite'
+import { deviceStates, writeDeviceState, connectedElsewhere } from '../../server/src/integrations/connections/device-state'
 import { pickProfile, profileWhere, APP_PROFILE_ID, type ChromeProfile } from '../../server/src/chrome/profiles'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 
@@ -80,7 +82,10 @@ describe('device facts from the User-Agent and the hello', () => {
   test('which computer a browser profile is on: its app key, else its browser\'s system', () => {
     const macHere = { computer: MAC_ID, os: 'mac' as const }
     expect(profileOnComputer({ appProfile: `${MAC_ID}:chrome/Default`, browser: 'Chrome on Mac' }, macHere)).toBe(true)
-    expect(profileOnComputer({ appProfile: `${MAC2_ID}:chrome/Default`, browser: 'Chrome on Mac' }, macHere)).toBe(false)
+    // another Mac's id: elsewhere only while that Mac is online; else (an id made again after a reinstall) can't be told
+    expect(profileOnComputer({ appProfile: `${MAC2_ID}:chrome/Default`, browser: 'Chrome on Mac' }, macHere, [{ kind: 'desktop', os: 'mac', computer: MAC2_ID }])).toBe(false)
+    expect(profileOnComputer({ appProfile: `${MAC2_ID}:chrome/Default`, browser: 'Chrome on Mac' }, macHere)).toBe(null)
+    expect(profileOnComputer({ appProfile: `${WIN_ID}:edge/Default`, browser: 'Edge on Windows' }, macHere)).toBe(false)
     expect(profileOnComputer({ appProfile: null, browser: 'Chrome on Mac' }, { os: 'windows' })).toBe(false)
     // the same system, no id to compare: can't be told (treated as here, as before)
     expect(profileOnComputer({ appProfile: null, browser: 'Chrome on Mac' }, macHere)).toBe(null)
@@ -150,6 +155,8 @@ describe('pickProfile prefers this computer', () => {
     expect(pick([p('mac', true, false, 'MacBook Pro'), app], { url: 'https://example.org/', profile: 'mac' })).toMatchObject({ profile: { linkId: 'mac' } })
     // a site kept in another computer's profile does not pull the call there by itself
     expect(pick([{ ...p('mac', true, false, 'MacBook Pro'), sites: ['example.org'] }, p('win', true, true)])).toMatchObject({ profile: { linkId: 'win' } })
+    // ...nor makes the AI tell the user to open a profile that is open on the other computer (review)
+    expect(pick([{ ...p('mac', true, false, 'MacBook Pro'), sites: ['example.org'], onlyListed: true }])).toMatchObject({ why: 'other computer' })
   })
 
   test('nothing known about computers: as before (one open profile is used)', () => {
@@ -266,5 +273,37 @@ describe('through the server', () => {
     expect(line).toContain('an app on the user\'s own computer')
     expect(line).not.toContain('other computers')
     expect(line).not.toContain('last check on this computer')
+  })
+})
+
+describe('per-computer rows', () => {
+  const db = () => {
+    const d = new Database(':memory:')
+    d.run('CREATE TABLE integrations (id TEXT PRIMARY KEY)')
+    d.run("INSERT INTO integrations VALUES ('i1')")
+    d.run(`CREATE TABLE integration_device_state (integration_id TEXT NOT NULL REFERENCES integrations(id) ON DELETE CASCADE, device_key TEXT NOT NULL, device_name TEXT NOT NULL, os TEXT, status TEXT NOT NULL, reason TEXT, checked_at TEXT NOT NULL, PRIMARY KEY (integration_id, device_key))`)
+    return d
+  }
+  const mac = (computer?: string): DeviceFacts => ({ kind: 'desktop', os: 'mac', appVersion: '0.31.0', name: 'MacBook Pro', ...(computer ? { computer } : {}) })
+
+  test('an older app\'s system row becomes the computer\'s row once it says its id', () => {
+    const d = db()
+    writeDeviceState(d, 'i1', mac(), 'error', 'local_missing', '2026-12-01T00:00:00Z')
+    writeDeviceState(d, 'i1', mac(MAC_ID), 'connected', null, '2026-12-01T01:00:00Z')
+    expect(deviceStates(d, 'i1').map((r) => r.device_key)).toEqual([`c:${MAC_ID}`])
+  })
+
+  test('a new id after a reinstall replaces the old one (not online); two online Macs keep two rows', () => {
+    const d = db()
+    writeDeviceState(d, 'i1', mac(MAC_ID), 'connected', null, '2026-12-01T00:00:00Z')
+    writeDeviceState(d, 'i1', mac(MAC2_ID), 'error', 'local_missing', '2026-12-01T01:00:00Z')
+    // the old id is gone: no "connected elsewhere" keeps a broken only computer looking fine
+    expect(deviceStates(d, 'i1').map((r) => r.device_key)).toEqual([`c:${MAC2_ID}`])
+    expect(connectedElsewhere(deviceStates(d, 'i1'), mac(MAC2_ID))).toBe(false)
+    const e = db()
+    writeDeviceState(e, 'i1', mac(MAC_ID), 'connected', null, '2026-12-01T00:00:00Z')
+    writeDeviceState(e, 'i1', mac(MAC2_ID), 'error', 'local_missing', '2026-12-01T01:00:00Z', new Set([`c:${MAC_ID}`, `c:${MAC2_ID}`]))
+    expect(deviceStates(e, 'i1').length).toBe(2)
+    expect(connectedElsewhere(deviceStates(e, 'i1'), mac(MAC2_ID))).toBe(true)
   })
 })

@@ -60,7 +60,8 @@ async function withAside(page: Page, windows: boolean) {
 
 const links = (two: boolean) => [
   { label: 'Work (dion@acme.example)', email: 'dion@acme.example', browser: 'Chrome on Mac', appProfile: `${MAC_ID}:chrome/Default`, online: true },
-  ...(two ? [{ label: 'Home', browser: 'Edge on Windows', appProfile: `${WIN_ID}:edge/Default`, lastSeenAt: ago(90) }] : []),
+  // two: a Windows PC too; else one more profile of this Mac linked from the extension's own icon (no app key: still one computer)
+  ...(two ? [{ label: 'Home', browser: 'Edge on Windows', appProfile: `${WIN_ID}:edge/Default`, lastSeenAt: ago(90) }] : [{ label: 'Personal', browser: 'Chrome on Mac', online: true }]),
 ]
 
 const VIEWPORTS = [{ name: '1440', size: { width: 1440, height: 900 } }, { name: '390', size: { width: 390, height: 844 } }]
@@ -112,10 +113,10 @@ for (const L of LOCALES) {
       if (dir) await page.screenshot({ path: `${dir}/aside-one-computer-${L.id}-${vp.name}.png`, fullPage: true })
       if (vp.name === '390') { expect(realErrors(errors)).toEqual([]); return }
       await page.goto('/settings/browser')
-      await expect(page.getByTestId('chrome-link-row')).toHaveCount(1)
+      await expect(page.getByTestId('chrome-link-row')).toHaveCount(2)
       const extra = page.getByTestId('chrome-link-account')
-      await expect(extra).toContainText('Chrome on Mac')
-      await expect(extra).not.toContainText('MacBook Pro')
+      await expect(extra.first()).toContainText('Chrome on Mac')
+      for (const e of await extra.all()) await expect(e).not.toContainText('MacBook Pro')
       if (dir) await page.screenshot({ path: `${dir}/browser-one-computer-${L.id}-${vp.name}.png`, fullPage: true })
       expect(realErrors(errors)).toEqual([])
     })

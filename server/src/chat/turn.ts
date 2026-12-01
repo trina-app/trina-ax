@@ -1161,7 +1161,7 @@ export class TurnExec {
     const computerName = (l: { app_profile: string | null; browser: string | null }) => computerNameOf({ appProfile: l.app_profile, browser: l.browser }, devicesOnline.map((d) => d.device))
     this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId),
       // the panel's own profile is where the person is
-      here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here), device: computerName(l) }))
+      here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here, devicesOnline.map((d) => d.device)), device: computerName(l) }))
     // profiles are offered when one is open now, or in the desktop app (its own browser is open; a closed profile is
     // listed as not open, and a call naming it is refused with how to open it)
     const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || this.desktop)

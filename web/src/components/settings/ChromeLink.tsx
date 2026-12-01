@@ -93,7 +93,8 @@ export function ChromeLinkView({ data, inApp, host, busy = null, onDisconnect, o
   const everyOn = !!every?.on && every.offered
   const showEvery = !!every && (every.offered || every.on) && !!data?.links.length
   // the profiles are on two or more computers: each row says which one (one computer: nothing new)
-  const computers = new Set((data?.links ?? []).map((l) => computerOfAppProfile(l.appProfile) ?? osOfBrowserLabel(l.browser)).filter(Boolean)).size > 1
+  // (by system: one Mac with an app-made and an extension-made link, or an id made again after a reinstall, is one)
+  const computers = new Set((data?.links ?? []).map((l) => osOfBrowserLabel(l.browser)).filter(Boolean)).size > 1
   return (
     <section className="mb-8" data-testid="chrome-link" aria-labelledby="chrome-link-title">
       <h2 id="chrome-link-title" className="mb-1 text-title-sm font-semibold">{t('settings.chrome.title')}</h2>

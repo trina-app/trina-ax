@@ -1989,7 +1989,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         const said = (r: DeviceStateRow) => r.status === 'connected' ? 'works there' : r.reason === 'local_missing' ? 'not installed there' : `not working there ("${reasonText(r.reason, 'en', undefined, row.name)}")`
         const parts = [
           ...(mine && mine.status !== 'connected' ? [`its last check on this computer (${mine.device_name}): ${said(mine).replace(' there', ' here')}`] : []),
-          ...(others.length ? [`on the user's other computers: ${others.map((r) => `${r.device_name}: ${said(r)}`).join('; ')} (it runs only on the computer the user writes from; say which computer it is on, never guess)`] : []),
+          ...(others.length && !b.shared ? [`on the user's other computers: ${others.map((r) => `${r.device_name}: ${said(r)}`).join('; ')} (it runs only on the computer the user writes from; say which computer it is on, never guess)`] : []),
         ]
         return parts.length ? `; ${parts.join('; ')}` : ''
       }

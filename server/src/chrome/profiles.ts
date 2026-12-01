@@ -93,9 +93,9 @@ export function pickProfile<P extends ChromeProfile>(ps: readonly P[], current: 
   // turn never reached the Chrome that said "online")
   let open = ps.filter((p) => !p.app && ready(p))
   if (hosts.length) {
-    const pinned = ps.filter((p) => !p.app && siteCovers(p.sites, hosts[0]!))
-    // ...on this computer: a profile kept on another computer is used only when named (below)
-    const pinnedOpen = pinned.filter((p) => ready(p) && p.here !== false)
+    // (a profile on another computer never pins it: it is used only when named, below)
+    const pinned = ps.filter((p) => !p.app && p.here !== false && siteCovers(p.sites, hosts[0]!))
+    const pinnedOpen = pinned.filter((p) => ready(p))
     if (pinnedOpen.length === 1) return { profile: pinnedOpen[0]!, args }
     if (pinnedOpen.length > 1) return { refused: `Several open browser profiles have ${hosts[0]} among their sites (${pinnedOpen.map((p) => `"${p.label}"`).join(', ')}): pass \`profile\` with the one whose account this step needs. If the task does not say which account, ${ask}.`, why: 'which one' }
     // the profiles that kept the site are closed: an open one does the call (below), not one limited to its own sites

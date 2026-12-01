@@ -34,12 +34,15 @@
   `pickProfile` takes this computer's profile, then the app's own browser; a profile known to be on another computer
   is used only when the person names it (else the call is refused and the AI asks once, naming that computer). A step
   there reads "Work · MacBook Pro"; on this computer just "Work" (the device you type on is never named). Settings ›
-  Browser shows each profile's computer only when the profiles are on two or more computers. Shared chats and
+  Browser shows each profile's computer only when the profiles are on two or more systems (two Macs are not told apart
+  there in Phase 0: an id made again after a reinstall would look like a second Mac). An id that differs from this
+  computer's on the same system counts as elsewhere only while that other computer is online. Shared chats and
   schedules keep what they do today (the reviews' cases 8 and 20).
 - **Rule: an app on the computer, per computer.** `integration_device_state` (integration × device key: the computer
   id, else "os:<system>") keeps each computer's last check or call. A computer writes only its own row; a failure there
   leaves the connection's own status alone while another computer found it working; a computer that starts to say its
-  id replaces the row its system wrote before. The desktop app shows its own computer's state (`forThisComputer`) and,
+  id replaces the row its system wrote before, and a row of the same system and name under another id that is not online
+  (a reinstall made a new id) goes. Trade-off: two older apps of one person on one system share one "os:" row. The desktop app shows its own computer's state (`forThisComputer`) and,
   only for two or more computers, one line "MacBook Pro: 연결됨 · Windows PC (이 컴퓨터): 설치 안 됨". The AI hears this
   computer's last check and the other computers'.
 - **Lean (T0):** a person with one computer sees nothing new: no device names in labels, no per-device line, no new row;

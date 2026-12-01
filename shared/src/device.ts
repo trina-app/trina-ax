@@ -166,12 +166,15 @@ export function osOfBrowserLabel(browser: string | null | undefined): DeviceOs |
 }
 
 /** Is a browser profile (its app key and browser name) on this computer: true, false, or null when it can't be told. */
-export function profileOnComputer(p: { appProfile?: string | null; browser?: string | null }, here: { computer?: string; os: DeviceOs | null } | null): boolean | null {
+/** `online`: the person's devices with a window open now; a profile whose id is another computer's on the same system
+ * counts as elsewhere only while that computer is online (an id made again after a reinstall leaves old links with the
+ * old id: they are still this computer's as far as anyone can tell). */
+export function profileOnComputer(p: { appProfile?: string | null; browser?: string | null }, here: { computer?: string; os: DeviceOs | null } | null, online: readonly DeviceFacts[] = []): boolean | null {
   if (!here) return null
   const id = computerOfAppProfile(p.appProfile)
-  if (id && here.computer) return id === here.computer
   const os = osOfBrowserLabel(p.browser)
-  if (os && here.os) return os === here.os ? null : false
+  if (os && here.os && os !== here.os) return false
+  if (id && here.computer) return id === here.computer ? true : online.some((d) => d.computer === id) ? false : null
   return null
 }
 

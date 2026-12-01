@@ -25,11 +25,17 @@ export function stateOf(rows: readonly DeviceStateRow[], f: DeviceFacts | null |
 }
 
 /** Write this device's state. The row its system wrote before it said its id is replaced (one computer, one row). */
-export function writeDeviceState(db: Database, integrationId: string, f: DeviceFacts, status: DeviceStateRow['status'], reason: string | null, at: string): void {
+/** `onlineKeys`: the person's devices online now (realtime/hub.ts devicesOf): a row of the same system and name under
+ * another computer id that is not online is this computer's from before its id was made again (a reinstall), and goes. */
+export function writeDeviceState(db: Database, integrationId: string, f: DeviceFacts, status: DeviceStateRow['status'], reason: string | null, at: string, onlineKeys: ReadonlySet<string> = new Set()): void {
   const key = deviceKey(f)
   try {
     db.transaction(() => {
       if (f.computer) db.query('DELETE FROM integration_device_state WHERE integration_id = ? AND device_key = ?').run(integrationId, `os:${f.os ?? 'unknown'}`)
+      if (f.computer) {
+        const same = db.query("SELECT device_key FROM integration_device_state WHERE integration_id = ? AND device_key != ? AND substr(device_key, 1, 2) = 'c:' AND os IS ? AND device_name = ?").all(integrationId, key, f.os, deviceName(f)) as { device_key: string }[]
+        for (const r of same) if (!onlineKeys.has(r.device_key)) db.query('DELETE FROM integration_device_state WHERE integration_id = ? AND device_key = ?').run(integrationId, r.device_key)
+      }
       db.query(`INSERT INTO integration_device_state (integration_id, device_key, device_name, os, status, reason, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(integration_id, device_key) DO UPDATE SET device_name = excluded.device_name, os = excluded.os, status = excluded.status, reason = excluded.reason, checked_at = excluded.checked_at`)
         .run(integrationId, key, deviceName(f), f.os, status, reason, at)

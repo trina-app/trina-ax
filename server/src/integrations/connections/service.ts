@@ -1186,7 +1186,7 @@ export class Integrations {
     if (row.local_app && via && row.owner_user_id) {
       const device = this.deviceOf(row.owner_user_id, via.windowId)
       if (device) {
-        writeDeviceState(this.db, row.id, device, status, reason, now)
+        writeDeviceState(this.db, row.id, device, status, reason, now, this.onlineKeys(row.owner_user_id))
         if (status !== 'connected' && extra.tools === undefined && connectedElsewhere(deviceStates(this.db, row.id), device)) return
       }
     }
@@ -1223,6 +1223,10 @@ export class Integrations {
     if (s) this.setStatus(row, s.status, s.reason, {}, via)
   }
 
+  /** the person's devices online now, by key (device-state.ts writeDeviceState) */
+  private onlineKeys(userId: string): Set<string> {
+    try { return new Set(getChatRuntime(this.ctx).hub.devicesOf(userId).map((d) => d.key)) } catch { return new Set() }
+  }
   /** the device a desktop window runs on (realtime/hub.ts display facts), or null (no window, no chat runtime) */
   private deviceOf(userId: string, windowId: string): DeviceFacts | null {
     try { return getChatRuntime(this.ctx).hub.deviceOfWindow(userId, windowId) ?? null } catch { return null }
@@ -1445,7 +1449,7 @@ export class Integrations {
       const r = await this.withMcp(row, (c) => c.callTool(tool, args, signal), Infinity, via)
       this.used(row)
       // a call that ran on a computer: that computer found it working
-      if (row.local_app && via && row.owner_user_id) { const d = this.deviceOf(row.owner_user_id, via.windowId); if (d) writeDeviceState(this.db, row.id, d, 'connected', null, iso(this.now())) }
+      if (row.local_app && via && row.owner_user_id) { const d = this.deviceOf(row.owner_user_id, via.windowId); if (d) writeDeviceState(this.db, row.id, d, 'connected', null, iso(this.now()), this.onlineKeys(row.owner_user_id)) }
       return r
     } catch (e) {
       // a Google app's answer too large (a big Gmail attachment) says nothing about the connection; an app on the
