@@ -240,6 +240,34 @@ describe('model proxy: tool names of every request (review M1)', () => {
     expect(checkToolNames(req('WebSearch'), { agent: true, webSearch: false })).toContain('WebSearch')
     expect(checkToolNames(req('web_search_20250305'), { agent: true, webSearch: false })).toContain('web_search')
   })
+  test('tool search (#883): Claude Code\'s deferred-tool placeholder, in its exact shape, on a tool-search turn only', () => {
+    // as Claude Code 2.1.305 and 2.1.333 send it (captured from a real request, 2026-12-01)
+    const ph = () => ({ name: 'DeferredToolPlaceholder', description: 'Reserved placeholder that keeps deferred tool loading active; never call this tool.', input_schema: { type: 'object', properties: {} }, defer_loading: true }) as Record<string, unknown>
+    const body = (t: Record<string, unknown>) => ({ tools: [{ name: 'ToolSearch', input_schema: {} }, t, { name: 'mcp__team__read', input_schema: {} }] })
+    const on = { agent: false, webSearch: true, team: ['read'], toolSearch: true }
+    expect(checkToolNames(body(ph()), on)).toBeNull()
+    // tool search off: refused (ToolSearch too)
+    expect(checkToolNames(body(ph()), { ...on, toolSearch: false })).toContain('DeferredToolPlaceholder')
+    expect(checkToolNames(body(ph()), { agent: false, webSearch: true })).toContain('DeferredToolPlaceholder')
+    // not the exact shape: refused even with tool search on
+    const bad: Record<string, unknown>[] = [
+      (() => { const t = ph(); delete t.defer_loading; return t })(),
+      { ...ph(), defer_loading: 'true' },
+      { ...ph(), name: 'DeferredToolPlaceholder2' },
+      { ...ph(), name: 'Bash' },
+      { ...ph(), type: 'custom' },
+      { ...ph(), type: 'bash_20250124' },
+      { ...ph(), cache_control: { type: 'ephemeral' } },
+      { ...ph(), extra: 1 },
+      { ...ph(), input_schema: { type: 'object', properties: { command: { type: 'string' } } } },
+      { ...ph(), input_schema: { type: 'object', properties: {}, required: ['x'] } },
+      { ...ph(), input_schema: { type: 'string' } },
+      { ...ph(), input_schema: null },
+      { ...ph(), description: 3 },
+      { ...ph(), description: 'x'.repeat(501) },
+    ]
+    for (const t of bad) expect(checkToolNames(body(t), on)).toContain('tools outside the lockdown')
+  })
   test('a child request with built-in tools (a planted definition, the Glob / Grep exception, a fork) is refused', () => {
     for (const t of ['Glob', 'Grep', 'Read', 'Bash', 'Write', 'mcp__other__x', 'AskUserQuestion', 'mcp__team']) expect(checkToolNames(req('mcp__team__read', t), { agent: true, webSearch: true })).toContain(t)
   })
