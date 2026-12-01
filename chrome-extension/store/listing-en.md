@@ -5,10 +5,8 @@ extension 0.10.x (use it without a team, with Claude Code, Codex or Claude). Sub
 release, never before its setup files exist (the command in step 2 must work).
 
 - **Name:** Trina AX in Chrome
-- **Short description (≤ 132 characters, the manifest's description):** unchanged for 0.10.0
-  "Lets the Trina AX AI work in tabs of this browser when you ask it to, with the sites you are signed in to."
-  It is still true and is built from `extDescription` in the code, so changing it needs a code PR. Proposed for the
-  next code change (124 characters): "Lets Claude Code, Codex, Claude or your Trina AX team's AI work in this browser's tabs, with the sites you are signed in to."
+- **Short description (≤ 132 characters, the manifest's description, `extDescription` in the code) from 0.10.1:**
+  "Lets Claude Code, Codex, Claude or your Trina AX team's AI work in this browser's tabs, with the sites you are signed in to."
 
 - **Category:** Productivity › Workflow & Planning (Tools if that is not offered)
 - **Language:** English (Korean listing: [listing-ko.md](listing-ko.md))
@@ -26,7 +24,7 @@ How to start with Claude Code, Codex or Claude (Mac)
 2. Choose "Use with Claude Code or Codex". Copy the one command it shows and paste it in Terminal once. It installs a
    small helper on your Mac (no Node, no admin password) and adds Trina AX to Claude Code, Codex and the Claude desktop
    app, whichever you have. The command looks like this:
-   curl -fsSL https://trina.app/chrome/0.10.0/install.sh | sh
+   curl -fsSL https://trina.app/chrome/0.10.1/install.sh | sh
 3. Quit your AI app and open it again, then press "Done, check" in the extension.
 4. Ask your AI: "Open example.com in my Chrome and summarise it."
 5. Using several Chrome profiles (work, personal)? Press "Connect all profiles". Every profile that has the extension

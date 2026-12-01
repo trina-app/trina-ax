@@ -10,6 +10,7 @@
 // closes it themselves, the run stops (calls.ts). Sub-agents share their chat's run, so the tab a call acts on when it
 // names none is kept per turn.
 import { PRODUCT } from '../../shared/src/product'
+import { LOCAL_RUN_PREFIX, LOCAL_RUNS_MAX } from '../../shared/src/chrome-local'
 import { ToolError } from '../../desktop/src/common/input'
 import { aiTabId, parseAiTabId } from './ids'
 import { detach, LET_GO_MS, sweepDebugger, tabState } from './tabs'
@@ -114,6 +115,10 @@ export async function allRuns(): Promise<Run[]> {
  * fifth */
 let reserved = 0
 const openCount = () => [...runs.values()].filter((r) => r.windowId !== null && !r.personal).length + reserved
+/** standalone runs (the person's own AI app on this computer) hold at most LOCAL_RUNS_MAX of the windows */
+const isLocal = (r: { id: string }) => r.id.startsWith(LOCAL_RUN_PREFIX)
+const openLocal = () => [...runs.values()].filter((r) => r.windowId !== null && !r.personal && isLocal(r)).length + reservedLocal
+let reservedLocal = 0
 
 async function windowAlive(r: Run): Promise<boolean> {
   if (r.windowId === null) return false
@@ -128,6 +133,7 @@ async function windowAlive(r: Run): Promise<boolean> {
   return false
 }
 
+export const LOCAL_BUSY = `This browser profile already runs ${LOCAL_RUNS_MAX} tasks of AI apps on this computer (the most at once); finish or stop one, or try again in a minute.`
 export const PROFILE_BUSY = `The browser profile is busy with ${MAX_RUNS} other tasks; try again in a minute.`
 
 /** Remember the tab a turn used (bounded: the newest turns only). */
@@ -157,10 +163,10 @@ const kept = (r: Run) => runs.get(r.id) === r
 /** The run whose window a new run may take: a finished one at once, else the one idle longest past RUN_YIELD_MS (never
  * one with a call running or starting, never `r`). A finished Claude Code session says nothing, and its window must not
  * keep a new task waiting for a minute; a session thinking between two steps keeps its page. */
-function reclaimable(r: Run): Run | undefined {
+function reclaimable(r: Run, localOnly = false): Run | undefined {
   const busy = busyRuns(), now = Date.now()
   return [...runs.values()]
-    .filter((x) => x !== r && x.windowId !== null && !x.personal && !busy.has(x.id) && !starting.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
+    .filter((x) => x !== r && x.windowId !== null && (!localOnly || isLocal(x)) && !x.personal && !busy.has(x.id) && !starting.has(x.id) && (x.finished || now - x.lastCall >= RUN_YIELD_MS))
     .sort((a, b) => Number(!!b.finished) - Number(!!a.finished) || a.lastCall - b.lastCall)[0]
 }
 
@@ -174,8 +180,9 @@ export const wasYielded = (runId: string) => yielded.has(runId)
 async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
   const until = Date.now() + RUN_SLOT.waitMs
   for (;;) {
-    if (openCount() < MAX_RUNS) { reserved++; return }
-    const idle = reclaimable(r)
+    const localFull = isLocal(r) && openLocal() >= LOCAL_RUNS_MAX
+    if (openCount() < MAX_RUNS && !localFull) { reserved++; if (isLocal(r)) reservedLocal++; return }
+    const idle = reclaimable(r, localFull)
     if (idle) {
       yielded.delete(idle.id)
       yielded.set(idle.id, idle)
@@ -183,7 +190,7 @@ async function slotFor(r: Run, signal?: AbortSignal): Promise<void> {
       await closeRun(idle)
       continue
     }
-    if (Date.now() >= until || signal?.aborted) throw new ToolError(PROFILE_BUSY)
+    if (Date.now() >= until || signal?.aborted) throw new ToolError(localFull ? LOCAL_BUSY : PROFILE_BUSY)
     await new Promise((res) => setTimeout(res, SLOT_POLL_MS))
     if (!kept(r)) throw new ToolError(RUN_ENDED)
     for (const x of [...runs.values()]) if (x.windowId !== null) await windowAlive(x)
@@ -201,7 +208,7 @@ export async function createRunTab(r: Run, turnId: string, active: boolean, sign
   if (!(await windowAlive(r))) {
     await slotFor(r, signal)
     let w: Awaited<ReturnType<typeof chrome.windows.create>>
-    try { w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' }) } finally { reserved-- }
+    try { w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' }) } finally { reserved--; if (isLocal(r)) reservedLocal-- }
     if (!kept(r)) {
       // the run ended while Chrome made the window: it goes again
       await chrome.windows.remove(w.id!).catch(() => {})

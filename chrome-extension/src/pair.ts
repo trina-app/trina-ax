@@ -10,6 +10,7 @@ import { t, uiLanguage, useLocale } from './i18n'
 import { FAILURE_TEXT, nativeFailure, type PairFailure } from './pair-errors'
 import { profileEmail, redeem, teamOrigin } from './pairing'
 import { loadLink, rememberedLocale } from './state'
+import type { PopupStatus } from './worker'
 
 const app = document.getElementById('app')!
 
@@ -80,6 +81,9 @@ async function start() {
   // the in-profile Connect's result (pairing.ts onTabUrl): it stays with a close button
   const result = location.hash.replace(/^#/, '')
   if (result === 'linked' || result === 'full' || result === 'failed') return showResult(result)
+  // standalone (docs/decisions/20261201-chrome-standalone-local-mcp.md): the local program opened this profile to use it
+  // with the person's own AI apps on this computer; nothing to send anywhere, the helper only has to answer
+  if (result === 'local') return localPage()
   const nonce = new URLSearchParams(location.hash.replace(/^#/, '')).get('nonce')
   // out of the address (history, a copied link) before anything else
   history.replaceState(null, '', location.pathname)
@@ -105,6 +109,17 @@ async function start() {
   // the team and its address in plain sight: the person sees where this browser now answers
   show(t('pairAppDone', [`${r.team} (${new URL(origin).host})`]), t('pairAppDoneBody', [String(link?.label || r.label)]))
   await closeSoon()
+}
+
+async function localPage() {
+  history.replaceState(null, '', location.pathname)
+  show(t('pairLocalWorking'))
+  const s = await chrome.runtime.sendMessage<PopupStatus>({ type: 'localCheck' }).catch(() => null)
+  if (s?.local.state === 'ready') {
+    show(t('pairLocalDone'), s.local.profile ? t('localProfile', [s.local.profile.name]) : undefined)
+    return closeSoon()
+  }
+  show(t('pairLocalFailed'), t(s?.local.state === 'blocked' ? 'localBlocked' : s?.local.state === 'mismatch' ? (s.local.older === 'helper' ? 'localHelperOld' : 'localExtensionOld') : 'localMissing'), true)
 }
 
 void start()
