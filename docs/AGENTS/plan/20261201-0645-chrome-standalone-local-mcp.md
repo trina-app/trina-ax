@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 06:45 (revised 07:40 after the independent plan review: GO with changes, all 8 taken)
 - Branch: `feat/chrome-standalone-local-mcp`
-- Status: draft (waiting for the owner's go before any code)
+- Status: in progress (owner: build step 1)
 - Where: `chrome-extension/` (extension + new `chrome-extension/local/`, the program on the person's computer) and the
   `chrome-v*` release workflow. Why: the extension and its local helper ship and version together
   (docs/REPOSITORY-RULES.md).
@@ -91,6 +91,31 @@ app, Allow). Fewer than Browser MCP or Playwright MCP (no JSON, no Node); one mo
   storage before connecting; the helper finds the profile folder holding it (`findMark`) and names it from Local State.
   Unknown (a portable browser): "Chrome profile".
 
+## Connect every profile at once (step-1 must; owner: "많은 프로필을 한 번에 등록하기 쉬워야 해")
+
+- **One action, three doors, one code path** (`connectAll` in the program):
+  - the setup command: after registering, it turns standalone on in **every profile that already has the extension**
+    with no click (opens each on `pair.html#local`) and prints the checklist; the profiles without the extension are
+    listed with the one command that also handles them (`~/.trina-chrome/bin/trina-chrome connect --all`); flags
+    `--profiles=all` (also open the store pages now) and `--profiles=none`;
+  - the popup's **"모든 프로필 연결"** (en "Connect all profiles"): opens the extension's page `profiles.html` in a tab
+    (a popup closes as soon as other windows open), which asks the helper to run it and shows the live checklist;
+  - the MCP tool **`connect_all_browser_profiles`** (optional `skip`: names), which waits up to ~50 s and returns the
+    checklist as text.
+- **What it does per profile** (every Chrome/Edge/Brave profile in Local State, named by its own name or Google account):
+  extension there and standalone already on → **연결됨**; extension there → opened on `pair.html#local` → **연결됨** within
+  seconds, no click; extension missing → opened on the Web Store page **in that profile** (one Add to Chrome click) →
+  **설치 필요**; the helper then watches that profile's Preferences (every 2 s, up to 10 min) and, once the extension is
+  there, opens it on `pair.html#local` → **연결됨** with no further click. A profile the person marks **건너뛰기** on the
+  checklist is left alone, and stays skipped in this profile's storage for later runs (Undo on the same row).
+- **Live checklist:** one row per profile: name (account), browser, state (연결됨 / 설치 필요 / 연결 중 / 건너뜀 / 안 됨 +
+  one-line reason), and Skip/Undo. The helper streams the states over the native port; the page re-renders them.
+- **Site rules stay per profile.** "이 설정을 다른 프로필에도" (en "Use these site settings in my other profiles") on the
+  standalone popup sends this profile's list to the other connected profiles as an **offer**; each of those extensions
+  shows its own small window ("Copy the site settings of 'Work' here? Copy · Not now"). Nothing changes in a profile
+  without a click in that profile; the AI side can at most make an offer appear (rate-limited: one open offer per
+  profile, 5 per hour).
+
 ## Permissions and site rules (same as team mode, kept in each profile)
 
 - **Only the extension decides, from its own storage** (`chrome.storage.local`, per profile): Always-allowed sites,
@@ -121,7 +146,7 @@ app, Allow). Fewer than Browser MCP or Playwright MCP (no JSON, no Node); one mo
   locked out (the answer says why when the cap is hit).
 - **Tools:** `navigate`, `read_page`, `find`, `get_page_text`, `computer`, `form_input`, `javascript_tool`,
   `read_console_messages`, `read_network_requests`, `resize_window`, `tabs_*`, `browser_batch`,
-  `search_browser_history`, `list_browser_profiles`, `connect_browser_profile`. Each description starts with
+  `search_browser_history`, `list_browser_profiles`, `connect_browser_profile`, `connect_all_browser_profiles`. Each description starts with
   "Trina AX in Chrome:" so a model that also has Claude in Chrome does not mix them. Out: `file_upload` (needs a team file
   ticket), `preview_start`.
 
@@ -263,8 +288,8 @@ standalone mode, Firefox/Safari.
 - **E2E on this Mac:** Playwright's Chromium with a throwaway user data folder and the built unpacked extension (dev id,
   `install --dev`), the compiled program installed into a throwaway HOME; Check turns ready; `claude -p` (this Mac's
   login; MCP given with `--mcp-config --strict-mcp-config`, so no real config changes) opens a test page and reads a
-  marker from it after the site ask is answered in the ask window; a localhost page asks per port; a second profile
-  through `connect_browser_profile`; a call while the extension's worker restarts; a call with Chrome closed; Codex the
+  marker from it after the site ask is answered in the ask window; a localhost page asks per port; **three throwaway profiles** (two with the extension,
+  one without: connect-all links two with no click, opens the store page in the third, skip and undo work); a call while the extension's worker restarts; a call with Chrome closed; Codex the
   same way with `-c mcp_servers…` when installed. Never the owner's real Chrome profiles or AI configs.
 - `bun run typecheck`, `check:i18n`, `check:docs`, `check:prepush`, `bun test tests/unit/chrome-ext-*.test.ts`,
   `chrome:check` (bumped), the release workflow's new build steps run once on a branch (`store: none`).
