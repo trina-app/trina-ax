@@ -474,8 +474,15 @@ export function awaitingFirstSignIn(i: Pick<Integration, 'auth' | 'hasSecret'>):
 export const awayFromComputer = (i: Pick<Integration, 'kind' | 'lastErrorReason'> & Partial<Pick<Integration, 'status'>>): boolean =>
   i.kind === 'local' && (i.lastErrorReason === 'local_offline' || (i.status === 'connected' && !desktop()?.localApps))
 
-export function connectionRowStatus(i: Pick<Integration, 'auth' | 'hasSecret' | 'status' | 'personalOff'> & Partial<Pick<Integration, 'kind' | 'lastErrorReason'>>): 'off' | 'signin' | 'connected' | 'reconnect' | 'attention' | 'elsewhere' {
+/** A connection's status chip: a key connection that stopped reads "New key needed", never "Sign-in needed" (the same
+ * check as Admin › Home) */
+export const statusWord = (i: Pick<Integration, 'status' | 'auth'>) =>
+  i.status === 'needs_auth' && (i.auth === 'bearer' || i.auth === 'header') ? 'integrations.status.needs_key' as const : `integrations.status.${i.status}` as const
+
+export function connectionRowStatus(i: Pick<Integration, 'auth' | 'hasSecret' | 'status' | 'personalOff'> & Partial<Pick<Integration, 'kind' | 'lastErrorReason' | 'unconfirmed'>>): 'off' | 'signin' | 'connected' | 'reconnect' | 'attention' | 'elsewhere' | 'unconfirmed' {
   if (i.personalOff) return 'off'
+  // its check got no clear answer: "not checked yet", never "Needs attention" (docs/decisions/20261129-connector-honest-status.md)
+  if (i.unconfirmed) return 'unconfirmed'
   if (i.kind && awayFromComputer({ kind: i.kind, lastErrorReason: i.lastErrorReason, status: i.status })) return 'elsewhere'
   if (awaitingFirstSignIn(i)) return 'signin'
   return i.status === 'connected' ? 'connected' : i.status === 'needs_auth' ? 'reconnect' : 'attention'

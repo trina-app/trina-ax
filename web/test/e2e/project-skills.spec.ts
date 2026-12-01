@@ -136,7 +136,7 @@ test('the save card: a project skill under a name the team has is offered anothe
   await expect(page.getByTestId('ask-card')).toHaveCount(0)
 })
 
-test('sharing a personal project whose skills/ holds a skill: asked first by name, then shared with it', async ({ page }) => {
+test('sharing a personal project whose skills/ holds a skill: shared, its skills said by name in one line', async ({ page }) => {
   await reset(page, { withAdmin: true })
   const errors = watchConsole(page)
   await signIn(page)
@@ -151,11 +151,10 @@ test('sharing a personal project whose skills/ holds a skill: asked first by nam
   await page.getByTestId('participant-add-user-bob').click()
   // Share is the yes: no second confirm (QA TC-1069)
   await page.getByTestId('project-share-confirm').click()
-  // the skills that would switch on, by name, before anything is made
-  const ask = page.getByRole('dialog').filter({ hasText: '프로젝트 스킬이 켜져요' })
-  await expect(ask).toContainText(/이 폴더의 스킬 1개가 이 프로젝트 채팅에서 .+가 따르는 스킬이 돼요: jot/)
-  await ask.getByTestId('dialog-confirm').click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  // the skills that switch on, by name, in one line, and it goes ahead: no confirm of its own since
+  // docs/decisions/20261123-do-then-undo.md (the person chose to share it)
+  await expect(page.getByText(/이 폴더의 스킬 1개가 이 프로젝트 채팅에서 .+가 따르는 스킬이 돼요: jot/)).toBeVisible()
+  await expect(page.getByRole('dialog').filter({ hasText: '프로젝트 스킬이 켜져요' })).toHaveCount(0)
   const after = await (await page.request.get(`/api/projects/${mine.id}`)).json() as { folderPath: string }
   expect(after.folderPath).toMatch(/^projects\//)
   // the first try is the 409 that asks

@@ -1,4 +1,4 @@
-import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, base64Size, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInCode, googleSignInError, type GoogleSignInError, dictationEventBody, dictationInstall, dictationState, MAX_DICTATION_BYTES, MAX_BADGE, MAX_CHUNK_BYTES, MAX_FILE_BYTES, MAX_PICK_BYTES, MAX_PICK_FILES, MAX_SHARE_TEXT, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PICK_CHUNK_BYTES, pickChunkLength, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, pushPermission, safeFileName, sameTeam, SHARE_TEXT_CAPABILITY, googleOAuthUrl, validConfig, validPicks, validPushToken, type MobileConfig, type MobileMessage, type MobileReply, type PushPermission, type PushToken, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from '../../../mobile/src/protocol'
+import { APPEARANCE_CAPABILITY, LANGUAGE_CAPABILITY, type PageLocale, BADGE_CAPABILITY, CHANGE_TEAM_CAPABILITY, base64Size, DICTATION_CAPABILITY, GOOGLE_SIGNIN_CAPABILITY, googleSignInCode, googleSignInError, type GoogleSignInError, dictationEventBody, dictationInstall, dictationState, MAX_DICTATION_BYTES, MAX_BADGE, MAX_CHUNK_BYTES, MAX_FILE_BYTES, MAX_PICK_BYTES, MAX_PICK_FILES, MAX_SHARE_TEXT, NAV_CAPABILITY, PHOTO_PICK_CAPABILITY, PICK_CHUNK_BYTES, pickChunkLength, PUSH_CAPABILITY, PUSH_LABEL_CAPABILITY, PUSH_PERMISSION_CAPABILITY, PUSH_REGISTERED_CAPABILITY, pushPermission, safeFileName, sameTeam, SHARE_IN_CAPABILITY, SHARE_TEXT_CAPABILITY, googleOAuthUrl, shareId as validShareId, validConfig, validPicks, validShare, validPushToken, type MobileConfig, type MobileMessage, type MobileReply, type PushPermission, type PushToken, PUSH_SYNC_CAPABILITY, PUSH_CLEAR_CAPABILITY } from '../../../mobile/src/protocol'
 import type { DesktopBridge, DesktopDictationEvent } from '@mycel/shared'
 import { currentTheme } from './theme'
 
@@ -318,6 +318,65 @@ export async function pickPhotosFromApp(limit: number, onAnswer?: (bytes: number
     // the app deletes its copies (also when the page gave up)
     if (asked && current(config)) void request({ ...env, type: 'photo-done' }, config, 10_000).catch(() => {})
   }
+}
+/** share-in-v1 (docs/decisions/20261130-share-into-trina.md): the app takes what another app shares to it (a photo, a
+ * file, a link, a text) and keeps it until a signed-in page takes it. An older app: nothing is ever shared in. */
+export const appTakesShares = () => !!mobileApp()?.capabilities.includes(SHARE_IN_CAPABILITY)
+/** What was shared to the app: the files (whole, as Files), the text and links (or null), the names the app left out
+ * (too large, too many, not readable), and the id that `finishShareInApp` names it by. */
+export interface SharedFromApp { shareId: string; files: File[]; text: string | null; leftOut: string[] }
+let sharing = false
+/** What waits in the app (share-in-v1), read whole: null when nothing does (or another take is under way, or it is one
+ * `finished` names: the app is told done again). The app keeps
+ * it until `finishShareInApp` (the person sent it, asked about it or put it away), so a reload or a team change shows it
+ * again. Each chunk is asked for in order and must be exactly as long as the file says. Rejects with an AbortError when
+ * the page moved on. */
+export async function takeShareFromApp(finished?: (shareId: string) => boolean): Promise<SharedFromApp | null> {
+  const turn = epoch
+  await barrier.catch(() => {})
+  if (turn !== epoch) throw cancelled()
+  const config = mobileApp()
+  if (!config?.capabilities.includes(SHARE_IN_CAPABILITY) || sharing) return null
+  sharing = true
+  const env = envelope(config)
+  const check = () => { if (turn !== epoch || !current(config)) throw cancelled() }
+  try {
+    const reply = await request({ ...env, type: 'share-take' }, config, 30_000)
+    check()
+    const tooBig = reply.tooBig ?? []
+    if (!validShare(reply.files, tooBig, reply.text)) throw new Error('mobile_protocol_mismatch')
+    if (!reply.files.length && !reply.text && !tooBig.length) return null
+    if (!validShareId(reply.shareId)) throw new Error('mobile_protocol_mismatch')
+    // one the person is done with, whose done the app did not hear: told again, nothing read
+    if (finished?.(reply.shareId)) {
+      void request({ ...envelope(config), type: 'share-done', shareId: reply.shareId }, config, 10_000).catch(() => {})
+      return null
+    }
+    const files: File[] = []
+    let seq = 0
+    for (const [index, f] of reply.files.entries()) {
+      const parts: Uint8Array[] = []
+      for (let offset = 0; offset < f.size; offset += PICK_CHUNK_BYTES) {
+        check()
+        const r = await request({ ...env, type: 'share-chunk', seq, index, offset }, config)
+        check()
+        if (typeof r.b64 !== 'string' || base64Size(r.b64) !== pickChunkLength(f.size, offset)) throw new Error('mobile_protocol_mismatch')
+        parts.push(fromBase64(r.b64)); seq++
+      }
+      files.push(new File(parts as BlobPart[], f.name, { type: f.mime }))
+    }
+    return { shareId: reply.shareId, files, text: reply.text ?? null, leftOut: tooBig }
+  } finally { sharing = false }
+}
+/** The person is done with the share (sent, asked about, put away): the app deletes its copies. Best effort: a share
+ * left over goes by itself within 30 minutes. */
+export async function finishShareInApp(shareId: string): Promise<void> {
+  const config = mobileApp()
+  if (!config?.capabilities.includes(SHARE_IN_CAPABILITY) || !validShareId(shareId)) return
+  await barrier.catch(() => {})
+  const now = mobileApp()
+  if (!now) return
+  await request({ ...envelope(now), type: 'share-done', shareId }, now, 10_000)
 }
 /** The page's look for the app's status bar (appearance-v1): when the bridge comes, when the theme changes, and again
  * after every session reset (a send that the reset fenced off is not lost). Not tied to a session: the latest look

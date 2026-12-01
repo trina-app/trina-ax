@@ -3,6 +3,7 @@
 // is the source; Slack's own terms where a service's screen is named (owner decision 3 of plan 20261114-1522: "Webhook
 // URL", a vendor's "Reveal secret").
 import type { Locale } from '@mycel/shared/api'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 
 type T = Record<Locale, string>
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): T => ({ ko, en, id, ja, es, zh })
@@ -58,6 +59,10 @@ export const APP_TEXT = {
   // the names an app gets when it is added, in the team's language (Sentry and GitHub keep theirs)
   nameForms: t('Google 설문지', 'Google Forms', 'Google Formulir', 'Google フォーム', 'Formularios de Google', "Google 表单"),
   nameOther: t('다른 앱', 'Other app', 'Aplikasi lain', 'その他のアプリ', 'Otra aplicación', "其他应用"),
+  // an Other app's card priority (docs/decisions/20261130-app-card-priority.md): the kind line's first words
+  priorityHigh: t('높은 우선순위', 'High priority', 'Prioritas tinggi', '優先度: 高', 'Prioridad alta', "高优先级"),
+  priorityMedium: t('보통 우선순위', 'Medium priority', 'Prioritas sedang', '優先度: 中', 'Prioridad media', "中优先级"),
+  priorityLow: t('낮은 우선순위', 'Low priority', 'Prioritas rendah', '優先度: 低', 'Prioridad baja', "低优先级"),
   // every app
   status: t('상태: {status}', 'Status: {status}', 'Status: {status}', '状態: {status}', 'Estado: {status}', "状态：{status}"),
   example: t('예시', 'Example', 'Contoh', '例', 'Ejemplo', "示例"),
@@ -160,5 +165,5 @@ export const appNumber = (n: number, locale: Locale) => new Intl.NumberFormat(TA
 /** A text in the locale with {name} filled in (the values are plain text already). */
 export function appText(key: AppTextKey, locale: Locale, vars: Record<string, string | number> = {}): string {
   const s = APP_TEXT[key][locale] ?? APP_TEXT[key].en
-  return s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m))
+  return koResolveMarks(s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)))
 }

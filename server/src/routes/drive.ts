@@ -75,7 +75,9 @@ export function registerDriveRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.cancelDriveFlow, ({ auth, params }) => safe(() => googleDriveOf(ctx).cancel(auth.user.id, auth.session.id, params.id)))
   kit.handle(API.disconnectDrive, ({ auth }) => safe(() => googleDriveOf(ctx).disconnect(auth.user.id)))
   // Admin › App connectors: set up Google Drive here instead of in the installer (integrations/google-drive/admin-setup.ts)
-  kit.handle(API.driveAdminStatus, () => safe(() => driveAdminStatus(ctx)))
+  // with the hosting service's answer fresh, as the company's app row and the Google apps' list read it (oauth.ts
+  // brokerFresh): every Google status of the admin page says the same
+  kit.handle(API.driveAdminStatus, () => safe(async () => { try { await googleDriveOf(ctx).brokerFresh() } catch {} return driveAdminStatus(ctx) }))
   // a member's ask for Google Drive closes once members can connect it (integrations/service-requests.ts)
   // another client in place of the one people without a password sign in with: refused (auth/google-login-admin.ts)
   kit.handle(API.setDriveClient, ({ c, auth, body }) => safe(() => refuseClientInUse(c.get('locale'), () => { const st = setDriveClient(ctx, auth.user.id, body); afterServiceSetup(ctx, 'google-drive'); return st })))
@@ -123,7 +125,7 @@ export function registerDriveRoutes(kit: RouteKit, ctx: AppContext) {
     let r: CallbackOutcome = { ok: false, reason: 'provider_unavailable' }
     const cc = c as unknown as AppContextC
     const auth = cc.get('auth')
-    try { r = await googleDriveOf(ctx).callbackOutcome({ state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error'), handoff: c.req.query('handoff') }, auth ? { userId: auth.user.id, sessionId: auth.session.id } : undefined) } catch {}
+    try { r = await googleDriveOf(ctx).callbackOutcome({ state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error'), handoff: c.req.query('handoff') }, auth ? { userId: auth.user.id, sessionId: auth.session.id } : undefined, { finish: true }) } catch {}
     c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer')
     c.header('Content-Security-Policy', GOOGLE_RETURN_CSP)
     // in the person's language, with why it did not work (google-drive/callback-page.ts); static words and same-origin

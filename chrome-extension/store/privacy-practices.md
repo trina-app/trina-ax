@@ -1,0 +1,107 @@
+# Chrome Web Store › Privacy practices
+
+Answers for the developer console's "Privacy practices" tab. Keep them true to the code (`chrome-extension/src/`);
+change them in the same PR as a change of permissions or of what is sent.
+
+## Single purpose
+
+Let the user's own team AI (Trina AX) operate tabs of this browser when the user asks it to in their team's chat:
+open pages, read them, click and type, and attach files the user chose in the chat, in a separate window per task that
+the user can see and stop; and, when the user asks it to find a page they visited, look it up in this profile's history.
+
+## Permission justifications
+
+- **debugger:** The AI reads and operates the tabs of its own task windows through the Chrome DevTools Protocol: it
+  reads the page's text and structure, takes screenshots, clicks and types, and blocks requests to the user's team
+  address and (after the AI ran a script on a page) to sites the user has not allowed. It is attached only to tabs in
+  the AI's own task windows while it works (Chrome shows its "started debugging this browser" bar), detached after a
+  minute without work, and limited by a fixed list of protocol methods; it never reads cookies or site storage.
+- **tabGroups:** Each task's tabs are put in a named tab group ("Trina AX · <task>") so the user sees which tabs the AI
+  uses, and the AI only uses tabs in its own group (also tabs the user drags into it).
+- **storage:** Keeps the link to the user's team (its address, the link token, the team and account names) in
+  local extension storage, and the running tasks' window ids in session storage. Nothing is synced.
+- **alarms:** Reconnects to the team within a minute after Chrome put the extension's service worker to sleep, and
+  closes a task's window after ten minutes without work.
+- **activeTab:** When the user clicks the extension's icon, the popup reads the address of the tab in front to offer
+  "Connect to <that team address>". Nothing else of the tab is read.
+- **nativeMessaging:** Only to link this browser profile through the user's own Trina AX desktop app on the same
+  computer, when the user presses Connect for this profile in the app: the extension's pair page sends the app a
+  one-time number the app put in that page's address and a hash of a secret only the extension keeps, and gets back a
+  one-time code for the user's team. Nothing else goes over it; the browser calls themselves go to the team server.
+  The desktop app's helper accepts this extension's id only (Chrome enforces the list).
+- **identity, identity.email (optional):** Only to name this browser profile after the Google account it is signed in
+  to, so the user and their AI can tell several profiles apart. `identity` alone gives nothing;
+  `identity.email` is asked at the user's Connect click, in the same prompt as the team address and only once, and only
+  when the user left the name empty. The email (`chrome.identity.getProfileUserInfo`) is sent to the user's own team
+  server once, at linking. No sign-in, no tokens: the extension never uses `getAuthToken` or any Google API.
+- **history, sessions (optional, from 0.6.0):** Only when the user asks their AI in their own chat to find a page they
+  visited before ("the page I saw last week"). Neither is asked at install. The first such request opens a small window
+  of the extension that says what it is for; its Allow button asks Chrome (Chrome's prompt: "Read and change your
+  browsing history on all your signed-in devices"; `sessions` adds no line). The extension only reads: it calls
+  `chrome.history.search` / `getVisits` with the user's words and time range and `chrome.sessions.getRecentlyClosed`
+  for tabs closed recently; it never adds, changes or deletes history and never reads other devices' tabs. It sends
+  the matching pages' title, address, last visit time and visit count to the user's own team server, as the answer to
+  that one request; banking, payment, crypto, sign-in and account-security pages, the team's own pages and non-web
+  addresses are left out, and secret-looking parts of addresses (tokens, codes, session ids) are removed first.
+  Incognito windows are never in the history. The user can turn it off per profile in their team's Settings ›
+  Browser, which also drops the permission.
+- **sidePanel:** The extension's chat with the user's team AI opens in Chrome's side panel when the user clicks the
+  extension's icon or presses its shortcut (0.6.0). It signs in with this profile's existing link to the team (no new
+  sign-in) and talks only to the team server. Only when the user leaves "This page" on (or presses Screenshot), the tab
+  in front's title, address (without its query) and selected text (or a screenshot of it) are attached to that message
+  for the user's team.
+- **Host permissions (optional, one origin):** Asked at Connect for the user's own team address only (the
+  `optional_host_permissions` patterns let the user grant that one https address, or localhost for developers). Used
+  to read the team's connect page address (for the one-time code), to talk to the team server (link, WebSocket, file
+  downloads for file_upload), and nothing else. No other site's data is read through host permissions; pages the AI
+  works on are reached through the debugger on the AI's own task tabs.
+- **Remote code:** No. All code ships in the package. The extension evaluates JavaScript in a web page only when the
+  user's AI calls its `javascript_tool` on a site the user allowed; that code is data the AI sends for that one page,
+  it never runs in the extension's own context, and the user sees each call in the chat.
+
+## Data usage (what the extension handles)
+
+Check these types in the form:
+
+- **Website content:** Yes. Text, structure and screenshots of pages in the AI's task tabs are sent to the user's own
+  team server, only as the answer to the user's own AI request in their chat; from the side panel also the text the
+  user selected on the page or a screenshot they took, only with that message.
+- **Web history:** Yes, limited: the addresses of the tabs the AI drives (its task windows, or the tab the user asked
+  about from the side panel) are sent with the AI's results, and the title and address of the tab in front when the
+  user sends a side-panel message with "This page" on. From 0.6.0, and only after the user allowed the optional `history` permission: the title, address, last
+  visit time and visit count of the pages that match the user's own request to find a page they visited (at most 100
+  per request; banking, payment, account and team pages left out), sent to the user's own team server for that one
+  request. The user's other tabs are never read.
+- **User activity:** No (the extension does not monitor clicks, keys or scrolling of the user; it only sends the AI's
+  own input events to its task tabs).
+- **Personal communications:** No collection by the extension itself. If the user asks the AI to read a web mail page,
+  that page's content is website content sent to the user's own team, as above.
+- **Authentication information:** Yes, limited: when the user gives a password, a one-time code or an API key in their
+  team's chat and asks the AI to sign in or enter it, the extension types it into the page the user named (it comes
+  from the user's own team server, for that one action). It never reads passwords, cookies or site storage, never
+  reads a password field's value back, and keeps nothing of what it typed. Its own link token is kept locally and sent
+  only to the user's team.
+- **Personally identifiable information:** Yes, limited: the name and the Google account email address of this
+  browser profile are sent to the user's own team server once, at linking, so the user and their AI can tell the
+  profiles apart. Linked through the desktop app, the app reads them from the browser's own profile list; linked in
+  the profile, the extension reads the email only if the user allowed the optional "Know your email address" permission
+  at Connect.
+- **Health, financial and payment information, location:** Not collected by the extension. (Banking, payment and
+  crypto sites need the user's explicit permission per site.)
+
+Where the data goes: only to the team server the user connected (their organization's own Trina AX address, hosted or
+self-hosted). The extension sends nothing to the developer or to third parties itself. The team's server passes what
+the AI needs for the user's request (for example a page's text or a screenshot) to the AI model provider the team
+chose, which processes it only to produce the answer, as the privacy policy's "Trina AX in Chrome (browser extension)"
+section says.
+
+## Certifications (tick all three)
+
+- I do not sell or transfer user data to third parties, outside of the approved use cases.
+- I do not use or transfer user data for purposes that are unrelated to my item's single purpose.
+- I do not use or transfer user data to determine creditworthiness or for lending purposes.
+
+## Privacy policy
+
+https://trina.app/privacy (what the developer console names; its section "Trina AX in Chrome (browser extension)", in
+Korean and English, covers the extension).

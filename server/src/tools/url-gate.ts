@@ -3,7 +3,8 @@
 // team document. So the server, not the AI, decides when a person must confirm the full URL first:
 //   ① opened without asking: URLs that appear verbatim in what the person typed in this chat (user messages; not the
 //     messages a scheduled run sent for them, whose text the AI wrote: auto_sent; not the "> " lines of a quote, another
-//     person's words: chat/read-rooms.ts isQuoteLine), URLs the person allowed on a card
+//     person's words: chat/read-rooms.ts isQuoteLine; a bare site name typed there, "ai.jdrtour.com", counts as the one
+//     typed address https://<host>/ and nothing more: typedHosts), URLs the person allowed on a card
 //     (chat_seen_urls 'allowed', also those a scheduled task's card carried into its run), and learned links: web
 //     search results of this chat (this turn's and the saved steps of earlier answers) and links of an earlier
 //     web_fetch result of this chat. Learned links are within a budget: which link the AI picks can carry data out
@@ -24,6 +25,12 @@
 //     names have no case to tell random labels by, and they reach the name servers on the way in the clear), never for
 //     one with a user name or password, never in a confidential chat, never for an echo (below). Like Claude Code's
 //     "don't ask again for this domain";
+//   ①f a site the person typed themselves in a short message of this chat, as a link or a bare name ("ai.jdrtour.com"),
+//     not pasted text (docs/decisions/20261129-connect-for-non-developers.md): its plain addresses (the ①b rules: no
+//     random-looking part, no long name before the site, no user name, never an echo), on that site and its subdomains,
+//     open with no card for the rest of this chat, in a turn the person watches, while this server knows its exit
+//     address (else only the typed address itself: ①); a learned link there still spends the link budget. Not in a shared or confidential chat. A card never adds a site here (an AI-chosen or page-learned
+//     address could be steered); the person's Chrome keeps its own per-chat site answers (chat/tools.ts askChromeSite);
 //   ①d "Allow all websites" for the AI's web reads (tools/web-allow-all.ts; docs/DECISIONS.md "Allow all websites covers
 //     the AI's web reads"): the person's own switch, while the team allows it, opens the same plain addresses as ①b on
 //     any site, with no budget (the owner's call, 2026-11-11: "always allow" means no more cards for plain addresses).
@@ -60,10 +67,16 @@ import { parse } from 'tldts'
 import { longSubdomainOf, MAX_SITE_SUBDOMAIN, opaqueParts, siteOfHost, siteToKeep } from '@mycel/shared/web-site'
 import { ROOM_REF_RE, type CardAlwaysKind, type ConfirmDetail, type Locale, type PictureAlwaysKey } from '@mycel/shared/api'
 import { ALL_SITES_ANSWER, WEB_ALLOW_ALL_RISK } from '@mycel/shared'
+
+/** The address card's "이 프로필에서 모든 사이트 허용" answer (a call in one of the person's browser profiles). */
+export const PROFILE_ALL_ANSWER = 'profile_all_sites'
+/** ...and its "모든 프로필에서 모든 사이트 허용" (docs/decisions/20261130-browser-all-profiles.md) */
+export const PROFILES_ALL_ANSWER = 'profiles_all_sites'
 import { ToolError } from '../policy/errors'
 import type { CardOutcome } from '../policy/refusal'
 import { withoutQuoteLines } from '../chat/read-rooms'
 import { isConfidentialChat } from '../safe-ops/confidential'
+import { staticPrivateHost } from '../realtime/private-net'
 import { usable } from '../integrations/connections/store'
 import { webEcho, type EchoCheck } from './connection-urls'
 import { SEE_SQL, seeArgs, type SeeMember } from '../rooms/store'
@@ -150,6 +163,8 @@ export interface ConfirmExtra {
   /** auto mode (chat/always-allow.ts autoHere), with `always`: the call's own floor check passed, so an `auto-if` kind
    * may go without its card. Absent: such a card shows (an `auto` kind needs nothing) */
   auto?: { floorFree: boolean }
+  /** a connector's card: the connection it is about (its logo shows on the card, AskUserRequest.connection) */
+  connection?: { id: string }
 }
 
 /** The person behind a chat turn, as far as a tool needs them. */
@@ -262,9 +277,29 @@ export function typedUrls(db: Database, chatId: string, userId?: string | null):
     // a "#" room token's title is a room's name (any member of a group chat sets it), not the person's typing; a quote
     // line ("Ask Trina about this" quotes another person's room message, web components/rooms/SideChatPanel.tsx
     // withQuote) is someone else's words (chat/read-rooms.ts isQuoteLine): its links ask like any the person did not type
-    for (const u of extractUrls(withoutQuoteLines(r.content).replace(ROOM_REF_RE, ' '))) seen.add(u)
+    const text = withoutQuoteLines(r.content).replace(ROOM_REF_RE, ' ')
+    for (const u of extractUrls(text)) seen.add(u)
+    for (const u of typedHosts(text)) seen.add(u)
   }
   return seen
+}
+
+/** endings that are real top-level domains but read as file names in a message ("intro.md", "report.pdf") */
+const FILE_ENDINGS = new Set(['md', 'txt', 'pdf', 'docx', 'xlsx', 'pptx', 'hwp', 'zip', 'png', 'jpg', 'csv', 'json', 'py', 'js', 'ts', 'sh', 'html'])
+const BARE_HOST = /(?<![\w@./:\\-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62})(?![\w@-]|\.[a-z0-9])/gi
+/** A site name typed without https:// ("ai.jdrtour.com", docs/decisions/20261129-connect-for-non-developers.md): the
+ * address of its first page, https://<host>/, only. A real domain (tldts, ICANN), not a file name, not an e-mail. */
+export function typedHosts(text: string, max = 50): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(BARE_HOST)) {
+    const host = m[1]!.toLowerCase()
+    const p = parse(host)
+    if (!p.isIcann || p.isIp || !p.domain || FILE_ENDINGS.has(p.publicSuffix ?? '')) continue
+    const u = normUrl(`https://${host}/`)
+    if (u && !out.includes(u)) out.push(u)
+    if (out.length >= max) break
+  }
+  return out
 }
 
 /** Web search results saved in the steps of this chat's answers. */
@@ -300,7 +335,8 @@ function sharedChat(db: Database, chatId: string): boolean {
 export function chatUrls(db: Database, chatId: string, userId?: string | null): Set<string> {
   const seen = typedUrls(db, chatId, userId)
   for (const u of searchUrls(db, chatId)) seen.add(u)
-  for (const r of db.query('SELECT url FROM chat_seen_urls WHERE chat_id = ?').all(chatId) as { url: string }[]) seen.add(r.url)
+  // (not the ①f site rows, which are sites, not addresses)
+  for (const r of db.query("SELECT url FROM chat_seen_urls WHERE chat_id = ? AND url NOT LIKE 'site:%'").all(chatId) as { url: string }[]) seen.add(r.url)
   return seen
 }
 
@@ -482,7 +518,7 @@ export function siteLabel(site: string): string {
 /** The address with its %-escapes decoded (as written when they do not decode as UTF-8), for finding random-looking
  * parts and for showing them: control and direction characters it decodes to are shown as U+FFFD (the card's question
  * has the address as written). */
-function decodedUrl(url: string): string {
+export function decodedUrl(url: string): string {
   let d: string
   try { d = decodeURIComponent(url) } catch { return url }
   return d.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '\ufffd')
@@ -507,6 +543,53 @@ function sitesForGood(db: Database, person: TurnPerson | null): boolean {
  * echo always asks). */
 function plainAddress(site: string | null, marks: readonly string[], userinfo: boolean, from: Origin | null): site is string {
   return !!site && !marks.length && !userinfo && from?.origin !== 'echo'
+}
+
+/** a fragment (#…) longer than this, or a path longer than this, is not plain (plainBrowserAddress) */
+const MAX_FRAGMENT_PLAIN = 40, MAX_PLAIN_PATH = 400
+
+/**
+ * An address a site allowance covers without a person looking at it, with no conversation to go by (a person's own MCP
+ * app driving their browser, connectors/remote-mcp/browser.ts): a site name, a query of at most
+ * MAX_UNCONFIRMED_QUERY characters, no long random-looking part, no long name before the site, no user name or
+ * password. Anything else is shown to the person in full first (it can carry data out to an allowed site).
+ */
+export function plainBrowserAddress(rawUrl: string): boolean {
+  return plainBrowserAddressAs(rawUrl, false)
+}
+
+/**
+ * plainBrowserAddress for an address inside the office or home network that has no site name (an IP literal such as
+ * http://192.168.0.1, localhost, a one-word name): its host stands in for the site, every other limit stays. Such an
+ * address is not "not plain" for having no site name; the office card (which shows it in full) is the question it
+ * needs, not the address card, whose words are about a long or random-looking part. Only for a host
+ * staticPrivateHost knows from its text alone (no DNS lookup before the address check).
+ */
+export function plainOfficeAddress(rawUrl: string): boolean {
+  return plainBrowserAddressAs(rawUrl, true)
+}
+
+function plainBrowserAddressAs(rawUrl: string, office: boolean): boolean {
+  const url = normUrl(rawUrl)
+  if (!url) return false
+  const parsed = new URL(url)
+  if (parsed.search.slice(1).length > MAX_UNCONFIRMED_QUERY) return false
+  // the fragment never reaches the site's server, but its page reads it: the same limits as a query (normUrl drops it)
+  let frag = ''
+  try { frag = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(rawUrl.trim()) ? rawUrl.trim() : `https://${rawUrl.trim()}`).hash.slice(1) } catch { frag = '' }
+  if (frag.length > MAX_FRAGMENT_PLAIN || opaqueParts(decodedUrl('https://x/' + frag).slice('https://x/'.length)).length) return false
+  // a long path of readable words carries data as well as a query does
+  if (decodedUrl(url).length - parsed.origin.length > MAX_PLAIN_PATH) return false
+  let site = siteOf(url)
+  if (office) {
+    if (site || staticPrivateHost(parsed.hostname) !== true) return false
+    site = parsed.hostname
+  }
+  const longName = office ? [] : longSubdomain(url, site)
+  // (an office host is checked by its path, query and fragment only: an IP literal's digits are not a random part)
+  const rest = office ? decodedUrl(url).slice(parsed.origin.length) : decodedUrl(url).replace(/^https?:\/\//i, '')
+  const opaque = opaqueParts(rest).filter((m) => !longName.some((n) => n.includes(m)))
+  return plainAddress(site, [...longName, ...opaque], !!(parsed.username || parsed.password), null)
 }
 
 /** Rule ①d may apply to this call: a chat, the turn's own person (whose switch it is, never another member's), a turn
@@ -551,6 +634,36 @@ export function allowSite(db: Database, chatId: string, userId: string, site: st
   if (r.changes) audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: 'web_site', site, on: true, via: 'card', turnId } })
 }
 
+/** The row that keeps a site one person answered in this chat (①f): beside the chat's addresses, never an address */
+const CHAT_SITE = (userId: string, site: string) => `site:${userId}:${site}`
+/** a message of at most this many characters is the person's own typing; a longer one may be pasted text (an e-mail,
+ * a page), whose links are not sites they chose (①f) */
+const SHORT_MESSAGE = 300
+/** The sites of this chat, for the person whose turn it is. `typed` (url-gate ①f): the sites they typed themselves in a
+ * short message (a link or a bare site name). `allowed`: the sites they allowed on their Chrome's site card in this chat
+ * (chat/tools.ts askChromeSite; never the address card). None in a shared or confidential chat. */
+export function chatSites(db: Database, chatId: string | null, userId?: string | null, o: { typed?: boolean; allowed?: boolean } = {}): Set<string> {
+  const out = new Set<string>()
+  if (!chatId || sharedChat(db, chatId) || isConfidentialChat(db, chatId)) return out
+  if (o.typed !== false) {
+    for (const m of db.query(`SELECT content FROM messages WHERE chat_id = ? AND role = 'user' AND auto_sent = 0 AND length(content) <= ${SHORT_MESSAGE}
+      AND id NOT IN (SELECT user_message_id FROM turns WHERE chat_id = ? AND client_kind = 'schedule' AND user_message_id IS NOT NULL)`).all(chatId, chatId) as { content: string }[]) {
+      const text = withoutQuoteLines(m.content).replace(ROOM_REF_RE, ' ')
+      for (const u of [...extractUrls(text), ...typedHosts(text)]) { const s = siteOf(u); if (s) out.add(s) }
+    }
+  }
+  if (!userId || o.allowed === false) return out
+  const head = CHAT_SITE(userId, '')
+  for (const r of db.query("SELECT url FROM chat_seen_urls WHERE chat_id = ? AND source = 'allowed' AND url >= ? AND url < ?").all(chatId, head, `${head}\uffff`) as { url: string }[]) out.add(r.url.slice(head.length))
+  return out
+}
+/** Keep a site the person allowed on their Chrome's site card for the rest of this chat; not in a shared or confidential
+ * chat. Never from the address card (url-gate ①f). */
+export function allowChatSite(db: Database, chatId: string | null, userId: string | null | undefined, site: string | null): void {
+  if (!chatId || !userId || !site || sharedChat(db, chatId) || isConfidentialChat(db, chatId)) return
+  db.query("INSERT INTO chat_seen_urls (chat_id, url, source) VALUES (?, ?, 'allowed') ON CONFLICT(chat_id, url) DO UPDATE SET source = 'allowed'").run(chatId, CHAT_SITE(userId, site))
+}
+
 /** The sites the person allowed for good, as the desktop app's browser hears them with each call (one Always per person:
  * docs/decisions/20261125-one-site-always-desktop-browser.md). Empty where they do not count (allowedSites). */
 export function personSites(db: Database, chatId: string | null, userId: string | null | undefined, person: TurnPerson | null): string[] {
@@ -560,10 +673,15 @@ export function personSites(db: Database, chatId: string | null, userId: string 
 /** The person themselves named this address in the chat: typed it, or allowed it on a card (gateUrl's 'seen' for those,
  * never a learned link). */
 export function namedByPerson(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, userId?: string | null): boolean {
+  return !!personNamed(db, chatId, rawUrl, person, userId)
+}
+
+/** How the person named this address in the chat: 'typed' (in their own message) or 'allowed' (on a card), else null. */
+export function personNamed(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, userId?: string | null): 'typed' | 'allowed' | null {
   const url = normUrl(rawUrl)
-  if (!url) return false
+  if (!url) return null
   const from = originOf(db, chatId, url, person, { userId })
-  return from?.origin === 'typed' || from?.origin === 'allowed'
+  return from?.origin === 'typed' || from?.origin === 'allowed' ? from.origin : null
 }
 
 /**
@@ -779,6 +897,24 @@ export const TEXT = {
     es: "Si permite siempre el sitio, otras direcciones de {site} se abren sin preguntar en todos sus chats a partir de ahora. Las direcciones con cadenas largas difíciles de leer siguen preguntando. Puede quitarlo en Configuración › Permisos para Trina.",
     zh: "如果始终允许此网站，今后在你所有的对话中，{site} 上的其他地址都会不经询问直接打开。带有难以看懂的长字符串的地址仍会询问。可以在设置 › 允许Trina做的事中删除。",
   },
+  /** a call in the person's own Chrome: which of their browser profiles the address opens in */
+  inProfile: {
+    ko: "내 브라우저 프로필 '{profile}'에서 열어요.",
+    en: "It opens in your browser profile '{profile}'.",
+    id: "Alamat ini dibuka di profil browser Anda '{profile}'.",
+    ja: "あなたのブラウザープロフィール「{profile}」で開きます。",
+    es: "Se abre en su perfil de navegador «{profile}».",
+    zh: "将在你的浏览器配置文件“{profile}”中打开。",
+  },
+  /** "이 사이트 항상 허용" for a call in a browser profile: kept for that profile too (chat/tools.ts addLinkSite) */
+  siteAlwaysProfile: {
+    ko: "사이트를 항상 허용하면 브라우저 프로필 '{profile}'에 저장돼요. 앞으로 모든 대화에서 그 프로필은 {site}의 다른 주소도 묻지 않고 열어요(AI가 웹을 읽을 때도 마찬가지예요). 알아보기 어려운 긴 글자가 있는 주소는 계속 물어봐요. 설정 › 브라우저와 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
+    en: "If you always allow the site, it's saved for your browser profile '{profile}': other addresses on {site} open there without asking in all your chats from now on (and when the AI reads the web for you). Addresses with long hard-to-read strings still ask. Remove it in Settings › Browser and Settings › Allowed for Trina.",
+    id: "Jika situs selalu diizinkan, situs itu disimpan untuk profil browser Anda '{profile}': alamat lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda mulai sekarang (juga saat AI membaca web untuk Anda). Alamat dengan teks panjang yang sulit dibaca tetap ditanyakan. Hapus di Pengaturan › Browser dan Pengaturan › Diizinkan untuk Trina.",
+    ja: "サイトを常に許可すると、ブラウザープロフィール「{profile}」に保存されます。今後はすべての会話で、そのプロフィールでは{site}の他のアドレスも確認なしで開きます（AIがWebを読むときも同じです）。読み取りにくい長い文字列があるアドレスは引き続き確認します。設定 › ブラウザー と 設定 › トリナに許可したこと で削除できます。",
+    es: "Si permite siempre el sitio, se guarda para su perfil de navegador «{profile}»: a partir de ahora, otras direcciones de {site} se abren allí sin preguntar en todos sus chats (y cuando la IA lee la web por usted). Las direcciones con cadenas largas difíciles de leer siguen preguntando. Puede quitarlo en Configuración › Navegador y Configuración › Permisos para Trina.",
+    zh: "如果始终允许此网站，它会保存到你的浏览器配置文件“{profile}”：今后在你所有的对话中，该配置文件里 {site} 上的其他地址都会不经询问直接打开（AI 为你读取网页时也一样）。带有难以看懂的长字符串的地址仍会询问。可以在设置 › 浏览器和设置 › 允许Trina做的事中删除。",
+  },
   /** the line of the fourth answer; the risk sentence (shared WEB_ALLOW_ALL_RISK) follows it */
   all: {
     en: 'If you allow all websites, the AI opens public websites without asking when you ask it, in your chats and conversations, until you turn it off in Settings. Addresses with long hard-to-read strings still ask, but that only catches what is easy to spot.',
@@ -792,6 +928,23 @@ export const TEXT = {
     en: 'Allow all websites (turn off in Settings)', ko: '모든 사이트 허용 (설정에서 끌 수 있어요)', id: 'Izinkan semua situs web (matikan di Pengaturan)',
     ja: 'すべてのサイトを許可（設定でオフにできます）', es: 'Permitir todos los sitios web (desactívelo en Configuración)', zh: '允许所有网站（可在设置中关闭）',
   },
+  /** the line of "이 프로필에서 모든 사이트 허용" on the card of a call in a browser profile; the risk sentence follows */
+  profileAll: {
+    en: "If you allow all sites in this profile, the AI stops asking about sites in your browser profile '{profile}', in all your chats and scheduled tasks, until you change it in Settings › Browser. Banking and payment sites still ask, and your team's own pages and this computer stay off limits.",
+    ko: "이 프로필에서 모든 사이트를 허용하면, 설정 › 브라우저에서 바꿀 때까지 브라우저 프로필 '{profile}'에서는 모든 대화와 예약 작업에서 사이트마다 묻지 않아요. 은행·결제 사이트는 계속 묻고, 팀 페이지와 이 컴퓨터 주소는 계속 열지 않아요.",
+    id: "Jika semua situs diizinkan di profil ini, AI tidak lagi bertanya soal situs di profil browser Anda '{profile}', di semua obrolan dan tugas terjadwal, sampai Anda mengubahnya di Pengaturan › Browser. Situs bank dan pembayaran tetap ditanyakan, dan halaman tim Anda sendiri dan komputer ini tetap tidak dibuka.",
+    ja: "このプロフィールですべてのサイトを許可すると、設定 › ブラウザー で変えるまで、ブラウザープロフィール「{profile}」ではすべての会話と予約タスクでサイトごとに確認しません。銀行・決済サイトは引き続き確認し、チーム自身のページとこのコンピューターのアドレスは引き続き開きません。",
+    es: "Si permite todos los sitios en este perfil, la IA deja de preguntar por los sitios en su perfil de navegador «{profile}», en todos sus chats y tareas programadas, hasta que lo cambie en Configuración › Navegador. Los sitios de bancos y pagos siguen preguntando, y las páginas de su propio equipo y de este ordenador siguen sin abrirse.",
+    zh: "如果在此配置文件中允许所有网站，在你于设置 › 浏览器中更改之前，AI 在你的浏览器配置文件“{profile}”中、在所有对话和定时任务里都不再逐个询问网站。银行和支付网站仍会询问，团队自己的页面和本机地址仍不会打开。",
+  },
+  allowProfileAll: {
+    en: 'Allow all sites in this profile', ko: '이 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di profil ini',
+    ja: 'このプロフィールですべてのサイトを許可', es: 'Permitir todos los sitios en este perfil', zh: '在此配置文件中允许所有网站',
+  },
+  allowProfilesAll: {
+    en: 'Allow all sites in every profile', ko: '모든 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di semua profil',
+    ja: 'すべてのプロフィールですべてのサイトを許可', es: 'Permitir todos los sitios en todos los perfiles', zh: '在所有配置文件中允许所有网站',
+  },
   labelUrl: { ko: '주소', en: 'Address', id: 'Alamat', ja: 'アドレス', es: 'Dirección', zh: '地址' },
   allow: { ko: '열기', en: 'Open', id: 'Buka', ja: "開く", es: "Abrir", zh: "打开" },
   allowSiteAlways: {
@@ -802,7 +955,17 @@ export const TEXT = {
 } satisfies Record<string, Record<Locale, string>>
 
 /** 'seen', 'site', 'all' and 'docs' opened without a card (①, ①b, ①d and ①e), 'confirmed' after one. */
-export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed'
+/** 'profile': a plain address in one of the person's browser profiles that no rule here opens: the profile's own site
+ * list decides, and its site card asks for a site it lacks (one card, the site only), never this address card first */
+export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed' | 'profile'
+
+/** A call in one of the person's own browser profiles (chat/tools.ts): its name for the card, and its site rules.
+ * `allSites`: its "Allow all sites in this profile" holds in this chat (chrome/all-sites.ts): a plain address opens as
+ * under "Allow all websites" (①d). `offerAll`: the card may offer it (the team allows it, the profile asks per site);
+ * `allowAll` turns it on when the person picks it. `siteCard`: the profile decides a plain address by its own site list
+ * (GateResult 'profile'): its site card asks for a site it lacks, and a profile limited to its list refuses one outside
+ * it before this gate (chat/tools.ts ownListRefusal), so only a listed site reaches here from there. */
+export interface GateProfile { label: string; keepsSites: boolean; allSites?: boolean; offerAll?: boolean; allowAll?: () => void; allowAllProfiles?: () => void; siteCard?: boolean }
 
 /**
  * Throws ToolError unless the URL may be fetched. `person` is null outside a chat turn (no one to ask): then only ①
@@ -810,7 +973,7 @@ export type GateResult = 'seen' | 'site' | 'all' | 'docs' | 'confirmed'
  * person of the turn; the sites they allowed (①b: for good) and their "Allow all websites" (①d) count only for them
  * (none without it). `docs`: web_fetch, where a page of the app's own docs opens with no card (①e). Decides from the address text and the database alone: the caller looks the name up only after a yes.
  */
-export async function gateUrl(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, o: { egressKnown?: boolean; turnId?: string | null; userId?: string | null; connection?: boolean; docs?: boolean } = {}): Promise<GateResult> {
+export async function gateUrl(db: Database, chatId: string | null, rawUrl: string, person: TurnPerson | null, o: { egressKnown?: boolean; turnId?: string | null; userId?: string | null; connection?: boolean; docs?: boolean; profile?: GateProfile } = {}): Promise<GateResult> {
   const url = normUrl(rawUrl)
   if (!url) throw new ToolError('only http and https URLs can be fetched')
   const outOfScope = person?.scope?.(url)
@@ -849,13 +1012,16 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     plain = plainAddress(site, marks, userinfo, from)
     if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
-    else if (plain && allSitesTurn() && webAllowAll(db, o.userId)) return 'all'
+    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (!long && !noEgress) {
     const from = originOf(db, chatId, url, person, o)
     if (from?.origin === 'typed' || from?.origin === 'allowed') return 'seen'
     plain = plainAddress(site, marks, userinfo, from)
     // ①b: a site the person allowed for good, outside the link budget (never for an echo)
     if (plain && allowedSites(db, chatId, o.userId, person).has(site!)) return 'site'
+    // ①f: a site the person typed in a short message of this chat, in a turn they watch; a learned link there still
+    // spends the link budget below (a page could otherwise lead any number of addresses there)
+    if (plain && !unattended && from?.origin !== 'learned' && chatSites(db, chatId, o.userId, { allowed: false }).has(site!)) return 'seen'
     if (from?.origin === 'learned') {
       if (chatId && spendLinkBudget(db, chatId, url, o.turnId ?? null, from, unattended)) return 'seen'
       why = 'budget'
@@ -864,7 +1030,7 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // page / search result: their own wording)
     if (from?.origin === 'echo') why = from.conn ? 'echo' : 'echoWeb'
     // ①d: the "Allow all websites" of the person whose turn it is (no budget: the owner's call, 2026-11-11)
-    else if (plain && allSitesTurn() && webAllowAll(db, o.userId)) return 'all'
+    else if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   } else if (noEgress && (!long || !unattended)) {
     // the exit address not known yet (tools/egress.ts): only ①d, the person's own switch, opens a plain address without
     // the card (docs/decisions/20261116-always-allow-more-cards.md). A plain address has a site name, never a number
@@ -880,8 +1046,18 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
     // lookup. Only a plain one (no random-looking part, no long name, no user name or password), never a long query
     // (above); in a run nobody watches only the person's own scheduled run, whose card listed it
     if (!long && plain && (from?.origin === 'typed' || from?.origin === 'allowed') && (!unattended || !!person?.scheduledRun?.())) return 'seen'
-    if (plain && allSitesTurn() && webAllowAll(db, o.userId)) return 'all'
+    // not ①f here: while the exit address is unknown only the exact address the person typed opens, never another
+    // address on its site (the fail-safe of design tab 7; tests/unit/p0-webfetch-gate.test.ts, egress-learn.test.ts)
+    if (plain && allSitesTurn() && (webAllowAll(db, o.userId) || !!o.profile?.allSites)) return 'all'
   }
+  // a call in the person's own browser profile, in a turn they watch: a plain address (as an MCP app's call has it,
+  // plainBrowserAddress: no random-looking part, no long query, path or fragment, no user name) is the profile's to
+  // decide. Its own site list opens it, or its site card asks for the site (the site, four answers), so the person never
+  // gets this address card and then that site card for one page (QA A-21). An address that can carry data out (a mark,
+  // a long query, an echo of what the AI sent) still shows here in full first
+  // (the site card then shows this address in words under the site: chat/tools.ts askChromeSite). Never in a
+  // confidential chat, where every address the AI chose shows here
+  if (o.profile?.siteCard && !unattended && (why === 'unseen' || why === 'budget') && plain && plainBrowserAddress(rawUrl) && !(chatId && isConfidentialChat(db, chatId))) return 'profile'
   // nobody to ask (no turn, or a scheduled run): say why, so the AI tells the person what really happened
   if (unattended) {
     const b = budgetFor(true)
@@ -904,6 +1080,8 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   // a function, so "$&" or "$`" in an address is shown as written (a string replacement would expand them)
   const shown = url.length > 2000 ? url.slice(0, 2000) + '…' : url
   const lines = [TEXT[why][L].replace('{turn}', String(LINK_BUDGET.turn)).replace('{chat}', String(LINK_BUDGET.chat)).replace('{url}', () => shown)]
+  // a call in the person's own Chrome: the card names the profile (the first card of a call, before any site card)
+  if (o.profile) lines.push(TEXT.inProfile[L].replace('{profile}', () => o.profile!.label))
   if (longName.length) lines.push(TEXT.longName[L])
   if (opaque.length) lines.push(TEXT.opaque[L])
   // "이 사이트 항상 허용": only where an allowance could ever apply (not while the exit address is
@@ -914,28 +1092,39 @@ export async function gateUrl(db: Database, chatId: string | null, rawUrl: strin
   // For good in every chat (Rule A, B3), a shared chat with a guest too; not offered where it cannot be kept (the team's
   // switch off, a Slack question, a draft): there is no site for this chat only (docs/decisions/20261123-one-always-allow.md)
   const offerSite = !!(site && person.choose && why !== 'echo' && why !== 'echoWeb' && !noEgress && !marks.length && !userinfo && siteScope(db, chatId, o.userId)) && sitesForGood(db, person)
-  if (offerSite) lines.push(TEXT.siteAlways[L].replace('{site}', () => siteLabel(site!)))
+  if (offerSite) lines.push(o.profile?.keepsSites
+    ? TEXT.siteAlwaysProfile[L].replace(/\{(profile|site)\}/g, (_m, k: string) => (k === 'profile' ? o.profile!.label : siteLabel(site!)))
+    : TEXT.siteAlways[L].replace('{site}', () => siteLabel(site!)))
   // "Allow all websites (turn off in Settings)": on the first card already (the owner's call, 2026-11-11, as Claude's own
   // apps offer "always allow" at once), only where ①d could open this very address next time (a plain address, not an
   // echo, in a turn ①d applies to), while the team allows it and the person's switch is off. Picking it opens this
   // address and turns the switch on (read with the team's policy in one transaction)
-  const offerAll = !!(person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn() && teamAllowsWebAll(db) && !webAllowAll(db, o.userId))
+  // (never on a card for the person's own Chrome: "all websites" is not sent to a browser profile, whose sites are its own)
+  const offerAll = !!(!o.profile && person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn() && teamAllowsWebAll(db) && !webAllowAll(db, o.userId))
   if (offerAll) lines.push(`${TEXT.all[L]} ${WEB_ALLOW_ALL_RISK[L]}`)
+  // ...and its own "이 프로필에서 모든 사이트 허용" on a card for a call in a profile (the owner, 2026-11-29: "이걸 진짜
+  // 매번 매번 띄울꺼야???"): where ①d could open this address next time, the profile asking per site
+  const offerProfileAll = !!(o.profile?.offerAll && o.profile.allowAll && !o.profile.allSites && person.choose && plain && why !== 'echo' && why !== 'echoWeb' && allSitesTurn())
+  if (offerProfileAll) lines.push(`${TEXT.profileAll[L].replace('{profile}', () => o.profile!.label)} ${WEB_ALLOW_ALL_RISK[L]}`)
   const extra: ConfirmExtra | undefined = marks.length ? { details: [{ label: TEXT.labelUrl[L], text: readable, marks }] } : undefined
   const question = lines.join('\n\n')
-  const answer = offerSite || offerAll
+  const answer = offerSite || offerAll || offerProfileAll
     ? await person.choose!(question, [
       { label: TEXT.allow[L], value: 'allow' },
       ...(offerSite ? [{ label: TEXT.allowSiteAlways[L].replace('{site}', () => siteLabel(site!)), value: 'site' }] : []),
       ...(offerAll ? [{ label: TEXT.allowAll[L], value: ALL_SITES_ANSWER }] : []),
+      ...(offerProfileAll ? [{ label: TEXT.allowProfileAll[L], value: PROFILE_ALL_ANSWER }] : []),
+      ...(offerProfileAll && o.profile!.allowAllProfiles ? [{ label: TEXT.allowProfilesAll[L], value: PROFILES_ALL_ANSWER }] : []),
       { label: TEXT.deny[L], value: 'deny' },
     ], extra)
     : (await person.confirm(question, TEXT.allow[L], TEXT.deny[L], extra)) ? 'allow' : null
-  if (answer !== 'allow' && answer !== 'site' && answer !== ALL_SITES_ANSWER) {
+  if (answer !== 'allow' && answer !== 'site' && answer !== ALL_SITES_ANSWER && !((answer === PROFILE_ALL_ANSWER || answer === PROFILES_ALL_ANSWER) && offerProfileAll)) {
     throw new ToolError('the user did not allow opening this address. Do not try other addresses to get around this; tell the user what you could not do')
   }
   if (chatId && !long && !noEgress) rememberUrls(db, chatId, [url], 'allowed')
   if (answer === 'site' && offerSite) allowSite(db, chatId!, o.userId!, site!, o.turnId ?? null)
   if (answer === ALL_SITES_ANSWER && offerAll && setWebAllowAll(db, o.userId!, true, { via: 'card', turnId: o.turnId ?? null })) person.webAccessChanged?.()
+  if (answer === PROFILE_ALL_ANSWER && offerProfileAll) o.profile!.allowAll!()
+  if (answer === PROFILES_ALL_ANSWER && offerProfileAll) (o.profile!.allowAllProfiles ?? o.profile!.allowAll)!()
   return 'confirmed'
 }

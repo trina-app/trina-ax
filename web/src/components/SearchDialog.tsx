@@ -62,7 +62,7 @@ import { useLocale, useT, type MessageKey } from '../i18n'
 import { aiName } from '../lib/tabs'
 import { newChatPath } from '../lib/newChat'
 import { useOverlayEntry } from '../lib/backCloses'
-import { isAdmin, useMe } from '../store/session'
+import { canChooseEngine, isAdmin, useMe } from '../store/session'
 import { useFreeRoam } from '../store/demo'
 import { useGuestAiOff, useGuestFolderHref } from './GuestView'
 import { openTeamFile } from '../lib/sidePanel'
@@ -163,6 +163,9 @@ interface Row {
   typed?: boolean
 }
 interface Section { id: string; label: string; rows: Row[] }
+/** the "Ask Trina: “…”" row (askRow) and how much of the text it shows */
+const ASK_KEY = 'act:ask'
+const ASK_SHOWN = 60
 interface Skill { path: string; name: string; description: string; title?: string }
 
 const onMac = () => platform() === 'mac' || platform() === 'ios'
@@ -730,8 +733,9 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
           // conversations with unread messages, as the 대화 list marks them (mentions first)
           ...unreadRooms(myRooms).map((r) => ({ ...roomRow(r, roomTitle(r)), key: `unread:${r.id}`, match: false, attention: true, sub: t('rooms.unread', { n: r.unreadCount }) })),
           ...allSchedules.filter((s) => s.needsReview).map((s) => scheduleRow(s, t('search.attn.review'))),
-          // an app on a computer checked from elsewhere is not a fault (lib/integrations.ts awayFromComputer)
-          ...allMcp.filter((i) => i.status !== 'connected' && !awayFromComputer(i)).map((i) => mcpRow(i, t(i.status === 'needs_auth' ? 'search.attn.signIn' : 'search.attn.error'))),
+          // an app on a computer checked from elsewhere is not a fault (lib/integrations.ts awayFromComputer), nor is a
+          // check that got no clear answer ("not checked yet", docs/decisions/20261129-connector-honest-status.md)
+          ...allMcp.filter((i) => i.status !== 'connected' && !i.unconfirmed && !awayFromComputer(i)).map((i) => mcpRow(i, t(i.status !== 'needs_auth' ? 'search.attn.error' : i.auth === 'bearer' || i.auth === 'header' ? 'search.attn.key' : 'search.attn.signIn'))),
         ].slice(0, 5)
         push('attention', t('search.attention'), attention)
         const busy = new Set(attention.map((r) => r.key))
@@ -801,7 +805,35 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, sent, room, chips, chipsShown, parts, tab, recent, projects, skills, schedules, mcp, foundNow, namesNow, hitsNow, roomFilesNow, hitsShown, hitsMore, actions, locale, myRooms, people, meId, roomTitle, listed, listLoaded, requests, onScreen, projectFirst, guestFolder, guest, filtered, where, freeRoam, recentFiles, roomsLoaded, me])
 
-  const rows = useMemo(() => sections.flatMap((s) => s.rows), [sections])
+  // "Ask Trina: “…”" (docs/decisions/20261130-past-chat-search.md): the "Ask Trina" action with the typed text, sent at
+  // once as the first message of a new chat of the person's own (never a project's: its new chats are shared). Not with
+  // a filter or a chip on (the text is a search of rooms then), nor for a guest whose AI is off. On a computer the last
+  // row (Enter still opens the top result; ⌘Enter asks from anywhere), on a phone the first (asked only by a tap)
+  const narrow = useMediaQuery('(max-width: 767.98px)')
+  const askText = q.trim()
+  const askRow: Row | null = askText && !filtered && !chipsOn.length && (tab === 'all' || tab === 'chats') && !(guest && guestAiOff)
+    ? { key: ASK_KEY, kind: 'action', icon: AskAi, title: t('search.askAiWith', { name: aiName(t), q: [...askText].length > ASK_SHOWN ? `${[...askText].slice(0, ASK_SHOWN).join('')}…` : askText }), href: '', after: () => void askTrina(askText) }
+    : null
+  const shownSections: Section[] = useMemo(() => {
+    if (!askRow) return sections
+    const rest = sections.map((x) => ({ ...x, rows: x.rows.filter((r) => r.key !== 'act:chat') })).filter((x) => x.rows.length)
+    const ask: Section = { id: 'ask', label: '', rows: [askRow] }
+    return narrow ? [ask, ...rest] : [...rest, ask]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sections, askRow?.title, narrow])
+  const askTrina = async (text: string) => {
+    const who = me
+    if (!who) return
+    try {
+      const pick = canChooseEngine(who) ? { engine: who.user.prefs.engine, model: who.user.prefs.model ?? null, ...(who.user.prefs.effort ? { effort: who.user.prefs.effort } : {}) } : {}
+      const r = await useChats.getState().send({ chatId: null, content: text, attachments: [], author: { id: who.user.id, name: who.user.name }, projectId: null, origin: 'search', ...pick })
+      navigate(`/c/${r.chatId}`)
+    } catch {
+      // refused (a used-up limit, no AI): the new-chat box with the text, which says why when it is sent
+      navigate(newChatPath({ prompt: text }))
+    }
+  }
+  const rows = useMemo(() => shownSections.flatMap((s) => s.rows), [shownSections])
   const chosen = sel.key === null ? -1 : rows.findIndex((r) => r.key === sel.key)
   const activeIndex = chosen >= 0 ? chosen : Math.min(sel.index, rows.length - 1)
   const active = rows[activeIndex]
@@ -931,11 +963,18 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                 e.preventDefault()
                 setMenu(null)
                 if (rows.length) choose(e.key === 'ArrowDown' ? Math.min(rows.length - 1, activeIndex + 1) : Math.max(0, activeIndex - 1))
+              } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && askRow) {
+                // ⌘Enter (Ctrl+Enter): ask Trina with the text, whichever row is lit
+                e.preventDefault()
+                go(askRow)
               } else if (e.key === 'Enter' && e.altKey) {
                 e.preventDefault()
                 if (active?.chat) (menu ? closeMenu() : openMenu(active))
               } else if (e.key === 'Enter') {
                 e.preventDefault()
+                // the ask row is asked only when chosen, or on a computer once every search came back with nothing: never
+                // by a phone keyboard's Go key, nor while results are still coming
+                if (active?.key === ASK_KEY && sel.key !== ASK_KEY && (phone || loading)) return
                 if (active) go(active)
               } else if (!e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && input.selectionStart === input.selectionEnd) {
                 // ← at the start or → at the end of the text changes the type; elsewhere the caret moves as usual
@@ -1031,9 +1070,9 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
           {hitsNow?.failed && wantMessages && <p className="px-3 py-2 text-sm text-danger" data-testid="search-messages-failed">{t('search.messagesFailed')}</p>}
           {(wantMessages ? hitsNow?.filters : wantNames ? roomFilesNow?.filters : undefined)?.roomGone && <p className="px-3 py-2 text-sm text-muted" data-testid="search-here-gone">{t('search.hereGone')}</p>}
           {!!missingFilters?.length && <p className="px-3 py-2 text-sm text-muted" data-testid="search-filter-missing">{t('search.filterMissing', { filters: missingFilters.join(', ') })}</p>}
-          {sections.map((s) => (
+          {shownSections.map((s) => (
             <div key={s.id} role="group" aria-labelledby={`sh-${s.id}`} data-testid={`search-section-${s.id}`} className="pb-1">
-              <p id={`sh-${s.id}`} className="px-3 pt-3 pb-1.5 text-xs text-faint">{s.label}</p>
+              <p id={`sh-${s.id}`} className={s.label ? 'px-3 pt-3 pb-1.5 text-xs text-faint' : 'sr-only'}>{s.label || t('sidebar.askAi', { name: aiName(t) })}</p>
               {s.rows.map((r) => {
                 const on = r === active
                 const Icon = r.icon
@@ -1134,17 +1173,19 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
                         </span>
                       </Tooltip>
                     )}
+                    {/* the ask row's own key, from any row (a keyboard's: phones have none) */}
+                    {r.key === ASK_KEY && <kbd className="shrink-0 font-sans text-xs text-faint max-md:hidden" data-testid="search-ask-key">{onMac() ? '⌘↵' : 'Ctrl ↵'}</kbd>}
                     {/* the Enter hint is for a keyboard: phones (below 768px) have none */}
-                    {on && <CornerDownLeft size={15} className="shrink-0 text-faint max-md:hidden" aria-hidden />}
+                    {on && r.key !== ASK_KEY && <CornerDownLeft size={15} className="shrink-0 text-faint max-md:hidden" aria-hidden />}
                   </div>
                 )
               })}
             </div>
           ))}
-          {!sections.length && !loading && !failed && !errorNow && (
+          {!shownSections.length && !loading && !failed && !errorNow && (
             <p className="px-3 py-8 text-center text-sm text-faint" data-testid="search-none">{room && !sent ? t('search.hereHint') : tab === 'files' && !sent ? t(guestFolder ? 'search.filesHintGuest' : 'search.filesHint') : t('search.none')}</p>
           )}
-          {!sections.length && loading && <p className="px-3 py-8 text-center text-sm text-faint">…</p>}
+          {!shownSections.length && loading && <p className="px-3 py-8 text-center text-sm text-faint">…</p>}
         </div>
         {menu?.row.chat && (
           <div role="menu" aria-label={t('search.rowActions')} data-testid="search-row-menu" className="absolute right-6 z-10 w-44 rounded-xl border border-line bg-surface p-1 shadow-xl" style={{ top: menu.top }}>

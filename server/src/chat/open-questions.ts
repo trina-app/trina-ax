@@ -5,7 +5,8 @@
 // (the card or the message box, POST /api/turns/:id/answer), even hours later, starts the chat's next turn with the
 // answer as its user message, continuing from the asking answer (Claude resumes its session there). Several questions
 // of one answer: the turn starts once the last one is answered. Any other turn started in the chat closes them
-// (ChatRuntime.createTurn): the conversation went on without them.
+// (ChatRuntime.createTurn): the conversation went on without them. A waiting call's card (below) closes only when its
+// own person writes a new message (docs/decisions/20261128-stale-approval-cards.md), as not done.
 // In a shared chat the card is the asker's only (listed for them, answered only by them: the turn's own person), and
 // the answer becomes their message there, which everyone in the chat reads (owner 2026-11-19: in a shared chat
 // everything is shared). A Slack turn and a scheduled run keep the wait inside the call (chat/turn.ts waitForPerson):
@@ -243,14 +244,34 @@ function alwaysAlso(db: Database, r: Row, value: unknown): string[] {
   }).map((x) => x.request_id)
 }
 
+/** One card a new turn closed (closeChatQuestions): what the apps are told to close. `question`: the AI's own ask_user
+ * question, for closedQuestionNote (null for the server's safety cards: delete, share, a site, which name files, people
+ * and links only their asker sees). `movedOn`: a waiting call's card its own person went past by writing a new message
+ * (docs/decisions/20261128-stale-approval-cards.md): its call, tool and arguments, and the answer that asked for it. */
+export interface ClosedQuestion {
+  requestId: string; turnId: string; userId: string; answered: boolean; question: string | null
+  movedOn?: { tool: string; args: unknown; messageId: string }
+}
+
+/** Waiting cards that only ask to read (docs/decisions/20261130-shared-chat-waiting-card.md): web_fetch's address card
+ * opens one web page; nothing is changed, saved or sent. A no to one is always safe, so in a shared chat another
+ * person's own new message closes them, as it closes the AI's questions: the conversation went on. Every other waiting
+ * card (a send, a write, a share, a browser action in the asker's own window) stays the asker's alone. */
+export const READ_CARD_TOOLS: ReadonlySet<string> = new Set(['web_fetch'])
+
 /** A new turn starts in the chat: the AI's own questions still there go (answered ones with their turn, the rest because
  * the conversation went on without them). A waiting call's card stays, unanswered, with any answered card of the same
- * answer (docs/decisions/20261122-late-card-answer-resumes.md: the person typed instead of pressing; the card still
- * runs that call when pressed, and the new turn's AI is told it waits, waitingCardsNote). What the apps are told to
- * close; `question`: the AI's own ask_user question, for closedQuestionNote (null for the server's safety cards: delete,
- * share, a site, which name files, people and links only their asker sees). */
-export function closeChatQuestions(db: Database, chatId: string, under: string | null = null): { requestId: string; turnId: string; userId: string; answered: boolean; question: string | null }[] {
-  const rows = db.query('SELECT request_id, message_id, turn_id, user_id, answer, request, call_tool FROM open_questions WHERE chat_id = ?').all(chatId) as Pick<Row, 'request_id' | 'message_id' | 'turn_id' | 'user_id' | 'answer' | 'request' | 'call_tool'>[]
+ * answer (docs/decisions/20261122-late-card-answer-resumes.md), while the chat goes on without its person (another
+ * person's message in a shared chat, a late press of another card, a scheduled run): only its own buttons, or its own
+ * person moving on, decide it.
+ * `movedOnBy`: the person whose own new message this turn is (docs/decisions/20261128-stale-approval-cards.md, like
+ * Claude Code, where typing instead of answering a permission prompt rejects that call): their waiting call cards here
+ * close as not done, with the cards of the same answer they had already pressed (that answer's calls run only once all
+ * of its cards are answered, so none of them ran). In a shared chat their message also closes another person's waiting
+ * cards of an answer whose every waiting card only reads (READ_CARD_TOOLS; docs/decisions/20261130-shared-chat-waiting-
+ * card.md): returned with `movedOn` and that person's `userId`. */
+export function closeChatQuestions(db: Database, chatId: string, under: string | null = null, movedOnBy: string | null = null): ClosedQuestion[] {
+  const rows = db.query('SELECT request_id, message_id, turn_id, user_id, answer, request, call_tool, call_args FROM open_questions WHERE chat_id = ?').all(chatId) as Pick<Row, 'request_id' | 'message_id' | 'turn_id' | 'user_id' | 'answer' | 'request' | 'call_tool' | 'call_args'>[]
   if (!rows.length) return []
   // a message whose waiting call's card is still open keeps its call cards (answered or not), while the new turn goes
   // on under its asking answer (`under`: the new turn's user message): an edit, a regenerate or another branch went on
@@ -258,15 +279,74 @@ export function closeChatQuestions(db: Database, chatId: string, under: string |
   // (a turn with no message of its own, a scheduled run: the chat did not go on from a branch, the cards stay)
   const onBranch = (id: string) => !under || descends(db, under, id)
   const waiting = new Set(rows.filter((r) => r.call_tool && r.answer === null && onBranch(r.message_id)).map((r) => `${r.message_id}\u0000${r.user_id}`))
-  const keep = (r: (typeof rows)[number]) => !!r.call_tool && waiting.has(`${r.message_id}\u0000${r.user_id}`)
+  // another person's answer whose every waiting card only reads (READ_CARD_TOOLS): the conversation went on without it,
+  // as with the AI's questions. One card of that answer that sends or writes keeps them all for their asker
+  const groups = new Map<string, boolean>()
+  for (const r of rows) if (r.call_tool) { const g = `${r.message_id}\u0000${r.user_id}`; groups.set(g, (groups.get(g) ?? true) && READ_CARD_TOOLS.has(r.call_tool)) }
+  const readsOnly = (r: (typeof rows)[number]) => movedOnBy !== null && r.user_id !== movedOnBy && groups.get(`${r.message_id}\u0000${r.user_id}`) === true
+  const own = (r: (typeof rows)[number]) => movedOnBy !== null && (r.user_id === movedOnBy || readsOnly(r))
+  const keep = (r: (typeof rows)[number]) => !!r.call_tool && waiting.has(`${r.message_id}\u0000${r.user_id}`) && !own(r)
   const gone = rows.filter((r) => !keep(r))
   if (!gone.length) return []
   const del = db.query('DELETE FROM open_questions WHERE request_id = ?')
   for (const r of gone) del.run(r.request_id)
   return gone.map((r) => {
     const card = parse(r.request)
-    return { requestId: r.request_id, turnId: r.turn_id, userId: r.user_id, answered: r.answer !== null, question: card?.kind === 'ask_user' && card.origin !== 'server' && !r.call_tool ? card.question : null }
+    let args: unknown = {}
+    if (r.call_tool) { try { args = JSON.parse(r.call_args ?? '{}') } catch {} }
+    // (a card of a group still waiting: the person went past it, not the answer it belonged to)
+    const movedOn = r.call_tool && own(r) && waiting.has(`${r.message_id}\u0000${r.user_id}`) ? { tool: r.call_tool, args, messageId: r.message_id } : undefined
+    return { requestId: r.request_id, turnId: r.turn_id, userId: r.user_id, answered: r.answer !== null, question: card?.kind === 'ask_user' && card.origin !== 'server' && !r.call_tool ? card.question : null, ...(movedOn ? { movedOn } : {}) }
   })
+}
+
+/** The engine message's block when this message closed the person's own waiting cards (closeChatQuestions movedOnBy):
+ * each call's result is a no, as a permission prompt answered by typing is in Claude Code. '' when there are none. */
+export function movedOnNote(calls: readonly { tool: string; args: unknown }[]): string {
+  if (!calls.length) return ''
+  const lines = calls.slice(0, 20).map((c) => `- ${c.tool} ${JSON.stringify(c.args ?? {}).slice(0, 600)}: declined. The user did not answer its card and sent this message instead, so the card closed by itself and nothing of it was done.`)
+  const more = calls.length > 20 ? `\n- and ${calls.length - 20} more, the same` : ''
+  // (the arguments are the AI's own words from its earlier call: inside the block, never a tag of their own)
+  const body = `${lines.join('\n')}${more}`.replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+  return `<cards_closed>\nThe card${calls.length > 1 ? 's' : ''} your earlier call${calls.length > 1 ? 's' : ''} raised in this chat closed when the user sent this message without answering ${calls.length > 1 ? 'them' : 'it'}. Each call's result:\n${body}\nThis message is their reply: go on from it. Those cards are gone from the screen, so never ask the user to cancel, close or press them. If this message still wants one of those actions, call the tool again (it asks again on a new card).\n</cards_closed>`
+}
+
+/** The engine message's block when this message closed another person's waiting read cards in a shared chat
+ * (closeChatQuestions, READ_CARD_TOOLS): whose request stopped there, never what it opened (their words and pages are
+ * theirs). '' when there are none. */
+export function closedCardNote(closed: readonly { name: string }[]): string {
+  if (!closed.length) return ''
+  const json = JSON.stringify([...new Set(closed.map((c) => c.name))].map((person) => ({ person }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+  return `<closed_card>\nThis message closed a card where another person's earlier request here waited for their OK to open a web page: ${json}. Nothing was opened, and the card is gone from their screen, so never ask anyone to press, allow or decline it. If this message carries that request on (another way, without that page), do it as this message asks, once: it is now the one line of that work. Otherwise do what this message asks and add one line that their request stopped before that page and they can ask again.\n</closed_card>`
+}
+
+/** The engine message's block when a waiting card of another person is still open in this shared chat (or ''): who it
+ * waits for, never what it asks. Only they can answer it (a send or a write is their consent alone,
+ * docs/decisions/20261128-stale-approval-cards.md). `nameOf`: a person's label name (chat/shared.ts labelName). */
+export function othersCardNote(db: Database, chatId: string, userId: string, under: string, nameOf: (id: string) => string): string {
+  // only cards asked on the branch this turn goes on from (`under`: its user message): a card of another branch is not
+  // in this conversation
+  const rows = db.query('SELECT user_id, message_id FROM open_questions WHERE chat_id = ? AND user_id != ? AND answer IS NULL AND call_tool IS NOT NULL ORDER BY created_at').all(chatId, userId) as { user_id: string; message_id: string }[]
+  const ids = [...new Set(rows.filter((r) => descends(db, under, r.message_id)).map((r) => r.user_id))]
+  if (!ids.length) return ''
+  const json = JSON.stringify(ids.slice(0, 10).map((id) => ({ person: nameOf(id) }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')
+  return `<others_card>\nAn earlier request of another person here still waits on their own card: ${json}; only they can answer it, on their screen. Never ask the user who wrote this message to press, allow or decline it, and never say it waits for this user. When that request comes up, name that person as the one it waits for. Do not do that request again for this user unless this message asks for it; then say in one line that the earlier card still waits for its person.\n</others_card>`
+}
+
+/** The people who wrote in the chat after a waiting card was asked, up to the message that answers it (`parentId`: the
+ * press's parent, chat/open-questions.ts pressParent), for the press's turn: the chat went on meanwhile. Label names. */
+export function othersSince(db: Database, askedAnswerId: string, parentId: string | null, userId: string, nameOf: (id: string) => string): string[] {
+  const up = db.query('SELECT parent_id, role, author_id FROM messages WHERE id = ?')
+  const who = new Set<string>()
+  let at: string | null = parentId
+  for (let i = 0; at && at !== askedAnswerId && i < 5000; i++) {
+    const m = up.get(at) as { parent_id: string | null; role: string; author_id: string | null } | null
+    if (!m) return []
+    if (m.role === 'user' && m.author_id && m.author_id !== userId) who.add(m.author_id)
+    at = m.parent_id
+  }
+  // (not on the asking answer's branch: no "since")
+  return at === askedAnswerId ? [...who].map(nameOf) : []
 }
 
 /** `id` is `ancestor` or comes after it in the chat's message tree (parent_id links; fails closed after many steps). */
@@ -285,14 +365,15 @@ export function descends(db: Database, id: string, ancestor: string): boolean {
  * (the person switched to another branch since: the press goes on where the card was asked). */
 export const pressParent = (db: Database, leaf: string | null, asking: string): string => (leaf && descends(db, leaf, asking) ? leaf : asking)
 
-/** The engine message's block when a waiting call's card of this person is still open in the chat (or ''): the
- * person wrote instead of pressing it. Their message never answers it (a safety card is decided by its buttons). */
+/** The engine message's block when a waiting call's card of this person is still open in the chat (or ''): this turn
+ * is not their own new message (a press of another card), so the card stayed (a new message of theirs closes it:
+ * closeChatQuestions movedOnBy). This message never answers it (a safety card is decided by its buttons). */
 export function waitingCardsNote(db: Database, chatId: string, userId: string, turnId: string): string {
   // (a card this turn raised itself, running a call again, is not an earlier one)
   const rows = db.query('SELECT call_tool FROM open_questions WHERE chat_id = ? AND user_id = ? AND turn_id != ? AND answer IS NULL AND call_tool IS NOT NULL ORDER BY created_at').all(chatId, userId, turnId) as { call_tool: string }[]
   if (!rows.length) return ''
   const tools = [...new Set(rows.map((r) => r.call_tool))].slice(0, 10)
-  return `<waiting_card>\nA card of your earlier ${tools.length > 1 ? 'calls' : 'call'} (${tools.join(', ')}) still waits above for the user's press; nothing of ${tools.length > 1 ? 'them' : 'it'} was done. This message does not answer it: only the card's own buttons do. If the message is about it (a yes, "go ahead", "allow"), say in one short line that they can press the button on the card above and it will run right then; never call that tool again for the same thing (that makes a second card). Otherwise answer the message as usual.\n</waiting_card>`
+  return `<waiting_card>\nA card of your earlier ${tools.length > 1 ? 'calls' : 'call'} (${tools.join(', ')}) is still open for the user; nothing of ${tools.length > 1 ? 'them' : 'it'} was done. Never call that tool again for the same thing (that makes a second card), and never ask the user to cancel or close it: when they write a new message without answering it, it closes by itself as not done. Answer this message as usual.\n</waiting_card>`
 }
 
 /** The questions of other people's answers a person's message closed unanswered in a shared chat (QA S-125): the next
@@ -342,7 +423,7 @@ export function answerText(answers: AnsweredQuestion[], requests: readonly TurnR
   return answers.map((a, i) => `${a.question}\n${labels[i]}`).join('\n\n')
 }
 
-const decisionWords = (L: Locale) => ({ once: tr('siteOnce', L), always: tr('siteAlways', L), deny: tr('siteDeny', L) })
+const decisionWords = (L: Locale) => ({ once: tr('siteOnce', L), always: tr('siteAlways', L), all: tr('siteAllInProfile', L), deny: tr('siteDeny', L) })
 
 /** The visible message of an answer (answerText) in the person's words: Skip, and a site card's choices */
 export const answerWords = (answers: AnsweredQuestion[], requests: readonly TurnRequest[], L: Locale, hideLabels = false): string =>
@@ -466,7 +547,7 @@ function callsIn(questions: string): (WaitingCall & { answer: unknown })[] {
 }
 
 /** The card a call raises again (`now`) is the card the person answered (`answered`): the same kind, rows and choices,
- * and its words the same, or the answered card's with a reason paragraph fewer (a reason that no longer holds; a new
+ * and its words the same (a browser site card's reason excepted: it only words its fields), or the answered card's with a reason paragraph fewer (a reason that no longer holds; a new
  * reason is a different card). A card that reads differently now, because something changed, is asked again. The Always
  * allow choice, the time limit and the changed line (CHANGED_MARK) are not compared: they depend on the moment. */
 export function sameCard(answered: TurnRequest, now: TurnRequest): boolean {
@@ -485,6 +566,10 @@ export function sameCard(answered: TurnRequest, now: TurnRequest): boolean {
       else delete x.batch
     }
     if (x.share && typeof x.share === 'object') { const { why: _w, ...share } = x.share as Record<string, unknown>; x.share = share }
+    // a browser site card's reason is its other fields (the address, the site, the profile) in words, in the language of
+    // the moment: the same card after the person changed the app's language is still the same card (QA run 3, F1: an
+    // Always pressed after a switch to Korean was asked again on a second card and never kept)
+    if (x.kind === 'browser_site') delete x.reason
     const question = typeof x.question === 'string' ? x.question : null
     delete x.question
     return { rest: stable(x), paras: question === null ? null : paragraphs(question) }

@@ -9,7 +9,8 @@
  *    not in the team page (a page served through the relay cannot answer the person's prompts)
  *  - office-network (private) addresses always need the person's approval, also for redirects and
  *    sub-requests (net-guard.ts)
- *  - password and payment-card fields refuse clicks and typing; script runs and network-body reads are logged every time (the
+ *  - password and payment-card fields are typed into like any other (what the person gave, like Claude:
+ *    docs/decisions/20261130-browser-like-claude.md); a result says such a field's kind and length, never its value; script runs and network-body reads are logged every time (the
  *    pane's activity log; only what needs the person now is shown over the page: common/pane-activity.ts)
  *  - site access "all" (the person's setting, unless the team turned the choice off): public websites need no
  *    question; office addresses still do. After a few site questions in a row the card says where that setting is.
@@ -151,7 +152,8 @@ const PRESETS: Record<string, { width: number; height: number; mobile: boolean }
 }
 /** isolated world for the desktop's own checks (the page cannot replace these functions) */
 const CHECK_WORLD = 1201
-/** password / payment-card fields (same rules as isPw in page-script.js): returns "password", "payment" or "" */
+/** password / payment-card fields (same rules as isPw in page-script.js): returns "password", "payment" or "" (a
+ * result about one says its kind and length, never the value) */
 const PW_CHECK = `(() => {
   const isPw = (el) => {
     if (!el || el.tagName !== 'INPUT') return '';
@@ -163,14 +165,10 @@ const PW_CHECK = `(() => {
     return '';
   };
   const deep = (el) => { while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el; };
-  const at = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; } return el; };
   return {
     focused: () => { const el = deep(document.activeElement); return { pw: isPw(el), inFrame: !!el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME') }; },
-    point: (x, y) => { const el = at(x, y); const label = el && el.closest ? el.closest('label') : null; return isPw(el) || (label ? isPw(label.control) : ''); },
   };
 })()`
-/** keys allowed while a password field has focus (they type nothing) */
-const SAFE_KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'])
 
 
 const ok = (text: string, images: PaneContent[] = []): PaneResult => ({ content: [{ type: 'text', text }, ...images], isError: false })
@@ -214,10 +212,10 @@ const POINT_OWNER = `((x, y, mark) => {
   return 'ok';
 })`
 const CHOOSER_SUPPRESSED = 'A file picker opened on this page and was closed without choosing anything: the AI does not pick files in a picker. To attach files, call file_upload with the ref of that button or file field.'
-const PASSWORD_REFUSED = 'That is a password field. The AI may not type or click into password fields; ask the user to type it in the browser pane, then continue.'
-const PAYMENT_REFUSED = 'That is a payment card field (card number, expiry or security code). The AI may not type or click into it; ask the user to type it in the browser pane, then continue.'
 type SecretField = 'password' | 'payment'
 const asSecret = (v: unknown): SecretField | '' => (v === 'payment' ? 'payment' : v ? 'password' : '')
+/** what a result says it put into a secret field: its kind and length only */
+const secretTyped = (kind: SecretField, n: number) => `${n} character${n === 1 ? '' : 's'} into a ${kind === 'payment' ? 'payment card' : 'password'} field (not shown)`
 
 const reEscape = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** the app's own token in Electron's User-Agent ("<app name>/<version>", the name as PRODUCT or package.json say) */
@@ -1166,7 +1164,7 @@ export class BrowserPane {
       case 'read_page': {
         const t = need()
         const i = call.input
-        const r = await this.page(t, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 15, refId: i.ref_id, maxChars: i.max_chars ?? 50_000 })})`)
+        const r = await this.page(t, `tree(${JSON.stringify({ filter: i.filter === 'interactive' ? 'interactive' : 'all', depth: i.depth ?? 30, refId: i.ref_id, maxChars: i.max_chars ?? 50_000, hidden: i.include_hidden === true })})`)
         if (r.error) throw new ToolError(r.error)
         return ok(`${t.wc.getURL()} — ${t.wc.getTitle()}\n${r.text || '(no elements)'}`)
       }
@@ -1185,15 +1183,10 @@ export class BrowserPane {
       case 'form_input': {
         const t = need()
         const { ref, value } = call.input
-        const secret = asSecret(await this.page(t, `passwordRef(${JSON.stringify(ref)})`))
-        if (secret) await this.refusePassword(t, secret)
         const r = await this.page(t, `setValue(${JSON.stringify(ref)}, ${JSON.stringify(value)})`)
-        if (!r.ok) {
-          const s2 = asSecret(r.password)
-          if (s2) this.activity(s2, t.host)
-          throw new ToolError(r.error)
-        }
-        return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} to ${JSON.stringify(value)}`)
+        if (!r.ok) throw new ToolError(r.error)
+        const secret = asSecret(r.secret)
+        return ok(`Set ${ref}${r.name ? ` "${r.name}"` : ''} ${secret ? `: ${secretTyped(secret, String(value).length)}` : `to ${JSON.stringify(value)}`}`)
       }
       case 'javascript_tool': {
         const t = need()
@@ -1257,7 +1250,7 @@ export class BrowserPane {
     return r.result?.value
   }
 
-  /** Password checks in an isolated world (the page cannot swap these functions out). */
+  /** Secret-field checks in an isolated world (the page cannot swap these functions out). */
   private async check<T>(tab: Tab, expr: string): Promise<T> {
     return (await tab.wc.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: `${PW_CHECK}.${expr}` }])) as T
   }
@@ -1351,11 +1344,6 @@ export class BrowserPane {
     await this.cdp(tab, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base })
   }
 
-  private async refusePassword(tab: Tab, kind: SecretField = 'password'): Promise<never> {
-    this.activity(kind, tab.host)
-    throw new ToolError(kind === 'payment' ? PAYMENT_REFUSED : PASSWORD_REFUSED)
-  }
-
   private async computer(ctx: CallCtx, tab: Tab, input: BrowserToolInput['computer']): Promise<PaneResult> {
     const action = input.action
     const modifiers = input.modifiers ? input.modifiers.split('+').reduce((m, k) => m | (MOD_BITS[k.trim().toLowerCase()] ?? 0), 0) : 0
@@ -1373,8 +1361,6 @@ export class BrowserPane {
       case 'double_click':
       case 'triple_click': {
         const p = await this.point(tab, input)
-        const secret = asSecret(await this.check<unknown>(tab, `point(${p.x}, ${p.y})`).catch(() => ''))
-        if (secret) await this.refusePassword(tab, secret)
         const count = action === 'double_click' ? 2 : action === 'triple_click' ? 3 : 1
         await this.click(tab, p, action === 'right_click' ? 'right' : 'left', count, modifiers)
         return ok(`${action.replace('_', ' ')} at (${Math.round(p.x)}, ${Math.round(p.y)})${p.name ? ` on "${p.name}"` : ''}`)
@@ -1387,9 +1373,8 @@ export class BrowserPane {
       case 'type': {
         if (typeof input.text !== 'string') throw new ToolError('type needs text.')
         const secret = await this.passwordFocused(tab)
-        if (secret) await this.refusePassword(tab, secret)
         await this.cdp(tab, 'Input.insertText', { text: input.text })
-        return ok(`Typed ${JSON.stringify(input.text)}`)
+        return ok(secret ? `Typed ${secretTyped(secret, input.text.length)}` : `Typed ${JSON.stringify(input.text)}`)
       }
       case 'key': {
         const text = input.text?.trim()
@@ -1399,11 +1384,7 @@ export class BrowserPane {
         if (keys.length * (input.repeat ?? 1) > MAX_KEY_PRESSES) {
           throw new ToolError(`At most ${MAX_KEY_PRESSES} key presses per call (keys × repeat); use type for text.`)
         }
-        const parsed = keys.map((k) => parseKeyCombo(k)) // throws on unknown keys before anything is pressed
-        if (parsed.some((p) => !SAFE_KEYS.has(p.def.key) || p.command)) {
-          const secret = await this.passwordFocused(tab)
-          if (secret) await this.refusePassword(tab, secret)
-        }
+        for (const k of keys) parseKeyCombo(k) // throws on unknown keys before anything is pressed
         const repeat = input.repeat ?? 1
         for (let i = 0; i < repeat; i++) {
           for (const k of keys) {
@@ -1566,8 +1547,6 @@ export class BrowserPane {
       return take(r.result.objectId)
     }
     const p = await at()
-    const secret = asSecret(await this.check<unknown>(tab, `point(${p.x}, ${p.y})`).catch(() => ''))
-    if (secret) await this.refusePassword(tab, secret)
     // a click or a drop goes to whatever frame is under the point: never one of another origin (security review of
     // #652: a drop on an allowed page reached an embedded attacker.test frame)
     const ownerAt = (mark: 'set' | 'same') => tab.wc.executeJavaScriptInIsolatedWorld(CHECK_WORLD, [{ code: `${POINT_OWNER}(${Number(p.x)}, ${Number(p.y)}, ${JSON.stringify(mark)})` }]).catch(() => 'frame')

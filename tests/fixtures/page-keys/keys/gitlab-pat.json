@@ -1,0 +1,6 @@
+{
+ "page": "gitlab-pat",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - heading \"Personal access tokens\" [ref_3] level=1\n    - alert [ref_4]\n      - paragraph \"Your new personal access token\" [ref_5]\n      - textbox \"Your new personal access token\" [ref_6] value=\"{{GITLAB}}\"\n      - button \"Copy personal access token\" [ref_7]\n      - paragraph \"Make sure you save it - you won't be able to access it again.\" [ref_8]",
+ "text": "Personal access tokens\n\nYour new personal access token\n\nCopy personal access token\n\nMake sure you save it - you won't be able to access it again.",
+ "interactive": "- textbox \"Your new personal access token\" [ref_6] value=\"{{GITLAB}}\"\n- button \"Copy personal access token\" [ref_7]"
+}

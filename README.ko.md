@@ -90,6 +90,7 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 - **바뀐 내용은 모두 남아요.** 사람이 바꿨든 그 사람의 AI가 바꿨든, 어느 버전으로든 되돌릴 수 있어요.
 - **앱 안 브라우저:** 데스크톱 앱에서는 트리나가 채팅 옆 창에 웹사이트를 열어 읽고, 클릭하고, 양식을 채워요. 지켜보다가 ‘멈추기’를 누르면 거기서 끝나요. 새 사이트는 열기 전에 물어봐요. 모든 웹사이트를 허용해 두면 묻지 않아요.
+- **내 크롬에서도:** 크롬, 엣지, 브레이브 프로필을 트리나에 한 번 연결하면 트리나, Claude Code, Codex가 내 계정으로 로그인된 채로 그 안에서 일해요. 단계마다 프로필을 고르고, 여러 일을 각자 다른 창에서 동시에 해요. [Trina AX in Chrome 소개와 벤치마크](chrome-extension/README.ko.md)
 - **앱 소식이 대화방에.** Sentry, GitHub, Stripe, Jira, HubSpot 소식이 카드로 올라와요.
 - **업무 파일 찾기:** 데스크톱 앱이 내 컴퓨터의 최근 업무 파일을 찾아 주고, 고른 것만 올려요.
 - **문서:** 한글(HWP/HWPX) 문서 내용을 읽고, PDF와 PPT는 미리 볼 수 있어요.
@@ -102,9 +103,9 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 ## 시작하기
 
 - **브라우저에서 써 보기:** 설치 없이 가상 팀으로 써 봐요. AI는 꺼져 있어요. [데모 열기](https://ax.trina.app/demo/ko/)
-- **트리나 호스팅:** 서버를 따로 운영할 필요가 없어요. 14일 무료 체험 뒤 월 요금제예요. [요금제](https://ax.trina.app/pricing)
+- **트리나 호스팅:** 서버를 따로 운영할 필요가 없어요. 무료 요금제(최대 3명)로 시작하고, 팀이 커지면 월 요금제로 바꿔요. [요금제](https://ax.trina.app/pricing)
 - **앱:** [맥, Windows, Linux, 아이폰, 안드로이드](https://ax.trina.app/download) 앱이 있고, 브라우저에서도 쓸 수 있어요.
-- **직접 설치:** 회사 리눅스 서버, Docker, 사무실 맥에 설치해요. 무료예요. [리눅스](docs/INSTALL-LINUX.md) · [Docker](docs/INSTALL-DOCKER.md) · [사무실 맥](docs/OFFICE.md) · [AI 에이전트로 설치](docs/INSTALL-LINUX.md#ai-에이전트로-설치하기)
+- **직접 설치:** 회사 리눅스 서버, 윈도우 PC, Docker, 사무실 맥에 설치해요. 무료예요. [리눅스](docs/INSTALL-LINUX.md) · [윈도우 PC](docs/INSTALL-WINDOWS.ko.md) · [Docker](docs/INSTALL-DOCKER.md) · [사무실 맥](docs/OFFICE.md) · [AI 에이전트로 설치](docs/INSTALL-LINUX.md#ai-에이전트로-설치하기)
 
 <b>Docker로 직접 설치</b> (리눅스, 또는 OrbStack을 쓰는 맥)
 

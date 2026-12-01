@@ -2,6 +2,7 @@
 // admins get. D1 explicitly distinguishes personal connections from shared subscriptions.
 import type { Locale } from '@mycel/shared/api'
 import { dropDoubleHonorifics } from '@mycel/shared/honorific'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 
 type T = Record<Locale, string>
 const t = (ko: string, en: string, id: string, ja: string, es: string, zh: string): T => ({ ko, en, id, ja, es, zh })
@@ -98,7 +99,8 @@ export function ct(key: keyof typeof CT, locale: Locale, vars: Record<string, st
   // no second honorific after a name that has one ("{name}님의" with 대표님, shared/src/honorific.ts)
   let s = dropDoubleHonorifics(CT[key][locale] ?? CT[key].en, vars)
   for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(v)
-  return s
+  // a Korean particle mark after a filled-in name takes the form the name reads with (shared/src/ko-particle.ts)
+  return koResolveMarks(s)
 }
 /** all six languages (notices go to people with different languages) */
 export function ctAll(key: keyof typeof CT, vars: Record<string, string> = {}): T {

@@ -82,7 +82,7 @@ describe('language, shared chats, rooms, who can open', () => {
     expect(l).toContain("Answer in the language of the user's latest message")
     expect(l).toContain('earlier messages, other people or tool results use another')
     // a sub-agent's line stays as it was (its "message" is the assistant's task text)
-    expect(answerLanguageLine('ko', true)).toBe('Answer in Korean (한국어) unless the user writes in another language or asks otherwise.')
+    expect(answerLanguageLine('ko', true)).toBe('Answer in Korean (한국어) unless the user writes in another language or asks otherwise. When you answer in Korean, use the polite 해요체 (…해요, …했어요), never 합니다체 (…합니다, …했습니다).')
     expect(LANGUAGE_RULE).toContain('names of existing files')
   })
 

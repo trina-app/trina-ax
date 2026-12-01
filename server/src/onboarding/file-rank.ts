@@ -29,6 +29,7 @@ import { cheapestCodexModel } from '../engine/codex'
 import type { EngineConfs } from '../chat/engines'
 import { profileFactLines, readCompanyProfile } from './profile'
 import { organizeSystemPrompt, type OrganizeMaterial } from './files-organize-ai'
+import { skillNoteSystemPrompt, type SkillNoteMaterial } from '../skills/version-note-prompt'
 import { isTeamIconMaterial, teamIconSystemPrompt, type TeamIconMaterial } from './site-icon-ai'
 
 /** A member's own pick asks for at most this many ids, grouped by kind (a short answer: the turn took 11 s for 80 names
@@ -49,7 +50,10 @@ export interface FileRankMaterial {
    * the 팀 파일 step's pick for the whole team (owners and admins) */
   purpose?: 'own'
 }
-export interface FileRankScope { chatId: string; userId: string; material: FileRankMaterial | OrganizeMaterial | TeamIconMaterial }
+/** The marking's material: a pick (no kind), the setup's folder plan (`organize`), or a skill version's "what changed"
+ * line (`skill-note`, skills/version-note.ts), or the team logo's AI help (`team-icon`, onboarding/site-icon-ai.ts) */
+export type FilesTurnMaterial = FileRankMaterial | OrganizeMaterial | SkillNoteMaterial | TeamIconMaterial
+export interface FileRankScope { chatId: string; userId: string; material: FilesTurnMaterial }
 
 export const FILE_RANK_REFUSAL = 'This chat only picks which of the listed files the team should have: no tool and no team file is available here. Answer from the material in your instructions.'
 
@@ -88,7 +92,7 @@ export function fileRankOf(db: Database, chatId: string): FileRankScope | null {
     throw e
   }
   if (!r) return null
-  return { chatId, userId: r.user_id, material: JSON.parse(r.material) as FileRankScope['material'] }
+  return { chatId, userId: r.user_id, material: JSON.parse(r.material) as FilesTurnMaterial }
 }
 
 const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
@@ -97,6 +101,7 @@ const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFix
 export function fileRankSystemPrompt(d: FileRankScope, o: { history?: { role: 'user' | 'assistant'; content: string }[] | null }): string {
   // the setup's folder plan (onboarding/files-organize.ts) runs on the same marking with its own instructions
   if ('kind' in d.material && d.material.kind === 'organize') return organizeSystemPrompt(d.material, o)
+  if ('kind' in d.material && d.material.kind === 'skill-note') return skillNoteSystemPrompt(d.material, o)
   // the team logo's AI help (onboarding/site-icon-ai.ts) too, with its own two tools
   if (isTeamIconMaterial(d.material)) return teamIconSystemPrompt(d.material, o)
   const m = d.material as FileRankMaterial
@@ -293,7 +298,7 @@ export type FilesTurnResult = { ai: 'done'; content: string } | { ai: 'none' | '
  * waited for at most `o.limitMs` (then, or when `o.signal` aborts, stopped: timeout), the chat deleted after. `none`: no
  * AI answers the caller now (their connection, their budget).
  */
-export async function runFilesTurn(ctx: AppContext, rt: ChatRuntime, who: RankCaller, material: FileRankScope['material'], locale: Locale, o: RankOptions & { ask: string; limitMs: number; title?: string; small?: boolean }): Promise<FilesTurnResult> {
+export async function runFilesTurn(ctx: AppContext, rt: ChatRuntime, who: RankCaller, material: FilesTurnMaterial, locale: Locale, o: RankOptions & { ask: string; limitMs: number; title?: string; small?: boolean }): Promise<FilesTurnResult> {
   if (!aiAnswersNow(ctx, rt, who, locale)) return { ai: 'none' }
   const userLocale = rt.userLocale(who.id)
   let chatId: string

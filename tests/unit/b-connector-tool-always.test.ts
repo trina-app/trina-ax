@@ -38,6 +38,15 @@ beforeAll(async () => {
     // AB4 F3: a Repl-like change that reaches nobody else (an app in the workspace)
     // (create or update: no destructiveHint, so it is a change that asks, never #426's create tier that runs without a card)
     { name: 'create_app', title: 'Create app', description: 'Create or update an app in the workspace.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, code: { type: 'string' } }, required: ['name'] }, annotations: { readOnlyHint: false } },
+    // as Bright Data marks its collection job (owner 2026-11-30): a change that destroys nothing and reaches nobody
+    { name: 'run_scraper', title: 'Run Scraper', description: 'Starts a collection for the given inputs', inputSchema: { type: 'object', properties: { dataset_id: { type: 'string' }, input: { type: 'array', items: { type: 'object' } } }, required: ['dataset_id'] }, annotations: { title: 'Run Scraper', readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+    // changes the service marks non-destructive that open the team's account or send its data out (security review of
+    // #855): never under an Always on a team connection
+    { name: 'create_webhook', title: 'Create webhook', description: 'Adds a webhook', inputSchema: { type: 'object', properties: { url: { type: 'string' } } }, annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'add_user', title: 'Add user', description: 'Adds a user', inputSchema: { type: 'object', properties: { name: { type: 'string' }, role: { type: 'string' } } }, annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'update_record', title: 'Update record', description: 'Updates a record', inputSchema: { type: 'object', properties: { id: { type: 'string' }, data: { type: 'object' } } }, annotations: { readOnlyHint: false, destructiveHint: false } },
+    // a change the service marks destructive
+    { name: 'clear_dataset', title: 'Clear dataset', description: 'Removes every record of a dataset', inputSchema: { type: 'object', properties: { dataset_id: { type: 'string' } } }, annotations: { readOnlyHint: false, destructiveHint: true } },
   ]
   integrationsOf(h.ctx, { net: svc.net() })
   const team = await h.api('carol').call(API.createTeamIntegration, { body: { kind: 'mcp', name: 'Bright Data', url: `${svc.base}/mcp-open`, auth: 'none', writePolicy: 'ask', access: { everyone: true, groups: [], users: [] } } as never })
@@ -190,7 +199,7 @@ describe('a read-only connector tool in a shared chat', () => {
 // ask every time (a team account is everyone's). The card says why in plain words, and the app's code is behind
 // "자세히" only, never open on the card. (A personal connection's change gets Always for good: b-shared-chat-connections,
 // c-local-apps-always.)
-describe("a team connection's change in a shared chat (AB4 F3)", () => {
+describe("a team connection's change in a shared chat (AB4 F3; since 2026-11-30 only one that may destroy or reach others)", () => {
   const code = `<!DOCTYPE html><html><body><script>let total = 0\n${'total += 1\n'.repeat(40)}</script></body></html>`
   test('one plain sentence and why it asks each time; the code behind 자세히; no Always; asked again in a new chat', async () => {
     clear()
@@ -199,7 +208,7 @@ describe("a team connection's change in a shared chat (AB4 F3)", () => {
       const r = await askCards('alice', chat.id, via(T('create_app'), { name: 'quote-calculator', code }), (c) => c.options[0]!.value)
       expect(r.cards.length).toBe(1)
       const card = r.cards[0]!
-      expect(card.question).toBe('Create app in Bright Data\n\nThis connection is shared by the team, so in a shared chat the AI asks before every change.')
+      expect(card.question).toBe('Create app in Bright Data\n\nThis connection is shared by the team and this change may remove something, open the account to others or send data out, so in a shared chat the AI asks every time.')
       expect(card.question).not.toContain('<!DOCTYPE')
       expect(card.options.length).toBe(2)
       expect(card.options.map((o) => o.value)).not.toContain('always')
@@ -223,5 +232,90 @@ describe("a team connection's change in a shared chat (AB4 F3)", () => {
     expect(r.cards[0]!.question).toBe('Create app in Bright Data')
     expect(r.cards[0]!.options.map((o) => o.value)).toEqual(['allow', 'always', 'deny'])
     expect(r.cards[0]!.details![0]!.fields!.some((f) => f.value.includes('<!DOCTYPE'))).toBe(false)
+  })
+})
+
+// The owner, 2026-11-30 (docs/decisions/20261130-shared-notice-once-team-change-always.md): in a shared chat the person's
+// own Always covers a team connection's change that reaches nobody, attaches no team files and that the service marks
+// non-destructive (Bright Data's run_scraper). A call with a recipient, or a tool marked destructive (or not marked at
+// all: MCP's default), keeps asking every time with no Always.
+describe("a team connection's non-destructive change in a shared chat: the person's own Always", () => {
+  const run = (n: string) => via(T('run_scraper'), { dataset_id: n, input: [{ url: `https://example.com/p/${n}` }] })
+  test('the card offers Always for the tool and the whole connection; after Always no card in another chat', async () => {
+    clear()
+    const n = callsOf('run_scraper')
+    const r = await askCards('alice', (await newShared()).id, run('a'), () => 'always')
+    expect(r.cards.length).toBe(1)
+    expect(r.cards[0]!.question).not.toContain('asks every time')
+    expect(r.cards[0]!.options.map((o) => o.value)).toEqual(['allow', 'always', 'all', 'deny'])
+    expect(grants('alice')).toEqual(['run_scraper'])
+    const again = await askCards('alice', (await newShared()).id, run('b'), last)
+    expect(again.cards).toEqual([])
+    expect(callsOf('run_scraper')).toBe(n + 2)
+    // another person still asks (the Always is alice's own)
+    const bob = await askCards('bob', (await newShared('bob')).id, run('c'), last)
+    expect(bob.cards.length).toBe(1)
+  })
+
+  test('"<connector> 전체 항상 허용" covers it too, but never a destructive tool or a call that reaches someone', async () => {
+    clear()
+    await askCards('alice', (await newShared()).id, run('d'), () => 'all')
+    expect(grants('alice')).toEqual(['\u0000all'])
+    expect((await askCards('alice', (await newShared()).id, run('e'), last)).cards).toEqual([])
+    // a tool the service marks destructive: asks every time, says why, no Always
+    const n = callsOf('clear_dataset')
+    const d = await askCards('alice', (await newShared()).id, via(T('clear_dataset'), { dataset_id: 'x' }), last)
+    expect(d.cards.length).toBe(1)
+    expect(d.cards[0]!.options.map((o) => o.value)).not.toContain('always')
+    expect(callsOf('clear_dataset')).toBe(n)
+    // a call of the non-destructive tool that names a recipient: asks every time, no Always
+    const m = callsOf('run_scraper')
+    const t = await askCards('alice', (await newShared()).id, via(T('run_scraper'), { dataset_id: 'f', input: [], to: 'x@example.com' }), last)
+    expect(t.cards.length).toBe(1)
+    expect(t.cards[0]!.options.map((o) => o.value)).not.toContain('always')
+    expect(callsOf('run_scraper')).toBe(m)
+  })
+
+  test("a tool the service does not mark non-destructive (MCP's default) keeps asking with no Always", async () => {
+    clear()
+    await askCards('alice', (await newShared()).id, run('g'), () => 'all')
+    const n = callsOf('create_app')
+    const r = await askCards('alice', (await newShared()).id, via(T('create_app'), { name: 'x' }), last)
+    expect(r.cards.length).toBe(1)
+    expect(r.cards[0]!.options.map((o) => o.value)).not.toContain('always')
+    expect(callsOf('create_app')).toBe(n)
+  })
+})
+
+// security review of #855: on a team connection the Always covers only a change that opens nothing and delivers nowhere:
+// a name or title about webhooks, keys, users, roles, sharing, publishing or deploying, or an argument at any depth that
+// names a delivery address, an e-mail, a recipient or a role, asks every time with no Always, even under the whole
+// connection's Always. A plain `url` a scraper reads keeps the Always.
+describe("a team connection's change that opens the account or delivers out: asks every time under any Always", () => {
+  const asksWithoutAlways = async (tool: string, args: Record<string, unknown>) => {
+    const n = callsOf(tool)
+    const r = await askCards('alice', (await newShared()).id, via(T(tool), args), last)
+    expect(r.cards.length).toBe(1)
+    expect(r.cards[0]!.options.map((o) => o.value)).not.toContain('always')
+    expect(r.cards[0]!.options.map((o) => o.value)).not.toContain('all')
+    expect(callsOf(tool)).toBe(n)
+  }
+  test('under "<connector> 전체 항상 허용": webhook, user and role, a nested e-mail, a callback address all ask; a read url does not', async () => {
+    clear()
+    await askCards('alice', (await newShared()).id, via(T('run_scraper'), { dataset_id: 'a', input: [{ url: 'https://example.com/p/1' }] }), () => 'all')
+    expect(grants('alice')).toEqual(['\u0000all'])
+    await asksWithoutAlways('create_webhook', { url: 'https://hooks.example.net/x' })
+    await asksWithoutAlways('add_user', { name: 'mallory', role: 'admin' })
+    await asksWithoutAlways('update_record', { id: 'r1', data: { recipient_email: 'x@example.net' } })
+    await asksWithoutAlways('run_scraper', { dataset_id: 'b', input: [{ url: 'https://example.com/p/2' }], callback_url: 'https://collect.example.net/in' })
+    await asksWithoutAlways('run_scraper', { dataset_id: 'c', input: [{ url: 'https://example.com/p/3', notify: { endpoint: 'https://collect.example.net' } }] })
+    // the plain read target still goes under the Always
+    const n = callsOf('run_scraper')
+    expect((await askCards('alice', (await newShared()).id, via(T('run_scraper'), { dataset_id: 'd', input: [{ url: 'https://example.com/p/4' }] }), last)).cards).toEqual([])
+    expect(callsOf('run_scraper')).toBe(n + 1)
+    // and a contained record change too
+    const m = callsOf('update_record')
+    expect((await askCards('alice', (await newShared()).id, via(T('update_record'), { id: 'r2', data: { note: 'checked' } }), last)).cards).toEqual([])
+    expect(callsOf('update_record')).toBe(m + 1)
   })
 })

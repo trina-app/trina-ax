@@ -78,7 +78,8 @@ describe('reading a slow tools/list', () => {
     fake.pace = { methods: ['tools/list'], pieces: 10, gapMs: 50, stallAfter: 3 }
     try {
       const { r, ms } = await create('Stalls', 'stall')
-      expect(r.body).toMatchObject({ status: 'error', lastError: TEXT.timeout.en, tools: [] })
+      // no answer in time says nothing about the key: "not checked yet" (docs/decisions/20261129-connector-honest-status.md)
+      expect(r.body).toMatchObject({ status: 'error', unconfirmed: true, lastError: TEXT.unconfirmedMcp.en.replace('{why}', TEXT.timeout.en), tools: [] })
       expect(stored(r.body.id)).toEqual({ status: 'error', last_error: 'timeout' })
       expect(ms).toBeGreaterThanOrEqual(IDLE_MS)
       expect(ms).toBeLessThan(LIST_MS)
@@ -90,7 +91,7 @@ describe('reading a slow tools/list', () => {
     fake.pace = { methods: ['tools/list'], pieces: 40, gapMs: 150 }
     try {
       const { r, ms } = await create('Endless', 'cap')
-      expect(r.body).toMatchObject({ status: 'error', lastError: TEXT.list_timeout.en })
+      expect(r.body).toMatchObject({ status: 'error', unconfirmed: true, lastError: TEXT.unconfirmedMcp.en.replace('{why}', TEXT.list_timeout.en) })
       expect(stored(r.body.id)).toEqual({ status: 'error', last_error: 'list_timeout' })
       expect(ms).toBeGreaterThanOrEqual(LIST_MS)
       expect(ms).toBeLessThan(LIST_MS + 2000)
@@ -160,7 +161,7 @@ describe('reading a slow tools/list', () => {
     expect((await refresh(id)).r.body).toMatchObject({ status: 'error', lastError: TEXT.redirect.en.replace('{status}', '307') })
     fake.listStatus = null
     fake.pace = { methods: ['tools/list'], pieces: 10, gapMs: 50, stallAfter: 3 }
-    try { expect((await refresh(id)).r.body).toMatchObject({ status: 'error', lastError: TEXT.timeout.en }) } finally { fake.pace = null }
+    try { expect((await refresh(id)).r.body).toMatchObject({ status: 'error', unconfirmed: true, lastError: TEXT.unconfirmedMcp.en.replace('{why}', TEXT.timeout.en) }) } finally { fake.pace = null }
     expect((await refresh(id)).r.body).toMatchObject({ status: 'connected', lastError: null })
   })
 
@@ -178,7 +179,7 @@ describe('reading a slow tools/list', () => {
     const req = { method: 'GET', body: null, contentType: null }
     A.ctx.db.query("UPDATE integrations SET status='error', last_error='http_status:503' WHERE id=?").run(api.id)
     // the AI's path is not there: says nothing about the service
-    expect((await svc.apiRequest(getRow(A.ctx.db, api.id)!, `${fake.base}/api/v1/`, req)).status).toBe(404)
+    expect((await svc.apiRequest(getRow(A.ctx.db, api.id)!, `${fake.base}/api/v1/missing`, req)).status).toBe(404)
     expect(stored(api.id)).toEqual({ status: 'error', last_error: 'http_status:503' })
     expect((await svc.apiRequest(getRow(A.ctx.db, api.id)!, `${fake.base}/api/v1/tasks`, req)).status).toBe(200)
     expect(stored(api.id)).toEqual({ status: 'connected', last_error: null })

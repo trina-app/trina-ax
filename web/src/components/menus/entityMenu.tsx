@@ -9,7 +9,7 @@
 // last, leave and delete in the danger style). A phone's sheet still puts the danger items under a line at its end
 // (rooms/MenuButton.tsx sheetOrder), which this order already does; a phone room header's "threads with new replies"
 // (a status, not an action) stays above the list.
-import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FolderInput, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageSquarePlus, Monitor, MoveRight, Pencil, Pin, PinOff, Search, Settings, Trash2, UserPlus, Users } from 'lucide-react'
+import { ArrowLeftToLine, Bell, BellOff, Blocks, Eye, EyeOff, FolderInput, FolderPlus, Link2, ListMinus, Lock, LogOut, MessageSquarePlus, MessagesSquare, Monitor, MoveRight, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2, UserPlus, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { MessageKey } from '../../i18n'
 import type { MenuItem } from '../rooms/MenuButton'
@@ -17,8 +17,10 @@ import type { MenuItem } from '../rooms/MenuButton'
 /** Every kind, in the order the menus show them. */
 export const MENU_ORDER = [
   // 0. a tool on the conversation itself, first where a menu has it (the room header's "이 대화에서 검색", as ⌘F:
-  //    docs/decisions/20261120-search-shortcuts-slack.md)
+  //    docs/decisions/20261120-search-shortcuts-slack.md); a project row's "새 대화" (a phone's way to its hover
+  //    action, docs/decisions/20261130-project-row-new-chat.md)
   'search',
+  'newChat',
   // 1. keep it in my list (a room's and an AI chat's sections, docs/decisions/20261121-personal-sidebar-sections.md and
   //    20261122-trina-history-sections.md)
   'pin',
@@ -43,6 +45,8 @@ export const MENU_ORDER = [
   'share',
   'members',
   'invite',
+  // a project row's way into the project's chat room (docs/decisions/20261130-project-row-new-chat.md)
+  'openRoom',
   'apps',
   'continuePrivately',
   // continue in a new chat (components/chat/forkItems.tsx): my own chat's "Continue in a new chat", next to a shared
@@ -84,6 +88,8 @@ const KINDS: Record<MenuKind, { label?: MessageKey; icon: (p: { size: number; 'a
   invite: { icon: (p) => <UserPlus {...p} /> },
   apps: { icon: (p) => <Blocks {...p} /> },
   search: { label: 'rooms.menu.search', icon: (p) => <Search {...p} /> },
+  newChat: { label: 'projectsPanel.newChat', icon: (p) => <SquarePen {...p} /> },
+  openRoom: { label: 'projects.room.openTip', icon: (p) => <MessagesSquare {...p} /> },
   continuePrivately: { label: 'chat.continuePrivately', icon: (p) => <Lock {...p} /> },
   fork: { label: 'chat.fork', icon: (p) => <MessageSquarePlus {...p} /> },
   forkDetach: { label: 'chat.forkDetach', icon: (p) => <ArrowLeftToLine {...p} /> },

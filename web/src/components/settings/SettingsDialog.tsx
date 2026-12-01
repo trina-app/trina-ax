@@ -35,7 +35,7 @@ import { browserSettingsBridge } from '../../lib/desktop'
 import { switchTeam, useTeamSwitchWay } from '../../lib/teamSwitch'
 import { connectorHref, CONNECTORS_HOME } from '../../lib/connectors'
 import { useLocale, useT } from '../../i18n'
-import { SETTINGS_GROUPS, browserTabShown, sectionMatches, settingsPageName, settingsTabs, type SettingsTab } from '../../pages/settingsTabs'
+import { SETTINGS_GROUPS, browserTabShown, chromeLinkHere, sectionMatches, settingsPageName, settingsTabs, type SettingsTab } from '../../pages/settingsTabs'
 import { useActivityUnread } from '../../store/inbox'
 import { useCachedRead } from '../../store/listCache'
 import { isAdmin, useMeStrict, useSession } from '../../store/session'
@@ -53,6 +53,7 @@ import { PhonePageBar } from '../phone/PhonePageBar'
 import { SettingsBarSlot, SettingsHold } from './SettingsBar'
 import type { MessageKey } from '../../i18n'
 import { useFreeRoam } from '../../store/demo'
+import { mobileApp } from '../../lib/mobile'
 import { FREE_ROAM_HIDDEN_PAGES } from '../../lib/freeRoam'
 
 const SettingsPane = lazy(() => import('../../pages/Settings'))
@@ -120,7 +121,7 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   const guestAiOff = useGuestAiOff()
   // a free-roam demo (store/demo.ts): no AI account, usage or developer pages
   const freeRoam = useFreeRoam()
-  const tabs = settingsTabs(browserTabShown(Boolean(browserSettingsBridge()), me.team.webAllowAll, webOn), Boolean(own), Boolean(sites), isGuestMe(me), guestAiOff, freeRoam)
+  const tabs = settingsTabs(browserTabShown(Boolean(browserSettingsBridge()), me.team.webAllowAll, webOn, chromeLinkHere({ phone, phoneApp: !!mobileApp(), freeRoam })), Boolean(own), Boolean(sites), isGuestMe(me), guestAiOff, freeRoam)
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
   const q = query.trim().toLowerCase()
@@ -150,13 +151,15 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   if (tab === 'drive') return <Navigate to={connectorHref('google-drive')} replace />
   // AI connections are now AI providers (the same accounts, by provider)
   if (tab === 'credentials') return <Navigate to="/settings/providers" replace />
+  // a phone: Browser and Dev environment sites are parts of 트리나에게 허용한 것, which opens at that part (pages/Settings.tsx
+  // FoldedPartScroll). Also when the part itself is not there for this person (/settings/browser while "Allow all
+  // websites" is off): the page that lists the sites they allowed, never the 나 list (QA TC-9547)
+  if (phone && tab && !page && !waiting && PHONE_FOLDED.has(tab) && tabs.some((x) => x.id === 'allowances')) return <Navigate to="/settings/allowances" replace state={{ part: tab }} />
   // an old or mistyped address (/settings/devices), or /settings/browser outside the desktop app while the team does not
   // let members allow all websites for web reads: /settings instead (the list, and on a computer the profile beside it)
   if (tab && !waiting && !tabs.some((x) => x.id === tab)) return <Navigate to="/settings" replace />
   // a free-roam demo: the account deletion, password and devices pages are not the visitor's (lib/freeRoam.ts)
   if (freeRoam && page && FREE_ROAM_HIDDEN_PAGES.has(page)) return <Navigate to="/settings" replace />
-  // a phone: Browser and Dev environment sites are parts of 트리나에게 허용한 것
-  if (phone && tab && !page && !waiting && PHONE_FOLDED.has(tab)) return <Navigate to="/settings/allowances" replace />
   const current = tab ?? 'profile'
   // phones: the open section's name in the bar (not for a page under a section: that page has its own title)
   const section = tab && !page ? tabs.find((x) => x.id === tab) : undefined

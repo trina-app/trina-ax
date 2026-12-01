@@ -83,6 +83,13 @@ export const UserPrefs = z.object({
   autoMemory: z.literal('off').optional().catch(undefined),
   /** 'seen': the one-time line under the first memory the AI kept on its own was shown */
   autoMemoryNotice: z.literal('seen').optional().catch(undefined),
+  /** the chat's one line "Signed-in sites work better in your own Chrome" (web/src/lib/chromeTip.ts; docs/decisions/
+   * 20261130-chrome-extension-guide.md): when it was last shown and under which answer (`msg`: it stays there until
+   * closed; '' once closed). It shows again at most once in CHROME_TIP_DAYS days */
+  chromeTip: z.object({ at: z.string().max(40), msg: z.string().max(100) }).optional().catch(undefined),
+  /** 'seen': the one-time notice after the first browser profile linked through the desktop app ("2 more profiles on
+   * this computer can use it too") was shown */
+  chromeProfilesNudge: z.literal('seen').optional().catch(undefined),
 })
 export type UserPrefs = z.infer<typeof UserPrefs>
 
@@ -541,7 +548,9 @@ export const MY_FOLDERS_MAX = 30
 /** Step.outcome */
 export const StepOutcome = z.object({
   count: z.number().int().min(0).max(1_000_000).optional(),
-  end: z.enum(['declined', 'unanswered', 'skipped', 'refused', 'failed']).optional(),
+  /** moved_on: a card that waited after its answer closed because its person wrote a new message instead
+   * (docs/decisions/20261128-stale-approval-cards.md) */
+  end: z.enum(['declined', 'unanswered', 'skipped', 'refused', 'failed', 'moved_on']).optional(),
 })
 export type StepOutcome = z.infer<typeof StepOutcome>
 

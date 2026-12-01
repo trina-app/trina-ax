@@ -1,7 +1,7 @@
 // Audit log: admin actions and sign-in events (audit_log), plus the read side that merges audit_log, file_events and
 // tool_events into one time-ordered list for the admin screen. Chat contents are never written here.
 import type { Database } from 'bun:sqlite'
-import type { AuditEntry, Page } from '@mycel/shared/api'
+import type { AuditEntry, Locale, Page } from '@mycel/shared/api'
 import { fail } from '../http/errors'
 import { isProjectsName } from '../policy/access'
 
@@ -9,6 +9,19 @@ import { isProjectsName } from '../policy/access'
 export function audit(db: Database, e: { actor: string | null; action: string; target?: string | null; detail?: Record<string, unknown> | null }): number {
   return Number(db.query('INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES (?, ?, ?, ?, ?)')
     .run(e.actor, e.action, e.target ?? null, e.detail ? JSON.stringify(e.detail) : null, new Date().toISOString()).lastInsertRowid)
+}
+
+/** Where a change to someone's language came from: the person (PATCH /api/me), an admin (PATCH /api/admin/users/:id)
+ * or the server itself (the team default moved and they follow it, a start-up catch-up). */
+export type LocaleSource = 'self' | 'admin' | 'system'
+export interface LocaleChangeBy { actor: string | null; source: LocaleSource }
+
+/** One audit row per change to a person's language (action 'user.locale'): who, for whom, before -> after, source.
+ * Language changes left no trace before (a QA run saw an owner's "follow the team" turn into "en" with nobody signed
+ * in), so every writer of users.locale / users.locale_follows_team goes through here. */
+export function auditLocaleChange(db: Database, id: string, from: { locale: Locale; follows: boolean }, to: { locale: Locale; follows: boolean }, by: LocaleChangeBy): void {
+  if (from.locale === to.locale && from.follows === to.follows) return
+  audit(db, { actor: by.actor, action: 'user.locale', target: id, detail: { source: by.source, from: { locale: from.locale, followsTeam: from.follows }, to: { locale: to.locale, followsTeam: to.follows } } })
 }
 
 export interface AuditFilter {

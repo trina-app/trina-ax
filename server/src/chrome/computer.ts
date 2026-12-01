@@ -1,0 +1,284 @@
+// The browser profiles of the person's own computer, through their open desktop app
+// (docs/decisions/20261129-mcp-connect-browser-profile.md). The person's MCP app (connect_browser_profile,
+// list_browser_profiles: connectors/remote-mcp/browser.ts) or their own chat's AI asks one of their desktop windows to
+// list the profiles of Chrome, Edge and Brave on that computer (Local State) or to link one with the app's own app-led
+// linking (docs/decisions/20261128-chrome-app-led-linking.md): the store page when the extension is missing (one "Add to
+// Chrome"), else the pair page, which links with no click. The server sends `chrome.computer` to that window only and
+// takes the answer only from that window's own WebSocket (`chrome.computer.answer`), once. Nothing here mints a pair
+// code or sees a link token: the page asks for its code with its own cookie session as before.
+import crypto from 'node:crypto'
+import { CHROME_BROWSER_NAMES, ChromeComputerAnswer, linkOfProfile, type ChromeComputerAsk, type ChromeComputerOutcome, type ChromeComputerProfile, type ClientFrame, type ServerEventInput } from '@mycel/shared/api'
+import { chromeProfileLabel, chromeStoreUrl } from '@mycel/shared/chrome-native'
+import { PRODUCT } from '@mycel/shared'
+import type { Database } from 'bun:sqlite'
+import { audit } from '../admin/audit'
+import { linksOf, type LinkRow } from './store'
+import { LIVE_CODES_MAX } from './store'
+
+const APP = PRODUCT.displayName
+
+/** what this needs of the realtime hub */
+export interface ComputerHub {
+  connectedWindows(userId: string): string[]
+  isWindowOpen(userId: string, windowId: string): boolean
+  paneOfWindow(userId: string, windowId: string): number | undefined
+  publishTo(userId: string, windowId: string, ev: ServerEventInput): unknown
+  onClientFrame(h: (s: { userId: string; windowId: string }, f: ClientFrame) => void): void
+}
+
+/** a profile of the person's computer, and the desktop window that listed it */
+export interface ComputerProfile extends ChromeComputerProfile { windowId: string }
+/** `browser/dir`: the id a profile that is not linked has in list_browser_profiles */
+export const profileId = (p: Pick<ChromeComputerProfile, 'browser' | 'dir'>) => `${p.browser}/${p.dir}`
+/** the name it would get when linked (what Settings › Browser and the extension show) */
+export const profileName = (p: Pick<ChromeComputerProfile, 'browser' | 'name' | 'email'>) => chromeProfileLabel(p.name, CHROME_BROWSER_NAMES[p.browser], p.email)
+
+export const COMPUTER_LIMITS = {
+  /** connect_browser_profile calls per person per 15 minutes (each opens browser windows on their computer) */
+  connectsPer15Min: 6,
+  /** lists per person per minute (list_browser_profiles asks the app each time) */
+  listsPerMinute: 30,
+  /** a list waits this long for the person's desktop windows */
+  listMs: 2500,
+  /** a find (the extension's mark) waits this long: the extension's Connect waits for it */
+  findMs: 2500,
+  /** a connect waits this long for the app to open the profile */
+  connectMs: 20_000,
+  /** one connect_browser_profile call waits at most this long in all (Codex's default tool timeout is 60 s) */
+  callMs: 50_000,
+  /** the store page opened for a profile counts as still open this long (a second call waits for it, not reopening) */
+  storeOpenMs: 5 * 60_000,
+  pollMs: 400,
+  /** how often the profile list is read again while waiting for Add to Chrome */
+  installPollMs: 3000,
+}
+
+export type Via = { kind: 'mcp'; grantId: string; client: string } | { kind: 'chat'; chatId: string }
+
+interface Pending { userId: string; windowId: string; resolve(a: ChromeComputerAnswer | null): void }
+
+/** the person's links as linkOfProfile reads them: with the profile of the computer the app linked (`appProfile`), so a
+ * link the app made is matched to that profile only (QA run 2: the MCP list hid a same-named profile) */
+const matchable = (links: LinkRow[]) => links.map((l) => ({ ...l, appProfile: l.app_profile }))
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const quote = (s: string) => `"${s.replace(/["\u0000-\u001f\u007f\u2028\u2029]/g, ' ')}"`
+
+export class ChromeComputers {
+  private pending = new Map<string, Pending>()
+  private hits = new Map<string, number[]>()
+  /** `${userId}\0${profileId}` -> when the store page was opened there */
+  private storeOpened = new Map<string, number>()
+
+  constructor(private db: Database, private hub: ComputerHub, private now: () => number = Date.now) {
+    hub.onClientFrame((s, f) => { if (f.type === 'chrome.computer.answer') this.answer(s.userId, s.windowId, f.answer) })
+  }
+
+  /** the person's open desktop app windows (their page runs in the desktop app: it said its in-app browser version) */
+  desktopWindows(userId: string): string[] {
+    return this.hub.connectedWindows(userId).filter((w) => this.hub.isWindowOpen(userId, w) && (this.hub.paneOfWindow(userId, w) ?? 0) > 0)
+  }
+
+  /** count one more use of `area` for this person; false past `limit` within `windowMs` */
+  private allow(area: string, userId: string, limit: number, windowMs: number): boolean {
+    const key = `${area}\0${userId}`, t = this.now()
+    const list = (this.hits.get(key) ?? []).filter((x) => x > t - windowMs)
+    if (list.length >= limit) { this.hits.set(key, list); return false }
+    list.push(t)
+    this.hits.set(key, list)
+    if (this.hits.size > 10_000) this.hits.delete(this.hits.keys().next().value!)
+    return true
+  }
+
+  /** a window's answer: only from the window it was asked of, once */
+  answer(userId: string, windowId: string, raw: unknown) {
+    const a = ChromeComputerAnswer.safeParse(raw)
+    if (!a.success) return
+    const p = this.pending.get(a.data.id)
+    if (!p || p.userId !== userId || p.windowId !== windowId) return
+    this.pending.delete(a.data.id)
+    p.resolve(a.data)
+  }
+
+  /** ask one window; null: no answer in time */
+  private ask(userId: string, windowId: string, ask: Omit<Extract<ChromeComputerAsk, { op: 'list' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'connect' }>, 'id'> | Omit<Extract<ChromeComputerAsk, { op: 'find' }>, 'id'>, ms: number): Promise<ChromeComputerAnswer | null> {
+    const id = 'cc_' + crypto.randomBytes(16).toString('hex')
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this.pending.delete(id); resolve(null) }, ms)
+      ;(timer as { unref?: () => void }).unref?.()
+      this.pending.set(id, { userId, windowId, resolve: (a) => { clearTimeout(timer); resolve(a) } })
+      this.hub.publishTo(userId, windowId, { type: 'chrome.computer', data: { windowId, ask: { ...ask, id } as ChromeComputerAsk } })
+    })
+  }
+
+  /**
+   * The profiles of the person's computer(s), read now by their open desktop app. `running`: a desktop window is open;
+   * `answered`: one of them listed (an older app does not). `limited`: too many lists this minute (nothing asked).
+   */
+  async list(userId: string, o: { only?: string; internal?: boolean } = {}): Promise<{ running: boolean; answered: boolean; limited?: boolean; profiles: ComputerProfile[] }> {
+    const all = this.desktopWindows(userId)
+    // `only`: that window when it is one of the person's desktop windows (a chat's own window, a profile's computer)
+    const wins = o.only && all.includes(o.only) ? [o.only] : all
+    if (!wins.length) return { running: false, answered: false, profiles: [] }
+    // `internal`: connect's own polls while it waits for Add to Chrome (they are bounded by the call; not the person's)
+    if (!o.internal && !this.allow('list', userId, COMPUTER_LIMITS.listsPerMinute, 60_000)) return { running: true, answered: false, limited: true, profiles: [] }
+    const got = await Promise.all(wins.slice(0, 4).map(async (w) => ({ w, a: await this.ask(userId, w, { op: 'list' }, COMPUTER_LIMITS.listMs) })))
+    const seen = new Set<string>()
+    const profiles: ComputerProfile[] = []
+    let answered = false
+    for (const { w, a } of got) {
+      if (!a?.profiles) continue
+      answered = true
+      for (const p of a.profiles) {
+        const k = `${profileId(p)}\0${p.name}\0${p.email ?? ''}`
+        if (seen.has(k)) continue
+        seen.add(k)
+        profiles.push({ ...p, windowId: w })
+      }
+    }
+    return { running: true, answered, profiles }
+  }
+
+  /**
+   * Which profile of the person's computer holds the extension's one-time mark (docs/decisions/
+   * 20261130-browser-relink-and-phone.md): asked of their open desktop windows (at most 4, COMPUTER_LIMITS.findMs), the
+   * first that names one. null: no desktop app open, none found, or an older app. Only for a code of this person that
+   * names no profile (routes/chrome.ts redeem); counted like a list, so a stream of redeems cannot keep the app busy.
+   */
+  async find(userId: string, mark: string): Promise<string | null> {
+    const wins = this.desktopWindows(userId).slice(0, 4)
+    if (!wins.length || !this.allow('find', userId, COMPUTER_LIMITS.listsPerMinute, 60_000)) return null
+    return new Promise((resolve) => {
+      let left = wins.length
+      for (const w of wins) {
+        void this.ask(userId, w, { op: 'find', mark }, COMPUTER_LIMITS.findMs).then((a) => {
+          if (a?.found) { left = -1; resolve(a.found) }
+          else if (--left === 0) resolve(null)
+        })
+      }
+    })
+  }
+
+  /** the computer's profiles that no link of the person matches yet */
+  static unlinked(profiles: ComputerProfile[], links: LinkRow[]): ComputerProfile[] {
+    const ls = matchable(links)
+    return profiles.filter((p) => !linkOfProfile(p, ls))
+  }
+
+  /** What to tell the person when their desktop app cannot do it: the page to open in the profile they want. */
+  static byHand(origin: string | null, why: string, appTail = true): string {
+    const store = chromeStoreUrl('chrome')
+    const how = origin
+      ? `open ${origin}/connect-chrome in the Chrome, Edge or Brave profile they want to use. That page shows two steps: add the ${APP} extension (${store}), then click its icon in the toolbar and choose Connect.`
+      : `in the Chrome, Edge or Brave profile they want to use, add the ${APP} extension (${store}), open ${APP} in a tab there, then click the extension's icon in the toolbar and choose Connect.`
+    return `${why} Tell the user: ${how} Each profile is connected once.${appTail ? ` Or open the ${APP} desktop app on this computer and call connect_browser_profile again: it then connects profiles by itself.` : ''}`
+  }
+
+  /**
+   * Link the person's profiles through their desktop app: `target` (a name, account or `browser/dir` id from
+   * list_browser_profiles), or every profile not linked yet. Waits for each link (or for the extension to be added
+   * first) up to COMPUTER_LIMITS.callMs. Returns the text for the AI. Every profile asked is audited.
+   */
+  async connect(o: { userId: string; target?: string; via: Via; origin: string | null; windowId?: string; signal?: AbortSignal }): Promise<{ text: string; isError?: boolean; connected: string[] }> {
+    const { userId } = o
+    const none = { connected: [] as string[] }
+    const all = this.desktopWindows(userId)
+    const wins = o.windowId && all.includes(o.windowId) ? [o.windowId] : all
+    if (!wins.length) return { ...none, text: ChromeComputers.byHand(o.origin, `The user's ${APP} desktop app is not open, so no profile can be connected from here.`) }
+    if (!this.allow('connect', userId, COMPUTER_LIMITS.connectsPer15Min, 15 * 60_000)) return { ...none, isError: true, text: `Too many connect requests: at most ${COMPUTER_LIMITS.connectsPer15Min} in 15 minutes. Wait, or ask the user to connect the profile in ${APP} › Settings › Browser.` }
+    const listed = await this.list(userId, wins.length === 1 ? { only: wins[0]! } : {})
+    if (!listed.answered) return { ...none, text: ChromeComputers.byHand(o.origin, listed.limited ? 'The desktop app was asked too often just now.' : `The user's ${APP} desktop app did not list this computer's browser profiles (an older version of the app, or not signed in to this team there).`) }
+    if (!listed.profiles.length) return { ...none, text: `No Chrome, Edge or Brave profile was found on the user's computer. Tell the user to install Chrome (or Edge or Brave) and open it once, then call connect_browser_profile again.` }
+    const links = linksOf(this.db, userId)
+    const open = ChromeComputers.unlinked(listed.profiles, links)
+    let todo: ComputerProfile[]
+    if (o.target && o.target.trim()) {
+      const t = o.target.trim().toLowerCase()
+      const hit = (p: ComputerProfile) => profileId(p).toLowerCase() === t || p.name.toLowerCase() === t || profileName(p).toLowerCase() === t || (p.email ?? '').toLowerCase() === t
+      const matched = listed.profiles.filter(hit)
+      if (!matched.length) {
+        // a linked profile's own name or id (from list_browser_profiles)
+        const linked = links.find((l) => l.id === o.target!.trim() || l.label.toLowerCase() === t || (l.email ?? '').toLowerCase() === t)
+        if (linked) return { ...none, connected: [linked.label], text: `The profile ${quote(linked.label)} is already connected. Pass profile ${quote(linked.label)} to the browser tools.` }
+        return { ...none, isError: true, text: `No browser profile ${quote(o.target.slice(0, 80))} on the user's computer. Profiles there: ${listed.profiles.map((p) => `${quote(profileName(p))} (id ${profileId(p)})`).join('; ')}. Call again with one of those, or without a profile to connect every one not connected yet.` }
+      }
+      const fresh = matched.filter((p) => open.includes(p))
+      if (!fresh.length) { const l = linkOfProfile(matched[0]!, matchable(links))!; return { ...none, connected: [l.label], text: `The profile ${quote(l.label)} is already connected. Pass profile ${quote(l.label)} to the browser tools.` } }
+      if (fresh.length > 1) return { ...none, isError: true, text: `${fresh.length} profiles match ${quote(o.target.slice(0, 80))}: ${fresh.map((p) => `${quote(profileName(p))} (id ${profileId(p)})`).join('; ')}. Call again with the id of the one the user means.` }
+      todo = fresh
+    } else {
+      if (!open.length) return { ...none, connected: links.map((l) => l.label), text: `Every browser profile on the user's computer is already connected (${links.map((l) => quote(l.label)).join(', ')}). Pass one as \`profile\` to the browser tools.` }
+      todo = open
+    }
+    const more = todo.length > LIVE_CODES_MAX ? todo.length - LIVE_CODES_MAX : 0
+    todo = todo.slice(0, LIVE_CODES_MAX)
+    const end = this.now() + COMPUTER_LIMITS.callMs
+    const lines: string[] = []
+    const connected: string[] = []
+    let waitingInstall = false
+    // the ones with the extension first: they link with no click while the person adds it to the others
+    for (const p of [...todo].sort((a, b) => Number(b.installed) - Number(a.installed))) {
+      if (o.signal?.aborted) break
+      const r = await this.one(userId, p, end, o.via, o.origin, o.signal)
+      lines.push(r.line)
+      if (r.label) connected.push(r.label)
+      if (r.install) waitingInstall = true
+    }
+    if (more) lines.push(`${more} more profiles were not asked in this call (at most ${LIVE_CODES_MAX} at once): call connect_browser_profile again for them.`)
+    if (connected.length) lines.push(`Use them now: pass \`profile\` (${connected.map(quote).join(', ')}) to the browser tools. A new profile allows no site yet: the first visit to each site asks the user once in ${APP}.`)
+    if (waitingInstall) lines.push(`Tell the user exactly this: "In the browser window that just opened, click Add to Chrome (Add extension). It connects by itself after that." Then call connect_browser_profile again with the same profile.`)
+    return { text: lines.join('\n'), connected, ...(connected.length || waitingInstall ? {} : { isError: true }) }
+  }
+
+  /** one profile: open it (store or pair page), then wait for its link */
+  private async one(userId: string, p: ComputerProfile, end: number, via: Via, origin: string | null, signal?: AbortSignal): Promise<{ line: string; label?: string; install?: boolean }> {
+    const name = profileName(p)
+    const key = `${userId}\0${profileId(p)}`
+    const linked = () => linkOfProfile(p, matchable(linksOf(this.db, userId)))
+    const note = (outcome: ChromeComputerOutcome | 'no_answer' | 'linked' | 'waiting' | 'waiting_install') =>
+      audit(this.db, { actor: userId, action: 'chrome.connect_request', target: userId, detail: { via: via.kind, ...(via.kind === 'mcp' ? { grant: via.grantId, client: via.client.slice(0, 60) } : { chat: via.chatId }), browser: p.browser, outcome } })
+    const waitLink = async (ms: number): Promise<LinkRow | undefined> => {
+      for (const stop = Math.min(end, this.now() + ms); this.now() < stop && !signal?.aborted; await sleep(COMPUTER_LIMITS.pollMs)) { const l = linked(); if (l) return l }
+      return linked()
+    }
+    let paired = false
+    if (!p.installed) {
+      const opened = this.storeOpened.get(key)
+      if (!opened || opened < this.now() - COMPUTER_LIMITS.storeOpenMs) {
+        const a = await this.ask(userId, p.windowId, { op: 'connect', browser: p.browser, dir: p.dir }, COMPUTER_LIMITS.connectMs)
+        const outcome = a?.outcome ?? 'no_answer'
+        if (outcome === 'pair') paired = true
+        else if (outcome !== 'store') { note(outcome); return { line: this.failLine(name, outcome, origin) } }
+        else {
+          this.storeOpened.set(key, this.now())
+          if (this.storeOpened.size > 1000) this.storeOpened.delete(this.storeOpened.keys().next().value!)
+        }
+      }
+      // wait for the person's Add to Chrome: the profile's own Preferences then list the extension
+      let installed = paired
+      while (!installed && this.now() < end - 3000 && !signal?.aborted) {
+        await sleep(Math.max(COMPUTER_LIMITS.pollMs, COMPUTER_LIMITS.installPollMs))
+        const again = await this.list(userId, { only: p.windowId, internal: true })
+        const same = again.profiles.find((x) => profileId(x) === profileId(p) && x.windowId === p.windowId)
+        if (same?.installed) { installed = true; p = same }
+      }
+      if (!installed) { note('waiting_install'); return { install: true, line: `${quote(name)} (${CHROME_BROWSER_NAMES[p.browser]}): the extension's store page is open in that profile, waiting for the user to click Add to Chrome.` } }
+      this.storeOpened.delete(key)
+    }
+    if (!paired) {
+      const a = await this.ask(userId, p.windowId, { op: 'connect', browser: p.browser, dir: p.dir }, COMPUTER_LIMITS.connectMs)
+      const outcome = a?.outcome ?? 'no_answer'
+      if (outcome !== 'pair') { note(outcome); return { line: this.failLine(name, outcome, origin) } }
+    }
+    const l = await waitLink(30_000)
+    if (l) { note('linked'); return { label: l.label, line: `${quote(l.label)} (${CHROME_BROWSER_NAMES[p.browser]}${p.email && !l.label.includes(p.email) ? `, ${p.email}` : ''}): connected.` } }
+    note('waiting')
+    return { line: `${quote(name)}: the profile opened but has not connected yet. If a ${APP} page in that browser window asks something, the user answers it there; then call connect_browser_profile again.` }
+  }
+
+  private failLine(name: string, outcome: ChromeComputerOutcome | 'no_answer', origin: string | null): string {
+    if (outcome === 'unavailable') return `${quote(name)}: ${ChromeComputers.byHand(origin, 'the desktop app cannot connect profiles by itself on this computer yet.', false)}`
+    if (outcome === 'unsupported') return `${quote(name)}: this ${APP} desktop app is too old to connect profiles. Ask the user to update the app, or to connect the profile in Settings › Browser.`
+    if (outcome === 'no_answer') return `${quote(name)}: the desktop app did not answer. Ask the user to check that the ${APP} desktop app is open and signed in to this team, then call connect_browser_profile again.`
+    return `${quote(name)}: the app could not open that profile (is the browser installed in the usual place?). Ask the user to open that profile once, then call connect_browser_profile again.`
+  }
+}

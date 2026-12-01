@@ -20,7 +20,7 @@ import { useFolderWords } from '../../lib/folderLabels'
 import { issueText } from '../../lib/skillIssues'
 import { useLocale, useT } from '../../i18n'
 import { useChats, type OpenRequest } from '../../store/chats'
-import { PRODUCT_NAMED_AFTER_AI, type ConfirmDetail, type Locale, type SkillWritePreview } from '@mycel/shared/api'
+import { PRODUCT_NAMED_AFTER_AI, type ConfirmDetail, type IntegrationList, type Locale, type SkillWritePreview } from '@mycel/shared/api'
 import { ALL_SITES_ANSWER } from '@mycel/shared'
 import { navigateTo } from '../../lib/nav'
 import { isPhone } from '../../lib/screenHistory'
@@ -33,12 +33,30 @@ import { Markdown } from '../LazyMarkdown'
 import { destinations, foldsField, isPayload, payloadLines } from '../../lib/cardPayload'
 import { gathers, joinLock, pressPlan, type CardLike } from '../../lib/cardBatch'
 import { openTeamFile } from '../../lib/sidePanel'
+import { isConnectionIcon, logoOfConnection } from '../../lib/connectionLogo'
+import { readIntegrations, SHARED, useCachedRead } from '../../store/listCache'
 import { formatCardTime, formatSize } from '../../lib/format'
 
 /** a card's turn and id: where a folded detail's whole text is read (GET /api/turns/:id/requests/:requestId/details/:index) */
 type FullAt = { turnId: string; requestId: string }
 
 type AnswerBody = Parameters<ReturnType<typeof useChats.getState>['answer']>[1]
+
+/** A connector's card (AskUserRequest.connection): the connection's logo beside the question, from the reader's own
+ * list (lib/connectionLogo.ts), so "Send to Bright Data?" shows Bright Data's mark; nothing when the reader does not
+ * see that connection or it has no logo (no letter tile here: the question names it). */
+function ConnectionMark({ id }: { id: string | undefined }) {
+  const list = useCachedRead<IntegrationList>(id ? SHARED.integrations : null, readIntegrations, { minAgeMs: 5 * 60_000 })
+  const conn = id ? list.data?.items.find((i) => i.id === id) : undefined
+  const src = conn ? logoOfConnection(conn) : undefined
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) return null
+  return (
+    <span className={clsx('mt-0.5 flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-md border border-line bg-white', !isConnectionIcon(src) && 'p-0.5')} data-testid="ask-connection-logo">
+      <img src={src} alt="" className={clsx('size-full', isConnectionIcon(src) ? 'object-cover' : 'object-contain')} onError={() => setFailed(true)} />
+    </span>
+  )
+}
 
 export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'request'> & { turnId?: string }; onAnswer?: (requestId: string, body: AnswerBody) => Promise<void> }) {
   const t = useT()
@@ -77,7 +95,51 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
     }
   }
 
-  if (r.kind === 'browser_site')
+  if (r.kind === 'browser_site') {
+    // a public site the AI wants to use in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md): its own
+    // title, and Always names the site it keeps for good (no `site`: no Always); the same answers as the office card
+    const chromeSite = r.chrome === true
+    const choices = (
+      <ChoiceRow
+        className="pt-1"
+        busy={busy}
+        error={error}
+        // the team's "Always allow" switch is off (Admin › Team AI settings): no Always on this card
+        choices={withAll(
+          withAlways(
+            { label: t('browser.allowOnce'), onClick: () => void run({ kind: 'browser_site', decision: 'once' }) },
+            r.noAlways || (chromeSite && !r.site) ? null : { label: chromeSite ? t('ask.chromeAlways', { site: r.site! }) : t('browser.allowAlways'), onClick: () => void run({ kind: 'browser_site', decision: 'always' }), testId: 'site-card-always' },
+            { label: t('devEnvSite.deny'), onClick: () => void run({ kind: 'browser_site', decision: 'deny' }) },
+          ),
+          // "이 프로필에서 모든 사이트 허용" (docs/decisions/20261129-chrome-profile-allow-all.md): the server offers it on a
+          // Chrome site card where the team allows it; kept for that profile, changed in Settings › Browser
+          chromeSite && r.allSites ? { label: t('ask.chromeAllSites'), onClick: () => void run({ kind: 'browser_site', decision: 'all' }), testId: 'site-card-all' } : null,
+        )}
+      />
+    )
+    if (chromeSite)
+      return (
+        <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })} data-testid="site-card" data-chrome="">
+          <p className="flex items-start gap-1.5 text-sm font-medium">
+            <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })}</span>
+          </p>
+          <div className="mt-1 space-y-2 text-sm">
+            <p className="line-clamp-2 break-all text-xs text-faint" title={r.url}>
+              {r.url}
+            </p>
+            {choices}
+            {/* "모든 프로필에 적용" (docs/decisions/20261130-browser-all-profiles.md): every profile of the person, now and
+                later; a link under the buttons, not a fifth button */}
+            {r.allProfiles && (
+              <div className="flex justify-center sm:justify-end">
+                <button type="button" className="touch-hit text-xs font-medium text-accent-text hover:underline disabled:opacity-50" title={t('ask.chromeAllProfilesFull')} disabled={busy} onClick={() => void run({ kind: 'browser_site', decision: 'all_profiles' })} data-testid="site-card-all-profiles">
+                  {t('ask.chromeAllProfiles')}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )
     return (
       <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={t('ask.siteTitle')} data-testid="site-card">
         <p className="flex items-center gap-1.5 text-xs font-medium text-warn">
@@ -89,20 +151,11 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             {r.url}
           </p>
           {r.reason && <p className="text-xs text-muted">{r.reason}</p>}
-          <ChoiceRow
-            className="pt-1"
-            busy={busy}
-            error={error}
-            // the team's "Always allow" switch is off (Admin › Team AI settings): no Always on this card
-            choices={withAlways(
-              { label: t('browser.allowOnce'), onClick: () => void run({ kind: 'browser_site', decision: 'once' }) },
-              r.noAlways ? null : { label: t('browser.allowAlways'), onClick: () => void run({ kind: 'browser_site', decision: 'always' }), testId: 'site-card-always' },
-              { label: t('devEnvSite.deny'), onClick: () => void run({ kind: 'browser_site', decision: 'deny' }) },
-            )}
-          />
+          {choices}
         </div>
       </div>
     )
+  }
 
   // a dev-environment command needs a site that is not allowed: only the person who owns the turn gets this card
   if (r.kind === 'dev_env_site')
@@ -164,9 +217,12 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
         </p>
         {/* a share or a stop (AskUserRequest.share): the files and people as rows, the card its result card becomes */}
         {r.share ? <ShareAskRows ask={r.share} titleId={`${name}-q`} /> : (
-          <p id={`${name}-q`} className="mt-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
-            <QuestionText r={r} />
-          </p>
+          <div className="mt-1 flex items-start gap-2">
+            <ConnectionMark id={r.connection?.id} />
+            <p id={`${name}-q`} className="min-w-0 flex-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
+              <QuestionText r={r} />
+            </p>
+          </div>
         )}
         {r.preview && <div className="mt-2.5"><SkillPreview p={r.preview} /></div>}
         {!r.share && r.details?.length ? <Details items={r.details} plain full={full} /> : null}
@@ -222,9 +278,12 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
           <ShieldAlert size={14} aria-hidden /> {t('ask.serverTitle')}
         </p>
         {r.share ? <ShareAskRows ask={r.share} titleId={`${name}-q`} /> : (
-          <p id={`${name}-q`} className="mt-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
-            <QuestionText r={r} />
-          </p>
+          <div className="mt-1 flex items-start gap-2">
+            <ConnectionMark id={r.connection?.id} />
+            <p id={`${name}-q`} className="min-w-0 flex-1 whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]">
+              <QuestionText r={r} />
+            </p>
+          </div>
         )}
         {/* a project skill whose name is taken elsewhere: another name, or the one that runs (docs/DECISIONS.md "Project skills") */}
         {r.preview && <div className="mt-2.5"><SkillPreview p={r.preview} /></div>}
@@ -561,6 +620,8 @@ function QuestionText({ r }: { r: { question: string; placeTip?: { text: string;
 const CHOICE_LOOKS = { 2: ['primary', 'ghost'], 3: ['primary', 'secondary', 'ghost'], 4: ['primary', 'secondary', 'secondary', 'ghost'] } as const
 /** the three choices, or two when "always" is not offered */
 const withAlways = (main: Choice, always: Choice | null, no: Choice): Choice[] => (always ? [main, always, no] : [main, no])
+/** one more yes before the no (the no stays last) */
+const withAll = (choices: Choice[], all: Choice | null): Choice[] => (all ? [...choices.slice(0, -1), all, choices.at(-1)!] : choices)
 function ChoiceRow({ choices, busy, error, className }: { choices: Choice[]; busy: boolean; error: string | null; className?: string }) {
   const looks: readonly ('primary' | 'secondary' | 'ghost')[] = CHOICE_LOOKS[choices.length === 2 ? 2 : choices.length === 4 ? 4 : 3]
   return (

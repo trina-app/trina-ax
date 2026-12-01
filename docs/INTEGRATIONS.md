@@ -243,7 +243,8 @@ the page says "Request sent" (also when opened again while the request is open),
 A person says in a chat "connect Higgsfield" (or Notion, Linear, GitHub, any MCP server or HTTP API, or their Google
 Drive). The AI looks up the service's official address itself, fills in the connection with the `connect_service`
 tool, and the chat shows a card. The person does one thing on the card: paste the key, sign in, or press Connect. They
-never have to open Settings. The AI calls the tool before it writes anything about connecting and never announces a
+never have to open Settings. A key whose check could not tell closes the card as saved and the AI confirms it with a
+real read call (see "Not checked yet" below). The AI calls the tool before it writes anything about connecting and never announces a
 connect card: the card shows itself when there is one, and only the result says what happened (a refusal says "No card
 was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the tool and the card's endpoint),
 `POST /api/turns/:id/connect` (`server/src/routes/chats.ts`), the card in the web app. Contract: `ConnectServiceInput`
@@ -346,7 +347,12 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
     engine session with the turn context (connections as they are now) and a server note as the message
     (`continueAfterConnect`: the connection, its new tools or, when no name is new, `find_tools` / `call_tool` /
     `api_request`, go on with the request in this answer). A new proxy token, lockdown and sub-agent list come from the
-    new set; the text goes on in the same answer message. At most `CONTINUE_MAX` (2) times per answer: a third card's
+    new set; the text goes on in the same answer message. Words the AI wrote after the card connected and before its
+    step ended (it is told to write none; they were written without the new tools, e.g. "I couldn't load the list in
+    this answer") leave the answer while the continuation answers, and come back only if it writes nothing
+    (`setAsideStale` / `restoreStale`; not when the continuation's words became an interim step, which then answers;
+    also after an error or a stop); the note tells the AI they were not shown and to write again what the person
+    still needs from them (a two-part request). At most `CONTINUE_MAX` (2) times per answer: a third card's
     result says "from the next message". Each continuation gets only the tool rounds the answer has left; with fewer
     than two the answer pauses at the round limit (`tool_limit`, "continue" goes on). The budget, the answer's time and
     Stop apply as to any attempt (`launch`); an error, a stop or a refusal: no continuation. A retry that starts a
@@ -433,6 +439,20 @@ was shown"; AI scenario CON-02). Code: `server/src/chat/connect-service.ts` (the
   keeps using the tool list from …" instead of "Error". Any other failure is `error` or `needs_auth`, and a sign-in a
   call found needed during the check stays. A call that goes through (an MCP call, or an `api_request` answered 2xx)
   sets `connected` and clears `lastError`, never a needed sign-in.
+- Not checked yet (docs/decisions/20261129-connector-honest-status.md): only clear evidence reads as not connected (a
+  401 or 403, a refused token, a DNS, TLS or blocked address, an MCP address that does not answer the handshake). An
+  HTTP API's check is one GET of its base address with the key: a 2xx that is not a web page (`text/html`) is
+  `connected`, a 401/403 as above, anything else (a site's page, a redirect, 404, 5xx) is `error` with
+  `http_status:<n>`. That reason, a timeout or an answer too large
+  (`text.ts UNCLEAR_REASONS`) makes the API's `unconfirmed: true`: Settings, the rows and Admin's home say "Not checked
+  yet" quietly, never "Error". Such an HTTP API stays offered to the AI, whose turn instructions say to confirm it with
+  one harmless read call; after a chat card saved its key the card closes as saved (`state: 'unconfirmed'`, step "Saved ·
+  not checked yet") and the tool result tells the AI to make that call at once. A real `api_request` answered 2xx makes
+  it `connected`; a 401, or a 403 `invalid_token`, makes it `needs_auth`; any other 403 of one call changes nothing. An
+  MCP address that is a site's own first page (no path) and redirects or answers not as MCP says so in plain words
+  (`not_endpoint`: not an MCP or API address, enter the one from the docs). The AI's instructions carry one rule
+  (`tools.ts CONNECTION_CLAIM_RULE`): a connection works only after its own call succeeded; something seen another way
+  is said with that way.
 
 ## Network rules
 
@@ -812,7 +832,9 @@ process), unlike the Google apps' library.
 - **Tools** (reads marked read-only; every other one asks on the write card unless Always allow): `mail_search`,
   `mail_read` (body as text, attachments listed), `mail_draft` (new or reply; a reply keeps its recipients and adds
   to, cc and bcc), `mail_send_draft`, `mail_send` (new or reply; a reply sends to, cc, bcc and subject as the card
-  showed them), `calendar_events` (a time without an offset is local time in `time_zone`), `calendar_create_event`
+  showed them; `mail_draft` and `mail_send` take `attachments` `[{"filename", "content"}]` like Gmail, so a team file
+  goes as `team-file:<path>`: made as a draft, small files in one request, larger ones through Graph's upload session,
+  then sent; docs/decisions/20261129-mail-attach-outlook-scheduled.md), `calendar_events` (a time without an offset is local time in `time_zone`), `calendar_create_event`
   (attendees, optional Teams meeting; dates alone make an all-day event), `files_search` (Microsoft
   Search over OneDrive and SharePoint; the person's own OneDrive when the organization has no search), `files_read`
   (Word, Excel, PowerPoint, PDF, Hangul, text through the team files' readers; the bytes come from Graph's pre-signed
@@ -895,7 +917,8 @@ connections with their address and the first 1,000 characters of their notes.
   held by the safety check; one they cannot read answers like one that is not there). The connection's card shows it
   first ("Team file to attach": name, size, folder), and the exact text shows the handle, never the bytes. After the
   card the account, its access and the file are checked again. At most 10 files and 10 MB together in one call. Not
-  with a tool that only reads, not in a scheduled run or where nobody can answer a card, not through `api_request`. A
+  with a tool that only reads, not where nobody can answer a card, not through `api_request`; in the person's own
+  scheduled run only under their Always allow for that connection (docs/decisions/20261129-mail-attach-outlook-scheduled.md). A
   connection that sends without asking for this person attaches without a card too, only in a turn they watch from
   the app. A file named twice is refused. A file whose bytes hold one of the person's stored keys is not sent
   (compressed content is not looked into). The audit line names each file (path, size, start of its hash).
@@ -1021,6 +1044,13 @@ and its terms of each file are still to be confirmed. Because these files are se
 references and no `url()` outside the file, and the server sends `/icons/**/*.svg` with a policy that runs and loads
 nothing (`SVG_ICON_CSP` in `server/src/routes/web-static.ts`). Each logo is its owner's trademark and is used only to name
 that service.
+
+A connection that is not a listed service (one added by its address) gets its service's own icon instead of its first
+letter ([docs/decisions/20261129-connector-icons.md](decisions/20261129-connector-icons.md)): when it is saved, the server
+looks in the background at its own host's home page and then its registrable domain's (`mcp.brightdata.com` →
+`brightdata.com`) with the team logo's picker and web_fetch's network rules, never its path, query or key, and keeps
+the icon as a 256 px PNG in `integration_icons`. Pages read it from `GET /api/integrations/:id/icon?v=` (our own bytes,
+for whoever sees the connection); whoever manages the connection can upload or remove one on its page.
 
 ## Not in phase 1
 

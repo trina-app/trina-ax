@@ -249,10 +249,14 @@ describe('route registry', () => {
       'GET /mcp', 'POST /mcp', 'DELETE /mcp', 'PUT /connector-uploads/:token',
       // the one-use download link (tests/unit/remote-mcp-download-link.test.ts)
       'GET /connector-downloads/:token',
+      // a team file that an app on the computer downloads, one use (tests/unit/c-local-apps-shared.test.ts)
+      'GET /team-file-links/:token',
       // the platforms' own formats for the phone app's links (tests/unit/app-links.test.ts)
       'GET /.well-known/apple-app-site-association', 'GET /.well-known/assetlinks.json',
       // an app's room address, its token the auth, and anything else under /in/ (tests/unit/b-room-apps-*.test.ts; matrix: ROOM_APPS_RAW_COVERED)
       'POST /in/:token', 'ALL /in/*', 'ALL /in',
+      // the linked browser profiles' own socket (tests/unit/chrome-link.test.ts; matrix: CHROME_RAW_COVERED)
+      'GET /api/chrome/ws',
     ])
     for (const [k, mod] of ctx.implemented) if (mod !== 'test') expect(contract.has(k) || offContract.has(k), `${k} (${mod})`).toBe(true)
   })

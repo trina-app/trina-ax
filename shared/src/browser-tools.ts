@@ -32,9 +32,10 @@ export const NavigateInput = z.object({
 export const ReadPageInput = z.object({
   ...tabIdField,
   filter: z.enum(['interactive', 'all']).optional().describe("'interactive' returns only clickable/typable elements; 'all' (default) the full tree."),
-  depth: z.number().int().min(1).max(100).optional().describe('Maximum tree depth (default 15).'),
+  depth: z.number().int().min(1).max(100).optional().describe('Maximum tree depth (default 30).'),
   ref_id: z.string().max(40).optional().describe('Only descendants of this ref_N.'),
   max_chars: z.number().int().min(100).max(1_000_000).optional().describe('Maximum characters of output (default 50000).'),
+  include_hidden: z.boolean().optional().describe('Also list what the page does not show (closed menus, hidden fields), marked (hidden). Rarely needed.'),
 })
 export const FindInput = z.object({ ...tabIdField, query: z.string().min(1).max(500).describe('Text to look for, e.g. "Sign in", "search", "Add to cart".') })
 export const GetPageTextInput = z.object({ ...tabIdField, max_chars: z.number().int().min(100).max(1_000_000).optional().describe('Maximum characters (default 50000).') })
@@ -43,7 +44,7 @@ export const ComputerInput = z.object({
   action: z.enum(COMPUTER_ACTIONS).describe(
     'left_click / right_click / double_click / triple_click at coordinate or ref; type text; key: space-separated keys or combos ' +
       '(cmd+a on Mac, ctrl+a elsewhere); screenshot; zoom a region; scroll at coordinate; scroll_to a ref; left_click_drag from ' +
-      'start_coordinate to coordinate; hover; wait duration seconds. Typing into password fields is refused: ask the user to type passwords.',
+      'start_coordinate to coordinate; hover; wait duration seconds. Password, code and key fields are typed like any other (a result shows only the length).',
   ),
   coordinate: Point.optional().describe('(x, y) in viewport pixels of the latest screenshot. End position for left_click_drag.'),
   text: z.string().max(100_000).optional().describe('Text for type, keys for key. Page zoom shortcuts are not supported; use zoom.'),
@@ -61,7 +62,7 @@ export const ComputerInput = z.object({
 export const FormInputInput = z.object({
   ...tabIdField,
   ref: z.string().min(1).max(40).describe('Element ref, e.g. "ref_1".'),
-  value: z.union([z.string().max(100_000), z.boolean(), z.number()]).describe('Checkboxes take a boolean, selects an option value or text, other inputs a string or number. Password fields are refused.'),
+  value: z.union([z.string().max(100_000), z.boolean(), z.number()]).describe('Checkboxes take a boolean, selects an option value or text, other inputs a string or number (a password field too: the result shows only the length).'),
 })
 export const JavascriptToolInput = z.object({
   ...tabIdField,
@@ -144,9 +145,10 @@ export const BROWSER_TOOLS: Record<BrowserToolName, BrowserToolSpec> = {
     kind: 'reads-tab',
     input: ReadPageInput,
     description:
-      'Read the current page in the browser pane as a YAML-style accessibility tree. Each interactive element is tagged [ref_N] ' +
-      'for computer / form_input / find. Prefer this over screenshots for text and structure. Output is cut at max_chars ' +
-      '(default 50000); use ref_id or depth to focus.',
+      'Read the current page in the browser pane as a YAML-style accessibility tree of what the page shows (hidden menus and ' +
+      'closed panels are left out; same-site frames are read in place; filter interactive lists only the controls on screen). Each element is tagged [ref_N] for computer / ' +
+      'form_input / find. Prefer this over screenshots for text and structure. Output is cut at max_chars (default 50000); ' +
+      'use ref_id or depth to focus.',
   },
   find: {
     kind: 'reads-tab',
@@ -160,7 +162,7 @@ export const BROWSER_TOOLS: Record<BrowserToolName, BrowserToolSpec> = {
     description:
       "Mouse and keyboard in the browser pane. Clicks take either coordinate (pixels of the latest screenshot's coordinate frame) " +
       'or ref (ref_N from read_page / find). Look at a screenshot before clicking by coordinate, and take a new one after the tab ' +
-      'loads another site. Never type passwords or payment details; ask the user to do that in the pane.',
+      'loads another site. Type a password, code or key the user gave you where they asked; never repeat it in your answer.',
   },
   form_input: {
     kind: 'mutates-tab',

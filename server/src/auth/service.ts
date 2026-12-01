@@ -21,6 +21,8 @@ import { audit } from '../admin/audit'
 import { profileOf } from './profiles'
 import { myStatusOf } from './status-messages'
 import { hashToken, newToken, verifyPassword } from './passwords'
+import { unlinkAll as unlinkAllChrome } from '../chrome/store'
+import { notePanelSession } from '../chrome/panel'
 import { limitIp, RateLimiter, reauthKey } from './rate-limit'
 import { isLoopback } from '../http/tunnel'
 import { guestDetail } from './guests'
@@ -126,11 +128,11 @@ export class AuthService implements SessionService {
   private iso(ms = this.now()) { return new Date(ms).toISOString() }
 
   // ---------------- SessionService ----------------
-  async resolve(req: Request, _info: RequestInfo): Promise<AuthInfo | null> {
+  async resolve(req: Request, _info: RequestInfo, o: { panel?: boolean } = {}): Promise<AuthInfo | null> {
     const t = readToken(req, isFreeRoam(this.ctx.config))
     if (!t) return null
-    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, ${USER_COLS_U}
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number }) | null
+    const row = this.db.query(`SELECT s.id AS sid, s.client, s.expires_at AS s_expires, s.last_seen_at AS s_seen, s.temp_login, s.chrome_link_id AS s_panel, ${USER_COLS_U}
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(hashToken(t.token)) as (UserRow & { sid: string; client: ClientKind; s_expires: string; s_seen: string; temp_login: number; s_panel: string | null }) | null
     if (!row) return null
     const now = this.now()
     if (Date.parse(row.s_expires) <= now || row.status !== 'active' || row.deleted_at) {
@@ -142,6 +144,12 @@ export class AuthService implements SessionService {
       cancelPushSession(this.ctx, row.sid)
       return null
     }
+    // a side panel's session (chrome/panel.ts): only by its bearer token, never a cookie; its sockets close with its link
+    if (row.s_panel) {
+      // only where the panel may go (deny by default), only by its bearer token, never for a guest
+      if (!o.panel || t.via !== 'bearer' || row.role === 'guest') return null
+      notePanelSession(row.sid, row.s_panel)
+    }
     if (now - Date.parse(row.s_seen) > TOUCH_MS) {
       const at = this.iso(now)
       this.db.query('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(at, row.sid)
@@ -149,7 +157,7 @@ export class AuthService implements SessionService {
     }
     return {
       user: { id: row.id, username: row.username, name: row.name, role: row.role, locale: row.locale, mustChangePassword: !!row.must_change_password },
-      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}) },
+      session: { id: row.sid, client: row.client, expiresAt: row.s_expires, ...(tempLoginOf(row, row) ? { tempLogin: true } : {}), ...(row.s_panel ? { panel: row.s_panel } : {}) },
       via: t.via,
     }
   }
@@ -231,6 +239,9 @@ export class AuthService implements SessionService {
    */
   endUserSessions(userId: string, reason: EndReason, keep?: string): number {
     voidAppSignInCodes(this.db, userId)
+    // the Chromes they linked go too, also when this session stays (a password change): chrome/store.ts; their live
+    // connections close on their next ping or call (chrome/links.ts stillLinked), or at once through disconnectUser
+    unlinkAllChrome(this.db, userId)
     // connector rows too (an MCP connector's own row, migration 130): their grants end with them (ON DELETE CASCADE)
     const rows = this.db.query('SELECT id, connector FROM sessions WHERE user_id = ? AND id IS NOT ?').all(userId, keep ?? null) as { id: string; connector: number }[]
     const ids = rows.filter((r) => !r.connector).map((r) => r.id)
@@ -243,7 +254,7 @@ export class AuthService implements SessionService {
   }
 
   listSessions(userId: string): SessionRow[] {
-    return this.db.query('SELECT id, user_id, client, user_agent, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND connector = 0 AND expires_at > ? ORDER BY last_seen_at DESC')
+    return this.db.query('SELECT id, user_id, client, user_agent, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND connector = 0 AND chrome_link_id IS NULL AND expires_at > ? ORDER BY last_seen_at DESC')
       .all(userId, this.iso()) as SessionRow[]
   }
 

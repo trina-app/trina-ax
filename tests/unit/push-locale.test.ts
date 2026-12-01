@@ -26,7 +26,7 @@ test.each(Locale.options)('%s account gets localized text for every push event, 
   const c = await withOwner(h)
   const other = locale === 'ko' ? 'en' : 'ko'
   updateTeamSettings(h.ctx.db, { defaultLocale: other })
-  setUserLocale(h.ctx.db, 'olga', locale)
+  setUserLocale(h.ctx.db, 'olga', locale, { actor: null, source: 'system' })
   check(await c.call('GET', '/api/push', undefined, { 'Accept-Language': other }), locale)
   expect(c.lastHeaders?.get('Cache-Control')).toBe('no-store')
   // A later team change does not overwrite an explicit account choice.
@@ -38,8 +38,8 @@ test('recipients in the same team retain separate display languages across reque
   h = await harness('push-locale-recipients')
   const owner = await withOwner(h)
   const member = await addMember(h, owner, { username: 'reader' })
-  setUserLocale(h.ctx.db, 'olga', 'ko')
-  setUserLocale(h.ctx.db, member.id, 'id')
+  setUserLocale(h.ctx.db, 'olga', 'ko', { actor: null, source: 'system' })
+  setUserLocale(h.ctx.db, member.id, 'id', { actor: null, source: 'system' })
   updateTeamSettings(h.ctx.db, { defaultLocale: 'en' })
   for (let round = 0; round < 2; round++) {
     const [a, b] = await Promise.all([owner.call('GET', '/api/push'), member.client.call('GET', '/api/push')])
@@ -57,15 +57,15 @@ test('no account choice follows the current team default, or English without a t
   h = await harness('push-locale')
   const c = await withOwner(h)
   h.ctx.db.query("DELETE FROM settings WHERE key='defaultLocale'").run()
-  setUserLocale(h.ctx.db, 'olga', null)
+  setUserLocale(h.ctx.db, 'olga', null, { actor: null, source: 'system' })
   check(await c.call('GET', '/api/push'), 'en')
   for (const locale of Locale.options) {
     updateTeamSettings(h.ctx.db, { defaultLocale: locale })
     check(await c.call('GET', '/api/push'), locale)
   }
   // Changing the account choice takes effect on the next display-time request.
-  setUserLocale(h.ctx.db, 'olga', 'ko')
+  setUserLocale(h.ctx.db, 'olga', 'ko', { actor: null, source: 'system' })
   check(await c.call('GET', '/api/push'), 'ko')
-  setUserLocale(h.ctx.db, 'olga', null)
+  setUserLocale(h.ctx.db, 'olga', null, { actor: null, source: 'system' })
   check(await c.call('GET', '/api/push'), Locale.options.at(-1)!)
 })

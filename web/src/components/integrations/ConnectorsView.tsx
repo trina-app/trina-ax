@@ -3,10 +3,12 @@
 // scrolls; one line of the connected ones (ConnectorRow); and one row of Discover (DiscoverCard). A listed service's or a
 // connection's page is ConnectionPage.tsx.
 import { Check, Loader2, Plus, Search } from 'lucide-react'
-import { useId, type ReactNode } from 'react'
+import clsx from 'clsx'
+import { useId, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Integration } from '@mycel/shared/api'
 import { connectorLogo, type Connector } from '../../lib/connectors'
+import { isConnectionIcon } from '../../lib/connectionLogo'
 import { desktop } from '../../lib/desktop'
 import { useT } from '../../i18n'
 import { ConnectionRow, connectionLogo } from './ConnectionRow'
@@ -130,7 +132,7 @@ export function InitialTile({ name, className }: { name: string; className?: str
 
 /** What one row of "Your connectors" says on its right: one status or one button, nothing else. `off`: set up and
  * turned off (Admin › Connected apps › Slack); `connecting`: on and not connected yet (Slack, lib/slackState.ts). */
-export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | 'reconnect' | 'attention' | 'elsewhere' | 'connect'
+export type RowStatus = 'connected' | 'on' | 'off' | 'connecting' | 'signin' | 'reconnect' | 'attention' | 'elsewhere' | 'unconfirmed' | 'connect'
 
 /** One row of Connectors' "Your connectors", like Claude's list: logo, name (a small "Team" label for what the team
  * provides) and one status on the right. The row opens the connector's page, where everything else is (switches,
@@ -170,6 +172,9 @@ export function ConnectorRow({ id, catalogId, logo, name, team, note, status, on
           <span className="flex items-center gap-1 text-xs text-muted" data-testid="connector-row-status">
             <Check size={14} className="text-ok" aria-hidden /> {t(status === 'on' ? 'appConnectors.on' : 'drive.status.connected')}
           </span>
+        ) : status === 'unconfirmed' ? (
+          // saved, its check got no clear answer: quiet, not a warning (docs/decisions/20261129-connector-honest-status.md)
+          <span className="text-xs text-muted" data-testid="connector-row-status">{t('integrations.status.unconfirmed')}</span>
         ) : status === 'off' ? (
           <span className="text-xs text-muted" data-testid="connector-row-status">{t('appConnectors.off')}</span>
         ) : status === 'elsewhere' ? (
@@ -193,10 +198,15 @@ export function ConnectorRow({ id, catalogId, logo, name, team, note, status, on
   )
 }
 
+/** A logo on a white tile. A connection's own service icon (lib/connectionLogo.ts: a square tile of its own, found on
+ * the service's website or uploaded) fills the tile edge to edge; one that does not load leaves the tile empty, never a
+ * broken image. */
 export function LogoTile({ src, className }: { src: string; className?: string }) {
+  const [failed, setFailed] = useState(false)
+  const own = isConnectionIcon(src)
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-lg border border-line bg-white p-1.5 ${className ?? ''}`}>
-      <img src={src} alt="" className="size-full object-contain" data-testid="connector-logo" />
+    <span className={clsx('flex shrink-0 items-center justify-center rounded-lg border border-line bg-white', own ? 'overflow-hidden' : 'p-1.5', className)} data-own-icon={own || undefined}>
+      {!failed && <img src={src} alt="" className={clsx('size-full', own ? 'object-cover' : 'object-contain')} onError={() => setFailed(true)} data-testid="connector-logo" />}
     </span>
   )
 }

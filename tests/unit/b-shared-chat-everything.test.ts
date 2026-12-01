@@ -15,6 +15,7 @@ import { oldProject } from '../lib/legacy-project'
 import { waitFor } from '../lib/wait'
 import { SHARED_MEMBER_ONLY_TOOLS, SHARED_TOOLS } from '../../server/src/rooms/ai-tools'
 import { sharedSection } from '../../server/src/chat/prompt'
+import { tr } from '../../server/src/chat/i18n'
 import { browserWarnSeen, dropBrowserWarned, keepBrowserWarnSeen, listBrowserWarned } from '../../server/src/chat/browser-notice'
 import type { TurnToolProvider } from '../../server/src/services'
 
@@ -134,6 +135,19 @@ describe('team chat rooms (item 7)', () => {
     const yes = await askCards('alice', chat2.id, fake({ tool: 'room_read', args: { room }, sayResult: true }), () => 'share')
     expect(yes.cards).toHaveLength(1)
     expect(textOf(yes.done)).toContain('PINEAPPLE-42')
+  })
+
+  test('a no on the read card marks the main AI\'s step even while a sub-agent\'s room_read is still running; the sub-agent is refused without a second card', async () => {
+    const room = await teamRoom(['alice', 'dana'], 'Budget line: KIWI-9')
+    const chat = await newShared()
+    const r = await askCards('alice', chat.id, fake({ agents: [{ id: 'toolu_SE1', type: 'Explore', steps: [{ tool: 'room_read', args: { room }, lateCall: 1500, sayChildResult: true }] }], alongside: [{ tool: 'room_read', args: { room }, delay: 300 }] }), () => 'skip')
+    expect(r.cards).toHaveLength(1)
+    expect(textOf(r.done)).not.toContain('KIWI-9')
+    const steps = r.done.steps!.filter((s) => s.tool === 'room_read')
+    expect(steps).toHaveLength(2)
+    expect(steps.find((s) => !s.parentId)!.label).toBe(tr('sharedReadSkipped', 'en'))
+    expect(steps.find((s) => s.parentId)!.label).not.toBe(tr('sharedReadSkipped', 'en'))
+    expect(events(r.started.turnId).filter((e) => e.tool === 'room_read').every((e) => e.summary.includes('not read (shared chat)'))).toBe(true)
   })
 
   test('a room everyone here is in reads with no card; the list of rooms too', async () => {
@@ -286,19 +300,28 @@ describe('security review of #662, round 2: the fixes without a test of their ow
 })
 
 describe('the kept notice of the asker\'s own Drive and Slack (items 3, 4)', () => {
-  test('kept per person, service and place; Settings lists it and removing it asks again', () => {
+  // once per person and service since 2026-11-30 (docs/decisions/20261130-shared-notice-once-team-change-always.md)
+  test('kept per person and service, in every place; Settings lists it once and removing it asks again', () => {
     const place = `p:${projectId}`
     expect(browserWarnSeen(db(), 'alice', place, 'drive')).toBe(false)
     keepBrowserWarnSeen(db(), 'alice', place, null, 'drive')
     expect(browserWarnSeen(db(), 'alice', place, 'drive')).toBe(true)
-    // the browser's and Slack's are their own
+    // another place too
+    expect(browserWarnSeen(db(), 'alice', 'c:another-chat', 'drive')).toBe(true)
+    // the browser's (per place) and Slack's are their own; bob's is his
     expect(browserWarnSeen(db(), 'alice', place)).toBe(false)
     expect(browserWarnSeen(db(), 'alice', place, 'slack')).toBe(false)
-    const row = listBrowserWarned(db(), 'alice', 'en').find((x) => x.id === `oseen:drive:${place}`)
-    expect(row).toMatchObject({ connection: 'Google Drive', warned: 'Falcon', shared: true })
-    expect(dropBrowserWarned(db(), 'bob', `oseen:drive:${place}`)).toBe(false)
-    expect(dropBrowserWarned(db(), 'alice', `oseen:nope:${place}`)).toBe(false)
-    expect(dropBrowserWarned(db(), 'alice', `oseen:drive:${place}`)).toBe(true)
+    expect(browserWarnSeen(db(), 'bob', place, 'drive')).toBe(false)
+    // a row an older build kept for one place counts everywhere, and Settings still shows one line
+    db().query("INSERT INTO card_always_allow (user_id, kind, created_at) VALUES ('alice', 'seen:drive:c:old-chat', ?)").run(new Date().toISOString())
+    const rows = listBrowserWarned(db(), 'alice', 'en').filter((x) => x.connection === 'Google Drive')
+    expect(rows.length).toBe(1)
+    expect(rows[0]).toMatchObject({ id: 'oseen:drive:*', warned: '', shared: true })
+    expect(dropBrowserWarned(db(), 'bob', 'oseen:drive:*')).toBe(false)
+    expect(dropBrowserWarned(db(), 'alice', 'oseen:nope:*')).toBe(false)
+    expect(dropBrowserWarned(db(), 'alice', 'oseen:drive:*')).toBe(true)
     expect(browserWarnSeen(db(), 'alice', place, 'drive')).toBe(false)
+    expect(browserWarnSeen(db(), 'alice', 'c:old-chat', 'drive')).toBe(false)
   })
+
 })

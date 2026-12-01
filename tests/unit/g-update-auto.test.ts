@@ -404,6 +404,9 @@ describe('through the app', () => {
       await owner.call('PATCH', '/api/admin/settings', { updateWindow: '22:00-01:00', timeZone: 'Asia/Seoul' })
       const on = await owner.call('GET', '/api/admin/update')
       expect(on).toMatchObject({ auto: true, window: '22:00-01:00', timeZone: 'Asia/Seoul' })
+      // why the last automatic check did not install (the 'no_feed' check of the test before; plan 20261129-1812)
+      expect(on.lastChecks.app).toMatchObject({ result: 'skipped', reason: expect.stringContaining('no release feed or release key') })
+      expect(off.lastChecks).toBeUndefined()
       expect(Date.parse(on.nextWindow.at)).toBeGreaterThan(Date.now() - 1000)
       expect(['now', 'today', 'tomorrow']).toContain(on.nextWindow.day)
       await owner.call('PATCH', '/api/admin/settings', { updateWindow: '04:00-04:00' })
@@ -450,7 +453,7 @@ describe('through the app', () => {
       expect(await owner.call('GET', '/api/admin/update')).toMatchObject({ available: { version: '99.0.0' }, hold: 'cannot_read' })
       const r = await owner.try('POST', '/api/admin/update', { password: OWNER_PW })
       expect(r.status).toBe(409)
-      expect(r.body.error.message).toBe('99.0.0은(는) 이 서버의 데이터를 아직 열 수 없어요. 더 새로운 버전을 기다리는 중이에요.') // the owner's language (ko)
+      expect(r.body.error.message).toBe('99.0.0은 이 서버의 데이터를 아직 열 수 없어요. 더 새로운 버전을 기다리는 중이에요.') // the owner's language (ko)
       expect(getOps(h.ctx)!.busyWith).toBeNull()
       // one that reads the level (or says nothing about it): nothing holds it
       for (const f of [{ minReaderRequired: SCHEMA_READER_LEVEL }, {}]) {

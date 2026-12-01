@@ -1,11 +1,12 @@
 import type { Database } from 'bun:sqlite'
+import { browserPausedUntil } from './browser-pause'
 import { PRODUCT } from '@mycel/shared'
 import { REMOTE_CONSENT_EXPIRED } from '@mycel/shared/api'
 import type { AppConfig } from '../../app-config'
 import type { AppContext } from '../../context'
 import type { AuthInfo } from '../../services'
 import { audit } from '../../admin/audit'
-import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin } from './policy'
+import { ACCESS_MS, ADMIN_SCOPE, CODE_MS, ROOMS_SCOPE, ROOMS_WRITE_SCOPE, GRANT_MS, MCP_PATH, OAuthError, OPTIONAL_SCOPES, REFRESH_REUSE_MS, REQUEST_MS, SCOPES, challenge, hash, redirectAllowed, redirectMatches, resourceMatches, scopes, secret, validOrigin, BROWSER_SCOPE } from './policy'
 import { pruneScopes } from './scope'
 
 type Client = { id: string; name: string; redirects: string }
@@ -108,6 +109,10 @@ export function isTeamAdmin(db: Database, userId: string): boolean {
  */
 /** The name an outside app registered (`client_name`, at most 80 characters), for the activity log: an admin reads
  * which app it was, not the grant's id (QA TC-204). null when the grant or its app is gone. */
+/** told when a connection is revoked (Disconnect, too many, a reused refresh token) */
+const grantEnded = new Set<(grantId: string) => void>()
+export function onGrantEnded(l: (grantId: string) => void): () => void { grantEnded.add(l); return () => { grantEnded.delete(l) } }
+
 export function grantApp(db: Database, grantId: string): string | null {
   const r = db.query('SELECT c.name FROM remote_mcp_grants g JOIN remote_mcp_clients c ON c.id=g.client_id WHERE g.id=?').get(grantId) as { name: string } | null
   return r?.name ?? null
@@ -129,6 +134,14 @@ export function dropAdminScope(db: Database, userId: string, reason: 'role' | 's
 export class RemoteOAuth {
   readonly origin: string | null
   now: () => number
+  /** a person's list of connections changed (one made, its first token taken, one ended): their open Settings ›
+   * <app> MCP reads it again (remoteOAuthOf: the quiet integrations_changed notice) */
+  changed: (userId: string) => void = () => {}
+  /** after the write is committed (a transaction is synchronous: the next turn of the loop sees it) */
+  private tell(userId: string | null | undefined) {
+    if (!userId) return
+    setTimeout(() => { try { this.changed(userId) } catch { /* a notice that fails changes nothing */ } }, 0)
+  }
   constructor(readonly db: Database, opts: { origin?: string | null; now?: () => number } = {}) {
     this.origin = validOrigin(opts.origin === undefined ? process.env.MYCEL_REMOTE_MCP_ORIGIN : opts.origin)
     this.now = opts.now ?? Date.now
@@ -299,7 +312,7 @@ export class RemoteOAuth {
    */
   consent(id: string, auth: AuthInfo) {
     const r = this.pending(id, auth), c = this.client(r.client_id)
-    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, scopes: this.offered(JSON.parse(r.scopes), auth.user.id), optional: [...OPTIONAL_SCOPES] as string[], admin: isTeamAdmin(this.db, auth.user.id), resource: r.resource, expiresAt: iso(r.expires_at) }
+    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, scopes: this.offered(JSON.parse(r.scopes), auth.user.id), optional: [...OPTIONAL_SCOPES] as string[], admin: isTeamAdmin(this.db, auth.user.id), resource: r.resource, expiresAt: iso(r.expires_at), browserProfiles: (this.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id=?').get(auth.user.id) as { n: number }).n }
   }
   /**
    * The grant: mcp:read, plus mcp:write when `write` (left out: when the app asked for it), plus mcp:rooms when
@@ -310,7 +323,7 @@ export class RemoteOAuth {
    * did not ask for; the token answer's `scope` names exactly what was granted (RFC 6749 3.3), and a refresh can only
    * narrow it.
    */
-  decide(id: string, auth: AuthInfo, allow: boolean, o: { write?: boolean; rooms?: boolean; roomsWrite?: boolean } = {}) {
+  decide(id: string, auth: AuthInfo, allow: boolean, o: { write?: boolean; rooms?: boolean; roomsWrite?: boolean; browser?: boolean } = {}) {
     return this.db.transaction(() => {
       const r = this.pending(id, auth), url = new URL(r.redirect_uri)
       this.db.query('DELETE FROM remote_mcp_requests WHERE id=?').run(id)
@@ -335,12 +348,15 @@ export class RemoteOAuth {
       if (o.write ?? asked.includes('mcp:write')) chosen.add('mcp:write')
       if (o.rooms === true) chosen.add(ROOMS_SCOPE)
       if (o.rooms === true && o.roomsWrite === true) chosen.add(ROOMS_WRITE_SCOPE)
+      // the person's browser profiles: only when ticked (an app's request never ticks it), never a guest (none signs in here)
+      if (o.browser === true) chosen.add(BROWSER_SCOPE)
       if (isTeamAdmin(this.db, auth.user.id)) chosen.add(ADMIN_SCOPE)
       chosen.add('offline_access')
       const selected = SCOPES.filter(s => chosen.has(s))
       this.db.query('INSERT INTO remote_mcp_grants(id,client_id,user_id,session_id,resource,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)').run(grant, r.client_id, auth.user.id, anchor, r.resource, JSON.stringify(selected), this.now(), end)
       this.db.query('INSERT INTO remote_mcp_codes VALUES(?,?,?,?,?,NULL)').run(hash(code), grant, r.redirect_uri, r.challenge, this.now() + CODE_MS)
       audit(this.db, { actor: auth.user.id, action: 'remote_mcp.connected', target: grant, detail: { scopes: selected, asked, app: grantApp(this.db, grant) } })
+      this.tell(auth.user.id)
       url.searchParams.set('code', code)
       return { redirectUrl: url.href }
     }).immediate()
@@ -354,6 +370,9 @@ export class RemoteOAuth {
   }
   revokeGrant(id: string) {
     this.db.query('UPDATE remote_mcp_grants SET revoked_at=COALESCE(revoked_at,?) WHERE id=?').run(this.now(), id)
+    this.tell((this.db.query('SELECT user_id FROM remote_mcp_grants WHERE id=?').get(id) as { user_id: string } | null)?.user_id)
+    // what lives in memory for it (the browser's asks, once-answers, sessions: remote-mcp/browser.ts) goes now
+    for (const l of grantEnded) try { l(id) } catch { /* a listener that throws changes nothing */ }
     // its own session row ends now: the session sweep removes it, and the grant, its codes and tokens cascade away
     // with it (until then a replay finds the grant revoked; after, finds nothing: invalid_grant either way)
     this.db.query('UPDATE sessions SET expires_at=? WHERE id=(SELECT session_id FROM remote_mcp_grants WHERE id=?) AND connector=1').run(iso(this.now()), id)
@@ -400,6 +419,7 @@ export class RemoteOAuth {
         if (row.used_at !== null) { this.revokeGrant(g.id); return invalid() }
         if (row.expires_at <= this.now()) throw invalid()
         this.db.query('UPDATE remote_mcp_codes SET used_at=? WHERE hash=?').run(this.now(), hash(code))
+        this.tell(g.user_id)
         return this.issue(g, JSON.parse(g.scopes))
       }
       if (body.grant_type === 'refresh_token') {
@@ -468,7 +488,15 @@ export class RemoteOAuth {
     this.browser(auth)
     const rows = this.db.query(`SELECT g.*,c.name FROM remote_mcp_grants g JOIN remote_mcp_clients c ON c.id=g.client_id
       JOIN sessions s ON s.id=g.session_id WHERE g.user_id=? AND g.revoked_at IS NULL AND g.expires_at>? AND s.expires_at>? ORDER BY g.created_at DESC LIMIT 100`).all(auth.user.id, this.now(), iso(this.now())) as (Grant & { name: string })[]
-    return { configured: !!this.origin, resource: this.origin ? this.resource() : null, items: rows.map(g => ({ id: g.id, clientName: g.name, scopes: JSON.parse(g.scopes) as string[], createdAt: iso(g.created_at), expiresAt: iso(g.expires_at) })) }
+    return { configured: !!this.origin, resource: this.origin ? this.resource() : null, items: rows.map(g => ({ id: g.id, clientName: g.name, scopes: JSON.parse(g.scopes) as string[], createdAt: iso(g.created_at), expiresAt: iso(g.expires_at), browserPausedUntil: browserPausedUntil(this.db, g.id, this.now()) })) }
+  }
+  /** The person lets one of their connections use the browser again after a Stop (remote-mcp/browser.ts). */
+  resumeBrowser(id: string, auth: AuthInfo) {
+    this.browser(auth)
+    const g = this.db.query('SELECT user_id FROM remote_mcp_grants WHERE id=? AND revoked_at IS NULL').get(id) as { user_id: string } | null
+    if (!g || g.user_id !== auth.user.id) throw new OAuthError('invalid_request', 404)
+    this.db.query('DELETE FROM remote_mcp_browser_pauses WHERE grant_id=?').run(id)
+    audit(this.db, { actor: auth.user.id, action: 'remote_mcp.browser_resumed', target: id, detail: { app: grantApp(this.db, id) } })
   }
   disconnect(id: string, auth: AuthInfo) {
     this.browser(auth)
@@ -489,8 +517,15 @@ export function connectorOrigin(config: Pick<AppConfig, 'appConnectors' | 'tunne
   return config.appConnectors && config.tunnel ? validOrigin(`https://${config.tunnel.host}`) : null
 }
 
+/** the same quiet notice a connector's change sends (integrations/connections/service.ts INTEGRATIONS_CHANGED) */
+const MCP_CONNECTIONS_CHANGED = { type: 'notice', data: { level: 'info', code: 'integrations_changed', message: '' } } as const
 const instances = new WeakMap<AppContext, RemoteOAuth>()
 export function remoteOAuthOf(ctx: AppContext, opts?: { origin?: string | null; now?: () => number }) {
-  if (opts || !instances.has(ctx)) instances.set(ctx, new RemoteOAuth(ctx.db, { ...opts, origin: opts?.origin !== undefined ? opts.origin : connectorOrigin(ctx.config) }))
+  if (opts || !instances.has(ctx)) {
+    const o = new RemoteOAuth(ctx.db, { ...opts, origin: opts?.origin !== undefined ? opts.origin : connectorOrigin(ctx.config) })
+    // quiet, like a connector's change: an open Settings › <app> MCP shows the new or ended connection at once
+    o.changed = (userId) => { try { ctx.services.realtime.publish(userId, MCP_CONNECTIONS_CHANGED) } catch (err) { ctx.log.warn('mcp connections notice failed', { err }) } }
+    instances.set(ctx, o)
+  }
   return instances.get(ctx)!
 }

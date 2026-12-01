@@ -20,7 +20,7 @@ import { stopShare, updateShare } from '../../server/src/integrations/google-dri
 import { registerDriveTools } from '../../server/src/tools/drive'
 import { toolRegistry } from '../../server/src/tools/registry'
 import { GOOGLE_REVOKE, GOOGLE_TOKEN } from '../../server/src/integrations/google-drive/client'
-import { DRIVE_BROKER_PATHS, GOOGLE_BROKER_KEY_PATH, brokerSelfOrigin, parseDriveBrokerRegister } from '../../shared/src/cloud-protocol/drive-broker'
+import { DRIVE_BROKER_LOCALES, DRIVE_BROKER_PATHS, GOOGLE_BROKER_KEY_PATH, brokerSelfOrigin, parseDriveBrokerRegister, parseDriveBrokerStart } from '../../shared/src/cloud-protocol/drive-broker'
 import { SERVICE_HOSTS } from '../../shared/src/service-hosts'
 import { FakeGoogleDrive, DRIVE_CONFIG, membersMayConnect } from '../lib/fake-google-drive'
 import { BROKER_ORIGIN, FakeDriveBroker } from '../lib/fake-drive-broker'
@@ -95,13 +95,14 @@ test('Drive stays off until the hosting service answers that it serves this team
   expect(driveAdminStatus(a.ctx)).toMatchObject({ configured: true, source: 'service', canSetUp: false, blocked: 'hosted', redirectUri: null })
 })
 
-test("a member's own Drive through the broker: signed calls, handoff bound to the browser's person, refresh and revoke at the broker", async () => {
+test("a member's own Drive through the broker: signed calls, handoff bound to the browser's person, refresh at the broker, disconnect keeps the grant", async () => {
   await svc.checkBroker(); membersMayConnect(a.ctx.db)
   const f = await svc.begin('alice', 'alice-session')
   expect(new URL(f.authorizationUrl).hostname).toBe('accounts.google.com')
   const start = JSON.parse(broker.requests.find((r) => r.path === DRIVE_BROKER_PATHS.start)!.body)
   expect(start).toMatchObject({ v: 1, purpose: 'personal' })
-  expect(Object.keys(start).sort()).toEqual(['codeChallenge', 'purpose', 'returnState', 'v'])
+  // the person's Trina language goes along, for the hosting service's pages and Google's screen
+  expect(Object.keys(start).sort()).toEqual(['codeChallenge', 'locale', 'purpose', 'returnState', 'v'])
   const back = broker.browserReturn(f.authorizationUrl, 'alice')
   // another signed-in person's browser cannot take alice's sign-in, and a direct `code` is not a handoff
   await expect(svc.callback(back, browser('bob'))).rejects.toThrow('browser_session_required')
@@ -124,10 +125,12 @@ test("a member's own Drive through the broker: signed calls, handoff bound to th
   // the refresh request carries the sealed token only
   const refresh = JSON.parse(broker.requests.find((r) => r.path === DRIVE_BROKER_PATHS.refresh)!.body)
   expect(Object.keys(refresh).sort()).toEqual(['refreshToken', 'v']); expect(refresh.refreshToken).toStartWith('ev1.')
-  // disconnect revokes at the broker
-  expect((await svc.disconnect('alice')).revocation).toBe('revoked')
-  expect(broker.revoked).toHaveLength(1)
+  // disconnect forgets the token here and never revokes: Google would end the person's whole grant of the hosting
+  // service's one app, which their other Trina servers use too (docs/decisions/20261128-google-broker-grant-kept.md)
+  expect((await svc.disconnect('alice')).revocation).toBe('kept')
+  expect(broker.revoked).toHaveLength(1) // the hosting service is told to forget that one token (its /revoke, which no longer calls Google)
   expect(google.calls.some((c) => c.url === GOOGLE_REVOKE)).toBe(false)
+  expect(svc.status('alice').status).toBe('disconnected')
 })
 
 test('a sealed token the broker refuses asks for a new sign-in', async () => {
@@ -139,7 +142,7 @@ test('a sealed token the broker refuses asks for a new sign-in', async () => {
   expect(svc.status('alice').status).toBe('needs_reconnect')
 })
 
-test('a team share through the broker: the admin signs in, members use it, stop sharing revokes at the broker', async () => {
+test('a team share through the broker: the admin signs in, members use it, stop sharing keeps the grant at Google', async () => {
   await svc.checkBroker()
   const f = await svc.begin('carol', 'carol-session', {})
   expect(JSON.parse(broker.requests.find((r) => r.path === DRIVE_BROKER_PATHS.start)!.body).purpose).toBe('share')
@@ -149,7 +152,7 @@ test('a team share through the broker: the admin signs in, members use it, stop 
   await updateShare(a.ctx, 'carol', share.id, { wholeDrive: true, access: { everyone: true, groups: [], users: [] } })
   expect((svc.status('alice').teamShares ?? []).map((s) => s.name)).toEqual(['Company Drive'])
   const stopped = await stopShare(a.ctx, 'carol', share.id)
-  expect(stopped.revocation).toBe('revoked'); expect(broker.revoked).toHaveLength(1)
+  expect(stopped.revocation).toBe('kept'); expect(broker.revoked).toHaveLength(1)
   // a member cannot start a share sign-in through the broker either
   await expect(svc.begin('alice', 'alice-session', {})).rejects.toThrow('drive_access_denied')
 })
@@ -175,6 +178,46 @@ test('the hosting service\'s start page is passed on with Google\'s address; the
   expect(c.searchParams.get('state')).toBe(new URL(f.authorizationUrl).searchParams.get('state'))
   expect(await svc.callback(broker.browserReturn(f.authorizationUrl, 'alice'), browser('alice'))).toBe(true)
   expect((await svc.complete('alice', 'alice-session', f.flowId)).status).toBe('connected')
+})
+
+test("the start names the person's own Trina language, in each of the six; a team default follows the person (Windows QA 2026-11-28)", async () => {
+  await svc.checkBroker(); membersMayConnect(a.ctx.db)
+  const startOf = () => JSON.parse(broker.requests.filter((r) => r.path === DRIVE_BROKER_PATHS.start).at(-1)!.body)
+  for (const lang of DRIVE_BROKER_LOCALES) {
+    a.ctx.db.query('UPDATE users SET locale = ?, locale_follows_team = 0 WHERE id = ?').run(lang, 'alice')
+    await svc.begin('alice', 'alice-session')
+    expect(startOf().locale).toBe(lang)
+  }
+  // bob follows the team default (users.locale is kept equal to it): Korean team, Korean page
+  a.ctx.db.query("UPDATE users SET locale = 'ko', locale_follows_team = 1 WHERE id = 'bob'").run()
+  await svc.begin('bob', 'bob-session')
+  expect(startOf().locale).toBe('ko')
+})
+
+test('an older hosting service that refuses the language is asked again without it, once; the sign-in still completes', async () => {
+  await svc.checkBroker(); membersMayConnect(a.ctx.db)
+  broker.localeSupported = false
+  a.ctx.db.query("UPDATE users SET locale = 'ko', locale_follows_team = 0 WHERE id = 'alice'").run()
+  const f = await svc.begin('alice', 'alice-session')
+  const starts = broker.requests.filter((r) => r.path === DRIVE_BROKER_PATHS.start).map((r) => JSON.parse(r.body))
+  expect(starts).toHaveLength(2)
+  expect(starts[0].locale).toBe('ko'); expect('locale' in starts[1]).toBe(false)
+  expect(await svc.callback(broker.browserReturn(f.authorizationUrl, 'alice'), browser('alice'))).toBe(true)
+  expect((await svc.complete('alice', 'alice-session', f.flowId)).status).toBe('connected')
+  // any other refusal is not retried
+  broker.localeSupported = true; broker.configured = false
+  const before = broker.requests.filter((r) => r.path === DRIVE_BROKER_PATHS.start).length
+  await expect(svc.begin('alice', 'alice-session')).rejects.toThrow()
+  expect(broker.requests.filter((r) => r.path === DRIVE_BROKER_PATHS.start).length - before).toBeLessThanOrEqual(1)
+})
+
+test('the start body takes a language only as one of the six product languages', () => {
+  const base = { v: 1, purpose: 'personal', returnState: 'a'.repeat(43), codeChallenge: 'b'.repeat(43) }
+  expect(parseDriveBrokerStart(base)).toEqual(base as any)
+  for (const locale of DRIVE_BROKER_LOCALES) expect(parseDriveBrokerStart({ ...base, locale })).toEqual({ ...base, locale } as any)
+  for (const locale of ['de', 'ko-KR', 'KO', '', null, 3]) expect(parseDriveBrokerStart({ ...base, locale })).toBeNull()
+  expect(parseDriveBrokerStart({ ...base, app: 'gmail', locale: 'ja' })).toEqual({ ...base, app: 'gmail', locale: 'ja' } as any)
+  expect(parseDriveBrokerStart({ ...base, lang: 'ko' })).toBeNull()
 })
 
 test('a start page that is not exactly the hosting service\'s is dropped; Google\'s address stays', async () => {
@@ -459,3 +502,29 @@ test('admin.js google-broker-key prints the relay public key and the address, pl
     expect(r.out + r.err).not.toContain(body)
   }
 }, 60_000)
+
+test('reads of the admin page at once wait for the one check under way and all say its answer (WSL QA 2026-11-28)', async () => {
+  // the hosting service served this team; minutes later it says no, slowly: the Drive status, the Google apps' list and
+  // the company's app row are read at once, and none answers with the old "yes" (the list said On, the page Not set up)
+  let t = Date.now()
+  let hold = false
+  let release: (() => void) | null = null
+  const slow = async (u: string | URL | Request, init?: RequestInit) => {
+    if (hold && String(u instanceof Request ? u.url : u).includes(DRIVE_BROKER_PATHS.status)) await new Promise<void>((r) => { release = r })
+    return broker.fetch(u as any, init)
+  }
+  const s = googleDriveOf(a.ctx, { config: null, fetch: slow as typeof fetch, now: () => t, broker: broker.options() })
+  expect(await s.checkBroker()).toBe(true)
+  t += 2 * 60_000
+  broker.trusted = 'another-team-key'
+  hold = true
+  const asked = broker.requests.filter((q) => q.path === DRIVE_BROKER_PATHS.status).length
+  const reads = [s.brokerFresh(60_000, 5_000), s.brokerFresh(60_000, 5_000), s.brokerFresh(60_000, 5_000)]
+  for (let n = 0; n < 100 && !release; n++) await Bun.sleep(2)
+  expect(release).not.toBeNull()
+  ;(release as unknown as () => void)()
+  expect(await Promise.all(reads)).toEqual([false, false, false])
+  expect(s.brokerServes).toBe(false)
+  // one question for the three reads
+  expect(broker.requests.filter((q) => q.path === DRIVE_BROKER_PATHS.status).length).toBe(asked + 1)
+})

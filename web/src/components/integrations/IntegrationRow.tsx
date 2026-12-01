@@ -18,6 +18,7 @@ import { useLocale, useT } from '../../i18n'
 import { SIGN_IN_WAIT_MINUTES, useWaitLimit } from '../../lib/signInWait'
 import { optimistic, optimisticPending, optimisticPendingKeys } from '../../lib/optimistic'
 import { toast } from '../../store/ui'
+import { checkIconFile } from '../../lib/team-icon'
 import { Badge, Button, LinkButton, WaitLine, buttonClass, confirmDialog } from '../ui'
 
 /** A blank window opened during the click (a window opened later, after the server answers, is blocked as a popup).
@@ -41,6 +42,8 @@ export interface SignInState {
   /** the service lets people sign in only from an app on their computer, and this is the web or the phone app
    * (oauth_desktop_only): the panel links the desktop app's download instead of Try again */
   desktopOnly?: boolean
+  /** the service offers no sign-in for apps (oauth_unsupported, oauth_no_registration): the chat card offers 키로 연결하기 */
+  noSignIn?: boolean
 }
 
 const WAITING = new Set<SignInState['state']>(['starting', 'pending', 'exchanging'])
@@ -167,8 +170,10 @@ export function useSignIn(onCompleted: (id: string) => void, onGone?: () => void
         goneRef.current()
         return
       }
-      const desktopOnly = e instanceof ApiError && e.body.params?.reason === 'oauth_desktop_only'
-      setS({ id, flowId: null, url: null, state: 'failed', reason: errorText(e, locale, t('error.network')), ...(desktopOnly ? { desktopOnly } : {}) })
+      const code = e instanceof ApiError ? e.body.params?.reason : undefined
+      const desktopOnly = code === 'oauth_desktop_only'
+      const noSignIn = code === 'oauth_unsupported' || code === 'oauth_no_registration'
+      setS({ id, flowId: null, url: null, state: 'failed', reason: errorText(e, locale, t('error.network')), ...(desktopOnly ? { desktopOnly } : {}), ...(noSignIn ? { noSignIn } : {}) })
     }
   }
 
@@ -286,7 +291,8 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
       await api.call(API.deleteIntegration, { params: { id: i.id } })
       // an app on this computer: its program ends with it
       if (i.kind === 'local') desktop()?.localApps?.stop(i.id)
-      toast({ level: 'success', text: t('integrations.deleted') })
+      // a key stays valid at the service until it is deleted there
+      toast({ level: 'success', text: t(i.auth === 'bearer' || i.auth === 'header' ? 'integrations.deletedKey' : 'integrations.deleted') })
       reload()
     } catch (e) {
       if (gone(e)) return
@@ -307,7 +313,8 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
     if (created && i.scope === 'personal' && i.auth === 'oauth') reload()
     if (next && i.status === 'needs_auth') return void signIn.start(i.id, next.window)
     next?.window?.close()
-    if (i.status === 'error' && !awayFromComputer(i)) toast({ level: 'warn', text: t('integrations.savedWithError') })
+    if (i.unconfirmed) toast({ level: 'info', text: t('integrations.savedUnconfirmed') })
+    else if (i.status === 'error' && !awayFromComputer(i)) toast({ level: 'warn', text: t('integrations.savedWithError') })
     else if (i.status === 'needs_auth') toast({ level: 'info', text: t('integrations.savedNeedsSignIn') })
     else toast({ level: 'success', text: created ? t('integrations.connected') : t('common.saved') })
   }
@@ -316,7 +323,30 @@ export function useIntegrationActions({ add, replace, reload }: { add: (i: Integ
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   useEffect(() => desktop()?.localApps?.onConfirmed?.((c) => { if (c && typeof c.id === 'string') void refreshRef.current({ id: c.id }) }), [])
-  return { checking, refresh, remove, signIn, saved, setTool, askAgain }
+  /** the connection's own icon (a connection that is not a listed service, docs/decisions/20261129-connector-icons.md):
+   * a picture the person chose (the team logo's checks first, the server's are the ones that count), or Remove (the
+   * letter, and the server does not look for one again) */
+  const setIcon = async (i: Integration, file: File) => {
+    const ok = await checkIconFile(file)
+    if (!ok.ok) return void toast({ level: 'error', text: t(`teamIcon.problem.${ok.problem}`) })
+    try {
+      replace(await api.call(API.putIntegrationIcon, { params: { id: i.id }, query: { type: ok.type }, body: file }))
+      toast({ level: 'success', text: t('connectors.icon.saved') })
+    } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    }
+  }
+  const removeIcon = async (i: Integration) => {
+    try {
+      replace(await api.call(API.deleteIntegrationIcon, { params: { id: i.id } }))
+      toast({ level: 'success', text: t('connectors.icon.removed') })
+    } catch (e) {
+      if (gone(e)) return
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    }
+  }
+  return { checking, refresh, remove, signIn, saved, setTool, askAgain, setIcon, removeIcon }
 }
 
 export type IntegrationActions = ReturnType<typeof useIntegrationActions>

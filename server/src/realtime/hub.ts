@@ -2,6 +2,7 @@
 // a memory ring buffer for resume, merged text deltas, window-targeted events (browser.call), slow-client and
 // keep-alive handling. Transport-agnostic: Bun WebSockets (routes/ws.ts) and the relay client's virtual sockets
 // both come in through attach().
+import { mobileUserAgent } from './device'
 import {
   ClientFrame, WS_BEARER_PREFIX, WS_MAX_BUFFERED_BYTES, WS_PING_INTERVAL_MS, WS_REPLAY_MIN_EVENTS, WS_REPLAY_MIN_MS,
   WsClose, WsConnectQuery, type ControlFrame, type ServerEvent, type ServerEventInput,
@@ -42,12 +43,24 @@ interface Socket {
   sessionId: string
   /** the desktop app's in-app browser version the page said (WsConnectQuery.pane; 0: none or an older page) */
   pane: number
+  /** the team page's origin the window connected from (its Origin header, checked by originAllowed; null: a bearer
+   * session, which sends none): where the person's computer reaches this server (local-file-links.ts) */
+  origin: string | null
   /** epoch ms when the session expires (Infinity: no expiry known); the socket is closed then */
   expiresAt: number
   /** set while replaying; live events are queued behind the replay */
   ready: boolean
   closed: boolean
+  /** a browser profile's side panel (chrome/panel.ts): it gets only its chats' events (PANEL_EVENTS), no control frame */
+  panel?: boolean
+  /** a phone or tablet browser (its User-Agent, realtime/device.ts): its turns never use the person's linked profiles */
+  mobile?: boolean
 }
+
+/** What a side panel's window hears: its chats, their answers and cards (docs/decisions/20261129-chrome-side-panel.md).
+ * Never rooms, files, people, notifications or presence. */
+const PANEL_EVENTS: ReadonlySet<string> = new Set(['message.created', 'message.delta', 'message.step', 'message.done', 'message.attachments', 'turn.busy', 'queue.position', 'chat.updated', 'turn.request', 'turn.request.closed'])
+const panelHears = (s: Socket, type: string) => !s.panel || PANEL_EVENTS.has(type)
 
 interface UserState {
   seq: number
@@ -169,6 +182,7 @@ export class Hub implements RealtimeHub {
     for (const s of u.sockets.values()) {
       if (!s.ready || s.closed) continue
       if (window && s.windowId !== window) continue
+      if (!panelHears(s, input.type)) continue
       this.send(s, json)
     }
     return seq
@@ -215,10 +229,12 @@ export class Hub implements RealtimeHub {
     const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
     const bearer = offered.find((p) => p.startsWith(WS_BEARER_PREFIX))?.slice(WS_BEARER_PREFIX.length)
     let auth: AuthInfo | null = null
+    let pageOrigin: string | null = null
     try {
       if (bearer) {
         const h = new Headers({ authorization: `Bearer ${bearer}` })
-        auth = await this.ctx.services.sessions.resolve(new Request(req.url, { headers: h }), info)
+        // a browser profile's side panel (chrome/panel.ts) opens its window by its bearer token too
+        auth = await this.ctx.services.sessions.resolve(new Request(req.url, { headers: h }), info, { panel: true })
         if (auth && auth.via !== 'bearer') auth = null
       } else {
         // cookie sessions: the Origin must be this server or a configured public origin (cross-site WebSocket hijacking)
@@ -226,6 +242,7 @@ export class Hub implements RealtimeHub {
         if (!origin || origin === 'null' || !originAllowed(origin, req.url, originsFor(this.ctx.config, info))) {
           conn.close(WsClose.forbiddenOrigin, 'origin not allowed'); return
         }
+        pageOrigin = new URL(origin).origin
         auth = await this.ctx.services.sessions.resolve(req, info)
       }
     } catch (e) {
@@ -244,7 +261,7 @@ export class Hub implements RealtimeHub {
     const prev = u.sockets.get(windowId)
     if (prev) { prev.closed = true; u.sockets.delete(windowId); try { prev.conn.close(WsClose.replaced, 'replaced by a newer connection') } catch {} }
     const exp = auth.session.expiresAt ? Date.parse(auth.session.expiresAt) : NaN
-    const s: Socket = { conn, userId, windowId, sessionId: auth.session.id, pane: q.data.pane ?? 0, expiresAt: Number.isFinite(exp) ? exp : Infinity, ready: false, closed: false }
+    const s: Socket = { conn, userId, windowId, sessionId: auth.session.id, pane: q.data.pane ?? 0, origin: pageOrigin, expiresAt: Number.isFinite(exp) ? exp : Infinity, ready: false, closed: false, ...(auth.session.panel ? { panel: true } : {}), ...(mobileUserAgent(req.headers.get('user-agent'), req.headers.get('sec-ch-ua-mobile')) ? { mobile: true } : {}) }
     u.sockets.set(windowId, s)
     while (u.sockets.size > MAX_SOCKETS_PER_USER) {
       const [, oldest] = u.sockets.entries().next().value as [string, Socket]
@@ -268,7 +285,7 @@ export class Hub implements RealtimeHub {
       const after = q.data.after ?? 0
       const oldest = u.buffer[0]?.firstSeq ?? u.seq + 1
       const replay = after > u.seq || after < oldest - 1 ? null
-        : u.buffer.filter((e) => e.seq > after && (!e.window || e.window === windowId) && !e.acked)
+        : u.buffer.filter((e) => e.seq > after && (!e.window || e.window === windowId) && !e.acked && panelHears(s, e.ev.type))
       if (!replay || !this.stillVisible(userId, replay)) {
         this.sendFrame(s, hello(false))
         this.sendFrame(s, { type: 'resync', epoch, seq: u.seq, reason: 'buffer_overflow' })
@@ -362,6 +379,8 @@ export class Hub implements RealtimeHub {
     if (!f.success) { this.sendFrame(s, { type: 'error', code: 'validation', message: 'unknown or invalid frame' }); return }
     for (const l of this.seenListeners) try { l(s.userId, s.windowId) } catch { /* the listener's own problem */ }
     if (f.data.type === 'ping') { this.sendFrame(s, { type: 'pong', t: f.data.t }); return }
+    // a browser profile's side panel only listens (no typing, looking or presence of its own): docs/decisions/20261129-chrome-side-panel.md
+    if (s.panel) return
     if (f.data.type === 'browser.ack') this.ackBrowserCall(s.userId, f.data.callId)
     for (const h of this.frameHandlers) try { h({ userId: s.userId, windowId: s.windowId }, f.data) } catch (e) { this.ctx.log.error('client frame handler failed', { err: e }) }
   }
@@ -440,6 +459,7 @@ export class Hub implements RealtimeHub {
     for (const s of [...u.sockets.values()]) {
       if (!s.ready || s.closed) continue
       if (windowId && s.windowId !== windowId) continue
+      if (s.panel) continue
       this.send(s, json)
     }
   }
@@ -456,11 +476,20 @@ export class Hub implements RealtimeHub {
     const s = this.users.get(userId)?.sockets.get(windowId)
     return !!s && !s.closed
   }
+  /** the window runs on a phone or tablet browser (its User-Agent when it connected) */
+  isMobileWindow(userId: string, windowId: string): boolean {
+    return !!this.users.get(userId)?.sockets.get(windowId)?.mobile
+  }
   /** the in-app browser version the window's page said when it connected (BROWSER_BRIDGE_VERSION; 0: none), or
    * undefined when the window has no open WebSocket */
   paneOfWindow(userId: string, windowId: string): number | undefined {
     const s = this.users.get(userId)?.sockets.get(windowId)
     return s && !s.closed ? s.pane : undefined
+  }
+  /** the team page's origin the window connected from (Socket.origin), or null (no open WebSocket, a bearer session) */
+  originOfWindow(userId: string, windowId: string): string | null {
+    const s = this.users.get(userId)?.sockets.get(windowId)
+    return s && !s.closed ? s.origin : null
   }
   /** the sign-in (session) a window is on: its desktop app's computer report is per sign-in (realtime/presence.ts) */
   sessionOfWindow(userId: string, windowId: string): string | undefined { return this.users.get(userId)?.sockets.get(windowId)?.sessionId }

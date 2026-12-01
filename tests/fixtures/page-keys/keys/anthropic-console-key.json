@@ -1,0 +1,6 @@
+{
+ "page": "anthropic-console-key",
+ "outline": "about:blank\n- generic [ref_1]\n  - navigation [ref_2]\n    - link \"Dashboard\" [ref_3] href=\"/dashboard\"\n    - link \"API keys\" [ref_4] href=\"/settings/keys\"\n  - main [ref_5]\n    - heading \"API keys\" [ref_6] level=1\n    - dialog [ref_7]\n      - heading \"Save your API key\" [ref_8] level=2\n      - paragraph \"Copy this key and keep it somewhere safe. For security reasons, it won't be shown again.\" [ref_9]\n      - generic \"{{ANTHROPIC}}\" [ref_10]\n      - button \"Copy Key\" [ref_11]\n      - button \"Close\" [ref_12]\n    - table [ref_13]\n      - row [ref_14]\n        - columnheader \"Key\" [ref_15]\n        - columnheader \"Workspace\" [ref_16]\n        - columnheader \"Created by\" [ref_17]\n      - row [ref_18]\n        - cell \"trina-prod\" [ref_19]\n        - cell \"Default\" [ref_20]\n        - cell \"dion\" [ref_21]",
+ "text": "DashboardAPI keys\nAPI keys\nSave your API key\n\nCopy this key and keep it somewhere safe. For security reasons, it won't be shown again.\n\n{{ANTHROPIC}}\nCopy KeyClose\nKey\tWorkspace\tCreated by\ntrina-prod\tDefault\tdion",
+ "interactive": "- link \"Dashboard\" [ref_3] href=\"/dashboard\"\n- link \"API keys\" [ref_4] href=\"/settings/keys\"\n- button \"Copy Key\" [ref_11]\n- button \"Close\" [ref_12]"
+}

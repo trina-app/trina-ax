@@ -78,6 +78,10 @@ describe('a team file attached to a mail', () => {
     // the recipient and the name the receiver sees are on the card too; the bytes are not (the handle is)
     expect(d!.fields).toContainEqual({ name: 'Recipient', value: 'office@saaja.example' })
     expect(d!.fields!.some((f) => f.value === '견적서.pdf')).toBe(true)
+    // the attachment's own line names the file and its place, as the first line does, never the raw handle (the owner,
+    // 11-28: "첨부 파일 1 › 내용: team-file:projects/…pdf"; docs/decisions/20261128-stale-approval-cards.md)
+    expect(d!.fields!.filter((f) => f.value.includes(TEAM_FILE_PREFIX))).toEqual([])
+    expect(d!.fields!.filter((f) => f.value === `견적서-사아자.pdf (3 KB)\nGroups › marketing › quotes`)).toHaveLength(2)
     expect(d!.text).toContain(`"content_base64": "${TEAM_FILE_PREFIX}${QUOTE}"`)
     expect(d!.text).not.toContain(quoteBytes.toString('base64').slice(0, 40))
     // what the service got
@@ -177,15 +181,56 @@ describe('a team file attached to a mail', () => {
     expect(sent().length).toBe(before)
   })
 
-  test('only where a card can be answered: not in a scheduled run, an unattended run or a turn without a person', async () => {
+  test('only where a card can be answered: not in an unattended run or a turn without a person', async () => {
     const before = sent().length
-    // the team connection sends without asking, so the scheduled refusal here is the attachment's own
-    for (const t of [turn('alice', { scheduled: true }), turn('alice', { person: ask(true), unattended: true }), turn('alice')]) {
+    // the team connection sends without asking, so the refusal here is the attachment's own
+    for (const t of [turn('alice', { person: ask(true), unattended: true }), turn('alice')]) {
       const r = await t.call('team_teammail__send_mail', sendArgs(QUOTE))
       expect(r.isError).toBe(true)
       expect(r.summary).toBe('team_teammail__send_mail -> refused (attachment: nobody to ask)')
     }
     expect(sent().length).toBe(before)
+  })
+
+  // Rule A (docs/decisions/20261129-mail-attach-outlook-scheduled.md): in the person's own scheduled run a team file goes
+  // under their Always allow for that connection, without a card; nothing else carries one there
+  test('a scheduled run: the person\'s own Always allow sends the file; no card is ever shown', async () => {
+    const before = sent().length
+    A.ctx.db.query("UPDATE integrations SET write_policy='allow', version=version+1 WHERE id=?").run(mail.id)
+    try {
+      const r = await turn('alice', { scheduled: true }).call('my_mail__send_mail', sendArgs(QUOTE))
+      expect(r.isError).toBe(false)
+      const got = sent().slice(before)
+      expect(got).toHaveLength(1)
+      expect(got[0]!.args.attachments).toEqual([{ filename: '견적서.pdf', content_base64: quoteBytes.toString('base64') }])
+      expect(r.summary).toContain(`(team file attached: ${QUOTE} `)
+      // still only a file the person can read
+      const no = await turn('alice', { scheduled: true }).call('my_mail__send_mail', sendArgs('groups/finance/budget.md'))
+      expect(no.summary).toBe('my_mail__send_mail -> refused (attachment not found)')
+    } finally { A.ctx.db.query("UPDATE integrations SET write_policy='ask', version=version+1 WHERE id=?").run(mail.id) }
+    expect(sent().length).toBe(before + 1)
+  })
+
+  test('a scheduled run without the person\'s Always allow: refused, also where the team\'s rule and the task\'s card let it send', async () => {
+    const before = sent().length
+    // the person's own connection that asks: nobody can answer its card
+    const own = await turn('alice', { scheduled: true }).call('my_mail__send_mail', sendArgs(QUOTE))
+    expect(own.summary).toBe('my_mail__send_mail -> refused (nobody to ask)')
+    // a team connection that sends without asking, named on the task's card: mail goes, a team file does not
+    const t = turn('alice', { scheduled: true })
+    const turnId = (A.ctx.db.query('SELECT id FROM turns WHERE chat_id = ?').get(t.chat) as { id: string }).id
+    const sid = `sched-attach-${Date.now()}`
+    A.ctx.db.query("INSERT INTO schedules (id, user_id, title, prompt, repeat, time, write_connections) VALUES (?, 'alice', 's', 'p', 'daily', '09:00', ?)").run(sid, JSON.stringify([board.id]))
+    A.ctx.db.query('UPDATE turns SET schedule_id = ? WHERE id = ?').run(sid, turnId)
+    const team = await t.call('team_teammail__send_mail', sendArgs(QUOTE))
+    expect(team.isError).toBe(true)
+    expect(team.summary).toBe('team_teammail__send_mail -> refused (attachment: scheduled run without Always allow)')
+    expect(team.text).toContain('chose Always allow')
+    expect(sent().length).toBe(before)
+    // the same call without a file goes (the task's card allows the team connection)
+    const plain = await t.call('team_teammail__send_mail', { to: 'office@saaja.example', subject: 's', body: 'b' })
+    expect(plain.isError).toBe(false)
+    expect(sent().length).toBe(before + 1)
   })
 
   test('a tool that only reads takes no file (it raises no card)', async () => {
@@ -327,13 +372,13 @@ describe('the handle', () => {
 })
 
 describe('what the AI is told', () => {
-  test('the instructions say how to attach, also for a resumed chat; not in a scheduled run', () => {
+  test('the instructions say how to attach, also for a resumed chat and a scheduled run (with its rule)', () => {
     const t = turn('alice')
-    for (const text of [t.prompt, t.context]) {
+    for (const text of [t.prompt, t.context, turn('alice', { scheduled: true }).prompt]) {
       expect(text).toContain(`"${TEAM_FILE_PREFIX}<the file's path in the team folder>"`)
       expect(text).toContain('At most 20 files and 18.0 MB together')
+      expect(text).toContain('In a scheduled run only with a service the user chose Always allow for.')
     }
-    expect(turn('alice', { scheduled: true }).prompt).not.toContain(TEAM_FILE_PREFIX)
   })
   test('Gmail\'s send and draft say it in their own description; other tools do not', () => {
     const tools = appTools('gmail', ['send_gmail_message', 'draft_gmail_message', 'search_gmail_messages'].map((name) => ({ name, title: null, description: 'The library\'s words.', inputSchema: { type: 'object' }, readOnly: name.startsWith('search') })))

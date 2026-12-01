@@ -81,6 +81,7 @@ import { OfficeWatchdog, officeWatchdogKills, WATCH_EVERY_MS, WATCH_TIMEOUT_MS }
 import { claudeMcpCommand, headline, scanClaudeMcp } from './claude-mcp'
 import { ensureAgentProgram, loginItemOffText, loginItemState } from './login-item'
 import { PRODUCT } from '@mycel/shared'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 
 const CHECK_MS = 30_000
 /** main.ts EXIT.schemaTooNew (not imported: main.ts is the server's entry point) */
@@ -1068,7 +1069,7 @@ export function desktopCommand(home: string, argv: string[], out: (s: string) =>
       if (plan.action === 'refused') { out(`올리지 않음 / not added: ${f.file}: ${plan.reason}`); continue }
       if (plan.action === 'unchanged') { offered++; out(`이미 올라가 있어요 / already offered: ${what(plan.item)}`); continue }
       if (f.ask) {
-        const q = `${f.file} 은(는) 압축 파일 옆이 아니라 ${path.dirname(f.file)}에 있어요. 팀원 모두가 내려받을 앱으로 올릴까요? / found in ${path.dirname(f.file)}, not next to the bundle: offer it to everyone?`
+        const q = koResolveMarks(`${f.file}은(는) 압축 파일 옆이 아니라 ${path.dirname(f.file)}에 있어요. 팀원 모두가 내려받을 앱으로 올릴까요? / found in ${path.dirname(f.file)}, not next to the bundle: offer it to everyone?`)
         if (dry) { out(`물어볼 파일 / would ask about: ${f.file} (${platformWord(f.platform)} ${f.version})`); continue }
         if (!(o.ask ?? askTerminal)(q)) { out(`올리지 않음 / not added: ${f.file} (${path.dirname(f.file)}의 파일은 묻고 올림 / files there are added only when you say yes; or: ${teamax} desktop add "${f.file}")`); continue }
       }

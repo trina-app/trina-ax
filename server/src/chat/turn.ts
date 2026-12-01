@@ -90,7 +90,7 @@ import { notificationsOf, notifyEngineStartFailed } from '../notifications/servi
 import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
-import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
+import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
 import { isLookUpTool, scheduleRunOutcome } from './schedule-outcome'
@@ -134,7 +134,7 @@ import { apiOfferedTools, deferredOf, moreToolsNote } from '../engine/api-tools-
 import { foldCardDetails } from './card-fold'
 import { apiSeesImages } from '../engine/api-vision'
 import { apiContextSize, blindGuess, noteContextRefusal } from '../engine/api-context'
-import { fitApiTools, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
+import { fitApiTools, forToolBudget, SMALL_MODEL_OFF, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
 import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
@@ -144,6 +144,9 @@ import { makeHandler } from '../mcp/protocol'
 import { hasCredentialFor, resolveCredential, SOON_MS, type CredEngine } from '../credentials/resolve'
 import { connectionRoute } from '../credentials/access'
 import { isGuestUser } from '../credentials/guest-ai'
+import { linkSites, linksOf } from '../chrome/store'
+import { linkAllowsAll } from '../chrome/all-sites'
+import { APP_PROFILE_ID, sharedChatLabel, type ChromeProfile } from '../chrome/profiles'
 import { mayAttachChatFile, mayWriteChatVersion, resolvePlace } from '../files/places'
 import { chatPlaces } from './place-ctx'
 import { situationOf } from './situation'
@@ -157,10 +160,12 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
 import { shareJudgeOf, shareJudgeSystemPrompt, type ShareJudgeScope } from '../skills/share-judge'
+import { proposeFromChat } from '../skills/suggestions'
 import { fileRankOf, fileRankSystemPrompt, type FileRankScope } from '../onboarding/file-rank'
 import { isTeamIconMaterial, LOGO_LOOK } from '../onboarding/site-icon-ai'
 import { shareMergeOf, shareMergeSystemPrompt, type ShareMergeScope } from '../skills/share-merge'
@@ -178,11 +183,12 @@ import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
 import { CONTENT_KINDS, fileTimelineWalk, selfAndAbove } from '../files/timeline'
-import { audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, messageFor, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
+import { Audiences, audienceOf, chatAudienceOf, forkHoldsOthers, isSharedRow, labelName, messageFor, messageView, othersSessionFiles, ownSessionOn, stashWrittenBy } from './shared'
 import { forkCopiesOnly, forkOfOwn } from './fork'
 import { LiveAnswer, publishDoneToOthers } from './live-answer'
+import { personLocale } from '../files/media-text'
 import { mapCopyText } from './copy-paths'
-import { afterCutover, answerHiddenFrom, answerRecord, answerRecords, hiddenAnswersCutover, setAnswerReads, setLeftOut, withheldFrom, type ReadGroup } from './shared-answers'
+import { AnswerSight, afterCutover, answerHiddenFrom, answerRecord, answerRecords, hiddenAnswersCutover, setAnswerReads, setLeftOut, withheldFrom, type ReadGroup } from './shared-answers'
 import { missingReaders, readScope, viewersOf } from './read-scope'
 import { clearChatFolder } from './forget'
 import { publicStep, SHARED_LATER, type ChatRow, type ProjectRow, type StoredStep } from './store'
@@ -196,6 +202,9 @@ import { carriedReads, compactionsIn, forgetSessionText, mayCarryReads, saveRead
 import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSummaryFailed, summaryAi, summaryLines, summaryMode, SUMMARY_WAIT_MS, uncovered, type HistoryItem } from './history-summary'
 import { ownerId } from '../file-list/engine-reader'
 import { sessionPictures, slimSession } from './session-slim'
+
+/** The engine message's note for a question typed in ⌘K and sent with "Ask Trina" (TurnSpec.origin 'search'). */
+export const SEARCH_ORIGIN_NOTE = '<from_search>\nThe user typed this in the app\'s search box and chose to ask you. When it reads as words to find rather than a question, find where they are: search_chats for their past chats, then rooms for team conversations, then the team files, and give each place found with its link. When it is a question, answer it.\n</from_search>'
 
 export { noSearchPath } from './search-path'
 
@@ -246,6 +255,8 @@ export interface TurnSpec extends QueueTiming {
   userMessageId: string
   windowId: string | null
   clientKind: string | null
+  /** sent from a linked browser profile's side panel (its panel session's link, chrome/panel.ts) */
+  panelLink?: string | null
   engine: EngineId
   model: string | null
   /** the depth chosen for this turn (Effort; null or absent = not chosen: no flag) */
@@ -254,11 +265,19 @@ export interface TurnSpec extends QueueTiming {
   /** the person's device time zone sent with the turn (a known IANA name; routes/chats.ts turnZone): the AI gives its
    * times in it, the screen shows them in it (QA TC-4549). None: the team's (a scheduled run, an older app). */
   timeZone?: string
+  /** 'search': the message was typed in ⌘K and sent with "Ask Trina" (docs/decisions/20261130-past-chat-search.md) */
+  origin?: 'search'
   /** the chat's engine is switched off: this turn runs on the team default (step note) */
   substitutedFrom?: EngineId
   /** a shared chat: other people's ask_user questions this turn's message closed unanswered (ChatRuntime.createTurn;
    * open-questions.ts closedQuestionNote). Kept in memory only: a turn rebuilt after a restart has none. */
   closedOthers?: { name: string }[]
+  /** the person's own waiting call cards this turn's message closed unanswered (ChatRuntime.createTurn; open-questions.ts
+   * movedOnNote, docs/decisions/20261128-stale-approval-cards.md): each call's result is a no. In memory only, as above. */
+  movedOn?: { tool: string; args: unknown }[]
+  /** a shared chat: other people whose waiting read cards this turn's message closed (ChatRuntime.createTurn;
+   * open-questions.ts closedCardNote, docs/decisions/20261130-shared-chat-waiting-card.md). In memory only, as above. */
+  closedCards?: { name: string }[]
 }
 
 /** Why a shared chat's read card refused: the person's no, no answer, nobody to ask, the answer stopped, or a check
@@ -285,6 +304,12 @@ const ENGINE_TEXT_STEP_KIND = (tool: string): Step['kind'] =>
   : tool === 'artifact' ? 'artifact'
   : tool === 'ask_user' ? 'ask_user'
   : 'tool'
+
+/** A turn sent from a phone or tablet: the phone app, or a web window whose device is one (realtime/device.ts; its
+ * width never decides). The person's linked browser profiles are not used there (docs/decisions/20261130-browser-qa-run2.md). */
+export function phoneTurn(clientKind: string | null | undefined, mobileWindow: () => boolean): boolean {
+  return clientKind === 'mobile' || (clientKind === 'web' && mobileWindow())
+}
 
 /** Tool rounds of one answer: the team limit, at most GUEST_ANSWER_STEP_LIMIT for a guest and
  * UNATTENDED_ANSWER_STEP_LIMIT for a run nobody watches (docs/decisions/20261118-limits-caps.md). */
@@ -357,14 +382,31 @@ export const CONTINUE_NOTE_START = '[The connect card is finished'
  * (owner decision 2026-11-12, docs/INTEGRATIONS.md "Connecting from a chat"). The service names are what the card
  * showed (connect-service.ts refuses hidden characters); the tool names are the turn's own. The message puts the turn
  * context (with "Connected services" as it is now, tags neutralized as for any resumed turn: buildTurnContext) before it. */
-export function continueAfterConnect(names: string[], added: string[]): string {
-  const quoted = names.map((n) => `"${neutralizeTags(n).replace(/[\r\n]+/g, ' ').slice(0, 120)}"`).join(', ')
+export function continueAfterConnect(names: string[], added: string[], saved: ReadonlySet<string> = new Set(), setAside = false): string {
+  // words written after the card were taken out of the answer (TurnExec.setAsideStale): what in them the person still
+  // needs is written again, else "do not repeat" (a two-part request: "connect Linear and summarise this file")
+  const earlier = setAside
+    ? 'What you wrote after the card connected was not shown to the person: anything in it they still need (an answer to another part of their request), write again in this answer, without mentioning an earlier try or failure.'
+    : 'Do not repeat what you already wrote.'
+  const q = (n: string) => `"${neutralizeTags(n).replace(/[\r\n]+/g, ' ').slice(0, 120)}"`
+  // a key saved whose quick check could not tell (connect-service.ts unconfirmedResult): never "connected" here, the AI
+  // confirms it first with a real call (docs/decisions/20261129-connector-honest-status.md)
+  const unsure = names.filter((n) => saved.has(n))
+  names = names.filter((n) => !saved.has(n))
+  if (!names.length) {
+    return `${CONTINUE_NOTE_START}: the key of ${unsure.map(q).join(', ')} is saved but not confirmed yet, and its calls are reached as "Connected services" in the turn context above says (api_request). ` +
+      'First confirm it with one harmless read call (a who-am-I, profile or small list endpoint; if you know none, say it is not checked yet instead of guessing), say in one sentence what it showed, then go on with the person\'s request from before the card, in this same answer. ' +
+      `Never say it does not work unless that call is refused with 401 or 403. Do not ask the person to send the question again. ${earlier}]`
+  }
+  const quoted = names.map(q).join(', ')
   const tools = added.length
     ? `these tools are offered to you from here on: ${added.slice(0, 60).join(', ')}${added.length > 60 ? ', …' : ''}`
     : 'its tools are reached as "Connected services" in the turn context above says (find_tools and call_tool, or api_request)'
   return `${CONTINUE_NOTE_START}: ${quoted} ${names.length === 1 ? 'is' : 'are'} connected now, and ${tools}. ` +
     'Go on with the person\'s request from before the card, in this same answer: use the new tools now where the request needs them. ' +
-    'Do not ask the person to send the question again and do not repeat what you already wrote.]'
+
+    (unsure.length ? `The key of ${unsure.map(q).join(', ')} is saved but not confirmed yet: confirm it first with one harmless read call. ` : '') +
+    `Do not ask the person to send the question again. ${earlier}]`
 }
 
 /** How the engine launcher's orderly stop (mycel-launcher ending.go) ended or refused a launch: an update after which
@@ -426,6 +468,47 @@ export function batchKeyed(request: TurnRequest, tool: string | null): TurnReque
 /** Tools whose shared read card stays for the person's own folder in their own chat: copies into the chat's places */
 const NO_OWN_SKIP: ReadonlySet<string> = new Set(['copy_files', 'make_zip', 'move_files', 'save_work_file'])
 
+/** A card that waited after an earlier answer is settled (a press, or its person moving on: ChatRuntime.createTurn):
+ * that answer's step of the call stops waiting, and says how it ended (`end`: "Declined" for a no, "moved_on" when the
+ * person wrote a new message instead, docs/decisions/20261128-stale-approval-cards.md). The newest waiting step of the
+ * tool in that message; nothing when it is gone. Told to `userId` (the asker: a card's step is theirs). */
+export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: string | undefined, tool: string, end: 'declined' | 'moved_on' | null): void {
+  if (!messageId) return
+  try {
+    const row = rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(messageId) as { chat_id: string; steps: string | null } | null
+    if (!row?.steps) return
+    const steps = JSON.parse(row.steps) as StoredStep[]
+    const st = [...steps].reverse().find((x) => x.tool === tool && x.waiting)
+    if (!st) return
+    delete st.waiting
+    delete st.detail
+    if (end) st.outcome = { ...(st.outcome ?? {}), end }
+    rt.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), messageId)
+    const step: Step = st.sv ? { ...publicStep(st), label: st.sv.label } : { ...st }
+    rt.hub.publish(userId, { type: 'message.step', data: { chatId: row.chat_id, messageId, step } })
+    stepToOthers(rt, row.chat_id, messageId, userId, st)
+  } catch (e) { rt.log.warn('settling a waiting step failed', { err: e, messageId }) }
+}
+
+/** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
+ * each sees it (LiveAnswer.step): its waiting row goes for them too (docs/decisions/20261130-shared-chat-waiting-card.md). */
+function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
+  const chat = rt.store.chatRow(chatId)
+  if (!chat || chat.deleted_at || !isSharedRow(chat)) return
+  const turnId = (rt.db.query('SELECT turn_id FROM messages WHERE id = ?').get(messageId) as { turn_id: string | null } | null)?.turn_id ?? null
+  const sight = new AnswerSight(rt.db, rt.files)
+  for (const id of new Set(new Audiences(rt.db, rt.files).ofChat(chat))) {
+    if (id === asker || !rt.hub.hasOpenWindow(id)) continue
+    try {
+      // an answer hidden from them: nothing of it
+      if (sight.withheld(chatId, id).has(messageId)) continue
+      const view = messageView(rt, chat, id, personLocale(rt.db, id))
+      const step = rt.store.viewSteps({ chat_id: chatId, turn_id: turnId }, [st], view ? { ...view, runner: false } : view)[0]
+      if (step) rt.hub.publishOpen([id], { type: 'message.step', data: { chatId, messageId, step } })
+    } catch (e) { rt.log.warn('a settled step not sent to a viewer', { err: e, chat: chatId }) }
+  }
+}
+
 export class TurnExec {
   content = ''
   /** a shared chat's steps keep a line that names paths aside (StoredStep.sv; ChatStore.viewSteps) */
@@ -460,8 +543,36 @@ export class TurnExec {
   /** the window's desktop app runs file_upload (its page said BROWSER_BRIDGE_VERSION 1 or more on /api/ws or the
    * long-poll): the tool is listed and the prompt says how to attach; else the prompt says to update the app */
   browserUpload = false
-  /** the turn was sent from the asker's own desktop window, connected now (shared chats too; `browser` is this) */
+  /** the turn was sent from the asker's own desktop window, connected now (shared chats too) */
   desktop = false
+  /** where this turn's browser calls go: the desktop window that sent it, or the asker's own linked Chrome
+   * (`chrome:<linkId>`, docs/decisions/20261128-trina-in-chrome.md); null: no browser */
+  browserWindow: string | null = null
+  /** 'chrome': each call picks one of `chromeProfiles` (the person's linked profiles, and in the desktop app its own
+   * browser as the profile 'app'); 'app': the desktop window only; null: no browser */
+  browserVia: 'app' | 'chrome' | null = null
+  /** the desktop window that sent this turn, whose own browser is the profile 'app' (null: not the desktop app) */
+  appWindow: string | null = null
+  /** the person's linked browser profiles (docs/decisions/20261128-trina-in-chrome.md): every one, online or not, as the
+   * AI is told about them; the AI names one per call (`profile`). In the desktop app also its own browser (`app: true`) */
+  chromeProfiles: ChromeProfile[] = []
+  /** the turn was sent from a phone or tablet (the phone app, or a web window whose device is one) by a person who
+   * linked browser profiles on a computer: they are not used here, and the AI says that is why (QA run 3, A-76) */
+  onPhone = false
+  /** the profile this run used last (a call without `profile` goes there) */
+  chromeCurrent: string | null = null
+  /** the turn was sent from this linked profile's side panel (chrome/panel.ts): its calls there work on the person's own
+   * tab in that window (BrowserCall.run.here), and it is the profile a call goes to first */
+  chromePanel: string | null = null
+  /** public sites the person allowed once in this answer on the Chrome site card, per profile (chat/tools.ts) */
+  readonly chromeOnce = new Map<string, Set<string>>()
+  /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
+   * again in this answer), and the addresses it found (a "remember this page" for one of them goes to the memory card) */
+  readonly historyDenied = new Set<string>()
+  readonly historyPages = new Set<string>()
+  /** the person stopped this answer in their Chrome (the popup's Stop, the task's window or the debugging bar closed):
+   * every further tool call of the answer is refused and the AI asks what to do next (chat/tools.ts CHROME_STOPPED) */
+  chromeStopped = false
   /** the dev environment of this turn (devenv/tool.ts box_shell): off (null), or on with the chat's project (null for a
    * chat with no project, srt runner only) */
   devEnv: { project: { id: string; folderPath: string; name: string } | null; shared?: SharedRun; documents?: boolean } | null = null
@@ -683,6 +794,14 @@ export class TurnExec {
   private continueMode: 'step' | 'round' | null = null
   /** the services connected on this answer's cards since the tool set was last built (their names, for the note) */
   private connectedSince: string[] = []
+  /** of those, the ones whose key was saved but not confirmed yet (connect-service.ts unconfirmedResult) */
+  private savedSince = new Set<string>()
+  /** where the answer was (its text, its steps) when this Claude attempt's first card connected ('step'): what the AI
+   * writes after that, before the attempt ends, was written without the new tools (QA 2026-11-29: "I couldn't load the
+   * list in this answer" above the list the continuation then read) */
+  private connectAt: { text: number; steps: number } | null = null
+  /** that stretch, taken out of the answer while a continuation writes the answer; put back if it writes nothing */
+  private staleText: { at: number; text: string; interim: number } | null = null
   /** what this Claude attempt was started with (the init check, docs/DECISIONS.md "Sub-agents") */
   private lockdown: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string> } = { webSearch: true, subagents: false }
   /** the folder of the chat's project (loose files saved there get no placement note), null: none */
@@ -694,6 +813,11 @@ export class TurnExec {
   /** the stored secrets of the person's connections, hidden in the answer, the steps, the audit lines and the title
    * (integrations/connections/redact.ts); read again after each tool call (a call may refresh a token) */
   private redactorNow: Redactor | null = null
+  /** secrets the person gave that the AI typed into a web page this turn (chat/typed-secrets.ts): hidden like stored keys */
+  private readonly typedSecrets = new Set<string>()
+  /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets), read once a turn */
+  private givenNow: string[] | null = null
+  private storedNow: Redactor | null = null
   private readonly answerText = new RedactingText(() => this.redactor())
   /** team-file links whose path the AI typed wrong, pointed at the file their label names (chat/file-link-repair.ts) */
   private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label))
@@ -736,7 +860,38 @@ export class TurnExec {
   othersText(): string | null { return this.live ? this.live.others.of(this.content) : null }
 
   get id() { return this.spec.turnId }
-  redactor(): Redactor { return (this.redactorNow ??= redactorFor(this.rt.ctx, this.spec.userId)) }
+  /** The person's stored connection secrets and the secrets they gave in this chat (a password, a code, a key in their
+   * own messages, or one the AI typed into a page: chat/typed-secrets.ts): hidden in the answer, the steps, the audit
+   * and browser results. Never stored; worked out again each turn. */
+  redactor(): Redactor {
+    if (this.redactorNow) return this.redactorNow
+    const stored = this.storedRedactor()
+    if (stored.withheld) return (this.redactorNow = stored)
+    if (this.givenNow === null) {
+      try { this.givenNow = givenSecrets(ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)) } catch (e) { this.givenNow = []; this.rt.log.warn('given secrets could not be read', { err: e, turn: this.id }) }
+    }
+    const extra = [...new Set([...this.givenNow, ...this.typedSecrets])]
+    if (!extra.length) return (this.redactorNow = stored)
+    // a value too large to hide is left out (the stored keys stay as they were)
+    try { return (this.redactorNow = redactorWithTyped(stored, extra)) } catch { return (this.redactorNow = stored) }
+  }
+  /** The person's stored connection secrets only: what a file the AI writes for them must not hold (hide-args.ts). A
+   * secret the person gave in the chat may go into a file they ask for, as with Claude. */
+  storedRedactor(): Redactor { return (this.storedNow ??= redactorFor(this.rt.ctx, this.spec.userId)) }
+  /** The secrets a browser call types that the person gave (typed-secrets.ts), added to the redactor. Never throws. */
+  noteTypedSecrets(tool: string, input: unknown) {
+    try {
+      const typed = typedValues(tool.replace(/^.*__/, ''), input)
+      if (typed.length) this.addTypedSecrets(secretsGiven(typed, ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)))
+    } catch (e) { this.rt.log.warn('typed secrets could not be checked', { err: e, turn: this.id }) }
+  }
+  /** Values the person gave as secrets and the AI typed into a page (chat/typed-secrets.ts): from now on the answer, the
+   * steps, the audit lines, files the AI writes and later browser results of this turn hide them. Never stored. */
+  addTypedSecrets(values: readonly string[]) {
+    const before = this.typedSecrets.size
+    for (const v of values) this.typedSecrets.add(v)
+    if (this.typedSecrets.size !== before) this.redactorNow = null
+  }
   /** a text the turn shows or saves, with the person's stored connection secrets hidden */
   redact(text: string): string { return this.redactor().hide(text) }
   /** The person as they are now (role and groups change while a turn runs; tab 2 "권한 회수"). Tools use this, not
@@ -978,8 +1133,42 @@ export class TurnExec {
     // there (confirmSharedBrowser; docs/decisions/20261126-shared-chat-own-tools.md): it shows the person's signed-in
     // pages, which everyone here then sees, so the asker is told once per place, as for a connection
     this.desktop = !this.restricted && spec.clientKind === 'desktop' && !!spec.windowId && await rt.relay.waitForWindow(spec.userId, spec.windowId)
-    this.browser = this.desktop
-    this.browserUpload = this.browser && rt.relay.paneVersion(spec.userId, spec.windowId) >= BROWSER_BRIDGE_VERSION
+    // the asker's own linked browser profiles (docs/decisions/20261128-trina-in-chrome.md): on every turn of theirs, the
+    // web, the desktop app and their own scheduled runs, whenever they linked one (docs/decisions/
+    // 20261128-browser-profiles-every-turn.md: a desktop-app turn used to get them only behind a Settings switch, so the
+    // AI said no Chrome was connected while the extension said online). Never a phone, a guest or a restricted run, and
+    // only the person's own links (another member's turn never reaches them). In the desktop app the app's own browser
+    // is one more profile ('app'): the AI picks per call, nothing global decides
+    const chromeWanted = !this.restricted && !isGuestUser(rt.db, spec.userId)
+      // sent from the person's own linked profile's side panel (its session is that link's: chrome/panel.ts), also while
+      // the panel's socket is reconnecting
+      && (spec.clientKind === 'schedule' || !!spec.panelLink || (!!spec.windowId && (spec.clientKind === 'web' || spec.clientKind === 'desktop')
+        // a live window of the person's own (an app's or a script's token posting a message has none): security review
+        && rt.hub.isWindowOpen(spec.userId, spec.windowId)
+        // ...on a computer: a web chat from a phone's or tablet's browser never drives the person's Chrome (its device
+        // type, realtime/device.ts; never the window's width: QA run 2, A-76)
+        && !rt.hub.isMobileWindow(spec.userId, spec.windowId)))
+    const links = chromeWanted ? linksOf(rt.db, spec.userId) : []
+    this.onPhone = !chromeWanted && !this.restricted && !isGuestUser(rt.db, spec.userId) && phoneTurn(spec.clientKind, () => !!spec.windowId && rt.hub.isMobileWindow(spec.userId, spec.windowId!))
+    const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
+    const up = new Set(online.map((o) => o.linkId))
+    // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
+    this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId) }))
+    // profiles are offered when one is open now, or in the desktop app (its own browser is open; a closed profile is
+    // listed as not open, and a call naming it is refused with how to open it)
+    const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || this.desktop)
+    if (viaProfiles && this.desktop) this.chromeProfiles.push({ linkId: APP_PROFILE_ID, label: APP_PROFILE_ID, email: null, online: true, sites: [], onlyListed: false, app: true })
+    this.appWindow = this.desktop ? spec.windowId! : null
+    // sent from a profile's side panel (its window's session is that link's panel session, chrome/panel.ts): that
+    // profile first, on the tab the person is on (docs/decisions/20261129-chrome-side-panel.md)
+    const panelLink = chromeWanted ? spec.panelLink ?? null : null
+    const panelOnline = panelLink ? online.find((o) => o.linkId === panelLink) : undefined
+    if (panelOnline && viaProfiles) { this.chromePanel = panelLink; this.chromeCurrent = panelLink }
+    this.browserWindow = this.appWindow ?? (viaProfiles ? (panelOnline ?? online[0]!).windowId : null)
+    this.browserVia = viaProfiles ? 'chrome' : this.desktop ? 'app' : null
+    this.browser = !!this.browserWindow
+    // file_upload where any of this turn's browsers runs it (an older desktop app's own browser refuses it per call)
+    this.browserUpload = this.browser && [this.browserWindow, ...online.map((o) => o.windowId)].some((w) => rt.relay.paneVersion(spec.userId, w) >= BROWSER_BRIDGE_VERSION)
     if (this.stopReason) return
     // the dev environment (devenv/setting.ts), never in a scheduled run (nobody there answers the credential card), an
     // approved template run (its scope is fixed) or a company profile draft (web_fetch only). Any chat of a person in
@@ -1082,7 +1271,15 @@ export class TurnExec {
     // a team file attached earlier on this branch that the person can no longer open: the stashed session still holds
     // its content and answered from it (security round 4). Start from the DB history, where it is blanked. Moves and
     // deletes reset the sessions of people who lose a file (FileService.dropSessionsOf); this covers any other way.
-    if (resume && this.branchLostAttachment(userMsg.parent_id)) {
+    // a chat shared now whose branch searched the person's browsing history (or their past chats: search_chats, docs/
+    // decisions/20261130-past-chat-search.md) while it was private: the stashed session
+    // holds those results, and the people here would get answers from them (security review of
+    // docs/decisions/20261129-browser-history-search.md). A fresh session from the history, which has none of them
+    if (resume && this.shared && this.branchSearchedHistory(userMsg.parent_id)) {
+      resume = false
+      ownSince = null
+      held = []
+    } else if (resume && this.branchLostAttachment(userMsg.parent_id)) {
       resume = false
       fs.rmSync(rt.sessionStash(spec.chatId, sid), { force: true })
       ownSince = null
@@ -1328,9 +1525,11 @@ export class TurnExec {
       user: this.principal!, groupNames: rt.groupNames(this.principal!), locale: spec.locale, timeZone: rt.timeZone, personTimeZone: spec.timeZone,
       // a shared chat: only the asker's memories kept in this very chat (their words are in its transcript), never their
       // private ones; a guest's none (docs/decisions/20261125-auto-memory-shared-chats.md; prompt.ts promptMemories)
-      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, browserUpload: this.browserUpload, tools: extraTools,
+      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
+      // ...from a phone or tablet while browser profiles are linked on a computer: the real reason (prompt.ts phoneBrowserRule)
+      ...(this.onPhone && !this.browser ? { browserOnPhone: linksOf(rt.db, spec.userId).map((l) => (this.shared ? sharedChatLabel(l.label) : l.label)) } : {}),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)
       history: fresh ? prep(userMsg.parent_id).h : null, connected: toolSet.prompt.join('\n\n') || null, subagents, skillList,
       // the summary of what the window leaves out, as this person sees the chat (chat/history-summary.ts)
@@ -1463,10 +1662,29 @@ export class TurnExec {
     if (this.stopReason) return
     // another person's question this message closed unanswered (QA S-125): their request is named, not dropped
     const closedQ = this.shared ? closedQuestionNote(spec.closedOthers ?? []) : ''
+    // the person's own waiting cards this message closed (they wrote instead of answering): each call declined
+    const movedQ = movedOnNote(spec.movedOn ?? [])
     // a waiting call's card of this person still open here (the person wrote instead of pressing it): the AI points to it
     let waitingQ = ''
     if (!this.restricted) { try { waitingQ = waitingCardsNote(rt.db, spec.chatId, spec.userId, this.id) } catch (e) { rt.log.warn('reading the waiting cards failed', { err: e, turn: this.id }) } }
-    const answered = (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '')
+    // a shared chat: another person's waiting read card this message closed (whose request stopped there), and another
+    // person's card that still waits (only they can answer it; docs/decisions/20261130-shared-chat-waiting-card.md)
+    const nameOf = (id: string) => labelName(rt.store, id)
+    const closedC = this.shared ? closedCardNote(spec.closedCards ?? []) : ''
+    let othersQ = ''
+    if (this.shared && !this.restricted) { try { othersQ = othersCardNote(rt.db, spec.chatId, spec.userId, userMsg.id, nameOf) } catch (e) { rt.log.warn('reading the others\' waiting cards failed', { err: e, turn: this.id }) } }
+    // a press after other people wrote here: the chat went on since the card was asked (one line of work, not two)
+    let sinceQ = ''
+    if (this.shared && waited.calls.length) {
+      try {
+        const asked = waited.calls.find((c) => c.asked)?.asked
+        const who = asked ? othersSince(rt.db, asked.assistantId, userMsg.parent_id, spec.userId, nameOf) : []
+        if (who.length) sinceQ = `<since_card>\nThe chat went on after that card was asked: ${JSON.stringify([...new Set(who)].map((person) => ({ person }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} wrote here since (see the conversation). Before you go on with the earlier request, check what was done since: if someone already did it, changed it or took it on another way, do not do it a second time; give what this result adds and say so in one line.\n</since_card>`
+      } catch (e) { rt.log.warn('reading who wrote since the card failed', { err: e, turn: this.id }) }
+    }
+    // typed in the search box and sent with "Ask Trina": short words mean "where is this", across past chats, rooms and files
+    const fromSearch = spec.origin === 'search' ? SEARCH_ORIGIN_NOTE : ''
+    const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(userMsg.content, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(userMsg.content)
@@ -1508,10 +1726,11 @@ export class TurnExec {
     const apiFit = (contextTokens: number, toolBudget: number | undefined, whole = false) => {
       // as runApiAgent sends them: on a model with room, the tools on demand listed and not sent
       // (engine/api-tools-defer.ts); a small model's list is fitted as before (engine/api-tools-fit.ts)
-      const all = apiToolsOf(listedTools(rt.files, toolSet))
+      // (a small model is never offered the tools of SMALL_MODEL_OFF, nor their instructions)
+      const all = forToolBudget(apiToolsOf(listedTools(rt.files, toolSet)), toolBudget)
       const onDemand = !whole && (toolBudget === undefined || toolTokens(all) <= toolBudget)
       const tools = fitApiTools(onDemand ? apiOfferedTools(all).tools : all, toolBudget)
-      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set(tools.left)) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
+      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set([...tools.left, ...(toolBudget !== undefined ? SMALL_MODEL_OFF : [])])) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
       return { tools, fit: historyFit({ contextTokens, instructions, tools: JSON.stringify(tools.tools), message: `${apiTime}\n\n${message}` }) }
     }
     this.apiFixedLeavesNoRoom = (contextTokens) => apiFit(contextTokens, apiToolBudget).fit.budget === 0
@@ -1524,9 +1743,9 @@ export class TurnExec {
         // Ollama's or LM Studio's own guess (a model not loaded yet) cuts it, or Ollama cuts the prompt (QA TC-5087). A wrong refusal number is forgotten with the next
         // answer that used more tokens (engine/api-context.ts)
         const guess = blindGuess(size, api.baseUrl)
-        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true })}\n\n${API_GROUNDING_RULES}`, message })
+        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(SMALL_MODEL_OFF) })}\n\n${API_GROUNDING_RULES}`, message })
         const { tools, fit } = apiFit(size.tokens, apiToolBudget)
-        apiLeftOut = tools.left.length ? new Set(tools.left) : null
+        apiLeftOut = tools.left.length || apiToolBudget !== undefined ? new Set([...tools.left, ...(apiToolBudget !== undefined ? SMALL_MODEL_OFF : [])]) : null
         if (fit.overflows && size.exact) {
           rt.log.warn('API model context too small for the instructions', { turn: this.id, contextTokens: size.tokens, source: size.source })
           this.error = engineError('model_too_small', spec.locale)
@@ -1663,167 +1882,176 @@ export class TurnExec {
         turnTools = [...Object.keys(FILE_TOOLS), ...extraTools]
         childTools = turnTools.filter((t) => !PARENT_ONLY_TOOLS.has(t))
       }
-      for (let attempt = 0; attempt < 4 && !this.stopReason; attempt++) {
-        // a retry that starts a fresh session answers the person's message again, never the note; a service connected
-        // in the attempt it replaces is offered to it from the start
-        if (!resume) {
-          continueNote = null
-          if (this.connectedSince.length) { this.refreshTools(); toolsNow() }
-        }
-        // a third card in one answer: its tools come with the next message (connect-service.ts CONNECTED_NEXT)
-        this.continueMode = continuations < CONTINUE_MAX ? 'step' : null
-        const parser = new ClaudeStreamParser()
-        const errors: EngineEvent[] = []
-        this.attemptHadOutput = false
-        this.attemptCalledTool = false
-        this.proxyRefused = false
-        // the attempt that answers says whether it reached the tool-call limit (not one that was switched or retried)
-        this.limitReason = null
-        // where this attempt's text starts: a refused attempt's text is discarded from here (below)
-        this.flushText()
-        const textStart = this.content.length
-        // the engine's credential for the model proxy: this turn and person only, revoked when the turn ends; a retry
-        // gets a new one and the previous attempt's (its engine has exited) stops working at once
-        if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
-        let proxyToken: string | undefined
-        let tokenKind: 'oauth' | 'api-key' = 'oauth'
-        if (managed) {
-          const c = this.pickCredential('claude-code', exclude)
-          if (!c) break
-          tokenKind = c.kind === 'anthropic-api-key' ? 'api-key' : 'oauth'
-          // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
-          // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
-          if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
-          proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
-        } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
-        this.lockdown = { webSearch, subagents, team: new Set(turnTools) }
-        // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
-        // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
-        this.files.subagents ||= subagents
-        // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
-        // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
-        this.files.engineSession(sid, resume)
-        const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
-        this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
-        // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
-        // the first launch only, later launches of this turn resume what it already counted
-        if (!this.files.carriedKnown) {
-          this.files.carriedKnown = true
-          const carried = resumedStash ? sessionPictures(resumedStash) : { count: 0, bytes: 0 }
-          this.files.carriedImages = carried.count
-          this.files.carriedBytes = carried.bytes
-        }
-        this.launchModel = model ?? null
-        const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
-          turnId: spec.turnId, chatDir, token, systemPrompt: continuePrompt(!resume, sid), message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
-          stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
-          // a pick of work files from names (not the folder plan, which reads files): low effort, quick; else the depth
-          // the person chose (보통 and nothing chosen: no flag)
-          ...(this.fileRank && (!('kind' in this.fileRank.material) || this.teamIconAi) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
-          ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
-        }, claude)
-        const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })
-        this.closeThinking()
-        if (exit?.session?.b64) this.stashSession(sid, exit.session.b64)
-        if (this.stopReason) break
-        if (this.stoppedAtLimit(exit) || this.refusedForFirewall(exit)) break
-        if (managed && this.switchCredential('claude-code', exclude)) {
-          // another account: never continue its session (signed thinking blocks, caches): fresh, with the history
-          resume = false; sid = crypto.randomUUID()
-          attempt--
-          continue
-        }
-        if (this.proxyError) { this.error = this.proxyError; break }
-        const noConversation = /No conversation found/i.test(stderr + JSON.stringify(parser.result ?? ''))
-        if (resume && noConversation && !retried.has('resume')) { // stash unusable -> fresh session from the DB history
-          retried.add('resume'); resume = false; sid = crypto.randomUUID(); continue
-        }
-        if (parser.refused && !retried.has('refused')) { // the safety classifier declined a normal request -> other model, once
-          retried.add('refused')
-          const next = rt.fallbackModel(model)
-          this.addStep({ kind: 'tool', tool: 'refusal', label: tr('refusedRetry', spec.locale, { model: next }), status: 'ok' })
-          rt.hub.publish(spec.userId, { type: 'notice', data: { level: 'info', code: 'engine_refused_retry', message: tr('refusedRetry', spec.locale, { model: next }) } })
-          // the retry answers again from the start: only its answer stays, not the declined partial one (B-W5-2)
-          this.discardTextFrom(textStart)
-          this.lastInterim = ''; this.interimDropped = 0
-          model = next
-          // the declined attempt may have left a half turn in the session: continue on a fresh session with history
-          resume = false; sid = crypto.randomUUID()
-          continue
-        }
-        const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
-        const crashed = !err && (exit?.ev === 'error' || (exit?.code && !parser.result))
-        if (crashed || err) rt.log.warn('engine attempt failed', { turn: this.id, engine: 'claude-code', exit, code: err?.code ?? 'crash', stderr: stderr.slice(-2000) })
-        // the engine says the account was refused but the proxy saw no refusal it knows (QA TC-4835): this account is
-        // skipped for the rest of the turn and the next one answers; its state stays (only the proxy's reading marks it)
-        if (this.proxyRefused && (err || crashed)) { this.error = engineError('lockdown', spec.locale); break }
-        // the conversation no longer fits (Claude Code could not compact it, or one result was too big): this answer
-        // goes on in a fresh session, the text so far stays on screen (limits audit 2 #13)
-        if (err?.code === 'context' && recoveries < CONTEXT_RECOVER_MAX && !this.budgetHit) {
-          const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
-          // a call and an answer after it: at least two rounds left, else the answer pauses at the round limit as at
-          // any other one ("continue" goes on, from a fresh session: this one does not fit)
-          if (turnsLeft - used < 2) { this.dropSession(); this.limitReason = 'tool_limit'; break }
-          recoveries++
-          turnsLeft -= used
+      // a throw from an attempt still ends the continuation's bookkeeping, and the words set aside come back (never a
+      // blank answer)
+      try {
+        for (let attempt = 0; attempt < 4 && !this.stopReason; attempt++) {
+          // a retry that starts a fresh session answers the person's message again, never the note; a service connected
+          // in the attempt it replaces is offered to it from the start
+          if (!resume) {
+            continueNote = null
+            if (this.connectedSince.length) { this.refreshTools(); toolsNow() }
+          }
+          // a third card in one answer: its tools come with the next message (connect-service.ts CONNECTED_NEXT)
+          this.continueMode = continuations < CONTINUE_MAX ? 'step' : null
+          this.connectAt = null
+          const parser = new ClaudeStreamParser()
+          const errors: EngineEvent[] = []
+          this.attemptHadOutput = false
+          this.attemptCalledTool = false
+          this.proxyRefused = false
+          // the attempt that answers says whether it reached the tool-call limit (not one that was switched or retried)
+          this.limitReason = null
+          // where this attempt's text starts: a refused attempt's text is discarded from here (below)
           this.flushText()
-          this.addStep({ kind: 'tool', tool: 'context', label: tr('contextRecover', spec.locale), status: 'ok' })
-          rt.log.info('conversation too long: the answer goes on in a fresh session', { turn: this.id, recoveries, resumed: resume })
-          // the fresh session gets the summary of the older part (history-summary.ts): a resumed session had none
-          // made before it started
-          await waitForSummary()
+          const textStart = this.content.length
+          // the engine's credential for the model proxy: this turn and person only, revoked when the turn ends; a retry
+          // gets a new one and the previous attempt's (its engine has exited) stops working at once
+          if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
+          let proxyToken: string | undefined
+          let tokenKind: 'oauth' | 'api-key' = 'oauth'
+          if (managed) {
+            const c = this.pickCredential('claude-code', exclude)
+            if (!c) break
+            tokenKind = c.kind === 'anthropic-api-key' ? 'api-key' : 'oauth'
+            // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
+            // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
+            if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
+            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
+          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools } })
+          this.lockdown = { webSearch, subagents, team: new Set(turnTools) }
+          // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
+          // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
+          this.files.subagents ||= subagents
+          // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
+          // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
+          this.files.engineSession(sid, resume)
+          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
+          this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
+          // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
+          // the first launch only, later launches of this turn resume what it already counted
+          if (!this.files.carriedKnown) {
+            this.files.carriedKnown = true
+            const carried = resumedStash ? sessionPictures(resumedStash) : { count: 0, bytes: 0 }
+            this.files.carriedImages = carried.count
+            this.files.carriedBytes = carried.bytes
+          }
+          this.launchModel = model ?? null
+          const lr = buildClaudeLaunch({ webSearch, subagents: subagentLaunch(),
+            turnId: spec.turnId, chatDir, token, systemPrompt: continuePrompt(!resume, sid), message: continueNote ?? (recoveries && !resume ? `${answerSoFar()}\n\n${claudeMessage(false, sid)}` : claudeMessage(resume, sid)), sessionId: sid, resume,
+            stash: resumedStash, model, maxTurns: turnsLeft, timeoutMs: LAUNCHER_BACKSTOP_MS, extraTools, proxyToken, tokenKind,
+            // a pick of work files from names or a skill version's line (not the folder plan, which reads files): low effort, quick; else the depth
+            // the person chose (보통 and nothing chosen: no flag)
+            ...(this.fileRank && (!('kind' in this.fileRank.material) || this.fileRank.material.kind === 'skill-note' || this.teamIconAi) ? { effort: 'low' as const } : spec.effort && CLAUDE_EFFORT[spec.effort] ? { effort: CLAUDE_EFFORT[spec.effort] } : {}),
+            ...(tunnelPort !== null && proxyToken ? { tunnel: { port: tunnelPort, token: proxyToken, caPem: core.proxy?.refreshCaPem ?? null } } : {}),
+          }, claude)
+          const { exit, stderr } = await this.launch(core, lr, (l) => { for (const e of parser.push(l)) this.onEvent(e, errors) })
+          this.closeThinking()
+          if (exit?.session?.b64) this.stashSession(sid, exit.session.b64)
           if (this.stopReason) break
-          // what this answer read so far is not text the fresh session has: edits from those reads go on, a
-          // whole-file replace (write, make_file) asks for a new read (chat/carried-reads.ts)
-          this.files.answerTextGone()
-          if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
-          continueNote = null
-          resume = false; sid = crypto.randomUUID()
-          attempt--
-          continue
+          if (this.stoppedAtLimit(exit) || this.refusedForFirewall(exit)) break
+          if (managed && this.switchCredential('claude-code', exclude)) {
+            // another account: never continue its session (signed thinking blocks, caches): fresh, with the history
+            resume = false; sid = crypto.randomUUID()
+            attempt--
+            continue
+          }
+          if (this.proxyError) { this.error = this.proxyError; break }
+          const noConversation = /No conversation found/i.test(stderr + JSON.stringify(parser.result ?? ''))
+          if (resume && noConversation && !retried.has('resume')) { // stash unusable -> fresh session from the DB history
+            retried.add('resume'); resume = false; sid = crypto.randomUUID(); continue
+          }
+          if (parser.refused && !retried.has('refused')) { // the safety classifier declined a normal request -> other model, once
+            retried.add('refused')
+            const next = rt.fallbackModel(model)
+            this.addStep({ kind: 'tool', tool: 'refusal', label: tr('refusedRetry', spec.locale, { model: next }), status: 'ok' })
+            rt.hub.publish(spec.userId, { type: 'notice', data: { level: 'info', code: 'engine_refused_retry', message: tr('refusedRetry', spec.locale, { model: next }) } })
+            // the retry answers again from the start: only its answer stays, not the declined partial one (B-W5-2)
+            this.discardTextFrom(textStart)
+            this.lastInterim = ''; this.interimDropped = 0
+            model = next
+            // the declined attempt may have left a half turn in the session: continue on a fresh session with history
+            resume = false; sid = crypto.randomUUID()
+            continue
+          }
+          const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
+          const crashed = !err && (exit?.ev === 'error' || (exit?.code && !parser.result))
+          if (crashed || err) rt.log.warn('engine attempt failed', { turn: this.id, engine: 'claude-code', exit, code: err?.code ?? 'crash', stderr: stderr.slice(-2000) })
+          // the engine says the account was refused but the proxy saw no refusal it knows (QA TC-4835): this account is
+          // skipped for the rest of the turn and the next one answers; its state stays (only the proxy's reading marks it)
+          if (this.proxyRefused && (err || crashed)) { this.error = engineError('lockdown', spec.locale); break }
+          // the conversation no longer fits (Claude Code could not compact it, or one result was too big): this answer
+          // goes on in a fresh session, the text so far stays on screen (limits audit 2 #13)
+          if (err?.code === 'context' && recoveries < CONTEXT_RECOVER_MAX && !this.budgetHit) {
+            const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
+            // a call and an answer after it: at least two rounds left, else the answer pauses at the round limit as at
+            // any other one ("continue" goes on, from a fresh session: this one does not fit)
+            if (turnsLeft - used < 2) { this.dropSession(); this.limitReason = 'tool_limit'; break }
+            recoveries++
+            turnsLeft -= used
+            this.flushText()
+            this.addStep({ kind: 'tool', tool: 'context', label: tr('contextRecover', spec.locale), status: 'ok' })
+            rt.log.info('conversation too long: the answer goes on in a fresh session', { turn: this.id, recoveries, resumed: resume })
+            // the fresh session gets the summary of the older part (history-summary.ts): a resumed session had none
+            // made before it started
+            await waitForSummary()
+            if (this.stopReason) break
+            // what this answer read so far is not text the fresh session has: edits from those reads go on, a
+            // whole-file replace (write, make_file) asks for a new read (chat/carried-reads.ts)
+            this.files.answerTextGone()
+            if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
+            continueNote = null
+            resume = false; sid = crypto.randomUUID()
+            attempt--
+            continue
+          }
+          if (managed && err?.code === 'auth' && !this.proxyRefused && !this.attemptCalledTool && !this.attemptHadOutput && !this.credentialFailure && this.lastCredential) {
+            this.credentialFailure = { id: this.lastCredential, reason: 'invalid', retryAt: null }
+            if (this.switchCredential('claude-code', exclude)) { resume = false; sid = crypto.randomUUID(); attempt--; continue }
+            this.credentialFailure = null
+          }
+          if ((crashed || err?.code === 'crash') && this.engineStartFailed(stderr)) break
+          if ((crashed || err?.code === 'crash') && !this.attemptHadOutput && !retried.has('crash')) { retried.add('crash'); continue }
+          if (err) this.error = err.code === 'crash' ? this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`) : engineErrorOf(err, spec.locale)
+          else if (crashed) this.error = this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`)
+          else if (parser.refused) this.error = engineError('refused', spec.locale)
+          // still too long after the fresh starts: that session is not kept, so the person's next message ("continue")
+          // starts fresh from the chat's history instead of resuming a session that cannot fit
+          if (err?.code === 'context') this.dropSession()
+          // the engine's whole text when none streamed; not when the hold dropped status lines (they are in it)
+          if (!this.writtenText && !this.error && parser.text && !this.narration.dropped && !this.interimDropped) this.appendText(parser.text)
+          // a service connected on this answer's card: the same answer goes on in this session with the new tools
+          // (the AI was told so only while continueMode was 'step': continuations < CONTINUE_MAX)
+          if (!err && !crashed && !parser.refused && !this.error && this.connectedSince.length && continuations < CONTINUE_MAX && !this.limitReason && !this.stopReason && !this.budgetHit) {
+            const names = [...new Set(this.connectedSince)]
+            const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
+            // a call and an answer after it: at least two rounds left, else the answer pauses at the limit as at any
+            // other one (the person's "continue" goes on, continuationBlock)
+            // built again even when no tool name is new: a connection reached through find_tools / call_tool or
+            // api_request is in the set's index and its "Connected services" section. Too few rounds left, no session
+            // to go on with or a set that could not be built: the answer pauses as at the round limit ("continue" goes
+            // on with the new tools), never a silent end after the AI was told it goes on
+            const added = turnsLeft - used >= 2 && exit?.session?.b64 ? this.refreshTools() : null
+            if (!added) { this.connectedSince = []; if (!this.stopReason && !this.budgetHit) this.limitReason = 'tool_limit'; break }
+            continuations++
+            turnsLeft -= used
+            const setAside = this.setAsideStale()
+            toolsNow()
+            continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added, this.savedSince, setAside)}`
+            resume = true
+            rt.log.info('answer goes on after a connect', { turn: this.id, tools: added.length, continuations })
+            if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
+            attempt--
+            continue
+          }
+          break
         }
-        if (managed && err?.code === 'auth' && !this.proxyRefused && !this.attemptCalledTool && !this.attemptHadOutput && !this.credentialFailure && this.lastCredential) {
-          this.credentialFailure = { id: this.lastCredential, reason: 'invalid', retryAt: null }
-          if (this.switchCredential('claude-code', exclude)) { resume = false; sid = crypto.randomUUID(); attempt--; continue }
-          this.credentialFailure = null
-        }
-        if ((crashed || err?.code === 'crash') && this.engineStartFailed(stderr)) break
-        if ((crashed || err?.code === 'crash') && !this.attemptHadOutput && !retried.has('crash')) { retried.add('crash'); continue }
-        if (err) this.error = err.code === 'crash' ? this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`) : engineErrorOf(err, spec.locale)
-        else if (crashed) this.error = this.crashOrFullDisk(undefined, `${stderr}\n${exit?.message ?? ''}`)
-        else if (parser.refused) this.error = engineError('refused', spec.locale)
-        // still too long after the fresh starts: that session is not kept, so the person's next message ("continue")
-        // starts fresh from the chat's history instead of resuming a session that cannot fit
-        if (err?.code === 'context') this.dropSession()
-        // the engine's whole text when none streamed; not when the hold dropped status lines (they are in it)
-        if (!this.writtenText && !this.error && parser.text && !this.narration.dropped && !this.interimDropped) this.appendText(parser.text)
-        // a service connected on this answer's card: the same answer goes on in this session with the new tools
-        // (the AI was told so only while continueMode was 'step': continuations < CONTINUE_MAX)
-        if (!err && !crashed && !parser.refused && !this.error && this.connectedSince.length && continuations < CONTINUE_MAX && !this.limitReason && !this.stopReason && !this.budgetHit) {
-          const names = [...new Set(this.connectedSince)]
-          const used = typeof parser.result?.num_turns === 'number' ? parser.result.num_turns : 1
-          // a call and an answer after it: at least two rounds left, else the answer pauses at the limit as at any
-          // other one (the person's "continue" goes on, continuationBlock)
-          // built again even when no tool name is new: a connection reached through find_tools / call_tool or
-          // api_request is in the set's index and its "Connected services" section. Too few rounds left, no session
-          // to go on with or a set that could not be built: the answer pauses as at the round limit ("continue" goes
-          // on with the new tools), never a silent end after the AI was told it goes on
-          const added = turnsLeft - used >= 2 && exit?.session?.b64 ? this.refreshTools() : null
-          if (!added) { this.connectedSince = []; if (!this.stopReason && !this.budgetHit) this.limitReason = 'tool_limit'; break }
-          continuations++
-          turnsLeft -= used
-          toolsNow()
-          continueNote = `${buildTurnContext(rt.files, { ...promptInput(false), connected: toolSet.context.join('\n\n') || null })}\n\n${continueAfterConnect(names, added)}`
-          resume = true
-          rt.log.info('answer goes on after a connect', { turn: this.id, tools: added.length, continuations })
-          if (this.writtenText && !this.writtenText.endsWith('\n\n')) this.appendText('\n\n')
-          attempt--
-          continue
-        }
-        break
+      } finally {
+        this.continueMode = null
+        this.connectedSince = []
+        this.connectAt = null
+        this.restoreStale()
       }
-      this.continueMode = null
-      this.connectedSince = []
     } else if (codex) {
       const model = chosenModel && rt.engines.get().codexModels.includes(chosenModel) ? chosenModel : undefined
       await this.runCodex(core, codex, { chatDir, token, systemPrompt: prompt(true), message, extraTools, model })
@@ -1848,7 +2076,7 @@ export class TurnExec {
           maxSteps: answerStepCap(rt.maxEngineTurns, { guest: isGuestUser(rt.db, spec.userId), unattended: spec.clientKind === 'schedule' || this.slackChat }),
           beforeRound: () => this.checkBudget(), toolsChanged: () => this.toolsChanged(), activity: () => this.sign(), toolBudget: apiToolBudget,
           images, onImagesRefused: () => setApiVisionTurn(spec.turnId, false) })
-      } finally { this.continueMode = null; this.connectedSince = []; setApiVisionTurn(spec.turnId, false) }
+      } finally { this.continueMode = null; this.connectedSince = []; this.savedSince.clear(); setApiVisionTurn(spec.turnId, false) }
       this.closeThinking()
       const err = errors.find((e) => e.type === 'error') as Extract<EngineEvent, { type: 'error' }> | undefined
       if (err && !this.stopReason) {
@@ -2156,8 +2384,9 @@ export class TurnExec {
   /** connect_service connected a service on its card (chat/connect-service.ts): noted for the engine that runs now;
    * returns how its tools reach the AI (continueMode). Only this answer's own card calls it, and only for its person's
    * connection: nothing is built here (refreshTools builds the person's tool set again, as at the start). */
-  noteConnected(name: string): 'step' | 'round' | null {
-    if (this.continueMode) this.connectedSince.push(name)
+  noteConnected(name: string, saved = false): 'step' | 'round' | null {
+    if (this.continueMode) { this.connectedSince.push(name); if (saved) this.savedSince.add(name) }
+    if (this.continueMode === 'step') this.connectAt ??= { text: this.writtenText.length, steps: this.steps.length }
     return this.continueMode
   }
 
@@ -2173,6 +2402,41 @@ export class TurnExec {
     try { next = buildToolSet(this) } catch (e) { this.rt.log.warn('tool set refresh failed', { err: e, turn: this.id }); return null }
     Object.assign(set, next)
     return set.list().map((t) => t.name).filter((n) => !before.has(n))
+  }
+
+  /** Before a continuation after a connect: the words the AI wrote after the card connected (told to write none: the
+   * tools were not there yet) leave the answer, streamed and saved, and its interim pieces from then fold under the
+   * thinking label; the continuation writes the answer with the tools. Kept aside, not dropped: an answer whose
+   * continuation writes nothing gets them back (restoreStale), so it is never blank. */
+  private setAsideStale(): boolean {
+    const c = this.connectAt
+    this.connectAt = null
+    if (!c) return !!this.staleText
+    this.flushText()
+    const folded = this.steps.slice(c.steps)
+    for (const st of folded) if (st.interim) { delete st.interim; this.dirty = true; this.publishStep(st) }
+    // nor is such a piece the answer's fallback (endInterimFallback)
+    if (this.lastInterimStep && folded.some((st) => st.id === this.lastInterimStep)) { this.lastInterim = ''; this.lastInterimStep = '' }
+    // an earlier continuation that wrote words of its own before this card: its own stretch stays out for good
+    if (this.staleText && this.content.slice(this.staleText.at, c.text).trim()) this.staleText = null
+    const from = this.staleText?.at ?? c.text
+    const after = this.content.slice(c.text)
+    if (!after.trim()) return !!this.staleText
+    this.staleText = { at: from, text: (this.staleText?.text ?? '') + this.content.slice(from), interim: this.interimDropped }
+    this.discardTextFrom(from)
+    return true
+  }
+  /** The end of a Claude answer: the stretch set aside comes back only when nothing was written after it, not even a
+   * piece that became an interim step (where the narration rule is on, ko/ja/zh: "목록 불러올게요" before a call;
+   * endInterimFallback answers with it then). */
+  private restoreStale() {
+    const s = this.staleText
+    this.staleText = null
+    if (!s) return
+    this.flushText()
+    if (this.content.slice(s.at).trim() || this.interimDropped > s.interim) return
+    this.discardTextFrom(s.at)
+    this.emitText(s.text)
   }
 
   /** the API engine's hook before each round: a service connected meanwhile is offered from this round on */
@@ -2371,6 +2635,9 @@ export class TurnExec {
       }
       case 'tool_start': {
         this.closeThinking()
+        // a call that types a secret the person gave into a page: hidden before the text written ahead of it goes out
+        // (typed-secrets.ts; the browser handler adds it too)
+        this.noteTypedSecrets(e.name, e.input)
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())
@@ -2450,6 +2717,7 @@ export class TurnExec {
         }
         this.searchQueries.delete(e.id)
         this.redactorNow = null // a call may have refreshed a token: read the secrets again
+        this.storedNow = null
         if (tool === 'agent' && this.subtasks.has(e.id)) return this.endSubtask(e.id, e.ok, e.agent, patch)
         // a remember call that failed before its handler ran (a wrong tool name, input the engine refused) never says
         // "Remembered": the handler's own words, when it ran, are already on the step (patchToolStep)
@@ -2721,9 +2989,11 @@ export class TurnExec {
     catch (err) { this.rt.log.warn('remembering search results failed', { err, turn: this.id }) }
   }
 
-  /** The oldest still-running step of a tool that no handler has patched yet. */
+  /** The main AI's oldest still-running step of a tool that no handler has patched yet. Never a sub-agent's step
+   * (parentId): handlers patch only the main AI's calls (chat/subagents.ts PARENT_ONLY_TOOLS), and a sub-agent's room
+   * read still running next to the main AI's must not take its label (as the queued path at tool_start skips them). */
   private runningStep(tool: string): Step | undefined {
-    return this.steps.find((s) => s.tool === tool && s.status === 'running' && !this.patched.has(s.id))
+    return this.steps.find((s) => s.tool === tool && s.status === 'running' && !s.parentId && !this.patched.has(s.id))
   }
 
   /**
@@ -3381,8 +3651,10 @@ export class TurnExec {
     const chatFiles = ['read', 'list', 'glob', 'grep'].includes(tool) && parsePlace(tool === 'read' ? named.file_path : named.path)?.kind === 'chatFiles'
     this.noteOthersTool(chatFiles ? 'chat_file' : tool)
     // what the in-app browser showed (pages the person is signed in to) counts as seen by this person only (tab 7)
-    if (BROWSER_TOOL_NAMES.has(tool)) addSources(this.rt.db, this.spec.chatId, [{ type: 'user', id: this.spec.userId, via: 'browser' }])
-    if (tool === 'WebSearch' || tool === 'web_search' || tool === 'web_fetch' || tool === LOGO_LOOK || BROWSER_TOOL_NAMES.has(tool)) return this.taint()
+    // ...and so does the person's own browsing history (search_browser_history: its titles are text sites wrote)
+    const history = tool === 'search_browser_history'
+    if (BROWSER_TOOL_NAMES.has(tool) || history) addSources(this.rt.db, this.spec.chatId, [{ type: 'user', id: this.spec.userId, via: 'browser' }])
+    if (tool === 'WebSearch' || tool === 'web_search' || tool === 'web_fetch' || tool === LOGO_LOOK || BROWSER_TOOL_NAMES.has(tool) || history) return this.taint()
     if (['read', 'grep', 'glob', 'list'].includes(tool)) {
       const a = (input ?? {}) as Record<string, unknown>
       const p = String(a.file_path ?? a.path ?? '')
@@ -4836,14 +5108,14 @@ export class TurnExec {
   /** A place as the read card names it (askSharedRead's words). */
   private sharedPlaceLabel(source: ReadSource): string {
     const L = this.spec.locale
-    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     try { return sourceLabel(this.rt.db, source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) }) } catch { return sourceKey(source) }
   }
 
   /** The card itself and its audit row: 'shared' = "읽고 공유하기" (a save card: "저장하기"), else why not. */
   private async askSharedRead(tool: string, missing: { source: ReadSource; missing: string[] }[], audience: number, skillUse = false, save = false, input: unknown = null): Promise<SharedDecision> {
     const L = this.spec.locale
-    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const places = [...new Set(missing.map((m) => sourceLabel(this.rt.db, m.source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) })))]
     const who = new Set(missing.flatMap((m) => m.missing))
     const copy = !skillUse && !save ? copyCardFiles(tool, input, L) : null
@@ -4888,7 +5160,7 @@ export class TurnExec {
    * with the people who may read them. A no (or no answer, a check that fails) sends nothing: the call's step says why
    * in one plain line, and the AI is told to say the same. The send card comes after this, as in a private chat.
    */
-  async confirmSharedAttach(paths: readonly string[], step: string): Promise<string | null> {
+  async confirmSharedAttach(paths: readonly string[], step: string | null): Promise<string | null> {
     if (!this.shared || !paths.length) return null
     let sources: ReadSource[]
     try { const rules = this.rt.files.rules(); sources = paths.map((p) => sourceOf(this.rt.db, rules, p)) }
@@ -4896,7 +5168,7 @@ export class TurnExec {
     const no = sources.length ? await this.sharedReadRefusal('read', { file_path: paths[0] }, { step: false, sources }) : 'failed'
     if (!no) return null
     const said = tr('sharedAttachSkipped', this.spec.locale)
-    this.patchToolStep(step, () => ({ label: said, sv: undefined, detail: undefined } as Partial<StoredStep>))
+    if (step !== null) this.patchToolStep(step, () => ({ label: said, sv: undefined, detail: undefined } as Partial<StoredStep>))
     return this.sharedReadText(`Nothing was sent: the team file${paths.length === 1 ? '' : 's'} named in this call ${paths.length === 1 ? 'was' : 'were'} not attached.`, no)
       + ` Tell the user in their language, in these words or close to them: "${said}"`
   }
@@ -4907,8 +5179,10 @@ export class TurnExec {
    * 있습니다. 경고 한번만 주고 시작하면 되지 않을까?"): the first time this person uses this connection (their own or the
    * team's) in this shared project, or in this shared chat when it is in no project, one notice comes first, to them
    * only: "Other people in this chat can also see what the AI gets from <service>." with one button, Continue. Their
-   * press is kept for that place (tool-allow.ts keepWarnSeen; Settings › Allowed for Trina lists it and can reset it), so
-   * no card comes again there, in any chat of the project. An Always the person gave on the old card still counts. No
+   * press is kept for the person and connection (tool-allow.ts keepWarnSeen; since
+   * docs/decisions/20261130-shared-notice-once-team-change-always.md not per place: "이거 진짜 매번 뜨네?"), so no card
+   * comes again in any shared chat or project; Settings › Allowed for Trina lists it once and can reset it. The asker's
+   * own Drive and Slack the same (browser-notice.ts); the in-app browser per place, as before. An Always the person gave on the old card still counts. No
    * answer, a scheduled run that never had the notice, or a failed check fetch nothing. What the call brings in joins
    * the answer's read record first (a record that cannot be written is a refusal) as a k group: someone who sees the
    * chat later and may not use the connection themselves does not see the answer. Changes at the service keep their
@@ -4937,7 +5211,7 @@ export class TurnExec {
     if (this.sharedConnAllowed.has(c.key)) return go()
     try {
       // (`fresh`: the kept notice does not count now: confirmSharedService)
-      if (!c.fresh && (c.browser || c.notice ? browserWarnSeen(this.rt.db, this.spec.userId, place, c.notice ?? 'browser') : c.bind && warnSeen(this.rt.db, c.id, this.spec.userId, place, c.bind))) return go()
+      if (!c.fresh && (c.browser || c.notice ? browserWarnSeen(this.rt.db, this.spec.userId, place, c.notice ?? 'browser') : c.bind && warnSeen(this.rt.db, c.id, this.spec.userId, c.bind))) return go()
       if (!c.browser && !c.notice && this.sharedConnForGood(c)) return go()
     } catch (e) { this.rt.log.warn('shared connection check failed', { err: e, turn: this.id }); return failed() }
     // one notice per connection at a time (parallel calls share it)
@@ -5066,7 +5340,9 @@ export class TurnExec {
     try { guests = asked.filter((id) => isGuestUser(this.rt.db, id)).length } catch { guests = 1 }
     const { value, missing: none } = await this.askPerson({
       kind: 'ask_user', origin: 'server', requestId: crypto.randomUUID(),
-      question: c.browser ? tr(guests ? 'sharedBrowserWarnGuest' : 'sharedBrowserWarn', L) : tr(guests ? 'sharedConnectionWarnGuest' : 'sharedConnectionWarn', L, { service: name }),
+      question: c.browser
+        ? tr(this.browserVia === 'chrome' ? (guests ? 'sharedBrowserWarnChromeGuest' : 'sharedBrowserWarnChrome') : (guests ? 'sharedBrowserWarnGuest' : 'sharedBrowserWarn'), L)
+        : tr(guests ? 'sharedConnectionWarnGuest' : 'sharedConnectionWarn', L, { service: name }),
       options: [{ label: tr('sharedConnectionContinue', L), value: 'once' }],
       buttons: true as const,
       multiple: false, allowText: false,
@@ -5154,6 +5430,16 @@ export class TurnExec {
   }
 
   // ---------------- attachments ----------------
+  /** an answer on the branch called search_browser_history or search_chats (their results live only in the engine
+   * session: the person's browsing history, their own private chats) */
+  private branchSearchedHistory(leafId: string | null): boolean {
+    // search_chats in the shared chat itself went behind its read card: only a call from before the chat was shared counts
+    const c = this.rt.db.query('SELECT shared_at, people_shared_at FROM chats WHERE id = ?').get(this.spec.chatId) as { shared_at: string | null; people_shared_at: string | null } | null
+    const since = [c?.shared_at, c?.people_shared_at].filter((x): x is string => !!x).sort()[0] ?? null
+    return this.rt.store.pathTo(leafId).some((m) => m.role === 'assistant' && typeof m.steps === 'string' && (m.steps.includes('"search_browser_history"')
+      || (m.steps.includes('"search_chats"') && (!since || m.created_at < since))))
+  }
+
   /** a team-file attachment of an earlier message on the branch is no longer available to the person */
   private branchLostAttachment(leafId: string | null): boolean {
     const store = this.rt.store
@@ -5504,7 +5790,7 @@ export class TurnExec {
   private widenSources(need: WidenNeed): { from: string; plain: string; fromForAi: string; chats: boolean; allHidden: boolean } {
     const me = this.livePrincipal()
     const L = this.spec.locale
-    const labels = { mine: tr('scopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('scopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const hidden = (s: ReadSource) => (this.shared || this.othersWrote) && !this.seesSource(s, me)
     const label = (s: ReadSource, own: boolean) => (hidden(s) ? tr('sharedScopeOther', L) : sourceLabel(this.rt.db, s, this.spec.userId, labels, own ? { ownNames: true, place: (p) => this.place(p) } : {}))
     // on the card each source says how many people can see it now ("(3 people)", "(only you)"; docs/decisions/
@@ -5518,7 +5804,7 @@ export class TurnExec {
       return c.onlyReader ? tr('widenFromYou', L, { source: l }) : tr('widenFrom', L, { source: l, n: String(c.n) })
     }
     // every source a conversation the person sees (a room, a chat, Slack): "the chat it came from"; else "where it came from"
-    const chats = need.narrower.every((s) => (s.type === 'room' || s.type === 'chat' || s.type === 'slack') && !hidden(s))
+    const chats = need.narrower.every((s) => (s.type === 'room' || s.type === 'chat' || s.type === 'chat_text' || s.type === 'slack') && !hidden(s))
     // the wider-audience card's one line names each source without its count, and one the person cannot see only as
     // "a place only some people here can open" (askWidening)
     const plainOf = (s: ReadSource) => (hidden(s) ? tr('widenSourceHidden', L) : label(s, true))
@@ -5637,6 +5923,22 @@ export class TurnExec {
     if (typeof target !== 'string') return null
     const fs_ = this.rt.files
     const me = this.livePrincipal()
+    // a change to an existing team or group skill by someone who does not approve them (a group member who may write
+    // the folder too): sent as their suggested edit, never saved (skills/suggestions.ts proposeFromChat)
+    {
+      // (the path as it is there, or a new file's path as typed: a new file inside an existing skill is refused too)
+      let seen: string | null = null
+      try { seen = authorize(fs_.fx, fs_.rules(), me, target, 'read', { mustExist: false }).rel } catch { seen = null }
+      const proposal = seen ? proposeFromChat(this.rt.ctx, me, seen, (now) => {
+        // a file a tool makes (make_file, edit_hwp): not carried by a suggested edit
+        if (tool !== 'write' && tool !== 'edit') return undefined
+        if (tool === 'write') return typeof a.content === 'string' ? a.content : null
+        if (typeof a.old_string !== 'string' || typeof a.new_string !== 'string' || !a.old_string) return null
+        const n = now.split(a.old_string).length - 1
+        return n === 0 || (n > 1 && a.replace_all !== true) ? null : editedText(now, a.old_string, a.new_string, a.replace_all === true)
+      }, this.spec.locale) : null
+      if (proposal) return proposal
+    }
     let r
     try { r = authorize(fs_.fx, fs_.rules(), me, target, 'write', { createDirs: true, mustExist: tool === 'edit' }) } catch { return null }
     const root = skillRootOf(r.rel)
@@ -6073,20 +6375,7 @@ export class TurnExec {
    * waiting, and says "Declined" for a no (QA of #594: "파일 수정 ✓" while the card was still open). The newest waiting
    * step of the tool in that message; nothing when it is gone. */
   private settleWaitingStep(messageId: string | undefined, tool: string, declinedIt: boolean) {
-    if (!messageId) return
-    try {
-      const row = this.rt.db.query('SELECT chat_id, steps FROM messages WHERE id = ?').get(messageId) as { chat_id: string; steps: string | null } | null
-      if (!row?.steps) return
-      const steps = JSON.parse(row.steps) as StoredStep[]
-      const st = [...steps].reverse().find((x) => x.tool === tool && x.waiting)
-      if (!st) return
-      delete st.waiting
-      delete st.detail
-      if (declinedIt) st.outcome = { ...(st.outcome ?? {}), end: 'declined' }
-      this.rt.db.query('UPDATE messages SET steps = ? WHERE id = ?').run(JSON.stringify(steps), messageId)
-      const step: Step = st.sv ? { ...publicStep(st), label: st.sv.label } : { ...st }
-      this.rt.hub.publish(this.spec.userId, { type: 'message.step', data: { chatId: row.chat_id, messageId, step } })
-    } catch (e) { this.rt.log.warn('settling a waiting step failed', { err: e, turn: this.id }) }
+    settleWaitingStep(this.rt, this.spec.userId, messageId, tool, declinedIt ? 'declined' : null)
   }
 
   /**

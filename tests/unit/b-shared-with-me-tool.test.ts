@@ -137,6 +137,24 @@ describe('the list', () => {
     expect(r.content).not.toContain('FINANCE-QUOTE')
   })
 
+  test('a sub-agent lists the same files as the person and reads one by its link (self-limit audit H); someone it was not shared with gets none of it', async () => {
+    await shareFile('alice', 'users/alice/quote.md', [user('bob')])
+    const id = await linkOf('alice', 'users/alice/quote.md')
+    const child = (who: string) => fake({ agents: [{ id: `toolu_SW${who}`, type: 'Explore', steps: [
+      { tool: 'shared_with_me', args: { query: 'quote' }, sayChildResult: true },
+      { tool: 'read', args: { file_path: `/f/${id}` }, sayChildResult: true },
+    ] }] }, { say: 'done' })
+    const r = await turn('bob', child('bob'))
+    expect(r.content).toContain(`- "quote.md" from "Alice Kim", shared with the user`)
+    expect(r.content).toContain('ALICE-QUOTE')
+    const ev = h.ctx.db.query("SELECT tool, summary, parent_tool_use_id p FROM tool_events WHERE turn_id = ? AND tool = 'shared_with_me'").all(r.turnId) as { summary: string; p: string | null }[]
+    expect(ev).toEqual([{ tool: 'shared_with_me', summary: 'shared_with_me -> 1 shown (query)', p: 'toolu_SWbob' } as never])
+    // erin: not shared with her, so neither her AI nor its sub-agent finds or opens it
+    const e = await turn('erin', child('erin'))
+    expect(e.content).not.toContain('ALICE-QUOTE')
+    expect(e.content).not.toContain('"quote.md" from')
+  })
+
   test('query: a part of the file name or of the sharer\'s name; nothing matching says so', async () => {
     const by = await turn('bob', LIST({ query: 'alice' }))
     expect(by.content.split('\n').filter((l) => l.startsWith('- ')).length).toBe(2)
@@ -208,8 +226,8 @@ describe('where it is offered', () => {
     expect(off({ spec: { ...base.spec, userId: 'gus' } })).toBe('a guest')
   })
 
-  test('never a sub-agent\'s or a guest\'s tool (a shared chat\'s behind the read card); after a room read it goes on without the room card', () => {
-    expect(PARENT_ONLY_TOOLS.has('shared_with_me')).toBe(true)
+  test('a sub-agent\'s tool when its turn has it, never a guest\'s (a shared chat\'s behind the read card); after a room read it goes on without the room card', () => {
+    expect(PARENT_ONLY_TOOLS.has('shared_with_me')).toBe(false)
     expect(SHARED_TOOLS.has('shared_with_me')).toBe(true)
     expect(GUEST_TURN_TOOLS.has('shared_with_me')).toBe(false)
     expect(ROOMS_SEEN_READ_ONLY_TOOLS.has('shared_with_me')).toBe(true)

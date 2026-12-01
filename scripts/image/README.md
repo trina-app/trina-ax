@@ -328,6 +328,78 @@ bun scripts/release/publish-qcow2.ts publish  --version <v> --manifest dist/imag
 
 Local test without AWS and R2: `bun test tests/unit/image-qcow2.test.ts`.
 
+### The Lightsail twin: an instance snapshot (paid team servers in Seoul, Singapore and Virginia)
+
+Lightsail cannot import an AMI. The job `lightsail` of the same workflow builds the image again on Lightsail, for the
+hostd `lightsail` driver (trina-cloud `docs/research/lightsail-paid-teams.md` §6–7):
+
+```sh
+scripts/image/build-lightsail.sh --account <id> --template-version <tv> --kit <kit.tar.gz> \
+  --enroll-bin native/bin/linux-amd64/mycel-enroll --link-bin native/bin/linux-amd64/mycel-link --out dist/image
+scripts/image/build-lightsail.sh --copy-to ap-southeast-1 --account <id> --template-version <tv> --sign-key <release-key.pem> --out dist/image
+scripts/image/build-lightsail.sh --copy-to us-east-1 --account <id> --template-version <tv> --sign-key <release-key.pem> --out dist/image
+bun scripts/image/lightsail-feed.ts publish --version <v> --manifest dist/image/teamax-<tv>.lightsail.json
+bun scripts/image/lightsail-feed.ts publish --version <v> --manifest dist/image/teamax-<tv>.ap-southeast-1.lightsail.json
+scripts/image/build-lightsail.sh --prune --account <id> --region <r> --protect-template <tv>   # once per region
+```
+
+- The stage is the AMI's (`build-ami.sh --stage-only`), and the template version is the AMI's (`team-image.json`).
+- Builder: `CreateInstances` of blueprint `debian_13` on bundle `medium_3_0` (the smallest paid bundle: a snapshot
+  launches only to the same or a larger bundle), tags `ax:managed=image-build`, `ax:template`. Its launch script is
+  POSIX `sh` (Lightsail puts its own `#!/bin/sh` part before it; no `#cloud-config`): it downloads the stage from R2
+  (`ci/lightsail-build/`, a presigned URL, not served by the feed), checks the sha256 pinned in the script, and starts
+  `lightsail-guest.sh` as a unit after `cloud-final.service`. That runs `customize.sh` on the live system, removes what
+  the builder's first boot made (cloud-init's `admin` user with the Lightsail key pair, the Lightsail SSH CA key, host
+  keys, host name), seals the image (cloud-init clean, machine-id, journal, random seed), runs the checks of
+  `ami-chroot.sh`, uploads a one-line result to a presigned R2 URL and powers off. No SSH: openssh is purged.
+- The job: no public ports and IMDSv2 on the builder once it runs; waits for `stopped` + an `ok` result (a stopped
+  builder without a result fails); `CreateInstanceSnapshot` `teamax-<tv>` (tags `ax:managed=image`, `ax:template`,
+  `ax:built-by=release-ci`, `ax:blueprint-version`); deletes the builder; writes
+  `teamax-<tv>.lightsail.json` = `{"v":1,"kind":"lightsail","templateVersion","region","snapshotName","fromBundleId","blueprintId","blueprintVersion","kitVersion","builtAt"}`
+  with `.sha256` and the `.sig` of "Signing and installTemplate", beside the AMI manifest. `team-image.json` is not
+  changed. hostd checks the signature, then the snapshot's state, tags, `fromBundleId` and attached disks.
+- Copies (`--copy-to <region>`, one call per region of `LIGHTSAIL_COPY_TO`: `ap-southeast-1 us-east-1`): after the
+  Seoul snapshot is `available`, `CopySnapshot` into the region with the same name `teamax-<tv>`, a wait for
+  `available`, then `TagResource` with the four tags of the Seoul snapshot (`ax:managed=image`, `ax:template`,
+  `ax:built-by=release-ci`, `ax:blueprint-version`). `CopySnapshot` takes no tags, so the tags come after. The script
+  checks the copy as hostd does (tags, no attached disks, `fromBundleId`, `fromBlueprintId`) and writes
+  `teamax-<tv>.<region>.lightsail.json`: the same fields, `region` = that region, with its own `.sha256` and `.sig`
+  (each file is signed on its own sha256). The Seoul file keeps the name `teamax-<tv>.lightsail.json`.
+  `lightsail-feed.ts` refuses a file whose name and `region` do not agree: the control plane reads the region from the
+  name. A re-run reuses an `available` copy with the right tags, waits for a `pending` one, and tags an `available` copy
+  without an `ax:managed` tag (a run that stopped between the copy and the tag). A copy in `error` or with other tags
+  stops the run: delete or check it by hand. A failed region does not stop the other regions or the Seoul publish; the
+  job fails at the end.
+- The job ends only when all region manifests are on the feed. With the Seoul manifest there (a new dispatch of an
+  older release), it skips the Seoul build (a new `builtAt` would make other bytes, and the feed never replaces a file)
+  and makes only the missing copies. The copies get a new AWS session (the build can use most of the first 4 hours).
+  When the time-out stops the job, dispatch the tag again. A dispatch runs the workflow and the scripts of that tag
+  (the AWS role trusts only `team-image.yml@refs/tags/v*`). So the first stable tag that contains `--copy-to` is the
+  first release that CI copies. For an older release, the owner runs the copy commands above (with `--sign-key`:
+  `publish` refuses a manifest without a `.sig`) and `lightsail-feed.ts publish` for each region file.
+- A re-run reuses an `available` snapshot with the right tags. A failure deletes only the builder of its state file
+  (`lightsail-build-<tv>.state`), and only when it carries `ax:managed=image-build`.
+- Prune: the rules of `ami-prune.sh` (`ami-prune-select.ts`), for snapshots with `ax:managed=image` and
+  `ax:built-by=release-ci` only, in each region (Seoul and the copies); a template that any instance of that region
+  carries in `ax:template` stays (hostd's replace path).
+- IAM: the managed policy `docs/runbooks/team-image-lightsail-iam-policy.json` on the CI role (its own policy: the
+  role's inline policy is near the 10,240-character limit for all inline policies). Lightsail only in ap-northeast-2,
+  ap-southeast-1 and us-east-1; builders and `CreateInstanceSnapshot` only in ap-northeast-2; `CopySnapshot` only into
+  ap-southeast-1 and us-east-1; `TagResource` on snapshots of the three regions only with the four CI keys and
+  `ax:managed=image` + `ax:built-by=release-ci`. It never acts on an instance with `ax:tenant` or the listed test boxes,
+  and never retags a resource with another `ax:managed`. These Deny statements have no region, so they apply in all
+  three regions. `CopySnapshot` has no resource type and no tag condition keys in IAM: the target region is its only
+  scope, so the CI can copy any snapshot of the account into the two regions (it cannot launch, export or tag a copy
+  as another `ax:managed`). The owner applies the policy to the live role before a release needs the copies; without
+  it, the copies stop with `AccessDenied` and the job fails (the Seoul image is still published).
+- The image also has `99-axdata-mount.rules`: a filesystem labelled `axdata` that appears at any time (the data disk
+  that hostd attaches after the instance runs) pulls in `var-lib-mycel.mount` (§6.3, phase 0 P4).
+
+Local check: `scripts/image/build-lightsail.sh --dry-run --allow-missing-kit --template-version 0.0.0-kitless-d13-<date>`
+(prints every AWS call, writes the launch script and the manifest with `.dry-run`),
+`scripts/image/build-lightsail.sh --dry-run --copy-to ap-southeast-1 --template-version <tv>` (the copy calls and the
+region manifest), `bun test tests/unit/image-lightsail.test.ts`.
+
 ### Several regions: the v2 manifest
 
 `build-ami.sh` builds the AMI in one region and writes a v1 manifest (one `region`, one `imageId`). An ax-hostd that

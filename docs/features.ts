@@ -70,6 +70,7 @@ export const FEATURES: Feature[] = [
   { id: 'chat.promo-video', name: 'Promo videos (MP4)', area: 'AI chat', endpoints: ['*PromoVideo'] },
   { id: 'chat.voice', name: 'Voice input and recordings to text', area: 'AI chat', endpoints: ['transcribe', 'transcribePiece', 'getJob', 'cancelJob'] },
   { id: 'chat.browser', name: 'The AI uses the browser (desktop app)', area: 'AI chat', endpoints: ['pollCalls', 'postResult', 'browserUpload'], screens: ['/settings/browser'] },
+  { id: 'chat.chrome-browser', name: 'The AI uses the person\'s own browser profiles (Chrome, Edge, Brave extension)', area: 'AI chat', endpoints: ['chromeLinks', 'chromeSetAllProfiles', 'chromeUnlink', 'chromeUpdateLink', 'chromePair', 'chromeRedeem', 'chromeUpload', 'chromePanelSession', 'browserAsk', 'browserAskDecide'], screens: ['/connect-chrome', '/connect-chrome/done', '/browser-ask/:id'] },
   { id: 'chat.web-access', name: 'Allow all websites for the AI', area: 'AI chat', endpoints: ['setMyWebAccess'] },
   { id: 'chat.memory', name: 'What the AI remembers about me', area: 'AI chat', endpoints: ['*Memor*'], screens: ['/settings/memory'] },
   { id: 'chat.allowances', name: 'What I allowed the AI in advance', area: 'AI chat', endpoints: ['*AiAllowance*', 'getAutoMode', 'setAutoMode'], screens: ['/settings/allowances'] },
@@ -122,6 +123,7 @@ export const FEATURES: Feature[] = [
   { id: 'skills.list', name: 'Skills page: my, group and team skills', area: 'Skills', endpoints: ['listSkills', 'listSkillIssues', 'skillsOverview'], screens: ['/skills'] },
   { id: 'skills.move', name: 'Move a skill to another level', area: 'Skills', endpoints: ['skillMoveOptions', 'moveSkill'] },
   { id: 'skills.suggestions', name: 'Suggest a skill; managers approve or reject', area: 'Skills', endpoints: ['*SkillSuggestion*', 'contributeSkills'] },
+  { id: 'skills.edits-versions', name: 'Suggest an edit to a team skill; skill versions with a what-changed line and restore', area: 'Skills', endpoints: ['suggestionAsEdit', 'skillVersions', 'skillVersionDiff', 'setSkillVersionNote', 'restoreSkillVersion', 'skillEditDraft', 'saveSkillEdit', 'suggestSkillEdit'] },
   { id: 'skills.managers', name: 'Skill managers and skill change log', area: 'Skills', endpoints: ['listSkillChanges', 'listSkillManagers', 'setSkillManager'] },
   { id: 'skills.share', name: 'Bring my own skills to the team', area: 'Skills', endpoints: ['*SkillShare*', 'startSkillMerge'], screens: ['/skills/share/:id'] },
   { id: 'skills.packs', name: 'Ready-made skills catalog', area: 'Skills', endpoints: ['listSkillPacks', 'installSkillPack'] },
@@ -134,7 +136,7 @@ export const FEATURES: Feature[] = [
   { id: 'schedules.review', name: 'Review a paused scheduled task', area: 'Scheduled tasks', endpoints: ['getScheduleReview', 'confirmScheduleReview', 'listSchedulesAwaitingReview'] },
 
   // ---------------- Connections ----------------
-  { id: 'connectors.mine', name: 'My connectors (MCP services)', area: 'Connections', endpoints: ['listIntegrations', 'createIntegration', 'updateIntegration', 'deleteIntegration', 'refreshIntegration', 'authorizeIntegration', 'integrationFlow', 'cancelIntegrationFlow', 'setIntegrationTool', 'stopAlwaysAllow', 'createLocalIntegration', 'updateLocalIntegration', 'pollLocalCalls', 'postLocalResult'], screens: ['/settings/connectors', '/settings/connectors/:id', '/settings/connectors/mcp/:integrationId'] },
+  { id: 'connectors.mine', name: 'My connectors (MCP services)', area: 'Connections', endpoints: ['listIntegrations', 'createIntegration', 'updateIntegration', 'deleteIntegration', 'refreshIntegration', 'authorizeIntegration', 'integrationFlow', 'cancelIntegrationFlow', 'setIntegrationTool', 'integrationIcon', 'putIntegrationIcon', 'deleteIntegrationIcon', 'stopAlwaysAllow', 'createLocalIntegration', 'updateLocalIntegration', 'pollLocalCalls', 'postLocalResult'], screens: ['/settings/connectors', '/settings/connectors/:id', '/settings/connectors/mcp/:integrationId'] },
   { id: 'connectors.team', name: 'Team connectors (Admin › Connected apps)', area: 'Connections', endpoints: ['listTeamIntegrations', 'createTeamIntegration'], screens: ['/admin/connectors', '/admin/connectors/:id', '/admin/connectors/mcp/:id'] },
   { id: 'connectors.requests', name: 'Admin asks a member to connect a service', area: 'Connections', endpoints: ['*IntegrationRequest*'] },
   { id: 'connectors.templates', name: 'Shared connector templates', area: 'Connections', endpoints: ['*IntegrationTemplate*'] },

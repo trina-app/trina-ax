@@ -1,0 +1,6 @@
+{
+ "page": "github-fine-grained-pat",
+ "outline": "about:blank\n- generic [ref_1]\n  - main [ref_2]\n    - heading \"Fine-grained personal access tokens\" [ref_3] level=1\n    - paragraph \"Make sure to copy your personal access token now as you will not be able to see this again.\" [ref_4]\n    - label \"trina-sync\" [ref_5]\n    - textbox [ref_6] type=text value=\"{{GITHUB_FINE:60}}…\"\n    - button \"Copy\" [ref_7]\n    - table [ref_8]\n      - row [ref_9]\n        - columnheader \"Token\" [ref_10]\n        - columnheader \"Expires\" [ref_11]\n      - row [ref_12]\n        - cell \"trina-sync\" [ref_13]\n          - link \"trina-sync\" [ref_14] href=\"/settings/personal-access-tokens/1234\"\n        - cell \"Dec 29 2026\" [ref_15]",
+ "text": "Fine-grained personal access tokens\n\nMake sure to copy your personal access token now as you will not be able to see this again.\n\ntrina-syncCopy\nToken\tExpires\ntrina-sync\tDec 29 2026",
+ "interactive": "- textbox [ref_6] type=text value=\"{{GITHUB_FINE:60}}…\"\n- button \"Copy\" [ref_7]\n- link \"trina-sync\" [ref_14] href=\"/settings/personal-access-tokens/1234\""
+}

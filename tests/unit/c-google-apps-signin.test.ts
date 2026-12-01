@@ -300,7 +300,10 @@ test('hosted: signs in through the hosting service with the app; an older one th
   }
   const drive = googleDriveOf(A.ctx, { config: null, fetch: fetcher, broker: broker.options() })
   apps = googleAppsOf(A.ctx, { fetch: fetcher })
-  expect((await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps[0]).toMatchObject({ configured: false, source: 'none', blocked: 'hosted', redirectUri: null })
+  // nothing before the hosting service answered; the admin page's read asks it first (oauth.ts brokerFresh), so the
+  // list and a card's page say the same (WSL QA 2026-11-28)
+  expect(apps.adminStatus('gmail')).toMatchObject({ configured: false, source: 'none', blocked: 'hosted', redirectUri: null })
+  expect((await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps[0]).toMatchObject({ configured: true, source: 'service', blocked: 'hosted', redirectUri: null })
   expect(await drive.checkBroker()).toBe(true)
   expect((await A.json('/api/admin/google-apps', { as: 'carol' })).body.apps[0]).toMatchObject({ configured: true, source: 'service', canSetUp: false })
   expect((await put('carol', '/api/admin/google-apps/gmail/client', { clientId: 'x', clientSecret: 'y' })).body.error.params.reason).toBe('setup_hosted')
@@ -329,9 +332,10 @@ test('hosted: signs in through the hosting service with the app; an older one th
   const r = await integrationsOf(A.ctx).callTool(row, 'search_gmail_messages', { query: 'lunch' })
   expect(JSON.stringify(r)).toContain('Lunch on Friday')
   expect(broker.refreshApps).toEqual(['gmail'])
-  // disconnecting the last sign-in revokes through the hosting service
-  expect((await apps.disconnect('alice', 'gmail')).revocation).toBe('revoked')
-  expect(broker.revoked).toHaveLength(1)
+  // disconnecting the last sign-in forgets it here and keeps the grant at Google: the hosting service's one app also
+  // serves the person's other Trina servers (docs/decisions/20261128-google-broker-grant-kept.md)
+  expect((await apps.disconnect('alice', 'gmail')).revocation).toBe('kept')
+  expect(broker.revoked).toHaveLength(1) // forgotten at the hosting service (no Google revoke there)
   // an older control plane refuses the app field: the card says it is not available yet
   broker.appsSupported = false
   await expect(apps.authorize('bob', 'bob-session', 'calendar')).rejects.toMatchObject({ reason: 'service_limited' })

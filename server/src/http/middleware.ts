@@ -1,13 +1,15 @@
 // App-wide middleware, in order: request context -> security headers -> session -> CSRF -> (routes) -> access log.
 import type { Context, MiddlewareHandler } from 'hono'
 import { APP_RETURN_HEADER, APP_RETURN_KEY_HEADER, isInAppBrowserUserAgent } from '@mycel/shared'
-import { CSRF_HEADER, DEFAULT_LOCALE, LOCALE_HEADER, asLocale, uuidv7, type Locale } from '@mycel/shared/api'
+import { API, CSRF_HEADER, DEFAULT_LOCALE, LOCALE_HEADER, WINDOW_HEADER, asLocale, uuidv7, type Locale } from '@mycel/shared/api'
+import { chromeExtensionIds } from '@mycel/shared/chrome-native'
 import { teamDefaultLocale } from '../admin/settings'
 import type { AppEnv } from './env'
 import { fail } from './errors'
 import type { AppContext } from '../context'
 import { touchActivity } from '../system/activity'
 import { noteAppReturn } from '../integrations/google-drive/app-return'
+import { panelMayRequest } from '../auth/panel-endpoints'
 
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
 
@@ -18,12 +20,13 @@ function hasRoomApps(ctx: AppContext): boolean {
 
 /** Request path for logs: secrets in the path (invite and password reset links: the API and the web pages
  * /invite/<token>, /reset-password/<token> that the links open; an app's room address /in/<token>; a file_upload ticket
- * /api/browser/uploads/<ticket>) are replaced by
+ * /api/browser/uploads/<ticket> and /api/chrome/uploads/<ticket>; an app's team file link /team-file-links/<token>) are
+ * replaced by
  * "***". */
 export function loggablePath(p: string): string {
   // an app's address may carry a token in its query too (a service that adds ?token=…): /in/ never logs a query
   if (/^\/in(\/|\?|$)/.test(p)) p = p.replace(/\?.*$/s, '')
-  return p.replace(/^(\/(?:api\/(?:invites|password-resets)|invite|reset-password|api\/connectors\/remote\/requests|api\/browser\/uploads|connector-uploads|connector-downloads|in)\/)[^/]+/, '$1***')
+  return p.replace(/^(\/(?:api\/(?:invites|password-resets)|invite|reset-password|api\/connectors\/remote\/requests|api\/browser\/uploads|api\/chrome\/uploads|connector-uploads|connector-downloads|team-file-links|in)\/)[^/]+/, '$1***')
 }
 
 /** An app's room address (rooms/apps/inbound.ts): POST /in/<a well-formed token>. */
@@ -244,7 +247,9 @@ export function session(ctx: AppContext): MiddlewareHandler<AppEnv> {
     if (isInAppBrowserUserAgent(c.req.header('user-agent'))) fail('unauthorized')
     if (c.req.path.startsWith('/api/')) {
       try {
-        const auth = await ctx.services.sessions.resolve(c.req.raw, c.get('info'))
+        // a browser profile's side panel (chrome/panel.ts) is signed in only on its own endpoints (auth/panel-endpoints.ts;
+        // enforceAuth checks the endpoint itself again): anywhere else it is as if it were not signed in
+        const auth = await ctx.services.sessions.resolve(c.req.raw, c.get('info'), { panel: panelMayRequest(c.req.method, c.req.path) })
         c.set('auth', auth)
         // the desktop app's computer report (every 30 s while it is open) is not use of the team (system/activity.ts: an
         // app left open is not), so it never keeps a trial team's server awake
@@ -275,9 +280,14 @@ export function originAllowed(origin: string, requestUrl: string, allowed: strin
  * invite / setup forms): the custom header must be present, Sec-Fetch-Site must not say cross-site, and an Origin,
  * when sent, must be this server or a configured public origin.
  */
+const CHROME_REDEEM_PATH = API.chromeRedeem.path
+
 export function csrf(ctx: AppContext): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    if (!SAFE.has(c.req.method) && c.req.path.startsWith('/api/') && c.get('auth')?.via !== 'bearer') {
+    // the linked Chrome's redeem (chrome/store.ts) comes from the extension's own origin and carries its own proof (a
+    // one-time code and the secret only that extension holds): no cookie is read there, so there is nothing to forge.
+    // The same for the side panel's sign-in (chrome/panel.ts): its proof is the link token, never a cookie
+    if (!SAFE.has(c.req.method) && c.req.path.startsWith('/api/') && c.get('auth')?.via !== 'bearer' && c.req.path !== CHROME_REDEEM_PATH && c.req.path !== API.chromePanelSession.path) {
       if (!c.req.header(CSRF_HEADER)) fail('csrf')
       if (c.req.header('sec-fetch-site') === 'cross-site') fail('csrf')
       const origin = c.req.header('origin')
@@ -285,5 +295,42 @@ export function csrf(ctx: AppContext): MiddlewareHandler<AppEnv> {
       if (origin === 'null') fail('csrf')
     }
     await next()
+  }
+}
+
+/**
+ * The browser extension's redeem without host access (docs/decisions/20261128-chrome-app-led-linking.md): a profile
+ * linked through the desktop app has no permission for the team's address, so its fetch of POST /api/chrome/redeem is
+ * a cross-origin request. Only that path, only an extension origin, never with cookies (no Allow-Credentials): the
+ * request carries its own proof (a one-time code and the secret only that extension holds), so answering it to any
+ * extension adds nothing a script could not already do with curl.
+ */
+const EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/
+/** the extension's own ids (the store's, Edge's, the unpacked build's fixed dev id) */
+const PANEL_ORIGINS = new Set(chromeExtensionIds(true).map((id) => `chrome-extension://${id}`))
+/**
+ * And the side panel of a linked profile (docs/decisions/20261129-chrome-side-panel.md): its panel-session request and
+ * the panel's endpoints (auth/panel-endpoints.ts), from the extension's own origin only, with a bearer token only, never
+ * with cookies. The bearer token is the boundary (the dev id's key is public); this only lets the page read the answer.
+ */
+const PANEL_SESSION_PATH = API.chromePanelSession.path
+export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const origin = c.req.header('origin') ?? ''
+    if (!EXTENSION_ORIGIN.test(origin)) return next()
+    const preflight = c.req.method === 'OPTIONS'
+    const redeem = c.req.path === CHROME_REDEEM_PATH
+    const panel = !redeem && PANEL_ORIGINS.has(origin) && (c.req.path === PANEL_SESSION_PATH
+      || panelMayRequest(preflight ? (c.req.header('access-control-request-method') ?? '') : c.req.method, c.req.path))
+      && (preflight ? /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '') : /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
+    if (!redeem && !panel) return next()
+    if (preflight) {
+      return new Response(null, { status: 204, headers: redeem
+        ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600', Vary: 'Origin' }
+        : { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Allow-Headers': `authorization, content-type, ${WINDOW_HEADER.toLowerCase()}, ${LOCALE_HEADER.toLowerCase()}`, 'Access-Control-Max-Age': '600', Vary: 'Origin' } })
+    }
+    await next()
+    c.res.headers.set('Access-Control-Allow-Origin', origin)
+    c.res.headers.append('Vary', 'Origin')
   }
 }

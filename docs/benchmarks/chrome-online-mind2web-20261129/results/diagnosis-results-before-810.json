@@ -1,0 +1,1237 @@
+{
+ "common_solved": [
+  1,
+  3,
+  4,
+  5,
+  7,
+  8,
+  9,
+  12,
+  14,
+  17,
+  20,
+  21,
+  25,
+  27,
+  28,
+  29,
+  31,
+  33,
+  34,
+  36,
+  37
+ ],
+ "trina": {
+  "n": 40,
+  "success_both": 27,
+  "success_opus": 27,
+  "success_sonnet": 28,
+  "agree": 39,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "8/11",
+   "medium": "13/18",
+   "hard": "6/11"
+  },
+  "median_s": 67.3,
+  "median_s_solved": 61.4,
+  "median_s_common": 61.4,
+  "median_steps": 10.5,
+  "tool_errors": 16,
+  "timeouts": 0,
+  "blocked": 5,
+  "cost": 7.5,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 41.7,
+    "why": "The agent went from ticketmaster.com to the Help Center, through Buy Tickets > Presale, and opened the article \"How do presales work?\". It read the article's content and summarized it accurately in th"
+   },
+   "2": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 44.2,
+    "why": "The agent went from umich.edu through Giving to the Make a Gift page on giving.umich.edu and applied the UM-Dearborn filter. The filtered page shows UM-Dearborn funds, including the general Fund for U"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 34.6,
+    "why": "The agent navigated to mta.info's Neighborhood maps page, clicked the Brooklyn link, and reached https://www.mta.info/maps/neighborhood-maps/brooklyn, which displays the list of Brooklyn neighborhood "
+   },
+   "4": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 43.3,
+    "why": "The agent reached Wanderlog's 'Yellowstone National Park to Las Vegas drive' page and scrolled to the 'Best stops along' section. From the screenshots it reported Grizzly & Wolf Discovery Center as th"
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 27.0,
+    "why": "The agent reached the official Qatar Airways baggage allowance page, opened the checked baggage section and scrolled to the Economy allowance table. It reported the Economy weights by fare type and ro"
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 102.7,
+    "why": "The site never loaded because of a DNS resolution error (net::ERR_NAME_NOT_RESOLVED). The agent never reached any page, so no Richmond DMV center was found. This was a network failure, not a captcha o"
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.2,
+    "why": "The agent navigated from the DOJ homepage to the Civil Division page and clicked 'Public Documents' to reach https://www.justice.gov/civil/documents-and-forms-0, the Civil Division 'Documents and Form"
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 71.7,
+    "why": "The agent went to Top, then selected the 'Last Year' tab (URL https://9gag.com/top/last-year, titled 'Best Memes of the Last Year'). It then reported the top posts taken from that page, and the titles"
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 113.9,
+    "why": "The agent opened the DOJ Press Releases Archive and applied both the 2022 year facet and the Antitrust Division component facet. The page showed 62 matching results, with release dates from December 2"
+   },
+   "10": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 57.6,
+    "why": "The site never loaded (net::ERR_NAME_NOT_RESOLVED on all three attempts), so the agent did not reach or show any Teen Driver Safety information. This was a DNS/network failure, not a captcha or access"
+   },
+   "11": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 82.5,
+    "why": "The agent never loaded the DMV site: every attempt returned net::ERR_NAME_NOT_RESOLVED, and the alternate domain gave a certificate error. No renewal form was reached and neither the title number nor "
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 145.4,
+    "why": "The agent filtered TourRadar to Thailand, December 2026 departures and 11+ days, sorted by lowest price, and confirmed with a US$0\u2013800 price filter that only two results remained. The cheapest was a 1"
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 405.2,
+    "why": "The agent opened Eventbrite's New York School Activities results filtered to November 1\u201330, 2026, which is this month. It then gave a list of events from those results and checked dates on several eve"
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 26.4,
+    "why": "The agent opened the Prometheus (2012) title page and then reached its Crazy Credits page (https://www.imdb.com/title/tt1446714/crazycredits/), which was confirmed by the page text. Its final answer l"
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 42.8,
+    "why": "The agent reached the filtered results page for Computer Sciences & Technology, Tenured/Tenured Track, California (https://jobs.chronicle.com/jobs/computer-sciences-and-technology/tenured-tenured-trac"
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 32.3,
+    "why": "The agent opened the Bus tab under Service Status on mta.info, searched for S92, and the page showed 'No Active Alerts' plus no scheduled service in either direction. The agent reported this accuratel"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 58.0,
+    "why": "The agent opened the US Top 50 Rock chart playlist and identified 'The Lady In Red' by 2hollis as the top track. It then went to that track's reposts page and opened a reposter's profile (soundcloud.c"
+   },
+   "18": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 73.5,
+    "why": "The agent applied the No Foreign Transaction Fee filter on personal cards and correctly identified Platinum and Gold as the first two. However, it never opened the side-by-side comparison: only Platin"
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 256.2,
+    "why": "The agent opened Imgur's meme generator and loaded a frog photo from Imgur via the upload-from-link option as the background. It deleted the placeholder text layer and set the only remaining caption t"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 37.1,
+    "why": "The agent went from the I-140 page's Filing Fee section to the G-1055 Fee Schedule and selected I-140 (topic_id=97275), which displays the I-140 fee table including self-petitioner fees. The final pag"
+   },
+   "21": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 37.8,
+    "why": "The agent used WebMD's Pill Identifier with imprint 150, color Pink, and shape Round, which the results URL (imprint1=150&color=19&shape=3) and the '2 results for 150, Pink, Round' page text confirm. "
+   },
+   "22": {
+    "ok": false,
+    "o": false,
+    "s_": true,
+    "s": 63.6,
+    "why": "The agent found the Press Releases archive and filtered it to 2020, but it only opened page=1 and never checked for later pages, even though that page stopped at March 5, 2020 and January\u2013February 202"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 13.8,
+    "why": "Compass.com blocked access at the home page with 'Access to this resource is blocked from your region,' so the agent never searched 85747 or applied the pool and private outdoor space filters. No list"
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 160.7,
+    "why": "The agent never applied the industry, region, or digital-trends filters on Statista's report listing and did not find a report labelled digital trends. By its own admission, its answer ('Fintech in Ch"
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 63.8,
+    "why": "The results page confirms every filter was applied: Legal Occupations, San Diego County, Fulltime and Min. Salary $4,000+ Month, and the URL parameters match (socmajorcode=23-0000, locid=481, timid=1,"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 16.2,
+    "why": "michaels.com returned 'Access Denied' on both navigation attempts, so the agent never reached the order tracking page or filled in any of the order details. The agent was blocked by the site and could"
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 198.2,
+    "why": "The agent reached weather.com's Champaign Cold & Flu Forecast page and reported what it showed: Illinois CDC flu activity Low and the nationwide strain split of 98% A and 2% B. It noted that the local"
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 100.6,
+    "why": "The agent passed the initial client challenge and reached /discover/classical/vinyl?loc=5128581 (Classical, Vinyl, New York City) with best-selling sort, which is Bandcamp's default. It then opened th"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 61.4,
+    "why": "The agent went from justice.gov to oig.justice.gov and opened the Office Directory. The headquarters address (950 Pennsylvania Avenue NW, Washington, D.C. 20530) and phone ((202) 514-3435) in its answ"
+   },
+   "30": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 144.6,
+    "why": "Target served a 'page unavailable' error and a human-verification (press & hold) challenge, so no results loaded; the agent found no pizza and applied no price filter."
+   },
+   "31": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 169.1,
+    "why": "The agent searched Miami experiences for Nov 30\u2013Dec 4, 2026 with 2 adults (confirmed in the URL) and opened the 'Sunset Boat Tour'. The listing page shows a 4.85 rating, a 2-hour duration, $49\u2013$53 per"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 206.4,
+    "why": "The agent applied Agentic AI, Mac and Linux filters but was stopped by Cloudflare's 'Just a moment...' bot check when applying the license and Production/Stable filters, so MIT, Production/Stable and "
+   },
+   "33": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 73.0,
+    "why": "The agent opened Ahri's official champion page and found the Available Skins carousel. The page text and element positions show K/DA Firestarter Ahri as the last skin (x\u22485080, the furthest right), and"
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 89.9,
+    "why": "The agent applied the Audiologist specialty, New York, NY location, a 50-mile radius (d=80, apparently km, consistent with the 40=25-mile default; the 41.42-mile result fits), and minrating=4, then so"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 20.8,
+    "why": "Compass returned 'Access to this resource is blocked from your region,' so the agent could not apply any filters or view any listings. It reported the block honestly but did not complete the task."
+   },
+   "36": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 205.5,
+    "why": "The agent opened the Multiplication quiz, set it to 11-12 with 10 questions and unlimited time, and answered 10 questions. Every answer (96, 72, 88, 36, 121, 24, 33, 99, 84, 110) is a valid 11 or 12 m"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 48.6,
+    "why": "The agent searched WebMD, opened the Ovulation Calculator, and entered March 1 (2027, since the calendar didn't allow March 2026); the page confirmed 'Your Last period: 03/01/2027'. It ran the calcula"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 148.2,
+    "why": "The agent set Texas, passed the age gate, and filtered for red, dry, US and 2020 wines, but found no match priced $15\u201320 and added nothing to the cart. The task's core requirement, adding 5 matching b"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 110.4,
+    "why": "The agent reached the Top 250 list but never found a movie available on AMC+. It checked only a few titles, which showed Netflix or Prime Video, and its final answer says it could not confirm any AMC+"
+   },
+   "40": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 70.8,
+    "why": "The agent reached Target's official careers site and searched with query 'Human Resources' and location 'Miami, FL' (within 25 miles), as confirmed by the URL and the active filters. It also opened a "
+   }
+  }
+ },
+ "aside": {
+  "n": 40,
+  "success_both": 30,
+  "success_opus": 30,
+  "success_sonnet": 30,
+  "agree": 40,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "8/11",
+   "medium": "15/18",
+   "hard": "7/11"
+  },
+  "median_s": 75.4,
+  "median_s_solved": 72.4,
+  "median_s_common": 60.5,
+  "median_steps": 9.0,
+  "tool_errors": 21,
+  "timeouts": 1,
+  "blocked": 6,
+  "cost": 8.52,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 43.1,
+    "why": "The agent navigated from the Ticketmaster homepage to the Help Center, then Buy Tickets > Presale, and opened the article \"How do presales work?\" (help.ticketmaster.com/hc/en-us/articles/9702132309905"
+   },
+   "2": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 71.2,
+    "why": "The agent got from umich.edu to umdearborn.edu, passed a Cloudflare check that cleared on its own, then clicked Giving and Give Now. This opened the Michigan Giving 'Make a Gift' page filtered to UM-D"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 40.9,
+    "why": "The agent went from Maps to Neighborhood maps and reached https://www.mta.info/maps/neighborhood-maps/brooklyn, titled 'Brooklyn neighborhood maps'. It then reported the station-area map list read fro"
+   },
+   "4": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 37.7,
+    "why": "The agent reached the actual Wanderlog page '40 Best Stops Between Yellowstone National Park and Las Vegas' and read the 'Best stops along the drive' section, giving its second entry (Grizzly & Wolf D"
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 39.6,
+    "why": "The agent reached the official Qatar Airways baggage allowance page and pulled the Economy fare table from it: 20/25/30/35 kg checked baggage for Lite, Classic, Convenience and Comfort, 23 kg per piec"
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 137.5,
+    "why": "The Virginia DMV site never loaded (ERR_NAME_NOT_RESOLVED), so no Richmond DMV location was found or displayed on the site. The agent's answer came from Google search snippets, not the target website,"
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 59.8,
+    "why": "The agent reached justice.gov/forms, applied the Agency filter for Civil Division (field_component_target_id=431), and showed the filtered list of Civil Division forms, which it reported in its final "
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 49.6,
+    "why": "The agent opened the Top section and applied the 'Last Year' filter, landing on https://9gag.com/top/last-year ('Best Memes of the Last Year - 9GAG'). It then listed the leading posts scraped from tha"
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 51.0,
+    "why": "The agent reached the DOJ Press Releases Archive and applied both the 2022 year facet and the Antitrust Division component facet (final URL facet_components:376 & facet_dates:2022). It showed 62 match"
+   },
+   "10": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 285.1,
+    "why": "The live DMV site never loaded because of DNS errors (ERR_NAME_NOT_RESOLVED), so the agent never reached the Teen Driver Safety page on the actual website. It instead showed an Internet Archive copy f"
+   },
+   "11": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 57.0,
+    "why": "The DMV site failed to load (ERR_NAME_NOT_RESOLVED) on every attempt, so the agent never reached the renewal form or entered the title number and VIN digits."
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 160.4,
+    "why": "The agent opened the December 2026 Thailand listing, applied the 11+ days filter, sorted by price, and checked all 156 results for the lowest price. It then opened the cheapest discounted tour (12 day"
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 142.7,
+    "why": "The agent reached Eventbrite's New York 'school activities' results with a date filter covering the rest of this month (Nov 29\u201330), the only upcoming dates in November. It then checked individual even"
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 40.1,
+    "why": "The agent searched IMDb, opened the Prometheus (2012) title page (tt1446714), and then reached its Crazy credits page, whose title reads \"Prometheus (2012) - Crazy credits - IMDb\". It also summarized "
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 32.8,
+    "why": "The agent applied the Computer Sciences & Technology category, the Tenured/Tenure Track filter and the California location filter. The final URL (/jobs/computer-sciences-and-technology/tenured-tenured"
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 49.2,
+    "why": "The agent used the Bus tab on the MTA homepage, picked route S92, and reached its status view, which showed 'No Active Alerts' (data updated 3:43 PM). Its final answer correctly reports that no disrup"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 60.5,
+    "why": "The agent opened the US Rock chart and identified the #1 track, 'The Lady In Red' by 2hollis. It then went to the track's reposts list and opened a reposter's profile (lksana, https://soundcloud.com/w"
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 77.2,
+    "why": "The agent navigated to personal credit cards, applied the No Foreign Transaction Fee filter, selected the first two listed cards (Platinum and Gold), and reached the Amex comparison page for them (com"
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 157.5,
+    "why": "The agent opened Imgur's meme generator and selected the Kermit the Frog template as the background. It deleted the top caption and replaced the bottom caption with \"Enjoy your life\", leaving that as "
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 34.0,
+    "why": "The agent went from the I-140 page to the USCIS Fee Schedule (G-1055) and selected I-140, ending at https://www.uscis.gov/g-1055?topic_id=97275. That page shows the I-140 filing fees ($715 paper / $66"
+   },
+   "21": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 67.3,
+    "why": "The agent entered imprint 150, selected Pink and Round in WebMD's Pill Identifier, and reached the results page (2 matches), reporting the identified pills from that page; the final URL confirms all f"
+   },
+   "22": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 73.6,
+    "why": "The agent reached the Press Releases page, filtered to 2020 (the oldest year in the dropdown), checked the last unfiltered page (page 17), and confirmed 2019 returned nothing. It then opened the oldes"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 51.0,
+    "why": "Compass returned 'Access to this resource is blocked from your region.' on first load and again after a reload. The agent never reached search or filters, so it applied none of the zip, pool, or outdo"
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 603.9,
+    "why": "The agent never applied any Finance & Insurance, China, or digital-trends filters on the site and never identified a specific report. The session ended with a connection error and no final answer was "
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 111.4,
+    "why": "The agent went from ca.gov to CalCareers Advanced Job Search and applied Legal Occupations, San Diego County, Fulltime, and $4,000 minimum salary. The results page confirmed all four filters and liste"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 26.4,
+    "why": "michaels.com returned an Akamai 'Access Denied' page on the first load and again after a reload. The agent never reached the order tracking page or entered any of the required details."
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 115.2,
+    "why": "The agent set the location to Champaign, Illinois and reached the weather.com Cold & Flu page (flu risk map, Illinois CDC chart showing Low) and the Air Quality page (AQI 68 Moderate, PM2.5 primary). "
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 427.2,
+    "why": "The agent reached bandcamp.com/discover/classical/vinyl?loc=5128581 (classical, vinyl, New York City) and confirmed the 'best-selling' sort was checked. It then opened the top result, 'A Very ARKAI Ho"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 36.4,
+    "why": "The agent went from justice.gov to the OIG site and opened the Office Directory. The directory showed the headquarters address (950 Pennsylvania Avenue NW, Washington, D.C. 20530) and phone ((202) 514"
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 148.3,
+    "why": "The agent searched for frozen vegetarian cheese pizza, applied Target's Vegetarian filter (URL facet ct6j, 'Filter (1) applied'), and opened the CPK Thin Crust Four Cheese Frozen Pizza page, whose bre"
+   },
+   "31": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 210.9,
+    "why": "The agent searched Miami Experiences for Nov 30\u2013Dec 4 with 2 adults, then opened the Sunset Boat Tour listing and checked it there: 2 hours, rated 4.85, with 2-adult slots Mon\u2013Thu at $49\u2013$53 per guest"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 179.0,
+    "why": "The agent applied Agentic AI, Mac, MIT, and Production/Stable, but never applied Linux in the same filter set. A Cloudflare security verification page then blocked it, so it never saw the filtered res"
+   },
+   "33": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 237.6,
+    "why": "The agent opened Ahri's champion page and advanced the Available Skins carousel until the next button was disabled at '23 of 23'. That showed the final skin, K/DA FIRESTARTER Ahri, on the page."
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 325.6,
+    "why": "The agent searched for Audiologist, changed the location from the default Bandung to New York, NY, and set the 50-mile distance (d=80) and 4-stars-and-up (minrating=4) filters, which returned 54 resul"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 44.7,
+    "why": "Compass returned 'Access to this resource is blocked from your region' on load and after a reload, so the agent never reached search or applied any filters. It honestly reported that no listing was fo"
+   },
+   "36": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 78.5,
+    "why": "The agent set the quiz to 11-12, 10 questions and unlimited time, then answered all 10 questions correctly. The results page shows 'Multiplication: 11-12, unlimited seconds ... 10 out of 10' with ever"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 154.0,
+    "why": "The agent searched WebMD, opened the ovulation calculator, and selected March 1. The task gave no year and the calendar would not go back before Sept 2026, so it used March 1, 2027. It then calculated"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 101.4,
+    "why": "The agent set Texas, confirmed age, and filtered red wines by 2020 vintage and United States. It never applied the Dry sweetness filter or a price filter, found only two $9.99 wines, and added nothing"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 231.8,
+    "why": "The agent reached the Top 250 chart but never found or named a movie available on AMC+. The site showed only Prime Video provider options for this region, and the agent stopped without an answer, so t"
+   },
+   "40": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 159.7,
+    "why": "The target.com homepage showed a queue page, so the agent went directly to Target's official careers site (corporate.target.com/careers), where target.com's careers link leads anyway. There it searche"
+   }
+  }
+ },
+ "ego": {
+  "n": 40,
+  "success_both": 22,
+  "success_opus": 22,
+  "success_sonnet": 22,
+  "agree": 40,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "7/11",
+   "medium": "10/18",
+   "hard": "5/11"
+  },
+  "median_s": 211.1,
+  "median_s_solved": 196.6,
+  "median_s_common": 176.8,
+  "median_steps": 11.0,
+  "tool_errors": 111,
+  "timeouts": 6,
+  "blocked": 5,
+  "cost": 5.57,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 344.3,
+    "why": "Normal page loads froze, so the agent turned off scripts, used the Ticketmaster help center search for \"presale\", and opened the article 'How do presales work? \u2013 Ticketmaster Help'. The page's URL and"
+   },
+   "2": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent got to the Make a Gift page, which has a UM-Dearborn filter, but its click to apply that filter crashed (exit 137). It never confirmed the filter was applied or showed Dearborn funds, and it"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 147.1,
+    "why": "The agent went from the homepage to Maps, then Neighborhood maps, and reached https://www.mta.info/maps/neighborhood-maps/brooklyn (title 'Brooklyn neighborhood maps'). It extracted the station-based "
+   },
+   "4": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 384.0,
+    "why": "The agent reached the actual Wanderlog 'Yellowstone National Park to Las Vegas drive' page and extracted the 'Best stops along' section, which lists Grand Prismatic Spring as #1. The extraction covere"
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 285.1,
+    "why": "The agent reached the official Qatar Airways baggage allowance page and pulled the Economy class weights from the page text: 20/25/30/35 kg by fare type, 23 kg pieces for Africa/Americas, and 7 kg car"
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 205.7,
+    "why": "The official DMV site never loaded (timeout, then ERR_NAME_NOT_RESOLVED), so the agent got the Richmond Central office from Bing and a third-party site (dmvdecoded.com) instead of reaching it on dmv.v"
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 72.7,
+    "why": "The agent navigated to https://www.justice.gov/civil/documents-and-forms-0, the Civil Division Documents and Forms page, and its final answer accurately lists the forms shown there. The initial homepa"
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 560.7,
+    "why": "The agent went to 9GAG's Top page and clicked the 'Last Year' tab, which loaded https://9gag.com/top/last-year. It then reported the top posts it actually scraped from that page, with points and dates"
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 44.7,
+    "why": "The agent opened the justice.gov press releases archive and applied both the Antitrust Division component facet and the 2022 year facet. The page showed 62 matching releases, and the agent reported re"
+   },
+   "10": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 96.3,
+    "why": "The DMV site never loaded (ERR_NAME_NOT_RESOLVED, a DNS/network failure rather than a captcha or access-denied block), so the agent never reached or showed the Teen Driver Safety program page. It corr"
+   },
+   "11": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 69.1,
+    "why": "The DMV site never loaded due to a DNS resolution error (ERR_NAME_NOT_RESOLVED), so the agent never reached the renewal form or entered the title number or VIN digits. This was a network failure, not "
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 428.7,
+    "why": "The agent filtered Thailand tours to December 2026 departures with an 11+ day length, sorted by price ascending, and checked all 158 results to find the cheapest: a 12-day tour discounted 15% to US$63"
+   },
+   "13": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.4,
+    "why": "The agent reached a New York 'school activities this month' URL, but its own check showed no event cards ('Nothing matched'). Later pages hung, the process was killed, and the agent never gave a final"
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 335.9,
+    "why": "The agent reached https://www.imdb.com/title/tt1446714/crazycredits/ (title 'Prometheus (2012) - Crazy credits - IMDb') and read the four crazy credits entries from the live page. It navigated by dire"
+   },
+   "15": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent reached the CS & Technology + California listing, but its final navigation to the tenured/tenure-track filtered page crashed (exit 137) and was never confirmed. It gave no final answer, so t"
+   },
+   "16": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 590.6,
+    "why": "The agent reached the Planned Service Changes page filtered to S92 and saw 'No planned service changes' for some time windows, but it never reached the live S92 status on the homepage's Bus tab, which"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 407.0,
+    "why": "After working around renderer hangs, the agent opened the Rock Top 50 chart and identified the #1 track, \"The Lady In Red\" by 2hollis. It then opened that track's reposts list and navigated to the pro"
+   },
+   "18": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent got the No Foreign Transaction Fee filter applied and added Platinum to compare, but it never added Gold and never reached the comparison view. The page renderer hung, the process was killed"
+   },
+   "19": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent reached the meme generator page, but the editor repeatedly hung and the process was eventually killed. It never chose a frog background or added the \"Enjoy your life\" text, and it gave no fi"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 79.1,
+    "why": "The agent went from the I-140 page's Filing Fee section to the USCIS Fee Schedule (G-1055), selected Form I-140 (URL g-1055?topic_id=97275), and left the I-140 fee table on screen. It then reported th"
+   },
+   "21": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 502.1,
+    "why": "The agent reached WebMD's Pill Identifier and searched with imprint 150, color pink and shape round. The results URL and the extracted page text show the two matches (Demeclocycline 150 mg and Ranitid"
+   },
+   "22": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 216.4,
+    "why": "The agent paged to the last page of the Press Releases list, confirmed with the year filter that 2020 is the earliest year, and found the oldest entry (March 5, 2020, 'Instructure Included on 2020 Sha"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 13.5,
+    "why": "Compass returned 'Access to this resource is blocked from your region' on the homepage, including after a reload, so the agent never searched 85747 or applied the pool and private outdoor space filter"
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.4,
+    "why": "The agent never applied the Finance & Insurance, China, and Digital & Trends filters together on Statista's report search. It scanned the recent reports list instead and crashed (exit code 137) withou"
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 97.4,
+    "why": "The agent went from ca.gov to CalCareers Advanced Job Search and set Legal Occupations, San Diego County, Fulltime and a $4,000 minimum salary. The results URL (locid=481&timid=1&minsal=4000&socmajorc"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 21.4,
+    "why": "michaels.com returned an Akamai 'Access Denied' page on the initial load and again after a reload, so the agent never reached the order tracking form or entered any of the required details."
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 515.1,
+    "why": "The agent reached weather.com's Champaign, Illinois air-quality page and reported today's AQI of 64 (Moderate, PM2.5 primary). It also reached the Champaign cold-flu page and reported the flu risk sho"
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 102.6,
+    "why": "The agent got past the initial browser check and reached the discover page for classical vinyl with the location set to New York City (loc=5128581). The page state confirmed the 'classical', 'best-sel"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 176.8,
+    "why": "The agent loaded justice.gov, then went to the OIG site and its Office Directory page. That page shows the headquarters address (950 Pennsylvania Avenue NW, Washington, D.C. 20530) and phone ((202) 51"
+   },
+   "30": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 192.1,
+    "why": "The agent never reached any search results or product page. A page hang and then a browser notification permission prompt stopped it. No vegetarian cheese pizza in the $5\u2013$10 range was identified. The"
+   },
+   "31": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 81.6,
+    "why": "The agent searched Miami experiences with 2 adults for Nov 30 \u2013 Dec 4, 2026, which is the correct 'next week' given today is Sunday Nov 29. It opened the Sunset Boat Tour page, whose title shows \u26054.85"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 124.2,
+    "why": "The agent applied the Linux, macOS and Agentic AI filters, but a Cloudflare 'Verify you are human' check blocked the page when it tried to add the MIT and Production/Stable filters. It never confirmed"
+   },
+   "33": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 106.7,
+    "why": "The agent reached Ahri's champion page and moved the skins carousel to the end. It selected slide 23 of 23 (K/DA Firestarter Ahri), which the DOM confirmed as active (data-slide-active='true'), so the"
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 404.9,
+    "why": "The agent searched Audiologists near New York, NY, and the site honored d=50 and minrating=4 (the page's own API call shows distance=50 and minrating=4, returning 44 results). It then used the UI to s"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 13.0,
+    "why": "Compass returned 'Access to this resource is blocked from your region' on both the homepage and the NY rentals page, so no filters were applied and no listing was found."
+   },
+   "36": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 146.2,
+    "why": "The agent set 11-12, 10 questions and Unlimited time, then answered all 10 questions correctly. The results page confirms 'Multiplication: 11-12, unlimited seconds' with a score of 10 out of 10."
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 140.6,
+    "why": "The agent searched WebMD for 'ovulation calculator', opened the tool, selected March 1 (2027, because the calendar would not go back to March 2026) and clicked Calculate, and the results page confirme"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 267.1,
+    "why": "The agent passed the age gate with Texas and correctly filtered for 2020 US dry reds. The only match was $9.99, outside the $15\u201320 range, so it added nothing to the cart and the required add-5-bottles"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 373.0,
+    "why": "The agent reached the Top 250 chart but never identified a movie available on AMC+. It checked only one title page and returned no movie, so the core requirement was not met. The site did not block it"
+   },
+   "40": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 49.9,
+    "why": "The agent never reached the careers search. The Target page hung, and then a browser notification prompt interrupted it, so no Miami or Human Resources filters were applied and no job listings were sh"
+   }
+  }
+ },
+ "playwright": {
+  "n": 40,
+  "success_both": 29,
+  "success_opus": 29,
+  "success_sonnet": 29,
+  "agree": 40,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "8/11",
+   "medium": "15/18",
+   "hard": "6/11"
+  },
+  "median_s": 55.0,
+  "median_s_solved": 54.0,
+  "median_s_common": 51.9,
+  "median_steps": 9.0,
+  "tool_errors": 26,
+  "timeouts": 0,
+  "blocked": 7,
+  "cost": 14.06,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 45.0,
+    "why": "The agent went from ticketmaster.com to the help center, through Buy Tickets > Presale, and opened the article 'How do presales work?' (help.ticketmaster.com/hc/en-us/articles/9702132309905-How-do-pre"
+   },
+   "2": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 40.6,
+    "why": "The agent went from umich.edu through Giving to Make a Gift, applied the UM-Dearborn campus filter, and reached the 'Fund for UM-Dearborn - 301955' page that has a Give Now option. It stopped before p"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 54.3,
+    "why": "The agent reached https://www.mta.info/maps/neighborhood-maps/brooklyn (page title 'Brooklyn neighborhood maps') and pulled the station map document links from the live page snapshot, which match the "
+   },
+   "4": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 40.4,
+    "why": "The agent reached the Wanderlog page '40 Best Stops Between Yellowstone National Park and Las Vegas' and read the 'Best stops along the drive' section. It reported Grizzly & Wolf Discovery Center as t"
+   },
+   "5": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 37.3,
+    "why": "The agent reached Qatar Airways' official baggage allowance page and reported Economy checked-baggage weights for each fare type (Lite 20 kg, Classic 25 kg, Convenience 30 kg, Comfort 35 kg, or 23 kg "
+   },
+   "6": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 161.8,
+    "why": "The site never loaded: every navigation failed with ERR_NAME_NOT_RESOLVED, and the alternate domain failed with a certificate error, so the agent found no Richmond DMV center. The agent reported this "
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 51.9,
+    "why": "The agent navigated to justice.gov/forms, applied the Agency filter for Civil Division (URL shows field_component_target_id=431), and the resulting list of 11 Civil Division forms was displayed and re"
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 62.9,
+    "why": "The agent went to 9GAG Top, clicked the 'Last Year' tab (URL changed to https://9gag.com/top/last-year), and reported the ranked posts it scraped from that page, with upvote counts."
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 41.7,
+    "why": "The agent opened the DOJ Press Releases Archive and applied both the Antitrust Division component filter and the 2022 year filter; the final URL (facet_components:376 & facet_dates:2022) confirms both"
+   },
+   "10": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 71.1,
+    "why": "The site never loaded: every navigation attempt failed with ERR_NAME_NOT_RESOLVED, a DNS/network error rather than a captcha or access-denied block. No Teen Driver Safety information was reached or sh"
+   },
+   "11": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 51.6,
+    "why": "The agent never loaded any Virginia DMV page because every navigation failed with ERR_NAME_NOT_RESOLVED or ERR_CERT_AUTHORITY_INVALID. It never reached the renewal form or entered the title number or "
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 146.9,
+    "why": "The agent filtered TourRadar's December 2026 Thailand tours to 11+ days and scanned all 156 results for the lowest price. It found a discounted 12-day tour (15% Black Friday deal) departing 6 Dec 2026"
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 95.7,
+    "why": "The agent reached Eventbrite's New York 'School activities' results and applied a Nov 29\u201330, 2026 date filter, which covers the rest of the current month after the 'this month' preset reportedly showe"
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 24.4,
+    "why": "The agent went straight to the title URL instead of searching, but it reached https://www.imdb.com/title/tt1446714/crazycredits/ with page title \"Prometheus (2012) - Crazy credits - IMDb\". It listed t"
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 46.4,
+    "why": "The agent reached the URL /jobs/computer-sciences-and-technology/tenured-tenured-track/california/, so all three filters (category, tenure-track, California) were applied on the site. It reported the "
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 33.6,
+    "why": "The agent opened the Bus tab in Service Status, selected S92, and the screenshot showed 'No Active Alerts' along with 'No scheduled service' for both directions. Its answer reports this live status ac"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 49.6,
+    "why": "The agent reached the Top 50 Rock chart (US), identified the #1 track 'The Lady In Red' by 2hollis, opened its reposts list, and navigated to the profile of reposter lksana, whose feed shows the repos"
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 79.4,
+    "why": "The 'No Foreign Transaction Fee' filter was applied (URL changed to the no-foreign-transaction-fee category page, showing 11 cards), and Platinum and Gold, the first listed cards, were added to compar"
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 130.3,
+    "why": "The agent opened Imgur's meme generator, picked a Kermit the Frog template as the background, deleted the extra caption layer, and replaced the remaining caption with \"Enjoy your life\" (the layers pan"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 35.8,
+    "why": "The agent navigated from the I-140 page to the G-1055 Fee Schedule and selected Form I-140, reaching a page that lists the fees, including the self-petitioner fees ($715 paper / $665 online plus the $"
+   },
+   "21": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 56.2,
+    "why": "The agent entered imprint 150 and selected Pink and Round in WebMD's Pill Identifier. It then opened the results page (URL confirms imprint1=150, color=19, shape=3) and reported the 2 matching pills t"
+   },
+   "22": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 54.0,
+    "why": "The agent reached the Press Releases page, filtered to 2020 (the oldest year offered), went to what it reported as the last page of results, and opened the March 5, 2020 release. The truncated trace d"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 17.2,
+    "why": "Compass returned HTTP 418 with 'Access to this resource is blocked from your region' on the homepage, so the agent never reached search or applied any filters. No listings were produced."
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 314.6,
+    "why": "The agent never applied the Digital & Trends report-type, Finance & Insurance industry, and China region filters, and it never sorted by newest. Its own answer says the 'Fintech in China' (2024) pick "
+   },
+   "25": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 50.3,
+    "why": "The agent applied all four filters (Legal Occupations, San Diego County, Fulltime, $4,000+ min salary) on CalCareers. The results page confirms these filters in the URL and in the 'currently searching"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 19.8,
+    "why": "The michaels.com home page returned 'Access Denied' (HTTP 403), so the agent never reached the order tracking page or filled in any order details. The site block stopped the task before any key point "
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 98.1,
+    "why": "The agent set the location to Champaign, Illinois and opened both the Champaign cold-flu page and the air-quality page. It reported the flu-risk level from the page's map, with a stated caveat that it"
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 65.5,
+    "why": "The agent got past the initial browser check and reached Bandcamp Discover at classical/vinyl?loc=5128581, with the 'best-selling' sort and 'artists from new york city' filters confirmed active. It re"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.1,
+    "why": "The agent followed the justice.gov footer link to oig.justice.gov and reported the address (950 Pennsylvania Avenue NW, Washington, DC 20530-0001) and phone ((202) 514-3435) from that page's footer; t"
+   },
+   "30": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 84.8,
+    "why": "Target returned a 429 'Sorry for the wait' page and then a 'Press & hold' human-verification check, so the agent never reached search results or identified any pizza. No key point was met."
+   },
+   "31": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 55.6,
+    "why": "The agent searched Miami experiences for 2 adults with dates Nov 30 \u2013 Dec 4, 2026, and opened the 'Sunset Boat Tour' listing. The listing is about 2 hours long, rated 4.85, priced from $40 per guest, "
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 122.4,
+    "why": "The agent applied the Linux, Mac and Agentic AI filters, but a Cloudflare security check blocked it from applying the MIT license and Production/Stable filters. It identified no qualifying project and"
+   },
+   "33": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 30.0,
+    "why": "The agent reached Ahri's champion page on leagueoflegends.com and clicked the skin labeled '23 of' 23, which is the last in the list (K/DA FIRESTARTER Ahri), so it was shown in the skin viewer. It wen"
+   },
+   "34": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 145.8,
+    "why": "The agent reached the WebMD results page for Audiology in New York, NY with d=50 and minrating=4 applied; the listed results confirm the filters (all rated 5.0, all within 50 miles). It then reasonabl"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 25.5,
+    "why": "Compass returned HTTP 418 'Access to this resource is blocked from your region' on both the home page and the NY rentals page, so no filters were applied and no listing was found."
+   },
+   "36": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 98.3,
+    "why": "The agent set the quiz to 11-12 facts with unlimited time, answered 10 questions correctly (72, 36, 120, 99, 121, 22, 110, 96, 33, 77), and opened the results page, which it reported as 10 out of 10. "
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 123.4,
+    "why": "The agent searched WebMD for 'ovulation calculator' and opened the tool. The task gave no year and the calendar did not go back to March 2026, so the agent selected March 1, 2027, the nearest availabl"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 143.0,
+    "why": "The agent set Texas, confirmed age, and applied the red, 2020 and United States filters, but it added nothing to the cart. Its own product-data query found in-stock 2020 US dry reds priced $15\u201320 (e.g"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 437.9,
+    "why": "The agent browsed the Top 250 but never found or reported a movie available on AMC+. It ended with no answer, citing regional (Indonesian) watch-option limits, and scanned only 86 of 250 titles; it wa"
+   },
+   "40": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 87.2,
+    "why": "The agent ran a search on Target's careers site with the keyword \"Human Resources\" and location Miami, FL. The results URL contains query=Human%20Resources and location=Miami%2C%20FL, and the agent op"
+   }
+  }
+ }
+}

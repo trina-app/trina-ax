@@ -115,6 +115,8 @@ export const FILE_STEP_VERB: Record<string, T> = {
   answer_comments: t('스레드 답글 읽기', 'Read thread replies', 'Baca balasan utas', 'スレッドの返信を読む', 'Leer respuestas del hilo', '读取话题回复'),
   // the folders the person's AI can see, each with its access (server/src/chat/my-folders.ts): never a hidden one
   my_folders: t('열 수 있는 폴더 확인', 'Check the folders open to you', 'Periksa folder yang bisa Anda buka', '開けるフォルダーを確認', 'Ver las carpetas que puede abrir', '查看你能打开的文件夹'),
+  // the AI searches the person's own browsing history in their linked profile (server/src/chat/browser-history.ts)
+  search_browser_history: t('방문 기록 찾기', 'Search browsing history', 'Cari riwayat penjelajahan', '閲覧履歴を検索', 'Buscar en el historial', '搜索浏览记录'),
   looking_at: t('열어 둔 화면 확인', 'Check what you have open', 'Periksa yang sedang Anda buka', '開いている画面を確認', 'Ver lo que tiene abierto', '查看你打开的内容'),
   // the AI changes a team project's members after the person's yes on its card (server/src/chat/project-members.ts):
   // "프로젝트 멤버 바꾸기 · 견적"
@@ -189,6 +191,9 @@ export const STEP_TEXT = {
   /** detail of a connect_service step: the person finished the card (or it was connected already), or did not */
   connectConnected: t('연결됨', 'Connected', 'Terhubung', "接続済み", "Conectado", "已连接"),
   connectNotConnected: t('연결 안 됨', 'Not connected', 'Tidak terhubung', "未接続", "No conectado", "未连接"),
+  // the key is saved, its quick check got no clear answer: the AI confirms it with a real call next, never "not connected"
+  // (docs/decisions/20261129-connector-honest-status.md)
+  connectUnconfirmed: t('저장됨 · 확인 전', 'Saved · not checked yet', 'Tersimpan · belum dicek', "保存済み · 未確認", "Guardado · sin comprobar", "已保存 · 尚未确认"),
   webSearch: t('웹 검색: {q}', 'Web search: {q}', 'Cari di web: {q}', "Web検索：{q}", "Búsqueda web: {q}", "网页搜索：{q}"),
   /** a search still running whose query is not known yet (Codex names it only at the end) */
   webSearchRunning: t('웹 검색 중…', 'Searching the web…', 'Mencari di web…', "Web検索中…", "Buscando en la web…", "正在搜索网页…"),

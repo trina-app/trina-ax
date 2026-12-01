@@ -46,7 +46,9 @@ export class LinkGuard {
     // alone goes through as before. Any spelling the app's router opens the same way (it ignores letter case and a
     // closing slash: /C/<chat>/?file=<id>) is the same link
     const chat = /^\/c\/([A-Za-z0-9_-]+)\/?$/i.exec(u.pathname)
-    if (chat) { const f = u.searchParams.get('file'); return f ? `/c/${chat[1]}|file=${f}` : null }
+    // (a link to one message of a chat, /c/<chat>?answer=<id>, as search_chats gives it: guarded too, so a model cannot
+    // make one up; docs/decisions/20261130-past-chat-search.md)
+    if (chat) { const f = u.searchParams.get('file'), m = u.searchParams.get('answer'); return f ? `/c/${chat[1]}|file=${f}` : m ? `/c/${chat[1]}|answer=${m}` : null }
     if (!ROUTE.test(u.pathname)) return null
     return `${u.pathname}|${u.searchParams.get('path') ?? ''}`
   }

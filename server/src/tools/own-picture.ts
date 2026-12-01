@@ -3,6 +3,7 @@
 // chat) it is refused. Used by edit_hwp's image change and edit_office's insert_picture.
 import type { Locale, PictureAlwaysKey } from '@mycel/shared/api'
 import { parsePlace } from '@mycel/shared/places'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 import { teamDefaultLocale } from '../admin/settings'
 import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
@@ -34,7 +35,7 @@ export async function confirmNotOwnPictures(ctx: AppContext, c: ToolCtx, picture
   const L = c.person?.locale ?? teamDefaultLocale(ctx.db)
   const pics = ask.map((p) => `'${p.name}'`).join(', ')
   const name = `'${doc.split('/').pop()}'`
-  const end = c.person ? await askConfirm(c.person, PICTURE_TEXT.ask[L].replace('{pics}', () => pics).replace('{doc}', () => name), PICTURE_TEXT.yes[L], PICTURE_TEXT.no[L], { pictures: ask.map((p) => p.key) }) : 'unattended'
+  const end = c.person ? await askConfirm(c.person, koResolveMarks(PICTURE_TEXT.ask[L].replace('{pics}', () => pics).replace('{doc}', () => name)), PICTURE_TEXT.yes[L], PICTURE_TEXT.no[L], { pictures: ask.map((p) => p.key) }) : 'unattended'
   if (end !== 'yes') throw new ToolError(refusal({
     done: 'Nothing was saved.', why: cardReason(end === 'declined' || end === 'timeout' || end === 'ended' ? end : 'unattended', { run: c.person ? undefined : 'a call outside a chat', pressed: PICTURE_TEXT.no[L] }),
     next: 'use the person\'s own signature or seal, or ask them which picture to use', names: ask.map((p) => p.name),

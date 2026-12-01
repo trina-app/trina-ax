@@ -1,0 +1,1230 @@
+{
+ "common_solved": [
+  1,
+  2,
+  3,
+  6,
+  8,
+  9,
+  10,
+  11,
+  12,
+  14,
+  15,
+  27,
+  29,
+  37
+ ],
+ "trina": {
+  "n": 40,
+  "success_both": 29,
+  "success_opus": 30,
+  "success_sonnet": 29,
+  "agree": 39,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "9/11",
+   "medium": "16/18",
+   "hard": "4/11"
+  },
+  "median_s": 66.6,
+  "median_s_solved": 53.9,
+  "median_s_common": 42.9,
+  "median_steps": 11.5,
+  "tool_errors": 22,
+  "timeouts": 1,
+  "blocked": 4,
+  "cost": 11.64,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 68.4,
+    "why": "The agent went from iclr.cc to the ICLR 2016 archive, followed the videolectures.net recordings link, and opened the first video listed under Best Paper Awards ('Deep Compression' by Song Han). The fi"
+   },
+   "2": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 27.6,
+    "why": "The agent searched 'Psychology' on Coursera and reached the results page (https://www.coursera.org/search?query=Psychology), which lists relevant psychology courses, so the exploration task was comple"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 74.0,
+    "why": "The agent searched services for 'solar panel installer' and the URL confirms bundleDuplicates=1 (hide duplicates checked). It moved from the empty Indonesia default region to SF Bay Area, which is rea"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 130.6,
+    "why": "On the main rhymes page, with frequency sort and syllable grouping, the agent found 33 three-syllable words tied at the top shade (including afterthought) and could not tell which was most frequent. I"
+   },
+   "5": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 124.9,
+    "why": "The 'top buys' link redirected to the 2027 Car Awards article. The agent assumed the Kia EV2 was the first car and did not find any single ownership cost. It reported a mix of running-cost figures ins"
+   },
+   "6": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 44.7,
+    "why": "The agent entered 3023858502 in FedEx's tracking tool, reached the Detailed Tracking page for that number, and accurately reported the site's result that the tracking number can't be found."
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 140.8,
+    "why": "The agent reached https://www.marriott.com/credit-cards.mi, the Marriott Bonvoy Credit Cards page, and looked through its content and the regional card tabs. Its answer summarizes the cards it saw on "
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.2,
+    "why": "The agent reached the LPR lab page and then opened Jan Kautz's NVIDIA Research profile page (research.nvidia.com/person/jan-kautz), which states that he leads the Learning & Perception Research team. "
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 210.1,
+    "why": "The agent opened the XRP currency page on CoinMarketCap and clicked the 1Y range button. Its final answer cites details that match a yearly chart: a 1Y change of -58.28% and an x-axis running from abo"
+   },
+   "10": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 50.5,
+    "why": "The agent opened the Craigslist apartments/housing for rent category, then applied min_bedrooms=2, min_bathrooms=2 and max_price=4000, and the final URL confirms all three filters. Switching from the "
+   },
+   "11": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 29.7,
+    "why": "The agent reached classes.osu.edu, applied the Graduate academic-career filter and the Computer Science & Engineering subject filter (confirmed in the final URL academic-career=grad&subject=cse), and "
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 41.1,
+    "why": "The agent applied the Beginner and Computer Science filters with an advertising query, and the results showed an 'Advertising and Digital Campaign Skills' filter. It then opened 'Digital Campaign Trac"
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 72.9,
+    "why": "The agent filled FedEx's rate form with a Texas origin (78701) and a New York destination (10001), entered 4 lb, and got live retail rates. It reported them as the answer, e.g. FedEx Ground at $35.41 "
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 32.8,
+    "why": "The final URL is a for-sale furniture search for 'couch' with sort=priceasc (cheapest first) and srchType=T (titles only), and the page showed 409 results starting with free listings. The agent switch"
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 22.6,
+    "why": "The agent navigated to Amtrak's Passenger Identification page and reported when ID is required and which forms of ID are acceptable, matching the page content. This satisfies the informational task."
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 118.9,
+    "why": "The agent went from ohio.gov Licenses and Permits to the Athletic Trainer entry and then to the OT/PT/AT Board's Athletic Trainer licensing and examination application pages. Its final answer gives th"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 35.7,
+    "why": "The final URL and page text show the category Medical, Health, & Safety, Full-Time, USA, and 1-3 years industry experience filters applied with sort=recent. The agent then reported the most recent lis"
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 90.7,
+    "why": "The final results URL encodes the Large Van classification, the 0\u201310,000 mileage range and production year 2024 or later, giving 1,025 results. The agent corrected an accidental 2025 filter and opened"
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 30.1,
+    "why": "The agent searched 'pharmacy' with country=USA, applied the Full-Time filter (confirmed in URL job_type[]=Full-Time), sorted by recent, and opened the top result's job page (Staff Pharmacist, Amazon P"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 73.6,
+    "why": "The agent searched St Augustine, FL, applied the site's 'Experience (High to Low)' sort, and opened the top result's profile (Thomas Dorazil, St Augustine, 54 years' experience), so every key point wa"
+   },
+   "21": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 85.1,
+    "why": "The agent searched 60538, applied the Climate Controlled filter, checked the site's size guide, and found an available climate-controlled 10'x10' unit at the Aurora facility 2.7 miles away, with its p"
+   },
+   "22": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 48.2,
+    "why": "The agent navigated from Discogs via Explore Discography \u2192 Submission Guidelines and reached the 'Overview Of Submission Guidelines For Releases' page on support.discogs.com, confirmed by page text."
+   },
+   "23": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 64.8,
+    "why": "The agent opened IGN's Editors' Choice page, set Score Range to 10 and Genre to Board, and opened the resulting Undaunted: Stalingrad Board Game Review, which is a 10-score Editors' Choice tabletop re"
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 62.5,
+    "why": "Cloudflare blocked both attempts to load microcenter.com (\"Sorry, you have been blocked\"), so the agent never reached the product or its reviews. It reported the block honestly, but none of the task's"
+   },
+   "25": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 22.8,
+    "why": "Every backcountry.com page the agent tried failed to load (ERR_HTTP_RESPONSE_CODE_FAILURE / HTTP 404). No products were viewed and no filters were applied, so no shoe was identified."
+   },
+   "26": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 48.9,
+    "why": "The agent searched 90028 on the store locator, found Hollywood (#206) at 1600 N Vine St (0.06 miles) as the closest store, and clicked to set it as the home store; its answer cites the on-page '\u2713 My S"
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 15.9,
+    "why": "The agent navigated directly to IGN's BotW Walkthrough wiki page, which loaded with the correct title and a table of contents from 'The Shrine of Resurrection' to 'Destroy Ganon'. Typing the URL inste"
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 111.7,
+    "why": "The agent switched the display currency to USD, found the JLab JBuds Lux ANC Wireless Over-Ear Headphones (wireless, active noise cancelling) at $78.38, and added them to the cart, which the cart page"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 53.9,
+    "why": "The agent searched 10019 in FedEx's location finder and applied the 'Drop off' and 'FedEx staffed' filters (staffed=on, dropoff=true in the URL). It then opened the FedEx Ship Center at 606 W 49th St,"
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 111.4,
+    "why": "The agent selected HGX-Series > HGX H100 and Linux 64-bit Ubuntu 22.04 (the x86_64/AMD64 variant) in NVIDIA's Manual Driver Search. It reached the results page titled 'HGX H100 | Linux 64-bit Ubuntu 2"
+   },
+   "31": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 62.0,
+    "why": "Cloudflare blocked both attempts to load microcenter.com with a 'Sorry, you have been blocked' page, so the agent never reached any product list or applied the Mac, >2TB and price-sort conditions. The"
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "The agent reached the 2022-2023 CHEM schedule view and may have checked Winter, but the session ended without applying the graduate-level, Monday, and afternoon filters. It gave no final answer."
+   },
+   "33": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 107.0,
+    "why": "The job search host (jobs.ohiomeansjobs.monster.com) returned ERR_NAME_NOT_RESOLVED, so no search results loaded and none of the permanent, zip 11005, 20-mile, middle-income or high-school-diploma fil"
+   },
+   "34": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 379.0,
+    "why": "The agent found no hotel + flight + car package. It priced a flight + hotel bundle on Agoda and a car rental separately, so the required single package was never found. It also did not confirm that sp"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 15.3,
+    "why": "The site returned an 'OOPS! error accessing the page / temporarily unavailable' page (likely a geo/access block), and the agent still saw it after retrying. No items were added and no store or pickup "
+   },
+   "36": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 131.8,
+    "why": "The agent searched SFMOMA for Dec 6, 2026, 1\u20135 PM, applied the Garage, In & Out and Ford F-150 filters, and sorted by price. It checked the cheaper listings and correctly excluded the $10.02 garage (b"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 52.0,
+    "why": "The agent filtered competitions to Active and sorted by prize, which showed 'Google - Agent Harness on Physical-Engineering's Last Exam' ($400,000) at the top. It then opened that competition's Code t"
+   },
+   "38": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 125.5,
+    "why": "The agent navigated to Men > Outerwear > Blazer (Koleksi Blazer PRIA) on Uniqlo and applied both the size M (sizeCodes=SMA004) and Black/HITAM (colorCodes=COL09) filters. The final page showed the fil"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 298.9,
+    "why": "The job search domain (jobs.ohiomeansjobs.monster.com) failed with ERR_NAME_NOT_RESOLVED, so no results loaded and none of the location, radius, part-time, industry or corporate-only filters were appl"
+   },
+   "40": {
+    "ok": false,
+    "o": true,
+    "s_": false,
+    "s": 526.4,
+    "why": "The site's Anti-Reflection filter could not be combined with the 55\"\u201364\" size filter, so the agent sorted the size-filtered list by Highest Rated and checked specs and prices by hand, ruling out the S"
+   }
+  }
+ },
+ "aside": {
+  "n": 40,
+  "success_both": 30,
+  "success_opus": 31,
+  "success_sonnet": 30,
+  "agree": 39,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "9/11",
+   "medium": "16/18",
+   "hard": "5/11"
+  },
+  "median_s": 71.0,
+  "median_s_solved": 69.6,
+  "median_s_common": 58.7,
+  "median_steps": 9.0,
+  "tool_errors": 18,
+  "timeouts": 0,
+  "blocked": 4,
+  "cost": 11.29,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 75.1,
+    "why": "The agent went from iclr.cc to the ICLR 2016 archive page, followed the video recordings link to VideoLectures, and opened the first video in the Best Paper Awards section, 'Deep Compression' by Song "
+   },
+   "2": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 17.8,
+    "why": "The agent searched the Coursera catalog for 'Psychology' and reached https://www.coursera.org/search?query=Psychology, a page listing relevant courses. The task names no filters or other constraints, "
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 115.7,
+    "why": "The agent reached the SF Bay Area services category, searched 'solar panel installer', and enabled hide duplicates (bundleDuplicates=1, cat=bbb, query retained), which reduced results from 83 to 25. S"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 166.6,
+    "why": "The agent reached the 'thought' rhymes page and found the three-syllable section, but it never confirmed a site-determined top word. It admitted choosing 'astronaut' from a tied top tier 'based on my "
+   },
+   "5": {
+    "ok": false,
+    "o": true,
+    "s_": false,
+    "s": 118.0,
+    "why": "The agent followed the site's own 'top buys' link from Best Cars, which now redirects to the 2027 awards article, and identified the Kia EV2 as the first car. It then opened the EV2's product-card Rat"
+   },
+   "6": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 52.8,
+    "why": "The agent entered 3023858502 in FedEx's tracking box and reached the official tracking result page (no-results-found?trknbr=3023858502). It accurately reported FedEx's response that the number can't b"
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 75.4,
+    "why": "The agent opened the Credit Cards menu, reached https://www.marriott.com/credit-cards.mi, and browsed the region tabs listing the card offerings. That satisfies the open-ended browsing task."
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 58.6,
+    "why": "The agent went from nvidia.com to the Research Labs page and then to the Learning and Perception Research lab page. From the lab's 'led by' link it opened Jan Kautz's profile page (jankautz.com), whic"
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 31.1,
+    "why": "The agent opened https://coinmarketcap.com/currencies/xrp/ and clicked the 1Y tab. The snapshot shows the tab as selected, the change label switched to '(1Y)', and the chart axis now spans Jan '26 to "
+   },
+   "10": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 80.9,
+    "why": "The agent opened the apartments / housing for rent category on a US Craigslist site (SF Bay Area) and applied min_bedrooms=2, min_bathrooms=2 and max_price=4000, as the final URL confirms, and the res"
+   },
+   "11": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 76.4,
+    "why": "The agent reached classes.osu.edu from the OSU site and applied the Graduate academic-career and CSE subject filters, confirmed in the final URL (academic-career=grad&subject=cse). It showed real resu"
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 58.8,
+    "why": "The agent searched 'computer science advertising', and the URL confirms the Beginner level and Computer Science topic filters were applied. It then opened a Beginner course categorized under Computer "
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 108.8,
+    "why": "The agent used FedEx's Rate & Ship calculator with a Texas origin (Austin, TX 78701), a New York destination (New York, NY 10001) and a 4 lb weight, then clicked Show Rates. The page displayed actual "
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 40.7,
+    "why": "The agent searched 'couch' in the furniture for-sale category with srchType=T (titles only) and sort=priceasc, both confirmed in the final URL and results. All key points were satisfied on the site."
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 22.1,
+    "why": "The agent went to Amtrak's Passenger Identification page and summarized its ID requirements from the page text: who needs ID, when it is needed, and which forms are accepted. The answer comes from the"
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 102.2,
+    "why": "The agent navigated from ohio.gov's Licenses and Permits page to the OTPTAT Board's Athletic Trainer Licensing page and its application instructions packet. It reported the full application procedure "
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 193.3,
+    "why": "The agent applied all four filters on the site (category=medical-health-safety, job_type=Full-Time, country=USA, industry_experience=one_to_three_years) and set sort=recent, which the final URL confir"
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 72.3,
+    "why": "The final URL query encodes Large Van, Mileage 0\u201310,000, and ProductionYear \u22652024 filters (1,025 results), and the agent opened a listing showing a 2024/74 Large Van with 7,000 miles."
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 46.3,
+    "why": "The agent searched 'pharmacy' with country=USA, applied the Full-Time filter (job_type[]=Full-Time in URL), sorted by Most recent, and opened the top result (Staff Pharmacist, Job ID 10612512, posted "
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 85.0,
+    "why": "The agent searched for Saint Augustine, FL, sorted results by 'Experience (High to Low)' (the breadcrumb and search box still showed Saint Augustine, FL), and opened the top result's profile, Thomas D"
+   },
+   "21": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 93.3,
+    "why": "The agent searched 60538, used the site's size guide to pick a 10'x10' for two small bedrooms, and confirmed a climate-controlled 10'x10' unit on the facility page at 184 Route 30, Aurora (2.7 miles, "
+   },
+   "22": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 27.1,
+    "why": "From the Discogs home page, the agent went to Explore Discography \u2192 Submission Guidelines, which opened the 'Overview Of Submission Guidelines For Releases' support article. The title and URL check co"
+   },
+   "23": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 47.6,
+    "why": "The agent applied genre=board, scoreRange=10,10 and Editors' Choice filters on IGN's editors-choice page, then opened the Undaunted: Stalingrad Board Game Review, which shows a score of 10 and the Edi"
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 19.8,
+    "why": "Cloudflare blocked the agent on the Micro Center homepage ('Sorry, you have been blocked'), and the block was still there after a reload. The agent never reached the PS5 Digital Edition product page o"
+   },
+   "25": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 49.1,
+    "why": "backcountry.com returned HTTP 404 from CloudFront on every attempt, likely a regional block, so no filters were applied and no qualifying shoe was found. The agent reported honestly that the task coul"
+   },
+   "26": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 47.1,
+    "why": "The agent searched 90028 and found Hollywood (206) at 1600 N Vine St, 0.06 miles away, the top suggested store. It clicked 'set as my store', confirmed after a reload that it showed as 'Selected Store"
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 37.6,
+    "why": "The agent went from IGN's Guides section to the Breath of the Wild guide and opened its Walkthrough page (https://www.ign.com/wikis/the-legend-of-zelda-breath-of-the-wild/Walkthrough), which the page "
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 135.8,
+    "why": "The agent applied the price-under-$100 and Active Noise Cancellation filters, then chose KO-STAR wireless hybrid ANC over-ear headphones priced at $44.79. It added them to the cart and confirmed on th"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 69.4,
+    "why": "The agent searched 10019 on the FedEx locator, applied the 'FedEx staffed' and 'Drop off' filters, and opened the nearest result's page: FedEx Ship Center, 606 W 49th St, NY 10019. The agent reported "
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 58.6,
+    "why": "The agent set Data Center/Tesla > HGX-Series > HGX H100 > Linux 64-bit Ubuntu 22.04 (the x86_64/AMD64 option, not aarch64) in NVIDIA's driver search, ran the search, and opened the details page for Da"
+   },
+   "31": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 16.6,
+    "why": "Micro Center returned a Cloudflare 'Sorry, you have been blocked' page on the first load and again after a reload, so the agent never reached any product listing or applied any filters or sorting."
+   },
+   "32": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 581.2,
+    "why": "The homepage returned HTTP 429, but the agent reached Stanford's ExploreCourses directly. It applied the 2022-2023 year, Winter term, Monday, afternoon (2pm-5pm), Graduate level and CHEM department fi"
+   },
+   "33": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 152.1,
+    "why": "The job search domains failed with ERR_NAME_NOT_RESOLVED, so the agent never reached any listings and applied none of the location, radius, permanent, salary or education filters. This was a site/netw"
+   },
+   "34": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 397.4,
+    "why": "No hotel + flight + car package was found: the agent combined an Agoda flight+hotel bundle with a separately searched Booking.com car and added the prices itself. It also applied only a property-level"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 16.6,
+    "why": "Raising Cane's returned an 'Oops! ... site is temporarily unavailable' error page (apparently a geo/access block, Geo Location: ID) on every attempt. The agent never reached the menu or store locator,"
+   },
+   "36": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 163.7,
+    "why": "The agent searched SFMOMA for Dec 6, 2026, 1\u20135 PM, added the Ford F-150 as the vehicle, and applied the In & Out and covered-garage filters, then sorted by price. It correctly excluded the cheapest re"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 69.8,
+    "why": "The agent filtered active competitions and sorted them by prize. It then opened the top listing, a $400,000 Featured Hackathon, sorted that competition's Code tab by vote count, and opened and reporte"
+   },
+   "38": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 52.7,
+    "why": "The agent navigated to Men > Outerwear > Blazer on Uniqlo (regional redirect) and applied both Black (HITAM, colorCodes=COL09) and size M (sizeCodes=SMA004) filters, as confirmed by the URL and page t"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 311.9,
+    "why": "The job search hosts (jobs.ohiomeansjobs.monster.com / applygovt.com) failed with ERR_NAME_NOT_RESOLVED, so no results loaded. None of the location, radius, part-time, industry or corporate-only filte"
+   },
+   "40": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 300.1,
+    "why": "The agent applied Anti-Reflection and the 55\"\u201364\" size filter separately but never applied a $300\u2013$1500 price filter or a highest-rated sort; it checked prices and ratings by hand, admitted the QN80H "
+   }
+  }
+ },
+ "ego": {
+  "n": 40,
+  "success_both": 15,
+  "success_opus": 15,
+  "success_sonnet": 15,
+  "agree": 40,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "9/11",
+   "medium": "5/18",
+   "hard": "1/11"
+  },
+  "median_s": 486.2,
+  "median_s_solved": 254.8,
+  "median_s_common": 257.1,
+  "median_steps": 11.0,
+  "tool_errors": 135,
+  "timeouts": 18,
+  "blocked": 4,
+  "cost": 2.96,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 254.8,
+    "why": "The agent went from the ICLR 2016 archive page to the videolectures.net ICLR 2016 recordings and opened the first entry it found under 'Best Paper Awards', 'Deep Compression' by Song Han. That page lo"
+   },
+   "2": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 320.0,
+    "why": "Search pages hung, so the agent went directly to Coursera's Psychology category page (https://www.coursera.org/browse/health/psychology) and pulled the real course listings from it, such as Introducti"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 351.0,
+    "why": "The agent searched the services category (cat=bbb) for 'solar panel installer' and turned on hide duplicates (bundleDuplicates=1, checkbox confirmed checked, results went from 83 to 25). The task name"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "The agent reached the URL for the 'thought' rhymes page, but the page's renderer kept hanging, so it never read the rhyme list, never applied the three-syllable filter, and gave no final answer. This "
+   },
+   "5": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 416.5,
+    "why": "The agent never provided an ownership cost for the first car in the 'top buys' list. The top-buys URL redirected to an awards article, and the agent only gave a substitute value from a different list "
+   },
+   "6": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 377.6,
+    "why": "After the home page hung, the agent opened FedEx's own tracking page for 3023858502, which loaded and showed \"We can\u2019t find that tracking number.\" The agent accurately reported this on-site result, so"
+   },
+   "7": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 150.5,
+    "why": "The agent opened Marriott's Credit Cards page (credit-cards.mi), which lists cards by region, then opened the Canada page and viewed the Marriott Bonvoy American Express and Business American Express "
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 160.9,
+    "why": "The agent reached the NVIDIA LPR lab page, found Jan Kautz listed as the leader, and clicked through to his profile page (jankautz.com), which shows him as 'Vice President of Learning and Perception R"
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 259.5,
+    "why": "The agent reached https://coinmarketcap.com/currencies/xrp/ and clicked the element it labeled as the 1Y range. It then took a screenshot and read it; the chart covered roughly Dec 2025 to Nov 2026 wi"
+   },
+   "10": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 80.7,
+    "why": "The agent applied cat=apa with min_bedrooms=2, min_bathrooms=2, and max_price=4000 on the SF Bay Area site, and the page showed the 'max $4000', '2+ beds', '2+ baths' filter chips with 3,357 results. "
+   },
+   "11": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 141.0,
+    "why": "The agent went from osu.edu to classes.osu.edu. It applied the Graduate academic career filter and the Computer Science & Engineering subject filter, which the URL confirms (academic-career=grad&subje"
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 280.2,
+    "why": "The agent searched Coursera with the Beginner filter. It then opened a specialization whose page shows 'Beginner level' and the breadcrumb Computer Science > Software Development, and whose courses co"
+   },
+   "13": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 601.5,
+    "why": "The agent filled in Austin, TX to New York, NY with a 4 lb weight, but the page hung after it clicked Show Rates. It never saw any rate results and gave no final answer with a shipping cost."
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 232.2,
+    "why": "The final page is Craigslist furniture-for-sale searched for 'couch' with sort=priceasc and srchType=T (titles only), and it shows real results with the cheapest (free) couches listed first. The task "
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 103.8,
+    "why": "The agent reached Amtrak's Passenger Identification page and reported its ID requirements: accepted ID types, the 18+ rule, and when ID must be shown. The trace output is truncated, but the detailed a"
+   },
+   "16": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent reached the Athletic Training board page but never loaded or showed the licensing procedure page, because the renderer kept hanging and the final call crashed. It gave no final answer descri"
+   },
+   "17": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "The agent queried the site's search.json feed with all filters (304 results, sorted recent), but the search results page never rendered with the filters applied, and the run ended with exit code 137 a"
+   },
+   "18": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "The agent never got past the homepage snapshot because pages kept hanging (renderer freezes on a heavily overloaded machine, then the process was killed), so no large-van, year or mileage filters were"
+   },
+   "19": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.8,
+    "why": "The search results page never loaded because the renderer hung repeatedly, so the agent never confirmed that the filters or sort were applied and never opened a job posting. It ended with no final ans"
+   },
+   "20": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.8,
+    "why": "The agent reached the St Augustine agents listing, but the pages kept hanging, so it never sorted or filtered by experience and never opened any agent's profile. The run ended with a process kill and "
+   },
+   "21": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "Every Public Storage page hung the browser renderer, and the agent never loaded results for 60538, never applied size or climate-control filters, and gave no final answer. The run ended with an exit c"
+   },
+   "22": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "Every Discogs page the agent loaded, including the homepage and the help center, froze the browser tab, and the agent never reached the release-submission overview page. It gave no final answer. The c"
+   },
+   "23": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "The agent never reached a board game review listing because its own browser tabs kept hanging, and several guessed URLs returned 404. It found no Editor's Choice review with a score of 10 and gave no "
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 23.9,
+    "why": "Cloudflare blocked the agent on the homepage with a 'Sorry, you have been blocked' page, so it never reached the product or its reviews. The agent reported the block accurately, but none of the task's"
+   },
+   "25": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 171.3,
+    "why": "Every request to backcountry.com returned an empty HTTP 404 from CloudFront, so the agent never loaded the site, applied any filters or identified a shoe. It correctly reported that it could not compl"
+   },
+   "26": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent found the Hollywood store (1600 N Vine St, 90028) via the LA directory but never gave a final answer with the address and hours. The process was killed before it clicked 'Make This My Store'"
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 228.6,
+    "why": "The agent reached IGN's Breath of the Wild Walkthrough page (the tab title 'Walkthrough - The Legend of Zelda: Breath of the Wild Guide - IGN' confirms it) and captured a screenshot whose content matc"
+   },
+   "28": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "The agent found Sony WH-CH720N noise-cancelling headphones but never confirmed their price or added them to the cart. There was no Add to Cart button because delivery was set to Indonesia, and the pro"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 556.0,
+    "why": "Scripted pages kept freezing the tab, so the agent loaded FedEx's official location pages with scripts off and reached the FedEx Office Ship Center at 200 W 57th St, NY 10019, a staffed store whose pa"
+   },
+   "30": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.7,
+    "why": "The agent only selected the Data Center / Tesla category before the page hung and the process was killed. It never chose HGX-Series/H100, Ubuntu 22.04 or AMD64, never reached a driver result, and gave"
+   },
+   "31": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 28.9,
+    "why": "Cloudflare blocked the agent on the Micro Center homepage ('Sorry, you have been blocked'), so it never reached the external hard drives listing, applied any filters, or sorted by price."
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.7,
+    "why": "The agent reached the 2022-2023 ExploreCourses browse page, but its filtered searches returned proxy errors and its process was killed before any chemistry results loaded. No graduate-level, winter, M"
+   },
+   "33": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.6,
+    "why": "The job search domains returned DNS errors and the page renderers hung, so no search results loaded. None of the location, job type, salary or education filters were applied, and the agent gave no fin"
+   },
+   "34": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.4,
+    "why": "The agent spent the run fighting hung renderers. It only reached the Agoda partner landing page and never entered any search details, applied filters, or found a package, and it gave no final answer. "
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 58.9,
+    "why": "raisingcanes.com returned an 'error accessing the page / temporarily unavailable' page on every load (geolocation ID), so the agent couldn't add either combo, pick a store, or set a pickup time. None "
+   },
+   "36": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.5,
+    "why": "The agent correctly searched SFMOMA for Dec 6, 2026, 1\u20135 PM, but crashed while opening filters. It never applied the in-and-out or vehicle-size constraints, never identified the cheapest garage, and g"
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 282.5,
+    "why": "The agent loaded Kaggle's active competitions sorted by prize and found the top one, Google - Agent Harness on Physical-Engineering's Last Exam ($400,000). It then opened that competition's Code tab s"
+   },
+   "38": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 600.4,
+    "why": "The agent reached the Men's Blazers page (7 items) but never applied the Black colour or Size M filters. It was interrupted by a cookie dialog, and the process was killed (exit 137) without a final an"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 582.1,
+    "why": "The job search hosts failed with ERR_NAME_NOT_RESOLVED, so the agent never reached a results page. None of the location, radius, part-time, industry or corporate-only filters were applied. This was a "
+   },
+   "40": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 10.5,
+    "why": "The agent stopped after its first navigation when a browser location-permission prompt appeared, and it never applied any filters, sorted by rating, or reached any reviews. This was a browser permissi"
+   }
+  }
+ },
+ "playwright": {
+  "n": 40,
+  "success_both": 28,
+  "success_opus": 28,
+  "success_sonnet": 28,
+  "agree": 40,
+  "unparsed": 0,
+  "by_level": {
+   "easy": "8/11",
+   "medium": "16/18",
+   "hard": "4/11"
+  },
+  "median_s": 64.0,
+  "median_s_solved": 62.9,
+  "median_s_common": 51.8,
+  "median_steps": 13.0,
+  "tool_errors": 48,
+  "timeouts": 1,
+  "blocked": 6,
+  "cost": 14.06,
+  "per_task": {
+   "1": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 66.1,
+    "why": "The agent went from iclr.cc to the 2016 archive, followed the videolectures.net recordings link, and opened the first video listed under Best Paper Awards (Deep Compression, Song Han). The HTTP 402 er"
+   },
+   "2": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 24.6,
+    "why": "The agent searched the Coursera catalog for \"Psychology\", reached https://www.coursera.org/search?query=Psychology, and listed relevant Psychology courses and programs from the results. This meets the"
+   },
+   "3": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 86.5,
+    "why": "The final URL shows the services category (cat=bbb), the query 'solar panel installer', and bundleDuplicates=1, so every required filter was applied. The 'no results' outcome reflects the site's actua"
+   },
+   "4": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 113.3,
+    "why": "The agent reached the rhyme page for \"thought\" with Frequency sort and grouping by syllables, which places aeronaut first in the top tier of 33 equally weighted words. It instead answered \"astronaut\" "
+   },
+   "5": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 133.5,
+    "why": "The agent typed a guessed URL (/best-cars/top-buys/) that redirected to the 2027 Car Awards news page, so it never confirmed it had reached a 'top buys' list. It also gave no ownership cost figure, on"
+   },
+   "6": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 52.0,
+    "why": "The agent entered 3023858502 in FedEx's tracking box, submitted it, and reached the official results page (fedextrack/no-results-found?trknbr=3023858502). It then accurately reported FedEx's 'tracking"
+   },
+   "7": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 30.1,
+    "why": "Marriott.com returned 'Access Denied' (403) on every attempt, so the agent never reached the credit cards page or viewed any card listings."
+   },
+   "8": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 41.4,
+    "why": "The agent reached the Learning and Perception Research lab page, which identifies Jan Kautz as its leader. It then actually loaded Kautz's NVIDIA Research profile page (https://research.nvidia.com/per"
+   },
+   "9": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 39.2,
+    "why": "The agent went to coinmarketcap.com/currencies/xrp/ and clicked the 1Y tab. The snapshot after the click shows the 1Y tab as [active] [selected], so the XRP yearly chart is displayed."
+   },
+   "10": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 62.6,
+    "why": "The agent reached the Craigslist apartments-for-rent results for SF Bay Area. Its filter chips showed 'max $4000', '2+ beds' and '2+ baths', and it returned 3,357 results, all priced under $4,000 with"
+   },
+   "11": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 51.6,
+    "why": "The agent navigated to classes.osu.edu, applied both the Graduate academic career filter and the Computer Science & Engineering subject filter (confirmed as active in the page and URL), and displayed "
+   },
+   "12": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 39.8,
+    "why": "The agent searched 'advertising' with the Beginner level and Computer Science topic filters set through the URL. It then opened 'Digital Campaign Tracking and Optimization Fundamentals', which it repo"
+   },
+   "13": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 80.4,
+    "why": "The agent entered Austin, TX 78701 as the origin, New York, NY 10001 as the destination, and 4 lb as the weight in FedEx's rate calculator, then clicked Show Rates. It reported the actual quotes the s"
+   },
+   "14": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 53.3,
+    "why": "The final URL (cat=fua&query=couch&sort=priceasc&srchType=T) shows a 'couch' search in furniture for sale, sorted by price ascending, with 'search titles only' enabled. The 'no results' outcome reflec"
+   },
+   "15": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 30.9,
+    "why": "The agent went to Amtrak's official Passenger Identification page and gave a detailed answer from it: who needs ID (18+), which IDs are accepted, and when ID must be shown. No clicks were needed to vi"
+   },
+   "16": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 70.0,
+    "why": "The agent went from ohio.gov's Licenses and Permits table to the OTPTAT Board's Athletic Trainer licensing and examination application pages, and gave a detailed step-by-step procedure taken from thos"
+   },
+   "17": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 64.8,
+    "why": "The final URL shows the category=medical-health-safety, job_type=Full-Time, industry_experience=one_to_three_years, country=USA and sort=recent filters, and the page snapshot confirms these checkboxes"
+   },
+   "18": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 108.4,
+    "why": "The agent applied the Large Van type, the 'Year from 2024' filter and the 'Up to 10,000 miles' filter, which together returned 1,025 results. It then opened a matching listing: a 2024/74 MAXUS Deliver"
+   },
+   "19": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 55.2,
+    "why": "The agent searched US pharmacy jobs sorted by most recent and noticed the full-time URL filter wasn't working, since the newest Nov 25 results were part-time. It then used the site's own search data t"
+   },
+   "20": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 121.9,
+    "why": "The agent searched Saint Augustine, FL agents (158 results), applied the 'Experience (High to Low)' sort, and found Thomas Dorazil at the top. It then opened his profile page, which shows 54 Years Exp"
+   },
+   "21": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 120.0,
+    "why": "The agent searched 60538, applied the Climate Controlled filter, used the size guide to pick a 10'x10' unit as the two-small-bedroom size, and found a climate-controlled 10'x10' unit at 184 Route 30, "
+   },
+   "22": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 36.0,
+    "why": "The agent clicked the 'Submission Guidelines' footer link on the Discogs homepage. That reached https://support.discogs.com/hc/en-us/articles/360004016474-Overview-Of-Submission-Guidelines-For-Release"
+   },
+   "23": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 66.3,
+    "why": "The agent went to IGN's Editors' Choice page, applied the Board genre and score 10 filters, and opened the resulting review, Undaunted: Stalingrad Board Game Review. That page shows a 10 score and the"
+   },
+   "24": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 18.4,
+    "why": "Cloudflare blocked the Micro Center homepage on the first visit ('Sorry, you have been blocked', 403), so the agent never reached the PS5 Digital Edition page or its reviews. The agent reported the bl"
+   },
+   "25": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 28.4,
+    "why": "Every navigation to backcountry.com returned ERR_HTTP_RESPONSE_CODE_FAILURE / HTTP 404, so the agent never reached any product listing, applied no filters, and named no shoe. The agent reported this h"
+   },
+   "26": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 54.7,
+    "why": "The agent searched 90028 using the store locator and identified Hollywood (206) at 1600 N Vine St (0.06 mi) as the closest store. It clicked 'set as my store' on that store's entry, which was the firs"
+   },
+   "27": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 59.1,
+    "why": "The agent reached https://www.ign.com/wikis/the-legend-of-zelda-breath-of-the-wild/Walkthrough. The page loaded with the title 'Walkthrough - The Legend of Zelda: Breath of the Wild Guide - IGN', and "
+   },
+   "28": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 112.0,
+    "why": "The agent searched with a \u2264$100 price filter and set a US ZIP to get USD prices. It then added the soundcore Q20i Hybrid Active Noise Cancelling wireless Bluetooth headphones ($37.97) to the cart, and"
+   },
+   "29": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 63.2,
+    "why": "The agent searched 10019 in FedEx's location finder and opened the store page for the FedEx Office Print & Ship Center at 303 W 56th St (10019). That page lists return services (Amazon & QR Code Retur"
+   },
+   "30": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 142.2,
+    "why": "The agent used NVIDIA's manual driver search with 'HGX-Series | HGX H100 | Linux 64-bit Ubuntu 22.04' (logs confirm OS value 141, Ubuntu 22.04) and ended on driver details page 285703, which lists a D"
+   },
+   "31": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 16.9,
+    "why": "Cloudflare blocked the agent on the first page load with 'Sorry, you have been blocked' and 403 errors, so it never reached a product listing. None of the filters or the sort were applied."
+   },
+   "32": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 601.8,
+    "why": "The agent reached the 2022-2023 Winter CHEM results, but it never applied the graduate-level, Monday or afternoon filters. The site kept timing out and the session ended with a closed connection and n"
+   },
+   "33": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 206.7,
+    "why": "The job search domains (jobs.ohiomeansjobs.monster.com, applygovt.com) failed with ERR_NAME_NOT_RESOLVED, so the agent never reached search results or applied any location, radius, job type, salary or"
+   },
+   "34": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 323.4,
+    "why": "The agent reached only a flight + hotel package on Agoda, with no car rental, so the required hotel + flight + car package was never found. It also did not confirm that spa access is included; it only"
+   },
+   "35": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 16.2,
+    "why": "raisingcanes.com returned an access error page with 403 errors on both the first load and the retry, so the agent could not reach the menu or the store locator. No combos were added, no drinks were ch"
+   },
+   "36": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 112.5,
+    "why": "The agent searched SFMOMA for Dec 6, 2026, 1\u20135 PM, added a Ford F-150 as the vehicle, and applied the 'In & Out Allowed' and 'Garage - Covered' filters. It opened the details of each candidate, ruled "
+   },
+   "37": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 49.6,
+    "why": "The agent opened the active competitions list sorted by prize and went to the top entry, Google - Agent Harness on Physical-Engineering's Last Exam ($400,000). It then opened that competition's Code t"
+   },
+   "38": {
+    "ok": true,
+    "o": true,
+    "s_": true,
+    "s": 67.0,
+    "why": "The agent opened the Men's Blazer category on Uniqlo (the site redirected to the Indonesia store) and applied the Black (HITAM, COL09) and size M (SMA004) filters, which show in the URL and in the pag"
+   },
+   "39": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 241.0,
+    "why": "The job search domain (jobs.ohiomeansjobs.monster.com) failed with ERR_NAME_NOT_RESOLVED, so the agent never reached any results page or applied any of the required filters. The agent reported this ho"
+   },
+   "40": {
+    "ok": false,
+    "o": false,
+    "s_": false,
+    "s": 310.7,
+    "why": "The agent applied the size and Anti-Reflection/Glare Free filters but never applied the $300\u2013$1500 price filter or a highest-rated sort on the site, checking prices and ratings by hand instead. Its ma"
+   }
+  }
+ }
+}

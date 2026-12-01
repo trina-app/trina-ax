@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
 
 const MAC_CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+const WINDOWS_CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 const LINUX_FIREFOX = 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 const dir = process.env.OPEN_APP_SHOTS
@@ -17,11 +18,13 @@ async function shot(page: Page, name: string) {
 }
 
 /** a desktop app's bridge, as much of it as these pages read (shared/src/desktop-bridge.ts) */
-async function fakeDesktop(page: Page, o: { store?: boolean; locale?: string } = {}) {
-  await page.addInitScript(({ store, locale }) => {
+async function fakeDesktop(page: Page, o: { store?: boolean; locale?: string; finishSetup?: boolean } = {}) {
+  await page.addInitScript(({ store, locale, finishSetup }) => {
     const noop = () => {}
     ;(window as unknown as { mycelDesktop: unknown }).mycelDesktop = {
       bridgeVersion: 1, appVersion: '0.5.10', platform: 'darwin', ...(store ? { store: true } : {}), ...(locale ? { locale } : {}),
+      // an app with "Get a new link" (docs/decisions/20261128-owner-claim-recovery.md): the calls are counted
+      ...(finishSetup ? { finishTeamSetup: () => { const w = window as unknown as { __finish?: number }; w.__finish = (w.__finish ?? 0) + 1 } } : {}),
       browser: { run: async (c: { callId: string }) => ({ callId: c.callId, ok: false, content: [], error: 'no pane' }), cancel: noop },
       pane: { open: noop, close: noop, toggle: noop, getState: async () => ({ open: false, tabs: [], driving: false }), onState: () => noop },
       connection: { get: async () => ({ route: 'remote', origin: location.origin, teamAddress: 'https://acme.trina.app', fingerprintMismatch: false }), onChange: () => noop },
@@ -30,7 +33,7 @@ async function fakeDesktop(page: Page, o: { store?: boolean; locale?: string } =
       // the page draws the team address under its card (DesktopTeamLine) instead of the app's strip
       hostLine: noop,
     }
-  }, { store: o.store === true, locale: o.locale ?? null })
+  }, { store: o.store === true, locale: o.locale ?? null, finishSetup: o.finishSetup === true })
 }
 
 /** a fresh code for olga, made by her browser's cookie session */
@@ -294,6 +297,46 @@ test.describe('on a phone', () => {
   })
 })
 
+// Windows WSL QA 2026-11-28: the server and the browser on one PC at http://127.0.0.1:47820 offered "Windows 앱에서 계속",
+// which the app refuses (docs/decisions/20261128-loopback-no-open-in-app.md). The mock is at 127.0.0.1 too; without the
+// suite's mycel.e2eAppLinks key the page behaves as a real one there
+test.describe('in a Windows browser at this computer\'s own address', () => {
+  test.use({ userAgent: WINDOWS_CHROME, locale: 'en-US', viewport: { width: 1440, height: 900 }, storageState: { cookies: [], origins: [] } })
+  test('setup goes to the welcome steps, /open-app is never shown, the join page has no app offer (no Open the app, no "앱에서 열기"), the files line says to paste the address', async ({ page }) => {
+    await reset(page, { setup: true, teamLocale: 'en' })
+    await page.goto('/')
+    await page.getByLabel('Setup code').fill('setup-token-0123456789')
+    await page.getByTestId('setup-team').fill('Acme')
+    await page.getByLabel('Your name').fill('Kim Owner')
+    await page.getByLabel('Username').fill('kim')
+    await page.getByLabel('Password', { exact: true }).fill('a long password 1')
+    await page.getByRole('button', { name: 'Create team and start' }).click()
+    await expect(page).toHaveURL(/\/welcome/)
+    await page.goto('/open-app')
+    await expect(page).toHaveURL(/\/welcome/)
+    // a member's My files (the mock's olga)
+    await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+    await signIn(page)
+    await page.goto('/open-app')
+    await expect(page).toHaveURL(/\/welcome/)
+    await page.goto('/files?path=users/olga')
+    const origin = new URL(page.url()).origin
+    const line = page.getByTestId('open-app-line')
+    await expect(line).toHaveText(`Finding work files on this computer works in the Mac and Windows app. To use it, paste ${origin} on the app's first screen.`)
+    await expect(page.getByTestId('open-app-line-link')).toHaveCount(0)
+    const r = await page.request.post('/api/admin/invites', { headers: { 'x-mycel-csrf': '1' }, data: { role: 'member', groupIds: [] } })
+    expect(r.status()).toBe(201)
+    const { token } = (await r.json()) as { token: string }
+    const ctx = await page.context().browser()!.newContext({ userAgent: WINDOWS_CHROME, locale: 'en-US', storageState: { cookies: [], origins: [] } })
+    const p = await ctx.newPage()
+    await p.goto(`${origin}/invite/${token}`)
+    await expect(p.getByTestId('invite-name')).toBeVisible()
+    await expect(p.getByTestId('app-first')).toHaveCount(0)
+    await expect(p.getByTestId('open-in-app')).toHaveCount(0)
+    await ctx.close()
+  })
+})
+
 // A hosted team made from the desktop app (pages/OpenApp.tsx AppSetup, server/src/auth/setup-console.ts). The test
 // server is not hosted, so the two setup calls are answered by the test (the server side is tests/unit/a-setup-console);
 // this checks the real page: the claim leaves the address, the welcome, the password field of an e-mail owner, a weak
@@ -348,7 +391,22 @@ test.describe('/app-setup (a team made from the desktop app)', () => {
     await p2.route('**/api/setup/console/preview', (r) => r.fulfill({ status: 410, json: { error: { code: 'gone', message: 'x' } } }))
     await p2.goto(`/app-setup#c=${CLAIM}`)
     await expect(p2.getByRole('heading', { name: 'This link has expired' })).toBeVisible()
+    // an app from before "Get a new link": the steps in words; the password sign-in stays, quieter
+    await expect(p2.getByText('To get a new link, open the', { exact: false })).toBeVisible()
+    await expect(p2.getByTestId('app-setup-new-link')).toHaveCount(0)
+    await expect(p2.getByTestId('app-setup-login')).toHaveText('Sign in with your password')
     await c2.close()
+    // an app with it: Get a new link asks the app (which asks the hosting service itself); the page hands it nothing
+    const c4 = await browser.newContext({ userAgent: MAC_CHROME, locale: 'en-US' })
+    const p4 = await c4.newPage()
+    await fakeDesktop(p4, { finishSetup: true })
+    await p4.route('**/api/setup/console/preview', (r) => r.fulfill({ status: 410, json: { error: { code: 'gone', message: 'x' } } }))
+    await p4.goto(`/app-setup#c=${CLAIM}`)
+    await expect(p4.getByRole('heading', { name: 'This link has expired' })).toBeVisible()
+    await expect(p4.getByText('The app can get you a new one now.')).toBeVisible()
+    await p4.getByTestId('app-setup-new-link').click()
+    expect(await p4.evaluate(() => (window as unknown as { __finish?: number }).__finish)).toBe(1)
+    await c4.close()
     // a plain browser: nothing asked, the claim leaves the address
     const c3 = await browser.newContext({ userAgent: MAC_CHROME, locale: 'en-US' })
     const p3 = await c3.newPage()
@@ -359,6 +417,22 @@ test.describe('/app-setup (a team made from the desktop app)', () => {
     await expect.poll(() => new URL(p3.url()).hash).toBe('')
     expect(asked).toBe(0)
     await c3.close()
+  })
+
+  // live QA 2026-11-28: a Google owner never saw the username made from the e-mail
+  test('a Google owner: no password, and the username line says Google or e-mail work too', async ({ page, browser }) => {
+    await reset(page, { teamLocale: 'en', usersFollowTeam: true })
+    const ctx = await browser.newContext({ userAgent: MAC_CHROME, locale: 'en-US' })
+    const p = await ctx.newPage()
+    await fakeDesktop(p)
+    await p.route('**/api/setup/console/preview', (r) => r.fulfill({ status: 200, json: { ...PREVIEW, google: true } }))
+    await p.goto(`/app-setup#c=${CLAIM}`)
+    await expect(p.getByRole('heading', { name: 'Welcome to Acme Studio, Alex Kim' })).toBeVisible()
+    await expect(p.getByTestId('app-setup-username')).toContainText('Your username is alex')
+    await expect(p.getByTestId('app-setup-username')).toContainText('You can also sign in with Google or your email.')
+    await expect(p.getByTestId('app-setup-password')).toHaveCount(0)
+    await expect(p.getByTestId('app-setup-continue')).toBeEnabled()
+    await ctx.close()
   })
 
   // QA 0202 (desktop 0.20.2): the page was English in a Korean app; a reload said "expired"; opening the team again

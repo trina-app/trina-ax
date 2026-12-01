@@ -19,7 +19,7 @@ import clsx from 'clsx'
 import { rowName } from '../components/list/List'
 import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2 } from 'lucide-react'
 import { lazy, useEffect, useId, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { type Effort, type EngineId, type Memory, type Session, type TextSize, type Theme } from '@mycel/shared/api'
 import { APP_DOWNLOADS, PROFILE_TITLE_MAX } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../lib/api'
@@ -44,7 +44,7 @@ import { toast } from '../store/ui'
 import { ChangePasswordForm } from './Auth'
 import { MyCredentials } from './admin/Credentials'
 import { BrowserSettings } from './BrowserSettings'
-import { browserTabShown } from './settingsTabs'
+import { browserTabShown, chromeLinkHere } from './settingsTabs'
 import { browserSettingsBridge, clientKind, desktop, storeApp } from '../lib/desktop'
 import { mobileApp } from '../lib/mobile'
 import { pickTextSize, TEXT_SIZE_PERCENT, TEXT_SIZES, useTextSize } from '../lib/textSize'
@@ -89,6 +89,8 @@ export interface SettingsFold { browser: boolean; devEnvSites: boolean }
 export default function SettingsPane({ tab, fold }: { tab: string; fold?: SettingsFold }) {
   const me = useMeStrict()
   const browser = browserSettingsBridge()
+  const phone = useMediaQuery('(max-width: 767.98px)')
+  const chrome = chromeLinkHere({ phone, phoneApp: !!mobileApp(), freeRoam: useFreeRoam() })
   return (
     <>
       {tab === 'profile' && <Profile />}
@@ -97,13 +99,14 @@ export default function SettingsPane({ tab, fold }: { tab: string; fold?: Settin
       {tab === 'security-devices' && <Security all />}
       {tab === 'usage' && <MyUsage key={`${me.user.id}:${me.session.id}`} />}
       {/* the dialog decides whether the section is there (it stays after its switch is turned off) */}
-      {tab === 'browser' && browserTabShown(Boolean(browser), me.team.webAllowAll, true) && <BrowserSettings bridge={browser} />}
+      {tab === 'browser' && browserTabShown(Boolean(browser), me.team.webAllowAll, true, chrome) && <BrowserSettings bridge={browser} chrome={chrome} />}
       {tab === 'memory' && <Memories />}
       {tab === 'export' && !isGuestMe(me) && <MyExportSection />}
       {tab === 'allowances' && <AiAllowances key={`${me.user.id}:${me.session.id}`} folded={!!fold} />}
       {/* a phone: the sites the AI may open are parts of this page (Settings' list has no rows of their own for them) */}
       {tab === 'allowances' && fold?.browser && <BrowserSettings bridge={browser} part />}
       {tab === 'allowances' && fold?.devEnvSites && <DevEnvSites key={`dev-env:${me.user.id}:${me.session.id}`} part />}
+      {tab === 'allowances' && fold && <FoldedPartScroll />}
       {/* Connectors and a connector's page: one element for both, so what is under way (a Google sign-in started from
           the list's +) stays when the page opens */}
       {(tab === 'connectors' || tab === 'connector') && <ConnectorsSettings key={`connectors:${me.user.id}:${me.session.id}`} />}
@@ -116,6 +119,28 @@ export default function SettingsPane({ tab, fold }: { tab: string; fold?: Settin
       {tab === 'account-delete' && <AccountDeletion key={`${me.user.id}:${me.session.id}`} />}
     </>
   )
+}
+
+/** A phone's 트리나에게 허용한 것 opened from an old address (/settings/browser, /settings/dev-env-sites: SettingsDialog.tsx
+ * sends `state.part`): once that part is on the page (it loads its own data), it is scrolled to the top, so the address
+ * lands where it said. A part that is not there for this person: the page stays at its top (its list of sites). */
+function FoldedPartScroll() {
+  const part = (useLocation().state as { part?: string } | null)?.part
+  useEffect(() => {
+    const sel = part === 'browser' ? '[data-testid="browser-settings"][data-part]' : part === 'dev-env-sites' ? '[data-testid="dev-env-sites"][data-part]' : null
+    if (!sel) return
+    let frame = 0
+    const until = Date.now() + 3000
+    const look = () => {
+      // after the list above it has come (its rows would push the part down again)
+      const el = document.querySelector('[data-testid="allowance-list"], [data-testid="allowances-empty"]') && document.querySelector<HTMLElement>(sel)
+      if (el) return void el.scrollIntoView({ block: 'start' })
+      if (Date.now() < until) frame = requestAnimationFrame(look)
+    }
+    frame = requestAnimationFrame(look)
+    return () => cancelAnimationFrame(frame)
+  }, [part])
+  return null
 }
 
 /** `page`: the title is the section's own name, which a phone's bar already shows (SettingsDialog.tsx): there it is

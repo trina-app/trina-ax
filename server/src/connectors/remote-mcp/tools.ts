@@ -6,6 +6,7 @@ import { authorize } from '../../policy/authorize'
 import { ToolError } from '../../policy/errors'
 import { atLeast } from '../../policy/access'
 import { listSkills, skillInfo } from '../../chat/skills'
+import { versionNumbers } from '../../skills/versions'
 import { sourceKey, sourceOf } from '../../chat/read-scope'
 import { teamRuleFiles } from '../../chat/prompt'
 import { audit } from '../../admin/audit'
@@ -18,6 +19,8 @@ import { createDownloadLink, downloadLinkTool } from './download-link'
 import { shareSkills, shareSkillsTool } from './share'
 import { GROUP_TOOLS, groupTool, groupTools } from './groups'
 import { mergeSources, ROOM_SEND, ROOM_TOOLS, roomReadTools, roomSendTool, roomTool } from './rooms'
+import { BROWSER_TOOL_NAMES, remoteBrowserOf, type BrowserOut, type Elicit } from './browser'
+import { grantApp } from './oauth'
 
 const WRITE = new Set(['write', 'edit', 'upload_file', 'create_upload_link', 'share_skills'])
 // the connector's own tools (not FILE_TOOLS); create_download_link is read-scope (not in WRITE)
@@ -27,7 +30,7 @@ const toolList = Object.entries(FILE_TOOLS).map(([name, t]) => {
   delete schema.$schema
   return { name, description: t.description, inputSchema: schema, annotations: { readOnlyHint: !WRITE.has(name), destructiveHint: WRITE.has(name), openWorldHint: false } }
 })
-const skillTool = { name: 'skills_list', description: 'Discover the team skills you can read, the skills of your groups (group: { id, name }; only that group\'s members see them) and your own personal skills (personal: true). One name: your personal skill replaces a group\'s or the team\'s, a group\'s replaces the team\'s. Entries with rule: true are team rules (skills/*.md without a skill header) that every teammate\'s AI follows: read them before working on team files. Use read on a returned path when needed. Skill metadata never grants tool permissions or executes scripts.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } }
+const skillTool = { name: 'skills_list', description: 'Discover the team skills you can read, the skills of your groups (group: { id, name }; only that group\'s members see them) and your own personal skills (personal: true). One name: your personal skill replaces a group\'s or the team\'s, a group\'s replaces the team\'s. Entries with rule: true are team rules (skills/*.md without a skill header) that every teammate\'s AI follows: read them before working on team files. version: the number of the skill\'s newest saved version (v1, v2, …), when the team keeps one. Use read on a returned path when needed. Skill metadata never grants tool permissions or executes scripts.', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } }
 const result = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], ...(isError ? { isError: true } : {}) })
 type Memory = { files: TurnFiles; tail: Promise<void>; queued: number; touched: number }
 /** A skills_list entry for a team rule (skills/*.md without a skill header): every teammate's AI follows it. */
@@ -48,7 +51,9 @@ export class RemoteTools {
     const admin = scopes.includes(ADMIN_SCOPE) && isTeamAdmin(this.ctx.db, g.user_id)
     const rooms = scopes.includes(ROOMS_SCOPE), roomsWrite = rooms && scopes.includes(ROOMS_WRITE_SCOPE)
     return [...[...toolList, uploadTool, uploadLinkTool, downloadLinkTool].filter(t => !WRITE.has(t.name) || scopes.includes('mcp:write')), skillTool,
-      ...(scopes.includes('mcp:write') ? [shareSkillsTool] : []), ...(rooms ? roomReadTools : []), ...(roomsWrite ? [roomSendTool] : []), ...(admin ? groupTools : [])]
+      ...(scopes.includes('mcp:write') ? [shareSkillsTool] : []), ...(rooms ? roomReadTools : []), ...(roomsWrite ? [roomSendTool] : []), ...(admin ? groupTools : []),
+      // the person's own browser profiles (mcp:browser, browser.ts)
+      ...remoteBrowserOf(this.ctx).list(g)]
   }
   private policy(user: string) {
     return hash(JSON.stringify({
@@ -63,8 +68,16 @@ export class RemoteTools {
    * edit, the write counters) stay the connection's: a client can send any id, and one per call must not give it more
    * calls at once, more memory slots or a fresh write budget.
    */
+  /** A browser tool (BROWSER_TOOL_NAMES): its own queues and limits per session and person (browser.ts), not this
+   * connection's file queue. `elicit`: the session's client opens URL elicitations (transport.ts). */
+  browser(token: string, name: string, args: unknown, signal?: AbortSignal, session: string | null = null, elicit?: Elicit): Promise<BrowserOut> {
+    const oauth = this.oauth(), grant = oauth.authenticate(token)
+    const scope = openScope(this.ctx.db, grant.id, session, oauth.now())
+    return remoteBrowserOf(this.ctx).call({ oauth, token, grant, clientName: grantApp(this.ctx.db, grant.id) ?? 'An app', name, args, session, scope, signal, elicit })
+  }
   async call(token: string, name: string, args: unknown, signal?: AbortSignal, session: string | null = null) {
     const oauth = this.oauth(), grant = oauth.authenticate(token)
+    if (BROWSER_TOOL_NAMES.has(name)) return this.browser(token, name, args, signal, session) as unknown as ReturnType<typeof result>
     oauth.rate('tool-user', grant.user_id, 120)
     if (name !== 'skills_list' && name !== 'share_skills' && !CONNECTOR_ONLY.has(name) && !GROUP_TOOLS.has(name) && !ROOM_TOOLS.has(name) && !Object.hasOwn(FILE_TOOLS, name)) return result('Unknown tool.', true)
     // Bound idle memory; read sources survive eviction/restart in remote_mcp_scopes.
@@ -122,7 +135,10 @@ export class RemoteTools {
         // and the team rules the in-app AI follows (chat/prompt.ts teamRuleFiles: the first SKILL_FILES_MAX the person may read),
         // marked rule: true; the client reads them with read, so they join the read scope as any read does
         const rules = teamRuleFiles(this.ctx.files, user)
-        const skills = [...listSkills(this.ctx.files, user).map(skillInfo), ...[...rules.paths, ...rules.unread].sort().map(ruleInfo)]
+        // each skill with the number of its newest version (skills/versions.ts), when one is recorded
+        const listed = listSkills(this.ctx.files, user)
+        const versions = versionNumbers(this.ctx.db, listed.map((s) => s.path))
+        const skills = [...listed.map((s) => { const v = versions.get(s.path); return v ? { ...skillInfo(s), version: v } : skillInfo(s) }), ...[...rules.paths, ...rules.unread].sort().map(ruleInfo)]
         return result(JSON.stringify(skills))
       }
       if (name === 'share_skills') {

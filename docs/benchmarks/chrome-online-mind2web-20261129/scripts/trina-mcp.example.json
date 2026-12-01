@@ -1,0 +1,1 @@
+{"mcpServers":{"trina":{"type":"http","url":"https://<your team address>/mcp","headers":{"Authorization":"Bearer <a Trina AX MCP token with Use my browser profiles>"}}}}

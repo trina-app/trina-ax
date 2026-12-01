@@ -8,12 +8,28 @@ import { BROWSER_CALL_SITES_MAX, BrowserResult, BrowserSiteKey, type BrowserCall
 import { uuidv7 } from '@mycel/shared'
 import type { Hub } from './hub'
 import type { Logger } from '../log'
-import { CallRelay, type CallRelayOptions } from './call-relay'
+import { CallRelay, isChromeWindow, type CallRelayOptions, type WindowTransport } from './call-relay'
 import { BrowserUploads } from './browser-uploads'
+import type { ChromeLinks } from '../chrome/links'
+
+/** The relay's windows: the hub's desktop windows, and the person's linked Chrome (`chrome:<linkId>`, chrome/links.ts) */
+class BrowserWindows implements WindowTransport {
+  constructor(private hub: Hub, private chrome: ChromeLinks | null) {}
+  onWindow(l: (userId: string, windowId: string, state: 'open' | 'closed') => void) { this.hub.onWindow(l); this.chrome?.onWindow(l) }
+  isWindowOpen(userId: string, windowId: string) { return isChromeWindow(windowId) ? !!this.chrome?.isWindowOpen(userId, windowId) : this.hub.isWindowOpen(userId, windowId) }
+  paneOfWindow(userId: string, windowId: string) { return isChromeWindow(windowId) ? this.chrome?.paneOfWindow(userId, windowId) : this.hub.paneOfWindow(userId, windowId) }
+  publishTo(userId: string, windowId: string, ev: Parameters<Hub['publishTo']>[2]) { return isChromeWindow(windowId) ? (this.chrome?.publishTo(userId, windowId, ev) ?? 0) : this.hub.publishTo(userId, windowId, ev) }
+}
 
 export { MAX_POLLERS_PER_USER } from './call-relay'
 /** a call waits at most this long for its result (site prompts on the desktop wait up to 3 min) */
-export type BrowserRelayOptions = CallRelayOptions
+/** `chromeSlowMs` / `chromePickUpMs`: a linked Chrome that has not picked up a call (its ack) this long after it went out:
+ * the step says the AI is waking that Chrome up, then the call fails with CHROME_NOT_PICKED_UP (QA TC-9609: a profile
+ * that had just woken up spun "Open page" for 2 min 40 s) */
+export type BrowserRelayOptions = CallRelayOptions & { chromeSlowMs?: number; chromePickUpMs?: number }
+
+/** What the AI is told when the person's Chrome did not pick up a call in time: nothing ran, and what the person does. */
+export const CHROME_NOT_PICKED_UP = (seconds: number) => `browser_unavailable: the user's browser profile did not pick up this step within ${seconds} seconds (its Chrome may be asleep, minimised for a long time, or busy), so nothing was done there. Tell the user to click that Chrome window (or the extension's icon in it) so it wakes up, then try the step once more; do not switch to another profile on your own.`
 
 const fail = (callId: string, error: string): BrowserResult => ({ callId, ok: false, content: [], error })
 
@@ -21,26 +37,37 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
   /** file_upload's single-use tickets (browser-uploads.ts) */
   readonly uploads = new BrowserUploads()
 
-  constructor(hub: Hub, log: Logger, o: BrowserRelayOptions = {}) {
-    super(hub, log, {
+  private chromeSlowMs: number
+  private chromePickUpMs: number
+
+  constructor(hub: Hub, log: Logger, o: BrowserRelayOptions = {}, chrome: ChromeLinks | null = null) {
+    super(new BrowserWindows(hub, chrome), log, {
       callFrame: (windowId, call) => ({ type: 'browser.call', data: { windowId, call } }),
       cancelFrame: (windowId, callId) => ({ type: 'browser.cancel', data: { windowId, callId } }),
       failure: fail,
       parse: (raw) => { const r = BrowserResult.safeParse(raw); return r.success ? r.data : null },
-      noWindow: 'browser_unavailable: the desktop app window that sent this message is not connected',
-      windowGone: 'browser_unavailable: the desktop app window did not come back',
+      noWindow: 'browser_unavailable: the browser this answer uses is not connected (the desktop app window, or the user\'s Chrome)',
+      windowGone: 'browser_unavailable: the browser this answer uses did not come back (the desktop app window, or the user\'s Chrome)',
       name: (call) => `browser ${call.tool}`,
     }, o)
+    this.chromeSlowMs = o.chromeSlowMs ?? 10_000
+    this.chromePickUpMs = o.chromePickUpMs ?? 60_000
     hub.onClientFrame((s, f) => {
-      if (f.type === 'browser.ack') this.ack(s.userId, f.callId)
-      else if (f.type === 'browser.result') this.result(s.userId, f.result)
+      if (f.type === 'browser.ack') this.ack(s.userId, f.callId, s.windowId)
+      else if (f.type === 'browser.result') this.result(s.userId, f.result, s.windowId)
+    })
+    chrome?.onFrame((userId, windowId, f) => {
+      if (f.type === 'browser.ack') this.ack(userId, f.callId, windowId)
+      else this.result(userId, f.result, windowId)
     })
   }
 
   /** Run one browser tool on the window's pane. Never throws: failures come back as ok:false results. `prepare`: the
    * call's arguments made with its callId and deadline (file_upload's tickets), or a refusal (nothing is sent). */
-  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserToolName; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string }): Promise<BrowserResult> {
+  async call(o: { userId: string; windowId: string; turnId: string; chatId: string; tool: BrowserToolName; args: Record<string, unknown>; signal?: AbortSignal; sites?: string[]; office?: string[]; anySite?: true; run?: { id: string; title: string; here?: true; pageSite?: true }; prepare?: (callId: string, deadline: number) => Record<string, unknown> | string; /** a linked Chrome has not picked the call up after a while (the step says it is waking up) */ onSlow?: () => void }): Promise<BrowserResult> {
     const callId = uuidv7()
+    // a call to a linked Chrome always names its run: the extension keeps each run's tabs apart by it
+    if (isChromeWindow(o.windowId) && !o.run) return { callId, ok: false, content: [], error: 'browser_unavailable: no run for this call' }
     const deadline = Date.now() + this.o.callTimeoutMs
     let args = o.args
     if (o.prepare) {
@@ -59,8 +86,14 @@ export class BrowserRelay extends CallRelay<BrowserCall, BrowserResult> {
       callId, turnId: o.turnId, chatId: o.chatId, tool: o.tool, args, deadline,
       // what the person already allowed (chat/tools.ts browserTool): sent only when there is something to say
       ...(sites.length ? { sites } : {}), ...(office.length ? { office } : {}),
+      // "Allow all sites in this profile" (chrome/all-sites.ts): only ever to a linked Chrome (the desktop app's own
+      // browser keeps its own "Allow all websites")
+      ...(o.anySite && isChromeWindow(o.windowId) ? { anySite: true as const } : {}),
+      ...(o.run ? { run: { id: o.run.id.slice(0, 100), title: o.run.title.slice(0, 80), ...(o.run.here ? { here: true as const, ...(o.run.pageSite ? { pageSite: true as const } : {}) } : {}) } } : {}),
     }
-    const r = await this.open({ userId: o.userId, windowId: o.windowId, call, timeoutError: `browser tool ${o.tool} timed out`, signal: o.signal })
+    // a linked Chrome acks a call the moment it gets it: one that has not after a while is asleep or gone quiet
+    const pickUp = isChromeWindow(o.windowId) ? { slowMs: this.chromeSlowMs, ...(o.onSlow ? { onSlow: o.onSlow } : {}), failMs: this.chromePickUpMs, error: CHROME_NOT_PICKED_UP(Math.round(this.chromePickUpMs / 1000)) } : undefined
+    const r = await this.open({ userId: o.userId, windowId: o.windowId, call, timeoutError: `browser tool ${o.tool} timed out`, signal: o.signal, ...(pickUp ? { pickUp } : {}) })
     return { ...r, callId }
   }
 }

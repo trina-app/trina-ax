@@ -73,7 +73,7 @@ import { keepThreadRef, shownQuestion, type SendTarget } from '../../lib/sideCha
 import FileSummary from './FileSummary'
 import SourcesList from './SourcesList'
 import { StepFixes } from './StepFix'
-import Steps, { StepMemoryOwn, StepPostView, stepsGotPast } from './Steps'
+import Steps, { StepMemoryOwn, StepPostView, stepsGotPast, stepsTriedAgain } from './Steps'
 import { answerFlow, type FlowItem } from '../../lib/answerFlow'
 import DeckProgress from './DeckProgress'
 import { SkillChip } from './SkillChip'
@@ -600,6 +600,8 @@ function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false 
   const items = useMemo(() => answerFlow(m.content, m.steps, streaming), [m.content, m.steps, streaming])
   // a failed step the AI got past in a later group is not red: decided over the whole answer, once
   const gotPast = useMemo(() => stepsGotPast(m.steps), [m.steps])
+  // ...and the failed tries a later call of their kind followed: only the last try says how it ended
+  const triedAgain = useMemo(() => stepsTriedAgain(m.steps), [m.steps])
   // the final text (and the cards right after it) come after `between`
   let tail = items.length
   while (tail > 0 && items[tail - 1]!.kind === 'cards') tail--
@@ -612,7 +614,7 @@ function AnswerFlow({ m, chatId, streaming, receipt, between, hideSteps = false 
     switch (it.kind) {
       case 'steps':
         if (hideSteps) return null
-        return <div key={it.key} className={clsx(after && 'mt-3')}><Steps steps={it.steps} streaming={it.live} failed={m.status === 'error'} receipt={it.first ? receipt : undefined} gotPast={gotPast} /></div>
+        return <div key={it.key} className={clsx(after && 'mt-3')}><Steps steps={it.steps} streaming={it.live} failed={m.status === 'error'} receipt={it.first ? receipt : undefined} gotPast={gotPast} triedAgain={triedAgain} /></div>
       case 'note':
         return <div key={it.key} className={clsx(at(i + 1) !== 'steps' && i + 1 < items.length && 'mb-3', after && 'mt-3')} data-testid="answer-interim"><Markdown text={it.text} streaming={false} /></div>
       case 'text':

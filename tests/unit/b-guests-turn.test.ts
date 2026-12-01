@@ -49,6 +49,8 @@ test('AI team: the guest runs on the named team connection, with the guest tools
   expect(r.done.error ?? null).toBeNull()
   const tools = String(r.done.content).trim().split(',')
   expect(tools).toContain('edit_files')
+  // Word, Excel and PowerPoint as PDF (and Hangul, where its plugin is on): changed in place within the guest's own access
+  for (const yes of ['edit_pdf', 'edit_office', 'comment_docx']) expect(tools).toContain(yes)
   for (const no of ['find_skills', 'skill', 'post_to_room', 'change_project_members', 'connect_service', 'web_fetch', 'schedule_create', 'hwp_render']) expect(tools).not.toContain(no)
   // the member's turn keeps the team's tools
   const m = await newChat('alice')

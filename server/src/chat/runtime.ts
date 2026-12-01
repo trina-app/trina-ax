@@ -18,13 +18,16 @@ import { newId } from '../db'
 import { Schedules } from './schedules'
 import { Hub, type HubOptions } from '../realtime/hub'
 import { BrowserRelay, type BrowserRelayOptions } from '../realtime/browser-relay'
+import { ChromeLinks } from '../chrome/links'
+import { ChromeComputers } from '../chrome/computer'
+import { onLinksEnded, sweepChrome, unlink as unlinkChrome, unlinkAll as unlinkAllChrome } from '../chrome/store'
 import { LocalRelay } from '../realtime/local-relay'
 import { startPresence, type Presence, type PresenceOptions } from '../realtime/presence'
 import { startRoomTyping } from '../rooms/typing'
 import { startLooking, type Looking } from '../realtime/looking'
 import { ChatStore, type ChatRow, type MessageRow } from './store'
 import { LocalEngines, safeModel, type EngineProvider } from './engines'
-import { STALL_TIMEOUT_MS, TurnExec, composeMessage, type LauncherStop, type TurnSpec } from './turn'
+import { STALL_TIMEOUT_MS, TurnExec, composeMessage, settleWaitingStep, type LauncherStop, type TurnSpec } from './turn'
 import { engineError, tr } from './i18n'
 import { forgetPurgedChats, launcherSockOf, retryPendingForgets } from './forget'
 import { effectiveConcurrency, memoryAdmission } from '../system/limits'
@@ -37,7 +40,8 @@ import { QueueStore } from './queue-store'
 import { launcherStatus } from '../native'
 import { MCP_TOOL_TIMEOUT_MS } from '../engine/claude'
 import { maskStoredTitles, placeholderTitle } from './title'
-import { hideKeysInStoredMemories, redactorFor } from '../integrations/connections/redact'
+import { hideKeysInStoredMemories, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { givenSecrets, redactorWithTyped } from './typed-secrets'
 import { findKeysInOldFiles } from '../integrations/connections/file-scan'
 import { memoryLines } from './prompt'
 import { isConversationRow, noteSharedMessage, unreadByUser, type Ring } from './message-notices'
@@ -49,7 +53,7 @@ import { publishDoneToOthers } from './live-answer'
 import { newAnswerRecord } from './shared-answers'
 import { OutsideText } from './auto-memory'
 import { SharedWaiting } from './shared-waiting'
-import { answersToSave, answerWords, closeChatQuestions, pressParent, labelsHidden, hasOpenQuestion, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
+import { answersToSave, answerWords, closeChatQuestions, questionsWaitInCall, pressParent, labelsHidden, hasOpenQuestion, openCardsIn, chatsWithCardsOf, readyAnswers, reopenAnswers, saveAnswered, type AnsweredQuestion } from './open-questions'
 
 export const DEFAULT_CONCURRENCY = 3
 export const DEFAULT_ASK_USER_TIMEOUT_MS = 10 * 60_000
@@ -251,6 +255,12 @@ export class ChatRuntime {
   readonly schedules: Schedules
   readonly hub: Hub
   readonly relay: BrowserRelay
+  /** the Chromes people linked: their live connections (chrome/links.ts), windows `chrome:<linkId>` of the relay */
+  readonly chrome: ChromeLinks
+  /** the browser profiles of the person's computer, through their open desktop app (chrome/computer.ts) */
+  readonly computers: ChromeComputers
+  private offChromeEnded: () => void
+  private chromeSweeper: ReturnType<typeof setInterval>
   /** apps on the person's computer (realtime/local-relay.ts; integrations/connections/local.ts) */
   readonly localRelay: LocalRelay
   readonly presence: Presence
@@ -358,7 +368,23 @@ export class ChatRuntime {
     }
     this.hub = new Hub(ctx, o.hub)
     this.hub.onWindow((userId, windowId) => { try { this.windowCardsChanged(userId, windowId) } catch (e) { ctx.log.warn('chat update after a window change failed', { err: e }) } })
-    this.relay = new BrowserRelay(this.hub, ctx.log.child({ c: 'browser' }), o.relay)
+    this.chrome = new ChromeLinks(ctx, (userId, linkId) => { unlinkChrome(ctx.db, userId, linkId) })
+    this.computers = new ChromeComputers(ctx.db, this.hub)
+    // every session of a person ended (sign out everywhere, password changed, disabled, deleted): their Chrome too
+    this.hub.onUserEnded((userId) => {
+      try { unlinkAllChrome(ctx.db, userId) } catch (e) { ctx.log.warn('ending chrome links failed', { err: e }) }
+      this.chrome.dropUser(userId)
+    })
+    // the person stopped a chat's run in their Chrome (its run id is the chat's id): that chat's running answer of theirs
+    // stops using tools and asks what next (an MCP app's run is remote-mcp/browser.ts's)
+    this.chrome.onRunStopped((userId, runId) => {
+      for (const e of this.running.values()) if (e.spec.chatId === runId && e.spec.userId === userId && e.browserVia === 'chrome') e.chromeStopped = true
+    })
+    this.relay = new BrowserRelay(this.hub, ctx.log.child({ c: 'browser' }), o.relay, this.chrome)
+    // links that ended outside a route (a password change keeping this session, 30 days unused) close at once
+    this.offChromeEnded = onLinksEnded((ids) => { for (const id of ids) this.chrome.drop(id) })
+    this.chromeSweeper = setInterval(() => { try { sweepChrome(ctx.db) } catch (e) { ctx.log.warn('chrome sweep failed', { err: e }) } }, 60 * 60_000)
+    ;(this.chromeSweeper as { unref?: () => void }).unref?.()
     this.localRelay = new LocalRelay(this.hub, ctx.log.child({ c: 'local-apps' }), o.relay ? { windowGoneMs: o.relay.windowGoneMs, sweepMs: o.relay.sweepMs, pollStaleMs: o.relay.pollStaleMs, repollMs: o.relay.repollMs } : {})
     // online status from the same windows (docs/DECISIONS.md "접속 상태")
     this.presence = startPresence(this.hub, ctx, o.presence)
@@ -909,6 +935,9 @@ export class ChatRuntime {
   turnFinished(exec: TurnExec) {
     if (this.running.get(exec.id) !== exec) return
     this.running.delete(exec.id)
+    // an answer in the person's Chrome finished: its run (the chat's) no longer holds one of the profile's runs; its
+    // window stays for the next message (chrome-extension/src/runs.ts)
+    if (exec.browserVia === 'chrome') try { this.chrome.endRun(exec.spec.userId, exec.spec.chatId, false) } catch (e) { this.log.warn('chrome run end failed', { err: e }) }
     this.quarantined.delete(exec.id)
     this.parked.delete(exec.id)
     this.placeTold.delete(exec.id)
@@ -1050,6 +1079,8 @@ export class ChatRuntime {
   createTurn(o: {
     /** Scheduled runs create their chat inside the admission transaction, after the capacity check. */
     chat: ChatRow | (() => ChatRow); userId: string; locale: Locale; windowId: string | null; clientKind: string | null
+    /** sent from a linked profile's side panel (its link: chrome/panel.ts) */
+    panelLink?: string | null
     engine: EngineId; model: string | null
     /** the depth (Effort); absent = the chat's own (null: not chosen) */
     effort?: Effort | null
@@ -1059,6 +1090,8 @@ export class ChatRuntime {
     substitutedFrom?: EngineId
     /** the person's device time zone (TurnSpec.timeZone) */
     timeZone?: string
+    /** where the message was typed (TurnSpec.origin) */
+    origin?: 'search'
     /** `parentId` a function: read inside the admission transaction from the chat `chat()` returned (a scheduled run that
      * continues an existing chat under its newest answer) */
     user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string }
@@ -1109,8 +1142,13 @@ export class ChatRuntime {
           attachments: o.user.attachments, status: 'done', clientMessageId: o.user.clientMessageId, autoSent: !!o.scheduled })
         if (o.answered?.length) saveAnswered(this.db, userMessageId, o.answered)
       }
-      // the AI's questions still open here go: answered ones with this turn, the rest because the chat went on
-      closedQuestions = closeChatQuestions(this.db, chat.id, userMessageId || null)
+      // the AI's questions still open here go: answered ones with this turn, the rest because the chat went on. The
+      // person's own new message, typed in an app they watch, also closes their waiting approval cards as not done, as
+      // typing instead of answering a permission prompt does in Claude Code (docs/decisions/20261128-stale-approval-
+      // cards.md). Not an answer to a card (a press), a scheduled run, a question from Slack or a turn the server starts:
+      // nobody moved on there. Another person's message in a shared chat leaves them: only the asker decides their card
+      const movedOnBy = o.user && !o.scheduled && !o.answered?.length && !questionsWaitInCall(o.clientKind) ? o.userId : null
+      closedQuestions = closeChatQuestions(this.db, chat.id, userMessageId || null, movedOnBy)
       assistantId = this.store.insertMessage({ chatId: chat.id, parentId: userMessageId, role: 'assistant', authorId: null, content: '', status: 'streaming',
         turnId, engine, model })
       // a shared chat's answer is recorded from the moment it exists: what it reads, who saw the chat then (an answer
@@ -1123,21 +1161,39 @@ export class ChatRuntime {
       this.db.query(`INSERT INTO turns (id, chat_id, user_id, engine, model, effort, status, started_at, queued_at, message_id, user_message_id, window_id, client_kind, queue_seq, schedule_id, scheduled_for, shared_checked, people_checked)
         VALUES (?,?,?,?,?,?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`).run(turnId, chat.id, o.userId, engine, model, effort, now, now, assistantId, userMessageId, o.windowId, o.clientKind, queueSeq, o.scheduled?.id ?? null, o.scheduled?.dueAt ?? null)
       // a chat without a title gets a placeholder from this message (title.ts); the AI may name it later (set_title)
-      // never a stored connection secret of this person in it (QA INT-13, B-W5-1)
-      const title = chat.title || (o.user ? placeholderTitle(o.user.content, o.user.attachments, redactorFor(this.ctx, o.userId).hide, !!chat.side_room_id) : '')
+      // never a stored connection secret of this person in it (QA INT-13, B-W5-1). A continuation's "<original>
+      // (이어서)" (title_source 'fork', chat/fork.ts) is replaced by its first new message's placeholder the same way and
+      // becomes automatic; nothing to make one of keeps it (docs/decisions/20261128-fork-retitle-first-message.md)
+      const placeholder = o.user && (!chat.title || chat.title_source === 'fork')
+        ? placeholderTitle(o.user.content, o.user.attachments, titleHider(redactorFor(this.ctx, o.userId), o.user.content), !!chat.side_room_id) : ''
+      // the title as the row has it now, never the one read before the send's awaits (a rename meanwhile wins); an empty
+      // one gets the placeholder
+      const title = chat.title ? null : placeholder
       // a shared chat keeps its creator's engine: another person's turn runs on theirs without changing the chat's
-      if (isSharedRow(chat) && chat.user_id !== o.userId) this.db.query('UPDATE chats SET active_leaf_id = ?, title = ?, updated_at = ? WHERE id = ?').run(assistantId, title, now, chat.id)
-      else this.db.query('UPDATE chats SET active_leaf_id = ?, title = ?, engine = ?, model = ?, effort = ?, updated_at = ? WHERE id = ?')
+      if (isSharedRow(chat) && chat.user_id !== o.userId) this.db.query("UPDATE chats SET active_leaf_id = ?, title = COALESCE(NULLIF(title, ''), ?, ''), updated_at = ? WHERE id = ?").run(assistantId, title, now, chat.id)
+      else this.db.query("UPDATE chats SET active_leaf_id = ?, title = COALESCE(NULLIF(title, ''), ?, ''), engine = ?, model = ?, effort = ?, updated_at = ? WHERE id = ?")
         .run(assistantId, title, engine, model, effort, now, chat.id)
+      // only while it is still the continuation's title (a rename by the person in the meantime wins)
+      if (chat.title_source === 'fork' && placeholder) this.db.query("UPDATE chats SET title = ?, title_source = 'auto' WHERE id = ? AND title_source = 'fork'").run(placeholder, chat.id)
+      // the chat's first message came from ⌘K "Ask Trina": search_chats leaves it out while that is its only question
+      if (o.origin === 'search' && o.user) this.db.query('UPDATE chats SET from_search = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id AND role = \'user\' AND id <> ?)').run(chat.id, userMessageId)
       o.scheduled?.commit(chat.id)
     })()
-    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, engine, model, effort, locale: o.locale,
-      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}) }
+    const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
+      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)
     // Who asked, never the question's words: those are the asker's alone
     const closedOthers = isSharedRow(chat) && o.user && !o.scheduled ? closedQuestions.filter((q) => !q.answered && q.userId !== o.userId && q.question).map((q) => ({ name: labelName(this.store, q.userId) })) : []
     if (closedOthers.length) spec.closedOthers = closedOthers
+    // the person's own waiting cards this message went past: each call is declined for the AI (turn.ts movedOnNote)
+    const movedOn = closedQuestions.flatMap((q) => (q.movedOn ? [{ ...q.movedOn, userId: q.userId }] : []))
+    const ownMoved = movedOn.filter((m) => m.userId === o.userId)
+    if (ownMoved.length) spec.movedOn = ownMoved.map((m) => ({ tool: m.tool, args: m.args }))
+    // another person's waiting read cards this message closed in a shared chat (docs/decisions/20261130-shared-chat-
+    // waiting-card.md): whose request stopped there (turn.ts closedCardNote). Who, never what
+    const closedCards = [...new Set(movedOn.filter((m) => m.userId !== o.userId).map((m) => m.userId))].map((id) => ({ name: labelName(this.store, id) }))
+    if (closedCards.length) spec.closedCards = closedCards
     // what the sending window shows at this moment, for looking_at (realtime/looking.ts; never for a scheduled run)
     if (o.windowId && !o.scheduled) this.looking.snapshot(turnId, o.userId, o.windowId)
     // as the person who sent it sees them (a shared chat: chat/shared.ts messageFor)
@@ -1152,6 +1208,8 @@ export class ChatRuntime {
     this.enqueue(spec)
     try {
     for (const q of closedQuestions) this.hub.publish(q.userId, { type: 'turn.request.closed', data: { turnId: q.turnId, requestId: q.requestId, reason: q.answered ? 'answered' : 'turn_ended' } })
+    // the step under the asking answer stops waiting and says the person went past it ("답하지 않고 넘어가서 하지 않았어요")
+    for (const m of movedOn) settleWaitingStep(this, m.userId, m.messageId, m.tool, 'moved_on')
     if (o.scheduled) this.publishChat(o.userId, chat.id, 'created')
     if (userMessage) this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: userMessage } })
     this.hub.publish(o.userId, { type: 'message.created', data: { chatId: chat.id, message: assistantMessage } })
@@ -1541,9 +1599,21 @@ export class ChatRuntime {
       for (const e of execs) e.interruptForRequeue(cause)
       await Promise.race([Promise.all(execs.map((e) => e.done)), Bun.sleep(6000)])
       this.relay.close()
+      this.chrome.closeAll()
+      this.offChromeEnded()
+      clearInterval(this.chromeSweeper)
       this.localRelay.close()
       this.hub.close()
     })()
     return this.shutdownP
   }
+}
+
+/** A placeholder title's hider: the person's stored keys and any password, PIN or code they gave in this message
+ * (typed-secrets.ts givenSecrets; a title travels further than the message: lists, pushes, links). */
+function titleHider(stored: Redactor, text: string): (s: string) => string {
+  try {
+    const given = givenSecrets([text])
+    return given.length ? redactorWithTyped(stored, given).hide : stored.hide
+  } catch { return stored.hide }
 }

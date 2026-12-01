@@ -11,7 +11,8 @@
 //   - without a card (a connection that sends without asking for this person) only in a turn the person watches
 //     from their own app.
 // Nothing here decides whether the card is shown (tools.ts gate). Only a tool that changes something takes a handle,
-// and only in a turn where someone can answer a card (never a scheduled run).
+// and only in a turn where someone can answer a card, or in the person's own scheduled run under their Always allow for
+// that connection (docs/decisions/20261129-mail-attach-outlook-scheduled.md).
 import type { Locale } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import type { TurnToolContext } from '../../services'
@@ -142,9 +143,23 @@ export function readTeamFiles(ctx: AppContext, tc: TurnToolContext, connection: 
 /** The files as the card's first lines, in the person's language: "첨부할 팀 파일  견적서.pdf (124 KB)\n부서 › 영업 › 견적서".
  * The name is the file's own in the team folder; the name the receiver sees is the tool's own argument, on its line. */
 export function attachedLines(ctx: AppContext, files: AttachedFile[], L: Locale, me: string): { name: string; value: string }[] {
-  return files.map((f) => {
-    const folder = f.rel.split('/').slice(0, -1).join('/')
-    return { name: say('attachedFile', L), value: `${f.name} (${human(f.size)})\n${placeWords(ctx.db, folder, L, me)}` }
+  return files.map((f) => ({ name: say('attachedFile', L), value: attachedValue(ctx, f, L, me) }))
+}
+/** one file as the card names it: its name and size, then where it is in words */
+const attachedValue = (ctx: AppContext, f: AttachedFile, L: Locale, me: string) =>
+  `${f.name} (${human(f.size)})\n${placeWords(ctx.db, f.rel.split('/').slice(0, -1).join('/'), L, me)}`
+
+/** The card's lines of the call's own arguments with each attached file's handle ("team-file:projects/…/quote.pdf", the
+ * whole value of a line) shown as that file is on its first lines: its name and where it is, never the handle (the
+ * owner, 11-28: "첨부 파일 1 › 내용: team-file:projects/…pdf" on a Gmail card). A list line names each file on its row. */
+export function handlesAsFiles<T extends { value: string }>(ctx: AppContext, files: AttachedFile[], lines: T[], L: Locale, me: string): T[] {
+  if (!files.length) return lines
+  const by = new Map(files.map((f) => [f.handle, f]))
+  const shown = (v: string) => { const f = by.get(v); return f ? attachedValue(ctx, f, L, me) : v }
+  return lines.map((l) => {
+    if (!l.value.includes(TEAM_FILE_PREFIX)) return l
+    const value = by.has(l.value) ? shown(l.value) : l.value.split('\n').map(shown).join('\n')
+    return value === l.value ? l : { ...l, value }
   })
 }
 
@@ -182,4 +197,7 @@ export function withTeamFiles(args: unknown, files: AttachedFile[]): unknown {
 export const attachedSummary = (files: AttachedFile[]) => files.map((f) => `${f.rel.length > 160 ? '…' + f.rel.slice(-159) : f.rel} ${f.size} B sha256 ${f.sha256.slice(0, 16)}`).join(', ').slice(0, 700)
 
 /** How the AI attaches a team file: one line of its instructions about connected services (tools.ts). */
-export const ATTACH_HOW = `To attach a team file to what a service sends (a mail's attachment): where the tool takes the file's content as base64 text, give "${TEAM_FILE_PREFIX}<the file's path in the team folder>" as that whole value (for example {"filename": "quote.pdf", "content": "${TEAM_FILE_PREFIX}shared/quotes/quote.pdf"}), and the file's name where the tool takes one. The server puts the file itself there after the user's OK on the card; never read a file to write its base64 yourself. At most ${ATTACH_MAX_FILES} files and ${human(ATTACH_MAX_BYTES)} together in one call; if a file is larger, say so plainly and offer a link instead. Not in a scheduled run. Apps on the user's computer (Aside, ego lite: their tools take code or a task) cannot attach one, a web mail opened there included: say so before you start, never promise it, and offer a connected mail service that takes attachments, the desktop app's browser (its file_upload, where offered), a link to each file, or the user attaching them.`
+export const ATTACH_HOW = `To attach a team file to what a service sends (a mail's attachment): where the tool takes the file's content as base64 text, give "${TEAM_FILE_PREFIX}<the file's path in the team folder>" as that whole value (for example {"filename": "quote.pdf", "content": "${TEAM_FILE_PREFIX}shared/quotes/quote.pdf"}), and the file's name where the tool takes one. The server puts the file itself there after the user's OK on the card; never read a file to write its base64 yourself. At most ${ATTACH_MAX_FILES} files and ${human(ATTACH_MAX_BYTES)} together in one call; if a file is larger, say so plainly and offer a link instead. In a scheduled run only with a service the user chose Always allow for.`
+/** How an app on the user's computer (Aside, ego lite) attaches a team file to a page: added to ATTACH_HOW only where
+ * such an app is offered in this answer (local-file-links.ts) */
+export const ATTACH_HOW_LOCAL = `An app on the user's computer (Aside, ego lite) can attach a team file to a page, a web mail included: in its code or task write "${TEAM_FILE_PREFIX}<path>" in quotes where it downloads the file, e.g. in Aside's repl const r = await fetch("${TEAM_FILE_PREFIX}shared/q.pdf"), then the file field's setInputFiles([{ name, mimeType, buffer: Buffer.from(await r.arrayBuffer()) }]) (a list); the server puts a one-time link there after the card. Never say it cannot.`

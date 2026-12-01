@@ -25,6 +25,7 @@ import { useChatGroups } from './store/chatGroups'
 import { useNavFolders } from './store/navFolders'
 import { useLinkNames } from './store/linkNames'
 import { useAiAccess } from './store/aiAccess'
+import { useChromeLinks } from './store/chromeLinks'
 import { useWelcome } from './store/welcome'
 import { useMemberWelcome } from './store/memberWelcome'
 import { useHandover } from './store/handover'
@@ -36,6 +37,7 @@ import { resetInbox } from './store/inbox'
 import { resetChatMentions } from './store/chatMentions'
 import { useJobs } from './store/jobs'
 import { useSessionMarkers } from './store/sessionMarkers'
+import { useChromeAppLinking } from './lib/chromeAppLink'
 import { resetAdminReads } from './store/adminPeople'
 import { useRailMemory } from './lib/rail'
 import { setBeforePersonSwitch, useMe, useSession } from './store/session'
@@ -44,6 +46,7 @@ import { forgetKept, forgetRoomUploads, restoreRoomUploads } from './store/roomU
 import { clearLocalData } from './lib/localData'
 import { forgetStepsSeen } from './lib/welcome'
 import Layout from './components/Layout'
+import ShareInSheet from './components/ShareInSheet'
 import { useDemoInfo } from './components/demo/Demo'
 import { FreeRoamUnavailable } from './components/demo/FreeRoam'
 import { useFreeRoam } from './store/demo'
@@ -53,6 +56,7 @@ import { AnnounceProvider, Button, DialogHost, Spinner, Toaster } from './compon
 import { StatusDialogHost } from './components/StatusMessage'
 import { AcceptInvite, ForcedPassword, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
+import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
 import Home from './pages/Home'
 import SettingsDialog from './components/settings/SettingsDialog'
 import { ImageViewerHost } from './components/ImageViewer'
@@ -87,6 +91,7 @@ const SkillSharePage = lazy(() => import('./pages/SkillSharePage'))
 const ScheduledList = lazy(() => import('./pages/Scheduled').then((m) => ({ default: m.ScheduledList })))
 const ScheduledTask = lazy(() => import('./pages/Scheduled').then((m) => ({ default: m.ScheduledTask })))
 const ConnectorConsent = lazy(() => import('./pages/ConnectorConsent'))
+const BrowserAsk = lazy(() => import('./pages/BrowserAsk'))
 const SlackLink = lazy(() => import('./pages/SlackLink'))
 const SlackSignInReturn = lazy(() => import('./pages/SlackSignIn').then((m) => ({ default: m.SlackSignInReturn })))
 const SlackDone = lazy(() => import('./pages/SlackSignIn').then((m) => ({ default: m.SlackDone })))
@@ -138,8 +143,16 @@ function useSettingsOverlay() {
     if (depth.current > 0 && back) navigate(-depth.current)
     else navigate(back ? `${back.pathname}${back.search}${back.hash}` : home, { replace: true })
   }, [navigate, home])
+  /** Settings goes in place, to the page under it, never back through the history (after a sign-in that history is
+   * the sign-in page's): the phone app's share sheet opens over that page (components/ShareInSheet.tsx) */
+  const leave = useCallback(() => {
+    const back = page.current
+    // a page from before the sign-in (the sign-in page itself) is no page to go to: home then
+    const signedIn = back && !/^\/(login|invite|join|reset-password|app-signin|app-setup|password|setup)(\/|$)/.test(back.pathname)
+    navigate(signedIn ? `${back.pathname}${back.search}${back.hash}` : home, { replace: true })
+  }, [navigate, home])
   const real = useMemo(() => ({ pathname: location.pathname, navigationType: navType }), [location.pathname, navType])
-  return { open, under, close, real }
+  return { open, under, close, leave, real }
 }
 
 /** Everything one person's window keeps in memory of their own: chats, the messages waiting to be sent, the projects
@@ -163,6 +176,7 @@ function dropPersonStores() {
   // the names of app links in messages, as the server gave them to this person (store/linkNames.ts)
   useLinkNames.getState().reset()
   useAiAccess.getState().reset()
+  useChromeLinks.getState().reset()
   useWelcome.getState().reset()
   useMemberWelcome.getState().reset()
   useHandover.getState().reset()
@@ -324,6 +338,8 @@ function Gate() {
   // page the person was on opens again, where that dialog opens by itself (lib/workFiles.ts saveResume)
   const navigate = useNavigate()
   const signedInId = status.kind === 'signed-in' && !status.me.user.mustChangePassword ? status.me.user.id : null
+  // the desktop app links browser profiles of this computer through this page (lib/chromeAppLink.ts)
+  useChromeAppLinking(signedInId)
   useEffect(() => {
     if (!signedInId || location.pathname !== '/' || location.search) return
     const back = resumePath(signedInId)
@@ -366,6 +382,8 @@ function Gate() {
         {/* a team made from the desktop app: the hosting console's claim is after # (pages/OpenApp.tsx AppSetup) */}
         <Route path="/app-setup" element={<AppSetup />} />
         <Route path="/slack/done" element={<Suspense fallback={<Splash />}><SlackDone signedIn={false} /></Suspense>} />
+        {/* the code for the Chrome extension is after # (pages/ConnectChrome.tsx): never moved to the sign-in page */}
+        <Route path="/connect-chrome/done" element={<ConnectChromeDone />} />
         <Route path="*" element={<Navigate to={`/login${next}`} replace />} />
       </Routes>
     )
@@ -442,6 +460,8 @@ function Gate() {
           <Route path="welcome" element={<NotForGuests><Welcome /></NotForGuests>} />
           {/* an outside AI app asks to use this server as the person (Connectors itself is in Settings, below) */}
           <Route path="connectors/authorize" element={<ConnectorConsent key={`${status.me.user.id}:${status.me.session.id}`} />} />
+          {/* one of my own MCP apps asks to open a site in my linked browser profile (the browser_ask notice's link) */}
+          <Route path="browser-ask/:id" element={<NotForGuests><BrowserAsk key={`${status.me.user.id}:${status.me.session.id}`} /></NotForGuests>} />
           {/* the one-time link from Slack (docs/SLACK.md): signed out, the sign-in comes back here with it */}
           <Route path="slack/link" element={<NotForGuests><SlackLink key={`${status.me.user.id}:${status.me.session.id}`} /></NotForGuests>} />
           {/* "Sign in with Slack" back in a browser that had to sign in first, and its end page outside the app */}
@@ -463,6 +483,9 @@ function Gate() {
         <Route path="/reset-password/:token" element={<ResetPassword />} />
         {/* after setup in a Mac or Windows browser: continue in the desktop app, or in the browser (pages/OpenApp.tsx) */}
         <Route path="/open-app" element={<NotForGuests><OpenApp /></NotForGuests>} />
+        {/* the <app> extension's Connect in Chrome (pages/ConnectChrome.tsx): the AI's browser in this Chrome */}
+        <Route path="/connect-chrome" element={<NotForGuests><ConnectChrome /></NotForGuests>} />
+        <Route path="/connect-chrome/done" element={<ConnectChromeDone />} />
         {/* the desktop app's one-time sign-in while someone is signed in: the code replaces that session */}
         <Route path="/app-signin" element={<AppSignIn />} />
         {/* a team made from the desktop app, right after its owner is made (pages/OpenApp.tsx AppSetup) */}
@@ -472,6 +495,8 @@ function Gate() {
       </Routes>
       </div>
       </RealPath.Provider>
+      {/* the phone app: a photo, a file, a link or a text shared to it from another app (over any page, Settings too) */}
+      <ShareInSheet settingsOpen={settings.open} closeSettings={settings.leave} />
       {settings.open && (
         <Routes>
           {/* scheduled tasks have their own page (/scheduled): old links (banners, notifications, bookmarks) go there */}

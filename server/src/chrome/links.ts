@@ -1,0 +1,315 @@
+// The live connections of the Chromes people linked (docs/decisions/20261128-trina-in-chrome.md). Each extension holds
+// one WebSocket (routes/chrome.ts) that authenticates with its link token in the first frame and then carries only
+// browser calls to it and acks and results back. It is not a window of the realtime hub: it gets no chat, file or
+// presence event, the person does not look online for it, and it does not count as an open window for notifications.
+// To the browser relay (realtime/browser-relay.ts) a linked Chrome is one more window, `chrome:<linkId>`, of its person.
+import {
+  BrowserResult, CHROME_AUTH_WAIT_MS, ChromeClientFrame, ChromeWsClose, Locale, type ChromeHistoryResult, type ChromeHistorySearch, type ChromeServerFrame, type ServerEventInput,
+} from '@mycel/shared/api'
+import { BROWSER_BRIDGE_VERSION } from '@mycel/shared'
+import type { RealtimeConn } from '../services'
+import type { AppContext } from '../context'
+import { getTeamSettings } from '../admin/settings'
+import { CHROME_WINDOW_PREFIX, isChromeWindow, type WindowTransport } from '../realtime/call-relay'
+import { linkByToken, touchLink, updateLink } from './store'
+import { audit } from '../admin/audit'
+import { teamHosts } from './team-hosts'
+import { endPanelSessions } from './panel'
+
+export const PING_INTERVAL_MS = 20_000
+/** last_seen_at is written at most this often per link */
+const TOUCH_EVERY_MS = 5 * 60_000
+
+export const chromeWindowOf = (linkId: string) => `${CHROME_WINDOW_PREFIX}${linkId}`
+
+/** `features`: what the extension said it can do beyond the browser tools (its auth frame) */
+/** `locale`: the language this socket was last told (hello, then a `locale` frame when users.locale changes) */
+interface LinkSocket { conn: RealtimeConn; userId: string; linkId: string; windowId: string; openedAt: number; touchedAt: number; closed: boolean; features: Set<string>; locale?: string }
+
+/** a history search waiting for its answer: only from the socket it went to */
+interface PendingHistory { socket: LinkSocket; resolve(r: ChromeHistoryResult | null): void; asking?: () => void }
+/** history searches one profile may have waiting at once */
+const HISTORY_PENDING_PER_LINK = 4
+
+type FrameListener = (userId: string, windowId: string, f: { type: 'browser.ack'; callId: string } | { type: 'browser.result'; result: BrowserResult }) => void
+
+/** the first frame at most this long; sockets waiting for it per address at most */
+const PREAUTH_MAX_CHARS = 2048
+const PREAUTH_PER_IP = 20
+
+export class ChromeLinks implements WindowTransport {
+  private byLink = new Map<string, LinkSocket>()
+  private waiting = new Map<string, number>()
+  private history = new Map<string, PendingHistory>()
+
+  /** May another socket from this address wait for its first frame? */
+  mayOpen(ip: string): boolean { return (this.waiting.get(ip) ?? 0) < PREAUTH_PER_IP }
+  private windowListeners: ((userId: string, windowId: string, state: 'open' | 'closed') => void)[] = []
+  private frameListeners: FrameListener[] = []
+  private stopListeners: ((userId: string, runId: string, closed: boolean) => void)[] = []
+
+  /** the person stopped a run in their browser: an MCP app's (remote-mcp/browser.ts) or a chat's (chat/runtime.ts) */
+  onRunStopped(l: (userId: string, runId: string, closed: boolean) => void) { this.stopListeners.push(l) }
+
+  constructor(private ctx: AppContext, private unlinkHook: (userId: string, linkId: string) => void = () => {}) {}
+
+  // ---------------- the relay's side (WindowTransport) ----------------
+  onWindow(l: (userId: string, windowId: string, state: 'open' | 'closed') => void) { this.windowListeners.push(l) }
+  onFrame(l: FrameListener) { this.frameListeners.push(l) }
+
+  isWindowOpen(userId: string, windowId: string): boolean {
+    const s = this.byLink.get(windowId.slice(CHROME_WINDOW_PREFIX.length))
+    return !!s && !s.closed && s.userId === userId && isChromeWindow(windowId)
+  }
+
+  /** a linked Chrome runs every tool of the current contract, file_upload too */
+  paneOfWindow(userId: string, windowId: string): number | undefined {
+    return this.isWindowOpen(userId, windowId) ? BROWSER_BRIDGE_VERSION : undefined
+  }
+
+  /** browser.call and browser.cancel as the relay frames them, in the extension's own frames; anything else is dropped */
+  publishTo(userId: string, windowId: string, ev: ServerEventInput): number {
+    const s = this.byLink.get(windowId.slice(CHROME_WINDOW_PREFIX.length))
+    if (!s || s.closed || s.userId !== userId) return 0
+    const d = ev.data as { call?: unknown; callId?: unknown }
+    let f: ChromeServerFrame | null = null
+    if (ev.type === 'browser.call' && d?.call) f = { type: 'browser.call', call: d.call as Extract<ChromeServerFrame, { type: 'browser.call' }>['call'] }
+    else if (ev.type === 'browser.cancel' && typeof d?.callId === 'string') f = { type: 'browser.cancel', callId: d.callId }
+    if (!f) return 0
+    this.send(s, f)
+    return 1
+  }
+
+  /** This person's browser profiles that are connected now and still linked (link id and window id), oldest first. */
+  onlineLinks(userId: string): { linkId: string; windowId: string }[] {
+    const out: { linkId: string; windowId: string; at: number }[] = []
+    for (const s of [...this.byLink.values()]) {
+      if (s.closed || s.userId !== userId) continue
+      if (this.stillLinked(s)) out.push({ linkId: s.linkId, windowId: s.windowId, at: s.openedAt })
+    }
+    return out.sort((a, b) => a.at - b.at).map(({ linkId, windowId }) => ({ linkId, windowId }))
+  }
+
+  /** the link row is still there (ended by Disconnect, a new link or the person's sessions ending: the socket closes) */
+  private stillLinked(s: LinkSocket): boolean {
+    let ok = false
+    try { ok = !!this.ctx.db.query('SELECT 1 FROM chrome_links WHERE id = ? AND user_id = ?').get(s.linkId, s.userId) } catch { ok = false }
+    if (!ok) { this.close(s, ChromeWsClose.revoked, 'link ended'); endPanelSessions(this.ctx, s.linkId) }
+    return ok
+  }
+
+  online(linkId: string): boolean {
+    const s = this.byLink.get(linkId)
+    return !!s && !s.closed
+  }
+
+  /** Close a link's connection now (Disconnect, a new link, the person's sessions ended): the extension forgets its token. */
+  drop(linkId: string) {
+    const s = this.byLink.get(linkId)
+    if (s) this.close(s, ChromeWsClose.revoked, 'link ended')
+    // its side panel's sessions and their sockets too (chrome/panel.ts)
+    endPanelSessions(this.ctx, linkId)
+  }
+
+  /** A run's work ended (frame run.end): `close` an MCP session ended, so the extension closes its window; else a chat
+   * answer finished, so the run frees its slot. To `linkIds` (the profiles the run used), else to every profile of the
+   * person (an extension that does not know the run ignores it). */
+  endRun(userId: string, runId: string, close: boolean, linkIds?: Iterable<string>) {
+    const only = linkIds ? new Set(linkIds) : null
+    for (const s of [...this.byLink.values()]) if (!s.closed && s.userId === userId && (!only || only.has(s.linkId))) this.send(s, { type: 'run.end', runId: runId.slice(0, 100), close })
+  }
+
+  /** The person's language changed since this socket was told it (their own choice in Settings, or the team default
+   * they follow): one `locale` frame, so the popup and the side panel follow the account like the web app (QA TC-9608).
+   * Checked on each ping (every 20 s): one indexed read, no hook in every place that changes users.locale. */
+  private tellLocale(s: LinkSocket) {
+    let now: string | null = null
+    try { now = (this.ctx.db.query('SELECT locale FROM users WHERE id = ?').get(s.userId) as { locale: string | null } | null)?.locale ?? null } catch { return }
+    const l = Locale.safeParse(now)
+    if (!l.success || l.data === s.locale) return
+    s.locale = l.data
+    this.send(s, { type: 'locale', locale: l.data })
+  }
+
+  /** The person renamed this profile in Settings: its popup shows the new name. */
+  tellLabel(linkId: string, label: string) {
+    const s = this.byLink.get(linkId)
+    if (s) this.send(s, { type: 'label', label })
+  }
+
+  /** The person turned history search on or off for this profile (Settings › Browser). */
+  tellHistory(linkId: string, on: boolean) {
+    const s = this.byLink.get(linkId)
+    if (s && s.features.has('history')) this.send(s, { type: 'history.access', on })
+  }
+
+  /** This profile's extension can search its history (it said so when it connected). */
+  historyReady(linkId: string): boolean {
+    const s = this.byLink.get(linkId)
+    return !!s && !s.closed && s.features.has('history')
+  }
+
+  /**
+   * Search one profile's browsing history (docs/decisions/20261129-browser-history-search.md). Only the person's own
+   * link, only an extension that said it can. null: offline, an older extension, no answer in time, cancelled or too
+   * many waiting. `asking`: the extension opened its window that asks Chrome's permission.
+   */
+  searchHistory(userId: string, linkId: string, q: Omit<ChromeHistorySearch, 'type' | 'id' | 'deadline'>, o: { timeoutMs: number; signal?: AbortSignal; asking?: () => void; now?: () => number }): Promise<ChromeHistoryResult | null> {
+    const s = this.byLink.get(linkId)
+    if (!s || s.closed || s.userId !== userId || !s.features.has('history') || !this.stillLinked(s)) return Promise.resolve(null)
+    if ([...this.history.values()].filter((p) => p.socket === s).length >= HISTORY_PENDING_PER_LINK) return Promise.resolve(null)
+    if (o.signal?.aborted) return Promise.resolve(null)
+    const id = crypto.randomUUID()
+    const now = (o.now ?? Date.now)()
+    return new Promise((resolve) => {
+      let done = false
+      const finish = (r: ChromeHistoryResult | null) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        o.signal?.removeEventListener('abort', onAbort)
+        this.history.delete(id)
+        resolve(r)
+      }
+      const onAbort = () => finish(null)
+      const timer = setTimeout(() => finish(null), o.timeoutMs)
+      ;(timer as { unref?: () => void }).unref?.()
+      o.signal?.addEventListener('abort', onAbort, { once: true })
+      this.history.set(id, { socket: s, resolve: finish, ...(o.asking ? { asking: o.asking } : {}) })
+      this.send(s, { type: 'history.search', id, ...q, deadline: now + o.timeoutMs })
+    })
+  }
+
+  dropUser(userId: string) {
+    for (const s of [...this.byLink.values()]) if (s.userId === userId) this.close(s, ChromeWsClose.revoked, 'link ended')
+  }
+
+  // ---------------- the extension's side ----------------
+  /** A new WebSocket from an extension: nothing is sent or taken until its first frame names a live link. */
+  attach(conn: RealtimeConn, now: () => number = Date.now, ip = 'unknown'): void {
+    let s: LinkSocket | null = null
+    let ended = false
+    this.waiting.set(ip, (this.waiting.get(ip) ?? 0) + 1)
+    let counted = true
+    const uncount = () => { if (!counted) return; counted = false; const n = (this.waiting.get(ip) ?? 1) - 1; if (n > 0) this.waiting.set(ip, n); else this.waiting.delete(ip) }
+    const timer = setTimeout(() => { if (!s) { ended = true; conn.close(ChromeWsClose.revoked, 'auth expected') } }, CHROME_AUTH_WAIT_MS)
+    ;(timer as { unref?: () => void }).unref?.()
+    conn.onClose(() => {
+      ended = true
+      clearTimeout(timer)
+      uncount()
+      if (s) this.gone(s)
+    })
+    conn.onMessage((raw) => {
+      if (ended) return
+      // the first frame is a token and a version: anything larger is not read
+      if (!s && raw.length > PREAUTH_MAX_CHARS) { ended = true; conn.close(ChromeWsClose.badRequest, 'bad frame'); return }
+      let parsed: ChromeClientFrame
+      try {
+        const r = ChromeClientFrame.safeParse(JSON.parse(raw))
+        if (!r.success) throw new Error('bad frame')
+        parsed = r.data
+      } catch {
+        // one bad frame ends the connection (the extension speaks only this contract)
+        ended = true
+        conn.close(ChromeWsClose.badRequest, 'bad frame')
+        return
+      }
+      if (!s) {
+        if (parsed.type !== 'auth') { ended = true; conn.close(ChromeWsClose.revoked, 'auth expected'); return }
+        clearTimeout(timer)
+        uncount()
+        const link = linkByToken(this.ctx.db, parsed.token, now())
+        if (!link) { ended = true; conn.close(ChromeWsClose.revoked, 'unknown link'); return }
+        const prev = this.byLink.get(link.id)
+        if (prev) this.close(prev, ChromeWsClose.replaced, 'replaced by a newer connection')
+        s = { conn, userId: link.user_id, linkId: link.id, windowId: chromeWindowOf(link.id), openedAt: now(), touchedAt: now(), closed: false, features: new Set(parsed.features ?? []) }
+        this.byLink.set(link.id, s)
+        try { touchLink(this.ctx.db, link.id, parsed.version ?? null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }
+        const u = this.ctx.db.query('SELECT name, username, locale FROM users WHERE id = ?').get(link.user_id) as { name: string | null; username: string; locale: string | null } | null
+        const locale = Locale.safeParse(u?.locale)
+        if (locale.success) s.locale = locale.data
+        this.send(s, {
+          type: 'hello', linkId: link.id, label: link.label, user: { name: u?.name ?? u?.username ?? '', username: u?.username ?? '' },
+          team: { name: getTeamSettings(this.ctx.db).teamName }, teamHosts: teamHosts(this.ctx), pingIntervalMs: PING_INTERVAL_MS, serverTime: now(),
+          // the popup speaks the person's language (users.locale is the team default for people who follow it)
+          ...(locale.success ? { locale: locale.data } : {}),
+          runStops: true,
+          historyOff: link.history_off === 1,
+        })
+        for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'open') } catch (e) { this.ctx.log.error('chrome window listener failed', { err: e }) }
+        return
+      }
+      const me = s
+      switch (parsed.type) {
+        case 'auth': return
+        case 'ping': {
+          if (!this.stillLinked(me)) return
+          this.send(me, { type: 'pong', t: parsed.t })
+          this.tellLocale(me)
+          if (now() - me.touchedAt > TOUCH_EVERY_MS) {
+            me.touchedAt = now()
+            try { touchLink(this.ctx.db, me.linkId, null, now()) } catch (e) { this.ctx.log.warn('chrome link touch failed', { err: e }) }
+          }
+          return
+        }
+        case 'label': {
+          // the popup's rename: only this link's own name (what Settings › Browser's pencil does)
+          if (!this.stillLinked(me)) return
+          try {
+            updateLink(this.ctx.db, me.userId, me.linkId, { label: parsed.label })
+            audit(this.ctx.db, { actor: me.userId, action: 'chrome.link_update', target: me.linkId, detail: { label: true, via: 'extension' } })
+          } catch (e) { this.ctx.log.warn('chrome label failed', { err: e }) }
+          this.send(me, { type: 'label', label: parsed.label })
+          return
+        }
+        case 'run.stopped': {
+          if (!this.stillLinked(me)) return
+          for (const l of this.stopListeners) try { l(me.userId, parsed.runId, parsed.closed === true) } catch (e) { this.ctx.log.warn('chrome run stop listener failed', { err: e }) }
+          return
+        }
+        case 'unlink': {
+          try { this.unlinkHook(me.userId, me.linkId) } catch (e) { this.ctx.log.warn('chrome unlink failed', { err: e }) }
+          this.close(me, ChromeWsClose.revoked, 'unlinked')
+          endPanelSessions(this.ctx, me.linkId)
+          return
+        }
+        case 'history.result':
+        case 'history.asking': {
+          // only the answer to a search this very socket was sent
+          const p = this.history.get(parsed.id)
+          if (!p || p.socket !== me) return
+          if (parsed.type === 'history.asking') { try { p.asking?.() } catch {} return }
+          p.resolve(parsed)
+          return
+        }
+        case 'browser.ack':
+        case 'browser.result':
+          for (const l of this.frameListeners) try { l(me.userId, me.windowId, parsed) } catch (e) { this.ctx.log.error('chrome frame listener failed', { err: e }) }
+          return
+      }
+    })
+  }
+
+  private send(s: LinkSocket, f: ChromeServerFrame) {
+    if (s.closed) return
+    try { s.conn.send(JSON.stringify(f)) } catch { this.gone(s) }
+  }
+
+  private close(s: LinkSocket, code: number, reason: string) {
+    try { s.conn.close(code, reason) } catch {}
+    this.gone(s)
+  }
+
+  private gone(s: LinkSocket) {
+    if (s.closed) return
+    s.closed = true
+    for (const p of [...this.history.values()]) if (p.socket === s) p.resolve(null)
+    if (this.byLink.get(s.linkId) === s) this.byLink.delete(s.linkId)
+    for (const l of this.windowListeners) try { l(s.userId, s.windowId, 'closed') } catch (e) { this.ctx.log.error('chrome window listener failed', { err: e }) }
+  }
+
+  closeAll() {
+    for (const s of [...this.byLink.values()]) this.close(s, 1001, 'server shutting down')
+  }
+}

@@ -5,6 +5,7 @@ import { api, API, renewWindowId, windowId } from '../lib/api'
 import { guestRemoval } from '../lib/signedOut'
 import { BrowserRelay } from '../lib/browserRelay'
 import { LocalRelay, watchLocalAsking } from '../lib/localRelay'
+import { answerComputerAsk } from '../lib/chromeAppLink'
 import { browserSettingsBridge, desktop } from '../lib/desktop'
 import { openTeamFile } from '../lib/sidePanel'
 import { conflictText, toldHere } from '../lib/conflictNotice'
@@ -288,6 +289,15 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         void useChats.getState().loadChats(true).catch(() => {})
         return
       }
+      if (ev.data.code === 'browser_ask' && ev.data.link) {
+        // a notice sent again after a reconnect is old: no second toast
+        if (meta.replay) return
+        // one of my own MCP apps waits for my OK to open a site in my browser (connectors/remote-mcp/browser.ts): the
+        // message is the app's name only, the sentence is said here in my language
+        const link = ev.data.link
+        toast({ level: 'info', text: t('notice.browserAsk', { name: ev.data.message }), action: { label: t('notice.open'), run: () => navigateTo(link) } })
+        return
+      }
       if (ev.data.link) {
         // team skills: a change (owner and admins: open its version history; a deleted file: open 파일 › 휴지통, or
         // the chats' /trash in a notice from before), a suggestion to review, a review result
@@ -312,6 +322,9 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
       return
     case 'local.cancel':
       localRelay?.cancel(ev.data.callId)
+      return
+    case 'chrome.computer':
+      void answerComputerAsk(ev.data.ask, ev.at, (f) => client?.send(f), meta.replay)
       return
     case 'navFolders.changed':
       navFoldersChanged.emit(ev.data.kind)

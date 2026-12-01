@@ -17,6 +17,7 @@ import { UserId, Uuid7 } from '../ids'
 import { ApiErrorBody, ErrorCode, RelPath } from './common'
 import { BrowserCall, BrowserResult } from './browser'
 import { LocalCall, LocalResult } from './local-apps'
+import { ChromeComputerAnswer, ChromeComputerAsk } from './chrome-computer'
 import { ArtifactSummary, ArtifactType, Attachment, Chat, ChatThreadReply, ChatThreadSummary, Job, JobKind, Memory, Message, MessageStatus, Step, UserRef } from './entities'
 import { CredentialLogin } from './credentials'
 import { IntegrationAuth, IntegrationScope, RemoteIntegrationKind } from './integrations'
@@ -212,6 +213,10 @@ export const AskUserRequest = z.object({
   row: z.literal(true).optional(),
   /** a server check: one line under its buttons, what a choice covers */
   note: z.string().max(300).optional(),
+  /** a connector's card (a write or an unsure call at a connection): which connection, so the card shows its logo from
+   * the reader's own list (docs/decisions/20261129-connector-icons.md). Only its id: a client that does not know this,
+   * or a reader who does not see the connection, shows the card as before. */
+  connection: z.object({ id: z.string().min(1).max(100) }).optional(),
   /** a server check: a part of `question` (its first match) that shows `title` on hover: the wider-audience card's
    * file name with the whole place in words (docs/decisions/20261122-widening-card-wording.md). A client that does not
    * know this shows the question as before. */
@@ -243,7 +248,20 @@ export const AskUserRequest = z.object({
 /** browser wants to open an office-network (private) address: ask once / always / deny */
 export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), requestId: z.string(), url: z.string(), host: z.string(), reason: z.string().optional(),
   /** the team's "Always allow" switch is off (Admin › Team AI settings): the card offers no Always; older servers omit it */
-  noAlways: z.literal(true).optional() })
+  noAlways: z.literal(true).optional(),
+  /** a public site the AI wants to use in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md); absent: an
+   * office-network address (the in-app browser's office card) */
+  chrome: z.literal(true).optional(),
+  /** the site "Always allow" keeps (shared/src/web-site.ts siteToKeep), named on its button; absent: no Always for good
+   * here (an IP address, a public suffix, a random-looking name) */
+  site: z.string().max(260).optional(),
+  /** the name of the person's browser profile the site would open in (`chrome`) */
+  profile: z.string().max(60).optional(),
+  /** "Allow all sites in this profile" is offered (decision `all`; docs/decisions/20261129-chrome-profile-allow-all.md) */
+  allSites: z.literal(true).optional(),
+  /** ...and with it "모든 프로필에 적용" (decision `all_profiles`; docs/decisions/20261130-browser-all-profiles.md); an older
+   * server leaves it out and does not take that answer */
+  allProfiles: z.literal(true).optional() })
 /** The AI filled in a connection for the person to finish (connect_service, docs/INTEGRATIONS.md "Connecting from a chat").
  * The card shows where a key or sign-in goes (`service.host`). The person pastes the key into the card or signs in; the
  * key goes from the card to POST /api/turns/:id/connect sealed in the browser ('integration.secret'), never through
@@ -284,6 +302,18 @@ export const ConnectServiceRequest = z.object({
   /** an HTTP API's usage notes as the AI wrote them: saved with the connection exactly as here and given to the AI in
    * later chats (api_request's description), so the card shows them before the person connects */
   notes: z.string().optional(),
+  /** a key card: the page on the service's own site where the person gets the key (the AI found it; the server kept it
+   * only on the service's site, plain, no query); older servers omit it */
+  keyPage: z.string().optional(),
+  /** a key card without a keyPage: a help or docs page on the service's own site about getting the key (the card says
+   * it is help, never the key page); older servers omit it */
+  keyHelp: z.string().optional(),
+  /** a reconnect card the person asked for to change a working key: the new key is checked before it replaces the old
+   * one (a key that fails leaves the old one working); older servers omit it */
+  replaceKey: z.literal(true).optional(),
+  /** the service's address carries its key (shown here with the mark): the person pastes the full address into the
+   * sealed field instead of a key; older servers omit it */
+  addressKey: z.literal(true).optional(),
   /** when the card closes by itself (the AI then continues without it) */
   expiresAt: z.string().optional(),
 })
@@ -380,6 +410,10 @@ export const ServerEvent = z.discriminatedUnion('type', [
   ev('local.call', z.object({ windowId: z.string(), call: LocalCall })),
   /** the turn stopped; abandon this call */
   ev('local.cancel', z.object({ windowId: z.string(), callId: z.string() })),
+  /** list or link this computer's browser profiles (docs/decisions/20261129-mcp-connect-browser-profile.md): only to one
+   * desktop window of the person; answered by the chrome.computer.answer client frame on that window's socket. An older
+   * page ignores it (the server then says the app did not answer). */
+  ev('chrome.computer', z.object({ windowId: z.string(), ask: ChromeComputerAsk })),
   ev('memory.changed', z.object({ change: z.enum(['created', 'updated', 'deleted', 'cleared']), memory: Memory.nullable() })),
   /** an intro deck being built in a chat turn (docs/DECISIONS.md "D2", round 2): the outline, each finished slide, the
    * review and the end (only to the chat's owner) */
@@ -440,6 +474,8 @@ export const ClientFrame = z.discriminatedUnion('type', [
   /** the window received local.call and handed it to the desktop app (no re-send after a reconnect) */
   z.object({ type: z.literal('local.ack'), callId: z.string().min(1).max(100) }),
   z.object({ type: z.literal('local.result'), result: LocalResult }),
+  /** this window's answer to chrome.computer (only counted from the window it was sent to) */
+  z.object({ type: z.literal('chrome.computer.answer'), answer: ChromeComputerAnswer }),
   /** this window is in use or idle (docs/DECISIONS.md "접속 상태"): sent when it changes and after each `hello` (the
    * server takes a newly connected window as active until it says otherwise); never queued while disconnected */
   z.object({ type: z.literal('presence'), state: WindowActivity }),

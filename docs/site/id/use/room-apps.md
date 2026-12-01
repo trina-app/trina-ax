@@ -129,6 +129,8 @@ dengan contoh untuk disalin:
 
 - `text` adalah pesannya, dan satu-satunya kolom yang wajib (`content` juga bisa).
 - `title` menambahkan judul, `url` menambahkan satu tautan, dan pesan dengan `thread` yang sama masuk ke satu utas.
+- `priority` (`high`, `medium` atau `low`) menampilkan lencana prioritas di kartu, dan `labels` (hingga 3 kata pendek,
+  misalnya `["Google #3", "ChatGPT"]`) menampilkannya sebagai tag. Keduanya opsional.
 - Pesan gaya Slack (`blocks`, `attachments`), teks biasa, dan kiriman formulir biasa (`text=…`, dengan kolom yang sama; atau kolom
   `payload` milik Slack) juga diterima. Header `Idempotency-Key` membuat
   kiriman ulang hanya tampil satu kali.

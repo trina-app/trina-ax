@@ -219,7 +219,7 @@ describe('a service that repeats the key, in real turns', () => {
     const row = getRow(h.ctx.db, echo.id)!
     expect([row.status, row.last_error]).toEqual(['needs_auth', 'refused:401'])
     const listed = (await h.api('alice').call(API.listIntegrations, {})).items.find((i) => i.id === echo.id)!
-    expect(listed.lastError).toContain('HTTP 401')
+    expect(listed.lastError).toBe('The key is not right. Check that you copied the whole key.')
     expect(leaked(JSON.stringify(listed), secrets())).toEqual([])
     // the key again: connected
     expect((await h.api('alice').call(API.updateIntegration, { params: { id: echo.id }, body: { secret: ECHO_KEY } })).status).toBe('connected')

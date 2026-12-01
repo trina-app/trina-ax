@@ -116,6 +116,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/rooms/apps/mail/parse.ts': { why: 'patterns that find quoted mail and out-of-office answers in Korean mail (not screen text)', also: /^const QUOTE_START = \/|부재중\|/ },
   'server/src/files/media.ts': { why: 'a whisper marker dropped from transcripts, and its video-outro inventions a retry may not be (not screen text)', also: /MUSIC\|음악|^const OUTRO = \// },
   'server/src/chat/personal-skills.ts': { why: 'the words with which a person asks to save, change or delete a skill, in every language (request patterns, not screen text)', also: /^\s*\/스킬|^const NOT = \// },
+  'server/src/chat/typed-secrets.ts': { why: 'words that name a password, a PIN or a one-time code in the person\'s own message, in every language (secret patterns the server matches, not screen text; docs/decisions/20261130-browser-like-claude.md)', also: /./ },
   'server/src/chat/auto-memory.ts': { why: 'words that mark a password or a one-time code in a memory, in every language (secret patterns, not screen text)', also: /const SECRET_WORD = |\(\?:is\|was\|은|인증\\s\*번호|와이파이|로그인|골뱅이|"wifi pass is|"로그인|기억해|기억하세요|잊지/ },
   'server/src/notifications/text.ts': { why: 'generic push notification texts (ko next to en/id/ja/es)' },
   'server/src/connectors/remote-mcp/upload.ts': { why: "the Korean name of the app's 팀 스킬 page, quoted in English text for an outside AI (not screen text)", also: /\(팀 스킬\)/ },
@@ -133,7 +134,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'shared/src/step-labels.ts': { why: 'step words (ko next to en/id/ja/es); the older wordings (합니다체, and every language before the plain-words pass) kept only to match stored steps', also: /^\s*\w+: '[^']*니다[^']*',$|^\s*\w+: \[.*\],$/ },
   'shared/src/browser-step-words.ts': { why: 'the in-app browser step words (ko next to en/id/ja/es), split out of step-labels.ts for the desktop app', also: /^\s*\w+: t\('|^export const BROWSER_STEP_FALLBACK/ },
   'shared/src/secrets.ts': { why: 'Korean words that announce a password or token in pasted text (not screen text)', also: /비밀번호\|비번\|패스워드/ },
-  'shared/src/page-keys.ts': { why: 'Korean words that label a key on a web page and say a key is shown only once (patterns the server matches in browser results, not screen text)', also: /^const KO_(KEY_WORD|NAMED_KEY|REVEAL) = \// },
+  'shared/src/page-keys.ts': { why: 'Korean words that label a key on a web page and say a key is shown only once (patterns the server matches in browser results, not screen text)', also: /^const KO_(KEY_WORD|WEAK_KEY_WORD|PASSWORD_WORD|TOKEN_WORD|NAMED_KEY|REVEAL|SAMPLE_BEFORE) = \// },
   'shared/src/search-text.ts': { why: 'the Korean particles a room message search leaves off a word ("회의를" is searched as "회의") and the Hangul syllable range (grammar, not screen text)', also: /^const (PARTICLES|HANGUL_WORD)\b/ },
   'shared/src/search-ko.ts': { why: 'the Korean verb endings and syllables a search reads a verb\'s other forms by ("만든" finds "만들었어요"; grammar, not screen text)', also: /./ },
   'server/src/rooms/search.ts': { why: 'from:나 (Korean for from:me) and the Hangul syllable range a search ranks with (not screen text)', also: /v === '나'|^const HANGUL = / },
@@ -228,6 +229,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/onboarding/site-icon-ai.ts': { why: 'the logo task\'s hidden chat title and request (ko next to en/id/ja/es/zh), and the Korean word for logo (로고) looked for in a page\'s picture names', also: /^const LOGO_WORD = / },
   'server/src/onboarding/files-organize.ts': { why: 'the setup folder plan\'s chat title and request (ko next to en/id/ja/es)' },
   'shared/src/api/files-organize.ts': { why: 'the folder plan\'s name rules (Korean words that tell a document\'s kind from its file name, not screen text) and its folder names (ko next to en/id/ja/es)', also: /^\s*\['(form|minutes|proposal|report|intro|policy|training|brand)', \// },
+  'server/src/skills/version-note.ts': { why: 'a skill version\'s "what changed" turn: its chat title and request (ko next to en/id/ja/es/zh)' },
   'server/src/onboarding/file-rank.ts': { why: '팀 파일\'s AI picks: the pick chat\'s title and request (ko next to en/id/ja/es)' },
   'server/src/onboarding/welcome-result.ts': { why: 'the first result\'s chat title, messages, file names and the company intro file\'s words (ko next to en/id/ja/es)', also: /^\s*ko: \{ head: \(n\) => / },
   'shared/src/api/onboarding-packs.ts': { why: 'the marketing pack\'s team folder names (ko next to en/id/ja/es)' },
@@ -274,11 +276,12 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
 
 /** Whether every Korean text on the line is the Korean slot of a table entry: `ko: '…'` (or `ko: (n) => `…``, or
  * `ko: { title: '…', … }`), or
+ * `ko: koResolveMarks(`…`)` (a Korean text with particle marks after filled-in values: shared/src/ko-particle.ts), or
  * the first text of `t('…', '…', '…')` / `fail('…', …)`. */
 function isKoreanSlot(line: string): boolean {
   const rest = line
     .replace(/\bko:\s*\{[^{}]*\}/g, '')
-    .replace(/\bko:\s*(?:\([^)]*\)\s*=>\s*)?(['"`])(?:\\.|(?!\1)[\s\S])*\1/g, '')
+    .replace(/\bko:\s*(?:\([^)]*\)\s*=>\s*)?(?:koResolveMarks\()?(['"`])(?:\\.|(?!\1)[\s\S])*\1\)?/g, '')
     .replace(/\b(?:t|fail)\(\s*(['"`])(?:\\.|(?!\1)[\s\S])*\1(?=\s*,)/g, '')
   return !HANGUL.test(rest)
 }

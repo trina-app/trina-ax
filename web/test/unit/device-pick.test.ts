@@ -42,6 +42,7 @@ const KNOWN: Record<string, string> = {
   'components/rooms/apps/AppsDialog.tsx': "the computer's Upload an image row (a phone: the device rows)",
   'components/onboarding/MemberWelcome.tsx': "the computer's photo button (a phone: the device rows)",
   'components/onboarding/TeamFilesStep.tsx': "a folder picker, and the computer's file button (a phone: the device rows)",
+  'components/integrations/ConnectionPage.tsx': "the computer's 아이콘 올리기 in ⋯ (a phone: the device rows)",
   'components/integrations/DriveConnector.tsx': 'a .json key only (iOS: the Files browser at once)',
   'components/skills/BringSkillsSheet.tsx': "a folder picker (a computer's .claude folder)",
   'components/skills/ContributeSheet.tsx': "a folder picker (a computer's .claude folder)",

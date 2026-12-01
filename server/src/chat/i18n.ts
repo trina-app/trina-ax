@@ -49,6 +49,7 @@ export const TEXT = {
   /** a browser site card's answers, as the person's message after the card waited (chat/open-questions.ts answerText) */
   siteOnce: t('이번만 허용', 'Allow once', 'Izinkan sekali', "今回だけ許可", "Permitir una vez", "仅本次允许"),
   siteAlways: t('항상 허용', 'Always allow', 'Selalu izinkan', "常に許可", "Permitir siempre", "始终允许"),
+  siteAllInProfile: t('이 프로필에서 모든 사이트 허용', 'Allow all sites in this profile', 'Izinkan semua situs di profil ini', "このプロフィールですべてのサイトを許可", "Permitir todos los sitios en este perfil", "在此配置文件中允许所有网站"),
   siteDeny: t('허용 안 함', "Don't allow", 'Jangan izinkan', "許可しない", "No permitir", "不允许"),
   /** a picked option on the AI's question card in a shared chat whose labels may hold what others may not see
    * (chat/open-questions.ts labelsHidden) */
@@ -110,6 +111,12 @@ export const TEXT = {
   connectNeedsKey: t('먼저 카드에 키를 붙여 넣어 주세요.', 'Paste the key into the card first.', 'Tempel kuncinya di kartu terlebih dahulu.', "先にカードにキーを貼り付けてください。", "Pegue primero la clave en la tarjeta.", "请先把密钥粘贴到卡片中。"),
   connectTeamAdmin: t('팀 연결은 관리자만 추가할 수 있어요.', 'Only an admin can add a team connection.', 'Hanya admin yang bisa menambahkan koneksi tim.', "チームの接続を追加できるのは管理者のみです。", "Solo un administrador puede añadir una conexión del equipo.", "只有管理员可以添加团队连接。"),
   connectNotYet: t('아직 연결되지 않았어요. 로그인을 먼저 마쳐 주세요.', 'Not connected yet. Finish signing in first.', 'Belum terhubung. Selesaikan masuk terlebih dahulu.', "まだ接続されていません。先にサインインを完了してください。", "Aún no está conectado. Termine primero de iniciar sesión.", "还没有连接。请先完成登录。"),
+  // a new key the person asked to put in for a working connection failed its check: the old key was put back
+  connectOldKeyKept: t('지금 쓰던 키는 그대로 두었어요.', 'The current key was kept.', 'Kunci yang sekarang tetap dipakai.', "今のキーはそのまま残しました。", "Se mantuvo la clave actual.", "当前的密钥保持不变。"),
+  // the new key got no clear answer when it was tried (a web page at the base, a timeout): nothing was saved
+  connectNewKeyUnchecked: t('새 키가 맞는지 확인하지 못했어요. 서비스가 분명하게 답하지 않았어요.', 'The new key could not be checked: the service did not answer clearly.', 'Kunci baru tidak bisa dicek: layanan tidak menjawab dengan jelas.', "新しいキーを確認できませんでした。サービスがはっきり答えませんでした。", "No se pudo comprobar la clave nueva: el servicio no respondió con claridad.", "无法检查新密钥：服务没有明确回答。"),
+  // the full address pasted on an address-key card is not the card's address apart from its key parts
+  connectAddressMismatch: t('붙여 넣은 주소가 카드의 주소와 달라요. 서비스에서 받은 주소를 그대로 붙여 넣어 주세요.', 'The address you pasted is not the one on the card. Paste the address from the service as it is.', 'Alamat yang Anda tempel bukan alamat di kartu. Tempel alamat dari layanan apa adanya.', "貼り付けたアドレスがカードのアドレスと違います。サービスから受け取ったアドレスをそのまま貼り付けてください。", "La dirección que pegó no es la de la tarjeta. Pegue la dirección del servicio tal cual.", "粘贴的地址与卡片上的不一致。请原样粘贴服务提供的地址。"),
   connectKeyTooLong: t('키가 너무 길어요(최대 {n}자). 서비스에서 받은 키만 붙여 넣어 주세요.', 'The key is too long (at most {n} characters). Paste only the key the service gave you.', 'Kuncinya terlalu panjang (paling banyak {n} karakter). Tempel hanya kunci dari layanan.', "キーが長すぎます（最大{n}文字）。サービスから受け取ったキーだけを貼り付けてください。", "La clave es demasiado larga (como máximo {n} caracteres). Pegue solo la clave que le dio el servicio.", "密钥太长（最多{n}个字符）。请只粘贴服务提供给你的密钥。"),
   connectNotStarted: t('이 카드로 아직 연결하지 않았어요. 카드의 버튼으로 먼저 연결해 주세요.', 'Nothing was connected from this card yet. Use its button to connect first.', 'Belum ada yang dihubungkan dari kartu ini. Gunakan tombolnya untuk menghubungkan dulu.', "このカードからはまだ何も接続していません。先にカードのボタンで接続してください。", "Todavía no se conectó nada desde esta tarjeta. Use primero su botón para conectar.", "这张卡片还没有连接任何内容。请先用卡片上的按钮连接。"),
   connectChanged: t('카드가 나온 뒤 설정 › 커넥터나 관리자에서 이 연결이 바뀌었거나 삭제됐어요. 아무것도 보내지 않았어요. AI에게 다시 연결해 달라고 해 주세요.', 'This connection was changed or removed in Settings › Connectors or Admin after the card was shown. Nothing was sent. Ask the AI to connect it again.', 'Koneksi ini diubah atau dihapus di Pengaturan › Konektor atau Admin setelah kartu ditampilkan. Tidak ada yang dikirim. Minta AI menghubungkannya lagi.', "カードの表示後に、設定 › コネクターまたは管理でこの接続が変更または削除されました。何も送信していません。AIにもう一度接続を頼んでください。", "Esta conexión se cambió o se eliminó en Configuración › Conectores o en Administración después de mostrarse la tarjeta. No se envió nada. Pida a la IA que la conecte de nuevo.", "卡片显示后，这个连接在设置 › 连接器或管理中被修改或移除了。什么都没有发送。请让AI重新连接。"),
@@ -182,12 +189,21 @@ export const TEXT = {
   notAnswered: STEP_TEXT.notAnswered,
   connectConnected: STEP_TEXT.connectConnected,
   connectNotConnected: STEP_TEXT.connectNotConnected,
+  connectUnconfirmed: STEP_TEXT.connectUnconfirmed,
   // a path in a tool call that named a file copied into this shared chat was the chat's copy (chat/copy-paths.ts;
   // review of #355): the AI tells the person, the creator too, that their own team file did not change
   copyPathMapped: t('이 경로는 이 채팅의 사본이에요. 원본 파일은 그대로예요.', 'This path is this chat\'s copy. The original file is unchanged.', 'Jalur ini adalah salinan di chat ini. File aslinya tidak berubah.', 'このパスはこのチャットのコピーです。元のファイルはそのままです。', 'Esta ruta es la copia de este chat. El archivo original no cambia.', '此路径是此聊天中的副本。原文件保持不变。'),
-  browserSite: t('사내망 주소 {host}를 열어도 될까요?', 'May the AI open the office-network address {host}?', 'Bolehkan AI membuka alamat jaringan kantor {host}?', "AIが社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host}?", "允许AI打开办公网络地址{host}吗？"),
-  /** the desktop browser reached a page that shows a key (chat/browser-keys.ts): the AI hands over with this sentence */
-  browserKeyHandOver: t('여기서부터는 직접 해 주세요. 키를 복사해서 연결 카드에 붙여 넣으면 돼요.', 'Please take it from here. Copy the key and paste it into the connection card.', 'Silakan lanjutkan sendiri dari sini. Salin kuncinya, lalu tempel di kartu koneksi.', 'ここからはご自身で操作してください。キーをコピーして、接続カードに貼り付けてください。', 'A partir de aquí, siga usted. Copie la clave y péguela en la tarjeta de conexión.', '接下来请你自己操作。把密钥复制下来，粘贴到连接卡片里就行。'),
+  /** a public site the AI wants in the person's own Chrome (chat/tools.ts askChromeSite; docs/decisions/20261128-trina-in-chrome.md) */
+  chromeSite: t("AI가 내 브라우저 프로필 '{profile}'에서 {host} 사이트를 써도 될까요?", "May the AI use {host} in your browser profile '{profile}'?", "Bolehkan AI memakai {host} di profil browser Anda '{profile}'?", "AIがあなたのブラウザープロフィール「{profile}」で{host}を使ってもよろしいですか？", "¿Puede la IA usar {host} en su perfil de navegador «{profile}»?", "允许AI在你的浏览器配置文件“{profile}”中使用{host}吗？"),
+  // a step in the person's own Chrome ends with the profile it ran in ("페이지 열기 · https://… · 'Work' 프로필")
+  chromeStepProfile: t("'{profile}' 프로필", "profile '{profile}'", "profil '{profile}'", "プロフィール「{profile}」", "perfil «{profile}»", "配置文件“{profile}”"),
+  // search_browser_history waits for the person's answer in the window its profile opened (chat/browser-history.ts)
+  /** a browser step whose Chrome has not picked it up after 10 s (realtime/browser-relay.ts; QA TC-9609) */
+  chromeWaking: t("Chrome을 깨우는 중…", "waking up Chrome…", "membangunkan Chrome…", "Chromeを起こしています…", "despertando Chrome…", "正在唤醒 Chrome…"),
+  historyAsking: t("'{profile}' 브라우저 창에서 허용을 기다려요", "waiting for your OK in the '{profile}' browser window", "menunggu izin Anda di jendela browser '{profile}'", "ブラウザー「{profile}」のウィンドウで許可を待っています", "esperando su permiso en la ventana del navegador «{profile}»", "正在等待你在浏览器“{profile}”窗口中允许"),
+  // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
+  chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),
+  browserSite: t('사내망 주소 {host}에 있는 페이지를 열어도 될까요?', 'May the AI open the office-network address {host}?', 'Bolehkan AI membuka alamat jaringan kantor {host}?', "AIが社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host}?", "允许AI打开办公网络地址{host}吗？"),
   /** the wider-audience card (docs/decisions/20261122-widening-card-wording.md; before: 20261117-save-card-plain.md):
    * the question first, with the place as a short name ({file}: the file's name, {area}: its project, group, "My
    * files", someone's folder or a top folder; the full place shows on hover, `placeTip`) and how many people can see it
@@ -236,6 +252,10 @@ export const TEXT = {
   placeTop: t('팀 폴더 맨 위', 'Top of the team folder', 'Bagian atas folder tim', "チームフォルダーの最上位", "Raíz de la carpeta del equipo", "团队文件夹顶层"),
   placeOther: t('{name}님의 폴더', "{name}'s folder", 'Folder {name}', "{name}さんのフォルダー", "Carpeta de {name}", "{name}的文件夹"),
   scopeRoom: t("'{name}' 대화의 메시지", "messages of the conversation '{name}'", "pesan di percakapan '{name}'", "トーク「{name}」のメッセージ", "mensajes de la conversación «{name}»", "聊天“{name}”的消息"),
+  /** search_chats's step (chat/past-chats.ts; here, not in shared/src/step-labels.ts, which the Chrome extension bundles) */
+  stepSearchChats: t('지난 대화 찾기', 'Search past chats', 'Cari obrolan sebelumnya', '過去のチャットを検索', 'Buscar en chats anteriores', '搜索以前的对话'),
+  /** another chat's messages search_chats found (chat/read-scope.ts chat_text), on a read or save card */
+  scopeChatText: t('채팅 “{title}”', 'the chat “{title}”', 'obrolan “{title}”', 'チャット「{title}」', 'el chat «{title}»', '对话“{title}”'),
   scopeChatFiles: t('공유 채팅의 파일이나 답글', 'files or comments in a shared chat', 'berkas atau balasan di obrolan bersama', '共有チャットのファイルや返信', 'archivos o respuestas de un chat compartido', '共享对话中的文件或回复'),
   roomMentionAll: t('전체 대화방에서는 팀장과 관리자만 @전체를 쓸 수 있어요.', 'In the everyone room, only the owner and admins can use @everyone.', 'Di percakapan Semua, hanya owner dan admin yang bisa memakai @semua.', "全員のトークで@全員を使えるのはオーナーと管理者だけです。", "En la conversación Todos, solo el propietario y los administradores pueden usar @todos.", "在所有人群聊中，只有所有者和管理员可以使用@everyone。"),
   /** the same hourly limit, when the room being made has a name (a private channel); it counts both kinds */
@@ -662,6 +682,19 @@ export const TEXT = {
     "このチャットの他の人も、AIがあなたのブラウザーから取得した内容を見られます。ゲスト（チーム外の人）もいます。",
     'Las demás personas de este chat también pueden ver lo que la IA obtenga de su navegador, incluido un invitado (alguien de fuera del equipo).',
     '这个对话里的其他人也能看到 AI 从你的浏览器获取的内容，其中包括访客（团队以外的人）。'),
+  /** the same notice when the browser is the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md) */
+  sharedBrowserWarnChrome: t('이 채팅의 다른 사람도 AI가 내 Chrome에서 가져온 내용을 볼 수 있어요. 내 Chrome은 내가 로그인한 계정 그대로 열려요.',
+    'Other people in this chat can also see what the AI gets from your own Chrome, which is signed in to your accounts.',
+    'Orang lain di obrolan ini juga bisa melihat apa yang AI ambil dari Chrome Anda sendiri, yang masuk dengan akun-akun Anda.',
+    "このチャットの他の人も、AIがあなた自身のChromeから取得した内容を見られます。Chromeはあなたのアカウントにログインしたままです。",
+    'Las demás personas de este chat también pueden ver lo que la IA obtenga de su propio Chrome, que tiene sus cuentas abiertas.',
+    '这个对话里的其他人也能看到 AI 从你自己的 Chrome 获取的内容，你的 Chrome 登录着你的账号。'),
+  sharedBrowserWarnChromeGuest: t('이 채팅의 다른 사람도 AI가 내 Chrome에서 가져온 내용을 볼 수 있어요. 내 Chrome은 내가 로그인한 계정 그대로 열려요. 여기에는 게스트(팀 밖의 사람)도 있어요.',
+    'Other people in this chat can also see what the AI gets from your own Chrome, which is signed in to your accounts, including a guest (someone outside the team).',
+    'Orang lain di obrolan ini juga bisa melihat apa yang AI ambil dari Chrome Anda sendiri, yang masuk dengan akun-akun Anda, termasuk tamu (orang di luar tim).',
+    "このチャットの他の人も、AIがあなた自身のChromeから取得した内容を見られます。Chromeはあなたのアカウントにログインしたままです。ゲスト（チーム外の人）もいます。",
+    'Las demás personas de este chat también pueden ver lo que la IA obtenga de su propio Chrome, que tiene sus cuentas abiertas, incluido un invitado (alguien de fuera del equipo).',
+    '这个对话里的其他人也能看到 AI 从你自己的 Chrome 获取的内容，你的 Chrome 登录着你的账号，其中包括访客（团队以外的人）。'),
   /** a shared chat where other people wrote or a guest is among the people: the asker's card before the AI acts in their
    * own browser (chat/turn.ts confirmSharedBrowserChange; docs/decisions/20261126-shared-chat-own-tools.md) */
   sharedBrowserConfirm: t('이 채팅에는 다른 사람이 쓴 메시지가 있어서, AI가 내 브라우저에서 무언가를 하기 전에 먼저 물어봐요. {ai}가 이 작업을 하려고 해요: {what}. 하게 할까요?',

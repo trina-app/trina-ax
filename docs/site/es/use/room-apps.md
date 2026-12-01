@@ -129,6 +129,8 @@ con un ejemplo para copiar:
 
 - `text` es el mensaje y el único campo necesario (`content` también funciona).
 - `title` añade un encabezado, `url` un enlace, y los mensajes con el mismo `thread` van a un único hilo.
+- `priority` (`high`, `medium` o `low`) muestra una insignia de prioridad en la tarjeta, y `labels` (hasta 3 palabras
+  cortas, como `["Google #3", "ChatGPT"]`) las muestra como etiquetas. Los dos son opcionales.
 - También se aceptan mensajes al estilo de Slack (`blocks`, `attachments`), texto sin formato y un envío de formulario simple (`text=…`, los mismos campos; o el campo
   `payload` de Slack). Un encabezado `Idempotency-Key` hace que un
   reintento se publique una sola vez.

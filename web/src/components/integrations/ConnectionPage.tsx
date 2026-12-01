@@ -8,16 +8,19 @@
 // tools opens their switches. The caller adds what is its own: Settings' ask-an-admin line, Admin's Team settings.
 import clsx from 'clsx'
 import { Check, RefreshCw } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import { TEAM_ICON_TYPES } from '@mycel/shared'
 import type { Integration, IntegrationList } from '@mycel/shared/api'
 import { CONNECTOR_DOCS, connectorFor, connectorLogo, type Connector } from '../../lib/connectors'
+import { connectionIconUrl } from '../../lib/connectionLogo'
 import { formatDateTime } from '../../lib/format'
-import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, toolsShortfall } from '../../lib/integrations'
+import { awayFromComputer, computerSignIn, lastCheckNote, signInOffered, statusWord, toolsShortfall } from '../../lib/integrations'
 import { signsInOnComputer } from '../../lib/desktop'
 import { mobileApp } from '../../lib/mobile'
 import { useLocale, useT } from '../../i18n'
 import { useMe } from '../../store/session'
-import { Badge, Button, Modal, Switch } from '../ui'
+import { Badge, Button, Modal, Switch, useMediaQuery } from '../ui'
+import { PhonePickSheet, useDevicePick } from '../DevicePick'
 import { AppDetail, Detail, ExtLink } from './AppDetail'
 import { CardMenu, type CardMenuItem } from './AppConnectorCard'
 import { Note } from './GoogleAppConnector'
@@ -71,7 +74,11 @@ export function errorLine(t: ReturnType<typeof useT>, i: Pick<Integration, 'last
     : i.auth === 'oauth' && who.signIn ? (kind === 'notSignedIn' ? 'signInFirst' : kind === 'scope' ? 'signInAllow' : 'signIn')
     // a key without an access the service needs: a key that has it, not the same key again
     : kind === 'scope' ? 'editKeyAccess' : 'editKey'
-  return `${t(`connectors.err.${kind}`)} ${t(`connectors.step.${step}`)}`
+  // a refused key or a sign-in, or one without an access, in the words of how this connection signs in: a key one never
+  // reads "sign-in", a sign-in one never "key" (docs/decisions/20261129-connect-address-honest.md)
+  const how = i.auth === 'oauth' ? 'signIn' : i.auth === 'bearer' || i.auth === 'header' ? 'key' : null
+  const said = kind === 'key' && how ? (how === 'key' ? 'keyOnly' : 'signInOnly') : kind === 'scope' && how ? (how === 'key' ? 'scopeKey' : 'scopeSignIn') : kind
+  return `${t(`connectors.err.${said}`)} ${t(`connectors.step.${step}`)}`
 }
 
 /** Reasons of an app on the computer whose words end "press Check again" (server text.ts): checking again is the fix. */
@@ -161,7 +168,10 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   const phone = !!mobileApp()
   const flow = actions.signIn.state?.id === i.id ? actions.signIn.state : null
   const checking = actions.checking === i.id
-  const failing = !!i.lastError && i.status !== 'connected' && !i.personalOff
+  // its check got no clear answer (an unexpected HTTP status, a timeout): "not checked yet" in quiet words, never "Error"
+  // (docs/decisions/20261129-connector-honest-status.md); the server's words say how it gets checked
+  const unsure = !!i.unconfirmed && !i.personalOff
+  const failing = !!i.lastError && i.status !== 'connected' && !i.personalOff && !unsure
   // off by the team: not used, so a failed check is not news (QA TC-2930)
   const note = i.personalOff ? null : lastCheckNote(i)
   const short = toolsShortfall(i)
@@ -177,12 +187,22 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   const teamOff = !!i.personalOff
   const computer = signsInOnComputer()
   const signInHere = signInOffered(i, { readOnly, phone, computer })
+  // a connection that is not a listed service or an app with a logo of its own: whoever manages it may choose its icon
+  // (one was looked for on the service's website when it was saved)
+  const ownIcon = manage && !c && !localAppOf(i) && i.kind !== 'local'
+  const iconInput = useRef<HTMLInputElement>(null)
+  // a phone: our sheet's device rows (components/DevicePick.tsx), never iOS's raw menu; a computer: the file input
+  const phoneWidth = useMediaQuery('(max-width: 767.98px)')
+  const device = useDevicePick({ onFiles: (f) => { if (f[0]) void actions.setIcon(i, f[0]) }, accept: TEAM_ICON_TYPES.join(','), camera: false, testIds: 'integration-icon' })
+  const [iconSheet, setIconSheet] = useState(0)
   const items: CardMenuItem[] = [
     ...(manage ? [{ label: t('integrations.refresh'), onSelect: () => void actions.refresh(i), disabled: checking, testId: 'integration-refresh' }] : []),
     ...(signInHere && i.status !== 'needs_auth' && !flow ? [{ label: t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn'), onSelect: () => void actions.signIn.start(i.id), testId: 'integration-signin-again' }] : []),
     // an app on the computer has no address, key or sign-in to edit (LocalApp.tsx keeps what is its own)
     ...(manage && !phone && i.kind !== 'local' ? [{ label: t('common.edit'), onSelect: onEdit, testId: 'integration-edit' }] : []),
     ...(ownAllow && (i.alwaysAllowedByMe || manage) ? [{ label: t('integrations.alwaysAllow.stop'), onSelect: () => void actions.askAgain(i), testId: 'integration-always-allow-stop' }] : []),
+    ...(ownIcon ? [{ label: t(i.iconVersion ? 'connectors.icon.replace' : 'connectors.icon.upload'), onSelect: () => (phoneWidth ? setIconSheet((n) => n + 1) : iconInput.current?.click()), testId: 'integration-icon-upload' }] : []),
+    ...(ownIcon && i.iconVersion ? [{ label: t('connectors.icon.remove'), onSelect: () => void actions.removeIcon(i), testId: 'integration-icon-remove' }] : []),
     ...(manage ? [{ label: t('common.delete'), onSelect: () => void actions.remove(i), danger: true, testId: 'integration-delete' }] : []),
   ]
   const status = checking ? (
@@ -193,12 +213,14 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   ) : awayFromComputer(i) ? (
     // checked from somewhere other than its computer: where it works, never a red "Error" (that is for a real failure)
     <span className="text-xs text-muted" data-testid="connection-status" data-state="elsewhere">{t(localAppsBridge() ? 'localApps.status.otherComputer' : 'localApps.status.desktopOnly')}</span>
+  ) : unsure ? (
+    <span className="text-xs text-muted" data-testid="connection-status" data-state="unconfirmed">{t('integrations.status.unconfirmed')}</span>
   ) : i.status === 'connected' ? (
     <span className="flex items-center gap-1 text-xs text-ok" data-testid="connection-status" data-state="connected"><Check size={14} aria-hidden />{t('integrations.status.connected')}</span>
   ) : i.status === 'needs_auth' && signInHere ? (
     flow ? null : <Button variant="primary" onClick={() => void actions.signIn.start(i.id)} data-testid="integration-signin-start">{t(i.hasSecret ? 'integrations.signInAgain' : 'integrations.signIn')}</Button>
   ) : (
-    <span className={clsx('text-xs', i.status === 'error' ? 'text-danger' : 'text-warn')} data-testid="connection-status" data-state={i.status}>{t(`integrations.status.${i.status}`)}</span>
+    <span className={clsx('text-xs', i.status === 'error' ? 'text-danger' : 'text-warn')} data-testid="connection-status" data-state={i.status}>{t(statusWord(i))}</span>
   )
   // what happened and the one thing to do, in one line: whoever manages it here checks, edits or signs in again; an
   // admin reading a team connection in Settings manages it in Admin; anyone else asks an admin
@@ -222,7 +244,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   const canChange = i.writePolicy !== 'deny' && (!i.tools.length || i.tools.some((x) => !x.readOnly && x.enabled !== false))
   const toolsNote = i.kind === 'http' ? null : (
     <>
-      {!i.tools.length && <span className="block">{t(i.status === 'connected' ? (i.toolsTooLarge ? 'integrations.toolsTooLarge' : 'integrations.noTools') : i.status === 'error' ? 'connectors.page.toolsWhenWorks' : 'connectors.toolsAfter')}</span>}
+      {!i.tools.length && <span className="block">{t(i.status === 'connected' ? (i.toolsTooLarge ? 'integrations.toolsTooLarge' : 'integrations.noTools') : i.status === 'error' && !unsure ? 'connectors.page.toolsWhenWorks' : 'connectors.toolsAfter')}</span>}
       {short && <span className="block" data-testid="integration-tools-capped">{t(short, { n: i.tools.length, total: i.toolsTotal! })}</span>}
       {i.tools.length > 0 && (
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -243,7 +265,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   return (
     <>
       <AppDetail embedded inSettings={place.inSettings} list={place.list} testId="connector-detail" state={flow ? `flow-${flow.state}` : i.status}
-        logo={c ? connectorLogo(c) : app ? localAppLogo(app) : '/favicon.svg'} name={i.name}
+        logo={c ? connectorLogo(c) : app ? localAppLogo(app) : connectionIconUrl(i) ?? null} name={i.name}
         byLine={c ? t('connectors.byLine', { name: c.name, line: t(`integrations.catalog.${c.id}`) }) : app ? t('connectors.byLine', { name: app.name, line: t(app.line) })
           : i.kind === 'local' ? t('localApps.title') : hostOf(i.url)}
         actions={(status || items.length > 0) && (
@@ -251,9 +273,14 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             {status}
             {/* a phone: the header's actions are a line of their own, ⋯ at its right end so its menu opens inside the screen */}
             {items.length > 0 && <div className="max-sm:ml-auto"><CardMenu label={t('appConnectors.more', { name: i.name })} testId="connection-menu" items={items} /></div>}
+            {ownIcon && phoneWidth && <PhonePickSheet pick={device} heading={t('connectors.icon.upload')} request={iconSheet} testId="integration-icon-sheet" />}
+            {ownIcon && !phoneWidth && (
+              <input ref={iconInput} type="file" accept={TEAM_ICON_TYPES.join(',')} className="hidden" aria-hidden tabIndex={-1} data-testid="integration-icon-file"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void actions.setIcon(i, f) }} />
+            )}
           </>
         )}
-        status={(flow || failing || note || alert || teamOff || i.kind === 'local') ? (
+        status={(flow || failing || unsure || note || alert || teamOff || i.kind === 'local') ? (
           <>
             {i.kind === 'local' && <LocalAppWhere />}
             {teamOff && <Note tone="warn" testId="integration-personal-off">{t('connectors.page.personalOff')}</Note>}
@@ -265,6 +292,13 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
                 <Button size="sm" busy={checking} onClick={() => void actions.refresh(i)} data-testid="integration-error-refresh">{t('integrations.refresh')}</Button>
               </div>
             ) : <Note tone="warn" testId="integration-error">{trouble}</Note>)}
+            {unsure && !flow && i.lastError && (
+              // not a failure: quiet words, and Check again by them for whoever manages it
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <Note testId="integration-unconfirmed">{i.lastError}</Note>
+                {manage && <Button size="sm" busy={checking} onClick={() => void actions.refresh(i)} data-testid="integration-error-refresh">{t('integrations.refresh')}</Button>}
+              </div>
+            )}
             {note && <Note tone="warn" testId="integration-check-failed">{t(note.key, { reason: note.reason, date: note.date ? formatDateTime(note.date, locale) : '' })}</Note>}
             {alert}
           </>

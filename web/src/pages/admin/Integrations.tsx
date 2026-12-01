@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useNavigate, useParams } from 'react-router-dom'
 import { SLACK, type DriveAdminStatus, type GoogleAppAdminStatus, type GoogleAppId, type GoogleAppView, type GoogleOwnAppStatus, type Group, type Integration, type IntegrationRequest, type IntegrationTemplate, type RequestableService, type SlackAdmin, type User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
+import { connectionIconUrl } from '../../lib/connectionLogo'
 import { connectorFor, connectorHref, connectorLogo, connectorTeamApp, CONNECTORS, isConnected, servesAt, SLACK_ADMIN_PATH, SLACK_APP, slackLogo, teamAboutKey, type Connector } from '../../lib/connectors'
 import { connectionRowStatus, covers, isEmptyAccess, NOBODY, type RequestForm } from '../../lib/integrations'
 import { builtInLogo, builtInName, BUILT_IN_ORDER, fits, isGoogleApp, type BuiltInId } from '../../lib/googleApps'
@@ -93,6 +94,14 @@ export default function AdminIntegrations() {
   // a page: /admin/connectors/<id> (a Google connector, a listed service) or /admin/connectors/mcp/<id> (a team
   // connection), in place of the list; the way back returns to the list
   const { sub, item } = useParams()
+  // the Google statuses read again on every move between the list and a page (not on the first draw, which just read
+  // them), so a card the list shows as On is On on its page too: the hosting service's answer can change meanwhile
+  // (WSL QA 2026-11-28: Gmail On in the list, Not set up on its page)
+  const firstSub = useRef(true)
+  useEffect(() => {
+    if (firstSub.current) { firstSub.current = false; return }
+    void reloadDrive(); void reloadGapps()
+  }, [sub, reloadDrive, reloadGapps])
   // connecting: read again until it is connected (or a problem), as Slack's page does
   useSlackRecheck(sub ? null : slack.data, slack.reload)
   const navigate = useNavigate()
@@ -259,7 +268,7 @@ export default function AdminIntegrations() {
             ...list.filter((i) => matchesQuery(i, query)).map((i) => {
               const c = connectorFor(i.url)
               return { name: i.name, row: (
-                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : undefined} name={i.name} note={accessWarning(i)} testId="team-connection"
+                <ConnectorRow key={i.id} id={i.id} logo={c ? connectorLogo(c) : connectionIconUrl(i)} name={i.name} note={accessWarning(i)} testId="team-connection"
                   status={connectionRowStatus(i)}
                   onOpen={() => setOpen({ kind: 'team', id: i.id })} />
               ) }

@@ -173,7 +173,8 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.listConnected, ({ c }) => {
       if (!connectedOn()) return { items: [], available: false }
       const cf = connectedFolders(ctx)
-      return { items: cf.list().map((r) => ({ ...connectedOut(r, cf.isSyncing(r.id)), lastError: r.last_error ? msg(`connected_${r.last_error}` as never, c.get('locale')) : null })), available: true }
+      // the folder form's wording: "this Mac" and Finder's examples only on a Mac (Windows QA 2026-11-28)
+      return { items: cf.list().map((r) => ({ ...connectedOut(r, cf.isSyncing(r.id)), lastError: r.last_error ? msg(`connected_${r.last_error}` as never, c.get('locale')) : null })), available: true, mac: process.platform === 'darwin' }
     })
     kit.handle(API.addConnected, ({ c, body, auth }) => {
       if (!connectedOn()) fail('conflict', msg('connected_unavailable' as never, c.get('locale')))
@@ -404,7 +405,7 @@ export const adminRoutes: RouteModule = {
       // policy epoch raised (tools/web-allow-all.ts): one transaction, so a crash between them leaves no row on
       let turnedOff: string[] = []
       const next = ctx.db.transaction(() => {
-        const n = updateTeamSettings(ctx.db, body)
+        const n = updateTeamSettings(ctx.db, body, auth.user.id)
         if ((cur.browserAllowAll && cur.webAllowAll) && !(n.browserAllowAll && n.webAllowAll)) turnedOff = teamPolicyOff(ctx.db, auth.user.id)
         // "Show what the team often asks": off, every list goes at once; on, counting starts again from now
         if (n.oftenAsked !== cur.oftenAsked) oftenAskedSwitched(ctx.db, n.oftenAsked)

@@ -10,6 +10,7 @@ import { api, API } from '../../lib/api'
 import { forgetAdminReads, loadAdminEngines, loadAdminInvites, useAdminRead, useAdminUsersNoAi } from '../../store/adminPeople'
 import { formatShortDateTime, intlTag, localDay, localDayRange } from '../../lib/format'
 import { turnWhen } from '../../lib/updateTurn'
+import { statusWord } from '../../lib/integrations'
 import { useRealNavigationType } from '../../lib/realPath'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isOwner, useMeStrict } from '../../store/session'
@@ -162,7 +163,8 @@ export function useAdminOverview() {
   const limitCovered = noAi.length > 0 || (credentials.data ?? []).some((c) => !c.disabled && c.state === 'over_limit')
   const limitedEngines = limitCovered ? [] : onEngines.filter((e) => e.status === 'limited')
   const badCredentials = credentials.data?.filter((c) => !c.disabled && CREDENTIAL_PROBLEMS.includes(c.state)) ?? []
-  const badServices = services.data?.filter((s) => s.status !== 'connected') ?? []
+  // saved but not checked yet (its check got no clear answer) is no problem to list (docs/decisions/20261129-connector-honest-status.md)
+  const badServices = services.data?.filter((s) => s.status !== 'connected' && !s.unconfirmed) ?? []
   const storageBad = !!storage.data && (storage.data.level !== 'ok' || storage.data.writesRefused)
   // only the checks an admin can act on (plain.ts homeCheck); the server's internals are in Diagnostics alone
   const failedChecks = diagnostics.data?.filter((c) => c.status === 'fail' && homeCheck(c)) ?? []
@@ -188,7 +190,7 @@ export function useAdminOverview() {
       ? t('adminHome.noAiLimit', { count: noAi.length, names: names(noAi), time: formatShortDateTime(noAiEnd, locale) })
       : t('adminHome.noAi', { count: noAi.length, names: names(noAi) }) }] : []),
     ...badCredentials.map((c) => ({ key: `credential-${c.id}`, text: item(c.label, t(`credentials.state.${c.state}`)), to: '/admin/providers?engine=claude-code' })),
-    ...badServices.map((s) => ({ key: `service-${s.id}`, text: item(s.name, t(`integrations.status.${s.status}`)), to: '/admin/connectors' })),
+    ...badServices.map((s) => ({ key: `service-${s.id}`, text: item(s.name, t(statusWord(s))), to: '/admin/connectors' })),
     ...(storageBad && storage.data ? [{ key: 'storage', text: t('adminHome.storage', { percent: Math.round(storage.data.percent) }), to: '/admin/system/storage' }] : []),
     ...failedChecks.map((c) => ({ key: `check-${c.id}`, text: c.label, to: '/admin/system/health' })),
     ...(newVersion && upd ? [{

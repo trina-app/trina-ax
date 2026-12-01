@@ -362,6 +362,16 @@ export class MockServer {
   notReadyTold = new Set<string>()
   /** people whose "Allow all websites" for the AI's web reads is on (PUT /api/me/web-access; server/src/tools/web-allow-all.ts) */
   webAccess = new Set<string>()
+  /** the AI's browser in the person's own Chrome (shared/src/api/chrome.ts): their linked Chromes, where a desktop-app
+   * turn's browser runs, and the codes the connect page made (POST /__test/chrome seeds links) */
+  chromeLinks = new Map<string, import('@mycel/shared/api').ChromeLink[]>()
+  chromeCodes: { userId: string; challenge: string; code: string }[] = []
+  /** "Don't ask for sites in any profile" (PUT /api/chrome/all-profiles): the people who turned it on */
+  chromeAllProfiles = new Set<string>()
+  /** the questions a person's own MCP apps wait on in their browser profile (/browser-ask/<id>; POST /__test/browser-ask
+   * seeds one), and the connections whose browser work was resumed */
+  browserAsks = new Map<string, { userId: string; view: import('@mycel/shared/api').BrowserAskView; decision: string | null }>()
+  browserResumed: string[] = []
   /** the team lets members turn it on: both team keys, like the server */
   /** the team's AI run of the website logo (short): running, then the icon set (onboarding: only when none) or none */
   siteIconAiLater(png: Uint8Array<ArrayBuffer> | null, onlyIfNone: boolean) {
@@ -460,6 +470,8 @@ export class MockServer {
   skillDrafts = new Map<string, { userId: string; sourceChatId: string; reads: number; saved: string | null; form?: string }>()
   folders: Folder[] = []
   chats: Chat[] = []
+  /** continuations whose "(이어서)" title waits for their first new message (server chat/title.ts title_source 'fork') */
+  forkUnnamed = new Set<string>()
   /** the team chat rooms the signed-in person is in (empty unless a test sets them: /__test/rooms) */
   rooms: Room[] = []
   /** guests (docs/DECISIONS.md "Guests: only what they were invited to"; like server/src/auth/guests.ts, short): each
@@ -586,6 +598,8 @@ export class MockServer {
   coverage = new Map<string, number>()
   /** team skills: suggestions, changes under skills/ (who manages them is the folder rules: skillGrants) */
   suggestions: SkillSuggestion[] = []
+  /** skill versions (like server/src/skills/versions.ts, short): per skill path, v1… with each file's text */
+  skillVersionStore = new Map<string, { id: string; number: number; at: string; actor: { id: string; name: string } | null; note: string; noteSource: 'ai' | 'person' | 'files' | 'suggestion' | 'restore' | 'earlier'; suggestion: { id: string; suggester: { id: string; name: string } } | null; restoredFrom: number | null; files: Map<string, string> }[]>()
   skillChanges: SkillChange[] = []
   /** engine / model named in chat requests (tests check people who may not pick never send one) */
   engineRequests: { name: string; user: string; engine?: unknown; model?: unknown; effort?: unknown }[] = []
@@ -682,6 +696,8 @@ export class MockServer {
   }
 
   generation = 0
+  /** "busy-once" sends already turned away once (sendMessage: an answer started in another window a moment before) */
+  busyOnce = new Set<string>()
 
   /** seeded people (olga, bob) have no language of their own */
   usersFollowTeam = false
@@ -699,6 +715,10 @@ export class MockServer {
    * (the AI's pick) lands after `siteIconAiMs`; null: no AI (the rules alone, as before) */
   siteIconAiMs: number | null = null
   siteRun: { status: 'idle' } | { status: 'running' } | { status: 'set'; version: string; ai: 'checked' } | { status: 'none'; message: string } = { status: 'idle' }
+  /** like server/src/integrations/connections/icon.ts: the service icon a custom connection gets when it is saved (the
+   * mock's stand-in for the look at the service's website: POST /__test/connector-icon stages it), and the stored ones */
+  connectorSiteIcon: Uint8Array<ArrayBuffer> | null = null
+  integrationIcons = new Map<string, { bytes: Uint8Array<ArrayBuffer>; type: string; version: string } | null>()
   fileRankCalls: { entries: unknown[]; own?: boolean }[] = []
   /** the setup's folder plan (server/src/onboarding/files-organize.ts, short): `ai` as the AI would answer (done: the
    * name rules plus a project of the files whose names match `project.match`), each status call reads one more file */
@@ -715,7 +735,13 @@ export class MockServer {
   reset(o: { setup?: boolean; teamLocale?: Locale; usersFollowTeam?: boolean; mustChange?: string; withAdmin?: boolean } = {}) {
     this.generation++
     this.widening = null
+    this.forkUnnamed = new Set()
     this.notReadyTold = new Set()
+    this.chromeLinks = new Map()
+    this.chromeCodes = []
+    this.chromeAllProfiles = new Set()
+    this.browserAsks = new Map()
+    this.browserResumed = []
     this.fileList = mockFileList()
     this.presence = new Map()
     this.presenceSent = []
@@ -727,6 +753,8 @@ export class MockServer {
     this.siteIcon = null
     this.siteIconAiMs = null
     this.siteRun = { status: 'idle' }
+    this.connectorSiteIcon = null
+    this.integrationIcons.clear()
     this.fileRankCalls = []
     this.moveRecent = new Map()
     this.moveDismissed = new Set()
@@ -823,6 +851,7 @@ export class MockServer {
     this.log = []
     this.engineRequests = []
     this.suggestions = []
+    this.skillVersionStore = new Map()
     this.skillChanges = []
     this.memberChoice = { mode: 'off', groupIds: [], userIds: [] }
     this.limitFallback = false
@@ -838,6 +867,7 @@ export class MockServer {
     this.credMemberOwn = true
     this.credSharedSubscriptions = false
     this.credLogins.clear()
+    this.busyOnce.clear()
     this.integrations = []
     this.plugins.reset()
     this.googleApps.reset()
@@ -1126,9 +1156,10 @@ export class MockServer {
     if (!w) return null
     const from = `users/${userId}/${FROM_COMPUTER_DIR}/`
     const files = [...this.files].some(([p, n]) => n.type === 'file' && p.startsWith(from))
-    // "all set" once the counted rows are done (the owner's card: tools only; a member's: tools, hi and asked)
+    // "all set" once the counted rows are done (the owner's card: tools and asked, and the team setup over: setupOpen
+    // as seeded; a member's: tools, hi and asked), as the server's countedDone
     const steps = { ...w.steps, files }
-    const allSet = w.allSet || (steps.tools !== undefined && (w.kind === 'owner' ? !!steps.tools : !!steps.tools && steps.hi && steps.asked))
+    const allSet = w.allSet || (steps.tools !== undefined && (w.kind === 'owner' ? !w.setupOpen && !!steps.tools && steps.asked : !!steps.tools && steps.hi && steps.asked))
     return { ...w, steps, allSet }
   }
   memberWelcomeAnswer(userId: string, role: string) {
@@ -1437,7 +1468,67 @@ export class MockServer {
     return this.managed(u).some((m) => folder === m || folder.startsWith(m + '/'))
   }
   suggestionFor(s: SkillSuggestion, u: User): SkillSuggestion {
-    return { ...s, canReview: this.manages(u, s.targetFolder) }
+    const edit = (s as SkillSuggestion & { proposed?: Map<string, string> }).proposed
+    if (!edit || !s.edit) return { ...s, canReview: this.manages(u, s.targetFolder) }
+    // an edit: each proposed file against the skill's text now (server skills/suggestions.ts editView, short)
+    const now = this.skillFilesNow(s.edit.skill.path)
+    const cur = this.skillVersionsOf(s.edit.skill.path).at(-1)?.number ?? null
+    const files = s.status !== 'pending' ? [] : [...edit].flatMap(([p, text]) => {
+      const before = now.get(p)
+      if (before === text) return []
+      const a = (before ?? '').split('\n'), b = text.split('\n')
+      const diff = ['@@ -1 +1 @@', ...a.filter((l) => !b.includes(l)).map((l) => '-' + l), ...b.filter((l) => !a.includes(l)).map((l) => '+' + l)].join('\n')
+      return [{ path: p, change: before === undefined ? 'added' as const : 'changed' as const, diff, added: b.filter((l) => !a.includes(l)).length, removed: a.filter((l) => !b.includes(l)).length, truncated: false }]
+    })
+    const { proposed: _p, ...rest } = s as SkillSuggestion & { proposed?: Map<string, string> }
+    return { ...rest, canReview: this.manages(u, s.targetFolder), edit: { ...s.edit, currentVersion: cur, stale: cur !== null && s.edit.baseVersion !== null && cur !== s.edit.baseVersion, files } }
+  }
+  /** a skill's files now: its SKILL.md folder, or its one .md file (by name inside the skill) */
+  skillFilesNow(path: string): Map<string, string> {
+    const out = new Map<string, string>()
+    if (path.endsWith('/SKILL.md')) {
+      const dir = path.slice(0, -'/SKILL.md'.length)
+      for (const [p, n] of this.files) if (n.type === 'file' && p.startsWith(dir + '/') && n.data) out.set(p.slice(dir.length + 1), dec.decode(n.data))
+    } else {
+      const n = this.files.get(path)
+      if (n?.type === 'file' && n.data) out.set(path.slice(path.lastIndexOf('/') + 1), dec.decode(n.data))
+    }
+    return out
+  }
+  skillVersionsOf(path: string) {
+    let v = this.skillVersionStore.get(path)
+    if (!v) { v = []; this.skillVersionStore.set(path, v) }
+    const files = this.skillFilesNow(path)
+    if (!v.length && files.size) v.push({ id: uuidv7(), number: 1, at: now(), actor: null, note: '', noteSource: 'earlier', suggestion: null, restoredFrom: null, files })
+    return v
+  }
+  /** the skill's files now as its next version */
+  addSkillVersion(path: string, u: User, o: { note?: string; noteSource?: 'person' | 'files' | 'suggestion' | 'restore'; suggestion?: { id: string; suggester: { id: string; name: string } }; restoredFrom?: number }) {
+    const v = this.skillVersionsOf(path)
+    const files = this.skillFilesNow(path)
+    const prev = v.at(-1)?.files ?? new Map()
+    const changed = [...new Set([...files.keys(), ...prev.keys()])].filter((p) => files.get(p) !== prev.get(p)).sort()
+    const row = { id: uuidv7(), number: (v.at(-1)?.number ?? 0) + 1, at: now(), actor: { id: u.id, name: u.name } as { id: string; name: string } | null, note: o.note || (o.noteSource === 'restore' ? '' : changed.join(', ')), noteSource: (o.noteSource ?? (o.note ? 'person' : 'files')) as 'ai' | 'person' | 'files' | 'suggestion' | 'restore' | 'earlier', suggestion: o.suggestion ?? null, restoredFrom: o.restoredFrom ?? null, files }
+    v.push(row)
+    return row
+  }
+  skillVersionOut(path: string, r: NonNullable<ReturnType<MockServer['skillVersionStore']['get']>>[number]) {
+    const v = this.skillVersionsOf(path)
+    return { id: r.id, number: r.number, at: r.at, actor: r.actor, byAi: false, note: r.note, noteSource: r.noteSource, noteBy: r.noteSource === 'person' ? r.actor : null, suggestion: r.suggestion, restoredFrom: r.restoredFrom, files: [...r.files].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length })), current: r.number === v.at(-1)?.number }
+  }
+  /** like the server: who writes the skill's folder (a team skill: the skill managers; a project's: its writers) */
+  skillCanChange(u: User, path: string) {
+    // approvers only (server skills/versions.ts mayChangeSkill): a group member who writes the folder proposes
+    if (u.role === 'owner' || u.role === 'admin') return true
+    const home = (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, '')
+    if (path.startsWith('skills/')) return this.skillGrants().some((g) => ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))) && (home === g.path || home.startsWith(g.path + '/')))
+    if (path.startsWith('groups/')) return this.skillGrants().some((g) => g.path === 'skills' && ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))))
+    return this.access(path, u) === 'write'
+  }
+  /** write the edit's files over the skill (inside its folder, or its one file) */
+  writeSkillFiles(path: string, files: Map<string, string> | [string, string][]) {
+    const dir = path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : null
+    for (const [p, t] of files) this.putFile(dir ? `${dir}/${p}` : path, t)
   }
   /** like the server (skills/managers.ts listSkillManagers): the write rules for people and groups on skills/ and its
    * folders, however they were made (the Team skills dialog or Admin › 폴더 권한), by path, kind and id */
@@ -2100,6 +2191,24 @@ export class MockServer {
       if (/todohold/i.test(prompt)) { while (!this.stopped.has(assistant.turnId!) && gen === this.generation) await sleep(40) }
       else { await sleep(120); put({ ...todo, todos: items(4) }) }
     }
+    // like server/src/chat/turn.ts cardLater: "latecard" is a connector's send card (a mail with a team file) that waits
+    // after the answer ended, its step waiting; the person's own next message closes it as not done (sendMessage below,
+    // docs/decisions/20261128-stale-approval-cards.md)
+    if (/latecard/i.test(prompt)) {
+      const requestId = 'lc1', turnId = assistant.turnId!
+      const request: TurnRequest = { kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false, buttons: true,
+        question: 'AI가 Gmail에 이 내용을 보내려고 해요: 메일 보내기\n\n아래 내용을 확인하세요.\n\n보낼까요?',
+        options: [{ label: '이번만 보내기', value: 'allow' }, { label: '보내지 않기', value: 'deny' }],
+        details: [{ label: '보낼 내용', text: '{}', fields: [{ name: '첨부할 팀 파일', value: '견적서.pdf (124 KB)\n프로젝트 › 견적' }, { name: '받는 사람', value: 'official@example.com' }, { name: '첨부 파일 1 › 내용', value: '견적서.pdf (124 KB)\n프로젝트 › 견적' }] }] } as TurnRequest
+      const st = step({ id: 'lcs', kind: 'tool', tool: 'gmail__send_gmail_message', label: 'Gmail · 메일 보내기', status: 'ok', endedAt: now(), detail: '카드에서 답을 기다려요', waiting: true })
+      assistant.steps = [...assistant.steps.filter((y) => y.id !== st.id), st]
+      pub({ type: 'message.step', data: { chatId, messageId: assistant.id, step: st } })
+      this.openAsks.set(turnId, { turnId, chatId, messageId: assistant.id, request, later: { stepId: st.id, userId: user.id } } as never)
+      pub({ type: 'turn.request', data: { turnId, chatId, messageId: assistant.id, request } })
+      const waits = this.chats.find((c) => c.id === chatId)!
+      waits.waiting = true
+      pub({ type: 'chat.updated', data: { chatId, change: 'updated', chat: waits, notify: 'card' } })
+    }
     // like server/src/chat/open-questions.ts: "laterask" asks, and the answer ends with the card open (no time limit);
     // the answer, whenever it comes, starts the chat's next turn with the answer as its user message
     if (/laterask/i.test(prompt)) {
@@ -2134,6 +2243,10 @@ export class MockServer {
         ? { kind: 'dev_env_site', requestId, host: 'api.openweathermap.org', command: 'curl -s https://api.openweathermap.org/data/2.5/weather?q=Seoul' }
         : /browsersite/i.test(prompt)
         ? { kind: 'browser_site', requestId, url: 'http://10.0.0.5/intranet/', host: '10.0.0.5', reason: '사내 문서 페이지를 열려고 해요.' }
+        // "chromesite": the Chrome site card of a call in the person's browser profile, with "all sites in this profile"
+        // (and "Apply to all profiles" under it)
+        : /chromesite/i.test(prompt)
+        ? { kind: 'browser_site', requestId, url: 'https://drive.google.com/drive/my-drive', host: 'drive.google.com', chrome: true, profile: 'Work (mina@acme.com)', site: 'google.com', allSites: true, allProfiles: true }
         // "widenask": the save-where-more-people-can-see card in a shared project chat, its source opened by someone
         // else (server/src/chat/turn.ts askWidening; docs/decisions/20261122-widening-card-wording.md), in the person's language
         : /widenask/i.test(prompt)
@@ -2809,7 +2922,8 @@ export class MockServer {
     if (assistant.status === 'error') chat.lastOutcome = 'error'
     else if (assistant.status === 'done' && assistant.stopReason) chat.lastOutcome = 'paused'
     else delete chat.lastOutcome
-    if (!chat.title) chat.title = mockTitle(prompt, chat)
+    // a continuation's first new message names it as a new chat's first message does (server chat/runtime.ts)
+    if (this.forkUnnamed.delete(chat.id) || !chat.title) chat.title = mockTitle(prompt, chat)
     this.queueRevision++
     pub({ type: 'message.done', data: { chatId, messageId: assistant.id, status: assistant.status, message: this.view(assistant) } })
     // "long answer": like an answer that ran over a minute (server/src/chat/runtime.ts LONG_ANSWER_MS): worth telling
@@ -2864,7 +2978,11 @@ export class MockServer {
     listSkillIssues: () => ({ items: [] }),
     // the "/" menu, the Skills page and the owner's checklist on the home screen: like the server, the skills the caller
     // can read (none in the seed; POST /__test/skills adds some)
-    listSkills: (c) => ({ items: this.skillsFor(c.user, c.query.shadowed === '1', { projectId: c.query.projectId, projects: c.query.projects === '1' }) }),
+    listSkills: (c) => {
+      const items = this.skillsFor(c.user, c.query.shadowed === '1', { projectId: c.query.projectId, projects: c.query.projects === '1' })
+      // the Skills page: Edit or Suggest edit per shared skill, by the server's one rule (skillCanChange here)
+      return { items: c.query.shadowed === '1' ? items.map((x) => (x.personal ? x : { ...x, mayChange: this.skillCanChange(c.user, x.path) })) : items }
+    },
     // "옮기기" (server/src/skills/move.ts): the levels with counts, then the move as seen
     skillMoveOptions: (c) => this.skillMoveOptions(c.user, c.query.path),
     moveSkill: (c) => {
@@ -3032,6 +3150,52 @@ export class MockServer {
       this.publish(WEB_ACCESS_CHANGED)
       return { allowAll: this.webAccess.has(c.user.id) }
     },
+    // like server/src/routes/chrome.ts: the person's own links only; pair needs a signed-in member (a guest: 403)
+    chromeLinks: (c) => ({ links: this.chromeLinks.get(c.user.id) ?? [], allProfiles: { on: this.chromeAllProfiles.has(c.user.id), offered: true } }),
+    chromeSetAllProfiles: (c) => {
+      if (c.body.on) this.chromeAllProfiles.add(c.user.id)
+      else this.chromeAllProfiles.delete(c.user.id)
+      return { on: c.body.on, offered: true }
+    },
+    chromeUnlink: (c) => {
+      const mine = this.chromeLinks.get(c.user.id) ?? []
+      if (!mine.some((l) => l.id === c.params.id)) fail('not_found', 404, 'Not found')
+      this.chromeLinks.set(c.user.id, mine.filter((l) => l.id !== c.params.id))
+      return undefined
+    },
+    chromeUpdateLink: (c) => {
+      const mine = this.chromeLinks.get(c.user.id) ?? []
+      const l = mine.find((x) => x.id === c.params.id)
+      if (!l) fail('not_found', 404, 'Not found')
+      if (c.body.label !== undefined) l!.label = c.body.label
+      if (c.body.onlyListed !== undefined) { l!.onlyListed = c.body.onlyListed; if (c.body.onlyListed) l!.allSites = false }
+      if (c.body.allSites !== undefined) { l!.allSites = c.body.allSites; if (c.body.allSites) l!.onlyListed = false }
+      if (c.body.addSite && !l!.sites.includes(c.body.addSite)) l!.sites = [...l!.sites, c.body.addSite].sort()
+      if (c.body.removeSite) l!.sites = l!.sites.filter((x) => x !== c.body.removeSite)
+      return l
+    },
+    // like server/src/routes/chrome.ts: only the person it is for, while open; another's, answered or expired: 404
+    browserAsk: (c) => {
+      const a = this.browserAsks.get(c.params.id)
+      if (!a || a.userId !== c.user.id || a.decision || Date.parse(a.view.expiresAt) < Date.now()) fail('not_found', 404, 'Not found')
+      return a!.view
+    },
+    browserAskDecide: (c) => {
+      const a = this.browserAsks.get(c.params.id)
+      if (!a || a.userId !== c.user.id || a.decision || Date.parse(a.view.expiresAt) < Date.now()) fail('not_found', 404, 'Not found')
+      a!.decision = c.body.decision
+      return undefined
+    },
+    resumeRemoteConnectorBrowser: (c) => {
+      this.browserResumed.push(c.params.id)
+      return undefined
+    },
+    chromePair: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403, 'Not for guests')
+      const code = crypto.randomUUID().replace(/-/g, '').padEnd(43, 'A').slice(0, 43)
+      this.chromeCodes.push({ userId: c.user.id, challenge: c.body.challenge, code })
+      return { code, expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() }
+    },
     myUsage: (c) => {
       const mine = c.user.id === 'olga'
       const end = new Date(Date.now() + 5 * 86400_000).toISOString()
@@ -3188,6 +3352,7 @@ export class MockServer {
         ids.set(m.id, copy.id)
       }
       this.activeLeaf.set(chat.id, ids.get(msgs[msgs.length - 1]!.id)!)
+      this.forkUnnamed.add(chat.id)
       return { status: 201, body: chat }
     },
     getChat: (c) => {
@@ -3213,6 +3378,8 @@ export class MockServer {
       // "Detach to top level" (routes/chats.ts): the fork stands at the top of my history; its last activity stays
       const { forkParent, ...rest } = c.body
       if (forkParent === null) delete chat.forkParents
+      // the person's own name is never replaced (server chat/title.ts)
+      if (rest.title !== undefined) this.forkUnnamed.delete(chat.id)
       Object.assign(chat, Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)))
       return chat
     },
@@ -3501,11 +3668,35 @@ export class MockServer {
         chat.confidential = true
         this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
       }
+      // like the server when an answer started a moment ago in another window (a card pressed there): the first send of
+      // a "busy-once" message is turned away with the plain 409 (routes/chats.ts busyCheck turnInProgress)
+      if (/^busy-once/.test(c.body.content) && !this.busyOnce.has(c.body.content)) {
+        this.busyOnce.add(c.body.content)
+        fail('conflict', 409, '이 채팅에서 답변이 아직 진행 중이에요. 끝나거나 중지한 뒤 보내 주세요.')
+      }
       const parentId = c.body.parentId ?? this.activeLeaf.get(chat.id) ?? null
       const atts = (c.body.attachmentIds as string[]).map((id) => this.attachments.get(id)).filter(Boolean).map((a) => { const { data: _d, ...rest } = a!; return rest })
       const user = this.message({ chatId: chat.id, role: 'user', parentId, content: c.body.content, attachments: atts, author: { id: c.user.id, name: c.user.name } })
       ;(user as Message & { cmid?: string }).cmid = c.body.clientMessageId
       if (/^fail-send/.test(c.body.content)) fail('internal', 500, 'send failed on purpose')
+      // the person's own new message closes their waiting approval cards here as not done (server chat/runtime.ts
+      // createTurn movedOnBy): the card goes, its step says so, the waiting mark goes
+      for (const [tid, a] of [...this.openAsks]) {
+        const later = (a as { later?: { stepId: string; userId: string } }).later
+        if (a.chatId !== chat.id || !later || later.userId !== c.user.id) continue
+        this.openAsks.delete(tid)
+        this.publish({ type: 'turn.request.closed', data: { turnId: tid, requestId: a.request.requestId, reason: 'turn_ended' } })
+        const asking = this.messages.find((m) => m.id === a.messageId)
+        const st = asking?.steps.find((x) => x.id === later.stepId)
+        if (asking && st) {
+          const { waiting: _w, detail: _d, ...rest } = st
+          const settled: Step = { ...rest, outcome: { end: 'moved_on' } }
+          asking.steps = asking.steps.map((x) => (x.id === st.id ? settled : x))
+          this.publish({ type: 'message.step', data: { chatId: chat.id, messageId: asking.id, step: settled } })
+        }
+        delete chat.waiting
+        this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
+      }
       const assistant = this.startTurn(chat.id, c.user, c.body.content, user.id)
       return { status: 202, body: { userMessage: this.view(user), assistantMessage: this.view(assistant), turnId: assistant.turnId, queuePosition: this.queuePositions.get(chat.id) ?? 0, queueEpoch: this.epoch, queueRevision: this.queueRevision } }
     },
@@ -4962,11 +5153,102 @@ export class MockServer {
       if (!s || !(s.suggester.id === c.user.id || this.manages(c.user, s.targetFolder))) fail('not_found', 404)
       if (!this.manages(c.user, s!.targetFolder) || !this.manages(c.user, c.body.targetFolder)) fail('forbidden', 403, '이 폴더의 팀 스킬을 관리할 권한이 없어요.')
       if (s!.status !== 'pending') fail('conflict', 409, '이미 처리된 제안이에요.')
+      const proposed = (s as SkillSuggestion & { proposed?: Map<string, string> }).proposed
+      if (s!.edit && proposed) {
+        // an edit: its files over the skill, one version that credits the suggester
+        this.writeSkillFiles(s!.edit.skill.path, proposed)
+        this.addSkillVersion(s!.edit.skill.path, c.user, { noteSource: 'suggestion', note: s!.description, suggestion: { id: s!.id, suggester: s!.suggester } })
+        Object.assign(s!, { status: 'approved', reviewer: { id: c.user.id, name: c.user.name }, reviewedAt: now(), resultPath: s!.edit.skill.path })
+        this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggestion_reviewed', message: `제안한 스킬 수정이 반영됐어요: ${s!.name}`, link: `/skills?mine=${s!.id}` } })
+        return this.suggestionFor(s!, c.user)
+      }
       const file = `${c.body.targetFolder}/${(c.body.fileName ?? c.body.name).trim().replace(/\s+/g, '-')}.md`
       this.putFile(file, `---\nname: ${JSON.stringify(c.body.name)}\ndescription: ${JSON.stringify(c.body.description ?? '')}\n---\n${c.body.content}`)
       Object.assign(s!, { status: 'approved', reviewer: { id: c.user.id, name: c.user.name }, reviewedAt: now(), resultPath: file, targetFolder: c.body.targetFolder, name: c.body.name, description: c.body.description, content: c.body.content })
       this.skillChange({ id: uuidv7(), at: now(), actor: { id: c.user.id, name: c.user.name }, path: file, change: 'create', from: null, byAi: false, kind: 'skill' })
       this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggestion_reviewed', message: `제안한 스킬이 등록됐어요: ${s!.name} (${file})`, link: `/skills?mine=${s!.id}` } })
+      return this.suggestionFor(s!, c.user)
+    },
+    // edits and versions of a skill (server/src/skills/versions.ts and suggestions.ts, short)
+    skillVersions: (c) => {
+      const path = c.query.path as string
+      if (this.access(path, c.user) === 'none' || !this.skillFilesNow(path).size) fail('not_found', 404)
+      const v = this.skillVersionsOf(path)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      const title = this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name
+      return { path, name, title, items: [...v].reverse().map((r) => this.skillVersionOut(path, r)), canChange: this.skillCanChange(c.user, path) }
+    },
+    skillVersionDiff: (c) => {
+      const path = c.query.path as string
+      const v = this.skillVersionsOf(path)
+      const n = Number(c.query.number)
+      const r = v.find((x) => x.number === n)
+      if (!r) fail('not_found', 404)
+      const prev = v.find((x) => x.number === n - 1)?.files ?? new Map<string, string>()
+      const files = [...new Set([...r!.files.keys(), ...prev.keys()])].filter((p) => r!.files.get(p) !== prev.get(p)).map((p) => {
+        const a = (prev.get(p) ?? '').split('\n'), b = (r!.files.get(p) ?? '').split('\n')
+        return { path: p, change: !prev.has(p) ? 'added' as const : !r!.files.has(p) ? 'removed' as const : 'changed' as const, diff: ['@@ -1 +1 @@', ...a.filter((l) => !b.includes(l)).map((l) => '-' + l), ...b.filter((l) => !a.includes(l)).map((l) => '+' + l)].join('\n'), added: b.filter((l) => !a.includes(l)).length, removed: a.filter((l) => !b.includes(l)).length, truncated: false }
+      })
+      return { number: n, against: n > 1 ? n - 1 : null, files }
+    },
+    setSkillVersionNote: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403)
+      const r = this.skillVersionsOf(path).find((x) => x.number === c.body.number)
+      if (!r) fail('not_found', 404)
+      Object.assign(r!, { note: c.body.note, noteSource: 'person', actor: r!.actor })
+      return { ...this.skillVersionOut(path, r!), noteBy: { id: c.user.id, name: c.user.name } }
+    },
+    restoreSkillVersion: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403)
+      const r = this.skillVersionsOf(path).find((x) => x.number === c.body.number)
+      if (!r) fail('not_found', 404)
+      this.writeSkillFiles(path, r!.files)
+      return this.skillVersionOut(path, this.addSkillVersion(path, c.user, { noteSource: 'restore', restoredFrom: r!.number }))
+    },
+    skillEditDraft: (c) => {
+      const path = c.query.path as string
+      if (this.access(path, c.user) === 'none' || !this.skillFilesNow(path).size) fail('not_found', 404)
+      const v = this.skillVersionsOf(path)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      return { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name, version: v.at(-1)?.number ?? null, files: [...this.skillFilesNow(path)].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length, text: t })), canChange: this.skillCanChange(c.user, path), canSuggest: c.user.role !== 'guest' && !path.startsWith('projects/') }
+    },
+    saveSkillEdit: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403, '이 스킬을 바꿀 권한이 없어요.')
+      const cur = this.skillVersionsOf(path).at(-1)?.number ?? null
+      if (c.body.baseVersion !== null && cur !== null && c.body.baseVersion !== cur) fail('conflict', 409, '그사이 다른 사람이 이 스킬을 바꿨어요. 다시 열어 새 내용에서 고쳐 주세요.')
+      this.writeSkillFiles(path, (c.body.files as { path: string; text: string }[]).map((f) => [f.path, f.text]))
+      return this.skillVersionOut(path, this.addSkillVersion(path, c.user, { note: c.body.note }))
+    },
+    suggestSkillEdit: (c) => {
+      const path = c.body.path as string
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      if (this.access(path, c.user) === 'none') fail('not_found', 404)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      const home = (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, '')
+      const s = {
+        id: uuidv7(), status: 'pending', targetFolder: home, name, description: c.body.note, content: '', source: { kind: 'edit', path }, suggester: { id: c.user.id, name: c.user.name }, reviewer: null, reviewNote: null, resultPath: null,
+        createdAt: now(), reviewedAt: null, canReview: false,
+        edit: { skill: { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name }, baseVersion: c.body.baseVersion ?? this.skillVersionsOf(path).at(-1)?.number ?? null, currentVersion: null, stale: false, gone: false, files: [] },
+        proposed: new Map((c.body.files as { path: string; text: string }[]).map((f) => [f.path, f.text])),
+      } as SkillSuggestion & { proposed: Map<string, string> }
+      this.suggestions.unshift(s)
+      this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggested', message: `${c.user.name} 님이 스킬 수정을 제안했어요: ${name}`, link: `/skills?review=${s.id}` } })
+      return { status: 201, body: this.suggestionFor(s, c.user) }
+    },
+    suggestionAsEdit: (c) => {
+      const s = this.suggestions.find((x) => x.id === c.params.id) as (SkillSuggestion & { proposed?: Map<string, string> }) | undefined
+      if (!s || !this.manages(c.user, s.targetFolder)) fail('not_found', 404)
+      const path = c.body.path as string
+      const now0 = this.skillFilesNow(path)
+      const main = path.endsWith('/SKILL.md') ? 'SKILL.md' : path.slice(path.lastIndexOf('/') + 1)
+      const head = /^---\n[\s\S]*?\n---\n/.exec(now0.get(main) ?? '')?.[0] ?? ''
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      Object.assign(s!, { source: { kind: 'edit', path }, targetFolder: (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, ''), name, folder: undefined,
+        edit: { skill: { path, name, title: name }, baseVersion: this.skillVersionsOf(path).at(-1)?.number ?? null, currentVersion: null, stale: false, gone: false, files: [] },
+        proposed: new Map([[main, `${head}${s!.content}`]]) })
       return this.suggestionFor(s!, c.user)
     },
     rejectSkillSuggestion: (c) => {
@@ -5571,6 +5853,32 @@ export class MockServer {
       return { status: 201, body: this.addIntegration(c.user, c.body, 'personal') }
     },
     updateIntegration: (c) => { const r = this.patchIntegration(c.user, c.params.id, c.body); this.settleServiceRequests(); return r },
+    // like server/src/integrations/connections/icon.ts and routes/integrations.ts
+    integrationIcon: (c) => {
+      const x = this.integrations.find((y) => y.id === c.params.id && ((y.scope === 'team' && c.user.role !== 'member') || this.integrationAllows(y, c.user)))
+      const icon = x ? this.integrationIcons.get(x.id) : null
+      if (!icon) return new Response('Not found', { status: 404 })
+      return new Response(icon.bytes as unknown as BodyInit, { headers: { 'content-type': icon.type, 'cache-control': c.query.v === icon.version ? 'private, max-age=31536000, immutable' : 'private, no-cache', 'x-content-type-options': 'nosniff' } })
+    },
+    putIntegrationIcon: async (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id!)
+      if (catalogAtUrl(x.url)) fail('conflict', 409)
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      const r = bytes.byteLength > TEAM_ICON_MAX_BYTES ? ({ ok: false, problem: 'too_big' } as const) : checkTeamIcon(bytes, c.query.type)
+      if (!r.ok) {
+        const message = TEAM_ICON_TEXT[r.problem].ko
+        if (r.problem === 'too_big') fail('payload_too_large', 413, message)
+        throw new Fail('validation', 400, message, { body: r.problem }, { reason: r.problem })
+      }
+      this.integrationIcons.set(x.id, { bytes, type: r.type, version: sha256Hex(bytes).slice(0, 16) })
+      return this.integrationView(x, c.user)
+    },
+    deleteIntegrationIcon: (c) => {
+      const x = this.manageableIntegration(c.user, c.params.id!)
+      if (catalogAtUrl(x.url)) fail('conflict', 409)
+      this.integrationIcons.set(x.id, null)
+      return this.integrationView(x, c.user)
+    },
     deleteIntegration: (c) => {
       const x = this.manageableIntegration(c.user, c.params.id)
       this.integrations = this.integrations.filter((y) => y.id !== x.id)
@@ -6192,7 +6500,7 @@ export class MockServer {
     const canManage = x.scope === 'personal' ? x.ownerId === u.id : u.role !== 'member'
     const { ownerId: _o, checks: _c, disabledTools: _d, ...rest } = x
     // like store.ts view: the own app is for whoever manages the connection (a template's app is the admin's)
-    return { ...rest, hasSecret: this.integrationSecrets.has(x.id), access: x.scope === 'team' && canManage ? x.access : null, canManage, oauthClient: canManage && !x.templateId ? x.oauthClient ?? null : null,
+    return { ...rest, iconVersion: this.integrationIcons.get(x.id)?.version ?? null, hasSecret: this.integrationSecrets.has(x.id), access: x.scope === 'team' && canManage ? x.access : null, canManage, oauthClient: canManage && !x.templateId ? x.oauthClient ?? null : null,
       // like store.ts offByTeam: a member's own one (not from a template) while the team has them off
       ...(x.scope === 'personal' && !x.templateId && !this.settings.personalIntegrations ? { personalOff: true as const } : {}) }
   }
@@ -6315,6 +6623,8 @@ export class MockServer {
     }
     if (body.secret && (body.auth === 'bearer' || body.auth === 'header')) this.integrationSecrets.set(x.id, body.secret)
     this.integrations.push(x)
+    // like icon.ts: a connection that is not a listed service gets the staged site icon (the server looks in the background)
+    if (this.connectorSiteIcon && !catalogAtUrl(x.url)) this.integrationIcons.set(x.id, { bytes: this.connectorSiteIcon, type: 'image/png', version: sha256Hex(this.connectorSiteIcon).slice(0, 16) })
     this.checkIntegration(x)
     return this.integrationView(x, u)
   }
@@ -6364,7 +6674,7 @@ export class MockServer {
     else if (new URL(x.url).hostname.startsWith('slow.')) set('error', '서비스가 30초 안에 답하지 않았어요.', 'timeout')
     else if (x.auth === 'oauth' && !secret) set('needs_auth', null)
     else if (keyed && !secret) set('error', '키가 아직 없어요. 키를 넣어 주세요.', 'no_secret')
-    else if (keyed && secret === 'wrong-key') set('error', '서비스가 키나 로그인을 받아 주지 않았어요(HTTP 401). 키를 다시 넣거나 다시 로그인해 주세요.', 'refused')
+    else if (keyed && secret === 'wrong-key') set('error', '키가 맞지 않아요. 키 전체를 복사했는지 확인해 주세요.', 'refused')
     else {
       set('connected', null)
       const host = new URL(x.url).hostname
@@ -6544,7 +6854,27 @@ export class MockServer {
       return body.path === undefined ? Response.json(Object.fromEntries(this.coverage)) : new Response(null, { status: route ? 204 : 404 })
     }
     if (p === '/__test/reset') this.reset({ setup: !!body.setup, teamLocale: Locale.safeParse(body.teamLocale).data, usersFollowTeam: !!body.usersFollowTeam, mustChange: typeof body.mustChange === 'string' ? body.mustChange : undefined, withAdmin: !!body.withAdmin })
-    else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')
+    else if (p === '/__test/chrome') {
+      // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?, allSites?}]}: that person's (else everyone's)
+      // linked browser profiles
+      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean }[]
+      for (const u of this.users.filter((x) => body.username === undefined || x.username === body.username)) {
+        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true })))
+      }
+    } else if (p === '/__test/browser-ask') {
+      // {username?, id?, kind?, always?, url?, profile?, client?}: an open question for that person (else the first user)
+      const u = this.users.find((x) => body.username === undefined ? true : x.username === body.username)
+      if (u) {
+        const id = typeof body.id === 'string' ? body.id : uuidv7()
+        const url = typeof body.url === 'string' ? body.url : 'https://example.com/'
+        const kind = body.kind === 'address' || body.kind === 'office' ? body.kind : 'site'
+        this.browserAsks.set(id, { userId: u.id, decision: null, view: {
+          id, client: { name: typeof body.client === 'string' ? body.client : 'Claude Code', connectedAt: now(), connectionId: 'conn-1' },
+          profile: typeof body.profile === 'string' ? body.profile : 'Work', host: new URL(url).hostname, url, kind,
+          always: body.always !== false, site: kind === 'site' ? new URL(url).hostname : null, ...(body.allSites === true ? { allSites: true, allProfiles: true } : {}), expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        } })
+      }
+    } else if (p === '/__test/drop-ws') for (const ws of this.sockets) ws.close(WsClose.serviceRestart, 'restart')
     else if (p === '/__test/file-list') this.fileList = { ...this.fileList, ...(body as Partial<FileListStatus>) }
     else if (p === '/__test/handover') {
       if (typeof body.flag === 'boolean') this.handover.flag = body.flag
@@ -6584,6 +6914,7 @@ export class MockServer {
     else if (p === '/__test/file-rank' && req.method === 'GET') return Response.json(this.fileRankCalls)
     else if (p === '/__test/organize' && req.method === 'GET') return Response.json({ calls: this.organizeCalls, organized: this.filesOrganized, formSkills: this.formSkillCalls })
     else if (p === '/__test/organize') this.organize = { ai: (body.ai as typeof this.organize.ai | undefined) ?? 'done', project: (body.project as typeof this.organize.project | undefined) ?? null }
+    else if (p === '/__test/connector-icon') this.connectorSiteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
     else if (p === '/__test/site-icon') {
       this.siteIcon = typeof body.png === 'string' ? new Uint8Array(Buffer.from(body.png, 'base64')) : null
       this.siteIconAiMs = typeof body.aiMs === 'number' ? body.aiMs : null
@@ -9462,7 +9793,7 @@ export class MockServer {
       const requestId = `shared-read-${turnId}`
       const request: TurnRequest = {
         kind: 'ask_user', origin: 'server', requestId, allowText: false, multiple: false,
-        question: `AI가 finance/2026/q3.csv을(를) 읽으려고 해요. 이 채팅을 보는 ${people.length}명 중 ${blind}명은 이곳을 열 수 없어요. 읽으면 찾은 내용이 이 채팅에 남아, 나중에 볼 수 있게 되는 사람을 포함해 이 채팅을 보는 모두가 보게 돼요.`,
+        question: `AI가 finance/2026/q3.csv를 읽으려고 해요. 이 채팅을 보는 ${people.length}명 중 ${blind}명은 이곳을 열 수 없어요. 읽으면 찾은 내용이 이 채팅에 남아, 나중에 볼 수 있게 되는 사람을 포함해 이 채팅을 보는 모두가 보게 돼요.`,
         options: [{ label: '읽고 공유하기', value: 'share' }, { label: '읽지 않기', value: 'skip' }],
         expiresAt: new Date(Date.now() + 600_000).toISOString(),
       }

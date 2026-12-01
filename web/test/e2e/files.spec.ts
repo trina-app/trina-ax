@@ -214,7 +214,7 @@ test('upload small and chunked files, new folder, rename, trash and restore', as
   await expect(trashed.getByTestId('trash-name')).toHaveText('renamed.txt')
   await expect(trashed.getByTestId('trash-where')).toHaveText('marketing')
   await trashed.getByTestId('trash-restore').click()
-  await expect(page.getByText('marketing(으)로 되돌렸어요.')).toBeVisible()
+  await expect(page.getByText('marketing으로 되돌렸어요.')).toBeVisible()
 })
 
 test('the trash has its own address: 파일 › 휴지통 sets ?view=trash, a link and a reload open it, Back returns to the folder', async ({ page }) => {
@@ -777,7 +777,7 @@ test('drag rows onto a folder: a selected row takes the selection, another row g
   await expect(bar(page)).toContainText('2개 선택됨')
   const before = await moves(page)
   await grip(page, 'notes.txt').dragTo(row(page, 'archive'))
-  await expect(page.getByText('2개를 marketing/archive(으)로 옮겼어요.')).toBeVisible()
+  await expect(page.getByText('2개를 marketing/archive로 옮겼어요.')).toBeVisible()
   expect((await moves(page)) - before).toBe(2)
   for (const name of ['notes.txt', 'data.csv']) await expect(row(page, name)).toHaveCount(0)
   await expect(bar(page)).toHaveCount(0)
@@ -785,7 +785,7 @@ test('drag rows onto a folder: a selected row takes the selection, another row g
   // a row outside the selection goes alone; the selection stays as it was
   await check(page, 'page.html').click()
   await grip(page, 'plan.md').dragTo(row(page, 'archive'))
-  await expect(page.getByText('1개를 marketing/archive(으)로 옮겼어요.')).toBeVisible()
+  await expect(page.getByText('1개를 marketing/archive로 옮겼어요.')).toBeVisible()
   await expect(row(page, 'plan.md')).toHaveCount(0)
   await expect(check(page, 'page.html')).toBeChecked()
   await expect(bar(page)).toContainText('1개 선택됨')
@@ -802,7 +802,7 @@ test('drag rows onto a folder: a selected row takes the selection, another row g
   await crumb('marketing').hover()
   await expect(crumb('marketing')).toHaveAttribute('data-drop', 'ok')
   await page.mouse.up()
-  await expect(page.getByText('2개를 marketing(으)로 옮겼어요.')).toBeVisible()
+  await expect(page.getByText('2개를 marketing으로 옮겼어요.')).toBeVisible()
   for (const name of ['notes.txt', 'data.csv']) await expect(row(page, name)).toHaveCount(0)
   await expect(row(page, 'plan.md')).toBeVisible()
   await page.goto('/files?path=marketing')

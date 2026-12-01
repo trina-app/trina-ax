@@ -85,7 +85,7 @@ interface ChatsState {
   regenerate: (chatId: string, assistantId: string, engine?: { engine?: EngineId; model?: string | null }) => Promise<void>
   edit: (chatId: string, userMessageId: string, content: string, attachments: Attachment[]) => Promise<void>
   selectBranch: (chatId: string, messageId: string) => Promise<void>
-  answer: (requestId: string, body: { kind: 'ask_user'; answer: string | string[] | null } | { kind: 'browser_site' | 'dev_env_site'; decision: 'once' | 'always' | 'deny' }) => Promise<void>
+  answer: (requestId: string, body: { kind: 'ask_user'; answer: string | string[] | null } | { kind: 'browser_site' | 'dev_env_site'; decision: 'once' | 'always' | 'all' | 'all_profiles' | 'deny' }) => Promise<void>
   /** a connect_service card's button: the server's outcome (null: the card is no longer open here). A connected or
    * skipped card closes right away (the server also closes it with turn.request.closed). */
   connect: (requestId: string, body: ConnectAction) => Promise<TurnConnectResult | null>
@@ -96,6 +96,8 @@ interface ChatsState {
 
 export interface SendInput {
   chatId: string | null
+  /** 'search': typed in ⌘K and sent with "Ask Trina" (SendMessageBody.origin) */
+  origin?: 'search'
   content: string
   attachments: Attachment[]
   author: { id: string; name: string }
@@ -121,7 +123,7 @@ export interface SendInput {
 
 /** Sends waiting for the network to come back: localId -> body. Kept on this device per chat as they change (keepUnsent,
  * lib/unsentChats.ts): a reload does not lose them. */
-type OutboxJob = { chatId: string; clientMessageId: string; content: string; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string } }
+type OutboxJob = { chatId: string; origin?: 'search'; clientMessageId: string; content: string; attachments: Attachment[]; attachmentIds: string[]; parentId: string | undefined; after?: string; engine?: EngineId; model?: string | null; firstTry: number; onConflict?: (e: ApiError) => void; author: { id: string; name: string }; createdAt: string; failed?: { error?: string } }
 const outbox = new Map<string, OutboxJob>()
 /** clientMessageIds of sends this page saw end (sent, let go): never put back from the device, whatever another tab of
  * mine still keeps */
@@ -601,7 +603,7 @@ export const useChats = create<ChatsState>((set, get) => {
         const epoch = queueEpoch
         const started = await api.call(API.sendMessage, {
           params: { id: job.chatId },
-          body: { content: job.content, attachmentIds: job.attachmentIds, parentId: job.parentId, ...(job.after ? { after: job.after } : {}), engine: job.engine, model: job.model, clientMessageId: job.clientMessageId, timeZone: turnTimeZone() },
+          body: { content: job.content, attachmentIds: job.attachmentIds, parentId: job.parentId, ...(job.after ? { after: job.after } : {}), engine: job.engine, model: job.model, clientMessageId: job.clientMessageId, timeZone: turnTimeZone(), ...(job.origin ? { origin: job.origin } : {}) },
         })
         if (session !== generation) return
         endSend(localId)
@@ -850,7 +852,7 @@ export const useChats = create<ChatsState>((set, get) => {
       const clientMessageId = o.clientMessageId ?? uuidv7()
       const msg = optimisticUserMessage({ id: localId, chatId, parentId: last?.id ?? null, content: o.content, author: o.author, attachments: o.attachments, clientMessageId, now: new Date().toISOString() })
       setThread(chatId, (th) => ({ ...th, messages: [...th.messages, msg] }))
-      outbox.set(localId, { chatId, clientMessageId, content: o.content, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt })
+      outbox.set(localId, { chatId, ...(o.origin ? { origin: o.origin } : {}), clientMessageId, content: o.content, attachments: o.attachments, attachmentIds: o.attachments.map((a) => a.id), parentId: o.atEnd ? undefined : last?.id, ...(o.atEnd && last ? { after: last.id } : {}), engine: o.engine, model: o.model, firstTry: Date.now(), onConflict: o.onConflict, author: o.author, createdAt: msg.createdAt })
       keepUnsent(chatId)
       // the message shows as "sending" right away; a failure turns it into "not sent [send again]"
       const sent = deliverTracked(localId)

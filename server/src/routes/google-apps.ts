@@ -14,6 +14,7 @@ import { isAppId } from '../integrations/google-apps/catalog'
 import { CALLBACK_PATH } from '../integrations/google-apps/config'
 import { startedFrom } from './drive'
 import { googleAppsOf, GoogleAppError } from '../integrations/google-apps/service'
+import { googleDriveOf } from '../integrations/google-drive/oauth'
 import { GoogleOwnAppError, ownAppStatusFresh, removeOwnApp, setOwnApp } from '../integrations/google-drive/own-app'
 import { afterServiceSetup, askService, dismissServiceRequests, myServiceRequests, teamServiceRequests, withdrawService } from '../integrations/service-requests'
 
@@ -45,7 +46,9 @@ export function registerGoogleAppsRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.updateGoogleApp, ({ auth, params, body }) => safe(() => svc().setWritePolicy(auth.user.id, appOf(params.app), body.writePolicy)))
   kit.handle(API.disconnectGoogleApp, ({ auth, params }) => safe(() => svc().disconnect(auth.user.id, appOf(params.app))))
   // Admin › Connectors: one card per app (the route checks the admin role)
-  kit.handle(API.googleAppsAdminStatus, () => safe(() => svc().adminList()))
+  // the hosting service's answer fresh first (oauth.ts brokerFresh, shared with Drive's status and the company's app
+  // row), so a card the list shows as On is not Not set up on its page
+  kit.handle(API.googleAppsAdminStatus, () => safe(async () => { try { await googleDriveOf(ctx).brokerFresh() } catch {} return svc().adminList() }))
   kit.handle(API.setGoogleAppClient, ({ auth, params, body }) => safe(() => {
     const app = appOf(params.app), st = svc().setClient(auth.user.id, app, body)
     afterServiceSetup(ctx, app)
@@ -84,7 +87,7 @@ export function registerGoogleAppsRoutes(kit: RouteKit, ctx: AppContext) {
     let r: CallbackOutcome = { ok: false, reason: 'provider_unavailable' }
     const cc = c as unknown as AppContextC
     const auth = cc.get('auth')
-    try { r = await svc().callbackOutcome({ state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error'), handoff: c.req.query('handoff') }, auth ? { userId: auth.user.id, sessionId: auth.session.id } : undefined) } catch {}
+    try { r = await svc().callbackOutcome({ state: c.req.query('state'), code: c.req.query('code'), error: c.req.query('error'), handoff: c.req.query('handoff') }, auth ? { userId: auth.user.id, sessionId: auth.session.id } : undefined, { finish: true }) } catch {}
     c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer')
     c.header('Content-Security-Policy', GOOGLE_RETURN_CSP)
     // in the person's language, with why it did not work (google-drive/callback-page.ts); static words and same-origin

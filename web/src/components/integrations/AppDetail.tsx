@@ -20,7 +20,8 @@ import { CONNECTORS_HOME } from '../../lib/connectors'
 import { useT } from '../../i18n'
 import { useMe } from '../../store/session'
 import { Tooltip } from '../Tooltip'
-import { LogoTile } from './ConnectorsView'
+import { InitialTile, LogoTile } from './ConnectorsView'
+import { isConnectionIcon } from '../../lib/connectionLogo'
 
 /** `off`: turned off for the AI on this connection (shown muted) */
 export interface AppTool { name: string; title: string; description?: string; changes: boolean; off?: boolean }
@@ -31,7 +32,8 @@ export function AppDetail({ testId, state, logo, name, byLine, actions, status, 
   testId: string
   /** for tests: what the page shows (connected, disconnected, flow-pending, …) */
   state: string
-  logo: string
+  /** null: the connection's first letter (a connection with no icon) */
+  logo: string | null
   name: string
   byLine: string
   /** the status or action on the right of the name, and ⋯ */
@@ -86,7 +88,7 @@ export function AppDetail({ testId, state, logo, name, byLine, actions, status, 
             <span aria-current="page" className="truncate text-ink">{name}</span>
           </nav>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-            <LogoTile src={logo} className="size-14 rounded-2xl p-2.5" />
+            {logo ? <LogoTile src={logo} className={isConnectionIcon(logo) ? 'size-14 rounded-2xl' : 'size-14 rounded-2xl p-2.5'} /> : <InitialTile name={name} className="size-14 rounded-2xl text-xl" />}
             <div className="min-w-0 flex-[1_1_12rem]">
               {/* a phone: the name wraps, never cut (QA TC-266); the state and ⋯ go on their own line under it */}
               <Title ref={titleRef} id={titleId} tabIndex={inSettings ? -1 : undefined} className="text-display font-semibold tracking-tight break-words outline-none">{name}</Title>

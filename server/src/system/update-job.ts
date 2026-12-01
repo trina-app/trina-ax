@@ -12,6 +12,7 @@ import { zonedDay, zonedParts, zonedToUtc } from './time-zone'
 import { beginUpdateWait, endUpdateWait, updateWaitEndsBy, updateWaitOver, updateWaitSkipped } from './update-wait'
 import { UpdateError, compareVersions, inRollout, releaseNeedsRoot, type ReleaseFeed, type UpdateManager } from './update'
 import type { z } from 'zod'
+import { koResolveMarks } from '@mycel/shared/ko-particle'
 
 /** the longest an update waits for running work before it restarts the server (mycel-ctl's --max-wait default too) */
 export const UPDATE_WAIT_MS = 30 * 60_000
@@ -168,12 +169,67 @@ export function autoUpdateDecision(o: {
   return { go: true, version: f.version }
 }
 
+/** What an automatic check ended in (OpsService.autoUpdateTick's answer): a decision of autoUpdateDecision, or what
+ * happened around it. */
+export type AutoCheckCode = Extract<AutoDecision, { go: false }>['why'] | 'off' | 'locked' | 'updated' | 'failed'
+
+/** The facts a check's reason names (all optional: a reason leaves out what it does not know). */
+export interface AutoCheckFacts {
+  current: string
+  /** the feed's newest release */
+  version?: string | null
+  /** why the feed could not be read (UpdateManager.lastCheckError) */
+  feedError?: string | null
+  window?: string | null
+  timeZone?: string
+  /** when the window opens next (ISO), null: never */
+  nextWindowAt?: string | null
+  running?: number
+  /** the staged roll-out's turn for this server (ISO), null: it leaves this server out */
+  turnAt?: string | null
+  /** the root update timer holds this release after its own failed try */
+  rootHold?: boolean
+  /** what the last failed try recorded (OpsService.updateHoldReason) */
+  holdReason?: string | null
+  /** the operation that holds the maintenance lock */
+  holder?: string | null
+  error?: string | null
+}
+
+/** A URL's query and fragment out of a recorded reason: a feed URL with ?token= must never reach the log line or the UI. */
+export const withoutUrlQueries = (s: string) => s.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)[?#][^\s"'<>]*/gi, '$1')
+const cut300 = (raw: string) => { const s = withoutUrlQueries(raw); return s.length > 300 ? `${s.slice(0, 299)}…` : s }
+
+/** One plain English line for an automatic check's outcome, for the log and UpdateStatus.lastChecks.app (pure). The
+ * root update timer writes its own line (native/cmd/mycel-ctl, root/update-last.json). */
+export function autoCheckNote(code: AutoCheckCode, f: AutoCheckFacts): { result: 'installed' | 'skipped' | 'failed'; reason: string } {
+  const v = f.version ?? 'the new release'
+  const skip = (reason: string) => ({ result: 'skipped' as const, reason: cut300(reason) })
+  switch (code) {
+    case 'off': return skip('automatic updates are off on this server (server.json update.auto)')
+    case 'no_feed': return skip(f.feedError ? `could not read the release feed: ${f.feedError}` : 'this server has no release feed or release key, so it does not look for new versions')
+    case 'up_to_date': return skip(f.version && f.version !== f.current ? `already up to date: ${f.current} runs, the feed's newest is ${f.version}` : `already up to date: ${f.current} is the newest release`)
+    case 'cannot_read': return skip(`release ${v} cannot open this server's data (a newer build already updated the database); waiting for a newer release`)
+    case 'paused': return skip(`the publisher paused release ${v}; it is not installed until the roll-out resumes`)
+    case 'needs_root': return skip(`release ${v} also changes root-owned parts, so this check leaves it to the root update timer (in the update window), or run: sudo mycel-ctl update`)
+    case 'rollout': return skip(f.turnAt ? `release ${v} reaches this server in its staged roll-out at ${f.turnAt}` : f.turnAt === null ? `the staged roll-out of release ${v} leaves this server out` : `release ${v} has not reached this server in its staged roll-out yet`)
+    case 'held': return skip(f.rootHold
+      ? `the root update of release ${v} failed here; the root update timer tries it again after its hold${f.holdReason ? ` (${f.holdReason})` : ''}`
+      : `release ${v} failed or was rolled back here in the last 7 days, so it is on hold${f.holdReason ? ` (${f.holdReason})` : ''}; "Try this version again" in Admin › System installs it now`)
+    case 'outside_window': return skip(`release ${v} waits for the update window ${f.window ?? DEFAULT_UPDATE_WINDOW}${f.timeZone ? ` (${f.timeZone})` : ''}${f.nextWindowAt ? `, next open at ${f.nextWindowAt}` : f.nextWindowAt === null ? ', which never opens (equal start and end)' : ''}`)
+    case 'busy': return skip(`release ${v} waits: ${enPlural(f.running ?? 0, 'answer was', 'answers were')} running; the next hourly check in the window tries again`)
+    case 'locked': return skip(`release ${v} waits: another operation was running (${f.holder ?? 'maintenance'}); the next hourly check tries again`)
+    case 'updated': return { result: 'installed', reason: cut300(`installing release ${v} (from ${f.current}); the server restarts and checks the new version's health`) }
+    case 'failed': return { result: 'failed', reason: cut300(`the update to ${v} failed: ${f.error ?? 'unknown error'}`) }
+  }
+}
+
 // ---------------- an update job whose version did not stay (QA TC-336) ----------------
 type Msg = Record<Locale, string>
 const UPDATE_NOT_KEPT = {
-  goBack: (to: string, cur: string): Msg => ({ ko: `${to}(으)로 되돌리지 못했어요. 지금도 ${cur}(으)로 실행 중이에요.`, en: `Could not go back to ${to}; still on ${cur}.`, id: `Tidak bisa kembali ke ${to}; masih memakai ${cur}.`, ja: `${to}に戻せませんでした。現在も${cur}で動いています。`, es: `No se pudo volver a ${to}; sigue en ${cur}.`, zh: `无法回退到${to}；仍在${cur}。` }),
-  update: (to: string, cur: string): Msg => ({ ko: `${to}(으)로 업데이트하지 못했어요. 지금도 ${cur}(으)로 실행 중이에요.`, en: `Could not update to ${to}; still on ${cur}.`, id: `Tidak bisa memperbarui ke ${to}; masih memakai ${cur}.`, ja: `${to}に更新できませんでした。現在も${cur}で動いています。`, es: `No se pudo actualizar a ${to}; sigue en ${cur}.`, zh: `无法更新到${to}；仍在${cur}。` }),
-  cannotRead: (to: string, cur: string): Msg => ({ ko: `${to}은(는) ${cur}이(가) 이미 바꾼 데이터베이스를 읽지 못해요. 잃은 데이터는 없어요. ${to}(으)로 돌아가려면 업데이트 전에 만든 백업을 복원해야 해요(백업·복원 안내 참고).`, en: `${to} cannot read the database that ${cur} has already updated. Nothing was lost. To return to ${to}, the backup made before the update has to be restored (see the backup and restore guide).`, id: `${to} tidak dapat membaca basis data yang sudah diperbarui ${cur}. Tidak ada yang hilang. Untuk kembali ke ${to}, cadangan yang dibuat sebelum pembaruan harus dipulihkan (lihat panduan cadangan dan pemulihan).`, ja: `${to}は、${cur}がすでに更新したデータベースを読み込めません。失われたデータはありません。${to}に戻すには、更新前に作成したバックアップを復元する必要があります（バックアップと復元のガイドを参照）。`, es: `${to} no puede leer la base de datos que ${cur} ya actualizó. No se perdió nada. Para volver a ${to}, hay que restaurar la copia de seguridad hecha antes de la actualización (consulte la guía de copia y restauración).`, zh: `${to}无法读取已被${cur}更新过的数据库。没有丢失任何数据。要回到${to}，需要恢复更新前创建的备份（见备份与恢复指南）。` }),
+  goBack: (to: string, cur: string): Msg => ({ ko: koResolveMarks(`${to}(으)로 되돌리지 못했어요. 지금도 ${cur}(으)로 실행 중이에요.`), en: `Could not go back to ${to}; still on ${cur}.`, id: `Tidak bisa kembali ke ${to}; masih memakai ${cur}.`, ja: `${to}に戻せませんでした。現在も${cur}で動いています。`, es: `No se pudo volver a ${to}; sigue en ${cur}.`, zh: `无法回退到${to}；仍在${cur}。` }),
+  update: (to: string, cur: string): Msg => ({ ko: koResolveMarks(`${to}(으)로 업데이트하지 못했어요. 지금도 ${cur}(으)로 실행 중이에요.`), en: `Could not update to ${to}; still on ${cur}.`, id: `Tidak bisa memperbarui ke ${to}; masih memakai ${cur}.`, ja: `${to}に更新できませんでした。現在も${cur}で動いています。`, es: `No se pudo actualizar a ${to}; sigue en ${cur}.`, zh: `无法更新到${to}；仍在${cur}。` }),
+  cannotRead: (to: string, cur: string): Msg => ({ ko: koResolveMarks(`${to}은(는) ${cur}이(가) 이미 바꾼 데이터베이스를 읽지 못해요. 잃은 데이터는 없어요. ${to}(으)로 돌아가려면 업데이트 전에 만든 백업을 복원해야 해요(백업·복원 안내 참고).`), en: `${to} cannot read the database that ${cur} has already updated. Nothing was lost. To return to ${to}, the backup made before the update has to be restored (see the backup and restore guide).`, id: `${to} tidak dapat membaca basis data yang sudah diperbarui ${cur}. Tidak ada yang hilang. Untuk kembali ke ${to}, cadangan yang dibuat sebelum pembaruan harus dipulihkan (lihat panduan cadangan dan pemulihan).`, ja: `${to}は、${cur}がすでに更新したデータベースを読み込めません。失われたデータはありません。${to}に戻すには、更新前に作成したバックアップを復元する必要があります（バックアップと復元のガイドを参照）。`, es: `${to} no puede leer la base de datos que ${cur} ya actualizó. No se perdió nada. Para volver a ${to}, hay que restaurar la copia de seguridad hecha antes de la actualización (consulte la guía de copia y restauración).`, zh: `${to}无法读取已被${cur}更新过的数据库。没有丢失任何数据。要回到${to}，需要恢复更新前创建的备份（见备份与恢复指南）。` }),
   why: (detail: string): Msg => ({ ko: `이유: ${detail}`, en: `Reason: ${detail}`, id: `Alasan: ${detail}`, ja: `理由：${detail}`, es: `Motivo: ${detail}`, zh: `原因：${detail}` }),
 }
 

@@ -19,7 +19,7 @@
 // (components/FileDropZone.tsx); a chat in the trash or a read-only one says why nothing can be attached.
 // `?answer=<messageId>` (an item of the widening list, components/WideningList.tsx): the branch holding that answer, for
 // this view only (the chat's active branch is not changed for anyone), scrolled to it and lit for a moment; an answer
-// no longer there opens the chat at its end with "That answer is no longer here." On a phone, opened from a sharing
+// no longer there opens the chat at its end with "That message is no longer here." On a phone, opened from a sharing
 // dialog's list, a bar "‹ Back to sharing" leads back to it (store/wideningDraft.ts).
 import clsx from 'clsx'
 import { sharedNote } from '../lib/sharedNote'
@@ -52,16 +52,17 @@ import { freshDraft, useWideningDraft } from '../store/wideningDraft'
 import { useSessionMarkers } from '../store/sessionMarkers'
 import { readChatMentions, useChatMentions } from '../store/chatMentions'
 import { useEngines } from '../store/engines'
-import { canChooseEngine, isAdmin, useMeStrict } from '../store/session'
+import { canChooseEngine, isAdmin, useMeStrict, useSession } from '../store/session'
 import { useRooms } from '../store/rooms'
 import { isGuestMe } from '../lib/guests'
 import { emptyThread, rowButtonsWait, runningMessage, savedFilesFrom, type ViewMessage } from '../store/thread'
-import { QueueFull, useSendQueue } from '../store/sendQueue'
+import { QueueFull, stopAndSendQueued, useSendQueue } from '../store/sendQueue'
 import { toast } from '../store/ui'
 import { LinkAskAccess } from '../components/LinkAskAccess'
 import Composer, { type ComposerHandle, type EngineChoice } from '../components/chat/Composer'
 import { changeChat, trashChat, useChatActions } from '../components/chat/chatActions'
 import { AssistantMessage, UserMessage } from '../components/chat/Messages'
+import { ChromeTip } from '../components/chrome/ChromeTip'
 import { ChatEventLine, ForkedFromLine, eventsBetween, useAudienceEvents } from '../components/chat/ChatEvents'
 import { ImageGroup, ViewerMeta } from '../components/ImageViewer'
 import QueuedMessages from '../components/chat/QueuedMessages'
@@ -220,6 +221,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // walkthrough S1). A member always has the everyone room
   const guestNowhere = useRooms((s) => isGuestMe(me) && s.loaded && !s.failed && s.rooms.length === 0)
   const shareable = !!chat && !chat.confidential && !me.server.allChatsConfidential && !guestNowhere
+  // the chat's one line about the person's own Chrome stays under the answer it first showed under (prefs.chromeTip)
+  const chromeTipMsg = useSession((s) => (s.status.kind === 'signed-in' ? s.status.me.user.prefs?.chromeTip?.msg || null : null))
   const actions = useChatActions()
   // a shared project chat: what this person may do in it, whose question is being answered (not mine), and read-only
   // while safe operations are on
@@ -387,7 +390,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     focused.current = true
     const m = messages.find((x) => x.id === focusAnswer)
     const el = m && !m.withheld ? scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focusAnswer)}"]`) : null
-    if (!el) { toast({ level: 'info', text: t('share.widenList.gone') }); return }
+    // a message the AI found in a past chat (?answer= of any message, docs/decisions/20261130-past-chat-search.md): gone, or
+    // further back than the first page reaches (THROUGH_PAGE_MAX on the server)
+    if (!el) { toast({ level: 'info', text: t(!m && thread.nextCursor ? 'chat.messageTooFar' : 'share.widenList.gone') }); return }
     stick.current = false
     requestAnimationFrame(() => {
       el.scrollIntoView({ block: 'center' })
@@ -537,7 +542,22 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       return
     }
     if (shared) return sendShared(text, attachments, author)
-    await send({ chatId, content: text, attachments, author })
+    // an answer began a moment ago that this window has not heard of yet (a card pressed in another window or on the
+    // phone: docs/decisions/20261128-stale-approval-cards.md "The race"): the server turns the message away (409) and it
+    // waits under that answer like any message sent during one, never "not sent"
+    await send({ chatId, content: text, attachments, author, onConflict: () => waitBehind(text, attachments, author) })
+  }
+  /** a message the server turned away because an answer runs: it waits and goes when that answer is done */
+  const waitBehind = (text: string, attachments: Attachment[], author: { id: string; name: string }) => {
+    try {
+      useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author })
+      announce(t('outbox.waitingOne'))
+    } catch {
+      // too many waiting already: the text goes back into the box, with the reason
+      composer.current?.prepareDraft(text)
+      toast({ level: 'warn', text: t('outbox.full') })
+    }
+    void loadThread(chatId).catch(() => {})
   }
 
   /** A shared chat with nothing running or waiting. Someone else's question began a moment ago, or their messages wait
@@ -552,7 +572,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
       const local = useChats.getState().threads[chatId]?.messages.find((m) => m.local?.clientMessageId === clientMessageId)
       if (local) discardLocal(chatId, local.id)
       const reason = isApiError(e, 'conflict') ? e.body.params?.reason : null
-      if (reason === 'shared_chat_busy' || reason === 'shared_chat_next') {
+      // (no reason: my own answer began a moment ago in another window, a card pressed there; it waits the same way)
+      if (reason === 'shared_chat_busy' || reason === 'shared_chat_next' || !reason) {
         try {
           useSendQueue.getState().enqueue(me.user.id, chatId, { content: text, attachments, author })
           announce(t('outbox.waitingOne'))
@@ -865,6 +886,11 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
                 {before}
                 <ViewerMeta sender={{ kind: 'ai' }} at={m.createdAt}>
                   <AssistantMessage m={m} chatId={chatId} isLast={i === messages.length - 1} busy={rowsBusy} switchedFrom={switchedFrom} onRegenerate={onRegenerate} retryWith={choose ? { engines, models } : undefined} onSelectBranch={onSelectBranch} onAskOwnFolder={askOwnFolder} onContinue={chat?.deletedAt || readOnly || !mine(askedBy(m)) ? undefined : onContinue} shareable={shareable && mine(askedBy(m))} shareRoomId={chat?.sideRoomId ?? undefined} canRegenerate={!readOnly && mine(askedBy(m))} ownAnswer={mine(askedBy(m))} canSuggest={!shared} onThread={shared && !chat?.sideRoomId ? (focus) => openThread(m.id, focus) : undefined} reportConversation={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} />
+                  {/* the one line about the person's own Chrome (lib/chromeTip.ts): the newest answer, or the one it stays under */}
+                  {(i === messages.length - 1 || m.id === chromeTipMsg) && !chat?.deletedAt && (
+                    <ChromeTip answer={m} question={m.parentId ? messages.find((x) => x.id === m.parentId)?.content : undefined} newest={i === messages.length - 1}
+                      ownChat={!shared && !chat?.projectId && !chat?.sideRoomId && mine(askedBy(m))} confidential={!chat || !!chat.confidential || !!me.server.allChatsConfidential} />
+                  )}
                 </ViewerMeta>
                 </Fragment>
               )
@@ -909,7 +935,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             onSend={onSend}
             answering={question ? { question: question.request.question, onAnswer: (text) => onAnswer(question.request.requestId, text) } : undefined}
             choiceWaiting={choosing}
-            onStop={() => stop(chatId)}
+            onStop={() => stopAndSendQueued(chatId)}
             engine={{ engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }}
             onEngine={choose && rights.creator ? onEngine : undefined}
             engines={engines}

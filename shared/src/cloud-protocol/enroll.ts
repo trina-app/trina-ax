@@ -169,7 +169,12 @@ export type EnrollErrorCode = z.infer<typeof EnrollErrorCode>
 /** What a restore test (mode verify) found: mycel-enroll writes it into enroll-status.json and ax-hostd hands it back
  * in the createTenant result (`verify`), where the control plane compares it with `expect`. schemaVersion is null when
  * the restored DB could not be opened. */
-export const EnrollVerify = z.object({ ok: z.boolean(), files: z.number().int(), bytes: z.number().int(), schemaVersion: z.number().int().nullable(), seconds: z.number() })
+export const EnrollVerify = z.object({
+  ok: z.boolean(), files: z.number().int(), bytes: z.number().int(), schemaVersion: z.number().int().nullable(), seconds: z.number(),
+  /** why the check failed (the team server's text, or the error of the check run); absent when it passed and from an
+   *  older mycel-enroll */
+  problem: z.string().max(500).optional(),
+})
 export type EnrollVerify = z.infer<typeof EnrollVerify>
 
 /** /run/ax/enroll-status.json, as mycel-enroll writes it (native/cmd/mycel-enroll/files.go statusFile); ax-hostd reads

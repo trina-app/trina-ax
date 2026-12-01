@@ -29,13 +29,14 @@ import { networkNow, noteSharedReads, othersInProject, personNetNow, reachSuppor
 import { grantUserSite, siteAllowed, userSitesFull } from './sites'
 import { DEV_ENV_MAX_USER_SITES, siteFromInput, userSiteProblem } from '@mycel/shared'
 import { FILE_VIEW_PATH } from '@mycel/shared/api'
+import fs from 'node:fs'
 import path from 'node:path'
 import { changesByOthers, markSeen, OwnNotUndoable, withChangeWindow, withOwnFolderWindow, type BlockedOffice, type ForeignChange } from './track'
 import type { Change } from './snapshot'
 import type { Step } from '@mycel/shared/api'
 import type { RunExit } from './srt/types'
-import { BOX_NODE_LIB_NAMES, BOX_PYTHON_LIBS, boxBrowser, type DevPlatform } from './srt/config'
-import { placeInLine, projectBusy, waitProjectFree, previewPortProblem, previewSupported, runPlatform, runProblem, startWaiting } from './srt/runner'
+import { BOX_NODE_LIB_NAMES, BOX_PYTHON_BIN, BOX_PYTHON_LIBS, boxBrowser, type DevPlatform } from './srt/config'
+import { placeInLine, projectBusy, waitProjectFree, previewPortProblem, previewSupported, runHasKit, runPlatform, runProblem, startWaiting } from './srt/runner'
 import { previewBase } from './preview'
 import { addTicket, armTicket, commandWaitFor, FULL_MESSAGE, releaseCommand, waitTicket } from './srt/queue'
 import { newId } from '../db'
@@ -74,11 +75,13 @@ const devServerText = (preview: boolean, reach: boolean = reachSupported()) => r
   : reach ? 'For a dev server use background=true and set port to the port it listens on. There is no preview link on this server. ' + reachText
   : 'For a dev server use background=true. There is no preview link on this server, and a later command cannot reach the dev server: to test it, start it, call it and stop it in one command, for example: npm run dev & sleep 5; curl -s localhost:3000; kill %1. '
 
+const libsLine = () => `Already installed: python3 with ${BOX_PYTHON_LIBS.join(', ')}; node with ${BOX_NODE_LIB_NAMES.join(' and ')} (require them). `
 /** What a command has without installing (docs/decisions/20261121-box-python-libs.md), in one line: Linux has the
- * Python libraries of the list (apt and the python-pptx venv); a Mac team server has Trina's bare Python 3 so far. */
+ * Python libraries of the list (apt and the python-pptx venv); a Mac team server has Trina's bare Python 3 so far
+ * (install-srt-mac.sh). An office Mac runs documents mode only, whose text names its kit's libraries (documentsLibsText). */
 export const boxLibsText = (platform: DevPlatform = runPlatform()) => (platform === 'darwin'
   ? `Already installed: node with ${BOX_NODE_LIB_NAMES.join(' and ')} (require them); python3 has no extra libraries yet. `
-  : `Already installed: python3 with ${BOX_PYTHON_LIBS.join(', ')}; node with ${BOX_NODE_LIB_NAMES.join(' and ')} (require them). `
+  : libsLine()
     // the box's default fonts (srt/config.ts BOX_FONTS_CONF, QA TC-7043)
     + 'Text a command draws (ffmpeg drawtext, matplotlib, LibreOffice) uses Noto Sans CJK by default, which has Korean, Japanese and Chinese letters; a font file you name yourself must have them too. ')
   + 'For anything else use the folder: npm install, or a venv (python3 -m venv .venv && .venv/bin/pip install <package>); a plain pip install has nowhere to write. '
@@ -130,6 +133,7 @@ export const sharedShellDescription = (project: boolean) => 'Run a shell command
   + 'The network reaches only allowed sites (npm, PyPI, GitHub, the team\'s sites and the sites this person allowed), or nothing (the team setting No network). '
   + 'A blocked site answers HTTP 403 (curl: "CONNECT tunnel failed, response 403"). If the command needs that site, call box_shell again with the same command and request_sites set to its host name: the person is asked to allow it, and the command runs when they do. Never ask for an IP address, localhost or the team server; those stay blocked. '
   + 'There are NO credentials, and commands that need a login (git push, npm publish, ssh ...) are refused here: tell the person to do them on their own computer. '
+  + PUBLIC_CLONE_TEXT
   + 'Jobs and dev servers run here too, with the same folders: everyone in this chat sees their results, and they stop when the people of this chat or what they may open change. '
   + 'You cannot change .git/config or .git/hooks, and git runs no repository hooks here. '
   + devServerText(previewReady())
@@ -147,12 +151,28 @@ export const PROJECT_SCRATCH_TEXT = 'Put downloads, git clones, tools and their 
   // QA TC-7336: "the app may ask you whether to keep them" after 150 files, and no card came (the line is 500)
   + `Only when one answer adds more than ${BULK_FILES} new files or ${BULK_BYTES / 1024 / 1024} MB of new files to the project folder does the server stop and ask the person whether to keep them there or move them to $TRINA_WORK; below that nothing is asked, so never tell the person a question about keeping files may come. `
 
+/** what a shared chat's run may clone (sharedUsesCredentials) */
+export const PUBLIC_CLONE_TEXT = 'A public repository clones here: git clone [--depth 1] https://<host>/<owner>/<repo>.git [folder], with no name or token in the address (a private one fails: no login). '
+
 /** this server shows previews: a preview origin is set and the runner can forward a port (systemd scopes) */
 export const previewReady = () => !!previewBase() && previewSupported()
 
 /** commands that would use a person's login (hole 2: the person confirms after seeing who changed what) */
 export const CREDENTIAL_COMMAND = /(^|[\s;&|(])(git\s+(push|fetch|pull|clone|submodule|ls-remote)|npm\s+(publish|login|adduser|token)|yarn\s+(publish|npm\s+publish)|pnpm\s+publish|gh\s|ssh\s|scp\s|rsync\s.*:|docker\s+(login|push)|twine\s+upload|cargo\s+publish|aws\s|gcloud\s|az\s)/
 export const usesCredentials = (cmd: string) => CREDENTIAL_COMMAND.test(cmd)
+
+/** `git clone` of a public repository over https (self-limit audit F, docs/decisions/20261129-shared-deck-git-clone-mac-libs.md):
+ * flags from a short list, an https address with no name, password or token in it (no "@") and no shell character, at
+ * most a folder name (or $TRINA_WORK/<folder>), then the end of that command. A shared chat's run holds no credentials
+ * (fresh home, no credential helper, no askpass, no prompt: srt/git-guard.ts gitEnv): a private repository fails. */
+const CLONE_FLAG = String.raw`(?:--depth(?:=|\s+)\d{1,6}|(?:--branch(?:=|\s+)|-b\s+)[A-Za-z0-9._/-]{1,100}|--single-branch|--no-tags|--filter=blob:none|--filter=tree:0|-q|--quiet|--progress)`
+const CLONE_URL = String.raw`https://[A-Za-z0-9.-]{1,253}(?::\d{1,5})?(?:/[A-Za-z0-9._~+-]{1,200}){1,8}/?`
+// a folder never starts with "-" (an option such as --recurse-submodules, --mirror, --bare or --local after the address)
+// and has no ".." part
+const CLONE_DIR = String.raw`(?:\$TRINA_WORK/)?(?!(?:[^\s";&|)]*/)?\.\.(?:/|[\s";&|)]|$))[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}`
+const PUBLIC_CLONE = new RegExp(String.raw`(^|[\s;&|(])git\s+clone(?:\s+${CLONE_FLAG})*\s+(?:${CLONE_URL}|'${CLONE_URL}'|"${CLONE_URL}")(?:\s+(?:${CLONE_DIR}|"${CLONE_DIR}"))?(?=\s*(?:$|[;&|)]))`, 'g')
+/** A shared chat's login check: every part of the command but a public clone (`git clone … && git push` is refused). */
+export const sharedUsesCredentials = (cmd: string) => usesCredentials(cmd.replace(PUBLIC_CLONE, '$1'))
 
 /** a cwd inside the project folder (no "..", no absolute path) */
 export function boxCwd(cwd: string | undefined): string | null {
@@ -558,7 +578,7 @@ async function srtCall(h: BoxShellHost, data: BoxShellInput, what: string, first
   // a group's or project's skills folder is not in any run (srt/access.ts RunWrites.othersSkills); a command that names
   // one gets the reason before anything runs (QA TC-4932)
   if (namesOthersSkills(data.command) || (data.cwd && namesOthersSkills(data.cwd))) return { ...text(OTHERS_SKILLS_REFUSAL, true), summary: `${what} -> refused (a group or project skills folder)` }
-  if (h.shared && usesCredentials(data.command)) return { ...text('Not run: commands that need a login (git push, npm publish, ssh ...) do not run in a shared chat. Tell the person to do it on their own computer.', true), summary: `${what} -> refused (login in a shared chat)` }
+  if (h.shared && sharedUsesCredentials(data.command)) return { ...text(`Not run: commands that need a login (git push, npm publish, ssh ...) do not run in a shared chat. ${PUBLIC_CLONE_TEXT}Tell the person to do the rest on their own computer.`, true), summary: `${what} -> refused (login in a shared chat)` }
   const space = spaceOf(ctx, { userId: h.userId, chatId: h.chatId ?? null, project: project ? { id: project.id, folderPath: project.folderPath } : null, ...(h.shared ? { shared: h.shared } : {}) })
   if (!space) return { ...text('Error: this chat has no folder for commands. Do not try again.', true), summary: `${what} -> no folder` }
   const tracked = project && space.projectId === project.id && space.root === path.join(ctx.files.fx.root, project.folderPath) ? { id: project.id, folderPath: project.folderPath } : null
@@ -743,7 +763,13 @@ export function callerOf(files: unknown, main: unknown): { helper: boolean; key:
 /** box_shell in documents mode (docs/decisions/20261124-documents-mode.md): what it can do, said once in the tool text
  * and again when a call asks for more */
 export const DOCUMENTS_ONLY = 'Commands here run in documents mode: no network, no team folders, no jobs or dev servers; only this chat\'s work folder. Build documents here: copy the files you need into chat:work/ with copy_files first, then save the finished file with save_work_file.'
-const DOCUMENTS_DESCRIPTION = 'Run a shell command (bash) in this chat\'s work folder ($TRINA_WORK), to build and check documents (Word, PowerPoint, Excel, PDF) with python3 and node and their document libraries. ' + DOCUMENTS_ONLY
+/** documents mode has no network, so nothing can be installed: the libraries a run has, where it has them (Linux: the
+ * box's Python, BOX_PYTHON_BIN; an office Mac: its document kit), so the AI neither installs nor says they are missing
+ * (self-limit audit G) */
+export function documentsLibsText(platform: DevPlatform = runPlatform(), libs: boolean = platform === 'darwin' ? runHasKit() : fs.existsSync(BOX_PYTHON_BIN)): string {
+  return (libs ? libsLine() : '') + 'Nothing else can be installed here (no network). '
+}
+const documentsDescription = () => 'Run a shell command (bash) in this chat\'s work folder ($TRINA_WORK), to build and check documents (Word, PowerPoint, Excel, PDF) with python3 and node and their document libraries. ' + documentsLibsText() + DOCUMENTS_ONLY
 /** an office Mac (srt on macOS): node aborts at start when its stdout or stderr is /dev/null inside the sandbox */
 const DOCUMENTS_MAC = ' node stops at once when its output goes to /dev/null here: send it to a file instead.'
 
@@ -758,7 +784,7 @@ export function boxShellTool(h: BoxShellHost) {
   const bulk = h.bulk ?? newBulkState()
   return {
     name: BOX_SHELL_TOOL,
-    description: h.documents ? DOCUMENTS_DESCRIPTION + (runPlatform() === 'darwin' ? DOCUMENTS_MAC : '') : h.shared ? sharedShellDescription(h.shared.within !== null) : srtShellDescription(previewReady()),
+    description: h.documents ? documentsDescription() + (runPlatform() === 'darwin' ? DOCUMENTS_MAC : '') : h.shared ? sharedShellDescription(h.shared.within !== null) : srtShellDescription(previewReady()),
     inputSchema: (() => { const j = z.toJSONSchema(BoxShellInput, { target: 'draft-7' }) as Record<string, unknown>; delete j.$schema; return j })(),
     async call(args: unknown, files?: unknown): Promise<{ content: McpContent[]; isError?: boolean; summary?: string }> {
       const a = BoxShellInput.safeParse(args)

@@ -133,6 +133,9 @@ export const BROWSER_BRIDGE_VERSION = 1
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */
 export const GOOGLE_SIGNIN_BRIDGE_VERSION = 1
+/** One share from the Mac's share menu (DesktopBridge.shareIn): the files whole (names made safe by the app), the
+ * shared text and links (or null), and the names left out (too large, too many, not a file). */
+export interface DesktopSharedIn { shareId: string; files: { name: string; type: string; bytes: Uint8Array }[]; text: string | null; leftOut: string[] }
 /** A Mac's Full Disk Access for the app: granted, not granted, or the app cannot tell (an older macOS, no probe). */
 export type FullDiskState = 'granted' | 'denied' | 'unknown'
 
@@ -342,6 +345,17 @@ export interface DesktopBridge {
     onDone(cb: (d: DesktopDownloadDone) => void): () => void
     show(id: number): void
   }
+  /** What another Mac app shared to this one through the share menu (Share → <app> in Finder, Photos, Safari;
+   * docs/decisions/20261130-mac-share-extension.md), for the same share sheet the phone shows (web/src/store/shareIn.ts).
+   * `take()` gives what waits, read whole (null: nothing), and keeps it until `done(shareId)` (sent, asked about or put
+   * away): a reload, a sign-in or a team change shows it again. `onShare` fires when a new one came while the page is
+   * up (it replaces the one before). Only the team page's top frame. Optional: absent on Windows, Linux, the Mac App
+   * Store build and apps before it. */
+  shareIn?: {
+    take(): Promise<DesktopSharedIn | null>
+    done(shareId: string): void
+    onShare(cb: () => void): () => void
+  }
   /**
    * "Find work files on this computer" (docs/DECISIONS.md "Find work files on this computer"). The page never names a
    * path: scan() first shows the app's own dialog (no web page draws it) and looks through Documents, Desktop and
@@ -403,6 +417,11 @@ export interface DesktopBridge {
     open(): Promise<number | null>
     close(port: number): void
   }
+  /** "Get a new link" for a team whose owner account is not made yet (docs/decisions/20261128-owner-claim-recovery.md):
+   * the app runs its own create flow (its console sign-in, then the owner claim of the person's own team) and loads the
+   * new setup page in its window. Carries nothing; only the top frame of the team on screen. Optional: apps before
+   * 2026-11-28 have none (the page then says the steps in words). */
+  finishTeamSetup?(): void
   /** The port of this app's return address for sign-in codes on 127.0.0.1 (APP_RETURN_HEADER), open while the app runs;
    * null when none could be opened. Optional: apps before 2026-11-27 do not have it (their sign-ins use the app link). */
   codeReturn?: {
@@ -487,6 +506,44 @@ export interface DesktopBridge {
     removeSite(host: string): Promise<DesktopBrowserSettings | null>
     clearSites(): Promise<DesktopBrowserSettings | null>
   }
+  /**
+   * App-led linking of the <app> in Chrome extension (shared/src/chrome-native.ts,
+   * docs/decisions/20261128-chrome-app-led-linking.md): the browser profiles on this computer and one way to link each.
+   * Optional: older desktop apps, store builds and computers where the app cannot use it lack it (the page then shows
+   * only the in-profile Connect).
+   */
+  chromeProfiles?: {
+    /** the profiles of Chrome, Edge and Brave for this OS user, read now from each browser's Local State */
+    list(): Promise<DesktopBrowserProfile[]>
+    /** the key (DesktopBrowserProfile.key) of the profile whose extension storage holds this one-time mark, or null
+     * (docs/decisions/20261130-browser-relink-and-phone.md). Older apps lack it. */
+    find?(mark: string): Promise<string | null>
+    /** Link one: opens that profile on the store page (no extension yet) or on the extension's pair page (installed).
+     * 'unavailable': the app cannot answer a pair page in this run (its socket or helper is missing; the app's log says
+     * which), so nothing was opened; linking from the extension's own icon still works. Older apps never answer it. */
+    connect(p: { browser: DesktopBrowserProfile['browser']; dir: string }): Promise<'store' | 'pair' | 'failed' | 'unavailable'>
+    /** the app needs a one-time pair code for an extension it opened (bound to its PKCE challenge): the page answers
+     * with POST /api/chrome/pair as itself (its cookie session), or null when it cannot (a guest, a limit) */
+    onPairRequest(cb: (r: { challenge: string; appProfile?: string }) => Promise<{ code: string } | null>): () => void
+    /** a profile linked through the app: the page's quiet notice with Undo (Undo = Disconnect that link) */
+    onLinked(cb: (l: { linkId: string; label: string; browser: string }) => void): () => void
+  }
+}
+
+/** One browser profile of this computer (Local State `profile.info_cache`). */
+export interface DesktopBrowserProfile {
+  browser: 'chrome' | 'edge' | 'brave'
+  /** the profile's folder name ("Default", "Profile 2"): what the app opens with --profile-directory */
+  dir: string
+  /** the browser's own name for it ("Work") */
+  name: string
+  /** the Google account it is signed in to, when Local State names one */
+  email?: string
+  /** the extension is installed in it (its Preferences list our id) */
+  installed: boolean
+  /** this computer's key for it (`<computer>:<browser>/<dir>`, ChromeAppProfile): a link the app made keeps the same
+   * key, so Settings › Browser matches it exactly. An older app sends none. */
+  key?: string
 }
 
 export function getDesktopBridge(): DesktopBridge | null {

@@ -7,7 +7,6 @@ import { accessRequestsOf } from '../chat/access-requests'
 import { markTeamShares } from '../chat/team-shares'
 import { redactorFor } from '../integrations/connections/redact'
 import { searchForms, searchWords } from '@mycel/shared'
-import { formsWhere } from '../search-forms'
 import { ACCESS_TARGET_ID, API, CHAT_FILE_EDIT_MAX, DEFAULT_LOCALE, WINDOW_HEADER, type Attachment, type Chat, type Effort, type EngineId, type Locale, type Message, type UserRef } from '@mycel/shared/api'
 import type { Context } from 'hono'
 import type { RouteModule } from './module'
@@ -64,7 +63,8 @@ import { editState, restoreTo, saveText, tellChatOnAiVersions } from '../chat/ch
 import { streamFile } from '../team-files/download'
 import { SAFE_OPS_TEXT } from '../safe-ops/strings'
 import { Audiences, accountSeesProject, chatFor, memberWhileTrashed, chatPeople, chatView, isSharedRow, liveChat, messageFor, messageView, projectCanShare, projectShare, rulesInPlace, severalAuthors, sharesNewChats, type ChatAccess, type ChatPeople } from '../chat/shared'
-import { AnswerSight, type ChatHit } from '../chat/shared-answers'
+import { AnswerSight } from '../chat/shared-answers'
+import { chatFinder, chatWordPass } from '../chat/chat-search'
 import { safeOpsEnabled } from '../safe-ops/runner'
 import { deleteProjectForGood } from '../chat/project-delete'
 import { dropLinksInTx } from '../rooms/project-link'
@@ -205,16 +205,27 @@ async function sharedUploads(ctx: AppContext, a: ChatAccess, userId: string, pic
   return Promise.all(picked.map((x) => (sharedAttachment(a, x) ? x : store.asReference!(userId, a.row.id, x))))
 }
 
+/** the most messages a first page read `through` an older message holds (messagesPage) */
+export const THROUGH_PAGE_MAX = 400
+
 function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined, limit: number, viewer: string, locale: Locale, through?: string): { items: Message[]; nextCursor: string | null } {
   // one view for the page (a shared chat: the answers hidden from the viewer are worked out once)
   const view = messageView(rt, chat, viewer, locale)
-  // `through` (a widening list item: ?answer=): the branch holding that answer, for this read only; an answer not in
-  // the chat or hidden from the viewer: the active branch (the page then says "That answer is no longer here")
+  // `through` (?answer=: a widening list item, a past chat the AI found, docs/decisions/20261130-past-chat-search.md): the
+  // branch holding that message (an answer, or a person's message), for this read only; one not in the chat or an
+  // answer hidden from the viewer: the active branch (the page then says the message is no longer here)
   let leaf = chat.active_leaf_id
+  let target: string | null = null
   if (through) {
     const m = rt.store.messageRow(through)
     const mine = !!m?.turn_id && rt.store.turnUser(m.turn_id) === viewer
-    if (m && m.chat_id === chat.id && m.role === 'assistant' && (mine || !view?.withheld?.(m.id))) leaf = rt.store.newestLeafUnder(chat.id, m.id)
+    if (m && m.chat_id === chat.id && m.role === 'assistant' && (mine || !view?.withheld?.(m.id))) { leaf = rt.store.newestLeafUnder(chat.id, m.id); target = m.id }
+    // a person's message: its branch only when no answer on it is hidden from the viewer (else the active branch, as for
+    // a hidden answer: a link never shows a branch the viewer could not open to)
+    else if (m && m.chat_id === chat.id && m.role === 'user') {
+      const under = rt.store.newestLeafUnder(chat.id, m.id)
+      if (!rt.store.pathTo(under).some((x) => x.role === 'assistant' && view?.withheld?.(x.id) && rt.store.turnUser(x.turn_id ?? '') !== viewer)) { leaf = under; target = m.id }
+    }
   }
   const pathRows = rt.store.pathTo(leaf)
   let end = pathRows.length
@@ -225,7 +236,13 @@ function messagesPage(rt: ChatRuntime, chat: ChatRow, cursor: string | undefined
     if (i < 0) return { items: [], nextCursor: null }
     end = i
   }
-  const start = Math.max(0, end - limit)
+  let start = Math.max(0, end - limit)
+  // the first page of a read `through` an older message reaches back to a few messages before it (at most
+  // THROUGH_PAGE_MAX), so the page opens at it; still paged from the end, older ones with `before` as always
+  if (!cursor && target) {
+    const at = pathRows.findIndex((m) => m.id === target)
+    if (at >= 0 && at < start) start = Math.max(at - 5, end - THROUGH_PAGE_MAX, 0)
+  }
   const slice = pathRows.slice(start, end)
   const items = slice.map((m) => messageFor(rt, chat, m, viewer, locale, view))
   // threads under the finished answers I see (chat/threads.ts): their summaries, read once for the page
@@ -450,15 +467,7 @@ export const chatsRoutes: RouteModule = {
           args.push(JSON.stringify(seen))
           if (aud.isGuest(me)) { where.push('(shared_at IS NULL OR user_id = ?)'); args.push(me) }
         }
-        let ids: string[] | null = null
-        const shortest = (fs: string[]) => Math.min(...fs.map((l) => l.length))
-        for (const fs of [...words].sort((a, b) => shortest(b) - shortest(a))) {
-          const title = formsWhere('title', fs), content = formsWhere('m.content', fs)
-          ids = (ctx.db.query(`SELECT id FROM chats WHERE ${where.join(' AND ')}${ids ? ' AND id IN (SELECT value FROM json_each(?))' : ''}
-            AND (${title.sql} OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = chats.id AND m.status <> 'streaming' AND ${content.sql}))`)
-            .values(...args, ...(ids ? [JSON.stringify(ids)] : []), ...title.args, ...content.args) as [string][]).map((r) => r[0])
-          if (!ids.length) break
-        }
+        const ids = chatWordPass(ctx.db, where, args, words)
         where.push('id IN (SELECT value FROM json_each(?))')
         args.push(JSON.stringify(ids ?? []))
       }
@@ -478,39 +487,7 @@ export const chatsRoutes: RouteModule = {
       // where each word is in a chat that reaches found() (a shared chat, or mine with several authors): a person's
       // message, or which answers. Read for a page round's chats at once (loadHits), only the finished messages that hold
       // a word, each word's LIKE once a row in the result
-      const hitsOf = new Map<string, ChatHit[]>()
-      const loadHits = (chatIds: string[]) => {
-        const want = chatIds.filter((id) => !hitsOf.has(id))
-        if (!words.length || !want.length) return
-        for (const id of want) hitsOf.set(id, words.map(() => ({ question: false, answers: [] })))
-        // a word: any of its forms (search-forms.ts formsWhere)
-        const conds = words.map((fs) => formsWhere('content', fs))
-        const rows = ctx.db.query(`SELECT chat_id, id, role, ${words.map((_, i) => `w${i}`).join(', ')} FROM (SELECT chat_id, id, role, ${conds.map((c, i) => `${c.sql} AS w${i}`).join(', ')}
-          FROM messages WHERE chat_id IN (SELECT value FROM json_each(?)) AND status <> 'streaming' AND (${conds.map((c) => c.sql).join(' OR ')}))`)
-          .values(...conds.flatMap((c) => c.args), JSON.stringify(want), ...conds.flatMap((c) => c.args)) as unknown[][]
-        for (const row of rows) {
-          const hs = hitsOf.get(row[0] as string)!
-          for (let i = 0; i < words.length; i++) {
-            if (!row[i + 3]) continue
-            if (row[2] === 'assistant') hs[i]!.answers.push(row[1] as string)
-            else hs[i]!.question = true
-          }
-        }
-      }
-      const chatHits = (chatId: string): ChatHit[] => {
-        loadHits([chatId])
-        return hitsOf.get(chatId)!
-      }
-      // every word through the title, a person's message, or an answer not hidden from me
-      const found = (r: ChatRow) => words.every((fs, i) => {
-        const title = formsWhere('title', fs)
-        if (ctx.db.query(`SELECT 1 FROM chats WHERE id = ? AND ${title.sql}`).get(r.id, ...title.args)) return true
-        const hit = chatHits(r.id)[i]!
-        if (hit.question) return true
-        if (!hit.answers.length) return false
-        const hidden = sight.withheld(r.id, me)
-        return hit.answers.some((id) => !hidden.has(id))
-      })
+      const { load: loadHits, found } = chatFinder(ctx.db, sight, me, words)
       let who: Principal | null | undefined
       const mayRestore = (r: ChatRow, p: ProjectRowT) => {
         if (r.user_id === me) return true
@@ -561,6 +538,8 @@ export const chatsRoutes: RouteModule = {
     kit.handle(API.chatEngines, ({ c, auth }) => chatEnginesFor(ctx, auth.user, rt.engines.get().problems, c.get('locale')))
 
     kit.handle(API.createChat, ({ c, body, auth }) => {
+      // a browser profile's side panel makes ordinary chats only (never a room's side chat)
+      if (auth.session.panel && body.sideRoomId) fail('forbidden')
       // a used-up block limit: no new chat either, so a refused first question (Home) leaves no empty chat behind;
       // the composer keeps the text and shows the refusal (QA TC-215)
       checkBudget(ctx, auth.user.id, c.get('locale'))
@@ -921,7 +900,7 @@ export const chatsRoutes: RouteModule = {
       }
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
       try {
-        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
+        const started = rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), ...(body.origin ? { origin: body.origin } : {}),
           user: { parentId, content: body.content, attachments: atts, clientMessageId: body.clientMessageId } })
         // sent: their place in line is gone (more of theirs waiting go to the back); the others hear how many still wait
         if (a.shared && rt.sharedWaiting.sent(chat.id, auth.user.id)) rt.publishChat(auth.user.id, chat.id, 'updated')
@@ -965,7 +944,7 @@ export const chatsRoutes: RouteModule = {
       busy(a, c.get('locale'), auth.user.id)
       checkBudget(ctx, auth.user.id, c.get('locale'))
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
-      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
+      return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone), answerTo: question })
     })
 
     // a shared chat: one's own messages only
@@ -994,7 +973,7 @@ export const chatsRoutes: RouteModule = {
       }
       const { engine, model, effort, substitutedFrom } = pickEngine(ctx, rt, auth, chat, body, c.get('locale'))
       try {
-        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
+        return rt.createTurn({ chat, userId: auth.user.id, locale: rt.userLocale(auth.user.id), windowId: windowOf(c), clientKind: auth.session.client, panelLink: auth.session.panel ?? null, engine, model, effort, substitutedFrom, timeZone: turnZone(body.timeZone),
           user: { parentId: target.parent_id, content: body.content, attachments: atts, clientMessageId: body.clientMessageId } })
       } catch (e) {
         discardCopies(ctx, auth.user.id, picked, atts)
@@ -1074,7 +1053,11 @@ export const chatsRoutes: RouteModule = {
     }
 
     kit.handle(API.answerTurn, ({ c, params, body, auth }) => {
+      // a browser profile's side panel (chrome/panel.ts) answers only the cards it shows: ask_user and the browser site
+      // card; every other card (a dev-environment site, a connection, anything newer) is answered in the app
+      if (auth.session.panel && (body.kind !== 'ask_user' && body.kind !== 'browser_site')) fail('forbidden')
       const exec = ownTurn(params.id, auth)
+      if (auth.session.panel && exec?.openRequest(body.requestId) && exec.openRequest(body.requestId)!.kind !== body.kind) fail('forbidden')
       // a connect_service card is finished only through /connect: what comes here reaches the AI
       if (exec?.openRequest(body.requestId)?.kind === 'connect_service') fail('conflict', tr('requestClosed', c.get('locale')))
       const value = body.kind === 'ask_user' ? body.answer : body.decision
