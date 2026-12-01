@@ -1,0 +1,54 @@
+# The desktop terminal works in shared chats behind the once-per-person notice, and heavy jobs prefer the person's computer
+
+- Date: 2026-12-01
+- Status: accepted
+- Supersedes: the "only the person's own private AI chat" rule of [20261130-desktop-terminal-ai](20261130-desktop-terminal-ai.md)
+- Branch: feat/terminal-always-shared, PR 2 (plan docs/AGENTS/plan/20261201-1543-terminal-always-shared.md; product
+  owner Dion, 2026-12-01: "공유세션은 왜 또 안되니? 메일도 보고 다 보는데.")
+
+- **Ask:** the terminal tools work in shared and project chats the same way the person's own connections do. Heavy
+  work such as a video render should run on the person's computer when their desktop app is on; the server (2 CPUs,
+  no GPU) is the fallback.
+- **Rule, where:** `terminal_read`, `terminal_run`, `terminal_stop` and the new `terminal_files` are offered in a turn
+  the person sends from their own desktop app: their private chat, a room's side chat, and shared and project-shared
+  chats. A shared chat, and `terminal_files` anywhere, need an app of pane version 3
+  (`TERMINAL_BRIDGE_VERSION_SHARED`); a private chat still needs 2. Still off: Slack, a guest's own turn, confidential,
+  template and restricted runs, sub-agents, scheduled runs, and a turn that the server's start-up recovery started
+  (a queued turn put back in line, or an answer to a card given before the restart), which counts as scheduled.
+- **Rule, whose computer:** only ever the sender's own. The call goes to the window that sent the turn. Another
+  member's message starts that member's own turn. A regenerate is its presser's own turn (in a shared chat only of
+  their own message), on their window.
+- **Rule, the notice:** the first terminal call of a person in any shared chat shows the existing once-per-person
+  notice: "Other people in this chat can also see what the AI reads from and runs in your terminal.", Continue. It is
+  kept in `card_always_allow` as `seen:terminal:*`; Settings › Allowed for Trina lists it as "Terminal" and can reset
+  it. Nothing reaches the computer before the press. A refusal is audited as `server_rule`, reason `notice declined`.
+- **Rule A:** a run that the sender's own rule on their computer covers goes with no click in a shared chat too, even
+  after other people's or a guest's words. No card and no "after outside content" check is added for the terminal.
+- **Rule, what others see:** the step reads "Running on Dion's computer · npm run build" while it runs and "Ran on
+  Dion's computer · …" when done (the command redacted as before). The step never holds output (no detail, and the
+  step record keeps no terminal result). The AI's answers may quote the output, so the people in the chat at that
+  time see what it quotes. What the terminal brings in joins the answer's read record as the sender's own
+  (`{ type: 'user', id, via: 'terminal' }`, a k group): a person added later does not see that answer, nor the
+  sender's later answers of the same session. Another member's turn has its own session and never holds it.
+- **Rule, the call:** in a shared chat the call carries `shared: { chat: <title> }` (secrets hidden, 120 characters),
+  so the desktop's bar names the chat.
+- **Rule, heavy jobs:** when the terminal tools are offered, the instructions say: "For heavy work (rendering video,
+  building, long CPU jobs), prefer the user's computer through the terminal tools, in this chat's folder; use the
+  server's own tools when the computer is not available, the user declines, or the run fails."
+- **Rule, terminal_files:** one tool, exactly one of `in` or `out`, at most 20 files.
+  - `in`: team files (or files sent in the chat) read and checked as the person exactly as `file_upload` does, sent as
+    its single-use download tickets; the app asks on its bar and writes with `wx`, never over a file.
+  - `out`: paths relative to the chat's folder on the computer (never hidden, `node_modules` or `.git`; the server
+    checks the path, the app checks the real path). The app gets single-use upload tickets (bound to the person, the
+    window and the call, ending at the call's deadline; 100 MB a file, 300 MB waiting on the server), asks on its bar
+    and sends each file once with `PUT /api/terminal/files/:ticket`. When the call ends, the server saves each file
+    where the chat saves files, with every check a produced file gets: attached to the answer in a chat shared with
+    people, the project's folder in a shared project chat (the wider-audience card, the person's Always holds), the
+    person's own folder otherwise. A taken name gets " (2)". An answer that already read the terminal in a chat shared
+    with people is a k answer and carries no chat file (the existing rule): the AI says so and the next answer can.
+  - The audit row `ai.terminal` names the tool, the result, the direction, the file count and the names, never bytes.
+- **Left out:** routing from a phone or the web to the desktop, device specs in the prompt, scheduled runs, folder
+  sync.
+- **Tests:** tests/unit/b-terminal-shared.test.ts, tests/unit/b-terminal-files.test.ts,
+  tests/unit/b-terminal-audit.test.ts.
+- **Version impact:** minor (a new place for the terminal tools and a new tool).

@@ -47,7 +47,7 @@ function serve(sock: TestSocket, user: string, window: string) {
       void (async () => {
         if (call.tool === 'terminal_files' && Array.isArray(call.args.out)) {
           for (const o of call.args.out as { path: string; ticket: string }[]) {
-            await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', body: `bytes of ${o.path}`, headers: { 'content-type': 'application/octet-stream' }, window })
+            await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', body: `bytes of ${o.path}`, headers: { 'content-type': 'application/octet-stream' } })
           }
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: 'Sent 1 file.' }], terminal: { outcome: 'copied' } } })
           return
@@ -55,7 +55,7 @@ function serve(sock: TestSocket, user: string, window: string) {
         if (call.tool === 'terminal_files' && Array.isArray(call.args.in)) {
           const names: string[] = []
           for (const i of call.args.in as { name: string; ticket: string }[]) {
-            const r = await h.req(user, `${BROWSER_UPLOAD_PATH}/${i.ticket}`, { window })
+            const r = await h.req(user, `${BROWSER_UPLOAD_PATH}/${i.ticket}`)
             if (r.ok) names.push(`${i.name}=${(await r.text()).length}`)
           }
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: `Copied ${names.join(', ')}` }], terminal: { outcome: 'copied' } } })
@@ -227,7 +227,7 @@ describe('a shared chat: the notice, the step, the read record', () => {
     expect(got[BOB_DESK]!.length).toBe(nBob + 1)
     expect(got[ALICE_DESK]!.length).toBe(nAlice)
     // ...and he cannot regenerate alice's answer (a shared chat: one's own messages only)
-    const no = await h.req('bob', `/api/chats/${chat.id}/messages/${ad.id}/regenerate`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' }, window: BOB_DESK, client: 'desktop' })
+    const no = await h.req('bob', `/api/chats/${chat.id}/messages/${ad.id}/regenerate`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' }, client: 'desktop' })
     expect(no.status).toBe(403)
   })
 })
@@ -245,7 +245,7 @@ describe('terminal_files', () => {
     expect(call.args).not.toHaveProperty('out')
     expect(d.content).toContain(`todo.md=${item.size}`)
     // single use
-    expect((await h.req('alice', `${BROWSER_UPLOAD_PATH}/${item.ticket}`, { window: ALICE_DESK })).status).toBe(404)
+    expect((await h.req('alice', `${BROWSER_UPLOAD_PATH}/${item.ticket}`)).status).toBe(404)
     const row = db().query('SELECT detail FROM audit_log WHERE action = ? AND detail LIKE ? ORDER BY id DESC').get(TERMINAL_AUDIT_ACTION, `%${s.turnId}%`) as { detail: string }
     expect(JSON.parse(row.detail)).toMatchObject({ tool: 'terminal_files', result: 'copied', files: { dir: 'in', count: 1, names: ['todo.md'] } })
   })
@@ -262,7 +262,7 @@ describe('terminal_files', () => {
     expect(fs.readFileSync(path.join(h.team, 'users', 'alice', 'render.mp4'), 'utf8')).toBe('old')
     expect(fs.readFileSync(path.join(h.team, 'users', 'alice', 'render (2).mp4'), 'utf8')).toBe('bytes of out/render.mp4')
     // the ticket was used up
-    expect((await h.req('alice', `${TERMINAL_FILES_PATH}/${item.ticket}`, { method: 'PUT', body: 'again', window: ALICE_DESK })).status).toBe(404)
+    expect((await h.req('alice', `${TERMINAL_FILES_PATH}/${item.ticket}`, { method: 'PUT', body: 'again' })).status).toBe(404)
     expect(h.rt().relay.terminalOut.pendingBytes).toBe(0)
     const row = db().query('SELECT detail FROM audit_log WHERE action = ? AND detail LIKE ? ORDER BY id DESC').get(TERMINAL_AUDIT_ACTION, `%${s.turnId}%`) as { detail: string }
     expect(JSON.parse(row.detail)).toMatchObject({ tool: 'terminal_files', result: 'copied', files: { dir: 'out', count: 1, names: ['render.mp4'], saved: 1 } })
