@@ -277,6 +277,11 @@ export interface TurnSpec extends QueueTiming {
   /** a shared chat: other people whose waiting read cards this turn's message closed (ChatRuntime.createTurn;
    * open-questions.ts closedCardNote, docs/decisions/20261130-shared-chat-waiting-card.md). In memory only, as above. */
   closedCards?: { name: string }[]
+  /** started by the server's start-up recovery (a queued turn put back in line, or an answer to a card given before the
+   * restart: runtime.ts recoverState / startAnsweredTurns), not by a message the person sent to this server process:
+   * nobody is known to be at the window, so it gets no desktop terminal (chat/terminal-tools.ts terminalOff). In memory
+   * only. */
+  recovered?: true
 }
 
 /** Why a shared chat's read card refused: the person's no, no answer, nobody to ask, the answer stopped, or a check
@@ -5231,7 +5236,7 @@ export class TurnExec {
    * chat later and may not use the connection themselves does not see the answer. Changes at the service keep their
    * own cards (connections/tools.ts gate). null: go on.
    */
-  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: OwnService; fresh?: true }): Promise<string | null> {
+  async confirmSharedConnection(c: { id: string; key: string; name: string; sources: ReadSource[]; bind?: string; browser?: true; notice?: OwnService; fresh?: true; /** false: the call brings nothing into the answer (terminal_files out: bytes go to a file, the AI reads none), so no read is recorded */ record?: false }): Promise<string | null> {
     if (!this.shared) return null
     // this answer saved a version of a chat file (everyone who sees the file opens it), so it never becomes one hidden
     // from people added later (noteSharedReads): said as it is, never "could not check" (QA TC-6962)
@@ -5245,7 +5250,7 @@ export class TurnExec {
     // nobody found to see the chat: fails closed, no silent fetch
     if (!audience.length) return failed()
     // (the read record's yes mark, as before: only where some people here could not see what it returns themselves)
-    const go = () => (this.noteSharedReads(c.sources, audience, someMissing, true) ? null : failed())
+    const go = () => (c.record === false || this.noteSharedReads(c.sources, audience, someMissing, true) ? null : failed())
     const place = this.sharedWarnPlace()
     const before = this.sharedConnRefused.get(c.id)
     if (before) return this.sharedConnText(c.name, before)
@@ -5308,6 +5313,21 @@ export class TurnExec {
   confirmSharedBrowser(): Promise<string | null> {
     if (!this.shared) return Promise.resolve(null)
     return this.confirmSharedConnection({ id: BROWSER_NOTICE, key: BROWSER_NOTICE, name: tr('browserName', this.spec.locale), sources: [{ type: 'user', id: this.spec.userId, via: 'browser' }], browser: true })
+  }
+
+  /**
+   * The desktop terminal in a shared, project-shared or side chat (docs/decisions/20261201-terminal-shared-heavy-jobs.md):
+   * the asker's own computer for their own request, as their own connection, behind the one notice per person ("Other
+   * people in this chat can also see what the AI reads from and runs in your terminal.", Continue; kept in
+   * card_always_allow `seen:terminal:*`, browser-notice.ts). No "fresh" rule and no card after other people's words: the
+   * person's rules on their computer are final there (Rule A). What the terminal tools bring in joins the answer's read
+   * record as the asker's own (via 'terminal'): someone who sees the chat later does not see that answer. null: go on;
+   * else the refusal for the AI. Nothing reaches the desktop before it.
+   */
+  confirmSharedTerminal(o: { record?: false } = {}): Promise<string | null> {
+    if (!this.shared) return Promise.resolve(null)
+    const id = '\u0000terminal'
+    return this.confirmSharedConnection({ id, key: id, name: tr('terminalName', this.spec.locale), sources: [{ type: 'user', id: this.spec.userId, via: 'terminal' }], notice: 'terminal', ...(o.record === false ? { record: false as const } : {}) })
   }
 
   /**
@@ -5375,7 +5395,7 @@ export class TurnExec {
   }
 
   /** The one notice and its audit row (counts, never who): one button, Continue. A guest among the people is said. */
-  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true }, asked: readonly string[]): Promise<SharedDecision> {
+  private async askSharedConnection(c: { id: string; name: string; bind?: string; browser?: true; notice?: OwnService }, asked: readonly string[]): Promise<SharedDecision> {
     const L = this.spec.locale
     const scheduled = this.spec.clientKind === 'schedule'
     const name = c.name.replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -5383,7 +5403,8 @@ export class TurnExec {
     try { guests = asked.filter((id) => isGuestUser(this.rt.db, id)).length } catch { guests = 1 }
     const { value, missing: none } = await this.askPerson({
       kind: 'ask_user', origin: 'server', requestId: crypto.randomUUID(),
-      question: c.browser
+      question: c.notice === 'terminal' ? tr(guests ? 'sharedTerminalWarnGuest' : 'sharedTerminalWarn', L)
+        : c.browser
         ? tr(this.browserVia === 'chrome' ? (guests ? 'sharedBrowserWarnChromeGuest' : 'sharedBrowserWarnChrome') : (guests ? 'sharedBrowserWarnGuest' : 'sharedBrowserWarn'), L)
         : tr(guests ? 'sharedConnectionWarnGuest' : 'sharedConnectionWarn', L, { service: name }),
       options: [{ label: tr('sharedConnectionContinue', L), value: 'once' }],

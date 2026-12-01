@@ -360,8 +360,9 @@ export function buildToolSet(exec: TurnExec): ChatToolSet {
   // the person's own browsing history in their linked profiles (chat/browser-history.ts): their own private chat only
   // (never a scheduled run, a shared or project chat, a guest, Slack, confidential, restricted)
   if (!historyOff(exec)) add(historyTool(exec))
-  // the desktop terminal (chat/terminal-tools.ts): the person's own private chat in their desktop app only
-  if (!terminalOff(exec)) for (const n of TERMINAL_TOOL_NAMES) add(terminalTool(exec, n))
+  // the desktop terminal (chat/terminal-tools.ts): a chat the person sends from their desktop app (shared chats from an
+  // app of TERMINAL_BRIDGE_VERSION_SHARED, behind their one notice; terminal_files only from such an app)
+  for (const n of TERMINAL_TOOL_NAMES) if (!terminalOff(exec, n)) add(terminalTool(exec, n))
   // the person's past chats and the shared ones they can open (chat/past-chats.ts): their own chat and a shared one (hits
   // some people there cannot open behind the read card); never a scheduled run, Slack, a template or restricted run, a
   // confidential chat (add())

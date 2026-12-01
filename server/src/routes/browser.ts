@@ -1,6 +1,7 @@
 // Route module "browser" — owner: component B (docs/WORKPLAN.md).
 // Long-poll fallback of the browser relay for windows whose WebSocket is blocked (company proxies):
 // GET /api/browser/calls waits for browser.call of this window, POST /api/browser/results answers one.
+// PUT /api/terminal/files/:ticket: one file of a terminal_files out call from the desktop app (realtime/terminal-out.ts).
 // Contract: shared/src/api/browser.ts
 import { API, BrowserUploadTicket } from '@mycel/shared/api'
 import type { RouteModule } from './module'
@@ -31,6 +32,17 @@ export const browserRoutes: RouteModule = {
         status: 200,
         headers: { 'content-type': 'application/octet-stream', 'content-length': String(got.bytes.length), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'attachment' },
       })
+    })
+    // terminal_files out's files, one ticket each (realtime/terminal-out.ts): the person's own, once, until the call's
+    // deadline; a ticket that is not there (or not theirs, or used, or expired) is the same 404
+    kit.handle(API.terminalFileOut, async ({ c, body, auth }) => {
+      const ticket = c.req.param('ticket') ?? ''
+      if (!BrowserUploadTicket.safeParse(ticket).success) return fail('not_found')
+      const r = await rt.relay.terminalOut.receive(ticket, auth.user.id, body)
+      if (r.ok) return { size: r.size, sha256: r.sha256 }
+      if (r.why === 'too_large') return fail('payload_too_large')
+      if (r.why === 'busy') return fail('unavailable')
+      return fail('not_found')
     })
     kit.handle(API.postResult, ({ body, auth }) => {
       if (!rt.relay.result(auth.user.id, body)) fail('not_found')
