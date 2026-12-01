@@ -6,7 +6,7 @@
 - Where: trina-ax `chrome-extension/` (build.ts, src/platform.ts new, popup.ts, pair.ts, panel-local.ts,
   local-messages.ts, messages.ts), `server/src/chat/open-questions.ts` + `server/src/chat/i18n.ts`, docs that name the
   key. Why: the extension and the chat's card answers (see docs/REPOSITORY-RULES.md)
-- Version impact: patch, bug fixes; the extension goes 0.10.0 → 0.10.1 (not sent to the store here)
+- Version impact: patch, bug fixes; the extension goes 0.10.1 (dev, #895) → 0.10.2 (not sent to the store here)
 
 ## Goal
 
