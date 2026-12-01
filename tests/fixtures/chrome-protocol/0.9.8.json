@@ -1,5 +1,9 @@
 {
+<<<<<<<< HEAD:tests/fixtures/chrome-protocol/0.9.8.json
   "version": "0.9.8",
+========
+  "version": "0.10.0",
+>>>>>>>> d51315adea (Extension 0.10.0: Use with Claude Code or Codex (standalone), its site asks, Connect all profiles):tests/fixtures/chrome-protocol/0.10.0.json
   "protocol": "mycel.chrome.v1",
   "paths": {
     "ws": "/api/chrome/ws",
