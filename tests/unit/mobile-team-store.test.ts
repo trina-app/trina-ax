@@ -133,10 +133,11 @@ test('every keychain item the app writes goes through secureSlot (readable after
 test('only a leave the person chose forgets the team: no other code clears it', () => {
   const app = readFileSync(path.join(import.meta.dir, '../../mobile/App.tsx'), 'utf8')
   expect(app).not.toContain('saveTeamUrl(null)')
-  expect(app.match(/setTeam\(([^)]*)\)/g)).toEqual(["setTeam(t => t === undefined ? 'unreadable' : t)", "setTeam(origin ? { origin, entryPath: '/' } : null)", 'setTeam(address)'])
+  expect(app.match(/setTeam\(([^)]*)\)/g)).toEqual(["setTeam(t => t === undefined ? 'unreadable' : t)", "setTeam(t => origin === null ? null : t && t !== 'unreadable' && t.origin === origin ? t : { origin, entryPath: '/' })", 'setTeam(address)'])
   // null (the Join screen) only from launch(origin), which only a sure read calls
-  // the launch decides from a sure read only; an unreadable store keeps the spinner or Try again, never <Setup>
-  expect(app).toContain("team === undefined || team === 'unreadable' ? <Center>")
+  // the launch decides from a sure read only; an unreadable store keeps the spinner or Try again; the Join box there
+  // only when the person asked for it ("Use a different team")
+  expect(app).toContain("team === undefined || team === 'unreadable' ? choosing")
   expect(app).toContain("await launch(saved.kind === 'team' ? saved.origin : null)")
 })
 
@@ -151,4 +152,31 @@ test('a reinstall check whose keychain cannot be read writes nothing and says no
   expect(await wasReinstalled(deps, { ios: true, hasTeam: true })).toBe(false)
   expect(wrote).toBe(0)
   expect(exists).toBe(false)
+})
+
+test('"Use a different team" on the Try again screen opens the Join box and deletes nothing until another team is connected', () => {
+  const app = readFileSync(path.join(import.meta.dir, '../../mobile/App.tsx'), 'utf8')
+  // the link only opens the box; its Back reads the saved team again
+  expect(app).toContain('onOther={() => setChoosing(true)}')
+  expect(app).toContain("<Setup current={null} onDone={connect} onBack={() => { setChoosing(false); readAgain.current() }} />")
+  // the box saves through connect only, which saves the new team (replacing the old one) and then decides the launch
+  const connect = app.slice(app.indexOf('function connect('), app.indexOf('// Android: the status bar icons'))
+  expect(connect.indexOf('await saveTeamUrl(address.origin)')).toBeLessThan(connect.indexOf('decideWith.current(address.origin)'))
+  // no delete of the stored team anywhere in the app or the storage glue but the explicit leave path
+  expect(app).not.toContain('saveTeamUrl(null)')
+  expect(app).not.toContain('writeTeam(')
+  // a read that ends after the person connected another team does not override it
+  expect(app).toContain('if (stopped || decided) return')
+})
+
+test('the Try again screen texts exist in all six languages', async () => {
+  const { stringsFor } = await import('../../mobile/src/strings')
+  const seen = new Set<string>()
+  for (const lang of ['en', 'ko', 'zh', 'id', 'ja', 'es']) {
+    const t = stringsFor(lang)
+    for (const k of ['savedTeamTitle', 'savedTeamHint', 'savedTeamOther', 'savedTeamBack'] as const) expect(t[k].trim().length).toBeGreaterThan(0)
+    seen.add(t.savedTeamOther)
+  }
+  expect(seen.size).toBe(6)
+  expect(stringsFor('en').savedTeamOther).toBe('Use a different team')
 })
