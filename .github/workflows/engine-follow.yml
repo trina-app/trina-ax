@@ -132,6 +132,8 @@ jobs:
           echo "ENGINE_BIN=$bin" >> "$GITHUB_ENV"
       - name: Move the pin in the checkout
         if: env.VERSION != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [[ "$ENGINE" == codex ]]; then bun scripts/ci/engine-follow.ts prepare --engine codex --version "$VERSION" --codex-bin "$ENGINE_BIN"
           else bun scripts/ci/engine-follow.ts prepare --engine claude --version "$VERSION"; fi

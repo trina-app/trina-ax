@@ -11,12 +11,13 @@
 //   bun scripts/ci/engine-follow.ts summary --engine claude|codex --from <v> --to <v>     the release notes between,
 //                                                                          with the items that touch the locked profile
 //   bun scripts/ci/engine-follow.ts redact <file>                          a log with secrets and sign-in values blanked
+//   bun scripts/ci/engine-follow.ts verify-lock                           engines.lock.json matches versions.json
 //
 // `check` writes claude=<v> / codex=<v> (empty: nothing newer, or a PR / issue for it is open already) to $GITHUB_OUTPUT.
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { catalogFromCache, checkLockedCatalog, codexCatalogName, ENGINES_DIR, pinnedVersion } from '../linux/lock-engines'
+import { catalogFromCache, checkEnginesLock, checkLockedCatalog, codexCatalogName, DEFAULT_LOCK, ENGINES_DIR, pinnedVersion } from '../linux/lock-engines'
 
 const REPO = path.resolve(import.meta.dir, '..', '..')
 export const CLAUDE_BASE = 'https://downloads.claude.ai/claude-code-releases'
@@ -269,6 +270,11 @@ if (import.meta.main) {
       sections.sort((a, b) => compareVersions(b.version, a.version))
     }
     console.log(summarize(e, sections, from, to))
+  } else if (cmd === 'verify-lock') {
+    // engines.lock.json in shape and on versions.json's pins (the report job commits the gate's lock as it came)
+    const v = versions()
+    checkEnginesLock(JSON.parse(fs.readFileSync(DEFAULT_LOCK, 'utf8')), { claude: pinnedVersion(v, 'claude-code'), codex: pinnedVersion(v, 'codex-cli') })
+    console.log('engines.lock.json matches versions.json')
   } else if (cmd === 'redact') {
     process.stdout.write(redact(fs.readFileSync(process.argv[3]!, 'utf8')))
   } else {

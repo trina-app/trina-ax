@@ -63,8 +63,10 @@ for dir in "$GATES"/gate-*; do
     label needs-human-login-check D93F0B "A person must run the login-bound engine checks first"
     git fetch -q origin dev
     git switch -q -C "$branch" origin/dev
+    # versions.json, engines.lock.json (lock-engines.ts ran in the gate: gpg-checked manifest, GitHub digests), the guides
+    # or the Codex catalog
     tar -xzf "$dir/changed.tgz" -C "$REPO_DIR"
-    bun scripts/linux/lock-engines.ts
+    bun scripts/ci/engine-follow.ts verify-lock
     git add versions.json docs scripts/office/README.txt scripts/linux/engines.lock.json scripts/linux/engines
     git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "$name $version: move the pin (engine follow)"
     git push -q -f origin "$branch"

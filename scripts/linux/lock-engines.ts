@@ -88,7 +88,9 @@ export function catalogFromCache(cache: any, version: string): any {
 }
 
 async function mustFetch(url: string, init?: RequestInit): Promise<Response> {
-  const r = await fetch(url, { redirect: 'follow', ...init })
+  // GitHub's API with the job's token when there is one (CI: the anonymous limit is shared by a hosted runner's address)
+  const gh = url.startsWith('https://api.github.com/') && process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}
+  const r = await fetch(url, { redirect: 'follow', ...init, headers: { ...gh, ...(init?.headers as Record<string, string> | undefined) } })
   if (!r.ok) throw new Error(`GET ${url}: HTTP ${r.status}`)
   return r
 }
