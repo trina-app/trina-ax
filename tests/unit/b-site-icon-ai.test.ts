@@ -12,7 +12,7 @@ import { waitFor } from '../lib/wait'
 import { makeJpeg, makePng, pngOf } from '../lib/images'
 import { noteEgressIp } from '../../server/src/tools/egress'
 import { getChatRuntime } from '../../server/src/chat/runtime'
-import { findPdfBrowser, htmlPdfUnavailable } from '../../server/src/files/html-pdf'
+import { findPdfBrowser, htmlPdfUnavailable, trustedBrowser } from '../../server/src/files/html-pdf'
 import { decideTeamIcon, declaredIcon, ruleOrigin, lookFor, pageLogoAddresses, parseTeamIconAnswer, runTeamIconAi, TEAM_ICON_AI, TEAM_ICON_CLAUDE_MODEL, TEAM_ICON_REFUSAL, teamIconAiAvailable, teamIconModelFor, teamIconSystemPrompt, _teamIconTaskForTest, _teamIconTasksForTest } from '../../server/src/onboarding/site-icon-ai'
 import { smallModelFor } from '../../server/src/onboarding/file-rank'
 import type { EngineConfs } from '../../server/src/chat/engines'
@@ -37,7 +37,21 @@ const FFMPEG = which('ffmpeg')
 // cases must run: a missing browser, isolation or ffmpeg fails them instead of skipping
 const REQUIRED = process.env.MYCEL_TEST_REQUIRE_SVG_BROWSER === '1'
 const withBrowser = BROWSER || REQUIRED ? test : test.skip
-if (REQUIRED && (!BROWSER || !FFMPEG)) console.error(`b-site-icon-ai: the SVG drawing cases are required here, but ${!BROWSER ? `there is no browser in the isolation (${htmlPdfUnavailable()})` : 'there is no ffmpeg'}`)
+if (REQUIRED && (!BROWSER || !FFMPEG)) {
+  console.error(`b-site-icon-ai: the SVG drawing cases are required here, but ${!BROWSER ? `there is no browser in the isolation (${htmlPdfUnavailable()})` : 'there is no ffmpeg'}`)
+  // why the named browser is not taken (html-pdf.ts findPdfBrowser: a program, root's or ours, no folder up to / that
+  // others may write), so a CI failure says what to fix
+  const named = process.env.MYCEL_HTML_PDF_BROWSER
+  if (!BROWSER && named) {
+    const lines: string[] = [`  MYCEL_HTML_PDF_BROWSER=${named} uid=${process.getuid?.()} trusted=${(() => { try { return trustedBrowser(named) } catch (e) { return String(e) } })()}`]
+    try {
+      let p = fs.realpathSync(named)
+      lines.push(`  real ${p}`)
+      for (;;) { const st = fs.statSync(p); lines.push(`  ${(st.mode & 0o7777).toString(8).padStart(4, '0')} uid=${st.uid} ${p}`); if (p === path.dirname(p)) break; p = path.dirname(p) }
+    } catch (e) { lines.push(`  ${String(e)}`) }
+    console.error(lines.join('\n'))
+  }
+}
 else if (!BROWSER) console.warn(`b-site-icon-ai: no headless browser in the isolation here (${htmlPdfUnavailable()}); the SVG drawing cases are skipped`)
 
 const mark = pngOf(128, 128, (x, y) => (Math.hypot(x - 64, y - 64) < 40 ? [255, 255, 255] : [14, 94, 78]))
