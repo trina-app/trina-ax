@@ -112,4 +112,4 @@ Out:
 Built as planned, with the review's fixes folded in above. Differences: the Tooltip now shows its label for words cut
 with "…" (`saysIt` treats a truncated span as not saying it), so a long file name's tooltip appears; the old "Here
 only" short words on phones are gone (the full words fit the card's second line and truncate there). The Inbox line
-(`rooms/inbox.ts`, rowid) orders by `position` too. PR: see the pull request that links this plan.
+(`rooms/inbox.ts`, rowid) orders by `position` too. PR: https://github.com/trina-app/trina-ax/pull/885.
