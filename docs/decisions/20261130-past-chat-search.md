@@ -56,6 +56,11 @@
   "too far back" (no automatic paging further); `chat_text` readers are worked out per person and hit (a very large
   project with many hits costs more checks); a refused first message from ⌘K (a used-up limit) leaves its new empty
   chat in the history, as the new-chat box does when its first send is refused.
+- **QA fixes (2026-12-01, plan [20261201-0022-past-chat-search-qa](../AGENTS/plan/20261201-0022-past-chat-search-qa.md)):**
+  `search_chats` is a read, so it never waits for the room card after a room read (ROOMS_SEEN_READ_ONLY_TOOLS); its
+  result holds facts only (no "say so", "try …": a model echoed one as answer text), how to answer is in the
+  instructions; a chat whose first message came from ⌘K "Ask Trina" (`chats.from_search`, migration 704) is no hit
+  while that find-a-chat question is its only one.
 - **Left out:** ⌘K's own chat rows jumping to the matched message, threads under answers, MCP connections, a Settings
   switch, scheduled runs.
 - **Tests:** `tests/unit/b-past-chat-search.test.ts`, `web/test/unit/search-palette.test.tsx` ("Ask Trina with the typed

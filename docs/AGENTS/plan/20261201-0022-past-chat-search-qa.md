@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 00:22
 - Branch: `fix/past-chat-search-qa`
-- Status: in progress
+- Status: done
 - Where: trina-ax `server/src/rooms/ai-tools.ts`, `server/src/chat/past-chats.ts`, `server/src/chat/chat-search.ts`,
   `server/src/chat/runtime.ts`, a migration. Why: QA of #872 on qa.trina.app (real AI) found three bugs in core chat
   search (see docs/REPOSITORY-RULES.md)
@@ -54,4 +54,4 @@ Migration number: highest on dev is 703; 704 is checked against open PRs. Additi
 
 ## Result
 
-Filled in at the end.
+Built as planned. The PR is linked from the decision file's QA line.

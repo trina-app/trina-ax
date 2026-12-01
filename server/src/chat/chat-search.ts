@@ -114,7 +114,9 @@ export function searchPastChats(db: Database, files: FileService, projectRow: (i
   const h = historyWhere(db, me, { hidden: true })
   const where: string[] = [`(${h.sql} OR (room_id IS NULL AND ${notInternalChat(db)} AND deleted_at IS NULL AND shared_at IS NOT NULL AND project_id IS NOT NULL))`, 'id <> ?',
     // a chat a safe (1A) workflow worked in stays where it is
-    'id NOT IN (SELECT chat_id FROM safe_ops_chats WHERE material != 0)']
+    'id NOT IN (SELECT chat_id FROM safe_ops_chats WHERE material != 0)',
+    // a chat started from ⌘K "Ask Trina" whose only question is that find-a-chat ask (QA 2026-12-01): never its own hit
+    "NOT (from_search = 1 AND (SELECT COUNT(*) FROM messages fs WHERE fs.chat_id = chats.id AND fs.role = 'user') <= 1)"]
   const args: (string | number)[] = [...h.args, o.chatId]
   if (o.projectId) { where.push('project_id = ?'); args.push(o.projectId) }
   if (o.from) { where.push('EXISTS (SELECT 1 FROM messages fm WHERE fm.chat_id = chats.id AND fm.created_at >= ?)'); args.push(o.from) }

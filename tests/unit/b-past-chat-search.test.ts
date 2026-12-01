@@ -16,6 +16,7 @@ import { chatTextViewers, viewersOf } from '../../server/src/chat/read-scope'
 import { hiddenAnswersCutover, setHiddenAnswersCutover } from '../../server/src/chat/shared-answers'
 import { loadPrincipal, type Principal } from '../../server/src/policy/access'
 import { LinkGuard } from '../../server/src/engine/api-links'
+import { ROOMS_SEEN_READ_ONLY_TOOLS } from '../../server/src/rooms/ai-tools'
 import { THROUGH_PAGE_MAX } from '../../server/src/routes/chats'
 
 setDefaultTimeout(180_000)
@@ -34,8 +35,8 @@ beforeAll(async () => {
 afterAll(async () => { for (const s of Object.values(ws)) s.close(); await h?.close() })
 
 type Ask = { requestId: string; question: string; options?: { label: string; value: string }[] }
-async function run(user: string, chatId: string, content: string, answer: (c: Ask) => string = () => 'allow') {
-  const r = await h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
+async function run(user: string, chatId: string, content: string, answer: (c: Ask) => string = () => 'allow', origin?: 'search') {
+  const r = await h.api(user).call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [], ...(origin ? { origin } : {}) } })
   const cards: Ask[] = []
   const end = Date.now() + 120_000
   for (;;) {
@@ -272,5 +273,43 @@ describe('where it is offered, and its words', () => {
   test('chat_text never counts as everyone\'s: a deleted chat has no readers', () => {
     const people = ['alice'].map((id) => loadPrincipal(db(), id)).filter((p): p is Principal => !!p)
     expect(viewersOf(db(), h.ctx.files.rules(), { type: 'chat_text', id: 'nope' }, people).size).toBe(0)
+  })
+})
+
+describe('QA 2026-12-01', () => {
+  test('the class: every tool that only reads (searches, lists, the person\'s own view) is free of the room card', () => {
+    for (const read of ['rooms', 'room_read', 'room_file', 'answer_comments', 'shared_with_me', 'looking_at', 'my_folders', 'who_can_open', 'search_chats', 'list', 'glob', 'grep', 'read']) expect(ROOMS_SEEN_READ_ONLY_TOOLS.has(read)).toBe(true)
+  })
+
+  test('a read: after a room read in the same answer, search_chats never waits for the room card', async () => {
+    await chatWith('alice', 'Aurora price', 'qxaurora price talk', 'ok')
+    const room = await h.api('alice').call(API.createRoom, { body: { kind: 'group', userIds: ['bob'], name: 'qx-aurora' } })
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const r = await run('alice', chat.id, fake({ tool: 'room_read', args: { room: room.id } }, { tool: 'search_chats', args: { query: 'qxaurora' }, sayResult: true }), () => 'skip')
+    expect(r.done.status).toBe('done')
+    expect(r.cards).toEqual([])
+    expect(r.done.content).toContain('"Aurora price"')
+    expect((db().query('SELECT rooms_seen FROM chats WHERE id = ?').get(chat.id) as { rooms_seen: number }).rooms_seen).toBe(1)
+  })
+
+  test('the result is facts only: nothing the answer could repeat as its own words', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: {} })
+    const none = await run('alice', chat.id, fake({ tool: 'search_chats', args: { query: 'qxnothingmatches' }, sayResult: true }))
+    expect(none.done.content).toContain('No chats match "qxnothingmatches".')
+    for (const imperative of ['Say so', 'offer', 'Try', 'Give the user']) expect(none.done.content).not.toContain(imperative)
+  })
+
+  test('a chat started from Ask Trina is no hit while its find-a-chat question is its only one', async () => {
+    const asked = await h.api('alice').call(API.createChat, { body: {} })
+    await run('alice', asked.id, `where did we talk about qxcafe menu prices?\n${fake({ say: 'Looking.' })}`, undefined, 'search')
+    expect((db().query('SELECT from_search FROM chats WHERE id = ?').get(asked.id) as { from_search: number }).from_search).toBe(1)
+    expect(ids('alice', 'qxcafe')).toEqual([])
+    // the person goes on in it: a chat like any other
+    await run('alice', asked.id, `qxcafe the latte is 4,500 won\n${fake({ say: 'Noted.' })}`)
+    expect(ids('alice', 'qxcafe')).toEqual([asked.id])
+    // a later Ask Trina message in an ordinary chat marks nothing
+    const plain = await chatWith('alice', 'Plain', 'qxplain note', 'ok')
+    await run('alice', plain.id, `qxplain again\n${fake({ say: 'ok' })}`, undefined, 'search')
+    expect((db().query('SELECT from_search FROM chats WHERE id = ?').get(plain.id) as { from_search: number }).from_search).toBe(0)
   })
 })
