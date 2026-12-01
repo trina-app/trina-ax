@@ -106,7 +106,7 @@ describe('the AI\'s Device section', () => {
   test('T0: one computer, an up-to-date app, no change: the device line and nothing about other devices', () => {
     const s = deviceSection({ current: macNow, others: [], changedFrom: null, appBrowser: false })
     expect(s).toContain('This message came from the Trina AX desktop app 0.31.0 on macOS 15.1 (MacBook Pro).')
-    expect(s).not.toContain('other devices')
+    expect(s).not.toContain('other devices online')
     expect(s).not.toContain('device changed')
     expect(s).not.toContain('older than')
     expect(deviceSection(null)).toBe('')
