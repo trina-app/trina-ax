@@ -84,7 +84,9 @@
   ("team logo AI task"). The instructions now ask for web search instead of guessed addresses.
 - **Review follow-ups (2026-12-01):** an SVG is recognised only by its root: the first element after the prolog (the
   XML declaration, comments, an SVG doctype) must be `<svg>`, so an HTML page that starts with a comment and holds an
-  inline `<svg>` is a page. `replaceTeamIconIf` writes the new logo to a temporary file and renames it over the old one
+  inline `<svg>` is a page. The prolog is read by a plain indexOf scan, never a pattern that can backtrack (the bytes
+  come from websites and are read synchronously); anything left open is not an SVG. The instructions say honestly where
+  the rules' pick came from (a root guess reads "not named on the page: guessed at the site's /favicon.ico"). `replaceTeamIconIf` writes the new logo to a temporary file and renames it over the old one
   after comparing (one synchronous step; every writer of the logo is in the server process), so there is never a moment
   without a logo. CI's unit shards have no browser, so a step of shard 1 installs the pinned chrome-headless-shell, its
   libraries and ffmpeg from scripts/system/packages.json and runs the SVG cases with

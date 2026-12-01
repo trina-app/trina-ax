@@ -77,6 +77,20 @@ export function teamIconModelFor(engine: EngineId, confs: EngineConfs): string |
 const DECLARED: ReadonlySet<IconSource> = new Set<IconSource>(['apple', 'manifest', 'icon', 'ico'])
 export const declaredIcon = (source: string): boolean => DECLARED.has(source as IconSource)
 
+/** Where the rules' pick came from, in the instructions' words: what the page or its manifest names, or honestly a guess
+ * (the root addresses tried when the page names none, a picture named logo, a tag this version does not know). */
+export function ruleOrigin(source: string): string {
+  switch (source) {
+    case 'apple': return 'named on the page as its apple-touch icon'
+    case 'manifest': return 'named in the website\'s manifest'
+    case 'icon': case 'ico': return 'named on the page as its icon'
+    case 'apple-root': return 'not named on the page: guessed at the site\'s /apple-touch-icon.png'
+    case 'ico-root': return 'not named on the page: guessed at the site\'s /favicon.ico'
+    case 'logo': return 'a picture on the page whose name or description says logo, not named as the site\'s icon'
+    default: return 'where it came from is not known'
+  }
+}
+
 /** The marking's material (onboarding_file_ranks.material) of a logo task. */
 export interface TeamIconMaterial {
   kind: 'team-icon'
@@ -110,7 +124,7 @@ export function teamIconSystemPrompt(m: TeamIconMaterial, o: { history?: { role:
     noTag(`Company: ${flat(m.company, 200) || '(no name given)'}`),
     noTag(`Website: ${flat(m.website, 500)}`),
     m.rule
-      ? noTag(`The server's rules picked this picture from the website: ${flat(m.rule.url, 2000)} (named on the page as: ${flat(m.rule.source, 40)})`)
+      ? noTag(`The server's rules picked this picture from the website: ${flat(m.rule.url, 2000)} (${ruleOrigin(m.rule.source)})`)
       : 'The server\'s rules found no usable square picture on the website (the site may be slow, behind a bot check, or offer only SVG, small icons or a wide wordmark).',
     '</material>',
     '',
@@ -120,7 +134,7 @@ export function teamIconSystemPrompt(m: TeamIconMaterial, o: { history?: { role:
     '',
     '## How',
     m.rule
-      ? `1. Look at the rules' picture first: ${LOGO_LOOK} with exactly its address above. If it is this company's logo or app icon (its symbol, its initial or its name in its own brand look), answer with its id. An icon the page's markup or manifest names for itself (named as apple, manifest, icon or ico) is the company's own mark even when it shows only a letter, a shape or the name on a coloured tile: keep it unless it clearly is something else. Not a logo: a product photo, a person, a banner or a scene, or another company's, a platform's or a hosting service's icon.`
+      ? `1. Look at the rules' picture first: ${LOGO_LOOK} with exactly its address above. If it is this company's logo or app icon (its symbol, its initial or its name in its own brand look), answer with its id. An icon the page or its manifest names for itself ("named on the page" or "named in the website's manifest" above) is the company's own mark even when it shows only a letter, a shape or the name on a coloured tile: keep it unless it clearly is something else. Not a logo: a product photo, a person, a banner or a scene, or another company's, a platform's or a hosting service's icon.`
       : `1. Look at the website's home page with ${LOGO_LOOK} to see the pictures it names, then look at the likeliest ones.`,
     `2. Not found yet: look at the likeliest pictures the home page names; when the site does not open or names none that fits, use web search for the company's logo (its app's store page, Wikipedia or Wikimedia Commons, its other domains, its brand or press page) and look at what you find. Find addresses with web search rather than guessing them. A square app icon or the symbol alone fits a small tile best; when the logo is only a wide wordmark, look for the company's app icon or its square profile picture instead.`,
     '3. Be quick: a few looks, then answer. Never answer with a picture you did not look at.',

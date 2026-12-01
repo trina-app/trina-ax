@@ -159,3 +159,12 @@ Changes, general (nothing keyed to a site):
 - CI: the unit shards have no browser or ffmpeg (the SVG cases skipped there). Shard 1 now installs both from the one
   list and runs the SVG cases with `MYCEL_TEST_REQUIRE_SVG_BROWSER=1` (fail, never skip). Tried in an Ubuntu 24.04
   container: 5 SVG cases pass with the pinned browser and ffmpeg; without them they fail.
+
+## Follow-up: review of e1e4cb7b1 (2026-12-01)
+
+- `isSvgBytes`: the doctype pattern backtracked on an unclosed internal subset (0.6 s and 3 s on 28 and 64,000
+  brackets); now a linear indexOf scan, tested on hostile prologs (each under 25 ms).
+- The instructions name a root guess as a guess ("not named on the page: guessed at the site's /favicon.ico").
+- The 9 logo-task failures a reviewer saw on this Mac: a worktree without `native/bin` (the fake engine's turns need
+  the native helpers; `b-onboarding-file-rank` fails the same way there). After `bash native/build.sh` all pass under
+  Bun 1.3.12 and 1.4.4; CI builds the native helpers before the unit shards.

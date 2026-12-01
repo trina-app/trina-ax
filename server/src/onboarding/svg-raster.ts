@@ -35,17 +35,35 @@ let draws = 0
 
 /** Is it SVG by its bytes (an XML or <svg> start, a root <svg> element in the first 64 KiB)? Never by a name or a type. */
 export function isSvgBytes(b: Uint8Array): boolean {
-  let head = Buffer.from(b.buffer, b.byteOffset, Math.min(b.byteLength, 64 * 1024)).toString('utf8').replace(/^﻿/, '')
+  const head = Buffer.from(b.buffer, b.byteOffset, Math.min(b.byteLength, 64 * 1024)).toString('utf8').replace(/^﻿/, '')
   // the prolog only: the XML declaration, comments, processing instructions, whitespace and an SVG doctype (an internal
   // subset in brackets); the first element after it must be the <svg> root. An HTML page (a comment, then <html> or
-  // <!doctype html>, with an inline <svg> further down) is not an SVG
+  // <!doctype html>, with an inline <svg> further down) is not an SVG. A plain scan with indexOf (bytes from websites,
+  // read synchronously: no pattern that can backtrack); anything left open is not an SVG
+  let at = 0
   for (let i = 0; i < 64; i++) {
-    head = head.trimStart()
-    const m = /^(<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!doctype\s+svg\b(?:[^\[>]|\[[\s\S]*?\])*>)/i.exec(head)
-    if (!m) break
-    head = head.slice(m[0].length)
+    while (at < head.length && /\s/.test(head[at]!)) at++
+    if (head.startsWith('<?', at)) {
+      const e = head.indexOf('?>', at + 2)
+      if (e < 0) return false
+      at = e + 2
+    } else if (head.startsWith('<!--', at)) {
+      const e = head.indexOf('-->', at + 4)
+      if (e < 0) return false
+      at = e + 3
+    } else if (/^<!doctype\s+svg(?![\w.:-])/i.test(head.slice(at, at + 32))) {
+      // to its '>', or past an internal subset ('[' … ']') to the '>' after it
+      const gt = head.indexOf('>', at), open = head.indexOf('[', at)
+      if (gt < 0) return false
+      if (open < 0 || gt < open) { at = gt + 1; continue }
+      const close = head.indexOf(']', open + 1)
+      const end = close < 0 ? -1 : head.indexOf('>', close + 1)
+      if (end < 0) return false
+      at = end + 1
+    } else break
   }
-  return /^<svg[\s>/]/i.test(head) || /^<[a-z][\w.-]*:svg[\s>/]/i.test(head)
+  const root = head.slice(at, at + 128)
+  return /^<svg[\s>/]/i.test(root) || /^<[a-z][\w.-]*:svg[\s>/]/i.test(root)
 }
 
 const length = (raw: string | undefined): number | null => {

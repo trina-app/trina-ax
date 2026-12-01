@@ -13,7 +13,7 @@ import { makeJpeg, makePng, pngOf } from '../lib/images'
 import { noteEgressIp } from '../../server/src/tools/egress'
 import { getChatRuntime } from '../../server/src/chat/runtime'
 import { findPdfBrowser, htmlPdfUnavailable } from '../../server/src/files/html-pdf'
-import { decideTeamIcon, declaredIcon, lookFor, pageLogoAddresses, parseTeamIconAnswer, runTeamIconAi, TEAM_ICON_AI, TEAM_ICON_CLAUDE_MODEL, TEAM_ICON_REFUSAL, teamIconAiAvailable, teamIconModelFor, teamIconSystemPrompt, _teamIconTaskForTest, _teamIconTasksForTest } from '../../server/src/onboarding/site-icon-ai'
+import { decideTeamIcon, declaredIcon, ruleOrigin, lookFor, pageLogoAddresses, parseTeamIconAnswer, runTeamIconAi, TEAM_ICON_AI, TEAM_ICON_CLAUDE_MODEL, TEAM_ICON_REFUSAL, teamIconAiAvailable, teamIconModelFor, teamIconSystemPrompt, _teamIconTaskForTest, _teamIconTasksForTest } from '../../server/src/onboarding/site-icon-ai'
 import { smallModelFor } from '../../server/src/onboarding/file-rank'
 import type { EngineConfs } from '../../server/src/chat/engines'
 import { drawnSize, isSvgBytes, rasteriseSvg, svgAspect } from '../../server/src/onboarding/svg-raster'
@@ -76,6 +76,13 @@ describe('reading the answer and deciding (no server)', () => {
     // a "no" to the rules' pick and another picture chosen: that picture, declared or not
     expect(decideTeamIcon(ruleSeen, done({ logo: 'L2', why: 'the real mark' }))).toMatchObject({ outcome: 'picked', icon: { url: other.url } })
     expect(declaredIcon('logo')).toBe(false)
+    // the instructions say honestly where the pick came from: a root guess is not "named on the page"
+    const told = (source: SiteIcon['source'] | string) => teamIconSystemPrompt({ kind: 'team-icon', locale: 'en', company: 'Acme', website: 'https://acme.example/', rule: { url: 'https://acme.example/favicon.ico', source } })
+    expect(told('ico-root')).toContain('(not named on the page: guessed at the site\'s /favicon.ico)')
+    expect(told('apple-root')).toContain('guessed at the site\'s /apple-touch-icon.png')
+    expect(told('apple')).toContain('(named on the page as its apple-touch icon)')
+    expect(told('something-else')).toContain('(where it came from is not known)')
+    for (const source of ['ico-root', 'apple-root', 'logo', 'unknown']) expect(ruleOrigin(source)).not.toMatch(/^named/)
     expect(declaredIcon('ico-root')).toBe(false)
     expect(declaredIcon('')).toBe(false)
     // "none" without having looked at the rules' picture: the rules stand
@@ -139,6 +146,29 @@ describe('SVG drawn in the locked browser (svg-raster.ts)', () => {
     expect(isSvgBytes(enc('<!-- note --><div><svg/></div>'))).toBe(false)
     // a real SVG prolog: the declaration, comments, an SVG doctype with an internal subset, then the root
     expect(isSvgBytes(enc('<?xml version="1.0"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [ <!ENTITY a "b"> ]>\n<!-- logo -->\n<svg width="10" height="10"/>'))).toBe(true)
+    expect(isSvgBytes(enc('<!DOCTYPE svg><svg/>'))).toBe(true)
+    expect(isSvgBytes(enc('<!DOCTYPE svgfoo><svg/>'))).toBe(false)
+    // never left open: an unclosed declaration, comment or doctype is not an SVG
+    for (const open of ['<?xml version="1.0"', '<!-- no end <svg/>', '<!DOCTYPE svg [ <svg/>', '<!DOCTYPE svg <svg/']) expect(isSvgBytes(enc(open)), open).toBe(false)
+  })
+
+  test('hostile prologs are read in linear time (bytes from websites, read synchronously)', () => {
+    const hostile = [
+      '<!doctype svg ' + '[]'.repeat(28),
+      '<!doctype svg [' + ']'.repeat(64_000),
+      '<!doctype svg ' + '['.repeat(64_000),
+      '<!doctype svg ' + '[]'.repeat(32_000),
+      '<!--'.repeat(16_000),
+      '<?'.repeat(32_000),
+      ' '.repeat(64_000) + '<svg',
+      '<!-- -->'.repeat(8_000) + '<svg/>',
+    ]
+    for (const h of hostile) {
+      const bytes = enc(h)
+      const t0 = performance.now()
+      isSvgBytes(bytes)
+      expect(performance.now() - t0, h.slice(0, 30)).toBeLessThan(25)
+    }
     expect(isSvgBytes(makePng(8, 8))).toBe(false)
     expect(svgAspect('<svg width="300" height="60">')).toBe(5)
     expect(svgAspect('<svg width="100%" height="100%" viewBox="0 0 50 100">')).toBe(0.5)
