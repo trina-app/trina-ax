@@ -6,8 +6,9 @@ test('templates disable built-in web search while normal CLI launch defaults rem
   const conf = { bin: '/synthetic/claude', authMode: 'managed' as const, agentHome: '/synthetic/home', modelProxy: { baseUrl: 'http://127.0.0.1:9' } }
   const input = { ...common, sessionId: 'synthetic-session', resume: false, stash: null, maxTurns: 1 }
   const normal = buildClaudeLaunch(input, conf), template = buildClaudeLaunch({ ...input, webSearch: false }, conf)
-  expect(normal.args[normal.args.indexOf('--tools') + 1]).toBe('WebSearch')
-  expect(template.args[template.args.indexOf('--tools') + 1]).toBe('')
+  // (+ Claude Code's tool search, which reads only the turn's own tools: docs/decisions/20261201-parity-batch1.md)
+  expect(normal.args[normal.args.indexOf('--tools') + 1]).toBe('WebSearch,ToolSearch')
+  expect(template.args[template.args.indexOf('--tools') + 1]).toBe('ToolSearch')
   expect(template.args[template.args.indexOf('--allowedTools') + 1]).not.toContain('WebSearch')
   // an approved template run never gets the Agent tool (chat/turn.ts passes no sub-agents for it): denied outright
   for (const a of [normal, template]) {

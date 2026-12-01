@@ -251,7 +251,8 @@ describe('engine sessions', () => {
     const one = await ask(h, alice, 'alice', chat.id, 'first question\n' + fake({ say: 'first answer' }))
     expect(one.done.content).toBe('first answer')
     const stashDir = path.join(h.dataDir, 'sessions', chat.id)
-    expect(fs.readdirSync(stashDir).length).toBe(1)
+    // the session, and beside it what its first instructions hold of the turn context (docs/decisions/20261201-parity-batch1.md)
+    expect(fs.readdirSync(stashDir).filter((f) => f.endsWith('.jsonl')).length).toBe(1)
     const two = await ask(h, alice, 'alice', chat.id, 'second\n' + fake({ echo: 'resume' }, { say: ' / ' }, { echo: 'history' }))
     expect(two.done.content).toStartWith('resumed=true / user: first question | assistant: first answer')
     // regenerate the first answer: different branch -> fresh session, history in the instructions
@@ -261,7 +262,7 @@ describe('engine sessions', () => {
     // the user message is answered again (same directives) on a new engine session
     expect(d.data.message.content).toBe('first answer')
     expect((h.ctx.db.query('SELECT engine_session_leaf_id FROM chats WHERE id = ?').get(chat.id) as { engine_session_leaf_id: string }).engine_session_leaf_id).toBe(r.assistantMessage.id)
-    expect(fs.readdirSync(stashDir).length).toBe(1)
+    expect(fs.readdirSync(stashDir).filter((f) => f.endsWith('.jsonl')).length).toBe(1)
     expect(d.data.message.branch).toMatchObject({ index: 1, count: 2 })
     expect(d.data.message.parentId).toBe(one.started.userMessage!.id)
     // the active branch now ends at the regenerated answer
