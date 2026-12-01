@@ -318,3 +318,30 @@ describe('security review of #918: every exploit line is asked', () => {
       expect(d(c, [rule('make *'), rule('git *'), rule('npm run *'), rule('cargo build *'), rule('go test *'), rule('magick *'), rule('ffmpeg *'), rule('cat *')]).kind, c).toBe('ask')
   })
 })
+
+// The re-check of #918 (2026-12-01): options that run code or reach a path through a tool of the ` *` table.
+describe('security re-check of #918: tool options that run code or reach a path', () => {
+  const asked = (c: string, rules: TermRule[]) => expect(d(c, rules).kind, c).toBe('ask')
+  test('1. make: any NAME=value argument overrides what the Makefile runs', () => {
+    for (const c of ["make 'CC=touch pwn;cc'", 'make SHELL=/bin/bash', "make '.SHELLFLAGS=-c id'", "make 'MAKEFLAGS=--eval=x'", 'make all CC=gcc'])
+      expect(d(c, [rule('make *')]), c).toEqual({ kind: 'ask', offer: [], why: 'never' })
+    expect(d('make all', [rule('make *')]).kind).toBe('allow')
+  })
+  test('2. a relative path through a symlink inside a word', () => {
+    for (const c of ['make -f./link/evil.mk', 'ffmpeg -i in.mp4 -vf movie=link/s.png out/a.mp4', 'ffmpeg -i in.mp4 -F./link/key out/a.mp4', 'cat -f./flink.txt'])
+      asked(c, [rule('make *'), rule('ffmpeg *'), rule('cat *')])
+    // inside the folder and no symlink: fine
+    expect(d('ffmpeg -i in.mp4 -vf movie=in.mp4 out/a.mp4', [rule('ffmpeg *')]).kind).toBe('allow')
+  })
+  test('3. file: anywhere in a word; any protocol prefix for ffmpeg, ffprobe and magick', () => {
+    for (const c of ['ffmpeg -i async:file:///Users/me/.zshrc out/a.mp4', 'cat x,file:/etc/passwd', 'ffmpeg -i subfile:in.mp4 out/a.mp4', 'ffprobe concat:in.mp4', 'magick label:@in.mp4 out/a.png', 'magick msl:in.mp4', 'ffmpeg -i in.mp4 -filter_script f.txt out/a.mp4'])
+      asked(c, [rule('ffmpeg *'), rule('ffprobe *'), rule('magick *'), rule('cat *')])
+    expect(d('ffmpeg -i https://x.example/a.mp4 out/a.mp4', [rule('ffmpeg *')]).kind).toBe('allow')
+  })
+  test('the rest of the table: config flags that name a program, a hook or a config file', () => {
+    for (const c of ['npm run build --script-shell=/x', 'npm test --node-options=--require=./x.js', 'npm start --userconfig=x', 'pnpm run build --config.x=y', 'yarn run build --registry=x', 'bun run x --preload ./p.ts', 'git pull -s ours', 'git pull --strategy=evil', 'cargo build --config x', 'go test -toolexec x ./...', 'go build -exec x'])
+      asked(c, [rule('npm run *'), rule('npm test *'), rule('npm start *'), rule('pnpm run *'), rule('yarn run *'), rule('bun run *'), rule('git pull *'), rule('cargo build *'), rule('go test *'), rule('go build *')])
+    // words after `--` go to the script
+    expect(d('npm run build -- --script-shell', [rule('npm run *')]).kind).toBe('allow')
+  })
+})

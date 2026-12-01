@@ -81,6 +81,13 @@
     `--exec`, `--upload-pack`, `--receive-pack`, `--template`; `make -f -` and `--eval`; `swift -`; any `-` after a
     pipe; `npm`/`pnpm`/`yarn`/`bun` `--script-shell`, `--node-options` and the like; `cargo --config`; `go -exec`,
     `-toolexec`; ffmpeg, ffprobe and magick inputs that are protocols or pipes (`concat:`, `|cmd`, `@list`).
+  - The re-check (same day), the class "a tool option that runs code or reaches a path", closed for the whole ` *`
+    table: `make` with any `NAME=value` argument (`CC=`, `SHELL=`, `.SHELLFLAGS=`, `MAKEFLAGS=`); a package manager's
+    own config options before `--` that name a shell, a script, node options, a hook, a registry or a config file
+    (`--script-shell`, `--node-options`, `--userconfig`, `--config.*`, `--preload`); `git pull` with a merge strategy;
+    every value inside a word after `-X`, `=`, `:` or `,` checked by its real path, relative ones too
+    (`-f./link/evil.mk`, `movie=link/s.png`); `file:` anywhere in a word (`async:file:///…`); for ffmpeg, ffprobe and
+    magick any `name:` prefix other than a plain http(s) address, `@` lists and script or attachment options.
   - A call that does not name its person (a server before this version) gets no rule, no read-only set and no Always:
     every run is asked, as in 0.32.0.
   - Limit, said plainly: the app knows the shell it starts (`$SHELL` as a login shell). A startup file that replaces it

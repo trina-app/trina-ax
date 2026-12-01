@@ -344,13 +344,23 @@ function never(n: Normal, piped = false): boolean {
   // options that run a program the line does not show, or read the program from the input (security review of #918)
   const rest = w.slice(1).map((x) => x.value)
   if (c === 'git' && rest.some((v) => /^(-c|-x|--exec|--exec-path|--upload-pack|--receive-pack|--config-env|--template)(=|$)/.test(v) || /^-c./.test(v))) return true
-  if ((c === 'make' || c === 'gmake') && rest.some((v, i) => /^(--eval|-E$)/.test(v) || v === '-' || /^(--file|--makefile)=-$/.test(v) || (/^-f$/.test(v) && rest[i + 1] === '-'))) return true
+  // make: a NAME=value argument overrides a variable the Makefile runs (CC=, SHELL=, .SHELLFLAGS=, MAKEFLAGS=)
+  if ((c === 'make' || c === 'gmake') && rest.some((v, i) => /^(--eval|-E$)/.test(v) || v === '-' || /^(--file|--makefile)=-$/.test(v) || (/^-f$/.test(v) && rest[i + 1] === '-') || /^[^-][^=]*=/.test(v))) return true
   if (c === 'swift' && rest.some((v) => v === '-')) return true
   if (piped && rest.includes('-')) return true
-  if (['npm', 'pnpm', 'yarn', 'bun'].includes(c) && rest.some((v) => /^--(script-shell|shell|node-options|shell-emulator|preload|require|eval|print)(=|$)/.test(v) || /^-[er]$/.test(v))) return true
+  // package managers: a config option of the tool itself (before `--`) that names a program, a shell, a hook or a
+  // config file (npm's config flags run as the tool's own settings); after `--` the words go to the script
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(c)) {
+    const own = rest.indexOf('--') >= 0 ? rest.slice(0, rest.indexOf('--')) : rest
+    if (own.some((v) => /^--[a-z._-]*(shell|script|node|onload|exec|git|editor|config|hook|require|preload|loader|import|registry|cache|init|tsconfig|env-file|bin)[a-z._-]*(=|$|\.)/.test(v) || /^-[erc]$/.test(v))) return true
+  }
+  // git: a merge strategy names a program (git-merge-<name>) found on the PATH
+  if (c === 'git' && rest.some((v, i) => /^(--strategy(=|$)|-s$)/.test(v) && rest[0] === 'pull')) return true
   if (c === 'cargo' && rest.some((v) => /^(--config|-Z)(=|$)/.test(v))) return true
   if (c === 'go' && rest.some((v) => /^-(toolexec|exec|overlay)(=|$)/.test(v))) return true
-  if ((c === 'magick' || c === 'ffmpeg' || c === 'ffprobe') && rest.some((v) => /^\|/.test(v) || /^(msl|ephemeral|fd|pipe|subfile|concat|tee|cache|crypto|data):/i.test(v) || v.startsWith('@'))) return true
+  // ffmpeg, ffprobe and magick read a `name:` prefix as a protocol or a coder (async:, concat:, subfile:, msl:, label:@,
+  // ephemeral:, ...): only plain http(s) addresses; and never a pipe (`|cmd`) or a list file (`@list`)
+  if ((c === 'magick' || c === 'ffmpeg' || c === 'ffprobe') && rest.some((v) => /^\|/.test(v) || v.includes('@') && !/^https?:\/\//i.test(v) || (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(v) && !/^https?:\/\//i.test(v)) || /-filter_script|-script|-attach|-dump_attachment/.test(v))) return true
   const inst = INSTALL[c]
   if (inst && w[1] && inst.has(w[1].value)) return true
   // a bare `yarn` installs
@@ -396,21 +406,28 @@ function pathLike(value: string, cwd: string): boolean {
   try { return value !== '.' && value.length < 256 && !!lstatSync(join(cwd, value)) } catch { return false }
 }
 
-/** Paths written inside a word (security review of #918): after `-X` (`-f/tmp/x`), after `=` or `:`, after a
- * `file:` scheme (`file:///Users/…`, `file:/…`), and any `~/` or `..` step anywhere. Each is a path the shell will not
- * show as one: absolute ones (and `~/`) must be inside the folder; a `..` step anywhere is not read here. */
-function embedded(value: string): { abs: string[]; unsure: boolean } {
-  const abs: string[] = []
-  if (/(^|\/)\.\.(\/|$)/.test(value) || value.includes('~/')) return { abs, unsure: true }
-  // file: URLs name a path on this computer
-  const file = /^file:(\/\/[^/]*)?(\/.*)$/i.exec(value)
-  if (file) abs.push(file[2]!)
-  // -X/abs (a short option and its value in one word)
-  const short = /^-[A-Za-z0-9_]+(\/.*)$/.exec(value)
-  if (short) abs.push(short[1]!)
-  // after = : , ( [ and the like: an absolute path starts there (a URL's `//host` is not one of them)
-  for (const m of value.matchAll(/[=:,;(\[{'"@](\/(?!\/)[^\s,;'"\])}]*)/g)) abs.push(m[1]!)
-  return { abs, unsure: false }
+/** Paths written inside a word (security reviews of #918): a short option's value (`-f/tmp/x`, `-f./link/x.mk`),
+ * what follows `=`, `:` or `,` (`movie=link/s.png`, `x:/etc/passwd`), a `file:` URL anywhere in the word
+ * (`async:file:///Users/…`), and any `~/` or `..` step. Every one is checked by its real path, relative ones too; a
+ * network address (`//host/…` after a scheme) is not a path here. */
+function embedded(value: string): { paths: string[]; unsure: boolean } {
+  const paths: string[] = []
+  if (/(^|[\/=:,])\.\.([\/,:]|$)/.test(value) || value.includes('~/') || /[=:,]~/.test(value)) return { paths, unsure: true }
+  // a file: URL anywhere names a path on this computer
+  for (const m of value.matchAll(/file:(?:\/\/[^/]*)?([^\s,;'"\])}]*)/gi)) {
+    if (!m[1]) return { paths, unsure: true }
+    paths.push(m[1])
+  }
+  // -Xvalue (a short option and its value in one word)
+  const short = /^-[A-Za-z0-9_]([^=]+)$/.exec(value)
+  if (short && /[\/.]/.test(short[1]!)) paths.push(short[1]!)
+  // after = : , ( [ and the like
+  for (const m of value.matchAll(/[=:,;(\[{'"@]([^\s=:,;'"\])}]+)/g)) {
+    const v = m[1]!
+    if (v.startsWith('//')) continue
+    paths.push(v)
+  }
+  return { paths, unsure: false }
 }
 
 /** every path the part names stays in the folder (its arguments, an option's value after `=`, its redirect targets,
@@ -421,7 +438,8 @@ function pathsInside(n: Normal, p: Part, cwd: string, folder: string, home: stri
     if (w.glob && w.value.includes('/')) return false
     const inside = embedded(w.value)
     if (inside.unsure) return false
-    for (const a of inside.abs) if (!insideFolder(resolve(a), folder)) return false
+    // absolute ones, and relative ones that name something there (a symlink on the way is refused by insideFolder)
+    for (const a of inside.paths) if ((isAbsolute(a) || pathLike(a, cwd)) && !insideFolder(absOf(a, cwd, home), folder)) return false
     const vals = [w.value]
     const eq = w.value.indexOf('=')
     if (w.value.startsWith('-') && eq > 0) vals.push(w.value.slice(eq + 1))
