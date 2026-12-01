@@ -3,7 +3,7 @@
 // (chrome-extension/src/guard.ts): what the call allowed, the hard blocks no server value lifts, banking sites that
 // "all websites" never covers, office addresses that need the office card.
 import { describe, expect, test } from 'bun:test'
-import { allowed, BLOCK, checkUrl, hardBlock, keyMatches, office, sensitive, splitHost } from '../../chrome-extension/src/sites'
+import { accountPage, allowed, BLOCK, checkUrl, hardBlock, keyMatches, office, sensitive, splitHost } from '../../chrome-extension/src/sites'
 import { documentSourceVerdict, requestVerdict, teamPatterns } from '../../chrome-extension/src/guard'
 
 const TEAM = ['acme.trina.app', 'acme-office.local']
@@ -73,17 +73,21 @@ describe('hard blocks', () => {
     for (const u of ['https://chromewebstore.google.com/detail/x', 'https://chrome.google.com/webstore/category', 'https://microsoftedge.microsoft.com/addons/x']) expect(blocked(u)).toBe(BLOCK.store)
     expect(blocked('https://chrome.google.com/other')).toBeNull()
   })
-  test('account-security and password pages', () => {
+  // like Claude (docs/decisions/20261130-browser-like-claude.md): sign-in, account, settings and consent pages are
+  // ordinary sites under the site rules; only history search leaves them out (accountPage)
+  test('account-security and password pages are ordinary sites (history search leaves them out)', () => {
     for (const u of [
       'https://accounts.google.com/signin', 'https://myaccount.google.com/', 'https://passwords.google.com/', 'https://login.microsoftonline.com/x',
       'https://login.live.com/', 'https://account.live.com/', 'https://account.microsoft.com/', 'https://mysignins.microsoft.com/', 'https://appleid.apple.com/',
       'https://account.apple.com/', 'https://iforgot.apple.com/', 'https://github.com/settings/tokens', 'https://github.com/settings', 'https://github.com/login/oauth/authorize',
       'https://github.com/sessions/two-factor', 'https://nid.naver.com/nidlogin.login', 'https://accounts.kakao.com/login', 'https://my.1password.com/', 'https://vault.bitwarden.com/',
       'https://lastpass.com/', 'https://www.dashlane.com/', 'https://keepersecurity.com/vault',
-    ]) expect(blocked(u)).toContain('account-security or password page')
-    for (const u of ['https://github.com/trina-app/trina-ax', 'https://www.google.com/search?q=x', 'https://naver.com/']) expect(blocked(u)).toBeNull()
+    ]) expect({ u, b: blocked(u), account: accountPage(new URL(u)) }).toEqual({ u, b: null, account: true })
+    for (const u of ['https://github.com/trina-app/trina-ax', 'https://www.google.com/search?q=x', 'https://naver.com/']) expect({ u, b: blocked(u), account: accountPage(new URL(u)) }).toEqual({ u, b: null, account: false })
+    expect(checkUrl('https://accounts.google.com/signin', { anySite: true }, TEAM)).toEqual({ kind: 'ok', host: 'accounts.google.com' })
+    expect(checkUrl('https://github.com/settings/tokens', {}, TEAM)).toEqual({ kind: 'need', host: 'github.com' })
   })
-  test('repository and organization settings, app installs, OAuth consent screens', () => {
+  test('repository and organization settings, app installs, OAuth consent screens: ordinary sites too', () => {
     for (const u of [
       'https://github.com/trina-app/trina-ax/settings', 'https://github.com/trina-app/trina-ax/settings/keys', 'https://github.com/organizations/trina-app/settings/members',
       'https://github.com/apps/some-app/installations/new', 'https://github.com/settings/connections/applications/x', 'https://github.com/login/device',
@@ -91,7 +95,7 @@ describe('hard blocks', () => {
       'https://login.salesforce.com/', 'https://acme.okta.com/oauth2/default/v1/authorize', 'https://acme.okta.com/oauth2/v1/authorize', 'https://acme.auth0.com/authorize?client_id=x',
       'https://appleid.apple.com/auth/authorize', 'https://discord.com/oauth2/authorize', 'https://www.facebook.com/dialog/oauth?x', 'https://www.facebook.com/v19.0/dialog/oauth',
       'https://twitter.com/i/oauth2/authorize', 'https://x.com/i/oauth2/authorize', 'https://kauth.kakao.com/oauth/authorize',
-    ]) expect({ u, b: blocked(u) }).toEqual({ u, b: expect.stringContaining('account-security or password page') })
+    ]) expect({ u, b: blocked(u), account: accountPage(new URL(u)) }).toEqual({ u, b: null, account: true })
     for (const u of ['https://github.com/trina-app/trina-ax/issues', 'https://acme.slack.com/messages', 'https://www.facebook.com/somepage', 'https://x.com/home', 'https://discord.com/channels/1']) expect(blocked(u)).toBeNull()
   })
 })
@@ -107,7 +111,7 @@ describe('checkUrl', () => {
   })
   test('no value from the server lifts a hard block', () => {
     const rules = { sites: ['google.com', 'localhost', 'acme.trina.app'], office: ['localhost', 'acme.trina.app'], anySite: true }
-    for (const u of ['https://accounts.google.com/', 'http://localhost/', 'https://acme.trina.app/']) expect(checkUrl(u, rules, TEAM).kind).toBe('blocked')
+    for (const u of ['http://localhost/', 'https://acme.trina.app/', 'https://chromewebstore.google.com/detail/x']) expect(checkUrl(u, rules, TEAM).kind).toBe('blocked')
   })
 })
 

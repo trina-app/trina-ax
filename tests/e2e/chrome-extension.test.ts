@@ -2,7 +2,7 @@
 // (docs/decisions/20261128-trina-in-chrome.md). One answer switches profiles per call (`profile`), types and clicks on
 // a local test page in each, each run gets its own window there, "Allow all sites in this profile" stops the site
 // cards there, "모든 프로필에 적용" stops them in every profile (one linked later too), Stop in the popup ends the run, and
-// Disconnect in Settings ends that profile's link only.
+// Disconnect in Settings ends that profile's link only, and a typed bank-like address still gets the site card (TC-9607).
 // Run: bun chrome-extension/build.ts && bun test ./tests/e2e/chrome-extension.test.ts (needs Playwright's Chromium:
 // `bunx playwright install chromium` in tests/).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
@@ -50,7 +50,7 @@ async function openProfile(name: string, ip: string, port: number) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-e2e-'))
   const ctx = await chromium.launchPersistentContext(dir, {
     channel: 'chromium', headless: true,
-    args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, `--host-resolver-rules=MAP ${SITE} ${ip},MAP news.example ${ip},MAP blog.example ${ip},MAP mall.example ${ip},MAP docs.example ${ip},MAP wiki.example ${ip}`],
+    args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, `--host-resolver-rules=MAP ${SITE} ${ip},MAP news.example ${ip},MAP blog.example ${ip},MAP mall.example ${ip},MAP docs.example ${ip},MAP wiki.example ${ip},MAP mybank.example ${ip}`],
   })
   let [sw] = ctx.serviceWorkers()
   if (!sw) sw = await ctx.waitForEvent('serviceworker')
@@ -99,6 +99,7 @@ beforeAll(async () => {
   h.rt().grantSite('alice', 'mall.example')
   h.rt().grantSite('alice', 'docs.example')
   h.rt().grantSite('alice', 'wiki.example')
+  h.rt().grantSite('alice', 'mybank.example')
   for (const p of profiles) h.ctx.db.query('INSERT OR IGNORE INTO chrome_link_sites (link_id, site, created_at) VALUES (?, ?, ?)').run(p.linkId, SITE, new Date().toISOString())
 })
 afterAll(async () => {
@@ -234,10 +235,11 @@ test('"Allow all sites in this profile" on the card: the link opens; then anothe
   // is the office check's own business (the person's office grant goes with a call that names the address)
   expect(done.data.message.content).not.toContain('which the user has not allowed')
   expect(done.data.message.content).toMatch(/Hello mall|mall\.example:\d+\/mall answered from an office-network address/)
-  // the person's account page is still off limits there
+  // an account page is an ordinary site under "all sites" too, like Claude (docs/decisions/20261130-browser-like-claude.md)
   const r3 = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: `https://myaccount.google.com/\n${lines({ tool: 'navigate', args: { url: 'https://myaccount.google.com/', profile: 'Work mail' } })}`, clientMessageId: cm(), attachmentIds: [] } })
   const d3 = await win.next('message.done', (f) => f.data.messageId === r3.assistantMessage.id, 60_000)
-  expect(d3.data.message.content).toContain('account-security or password page')
+  expect(d3.data.message.content).not.toContain('account-security or password page')
+  expect(win.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r3.turnId)).toBe(false)
 })
 
 // docs/decisions/20261130-browser-all-profiles.md (the owner: "모든 프로필 모두 허용도 있는 거지? 어사이드처럼?"). Runs after
@@ -271,4 +273,20 @@ test('"모든 프로필에 적용" on the card: every profile, and a new site in
   const steps = done.data.message.steps as { tool: string; label: string }[]
   expect(steps.find((x) => x.tool === 'navigate')!.label).toContain("profile 'Home'")
   expect(home.linkId).not.toBe(profiles[0]!.linkId)
+})
+
+test('an address the person typed: a bank-like site still gets the site card, even with every profile on "all sites" (QA TC-9607)', async () => {
+  // (after the test above: "모든 프로필에 적용" is on; a typed ordinary site opens with no card there)
+  expect((await h.api('alice').call(API.chromeLinks, {})).allProfiles?.on).toBe(true)
+  const bank = `http://mybank.example:${site.port}/bank`
+  const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
+  const r = await h.api('alice', { window: 'win-web-e2e01', client: 'web' }).call(API.sendMessage, { params: { id: chat }, body: { content: `${bank}\n${lines({ tool: 'navigate', args: { url: bank, profile: 'Home' } }, { tool: 'get_page_text', args: {} })}`, clientMessageId: cm(), attachmentIds: [] } })
+  const card = await win.next('turn.request', (f) => f.data.turnId === r.turnId && (f.data.request as { kind: string }).kind === 'browser_site', 60_000)
+  const req = card.data.request as { requestId: string; allSites?: boolean; profile?: string }
+  expect(req.profile).toBe('Home')
+  // no "all sites" answer for a bank
+  expect(req.allSites).toBeFalsy()
+  await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'browser_site', requestId: req.requestId, decision: 'once' } })
+  const done = await win.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 90_000)
+  expect(done.data.message.content).toMatch(/Hello bank|mybank\.example:\d+\/bank answered from an office-network address/)
 })

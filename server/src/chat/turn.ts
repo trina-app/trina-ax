@@ -134,7 +134,7 @@ import { apiOfferedTools, deferredOf, moreToolsNote } from '../engine/api-tools-
 import { foldCardDetails } from './card-fold'
 import { apiSeesImages } from '../engine/api-vision'
 import { apiContextSize, blindGuess, noteContextRefusal } from '../engine/api-context'
-import { fitApiTools, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
+import { fitApiTools, forToolBudget, SMALL_MODEL_OFF, toolsLeftOutNote, toolTokens } from '../engine/api-tools-fit'
 import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
@@ -160,10 +160,12 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
 import { shareJudgeOf, shareJudgeSystemPrompt, type ShareJudgeScope } from '../skills/share-judge'
+import { proposeFromChat } from '../skills/suggestions'
 import { fileRankOf, fileRankSystemPrompt, type FileRankScope } from '../onboarding/file-rank'
 import { shareMergeOf, shareMergeSystemPrompt, type ShareMergeScope } from '../skills/share-merge'
 import { backdateChat, DEMO_REPLAY_TOOL, demoReplayFor, runReplay } from '../demo/replay'
@@ -199,6 +201,9 @@ import { carriedReads, compactionsIn, forgetSessionText, mayCarryReads, saveRead
 import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSummaryFailed, summaryAi, summaryLines, summaryMode, SUMMARY_WAIT_MS, uncovered, type HistoryItem } from './history-summary'
 import { ownerId } from '../file-list/engine-reader'
 import { sessionPictures, slimSession } from './session-slim'
+
+/** The engine message's note for a question typed in ⌘K and sent with "Ask Trina" (TurnSpec.origin 'search'). */
+export const SEARCH_ORIGIN_NOTE = '<from_search>\nThe user typed this in the app\'s search box and chose to ask you. When it reads as words to find rather than a question, find where they are: search_chats for their past chats, then rooms for team conversations, then the team files, and give each place found with its link. When it is a question, answer it.\n</from_search>'
 
 export { noSearchPath } from './search-path'
 
@@ -259,6 +264,8 @@ export interface TurnSpec extends QueueTiming {
   /** the person's device time zone sent with the turn (a known IANA name; routes/chats.ts turnZone): the AI gives its
    * times in it, the screen shows them in it (QA TC-4549). None: the team's (a scheduled run, an older app). */
   timeZone?: string
+  /** 'search': the message was typed in ⌘K and sent with "Ask Trina" (docs/decisions/20261130-past-chat-search.md) */
+  origin?: 'search'
   /** the chat's engine is switched off: this turn runs on the team default (step note) */
   substitutedFrom?: EngineId
   /** a shared chat: other people's ask_user questions this turn's message closed unanswered (ChatRuntime.createTurn;
@@ -802,6 +809,11 @@ export class TurnExec {
   /** the stored secrets of the person's connections, hidden in the answer, the steps, the audit lines and the title
    * (integrations/connections/redact.ts); read again after each tool call (a call may refresh a token) */
   private redactorNow: Redactor | null = null
+  /** secrets the person gave that the AI typed into a web page this turn (chat/typed-secrets.ts): hidden like stored keys */
+  private readonly typedSecrets = new Set<string>()
+  /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets), read once a turn */
+  private givenNow: string[] | null = null
+  private storedNow: Redactor | null = null
   private readonly answerText = new RedactingText(() => this.redactor())
   /** team-file links whose path the AI typed wrong, pointed at the file their label names (chat/file-link-repair.ts) */
   private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label))
@@ -844,7 +856,38 @@ export class TurnExec {
   othersText(): string | null { return this.live ? this.live.others.of(this.content) : null }
 
   get id() { return this.spec.turnId }
-  redactor(): Redactor { return (this.redactorNow ??= redactorFor(this.rt.ctx, this.spec.userId)) }
+  /** The person's stored connection secrets and the secrets they gave in this chat (a password, a code, a key in their
+   * own messages, or one the AI typed into a page: chat/typed-secrets.ts): hidden in the answer, the steps, the audit
+   * and browser results. Never stored; worked out again each turn. */
+  redactor(): Redactor {
+    if (this.redactorNow) return this.redactorNow
+    const stored = this.storedRedactor()
+    if (stored.withheld) return (this.redactorNow = stored)
+    if (this.givenNow === null) {
+      try { this.givenNow = givenSecrets(ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)) } catch (e) { this.givenNow = []; this.rt.log.warn('given secrets could not be read', { err: e, turn: this.id }) }
+    }
+    const extra = [...new Set([...this.givenNow, ...this.typedSecrets])]
+    if (!extra.length) return (this.redactorNow = stored)
+    // a value too large to hide is left out (the stored keys stay as they were)
+    try { return (this.redactorNow = redactorWithTyped(stored, extra)) } catch { return (this.redactorNow = stored) }
+  }
+  /** The person's stored connection secrets only: what a file the AI writes for them must not hold (hide-args.ts). A
+   * secret the person gave in the chat may go into a file they ask for, as with Claude. */
+  storedRedactor(): Redactor { return (this.storedNow ??= redactorFor(this.rt.ctx, this.spec.userId)) }
+  /** The secrets a browser call types that the person gave (typed-secrets.ts), added to the redactor. Never throws. */
+  noteTypedSecrets(tool: string, input: unknown) {
+    try {
+      const typed = typedValues(tool.replace(/^.*__/, ''), input)
+      if (typed.length) this.addTypedSecrets(secretsGiven(typed, ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)))
+    } catch (e) { this.rt.log.warn('typed secrets could not be checked', { err: e, turn: this.id }) }
+  }
+  /** Values the person gave as secrets and the AI typed into a page (chat/typed-secrets.ts): from now on the answer, the
+   * steps, the audit lines, files the AI writes and later browser results of this turn hide them. Never stored. */
+  addTypedSecrets(values: readonly string[]) {
+    const before = this.typedSecrets.size
+    for (const v of values) this.typedSecrets.add(v)
+    if (this.typedSecrets.size !== before) this.redactorNow = null
+  }
   /** a text the turn shows or saves, with the person's stored connection secrets hidden */
   redact(text: string): string { return this.redactor().hide(text) }
   /** The person as they are now (role and groups change while a turn runs; tab 2 "권한 회수"). Tools use this, not
@@ -1224,7 +1267,8 @@ export class TurnExec {
     // a team file attached earlier on this branch that the person can no longer open: the stashed session still holds
     // its content and answered from it (security round 4). Start from the DB history, where it is blanked. Moves and
     // deletes reset the sessions of people who lose a file (FileService.dropSessionsOf); this covers any other way.
-    // a chat shared now whose branch searched the person's browsing history while it was private: the stashed session
+    // a chat shared now whose branch searched the person's browsing history (or their past chats: search_chats, docs/
+    // decisions/20261130-past-chat-search.md) while it was private: the stashed session
     // holds those results, and the people here would get answers from them (security review of
     // docs/decisions/20261129-browser-history-search.md). A fresh session from the history, which has none of them
     if (resume && this.shared && this.branchSearchedHistory(userMsg.parent_id)) {
@@ -1633,7 +1677,9 @@ export class TurnExec {
         if (who.length) sinceQ = `<since_card>\nThe chat went on after that card was asked: ${JSON.stringify([...new Set(who)].map((person) => ({ person }))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} wrote here since (see the conversation). Before you go on with the earlier request, check what was done since: if someone already did it, changed it or took it on another way, do not do it a second time; give what this result adds and say so in one line.\n</since_card>`
       } catch (e) { rt.log.warn('reading who wrote since the card failed', { err: e, turn: this.id }) }
     }
-    const answered = (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
+    // typed in the search box and sent with "Ask Trina": short words mean "where is this", across past chats, rooms and files
+    const fromSearch = spec.origin === 'search' ? SEARCH_ORIGIN_NOTE : ''
+    const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(userMsg.content, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(userMsg.content)
@@ -1675,10 +1721,11 @@ export class TurnExec {
     const apiFit = (contextTokens: number, toolBudget: number | undefined, whole = false) => {
       // as runApiAgent sends them: on a model with room, the tools on demand listed and not sent
       // (engine/api-tools-defer.ts); a small model's list is fitted as before (engine/api-tools-fit.ts)
-      const all = apiToolsOf(listedTools(rt.files, toolSet))
+      // (a small model is never offered the tools of SMALL_MODEL_OFF, nor their instructions)
+      const all = forToolBudget(apiToolsOf(listedTools(rt.files, toolSet)), toolBudget)
       const onDemand = !whole && (toolBudget === undefined || toolTokens(all) <= toolBudget)
       const tools = fitApiTools(onDemand ? apiOfferedTools(all).tools : all, toolBudget)
-      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set(tools.left)) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
+      const instructions = [buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(new Set([...tools.left, ...(toolBudget !== undefined ? SMALL_MODEL_OFF : [])])) }), API_GROUNDING_RULES, toolsLeftOutNote(tools.left), onDemand ? moreToolsNote(deferredOf(all)) : ''].filter(Boolean).join('\n\n')
       return { tools, fit: historyFit({ contextTokens, instructions, tools: JSON.stringify(tools.tools), message: `${apiTime}\n\n${message}` }) }
     }
     this.apiFixedLeavesNoRoom = (contextTokens) => apiFit(contextTokens, apiToolBudget).fit.budget === 0
@@ -1691,9 +1738,9 @@ export class TurnExec {
         // Ollama's or LM Studio's own guess (a model not loaded yet) cuts it, or Ollama cuts the prompt (QA TC-5087). A wrong refusal number is forgotten with the next
         // answer that used more tokens (engine/api-context.ts)
         const guess = blindGuess(size, api.baseUrl)
-        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true })}\n\n${API_GROUNDING_RULES}`, message })
+        if (!guess) apiToolBudget = toolBudgetFor({ contextTokens: size.tokens, instructions: `${buildTurnPrompt(rt.files, { ...promptInput(false), subagents: false, timeInMessage: true, ...apiPromptTools(SMALL_MODEL_OFF) })}\n\n${API_GROUNDING_RULES}`, message })
         const { tools, fit } = apiFit(size.tokens, apiToolBudget)
-        apiLeftOut = tools.left.length ? new Set(tools.left) : null
+        apiLeftOut = tools.left.length || apiToolBudget !== undefined ? new Set([...tools.left, ...(apiToolBudget !== undefined ? SMALL_MODEL_OFF : [])]) : null
         if (fit.overflows && size.exact) {
           rt.log.warn('API model context too small for the instructions', { turn: this.id, contextTokens: size.tokens, source: size.source })
           this.error = engineError('model_too_small', spec.locale)
@@ -2583,6 +2630,9 @@ export class TurnExec {
       }
       case 'tool_start': {
         this.closeThinking()
+        // a call that types a secret the person gave into a page: hidden before the text written ahead of it goes out
+        // (typed-secrets.ts; the browser handler adds it too)
+        this.noteTypedSecrets(e.name, e.input)
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())
@@ -2662,6 +2712,7 @@ export class TurnExec {
         }
         this.searchQueries.delete(e.id)
         this.redactorNow = null // a call may have refreshed a token: read the secrets again
+        this.storedNow = null
         if (tool === 'agent' && this.subtasks.has(e.id)) return this.endSubtask(e.id, e.ok, e.agent, patch)
         // a remember call that failed before its handler ran (a wrong tool name, input the engine refused) never says
         // "Remembered": the handler's own words, when it ran, are already on the step (patchToolStep)
@@ -5052,14 +5103,14 @@ export class TurnExec {
   /** A place as the read card names it (askSharedRead's words). */
   private sharedPlaceLabel(source: ReadSource): string {
     const L = this.spec.locale
-    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     try { return sourceLabel(this.rt.db, source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) }) } catch { return sourceKey(source) }
   }
 
   /** The card itself and its audit row: 'shared' = "읽고 공유하기" (a save card: "저장하기"), else why not. */
   private async askSharedRead(tool: string, missing: { source: ReadSource; missing: string[] }[], audience: number, skillUse = false, save = false, input: unknown = null): Promise<SharedDecision> {
     const L = this.spec.locale
-    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('sharedScopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const places = [...new Set(missing.map((m) => sourceLabel(this.rt.db, m.source, this.spec.userId, labels, { ownNames: true, place: (p) => this.place(p) })))]
     const who = new Set(missing.flatMap((m) => m.missing))
     const copy = !skillUse && !save ? copyCardFiles(tool, input, L) : null
@@ -5123,8 +5174,10 @@ export class TurnExec {
    * 있습니다. 경고 한번만 주고 시작하면 되지 않을까?"): the first time this person uses this connection (their own or the
    * team's) in this shared project, or in this shared chat when it is in no project, one notice comes first, to them
    * only: "Other people in this chat can also see what the AI gets from <service>." with one button, Continue. Their
-   * press is kept for that place (tool-allow.ts keepWarnSeen; Settings › Allowed for Trina lists it and can reset it), so
-   * no card comes again there, in any chat of the project. An Always the person gave on the old card still counts. No
+   * press is kept for the person and connection (tool-allow.ts keepWarnSeen; since
+   * docs/decisions/20261130-shared-notice-once-team-change-always.md not per place: "이거 진짜 매번 뜨네?"), so no card
+   * comes again in any shared chat or project; Settings › Allowed for Trina lists it once and can reset it. The asker's
+   * own Drive and Slack the same (browser-notice.ts); the in-app browser per place, as before. An Always the person gave on the old card still counts. No
    * answer, a scheduled run that never had the notice, or a failed check fetch nothing. What the call brings in joins
    * the answer's read record first (a record that cannot be written is a refusal) as a k group: someone who sees the
    * chat later and may not use the connection themselves does not see the answer. Changes at the service keep their
@@ -5153,7 +5206,7 @@ export class TurnExec {
     if (this.sharedConnAllowed.has(c.key)) return go()
     try {
       // (`fresh`: the kept notice does not count now: confirmSharedService)
-      if (!c.fresh && (c.browser || c.notice ? browserWarnSeen(this.rt.db, this.spec.userId, place, c.notice ?? 'browser') : c.bind && warnSeen(this.rt.db, c.id, this.spec.userId, place, c.bind))) return go()
+      if (!c.fresh && (c.browser || c.notice ? browserWarnSeen(this.rt.db, this.spec.userId, place, c.notice ?? 'browser') : c.bind && warnSeen(this.rt.db, c.id, this.spec.userId, c.bind))) return go()
       if (!c.browser && !c.notice && this.sharedConnForGood(c)) return go()
     } catch (e) { this.rt.log.warn('shared connection check failed', { err: e, turn: this.id }); return failed() }
     // one notice per connection at a time (parallel calls share it)
@@ -5372,9 +5425,14 @@ export class TurnExec {
   }
 
   // ---------------- attachments ----------------
-  /** an answer on the branch called search_browser_history (its results live only in the engine session) */
+  /** an answer on the branch called search_browser_history or search_chats (their results live only in the engine
+   * session: the person's browsing history, their own private chats) */
   private branchSearchedHistory(leafId: string | null): boolean {
-    return this.rt.store.pathTo(leafId).some((m) => m.role === 'assistant' && typeof m.steps === 'string' && m.steps.includes('"search_browser_history"'))
+    // search_chats in the shared chat itself went behind its read card: only a call from before the chat was shared counts
+    const c = this.rt.db.query('SELECT shared_at, people_shared_at FROM chats WHERE id = ?').get(this.spec.chatId) as { shared_at: string | null; people_shared_at: string | null } | null
+    const since = [c?.shared_at, c?.people_shared_at].filter((x): x is string => !!x).sort()[0] ?? null
+    return this.rt.store.pathTo(leafId).some((m) => m.role === 'assistant' && typeof m.steps === 'string' && (m.steps.includes('"search_browser_history"')
+      || (m.steps.includes('"search_chats"') && (!since || m.created_at < since))))
   }
 
   /** a team-file attachment of an earlier message on the branch is no longer available to the person */
@@ -5727,7 +5785,7 @@ export class TurnExec {
   private widenSources(need: WidenNeed): { from: string; plain: string; fromForAi: string; chats: boolean; allHidden: boolean } {
     const me = this.livePrincipal()
     const L = this.spec.locale
-    const labels = { mine: tr('scopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L) }
+    const labels = { mine: tr('scopeMine', L), root: tr('scopeRoot', L), room: tr('scopeRoom', L), chat: tr('scopeChatFiles', L), chatText: tr('scopeChatText', L) }
     const hidden = (s: ReadSource) => (this.shared || this.othersWrote) && !this.seesSource(s, me)
     const label = (s: ReadSource, own: boolean) => (hidden(s) ? tr('sharedScopeOther', L) : sourceLabel(this.rt.db, s, this.spec.userId, labels, own ? { ownNames: true, place: (p) => this.place(p) } : {}))
     // on the card each source says how many people can see it now ("(3 people)", "(only you)"; docs/decisions/
@@ -5741,7 +5799,7 @@ export class TurnExec {
       return c.onlyReader ? tr('widenFromYou', L, { source: l }) : tr('widenFrom', L, { source: l, n: String(c.n) })
     }
     // every source a conversation the person sees (a room, a chat, Slack): "the chat it came from"; else "where it came from"
-    const chats = need.narrower.every((s) => (s.type === 'room' || s.type === 'chat' || s.type === 'slack') && !hidden(s))
+    const chats = need.narrower.every((s) => (s.type === 'room' || s.type === 'chat' || s.type === 'chat_text' || s.type === 'slack') && !hidden(s))
     // the wider-audience card's one line names each source without its count, and one the person cannot see only as
     // "a place only some people here can open" (askWidening)
     const plainOf = (s: ReadSource) => (hidden(s) ? tr('widenSourceHidden', L) : label(s, true))
@@ -5860,6 +5918,22 @@ export class TurnExec {
     if (typeof target !== 'string') return null
     const fs_ = this.rt.files
     const me = this.livePrincipal()
+    // a change to an existing team or group skill by someone who does not approve them (a group member who may write
+    // the folder too): sent as their suggested edit, never saved (skills/suggestions.ts proposeFromChat)
+    {
+      // (the path as it is there, or a new file's path as typed: a new file inside an existing skill is refused too)
+      let seen: string | null = null
+      try { seen = authorize(fs_.fx, fs_.rules(), me, target, 'read', { mustExist: false }).rel } catch { seen = null }
+      const proposal = seen ? proposeFromChat(this.rt.ctx, me, seen, (now) => {
+        // a file a tool makes (make_file, edit_hwp): not carried by a suggested edit
+        if (tool !== 'write' && tool !== 'edit') return undefined
+        if (tool === 'write') return typeof a.content === 'string' ? a.content : null
+        if (typeof a.old_string !== 'string' || typeof a.new_string !== 'string' || !a.old_string) return null
+        const n = now.split(a.old_string).length - 1
+        return n === 0 || (n > 1 && a.replace_all !== true) ? null : editedText(now, a.old_string, a.new_string, a.replace_all === true)
+      }, this.spec.locale) : null
+      if (proposal) return proposal
+    }
     let r
     try { r = authorize(fs_.fx, fs_.rules(), me, target, 'write', { createDirs: true, mustExist: tool === 'edit' }) } catch { return null }
     const root = skillRootOf(r.rel)

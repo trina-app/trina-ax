@@ -652,7 +652,9 @@ describe('every turn gets the linked profiles; in the desktop app its own browse
       const out = done.data.message.content as string
       expect(out).toContain('The browser profile "Work" is not open now')
       expect(out).toContain('(not open now)')
-      expect(out).toContain('If the profile they mean is not open now, say so plainly and how to connect it')
+      expect(out).toContain('If a profile in the list is not open now, say so plainly and how to bring it online')
+      // ...and one that is not linked any more is said as such (QA TC-9606)
+      expect(out).toContain('opening its browser does not bring it back')
     } finally { s2(); desk.close() }
   })
 

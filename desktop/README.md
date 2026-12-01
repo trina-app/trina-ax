@@ -28,7 +28,7 @@ desktop/
     find-bar.ts            the find bar's own view over the searched view (findInPage, found-in-page)
     terminal.ts            the terminal pane's tabs per AI chat, one mycel-term helper per tab, project folders
     direct.ts              /api/connect-info, pinned LAN probe, certificate pinning, session cookie mirroring
-    pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, password and card-field refusal, cancel
+    pane/pane.ts           BrowserPane: tabs (WebContentsView), CDP tools, prompts, typed password and card values kept out of results, cancel
     pane/net-guard.ts      office-network guard on the pane session (prompts, blocks, DNS rebinding stop)
     pane/classify.ts       host classification with DNS (cached)
     pane/page-script.js    refs / read_page / find / form helpers injected into pages

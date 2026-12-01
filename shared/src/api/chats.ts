@@ -350,6 +350,9 @@ export const SendMessageBody = z.object({
    * (docs/decisions/20261122-ai-session-no-main-mention.md). Still accepted so an older page's send does not fail */
   mentions: z.array(UserId).max(ROOM_MENTIONS_MAX).optional(),
   timeZone: TurnTimeZone,
+  /** 'search': typed in ⌘K and sent with "Ask Trina" (docs/decisions/20261130-past-chat-search.md): the AI reads short
+   * words as "find where this is". An older server ignores it */
+  origin: z.enum(['search']).optional(),
 }).refine((b) => b.content.trim().length > 0 || b.attachmentIds.length > 0, { message: 'empty message', path: ['content'] })
 
 /** Response of send / edit / regenerate: the turn is queued; text arrives over the WebSocket. */

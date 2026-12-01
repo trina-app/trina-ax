@@ -151,13 +151,15 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   if (tab === 'drive') return <Navigate to={connectorHref('google-drive')} replace />
   // AI connections are now AI providers (the same accounts, by provider)
   if (tab === 'credentials') return <Navigate to="/settings/providers" replace />
+  // a phone: Browser and Dev environment sites are parts of 트리나에게 허용한 것, which opens at that part (pages/Settings.tsx
+  // FoldedPartScroll). Also when the part itself is not there for this person (/settings/browser while "Allow all
+  // websites" is off): the page that lists the sites they allowed, never the 나 list (QA TC-9547)
+  if (phone && tab && !page && !waiting && PHONE_FOLDED.has(tab) && tabs.some((x) => x.id === 'allowances')) return <Navigate to="/settings/allowances" replace state={{ part: tab }} />
   // an old or mistyped address (/settings/devices), or /settings/browser outside the desktop app while the team does not
   // let members allow all websites for web reads: /settings instead (the list, and on a computer the profile beside it)
   if (tab && !waiting && !tabs.some((x) => x.id === tab)) return <Navigate to="/settings" replace />
   // a free-roam demo: the account deletion, password and devices pages are not the visitor's (lib/freeRoam.ts)
   if (freeRoam && page && FREE_ROAM_HIDDEN_PAGES.has(page)) return <Navigate to="/settings" replace />
-  // a phone: Browser and Dev environment sites are parts of 트리나에게 허용한 것
-  if (phone && tab && !page && !waiting && PHONE_FOLDED.has(tab)) return <Navigate to="/settings/allowances" replace />
   const current = tab ?? 'profile'
   // phones: the open section's name in the bar (not for a page under a section: that page has its own title)
   const section = tab && !page ? tabs.find((x) => x.id === tab) : undefined

@@ -6,7 +6,7 @@
 // - a newer answer whose record says "not all known" (x, as a chat shared later writes for memories or an unknown scope)
 //   stays with its own people: a later reader does not get it;
 // - GET …/messages?through= (the widening list's link) shows another branch only for an answer of this chat the caller
-//   sees: an answer of another chat, an answer hidden from the caller, a person's message id: the active branch.
+//   sees: an answer of another chat, an answer hidden from the caller, a person's message id whose branch holds an answer hidden from the caller: the active branch.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'

@@ -198,6 +198,8 @@ export const TEXT = {
   // a step in the person's own Chrome ends with the profile it ran in ("페이지 열기 · https://… · 'Work' 프로필")
   chromeStepProfile: t("'{profile}' 프로필", "profile '{profile}'", "profil '{profile}'", "プロフィール「{profile}」", "perfil «{profile}»", "配置文件“{profile}”"),
   // search_browser_history waits for the person's answer in the window its profile opened (chat/browser-history.ts)
+  /** a browser step whose Chrome has not picked it up after 10 s (realtime/browser-relay.ts; QA TC-9609) */
+  chromeWaking: t("Chrome을 깨우는 중…", "waking up Chrome…", "membangunkan Chrome…", "Chromeを起こしています…", "despertando Chrome…", "正在唤醒 Chrome…"),
   historyAsking: t("'{profile}' 브라우저 창에서 허용을 기다려요", "waiting for your OK in the '{profile}' browser window", "menunggu izin Anda di jendela browser '{profile}'", "ブラウザー「{profile}」のウィンドウで許可を待っています", "esperando su permiso en la ventana del navegador «{profile}»", "正在等待你在浏览器“{profile}”窗口中允许"),
   // desktop terminal tools (chat/terminal-tools.ts): the step labels
   terminalRead: t('터미널 읽기', 'Read the terminal', 'Membaca terminal', 'ターミナルを読む', 'Leer el terminal', '读取终端'),
@@ -206,8 +208,6 @@ export const TEXT = {
   // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
   chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),
   browserSite: t('사내망 주소 {host}에 있는 페이지를 열어도 될까요?', 'May the AI open the office-network address {host}?', 'Bolehkan AI membuka alamat jaringan kantor {host}?', "AIが社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host}?", "允许AI打开办公网络地址{host}吗？"),
-  /** the desktop browser reached a page that shows a key (chat/browser-keys.ts): the AI hands over with this sentence */
-  browserKeyHandOver: t('여기서부터는 직접 해 주세요. 키를 복사해서 연결 카드에 붙여 넣으면 돼요.', 'Please take it from here. Copy the key and paste it into the connection card.', 'Silakan lanjutkan sendiri dari sini. Salin kuncinya, lalu tempel di kartu koneksi.', 'ここからはご自身で操作してください。キーをコピーして、接続カードに貼り付けてください。', 'A partir de aquí, siga usted. Copie la clave y péguela en la tarjeta de conexión.', '接下来请你自己操作。把密钥复制下来，粘贴到连接卡片里就行。'),
   /** the wider-audience card (docs/decisions/20261122-widening-card-wording.md; before: 20261117-save-card-plain.md):
    * the question first, with the place as a short name ({file}: the file's name, {area}: its project, group, "My
    * files", someone's folder or a top folder; the full place shows on hover, `placeTip`) and how many people can see it
@@ -256,6 +256,10 @@ export const TEXT = {
   placeTop: t('팀 폴더 맨 위', 'Top of the team folder', 'Bagian atas folder tim', "チームフォルダーの最上位", "Raíz de la carpeta del equipo", "团队文件夹顶层"),
   placeOther: t('{name}님의 폴더', "{name}'s folder", 'Folder {name}', "{name}さんのフォルダー", "Carpeta de {name}", "{name}的文件夹"),
   scopeRoom: t("'{name}' 대화의 메시지", "messages of the conversation '{name}'", "pesan di percakapan '{name}'", "トーク「{name}」のメッセージ", "mensajes de la conversación «{name}»", "聊天“{name}”的消息"),
+  /** search_chats's step (chat/past-chats.ts; here, not in shared/src/step-labels.ts, which the Chrome extension bundles) */
+  stepSearchChats: t('지난 대화 찾기', 'Search past chats', 'Cari obrolan sebelumnya', '過去のチャットを検索', 'Buscar en chats anteriores', '搜索以前的对话'),
+  /** another chat's messages search_chats found (chat/read-scope.ts chat_text), on a read or save card */
+  scopeChatText: t('채팅 “{title}”', 'the chat “{title}”', 'obrolan “{title}”', 'チャット「{title}」', 'el chat «{title}»', '对话“{title}”'),
   scopeChatFiles: t('공유 채팅의 파일이나 답글', 'files or comments in a shared chat', 'berkas atau balasan di obrolan bersama', '共有チャットのファイルや返信', 'archivos o respuestas de un chat compartido', '共享对话中的文件或回复'),
   roomMentionAll: t('전체 대화방에서는 팀장과 관리자만 @전체를 쓸 수 있어요.', 'In the everyone room, only the owner and admins can use @everyone.', 'Di percakapan Semua, hanya owner dan admin yang bisa memakai @semua.', "全員のトークで@全員を使えるのはオーナーと管理者だけです。", "En la conversación Todos, solo el propietario y los administradores pueden usar @todos.", "在所有人群聊中，只有所有者和管理员可以使用@everyone。"),
   /** the same hourly limit, when the room being made has a name (a private channel); it counts both kinds */

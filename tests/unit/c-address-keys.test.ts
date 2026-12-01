@@ -122,6 +122,40 @@ describe('Settings: saved split, every request at the real address', () => {
     expect((await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Host', url: `https://${QKEY.toLowerCase()}.mcp.example.com/mcp`, auth: 'none' })).status).toBe(400)
   })
 
+  // review of #855: the same address with another key saves it; a place left as the mark keeps its stored key (by
+  // place), never sealed short; a mark with no key kept for it is refused
+  test('another key in the same address replaces it; a key place left as the mark keeps its own key', async () => {
+    const K1 = 'b9c8d7e6-f5a4-4321-9876-0fedcba98765'
+    const K2 = 'sk_live_CANARY51HxQ2abcdEFGH'
+    const K3 = 'sk_live_CANARY77ZzQ9mnopQRST'
+    const two = (t: string, k: string) => `https://mcp.querykey.example.com/mcp?token=${t}&api_key=${k}`
+    const r = (await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Two', url: two(K1, K2), auth: 'none' })).body
+    const svc = integrationsOf(A.ctx, { net })
+    const real = () => svc.realUrl(getRow(A.ctx.db, r.id)!)
+    expect(real()).toBe(two(K1, K2))
+    const marked = getRow(A.ctx.db, r.id)!.url
+    expect(marked).not.toContain(K1)
+    // only api_key changed: token keeps K1
+    expect((await send('alice', 'PATCH', `/api/integrations/${r.id}`, { url: two(ADDRESS_KEY_MARK, K3) })).status).toBe(200)
+    expect(real()).toBe(two(K1, K3))
+    // only token changed (the encoded mark too)
+    expect((await send('alice', 'PATCH', `/api/integrations/${r.id}`, { url: two(K2.replace('sk_live', 'sk_test'), ADDRESS_KEY_MARK_ENCODED) })).status).toBe(200)
+    expect(real()).toBe(two(K2.replace('sk_live', 'sk_test'), K3))
+    // both new
+    expect((await send('alice', 'PATCH', `/api/integrations/${r.id}`, { url: two(K1, K2) })).status).toBe(200)
+    expect(real()).toBe(two(K1, K2))
+    expect(getRow(A.ctx.db, r.id)!.url).toBe(marked)
+    // nothing readable holds any of them
+    for (const k of [K1, K3]) expect(readable()).not.toContain(k)
+    // a mark where no key is kept (a third key place): refused, nothing changes
+    const three = `${two(ADDRESS_KEY_MARK, K3)}&secret_key=${ADDRESS_KEY_MARK}`
+    expect((await send('alice', 'PATCH', `/api/integrations/${r.id}`, { url: three })).status).toBe(400)
+    expect(real()).toBe(two(K1, K2))
+    // another address with only marks in it: refused too (they would go to the service as they are)
+    expect((await send('alice', 'PATCH', `/api/integrations/${r.id}`, { url: `https://mcp.querykey.example.com/v2?token=${ADDRESS_KEY_MARK}` })).status).toBe(400)
+    expect(real()).toBe(two(K1, K2))
+  })
+
   test('an address saved with a key before this change: sealed once at start, then used at its real address', async () => {
     const old = (await send('alice', 'POST', '/api/integrations', { kind: 'mcp', name: 'Old', url: 'https://mcp.notion-like.example.com/mcp', auth: 'none' })).body
     A.ctx.db.query('UPDATE integrations SET url = ?, url_secret_enc = NULL WHERE id = ?').run(PATH_URL, old.id)

@@ -125,13 +125,19 @@ Tekan **⌘K** (Ctrl+K di Windows), atau pilih **Cari** di bawah **Tanya Trina**
 - **Setiap kata dihitung**, dalam urutan apa pun: "견적서 보내" menemukan "견적서를 보내드렸어요" di pesan, chat, dan nama file.
 - **Tombol:** ↑ dan ↓ untuk berpindah, Enter untuk membuka, ← dan → untuk mengganti tab, Esc untuk menutup.
 - **Chip** di bawah kotak mempersempit pesan dan file yang ditemukan: **Percakapan ini** (saat Anda membuka pencarian di percakapan), **Dikirim oleh saya**, dan **Menyebut saya**. Mengetik `from:me` atau `mentions:me` sama saja.
+- Setelah Anda mengetik, baris terakhir adalah **Tanya Trina: “…”** (baris pertama di ponsel). Pilih, atau tekan **⌘Enter** (Ctrl+Enter) dari baris mana pun, dan obrolan baru milik Anda sendiri dimulai dengan yang Anda ketik. Trina mencari di obrolan sebelumnya, percakapan, dan file Anda lalu menjawab dengan tautan. Enter tetap membuka hasil teratas.
 
 | Tombol | Fungsinya |
 | --- | --- |
 | **⌘K** (Ctrl+K) | Membuka pencarian dari mana saja. |
+| **⌘Enter** (Ctrl+Enter) setelah mengetik | Tanya Trina dengan teks itu, di obrolan baru milik Anda sendiri. |
 | **⌘F** (Ctrl+F) di saluran, pesan langsung, obrolan grup, atau utas | Membuka pencarian dengan **Percakapan ini** aktif. Menu **⋯** percakapan juga punya **Cari di percakapan ini**. |
 | **⌘F** (Ctrl+F) di obrolan AI, penampil file, atau saat file atau artefak terbuka di samping | Mencari di halaman, seperti sebelumnya. |
 | **⌘F** (Ctrl+F) di tempat lain | Sama dengan ⌘K. |
 | **⌘F** lagi saat pencarian terbuka | Kembali ke kotak pencarian, dengan teksnya terpilih. Untuk mencari di halaman, gunakan **Edit › Cari…** di aplikasi desktop. |
 
 ![Pencarian menemukan sebuah kata di pesan percakapan: siapa yang menulisnya, di percakapan mana, dan kapan](../../images/search/messages.webp "Pencarian juga menemukan pesan")
+
+## Trina menemukan obrolan Anda sebelumnya
+
+Tanyakan kepada Trina tentang obrolan sebelumnya (“logo mana yang kita pilih minggu lalu?”) dan Trina mencari di obrolan Anda sendiri dan obrolan bersama yang bisa Anda buka sekarang. Jawabannya berisi judul dan tanggal setiap obrolan, baris yang cocok, dan tautan yang membuka obrolan di pesan itu. Trina tidak pernah mencari obrolan pribadi orang lain, termasuk milik admin. Di obrolan bersama, obrolan yang tidak bisa dibuka sebagian orang di sana hanya ditampilkan setelah Anda mengizinkannya di kartu.

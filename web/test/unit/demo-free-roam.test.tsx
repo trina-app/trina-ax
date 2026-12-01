@@ -597,7 +597,8 @@ describe('what a free-roam visitor is not offered', () => {
   })
 
   test('Team skills: no "Bring my skills" (QA TC-5613) and no "Move" in a skill\'s menu (QA TC-5616); a normal server keeps both', async () => {
-    const items = [{ path: 'skills/brand-guide/SKILL.md', name: 'brand-guide', description: 'Our brand guide' }]
+    // a group's skill: a member moves those (a team skill's Move is for the owner and admins, QA TC-9544)
+    const items = [{ path: 'groups/brand/skills/brand-guide/SKILL.md', name: 'brand-guide', description: 'Our brand guide', group: { id: 'g1', name: 'Brand' } }]
     for (const on of [false, true]) {
       asFreeRoam(on)
       const m = await mount(<MemoryRouter><AvailableSkillsList items={items} /></MemoryRouter>)
@@ -606,6 +607,18 @@ describe('what a free-roam visitor is not offered', () => {
         await m.click('skill-more')
         expect(m.find('skill-file')).not.toBeNull()
         expect(!!m.find('skill-move-open')).toBe(!on)
+      } finally { await m.unmount() }
+    }
+  })
+
+  test('a member\'s menu says Edit or Suggest edit as the server says (QA TC-9551: a team skill manager on a group skill)', async () => {
+    asFreeRoam(false)
+    for (const [mayChange, label] of [[true, 'Edit'], [false, 'Suggest edit']] as const) {
+      const items = [{ path: 'groups/brand/skills/proposal/SKILL.md', name: 'proposal', description: 'Proposals', group: { id: 'g1', name: 'Brand' }, mayChange }]
+      const m = await mount(<MemoryRouter><AvailableSkillsList items={items} /></MemoryRouter>)
+      try {
+        await m.click('skill-more')
+        expect(m.get('skill-edit-open').textContent?.trim()).toBe(label)
       } finally { await m.unmount() }
     }
   })

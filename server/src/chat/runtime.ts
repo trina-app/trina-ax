@@ -40,7 +40,8 @@ import { QueueStore } from './queue-store'
 import { launcherStatus } from '../native'
 import { MCP_TOOL_TIMEOUT_MS } from '../engine/claude'
 import { maskStoredTitles, placeholderTitle } from './title'
-import { hideKeysInStoredMemories, redactorFor } from '../integrations/connections/redact'
+import { hideKeysInStoredMemories, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { givenSecrets, redactorWithTyped } from './typed-secrets'
 import { findKeysInOldFiles } from '../integrations/connections/file-scan'
 import { memoryLines } from './prompt'
 import { isConversationRow, noteSharedMessage, unreadByUser, type Ring } from './message-notices'
@@ -1089,6 +1090,8 @@ export class ChatRuntime {
     substitutedFrom?: EngineId
     /** the person's device time zone (TurnSpec.timeZone) */
     timeZone?: string
+    /** where the message was typed (TurnSpec.origin) */
+    origin?: 'search'
     /** `parentId` a function: read inside the admission transaction from the chat `chat()` returned (a scheduled run that
      * continues an existing chat under its newest answer) */
     user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string }
@@ -1162,7 +1165,7 @@ export class ChatRuntime {
       // (이어서)" (title_source 'fork', chat/fork.ts) is replaced by its first new message's placeholder the same way and
       // becomes automatic; nothing to make one of keeps it (docs/decisions/20261128-fork-retitle-first-message.md)
       const placeholder = o.user && (!chat.title || chat.title_source === 'fork')
-        ? placeholderTitle(o.user.content, o.user.attachments, redactorFor(this.ctx, o.userId).hide, !!chat.side_room_id) : ''
+        ? placeholderTitle(o.user.content, o.user.attachments, titleHider(redactorFor(this.ctx, o.userId), o.user.content), !!chat.side_room_id) : ''
       // the title as the row has it now, never the one read before the send's awaits (a rename meanwhile wins); an empty
       // one gets the placeholder
       const title = chat.title ? null : placeholder
@@ -1172,10 +1175,12 @@ export class ChatRuntime {
         .run(assistantId, title, engine, model, effort, now, chat.id)
       // only while it is still the continuation's title (a rename by the person in the meantime wins)
       if (chat.title_source === 'fork' && placeholder) this.db.query("UPDATE chats SET title = ?, title_source = 'auto' WHERE id = ? AND title_source = 'fork'").run(placeholder, chat.id)
+      // the chat's first message came from ⌘K "Ask Trina": search_chats leaves it out while that is its only question
+      if (o.origin === 'search' && o.user) this.db.query('UPDATE chats SET from_search = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id AND role = \'user\' AND id <> ?)').run(chat.id, userMessageId)
       o.scheduled?.commit(chat.id)
     })()
     const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
-      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}) }
+      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)
     // Who asked, never the question's words: those are the asker's alone
@@ -1602,4 +1607,13 @@ export class ChatRuntime {
     })()
     return this.shutdownP
   }
+}
+
+/** A placeholder title's hider: the person's stored keys and any password, PIN or code they gave in this message
+ * (typed-secrets.ts givenSecrets; a title travels further than the message: lists, pushes, links). */
+function titleHider(stored: Redactor, text: string): (s: string) => string {
+  try {
+    const given = givenSecrets([text])
+    return given.length ? redactorWithTyped(stored, given).hide : stored.hide
+  } catch { return stored.hide }
 }

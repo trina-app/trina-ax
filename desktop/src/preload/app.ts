@@ -1,6 +1,6 @@
 // Preload of the team page (sandboxed, contextIsolation). Exposes window.mycelDesktop (shared/src/desktop-bridge.ts)
 // and nothing else: browser relay functions, pane open/close/state, connection state, notifications (a click opens the
-// address the page named; Settings › Notifications' test notification), downloads (a notice when one ends, Show in folder by its number), the dock badge, the window's focus, a picture put on the clipboard (이미지 복사), team list and the teams menu, and
+// address the page named; Settings › Notifications' test notification), downloads (a notice when one ends, Show in folder by its number), what the Mac's share menu brought (take, done), the dock badge, the window's focus, a picture put on the clipboard (이미지 복사), team list and the teams menu, and
 // a connector sign-in's one-time return address (its port only), apps on this computer (calls, Stop, setting values in; never the confirm), Settings > Browser (read the site setting, back to asking, remove / clear always-allowed sites; "all" only asks the
 // main process, which shows its own confirmation dialog).
 // The main process re-checks every call: top frame only, team origin only (main/main.ts, common/trust.ts).
@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -71,6 +71,16 @@ const bridge: DesktopBridge = {
             return off
           },
           show: (id: number) => ipcRenderer.send('bridge:download-show', Number(id)),
+        },
+      }
+    : {}),
+  // the Mac's share menu (common/share-in.ts): what waits, whole; done by its id; a new one came
+  ...(info?.shareIn
+    ? {
+        shareIn: {
+          take: () => ipcRenderer.invoke('bridge:share-take'),
+          done: (shareId: string) => ipcRenderer.send('bridge:share-done', String(shareId)),
+          onShare: (cb: () => void) => on('bridge:share-in')(() => cb()),
         },
       }
     : {}),

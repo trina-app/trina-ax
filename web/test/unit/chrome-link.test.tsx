@@ -19,6 +19,8 @@ import { useSession } from '../../src/store/session'
 import { installDom, mount, removeDom } from './dom-host'
 
 const noop = () => {}
+/** a text as React writes it in markup ("team's" → "team&#x27;s") */
+const inMarkup = (v: string) => v.replace(/&/g, '&amp;').replace(/'/g, '&#x27;').replace(/"/g, '&quot;')
 const link = (o: Partial<ChromeLink> = {}): ChromeLink => ({ id: 'l1', label: 'Chrome on Mac', email: null, browser: null, createdAt: '2026-11-28T00:00:00.000Z', lastSeenAt: null, online: true, version: '0.1.0', sites: [], onlyListed: false, ...o })
 const view = (data: ChromeLinkData | null, inApp = false, now = Date.parse('2026-11-28T12:00:00.000Z'), openIds: string[] = []) =>
   renderToStaticMarkup(<ChromeLinkView data={data} inApp={inApp} host="acme.trina.app" now={now} onDisconnect={noop} onPatch={async () => true} openIds={openIds} />)
@@ -153,7 +155,7 @@ describe('Settings › Browser › Your Chrome', () => {
     expect(ask).not.toContain('data-testid="chrome-link-sites-toggle"')
     const all = view({ links: [link({ allSites: true, allSitesOffered: true, sites: ['naver.com'] })] })
     expect(/<option value="all" selected=""/.test(all)).toBe(true)
-    expect(all).toContain(translate('en', 'settings.chrome.askEachOff'))
+    expect(all).toContain(inMarkup(translate('en', 'settings.chrome.askEachOff')))
     expect(all).not.toContain('data-testid="chrome-link-sites"')
     const off = view({ links: [link({ allSitesOffered: false })] })
     expect(off).not.toContain('<option value="all"')
@@ -163,10 +165,10 @@ describe('Settings › Browser › Your Chrome', () => {
   test('"Don\'t ask for sites in any profile": one switch above the profiles; on, each profile is all sites or only listed (no "ask"), and "all" only lifts the limit', () => {
     const off = view({ links: [link()], allProfiles: { on: false, offered: true } })
     expect(off).toContain('data-testid="chrome-all-profiles-switch"')
-    expect(off).toContain(translate('en', 'settings.chrome.allProfilesOff'))
+    expect(off).toContain(inMarkup(translate('en', 'settings.chrome.allProfilesOff')))
     expect(/<option value="ask" selected=""/.test(off)).toBe(true)
     const on = view({ links: [link({ allSitesOffered: true }), link({ id: 'l2', onlyListed: true, allSitesOffered: true })], allProfiles: { on: true, offered: true } })
-    expect(on).toContain(translate('en', 'settings.chrome.allProfilesOn').split('"')[0]!)
+    expect(on).toContain(inMarkup(translate('en', 'settings.chrome.allProfilesOn').split('"')[0]!))
     expect(on).not.toContain('<option value="ask"')
     expect(on.match(/<option value="all" selected=""/g)?.length).toBe(1)
     expect(on.match(/<option value="listed" selected=""/g)?.length).toBe(1)

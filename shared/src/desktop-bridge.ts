@@ -137,6 +137,9 @@ export const TERMINAL_BRIDGE_VERSION = 2
  * (docs/decisions/20261122-google-login-apps.md). 0 or absent: an older app, whose sign-in page offers the password
  * only. */
 export const GOOGLE_SIGNIN_BRIDGE_VERSION = 1
+/** One share from the Mac's share menu (DesktopBridge.shareIn): the files whole (names made safe by the app), the
+ * shared text and links (or null), and the names left out (too large, too many, not a file). */
+export interface DesktopSharedIn { shareId: string; files: { name: string; type: string; bytes: Uint8Array }[]; text: string | null; leftOut: string[] }
 /** A Mac's Full Disk Access for the app: granted, not granted, or the app cannot tell (an older macOS, no probe). */
 export type FullDiskState = 'granted' | 'denied' | 'unknown'
 
@@ -345,6 +348,17 @@ export interface DesktopBridge {
   downloads?: {
     onDone(cb: (d: DesktopDownloadDone) => void): () => void
     show(id: number): void
+  }
+  /** What another Mac app shared to this one through the share menu (Share → <app> in Finder, Photos, Safari;
+   * docs/decisions/20261130-mac-share-extension.md), for the same share sheet the phone shows (web/src/store/shareIn.ts).
+   * `take()` gives what waits, read whole (null: nothing), and keeps it until `done(shareId)` (sent, asked about or put
+   * away): a reload, a sign-in or a team change shows it again. `onShare` fires when a new one came while the page is
+   * up (it replaces the one before). Only the team page's top frame. Optional: absent on Windows, Linux, the Mac App
+   * Store build and apps before it. */
+  shareIn?: {
+    take(): Promise<DesktopSharedIn | null>
+    done(shareId: string): void
+    onShare(cb: () => void): () => void
   }
   /**
    * "Find work files on this computer" (docs/DECISIONS.md "Find work files on this computer"). The page never names a
