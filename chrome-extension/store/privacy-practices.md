@@ -5,9 +5,11 @@ change them in the same PR as a change of permissions or of what is sent.
 
 ## Single purpose
 
-Let the user's own team AI (Trina AX) operate tabs of this browser when the user asks it to in their team's chat:
-open pages, read them, click and type, and attach files the user chose in the chat, in a separate window per task that
-the user can see and stop; and, when the user asks it to find a page they visited, look it up in this profile's history.
+Let the user's own AI operate tabs of this browser when the user asks it to: their Trina AX team's AI (asked in the team's
+chat), or an AI app on this computer that the user set up for it (Claude Code, Codex or the Claude desktop app, through a
+small local program the user installs with one command): open pages, read them, click and type, and attach files the user
+chose, in a separate window per task that the user can see and stop; and, when the user asks it to find a page they
+visited, look it up in this profile's history.
 
 ## Permission justifications
 
@@ -24,11 +26,14 @@ the user can see and stop; and, when the user asks it to find a page they visite
   closes a task's window after ten minutes without work.
 - **activeTab:** When the user clicks the extension's icon, the popup reads the address of the tab in front to offer
   "Connect to <that team address>". Nothing else of the tab is read.
-- **nativeMessaging:** Only to link this browser profile through the user's own Trina AX desktop app on the same
-  computer, when the user presses Connect for this profile in the app: the extension's pair page sends the app a
-  one-time number the app put in that page's address and a hash of a secret only the extension keeps, and gets back a
-  one-time code for the user's team. Nothing else goes over it; the browser calls themselves go to the team server.
-  The desktop app's helper accepts this extension's id only (Chrome enforces the list).
+- **nativeMessaging:** Three uses, each with a program on the user's own computer that Chrome starts for this extension's
+  ids only (the program's manifest lists them): (1) linking this browser profile through the user's Trina AX desktop app
+  (a one-time number and a hash of a secret only the extension keeps; it gets back a one-time code for the user's team);
+  (2) the side panel's chat with the user's own Claude Code or Codex, run by that desktop app; (3) when the user turned on
+  "Use with Claude Code or Codex" and installed the local program with its setup command: that program relays the browser
+  calls of the user's own AI app on this computer (open, read, click, type in the AI's task windows) and their answers.
+  Nothing of this goes to Trina or anyone else; what the AI app receives goes from it to the AI provider the user chose.
+
 - **identity, identity.email (optional):** Only to name this browser profile after the Google account it is signed in
   to, so the user and their AI can tell several profiles apart. `identity` alone gives nothing;
   `identity.email` is asked at the user's Connect click, in the same prompt as the team address and only once, and only
@@ -56,16 +61,13 @@ the user can see and stop; and, when the user asks it to find a page they visite
   downloads for file_upload), and nothing else. No other site's data is read through host permissions; pages the AI
   works on are reached through the debugger on the AI's own task tabs.
 - **Remote code:** No. All code ships in the package. The extension evaluates JavaScript in a web page only when the
-  user's AI calls its `javascript_tool` on a site the user allowed; that code is data the AI sends for that one page,
-  it never runs in the extension's own context, and the user sees each call in the chat.
-
-## Data usage (what the extension handles)
-
-Check these types in the form:
-
+  user's AI calls its `javascript_tool` on a site the user allowed (with an AI app on this computer: never on banking,
+  payment or crypto sites, even allowed ones); that code is data the AI sends for that one page, it never runs in the
+  extension's own context, and the user sees each call in their chat or AI app.
 - **Website content:** Yes. Text, structure and screenshots of pages in the AI's task tabs are sent to the user's own
-  team server, only as the answer to the user's own AI request in their chat; from the side panel also the text the
-  user selected on the page or a screenshot they took, only with that message.
+  team server, only as the answer to the user's own AI request in their chat, or (without a team) to the local program
+  on the user's computer, which passes them only to the user's own AI app that asked; from the side panel also the text
+  the user selected on the page or a screenshot they took, only with that message.
 - **Web history:** Yes, limited: the addresses of the tabs the AI drives (its task windows, or the tab the user asked
   about from the side panel) are sent with the AI's results, and the title and address of the tab in front when the
   user sends a side-panel message with "This page" on. From 0.6.0, and only after the user allowed the optional `history` permission: the title, address, last
@@ -90,7 +92,10 @@ Check these types in the form:
   crypto sites need the user's explicit permission per site.)
 
 Where the data goes: only to the team server the user connected (their organization's own Trina AX address, hosted or
-self-hosted). The extension sends nothing to the developer or to third parties itself. The team's server passes what
+self-hosted), or, when the user set it up for an AI app on their computer, to the local program the user installed, which
+hands it to that AI app (Claude Code, Codex, Claude) on the same computer; the AI app sends it to the AI provider the user
+chose with that app. The extension sends nothing to the developer or to third parties itself. Site permissions for that
+use stay in the extension's own storage, per profile. The team's server passes what
 the AI needs for the user's request (for example a page's text or a screenshot) to the AI model provider the team
 chose, which processes it only to produce the answer, as the privacy policy's "Trina AX in Chrome (browser extension)"
 section says.

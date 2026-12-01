@@ -13,7 +13,13 @@ Paste into the developer console › Store listing. Trina edition; another editi
 Trina AX is an AI workspace for your team. With this extension, the AI can use your own browser when you ask it to:
 open a site, read a page, fill in a form, compare prices, collect a table from a site you are signed in to.
 
-How it works
+Two ways to use it
+• With your own Claude Code, Codex or Claude app, no team (Mac): click the icon, paste the one setup command it shows
+  into Terminal once (it installs a small helper program on your computer), press Done — check. Your AI app can then
+  use your browser profiles; "Connect all profiles" turns on every profile at once. Nothing goes to Trina.
+• With a Trina AX team, as below.
+
+How it works with a team
 • Connect once: open your team in a tab, click the extension and press Connect. Your team's page asks you to confirm
   the team and your account. Each browser profile is linked on its own, with a name you choose.
 • You ask in the chat, the AI works in the browser. Each task opens its own window in the background, with its tabs in
@@ -32,6 +38,8 @@ Safety built in
 • It cannot open your team's own pages, extension stores, or addresses on your computer.
 • Office-network addresses need your separate OK.
 • Banking, payment and crypto sites always need your explicit OK for that site.
-• The extension never reads your cookies or site storage, and it only connects to your own team's address.
+• The extension never reads your cookies or site storage, and it only connects to your own team's address or to the
+  helper program on your own computer.
 
-Requires a Trina AX team (hosted or your own server). Free to install.
+Free to install. Without a team: Claude Code, Codex or the Claude desktop app on a Mac, and a one-time setup command.
+With a team: a Trina AX team (hosted or your own server).
