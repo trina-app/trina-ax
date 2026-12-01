@@ -175,8 +175,9 @@ jobs:
         continue-on-error: true
         env:
           MYCEL_WORK: ${{ runner.temp }}/w4
+        # a hosted macOS runner is slow and shared: the stall-guard tests time real seconds, so a longer per-test limit
         run: |
-          bun test tests/unit/engine-prompt-pin.test.ts tests/unit/engine.test.ts tests/unit/turn-deadline.test.ts tests/unit/turn-slot-leaks.test.ts \
+          bun test --timeout 30000 tests/unit/engine-prompt-pin.test.ts tests/unit/engine.test.ts tests/unit/turn-deadline.test.ts tests/unit/turn-slot-leaks.test.ts \
             tests/unit/turn-waiting-slots.test.ts tests/unit/turn-write-limits.test.ts tests/unit/a-admin.test.ts tests/unit/subagents.test.ts \
             tests/unit/anthropic-gateway.test.ts tests/unit/g-bundle-linux.test.ts tests/unit/docs-claude-pin.test.ts tests/unit/codex-local-launch.test.ts \
             tests/unit/proxy-codex.test.ts > "$RUNNER_TEMP/gate-units.log" 2>&1
