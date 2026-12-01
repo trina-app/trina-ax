@@ -80,14 +80,25 @@ describe('B3: a delete to the trash runs at once, with Undo', () => {
     expect(r.steps.find((s) => s.tool === 'delete_files')?.trashed?.ids).toHaveLength(1)
   })
 
-  test('after a room read (other people\'s words): the card stays, with the room line first; its no keeps the file', async () => {
+  // docs/decisions/20261201-no-taint-cards.md: a room read in the person's own chat is their own reading
+  test('after a room read in the person\'s own chat: no card, to the trash with Undo; where another person wrote, the card stays (room line first) and its no keeps the file', async () => {
     put('users/alice/undo-seen.md')
+    put('users/alice/undo-seen2.md')
     const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
     h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chat)
-    const r = await turn('alice', fake({ tool: 'delete_files', args: { paths: ['users/alice/undo-seen.md'] }, sayResult: true }), { chat, answer: 'skip' })
+    const own = await turn('alice', fake({ tool: 'delete_files', args: { paths: ['users/alice/undo-seen.md'] }, sayResult: true }), { chat, answer: 'skip' })
+    expect(own.cards).toHaveLength(0)
+    expect(has('users/alice/undo-seen.md')).toBe(false)
+    expect(own.steps.find((s) => s.tool === 'delete_files')?.trashed?.ids).toHaveLength(1)
+    // another person's words in the chat (a message of Bob's and its answer, the newest)
+    const q = uuidv7(), a = uuidv7()
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'bob', 'Hi all', 'done')").run(q, chat)
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', 'Hello.', 'done')").run(a, chat, q)
+    h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a, chat)
+    const r = await turn('alice', fake({ tool: 'delete_files', args: { paths: ['users/alice/undo-seen2.md'] }, sayResult: true }), { chat, answer: 'skip' })
     expect(r.cards).toHaveLength(1)
     expect(r.cards[0]!.question).toContain('to the trash')
-    expect(has('users/alice/undo-seen.md')).toBe(true)
+    expect(has('users/alice/undo-seen2.md')).toBe(true)
   })
 
   test('a delete nobody can bring back (a guest\'s own folder) still asks first', async () => {

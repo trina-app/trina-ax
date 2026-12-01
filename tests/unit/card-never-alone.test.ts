@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { API, Locale, TurnRequest, type Message } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
+import { waitFor } from '../lib/wait'
 import { CARD_LEAD, cardEnd, cardLead, type CardOutcome } from '../../server/src/chat/card-lead'
 import { tr } from '../../server/src/chat/i18n'
 import { CARD_NOT_ALONE_RULE } from '../../server/src/chat/prompt'
@@ -165,7 +166,7 @@ describe('a card answered mid-answer is the same call\'s result, and the answer 
   let h: Harness
   let carol: TestSocket
   beforeAll(async () => {
-    h = await startHarness({ name: 'card-waits-in-call', askUserTimeoutMs: 2500, stallTimeoutMs: 60_000, safetyCardsWait: true })
+    h = await startHarness({ name: 'card-waits-in-call', askUserTimeoutMs: 6000, stallTimeoutMs: 60_000, safetyCardsWait: true })
     carol = await h.ws('carol', { windowId: 'win-cwic-main' })
     await carol.next('hello')
   })
@@ -228,6 +229,25 @@ describe('a card answered mid-answer is the same call\'s result, and the answer 
       expect(t.done.content, what).toContain('NEXT-STEP')
       expect(fs.existsSync(abs('skills/cwic-later/SKILL.md'))).toBe(false)
     }
+  })
+
+  test('the asker types instead of pressing (movedOn): the send is refused once (409), the card\'s wait ends and the answer ends; the resend goes through and closes the card', async () => {
+    const chat = await h.api('carol').call(API.createChat, { body: {} })
+    const r = await h.api('carol').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'ask_user', args: { question: 'Red or blue?', options: [{ label: 'Red', value: 'red' }, { label: 'Blue', value: 'blue' }] }, sayResult: true }, NEXT), clientMessageId: cm(), attachmentIds: [] } })
+    const card = (await carol.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
+    const send = (content: string) => h.req('carol', `/api/chats/${chat.id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content, clientMessageId: cm(), attachmentIds: [] }) })
+    // while the card waits inside its call: the new message is refused for now (the app holds and resends it) ...
+    const first = await send('Actually, never mind. ' + fake({ say: 'OK.' }))
+    expect(first.status).toBe(409)
+    // ... and the card's wait ends at once (long before its own wait), so the answer ends
+    const done = (await carol.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 4000)).data.message as Message
+    expect(done.content).toContain('NEXT-STEP')
+    expect(await waitFor(() => h.rt().runState(chat.id) === 'idle', { timeoutMs: 10_000 })).toBe(true)
+    // the resend goes through; the card closes, not done
+    const again = await send('Actually, never mind. ' + fake({ say: 'OK.' }))
+    expect([201, 202]).toContain(again.status)
+    await carol.next('turn.request.closed', (f) => f.data.requestId === card.requestId, 10_000)
+    expect((await h.api('carol').call(API.listTurnRequests, { params: { id: chat.id } })).items.map((x) => x.request.requestId)).not.toContain(card.requestId)
   })
 
   test('two server cards at once (calls side by side): both asked and answered, neither refused', async () => {
