@@ -72,11 +72,14 @@ const keyboardFocus = (el: HTMLElement) => {
 }
 
 /** The element shows these words already: a part of it says the label and is drawn larger than the 1px box of the
- * screen-reader-only kind (`sr-only`, also `max-md:sr-only` at that width); `display: none` draws no box at all. */
+ * screen-reader-only kind (`sr-only`, also `max-md:sr-only` at that width), and whole: words cut with "…" at their box's
+ * width (`truncate`: a long file name on a room's file card) do not say it, so the tip shows the whole; `display: none`
+ * draws no box at all. */
 const saysIt = (el: HTMLElement | null, label: string) => {
   if (!el?.querySelectorAll) return false
   const drawn = (s: HTMLElement) => [...(s.getClientRects?.() ?? [])].some((r) => r.width > 1 && r.height > 1)
-  return [...el.querySelectorAll<HTMLElement>('span')].some((s) => s.textContent?.trim() === label.trim() && drawn(s))
+  const whole = (s: HTMLElement) => !(s.scrollWidth > s.clientWidth + 1)
+  return [...el.querySelectorAll<HTMLElement>('span')].some((s) => s.textContent?.trim() === label.trim() && drawn(s) && whole(s))
 }
 
 /** Where the tip goes: above the anchor, centred; below it when there is no room above; inside the window. */
