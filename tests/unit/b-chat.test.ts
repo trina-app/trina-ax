@@ -8,7 +8,7 @@ import { API, ApiError, CHAT_ERROR_MESSAGES, uuidv7, type Attachment, type Messa
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import type { TurnToolProvider } from '../../server/src/services'
-import { answerLanguageLine, CONTEXT_CHANGES_HEAD, FIND_FILE_RULE, LANGUAGE_RULE, NO_BROWSER_RULE, SUBAGENT_LANGUAGE_RULE, WRITE_ACCESS_RULE } from '../../server/src/chat/prompt'
+import { answerLanguageLine, AUTO_MEMORY_REMINDER, CONTEXT_CHANGES_HEAD, FIND_FILE_RULE, LANGUAGE_RULE, NO_BROWSER_RULE, SUBAGENT_LANGUAGE_RULE, WRITE_ACCESS_RULE } from '../../server/src/chat/prompt'
 import { FILE_TOOLS } from '../../shared/src/tools'
 import { unansweredStep } from '../../shared/src/step-labels'
 import { MEMORY_HEADROOM_MIB, setAvailableMemoryForTests, setLimitsPlatformForTests } from '../../server/src/system/limits'
@@ -631,6 +631,21 @@ describe('instructions', () => {
     expect(message).not.toContain('## Where you run')
     expect(message).toContain('Now: ')
     expect(message).toContain(LANGUAGE_RULE)
+    // the memory reminder stays right before every message (review of this change)
+    expect(message).toContain(AUTO_MEMORY_REMINDER)
+    // a memory removed after the session started: its section comes whole, without it (review H1)
+    const kept = uuidv7(), gone = uuidv7()
+    h.ctx.db.query('INSERT INTO memories (id, user_id, text) VALUES (?, ?, ?), (?, ?, ?)').run(kept, 'alice', 'PROBE-KEEP', gone, 'alice', 'PROBE-GONE')
+    try {
+      const chat2 = await newChat()
+      expect((await ask(h, alice, 'alice', chat2.id, fake({ echo: 'system' }))).done.content).toContain('PROBE-GONE')
+      const same = (await ask(h, alice, 'alice', chat2.id, fake({ echo: 'message' }))).done.content
+      expect(same).not.toContain('PROBE-KEEP')
+      h.ctx.db.query('DELETE FROM memories WHERE id = ?').run(gone)
+      const after = (await ask(h, alice, 'alice', chat2.id, fake({ echo: 'message' }))).done.content
+      expect(after).toContain('PROBE-KEEP')
+      expect(after).not.toContain('PROBE-GONE')
+    } finally { h.ctx.db.query('DELETE FROM memories WHERE id IN (?, ?)').run(kept, gone) }
     // a session whose first instructions are not known (its file lost): the whole context, as before
     const sessions = path.join(h.ctx.config.dataDir, 'sessions', chat.id)
     for (const f of fs.readdirSync(sessions)) if (f.endsWith('.context.json')) fs.rmSync(path.join(sessions, f))

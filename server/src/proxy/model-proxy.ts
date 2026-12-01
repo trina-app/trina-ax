@@ -135,7 +135,9 @@ export function checkToolNames(body: unknown, policy: ToolPolicy): string | null
     const type = t && typeof t === 'object' ? t.type : undefined
     const name = t && typeof t === 'object' ? t.name : undefined
     if (typeof type === 'string' && /^web_search_\d+$/.test(type)) { if (!policy.webSearch) bad.push(`${type}`); continue }
-    if (typeof name === 'string' && (ours(name) || (name === 'Agent' && policy.agent) || (name === 'WebSearch' && policy.webSearch) || (name === 'ToolSearch' && policy.toolSearch === true))) continue
+    // a name is allowed only for a tool of ours (a client tool: no type, or custom), never for a server tool of that name
+    const client = type === undefined || type === null || type === 'custom'
+    if (typeof name === 'string' && client && (ours(name) || (name === 'Agent' && policy.agent) || (name === 'WebSearch' && policy.webSearch) || (name === 'ToolSearch' && policy.toolSearch === true))) continue
     bad.push(typeof name === 'string' ? name : String(type))
   }
   return bad.length ? `tools outside the lockdown: ${bad.slice(0, 10).map((b) => b.slice(0, 60)).join(', ')}` : null

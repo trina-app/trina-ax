@@ -1876,40 +1876,52 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
  * first turn on --resume (snapshot), so without this a memory saved after the session started, a new date, a
  * changed project or lost folder access would never reach the model. Goes in front of the user's message.
  */
-export function buildTurnContext(files: FileService, i: PromptInput, known?: ReadonlySet<string> | null): string {
+export function buildTurnContext(files: FileService, i: PromptInput, known?: ContextBaseline | null): string {
   let parts = allowedSections(turnContextSections(files, i), modeOf(i))
-  // what the session's first instructions already hold, word for word (contextBaseline) is not said again: a section
-  // all of whose lines are there goes, and of the person's lines (the time, the folders, the rules) only the ones that
-  // differ stay (2026-12-01, parity audit: about 10,000 of these 11,000 characters repeated the instructions with every
-  // message, and stayed in the conversation)
-  if (known?.size) {
-    // the answer's language stays next to every message, as the memory reminder does: a press or a short reply in
-    // another script must not turn the answer's language (parity audit T06, T22)
-    const always = new Set([answerLanguageLine(i.locale), LANGUAGE_RULE])
-    const fresh = (l: string) => !!l.trim() && (always.has(l) || !known.has(contextLineKey(l)))
-    parts = parts.flatMap((x) => {
-      if (x.id === 'context') return [{ ...x, text: CONTEXT_CHANGES_HEAD }]
-      if (x.id === 'rules') { const lines = x.text.split('\n').filter(fresh); return lines.length ? [{ ...x, text: lines.join('\n') }] : [] }
-      return x.text.split('\n').some(fresh) ? [x] : []
-    })
+  // what the session's first instructions already hold, word for word (contextBaseline), is not said again, section by
+  // section: a section goes only when its whole text is the one the session started with; a section that changed in
+  // any way (a memory removed, a folder lost) comes whole, and a section the instructions had that is gone now sends
+  // the whole context (2026-12-01, parity audit: about 10,000 of these 11,000 characters repeated the instructions with
+  // every message, and stayed in the conversation). The time, the answer's language and the memory reminders stay
+  // with every message, read right before it.
+  if (known) {
+    const now = new Map(parts.map((x) => [x.id, x.text]))
+    const gone = Object.keys(known.sections).some((id) => !(now.get(id as PromptSectionId) ?? '').trim())
+    if (!gone) {
+      const always = new Set([answerLanguageLine(i.locale), LANGUAGE_RULE, AUTO_MEMORY_REMINDER, AUTO_SKILL_REMINDER])
+      const keep = (l: string) => always.has(l) || isTimeLine(l)
+      parts = parts.flatMap((x) => {
+        if (x.id === 'context') return [{ ...x, text: CONTEXT_CHANGES_HEAD }]
+        const h = known.sections[x.id]
+        if (!h || h !== sectionKey(x.id, x.text)) return [x]
+        const lines = x.text.split('\n').filter(keep)
+        return lines.length ? [{ ...x, text: lines.join('\n') }] : []
+      })
+    }
   }
   return `<turn_context>\n${parts.map((x) => x.text).join('\n\n')}\n</turn_context>`
 }
 /** The head of a turn context that leaves out what the session's instructions already say */
-export const CONTEXT_CHANGES_HEAD = 'Current context from the server for this message (it replaces earlier context; the user did not write this block). What is not here is as your instructions say:'
-/** a line of the turn context as compared with the session's first instructions */
-export const contextLineKey = (line: string) => crypto.createHash('sha256').update(line.trim()).digest('hex').slice(0, 24)
-/** The lines of this turn's context that the session's first instructions (`system`, as sent) hold word for word: what
- * a later turn of that session need not say again (buildTurnContext `known`). */
-export function contextBaseline(files: FileService, i: PromptInput, system: string): string[] {
-  const out = new Set<string>()
-  for (const x of allowedSections(turnContextSections(files, i), modeOf(i))) {
-    if (x.id === 'context') continue
-    for (const l of x.text.split('\n')) if (l.trim().length >= 3 && system.includes(l.trim())) out.add(contextLineKey(l))
-  }
-  return [...out]
+export const CONTEXT_CHANGES_HEAD = 'Current context from the server for this message (the user did not write this block). Each part here replaces the same part of your instructions; a part that is not here is as your instructions say:'
+/** What a resumed session's first instructions hold of the turn context: a key per section held there word for word */
+export interface ContextBaseline { sections: Record<string, string> }
+const isTimeLine = (l: string) => l.startsWith('Now: ')
+/** a section as compared with the session's first instructions: its text without the lines said with every message */
+function sectionKey(id: string, text: string): string {
+  const body = text.split('\n').filter((l) => !isTimeLine(l)).join('\n')
+  return crypto.createHash('sha256').update(`${id}\n${body}`).digest('hex').slice(0, 32)
 }
-
+/** The sections of this turn's context whose every line the session's first instructions (`system`, as sent) hold as
+ * a line of their own: what a later turn of that session need not say again (buildTurnContext `known`). */
+export function contextBaseline(files: FileService, i: PromptInput, system: string): ContextBaseline {
+  const lines = new Set(system.split('\n').map((l) => l.trim()))
+  const sections: Record<string, string> = {}
+  for (const x of allowedSections(turnContextSections(files, i), modeOf(i))) {
+    if (x.id === 'context' || !x.text.trim()) continue
+    if (x.text.split('\n').every((l) => !l.trim() || isTimeLine(l) || lines.has(l.trim()))) sections[x.id] = sectionKey(x.id, x.text)
+  }
+  return { sections }
+}
 /** buildTurnContext's sections, in order (tests read their ids). */
 export function turnContextSections(files: FileService, i: PromptInput): Section[] {
   return [

@@ -1,7 +1,7 @@
 // A team file search also says when the person's rooms mention the same words (docs/AGENTS/plan/*-ai-search-rooms.md).
 // Asked for a client visit prep sheet, the AI searched the team files only and said nothing answered a question that a
 // teammate had answered in the client's group chat (AI scenario FLOW-03, 2026-11-16). The rooms tool and its description
-// were in the request (no tool is deferred: ToolSearch is denied, engine/claude.ts); words in the instructions and in the
+// were in the request (the rooms tools are always loaded, never behind Claude Code's tool search: mcp/protocol.ts); words in the instructions and in the
 // tool's description did not make the AI think of rooms while it searched files. So the grep result says so itself.
 //
 // Only for the main AI (a sub-agent has no rooms tool) of a turn that offers the rooms tool, and not where reading a

@@ -96,11 +96,11 @@ export const MAX_SEEN_PER_FETCH = 500
  * without a card: `turn` per answer and `chat` per chat; `unattended` per answer where nobody can be asked (a
  * scheduled run, a call outside a turn): nobody sees those steps as they happen. The echo check
  * (tools/connection-urls.ts) is what lets an answer have more: a learned link that carries what the AI sent always
- * asks, so the budget only bounds which links the AI picks (docs/DECISIONS.md "Web links: a bigger budget"). An answer
- * the person watches has no budget since the parity audit (docs/decisions/20261201-parity-batch1.md: Claude Code counts
- * no links; 30 per answer and 150 per chat before), and a run nobody watches has what a watched answer had (8 before).
- * The one place these numbers are set. */
-export const DEFAULT_LINK_BUDGET = { turn: Infinity, chat: Infinity, unattended: 30 } as const
+ * asks, so the budget only bounds which links the AI picks (docs/DECISIONS.md "Web links: a bigger budget"). Since the
+ * parity audit (docs/decisions/20261201-parity-batch1.md: Claude Code counts no links) an answer the person watches has
+ * 200 and a chat 1,000 (30 and 150 before): deep research never meets it, and what the choice of links can carry stays
+ * bounded. A run nobody watches has what a watched answer had (8 before). The one place these numbers are set. */
+export const DEFAULT_LINK_BUDGET = { turn: 200, chat: 1000, unattended: 30 } as const
 export interface LinkBudget { turn: number; chat: number; unattended: number }
 /** Operators can change them with MYCEL_WEB_LINK_BUDGET="<per answer>,<per chat>[,<per unattended run>]" (e.g.
  * "30,150,8"); 0 asks for every one. Without the third number a run nobody watches gets the smaller of the default and

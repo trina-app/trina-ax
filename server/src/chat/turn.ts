@@ -57,7 +57,7 @@ import { folderLinkOf } from '../files/shared-folder-reads'
 import { folderSharesOf } from '../files/folder-shares'
 import { SERVER_OWN_FOLDERS } from '../files/own-folders'
 import { CONTEXT_RECOVER_MAX, contextRecoverBlock } from './context-recover'
-import { apiTimeContext, buildSubagentPrompt, buildTurnContext, contextBaseline, forkNote, sinceOwnBlock, buildTurnPrompt, continuationBlock, contextTokensFor, stoppedAnswerBlock, historyTrimmed, instructionFiles, neutralizeTags, promptBudget, skillBlock, skillHintsBlock, type PromptInput } from './prompt'
+import { apiTimeContext, buildSubagentPrompt, buildTurnContext, contextBaseline, type ContextBaseline, forkNote, sinceOwnBlock, buildTurnPrompt, continuationBlock, contextTokensFor, stoppedAnswerBlock, historyTrimmed, instructionFiles, neutralizeTags, promptBudget, skillBlock, skillHintsBlock, type PromptInput } from './prompt'
 import { sessionPicturesKept, setApiVisionTurn, textTokens, turnImageCaps } from '../files/vision'
 import { sideRoomOf } from './side-room'
 import { activeProjectOf } from '../rooms/project-link'
@@ -1686,7 +1686,9 @@ export class TurnExec {
     const forkTitle = chat.fork_title ?? ''
     // a press on a card: its answer goes in the blocks above as data (answered_cards, answered_questions), never as the
     // button's label in the app's language, which the model read as the person's words (parity audit T06, T22)
-    const pressOnly = !typed && !!answered.trim()
+    // (only when the blocks say what was pressed: the AI's question answered, or the safety cards' calls run again now;
+    // a regenerate of a press keeps the label, its calls ran earlier)
+    const pressOnly = !typed && (!!answeredQ || waited.calls.length > 0)
     // a fork of the person's own chat ("Fork"): its note says so, not a shared chat's (the chat it came from as it is
     // now; gone: by whether the copy holds anyone else's words)
     const forkLine = (resumed: boolean) => forkFirst ? `${forkNote({ title: forkTitle, name: this.principal?.name ?? '', resumed, ...(resumed ? { skills: skillList.lines } : {}), ...(forkOwn ? { own: forkOwn } : {}) })}\n\n` : ''
@@ -2910,20 +2912,23 @@ export class TurnExec {
     return null
   }
   /** The file beside a session's stash that lists what its first instructions hold of the turn context (as line keys,
-   * prompt.ts contextBaseline); gone with the chat's sessions folder. */
+   * prompt.ts contextBaseline: a key per section); gone with the chat's sessions folder. */
   private contextBaselineFile(sid: string) { return this.rt.sessionStash(this.spec.chatId, sid).replace(/\.jsonl$/, '.context.json') }
-  private keepContextBaseline(sid: string, lines: () => string[]) {
+  private keepContextBaseline(sid: string, lines: () => ContextBaseline) {
     try {
       const f = this.contextBaselineFile(sid)
-      fs.mkdirSync(path.dirname(f), { recursive: true })
-      fs.writeFileSync(f, JSON.stringify({ v: 1, lines: lines() }))
+      fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 })
+      const tmp = `${f}.tmp-${process.pid}`
+      fs.writeFileSync(tmp, JSON.stringify({ v: 2, ...lines() }), { mode: 0o600 })
+      fs.renameSync(tmp, f)
     } catch (e) { this.rt.log.warn('turn context baseline not kept', { err: e, turn: this.id }) }
   }
   /** What a resumed session's first instructions hold of the turn context (null: unknown, everything is said) */
-  private knownContext(sid: string): ReadonlySet<string> | null {
+  private knownContext(sid: string): ContextBaseline | null {
     try {
-      const v = JSON.parse(fs.readFileSync(this.contextBaselineFile(sid), 'utf8')) as { v?: number; lines?: unknown }
-      return v?.v === 1 && Array.isArray(v.lines) ? new Set(v.lines.filter((x): x is string => typeof x === 'string')) : null
+      const v = JSON.parse(fs.readFileSync(this.contextBaselineFile(sid), 'utf8')) as { v?: number; sections?: unknown }
+      if (v?.v !== 2 || !v.sections || typeof v.sections !== 'object') return null
+      return { sections: Object.fromEntries(Object.entries(v.sections as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string')) }
     } catch { return null }
   }
   /** The words the person typed in a user message: '' for a message that is only a press on a card (its choices,

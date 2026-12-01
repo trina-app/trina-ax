@@ -81,7 +81,8 @@ export interface AutoCall { floorFree: boolean }
  * Auto mode (docs/decisions/20261125-auto-mode.md): may this card of `kind` go without showing, approved by auto mode?
  * The rule that applies ('auto' or 'auto-if'), or null for the card. Never reads or writes an Always. Only in a turn the
  * person watches from their own app (never a scheduled run, Slack, a draft or a confidential chat), with the team's
- * "Always allow" on, auto mode on for this person and no guest in the turn. An `auto-if` kind also needs
+ * "Always allow" on, auto mode on for this person, no guest in the turn and nothing of other people read in the chat.
+ * An `auto-if` kind also needs
  * `call.floorFree` and a chat that read nothing from outside. `quiet`: a check only (kept for callers; nothing to show
  * since the daily pause went). Fails closed on any missing input or error.
  */
@@ -94,11 +95,11 @@ export function autoHere(p: AlwaysPlace | null | undefined, kind: CardAlwaysKind
     if (!teamAllowsAlways(p.db) || isConfidentialChat(p.db, p.chatId)) return null
     if (!autoModeOn(p.db, p.userId)) return null
     if (!p.guestAmong || p.guestAmong()) return null
-    // content from outside stops the auto-if kinds only. Other people's words in the chat (other authors, a room read)
-    // no longer stop it, and there is no daily count: the person's own switch holds, as Claude Code's auto mode does
-    // (parity audit B14, docs/decisions/20261201-parity-batch1.md; Rule A: no injection guard on the person's choice)
+    // other people's words in the chat (other authors, a room read): no kind goes, since their words may steer the
+    // call (a tool's own card can stand in for the room card; auto mode's intro says so); content from outside stops
+    // the auto-if kinds only. No daily count since the parity audit (B14, docs/decisions/20261201-parity-batch1.md)
     const r = p.reads?.()
-    if (!r) return null
+    if (!r || r.others) return null
     if (rule === 'auto-if' && (call?.floorFree !== true || r.outside)) return null
     return rule
   } catch { return null }

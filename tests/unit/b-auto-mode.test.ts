@@ -117,20 +117,19 @@ describe('where it applies', () => {
     clean()
   })
 
-  test('an auto-if kind needs the call\'s floor and a chat that read nothing from outside', () => {
+  test('an auto-if kind needs the call\'s floor and a chat that read nothing of other people or from outside', () => {
     clean()
     team('allowed'); person('alice', 1)
     expect(autoHere(place(), 'move_files', FREE)).toBe('auto-if')
     expect(autoHere(place(), 'move_files')).toBeNull()
     expect(autoHere(place(), 'move_files', { floorFree: false })).toBeNull()
-    // other people's words in a real chat are outside content too (the turn's reads): the auto-if kinds ask
-    expect(autoHere(place({ reads: () => ({ others: true, outside: true }) }), 'move_files', FREE)).toBeNull()
+    expect(autoHere(place({ reads: () => ({ others: true, outside: false }) }), 'move_files', FREE)).toBeNull()
     expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'move_files', FREE)).toBeNull()
     expect(autoHere(place({ reads: undefined }), 'move_files', FREE)).toBeNull()
-    // an auto kind needs no floor and may follow content from outside and other people's words: the person's own
-    // switch holds (parity audit B14, 2026-12-01; the room-read exclusion went)
+    // an auto kind needs no floor and may follow content from outside, never other people's words (security review:
+    // a tool's own card can stand in for the room card)
     expect(autoHere(place({ reads: () => ({ others: false, outside: true }) }), 'bulk_files')).toBe('auto')
-    expect(autoHere(place({ reads: () => ({ others: true, outside: true }) }), 'bulk_files')).toBe('auto')
+    expect(autoHere(place({ reads: () => ({ others: true, outside: false }) }), 'bulk_files')).toBeNull()
     expect(autoHere(place({ reads: undefined }), 'bulk_files')).toBeNull()
     clean()
   })
@@ -142,8 +141,8 @@ describe('where it applies', () => {
     const shared = place({ chatId: 'chat-auto-shared', reads: () => ({ others: false, outside: false }) })
     expect(autoHere(shared, 'save_wider', FREE)).toBe('auto-if')
     // someone else wrote there: their words are in the chat
-    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: true }) }, 'save_wider', FREE)).toBeNull()
-    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: true }) }, 'big_download')).toBe('auto')
+    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: false }) }, 'save_wider', FREE)).toBeNull()
+    expect(autoHere({ ...shared, reads: () => ({ others: true, outside: false }) }, 'big_download')).toBeNull()
     // a guest among the people: nothing
     expect(autoHere({ ...shared, guestAmong: () => true }, 'big_download')).toBeNull()
     clean()

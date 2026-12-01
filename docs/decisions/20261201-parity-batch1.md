@@ -2,8 +2,7 @@
 
 - Date: 2026-12-01
 - Status: accepted
-- Supersedes: parts of 20261118-limits-caps.md (the 150-round caps), 20261125-auto-mode.md (the daily pause and the
-  room-read exclusion), docs/DECISIONS.md "Web links: a bigger budget" (the numbers for watched answers)
+- Supersedes: parts of 20261118-limits-caps.md (the 150-round caps), 20261125-auto-mode.md (the daily pause), docs/DECISIONS.md "Web links: a bigger budget" (the numbers for watched answers)
 - Branch: fix/parity-batch1 (the owner: "Trina behaves like Claude Code; remove our layers, don't add prompt rules";
   the parity audit of 2026-12-01, batch 1)
 
@@ -20,9 +19,11 @@
   tool references. Codex and the API engine are unchanged. The tools always sent went from about 188,000 to about 65,000
   characters per request (a member, test harness).
 - **Rule, a resumed session's context:** the turn context in front of each message of a resumed Claude session leaves
-  out the lines that the session's first instructions hold word for word (kept per session beside its stash as line
-  keys, `<sid>.context.json`); the time, the answer's language lines and the memory reminder stay with every message.
-  A session whose file is lost gets the whole context, as before. About 11,100 → 3,200 characters per message (harness).
+  out a section only when its whole text is the one the session's first instructions held word for word (a key per
+  section, kept beside the session's stash as `<sid>.context.json`). A section that changed in any way (a memory
+  removed, a folder lost) comes whole; a section that is gone now sends the whole context. The time, the answer's
+  language lines and the memory reminders stay with every message. A session whose file is lost gets the whole context,
+  as before (independent review H1: the first version compared lines and could not say that something was removed). About 11,100 → 3,200 characters per message (harness).
   The first instructions survive Claude Code's compaction, so nothing said only there is lost.
 - **Rule, a card press:** the engine message for a press is the card's answer as data (`<answered_cards>`,
   `<answered_questions>`), never the label. A press is not the person's words for the answer's language: the message
@@ -36,10 +37,11 @@
   open its own dev server; C16 the sub-agent line; A6 no "Stop" in the extension's ask limit; A7 after a no, not the
   same result another way, ask what they want instead.
 - **Rule, caps:** no 150-round cap for guests, scheduled runs and Slack (the team's limit applies to every answer); web
-  fetch 10 MB and 60 s; no learned-link budget for an answer the person watches (the echo check still asks for an
-  address that carries what the AI sent), 30 per run nobody watches (8 before); auto mode has no daily count and is no
-  longer off after other people's words (the auto-if kinds still need a chat that read nothing from outside); the
-  person's own Always holds in a question from Slack (never offered there).
+  fetch 10 MB and 60 s; the learned-link budget is 200 per answer and 1,000 per chat the person watches (30 and 150
+  before; the echo check still asks for an address that carries what the AI sent; a finite number keeps what the
+  choice of links can carry bounded), 30 per run nobody watches (8 before); auto mode has no daily count (it stays off
+  after other people's words, as its intro tells the person); the person's own Always holds in a question from Slack
+  (never offered there), where words of others in the channel can steer the turn, as in a scheduled run (Rule A).
 - **Kept:** team permissions (folders, guests, shared-chat audiences), secrets out of logs and transcripts, one ask
   before paying, sending money, deleting for good or posting and sending as the person, and the machine-safety blocks.
 - **Left out:** batch 2 (cards that wait inside the call; Undo instead of cards: fix/ai-moves-web-key) and batch 3 (url

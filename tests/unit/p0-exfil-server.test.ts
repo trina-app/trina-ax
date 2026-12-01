@@ -28,7 +28,7 @@ import { ClaudeStreamParser, webSearchHits } from '../../server/src/engine/claud
 import { WORK } from '../lib/env'
 
 // The budget's mechanism with an operator's numbers (MYCEL_WEB_LINK_BUDGET="30,150,8", what shipped before the parity
-// audit): the shipped default counts nothing for an answer the person watches (tools/url-gate.ts DEFAULT_LINK_BUDGET)
+// audit): the shipped default is 200 per answer, 1,000 per chat (tools/url-gate.ts DEFAULT_LINK_BUDGET)
 const OPERATOR_BUDGET = { turn: 30, chat: 150, unattended: 8 }
 const shippedBudget = { ...LINK_BUDGET }
 beforeAll(() => { Object.assign(LINK_BUDGET, OPERATOR_BUDGET) })
@@ -408,16 +408,16 @@ describe('the link budget (F5, review M5)', () => {
   const T = OPERATOR_BUDGET.turn, C = OPERATOR_BUDGET.chat, U = OPERATOR_BUDGET.unattended
 
   test('defaults and the operator setting', () => {
-    // as it ships (parity audit, 2026-12-01): no count for an answer the person watches, 30 for a run nobody watches
-    expect(DEFAULT_LINK_BUDGET).toEqual({ turn: Infinity, chat: Infinity, unattended: 30 })
+    // as it ships (parity audit, 2026-12-01): 200 per answer and 1,000 per chat the person watches, 30 per run nobody watches
+    expect({ ...DEFAULT_LINK_BUDGET }).toEqual({ turn: 200, chat: 1000, unattended: 30 })
     expect(shippedBudget).toEqual({ ...DEFAULT_LINK_BUDGET })
-    expect(linkBudgetFrom(undefined)).toEqual({ turn: Infinity, chat: Infinity, unattended: 30 })
+    expect(linkBudgetFrom(undefined)).toEqual({ turn: 200, chat: 1000, unattended: 30 })
     // an operator's two numbers still work; an unattended run gets the smaller of the default and the per-answer number
     expect(linkBudgetFrom('4, 12')).toEqual({ turn: 4, chat: 12, unattended: 4 })
     expect(linkBudgetFrom('8,30')).toEqual({ turn: 8, chat: 30, unattended: 8 })
     expect(linkBudgetFrom('60,300')).toEqual({ turn: 60, chat: 300, unattended: 30 })
     expect(linkBudgetFrom('30, 150, 0')).toEqual({ turn: 30, chat: 150, unattended: 0 })
-    expect(linkBudgetFrom('nonsense')).toEqual({ turn: Infinity, chat: Infinity, unattended: 30 })
+    expect(linkBudgetFrom('nonsense')).toEqual({ turn: 200, chat: 1000, unattended: 30 })
   })
 
   test(`${T} learned links per answer open without a card, the next asks; the same link again is free; typed and allowed ones are outside it`, async () => {
