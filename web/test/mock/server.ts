@@ -586,6 +586,8 @@ export class MockServer {
   coverage = new Map<string, number>()
   /** team skills: suggestions, changes under skills/ (who manages them is the folder rules: skillGrants) */
   suggestions: SkillSuggestion[] = []
+  /** skill versions (like server/src/skills/versions.ts, short): per skill path, v1… with each file's text */
+  skillVersionStore = new Map<string, { id: string; number: number; at: string; actor: { id: string; name: string } | null; note: string; noteSource: 'ai' | 'person' | 'files' | 'suggestion' | 'restore' | 'earlier'; suggestion: { id: string; suggester: { id: string; name: string } } | null; restoredFrom: number | null; files: Map<string, string> }[]>()
   skillChanges: SkillChange[] = []
   /** engine / model named in chat requests (tests check people who may not pick never send one) */
   engineRequests: { name: string; user: string; engine?: unknown; model?: unknown; effort?: unknown }[] = []
@@ -831,6 +833,7 @@ export class MockServer {
     this.log = []
     this.engineRequests = []
     this.suggestions = []
+    this.skillVersionStore = new Map()
     this.skillChanges = []
     this.memberChoice = { mode: 'off', groupIds: [], userIds: [] }
     this.limitFallback = false
@@ -1447,7 +1450,67 @@ export class MockServer {
     return this.managed(u).some((m) => folder === m || folder.startsWith(m + '/'))
   }
   suggestionFor(s: SkillSuggestion, u: User): SkillSuggestion {
-    return { ...s, canReview: this.manages(u, s.targetFolder) }
+    const edit = (s as SkillSuggestion & { proposed?: Map<string, string> }).proposed
+    if (!edit || !s.edit) return { ...s, canReview: this.manages(u, s.targetFolder) }
+    // an edit: each proposed file against the skill's text now (server skills/suggestions.ts editView, short)
+    const now = this.skillFilesNow(s.edit.skill.path)
+    const cur = this.skillVersionsOf(s.edit.skill.path).at(-1)?.number ?? null
+    const files = s.status !== 'pending' ? [] : [...edit].flatMap(([p, text]) => {
+      const before = now.get(p)
+      if (before === text) return []
+      const a = (before ?? '').split('\n'), b = text.split('\n')
+      const diff = ['@@ -1 +1 @@', ...a.filter((l) => !b.includes(l)).map((l) => '-' + l), ...b.filter((l) => !a.includes(l)).map((l) => '+' + l)].join('\n')
+      return [{ path: p, change: before === undefined ? 'added' as const : 'changed' as const, diff, added: b.filter((l) => !a.includes(l)).length, removed: a.filter((l) => !b.includes(l)).length, truncated: false }]
+    })
+    const { proposed: _p, ...rest } = s as SkillSuggestion & { proposed?: Map<string, string> }
+    return { ...rest, canReview: this.manages(u, s.targetFolder), edit: { ...s.edit, currentVersion: cur, stale: cur !== null && s.edit.baseVersion !== null && cur !== s.edit.baseVersion, files } }
+  }
+  /** a skill's files now: its SKILL.md folder, or its one .md file (by name inside the skill) */
+  skillFilesNow(path: string): Map<string, string> {
+    const out = new Map<string, string>()
+    if (path.endsWith('/SKILL.md')) {
+      const dir = path.slice(0, -'/SKILL.md'.length)
+      for (const [p, n] of this.files) if (n.type === 'file' && p.startsWith(dir + '/') && n.data) out.set(p.slice(dir.length + 1), dec.decode(n.data))
+    } else {
+      const n = this.files.get(path)
+      if (n?.type === 'file' && n.data) out.set(path.slice(path.lastIndexOf('/') + 1), dec.decode(n.data))
+    }
+    return out
+  }
+  skillVersionsOf(path: string) {
+    let v = this.skillVersionStore.get(path)
+    if (!v) { v = []; this.skillVersionStore.set(path, v) }
+    const files = this.skillFilesNow(path)
+    if (!v.length && files.size) v.push({ id: uuidv7(), number: 1, at: now(), actor: null, note: '', noteSource: 'earlier', suggestion: null, restoredFrom: null, files })
+    return v
+  }
+  /** the skill's files now as its next version */
+  addSkillVersion(path: string, u: User, o: { note?: string; noteSource?: 'person' | 'files' | 'suggestion' | 'restore'; suggestion?: { id: string; suggester: { id: string; name: string } }; restoredFrom?: number }) {
+    const v = this.skillVersionsOf(path)
+    const files = this.skillFilesNow(path)
+    const prev = v.at(-1)?.files ?? new Map()
+    const changed = [...new Set([...files.keys(), ...prev.keys()])].filter((p) => files.get(p) !== prev.get(p)).sort()
+    const row = { id: uuidv7(), number: (v.at(-1)?.number ?? 0) + 1, at: now(), actor: { id: u.id, name: u.name } as { id: string; name: string } | null, note: o.note || (o.noteSource === 'restore' ? '' : changed.join(', ')), noteSource: (o.noteSource ?? (o.note ? 'person' : 'files')) as 'ai' | 'person' | 'files' | 'suggestion' | 'restore' | 'earlier', suggestion: o.suggestion ?? null, restoredFrom: o.restoredFrom ?? null, files }
+    v.push(row)
+    return row
+  }
+  skillVersionOut(path: string, r: NonNullable<ReturnType<MockServer['skillVersionStore']['get']>>[number]) {
+    const v = this.skillVersionsOf(path)
+    return { id: r.id, number: r.number, at: r.at, actor: r.actor, byAi: false, note: r.note, noteSource: r.noteSource, noteBy: r.noteSource === 'person' ? r.actor : null, suggestion: r.suggestion, restoredFrom: r.restoredFrom, files: [...r.files].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length })), current: r.number === v.at(-1)?.number }
+  }
+  /** like the server: who writes the skill's folder (a team skill: the skill managers; a project's: its writers) */
+  skillCanChange(u: User, path: string) {
+    // approvers only (server skills/versions.ts mayChangeSkill): a group member who writes the folder proposes
+    if (u.role === 'owner' || u.role === 'admin') return true
+    const home = (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, '')
+    if (path.startsWith('skills/')) return this.skillGrants().some((g) => ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))) && (home === g.path || home.startsWith(g.path + '/')))
+    if (path.startsWith('groups/')) return this.skillGrants().some((g) => g.path === 'skills' && ((g.subjectType === 'user' && g.subjectId === u.id) || (g.subjectType === 'group' && u.groupIds.includes(g.subjectId))))
+    return this.access(path, u) === 'write'
+  }
+  /** write the edit's files over the skill (inside its folder, or its one file) */
+  writeSkillFiles(path: string, files: Map<string, string> | [string, string][]) {
+    const dir = path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : null
+    for (const [p, t] of files) this.putFile(dir ? `${dir}/${p}` : path, t)
   }
   /** like the server (skills/managers.ts listSkillManagers): the write rules for people and groups on skills/ and its
    * folders, however they were made (the Team skills dialog or Admin › 폴더 권한), by path, kind and id */
@@ -2897,7 +2960,11 @@ export class MockServer {
     listSkillIssues: () => ({ items: [] }),
     // the "/" menu, the Skills page and the owner's checklist on the home screen: like the server, the skills the caller
     // can read (none in the seed; POST /__test/skills adds some)
-    listSkills: (c) => ({ items: this.skillsFor(c.user, c.query.shadowed === '1', { projectId: c.query.projectId, projects: c.query.projects === '1' }) }),
+    listSkills: (c) => {
+      const items = this.skillsFor(c.user, c.query.shadowed === '1', { projectId: c.query.projectId, projects: c.query.projects === '1' })
+      // the Skills page: Edit or Suggest edit per shared skill, by the server's one rule (skillCanChange here)
+      return { items: c.query.shadowed === '1' ? items.map((x) => (x.personal ? x : { ...x, mayChange: this.skillCanChange(c.user, x.path) })) : items }
+    },
     // "옮기기" (server/src/skills/move.ts): the levels with counts, then the move as seen
     skillMoveOptions: (c) => this.skillMoveOptions(c.user, c.query.path),
     moveSkill: (c) => {
@@ -5062,11 +5129,102 @@ export class MockServer {
       if (!s || !(s.suggester.id === c.user.id || this.manages(c.user, s.targetFolder))) fail('not_found', 404)
       if (!this.manages(c.user, s!.targetFolder) || !this.manages(c.user, c.body.targetFolder)) fail('forbidden', 403, '이 폴더의 팀 스킬을 관리할 권한이 없어요.')
       if (s!.status !== 'pending') fail('conflict', 409, '이미 처리된 제안이에요.')
+      const proposed = (s as SkillSuggestion & { proposed?: Map<string, string> }).proposed
+      if (s!.edit && proposed) {
+        // an edit: its files over the skill, one version that credits the suggester
+        this.writeSkillFiles(s!.edit.skill.path, proposed)
+        this.addSkillVersion(s!.edit.skill.path, c.user, { noteSource: 'suggestion', note: s!.description, suggestion: { id: s!.id, suggester: s!.suggester } })
+        Object.assign(s!, { status: 'approved', reviewer: { id: c.user.id, name: c.user.name }, reviewedAt: now(), resultPath: s!.edit.skill.path })
+        this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggestion_reviewed', message: `제안한 스킬 수정이 반영됐어요: ${s!.name}`, link: `/skills?mine=${s!.id}` } })
+        return this.suggestionFor(s!, c.user)
+      }
       const file = `${c.body.targetFolder}/${(c.body.fileName ?? c.body.name).trim().replace(/\s+/g, '-')}.md`
       this.putFile(file, `---\nname: ${JSON.stringify(c.body.name)}\ndescription: ${JSON.stringify(c.body.description ?? '')}\n---\n${c.body.content}`)
       Object.assign(s!, { status: 'approved', reviewer: { id: c.user.id, name: c.user.name }, reviewedAt: now(), resultPath: file, targetFolder: c.body.targetFolder, name: c.body.name, description: c.body.description, content: c.body.content })
       this.skillChange({ id: uuidv7(), at: now(), actor: { id: c.user.id, name: c.user.name }, path: file, change: 'create', from: null, byAi: false, kind: 'skill' })
       this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggestion_reviewed', message: `제안한 스킬이 등록됐어요: ${s!.name} (${file})`, link: `/skills?mine=${s!.id}` } })
+      return this.suggestionFor(s!, c.user)
+    },
+    // edits and versions of a skill (server/src/skills/versions.ts and suggestions.ts, short)
+    skillVersions: (c) => {
+      const path = c.query.path as string
+      if (this.access(path, c.user) === 'none' || !this.skillFilesNow(path).size) fail('not_found', 404)
+      const v = this.skillVersionsOf(path)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      const title = this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name
+      return { path, name, title, items: [...v].reverse().map((r) => this.skillVersionOut(path, r)), canChange: this.skillCanChange(c.user, path) }
+    },
+    skillVersionDiff: (c) => {
+      const path = c.query.path as string
+      const v = this.skillVersionsOf(path)
+      const n = Number(c.query.number)
+      const r = v.find((x) => x.number === n)
+      if (!r) fail('not_found', 404)
+      const prev = v.find((x) => x.number === n - 1)?.files ?? new Map<string, string>()
+      const files = [...new Set([...r!.files.keys(), ...prev.keys()])].filter((p) => r!.files.get(p) !== prev.get(p)).map((p) => {
+        const a = (prev.get(p) ?? '').split('\n'), b = (r!.files.get(p) ?? '').split('\n')
+        return { path: p, change: !prev.has(p) ? 'added' as const : !r!.files.has(p) ? 'removed' as const : 'changed' as const, diff: ['@@ -1 +1 @@', ...a.filter((l) => !b.includes(l)).map((l) => '-' + l), ...b.filter((l) => !a.includes(l)).map((l) => '+' + l)].join('\n'), added: b.filter((l) => !a.includes(l)).length, removed: a.filter((l) => !b.includes(l)).length, truncated: false }
+      })
+      return { number: n, against: n > 1 ? n - 1 : null, files }
+    },
+    setSkillVersionNote: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403)
+      const r = this.skillVersionsOf(path).find((x) => x.number === c.body.number)
+      if (!r) fail('not_found', 404)
+      Object.assign(r!, { note: c.body.note, noteSource: 'person', actor: r!.actor })
+      return { ...this.skillVersionOut(path, r!), noteBy: { id: c.user.id, name: c.user.name } }
+    },
+    restoreSkillVersion: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403)
+      const r = this.skillVersionsOf(path).find((x) => x.number === c.body.number)
+      if (!r) fail('not_found', 404)
+      this.writeSkillFiles(path, r!.files)
+      return this.skillVersionOut(path, this.addSkillVersion(path, c.user, { noteSource: 'restore', restoredFrom: r!.number }))
+    },
+    skillEditDraft: (c) => {
+      const path = c.query.path as string
+      if (this.access(path, c.user) === 'none' || !this.skillFilesNow(path).size) fail('not_found', 404)
+      const v = this.skillVersionsOf(path)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      return { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name, version: v.at(-1)?.number ?? null, files: [...this.skillFilesNow(path)].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length, text: t })), canChange: this.skillCanChange(c.user, path), canSuggest: c.user.role !== 'guest' && !path.startsWith('projects/') }
+    },
+    saveSkillEdit: (c) => {
+      const path = c.body.path as string
+      if (!this.skillCanChange(c.user, path)) fail('forbidden', 403, '이 스킬을 바꿀 권한이 없어요.')
+      const cur = this.skillVersionsOf(path).at(-1)?.number ?? null
+      if (c.body.baseVersion !== null && cur !== null && c.body.baseVersion !== cur) fail('conflict', 409, '그사이 다른 사람이 이 스킬을 바꿨어요. 다시 열어 새 내용에서 고쳐 주세요.')
+      this.writeSkillFiles(path, (c.body.files as { path: string; text: string }[]).map((f) => [f.path, f.text]))
+      return this.skillVersionOut(path, this.addSkillVersion(path, c.user, { note: c.body.note }))
+    },
+    suggestSkillEdit: (c) => {
+      const path = c.body.path as string
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      if (this.access(path, c.user) === 'none') fail('not_found', 404)
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      const home = (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, '')
+      const s = {
+        id: uuidv7(), status: 'pending', targetFolder: home, name, description: c.body.note, content: '', source: { kind: 'edit', path }, suggester: { id: c.user.id, name: c.user.name }, reviewer: null, reviewNote: null, resultPath: null,
+        createdAt: now(), reviewedAt: null, canReview: false,
+        edit: { skill: { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name }, baseVersion: c.body.baseVersion ?? this.skillVersionsOf(path).at(-1)?.number ?? null, currentVersion: null, stale: false, gone: false, files: [] },
+        proposed: new Map((c.body.files as { path: string; text: string }[]).map((f) => [f.path, f.text])),
+      } as SkillSuggestion & { proposed: Map<string, string> }
+      this.suggestions.unshift(s)
+      this.publish({ type: 'notice', data: { level: 'info', code: 'skill_suggested', message: `${c.user.name} 님이 스킬 수정을 제안했어요: ${name}`, link: `/skills?review=${s.id}` } })
+      return { status: 201, body: this.suggestionFor(s, c.user) }
+    },
+    suggestionAsEdit: (c) => {
+      const s = this.suggestions.find((x) => x.id === c.params.id) as (SkillSuggestion & { proposed?: Map<string, string> }) | undefined
+      if (!s || !this.manages(c.user, s.targetFolder)) fail('not_found', 404)
+      const path = c.body.path as string
+      const now0 = this.skillFilesNow(path)
+      const main = path.endsWith('/SKILL.md') ? 'SKILL.md' : path.slice(path.lastIndexOf('/') + 1)
+      const head = /^---\n[\s\S]*?\n---\n/.exec(now0.get(main) ?? '')?.[0] ?? ''
+      const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
+      Object.assign(s!, { source: { kind: 'edit', path }, targetFolder: (path.endsWith('/SKILL.md') ? path.slice(0, -'/SKILL.md'.length) : path).replace(/\/[^/]+$/, ''), name, folder: undefined,
+        edit: { skill: { path, name, title: name }, baseVersion: this.skillVersionsOf(path).at(-1)?.number ?? null, currentVersion: null, stale: false, gone: false, files: [] },
+        proposed: new Map([[main, `${head}${s!.content}`]]) })
       return this.suggestionFor(s!, c.user)
     },
     rejectSkillSuggestion: (c) => {

@@ -1,10 +1,10 @@
 // What of the person's browsing history the team's AI may see (search_browser_history;
 // docs/decisions/20261129-browser-history-search.md): web pages only, never the team's own addresses, account-security
-// and password pages (sites.ts hardBlock), banking, payment and crypto sites (shared/src/sensitive-sites.ts), and no part
+// and password pages (sites.ts hardBlock, accountPage), banking, payment and crypto sites (shared/src/sensitive-sites.ts), and no part
 // of an address that looks like a secret (a token, a code, a session id, a user name and password). Pure: unit-tested in
 // tests/unit/chrome-ext-history.test.ts; history.ts calls Chrome.
 import { CHROME_HISTORY_TITLE_MAX, CHROME_HISTORY_URL_MAX, type ChromeHistoryResult } from '../../shared/src/api/chrome'
-import { hardBlock, hostKey, office, sensitive } from './sites'
+import { accountPage, hardBlock, hostKey, office, sensitive } from './sites'
 
 /** the optional permissions a history search asks for, in one Chrome prompt */
 export const HISTORY_PERMISSIONS = { permissions: ['history', 'sessions'] }
@@ -46,7 +46,7 @@ export function shownUrl(raw: string, teamHosts: readonly string[]): string | nu
     return null
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
-  if (hardBlock(u, teamHosts)) return null
+  if (hardBlock(u, teamHosts) || accountPage(u)) return null
   // banking, payment and crypto; office-network addresses (a private IP, an intranet name)
   if (sensitive(hostKey(u)) || office(hostKey(u))) return null
   u.username = ''

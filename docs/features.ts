@@ -123,6 +123,7 @@ export const FEATURES: Feature[] = [
   { id: 'skills.list', name: 'Skills page: my, group and team skills', area: 'Skills', endpoints: ['listSkills', 'listSkillIssues', 'skillsOverview'], screens: ['/skills'] },
   { id: 'skills.move', name: 'Move a skill to another level', area: 'Skills', endpoints: ['skillMoveOptions', 'moveSkill'] },
   { id: 'skills.suggestions', name: 'Suggest a skill; managers approve or reject', area: 'Skills', endpoints: ['*SkillSuggestion*', 'contributeSkills'] },
+  { id: 'skills.edits-versions', name: 'Suggest an edit to a team skill; skill versions with a what-changed line and restore', area: 'Skills', endpoints: ['suggestionAsEdit', 'skillVersions', 'skillVersionDiff', 'setSkillVersionNote', 'restoreSkillVersion', 'skillEditDraft', 'saveSkillEdit', 'suggestSkillEdit'] },
   { id: 'skills.managers', name: 'Skill managers and skill change log', area: 'Skills', endpoints: ['listSkillChanges', 'listSkillManagers', 'setSkillManager'] },
   { id: 'skills.share', name: 'Bring my own skills to the team', area: 'Skills', endpoints: ['*SkillShare*', 'startSkillMerge'], screens: ['/skills/share/:id'] },
   { id: 'skills.packs', name: 'Ready-made skills catalog', area: 'Skills', endpoints: ['listSkillPacks', 'installSkillPack'] },

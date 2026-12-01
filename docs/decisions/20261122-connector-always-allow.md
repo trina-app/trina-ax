@@ -1,7 +1,7 @@
 # One card rule for every connector tool: "Always allow" holds in every chat, plain words, a plain read asks nothing
 
 - Date: 2026-11-22
-- Status: accepted (its guest limit and every "Always in this chat" are superseded by [20261123-one-always-allow.md](20261123-one-always-allow.md))
+- Status: accepted (its guest limit and every "Always in this chat" are superseded by [20261123-one-always-allow.md](20261123-one-always-allow.md); its limit that a team connection's change in a shared chat asks every time by [20261130-shared-notice-once-team-change-always.md](20261130-shared-notice-once-team-change-always.md))
 - Supersedes: the "can't tell" card of [Read-only marks in shared chats](20261118-shared-readonly-tools.md) (its
   "Always in this chat", and the card for a read-only tool whose verb is not known); in
   [Connected services in shared chats](20261118-shared-chat-connections.md) "Always in this chat" on the shared card

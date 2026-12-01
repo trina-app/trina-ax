@@ -98,6 +98,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'skills.list': { reach: 'acts', tools: ['find_skills', 'skill'] },
   'skills.move': { reach: 'acts', tools: ['move_skill'] },
   'skills.suggestions': { reach: 'explains' },
+  'skills.edits-versions': { reach: 'explains' },
   'skills.managers': { reach: 'explains' },
   'skills.share': { reach: 'explains' },
   'skills.packs': { reach: 'explains' },

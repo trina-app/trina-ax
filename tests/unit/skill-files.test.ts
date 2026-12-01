@@ -382,7 +382,9 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
     const pic = path.join(A.team, 'groups/marketing/skills/brief/logo.png')
     fs.writeFileSync(pic, PNG)
     try {
-      expect(ok(plan('alice', { action: 'move', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'users/alice/drafts' })).kind).toBe('out')
+      // moved out changes the group's skill: only who approves changes to it (docs/decisions/20261201-skill-edit-approvers.md)
+      expect(why(plan('alice', { action: 'move', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'users/alice/drafts' }))).toContain("skill managers")
+      expect(ok(plan('carol', { action: 'move', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'shared/archive' })).kind).toBe('out')
       expect(ok(plan('alice', { action: 'copy', path: 'groups/marketing/skills/brief/logo.png', to_folder: 'shared/archive' })).kind).toBe('out')
     } finally { fs.rmSync(pic) }
   })
@@ -405,10 +407,12 @@ describe('the plan and the file service (M2, M3, M4, M5, M10)', () => {
   })
 
   test('review S4: a skill\'s folder renamed in one step: a SKILL.md changed after the card leaves it where it was', async () => {
+    // carol (an admin) approves changes to the group's skill; a member who only writes the folder may not rename it
     const a: FolderActionInput = { action: 'rename', path: 'groups/marketing/skills/brief', new_name: 'brief-v2' }
-    const p = ok(plan('alice', a))
+    expect(why(plan('alice', a))).toContain('skill managers')
+    const p = ok(plan('carol', a))
     fs.appendFileSync(path.join(A.team, 'groups/marketing/skills/brief/SKILL.md'), 'more\n')
-    await expect(runFolderAction(A.ctx, 'alice', a, p, { turnId: A.turn('alice', A.chat('alice')), tool: 'skill_files' })).rejects.toThrow(/what the card showed changed/)
+    await expect(runFolderAction(A.ctx, 'carol', a, p, { turnId: A.turn('carol', A.chat('carol')), tool: 'skill_files' })).rejects.toThrow(/what the card showed changed/)
     expect(has('groups/marketing/skills/brief/SKILL.md')).toBe(true)
     expect(has('groups/marketing/skills/brief-v2')).toBe(false)
   })

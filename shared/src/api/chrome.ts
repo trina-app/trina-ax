@@ -184,6 +184,9 @@ export const ChromeServerFrame = z.discriminatedUnion('type', [
   ChromeHistorySearch,
   /** the person turned history search on or off for this profile in Settings › Browser (off: drop Chrome's permission) */
   z.object({ type: z.literal('history.access'), on: z.boolean() }),
+  /** the person's language changed while linked (their own choice, or the team default they follow): the popup and the
+   * side panel speak it from now on (QA TC-9608). An older extension ignores it. */
+  z.object({ type: z.literal('locale'), locale: Locale }),
 ])
 export type ChromeServerFrame = z.infer<typeof ChromeServerFrame>
 /** extension -> server */

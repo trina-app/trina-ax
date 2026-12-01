@@ -1,6 +1,7 @@
 // A team project's own chat room (docs/decisions/20261120-project-is-room.md D5), one way in from the project: the
-// project page's title row (a phone: a full-width row under it), its row in the Projects list (a small chat icon with a
-// dot while something is unread) and the header of the project's AI chats. The first open makes the room (POST
+// project page's title row (a phone: a full-width row under it), the "···" of its row in the Projects list (대화방 열기
+// with the room's number as the Chats list shows it; its hover action starts a new chat instead, docs/decisions/20261130-project-row-new-chat.md)
+// and the header of the project's AI chats. The first open makes the room (POST
 // /api/projects/:id/room), then /rooms/<id> opens. Only for a team project in projects/<name> that I read (not one I
 // manage without being in it, not one in the trash); a personal or older project has no room.
 import clsx from 'clsx'
@@ -36,8 +37,13 @@ export function useProjectRoom(p: RoomProject | null | undefined) {
   const room = useRooms((s) => roomOf(s.rooms, p))
   const [busy, setBusy] = useState(false)
   const on = hasProjectRoom(p)
-  const unread = room ? room.unreadCount : (p?.room?.unread ?? 0)
-  const quiet = !!room && roomCounts(room).quiet
+  // the room's number by the one rule every list reads (roomCounts, docs/decisions/20261130-qa1130-project-room-count.md):
+  // a project's room is at 멘션만 by default, so plain messages make the Chats row bold with no number and add nothing
+  // here either; reading the room puts its unreadCount (and so this) back to 0. A room not in my list yet: what the
+  // server counted for the project by the same rule.
+  const counts = room ? roomCounts(room) : null
+  const unread = counts ? counts.number : (p?.room?.unread ?? 0)
+  const quiet = !!counts?.quiet
   const open = async () => {
     if (!p || busy) return
     const known = room?.id
@@ -86,27 +92,5 @@ export function ProjectRoomButton({ project, look = 'button', className, testId 
       {!r.busy && <MessagesSquare size={14} aria-hidden />} {t('projects.room.open')}
       {pill}
     </Button>
-  )
-}
-
-/** The Projects list's row: a small chat icon at the row's end, with a dot while something is unread (a computer: on
- * hover and focus, always while unread; a phone: only while unread, the project page has the row). */
-export function ProjectRowRoom({ project, className }: { project: RoomProject; className?: string }) {
-  const t = useT()
-  const r = useProjectRoom(project)
-  if (!r.on) return null
-  const label = r.unread > 0 ? `${t('projects.room.open')}, ${t('rooms.unread', { n: r.unread })}` : t('projects.room.open')
-  return (
-    <IconButton
-      label={label}
-      tip={t('projects.room.openTip')}
-      compact
-      onClick={() => void r.open()}
-      className={clsx('relative hover:bg-surface', r.unread > 0 ? 'opacity-100' : 'max-md:hidden pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100 focus-visible:opacity-100', className)}
-      data-testid="projects-panel-room"
-    >
-      <MessagesSquare size={14} aria-hidden />
-      {r.unread > 0 && <span className={clsx('absolute top-0.5 right-0.5 size-1.5 rounded-full', r.quiet ? 'bg-faint' : 'bg-accent')} aria-hidden data-testid="projects-panel-room-dot" />}
-    </IconButton>
   )
 }

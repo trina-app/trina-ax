@@ -41,6 +41,7 @@ import { SkillIssues } from '../components/SkillIssues'
 import { SkillListNote } from '../components/SkillListNote'
 import { SkillFormDialog } from '../components/skills/SkillForm'
 import { SkillEditorsLine } from './admin/SkillManagers'
+import { FileChanges } from '../components/skills/SkillDiff'
 import { Badge, Button, EmptyState, ErrorNote, Field, Modal, Skeleton, StickyHeader, TabPanel, Tabs, inputCls, pageColumn, promptDialog, useMediaQuery } from '../components/ui'
 
 type Tab = 'skills' | 'review' | 'mine' | 'changes'
@@ -213,7 +214,7 @@ export default function Skills() {
                 )}
               </>
             )}
-            {current === 'mine' && <SuggestionList items={mine} empty={t('skills.noMineFiles')} testId="mine-list" />}
+            {current === 'mine' && <SuggestionList items={mine} empty={t('skills.noMineFiles')} testId="mine-list" onView={setOpen} />}
             {current === 'changes' && <ChangeList items={changes} />}
           </TabPanel>
         )}
@@ -262,13 +263,14 @@ function ShareReviews({ items }: { items: SkillShare[] | null }) {
 
 function StatusBadge({ s }: { s: SkillSuggestion }) {
   const t = useT()
-  return <Badge tone={s.status === 'approved' ? 'ok' : s.status === 'rejected' ? 'danger' : 'warn'}>{t(`skills.status.${s.status}`)}</Badge>
+  // an applied edit is not a registered skill
+  return <Badge tone={s.status === 'approved' ? 'ok' : s.status === 'rejected' ? 'danger' : 'warn'}>{s.edit && s.status === 'approved' ? t('skills.status.applied') : t(`skills.status.${s.status}`)}</Badge>
 }
 
 /** A skill folder's app by its own name. */
 const appName = (app: 'claude' | 'codex') => (app === 'codex' ? 'Codex' : 'Claude')
 /** The name a person reads: a skill folder's title (else its folder name as words); another suggestion's name. */
-const suggestionTitle = (s: SkillSuggestion) => (s.source.kind === 'folder' ? skillLabel({ name: s.name, title: s.folder?.title }) : s.name)
+const suggestionTitle = (s: SkillSuggestion, t: ReturnType<typeof useT>) => (s.edit ? t('skills.editOf', { name: s.edit.skill.title }) : s.source.kind === 'folder' ? skillLabel({ name: s.name, title: s.folder?.title }) : s.name)
 
 // the places in words: lib/skillPlaces.ts (the suggestion dialog says them too)
 export { skillFolderWords, skillPlaceWords }
@@ -284,7 +286,7 @@ export function byPerson(items: readonly SkillSuggestion[]): { id: string; name:
   return [...groups.values()]
 }
 
-function SuggestionList({ items, empty, onOpen, testId, grouped, focusBatch }: { items: SkillSuggestion[] | null; empty: string; onOpen?: (s: SkillSuggestion) => void; testId: string; grouped?: boolean; focusBatch?: string | null }) {
+function SuggestionList({ items, empty, onOpen, onView, testId, grouped, focusBatch }: { items: SkillSuggestion[] | null; empty: string; onOpen?: (s: SkillSuggestion) => void; onView?: (s: SkillSuggestion) => void; testId: string; grouped?: boolean; focusBatch?: string | null }) {
   const t = useT()
   const locale = useLocale()
   const words = useFolderWords()
@@ -303,9 +305,10 @@ function SuggestionList({ items, empty, onOpen, testId, grouped, focusBatch }: {
   // a person's heading only when it helps: several people, or several of one person (one row says its person itself)
   const headed = groups.length > 1 || (groups[0]?.items.length ?? 0) > 1
   const meta = (s: SkillSuggestion) => [
-    // a waiting one says where it would go ("into Team skills"); a decided one only the place: nothing is left to do
-    s.folder ? t('skills.folderMeta', { app: appName(s.folder.app), n: s.folder.files.length })
-      : s.status === 'pending' ? t('skills.into', { folder: skillPlaceWords(s, t, words.path) }) : skillPlaceWords(s, t, words.path),
+    // a waiting one says where it would go ("into Team skills"); a decided one only the place: nothing is left to do;
+    // an edit names its skill in its title already
+    ...(s.edit ? [] : [s.folder ? t('skills.folderMeta', { app: appName(s.folder.app), n: s.folder.files.length })
+      : s.status === 'pending' ? t('skills.into', { folder: skillPlaceWords(s, t, words.path) }) : skillPlaceWords(s, t, words.path)]),
     // under a person's heading: the heading names the person
     headed ? formatDateTime(s.createdAt, locale) : t('skills.by', { name: s.suggester.name, time: formatDateTime(s.createdAt, locale) }),
     ...(s.reviewer ? [t('skills.reviewedBy', { name: s.reviewer.name })] : []),
@@ -313,21 +316,21 @@ function SuggestionList({ items, empty, onOpen, testId, grouped, focusBatch }: {
   const rows = (group: SkillSuggestion[]) => (
     <ul className="divide-y divide-line" data-testid={grouped ? undefined : testId}>
       {group.map((s) => (
-        <li key={s.id} className="flex flex-wrap items-start gap-3 py-3 text-sm" data-testid="suggestion" data-status={s.status} data-kind={s.source.kind}>
+        <li key={s.id} className="flex flex-wrap items-start gap-3 py-3 text-sm" data-testid="suggestion" data-id={s.id} data-status={s.status} data-kind={s.source.kind}>
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">{suggestionTitle(s)}</span>
+              <span className="font-medium">{suggestionTitle(s, t)}</span>
               {s.folder && <span className="font-mono text-xs text-faint">/{s.name}</span>}
               {/* in the review tab ("검토 대기") a waiting row needs no badge saying so; decided ones keep theirs */}
               {!(onOpen && s.status === 'pending') && <StatusBadge s={s} />}
             </span>
-            {s.description && <span className="mt-0.5 block truncate text-xs text-muted" title={s.description}>{s.description}</span>}
+            {s.description && <span className="mt-0.5 block truncate text-xs text-muted" title={s.description}>{s.edit ? t('skills.editReason', { reason: s.description }) : s.description}</span>}
             {/* a phone shows the whole line on two rows ("… · reviewed by <name>" was cut); a computer keeps one */}
             <span className="block text-xs text-faint md:truncate" title={meta(s)} data-testid="suggestion-meta">{meta(s)}</span>
             {s.status === 'pending' && s.folder?.sameName && <span className="block text-xs text-warn" data-testid="suggestion-same-name">{t('skills.folderSameName', { title: s.folder.sameName.title })}</span>}
             {s.status === 'pending' && s.folder?.personalPath && <span className="block text-xs text-warn">{t('skills.folderPersonalPath')}</span>}
             {s.reviewNote && <span className="block text-xs text-muted" data-testid="review-note">{t('skills.reviewNote', { note: s.reviewNote })}</span>}
-            {s.resultPath && (
+            {s.resultPath && !s.edit && (
               // where it was registered: a quiet link in the line's grey (before: the accent colour, which read as an error)
               <button type="button" className="block text-left text-xs text-muted underline decoration-line-strong underline-offset-4 hover:text-ink" onClick={() => navigateTo(`/files?path=${encodeURIComponent(s.resultPath!.slice(0, s.resultPath!.lastIndexOf('/')))}&select=${encodeURIComponent(s.resultPath!)}`)} data-testid="suggestion-result">
                 {t('skills.resultAt', { path: place(s.resultPath) })}
@@ -338,6 +341,12 @@ function SuggestionList({ items, empty, onOpen, testId, grouped, focusBatch }: {
             // one per waiting row: quiet, so a list of several is not a column of primaries (the dialog has the primary)
             <Button size="sm" onClick={() => onOpen(s)} data-testid="review-open">
               {t('skills.review')}
+            </Button>
+          )}
+          {/* my own waiting edit: its changes before → after (read only) */}
+          {onView && s.status === 'pending' && s.edit && (
+            <Button size="sm" variant="ghost" onClick={() => onView(s)} data-testid="suggestion-view">
+              {t('skills.viewChanges')}
             </Button>
           )}
         </li>
@@ -369,7 +378,8 @@ function ChangeList({ items }: { items: SkillChange[] | null }) {
         <li key={c.id} className="flex flex-wrap items-center gap-2 py-2.5 text-sm" data-testid="skill-change">
           <Badge tone={c.change === 'delete' ? 'danger' : 'neutral'}>{t(`skills.change.${c.change}`)}</Badge>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs" title={c.path}>
+            {/* a phone shows the whole place on two lines (QA TC-9545: "QA-Design 폴더 › s…") */}
+            <span className="block text-xs break-words md:truncate" title={c.path}>
               {place(c.path)}
               {c.kind === 'skill' || c.kind === 'rule' ? <span className="ml-1 font-sans text-faint">({t(`skills.kind.${c.kind}`)})</span> : null}
             </span>
@@ -377,6 +387,7 @@ function ChangeList({ items }: { items: SkillChange[] | null }) {
               {c.actor?.name ?? '—'} · {formatDateTime(c.at, locale)}
               {c.from ? ` · ${t('skills.change.from', { path: place(c.from) })}` : ''}
               {c.group ? ` · ${t('skills.fromGroup', { group: c.group.name })}` : ''}
+              {c.suggestedBy ? ` · ${t('skillVersions.fromSuggestion', { name: c.suggestedBy.name })}` : ''}
             </span>
           </span>
           {c.byAi && (
@@ -398,7 +409,121 @@ function ChangeList({ items }: { items: SkillChange[] | null }) {
  * language and digits in words joined by single hyphens, at most 64. */
 export const folderNameOk = (raw: string) => isSkillName(raw.trim().normalize('NFC'))
 
-function ReviewDialog({ s, folders, onClose, onDone }: { s: SkillSuggestion; folders: string[]; onClose: () => void; onDone: () => void }) {
+function ReviewDialog(props: { s: SkillSuggestion; folders: string[]; onClose: () => void; onDone: () => void }) {
+  // a waiting new skill the reviewer turned into an edit to the skill of its name (as-edit) is reviewed as an edit
+  const [s, setS] = useState(props.s)
+  // one already approved or turned down (an Activity line opened later): what happened, nothing to press (QA TC-9543)
+  if (s.status !== 'pending') return <HandledDialog s={s} onClose={props.onClose} />
+  return s.edit ? <EditReviewDialog s={s} onClose={props.onClose} onDone={props.onDone} /> : <NewSkillReviewDialog {...props} s={s} onAsEdit={setS} />
+}
+
+/** A suggestion someone already decided: "Already handled", applied or turned down by whom, the reason; Close only. */
+function HandledDialog({ s, onClose }: { s: SkillSuggestion; onClose: () => void }) {
+  const t = useT()
+  const locale = useLocale()
+  const title = s.edit ? t('skills.editOf', { name: s.edit.skill.title }) : suggestionTitle(s, t)
+  const outcome = s.status === 'approved' ? (s.edit ? t('skills.status.applied') : t('skills.status.approved')) : t('skills.status.rejected')
+  return (
+    <Modal open onClose={onClose} width={560} title={t('skills.handledTitle')} footer={<Button variant="ghost" onClick={onClose}>{t('common.close')}</Button>}>
+      <div className="space-y-2 text-sm" data-testid="review-handled" data-status={s.status}>
+        <p className="font-medium text-ink">{title}</p>
+        <p className="text-xs text-faint">{t('skills.by', { name: s.suggester.name, time: formatDateTime(s.createdAt, locale) })}</p>
+        {s.description && <p className="text-ink">{s.edit ? t('skills.editReason', { reason: s.description }) : s.description}</p>}
+        <p role="note" className="rounded-lg bg-subtle px-3 py-2 text-xs text-muted" data-testid="review-handled-note">
+          {s.reviewer ? t('skills.handledNote', { outcome, name: s.reviewer.name }) : t('skills.handledNoteNoName', { outcome })}
+        </p>
+        {s.reviewNote && <p className="text-xs text-muted">{t('skills.reviewNote', { note: s.reviewNote })}</p>}
+      </div>
+    </Modal>
+  )
+}
+
+/** A suggested edit to a skill (docs/decisions/20261130-team-skill-edit-suggestions.md): the reason, each changed file
+ * against the skill's text now (a note when the skill changed since it was written), [Apply] (a new version, the
+ * suggester credited) or [Decline] with a reason that goes back to them. */
+function EditReviewDialog({ s: first, onClose, onDone }: { s: SkillSuggestion; onClose: () => void; onDone: () => void }) {
+  const t = useT()
+  const locale = useLocale()
+  // the lists carry the diff too; the dialog reads it once more so it is against the text now
+  const [s, setS] = useState(first)
+  useEffect(() => {
+    let live = true
+    api.call(API.getSkillSuggestion, { params: { id: first.id } }).then((x) => live && setS(x), () => {})
+    return () => { live = false }
+  }, [first.id])
+  const edit = s.edit!
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const run = async (what: 'approve' | 'reject') => {
+    let note: string | null = null
+    if (what === 'reject') {
+      note = await promptDialog({ title: t('skills.decline'), label: t('skills.rejectNote'), confirm: t('skills.decline'), allowEmpty: true, maxLength: 500, quiet: true })
+      if (note === null) return
+    }
+    setBusy(what)
+    setError(null)
+    try {
+      if (what === 'approve') {
+        // an edit is applied as the server kept it: the body's fields are a new skill's and not read for an edit
+        await api.call(API.approveSkillSuggestion, { params: { id: s.id }, body: { targetFolder: s.targetFolder, name: s.name, description: s.description, content: s.content.trim() ? s.content : '.' } })
+        toast({ level: 'success', text: t('skills.applied', { name: edit.skill.title }) })
+      } else {
+        await api.call(API.rejectSkillSuggestion, { params: { id: s.id }, body: note ? { note } : {} })
+        toast({ level: 'success', text: t('skills.rejectedToast') })
+      }
+      onDone()
+    } catch (e) {
+      setError(errorText(e, locale, t('error.network')))
+      setBusy(null)
+      // another reviewer decided it meanwhile: read it again, so the handled view shows
+      api.call(API.getSkillSuggestion, { params: { id: s.id } }).then((x) => setS(x), () => {})
+    }
+  }
+  if (s.status !== 'pending') return <HandledDialog s={s} onClose={onClose} />
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      width={720}
+      title={s.canReview ? t('skills.reviewEditTitle') : t('skills.myEditTitle')}
+      footer={
+        <>
+          {s.canReview ? (
+            <>
+              <Button variant="ghost" className="mr-auto" busy={busy === 'reject'} disabled={!!busy} onClick={() => run('reject')} data-testid="review-reject">
+                {t('skills.decline')}
+              </Button>
+              <Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
+              <Button variant="primary" busy={busy === 'approve'} disabled={!!busy || edit.gone || !edit.files.length} onClick={() => run('approve')} data-testid="review-approve">
+                {t('skills.apply')}
+              </Button>
+            </>
+          ) : (
+            <Button variant="ghost" onClick={onClose}>{t('common.close')}</Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-3" data-testid="review-edit">
+        <p className="text-sm font-medium text-ink">{t('skills.editOf', { name: edit.skill.title })}</p>
+        <p className="text-xs text-faint">{t('skills.by', { name: s.suggester.name, time: formatDateTime(s.createdAt, locale) })}</p>
+        {s.description && <p className="text-sm text-ink" data-testid="review-edit-reason">{t('skills.editReason', { reason: s.description })}</p>}
+        {edit.gone ? (
+          <p role="note" className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn" data-testid="review-edit-gone">{t('skills.editGone')}</p>
+        ) : (
+          <>
+            {edit.stale && <p role="note" className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn" data-testid="review-edit-stale">{t('skills.editStale', { base: edit.baseVersion ?? 0, now: edit.currentVersion ?? 0 })}</p>}
+            {edit.files.length ? <FileChanges files={edit.files} /> : <p className="text-sm text-muted" data-testid="review-edit-same">{t('skills.editSame')}</p>}
+            {s.canReview && <p className="text-xs text-muted">{t('skills.editApplyWarn')}</p>}
+          </>
+        )}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function NewSkillReviewDialog({ s, folders, onClose, onDone, onAsEdit }: { s: SkillSuggestion; folders: string[]; onClose: () => void; onDone: () => void; onAsEdit: (s: SkillSuggestion) => void }) {
   const t = useT()
   const locale = useLocale()
   const words = useFolderWords()
@@ -416,12 +541,31 @@ function ReviewDialog({ s, folders, onClose, onDone }: { s: SkillSuggestion; fol
   const dir = isDir ? full ?? s.folder ?? null : null
   // a skill folder goes into a folder of skills, never into another skill's folder (the server refuses that too)
   const [skillDirs, setSkillDirs] = useState<string[] | null>(null)
+  // a skill the team or a group already has under this name: the review offers it as an edit to that skill instead
+  const [taken, setTaken] = useState<{ path: string; title: string } | null>(null)
   useEffect(() => {
-    if (!isDir) return
     let live = true
-    api.call(API.listSkills).then((r) => live && setSkillDirs(r.items.filter((x) => /\/SKILL\.md$/i.test(x.path)).map((x) => x.path.slice(0, x.path.lastIndexOf('/')))), () => live && setSkillDirs([]))
+    api.call(API.listSkills).then((r) => {
+      if (!live) return
+      if (isDir) setSkillDirs(r.items.filter((x) => /\/SKILL\.md$/i.test(x.path)).map((x) => x.path.slice(0, x.path.lastIndexOf('/'))))
+      const key = (n: string) => n.normalize('NFC').trim().toLowerCase().replace(/[\s_]+/g, '-')
+      const same = r.items.find((x) => !x.personal && !x.project && key(x.name) === key(s.name))
+      setTaken(same ? { path: same.path, title: same.title?.trim() || same.name } : s.folder?.sameName ?? null)
+    }, () => live && setSkillDirs([]))
     return () => { live = false }
-  }, [isDir])
+  }, [isDir, s.name, s.folder?.sameName])
+  const [converting, setConverting] = useState(false)
+  const asEdit = async () => {
+    if (!taken) return
+    setConverting(true)
+    setError(null)
+    try {
+      onAsEdit(await api.call(API.suggestionAsEdit, { params: { id: s.id }, body: { path: taken.path } }))
+    } catch (e) {
+      setError(errorText(e, locale, t('error.network')))
+      setConverting(false)
+    }
+  }
   const places = isDir ? folders.filter((f) => !(skillDirs ?? []).some((d) => f === d || f.startsWith(d + '/'))) : folders
   const [folder, setFolder] = useState(folders.includes(s.targetFolder) ? s.targetFolder : (folders[0] ?? s.targetFolder))
   const [name, setName] = useState(s.name)
@@ -438,7 +582,7 @@ function ReviewDialog({ s, folders, onClose, onDone }: { s: SkillSuggestion; fol
   const run = async (what: 'approve' | 'reject') => {
     let note: string | null = null
     if (what === 'reject') {
-      note = await promptDialog({ title: t('skills.reject'), label: t('skills.rejectNote'), confirm: t('skills.reject') })
+      note = await promptDialog({ title: t('skills.reject'), label: t('skills.rejectNote'), confirm: t('skills.reject'), quiet: true })
       if (note === null) return
     }
     setBusy(what)
@@ -506,7 +650,12 @@ function ReviewDialog({ s, folders, onClose, onDone }: { s: SkillSuggestion; fol
             </Field>
           )}
         </div>
-        {dir?.sameName && name.trim() === s.name && <p className="text-xs text-warn" role="note">{t('skills.folderSameName', { title: dir.sameName.title })}</p>}
+        {taken && name.trim() === s.name && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warn-soft px-3 py-2" role="note" data-testid="review-same-name">
+            <p className="min-w-0 flex-1 text-xs text-warn">{t('skills.sameNameEdit', { name: taken.title })}</p>
+            <Button size="sm" busy={converting} disabled={converting} onClick={() => void asEdit()} data-testid="review-as-edit">{t('skills.asEdit')}</Button>
+          </div>
+        )}
         {dir?.personalPath && <p className="text-xs text-warn" role="note">{t('skills.folderPersonalPath')}</p>}
         {!isDir && (
           <Field label={t('suggest.name')} error={name.includes('/') ? t('suggest.nameSlash') : null}>

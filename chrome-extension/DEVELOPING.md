@@ -70,12 +70,13 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   ends early once the page has loaded and stopped changing.
 - **Sites.** The server sends with each call the sites this profile may use. A call on any other site does nothing and
   answers `site_needed`; the server asks the person in the chat and sends the call again. Hard blocks no server value
-  lifts: the team's own addresses, this computer, account-security and password pages, extension stores, non-web
+  lifts: the team's own addresses, this computer, extension stores, non-web
   pages, and office-network addresses without the office card (also a public name served from a private address).
   Rules: `src/sites.ts` (unit-tested).
 - **Guards.** Requests from a driven tab to the team's addresses fail (CDP Fetch). After the AI runs a script in a
   page, that page's requests to sites nobody allowed fail until it navigates. Password and payment-card fields are
-  refused. The extension runs a fixed list of DevTools Protocol methods (`src/cdp-methods.ts`, checked by a test):
+  typed into like any other (what the person gave; a result names the field's kind and length, never its value:
+  docs/decisions/20261130-browser-like-claude.md). The extension runs a fixed list of DevTools Protocol methods (`src/cdp-methods.ts`, checked by a test):
   never cookies or site storage.
 - **Stop.** The popup lists the tasks working now, each with Stop. Closing Chrome's "started debugging this browser"
   bar stops all of them. A stopped task's window closes (its tabs' debugger goes with it, so the bar goes once no other

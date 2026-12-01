@@ -40,6 +40,9 @@ const gate = (name: string) => new Promise<void>((ok) => gates.set(name, ok))
 const open = (name: string) => act(async () => { gates.get(name)?.(); await new Promise((r) => setTimeout(r, 20)) })
 let hold = new Set<string>()
 const asked: string[] = []
+/** POST bodies (the ask row's new chat and its first message) */
+const posted: { path: string; body: unknown }[] = []
+const NEW_CHAT = chat('새 대화')
 let roomFiles: RoomFileSearchHit[] = []
 let teamFiles: { name: string; path: string; type: 'file' }[] = []
 
@@ -55,6 +58,8 @@ beforeAll(() => {
     const url = new URL(String(input), 'http://x')
     const q = url.searchParams.get('q') ?? ''
     asked.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`)
+    if (init?.method === 'POST') posted.push({ path: url.pathname, body: typeof init.body === 'string' ? JSON.parse(init.body) : null })
+    if (init?.method === 'POST' && url.pathname === '/api/chats') return json(NEW_CHAT)
     const wait = async (name: string) => { if (hold.has(name)) await gate(name) }
     switch (url.pathname) {
       case '/api/chats':
@@ -87,6 +92,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   asked.length = 0
+  posted.length = 0
   hold = new Set()
   for (const ok of gates.values()) ok()
   gates.clear()
@@ -351,5 +357,86 @@ describe('files sent in rooms', () => {
     expect(where).toHaveLength(1)
     expect(where[0]).toMatch(new RegExp(`^${ME.name} · ${ko('search.dm')} · Ben · `))
     await v.unmount()
+  })
+})
+
+describe('Ask Trina with the typed text (docs/decisions/20261130-past-chat-search.md)', () => {
+  const ask = (v: { find(id: string): FakeElement | null }) => v.find('search-section-ask')
+  const keyWith = (input: FakeElement, k: string, mod: 'metaKey' | 'ctrlKey') => act(async () => {
+    const ev = new FakeEvent('keydown', { bubbles: true, cancelable: true, key: k }) as FakeEvent & Record<string, boolean>
+    ev[mod] = true
+    ev.metaKey = mod === 'metaKey'; ev.ctrlKey = mod === 'ctrlKey'
+    input.dispatchEvent(ev)
+  })
+  const madeChat = () => posted.some((p) => p.path === '/api/chats')
+
+  test('the last row says the text; Enter still opens the top result and makes no chat', async () => {
+    const { v, input, key } = await openPalette()
+    await v.type(input, '견적서')
+    await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+    const row = ask(v)!
+    expect(row.textContent).toContain('“견적서”')
+    const options = v.container.ownerDocument!.body.querySelectorAll('[role="option"]')
+    expect(options.at(-1)!.getAttribute('data-key')).toBe('act:ask')
+    // the old "Ask Trina" action is not there a second time
+    expect(options.filter((o) => o.getAttribute('data-key') === 'act:chat')).toHaveLength(0)
+    await v.settle(300)
+    await key('Enter')
+    expect(madeChat()).toBe(false)
+    expect(v.get('where').textContent).not.toBe('/')
+    await v.unmount()
+  })
+
+  test('⌘Enter asks from any row: a new chat of my own, the text as its first message, from search', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, '견적서')
+    await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+    await keyWith(input, 'Enter', 'metaKey')
+    await v.until(() => v.get('where').textContent === `/c/${NEW_CHAT.id}` || null, 'the new chat')
+    const made = posted.find((p) => p.path === '/api/chats')!.body as { projectId: string | null }
+    expect(made.projectId ?? null).toBeNull()
+    await v.until(() => posted.find((p) => p.path === `/api/chats/${NEW_CHAT.id}/messages`) ?? null, 'the first message')
+    expect(posted.find((p) => p.path === `/api/chats/${NEW_CHAT.id}/messages`)!.body).toMatchObject({ content: '견적서', origin: 'search' })
+    await v.unmount()
+  })
+
+  test('while the searches are still coming, Enter on the ask row asks nothing', async () => {
+    hold = new Set(['chats:없는말', 'messages:없는말', 'find:없는말', 'roomfiles:없는말'])
+    const { v, input, key } = await openPalette()
+    await v.type(input, '없는말')
+    await v.until(() => ask(v), 'the ask row')
+    await key('Enter')
+    expect(madeChat()).toBe(false)
+    for (const g of ['chats:없는말', 'messages:없는말', 'find:없는말', 'roomfiles:없는말']) await open(g)
+    await v.settle(300)
+    // answered: Enter opens the top row (the Files search here), still no chat
+    await key('Enter')
+    expect(madeChat()).toBe(false)
+    await v.unmount()
+  })
+
+  test('not with a filter: the text is a search of rooms then', async () => {
+    const { v, input } = await openPalette()
+    await v.type(input, 'from:me 견적')
+    await v.settle(300)
+    expect(ask(v)).toBeNull()
+    await v.unmount()
+  })
+
+  test('a phone: the first row, asked only by a tap; the keyboard\'s Go key asks nothing', async () => {
+    const was = globalThis.matchMedia
+    ;(globalThis as { matchMedia: unknown }).matchMedia = (q: string) => ({ matches: q.includes('max-width: 767.98px'), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+    try {
+      const { v, input, key } = await openPalette()
+      await v.type(input, '견적서')
+      await v.until(() => v.find('search-section-chats'), 'the chats of 견적서')
+      await v.settle(300)
+      expect(v.container.ownerDocument!.body.querySelector('[role="option"]')!.getAttribute('data-key')).toBe('act:ask')
+      await key('Enter')
+      expect(madeChat()).toBe(false)
+      await act(async () => { (v.container.ownerDocument!.body.querySelector('[data-key="act:ask"]') as FakeElement).dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true })) })
+      await v.until(() => v.get('where').textContent === `/c/${NEW_CHAT.id}` || null, 'the new chat')
+      await v.unmount()
+    } finally { (globalThis as { matchMedia: unknown }).matchMedia = was }
   })
 })

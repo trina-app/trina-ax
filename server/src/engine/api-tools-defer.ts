@@ -8,7 +8,7 @@
 import { firstSentence, oneLine } from '../integrations/connections/deferred'
 import type { ApiTool } from './api-tools-fit'
 
-/** sent only when loaded: decks and videos, PDF and Office editing, zip, schedules, access changes, skill files */
+/** sent only when loaded: decks and videos, PDF and Office editing, zip, schedules, access changes, skill files, past chats */
 export const API_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
   'intro_deck', 'promo_video', 'promo_video_versions', 'save_promo_video',
   'edit_pdf', 'stamp_pdf', 'merge_pdfs', 'split_pdf', 'edit_office', 'comment_docx',
@@ -16,6 +16,8 @@ export const API_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
   'schedule_create', 'schedule_list', 'schedule_delete',
   'change_folder_access', 'change_project_members', 'share_folder',
   'move_skill', 'skill_files', 'save_connector_file',
+  // the person's past chats (chat/past-chats.ts): asked for now and then, never in every answer
+  'search_chats',
 ])
 
 export const LOAD_TOOLS = 'load_tools'

@@ -13,6 +13,8 @@ import { brokerOf, startCredentialMaintenance } from './credentials/maintenance'
 import { codexCatalogFor, lockedCatalogModels } from './engine/codex'
 import { FileService } from './files/service'
 import { trackSkillChanges } from './skills/changes'
+import { trackSkillVersions } from './skills/versions'
+import { startVersionNotes } from './skills/version-note'
 import { membersOnlyOnce } from './chat/members-only-once'
 import { markTeamShares } from './chat/team-shares'
 import type { Logger } from './log'
@@ -204,6 +206,9 @@ export function createContext(o: ContextOptions): AppContext {
   }
   // every change under skills/ is audited and announced to the owner and admins (skills/changes.ts)
   trackSkillChanges(ctx)
+  // and every saved change to a skill is its next version (v1, v2, …) with a "what changed" line (skills/versions.ts)
+  trackSkillVersions(ctx)
+  startVersionNotes()
   // team projects are members only: once, what the owner and admins kept from reading every project by role goes
   // (chat/members-only-once.ts)
   void membersOnlyOnce(ctx)

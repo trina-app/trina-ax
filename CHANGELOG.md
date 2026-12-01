@@ -5,6 +5,49 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.31.0 — 2026-12-01
+
+- Admin notes: 0.31.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.30.0 needs no backup.
+- Settings › Browser no longer says sign-in and password pages are blocked: only your team's own pages and this computer are off limits in your Chrome, and banking and payment sites still ask.
+- A banking, payment or crypto address you type in a chat now shows the site card in your Chrome before the AI opens it, as a link to it does. Other addresses you type open without asking, as before.
+- After you disconnect a browser profile, the AI tells you to connect it again from the Trina AX icon in that profile or in Settings › Browser, instead of saying it reconnects by itself. It no longer guesses about accounts or plans it has not looked at.
+- The side panel and the extension's popup now follow your account language, also when you change it while connected. The panel never attaches your team's own page to a message.
+- A step the AI tried again no longer shows "Didn't work" when the next try worked. A browser step whose Chrome does not respond says "waking up Chrome…" after 10 seconds and stops after a minute with a clear message, instead of spinning for minutes.
+- **Trina AX is in the Mac's share menu.** In Finder, Photos, Safari or any app with **Share**, pick **Trina AX**: the app opens with the same sheet as on the phone. **Ask Trina** puts the files and the text in a new chat's box, or pick one of your conversations and **Send**. Signed out, the share waits until you sign in (up to 30 minutes); **Switch team** sends it to another team. Up to 20 files, 50 MB each and 200 MB together; what does not fit is named. Turn it on once in **System Settings › General › Login Items & Extensions › Sharing** if it does not show. The Mac download (dmg) only.
+- In shared chats and projects, the notice "Other people in this chat can also see what the AI gets from <service>" now comes once per connection. After you press Continue it does not come again in any shared chat or project. Settings › Allowed for Trina lists it once per connection, and removing it brings the notice back.
+- In a shared chat, a change at a team connection now offers "Always allow" and "Always allow all of <connector>" when it reaches nobody else, the service marks it as harmless (it removes nothing), and it does not open the account to others or send data out. Sends to other people, calls with team files, changes that may remove something, and webhooks, keys, users, roles, sharing or delivery addresses still ask every time.
+- When a card waits for you after the AI's answer, the AI's one line about it is now in the language you write in. It could come in English in a Korean chat ("I still need your OK on the card…").
+- Changing the key inside a connection's address (for example `?token=…`) now saves the new key. Before, the address looked unchanged and the old key was kept.
+- A connection address with several keys keeps every key when you change only one of them (the others stay as ••••). An address with a •••• that has no saved key behind it is refused with a note to paste the whole address.
+- Team skills: a team skill manager now sees **Edit** (not only **Suggest edit**) on a group's skill they can change, the same as the editor and the review queue already allowed.
+- Team skills: only the owner, admins and the team's skill managers move or rename a team or group skill (from the Skills page or by asking Trina); others are told to send a suggested edit instead, and no longer see Move on such a skill.
+
+## 0.30.0 — 2026-12-01
+
+- Admin notes: 0.30.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.29.0 needs no backup.
+- The AI now signs in for you like Claude does: in your Chrome, the desktop app's browser and through Claude Code or Codex, it types the password, 2FA code or API key you give it in the chat, presses Enter, and opens sign-in, account and settings pages like any other site (the first visit still asks). It stops to ask only before buying, paying, deleting for good or sending a message as you.
+- What you gave stays out of the answer, the steps and the logs: it shows as `[hidden key]`, and a password field's value is never read back.
+- When you name a browser or profile (or the task already uses one), the AI keeps to it and says so if it is not open, instead of quietly using another one.
+- Every change to a person's language now shows in the admin audit log: who changed it, for whom, from what to what, and whether it was the person, an admin or the team default moving it.
+- The "can't reach the team" page in the desktop app no longer changes the app's language. A Korean app on an English Mac stayed Korean only until a team was asleep; the page now shows the app's own language and leaves it as it is.
+- Korean: in a project's participant picker, a person you just ticked is tagged "추가" instead of "새로", which read like "new hire".
+- A project's chat room now shows the same number everywhere. The project row's **⋯ › Open chat room** and the project page's **Chat room** button follow the Chats list: at the room's default (mentions only) plain messages make the room bold with no number, and reading it clears every place at once.
+- The share sheet (sharing into the phone app from another app) shows the message box and **Send** only after you pick a conversation; until then the shared text shows with what came. On a phone the search no longer opens the keyboard over the list.
+- On a phone, an old link to **Settings › Browser** opens **Allowed for Trina** at that part instead of the Me list. Its first list is headed **What you always allow**, and the sites part speaks plainly: **Sites for AI tasks** and **Allow every site**, without "commands", "Full internet" or "IP addresses".
+- Only the owner, admins and the team's skill managers change team and group skills directly. A group member who can edit the group's folder now sends **Suggest edit** as a proposal too, and asking Trina to change such a skill sends it as their suggestion instead of saving it. In a skill's changes, the + and − now sit in their own column.
+- Team skills: a handled skill proposal no longer waits unread in Activity, its line names who proposed it, and opening it later shows that it was already applied or declined (and by whom) instead of a review. Restoring an old version says which version came back and the new version's number. Recent changes credits the proposer of an applied edit. Members no longer see Move on a team skill they cannot move, and the decline button is no longer styled as the main action.
+
+## 0.29.0 — 2026-11-30
+
+- Admin notes: 0.29.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). Migration 472_b only adds tables (reader level 1); the reader level stays 9, so going back to 0.28.0 needs no backup.
+- An app that posts to a conversation's Webhook URL can now send `priority` (`high`, `medium` or `low`) and up to three `labels`. The card shows a priority badge and the labels as tags, so the most important card stands out.
+- An app's message in a conversation now says **Show more** when it holds more than its card shows (a 4th line, a long line, every item of a big order, all of a form's answers) and opens to the whole text in place. Before, only the title and the first three lines were visible, and the rest was found only by search.
+- In **Projects**, the pencil that shows when you point at a project now starts a **New chat** in that project, as in ChatGPT and Claude projects. The project's chat room moved to **Open chat room** in the row's **⋯** menu, with how many messages are unread. On a phone, **New chat** is in the row's **⋯** menu.
+- **Share to Trina AX from your phone.** Trina AX now shows up when you share a photo, a file, a link or a text from another app. Ask Trina about it in a new chat only you see, or send it to a conversation with a message. Needs the phone app 1.0.15.
+- In a shared chat, when someone else writes while a teammate's request waits on a "open this web page?" card, the card now closes ("답하지 않고 넘어가서 하지 않았어요") and Trina says whose request stopped there, instead of leaving a card that would restart the old work later. Cards that send or change something still wait for their own person, and Trina now says that only that person can answer them.
+- **Suggest an edit to a team skill.** On Team skills, a skill's "…" menu has **Suggest edit**: change its text, say why in one line, and the people who manage that skill apply or decline it from **To review**, seeing exactly what changes. You see your waiting edit in **My suggestions** and hear the result, with the reason when it is declined. The owner and admins **Edit** directly. Suggesting a new skill whose name is taken now offers to send it as an edit instead.
+- **Skill versions.** Every saved change to a team skill is v1, v2, … with who changed it and a one-line "what changed" that Trina writes from the changes (editable). **Versions** in the "…" menu shows each version's changes, and **Restore** brings an earlier one back as a new version.
+
 ## 0.28.0 — 2026-11-30
 
 - Admin notes: 0.28.0 is an app update (no root change since 0.26.0; the root part stays at 0.26.0). No migration; the reader level stays 9, so going back to 0.27.0 needs no backup.

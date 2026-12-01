@@ -436,7 +436,7 @@ export async function chatWidening(ctx: AppContext, viewer: Principal, chat: Cha
   const wanted = add.map((x) => ({ type: x.subjectType, id: x.subjectId }))
   const { f } = await findingsFor(ctx, viewer, chat, ids, { cache: checkCacheKey(ctx, viewer.id, chat.id, stateOf(ctx, chat), wanted, ids) })
   const rules = ctx.files.rules()
-  const words = { root: tr('scopeRoot', locale), mine: tr('sharedScopeMine', locale), room: tr('scopeRoom', locale), chat: tr('scopeChatFiles', locale) }
+  const words = { root: tr('scopeRoot', locale), mine: tr('sharedScopeMine', locale), room: tr('scopeRoom', locale), chat: tr('scopeChatFiles', locale), chatText: tr('scopeChatText', locale) }
   // places in the Files screen's words, as the read card says them
   const place = (path: string) => placeWords(db, path, locale, viewer.id)
   return wideningAnswers(db, { now: rules, after: rules }, { kind: 'chat', chatId: chat.id }, gained, viewer, page, { subjects, words, place, extra: f.perAnswer })

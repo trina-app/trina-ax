@@ -5,6 +5,7 @@
 // the composer with "this page" and a screenshot, the AI's cards (a question, a site), Stop, and "Open in <app>" for
 // everything else. All words from messages.ts (i18n.ts). Never innerHTML.
 import type { PanelStatus, PageContext } from './panel-worker'
+import { pageToAttach } from './panel-page'
 import type { PanelCard, PanelCardAnswer, PanelChat, PanelEngine, PanelEvent, PanelMessage } from './panel-engine'
 import { TrinaEngine } from './panel-trina'
 import { LocalEngine } from './panel-local'
@@ -158,7 +159,10 @@ async function send() {
   note = ''
   render()
   try {
-    const p = aboutPage && chromeWindow !== null ? await ask<PageContext | null>({ type: 'panel.page', windowId: chromeWindow, selection: true }).catch(() => null) : null
+    const got = aboutPage && chromeWindow !== null ? await ask<PageContext | null>({ type: 'panel.page', windowId: chromeWindow, selection: true }).catch(() => null) : null
+    // a page the AI never uses (the team's own, a browser page) is never attached (QA TC-9608: the team's page went with
+    // the first message unasked)
+    const p = pageToAttach(got)
     const win = chromeWindow
     const r = await engine.send(chat?.id ?? null, {
       text, page: p, screenshot: shot?.blob ?? null,
@@ -335,10 +339,12 @@ function composer(): HTMLElement {
   box.onkeydown = (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() } }
   const sendBtn = actButton()
   const chips = el('div', { cls: 'chips' })
-  if (page) {
-    const label = aboutPage ? t('panelThisPage', [page.title || page.url]) : t('panelAskAboutPage')
-    chips.append(el('button', { cls: `chip${aboutPage ? ' on' : ''}`, title: page.url, ariaPressed: String(aboutPage), textContent: label, onclick: () => { aboutPage = !aboutPage; render() } }))
-    if (!page.blocked) chips.append(el('button', { cls: 'chip', textContent: t('panelScreenshot'), onclick: () => void takeShot() }))
+  // no "this page" chip on a page the AI never uses (the team's own, a browser page): nothing of it goes with a message
+  const shown = pageToAttach(page)
+  if (shown) {
+    const label = aboutPage ? t('panelThisPage', [shown.title || shown.url]) : t('panelAskAboutPage')
+    chips.append(el('button', { cls: `chip${aboutPage ? ' on' : ''}`, title: shown.url, ariaPressed: String(aboutPage), textContent: label, onclick: () => { aboutPage = !aboutPage; render() } }))
+    chips.append(el('button', { cls: 'chip', textContent: t('panelScreenshot'), onclick: () => void takeShot() }))
   }
   if (shot) chips.append(el('span', { cls: 'chip on' }, shot.name, el('button', { cls: 'x', ariaLabel: t('panelRemove'), textContent: '×', onclick: () => { shot = null; render() } })))
   const out = el('footer', {}, chips)

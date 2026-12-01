@@ -9,6 +9,7 @@
 // connection card's Always (no tool, SHARED_TOOL: what the connection returns may show to the people in a shared chat),
 // and "<connector> 전체 항상 허용" (ALL_TOOLS, docs/decisions/20261123-one-always-allow.md): every tool of that connection
 // for this person, in every chat and their scheduled runs (each of the above at once), bound and ended the same way.
+import crypto from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import type { ConnectorSendAllowance, ConnectorToolAllowance } from '@mycel/shared/api'
 import { audit } from '../../admin/audit'
@@ -31,6 +32,9 @@ function boundRow(db: Database, integrationId: string, userId: string, tools: re
   let ok = false
   for (const r of rows) {
     if (r.url === bind) ok = true
+    // a row kept before the binding held the sealed key's hash: it is for the key the connection has now (a key swap
+    // was never saved before), so it takes the new binding and counts (review of #855: no wipe on upgrade)
+    else if (r.url === legacyBind(bind)) { upgradeBind(db, integrationId, userId, r.tool, bind); ok = true }
     else db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, integrationId, r.tool)
   }
   return ok
@@ -70,10 +74,23 @@ export function rebindAccount(db: Database, integrationId: string, from: string,
 /** The tool name a row has for the shared connection card's Always (no tool: the whole connection's answers) */
 export const SHARED_TOOL = ''
 
-/** What the shared connection card's Always is bound to: the connection's address and the account it is signed in to
- * (a reconnect to another account asks again), never its version (a changed setting does not end a person's choice) */
-export const sharedBind = (row: Pick<Row, 'url' | 'account'>) => `${row.url}#${accountKey(row.account)}`
-const unknownBind = (bind: string) => bind.endsWith(`#${UNKNOWN_ACCOUNT}`)
+/** What the shared connection card's Always (and the shared notice) is bound to: the connection's address, the account
+ * it is signed in to (a reconnect to another account asks again) and, for an address whose key is sealed apart from it
+ * (#809: the stored address keeps only a mark), a short hash of the sealed key (never the key), so a key swapped for
+ * another account's asks again too; never its version (a changed setting does not end a person's choice) */
+export const sharedBind = (row: Pick<Row, 'url' | 'account'> & { url_secret_enc?: string | null }) =>
+  `${row.url}#${accountKey(row.account)}${row.url_secret_enc ? `#k${crypto.createHash('sha256').update(row.url_secret_enc).digest('hex').slice(0, 16)}` : ''}`
+/** The binding a row of this connection had before the sealed key's hash was in it (`<address>#<account>`), or null
+ * when this binding holds none */
+export function legacyBind(bind: string): string | null {
+  const m = /#k[0-9a-f]{16}$/.exec(bind)
+  return m ? bind.slice(0, m.index) : null
+}
+/** A row kept under the old binding takes the new one */
+function upgradeBind(db: Database, integrationId: string, userId: string, tool: string, bind: string) {
+  db.query('UPDATE connector_tool_allow SET url = ? WHERE user_id = ? AND integration_id = ? AND tool = ?').run(bind, userId, integrationId, tool)
+}
+const unknownBind = (bind: string) => bind.endsWith(`#${UNKNOWN_ACCOUNT}`) || bind.includes(`#${UNKNOWN_ACCOUNT}#k`)
 
 /** The shared connection card's Always (chat/turn.ts confirmSharedConnection), or the whole connection's: this person
  * lets what this connection returns show to the people in any shared chat they ask in, without the card, as things are
@@ -89,28 +106,46 @@ export function keepSharedAllow(db: Database, integrationId: string, userId: str
   audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: 'connector_shared', integration: integrationId, on: true, via: 'card', turnId } })
 }
 
-/** The one notice before the person's first use of a connection in a shared project or shared chat
- * (docs/decisions/20261123-shared-connector-warning-once.md; the owner: "공유 프로젝트에서 처음 쓰기전에 노출될 수 있습니다.
- * 경고 한번만 주고 시작하면 되지 않을까?"): a row per person, connection and place, whose tool is this prefix and the place
- * (`p:<project id>` or `c:<chat id>`). Kept in the same table so Settings › Allowed for Trina lists it and the person can
- * reset it (the notice then shows again). Bound like the Always rows (address and account): a reconnect to another account
- * shows it again. Not an Always: the team's "Always allow" switch does not end it (it lets nothing more through than the
- * notice said). */
+/** The one notice before the person's first use of a connection in a shared chat or project
+ * (docs/decisions/20261123-shared-connector-warning-once.md; once per person and connection since
+ * docs/decisions/20261130-shared-notice-once-team-change-always.md, the owner 2026-11-30: "이거 진짜 매번 뜨네?"): a row per
+ * person and connection whose tool is this prefix and `*` (WARNED_ALL). Rows kept per place before (`p:<project id>`,
+ * `c:<chat id>`) count the same: any of them for the person and connection means seen. Kept in the same table so
+ * Settings › Allowed for Trina lists it (once per connection) and the person can reset it (the notice then shows again,
+ * in the next shared chat they use it in). Bound like the Always rows (address and account): a reconnect to another
+ * account or a moved address shows it again. Not an Always: the team's "Always allow" switch does not end it (it lets
+ * nothing more through than the notice said). */
 export const WARNED_PREFIX = '\u0000seen:'
+/** the tool of the one row kept since 2026-11-30: every shared chat and project */
+export const WARNED_ALL = WARNED_PREFIX + '*'
 export const warnPlace = (shared: { kind: 'project'; projectId: string } | { kind: 'people'; chatId: string }) => shared.kind === 'project' ? `p:${shared.projectId}` : `c:${shared.chatId}`
 
-/** The person saw (and went on from) the notice for this connection in this place, as the connection is now */
-export function warnSeen(db: Database, integrationId: string, userId: string, place: string, bind: string): boolean {
-  const r = db.query("SELECT a.url FROM connector_tool_allow a JOIN users u ON u.id = a.user_id WHERE a.user_id = ? AND a.integration_id = ? AND a.tool = ? AND u.status = 'active' AND u.deleted_at IS NULL")
-    .get(userId, integrationId, WARNED_PREFIX + place) as { url: string } | null
-  return !!r && r.url === bind && !unknownBind(bind)
+/** The person saw (and went on from) the notice for this connection, in any shared chat or project, as the connection
+ * is now (a row bound to another address or account does not count) */
+export function warnSeen(db: Database, integrationId: string, userId: string, bind: string): boolean {
+  if (unknownBind(bind)) return false
+  // (the prefix holds a NUL, which SQLite's text functions do not read past: the rows are matched here)
+  const old = legacyBind(bind)
+  const rows = db.query("SELECT a.tool, a.url FROM connector_tool_allow a JOIN users u ON u.id = a.user_id WHERE a.user_id = ? AND a.integration_id = ? AND a.url IN (?, ?) AND u.status = 'active' AND u.deleted_at IS NULL")
+    .all(userId, integrationId, bind, old ?? bind) as { tool: string; url: string }[]
+  const seen = rows.filter((r) => r.tool.startsWith(WARNED_PREFIX))
+  // (kept before the key's hash was in the binding: the same key, so it takes the new binding)
+  for (const r of seen) if (r.url !== bind) upgradeBind(db, integrationId, userId, r.tool, bind)
+  return seen.length > 0
 }
 
-/** Keep that the person went on from the notice (their own press). Audited. */
+/** Keep that the person went on from the notice (their own press), for every shared chat and project; `place`: where
+ * it was pressed (the audit row). Audited. */
 export function keepWarnSeen(db: Database, integrationId: string, userId: string, place: string, bind: string, turnId: string | null): void {
   db.query('INSERT INTO connector_tool_allow (user_id, integration_id, tool, url, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, integration_id, tool) DO UPDATE SET url = excluded.url, created_at = excluded.created_at')
-    .run(userId, integrationId, WARNED_PREFIX + place, bind, new Date().toISOString())
+    .run(userId, integrationId, WARNED_ALL, bind, new Date().toISOString())
   audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: 'connector_warned', integration: integrationId, place, on: true, via: 'card', turnId } })
+}
+
+/** The person's kept notice rows for a connection (their tools), whatever their binding */
+function warnedTools(db: Database, userId: string, integrationId: string): string[] {
+  return (db.query('SELECT tool FROM connector_tool_allow WHERE user_id = ? AND integration_id = ?').all(userId, integrationId) as { tool: string }[])
+    .map((r) => r.tool).filter((t) => t.startsWith(WARNED_PREFIX))
 }
 
 /** The place's name for Settings: the project's name, or the chat's title */
@@ -133,16 +168,23 @@ function parseId(id: string): [string, string] | null {
 
 /** The person's own tool allowances that still count (the same address), newest first, named as the card named them. */
 export function listToolAllows(db: Database, userId: string): ConnectorToolAllowance[] {
-  const rows = db.query(`SELECT a.integration_id, a.tool, a.url AS bound, a.created_at, i.name, i.tools_rev, i.url, i.account FROM connector_tool_allow a JOIN integrations i ON i.id = a.integration_id
-    WHERE a.user_id = ? ORDER BY a.created_at DESC`).all(userId) as { integration_id: string; tool: string; bound: string; created_at: string; name: string; tools_rev: number; url: string; account: string | null }[]
+  const rows = db.query(`SELECT a.integration_id, a.tool, a.url AS bound, a.created_at, i.name, i.tools_rev, i.url, i.account, i.url_secret_enc FROM connector_tool_allow a JOIN integrations i ON i.id = a.integration_id
+    WHERE a.user_id = ? ORDER BY a.created_at DESC`).all(userId) as { integration_id: string; tool: string; bound: string; created_at: string; name: string; tools_rev: number; url: string; account: string | null; url_secret_enc: string | null }[]
   // a row whose connection moved or signed in to another account no longer counts: removed here, so it never comes back
   // on its own if the address returns (code review)
   // (a connection whose account is not known yet keeps them, unlisted until it is: store.ts UNKNOWN_ACCOUNT)
+  // (a row kept before the sealed key's hash was in the binding takes the new one: legacyBind)
+  for (const r of rows) {
+    const now = sharedBind(r)
+    if (r.bound !== now && r.bound === legacyBind(now)) { upgradeBind(db, r.integration_id, userId, r.tool, now); r.bound = now }
+  }
   const stale = rows.filter((r) => r.bound !== sharedBind(r) && !unknownBind(sharedBind(r)))
   for (const r of stale) db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, r.integration_id, r.tool)
-  return rows.filter((r) => r.bound === sharedBind(r)).map((r) => {
+  const warnedOnce = new Set<string>()
+  return rows.filter((r) => r.bound === sharedBind(r) && (!r.tool.startsWith(WARNED_PREFIX) || (!warnedOnce.has(r.integration_id) && !!warnedOnce.add(r.integration_id)))).map((r) => {
     if (r.tool === ALL_TOOLS) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: 'All tools', all: true, createdAt: r.created_at }
-    if (r.tool.startsWith(WARNED_PREFIX)) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: '', shared: true, warned: placeName(db, r.tool.slice(WARNED_PREFIX.length)), createdAt: r.created_at }
+    // once per connection (any place it was kept in): removing it removes them all (dropToolAllow)
+    if (r.tool.startsWith(WARNED_PREFIX)) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, WARNED_ALL), connection: r.name, tool: '', shared: true, warned: '', createdAt: r.created_at }
     if (r.tool === SHARED_TOOL) return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: '', shared: true, createdAt: r.created_at }
     const saved = savedTools(db, { id: r.integration_id, tools_rev: r.tools_rev }).find((t) => t.name === r.tool)
     return { kind: 'connector_tool' as const, id: idOf(r.integration_id, r.tool), connection: r.name, tool: toolTitle(saved ?? { name: r.tool }), createdAt: r.created_at }
@@ -153,7 +195,10 @@ export function listToolAllows(db: Database, userId: string): ConnectorToolAllow
 export function dropToolAllow(db: Database, userId: string, id: string): boolean {
   const p = parseId(id)
   if (!p) return false
-  const n = db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, p[0], p[1]).changes
+  // the notice: every row of it for this connection (the one row, and rows kept per place before 2026-11-30)
+  const n = p[1] === WARNED_ALL
+    ? warnedTools(db, userId, p[0]).reduce((n, tool) => n + db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, p[0], tool).changes, 0)
+    : db.query('DELETE FROM connector_tool_allow WHERE user_id = ? AND integration_id = ? AND tool = ?').run(userId, p[0], p[1]).changes
   if (n) audit(db, { actor: userId, action: 'ai.always_allow', target: userId, detail: { kind: p[1] === ALL_TOOLS ? 'connector_all' : p[1].startsWith(WARNED_PREFIX) ? 'connector_warned' : 'connector_tool', integration: p[0], tool: p[1], on: false, via: 'settings' } })
   return n > 0
 }
