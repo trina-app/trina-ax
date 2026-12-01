@@ -8,6 +8,7 @@ import type { UiKey, UiLocale } from '../common/i18n'
 import type { PaneActivity } from '../common/pane-activity'
 import type { FindResult } from '../common/find-bar'
 import type { CreateOffer, CreateView } from '../common/create-team'
+import type { TermState } from '../common/terminal'
 
 export interface WelcomeState {
   mode: 'welcome' | 'team' | 'offline'
@@ -143,6 +144,30 @@ export interface MycelUi {
     removeSite(host: string): void
     clearSites(): void
     setSiteAccess(v: 'ask' | 'all'): void
+  }
+  term: {
+    state(): Promise<TermState | null>
+    onState(cb: (s: TermState) => void): () => void
+    onData(cb: (p: { id: string; data: string }) => void): () => void
+    /** what the tab printed so far (kept by the main process) */
+    replay(id: string): Promise<string>
+    newTab(): void
+    select(id: string): void
+    close(id: string): void
+    input(id: string, data: string): void
+    resize(id: string, cols: number, rows: number): void
+    /** Ctrl+` and ✕: open or close the dock */
+    toggle(): void
+    /** the app's folder dialog: the folder linked to this chat's project on this computer */
+    chooseFolder(): void
+    copy(text: string): void
+    clipboard(): Promise<string>
+    /** the drag edge: start / move (the pointer on the screen) / end / reset (default size) / key (x: pixels larger) */
+    drag(phase: 'start' | 'move' | 'end' | 'reset' | 'key', x?: number, y?: number): void
+    /** the place menu: under the page, on the right, in its own window */
+    placeMenu(): void
+    /** the person's answer to the AI's command line (Run / Don't run) */
+    answer(id: string, yes: boolean): void
   }
 }
 

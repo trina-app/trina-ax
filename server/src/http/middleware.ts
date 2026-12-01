@@ -314,6 +314,9 @@ const PANEL_ORIGINS = new Set(chromeExtensionIds(true).map((id) => `chrome-exten
  * with cookies. The bearer token is the boundary (the dev id's key is public); this only lets the page read the answer.
  */
 const PANEL_SESSION_PATH = API.chromePanelSession.path
+/** And the popup's check that the page in front is a team before it offers it (chrome-extension/src/pairing.ts
+ * probeTeam): GET /api/health from the extension's own ids, read without cookies. It answers anyone with curl anyway. */
+const HEALTH_PATH = API.health.path
 export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const origin = c.req.header('origin') ?? ''
@@ -323,7 +326,8 @@ export function chromeExtensionCors(): MiddlewareHandler<AppEnv> {
     const panel = !redeem && PANEL_ORIGINS.has(origin) && (c.req.path === PANEL_SESSION_PATH
       || panelMayRequest(preflight ? (c.req.header('access-control-request-method') ?? '') : c.req.method, c.req.path))
       && (preflight ? /\bauthorization\b/i.test(c.req.header('access-control-request-headers') ?? '') : /^Bearer\s/i.test(c.req.header('authorization') ?? ''))
-    if (!redeem && !panel) return next()
+    const health = !redeem && !panel && PANEL_ORIGINS.has(origin) && c.req.method === 'GET' && c.req.path === HEALTH_PATH
+    if (!redeem && !panel && !health) return next()
     if (preflight) {
       return new Response(null, { status: 204, headers: redeem
         ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '600', Vary: 'Origin' }

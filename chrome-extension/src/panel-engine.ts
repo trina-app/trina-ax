@@ -61,6 +61,8 @@ export interface PanelSend {
   page?: PageContext | null
   /** a screenshot of the tab (PNG) */
   screenshot?: Blob | null
+  /** files the person attached from their computer (only to an engine with `takesFiles`) */
+  files?: File[]
   /** call once the chat's id is known, before the message goes: the browser work of this answer then happens on the tab
    * the person is on (panel-targets.ts) */
   beforeSend?: (chatId: string) => Promise<void>
@@ -71,6 +73,13 @@ export interface PanelEngine {
   readonly id: string
   /** the picker's name for it */
   label(): string
+  /** the picker's one line under the name (what answers, with what) */
+  describe(): string
+  /** can it be picked here: `disabled` says why not (it cannot run in this browser at all); `hint` says what it needs
+   * first (it can be picked, its screen then shows the steps) */
+  availability(): { disabled?: string; hint?: string }
+  /** the composer's attach: a screenshot of the tab and files from the computer (false: words and "this page" only) */
+  readonly takesFiles: boolean
   /** sign in or connect (no prompt the person did not ask for); called again by retry */
   start(): Promise<void>
   state(): PanelEngineState

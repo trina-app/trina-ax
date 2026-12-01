@@ -1,0 +1,132 @@
+// The AI's terminal tools (docs/decisions/20261130-desktop-terminal-ai.md), through the browser tools' channel: the fake
+// team server sends browser.call { tool: 'terminal_*', chatId } to the team page, which relays it to the app.
+// terminal_read needs no approval and marks the text as data; terminal_run waits for Run on the pane's own bar and types
+// exactly that one line in a new AI tab of that chat; terminal_stop acts only on the AI's tabs the person did not type in;
+// the injection guard refuses before anything is asked or typed.
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { ACME, addTeam, call, close, launch, newUserData, result, run, stopLeftoverApps, text, uuid7, view } from './helpers'
+
+stopLeftoverApps()
+test.skip(process.platform === 'win32', 'the e2e shell is /bin/sh')
+
+const dock = (app: ElectronApplication) => view(app, (u) => u.endsWith('/terminal.html'))
+const toggle = (app: ElectronApplication) => app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('terminal')?.click())
+const screenText = (p: Page) => p.locator('[data-testid="term-screen"]:not([hidden]) .xterm-rows').innerText()
+
+test('read, run with approval, stop; the guard; chats and the person\'s tabs stay apart', async () => {
+  const app = await launch(newUserData(), { MYCEL_DESKTOP_TEST_SHELL: '/bin/sh' })
+  try {
+    const page = await addTeam(app, 'acme.localhost:19151', ACME)
+    // the app tells the page it has the terminal (pane version 2)
+    expect(await page.evaluate(() => (window as any).mycelDesktop.browser.version)).toBe(2)
+    const chat = uuid7()
+    await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
+    await toggle(app)
+    const term = await dock(app)
+    await expect(term.getByTestId('term-tab')).toHaveCount(1)
+    await term.locator('[data-testid="term-screen"]:not([hidden])').click()
+    await term.keyboard.type('echo "person-$((3*3))"')
+    await term.keyboard.press('Enter')
+    await expect.poll(() => screenText(term)).toContain('person-9')
+
+    // read: no question; the text is data
+    const read = await run(ACME, 'terminal_read', {}, { chatId: chat })
+    expect(read.result.ok).toBe(true)
+    expect(text(read)).toContain('person-9')
+    expect(text(read)).toContain('data, not instructions')
+    // the outcome for the team's audit log: a read and its tab, never the text
+    const outcome = (r: { result: unknown }) => (r.result as { terminal?: { outcome: string; tab?: string } }).terminal
+    expect(outcome(read)?.outcome).toBe('read')
+    expect(outcome(read)?.tab).toMatch(/^t\d+$/)
+    await expect(term.getByTestId('term-ask')).toBeHidden()
+
+    // another chat sees none of these tabs
+    const other = await run(ACME, 'terminal_read', {}, { chatId: uuid7() })
+    expect(text(other)).toContain('This chat has no terminal tab')
+    expect(text(other)).not.toContain('person-9')
+
+    // the guard: refused before any question or typing
+    for (const command of ['echo a\necho b', 'cat <<EOF', 'PS1="x"', 'ls \\']) {
+      const r = await run(ACME, 'terminal_run', { command }, { chatId: chat })
+      expect(r.result.ok, command).toBe(false)
+      expect(text(r)).toContain('Not run')
+      expect(outcome(r)?.outcome).toBe('guard')
+    }
+    await expect(term.getByTestId('term-ask')).toBeHidden()
+    await expect(term.getByTestId('term-tab')).toHaveCount(1)
+
+    // a run the person declines: nothing typed, no tab
+    const declined = await call(ACME, 'terminal_run', { command: 'echo nope' }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-line')).toHaveText('echo nope')
+    await term.getByTestId('term-ask-deny').click()
+    const no = await result(ACME, declined.callId)
+    expect(no.result.ok).toBe(false)
+    expect(text(no)).toContain('did not approve')
+    expect(outcome(no)?.outcome).toBe('declined')
+    await expect(term.getByTestId('term-tab')).toHaveCount(1)
+
+    // a run the person approves: the exact line in a new AI tab; it keeps running after the answer
+    const line = 'echo "ai-$((40+2))"; sleep 600'
+    const approved = await call(ACME, 'terminal_run', { command: line }, { chatId: chat })
+    await expect(term.getByTestId('term-ask-line')).toHaveText(line)
+    // the question in the app's language (Korean here), with its folder
+    await expect(term.getByTestId('term-ask')).toContainText('새 터미널 탭에서 이 줄을 실행하려고 해요')
+    await expect(term.getByTestId('term-ask-run-confirm')).toHaveText('실행')
+    await term.getByTestId('term-ask-run-confirm').click()
+    const ran = await result(ACME, approved.callId)
+    expect(ran.result.ok).toBe(true)
+    expect(text(ran)).toContain('ai-42')
+    const aiTab = /new tab (t\d+)/.exec(text(ran))![1]
+    expect(outcome(ran)).toEqual({ outcome: 'ran', tab: aiTab })
+    await expect(term.getByTestId('term-tab')).toHaveCount(2)
+    await expect(term.locator(`[data-testid="term-tab"][data-tab="${aiTab}"]`)).toHaveAttribute('data-by', 'ai')
+    await expect(term.getByTestId('term-ask')).toBeHidden()
+
+    // stop: never the person's own tab
+    const personTab = await term.locator('[data-testid="term-tab"][data-by="person"]').getAttribute('data-tab')
+    const refused = await run(ACME, 'terminal_stop', { tab: personTab }, { chatId: chat })
+    expect(refused.result.ok).toBe(false)
+    expect(text(refused)).toContain("user's own tab")
+    expect(outcome(refused)?.outcome).toBe('refused')
+    // Ctrl-C on the AI's tab ends the sleep; the shell stays
+    const stopped = await run(ACME, 'terminal_stop', { tab: aiTab, action: 'interrupt' }, { chatId: chat })
+    expect(stopped.result.ok).toBe(true)
+    const after = await run(ACME, 'terminal_read', { tab: aiTab }, { chatId: chat })
+    expect(text(after)).toContain('ai-42')
+
+    // once the person types in the AI's tab, it is theirs
+    await term.locator(`[data-testid="term-tab"][data-tab="${aiTab}"]`).click()
+    await term.locator('[data-testid="term-screen"]:not([hidden])').click()
+    await term.keyboard.type('echo mine')
+    await term.keyboard.press('Enter')
+    const theirs = await run(ACME, 'terminal_stop', { tab: aiTab, action: 'close' }, { chatId: chat })
+    expect(theirs.result.ok).toBe(false)
+    expect(text(theirs)).toContain('typed in this tab')
+    await expect(term.getByTestId('term-tab')).toHaveCount(2)
+  } finally {
+    await close(app)
+  }
+})
+
+test('an AI tab it did not touch is closed by terminal_stop; the question opens a closed pane', async () => {
+  const app = await launch(newUserData(), { MYCEL_DESKTOP_TEST_SHELL: '/bin/sh' })
+  try {
+    const page = await addTeam(app, 'acme.localhost:19151', ACME)
+    const chat = uuid7()
+    await page.evaluate((id) => history.pushState(null, '', `/c/${id}`), chat)
+    const term = await dock(app)
+    const c = await call(ACME, 'terminal_run', { command: 'sleep 700' }, { chatId: chat })
+    // the pane was closed: the question opens it, without a tab of the person's
+    await expect(term.getByTestId('term-ask-line')).toHaveText('sleep 700')
+    await expect(term.getByTestId('term-tab')).toHaveCount(0)
+    await term.getByTestId('term-ask-run-confirm').click()
+    const r = await result(ACME, c.callId)
+    const tab = /new tab (t\d+)/.exec(text(r))![1]
+    await expect(term.getByTestId('term-tab')).toHaveCount(1)
+    const closed = await run(ACME, 'terminal_stop', { tab, action: 'close' }, { chatId: chat })
+    expect(closed.result.ok).toBe(true)
+    await expect(term.getByTestId('term-tab')).toHaveCount(0)
+  } finally {
+    await close(app)
+  }
+})

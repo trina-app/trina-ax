@@ -107,7 +107,8 @@ if(!eq(x,[t+'.'+b+'.notifications'])){console.error('the extension is signed wit
     [[ "$(plist_value "$key" "$share/Info.plist")" == "$(plist_value "$key" "$app_dir/Info.plist")" ]] || { echo "the share extension's $key differs from the app's" >&2; exit 1; }
   done
   codesign -d --entitlements - --xml "$share" > "$out/share-entitlements.plist" 2>/dev/null || { echo "cannot read the share extension's signed entitlements" >&2; exit 1; }
-  app_groups() { plutil -extract com.apple.security.application-groups json -o - "$1" 2>/dev/null || echo null; }
+  # plutil -extract reads dots as path separators, so a dotted entitlement key never matches: convert to JSON and read the key.
+  app_groups() { plutil -convert json -o - "$1" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.stringify(JSON.parse(d)['com.apple.security.application-groups']??null))}catch{console.log('null')}})" || echo null; }
   for f in "$out/app-entitlements.plist" "$out/share-entitlements.plist"; do
     [[ "$(app_groups "$f")" == "[\"group.$bundle_id\"]" ]] || { echo "$(basename "$f") is signed with app groups $(app_groups "$f"), not group.$bundle_id" >&2; exit 1; }
   done

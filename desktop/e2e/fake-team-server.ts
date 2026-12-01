@@ -160,6 +160,12 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
     }
     return json({ hits: t.anonymousMeGate?.hits ?? 0 })
   }
+  // the terminal pane asks for the chat's project (terminal.spec.ts): a chat named proj-* is in the project "Demo"
+  if (p.startsWith('/api/chats/')) {
+    const id = decodeURIComponent(p.slice('/api/chats/'.length))
+    return json({ id, title: id, projectId: id.startsWith('proj-') ? '0193c0de-0000-7000-8000-00000000d3e0' : null })
+  }
+  if (p === '/api/projects/0193c0de-0000-7000-8000-00000000d3e0') return json({ id: '0193c0de-0000-7000-8000-00000000d3e0', name: 'Demo' })
   if (p === '/api/me') {
     if (!sessionCookie(req) && t.anonymousMeGate) {
       const gate = t.anonymousMeGate
@@ -225,13 +231,14 @@ async function teamFetch(t: Team, req: Request, server: { upgrade: (r: Request, 
   }
   if (p === '/test/upload-hits') return json({ hits: uploadHits })
   if (p === '/test/call' && req.method === 'POST') {
-    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; deadlineMs?: number }
+    const b = (await req.json()) as { windowId?: string; tool: string; args?: Record<string, unknown>; callId?: string; turnId?: string; chatId?: string; deadlineMs?: number }
     const windowId = b.windowId ?? t.lastWindow
     if (!windowId) return json({ error: 'no window connected' }, 409)
     const call: BrowserCall = {
       callId: b.callId ?? crypto.randomUUID(),
       turnId: b.turnId ?? uuidv7(),
-      chatId: uuidv7(),
+      // the terminal tools act on the tabs of this chat (terminal-ai.spec.ts)
+      chatId: b.chatId ?? uuidv7(),
       tool: b.tool as BrowserCall['tool'],
       args: b.args ?? {},
       deadline: Date.now() + t.skewMs + (b.deadlineMs ?? 120_000),

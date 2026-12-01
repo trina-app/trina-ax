@@ -125,13 +125,28 @@ describe('codex --json -> EngineEvent', () => {
 
 describe('locked engine invocations', () => {
   const chatDir = path.join(WORK, 'unit-engine', 'agent', 'c1')
+  test('claude: tool search on, except with an Anthropic-compatible gateway (its models may not take tool references)', () => {
+    const i = { turnId: 't', chatDir, token: 'tok', systemPrompt: 'sys', message: 'hi', sessionId: '11111111-1111-4111-8111-111111111111', resume: false, stash: null, maxTurns: 5, timeoutMs: 1000 }
+    const managed = { bin: '/x/claude', authMode: 'managed' as const, agentHome: '/nonexistent', modelProxy: { baseUrl: 'http://127.0.0.1:1' } }
+    const on = buildClaudeLaunch(i, managed)
+    expect(on.env.ENABLE_TOOL_SEARCH).toBe('true')
+    expect(on.args[on.args.indexOf('--tools') + 1]).toBe('WebSearch,ToolSearch')
+    const gw = buildClaudeLaunch(i, { ...managed, gatewayModels: { default: 'vendor/model' } })
+    expect(gw.env.ENABLE_TOOL_SEARCH).toBe('false')
+    expect(gw.args[gw.args.indexOf('--tools') + 1]).toBe('WebSearch')
+    expect(gw.args[gw.args.indexOf('--allowedTools') + 1].split(',')).not.toContain('ToolSearch')
+    expect(gw.args[gw.args.indexOf('--disallowedTools') + 1].split(',')).toContain('ToolSearch')
+  })
   test('claude: exact flags, tools limited to team tools + WebSearch', () => {
     const r = buildClaudeLaunch({ turnId: 't', chatDir, token: 'tok', systemPrompt: 'sys', message: 'hi', sessionId: '11111111-1111-4111-8111-111111111111', resume: false, stash: null, maxTurns: 5, timeoutMs: 1000 },
       { bin: '/x/claude', authMode: 'local-login', agentHome: '/nonexistent' })
     const a = r.args
     const val = (f: string) => a[a.indexOf(f) + 1]
-    expect(val('--tools')).toBe('WebSearch')
-    expect(val('--allowedTools').split(',')).toEqual(['mcp__team__list', 'mcp__team__glob', 'mcp__team__grep', 'mcp__team__read', 'mcp__team__write', 'mcp__team__edit', 'WebSearch'])
+    // + Claude Code's own tool search for the tools loaded on demand (docs/decisions/20261201-parity-batch1.md)
+    expect(val('--tools')).toBe('WebSearch,ToolSearch')
+    expect(val('--allowedTools').split(',')).toEqual(['mcp__team__list', 'mcp__team__glob', 'mcp__team__grep', 'mcp__team__read', 'mcp__team__write', 'mcp__team__edit', 'WebSearch', 'ToolSearch'])
+    expect(val('--disallowedTools').split(',')).not.toContain('ToolSearch')
+    expect(r.env.ENABLE_TOOL_SEARCH).toBe('true')
     expect(CLAUDE_ALLOWED_TOOLS.length).toBe(7)
     expect(val('--setting-sources')).toBe('')
     expect(JSON.parse(val('--settings'))).toEqual({ autoMemoryEnabled: false, disableAllHooks: true, includeGitInstructions: false, enabledPlugins: { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-plugin-authoring@builtin': false } })

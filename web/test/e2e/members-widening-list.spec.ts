@@ -64,7 +64,7 @@ test('an answer that is not there any more: the chat at its end with the line', 
   await signIn(page)
   const w = await world(page)
   await page.goto(`/c/${w.chatId}?answer=${uuidv7()}`)
-  await expect(page.getByText('그 답은 더 이상 여기 없어요.').or(page.getByText('That answer is no longer here.'))).toBeVisible()
+  await expect(page.getByText('그 메시지는 더 이상 여기 없어요.').or(page.getByText('That message is no longer here.'))).toBeVisible()
 })
 
 test('a phone: the answer on the same screen, ‹ Back to sharing brings the list back with the picks', async ({ page }) => {

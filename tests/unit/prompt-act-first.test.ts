@@ -31,9 +31,10 @@ describe('act first', () => {
     expect(ACT_FIRST_RULE).toContain('nobody gave stays a visible blank, not a question')
     // the honesty line still says to write the blank and go on (not to ask)
     expect(NO_INVENT_RULE).toContain('write a visible blank such as [rate?], go on')
-    // "decide yourself" keeps its one follow-up question; act first says nothing that forbids it (no "twice"/"third")
+    // "decide yourself" keeps its follow-up question (no hard stop after it since the parity audit, C1); act first says
+    // nothing that forbids it (no "twice"/"third")
     expect(ASK_USER_RULE).toContain('When they leave the choice to you')
-    expect(ASK_USER_RULE).toContain('ask one more short question instead of picking, and only once')
+    expect(ASK_USER_RULE).toContain('ask one more short question instead of picking')
     expect(ACT_FIRST_RULE).not.toMatch(/twice|third|only once/)
   })
 

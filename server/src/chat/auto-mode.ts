@@ -15,10 +15,6 @@ import { audit } from '../admin/audit'
 import { getTeamSettings } from '../admin/settings'
 import { isGuestUser } from '../credentials/guest-ai'
 
-/** After this many cards auto mode approved in one chat in one day, the cards come back for that chat (plan section 7,
- * as Claude Code's fallback to manual approval). */
-export const AUTO_DAY_LIMIT = 20
-
 /** The team value as it works now: 'off' also while the team's "Always allow" switch is off. Fails closed. */
 export function autoModeTeam(db: Database): AutoModeTeam {
   try {
@@ -58,16 +54,6 @@ export function setAutoMode(db: Database, userId: string, on: boolean, via: 'pil
     if (after !== before) audit(db, { actor: userId, action: 'ai.auto_mode', target: userId, detail: { on: after, via } })
     return after
   })()
-}
-
-/** How many cards auto mode approved in this chat for this person in the last 24 hours (the audit rows). Fails closed:
- * an error counts as the limit. */
-export function autoCountToday(db: Database, userId: string, chatId: string): number {
-  try {
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString()
-    const r = db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ai.auto_allow' AND actor_id = ? AND at > ? AND json_extract(detail, '$.chatId') = ?").get(userId, since, chatId) as { n: number } | null
-    return r?.n ?? 0
-  } catch { return AUTO_DAY_LIMIT }
 }
 
 /** One card auto mode approved: the audit row (plan section 10). */

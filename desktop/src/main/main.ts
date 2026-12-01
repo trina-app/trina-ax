@@ -52,7 +52,8 @@ import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
-import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { BROWSER_BRIDGE_VERSION, GOOGLE_SIGNIN_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION, WORK_FILES_WIDE_VERSION } from '@mycel/shared/desktop-bridge'
+import { isTerminalTool } from '@mycel/shared/terminal-tools'
 import { debug } from './debug'
 import { HostClassifier } from './pane/classify'
 import { openExternal } from './security'
@@ -75,6 +76,7 @@ import { LocalAppsHost } from './local-apps'
 import { DictationHost } from './dictation'
 import { ChromeProfilesHost } from './chrome-profiles'
 import { LocalEngines } from './local-engines'
+import { findTermHelper, TerminalHost } from './terminal'
 
 // the folder of the bundled main.cjs (Bun inlines __dirname at build time, so look for it at run time):
 // packaged = <app.asar>/dist, `electron .` = desktop/dist, `electron dist/main.cjs` = that file's folder
@@ -339,6 +341,17 @@ let consoleSignIn: ConsoleSignIn | undefined
 let createTeam: CreateTeam | undefined
 /** the Mac App Store build's first-run and create screens (a development run may ask for them: MYCEL_DESKTOP_TEST_STORE) */
 const storeScreens = process.mas === true || (dev && process.env.MYCEL_DESKTOP_TEST_STORE === '1')
+// the terminal dock's tabs (main/terminal.ts): off in the store builds (a sandboxed app has no real login shell) and
+// where the helper program was not built. Tabs live as long as the app, across windows; quitting ends them.
+const terminal = new TerminalHost({
+  userData: app.getPath('userData'),
+  helper: findTermHelper({ packaged: app.isPackaged, distDir: DIST, store: storeBuild(process) || storeScreens }),
+  program: PRODUCT.artifactBase,
+  version: app.getVersion(),
+  send: (channel, payload) => win?.sendTerm(channel, payload),
+  testShell: dev ? process.env.MYCEL_DESKTOP_TEST_SHELL || null : null,
+  asking: () => win?.terminalAsking(),
+})
 /** a connector sign-in's one-time return address on 127.0.0.1, for the team the window shows (common/sign-in-return.ts) */
 const signInReturn = new SignInReturn({ current: () => win?.team?.origin })
 /** a sign-in's one-time code back from the system browser over 127.0.0.1 (common/code-return.ts): redeemed for the team
@@ -409,6 +422,10 @@ function setUiLocale(next: UiLocale | null) {
 const UI_TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }
 const UI_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
 
+// the terminal dock's page: xterm.js writes <style> elements, so this one page allows inline styles; scripts stay 'self'
+// (docs/decisions/20261130-desktop-terminal.md)
+const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
+
 function serveUi(req: Request): Response {
   const u = new URL(req.url)
   let path: string
@@ -423,7 +440,7 @@ function serveUi(req: Request): Response {
   const file = join(root, rel)
   if (u.host !== 'app' || !file.startsWith(root + sep) || !UI_TYPES[extname(file)]) return new Response('not found', { status: 404 })
   try {
-    return new Response(readFileSync(file), { headers: { 'content-type': UI_TYPES[extname(file)], 'content-security-policy': UI_CSP, 'x-content-type-options': 'nosniff' } })
+    return new Response(readFileSync(file), { headers: { 'content-type': UI_TYPES[extname(file)], 'content-security-policy': rel === 'terminal.html' ? TERM_CSP : UI_CSP, 'x-content-type-options': 'nosniff' } })
   } catch {
     return new Response('not found', { status: 404 })
   }
@@ -434,6 +451,7 @@ function serveUi(req: Request): Response {
 const fromShell = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.shell.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromChrome = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.chrome.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromHostbar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.hostbar.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
+const fromTerm = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.term.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromFindBar = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(win && e.sender === win.findBar.view.webContents && e.senderFrame && isOwnUiUrl(e.senderFrame.url))
 const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
   Boolean(
@@ -447,7 +465,7 @@ const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent) =>
 function registerIpc() {
   ipcMain.on('ui:strings', (e) => {
     const L = locale()
-    e.returnValue = fromShell(e) || fromChrome(e) || fromHostbar(e) || fromFindBar(e) ? { locale: L, strings: STRINGS[L] } : null
+    e.returnValue = fromShell(e) || fromChrome(e) || fromHostbar(e) || fromFindBar(e) || fromTerm(e) ? { locale: L, strings: STRINGS[L] } : null
   })
   // welcome / team list
   ipcMain.handle('ui:welcome-state', (e) => (fromShell(e) ? win!.welcomeState() : null))
@@ -484,6 +502,30 @@ function registerIpc() {
   ipcMain.on('ui:find-query', (e, text: unknown) => fromFindBar(e) && typeof text === 'string' && win!.findBar.query(text))
   ipcMain.on('ui:find-step', (e, forward: unknown) => fromFindBar(e) && win!.findBar.step(forward !== false))
   ipcMain.on('ui:find-close', (e) => fromFindBar(e) && win!.findBar.close(true))
+  // the terminal dock (main/terminal.ts): only its own page reaches the pty, never the team page or a site
+  ipcMain.handle('ui:term-state', (e) => (fromTerm(e) ? terminal.state() : null))
+  ipcMain.handle('ui:term-replay', (e, id: unknown) => (fromTerm(e) && typeof id === 'string' ? terminal.replay(id) : ''))
+  ipcMain.on('ui:term-new', (e) => fromTerm(e) && terminal.newTab('person'))
+  ipcMain.on('ui:term-select', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.select(id))
+  ipcMain.on('ui:term-close', (e, id: unknown) => fromTerm(e) && typeof id === 'string' && terminal.close(id))
+  ipcMain.on('ui:term-input', (e, id: unknown, data: unknown) => fromTerm(e) && typeof id === 'string' && typeof data === 'string' && terminal.input(id, data.slice(0, 1_000_000)))
+  ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
+  ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
+  // the person's answer to the AI's run, on the pane's own bar only (never the team page)
+  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true))
+  ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
+  ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
+  ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
+  ipcMain.handle('ui:term-clipboard', (e) => (fromTerm(e) ? clipboard.readText() : ''))
+  // the folder linked to the shown chat's project on this computer (a chat without a project opens in the home folder)
+  ipcMain.on('ui:term-folder', async (e) => {
+    const project = terminal.shownProject
+    if (!fromTerm(e) || !win || !project) return
+    const L = locale()
+    const pick = t(L, 'term.pickFolder', { project: project.name || '…' })
+    const r = await dialog.showOpenDialog(win.win, { title: pick, message: pick, buttonLabel: t(L, 'term.pickButton'), defaultPath: terminal.folder().path, properties: ['openDirectory', 'createDirectory'] })
+    if (!r.canceled && r.filePaths[0] && terminal.shownProject?.id === project.id) terminal.setProjectFolder(r.filePaths[0])
+  })
   ipcMain.handle('ui:remove-team', (e, id: string) => (fromShell(e) ? win!.removeTeam(String(id)) : null))
   ipcMain.on('ui:open-team', (e, id: string) => fromShell(e) && void win!.openTeam(String(id)))
   // screen ④: the person's answer for the host it showed (AppWindow.answerLink)
@@ -537,7 +579,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0 } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0 } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -581,6 +623,13 @@ function registerIpc() {
     const callId = typeof (raw as { callId?: unknown })?.callId === 'string' ? (raw as { callId: string }).callId.slice(0, 100) : 'invalid'
     if (!fromApp(e)) return errorResult(callId, 'The browser pane is not available to this page.')
     if (!call.success) return errorResult(callId, 'Malformed browser call.')
+    // the terminal tools (main/terminal.ts): on the open team's tabs of the call's chat; a run waits for the person's yes
+    // on the terminal pane's own bar, never the page's
+    if (isTerminalTool(call.data.tool)) {
+      const team = win!.team?.id
+      if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
+      return terminal.aiCall(team, call.data)
+    }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')
     const pane = win!.pane
     // the pane's data must belong to the person signed in now (common/browser-owner.ts)
@@ -588,7 +637,11 @@ function registerIpc() {
     if (!fromApp(e) || win!.pane !== pane) return errorResult(call.data.callId, 'The browser pane changed while identity was checked. Try again.')
     return pane.run(call.data)
   })
-  ipcMain.on('bridge:browser-cancel', (e, callId: string) => fromApp(e) && win!.pane?.cancel(String(callId)))
+  ipcMain.on('bridge:browser-cancel', (e, callId: string) => {
+    if (!fromApp(e)) return
+    win!.pane?.cancel(String(callId))
+    terminal.cancel(String(callId))
+  })
   // apps on this computer (main/local-apps.ts): only the open team's page, for that team; the app's own dialog asks
   // before a command runs, and the page never answers it
   ipcMain.handle('bridge:local-run', async (e, raw: unknown): Promise<LocalResult> => {
@@ -770,6 +823,8 @@ function buildMenu() {
       submenu: [
         { label: tr('menu.reload'), accelerator: 'CmdOrCtrl+R', click: () => win?.app?.webContents.reload() },
         { label: tr('menu.browser'), accelerator: 'CmdOrCtrl+Shift+B', click: () => win?.paneByPerson('toggle') },
+        // the terminal dock: Ctrl+` on every system, as in Claude Desktop and VS Code (the dock's own page also takes it)
+        ...(terminal.available ? [{ id: 'terminal', label: tr('menu.terminal'), accelerator: 'Ctrl+`', click: () => win?.toggleTerminal() } as MenuItemConstructorOptions] : []),
         { type: 'separator' },
         { role: 'resetZoom', label: tr('menu.actualSize') },
         { role: 'zoomIn', label: tr('menu.zoomIn') },
@@ -846,6 +901,7 @@ async function createWindow() {
   const resume = takeResume(app.getPath('userData'))
   win = new AppWindow({
     store,
+    terminal,
     signInProof: (origin) => codeReturn.proof(origin),
     locale,
     distDir: DIST,
@@ -941,7 +997,7 @@ if (primary) {
     if (!win) void createWindow()
   })
   // write cookies of the open team (page and browser) to disk before quitting (lastTeam, flushed: above)
-  app.on('before-quit', () => { debug('before-quit'); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll() })
+  app.on('before-quit', () => { debug('before-quit'); terminal.closeAll(); localApps?.apps.stopAll(); dictation.stopAll(); chromeProfiles?.stop(); localEngines?.stopAll() })
   app.on('will-quit', (e) => {
     debug('will-quit', flushed)
     // every program an app on this computer started ends with the app: asked to stop first (before-quit, and here),

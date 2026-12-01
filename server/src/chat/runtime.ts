@@ -467,7 +467,8 @@ export class ChatRuntime {
   chatTrashDays(): number { return readSetting(this.db, 'chatTrashRetentionDays', isInt(1, 365), DEFAULT_CHAT_TRASH_DAYS) }
   /** tool rounds per answer (Claude Code --max-turns): Admin > Team settings answerStepLimit, default 500. Read when an
    * answer starts, so a change applies to the next answer. Each sub-agent gets the answer's cap (chat/turn.ts subagentLaunch);
-   * the API engine gets the same cap (chat/turn.ts answerStepCap; limits audit 1 #31: it kept its own 30 rounds) */
+   * the API engine gets the same cap (limits audit 1 #31: it kept its own 30 rounds); guests, scheduled runs and Slack
+   * too since the parity audit (docs/decisions/20261201-parity-batch1.md) */
   get maxEngineTurns(): number {
     return this.engineTurnsOverride ?? readSetting(this.db, 'answerStepLimit', isInt(ANSWER_STEP_LIMIT_MIN, ANSWER_STEP_LIMIT_MAX), DEFAULT_MAX_ENGINE_TURNS)
   }
@@ -1090,6 +1091,8 @@ export class ChatRuntime {
     substitutedFrom?: EngineId
     /** the person's device time zone (TurnSpec.timeZone) */
     timeZone?: string
+    /** where the message was typed (TurnSpec.origin) */
+    origin?: 'search'
     /** `parentId` a function: read inside the admission transaction from the chat `chat()` returned (a scheduled run that
      * continues an existing chat under its newest answer) */
     user?: { parentId: string | null | ((chat: ChatRow) => string | null); content: string; attachments: Attachment[]; clientMessageId: string }
@@ -1173,10 +1176,12 @@ export class ChatRuntime {
         .run(assistantId, title, engine, model, effort, now, chat.id)
       // only while it is still the continuation's title (a rename by the person in the meantime wins)
       if (chat.title_source === 'fork' && placeholder) this.db.query("UPDATE chats SET title = ?, title_source = 'auto' WHERE id = ? AND title_source = 'fork'").run(placeholder, chat.id)
+      // the chat's first message came from ⌘K "Ask Trina": search_chats leaves it out while that is its only question
+      if (o.origin === 'search' && o.user) this.db.query('UPDATE chats SET from_search = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE chat_id = chats.id AND role = \'user\' AND id <> ?)').run(chat.id, userMessageId)
       o.scheduled?.commit(chat.id)
     })()
     const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
-      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}) }
+      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)
     // Who asked, never the question's words: those are the asker's alone

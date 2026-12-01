@@ -202,6 +202,9 @@ export const FREE_ROAM_REFUSED_TOOLS: Readonly<Record<string, string>> = {
   promo_video_versions: 'the promo video tools are off, so it has nothing to list',
   connect_browser_profile: 'it opens browser profiles on the computer of the person who asks',
   search_browser_history: 'the browsing history of the person who asks',
+  // (docs/decisions/20261130-past-chat-search.md) a public demo is one shared fake team: one visitor's chats are not
+  // another's to search
+  search_chats: 'other visitors\' past chats on the shared demo team',
 }
 /**
  * The turn tools a free-roam demo may offer: an allow-list, so a tool added later is closed here until someone decides

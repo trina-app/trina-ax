@@ -18,7 +18,7 @@
 // them too (the list warns of more, never of less).
 import type { Database } from 'bun:sqlite'
 import { atLeast, type Principal, type RuleSet } from '../policy/access'
-import { nameSegs, sourceKey, viewersOf, roomName, slackPlaceName, type ReadSource } from './read-scope'
+import { nameSegs, sourceKey, viewersOf, roomName, slackPlaceName, sourceLabel, type ReadSource } from './read-scope'
 import { groupsHide, hiddenAnswersCutover, lateHides, nodeOf, withheldAmong, type Node, type NodeRow, type ViewerJudge } from './shared-answers'
 import { getRow } from '../integrations/connections/store'
 import { shareRow } from '../integrations/google-drive/shares'
@@ -193,6 +193,8 @@ export function wideningAnswers(db: Database, rules: { now: RuleSet; after: Rule
       case 'slack': return slackPlaceName(s)
       // a chat's own files (chat/chat-files.ts): the chat is the place
       case 'chat': return words.chat ?? 'files or comments in a shared chat'
+      // another chat's messages search_chats found: that chat by its title
+      case 'chat_text': return sourceLabel(db, s, viewer.id, { mine: words.mine, root: words.root })
     }
   }
   const items: WideningItem[] = []

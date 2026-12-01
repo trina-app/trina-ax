@@ -39,12 +39,18 @@ if (kitEnv.team || kitEnv.locale) {
   console.log(`kit: ${JSON.stringify(kit)}`)
 }
 await ensureElectron()
+// the terminal helper for this computer (dev runs and e2e; the dist scripts build every target): needs Go, else the
+// terminal says it is not available here (docs/decisions/20261130-desktop-terminal.md)
+if (!prod) {
+  const r = Bun.spawnSync(['bash', join(root, 'native/term/build.sh'), 'host'], { stdout: 'inherit', stderr: 'inherit' })
+  if (r.exitCode !== 0) console.warn('mycel-term not built: the terminal is off in this build')
+}
 reportReleaseNotices(writeReleaseNotices({
   repoRoot: join(root, '..'), artifactDir: out, version: pkg.version,
   // This JS stage is shared by macOS universal and Windows packaging; it is not a host binary inventory.
   target: 'portable', arch: 'any',
   kind: 'desktop', includeNative: false,
   // These devDependencies are bundled into main/preload/UI code; Electron itself is external.
-  roots: [{ directory: 'desktop', packages: ['@mycel/shared', 'zod', 'electron-updater'] }],
+  roots: [{ directory: 'desktop', packages: ['@mycel/shared', 'zod', 'electron-updater', '@xterm/xterm', '@xterm/addon-fit'] }],
 }))
 console.log(`built ${out}`)

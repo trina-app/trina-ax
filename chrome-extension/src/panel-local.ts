@@ -36,7 +36,9 @@ export type LocalEngineState = { ready: true } | { ready: false; title: string; 
 /** the line under the composer while browser tools are off: plain words, the Set up button (none while it runs), and
  * the last setup's result when it did not connect */
 export interface LocalNote { text: string; action?: string; running?: true; result?: string }
-export interface LocalSend { text: string; page?: { title: string; url: string; selection?: string; blocked?: true } | null; screenshot?: Blob | null; beforeSend?: (chatId: string) => Promise<void> }
+export interface LocalSend { text: string; page?: { title: string; url: string; selection?: string; blocked?: true } | null; screenshot?: Blob | null; files?: File[]; beforeSend?: (chatId: string) => Promise<void> }
+/** why it cannot answer yet, as the desktop app said (null: it can, or not asked yet) */
+export type LocalBlock = 'no_app' | 'old_app' | 'unsupported' | 'missing' | 'signed_out' | null
 
 // ---------------------------------------------------------------- what it uses (tests give their own)
 export interface NativePort {
@@ -60,6 +62,7 @@ const chromeDeps = (): LocalDeps => ({
 })
 
 const NAMES: Record<LocalEngineId, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
+const DESCRIBE: Record<LocalEngineId, LocalMessageKey> = { 'claude-code': 'localDescClaude', codex: 'localDescCodex' }
 const COMMAND: Record<LocalEngineId, string> = { 'claude-code': 'claude', codex: 'codex' }
 const CHATS_MAX = 30
 const MESSAGES_MAX = 40
@@ -95,12 +98,23 @@ export class LocalEngine {
   private origin: string | null = null
   private setupRunning = false
   private setupError: string | null = null
+  private block: LocalBlock = null
+  /** words only: no screenshot or file goes to the CLI from the panel */
+  readonly takesFiles = false
 
   constructor(readonly id: LocalEngineId, deps?: Partial<LocalDeps>) {
     this.d = { ...chromeDeps(), ...deps } as LocalDeps
     this.st = { ready: false, title: lt('localLoading') }
   }
   label(): string { return NAMES[this.id] }
+  describe(): string { return lt(DESCRIBE[this.id]) }
+  /** no desktop app, or one that does not run engines on this system: it cannot be picked (the reason instead of the
+   * line); an older app, no CLI or a CLI signed out: it can, and its screen gives the steps */
+  availability(): { disabled?: string; hint?: string } {
+    if (this.block === 'no_app' || this.block === 'unsupported') return { disabled: lt('localNeedsMacApp') }
+    if (this.block && !this.st.ready) return { hint: this.st.title }
+    return {}
+  }
   state(): LocalEngineState { return this.st }
   private now() { return this.d.now ? this.d.now() : Date.now() }
   private emit(e: LocalEvent) { for (const f of this.listeners) try { f(e) } catch { /* one screen's error */ } }
@@ -156,18 +170,20 @@ export class LocalEngine {
     const name = NAMES[this.id]
     const l = await this.d.link().catch(() => null)
     this.origin = l?.origin ?? null
-    if (!this.origin) { this.set({ ready: false, title: lt('localNoAppTitle'), body: lt('localNoAppBody', [name]), retry: true }); return }
+    if (!this.origin) { this.block = 'no_app'; this.set({ ready: false, title: lt('localNoAppTitle'), body: lt('localNoAppBody', [name]), retry: true }); return }
     let reply: unknown
     try { reply = await this.d.sendNative({ type: 'engine.status', engine: this.id, origin: this.origin, ...(fresh ? { fresh: true } : {}) }) } catch { reply = { type: 'error', reason: 'app_not_running' } }
     const s = LocalEngineStatus.safeParse(reply)
     if (!s.success) {
       const reason = (reply as { reason?: unknown } | null)?.reason
       // an app that answers but knows no engines (older), else no app at all
+      this.block = reason === 'refused' ? 'old_app' : 'no_app'
       if (reason === 'refused') this.set({ ready: false, title: lt('localOldAppTitle'), body: lt('localOldAppBody', [name]), retry: true })
       else this.set({ ready: false, title: lt('localNoAppTitle'), body: lt('localNoAppBody', [name]), steps: [lt('localNoApp1'), lt('localNoApp2')], retry: true })
       return
     }
     this.mcp = s.data.mcp ?? null
+    this.block = s.data.ready ? null : s.data.block === 'unsupported' ? 'unsupported' : s.data.block === 'signed_out' ? 'signed_out' : s.data.block === 'old_app' ? 'old_app' : 'missing'
     if (s.data.ready) return this.set({ ready: true })
     const cmd = COMMAND[this.id]
     if (s.data.block === 'unsupported') return this.set({ ready: false, title: lt('localUnsupportedTitle'), body: lt('localUnsupportedBody', [name]) })

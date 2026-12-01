@@ -4,19 +4,24 @@
 // as functions; the instructions name each with its first sentence, and load_tools (answered here in the API engine
 // loop, never an MCP tool) adds the ones the model names for the rest of the answer, as Claude Code loads deferred tools
 // with its tool search. Calling one of them by name without loading it works too: the MCP handler checks every call as
-// always. Claude Code and Codex get the full list from the gate, unchanged (tests/unit/engine-prompt-pin.test.ts).
+// always. Claude Code loads the same tools with its own tool search since 2026-12-01 (mcp/protocol.ts listedTools,
+// docs/decisions/20261201-parity-batch1.md); Codex gets the full list.
 import { firstSentence, oneLine } from '../integrations/connections/deferred'
 import type { ApiTool } from './api-tools-fit'
 
-/** sent only when loaded: decks and videos, PDF and Office editing, zip, schedules, access changes, skill files */
-export const API_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
+/** sent only when loaded: decks and videos, PDF and Office editing, zip, schedules, access changes, skill files, past chats */
+export const ON_DEMAND_TOOLS: ReadonlySet<string> = new Set([
   'intro_deck', 'promo_video', 'promo_video_versions', 'save_promo_video',
   'edit_pdf', 'stamp_pdf', 'merge_pdfs', 'split_pdf', 'edit_office', 'comment_docx',
   'resize_images', 'unzip_file', 'make_zip',
   'schedule_create', 'schedule_list', 'schedule_delete',
   'change_folder_access', 'change_project_members', 'share_folder',
   'move_skill', 'skill_files', 'save_connector_file',
+  // the person's past chats (chat/past-chats.ts): asked for now and then, never in every answer
+  'search_chats',
 ])
+/** the API engine's name for the same list */
+export const API_DEFERRED_TOOLS = ON_DEMAND_TOOLS
 
 export const LOAD_TOOLS = 'load_tools'
 /** a listed tool's line: its first sentence, at most this many characters */

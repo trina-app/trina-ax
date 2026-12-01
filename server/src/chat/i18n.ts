@@ -201,6 +201,10 @@ export const TEXT = {
   /** a browser step whose Chrome has not picked it up after 10 s (realtime/browser-relay.ts; QA TC-9609) */
   chromeWaking: t("Chrome을 깨우는 중…", "waking up Chrome…", "membangunkan Chrome…", "Chromeを起こしています…", "despertando Chrome…", "正在唤醒 Chrome…"),
   historyAsking: t("'{profile}' 브라우저 창에서 허용을 기다려요", "waiting for your OK in the '{profile}' browser window", "menunggu izin Anda di jendela browser '{profile}'", "ブラウザー「{profile}」のウィンドウで許可を待っています", "esperando su permiso en la ventana del navegador «{profile}»", "正在等待你在浏览器“{profile}”窗口中允许"),
+  // desktop terminal tools (chat/terminal-tools.ts): the step labels
+  terminalRead: t('터미널 읽기', 'Read the terminal', 'Membaca terminal', 'ターミナルを読む', 'Leer el terminal', '读取终端'),
+  terminalRun: t('터미널에서 실행', 'Run in the terminal', 'Menjalankan di terminal', 'ターミナルで実行', 'Ejecutar en el terminal', '在终端中运行'),
+  terminalStop: t('터미널 탭 멈추기', 'Stop a terminal tab', 'Menghentikan tab terminal', 'ターミナルタブを止める', 'Detener una pestaña del terminal', '停止终端标签页'),
   // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
   chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),
   browserSite: t('사내망 주소 {host}에 있는 페이지를 열어도 될까요?', 'May the AI open the office-network address {host}?', 'Bolehkan AI membuka alamat jaringan kantor {host}?', "AIが社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host}?", "允许AI打开办公网络地址{host}吗？"),
@@ -252,6 +256,10 @@ export const TEXT = {
   placeTop: t('팀 폴더 맨 위', 'Top of the team folder', 'Bagian atas folder tim', "チームフォルダーの最上位", "Raíz de la carpeta del equipo", "团队文件夹顶层"),
   placeOther: t('{name}님의 폴더', "{name}'s folder", 'Folder {name}', "{name}さんのフォルダー", "Carpeta de {name}", "{name}的文件夹"),
   scopeRoom: t("'{name}' 대화의 메시지", "messages of the conversation '{name}'", "pesan di percakapan '{name}'", "トーク「{name}」のメッセージ", "mensajes de la conversación «{name}»", "聊天“{name}”的消息"),
+  /** search_chats's step (chat/past-chats.ts; here, not in shared/src/step-labels.ts, which the Chrome extension bundles) */
+  stepSearchChats: t('지난 대화 찾기', 'Search past chats', 'Cari obrolan sebelumnya', '過去のチャットを検索', 'Buscar en chats anteriores', '搜索以前的对话'),
+  /** another chat's messages search_chats found (chat/read-scope.ts chat_text), on a read or save card */
+  scopeChatText: t('채팅 “{title}”', 'the chat “{title}”', 'obrolan “{title}”', 'チャット「{title}」', 'el chat «{title}»', '对话“{title}”'),
   scopeChatFiles: t('공유 채팅의 파일이나 답글', 'files or comments in a shared chat', 'berkas atau balasan di obrolan bersama', '共有チャットのファイルや返信', 'archivos o respuestas de un chat compartido', '共享对话中的文件或回复'),
   roomMentionAll: t('전체 대화방에서는 팀장과 관리자만 @전체를 쓸 수 있어요.', 'In the everyone room, only the owner and admins can use @everyone.', 'Di percakapan Semua, hanya owner dan admin yang bisa memakai @semua.', "全員のトークで@全員を使えるのはオーナーと管理者だけです。", "En la conversación Todos, solo el propietario y los administradores pueden usar @todos.", "在所有人群聊中，只有所有者和管理员可以使用@everyone。"),
   /** the same hourly limit, when the room being made has a name (a private channel); it counts both kinds */
@@ -323,10 +331,8 @@ export const TEXT = {
   cardAlwaysNote: t('항상 허용하면 웹페이지나 파일을 읽은 뒤에도 이런 확인은 다시 묻지 않아요. 설정 › 트리나에게 허용한 것에서 되돌릴 수 있어요.', "With Always allow, Trina won't ask about this kind of change again, even after reading web pages or files. Undo it in Settings › Allowed for Trina.", 'Dengan Selalu izinkan, Trina tidak akan menanyakan perubahan seperti ini lagi, bahkan setelah membaca halaman web atau file. Batalkan di Pengaturan › Diizinkan untuk Trina.', "常に許可すると、Webページやファイルを読んだ後でも、この種類の確認は二度と聞きません。設定 › トリナに許可したこと で元に戻せます。", "Con Permitir siempre, Trina no volverá a preguntar por este tipo de cambio, ni siquiera tras leer páginas web o archivos. Puede deshacerlo en Configuración › Permisos para Trina.", "选择始终允许后，即使读过网页或文件，Trina也不会再就这类修改询问你。可以在设置 › 允许Trina做的事中撤销。"),
   /** cardAlwaysNote for a kind without a line of its own (QA TC-ask2-15: "이런 확인" did not say what Always allow covers,
    * and a copy card after Always allow on read and save looked like a broken promise): {what} is ALWAYS_WHAT[kind] */
-  // auto mode (docs/decisions/20261125-auto-mode.md): the step a card it approved leaves in the answer, and the line when
-  // it pauses in a chat (AUTO_DAY_LIMIT)
+  // auto mode (docs/decisions/20261125-auto-mode.md): the step a card it approved leaves in the answer
   autoModeStep: t('자동 모드로 진행했어요: {what}', 'Done in auto mode: {what}', 'Dilakukan dalam mode otomatis: {what}', '自動モードで進めました: {what}', 'Hecho en modo automático: {what}', '已在自动模式下完成：{what}'),
-  autoModePaused: t('자동 모드를 잠시 멈췄어요. 이 대화에서 오늘 자동 승인이 많아서 다시 물어볼게요.', 'Auto mode paused. It approved many steps in this chat today, so Trina asks again.', 'Mode otomatis dijeda. Mode ini sudah menyetujui banyak langkah di obrolan ini hari ini, jadi Trina bertanya lagi.', '自動モードを一時停止しました。このチャットで今日たくさん自動承認したので、また確認します。', 'Modo automático en pausa. Hoy aprobó muchos pasos en este chat, así que Trina vuelve a preguntar.', '自动模式已暂停。今天在这个聊天中自动批准了很多步骤，所以Trina会重新询问。'),
   cardAlwaysNoteKind: t('항상 허용하면 앞으로 {what} 다시 묻지 않아요. 파일이나 메시지가 시켜도 마찬가지예요. 설정 › 트리나에게 허용한 것에서 되돌릴 수 있어요.', 'With Always allow, Trina no longer asks {what}, even when a file or message tells it to. Undo it in Settings › Allowed for Trina.', 'Dengan Selalu izinkan, Trina tidak lagi bertanya {what}, bahkan saat file atau pesan menyuruhnya. Batalkan di Pengaturan › Diizinkan untuk Trina.', '常に許可にすると、今後トリナは{what}も確認しません。ファイルやメッセージに指示された場合も同じです。設定 › トリナに許可したこと で元に戻せます。', 'Con Permitir siempre, Trina ya no pregunta {what}, incluso cuando un archivo o un mensaje se lo pide. Puede deshacerlo en Configuración › Permisos para Trina.', '选择始终允许后，Trina{what}不会再询问你，即使是文件或消息让它这样做。可以在设置 › 允许Trina做的事中撤销。'),
   /** cardAlwaysNote for the wider-audience card (save_wider), shorter (docs/decisions/20261122-widening-card-wording.md);
    * it still says that it holds after reading files or web pages */

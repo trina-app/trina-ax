@@ -43,6 +43,8 @@ export default {
   win: {
     ...base.win,
     target: [{ target: 'appx', arch: ['x64'] }],
+    // no terminal in the store build (docs/decisions/20261130-desktop-terminal.md): no pty helper in the package
+    extraFiles: [],
     // the exe keeps the desktop app's icon (buildResources above no longer holds it)
     icon: resolve(HERE, '..', '..', '..', 'desktop', 'build-resources', 'icon.png'),
   },

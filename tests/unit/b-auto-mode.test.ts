@@ -11,7 +11,7 @@ import path from 'node:path'
 import { API, AUTO_KINDS, CARD_ALWAYS_KINDS, type CardAlwaysKind, type TurnRequest } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { RAN_UNDER_AUTO, autoHere, keepAlways, withAlways, type AlwaysPlace } from '../../server/src/chat/always-allow'
-import { AUTO_DAY_LIMIT, autoModeAvailable, autoModeOn, autoModeTeam, recentAutoApprovals, setAutoMode } from '../../server/src/chat/auto-mode'
+import { autoModeAvailable, autoModeOn, autoModeTeam, recentAutoApprovals, setAutoMode } from '../../server/src/chat/auto-mode'
 import { getTeamSettings, updateTeamSettings } from '../../server/src/admin/settings'
 import { AUTO_WHAT } from '../../server/src/chat/i18n'
 
@@ -157,18 +157,11 @@ describe('where it applies', () => {
     clean()
   })
 
-  test(`after ${AUTO_DAY_LIMIT} approvals in one chat in one day the cards come back there, with one pause line`, () => {
+  test('no daily count: after many approvals in one chat the auto kinds still go (parity audit B14)', () => {
     clean()
     team('allowed'); person('alice', 1)
-    let paused = 0
-    for (let i = 0; i < AUTO_DAY_LIMIT; i++) db().query("INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES ('alice', 'ai.auto_allow', 'alice', ?, ?)").run(JSON.stringify({ kind: 'big_download', chatId: 'chat-auto-many' }), new Date().toISOString())
-    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'big_download')).toBeNull()
-    expect(paused).toBe(1)
-    // a check only (a summary's label): no pause step
-    expect(autoHere(place({ chatId: 'chat-auto-many', autoPaused: () => { paused++ } }), 'big_download', undefined, { quiet: true })).toBeNull()
-    expect(paused).toBe(1)
-    // another chat is not paused
-    expect(autoHere(place({ chatId: 'chat-auto-other' }), 'big_download')).toBe('auto')
+    for (let i = 0; i < 40; i++) db().query("INSERT INTO audit_log (actor_id, action, target, detail, at) VALUES ('alice', 'ai.auto_allow', 'alice', ?, ?)").run(JSON.stringify({ kind: 'big_download', chatId: 'chat-auto-many' }), new Date().toISOString())
+    expect(autoHere(place({ chatId: 'chat-auto-many' }), 'big_download')).toBe('auto')
     clean()
   })
 })

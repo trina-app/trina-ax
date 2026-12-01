@@ -95,7 +95,7 @@ export class BrowserAsks {
       return `Not asked: ${ASKS_OPEN_MAX} questions for the user are already waiting in ${PRODUCT.displayName}. Wait until the user answers them, then try again.`
     }
     if (this.made.filter((m) => m.grantId === o.grantId).length >= ASKS_HOUR_MAX || this.made.filter((m) => m.userId === o.userId).length >= ASKS_HOUR_MAX) {
-      return `Not asked: the user refused or did not answer ${ASKS_HOUR_MAX} of this app's questions in the last hour. Stop and tell the user what you need.`
+      return `Not asked: the user refused or did not answer ${ASKS_HOUR_MAX} of this app's questions in the last hour, so this one was not shown. Tell the user in words what you need, and go on with the rest of the work.`
     }
     const t = this.now()
     const ask: BrowserAsk = { ...o, client: { ...o.client, name: cleanClientName(o.client.name) }, id: crypto.randomBytes(16).toString('hex'), createdAt: t, expiresAt: t + ASK_MS, decision: null }

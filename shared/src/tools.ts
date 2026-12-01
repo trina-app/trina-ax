@@ -298,7 +298,7 @@ export const EditPdfInput = z.strictObject({
   file_path: relPath.describe('The PDF to change: a team path, or a file of this chat chat:files/<file_id>/<name> (read it first; without output it gets a new version)'),
   operations: z.array(EditPdfOperation).min(1).max(30).describe('Applied in order; page numbers in each are the pages at that moment'),
   output: optRelPath.describe('Where to save the new PDF (default: "<name> (edited).pdf" next to the original; a PDF you made in this turn, or a file of this chat, is changed in place)'),
-  replace: z.boolean().optional().describe('true only when the user explicitly asks to replace the original (read it in this turn first; its old version stays in its history)'),
+  replace: z.boolean().optional().describe('true to change the PDF itself, in place (read it in this turn first): it gets a new version and its old version stays in its history. Left out (and no output), a new PDF is saved next to it'),
 })
 export const MergePdfsInput = z.strictObject({
   files: z.array(z.union([relPath, z.strictObject({ path: relPath, pages: pdfPages.optional() })])).min(2).max(20).describe('The PDFs in the order they go in; a { path, pages } takes only those pages'),
@@ -539,6 +539,14 @@ export const RoomsInput = z.strictObject({
   since: when.optional().describe('Messages from this date or time on, e.g. "2026-11-01" or "2026-11-01T09:00" (the team\'s time zone).'),
   until: when.optional().describe('Messages before this date or time (a date alone: up to the end of that day).'),
   limit: z.number().int().min(1).max(100).optional().describe('At most this many results (default 30).'),
+})
+/** search_chats: the person's own past AI chats and the shared ones they can open now (server/src/chat/past-chats.ts) */
+export const SearchChatsInput = z.strictObject({
+  query: z.string().min(1).max(200).optional().describe('Words to look for (all of them, any case, any order), in a chat\'s title or its messages. Without query, the newest chats are listed.'),
+  from: when.optional().describe('Only messages from this date on, e.g. "2026-11-01" (the user\'s time zone).'),
+  to: when.optional().describe('Only messages before the end of this date, e.g. "2026-11-30".'),
+  project: z.string().min(1).max(200).optional().describe('Only the chats of this project (its name or id).'),
+  max_results: z.number().int().min(1).max(20).optional().describe('At most this many chats (default 8).'),
 })
 /** room_read: one room's messages (or one thread's), as the person sees them */
 export const RoomReadInput = z.strictObject({

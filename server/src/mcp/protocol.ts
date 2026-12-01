@@ -13,6 +13,7 @@ import { confidentialTurn, localTool } from '../safe-ops/confidential'
 import { safeText } from '../safe-ops/strings'
 import { cardEndShort, endOfText } from '../policy/refusal'
 import { KeyRefusal, KEYS_HIDDEN_NOTE } from '../integrations/connections/hide-args'
+import { ON_DEMAND_TOOLS } from '../engine/api-tools-defer'
 
 const toolList = Object.entries(FILE_TOOLS).map(([name, t]) => {
   const schema = z.toJSONSchema(t.input as any, { target: 'draft-7' }) as any
@@ -28,9 +29,20 @@ export function toolUseIdOf(params: unknown): string | null {
   return typeof id === 'string' && id.length > 0 && id.length <= 200 ? id : null
 }
 
-/** The tools a turn's tools/list gives: the file tools and the turn's own (or every registered one). */
-export const listedTools = (files: FileService, extra?: TurnToolSet): { name: string; description: string; inputSchema: unknown }[] =>
-  [...toolList, ...(extra ? extra.list() : toolRegistry(files).list())]
+/** Claude Code's mark for a tool that goes with every request (never behind its tool search): every tool but the
+ * ones loaded on demand (engine/claude.ts CLAUDE_TOOL_SEARCH). Other engines ignore it. */
+export const ALWAYS_LOAD_META = { 'anthropic/alwaysLoad': true } as const
+/** Loaded on demand by Claude Code: the API engine's list (ON_DEMAND_TOOLS) and a few more tools that a request needs
+ * now and then (taking a share back, who can open a file, a room's file, connecting a service). Claude Code's search
+ * finds them by their words, so the API engine's smaller models keep their own list. */
+export const CLAUDE_ON_DEMAND_TOOLS: ReadonlySet<string> = new Set([...ON_DEMAND_TOOLS,
+  'stop_sharing', 'who_can_open', 'shared_with_me', 'room_file', 'save_room_file', 'connect_service'])
+
+/** The tools a turn's tools/list gives: the file tools and the turn's own (or every registered one); the everyday ones
+ * marked to go with every request, the large and rarely needed ones loaded on demand (docs/decisions/
+ * 20261201-parity-batch1.md). */
+export const listedTools = (files: FileService, extra?: TurnToolSet): { name: string; description: string; inputSchema: unknown; _meta?: typeof ALWAYS_LOAD_META }[] =>
+  [...toolList, ...(extra ? extra.list() : toolRegistry(files).list())].map((t) => (CLAUDE_ON_DEMAND_TOOLS.has(t.name) ? t : { ...t, _meta: ALWAYS_LOAD_META }))
 
 export function makeHandler(files: FileService, db: Database, ctx: ToolCtx, extra?: TurnToolSet) {
   const insert = db.query('INSERT INTO tool_events (turn_id, user_id, tool, summary, ok, tool_use_id, parent_tool_use_id) VALUES (?,?,?,?,?,?,?)')

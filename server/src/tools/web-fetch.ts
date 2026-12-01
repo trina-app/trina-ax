@@ -8,12 +8,12 @@
 // - our own HTTP/1.1 GET over node:net / node:tls: Bun's fetch and node:http follow HTTP(S)_PROXY from the
 //   environment and cannot be pinned to an address (measured), raw sockets can
 // - redirects followed by hand, at most 5, each hop checked again (and shown to the caller first: `onRedirect`, the
-//   echo check of tools/connection-urls.ts redirectGuard); 5 MB / 15 s limits; no cookies or credentials
+//   echo check of tools/connection-urls.ts redirectGuard); 10 MB / 60 s limits; no cookies or credentials
 // - the text goes back wrapped as external data
 // - Office files, CSV tables and ZIP archives (docs/decisions/20261118-office-zip-from-the-web.md): judged by their
 //   bytes (tools/sniff.ts, as save_url does), read through the normal extractors in their sandboxes (the `extract` hook:
 //   files/extract.ts, the text layer only); a zip gives the list of its files, never their contents; a file cut at the
-//   5 MB limit is not read (a cut zip or Office file is no file): the AI is told to save it with save_url and read it
+//   10 MB limit is not read (a cut zip or Office file is no file): the AI is told to save it with save_url and read it
 import dns from 'node:dns/promises'
 import net from 'node:net'
 import os from 'node:os'
@@ -28,9 +28,11 @@ import { PRODUCT, SOURCE_CODE } from '@mycel/shared'
 import { DEMO_OFFLINE_TEXT, demoOffline } from '../demo/fakes/offline'
 import { pageData, sitemapLocs, sitemapPages, thinText } from './page-data'
 
-export const FETCH_MAX_BYTES = 5 * 1024 * 1024
-/** a slow site (a big public report page) gets 30 s, as long as Claude Code's own fetch waits (limits audit 1 #14) */
-export const FETCH_TIMEOUT_MS = 30_000
+/** as much as Claude Code's own fetch reads (parity audit D5, 2026-12-01; 5 MB before) */
+export const FETCH_MAX_BYTES = 10 * 1024 * 1024
+/** a slow site (a big public report page) gets 60 s, as long as Claude Code's own fetch waits (limits audit 1 #14;
+ * parity audit D5: 30 s before) */
+export const FETCH_TIMEOUT_MS = 60_000
 export const FETCH_MAX_REDIRECTS = 5
 export const DEFAULT_MAX_CHARS = 40_000
 // the product's own repository (an edition's public one: scripts/edition-source.ts)

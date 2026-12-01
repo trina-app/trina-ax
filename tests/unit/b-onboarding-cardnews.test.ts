@@ -295,10 +295,13 @@ describe('the website reading and the brand materials (the real web_fetch and a 
     expect((await post('carol', [])).status).toBe(403)
     expect((await post('alice', [])).status).toBe(403)
     await h.api('dana').call(API.saveCompanyProfile, { body: { website: 'https://www.acme.example/', name: 'Acme', oneLine: 'Quiet desk fans', products: 'Desk fans', audience: '', tone: [], avoid: '', sources: [], colors: ['#0e5e4e'] } })
-    const chats = (h.ctx.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n
+    // (the team logo's AI help may run as a hidden task chat, marked in onboarding_file_ranks and deleted after:
+    // docs/decisions/20261128-team-icon-ai-assist.md; not a chat anyone sees)
+    const visibleChats = () => (h.ctx.db.query('SELECT COUNT(*) AS n FROM chats WHERE id NOT IN (SELECT chat_id FROM onboarding_file_ranks)').get() as { n: number }).n
+    const chats = visibleChats()
     const r = await h.api('dana').call(API.welcomeBrand, { body: { files: [] } })
     // docs/DECISIONS.md "W6": nothing starts and nothing installs (no deck chat, no pack skill)
-    expect((h.ctx.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n).toBe(chats)
+    expect(visibleChats()).toBe(chats)
     for (const skill of [GENERAL_CARDNEWS_SKILL, GENERAL_PROMO_SKILL, GENERAL_DECK_SKILL]) expect(fs.existsSync(path.join(h.team, skill))).toBe(false)
     expect(r.progress.resultChatId).toBeNull()
     expect(getSetting<Record<string, any>>(h.ctx.db, WELCOME_SETTING)!.brandAt).toEqual(expect.any(String))

@@ -137,6 +137,7 @@ export class ScheduleCover {
     if (s.type === 'drive_share') return 'a Google Drive shared with the team'
     if (s.type === 'slack') return 'messages the user read in Slack'
     if (s.type === 'chat') return 'files or comments in a shared chat'
+    if (s.type === 'chat_text') return 'messages of another chat'
     return `the name ${s.path}`
   }
 

@@ -6,7 +6,7 @@
 //   └───────────────────────────────────────┴─────┘
 //   shell view (welcome.html) covers everything when no team is open, the team list is shown, or the team
 //   server cannot be reached.
-import { app as electronApp, BaseWindow, dialog, nativeTheme, net, Notification, powerMonitor, session, WebContentsView, type Session, type WebContents } from 'electron'
+import { app as electronApp, BaseWindow, dialog, Menu, nativeTheme, net, Notification, powerMonitor, session, WebContentsView, type Session, type WebContents } from 'electron'
 import { COMPUTER_REPORT_PATH, ComputerReporter, readSystemActivity, SYSTEM_ACTIVITY_EVERY_MS, type SystemActivity } from '../common/system-activity'
 import { join } from 'node:path'
 import { applyMePolicy } from '../common/me-policy'
@@ -46,6 +46,8 @@ import { DirectDownloads } from './downloads'
 import { PAGE_BUSY_GLOBAL, resumePage, type Resume, type ResumeWindow } from '../common/update-guard'
 import { findTarget } from '../common/find-bar'
 import { FindBar } from './find-bar'
+import type { TerminalHost, TermProject } from './terminal'
+import { chatOfUrl, termHeight, termWidth, TERM_HEIGHT, TERM_WIDTH, type TermPlace } from '../common/terminal'
 import type { CreateOffer, CreateView } from '../common/create-team'
 
 export type Mode = 'welcome' | 'team' | 'offline'
@@ -90,6 +92,8 @@ export type AllowAllOutcome = 'changed' | 'unchanged' | 'cancelled' | 'not-allow
 
 export interface AppWindowOptions {
   store: TeamsStore
+  /** the terminal dock's tabs (main/terminal.ts); kept by main.ts across windows */
+  terminal?: TerminalHost
   /** language of the app's own screens right now (it can change while the window is open) */
   locale: () => UiLocale
   distDir: string
@@ -133,6 +137,8 @@ export class AppWindow {
   readonly chrome: WebContentsView
   /** the team address above the team's sign-in pages, drawn by the app (hostbar.html): a page cannot fake it */
   readonly hostbar: WebContentsView
+  /** the terminal dock under the team page (ui/terminal.ts) */
+  readonly term: WebContentsView
   /** Cmd/Ctrl+F: the find bar over the view it searches (main/find-bar.ts) */
   readonly findBar: FindBar
   app?: WebContentsView
@@ -310,7 +316,8 @@ export class AppWindow {
     this.shell = new WebContentsView({ webPreferences: uiPrefs })
     this.chrome = new WebContentsView({ webPreferences: uiPrefs })
     this.hostbar = new WebContentsView({ webPreferences: uiPrefs })
-    for (const v of [this.shell, this.chrome, this.hostbar]) {
+    this.term = new WebContentsView({ webPreferences: uiPrefs })
+    for (const v of [this.shell, this.chrome, this.hostbar, this.term]) {
       guardUiView(v.webContents)
       // a right-click in the app's own text fields (the invite link box, the browser's address): the edit items
       attachContextMenu(v.webContents, { window: this.win, locale: o.locale, allowedOrigins: () => [] })
@@ -397,6 +404,7 @@ export class AppWindow {
     })
     this.win.on('closed', () => clearTimeout(this.chromeRetry))
     void this.hostbar.webContents.loadURL(`${UI_ORIGIN}/hostbar.html`)
+    void this.term.webContents.loadURL(`${UI_ORIGIN}/terminal.html`)
     this.win.on('resize', () => this.layout())
     this.win.on('focus', () => {
       void this.recheck(false)
@@ -411,7 +419,8 @@ export class AppWindow {
       this.saveWindow()
       // close the views while the window still exists (WebContentsView contents are not closed with it)
       this.disposeTeam()
-      for (const v of [this.shell, this.chrome, this.hostbar]) if (!v.webContents.isDestroyed()) v.webContents.close()
+      this.placeTermWindow(false)
+      for (const v of [this.shell, this.chrome, this.hostbar, this.term]) if (!v.webContents.isDestroyed()) v.webContents.close()
       this.findBar.dispose()
       debug('window closed, team disposed')
     })
@@ -831,6 +840,19 @@ export class AppWindow {
     // a press on another team's page never counts for this one (Find work files: WorkFilesController.add)
     this.appInputAt = 0
     this.watchKeys(app, false)
+    // the terminal dock shows the tabs of the AI chat the page shows (/c/<id>)
+    const chatNow = (url: string) => {
+      const team = this.team?.id
+      if (this.app !== app || !team || !this.o.terminal) return
+      const chat = chatOfUrl(url)
+      this.o.terminal.setContext(team, chat)
+      // the chat's project (its tabs open in the folder linked to it on this computer), as the team server says
+      if (chat) void this.chatProject(chat).then((p) => {
+        if (this.app === app && this.team?.id === team && chatOfUrl(app.webContents.getURL()) === chat) this.o.terminal?.setContext(team, chat, p)
+      })
+    }
+    app.webContents.on('did-navigate', (_e, url) => chatNow(url))
+    app.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => isMainFrame && chatNow(url))
     // a right-click: copy a photo, a link or text (Electron shows no menu of its own)
     attachContextMenu(app.webContents, { window: this.win, locale: this.o.locale, allowedOrigins: () => this.allowedOrigins() })
     const failedNavigation = (url: string) => {
@@ -1683,6 +1705,8 @@ export class AppWindow {
     if (this.mode !== 'team' || !this.app) {
       hide(this.app)
       hide(this.hostbar)
+      hide(this.term)
+      this.placeTermWindow(false)
       this.pane?.setBounds(null)
       show(this.shell, { x: 0, y: 0, width: w, height: h })
       this.placeFind()
@@ -1696,15 +1720,195 @@ export class AppWindow {
     // the team address above the page (drawn by the app): on the sign-in pages, and on every page until the team said
     // who is signed in
     // or, while Find work files reads the files the person added, "Trina is reading N files from this computer"
+    // the terminal pane: under the team page, on its right (left of the in-app browser), or in its own window
+    const term = this.o.terminal
+    const place: TermPlace | null = term?.open ? term.place : null
+    const tw = place === 'right' ? termWidth(this.termWidthNow ?? term!.savedWidth, w - pw) : 0
+    const col = Math.max(0, w - pw - tw)
     const top = this.hostLine() || this.reading ? HOSTBAR_HEIGHT : 0
-    if (top) show(this.hostbar, { x: 0, y: 0, width: Math.max(0, w - pw), height: top })
+    if (top) show(this.hostbar, { x: 0, y: 0, width: col, height: top })
     else hide(this.hostbar)
-    show(this.app, { x: 0, y: top, width: Math.max(0, w - pw), height: Math.max(0, h - top) })
+    const th = place === 'bottom' ? termHeight(this.termHeightNow ?? term!.savedHeight, h - top) : 0
+    show(this.app, { x: 0, y: top, width: col, height: Math.max(0, h - top - th) })
+    if (place === 'bottom') show(this.term, { x: 0, y: h - th, width: col, height: th })
+    else if (place === 'right') show(this.term, { x: col, y: 0, width: tw, height: h })
+    else hide(this.term)
+    this.placeTermWindow(place === 'window')
     this.pane?.setBounds(pw ? { x: w - pw, y: 0, width: pw, height: h } : null)
     this.placeFind()
     this.sendPaneWidth()
     this.sendFocus()
   }
+
+  // --------------------------------------------------------------- terminal
+
+  /** the pane's height under the page / width on the right while dragged or set by keys (null: the saved one) */
+  private termHeightNow: number | null = null
+  private termWidthNow: number | null = null
+  private termDragging = false
+  /** the terminal's own window (place 'window') */
+  private termWin: BaseWindow | null = null
+  private termWinClosing = false
+  private termWinSave?: ReturnType<typeof setTimeout>
+
+  /** Ctrl+` (View menu, the pane's ✕): open or close the terminal pane; open gives it the keyboard. */
+  toggleTerminal(open?: boolean) {
+    const term = this.o.terminal
+    if (!term || this.mode !== 'team' || !this.app) return
+    const next = open ?? !term.open
+    term.setOpen(next)
+    this.layout()
+    if (next) {
+      if (term.place === 'window') this.termWin?.focus()
+      this.keysTo(this.term, 'terminal opened')
+    } else if (this.term.webContents.isFocused() && this.app) this.keysTo(this.app, 'terminal closed')
+  }
+
+  /** Move the pane (its place menu): under the page, on its right, or to its own window. */
+  placeTerminal(place: TermPlace) {
+    const term = this.o.terminal
+    if (!term) return
+    term.setPlace(place)
+    if (!term.open) term.setOpen(true)
+    this.layout()
+    if (place !== 'window') this.win.focus()
+    this.keysTo(this.term, 'terminal moved')
+  }
+
+  /** The place menu of the pane's bar (the system's own menu, over the pane). */
+  terminalPlaceMenu() {
+    const term = this.o.terminal
+    if (!term) return
+    const L = this.o.locale()
+    const item = (place: TermPlace, key: UiKey) => ({ label: t(L, key), type: 'radio' as const, checked: term.place === place, click: () => this.placeTerminal(place) })
+    const menu = Menu.buildFromTemplate([item('bottom', 'term.placeBottom'), item('right', 'term.placeRight'), item('window', 'term.placeWindow')])
+    const owner = term.place === 'window' && this.termWin && !this.termWin.isDestroyed() ? this.termWin : this.win
+    menu.popup({ window: owner as unknown as Electron.BrowserWindow })
+  }
+
+  /** The pane's drag edge (ui/terminal.ts): start / move (the pointer on the screen) / end / reset / key (pixels larger). */
+  termDrag(phase: string, x?: number, y?: number) {
+    const term = this.o.terminal
+    if (!term?.open || term.place === 'window' || this.win.isDestroyed()) return
+    const b = this.win.getContentBounds()
+    const right = term.place === 'right'
+    const pw = this.paneShown() ? paneWidthFor(this.paneFraction, b.width) : 0
+    const size = (v: number | null) => (right ? termWidth(v, b.width - pw) : termHeight(v, b.height))
+    const now = size(right ? (this.termWidthNow ?? term.savedWidth) : (this.termHeightNow ?? term.savedHeight))
+    let next: number | null = null
+    if (phase === 'start') this.termDragging = true
+    else if (phase === 'move' && this.termDragging) {
+      const at = right ? x : y
+      if (typeof at === 'number' && Number.isFinite(at)) next = size(right ? b.x + b.width - pw - at : b.y + b.height - at)
+    } else if (phase === 'key' && typeof x === 'number' && Number.isFinite(x)) next = size(now + x)
+    else if (phase === 'reset') next = right ? TERM_WIDTH.default : TERM_HEIGHT.default
+    if (next !== null) {
+      if (right) this.termWidthNow = next
+      else this.termHeightNow = next
+    }
+    if (phase === 'end' || phase === 'reset' || phase === 'key') {
+      this.termDragging = false
+      term.saveSize(right ? { width: next ?? now } : { height: next ?? now })
+    }
+    this.layout()
+  }
+
+  /** The terminal's own window: made and filled with the pane's view (on), or closed (off; the view goes back). */
+  private placeTermWindow(on: boolean) {
+    const term = this.o.terminal
+    let w = this.termWin && !this.termWin.isDestroyed() ? this.termWin : null
+    if (!on) {
+      if (!w) return
+      if (w.contentView.children.includes(this.term)) w.contentView.removeChildView(this.term)
+      this.termWinClosing = true
+      w.close()
+      this.termWinClosing = false
+      this.termWin = null
+      return
+    }
+    if (!w) {
+      const saved = term?.savedBounds
+      w = new BaseWindow({
+        ...(saved ? { x: saved.x, y: saved.y, width: Math.max(400, saved.width), height: Math.max(240, saved.height) } : { width: 900, height: 520 }),
+        minWidth: 400,
+        minHeight: 240,
+        title: t(this.o.locale(), 'term.window'),
+        backgroundColor: windowBackground(),
+        show: false,
+      })
+      const win = w
+      this.termWin = win
+      const fit = () => {
+        if (win.isDestroyed() || !win.contentView.children.includes(this.term)) return
+        const [cw, ch] = win.getContentSize()
+        this.term.setBounds({ x: 0, y: 0, width: cw, height: ch })
+      }
+      const keep = () => {
+        clearTimeout(this.termWinSave)
+        this.termWinSave = setTimeout(() => {
+          if (!win.isDestroyed()) term?.saveSize({ bounds: win.getBounds() })
+        }, 400)
+      }
+      win.on('resize', () => (fit(), keep()))
+      win.on('move', keep)
+      // closed by the person: the pane closes (its place stays 'window'); its view goes back to the main window
+      win.on('close', () => {
+        if (!win.isDestroyed()) term?.saveSize({ bounds: win.getBounds() })
+        if (win.contentView.children.includes(this.term)) win.contentView.removeChildView(this.term)
+        if (this.termWin === win) this.termWin = null
+        if (!this.termWinClosing && term?.open) {
+          term.setOpen(false)
+          this.layout()
+        }
+      })
+    }
+    if (!w.contentView.children.includes(this.term)) w.contentView.addChildView(this.term)
+    const [cw, ch] = w.getContentSize()
+    this.term.setBounds({ x: 0, y: 0, width: cw, height: ch })
+    if (!w.isVisible()) w.show()
+  }
+
+  /** The project of an AI chat, as the team server says (null: none, or no answer). */
+  private async chatProject(chat: string): Promise<TermProject> {
+    const app = this.app
+    const origin = this.currentOrigin
+    if (!app || !origin) return null
+    const get = async (path: string): Promise<Record<string, unknown> | null> => {
+      try {
+        const res = await app.webContents.session.fetch(origin + path, { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' }, cache: 'no-store' })
+        return res.ok ? ((await res.json()) as Record<string, unknown>) : null
+      } catch {
+        return null
+      }
+    }
+    const c = await get(`/api/chats/${encodeURIComponent(chat)}`)
+    const id = typeof c?.projectId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(c.projectId) ? c.projectId : null
+    if (!id) return null
+    const p = await get(`/api/projects/${encodeURIComponent(id)}`)
+    return { id, name: typeof p?.name === 'string' ? p.name.slice(0, 200) : '' }
+  }
+
+  /** The AI asks to run a line (main/terminal.ts): the pane shows the question; the window asks for attention when the
+   * person is elsewhere (it never takes the focus by itself). */
+  terminalAsking() {
+    if (this.win.isDestroyed()) return
+    if (!this.win.isFocused()) this.win.flashFrame(true)
+    if (this.o.terminal?.place === 'window' && this.termWin && !this.termWin.isDestroyed() && !this.termWin.isFocused()) this.termWin.flashFrame(true)
+  }
+
+  /** Send to the pane's page (it may be loading or gone). */
+  sendTerm(channel: string, payload: unknown) {
+    this.send(this.term, channel, payload)
+    // opened, closed or moved (also by the pane's reopen at start): lay the window out again
+    if (channel === 'term:state' && this.o.terminal) {
+      const now = `${this.o.terminal.open}/${this.o.terminal.place}`
+      if (now !== this.termLaid) {
+        this.termLaid = now
+        this.layout()
+      }
+    }
+  }
+  private termLaid = ''
 
   // ------------------------------------------------------------------- find
 
@@ -1837,7 +2041,7 @@ export class AppWindow {
   /** the window's views on screen that could have the keyboard */
   private shownViews(): WebContentsView[] {
     const children = this.win.contentView.children
-    return [this.shell, this.chrome, this.hostbar, this.app, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
+    return [this.shell, this.chrome, this.hostbar, this.app, this.term, this.pane?.shownTab(), this.findBar.view].filter((v): v is WebContentsView => !!v && !v.webContents.isDestroyed() && children.includes(v))
   }
 
   /** the window has the focus and no dialog or right-click menu of the app is open over it */
@@ -1846,7 +2050,7 @@ export class AppWindow {
   }
 
   private keysTo(view: WebContentsView, why: string) {
-    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : 'browser tab'
+    const name = view === this.app ? 'team page' : view === this.chrome ? 'browser toolbar' : view === this.shell ? 'app screen' : view === this.hostbar ? 'host strip' : view === this.findBar.view ? 'find bar' : view === this.term ? 'terminal' : 'browser tab'
     debug('keyboard to', name, why)
     this.giving = view
     try {
@@ -1916,6 +2120,7 @@ export class AppWindow {
     this.send(this.shell, 'ui:locale', payload)
     this.send(this.chrome, 'ui:locale', payload)
     this.send(this.hostbar, 'ui:locale', payload)
+    this.send(this.term, 'ui:locale', payload)
     this.findBar.localeChanged(payload)
     this.updateTitle()
   }

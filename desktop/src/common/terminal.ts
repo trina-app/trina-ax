@@ -1,0 +1,192 @@
+// The terminal dock (docs/decisions/20261130-desktop-terminal.md): the pure parts, unit-tested in
+// tests/unit/e-terminal.test.ts. The main process side is main/terminal.ts, the dock's page ui/terminal.ts, the pty
+// helper desktop/native/term (mycel-term).
+
+/** who opened a tab */
+export type TermOwner = 'person' | 'ai'
+
+/** a tab as the dock shows it */
+export interface TermTabView {
+  id: string
+  title: string
+  by: TermOwner
+  /** the person typed in it (the AI may not stop it then) */
+  typed: boolean
+  /** the shell ended with this code; null while it runs */
+  exited: number | null
+}
+
+/** where the terminal pane is: under the team page, on its right, or in a window of its own */
+export type TermPlace = 'bottom' | 'right' | 'window'
+export const TERM_PLACES: readonly TermPlace[] = ['bottom', 'right', 'window']
+export const asTermPlace = (v: unknown): TermPlace | null => (TERM_PLACES.includes(v as TermPlace) ? (v as TermPlace) : null)
+
+/** what the dock draws */
+export interface TermState {
+  /** the dock is open */
+  open: boolean
+  place: TermPlace
+  /** the terminal can run here (a helper program, not a store build) */
+  available: boolean
+  /** the chat whose tabs are shown ('' before any chat was opened) */
+  chat: string
+  /** the folder new tabs of this chat open in (shown shortened) */
+  folder: string
+  /** the chat's project (its name; null: a chat without a project, or not known yet): new tabs open in the folder linked
+   * to the project on this computer, else in the home folder */
+  project: string | null
+  /** a folder is linked to the chat's project on this computer */
+  chosen: boolean
+  tabs: TermTabView[]
+  active: string | null
+  /** every live tab, of every chat (the dock keeps their screens) */
+  known: string[]
+  /** the AI asks to run this line in a new tab (the first question; one at a time). `otherChat`: for a chat that is not
+   * the one shown */
+  ask: { id: string; command: string; folder: string; otherChat: boolean } | null
+}
+
+/** Scrollback of each tab in the dock (lines). */
+export const TERM_SCROLLBACK = 5000
+/** What the main process keeps of each tab's output (bytes of text): replay for a reloaded dock, reads for the AI. */
+export const TERM_KEEP_CHARS = 256 * 1024
+/** The pane's height under the page and its width on the right: limits and defaults (px); the team page keeps `keep` px. */
+export const TERM_HEIGHT = { min: 120, default: 280, keep: 160 }
+export const TERM_WIDTH = { min: 280, default: 520, keep: 360 }
+
+function within(saved: number | null | undefined, room: number, l: { min: number; default: number; keep: number }): number {
+  const max = Math.max(l.min, room - l.keep)
+  const v = typeof saved === 'number' && Number.isFinite(saved) ? saved : l.default
+  return Math.round(Math.min(max, Math.max(l.min, v)))
+}
+/** The pane's height under the page in a column of `contentHeight`: the saved one within its limits. */
+export const termHeight = (saved: number | null | undefined, contentHeight: number) => within(saved, contentHeight, TERM_HEIGHT)
+/** The pane's width on the right of the page, with `room` px for the page and the pane together. */
+export const termWidth = (saved: number | null | undefined, room: number) => within(saved, room, TERM_WIDTH)
+
+/** The AI chat a team page address shows (`/c/<id>`), else null. */
+export function chatOfUrl(url: string): string | null {
+  let path: string
+  try {
+    path = new URL(url).pathname
+  } catch {
+    return null
+  }
+  const m = /^\/c\/([A-Za-z0-9_-]{1,100})(?:\/|$)/.exec(path)
+  return m ? m[1] : null
+}
+
+/** The shell a new tab starts: macOS and Linux a login shell, Windows Windows PowerShell. */
+export function shellCommand(platform: NodeJS.Platform, env: Record<string, string | undefined>, accountShell: string | null | undefined): string[] {
+  if (platform === 'win32') {
+    const root = env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows'
+    return [`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, '-NoLogo']
+  }
+  const ok = (s: string | null | undefined): s is string => typeof s === 'string' && s.startsWith('/') && !/[\0\n]/.test(s)
+  const shell = ok(env.SHELL) ? env.SHELL : ok(accountShell) ? accountShell : platform === 'darwin' ? '/bin/zsh' : '/bin/bash'
+  return [shell, '-l']
+}
+
+/** Environment variables of the app that never go to the person's shell (prefixes and names). */
+const DROP_PREFIX = ['MYCEL_', 'ELECTRON_', 'CHROME_', 'GOOGLE_API_', 'TEAMAX_']
+const DROP_NAME = new Set(['NODE_OPTIONS', 'NODE_ENV', 'ORIGINAL_XDG_CURRENT_DESKTOP', 'GIO_LAUNCHED_DESKTOP_FILE', 'GIO_LAUNCHED_DESKTOP_FILE_PID'])
+
+/** The shell's environment: the app's, without its own variables, with the terminal's. */
+export function shellEnv(env: Record<string, string | undefined>, o: { platform: NodeJS.Platform; program: string; version: string }): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v !== 'string') continue
+    const up = k.toUpperCase()
+    if (DROP_NAME.has(up) || DROP_PREFIX.some((p) => up.startsWith(p))) continue
+    out[k] = v
+  }
+  if (o.platform !== 'win32') {
+    out.TERM = 'xterm-256color'
+    out.COLORTERM = 'truecolor'
+    // a Mac app started from the Dock has no language set: UTF-8, as Terminal.app does
+    if (o.platform === 'darwin' && !out.LANG && !out.LC_ALL && !out.LC_CTYPE) out.LANG = 'en_US.UTF-8'
+  }
+  out.TERM_PROGRAM = o.program
+  out.TERM_PROGRAM_VERSION = o.version
+  return out
+}
+
+// ------------------------------------------------------------------ helper frames
+
+/** One frame of the helper's protocol (desktop/native/term/main.go). */
+export interface TermFrame {
+  type: string
+  data: Uint8Array
+}
+
+export function encodeFrame(type: 'd' | 'r' | 'c', data: Uint8Array = new Uint8Array(0)): Uint8Array {
+  const b = new Uint8Array(5 + data.length)
+  b[0] = type.charCodeAt(0)
+  new DataView(b.buffer).setUint32(1, data.length)
+  b.set(data, 5)
+  return b
+}
+
+export function resizeFrame(cols: number, rows: number): Uint8Array {
+  const p = new Uint8Array(4)
+  const v = new DataView(p.buffer)
+  v.setUint16(0, clampInt(cols, 2, 1000, 80))
+  v.setUint16(2, clampInt(rows, 2, 1000, 24))
+  return encodeFrame('r', p)
+}
+
+function clampInt(n: number, min: number, max: number, def: number): number {
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def
+}
+
+/** Splits the helper's output into frames (chunks may cut a frame anywhere). */
+export class FrameReader {
+  private buf = new Uint8Array(0)
+  push(chunk: Uint8Array): TermFrame[] {
+    const joined = new Uint8Array(this.buf.length + chunk.length)
+    joined.set(this.buf)
+    joined.set(chunk, this.buf.length)
+    const out: TermFrame[] = []
+    let at = 0
+    while (joined.length - at >= 5) {
+      const n = new DataView(joined.buffer, joined.byteOffset + at + 1, 4).getUint32(0)
+      if (joined.length - at - 5 < n) break
+      out.push({ type: String.fromCharCode(joined[at]), data: joined.slice(at + 5, at + 5 + n) })
+      at += 5 + n
+    }
+    this.buf = joined.slice(at)
+    return out
+  }
+}
+
+/** Keeps the end of a tab's output, at most `max` characters. */
+export class TailText {
+  private parts: string[] = []
+  private size = 0
+  constructor(private max = TERM_KEEP_CHARS) {}
+  push(s: string) {
+    if (!s) return
+    this.parts.push(s)
+    this.size += s.length
+    while (this.size > this.max) {
+      const over = this.size - this.max
+      const first = this.parts[0]
+      if (first.length <= over) {
+        this.parts.shift()
+        this.size -= first.length
+      } else {
+        this.parts[0] = first.slice(over)
+        this.size -= over
+      }
+    }
+  }
+  text(): string {
+    return this.parts.join('')
+  }
+}
+
+/** A short form of a folder for the dock: the home folder as ~. */
+export function shortFolder(folder: string, home: string): string {
+  if (home && (folder === home || folder.startsWith(home + '/') || folder.startsWith(home + '\\'))) return '~' + folder.slice(home.length)
+  return folder
+}
