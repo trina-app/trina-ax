@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 10:27
 - Branch: `fix/lockdown-bookkeeping-tools`
-- Status: in progress
+- Status: done
 - Where: trina-ax `server/src/proxy/model-proxy.ts`, `server/src/chat/subagents.ts` (initProblem),
   `server/src/mcp/protocol.ts`, a new `server/src/engine/bookkeeping-tools.ts`. Why: the engine lockdown and the team
   tool server are core chat (see docs/REPOSITORY-RULES.md)
@@ -53,4 +53,4 @@ The lockdown stays exact for every tool that can change anything; only two bookk
 
 ## Result
 
-Filled in at the end.
+Built as planned: BOOKKEEPING_TOOLS in engine/bookkeeping-tools.ts, used by the model proxy, the init check and the tool handler; tests/unit/lockdown-bookkeeping.test.ts.

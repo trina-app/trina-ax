@@ -14,6 +14,7 @@ import { confidentialTurn, externalSearch } from "../safe-ops/confidential"
 // proxy token comes in the OWN_LOGIN_TURN_HEADER header (ANTHROPIC_CUSTOM_HEADERS). No usage is counted here (the
 // turn's own result does) and a refusal or limit of the Mac's login is passed back as it came (Claude Code refreshes
 // on a 401 by itself).
+import { BOOKKEEPING_TOOLS } from '../engine/bookkeeping-tools'
 import crypto from 'node:crypto'
 import net from 'node:net'
 import type { IncomingMessage } from 'node:http'
@@ -143,7 +144,8 @@ export function checkToolNames(body: unknown, policy: ToolPolicy): string | null
   if (!Array.isArray(tools)) return null
   const bad: string[] = []
   const team = policy.team ? new Set(policy.team) : null
-  const ours = (name: string) => name.startsWith('mcp__team__') && (!team || team.has(name.slice('mcp__team__'.length)))
+  // (a bookkeeping tool, engine/bookkeeping-tools.ts: on any turn, offered or not; a resumed session still carries it)
+  const ours = (name: string) => name.startsWith('mcp__team__') && (!team || team.has(name.slice('mcp__team__'.length)) || BOOKKEEPING_TOOLS.has(name.slice('mcp__team__'.length)))
   for (const t of tools as Record<string, unknown>[]) {
     const type = t && typeof t === 'object' ? t.type : undefined
     const name = t && typeof t === 'object' ? t.name : undefined
