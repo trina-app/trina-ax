@@ -56,8 +56,13 @@ const net: NetOptions = {
 
 describe('a wrong address said as the address (refusal.ts wrongBase)', () => {
   test('the service names the path its key is for; a 403 at a first page; else not the address', () => {
+    // an MCP server (called at exactly its address): a named path the address is not under is the address
     expect(wrongBase('https://pm.example.com/', 403, 'PAT is for /api/* only')).toBe('wrong_base:403:/api/*')
     expect(wrongBase('https://pm.example.com/v2', 403, 'use "/api/cli" with this token')).toBe('wrong_base:403:/api/cli')
+    // an HTTP API (every call is built under its base): a path below the base is reachable, never the address
+    expect(wrongBase('https://pm.example.com/', 403, 'PAT is for /api/* only', true)).toBeNull()
+    expect(wrongBase('https://pm.example.com/v2', 403, 'use "/api/cli" with this token', true)).toBe('wrong_base:403:/api/cli')
+    expect(wrongBase('https://pm.example.com/', 403, '', true)).toBeNull()
     // a 401 refuses the key itself, whatever path its words name; never "//" or ".."
     expect(wrongBase('https://pm.example.com/v2', 401, 'Invalid token, see /docs/auth')).toBeNull()
     expect(wrongBase('https://pm.example.com/v2', 403, 'go to //evil.example/x')).toBeNull()
@@ -137,11 +142,12 @@ describe('the chat card through a connection\'s life', () => {
   const sealed = async (k: string) => sealSecret(await credentialsOf(h.ctx).sealer.publicKey(), k, 'integration.secret')
   const create = (who: string, scope: 'personal' | 'team', name: string) => integrationsOf(h.ctx).create(activeUser(h.ctx.db, who)!, { kind: 'mcp', name, url: 'https://mcp.svc.example.com/mcp', auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY, ...(scope === 'team' ? { access: { everyone: true, groups: [], users: [] } } : {}) }, scope, 'en')
 
-  test('an HTTP API saved at a site\'s first page: the service named the path its key is for, so the address is said wrong', async () => {
+  test('an HTTP API saved at a site\'s first page whose 403 names a path below it: not checked yet, never "wrong address" (owner, 0.31.0)', async () => {
+    // the owner's run: "PAT is for /api/* only" at the base, and a real call under /api/ with the same key worked
     const r = await integrationsOf(h.ctx).create(activeUser(h.ctx.db, 'alice')!, { kind: 'http', name: 'PM', url: 'https://pm.example.com/', auth: 'bearer', authHeader: null, notes: null, writePolicy: 'ask', secret: KEY }, 'personal', 'ko')
-    expect(getRow(h.ctx.db, r.id)).toMatchObject({ status: 'error', last_error: 'wrong_base:403:/api/*' })
-    expect(r.lastError).toContain('주소가 맞지 않는 것 같아요')
-    expect(r.lastError).not.toContain('로그인')
+    expect(getRow(h.ctx.db, r.id)).toMatchObject({ status: 'error', last_error: 'http_status:403' })
+    expect(r.unconfirmed).toBe(true)
+    expect(r.lastError ?? '').not.toContain('주소가 맞지 않는 것 같아요')
     await integrationsOf(h.ctx).remove(activeUser(h.ctx.db, 'alice')!, r.id)
   })
 

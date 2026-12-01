@@ -90,6 +90,7 @@ import { notificationsOf, notifyEngineStartFailed } from '../notifications/servi
 import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
+import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
 import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
@@ -458,6 +459,9 @@ export const CHAT_VERSION_TOOLS: ReadonlySet<string> = new Set(['write', 'edit',
 const CALL_NOW = new AsyncLocalStorage<{ name: string; args: unknown; deferred: string | null }>()
 /** the tool of the async context a card is raised in, tracked or not: a server card's group key (AskUserRequest.batch) */
 const TOOL_NOW = new AsyncLocalStorage<string>()
+/** the cards raised inside one call of the engine (the outermost runAsCall): marked delivered when the call returns
+ * while the answer still runs (TurnExec.cardsDelivered), else the next message learns their outcome (chat/earlier-cards.ts) */
+const CARDS_NOW = new AsyncLocalStorage<Set<string>>()
 
 /** A server card raised inside a tool call, with the tool's name as its group key when it has none of its own. */
 export function batchKeyed(request: TurnRequest, tool: string | null): TurnRequest {
@@ -745,6 +749,18 @@ export class TurnExec {
    * connection the card made, so another key after a failed check goes to that same connection, and the connect still
    * running, which the tool waits for (docs/INTEGRATIONS.md "Connecting from a chat") */
   readonly connectCards = new Map<string, ConnectCard>()
+  /** every card raised inside a call of this answer, by request id: how it closed and whether the call's result reached
+   * the engine (chat/earlier-cards.ts; a test's stand-in turn made with Object.create has none) */
+  private raisedCards = new Map<string, { request: TurnRequest; tool: string | null; delivered: boolean; closed: CardClose; answer: unknown }>()
+  /** a card's own outcome for the next message when its result does not reach the AI (connect-service.ts) */
+  private cardDescribers = new Map<string, NonNullable<EarlierCard['describe']>>()
+  /** `describe`: what card `requestId` came to, read when the person's next message starts (chat/earlier-cards.ts) */
+  describeCard(requestId: string, describe: NonNullable<EarlierCard['describe']>) { this.cardDescribers?.set(requestId, describe) }
+  /** a call returned while the answer still runs: its cards' results reached the engine */
+  private cardsDelivered(ids: Set<string>) {
+    if (this.stopReason || this.finishing || this.status === 'finished' || this.abort.signal.aborted) return
+    for (const id of ids) { const c = this.raisedCards?.get(id); if (c) c.delivered = true }
+  }
   private lastFileEvent = 0
   /** new files of this turn left loose at the top of shared/, a group's folder or the team root that no note named yet
    * (file-placement.ts) */
@@ -1663,6 +1679,9 @@ export class TurnExec {
     // the person's own waiting cards this message closed (they wrote instead of answering): each call declined
     const movedQ = movedOnNote(spec.movedOn ?? [])
     // a waiting call's card of this person still open here (the person wrote instead of pressing it): the AI points to it
+    // cards of the answer before whose results never reached the AI (it was stopped or ended meanwhile): what each came to
+    let earlierQ = ''
+    try { earlierQ = earlierCardsBlock(takeEarlierCards(rt, spec.chatId, spec.userId)) } catch (e) { rt.log.warn('reading the earlier cards failed', { err: e, turn: this.id }) }
     let waitingQ = ''
     if (!this.restricted) { try { waitingQ = waitingCardsNote(rt.db, spec.chatId, spec.userId, this.id) } catch (e) { rt.log.warn('reading the waiting cards failed', { err: e, turn: this.id }) } }
     // a shared chat: another person's waiting read card this message closed (whose request stopped there), and another
@@ -1682,7 +1701,7 @@ export class TurnExec {
     }
     // typed in the search box and sent with "Ask Trina": short words mean "where is this", across past chats, rooms and files
     const fromSearch = spec.origin === 'search' ? SEARCH_ORIGIN_NOTE : ''
-    const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
+    const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(userMsg.content, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(userMsg.content)
@@ -6304,7 +6323,13 @@ export class TurnExec {
   /** run `fn` as `call` (callNow inside it); null: as no tracked call */
   runAsCall<T>(call: { name: string; args: unknown; deferred: string | null } | null, fn: () => Promise<T>, tool?: string): Promise<T> {
     const inner = () => (call ? CALL_NOW.run(call, fn) : CALL_NOW.exit(fn))
-    return tool ? TOOL_NOW.run(tool, inner) : inner()
+    const run = () => (tool ? TOOL_NOW.run(tool, inner) : inner())
+    // the engine's own call (the outermost): the cards it raises are its, delivered with its result (cardsDelivered)
+    if (CARDS_NOW.getStore()) return run()
+    const cards = new Set<string>()
+    const p = CARDS_NOW.run(cards, run)
+    p.then(() => this.cardsDelivered(cards), () => this.cardsDelivered(cards))
+    return p
   }
   /** the call the person's answer runs again (replayCalls): its cards take their answers at once, each once, in order
    * (`answers`: the earlier cards of the call and the card they pressed last) */
@@ -6475,6 +6500,9 @@ export class TurnExec {
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.closeRequest(request.requestId, null, 'timeout'), o.timeoutMs)
       this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer })
+      // a card of a call of the engine: kept until the call's result reaches it (chat/earlier-cards.ts)
+      const call = CARDS_NOW.getStore()
+      if (call && this.raisedCards) { call.add(request.requestId); this.raisedCards.set(request.requestId, { request, tool: TOOL_NOW.getStore() ?? null, delivered: false, closed: null, answer: undefined }) }
       this.humanWaits++
       // waiting for a person: the turn's queue slot goes to the next answer meanwhile (ChatRuntime.turnWaiting)
       if (this.humanWaits === 1) { try { this.rt.turnWaiting(this) } catch (e) { this.rt.log.warn('giving the slot back while waiting failed', { err: e, turn: this.id }) } }
@@ -6553,6 +6581,8 @@ export class TurnExec {
     if (!r) return
     this.requests.delete(requestId)
     clearTimeout(r.timer)
+    const raised = this.raisedCards?.get(requestId)
+    if (raised) { raised.closed = reason; raised.answer = value }
     this.humanWaits = Math.max(0, this.humanWaits - 1)
     this.sign()
     const ev = { type: 'turn.request.closed' as const, data: { turnId: this.id, requestId, reason } }
@@ -6837,6 +6867,15 @@ export class TurnExec {
     } catch (e) { this.rt.log.error('recording the failed turn end failed', { err: e, turn: this.id }) }
   }
 
+  /** The cards whose call's result never reached the engine (the answer ended while one was open or its call was
+   * finishing): kept for the person's next message in this chat, with each one's outcome (chat/earlier-cards.ts) */
+  private keepUndelivered() {
+    const left = [...(this.raisedCards?.values() ?? [])].filter((c) => !c.delivered)
+    if (!left.length) return
+    const why = this.stopReason === 'stopped' ? 'the user pressed Stop' : this.stopReason === 'timeout' ? 'it stalled and was ended' : this.stopReason === 'shutdown' ? 'the server stopped' : this.error ? 'it ended with an error' : 'it ended'
+    keepEarlierCards(this.rt, this.spec.chatId, this.spec.userId, why, left.map((c) => ({ tool: c.tool, kind: c.request.kind, what: cardWhat(c.request), closed: c.closed, answer: c.answer, describe: this.cardDescribers.get(c.request.requestId) })))
+  }
+
   /** Each step of the end on its own: one failing (a card, the relay, a step's audit) does not skip the others. */
   private finishStep(what: string, f: () => void) {
     try { f() } catch (e) { this.rt.log.error('a turn end step failed', { err: e, turn: this.id, step: what }) }
@@ -6853,6 +6892,7 @@ export class TurnExec {
     this.redactorNow = null
     this.content = this.redact(this.content)
     for (const [id] of this.requests) this.finishStep('card', () => this.closeRequest(id, null, 'turn_ended'))
+    this.finishStep('earlier cards', () => this.keepUndelivered())
     this.finishStep('relay', () => this.rt.relay.cancelTurn(this.id))
     this.finishStep('local relay', () => this.rt.localRelay.cancelTurn(this.id))
     this.finishStep('proxy', () => this.proxyUnsubscribe?.())
