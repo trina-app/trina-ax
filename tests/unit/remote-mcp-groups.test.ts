@@ -107,7 +107,7 @@ test('a member never gets mcp:admin, whatever the app asked or the body says, an
   expect(f.names(m.token).filter(n => GROUP.includes(n))).toEqual([])
   for (const name of GROUP) {
     const r = await f.call(m.token, name, name === 'group_create' ? { name: 'Sneaky' } : {})
-    expect(r.isError).toBe(true); expect(text(r)).toContain('no permission')
+    expect(r.isError).toBe(true); expect(text(r)).toContain('owners and admins can use')
   }
   // a refresh cannot add it
   expect(() => f.oauth.token({ client_id: f.client.client_id, grant_type: 'refresh_token', refresh_token: m.refresh, scope: ALL, resource: f.oauth.resource() })).toThrow('invalid_scope')
@@ -143,7 +143,7 @@ test('an admin demoted after granting loses the group tools on the next call, fo
   // demoted in Admin › Members: the scope comes off the grant at once
   await f.owner.call('PATCH', `/api/admin/users/${f.helper.id}`, { role: 'member' })
   expect(f.names(g.token).filter(n => GROUP.includes(n))).toEqual([])
-  expect(text(await f.call(g.token, 'group_create', { name: 'Late group' }))).toContain('no permission')
+  expect(text(await f.call(g.token, 'group_create', { name: 'Late group' }))).toContain('owners and admins can use')
   expect(f.groupCount()).toBe(0)
   // made admin again: the old grant does not get it back; the file tools keep working
   await f.owner.call('PATCH', `/api/admin/users/${f.helper.id}`, { role: 'admin' })

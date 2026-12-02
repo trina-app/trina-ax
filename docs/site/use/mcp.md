@@ -8,7 +8,7 @@ connect each app once. For most apps there is nothing to copy: you sign in on th
 GitHub, give you a key instead.
 
 :::note
-Before 0.4.0 this screen is called **External services**. These connections use MCP, a common way for apps to offer
+These connections use MCP, a common way for apps to offer
 tools to an AI; you don't need to know more about it to use them.
 :::
 

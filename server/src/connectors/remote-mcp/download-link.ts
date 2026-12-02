@@ -21,6 +21,7 @@ import { HttpError } from '../../http/errors'
 import { hash, OAuthError, secret } from './policy'
 import { remoteOAuthOf, type Grant, type RemoteOAuth } from './oauth'
 import { fail, type UploadOutcome } from './upload'
+import { invalidInput } from './input'
 
 /** Public path of the download links (outside /api: no cookie session; the token is the auth). */
 export const DOWNLOAD_PATH = '/connector-downloads/'
@@ -60,7 +61,7 @@ function readable(ctx: AppContext, user: Principal, filePath: string) {
  * read scope (tools.ts), as a read does, before the link exists; its refusal (a full scope) is the answer. */
 export function createDownloadLink(ctx: AppContext, oauth: RemoteOAuth, grant: Grant, user: Principal, args: unknown, join: (rel: string) => string | null): UploadOutcome {
   const input = CreateDownloadLinkInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send path.')
+  if (!input.success) return fail(invalidInput(input.error, 'Send path.'))
   const filePath = input.data.path
   try { oauth.rate('download-link-grant', grant.id, DOWNLOAD_LIMITS.perGrantPerMinute) } catch (e) {
     if (e instanceof OAuthError) return fail('Too many download links for this connection; retry in a minute.')
