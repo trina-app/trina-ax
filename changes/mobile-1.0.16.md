@@ -1,1 +1,0 @@
-- Phone app 1.0.16 for iPhone and Android: the app no longer sometimes asks you to enter your team again.
