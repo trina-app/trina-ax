@@ -19,6 +19,7 @@
 //	mycel-ctl auto-update on|off|status [--json] [--no-restart] [--max-wait S]
 //	mycel-ctl allow-unsigned on|off|status [--json] [--no-restart] [--max-wait S]
 //	mycel-ctl codex-login
+//	mycel-ctl devenv-acl setup|run <runId>|done <runId>|giveback-all|probe (the dev environment's run account)
 //	mycel-ctl supervise
 //	mycel-ctl notices-set | set-server-config | relay-registration-set | relay-key-proof | idle-wait | prepare-stop |
 //	          backup-prepare | backup-upload | export | reset-link | owner-recovery-claimed | setup-token-rotate | credentials-escrow-out |
@@ -83,6 +84,7 @@ const usage = `usage: mycel-ctl <command> [--base /var/lib/mycel]
   auto-update on|off|status              automatic updates: the update timer, the app's own updates (install.json, server.json)
   allow-unsigned on|off|status           accept unsigned versions (development builds) or signed releases only; units, restart
   codex-login                            sign the engine account in to Codex (device code)
+  devenv-acl setup|run|done|giveback-all the dev environment's run account: ACLs on the team folder (install-srt.sh, run units)
   supervise                              run firewall, launcher and server without systemd (tests, not supported)
 tenant commands of the hosted service (ax-hostd, control-plane 3.5.3; every one takes --json and prints one JSON object):
   status --json | apply-plan | update --version V | notices-set | set-server-config | relay-registration-set
@@ -179,6 +181,8 @@ func runEnv(e *env, args []string) int {
 		code, err = cmdServerWrite(e, rest)
 	case "server-config-merge": // internal: re-executed as the server account
 		code, err = cmdServerConfigMerge(e, rest)
+	case "devenv-acl": // the dev environment's run account (devenvacl.go): install-srt.sh and the run template
+		code, err = cmdDevenvACL(e, rest)
 	case "-h", "--help", "help":
 		fmt.Fprintln(e.stdout, usage)
 		return 0

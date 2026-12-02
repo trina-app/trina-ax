@@ -181,6 +181,8 @@ sudo ./install-linux.sh install --from . --engine claude --engine codex
 ```
 
 - 계정 `axserver`(서버)·`axagent`(AI 엔진)을 시스템 계정으로 만든다. 모든 파일은 `/var/lib/mycel` 아래.
+  개발 환경을 켜면 AI가 돌리는 명령(`box_shell`)용 계정 `axrun`도 만든다. 데이터베이스·비밀·설정에는 손이 닿지 않는다
+  (업데이트도 알아서 옮긴다. [결정](decisions/20261202-devenv-run-account.md)).
 - 시스템 패키지는 키트 안의 한 목록(`app/<버전>/root/packages.json`, 저장소의 `scripts/system/packages.json`)에서 apt로
   설치한다(`--skip-apt`로 끔). 호스팅 서버의 이미지도 같은 목록에서 설치하므로, 기본 설치는 호스팅 서버와 같은 패키지를 갖는다.
   - 늘 설치(`--minimal`에서도): bubblewrap, nftables, poppler-utils, ffmpeg, libheif-examples 등 서버가 쓰는 것. 설치할 수

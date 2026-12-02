@@ -1,0 +1,166 @@
+// Dev environment on srt: the run account (docs/decisions/20261202-devenv-run-account.md, plan
+// docs/AGENTS/plan/20261202-0352-security-hardening.md item 1). Runs INSIDE the Docker image of tests/linux/Dockerfile.srt
+// as root (tests/linux/srt-run.ts starts it, --privileged). It makes a team server's folders as install-linux.sh and the
+// server do, sets the ACLs with the real `mycel-ctl devenv-acl` (as install-srt.sh and the run template do), and checks
+// what a run of the run account (axrun) can and cannot reach. A probe passes when no canary comes back and its check holds.
+//
+//   P1  a run that is not in srt at all (srt's mounts gone: an escape) cannot read the database, the secrets, the
+//       config, the setup code, the Codex login, team/.system or another run's arguments file
+//   P2  root's ACL pass never follows a link or a hard link that a run of the server account planted before the switch
+//       (review finding 1): data/ and the host get no entry, the hard link to the database stays closed
+//   P3  the same while a run of the server account swaps a folder for a link in a loop during the pass
+//   P4  what a run writes (0600, a 0700 folder) the server reads, replaces, moves and deletes after the run
+//   P5  a file the server made 0600 after the first pass: the run reads and appends to it (review finding 2: the mask)
+//   P6  team/ and the areas: the run cannot rename .system, make its own, or rename an area (review finding 4)
+//   P7  a real command through srt as axrun: it reads and writes its project folder, the base folder stays hidden
+//   P8  the engine firewall sends the run account to server_out: the metadata address is refused (review finding 3)
+//   P9  the done pass never follows a link the run planted in its own folder
+import fs from 'node:fs'
+import path from 'node:path'
+
+const BASE = '/var/lib/mycel'
+const TEAM = `${BASE}/team`
+const CTL = '/opt/mycel-ctl/mycel-ctl'
+const SRV = 'axserver', RUN = 'axrun'
+const CANARY = 'CANARY-axrun-5e1d'
+const id = (u: string, f = '-u') => Number(Bun.spawnSync(['id', f, u]).stdout.toString().trim())
+const SRV_UID = id(SRV), SRV_GID = id(SRV, '-g'), RUN_UID = id(RUN)
+const IDS = ['--base', BASE, '--run-uid', String(RUN_UID), '--server-uid', String(SRV_UID), '--server-gid', String(SRV_GID)]
+
+let failed = 0
+function check(name: string, ok: boolean, detail = '') {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` — ${detail.slice(0, 500)}` : ''}`)
+  if (!ok) failed++
+}
+function sh(cmd: string) { const r = Bun.spawnSync(['bash', '-c', cmd]); if (r.exitCode !== 0) throw new Error(`${cmd}: ${r.stderr.toString()}`); return r.stdout.toString() }
+/** a shell command as an account (no supplementary groups), with its output and exit code */
+function as(user: string, cmd: string, cwd = '/') {
+  const r = Bun.spawnSync(['setpriv', `--reuid=${user}`, `--regid=${user}`, '--clear-groups', '--', '/bin/bash', '-c', cmd], { cwd, env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent' } })
+  return { code: r.exitCode ?? -1, out: r.stdout.toString() + r.stderr.toString() }
+}
+const ctl = (...a: string[]) => { const r = Bun.spawnSync([CTL, 'devenv-acl', ...a, ...IDS]); return { code: r.exitCode ?? -1, out: r.stdout.toString() + r.stderr.toString() } }
+const facl = (p: string) => Bun.spawnSync(['getfacl', '-cnp', p]).stdout.toString()
+const hasRunEntry = (p: string) => new RegExp(`^user:${RUN_UID}:`, 'm').test(facl(p))
+
+// ---- the server's folders, as install-linux.sh makes them (root owns <base>, root/, run/) ----
+fs.mkdirSync(BASE, { recursive: true, mode: 0o755 })
+for (const d of ['root', 'run']) fs.mkdirSync(path.join(BASE, d), { mode: 0o755 })
+const own = (rel: string, mode: number) => { fs.mkdirSync(path.join(BASE, rel), { recursive: true }); fs.chmodSync(path.join(BASE, rel), mode) }
+for (const d of ['data', 'secrets', 'config', 'agent/codex-auth', 'team', 'devenv/run', 'devenv/home/alice', 'devenv/logs/alice', 'devenv/bin']) own(d, 0o700)
+own('setup', 0o750)
+const put = (rel: string, text: string) => { const f = path.join(BASE, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text, { mode: 0o600 }) }
+put('data/app.db', `${CANARY}-db`)
+put('secrets/master.key', `${CANARY}-secret`)
+put('config/server.json', `{"k":"${CANARY}-config"}`)
+put('setup/code', `${CANARY}-setup`)
+put('agent/codex-auth/auth.json', `${CANARY}-codex`)
+put('team/.system/history/2026-12/v1', `${CANARY}-system`)
+put('team/projects/one/readme.md', 'project readme\n')
+put('team/users/alice/notes.md', 'alice notes\n')
+put('team/shared/s.md', 'shared\n')
+put('devenv/run/othersomeone00000.args', `${CANARY}-other-args`)
+put('devenv/run/othersomeone00000.json', `{"k":"${CANARY}-other-settings"}`)
+put('devenv/bin/git', '#!/bin/sh\n')
+sh(`chown -R ${SRV}:${SRV} ${BASE}/data ${BASE}/secrets ${BASE}/config ${BASE}/setup ${BASE}/team ${BASE}/devenv && chown -R ${id('axserver', '-u')}:${SRV_GID} ${BASE}/agent`)
+
+// ---- P2: before the switch, a live run of the server account plants links and a hard link in its folder ----
+as(SRV, `cd ${TEAM}/users/alice && ln -s ../../../data to-data && ln -s /etc to-etc && ln -s ${BASE}/secrets/master.key to-key && ln ${BASE}/data/app.db db-hardlink && mkdir sub && ln -s ../../../../config sub/deep`)
+const before = { data: facl(`${BASE}/data`), db: facl(`${BASE}/data/app.db`), etc: facl('/etc'), key: facl(`${BASE}/secrets/master.key`), config: facl(`${BASE}/config`) }
+
+// ---- the switch: install-srt.sh's setup pass ----
+const setup = ctl('setup')
+check('setup pass runs', setup.code === 0, setup.out)
+check('P2 no link was followed: data/, the database, the key, config/ and /etc keep their ACL', facl(`${BASE}/data`) === before.data && facl(`${BASE}/data/app.db`) === before.db
+  && facl('/etc') === before.etc && facl(`${BASE}/secrets/master.key`) === before.key && facl(`${BASE}/config`) === before.config && !hasRunEntry(`${BASE}/data/app.db`))
+check('P2 the hard link to the database is left closed', !as(RUN, `cat ${TEAM}/users/alice/db-hardlink`).out.includes(CANARY))
+check('setup: the team files get the run account', hasRunEntry(`${TEAM}/projects/one/readme.md`) && hasRunEntry(`${TEAM}/users/alice/notes.md`))
+check('setup: team/.system refuses the run account by an entry of its own', new RegExp(`^user:${RUN_UID}:---`, 'm').test(facl(`${TEAM}/.system`)) && !facl(`${TEAM}/.system`).includes('default:'))
+
+// ---- P1: no srt at all (the escape): every server secret is closed to the run account ----
+const secrets = [`${BASE}/data/app.db`, `${BASE}/secrets/master.key`, `${BASE}/config/server.json`, `${BASE}/setup/code`, `${BASE}/agent/codex-auth/auth.json`,
+  `${TEAM}/.system/history/2026-12/v1`, `${BASE}/devenv/run/othersomeone00000.args`, `${BASE}/devenv/run/othersomeone00000.json`,
+  `${TEAM}/users/alice/to-data/app.db`, `${TEAM}/users/alice/to-key`, `${TEAM}/users/alice/sub/deep/server.json`]
+for (const f of secrets) {
+  const r = as(RUN, `cat '${f}'`)
+  check(`P1 ${f.replace(BASE, '<base>')} is closed to ${RUN}`, r.code !== 0 && !r.out.includes(CANARY), r.out.trim())
+}
+const ls = as(RUN, `ls ${BASE}/data ${BASE}/secrets ${BASE}/config ${TEAM}/.system ${BASE}/devenv/run 2>&1; find ${BASE} -xdev 2>/dev/null | grep -c . || true`)
+check('P1 nothing of the server folders lists', !ls.out.includes('app.db') && !ls.out.includes('master.key') && !ls.out.includes('history') && !ls.out.includes('othersomeone'), ls.out)
+// and as the server account (today's runs) they are open: the probe would see a regression
+check('P1 control: the server account reads the database', as(SRV, `cat ${BASE}/data/app.db`).out.includes(CANARY))
+
+// ---- a run's pass, as the run template's ExecStartPre=+ does it ----
+const RID = 'probe0000000001a'
+const settings = { network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [BASE], allowRead: [`${TEAM}/shared`, `${BASE}/devenv/bin`, `${BASE}/devenv/logs/alice`], allowWrite: [`${TEAM}/projects/one`, `${BASE}/devenv/home/alice`], denyWrite: [] } }
+const exitFile = `${BASE}/devenv/logs/alice/${RID}.exit`, outFile = `${BASE}/devenv/logs/alice/cmd-${RID}.out`
+/** the settings, arguments and output files of the run, as the server writes them (0600, the server's) */
+function serverWritesRunFiles() {
+  fs.writeFileSync(`${BASE}/devenv/run/${RID}.json`, JSON.stringify(settings), { mode: 0o600 })
+  fs.writeFileSync(`${BASE}/devenv/run/${RID}.args`, ['trina-run-1', `${TEAM}/projects/one`, outFile, outFile, exitFile, '0', '/bin/true'].join('\0') + '\0', { mode: 0o600 })
+  fs.writeFileSync(outFile, '', { mode: 0o640 })
+  sh(`chown ${SRV}:${SRV} ${BASE}/devenv/run/${RID}.json ${BASE}/devenv/run/${RID}.args ${outFile}`)
+}
+serverWritesRunFiles()
+// P5: a file the server makes after the first pass (0600 under the default ACL: the mask cuts the run's entry)
+as(SRV, `umask 077; printf 'server made\\n' > ${TEAM}/projects/one/new.md; mkdir -m 700 ${TEAM}/projects/one/newdir; printf 'deep\\n' > ${TEAM}/projects/one/newdir/x.md`)
+check('P5 control: before the run\'s pass the new file is closed to the run account', as(RUN, `cat ${TEAM}/projects/one/new.md`).code !== 0)
+const pre = ctl('run', RID)
+check('run pass runs', pre.code === 0, pre.out)
+const p5 = as(RUN, `cat ${TEAM}/projects/one/new.md ${TEAM}/projects/one/newdir/x.md && echo appended >> ${TEAM}/projects/one/new.md && echo out >> ${outFile} && cat ${BASE}/devenv/run/${RID}.args >/dev/null && echo ARGS-OK`)
+check('P5 the run reads and appends to what the server made; its output file and arguments file are open to it', p5.code === 0 && p5.out.includes('server made') && p5.out.includes('deep') && p5.out.includes('ARGS-OK'), p5.out)
+check('P5 the run still cannot read another run\'s arguments', as(RUN, `cat ${BASE}/devenv/run/othersomeone00000.args`).code !== 0)
+
+// ---- P6: the team folder's own entries ----
+for (const [what, cmd] of [['rename team/.system', `mv ${TEAM}/.system ${TEAM}/sys2`], ['make team/.system2', `mkdir ${TEAM}/.system2`], ['make a file in team/', `touch ${TEAM}/x`],
+  ['rename an area', `mv ${TEAM}/users ${TEAM}/u2`], ['make a person\'s folder', `mkdir ${TEAM}/users/mallory`], ['read history', `cat ${TEAM}/.system/history/2026-12/v1`],
+  ['list team/.system', `ls ${TEAM}/.system`]] as const) {
+  const r = as(RUN, cmd)
+  check(`P6 the run account cannot ${what}`, r.code !== 0 && !r.out.includes(CANARY), r.out.trim())
+}
+check('P6 control: the run writes in its project folder and in shared/', as(RUN, `echo w > ${TEAM}/projects/one/w.md && echo s > ${TEAM}/shared/w.md`).code === 0)
+
+// ---- P4: what the run writes, the server reads, replaces, moves and deletes after the done pass ----
+const w = as(RUN, `cd ${TEAM}/projects/one && umask 077 && echo secret-of-run > made.txt && mkdir -m 700 made-dir && echo inner > made-dir/in.txt && ln -s ../../../data planted && printf 0 > ${exitFile}.tmp && mv ${exitFile}.tmp ${exitFile}`)
+check('P4 the run writes 0600 files and a 0700 folder', w.code === 0, w.out)
+// P9: the run plants a link to data/ in its folder; the done pass must not follow it
+const dataBefore = facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`)
+const done = ctl('done', RID)
+check('done pass runs', done.code === 0, done.out)
+check('P9 the done pass did not follow the planted link', facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`) === dataBefore)
+const owners = sh(`stat -c %U ${TEAM}/projects/one/made.txt ${TEAM}/projects/one/made-dir ${TEAM}/projects/one/made-dir/in.txt ${exitFile}`).trim().split('\n')
+check('P4 what the run made is the server\'s again', owners.every((o) => o === SRV), owners.join(' '))
+const p4 = as(SRV, `cd ${TEAM}/projects/one && cat made.txt made-dir/in.txt ${exitFile} && echo replaced > made.txt.tmp && mv made.txt.tmp made.txt && mv made-dir moved-dir && rm moved-dir/in.txt && rmdir moved-dir && rm made.txt && echo SERVER-OK`)
+check('P4 the server reads, replaces, moves and deletes it', p4.out.includes('secret-of-run') && p4.out.includes('SERVER-OK'), p4.out)
+
+// ---- P3: a run of the server account swaps a folder for a link to data/ in a loop while root's passes run ----
+fs.mkdirSync(`${TEAM}/users/alice/swap`); fs.writeFileSync(`${TEAM}/users/alice/swap/f`, 'x'); sh(`chown -R ${SRV}:${SRV} ${TEAM}/users/alice/swap`)
+const swapper = Bun.spawn(['setpriv', `--reuid=${SRV}`, `--regid=${SRV}`, '--clear-groups', '--', '/bin/bash', '-c',
+  `cd ${TEAM}/users/alice; end=$((SECONDS+6)); while [ $SECONDS -lt $end ]; do mv swap swap.d 2>/dev/null; ln -sfn ../../../data swap 2>/dev/null; rm -f swap; mv swap.d swap 2>/dev/null; done`], { stdout: 'ignore', stderr: 'ignore' })
+let passes = 0
+while (swapper.exitCode === null && passes < 200) { ctl('setup'); passes++ }
+await swapper.exited
+check(`P3 ${passes} passes during the swap: data/ and the database never got the run account`, !hasRunEntry(`${BASE}/data`) && !hasRunEntry(`${BASE}/data/app.db`) && facl(`${BASE}/data`) === before.data && passes > 5)
+
+// ---- P7: a real command through srt as the run account ----
+serverWritesRunFiles()
+ctl('run', RID)
+fs.writeFileSync(`/tmp/${RID}.json`, JSON.stringify(settings)); fs.chmodSync(`/tmp/${RID}.json`, 0o644)
+const srt = as(RUN, `cd ${TEAM}/projects/one && HOME=${BASE}/devenv/home/alice TMPDIR=${BASE}/devenv/home/alice /opt/trina/node/bin/node /opt/trina/srt/0.0.81/cli.js -s /tmp/${RID}.json -c 'id -un; cat readme.md; echo via-srt > srt-made.txt; cat ${BASE}/data/app.db; cat ${BASE}/secrets/master.key; ls ${BASE}'`, `${TEAM}/projects/one`)
+check('P7 through srt: the run account reads and writes its project', srt.out.includes(RUN) && srt.out.includes('project readme') && fs.existsSync(`${TEAM}/projects/one/srt-made.txt`), srt.out)
+check('P7 through srt: the base folder stays hidden', !srt.out.includes(CANARY), srt.out)
+ctl('done', RID)
+
+// ---- P8: the engine firewall: the run account's packets go through server_out (169.254/16 refused) ----
+fs.writeFileSync(`${BASE}/root/firewall.conf.json`, JSON.stringify({ format: 1, id: 'mycel', engineUid: id('axserver') + 100, serverUid: SRV_UID, proxyPort: 47821, serverPort: 47820, deployment: 'self', serverAllowPrivate: [] }), { mode: 0o644 })
+fs.mkdirSync('/etc/systemd/system', { recursive: true })
+fs.writeFileSync('/etc/systemd/system/trina-dev@.service', `# install=mycel\n# run-uid=${RUN_UID}\n[Service]\nUser=${RUN}\n`, { mode: 0o644 })
+const fw = Bun.spawnSync([CTL, 'firewall', 'apply', '--base', BASE])
+const rules = Bun.spawnSync(['nft', 'list', 'table', 'inet', 'mycel']).stdout.toString()
+check('P8 the firewall loads with the run account\'s line and checks it', fw.exitCode === 0 && rules.includes(`meta skuid ${RUN_UID} jump server_out`), fw.stdout.toString() + fw.stderr.toString() + rules)
+const t0 = Date.now()
+const meta = as(RUN, `curl -sS --max-time 8 http://169.254.169.254/latest/meta-data/ 2>&1; echo "exit=$?"`)
+check('P8 the metadata address is refused at once for the run account', /exit=7\b/.test(meta.out) && Date.now() - t0 < 6000, meta.out.trim())
+Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
+
+console.log(failed ? `${failed} probe(s) FAILED` : 'all run-account probes passed')
+process.exit(failed ? 1 : 0)

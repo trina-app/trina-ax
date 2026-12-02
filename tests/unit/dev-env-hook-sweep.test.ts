@@ -158,6 +158,33 @@ describe('the sweep', () => {
   })
 })
 
+describe('a hook of another account (docs/decisions/20261202-devenv-run-account.md)', () => {
+  // a live run of the dev environment's run account made the hook: Linux gives the server no chmod on it through the
+  // folder's ACL (EPERM). The sweep puts a copy of the server's own without the exec bit in its place, through the folder
+  test('chmod refused: the hook gets a copy without the exec bit; the sweep still fails closed when that fails too', async () => {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hs-other-')))
+    const hooks = path.join(d, 'repo', '.git', 'hooks')
+    fs.mkdirSync(hooks, { recursive: true })
+    const hook = path.join(hooks, 'pre-commit')
+    fs.writeFileSync(hook, '#!/bin/sh\necho planted\n', { mode: 0o755 })
+    const ino = fs.statSync(hook).ino
+    const other = (process.getuid?.() ?? 0) + 4242
+    const refused = () => false
+    expect(await sweepHooks([d], { uid: other, setMode: refused })).toEqual([hook])
+    const st = fs.statSync(hook)
+    expect(st.mode & 0o111).toBe(0)
+    expect(st.ino).not.toBe(ino)
+    expect(fs.readFileSync(hook, 'utf8')).toBe('#!/bin/sh\necho planted\n')
+    // a file of this account whose mode cannot be changed is not replaced: it fails the sweep as before
+    fs.chmodSync(hook, 0o755)
+    await expect(sweepHooks([d], { setMode: refused })).rejects.toThrow('could not be made safe')
+    // the folder cannot take the copy either (the run made it 0700 and the server cannot write it): fail closed
+    fs.chmodSync(hooks, 0o555)
+    try { await expect(sweepHooks([d], { uid: other, setMode: refused })).rejects.toThrow('could not be made safe') } finally { fs.chmodSync(hooks, 0o755) }
+    fs.rmSync(d, { recursive: true, force: true })
+  })
+})
+
 describe('config hooks of newer git', () => {
   test('hook.<name>.command in a repository\'s config names a program: the wrapper refuses it', () => {
     expect(dangerousGitSetting('hook.pre-commit.command', 'touch /tmp/x')).toBe('hook.command')

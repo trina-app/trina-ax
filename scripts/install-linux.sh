@@ -232,9 +232,9 @@ stop_units() {
     systemctl stop "$u" >/dev/null 2>&1 || true
   done
 }
-kill_accounts() {  # every process of both accounts (repair runs; nothing may race the installer)
+kill_accounts() {  # every process of both accounts and of the dev environment's run account (repair runs; nothing may race the installer)
   local u uid _
-  for u in "$SRV_USER" "$AGT_USER"; do
+  for u in "$SRV_USER" "$AGT_USER" $(devenv_run_user); do
     uid=$(id -u "$u" 2>/dev/null) || continue
     for _ in 1 2 3 4 5 6 7 8 9 10; do
       pkill -KILL -u "$uid" >/dev/null 2>&1 || true
@@ -243,6 +243,11 @@ kill_accounts() {  # every process of both accounts (repair runs; nothing may ra
     done
     ! pgrep -u "$uid" >/dev/null 2>&1 || die "processes of $u keep running; stop them and run the installer again"
   done
+}
+# the dev environment's run account (scripts/dev-env/srt/install-srt.sh makes it; one dev environment per machine): its
+# runs are this install's when the run template is
+devenv_run_user() {
+  grep -qsx "# install=$ID" /etc/systemd/system/trina-dev@.service && getent passwd axrun >/dev/null && echo axrun || true
 }
 drop_spent_setup_code() {  # the team has its owner: the server deleted data/setup-token, so root's copy is spent too
   # (11-11 code audit, row 120: setup/code stayed after setup and after an uninstall without --purge). Before the
@@ -905,6 +910,8 @@ ensure_account() {  # name comment home
   [ "$(id -gn "$name")" = "$name" ] || die "$name's primary group is $(id -gn "$name"), not $name"
   loginctl disable-linger "$name" >/dev/null 2>&1 || true
 }
+# axrun is the dev environment's run account (scripts/dev-env/srt/install-srt.sh): never the server's or the engine's
+[ "$SRV_USER" != axrun ] && [ "$AGT_USER" != axrun ] || die "axrun is the dev environment's run account; give --server-user and --agent-user other names"
 ensure_account "$SRV_USER" "$PRODUCT_NAME server ($ID)" "$BASE/data"
 ensure_account "$AGT_USER" "$PRODUCT_NAME AI engine ($ID)" "$BASE/agent/home"
 # the engine account is in no other group (the server reaches it only through run-launcher's group ownership)

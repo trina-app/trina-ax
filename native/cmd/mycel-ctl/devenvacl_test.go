@@ -1,0 +1,251 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestACLBytesRoundTrip(t *testing.T) {
+	es := []aclEntry{{aclOther, 0, aclUndefinedID}, {aclUser, 6, 982}, {aclUserObj, 6, aclUndefinedID}, {aclMask, 6, aclUndefinedID}, {aclGroupObj, 0, aclUndefinedID}}
+	b := encodeACL(es)
+	got, err := decodeACL(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the kernel's order: owner, named users, group, mask, other
+	want := []uint16{aclUserObj, aclUser, aclGroupObj, aclMask, aclOther}
+	for i, e := range got {
+		if e.tag != want[i] {
+			t.Fatalf("entry %d is tag %#x, want %#x", i, e.tag, want[i])
+		}
+	}
+	if _, err := decodeACL([]byte{1, 0, 0, 0}); err == nil {
+		t.Fatal("version 1 accepted")
+	}
+	if _, err := decodeACL(b[:7]); err == nil {
+		t.Fatal("a cut ACL accepted")
+	}
+}
+
+func TestAccessACLMaskLetsTheRunThrough(t *testing.T) {
+	// a file the server made 0600 under a default ACL: the mask is --- and cuts the run's entry (review finding 2)
+	cur := []aclEntry{{aclUserObj, 6, aclUndefinedID}, {aclUser, 6, 982}, {aclGroupObj, 0, aclUndefinedID}, {aclMask, 0, aclUndefinedID}, {aclOther, 0, aclUndefinedID}}
+	got := accessACL(cur, 0o600, map[uint32]uint16{982: permRWX.bits(false, 0o600)})
+	var mask, run uint16 = 99, 99
+	for _, e := range got {
+		switch {
+		case e.tag == aclMask:
+			mask = e.perm
+		case e.tag == aclUser && e.id == 982:
+			run = e.perm
+		case e.tag == aclGroupObj && e.perm != 0:
+			t.Fatal("the group gets something")
+		case e.tag == aclOther && e.perm != 0:
+			t.Fatal("others get something")
+		}
+	}
+	if run != 6 || mask != 6 {
+		t.Fatalf("run %o mask %o, want rw- and rw- (no x on a file without one)", run, mask)
+	}
+	// an executable file and a folder keep x; another named entry (an administrator's) stays
+	cur = append(cur, aclEntry{aclUser, 4, 1500})
+	got = accessACL(cur, 0o700, map[uint32]uint16{982: permRWX.bits(true, 0o700)})
+	found := false
+	for _, e := range got {
+		if e.tag == aclUser && e.id == 1500 && e.perm == 4 {
+			found = true
+		}
+		if e.tag == aclUser && e.id == 982 && e.perm != 7 {
+			t.Fatalf("folder: run gets %o", e.perm)
+		}
+	}
+	if !found {
+		t.Fatal("an administrator's own entry was dropped")
+	}
+	// no ACL yet: the group class comes from the mode
+	got = accessACL(nil, 0o640, map[uint32]uint16{982: 4})
+	if !sameACL(got, []aclEntry{{aclUserObj, 6, aclUndefinedID}, {aclUser, 4, 982}, {aclGroupObj, 4, aclUndefinedID}, {aclMask, 4, aclUndefinedID}, {aclOther, 0, aclUndefinedID}}) {
+		t.Fatalf("from mode: %+v", got)
+	}
+	// the deny entry of team/.system: an explicit entry with no permission
+	got = accessACL(nil, 0o700, map[uint32]uint16{982: 0})
+	for _, e := range got {
+		if e.tag == aclUser && e.id == 982 && e.perm != 0 {
+			t.Fatal(".system: the run account gets something")
+		}
+	}
+}
+
+func TestDefaultACL(t *testing.T) {
+	d := defaultACL(map[uint32]uint16{982: 7, 980: 7})
+	if !sameACL(d, []aclEntry{{aclUserObj, 7, aclUndefinedID}, {aclUser, 7, 980}, {aclUser, 7, 982}, {aclGroupObj, 0, aclUndefinedID}, {aclMask, 7, aclUndefinedID}, {aclOther, 0, aclUndefinedID}}) {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestTeamRule(t *testing.T) {
+	for _, c := range []struct {
+		segs []string
+		w    bool
+		rec  bool
+		deny bool
+	}{
+		{nil, false, false, false},                             // team/: read and search only (finding 4)
+		{[]string{".system"}, false, false, true},              // history and trash: refused
+		{[]string{".system", "trash"}, false, false, true},     // and below
+		{[]string{"users"}, false, false, false},               // an area's own entry: not writable
+		{[]string{"projects"}, false, false, false},            //
+		{[]string{"groups"}, false, false, false},              //
+		{[]string{"shared"}, true, true, false},                // shared files sit right in shared/
+		{[]string{"users", "alice"}, true, true, false},        // her folder: the run writes there
+		{[]string{"projects", "one", "src"}, true, true, false}, //
+	} {
+		r := teamRule(c.segs)
+		if r.run.w != c.w || r.recurse != c.rec || r.deny != c.deny || !r.ok {
+			t.Errorf("%v: %+v", c.segs, r)
+		}
+	}
+}
+
+func TestPathGrant(t *testing.T) {
+	b := "/var/lib/mycel"
+	ok := func(p string, write bool) grant {
+		t.Helper()
+		g, yes := pathGrant(b, p, write)
+		if !yes {
+			t.Fatalf("%s: no grant", p)
+		}
+		return g
+	}
+	no := func(p string, write bool) {
+		t.Helper()
+		if g, yes := pathGrant(b, p, write); yes {
+			t.Fatalf("%s: granted %+v", p, g)
+		}
+	}
+	if g := ok(b+"/team/projects/one", true); !g.r.run.w || !g.r.recurse {
+		t.Fatal("a project folder is not writable")
+	}
+	if g := ok(b+"/devenv/home/alice", true); !g.r.run.w || !g.r.dflt {
+		t.Fatal("a home is not writable")
+	}
+	if g := ok(b+"/devenv/logs/alice", false); g.r.run.w {
+		t.Fatal("logs to read are writable")
+	}
+	if g := ok(b+"/devenv/bin", false); g.r.run.w || !g.r.run.r {
+		t.Fatal("bin")
+	}
+	// never: the server's folders, .system, devenv/run and copied-in, the kinds themselves, paths that climb or are not
+	// clean, paths outside the base
+	for _, p := range []string{b + "/data", b + "/data/app.db", b + "/secrets/master.key", b + "/config", b + "/agent/codex-auth", b + "/root",
+		b + "/team/.system", b + "/team/.system/history", b + "/devenv/run/x.json", b + "/devenv/copied-in/c", b + "/devenv/home", b + "/devenv",
+		b + "/team/../data", b + "/team/./x", b + "/team//x", b, "/var/lib/mycel2/team", "/etc", "relative/team", b + "/run/tools"} {
+		no(p, true)
+	}
+}
+
+func TestRunGrantsFromTheServersFiles(t *testing.T) {
+	b := "/var/lib/mycel"
+	s, err := parseRunSettings([]byte(`{"network":{},"filesystem":{"denyRead":["/var/lib/mycel"],"allowRead":["/usr","/var/lib/mycel/team/shared","/var/lib/mycel/devenv/logs/alice","/var/lib/mycel/data"],"allowWrite":["/var/lib/mycel/team/projects/one","/var/lib/mycel/devenv/hp/alice/x","/var/lib/mycel/secrets"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join([]string{"trina-run-1", b + "/team/projects/one", b + "/devenv/logs/alice/cmd-a.out", b + "/devenv/logs/alice/cmd-a.err", b + "/devenv/logs/alice/aaaaaaaaaaaaaaaa.exit", "0", "/bin/true"}, "\x00") + "\x00"
+	a, err := parseRunArgs([]byte(args))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, g := range runGrants(b, "aaaaaaaaaaaaaaaa", s, a) {
+		got = append(got, joinSegs(g.segs))
+	}
+	want := "team/projects/one devenv/hp/alice/x team/shared devenv/logs/alice devenv/logs/alice devenv/logs/alice/cmd-a.out devenv/logs/alice/cmd-a.err"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+	var roots []string
+	for _, r := range writableRoots(b, s, a) {
+		roots = append(roots, joinSegs(r))
+	}
+	if strings.Join(roots, " ") != "team/projects/one devenv/hp/alice/x devenv/logs/alice" {
+		t.Fatalf("writable: %v", roots)
+	}
+	// a helper run (a preview forwarder): its own folder in devenv/rt becomes the run's for the run
+	ha := strings.Join([]string{"trina-run-1", "/", b + "/devenv/rt/bbbbbbbbbbbbbbbb/out", b + "/devenv/rt/bbbbbbbbbbbbbbbb/out", b + "/devenv/rt/bbbbbbbbbbbbbbbb/exit", "0", "/x"}, "\x00")
+	a2, _ := parseRunArgs([]byte(ha))
+	gs := runGrants(b, "bbbbbbbbbbbbbbbb", nil, a2)
+	if len(gs) == 0 || !gs[0].r.own {
+		t.Fatalf("helper folder: %+v", gs)
+	}
+	// another run's folder in rt is never handed over
+	if gs := runGrants(b, "cccccccccccccccc", nil, a2); len(gs) == 0 || gs[0].r.own {
+		t.Fatalf("another run's folder: %+v", gs)
+	}
+	if _, err := parseRunArgs([]byte("x\x00y")); err == nil {
+		t.Fatal("bad arguments accepted")
+	}
+}
+
+func TestValidRunID(t *testing.T) {
+	for _, id := range []string{"abcdefghij012345", "0000000000000000"} {
+		if !validRunID(id) {
+			t.Fatal(id)
+		}
+	}
+	for _, id := range []string{"", "abc", "ABCDEFGHIJ012345", "abcdefghij01234/", "../../../../etc/x"} {
+		if validRunID(id) {
+			t.Fatal(id)
+		}
+	}
+}
+
+func TestRunTemplateUID(t *testing.T) {
+	if os.Geteuid() != 0 {
+		saved := rootUID
+		rootUID = os.Geteuid()
+		defer func() { rootUID = saved }()
+	}
+	d := t.TempDir()
+	f := filepath.Join(d, "trina-dev@.service")
+	c := &FirewallConf{ID: "mycel", EngineUID: 981, ServerUID: 980}
+	write := func(s string) {
+		if err := os.WriteFile(f, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("# install=mycel\n# run-uid=982\n[Service]\nUser=axrun\n")
+	if got := runTemplateUID(f, c); got != 982 {
+		t.Fatalf("got %d", got)
+	}
+	for _, s := range []string{
+		"# install=other\n# run-uid=982\n",   // another install's template
+		"# install=mycel\n# run-uid=0\n",     // runs are the server account
+		"# install=mycel\n# run-uid=980\n",   // the server's own uid
+		"# install=mycel\n# run-uid=981\n",   // the engine's
+		"# install=mycel\n# run-uid=abc\n",   //
+		"# install=mycel\n",                  // an older template
+		"# install=mycel\n# run-uid=70000\n", //
+	} {
+		write(s)
+		if got := runTemplateUID(f, c); got != 0 {
+			t.Fatalf("%q: got %d", s, got)
+		}
+	}
+	if got := runTemplateUID(filepath.Join(d, "none"), c); got != 0 {
+		t.Fatal("no template")
+	}
+}
+
+func TestRulesTextRunAccount(t *testing.T) {
+	c := &FirewallConf{Format: 1, ID: "mycel", EngineUID: 990, ServerUID: 989, ProxyPort: 47821, ServerPort: 47820, Deployment: "self", RunUID: 982}
+	txt := rulesText(c, nil)
+	if !strings.Contains(txt, "meta skuid 982 jump server_out\n") || strings.Contains(txt, "skuid 982 jump engine_out") {
+		t.Fatalf("%s", txt)
+	}
+	c.RunUID = 0
+	if strings.Contains(rulesText(c, nil), "982") {
+		t.Fatal("no run account, still a line")
+	}
+}

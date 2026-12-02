@@ -1,0 +1,65 @@
+# box_shell runs as its own account (axrun) on Linux, not as the server account
+
+- Date: 2026-12-02
+- Status: accepted
+- Supersedes: in part [Dev environment on srt: runs as template units](../DECISIONS.md) (the template's `User=`: the
+  run account instead of the server account)
+- Branch: fix/box-shell-axrun (security plan [20261202-0352-security-hardening.md](../AGENTS/plan/20261202-0352-security-hardening.md)
+  item 1, its review findings 1-6 and 12; the owner's decisions of 2026-12-02)
+
+- **Ask:** a `box_shell` run on a Linux server ran as the server account, which owns the database, the secrets and the
+  config. srt (bubblewrap) was the only thing between a run and them: an escape from srt was an escape to everything.
+  The owner: Linux servers now, Docker later; one shared account, not one per run; nothing changes for the person who
+  installs or updates (no question, step or setting); an existing server moves on its next update by itself; a failed
+  move leaves the server as it was.
+- **Rule:**
+  - A run (an instance of `trina-dev@.service`) runs as `axrun`: a system account with no login, a locked password,
+    its own group and no other, home `/nonexistent`. `install-srt.sh` makes it (a new install and the update that
+    brings this version both run that script; `install-linux.sh` refuses `axrun` as the server or engine account).
+  - `axrun` reaches the team folder and the run's own folders through POSIX ACLs that root sets with
+    `mycel-ctl devenv-acl` (Go, root): `setup` once over the team folder, `run` before each run (the template's
+    `ExecStartPre=+`: the run's folders from the settings and arguments files the server wrote), `done` after it
+    (`ExecStopPost=+`: every entry `axrun` made in the folders it could write goes back to the server account, and the
+    mask is set so neither side is cut off). The server's code writes files as before.
+  - It never reaches `data/`, `secrets/`, `config/`, `setup/`, `agent/` (the Codex login) or `team/.system` (history
+    and trash): no ACL there, an explicit entry that refuses it on `team/.system`, and `InaccessiblePaths=` in the
+    template as a second layer. It cannot change `team/` itself or the area folders `users/`, `projects/`, `groups/`
+    (read and search only), so it cannot rename `.system` or make its own.
+  - Root's walk never follows a link (review finding 1, critical): every name is opened from a held folder with
+    `O_NOFOLLOW`, an ACL is set through the descriptor or `/proc/self/fd/N` of an `O_PATH` descriptor, a file with more
+    than one name is never changed, and no shell `setfacl -R` or `chown -R` runs anywhere. The first switch stops the
+    runs of the server account before the walk.
+  - The engine firewall sends `axrun`'s packets through `server_out` like the server's (finding 3): it reads the
+    template's `# run-uid=` line, so `firewall.conf.json` keeps its format and an older `mycel-ctl` still reads it.
+  - The preview of a dev server: only the owner of a run's user namespace may enter its network namespace, so
+    `mycel-sandbox port-forward` and `port-bridge` run as `axrun` too, each as a run unit of its own
+    (`--unit`: it ends when the unit stops; the forwarder's socket is `0660` in its own folder `devenv/rt/<id>`, which
+    root hands to `axrun` for that run, and the server connects through the folder's ACL).
+  - The git hook sweep cannot `chmod` a hook a live `axrun` run made (Linux gives no chmod through an ACL): it puts a
+    copy of the server's own without the exec bit in its place, through the folder, as it does for a hard link. When
+    that fails too, the run is refused as before (fail closed).
+  - The switch is safe: no ACLs on the team folder's file system, an older `mycel-ctl`, an account that exists with a
+    login or in other groups, or a trial run with the new template that does not read a server file, write its own,
+    see `data/` closed, and hand its files back: the template stays (or goes back to) the server account, with a note.
+    The template and the firewall change together; a failure after that puts the old template back.
+- **Known limits (written down, not fixed here):**
+  - While a run is still going, a file it made `0600` (or in a `0700` folder) is closed to the server until the run
+    ends and the done pass gives it back. A dev server job holds that for up to 8 hours; Files shows such a file but
+    cannot open it meanwhile. The hook sweep of another person's run in a shared project refuses that run while it
+    cannot reach such a folder (fail closed).
+  - A file the server writes while a long job runs (an upload into the project) has no `axrun` entry until the next
+    run's pass: a dev server started earlier cannot read it until then.
+  - One account for all runs (D3): a run that escapes srt can signal another person's run or read its environment
+    through `/proc` (same uid). One uid per run, like the Mac team server's slot pool, is the follow-up.
+  - Docker keeps the server account for its runs (D1, follow-up): it has no systemd to start a run as another account.
+    The office Mac and the Mac team server are unchanged.
+- **Why ACLs, not a group:** the server unit's `UMask=0027` and the server's explicit `0600`/`0700` modes take every
+  group bit, and `run-launcher/` already relies on group ownership. Root's passes fix the mask instead of every writer.
+- **Tests:** `tests/linux/srt-axrun.ts` P1-P9 in the Linux attack suite (a run outside srt reads none of the server's
+  files; links and hard links planted before the switch, and a folder swapped for a link in a loop during root's
+  passes, never get followed; the server reads, replaces, moves and deletes what a run wrote; a run reads and appends to
+  what the server wrote; `.system` and the areas; a real command through srt as `axrun`; the firewall line; the done
+  pass and a planted link), `native/cmd/mycel-ctl/devenvacl_test.go`, `tests/unit/dev-env-srt.test.ts` (the template,
+  run-wrap's owner check, install-srt.sh's order), `tests/unit/dev-env-hook-sweep.test.ts` (the copy when chmod is
+  refused), a fresh install and an update over an existing install in a systemd container.
+- **Version impact:** patch. A security fix; nothing to see or to do for anyone.

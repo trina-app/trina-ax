@@ -218,9 +218,11 @@ func ownerUserns(netFd int) (int, error) {
 	return u, nil
 }
 
-// bindSocket makes the unix listener at path, mode 0600. A stale socket file of an earlier forwarder goes first;
-// anything else at the path is refused.
-func bindSocket(path string) (int, error) {
+// bindSocket makes the unix listener at path, mode 0600 (0660 with shared: a forwarder that runs as the dev
+// environment's run account, in a run unit of its own, whose folder's ACL lets the server account connect; the folder
+// is still the run account's and nobody else may write it, socketPath). A stale socket file of an earlier forwarder
+// goes first; anything else at the path is refused.
+func bindSocket(path string, shared bool) (int, error) {
 	var st unix.Stat_t
 	if err := unix.Lstat(path, &st); err == nil {
 		if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
@@ -234,7 +236,11 @@ func bindSocket(path string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	old := unix.Umask(0o177)
+	mask := 0o177
+	if shared {
+		mask = 0o117
+	}
+	old := unix.Umask(mask)
 	err = unix.Bind(fd, &unix.SockaddrUnix{Name: path})
 	unix.Umask(old)
 	if err == nil {
@@ -254,8 +260,8 @@ func keepOpen(fd int) error {
 }
 
 // enterAndForward is the last step of port-forward: bind the socket and exec nsenter. It returns only on a failure.
-func enterAndForward(netFd, userFd, port int, sock string) error {
-	ln, err := bindSocket(sock)
+func enterAndForward(netFd, userFd, port int, sock string, inUnit bool) error {
+	ln, err := bindSocket(sock, inUnit)
 	if err != nil {
 		return err
 	}
@@ -274,6 +280,9 @@ func enterAndForward(netFd, userFd, port int, sock string) error {
 	argv := []string{nsenterPath, "--preserve-credentials", "--user=" + fd(userFd), "--net=" + fd(netFd), "--",
 		self, "port-forward-inner", "--listen-fd", strconv.Itoa(ln), "--netns-fd", strconv.Itoa(netFd),
 		"--userns-fd", strconv.Itoa(userFd), "--port", strconv.Itoa(port)}
+	if inUnit {
+		argv = append(argv, "--unit")
+	}
 	err = unix.Exec(nsenterPath, argv, []string{"PATH=/usr/bin:/bin", "LANG=C"})
 	unix.Unlink(sock)
 	return fmt.Errorf("exec %s: %v", nsenterPath, err)
@@ -285,8 +294,9 @@ func cmdPortForward(args []string) {
 	cg := fs.String("cgroup", "", "the run's scope cgroup folder")
 	port := fs.Int("port", 0, "the dev server's port in the run")
 	sock := fs.String("socket", "", "the unix socket to serve it on")
+	inUnit := fs.Bool("unit", false, "started as a run unit of the run account: ends when the unit stops, socket 0660")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
-		fail("port-forward: usage: port-forward --cgroup DIR --port N --socket PATH")
+		fail("port-forward: usage: port-forward --cgroup DIR --port N --socket PATH [--unit]")
 	}
 	if err := previewPort(*port); err != nil {
 		fail("port-forward: %v", err)
@@ -323,11 +333,11 @@ func cmdPortForward(args []string) {
 		}
 		return false
 	}
-	startForward(pid, ino, *port, *sock, stillIn)
+	startForward(pid, ino, *port, *sock, stillIn, *inUnit)
 }
 
 // startForward runs steps 3-5 for a picked pid. It does not return.
-func startForward(pid int, ino uint64, port int, sock string, stillIn func() bool) {
+func startForward(pid int, ino uint64, port int, sock string, stillIn func() bool, inUnit bool) {
 	netFd, err := openTarget("/proc", pid, ino, stillIn)
 	if err != nil {
 		fail("port-forward: %v", err)
@@ -336,7 +346,7 @@ func startForward(pid int, ino uint64, port int, sock string, stillIn func() boo
 	if err != nil {
 		fail("port-forward: %v", err)
 	}
-	fail("port-forward: %v", enterAndForward(netFd, userFd, port, sock))
+	fail("port-forward: %v", enterAndForward(netFd, userFd, port, sock, inUnit))
 }
 
 func cmdPortForwardInner(args []string) {
@@ -346,6 +356,7 @@ func cmdPortForwardInner(args []string) {
 	netFd := fs.Int("netns-fd", -1, "the run's network namespace")
 	userFd := fs.Int("userns-fd", -1, "the run's user namespace")
 	port := fs.Int("port", 0, "the dev server's port")
+	inUnit := fs.Bool("unit", false, "a run unit: ends when the unit stops (stdin is /dev/null there)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *lnFd < 3 || *netFd < 3 || *userFd < 3 {
 		fail("port-forward-inner: started only by port-forward")
 	}
@@ -380,8 +391,11 @@ func cmdPortForwardInner(args []string) {
 	if err != nil {
 		fail("port-forward-inner: %v", err)
 	}
-	// the server holds our stdin open; when it ends or stops us, stdin closes and we end
-	go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	// the server holds our stdin open; when it ends or stops us, stdin closes and we end. In a run unit systemd stops
+	// us (SIGTERM) when the server stops the unit
+	if !*inUnit {
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	}
 	fmt.Println("ready")
 	serve(ln, *port, maxConns)
 }

@@ -240,16 +240,135 @@ if [ "$RESTRICT_USERNS" = 1 ]; then
   runuser -u "$SRV_USER" -- bwrap --unshare-user --ro-bind / / true >/dev/null 2>&1 \
     || die "bwrap cannot make a user namespace as $SRV_USER: AppArmor needs a profile for /usr/bin/bwrap (install-linux.sh writes /etc/apparmor.d/$ID-bwrap)"
 fi
+# the dev environment's run account (below): one per machine, like the template
+RUN_USER=axrun
 
 install -d -o root -g root -m 755 /etc/polkit-1/rules.d
 T=$(mktemp); sed "s/@SRV_USER@/$SRV_USER/g" "$HERE/devenv.rules.in" > "$T"
 RULE_CHANGED=0; put_changed "$T" 644 "$RULE" && RULE_CHANGED=1
 T=$(mktemp); sed -e "s/@ID@/$ID/g" -e "s/@MEMORY_MAX@/${MEM}M/" -e "s/@CPU_QUOTA@/$CPU_QUOTA/" -e "s/@TASKS_MAX@/$TASKS_MAX/" "$HERE/devenv.slice.in" > "$T"
 SLICE_CHANGED=0; put_changed "$T" 644 "$SLICE" && SLICE_CHANGED=1
-T=$(mktemp); sed -e "s#@ID@#$ID#g" -e "s#@SRV@#$SRV_USER#g" -e "s#@BASE@#$BASE#g" "$HERE/devenv-run.service.in" > "$T"
-put_changed "$T" 644 "$TEMPLATE" || true
-install -d -o "$SRV_USER" -g "$SRV_USER" -m 700 "$BASE/devenv" "$BASE/devenv/run"
+install -d -o "$SRV_USER" -g "$SRV_USER" -m 700 "$BASE/devenv" "$BASE/devenv/run" "$BASE/devenv/rt"
+
+# ---- the run account (docs/decisions/20261202-devenv-run-account.md): runs are $RUN_USER, not the server account ----
+# A run that escapes srt then reaches the team files and its own folders (POSIX ACLs that root sets with mycel-ctl
+# devenv-acl), never data/, secrets/, config/ or the engine's folders. Nothing to answer: the account, the ACLs, a trial
+# run and the switch happen here, on a new install and on the update that brings this file. When the team folder takes
+# no ACLs, or a step fails before the switch, the runs stay the server account (the template as before) with a note.
+RUN_MODE=run
+RUN_WHY=""
+CTL=$BASE/root/mycel-ctl
+SRV_UID=$(id -u "$SRV_USER"); SRV_GID=$(id -g "$SRV_USER")
+AGT_USER=$(jq -r '.agentUser // empty' "$BASE/root/install.json" 2>/dev/null || true)
+ensure_run_account() {
+  local st uid shell
+  [ "$RUN_USER" != "$SRV_USER" ] && [ "$RUN_USER" != "${AGT_USER:-}" ] || { RUN_WHY="$RUN_USER is the server or the engine account"; return 1; }
+  if getent passwd "$RUN_USER" >/dev/null; then
+    # an existing account is only checked, never changed (install-linux.sh's rule)
+    uid=$(id -u "$RUN_USER"); shell=$(getent passwd "$RUN_USER" | cut -d: -f7)
+    [ "$uid" -ge 100 ] && [ "$uid" -le 999 ] || { RUN_WHY="$RUN_USER exists with uid $uid outside the system range"; return 1; }
+    case "$shell" in /usr/sbin/nologin|/sbin/nologin|/usr/bin/false|/bin/false) ;; *) RUN_WHY="$RUN_USER exists with the login shell $shell"; return 1 ;; esac
+    st=$(passwd -S "$RUN_USER" 2>/dev/null | awk '{print $2}')
+    case "$st" in L|LK) ;; *) RUN_WHY="$RUN_USER exists with a usable password"; return 1 ;; esac
+  else
+    getent group "$RUN_USER" >/dev/null || groupadd --system "$RUN_USER" || { RUN_WHY="could not create group $RUN_USER"; return 1; }
+    useradd --system --gid "$RUN_USER" --home-dir /nonexistent --shell /usr/sbin/nologin --no-create-home \
+      --comment "Trina dev environment runs ($ID)" "$RUN_USER" || { RUN_WHY="could not create account $RUN_USER"; return 1; }
+    passwd -l "$RUN_USER" >/dev/null 2>&1 || true
+    say "created system account $RUN_USER ($(id -u "$RUN_USER"))"
+  fi
+  # its own primary group and no other: nothing of the server's or the engine's reaches it through a group
+  [ "$(id -gn "$RUN_USER")" = "$RUN_USER" ] && [ "$(id -Gn "$RUN_USER")" = "$RUN_USER" ] || { RUN_WHY="$RUN_USER is in other groups ($(id -Gn "$RUN_USER"))"; return 1; }
+  loginctl disable-linger "$RUN_USER" >/dev/null 2>&1 || true
+}
+CTL_HELP=$([ -x "$CTL" ] && "$CTL" devenv-acl --help 2>&1 || true)
+if ! grep -q 'run-uid' <<< "$CTL_HELP"; then RUN_MODE=server; RUN_WHY="root/mycel-ctl has no devenv-acl (an older kit)"
+elif ! ensure_run_account; then RUN_MODE=server
+elif ! PROBE_OUT=$("$CTL" devenv-acl probe --base "$BASE" --run-uid "$(id -u "$RUN_USER")" --server-uid "$SRV_UID" --server-gid "$SRV_GID" 2>&1); then
+  RUN_MODE=server; RUN_WHY="the team folder takes no POSIX ACLs (${PROBE_OUT//$'\n'/ })"
+fi
+TEMPLATE_WAS=$(mktemp); HAD_TEMPLATE=0
+[ -f "$TEMPLATE" ] && cp "$TEMPLATE" "$TEMPLATE_WAS" && HAD_TEMPLATE=1
+# render: the template for this mode. Server mode: the run is the server account and root sets no ACL
+render_template() {  # mode out
+  if [ "$1" = run ]; then
+    sed -e "s#@ID@#$ID#g" -e "s#@RUN@#$RUN_USER#g" -e "s#@RUN_UID@#$RUN_UID#g" -e "s#@SRV_UID@#$SRV_UID#g" -e "s#@SRV_GID@#$SRV_GID#g" \
+      -e "s#@BASE@#$BASE#g" "$HERE/devenv-run.service.in" > "$2"
+  else
+    sed -e '/devenv-acl/d' -e "s#@ID@#$ID#g" -e "s#@RUN@#$SRV_USER#g" -e "s#@RUN_UID@#0#g" -e "s# @SRV_UID@\$##" \
+      -e "s#@SRV_UID@#$SRV_UID#g" -e "s#@SRV_GID@#$SRV_GID#g" -e "s#@BASE@#$BASE#g" "$HERE/devenv-run.service.in" > "$2"
+  fi
+}
+# a step after the switch failed: the template it replaced goes back (runs as before), then stop
+switch_back() {
+  if [ "$HAD_TEMPLATE" = 1 ]; then install -o root -g root -m 644 "$TEMPLATE_WAS" "$TEMPLATE"; else rm -f "$TEMPLATE"; fi
+  systemctl daemon-reload
+  [ ! -f "$BASE/root/firewall.conf.json" ] || "$CTL" firewall apply --base "$BASE" >/dev/null 2>&1 || true
+  die "$*; the run template went back to what it was"
+}
+if [ "$RUN_MODE" = run ]; then
+  RUN_UID=$(id -u "$RUN_USER")
+  ACL_IDS=(--base "$BASE" --run-uid "$RUN_UID" --server-uid "$SRV_UID" --server-gid "$SRV_GID")
+  # the first switch: the runs that are still the server account end first, so none of them can plant a link or a hard
+  # link while root sets the ACLs (review finding 1; the walk never follows one anyway). The server restarts below.
+  if ! grep -qsx "User=$RUN_USER" "$TEMPLATE"; then
+    for u in $(systemctl list-units --all --plain --no-legend 'trina-dev@*.service' | awk '{print $1}'); do
+      say "stopping $u (a run of the server account, before the switch to $RUN_USER)"; systemctl stop "$u" || true
+    done
+  fi
+  # the whole team folder once, then again only when the run account's uid changed (root/devenv-acl.json)
+  MARK=$BASE/root/devenv-acl.json
+  if [ "$(jq -r '.runUid // empty' "$MARK" 2>/dev/null || true)" != "$RUN_UID" ] || [ "$(jq -r '.serverUid // empty' "$MARK" 2>/dev/null || true)" != "$SRV_UID" ]; then
+    say "the team folder's ACLs for $RUN_USER (once; a large team folder takes a while)"
+    if ACL_OUT=$("$CTL" devenv-acl setup "${ACL_IDS[@]}" 2>&1); then
+      T=$(mktemp); printf '{"format":1,"runUid":%s,"serverUid":%s}\n' "$RUN_UID" "$SRV_UID" > "$T"; install -o root -g root -m 644 "$T" "$MARK"; rm -f "$T"
+      say "$(tail -n 1 <<< "$ACL_OUT")"
+    else
+      RUN_MODE=server; RUN_WHY="setting the ACLs failed: $(tail -n 3 <<< "$ACL_OUT" | tr '\n' ' ')"
+    fi
+  fi
+fi
+if [ "$RUN_MODE" = run ]; then
+  # a trial run with the new template, under a name of its own (a runtime unit: nothing stays): as $RUN_USER it reads
+  # a file the server made, writes its output, and cannot see data/; its files go back to the server account after
+  TU=trina-dev-trial@.service
+  PID16=$(head -c 4096 /dev/urandom | tr -dc 'a-z0-9' | head -c 16); [ ${#PID16} = 16 ] || PID16=0000000000000000
+  TD=$BASE/devenv/rt/$PID16
+  install -d -o "$SRV_USER" -g "$SRV_USER" -m 700 "$TD"
+  runuser -u "$SRV_USER" -- sh -c "umask 077; printf trial-in > '$TD/in'; : > '$TD/out'"
+  printf '%s\0' trina-run-1 "$TD" "$TD/out" "$TD/out" "$TD/exit" 0 /bin/sh -c \
+    "id -un; cat in; echo; ls '$BASE/team' >/dev/null && echo TEAM-OK; ls '$BASE/data' >/dev/null 2>&1 && echo DATA-OPEN; cat '$BASE/devenv/run/trial-$PID16' >/dev/null 2>&1 || echo ARGS-SHUT; echo made > mine" \
+    > "$BASE/devenv/run/$PID16.args"
+  # another run's file in devenv/run: the run account must not read it
+  runuser -u "$SRV_USER" -- sh -c "umask 077; printf x > '$BASE/devenv/run/trial-$PID16'"
+  chown "$SRV_USER:$SRV_USER" "$BASE/devenv/run/$PID16.args"; chmod 600 "$BASE/devenv/run/$PID16.args"
+  T=$(mktemp); render_template run "$T"
+  sed -e "s#^Slice=.*#Slice=$ID-devenv.slice#" "$T" > "/run/systemd/system/$TU"; rm -f "$T"
+  systemctl daemon-reload
+  TRIAL=""
+  if timeout 120 systemctl start --wait "trina-dev-trial@$PID16.service" 2>/dev/null; then
+    TRIAL=$(cat "$TD/out" 2>/dev/null || true)
+  fi
+  systemctl reset-failed "trina-dev-trial@$PID16.service" >/dev/null 2>&1 || true
+  rm -f "/run/systemd/system/$TU" "$BASE/devenv/run/$PID16.args" "$BASE/devenv/run/trial-$PID16"; systemctl daemon-reload
+  OWN_EXIT=$(stat -c %U "$TD/exit" 2>/dev/null || echo none); OWN_MINE=$(stat -c %U "$TD/mine" 2>/dev/null || echo none)
+  EXIT_CODE=$(cat "$TD/exit" 2>/dev/null || true)
+  rm -rf --one-file-system "$TD"
+  if [ "$EXIT_CODE" != 0 ] || ! grep -qx "$RUN_USER" <<< "$TRIAL" || ! grep -qx trial-in <<< "$TRIAL" || ! grep -qx TEAM-OK <<< "$TRIAL" \
+     || grep -qx DATA-OPEN <<< "$TRIAL" || ! grep -qx ARGS-SHUT <<< "$TRIAL" || [ "$OWN_EXIT" != "$SRV_USER" ] || [ "$OWN_MINE" != "$SRV_USER" ]; then
+    RUN_MODE=server; RUN_WHY="the trial run as $RUN_USER did not do what a run must (exit ${EXIT_CODE:-none}, files of ${OWN_EXIT}/${OWN_MINE}: ${TRIAL//$'\n'/ | })"
+  fi
+fi
+[ "$RUN_MODE" = run ] || say "note: runs stay the server account $SRV_USER: $RUN_WHY. Run this script again to retry"
+RUN_UID=${RUN_UID:-0}
+T=$(mktemp); render_template "$RUN_MODE" "$T"
+TEMPLATE_CHANGED=0; put_changed "$T" 644 "$TEMPLATE" && TEMPLATE_CHANGED=1
 systemctl daemon-reload
+# the engine firewall sends the run account's packets through server_out, like the server's (review finding 3): it
+# reads the template's run-uid line
+if [ "$TEMPLATE_CHANGED" = 1 ] && [ -f "$BASE/root/firewall.conf.json" ]; then
+  FW_OUT=$("$CTL" firewall apply --base "$BASE" 2>&1) || switch_back "the engine firewall did not load with the run account: $(tail -n 2 <<< "$FW_OUT" | tr '\n' ' ')"
+fi
 [ "$RULE_CHANGED" = 0 ] || systemctl try-restart polkit.service || true
 [ "$SLICE_CHANGED" = 0 ] || say "devenv slice: MemoryMax=${MEM}M CPUQuota=$CPU_QUOTA TasksMax=$TASKS_MAX"
 # the runs of an older install were scopes; the new rule does not let the server stop them, so root stops them here
@@ -263,36 +382,39 @@ PROBE=$(head -c 4096 /dev/urandom | tr -dc 'a-z0-9' | head -c 16)
 [ ${#PROBE} = 16 ] || PROBE=0000000000000000
 PU=trina-dev@$PROBE.service
 PARGS=$BASE/devenv/run/$PROBE.args
-PEXIT=$BASE/devenv/run/$PROBE.exit
+# the exit file in the probe's own folder of devenv/rt: a run of the run account cannot write devenv/run
+install -d -o "$SRV_USER" -g "$SRV_USER" -m 700 "$BASE/devenv/rt/$PROBE"
+PEXIT=$BASE/devenv/rt/$PROBE/exit
 # the arguments file as the server writes it (run-wrap --unit): folder /, no output, no environment, /bin/true
 printf '%s\0' trina-run-1 / /dev/null /dev/null "$PEXIT" 0 /bin/true > "$PARGS"
 chown "$SRV_USER:$SRV_USER" "$PARGS"; chmod 600 "$PARGS"
-probe_fail() { rm -f "$PARGS" "$PEXIT"; die "$*"; }
+probe_fail() { rm -f "$PARGS"; rm -rf --one-file-system "$BASE/devenv/rt/$PROBE"; [ "$TEMPLATE_CHANGED" = 0 ] && die "$*"; switch_back "$*"; }
 runuser -u "$SRV_USER" -- systemctl set-property --runtime --no-ask-password "$PU" MemoryMax=64M TasksMax=16 \
   || probe_fail "the server account cannot set the limits of a run unit: check $RULE and polkitd"
 runuser -u "$SRV_USER" -- timeout 60 systemctl start --wait --no-ask-password "$PU" \
   || probe_fail "the server account cannot start a run unit ($PU): check $RULE, $TEMPLATE and polkitd"
 [ "$(cat "$PEXIT" 2>/dev/null)" = 0 ] || probe_fail "a run unit did not run run-wrap: journalctl -u $PU"
-rm -f "$PARGS" "$PEXIT"
+rm -f "$PARGS"; rm -rf --one-file-system "$BASE/devenv/rt/$PROBE"
 if runuser -u "$SRV_USER" -- systemd-run --quiet --no-ask-password --unit="trina-dev-$PROBE.service" -- /bin/true 2>/dev/null; then
-  die "the server account can start a transient .service: the polkit rule is too wide"
+  probe_fail "the server account can start a transient .service: the polkit rule is too wide"
 fi
 if runuser -u "$SRV_USER" -- systemctl restart --no-ask-password "$PU" 2>/dev/null; then
-  die "the server account can restart a run unit: the polkit rule is too wide"
+  probe_fail "the server account can restart a run unit: the polkit rule is too wide"
 fi
 # where AppArmor restricts user namespaces: one command through srt as the server account, with no_new_privs as in the
 # server unit (NoNewPrivileges=yes). It fails when apply-seccomp cannot make its nested user namespace.
+RUNS_AS=$SRV_USER; [ "$RUN_MODE" = server ] || RUNS_AS=$RUN_USER
 if [ "$RESTRICT_USERNS" = 1 ]; then
-  PD=$(mktemp -d); chmod 755 "$PD"; install -d -o "$SRV_USER" -g "$SRV_USER" -m 700 "$PD/tmp"
+  PD=$(mktemp -d); chmod 755 "$PD"; install -d -o "$RUNS_AS" -g "$RUNS_AS" -m 700 "$PD/tmp"
   printf '%s\n' '{"network":{"allowedDomains":[],"deniedDomains":[]},"filesystem":{"denyRead":[],"allowWrite":[],"denyWrite":[]}}' > "$PD/settings.json"
   chmod 644 "$PD/settings.json"
-  if ! OUT=$(cd "$PD/tmp" && setpriv --no-new-privs runuser -u "$SRV_USER" -- env -i PATH=/usr/bin:/bin HOME="$PD/tmp" TMPDIR="$PD/tmp" \
+  if ! OUT=$(cd "$PD/tmp" && setpriv --no-new-privs runuser -u "$RUNS_AS" -- env -i PATH=/usr/bin:/bin HOME="$PD/tmp" TMPDIR="$PD/tmp" \
       "$OPT/node/bin/node" "$SRT_DIR/cli.js" -s "$PD/settings.json" -c 'echo srt-ok' 2>&1) || ! grep -qx srt-ok <<< "$OUT"; then
     rm -rf "$PD"
-    die "a command in srt failed as $SRV_USER (AppArmor: check aa-status for $ID-bwrap): ${OUT//$'\n'/ | }"
+    probe_fail "a command in srt failed as $RUNS_AS (AppArmor: check aa-status for $ID-bwrap): ${OUT//$'\n'/ | }"
   fi
   rm -rf "$PD"
-  say "a command in srt ran as $SRV_USER (user namespaces restricted by AppArmor)"
+  say "a command in srt ran as $RUNS_AS (user namespaces restricted by AppArmor)"
 fi
 
 # ---- the server unit: flags and the writable devenv folder ----
@@ -310,7 +432,9 @@ EOF
 DROPIN_CHANGED=0; put_changed "$T" 644 "$DROPIN" && DROPIN_CHANGED=1
 [ "$DROPIN_CHANGED" = 0 ] || systemctl daemon-reload
 
-if [ "$DROPIN_CHANGED" = 1 ]; then
+# a new template (the switch to the run account) restarts the server too: its dev servers and jobs of the old account
+# end cleanly instead of finishing under a template that changed
+if [ "$DROPIN_CHANGED" = 1 ] || [ "$TEMPLATE_CHANGED" = 1 ]; then
   if [ "$BOOT" = 0 ]; then
     say "restarting $SERVER_UNIT (running answers end)"
     systemctl restart "$SERVER_UNIT"
@@ -319,4 +443,6 @@ if [ "$DROPIN_CHANGED" = 1 ]; then
     systemctl restart --no-block "$SERVER_UNIT"
   fi
 fi
-say "done: srt $SRT_VERSION, node $NODE_VERSION, files outside $BASE that runs cannot read: $SERVER_FILES_OUTSIDE_BASE"
+rm -f "$TEMPLATE_WAS"
+RUNS_NOTE="runs as $RUN_USER"; [ "$RUN_MODE" = run ] || RUNS_NOTE="runs as the server account ($RUN_WHY)"
+say "done: srt $SRT_VERSION, node $NODE_VERSION, $RUNS_NOTE, files outside $BASE that runs cannot read: $SERVER_FILES_OUTSIDE_BASE"

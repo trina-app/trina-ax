@@ -764,7 +764,7 @@ describe('the argv of a run', () => {
     const re = /\/(\^trina-dev@[^/]+)\//.exec(fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv.rules.in'), 'utf8'))
     expect(new RegExp(re![1]!).source).toBe(TEMPLATE_UNIT_RE.source)
   })
-  test('the run template: the server account and slice fixed by root, and the server unit\'s sandbox lines', () => {
+  test('the run template: the run account and slice fixed by root, and the server unit\'s sandbox lines', () => {
     const tpl = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/devenv-run.service.in'), 'utf8')
     const srv = fs.readFileSync(path.join(REPO, 'scripts/linux/systemd/server.service.in'), 'utf8')
     const keys = (t: string) => {
@@ -778,17 +778,27 @@ describe('the argv of a run', () => {
       return m
     }
     const t = keys(tpl), sv = keys(srv)
-    for (const [k, v] of Object.entries({ Type: 'exec', User: '@SRV@', Group: '@SRV@', Slice: '@ID@-devenv.slice', OOMPolicy: 'kill', MemorySwapMax: '0', KillMode: 'control-group', RuntimeMaxSec: String(8 * 3600 + 600) })) expect([k, t.get(k)]).toEqual([k, v])
-    expect(t.get('ExecStart')).toBe('-/opt/trina/devenv/run-wrap --unit @BASE@/devenv/run %i')
+    // a run is the dev environment's run account, never the server account (docs/decisions/20261202-devenv-run-account.md)
+    for (const [k, v] of Object.entries({ Type: 'exec', User: '@RUN@', Group: '@RUN@', Slice: '@ID@-devenv.slice', OOMPolicy: 'kill', MemorySwapMax: '0', KillMode: 'control-group', RuntimeMaxSec: String(8 * 3600 + 600), UMask: '0007', TimeoutStartSec: '120', TimeoutStopSec: '60' })) expect([k, t.get(k)]).toEqual([k, v])
+    expect(t.get('ExecStart')).toBe('-/opt/trina/devenv/run-wrap --unit @BASE@/devenv/run %i @SRV_UID@')
     expect(t.get('ExecStart')!.split(' ')[0]!.slice(1)).toBe(SRT_PATHS.runWrap)
-    expect(t.get('ExecStopPost')).toBe('+/usr/bin/rm -rf /run/systemd/system.control/trina-dev@%i.service.d /etc/systemd/system.control/trina-dev@%i.service.d')
+    // root's passes before and after the run (mycel-ctl devenv-acl): every line, not only the last of a key
+    const all = (k: string) => tpl.split('\n').filter((l) => l.startsWith(k + '=')).map((l) => l.slice(k.length + 1))
+    const ids = '--base @BASE@ --run-uid @RUN_UID@ --server-uid @SRV_UID@ --server-gid @SRV_GID@'
+    expect(all('ExecStartPre')).toEqual([`-+@BASE@/root/mycel-ctl devenv-acl run %i ${ids} --limit 60s`])
+    expect(all('ExecStopPost')).toEqual(['+/usr/bin/rm -rf /run/systemd/system.control/trina-dev@%i.service.d /etc/systemd/system.control/trina-dev@%i.service.d',
+      `-+@BASE@/root/mycel-ctl devenv-acl done %i ${ids} --limit 40s`])
     expect(tpl).toContain('# install=@ID@')
+    expect(tpl).toContain('# run-uid=@RUN_UID@')
+    // a second layer: the server's own folders and team/.system are not in a run's mount namespace at all
+    for (const p of ['-@BASE@/agent', '-@BASE@/config', '-@BASE@/data', '-@BASE@/secrets', '-@BASE@/setup', '-@BASE@/team/.system']) expect(t.get('InaccessiblePaths')!.split(' ')).toContain(p)
     // no environment or extra rights of the server's own
     for (const k of ['Environment', 'EnvironmentFile', 'Delegate']) expect(t.has(k)).toBe(false)
     // every other line of the server unit's [Service] is its sandbox: the template has the same value
     const notSandbox = new Set(['Type', 'User', 'Group', 'ExecStart', 'Environment', 'EnvironmentFile', 'Restart', 'RestartSec', 'KillMode', 'TimeoutStopSec', 'Slice', 'Delegate', 'OOMPolicy', 'TasksMax', 'LimitNOFILE', 'MemoryMax', 'MemorySwapMax'])
+    // the lines the run account changes on purpose: its umask (the server reads what a run makes) and what it may write
     for (const [k, v] of sv) {
-      if (notSandbox.has(k)) continue
+      if (notSandbox.has(k) || k === 'UMask') continue
       if (k === 'ReadWritePaths') {
         // fewer than the server's: the team folder and the dev environment's folders only (docs/decisions/
         // 20261202-box-shell-dedicated-user.md); every other folder the server writes is not there in a run
@@ -800,6 +810,9 @@ describe('the argv of a run', () => {
       }
       expect([k, t.get(k)]).toEqual([k, v])
     }
+    expect(sv.get('UMask')).toBe('0027')
+    expect(t.get('ReadWritePaths')!.split(' ').sort()).toEqual(['-@BASE@/devenv', '-@BASE@/team'])
+    for (const p of sv.get('ReadWritePaths')!.split(' ')) if (!p.endsWith('/team')) expect(t.get('ReadWritePaths')).not.toContain(p)
   })
   test('the install writes the template and checks a run before the server drop-in; the kits carry the template', () => {
     const sh = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/install-srt.sh'), 'utf8')
@@ -808,6 +821,16 @@ describe('the argv of a run', () => {
     expect(sh.indexOf('systemctl start --wait --no-ask-password "$PU"')).toBeGreaterThan(0)
     expect(sh.indexOf('systemctl start --wait --no-ask-password "$PU"')).toBeLessThan(sh.indexOf('put_changed "$T" 644 "$DROPIN"'))
     expect(sh).toContain(`printf '%s\\0' trina-run-1 / /dev/null /dev/null "$PEXIT" 0 /bin/true`)
+    // the exit file of the probes in their own folder of devenv/rt: the run account cannot write devenv/run
+    expect(sh).toContain('PEXIT=$BASE/devenv/rt/$PROBE/exit')
+    // the run account: made here, a trial run with the new template before the switch, the template back on a failure
+    expect(sh).toContain('RUN_USER=axrun')
+    expect(sh.indexOf('systemctl start --wait "trina-dev-trial@$PID16.service"')).toBeGreaterThan(0)
+    expect(sh.indexOf('systemctl start --wait "trina-dev-trial@$PID16.service"')).toBeLessThan(sh.indexOf('TEMPLATE_CHANGED=0; put_changed "$T" 644 "$TEMPLATE"'))
+    expect(sh.indexOf('devenv-acl setup')).toBeLessThan(sh.indexOf('systemctl start --wait "trina-dev-trial@$PID16.service"'))
+    expect(sh).toContain('switch_back()')
+    // no shell walk over the team folder as root (review finding 1): only mycel-ctl's no-follow walk
+    expect(sh).not.toMatch(/setfacl|chown -R[^\n]*team|find "\$BASE\/team/)
     expect(fs.readFileSync(path.join(REPO, 'scripts/build-bundle.ts'), 'utf8')).toContain("'devenv-run.service.in'")
     expect(fs.readFileSync(path.join(REPO, 'scripts/image/build-ami.sh'), 'utf8')).toContain(' devenv-run.service.in ')
     const un = fs.readFileSync(path.join(REPO, 'scripts/dev-env/srt/uninstall-srt.sh'), 'utf8')
@@ -844,6 +867,14 @@ describe('the argv of a run', () => {
     fs.symlinkSync('/etc/hostname', path.join(d, 'lnk'))
     fs.writeFileSync(path.join(d, `${id3}.args`), unitArgs({ cwd: d, stdoutFile: path.join(d, 'lnk'), stderrFile: out, exitFile: exit, env: {}, argv: ['/bin/true'] }), { mode: 0o600 })
     expect(Bun.spawnSync(['bash', wrap, '--unit', d, id3]).exitCode).toBe(2)
+    // a run of the run account: the arguments file must be the given (server) uid's, and stays for the server to remove
+    const me = String(process.getuid!())
+    const id4 = newRunId()
+    fs.writeFileSync(path.join(d, `${id4}.args`), unitArgs({ cwd: d, stdoutFile: out, stderrFile: out, exitFile: exit, env: {}, argv: ['/bin/sh', '-c', 'exit 3'] }), { mode: 0o600 })
+    expect(Bun.spawnSync(['bash', wrap, '--unit', d, id4, me]).exitCode).toBe(3)
+    expect(fs.existsSync(path.join(d, `${id4}.args`))).toBe(true)
+    // another uid than the file's, or not a number: refused before anything runs
+    for (const o of [String(Number(me) + 1), 'root', '1;id']) expect(Bun.spawnSync(['bash', wrap, '--unit', d, id4, o]).exitCode).toBe(2)
     fs.rmSync(d, { recursive: true, force: true })
   })
   test('the install pins the same srt version, and hides the same server files outside the base', () => {

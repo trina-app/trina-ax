@@ -12,7 +12,9 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +31,10 @@ type FirewallConf struct {
 	ServerPort         int      `json:"serverPort"`
 	Deployment         string   `json:"deployment"`
 	ServerAllowPrivate []string `json:"serverAllowPrivate"`
+	// RunUID: the dev environment's run account (axrun), 0 for none. Not in the file: read from the run template that
+	// install-srt.sh writes (runTemplateUID), so an older mycel-ctl still reads a newer firewall.conf.json. Its packets
+	// go through server_out like the server's (review finding 3: srt's proxy and an escaped run are this uid).
+	RunUID int `json:"-"`
 }
 
 func parseFirewallConf(b []byte) (*FirewallConf, error) {
@@ -108,7 +114,11 @@ func rulesText(c *FirewallConf, resolvers []netip.Addr) string {
 	t := "inet " + c.ID
 	fmt.Fprintf(&b, "table %s {}\ndelete table %s\ntable %s {\n", t, t, t)
 	fmt.Fprintf(&b, "  chain output {\n    type filter hook output priority filter; policy accept;\n")
-	fmt.Fprintf(&b, "    meta skuid %d jump engine_out\n    meta skuid %d jump server_out\n  }\n", c.EngineUID, c.ServerUID)
+	fmt.Fprintf(&b, "    meta skuid %d jump engine_out\n    meta skuid %d jump server_out\n", c.EngineUID, c.ServerUID)
+	if c.RunUID > 0 {
+		fmt.Fprintf(&b, "    meta skuid %d jump server_out\n", c.RunUID)
+	}
+	fmt.Fprintf(&b, "  }\n")
 	fmt.Fprintf(&b, "  chain engine_out {\n")
 	fmt.Fprintf(&b, "    oifname \"lo\" ip daddr 127.0.0.1 tcp dport %d accept\n", c.ProxyPort)
 	fmt.Fprintf(&b, "    meta l4proto tcp counter reject with tcp reset\n")
@@ -206,7 +216,38 @@ func loadFirewallConf(e *env) (*FirewallConf, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseFirewallConf(b)
+	c, err := parseFirewallConf(b)
+	if err != nil {
+		return nil, err
+	}
+	c.RunUID = runTemplateUID(filepath.Join(systemdUnitDir, "trina-dev@.service"), c)
+	return c, nil
+}
+
+// runTemplateUID: the run account of the dev environment's run template (scripts/dev-env/srt/devenv-run.service.in,
+// "# run-uid=N" next to "# install=<id>"), when the template is this install's and names an account other than the
+// server and the engine. 0: none (no template, an older one that runs as the server account, another install's).
+func runTemplateUID(file string, c *FirewallConf) int {
+	b, err := readRootFile(file, 64<<10)
+	if err != nil {
+		return 0
+	}
+	mine, uid := false, 0
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "# install="+c.ID {
+			mine = true
+		}
+		if v, ok := strings.CutPrefix(l, "# run-uid="); ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				uid = n
+			}
+		}
+	}
+	if !mine || uid < 1 || uid > 65534 || uid == c.ServerUID || uid == c.EngineUID {
+		return 0
+	}
+	return uid
 }
 
 func (e *env) statusFile() string { return e.base + "/run/firewall.json" }
@@ -359,7 +400,7 @@ func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 	}
 	var outputHook, outputAccept bool
 	var inputHook, inputDrop bool
-	var jumpEngine, acceptProxy, engineReject bool
+	var jumpEngine, acceptProxy, engineReject, jumpRun bool
 	engineRules := 0
 	for _, item := range doc.Nftables {
 		if m, ok := item["metainfo"]; ok {
@@ -402,6 +443,9 @@ func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 			if matchSkuid(rr.Expr, c.EngineUID) && strings.Contains(s, `"jump"`) && strings.Contains(s, `"engine_out"`) {
 				jumpEngine = true
 			}
+			if c.RunUID > 0 && matchSkuid(rr.Expr, c.RunUID) && strings.Contains(s, `"jump"`) && strings.Contains(s, `"server_out"`) {
+				jumpRun = true
+			}
 		case "input":
 			// only the shapes of inputChain may accept: a rule that opens a port (tcp/udp dport other than the
 			// DHCP client ports) fails the check
@@ -429,6 +473,8 @@ func checkTable(js []byte, c *FirewallConf) (tableFacts, error) {
 		return f, fmt.Errorf("table inet %s has no output filter chain with policy accept", c.ID)
 	case !jumpEngine:
 		return f, fmt.Errorf("output chain does not send uid %d to engine_out", c.EngineUID)
+	case c.RunUID > 0 && !jumpRun:
+		return f, fmt.Errorf("output chain does not send the dev environment's run account (uid %d) to server_out", c.RunUID)
 	case !acceptProxy:
 		return f, fmt.Errorf("engine_out does not allow 127.0.0.1:%d", c.ProxyPort)
 	case !engineReject || engineRules < 3:

@@ -2,6 +2,7 @@
 // (setSrtSystem). The real one starts each run as an instance of the run template trina-dev@.service with systemctl
 // (an older install with no template: systemd-run --scope), or, with MYCEL_DEV_ENV_SRT_DIRECT=1, runs srt with no unit
 // (a process group; the Docker attack test, where there is no systemd).
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -81,6 +82,20 @@ export interface Forwarder {
   stop(): void
   exited: Promise<void>
 }
+
+/** The account the installed run template runs a run as (its User= line); '' when there is no template. */
+export function templateUser(file: string = SRT_PATHS.template): string {
+  try { return /^User=([a-z_][a-z0-9_-]{0,31})$/m.exec(fs.readFileSync(file, 'utf8'))?.[1] ?? '' } catch { return '' }
+}
+/** Are runs an account of their own (axrun; docs/decisions/20261202-devenv-run-account.md), not this server's? Then
+ * the preview's helpers run as that account too, each in a run unit of its own: only the owner of a run's user
+ * namespace may enter its network namespace. Read at each use: install-srt.sh switches the template while the server
+ * runs. */
+export const runsAsOwnAccount = (file: string = SRT_PATHS.template, me: string = os.userInfo().username): boolean => {
+  const u = templateUser(file)
+  return !!u && u !== me
+}
+const helperId = () => [...crypto.randomBytes(16)].map((b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('')
 
 /** the root-owned mycel-sandbox helper the server unit names (server.service.in) */
 const sandboxHelper = (env: Record<string, string | undefined> = process.env) => {
@@ -195,6 +210,34 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     })
     return { pid: p.pid, exited }
   }
+  /** A preview helper (mycel-sandbox port-forward or port-bridge, argv without --socket for a forwarder) as a run unit of
+   * the run account: in its own folder devenv/rt/<id>, which root hands to the run account for the run (mycel-ctl
+   * devenv-acl), so the forwarder's socket there is the run account's and the server reaches it through the folder's
+   * ACL. Its "ready" line comes through its output file. */
+  async function helperUnit(argv: string[], o: { forwarder: boolean; timeoutMs: number }): Promise<Forwarder | { error: string }> {
+    const hid = helperId()
+    const dir = path.join(devenvPaths(base).runTmp, hid)
+    const out = path.join(dir, 'out'), exitFile = path.join(dir, 'exit'), socket = path.join(dir, 'p.sock')
+    fs.mkdirSync(devenvPaths(base).runTmp, { recursive: true, mode: 0o700 })
+    fs.mkdirSync(dir, { mode: 0o700 })
+    fs.closeSync(openOut(out))
+    const full = o.forwarder ? [...argv, '--socket', socket, '--unit'] : [...argv, '--unit']
+    let sp: Spawned
+    try {
+      sp = await startUnit({ runId: hid, cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C' }, limits: { cpus: 1, memoryMiB: 256, pids: 64, runtimeMaxSec: 8 * 3600 + 600 }, exitFile, stdoutFile: out, stderrFile: out, argv: full })
+    } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); return { error: String((e as Error).message ?? e).slice(0, 300) } }
+    let ended = false
+    // the folder goes when the unit has ended (root gave it back to the server account after the run)
+    const exited = sp.exited.then(() => { ended = true; fs.rmSync(dir, { recursive: true, force: true }) })
+    const stop = () => { void run([SRT_PATHS.systemctl, 'stop', '--no-ask-password', unitName(hid, true)], 30_000).catch(() => null) }
+    const text = () => { try { return fs.readFileSync(out, 'utf8') } catch { return '' } }
+    for (const end = Date.now() + o.timeoutMs; Date.now() < end && !ended; await Bun.sleep(100)) {
+      if (text().includes('ready\n')) return { socket, stop, exited }
+    }
+    if (!ended) stop()
+    const why = text().trim().replace(/^mycel-sandbox: /, '').slice(0, 300)
+    return { error: ended ? why || 'the preview forwarder ended' : 'the preview forwarder did not start in time' }
+  }
   return {
     spawn(s) {
       if (template()) {
@@ -234,16 +277,19 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     async selfTest(installId) {
       const probe = ('selftest' + Math.random().toString(36).slice(2, 10)).padEnd(16, '0').slice(0, 16)
       if (template()) {
-        // a whole run of /bin/true: the limits (set-property), the start, run-wrap and its exit file
-        const exitFile = path.join(runDir, `${probe}.exit`)
+        // a whole run of /bin/true: the limits (set-property), the start, run-wrap and its exit file. The exit file in the
+        // probe's own folder of devenv/rt: a run of the run account cannot write devenv/run
+        const probeDir = path.join(devenvPaths(base).runTmp, probe)
+        const exitFile = path.join(probeDir, 'exit')
         try {
+          fs.mkdirSync(probeDir, { recursive: true, mode: 0o700 })
           const sp = await startUnit({ runId: probe, cwd: '/', env: {}, limits: { cpus: 1, memoryMiB: 64, pids: 16, runtimeMaxSec: 30 }, exitFile, stdoutFile: '/dev/null', stderrFile: '/dev/null', argv: ['/bin/true'] })
           await Promise.race([sp.exited, Bun.sleep(15_000)])
           const code = (() => { try { return fs.readFileSync(exitFile, 'utf8').trim() } catch { return '' } })()
           return code === '0' ? '' : `a run unit did not run (${unitName(probe, true)}): check the polkit rule, ${SRT_PATHS.template} and run-wrap (install-srt.sh)`
         } catch (e) {
           return `cannot start a run unit: ${String((e as Error).message ?? e).slice(0, 300)}`
-        } finally { rmFile(exitFile) }
+        } finally { try { fs.rmSync(probeDir, { recursive: true, force: true }) } catch {} }
       }
       const r = await run([SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password', `--unit=${unitName(probe, false)}`, `--slice=${installId}-devenv.slice`, '--', '/bin/true']).catch((e) => ({ code: 1, out: '', err: String(e) }))
       return r.code === 0 ? '' : `no run template (${SRT_PATHS.template}: run install-srt.sh again), and cannot start a scope: ${r.err.trim().slice(0, 300)}`
@@ -251,6 +297,7 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     forward: sandboxHelper() ? async ({ runId, port, socket }) => {
       const helper = sandboxHelper()
       if (!helper) return { error: 'no MYCEL_SANDBOX_HELPER on this server' }
+      if (template() && runsAsOwnAccount()) return helperUnit([helper, 'port-forward', '--cgroup', cgroupDir(id, runId, true), '--port', String(port)], { forwarder: true, timeoutMs: 10_000 })
       return startForwarder([helper, 'port-forward', '--cgroup', cgroupDir(id, runId, template()), '--port', String(port), '--socket', socket], socket)
     } : null,
     // a later command reaches the chat's dev server (docs/decisions/20261118-devenv-shared-jobs-mac-localhost.md): the
@@ -258,6 +305,7 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     bridge: sandboxHelper() ? async ({ runId, port, socket }) => {
       const helper = sandboxHelper()
       if (!helper) return { error: 'no MYCEL_SANDBOX_HELPER on this server' }
+      if (template() && runsAsOwnAccount()) return helperUnit([helper, 'port-bridge', '--cgroup', cgroupDir(id, runId, true), '--port', String(port), '--socket', socket], { forwarder: false, timeoutMs: 15_000 })
       return startForwarder([helper, 'port-bridge', '--cgroup', cgroupDir(id, runId, template()), '--port', String(port), '--socket', socket], socket, 15_000)
     } : null,
   }

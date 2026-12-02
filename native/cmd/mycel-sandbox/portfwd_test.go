@@ -26,7 +26,7 @@ func pfStart(args []string) {
 	pid, _ := strconv.Atoi(args[0])
 	ino, _ := strconv.ParseUint(args[1], 10, 64)
 	port, _ := strconv.Atoi(args[2])
-	startForward(pid, ino, port, args[3], func() bool { return args[4] == "in" })
+	startForward(pid, ino, port, args[3], func() bool { return args[4] == "in" }, false)
 }
 
 // devServer is the test binary as "dev-server", started by `unshare -Urn`: loopback up, listen on 127.0.0.1 (or ::1

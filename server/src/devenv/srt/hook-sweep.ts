@@ -13,8 +13,9 @@
 //   - a file with more than one name (a hard link): the hook's name gets a copy of its own without the exec bit, so the
 //     other name (possibly outside the team folder) is never changed;
 //   - the mode is changed through the file itself (Linux: an O_PATH descriptor, so an exec-only 0111 file is changed
-//     too; macOS: the descriptor, else lchmod), checked by device and inode first; a file that cannot be changed fails
-//     the sweep (fail closed).
+//     too; macOS: the descriptor, else lchmod), checked by device and inode first; a file of another account (a live run
+//     of the dev environment's run account made it, docs/decisions/20261202-devenv-run-account.md) gets a copy of the
+//     server's own without the bit, as a hard link does; a file that cannot be changed fails the sweep (fail closed).
 // When: before a run starts (its writable folders, and the folders other people's live runs may write that it may
 // read), after it ends (its writable folders), when the server starts (the whole team folder), and when Files moves,
 // copies or restores something (that entry). See docs/decisions/20261119-git-hooks-bypass-shared.md.
@@ -56,6 +57,10 @@ export interface SweepOptions {
   mayRead?: (abs: string) => boolean
   /** the platform's rules (tests) */
   platform?: NodeJS.Platform
+  /** this account's uid (tests): a file of another account is replaced by a copy when its mode cannot be changed */
+  uid?: number
+  /** tests: the mode change (default: through the file itself) */
+  setMode?: (abs: string, want: fs.Stats, mode: number, linux: boolean) => boolean
 }
 
 /** Executable files and links that git could take for a hook under `roots` (absolute real paths): `find -P` (fast; on
@@ -207,7 +212,7 @@ function splitLink(abs: string, st: fs.Stats): boolean {
 
 // ---------------- the sweep ----------------
 
-interface Ctx { roots: string[]; visible: Visible; mayRead?: (abs: string) => boolean; linux: boolean; mac: boolean; changed: string[]; failed: string[] }
+interface Ctx { roots: string[]; visible: Visible; mayRead?: (abs: string) => boolean; linux: boolean; mac: boolean; changed: string[]; failed: string[]; uid: number; setMode: typeof setMode }
 
 /** Is this entry a file git could open by a hook's name? An ASCII name: one of the names in any case. Another name
  * (macOS): one of the hook names, looked up in its folder, is this very entry. */
@@ -249,7 +254,9 @@ function makeSafe(c: Ctx, abs: string, st: fs.Stats, within: readonly string[]) 
   let real: string
   try { real = realOfEntry(abs) } catch { return }
   if (!within.some((r) => inside(real, r))) return
-  const ok = st.nlink > 1 ? splitLink(real, st) : setMode(real, st, st.mode & 0o666, c.linux)
+  // a file of another account (a live run of the dev environment's run account made it: Linux gives no chmod right
+  // through an ACL) gets a copy of the server's own without the exec bit, through its folder, as a hard link does
+  const ok = st.nlink > 1 ? splitLink(real, st) : c.setMode(real, st, st.mode & 0o666, c.linux) || (st.uid !== c.uid && splitLink(real, st))
   if (ok) c.changed.push(real)
   else {
     // gone or changed meanwhile is no failure; an executable hook that is still there is
@@ -283,7 +290,7 @@ function ctxOf(roots: readonly string[], o: SweepOptions): Ctx | null {
   const platform = o.platform ?? process.platform
   // no view given: a link is not followed (its target might be a file its maker may not open)
   const visible = o.visible ? { read: realOf(o.visible.read), deny: realOf(o.visible.deny ?? []) } : { read: [] }
-  return { roots: real, visible, mayRead: o.mayRead, linux: platform === 'linux', mac: platform === 'darwin', changed: [], failed: [] }
+  return { roots: real, visible, mayRead: o.mayRead, linux: platform === 'linux', mac: platform === 'darwin', changed: [], failed: [], uid: o.uid ?? process.getuid?.() ?? -1, setMode: o.setMode ?? setMode }
 }
 function finish(c: Ctx): string[] {
   if (c.failed.length) throw new Error(`a git hook file could not be made safe (${c.failed.length})`)
