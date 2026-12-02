@@ -121,6 +121,8 @@ Satu server menjalankan Claude Code dan Codex sebagai mesin untuk seluruh tim. P
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Perangkat semua orang (Mac, Windows, iPhone, Android, browser) terhubung ke server Trina milik tim. Di dalamnya, satu pengecekan izin berada di depan mesin (Claude Code atau Codex; dengan akun OS dan sandbox sendiri di Linux), drive tim, dan aplikasi yang terhubung. Server mengirim permintaan ke akun AI yang dihubungkan tim."></picture>
 
+Bagaimana satu server memisahkan AI setiap orang: [detail teknisnya](docs/how-permissions-work.md) (bahasa Inggris).
+
 ### AI tidak punya akses sendiri
 
 Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Pertanyaan yang sama, "Ringkas kebijakan onboarding kita", hanya bisa memakai file HR jika yang bertanya memang boleh membacanya. Skill memberi tahu AI cara mengerjakan tugas; skill tidak pernah memberi akses tambahan. Saat AI menyerahkan sebagian permintaan besar ke AI pembantu, setiap pembantu bekerja sebagai orang yang sama, dengan pengecekan akses yang sama di setiap permintaan file.

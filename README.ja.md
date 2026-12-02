@@ -121,6 +121,8 @@ Googleドライブと同じように、フォルダーを人やグループに�
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="みんなのデバイス（Mac、Windows、iPhone、Android、ブラウザー）が、チームのTrinaサーバーにつながります。サーバーの中では、1つの権限チェックが、エンジン（Claude CodeまたはCodex。Linuxでは専用のOSアカウントとサンドボックス）、チームのドライブ、接続したアプリの手前にあります。サーバーは、チームが接続したAIアカウントにリクエストを送ります。"></picture>
 
+1台のサーバーがみんなのAIをどう分けているか: [技術的な詳細](docs/how-permissions-work.md)（英語）。
+
 ### AIは自分だけの権限を持ちません
 
 ファイルへのリクエストは、人からでもその人のAIからでも、すべてサーバー上の1つの権限チェックを通ります。「入社時の規程を要約して」という同じ質問でも、人事のファイルを使えるのは、それを読む権限がある人が聞いたときだけです。スキルはAIに仕事のやり方を伝えるもので、権限を増やすことはありません。大きな依頼の一部をAIがヘルパーのAIに任せる場合も、各ヘルパーは同じ人として動き、ファイルへのリクエストごとに同じ権限チェックを受けます。
