@@ -595,7 +595,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
       stick.current = true
       setDraft('')
       try {
-        await useChats.getState().answer(question.request.requestId, { kind: 'ask_user', answer: composerAnswer(question.request, picksOf(question.request.requestId), text) })
+        await useChats.getState().answer(question.request.requestId, { kind: 'ask_user', answer: composerAnswer(question.request, picksOf(question.request.requestId), text, t('ask.formBlank')) })
       } catch (e) {
         setDraft((d) => d || text)
         failed(e)

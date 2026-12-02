@@ -935,6 +935,8 @@ export const zh: Record<MessageKey, string> = {
   "ask.inBoxOr": "或在下方的消息框中输入你自己的回答。",
   "ask.noSecrets": "不要把密码或验证码告诉 AI。",
   "ask.skip": "跳过",
+  "ask.titleMany": "AI 有 {n, plural, one {# 个问题} other {# 个问题}}",
+  "ask.formBlank": "（未回答）",
   "ask.send": "回答",
   "ask.siteTitle": "打开办公网址",
   "ask.siteBody": "AI 想在应用内浏览器中打开{host}。要允许吗？",

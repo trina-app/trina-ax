@@ -955,6 +955,8 @@ export const ko = {
   'ask.inBoxOr': '직접 답하려면 아래 메시지 칸에 입력하세요.',
   'ask.noSecrets': '비밀번호·인증 코드는 AI에게 알려 주지 마세요.',
   'ask.skip': '건너뛰기',
+  'ask.titleMany': 'AI가 {n}가지를 확인하고 싶어 해요',
+  'ask.formBlank': '(답 안 함)',
   'ask.send': '답하기',
   'ask.siteTitle': '사내 주소를 열려고 해요',
   'ask.siteBody': 'AI가 앱 안 브라우저로 {host} 사이트를 열려고 해요. 허용할까요?',

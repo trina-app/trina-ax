@@ -955,6 +955,8 @@ export const id: Record<MessageKey, string> = {
   'ask.inBoxOr': 'Atau ketik jawaban sendiri di kotak pesan di bawah.',
   'ask.noSecrets': 'Jangan berikan kata sandi atau kode verifikasi ke AI.',
   'ask.skip': 'Lewati',
+  'ask.titleMany': 'AI ingin memastikan {n} hal',
+  'ask.formBlank': '(tidak dijawab)',
   'ask.send': 'Jawab',
   'ask.siteTitle': 'Membuka alamat kantor',
   'ask.siteBody': 'AI ingin membuka {host} di browser aplikasi. Izinkan?',

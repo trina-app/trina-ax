@@ -558,7 +558,8 @@ export function stepLabel(tool: string, input: unknown, locale: Locale, browserT
     // the step is opened (localizeStep); an app that does not shows the whole line
     // a command that builds a document with the document skills: the same plain words whatever the AI described
     case 'box_shell': return `${(makesDocument(String(a.command ?? '')) ? STEP_TEXT.makingDocument[locale] : '') || shellDescription(a.description) || verb} · ${clip(shellWorkWords(String(a.command ?? '').split('\n')[0]!, locale), 80)}${a.job ? ` (${STEP_TEXT.jobSuffix[locale]})` : a.background ? ` (${STEP_TEXT.backgroundSuffix[locale]})` : ''}`
-    case 'ask_user': return stepText('asked', locale, { q: clip(a.question, 120) })
+    // several questions on one card (shared/src/ask-questions.ts): its line above them, else the questions in a row
+    case 'ask_user': { const qs = Array.isArray(a.questions) ? (a.questions as { question?: unknown }[]).map((q) => (typeof q?.question === 'string' ? q.question : '')).filter(Boolean) : []; return stepText('asked', locale, { q: clip(a.question ?? qs.join(' · '), 120) }) }
     case 'remember': return stepText('remembered', locale, { text: clip(a.text, 120) })
     case 'forget': return stepText('forgot', locale)
     // the service's name as the AI wrote it, with anything that looks like a key and characters that show nothing left

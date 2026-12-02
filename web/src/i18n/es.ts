@@ -936,6 +936,8 @@ export const es: Record<MessageKey, string> = {
   'ask.inBoxOr': "O escriba su propia respuesta en el cuadro de mensaje de abajo.",
   'ask.noSecrets': "No comparta contraseñas ni códigos de verificación con la IA.",
   'ask.skip': "Omitir",
+  'ask.titleMany': 'La IA tiene {n, plural, one {# pregunta} other {# preguntas}}',
+  'ask.formBlank': '(sin respuesta)',
   'ask.send': "Responder",
   'ask.siteTitle': "Abrir una dirección interna",
   'ask.siteBody': "La IA quiere abrir {host} en el navegador de la aplicación. ¿Permitirlo?",
