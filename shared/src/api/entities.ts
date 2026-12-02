@@ -649,6 +649,10 @@ export const Step = z.object({
     /** the first skill the AI kept on its own for this person: the step shows the one-time line under it */
     first: z.literal(true).optional(),
   }).optional(),
+  /** a delete_files step that moved items to the team trash (server/src/chat/delete-files.ts; docs/decisions/
+   * 20261201-undo-not-cards.md): the trash ids, for the step's Undo, which restores each one (POST
+   * /api/files/trash/:id/restore). Only for the person whose turn it was (stripped for every other viewer, as `skill` is) */
+  trashed: z.object({ ids: z.array(z.string().max(64)).min(1).max(200) }).optional(),
   /** a call whose card waits after the answer ended (server chat/turn.ts markCallWaiting): shown as waiting, not as
    * done, until the person answers; then the step loses it (and says "Declined" for a no) */
   waiting: z.literal(true).optional(),

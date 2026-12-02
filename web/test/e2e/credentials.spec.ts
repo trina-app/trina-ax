@@ -280,7 +280,7 @@ test('personal connections are available by default, prefer subscriptions, and p
   await expect(page.getByTestId('setup-token-steps')).toContainText('claude setup-token')
   await expect(page.getByTestId('claude-login-how')).toHaveCount(0)
   await page.getByTestId('credential-secret').fill('not-a-token')
-  await expect(page.getByRole('dialog')).toContainText('sk-ant-oat01-로 시작하는 토큰 전체')
+  await expect(page.getByRole('dialog')).toContainText('sk-ant-oat로 시작하는 토큰 전체')
   await expect(page.getByTestId('credential-submit')).toHaveText('연결')
   await expect(page.getByTestId('credential-submit')).toBeDisabled()
   await page.getByTestId('credential-secret').fill(TOKEN)

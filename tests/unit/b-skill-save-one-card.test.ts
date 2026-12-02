@@ -2,7 +2,8 @@
 // skill saved after the AI read something fewer people can see shows the skill card alone, and that card also says
 // what the wider-audience card said (what was read, where it goes, how many people see it there). One yes covers both;
 // "Always allow skill edits I ask for" covers both after that. A save outside skills/ still gets the wider-audience card.
-// The fake engine through the real launcher and gate; the narrower place is carol's own folder (carol is an admin: only admins write skills/).
+// The fake engine through the real launcher and gate; the narrower place is a file dana shared with carol alone (carol is
+// an admin: only admins write skills/; her own files would ask nothing since docs/decisions/20261201-no-taint-cards.md).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -48,16 +49,19 @@ async function turn(content: string, answers: string[]) {
   }
 }
 const clearAlways = () => h.ctx.db.query('DELETE FROM card_always_allow').run()
-const NOTES = 'users/carol/visit-notes.md'
+const NOTES = 'users/dana/visit-notes.md'
 const skill = (name: string) => `---\nname: ${name}\ndescription: Write a visit report\n---\nUse the visit form.\n`
-/** read carol's own notes, then save a new team skill */
+/** read the notes dana shared with carol, then save a new team skill */
 const readThenSave = (name: string, sayResult = true) => fake(
   { tool: 'read', args: { file_path: NOTES } },
   { tool: 'write', args: { file_path: `skills/${name}/SKILL.md`, content: skill(name) }, sayResult },
 )
 
 describe('a new team skill after reading something fewer people can see', () => {
-  beforeAll(() => put(NOTES, 'Visit form: date, shop, what was delivered.\n'))
+  beforeAll(async () => {
+    put(NOTES, 'Visit form: date, shop, what was delivered.\n')
+    await h.api('dana').call(API.putFileShares, { body: { path: NOTES, add: [{ subjectType: 'user', subjectId: 'carol' }], remove: [] } })
+  })
 
   test('one card: the skill card says who will see it and what was read; one yes saves', async () => {
     try {
@@ -110,7 +114,9 @@ describe('a new team skill after reading something fewer people can see', () => 
     } finally { fs.rmSync(abs('shared/visit-summary.md'), { force: true }) }
   })
 
-  test('a project skill (the same card): one card with the line, one yes saves', async () => {
+  // a project's skills save with no skill card (docs/decisions/20261201-undo-not-cards.md): only the wider-audience card,
+  // a team permission, asks here
+  test('a project skill from something fewer people can see: one card with the wider-audience line, one yes saves', async () => {
     await h.api('carol').call(API.createProject, { body: { name: 'Kestrel', scope: 'team', slug: 'kestrel', participants: [{ subjectType: 'user', subjectId: 'bob' }], instructions: '' } })
     try {
       const r = await turn(fake(
@@ -118,8 +124,8 @@ describe('a new team skill after reading something fewer people can see', () => 
         { tool: 'write', args: { file_path: 'projects/kestrel/skills/visit-report/SKILL.md', content: skill('visit-report') }, sayResult: true },
       ), ['save'])
       expect(r.cards.length).toBe(1)
-      expect(r.cards[0]!.question).toContain('Kestrel')
-      expect(r.cards[0]!.question).toMatch(/This came from .+ \((\d+ (person|people)|only you)\)\./)
+      // one card that says who could not see where it came from (the skill card carries the wider-audience line)
+      expect(r.cards[0]!.question).toMatch(/can’t (open|see where it came from)/)
       expect(fs.existsSync(abs('projects/kestrel/skills/visit-report/SKILL.md'))).toBe(true)
     } finally { fs.rmSync(abs('projects/kestrel/skills'), { recursive: true, force: true }) }
   })
@@ -140,8 +146,12 @@ describe('a new team skill after reading something fewer people can see', () => 
 
   test('a scheduled run with "Always allow" for skill saves on: the wider-audience check still stops it (nobody saw a card)', async () => {
     keepAlways(h.ctx.db, 'carol', 'skill_save', null)
+    // (a scheduled run keeps the wider-audience check its task's card set, the person's own files too: docs/decisions/
+    // 20261201-no-taint-cards.md)
+    put('users/carol/visit-notes.md', 'Visit form: date, shop, what was delivered.\n')
     try {
-      const s = h.rt().schedules.create('carol', { title: 'Visit skill', prompt: readThenSave('visit-report-7'), repeat: 'daily', time: '09:00' }, undefined,
+      const prompt = fake({ tool: 'read', args: { file_path: 'users/carol/visit-notes.md' } }, { tool: 'write', args: { file_path: 'skills/visit-report-7/SKILL.md', content: skill('visit-report-7') }, sayResult: true })
+      const s = h.rt().schedules.create('carol', { title: 'Visit skill', prompt, repeat: 'daily', time: '09:00' }, undefined,
         { allowedUrls: [], writeConnections: [], save: null, sources: [], personalSends: [] })
       const { chatId } = h.rt().schedules.runNow('carol', s.id)
       await waitFor(() => { const t = h.ctx.db.query('SELECT status FROM turns WHERE chat_id = ?').get(chatId) as { status: string } | null; return !!t && ['done', 'error', 'stopped', 'interrupted'].includes(t.status) }, { timeoutMs: 60_000 })

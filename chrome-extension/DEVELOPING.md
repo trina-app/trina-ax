@@ -90,7 +90,7 @@ Use a test profile and test data only (QA team on qa.trina.app). Never a custome
   payment pages and with secret-looking query values removed (`src/history-filter.ts`, unit-tested). Settings ›
   Browser's switch off (`history.access`, `historyOff` in hello) drops the permission. Design:
   [docs/decisions/20261129-browser-history-search.md](../docs/decisions/20261129-browser-history-search.md).
-- **Side panel.** While the profile is linked the toolbar icon (and Alt+Shift+T) opens Chrome's side panel
+- **Side panel.** While the profile is linked the toolbar icon (and Alt+Shift+T on a Mac, Ctrl+Shift+Y on Windows and Linux: Alt+Shift+T is Chrome's own key there) opens Chrome's side panel
   (`panel.html`): a chat with the team's AI as that person, the same chats as the app. The worker signs it in with the
   link token (`POST /api/chrome/panel-session`: a 12-hour session that reaches only the chat endpoints and ends with
   the link; the token never leaves the worker), and the panel uses the team's chat API and `/api/ws` with it. "This

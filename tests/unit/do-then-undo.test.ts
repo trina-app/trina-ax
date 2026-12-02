@@ -318,9 +318,9 @@ describe('a schedule the person asked for in their own words', () => {
     await h.api('alice').call(API.deleteSchedule, { params: { id: s.id } })
     expect(h.rt().schedules.get('alice', s.id)).toBeFalsy()
   })
-  test('the card stays: no schedule words of mine, an address I did not type; one I typed goes', async () => {
-    const plain = await turn('alice', `${create({ title: 'A', prompt: 'summarize my notes' })}`, { answer: 'deny' })
-    expect(plain.card).not.toBeNull()
+  test('no schedule words of mine: no card either (docs/decisions/20261201-undo-not-cards.md); an address I did not type keeps it; one I typed goes', async () => {
+    const plain = await turn('alice', `${create({ title: 'A', prompt: 'summarize my notes' })}`)
+    expect(plain.card).toBeNull()
     const url = await turn('alice', `매일 확인해줘\n${create({ title: 'B', prompt: 'open https://news.example/today and summarize' })}`, { answer: 'deny' })
     expect(url.card).not.toBeNull()
     const typed = await turn('alice', `매일 https://news.example/today 확인해줘\n${create({ title: 'C', prompt: 'open https://news.example/today and summarize' })}`)

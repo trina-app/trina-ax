@@ -9,7 +9,7 @@ import type { DesktopBridge } from '@mycel/shared/desktop-bridge'
 import { keepPageFocus } from '../common/keyboard-focus'
 
 // constants come from the main process: this preload stays free of shared runtime code (zod etc.)
-const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number } | null
+const info = ipcRenderer.sendSync('bridge:info') as { global: string; bridgeVersion: number; appVersion: string; platform: DesktopBridge['platform']; store?: boolean; workFiles?: number; workFilesWide?: number; downloads?: boolean; localApps?: number; dictation?: number; googleSignIn?: number; paneVersion?: number; chromeProfiles?: number; locale?: string | null; shareIn?: number; terminalRules?: number; device?: { name?: unknown; osVersion?: unknown; computer?: unknown } } | null
 
 const on = (channel: string) => (cb: (payload: any) => void) => {
   const handler = (_e: IpcRendererEvent, payload: unknown) => cb(payload)
@@ -26,6 +26,10 @@ const bridge: DesktopBridge = {
   store: info?.store === true,
   // the app's language when someone chose one (the page checks it like any language it reads)
   ...(typeof info?.locale === 'string' ? { locale: info.locale } : {}),
+  // this computer for the team server (main/device-info.ts): a plain name, the system's version, the computer's id
+  ...(info?.device && typeof info.device.name === 'string' && typeof info.device.osVersion === 'string'
+    ? { device: { name: info.device.name, osVersion: info.device.osVersion, ...(typeof info.device.computer === 'string' ? { computer: info.device.computer } : {}) } }
+    : {}),
   browser: {
     // the in-app browser's tools since DESKTOP_BRIDGE_VERSION 1 (BROWSER_BRIDGE_VERSION: file_upload)
     version: info?.paneVersion ?? 0,

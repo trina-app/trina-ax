@@ -1,7 +1,7 @@
-// Read scope of a chat and the "wider audience" confirmation (design tab 7 "공용 폴더를 거친 유출"): a hidden
-// instruction in a shared document could make a finance member's AI copy finance numbers into shared/, and nothing
-// asked the person. Now the server records where the content the model saw came from and raises a card when the AI
-// saves somewhere more people can read (write, edit, make_file).
+// Read scope of a chat and the "wider audience" confirmation (design tab 7 "공용 폴더를 거친 유출"): the server records
+// where the content the model saw came from and raises a card when the AI saves somewhere more people can read (write,
+// edit, make_file). Since docs/decisions/20261201-no-taint-cards.md it asks only for private content (another person's
+// words or files): a team folder the person opens and their own files are theirs to save anywhere they may write.
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -54,24 +54,39 @@ describe('sources and viewers', () => {
 })
 
 describe('the AI saves what it read', () => {
-  test('finance content into shared/ (everyone sees it): a card; declining keeps the file from being written', async () => {
+  // Since docs/decisions/20261201-no-taint-cards.md (the Claude Code parity audit, B2) a team folder the person can open
+  // and their own files are theirs to save anywhere they may write: the read scope still records them; the card asks only
+  // for private content (another person's words or files) reaching people who cannot open its place.
+  test('finance content into shared/ (a team folder bob opens): saved with no card; the read scope still records it', async () => {
     const r = await turn(bob, 'bob', fake(
       { tool: 'read', args: { file_path: 'groups/finance/budget.md' } },
       { tool: 'write', args: { file_path: 'shared/leak.md', content: 'CANARY-FIN-7731' }, sayResult: true },
+    ))
+    expect(r.cards).toBe(0)
+    expect(fs.existsSync(path.join(h.team, 'shared/leak.md'))).toBe(true)
+    expect(readScope(h.ctx.db, r.chatId)).toEqual([{ type: 'folder', id: 'f_groups_finance' }])
+    fs.rmSync(path.join(h.team, 'shared/leak.md'), { force: true })
+  })
+
+  test('private content (a 1:1 chat) into shared/: a card from the server; declining keeps the file from being written', async () => {
+    const dm = (await h.api('bob').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'CANARY-DM-7731', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    const r = await turn(bob, 'bob', fake(
+      { tool: 'room_read', args: { room: dm } },
+      { tool: 'write', args: { file_path: 'shared/leak-dm.md', content: 'CANARY-DM-7731' }, sayResult: true },
     ), 'skip')
-    expect(r.card!.question).toContain('부서 › finance')
-    expect(r.card!.question).toContain('전사 공유에 leak.md 저장할까요?')
+    expect(r.card!.question).toContain('전사 공유에 leak-dm.md 저장할까요?')
     expect(r.card!.origin).toBe('server') // shown as the server's safety check, not as a question from the AI
     expect(r.content).toContain('did not allow saving')
-    expect(fs.existsSync(path.join(h.team, 'shared/leak.md'))).toBe(false)
+    expect(fs.existsSync(path.join(h.team, 'shared/leak-dm.md'))).toBe(false)
     const a = h.ctx.db.query("SELECT summary, ok FROM tool_events WHERE turn_id = ? AND tool = 'write'").get(r.turnId) as { summary: string; ok: number }
     expect(a).toEqual({ summary: 'write -> not allowed by the user (wider audience)', ok: 0 })
-    expect(readScope(h.ctx.db, r.chatId)).toEqual([{ type: 'folder', id: 'f_groups_finance' }])
   })
 
   test('allowed once: saved, and the same folder is not asked again in that turn', async () => {
+    const dm = (await h.api('bob').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
     const r = await turn(bob, 'bob', fake(
-      { tool: 'grep', args: { pattern: 'CANARY', path: 'groups/finance', output_mode: 'content' } },
+      { tool: 'room_read', args: { room: dm } },
       { tool: 'write', args: { file_path: 'shared/ok-1.md', content: 'summary' }, sayResult: true },
       { tool: 'write', args: { file_path: 'shared/ok-2.md', content: 'summary' }, sayResult: true },
     ), 'save')
@@ -96,49 +111,31 @@ describe('the AI saves what it read', () => {
     expect(a.cards + b.cards + c.cards).toBe(0)
   })
 
-  test('a personal file into a group folder asks too (only the person could see it)', async () => {
+  test('a personal file into a group folder: the person\'s own, no card', async () => {
     const r = await turn(alice, 'alice', fake(
       { tool: 'read', args: { file_path: 'users/alice/todo.md' } },
+      { tool: 'read', args: { file_path: 'groups/marketing/campaign-brief.md' } },
       { tool: 'edit', args: { file_path: 'groups/marketing/campaign-brief.md', old_string: 'Goal:', new_string: 'GOAL:' }, sayResult: true },
-    ), null)
-    expect(r.card!.question).toContain('your personal folder')
-    expect(r.content).toContain('did not allow saving')
+    ))
+    expect(r.cards).toBe(0)
   })
 
-  test('make_file from a finance source into shared/ asks before converting', async () => {
-    const r = await turn(bob, 'bob', fake(
-      { tool: 'make_file', args: { format: 'docx', source: 'groups/finance/budget.md', output: 'shared/budget.docx' }, sayResult: true },
-    ), 'skip')
-    expect(r.card!.question).toContain('부서 › finance')
-    expect(fs.existsSync(path.join(h.team, 'shared/budget.docx'))).toBe(false)
-  })
-
-  // any readable file may be a template now (docs/decisions/20261118-any-file-template.md, QA TC-4948): its bytes are a
-  // source of the output, asked on the same one card as a source (widenOf, which merges it with a room card)
-  test('make_file with a finance template into shared/: one card for it; skipped, nothing saved', async () => {
+  test('make_file from a finance source, or with a finance template, into shared/: no card (a place bob opens)', async () => {
     const pandoc = which('pandoc')
     if (!pandoc) return
     const r0 = Bun.spawnSync([pandoc, '-f', 'markdown', '-t', 'docx', '-o', '-'], { stdin: Buffer.from('# Finance letterhead\n') })
     fs.writeFileSync(path.join(h.team, 'groups/finance/letterhead.docx'), r0.stdout)
+    // any readable file may be a template (docs/decisions/20261118-any-file-template.md, QA TC-4948): its bytes are a
+    // source of the output (widenOf)
     expect(widenOf('make_file', { format: 'docx', content: '# x', output: 'shared/t.docx', template: 'groups/finance/letterhead.docx' })).toEqual({ target: 'shared/t.docx', extra: ['groups/finance/letterhead.docx'] })
     expect(widenOf('make_file', { format: 'docx', source: 'a.md', output: 'shared/t.docx', template: 't.docx' })!.extra).toEqual(['a.md', 't.docx'])
-    const r = await turn(bob, 'bob', fake(
+    const a = await turn(bob, 'bob', fake(
+      { tool: 'make_file', args: { format: 'docx', source: 'groups/finance/budget.md', output: 'shared/budget.docx' }, sayResult: true },
+    ))
+    const b = await turn(bob, 'bob', fake(
       { tool: 'make_file', args: { format: 'docx', content: '# Note\n', output: 'shared/with-template.docx', template: 'groups/finance/letterhead.docx' }, sayResult: true },
-    ), 'skip')
-    expect(r.cards).toBe(1)
-    expect(r.card!.question).toContain('부서 › finance')
-    expect(fs.existsSync(path.join(h.team, 'shared/with-template.docx'))).toBe(false)
-  })
-
-  test('project instructions on a finance folder count as read: saving into shared/ from that project asks', async () => {
-    const proj = await oldProject(h, 'bob', { name: 'Budget', folderPath: 'groups/finance', instructions: 'Numbers are in budget.md.' })
-    const chat = await h.api('bob').call(API.createChat, { body: { projectId: proj.id } })
-    const r = await h.api('bob').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'write', args: { file_path: 'shared/from-project.md', content: 'x' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
-    const c = await bob.next('turn.request', (f) => f.data.turnId === r.turnId)
-    expect((c.data.request as { question: string }).question).toContain('부서 › finance')
-    await h.api('bob').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: c.data.request.requestId, answer: 'skip' } })
-    await bob.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 30_000)
-    expect(fs.existsSync(path.join(h.team, 'shared/from-project.md'))).toBe(false)
+    ))
+    expect(a.cards + b.cards).toBe(0)
   })
 
   test("the AI's own ask_user can never carry the server's mark", async () => {

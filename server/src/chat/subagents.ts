@@ -42,7 +42,7 @@ export const MAX_SUBAGENT_TURNS = 50
  * (box_shell does not patch a sub-agent's step: chat/tools.ts gives a helper's call no queueStep; the room tools and
  * shared_with_me patch only for the main AI's call, callerOf).
  */
-export const PARENT_ONLY_TOOLS: ReadonlySet<string> = new Set(['ask_user', 'todo_write', 'restore_chat_file', 'promo_video_versions', 'connect_service', 'set_title', 'remember', 'forget', 'move_skill', 'delete_files', 'change_project_members', 'change_folder_access', 'skill_files', ...SCHEDULE_TOOLS, 'generate_video', 'promo_video', 'save_promo_video', ...BROWSER_TOOL_NAMES, 'chat_file', 'save_chat_file', 'save_work_file', 'save_room_file', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'who_can_open', 'looking_at', 'my_folders', 'answer_comments', 'connect_browser_profile', 'search_browser_history', ...TerminalToolName.options])
+export const PARENT_ONLY_TOOLS: ReadonlySet<string> = new Set(['ask_user', 'todo_write', 'restore_chat_file', 'promo_video_versions', 'connect_service', 'capture_key', 'set_title', 'remember', 'forget', 'move_skill', 'delete_files', 'change_project_members', 'change_folder_access', 'skill_files', ...SCHEDULE_TOOLS, 'generate_video', 'promo_video', 'save_promo_video', ...BROWSER_TOOL_NAMES, 'chat_file', 'save_chat_file', 'save_work_file', 'save_room_file', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'who_can_open', 'looking_at', 'my_folders', 'answer_comments', 'connect_browser_profile', 'search_browser_history', ...TerminalToolName.options])
 /** the person's rooms and the files shared with them, read by a sub-agent as by the main AI (see PARENT_ONLY_TOOLS) */
 export const SUBAGENT_READ_TOOLS = ['rooms', 'room_read', 'room_file', 'shared_with_me'] as const
 /** what the read-only Explore helper may use (of the tools the turn has): the tools that only look things up, which the
@@ -95,7 +95,15 @@ export function buildAgentDefinitions(o: { tools: string[]; webSearch: boolean; 
  * server whose name only starts like ours (a server named "team__x") is caught too. null = fine, else why not. The
  * children's own tools are not in this event: the model proxy checks every request (managed mode).
  */
-export function initProblem(init: { tools: string[]; agents: string[]; mcpServers?: string[] }, o: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string>; toolSearch?: boolean }): string | null {
+/** Every plugin is switched off (engine/claude.ts claudeLockSettings); one that loaded anyway (a built-in one a new
+ * Claude Code added and the off list did not know yet) stops the run instead of running with it. The chat turns
+ * (initProblem) and the file reader (file-list/engine-reader.ts), which reads untrusted file text, both check it. */
+export function initPluginProblem(init: { plugins?: string[] }): string | null {
+  const plugins = init.plugins ?? []
+  return plugins.length ? `plugins loaded despite the lockdown: ${plugins.slice(0, 10).join(', ').slice(0, 300)}` : null
+}
+
+export function initProblem(init: { tools: string[]; agents: string[]; mcpServers?: string[]; plugins?: string[] }, o: { webSearch: boolean; subagents: boolean; team?: ReadonlySet<string>; toolSearch?: boolean }): string | null {
   const extra = init.tools.filter((t) => !(t.startsWith(TEAM_TOOL_PREFIX) && (!o.team || o.team.has(t.slice(TEAM_TOOL_PREFIX.length))))
     && !(o.webSearch && (ENGINE_BUILTIN_ALLOWED as readonly string[]).includes(t))
     && !(o.toolSearch && t === 'ToolSearch')
@@ -105,7 +113,7 @@ export function initProblem(init: { tools: string[]; agents: string[]; mcpServer
   if (agents.length) return `sub-agent definitions besides ours: ${agents.slice(0, 10).join(', ').slice(0, 300)}`
   const servers = (init.mcpServers ?? []).filter((n) => n !== TEAM_SERVER)
   if (servers.length) return `tool servers besides ours: ${servers.slice(0, 10).join(', ').slice(0, 300)}`
-  return null
+  return initPluginProblem(init)
 }
 
 /** the name of the turn's one MCP server (the launcher's mcp.json, native/cmd/mycel-launcher) */

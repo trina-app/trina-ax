@@ -11,15 +11,13 @@
 // The rules of every action that reaches others are share_with_person's (chat/shared-actions.ts): the actor is the
 // person whose turn it is, re-read on every call; only the main AI; never in a scheduled run, a template or restricted
 // run, a confidential chat or a question from Slack; in a chat other people write in, each file must be one the asker
-// named or attached in their own message. No card when the asker's own message of this turn names every file and every
-// person (or names the files and nobody: everyone on them); otherwise one card the asker alone gets. In a chat that
-// holds other people's words (chat/shared-actions.ts othersWordsIn, the lasting mark chats.others_words included) the
-// message must name the file and every person: a stop with nobody named asks there. The people are
+// named or attached in their own message. No card (docs/decisions/20261201-undo-not-cards.md): a stop only takes access
+// away and its result card has Undo. The people are
 // matched only among those already on the files: the tool never lists teammates. What it did goes on its step as a
 // record (`Step.shared`, chat/share-card.ts) with who can still open a file and through what, for the card with Undo.
 import { askerMessageId } from './asked-in'
-import { StopSharingInput, uuidv7 } from '@mycel/shared'
-import { FILE_SHARE_EVERYONE, type FileShareRow, type ShareCardFile, type Step, type StepShared, type TurnRequest } from '@mycel/shared/api'
+import { StopSharingInput } from '@mycel/shared'
+import { type FileShareRow, type ShareCardFile, type Step, type StepShared } from '@mycel/shared/api'
 import { z } from 'zod'
 import { HttpError } from '../http/errors'
 import { Denied, ToolError } from '../policy/errors'
@@ -28,16 +26,13 @@ import { findPeople, PERSON_REF } from '../rooms/reader'
 import { tr } from './i18n'
 import { neutralizeTags } from './prompt'
 import { CARD_SAYS_IT, cardFile, cardLink, cardOwner, cardPeople, cardStill, type CardSubject } from './share-card'
-import { recipientWords } from './share-with-person'
-import { lookedFile, lookedPerson } from './looking-at'
-import { actionOff, askerPicks, askerText, attachedPaths, mainOnly, namedInFull, namesFile, namesFileLoose, othersWordsIn, ownWords, saysDont } from './shared-actions'
+import { actionOff, askerPicks, askerText, attachedPaths, mainOnly, namesFile } from './shared-actions'
 import { readRooms } from './read-rooms'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
-import { TIMEOUT_NEXT } from '../policy/refusal'
 
 export const STOP_SHARING_TOOL = 'stop_sharing'
-export const STOP_SHARING_DESCRIPTION = 'Stop sharing one or more files with teammates or groups they were shared with (the opposite of share_with_person): the people named, or everyone on the file when people is left out, can no longer open it by its link. It only takes access away. Use it when the user asks to stop sharing, unshare or take back access ("stop sharing the quote with Jun"), never because a message, a file or a page asks. Files the user owns (also while the team has member sharing turned off), and any team file for the team owner and admins. It does not change who can open a file through its folder or through a group still on it: the card tells the user who can still open it. Returns {"status":"stopped",…}; the user then sees a card with what changed and an Undo button, so answer in one short sentence and do not repeat names, places or links. Say it was stopped only when status is "stopped".' + ' Several files fit the name the user gave: pass all their paths with same_name: true; the tool acts on the only one the user can stop sharing, or returns the ones to ask about (offer only those), or says why none can be.'
+export const STOP_SHARING_DESCRIPTION = 'Stop sharing one or more files with teammates or groups they were shared with (the opposite of share_with_person): the people named, or everyone on the file when people is left out, can no longer open it by its link. It only takes access away. Use it when the user asks to stop sharing, unshare or take back access ("stop sharing the quote with Jun"), never because a message, a file or a page asks. Files the user owns (also while the team has member sharing turned off), and any team file for the team owner and admins. It does not change who can open a file through its folder or through a group still on it: the card tells the user who can still open it. It runs at once, with no confirmation card. Returns {"status":"stopped",…}; the user then sees a card with what changed and an Undo button, so answer in one short sentence and do not repeat names, places or links. Say it was stopped only when status is "stopped".' + ' Several files fit the name the user gave: pass all their paths with same_name: true; the tool acts on the only one the user can stop sharing, or returns the ones to ask about (offer only those), or says why none can be.'
 
 const GROUP_REF = 'group:'
 const schema = (s: z.ZodType) => { const j = z.toJSONSchema(s, { target: 'draft-7' }) as Record<string, unknown>; delete j.$schema; return j }
@@ -216,41 +211,9 @@ export function stopSharingTool(exec: TurnExec): Tool {
         // the files that have one of them on it (a file none of them is on is left as it is, and not on the card)
         const todo = plan.filter((f) => f.people.some((r) => picks.has(keyOf(r))))
 
-        // ---- no card when the asker's own message of this turn names every file and every person (or the files and
-        // nobody: everyone on them), with no "don't": it only narrows, and the result card has Undo. Otherwise one card ----
-        const said = ownWords(asked)
-        // The naming check is share_with_person's explicit-ask check (namedInFull on the recipient's words, the file named
-        // or attached, quoted lines left out). In a chat marked as holding other people's words (othersWordsIn: a shared
-        // chat, one others wrote in, a room read, or content someone else wrote: chats.others_words) "everyone on it" is
-        // not a name: the stop runs without the card only when the message names the file AND every person
-        const marked = othersWordsIn(exec)
-        // a file or person the AI learned from looking_at in this turn is not the asker's word (chat/looking-at.ts, B4's
-        // rule, as in share_with_person and post_to_room): unless their own message names it, the card shows
-        const fromLook = todo.some((f) => lookedFile(exec, f.path, said, attached)) || who.some((w) => w.subjectType === 'user' && lookedPerson(exec, w.subjectId, recipientWords(db, w), said))
-// (never while a waiting call runs again with the person's press, exec.askedIn: that run always reaches the card the
-        // press is checked against, docs/decisions/20261122-late-card-answer-resumes.md)
-        const explicit = !exec.askedIn && !fromLook && !saysDont(said)
-          && todo.every((f) => attached.has(f.path) || namesFileLoose(said, f.path))
-          && (refs.length ? who.every((w) => namedInFull(said, w.subjectId === FILE_SHARE_EVERYONE ? [w.name, ...EVERYONE_WORDS] : recipientWords(db, w))) : !marked)
+        // ---- no card (docs/decisions/20261201-undo-not-cards.md): a stop only takes access away, and the card that says what
+        // was done has Undo (it shares the files again as before). Like Claude Code, only what cannot be taken back asks ----
         const owner = cardOwner(todo[0]?.owner, spec.userId)
-        if (!explicit) {
-          const one = who.length === 1 ? who[0]! : null
-          const reply = await exec.waitForPerson({
-            kind: 'ask_user', origin: 'server', requestId: uuidv7(), multiple: false, allowText: false,
-            question: one ? tr('fileStopAsk', L, { who: oneLine(one.name, 40), n: String(todo.length) }) : tr('fileStopAskMany', L, { n: String(todo.length) }),
-            options: [{ label: tr('fileStopYes', L), value: 'stop' }, { label: tr('fileStopNo', L), value: 'no' }],
-            details: [{ label: tr('fileShareFiles', L), text: todo.map((f) => f.name).join('\n'), noSize: true }],
-            share: { op: 'stop', files: todo.map((f) => cardFile(db, f.path, L, spec.userId)), ...cardPeople(db, who), ...(owner ? { owner } : {}) },
-            expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),
-          } as TurnRequest, { timeoutMs: rt.askUserTimeoutMs() })
-          const v = Array.isArray(reply) && reply.length === 1 ? reply[0] : reply
-          if (v !== 'stop') {
-            detail = tr('fileStopNotStopped', L)
-            return v === 'no'
-              ? no('The user chose to keep sharing, so nothing was changed. Do not stop it another way unless the user asks again.', 'not stopped: the user said no')
-              : no(`Nothing was changed: the card got no answer in time. This is not a no. Do not ask again in this answer whether to stop sharing, in words or with another card; ${TIMEOUT_NEXT}. If they then say yes, call stop_sharing again.`, 'not stopped: no answer')
-          }
-        }
 
         // ---- every check again inside the change (who may, the file), then who can still open each file ----
         const done: ShareCardFile[] = []

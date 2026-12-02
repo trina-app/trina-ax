@@ -154,7 +154,11 @@ describe('the same person, the same checks', () => {
   test('a child\'s save to a wider folder asks the person (the same card); declined, nothing is saved', async () => {
     const chat = await newChat()
     const target = `shared/sub-wider-${Date.now()}.md`
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ agents: [{ id: 'toolu_W1', steps: [read('groups/marketing/campaign-brief.md'), write(target, 'brief copy')] }] }, { say: 'done' }), clientMessageId: cm(), attachmentIds: [] } })
+    // private content in the chat: a 1:1 chat with erin (a team file alice can open would ask nothing: docs/decisions/
+    // 20261201-no-taint-cards.md)
+    const dm = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'the campaign brief', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ tool: 'room_read', args: { room: dm } }, { agents: [{ id: 'toolu_W1', steps: [write(target, 'brief copy')] }] }, { say: 'done' }), clientMessageId: cm(), attachmentIds: [] } })
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
     expect(card.data.request.kind).toBe('ask_user')
     await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'skip' } })
@@ -182,16 +186,13 @@ describe('the same person, the same checks', () => {
     expect(JSON.stringify(r.done.steps)).not.toContain('planted.example')
   })
 
-  test('outside content a child read taints the chat: the main AI\'s remember then needs the person\'s OK', async () => {
-    // the switch off (today's card); auto memory skips copies instead (auto-memory.test.ts)
+  test('outside content a child read taints the chat: the main AI\'s remember then checks against it (no card since 20261201-undo-not-cards)', async () => {
     h.ctx.db.query("UPDATE users SET prefs = json_set(COALESCE(prefs, '{}'), '$.autoMemory', 'off') WHERE id = 'alice'").run()
     const chat = await newChat()
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'please remember this\n' + fake({ agents: [{ id: 'toolu_T1', steps: [read('shared/glossary.md')] }] }, { tool: 'remember', args: { text: 'Likes glossaries' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
-    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 15_000)
-    expect(card.data.request).toMatchObject({ kind: 'ask_user', question: expect.stringContaining('Likes glossaries') })
-    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'no' } })
-    const done = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-    expect(done.data.message.content).toContain('did not confirm')
+    const r = await ask(h, alice, 'alice', chat.id, 'please remember this\n' + fake({ agents: [{ id: 'toolu_T1', steps: [read('shared/glossary.md')] }] }, { tool: 'remember', args: { text: 'Likes glossaries' }, sayResult: true }))
+    expect(alice.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.started.turnId)).toBe(false)
+    expect((h.ctx.db.query('SELECT session_tainted AS t FROM chats WHERE id = ?').get(chat.id) as { t: number }).t).toBe(1)
+    expect(r.done.steps.find((s) => s.tool === 'remember')?.memory?.change).toBe('created')
   })
 })
 

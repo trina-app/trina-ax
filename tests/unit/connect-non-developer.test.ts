@@ -332,7 +332,7 @@ describe('disconnecting from the chat, and the AI\'s rule', () => {
       }
     } finally { await A.close() }
     // the rule: the website, never path guessing with web_fetch, the key page, lastProblem
-    for (const w of ['give connect_service that address', 'Never make up addresses to try', 'pass it as keyPage', 'Say what its lastProblem says', 'Never use the words MCP, API, endpoint or login type with the person']) expect(CONNECT_RULE).toContain(w)
+    for (const w of ['give connect_service that address', 'Never make up addresses to try', 'as keyPage', 'its lastProblem, in plain words', 'Never use the words MCP, API, endpoint or login type with the person']) expect(CONNECT_RULE).toContain(w)
     expect(CONNECT_RULE).not.toContain('follow the links you see there')
   })
 })
@@ -341,7 +341,8 @@ describe('no AI entrance: look in the person\'s browser, else ask (the words for
   const url = 'https://aipm.example.com/'
   test('with the desktop app\'s own browser: sign in there, only when a sign-in page shows; read only; no key passed on', () => {
     const t = noEntrance(url, { any: true, app: true, chrome: false })
-    for (const w of ['only on aipm.example.com', 'only then; being signed in already is usual', "in this app's own browser (profile app) ask them to sign in right there", 'when they gave you their sign-in in this chat, sign in with it instead', 'about 6 pages at most', 'never create a key, save a setting', '[hidden key]', 'call connect_service with that address, and keyPage (the page where the key is made, if you opened it) or else keyHelp', 'The page that shows the address is not the key page', 'Not found: say in one line what you looked at']) expect(t).toContain(w)
+    for (const w of [`only on ${new URL(url).host}`, 'only then; being signed in already is usual', "in this app's own browser (profile app) ask them to sign in right there", 'when they gave you their sign-in in this chat, sign in with it instead', 'about 6 pages at most', 'Do not save other settings, invite anyone or pay', '[hidden key]', 'make a new key on', 'keep it with capture_key at once and call connect_service with that address, auth bearer (or header) and capturedKey', 'call it without capturedKey and with keyPage', 'Not found: say in one line what you looked at']) expect(t).toContain(w)
+    expect(t).not.toMatch(/never create a key|Read and navigate only/)
     expect(t).not.toContain('own Chrome window')
   })
   test('with a linked Chrome: the person opens the site in their own Chrome and signs in', () => {

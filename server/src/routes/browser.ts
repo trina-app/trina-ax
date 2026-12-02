@@ -4,10 +4,10 @@
 // PUT /api/terminal/files/:ticket: one file of a terminal_files out call from the desktop app (realtime/terminal-out.ts).
 // Contract: shared/src/api/browser.ts
 import { API, BrowserUploadTicket } from '@mycel/shared/api'
-import { WINDOW_HEADER } from '@mycel/shared/api/common'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import { getChatRuntime } from '../chat/runtime'
+import { ownWindow, windowOf } from '../http/window-owner'
 
 /** Screenshots come back base64 inside the result (contract: up to 20 MB of image data). */
 export const BROWSER_RESULT_LIMIT = 25 * 1024 * 1024
@@ -19,7 +19,8 @@ export const browserRoutes: RouteModule = {
     const rt = getChatRuntime(ctx)
     kit.handle(API.pollCalls, async ({ c, query, auth }) => {
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(query.windowId)) fail('validation', undefined, { fields: { 'query.windowId': 'bad window id' } })
-      const calls = await rt.relay.poll(auth.user.id, query.windowId, query.waitMs ?? 25_000, c.req.raw.signal, query.pane)
+      // only the sign-in that owns this window polls it (docs/decisions/20261201-window-session-binding.md)
+      const calls = await rt.relay.poll(auth.user.id, ownWindow(rt.hub, auth, query.windowId), query.waitMs ?? 25_000, c.req.raw.signal, query.pane)
       return { calls }
     })
     // file_upload's files, one ticket each (realtime/browser-uploads.ts): the person's own, once, after the file is
@@ -35,18 +36,20 @@ export const browserRoutes: RouteModule = {
       })
     })
     // terminal_files out's files, one ticket each (realtime/terminal-out.ts): the person's own, once, until the call's
-    // deadline; a ticket that is not there (or not theirs, or used, or expired) is the same 404
+    // deadline, from the window the call went to, which this sign-in owns (docs/decisions/20261201-window-session-binding.md);
+    // a ticket that is not there (or not theirs, or used, or expired) is the same 404
     kit.handle(API.terminalFileOut, async ({ c, body, auth }) => {
       const ticket = c.req.param('ticket') ?? ''
       if (!BrowserUploadTicket.safeParse(ticket).success) return fail('not_found')
-      const r = await rt.relay.terminalOut.receive(ticket, auth.user.id, c.req.header(WINDOW_HEADER) ?? null, body)
+      const r = await rt.relay.terminalOut.receive(ticket, auth.user.id, windowOf(c, rt.hub, auth), body)
       if (r.ok) return { size: r.size, sha256: r.sha256 }
       if (r.why === 'too_large') return fail('payload_too_large')
       if (r.why === 'busy') return fail('unavailable')
       return fail('not_found')
     })
-    kit.handle(API.postResult, ({ body, auth }) => {
-      if (!rt.relay.result(auth.user.id, body)) fail('not_found')
+    // the result names its window (x-mycel-window), which this sign-in owns; only the window the call went to answers it
+    kit.handle(API.postResult, ({ c, body, auth }) => {
+      if (!rt.relay.result(auth.user.id, body, windowOf(c, rt.hub, auth) ?? undefined)) fail('not_found')
     }, { jsonLimit: BROWSER_RESULT_LIMIT })
   },
 }

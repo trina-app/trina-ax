@@ -14,6 +14,7 @@
 //
 // Emptied on sign-out and when another person signs in (App.tsx dropPersonStores): nothing of one person's lists stays
 // for the next, and a read started before that never lands.
+import { forThisComputer } from '../lib/integrations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { api, API } from '../lib/api'
@@ -169,7 +170,8 @@ export const readSchedules = () => api.call(API.listSchedules).then((r) => {
   const kept = peekCached<{ items: Schedule[] }>(SHARED.schedules)?.items
   return { ...r, items: r.items.map((x) => (optimisticPending(scheduleKey(x.id)) ? kept?.find((y) => y.id === x.id) ?? x : x)) }
 })
-export const readIntegrations = () => api.call(API.listIntegrations)
+// an app on the computer as this computer found it (lib/integrations.ts forThisComputer)
+export const readIntegrations = () => api.call(API.listIntegrations).then((r) => ({ ...r, items: r.items.map(forThisComputer) }))
 export const readSkillList = () => api.call(API.listSkills).then((r) => r.items)
 
 // what makes a kept list stale whether a screen shows it or not, so the next read with `minAgeMs` asks the server

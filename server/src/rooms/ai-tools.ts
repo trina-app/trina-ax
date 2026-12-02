@@ -283,23 +283,16 @@ export const PARALLEL_READ_TOOLS: ReadonlySet<string> = new Set(
 export const PATH_ARGS: readonly string[] = ['file_path', 'path', 'source', 'output', 'template', 'from', 'to', 'to_folder', 'destination', 'file_paths', 'paths', 'sources', 'images', 'image', 'output_folder', 'save_as']
 
 /**
- * A person's own AI chat that has read their team chat rooms (chat/read-rooms.ts: chats.rooms_seen after a room tool,
- * chat/room-tools.ts; a ✦ side chat; another person's message quoted on the branch; docs/DECISIONS.md
- * "내 AI 채팅에서 대화방 읽기"): the tools that go on without the room card there. The read-only tools above, the room
- * tools themselves, and the own chat's other tools that only read or look (the scheduled tasks' list, Google
- * Drive's search, list and read, finding a connection's tools, the in-app browser's reading tools). set_title names the
- * chat for the person alone; remember raises its own card with the text it would keep (chat/tools.ts), post_to_room
- * its own card with the room and all of the text, which leads with the room line (chat/post-to-room.ts), and
- * change_project_members its own card that leads with the room line and names every person and group in full, marking
- * in red a name not in the person's own messages (chat/project-members.ts): no room card before any of them. A connection's read that the service marks read-only, whose
- * arguments carry no address or random-looking part, goes on too (chat/turn.ts confirmRoomChange; not api_request's
- * GET), and the tools with a card of their own ask there alone (ROOMS_SEEN_OWN_CARD_TOOLS, a connection's write).
- * delete_files asks on its own card every time, which leads with the room line (chat/delete-files.ts); skill_files into
- * a skill folder refuses there (chat/skill-files.ts). Every
- * other tool (writes, the browser's clicks and pages, box_shell, forget, tools added later) waits for the person's yes on
- * the room card for the rest of that chat (fails closed), but a new file in the person's own folder, and a new team file
- * the person allowed for the answer or the room (chat/turn.ts confirmRoomChange; docs/DECISIONS.md "대화방을 읽은 뒤 카드
- * 줄이기").
+ * A chat other people share that has read team chat rooms (chat/read-rooms.ts: chats.rooms_seen after a room tool,
+ * chat/room-tools.ts; another person's message quoted on the branch; chat/turn.ts roomCardOn): the tools that go on
+ * without the room card there. The read-only tools above, the room tools themselves, and the other tools that only read
+ * or look (the scheduled tasks' list, Google Drive's search, list and read, finding a connection's tools, the in-app
+ * browser's reading tools). set_title names the chat; remember, post_to_room, the share tools, change_project_members,
+ * change_folder_access and delete_files raise their own cards: no room card before any of them. Every other tool
+ * (writes, the browser's clicks and pages, box_shell, tools added later) waits for the asker's yes on the room card
+ * (fails closed), but a new file in the person's own folder, and a new team file the person allowed for the answer or
+ * the room (chat/turn.ts confirmRoomChange). In the person's own chat there is no room card at all
+ * (docs/decisions/20261201-no-taint-cards.md).
  */
 export const ROOMS_SEEN_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   ...ROOM_READ_ONLY_TOOLS, 'rooms', 'room_read', 'room_file', 'set_title', 'remember', 'post_to_room', 'share_with_person', 'stop_sharing', 'share_folder', 'change_project_members', 'change_folder_access', 'delete_files', 'who_can_open', 'find_tools', 'service_guide', 'schedule_list', 'drive_search', 'drive_list', 'drive_read',
@@ -315,14 +308,6 @@ export const ROOMS_SEEN_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 ])
 /** ...and the in-app browser's reading tools, only in a turn that has the browser (by name otherwise: no exemption) */
 export const ROOMS_SEEN_BROWSER_READ_TOOLS: ReadonlySet<string> = new Set(['read_page', 'get_page_text', 'find', 'tabs_context', 'read_console_messages', 'read_network_requests'])
-/**
- * Tools whose own card shows everything the call does: after a room read in the person's own chat the room card is
- * not raised for them; their card is the call's only one, carries the room card's line and asks every time
- * (TurnPerson.roomsSeen; chat/turn.ts ownCard), unless the person chose "Always allow" for it (Rule A, also in their
- * scheduled run). A connection's tools join them by provider (chat/tools.ts connection).
- * A tool listed here must never act without asking when TurnPerson.roomsSeen is set.
- */
-export const ROOMS_SEEN_OWN_CARD_TOOLS: ReadonlySet<string> = new Set(['schedule_create', 'generate_video', 'move_files', 'copy_files', 'move_skill', 'connect_service'])
 
 /**
  * A person's own AI chat (docs/DECISIONS.md "대화방을 읽은 뒤 카드 줄이기"): the tools whose use keeps what the chat holds

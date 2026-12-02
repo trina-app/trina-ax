@@ -22,7 +22,7 @@ export const GATEWAY_KEY_RE = /^[A-Za-z0-9._-]{20,300}$/
 const CHECK_TIMEOUT_MS = 10_000
 
 /** the Claude Code version the proxy forwards as the client (user-agent / x-app) */
-let claudeVersion = '2.1.305'
+let claudeVersion = '2.1.333'
 try { const v = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'versions.json'), 'utf8'))['claude-code']; if (typeof v === 'string') claudeVersion = v } catch {}
 export const CLAUDE_CLIENT_HEADERS = { 'user-agent': `claude-cli/${claudeVersion} (external, cli)`, 'x-app': 'cli' }
 

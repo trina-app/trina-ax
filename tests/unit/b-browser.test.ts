@@ -141,7 +141,7 @@ describe('browser tools', () => {
       expect(card.data.request).toMatchObject({ kind: 'browser_site', host: '192.168.10.5' })
       expect(web.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toBe(false)
       // listed for the desktop window only
-      expect((await h.api('alice', { window: DESK }).call(API.listTurnRequests, { params: { id: chat.id } })).items.length).toBe(1)
+      expect((await h.api('alice', { window: DESK, client: 'desktop' }).call(API.listTurnRequests, { params: { id: chat.id } })).items.length).toBe(1)
       expect((await h.api('alice', { window: 'win-web-00001' }).call(API.listTurnRequests, { params: { id: chat.id } })).items.length).toBe(0)
       // the wrong kind of answer does not count
       const wrong = await h.req('alice', `/api/turns/${r.turnId}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ask_user', requestId: card.data.request.requestId, answer: 'x' }) })
@@ -198,7 +198,7 @@ describe('browser tools', () => {
       expect(JSON.parse(d.data.message.content)).toMatchObject({ waiting_for_user: true })
       expect(calls()).toBe(0)
       // after the answer ended: listed for the desktop window only, from the database
-      expect((await h.api('alice', { window: DESK }).call(API.listTurnRequests, { params: { id: chat.id } })).items.map((x) => x.request.requestId)).toEqual([card.data.request.requestId])
+      expect((await h.api('alice', { window: DESK, client: 'desktop' }).call(API.listTurnRequests, { params: { id: chat.id } })).items.map((x) => x.request.requestId)).toEqual([card.data.request.requestId])
       expect((await h.api('alice', { window: 'win-web-00001' }).call(API.listTurnRequests, { params: { id: chat.id } })).items).toEqual([])
       // answered from that window only (another window of the same person: refused, the card stays)
       const elsewhere = await h.req('alice', `/api/turns/${r.turnId}/answer`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mycel-window': 'win-web-00001' }, body: JSON.stringify({ kind: 'browser_site', requestId: card.data.request.requestId, decision: 'always' }) })

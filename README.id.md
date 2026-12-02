@@ -5,7 +5,7 @@
 <h1>Trina AX</h1>
 
 <b>AI yang dipakai seluruh tim Anda.</b><br>
-Trina AX menyatukan file, skill, dan alat tim Anda di satu server. AI setiap orang mulai dari situ.<br>Lanjutkan sesi AI rekan kerja dari titik terakhirnya. Setiap file yang dibuka AI dicek dengan akses orang yang bertanya.
+Trina AX menyatukan file, skill, dan alat tim Anda di satu server. AI setiap orang mulai dari situ.<br>Lanjutkan sesi AI rekan kerja dari titik terakhirnya. AI hanya bisa membuka file yang bisa dibuka orang yang bertanya.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-id.png" height="40" alt="Coba dalam 1 menit, tanpa daftar"></a>
 
@@ -37,15 +37,15 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-id-dark.webp"><img src="docs/images/readme/v4/set-up-once-id-light.webp" width="100%" alt="Satu orang mengatur akun AI, Google, aplikasi, API perusahaan, Slack, skill, dan file tim sekali saja di server Trina, lalu AI Alex di Mac, Mina di iPhone, Sam di Windows, Leo di browser, dan Jordan di Android bisa memakai semuanya."></picture>
 
-| Atur sekali | Yang didapat semua orang |
-| --- | --- |
-| **Akun AI.** Owner atau admin menghubungkan kunci API Claude atau OpenAI, atau paket yang ketentuannya mengizinkan. | Jawaban untuk seluruh tim, dengan batas token per orang, grup, atau tim. |
-| **Google.** Bagikan folder Drive ke tim, atau hubungkan satu akun tim (kotak masuk atau kalender bersama) untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat mereka. Siapa pun tetap bisa menghubungkan akun Google-nya sendiri. |
-| **Aplikasi.** Higgsfield, Notion, Linear, Figma, dan lainnya dari daftar aplikasi, atau server MCP apa pun lewat alamatnya, seperti Bright Data. | Alat dari aplikasi itu ada di chat semua orang: satu login untuk tim, atau setiap orang masuk dengan akunnya sendiri. |
-| **API perusahaan Anda.** Alamat, kunci, dan beberapa catatan. | AI memanggil sistem Anda sendiri, hanya di bawah alamat itu. |
-| **Slack.** Owner atau admin menambahkannya sekali. | Tanya Trina lewat pesan langsung atau di kanal mana pun tempat Trina diundang, dengan akses Anda sendiri. |
-| **Skill.** Tulis `SKILL.md`, atau bawa skill dari folder `.claude` atau `.codex` Anda. | AI semua orang mengikuti langkah yang sama. Ketik `/` untuk memakai salah satunya. |
-| **File tim.** Satu drive: seluruh perusahaan, grup, proyek, skill tim, dan folder pribadi. | AI setiap orang mulai dari file tim, dan hanya membuka apa yang boleh dibuka orang itu. |
+| | Atur sekali | Yang didapat semua orang |
+| --- | --- | --- |
+| **Akun&nbsp;AI** | Owner atau admin menghubungkan kunci API Claude atau OpenAI, atau paket yang ketentuannya mengizinkan. | Jawaban untuk seluruh tim, dengan batas token per orang, grup, atau tim. |
+| **Google** | Bagikan folder Drive, atau hubungkan satu akun Google tim untuk Gmail, Calendar, Docs, dan Sheets. | Orang yang Anda pilih memakainya di chat; siapa pun bisa menambah akunnya sendiri. |
+| **Aplikasi** | Pilih Higgsfield, Notion, Linear, Figma, dan lainnya, atau tambahkan server MCP apa pun lewat alamatnya. | Alat aplikasi ada di chat semua orang, dengan satu login tim atau login masing-masing. |
+| **API perusahaan Anda** | Tambahkan alamat, kunci, dan beberapa catatan. | AI memanggil sistem Anda sendiri, hanya di bawah alamat itu. |
+| **Slack** | Owner atau admin menambahkannya sekali. | Tanya Trina lewat pesan langsung atau di kanal mana pun tempat Trina diundang, dengan akses Anda sendiri. |
+| **Skill** | Tulis `SKILL.md`, atau bawa skill dari folder `.claude` atau `.codex` Anda. | AI semua orang mengikuti langkah yang sama. Ketik `/` untuk memakai salah satunya. |
+| **File&nbsp;tim** | Satu drive berisi folder seluruh perusahaan, grup, proyek, skill tim, dan folder pribadi. | AI setiap orang mulai dari file tim, dan hanya membuka apa yang boleh dibuka orang itu. |
 
 <table>
 <tr>
@@ -63,23 +63,23 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 ## Cara semua orang memakainya
 
-### Lanjutkan pekerjaan rekan dari titik terakhirnya
+### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
-Buka sesi AI rekan kerja di proyek tim, lalu lanjutkan. Seluruh percakapan dan semua jawaban sejauh ini tetap terlihat. AI menjawab setiap pertanyaan baru dengan akses orang yang bertanya. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
+Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka minta dan bagaimana AI mengerjakannya, belajar darinya, lalu lanjutkan dari situ. Setiap jawaban baru berjalan dengan akses Anda sendiri. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina membuka sesi Expo card news yang dimulai Leo dan Sam di proyek Food expo, membaca giliran mereka dengan konten carousel terbuka di sampingnya, lalu meminta judul yang lebih pendek. Jawaban Trina berjalan dengan akses Mina dan membuka sampul barunya."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina membuka sesi Expo card news yang dimulai Leo dan Sam di proyek Food expo dan membaca apa yang mereka minta, dengan konten carousel terbuka di sampingnya: sampul gelap bertuliskan “Food arrives cold, every time.”. Ia meminta sampul hitung mundur, dan jawaban Trina, yang berjalan dengan akses Mina, mengubah kartu 1 menjadi kartu krem dengan “2 days to go” besar dan booth B14."></picture>
 
-### Tanya di samping ruang mana pun, kirim dengan satu klik
+### Satu otak tim di server, tangan di komputer Anda
 
-Setiap ruang punya chat samping yang hanya Anda lihat. Tanyakan ke Trina di sana, tentang percakapannya atau file di dalamnya, lalu cukup satu klik untuk mengirim jawabannya ke ruang itu.
+AI tim Anda berjalan di server tim, bersama file, chat, skill, dan koneksi tim, dan memutuskan setiap langkah di sana. Komputer Anda hanya melakukan yang diminta server: membuka situs yang Anda izinkan (di aplikasi desktop atau Chrome Anda sendiri), memakai aplikasi yang Anda hubungkan, dan menjalankan perintah yang Anda setujui dengan Jalankan. Setiap perintah terminal dari AI tercatat di log aktivitas admin, dan di situs web AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="Di grup Expo booth crew, Mina membuka PDF aturan peserta pameran dari pihak venue, meminta Trina di chat samping yang hanya ia lihat untuk membuat daftar periksa stan satu halaman, lalu mengirim jawabannya ke grup dengan satu klik. Sam membalas."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="Di aplikasi desktop, Mina meminta Trina mendaftarkan staf booth pameran di Event desk Dawnroute, halaman di jaringan kantor, berdasarkan Booth shift plan tim. Trina menemukan rencana itu di file tim di server, bertanya sekali sebelum membuka alamat kantor, lalu mengisi dan menyimpan formulir di panel browser di komputer Mina: 4 orang tersimpan untuk booth B14."></picture>
 
-### AI setiap orang hanya melihat apa yang boleh dibuka orang itu
+### Bagikan folder seperti di Google Drive. AI setiap orang mendapat akses yang sama
 
-Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Mina tidak bisa membuka Finance, jadi AI-nya juga tidak bisa. [Cara kerja izin](docs/PERMISSIONS.md)
+Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, atau batasi folder hanya untuk beberapa orang. AI setiap orang bisa membuka persis apa yang bisa dibuka orang itu, karena setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Mina tidak bisa membuka Finance, jadi AI-nya juga tidak bisa. [Cara kerja izin](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="Admin membuka izin folder, mengatur folder Sales menjadi Editor untuk grup Sales dan Viewer untuk semua orang lain, lalu mengecek apa yang bisa dibuka Mina: Finance ada di bagian yang tidak bisa dibuka."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="Di Admin › Izin folder, admin membuka dialog Bagikan untuk folder Sales (Editor untuk grup Sales, Viewer untuk semua orang lain, akses dibatasi), lalu mengecek apa yang bisa dibuka Mina: Finance ada di bagian yang tidak bisa dibuka."></picture>
 
 **File ditemukan dari isinya.** Setiap malam, AI tim membaca file baru dan yang berubah di folder bersama, grup, dan proyek, lalu menulis keterangan satu baris untuk setiap file. Jadi, hasil pindai bernama `temp.pdf` atau foto bernama `IMG_2031.jpg` tetap ditemukan dari isinya. Fitur ini memakai akun AI tim dan tidak pernah membaca folder pribadi. Dalam pengujian dengan 2.238 file fiktif, Claude Code menemukan file yang tepat untuk 181 dari 184 pertanyaan dengan keterangan ini, dan 172 tanpa keterangan.
 
@@ -93,7 +93,8 @@ Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di
 <td width="50%"><h4>Cari apa saja</h4>⌘K di seluruh chat, riwayat, proyek, file, skill, dan tugas terjadwal.<br><br><img src="docs/site/images/search/palette.webp" alt="Pencarian ⌘K di chat, riwayat, proyek, file, skill, dan tugas terjadwal"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>Chat tim seperti Slack, tetapi dengan Trina AI</h4>Saluran untuk semua orang dan untuk setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel. Tanya Trina di samping obrolan mana pun, di chat samping yang hanya Anda lihat.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
+<td width="50%"><h4>Tanya di samping ruang mana pun</h4>Chat samping yang hanya Anda lihat; satu klik mengirim jawaban Trina ke ruang itu.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="PDF aturan peserta pameran dari ruang Expo booth crew, dengan chat samping Trina di sebelahnya: jawaban berupa daftar periksa booth dan tombol kirim ke ruang"></td>
+<td width="50%"><h4>Chat tim seperti Slack, tetapi dengan Trina AI</h4>Saluran untuk semua orang dan untuk setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
 </tr>
 </table>
 
@@ -116,7 +117,7 @@ Satu server menjalankan Claude Code dan Codex sebagai mesin untuk seluruh tim. P
 
 ### AI tidak punya akses sendiri
 
-Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Pertanyaan yang sama, "Ringkas kebijakan onboarding kita", hanya bisa memakai file HR jika yang bertanya memang boleh membacanya. Skill adalah instruksi yang bisa diakses, bukan wewenang tambahan. Saat AI menyerahkan sebagian permintaan besar ke AI pembantu, setiap pembantu bekerja sebagai orang yang sama, dengan pengecekan akses yang sama di setiap permintaan file.
+Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Pertanyaan yang sama, "Ringkas kebijakan onboarding kita", hanya bisa memakai file HR jika yang bertanya memang boleh membacanya. Skill memberi tahu AI cara mengerjakan tugas; skill tidak pernah memberi akses tambahan. Saat AI menyerahkan sebagian permintaan besar ke AI pembantu, setiap pembantu bekerja sebagai orang yang sama, dengan pengecekan akses yang sama di setiap permintaan file.
 
 ### Mesin berjalan di sandbox (server Linux)
 

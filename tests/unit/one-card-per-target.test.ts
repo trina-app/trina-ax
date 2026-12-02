@@ -165,10 +165,12 @@ describe('bytes changed outside the app (no file event): not the chat\'s file an
 
 describe('the wider-audience card', () => {
   test('a no for a folder stands for the rest of the answer: the second save there gets no card', async () => {
-    put('users/alice/private-plan.md', 'only alice')
+    // private content: a 1:1 chat with bob (alice's own files would ask nothing: docs/decisions/20261201-no-taint-cards.md)
+    const dm = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'bob' } })).id
+    await h.api('bob').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'the plan, only for alice', clientMessageId: cm(), mentions: [], fileIds: [] } })
     const chat = (await h.api('alice').call(API.createChat, { body: {} })).id
     const r = await run(chat, fake(
-      { tool: 'read', args: { file_path: 'users/alice/private-plan.md' } },
+      { tool: 'room_read', args: { room: dm } },
       { tool: 'write', args: { file_path: 'shared/plan-1.md', content: 'from the plan' } },
       { tool: 'write', args: { file_path: 'shared/plan-2.md', content: 'from the plan again' } },
       { say: 'done' }), 'skip')

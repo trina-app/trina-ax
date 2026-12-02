@@ -382,6 +382,7 @@ describe('the server guard around one browser call', () => {
 
   test('the key note never tells the AI to stop; the connect rule for the web and the phone', () => {
     for (const l of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) expect(keyScreenNote(l)).not.toMatch(/stop|hand over|take it from here/i)
-    expect(CONNECT_RULE).toContain('find the page on the service\'s own site where the person makes or copies it')
+    expect(CONNECT_RULE).toContain('open the page on the service\'s own site where keys are made')
+    expect(CONNECT_RULE).toContain('capture_key')
   })
 })

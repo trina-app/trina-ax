@@ -1,8 +1,9 @@
 // The AI's scratch stays out of team folders (docs/decisions/20261121-ai-scratch-files.md). On potenlab.trina.app a
 // shared project chat's AI downloaded a GitHub repo into the project folder (13,181 recorded files in one answer) and
 // then could not delete it. Here: a project chat's commands get $TRINA_WORK (the chat's work folder; a shared chat's
-// own one), the tool text sends downloads and tools there, the bulk guard asks before many new files are recorded and
-// moves them otherwise, the summary card counts the rest by folder, and delete_files takes the AI's own files.
+// own one), the tool text sends downloads and tools there, the bulk guard moves new files past its size limit (no card
+// since docs/decisions/20261201-undo-not-cards.md), the summary card counts the rest by folder, and delete_files takes
+// the AI's own files.
 //
 // The fake dev environment runs each command with the real bash, with the run's environment and folder, so a command
 // really makes files in the project folder and the move really runs.
@@ -19,8 +20,7 @@ import type { SpawnSpec, SrtSystem, UnitInfo } from '../../server/src/devenv/srt
 import type { DevEnvPlan } from '../../server/src/devenv/srt/plan'
 import { newConsent, saveTeamSetting, teamSetting } from '../../server/src/devenv/setting'
 import { boxShellTool, callerOf, PROJECT_SCRATCH_TEXT, sharedShellDescription, srtShellDescription } from '../../server/src/devenv/tool'
-import { BULK_BYTES, BULK_FILES, bulkCard, movableRoots, moveScript, overBulk, newBulkState, sizeWords, type BulkAsk } from '../../server/src/devenv/bulk'
-import { bulkCardFacts } from '../../server/src/chat/tools'
+import { BULK_BYTES, BULK_FILES, movableRoots, moveScript, overBulk, newBulkState, sizeWords } from '../../server/src/devenv/bulk'
 import { fileSummaryOf } from '../../server/src/chat/turn'
 import { ownMade, OWN_TRASH_MAX_ENTRIES } from '../../server/src/chat/own-files'
 import { DELETE_REFUSAL, deleteFilesTool, OWN_OVERRIDES, type DeleteExec } from '../../server/src/chat/delete-files'
@@ -60,11 +60,11 @@ const abs = (rel: string) => path.join(team, ...rel.split('/'))
 const turnOn = () => saveTeamSetting(h.ctx.db, { ...teamSetting(h.ctx.db), enabled: true, scope: { mode: 'writers', groupIds: [], userIds: [] }, network: 'open', limits: DEV_ENV_DEFAULT_LIMITS, extraDomains: [], consent: newConsent({ id: 'carol', name: 'Carol Park' }) })
 const sharedRun = (audience: string[], within: string | null): SharedRun => ({ within, audience: () => [...audience], noteReads: () => true })
 const MAIN = {}
-/** box_shell of one answer (one turn id) in alice's project chat; `keep` answers the bulk card */
-function shell(o: { shared?: SharedRun; keep?: (a: BulkAsk) => Promise<boolean | null>; turnId?: string } = {}) {
+/** box_shell of one answer (one turn id) in alice's project chat */
+function shell(o: { shared?: SharedRun; turnId?: string } = {}) {
   const turnId = o.turnId ?? 't-' + crypto.randomUUID()
   const tool = boxShellTool({ ctx: h.ctx, project: P, userId: 'alice', turnId, chatId: chat, signal: new AbortController().signal, redact: (s) => s,
-    confirm: async () => 'run', caller: (f) => callerOf(f, MAIN), ...(o.keep ? { keepBulk: o.keep } : {}), ...(o.shared ? { shared: o.shared } : {}) })
+    confirm: async () => 'run', caller: (f) => callerOf(f, MAIN), ...(o.shared ? { shared: o.shared } : {}) })
   return { turnId, call: (command: string, files: unknown = MAIN) => tool.call({ command, timeout_sec: 120 }, files) }
 }
 const events = (turnId: string, like = '%') => (h.ctx.db.query("SELECT COUNT(*) AS n FROM file_events WHERE turn_id = ? AND path LIKE ? AND action = 'create'").get(turnId, like) as { n: number }).n
@@ -130,43 +130,36 @@ describe('a project chat has a scratch folder ($TRINA_WORK)', () => {
   })
 })
 
-describe('the bulk guard', () => {
-  test('600 new files, the person says move: they go to $TRINA_WORK/from-project/<time>/ with their folders, are not recorded, and the AI is told', async () => {
-    const asks: BulkAsk[] = []
-    const s = shell({ keep: async (a) => { asks.push(a); return false } })
+describe('the bulk guard: a size limit, never a card', () => {
+  test('past the limit: the new files go to $TRINA_WORK/from-project/<time>/ with their folders, are not recorded, and the AI is told; nobody is asked', async () => {
     const before = movedDirs()
-    const r = await s.call(make(600, '_tools/repo/sub'))
-    expect(asks).toHaveLength(1)
-    expect(asks[0]!.files).toBe(600)
-    expect(asks[0]!.folders[0]).toEqual({ path: '_tools/repo/', files: 600 })
+    const s = shell()
+    const r = await s.call(make(BULK_FILES + 1, '_tools/repo/sub'))
     expect(fs.existsSync(abs(`${P.folderPath}/_tools`))).toBe(false)
     const stamp = movedDirs().find((d) => !before.includes(d))!
-    expect(fs.readFileSync(path.join(scratch(), 'from-project', stamp, '_tools/repo/sub/f600.txt'), 'utf8')).toBe('600\n')
+    expect(fs.readFileSync(path.join(scratch(), 'from-project', stamp, `_tools/repo/sub/f${BULK_FILES + 1}.txt`), 'utf8')).toBe(`${BULK_FILES + 1}\n`)
     expect(events(s.turnId)).toBe(0)
     expect(out(r)).toContain(`were moved out of the project folder to $TRINA_WORK/from-project/${stamp}/`)
+    expect(out(r)).toContain('Nobody was asked')
     expect(out(r)).not.toContain('Files changed by this command')
     const a = h.ctx.db.query("SELECT detail FROM audit_log WHERE action = 'dev_env.bulk_files' ORDER BY id DESC LIMIT 1").get() as { detail: string }
-    expect(JSON.parse(a.detail)).toMatchObject({ turnId: s.turnId, files: 600, decision: 'move', asked: true, moved: 600 })
+    expect(JSON.parse(a.detail)).toMatchObject({ turnId: s.turnId, files: BULK_FILES + 1, decision: 'move', asked: false, moved: BULK_FILES + 1 })
   })
 
-  test('keep: recorded as before, and no second card in the same answer', async () => {
-    const asks: BulkAsk[] = []
-    const s = shell({ keep: async (a) => { asks.push(a); return true } })
+  test('below the limit (600 files, the old card\'s line was 500): kept and recorded, no card, no note', async () => {
+    const s = shell()
     const r = await s.call(make(600, 'kept/a'))
-    expect(out(r)).toContain('chose to keep the 600 new files')
     expect(events(s.turnId)).toBe(600)
-    await s.call(make(600, 'kept/b'))
-    expect(asks).toHaveLength(1)
-    expect(events(s.turnId)).toBe(1200)
+    expect(fs.existsSync(abs(`${P.folderPath}/kept/a/f600.txt`))).toBe(true)
+    expect(out(r)).not.toContain('$TRINA_WORK/from-project')
     fs.rmSync(abs(`${P.folderPath}/kept`), { recursive: true, force: true })
   })
 
-  test('no answer (nobody to ask, the card timed out) moves them; under the line nothing asks', async () => {
-    const s = shell({ keep: async () => null })
+  test('the command that crosses the line moves only its own files; what came before stays', async () => {
+    const s = shell()
     await s.call(make(20, 'small'))
     expect(events(s.turnId)).toBe(20)
     await s.call(make(BULK_FILES, 'big'))
-    // 20 + 500 is over the line for this answer: the command that crossed it moves its own files only
     expect(fs.existsSync(abs(`${P.folderPath}/big`))).toBe(false)
     expect(fs.existsSync(abs(`${P.folderPath}/small/f20.txt`))).toBe(true)
     expect(events(s.turnId)).toBe(20)
@@ -177,8 +170,8 @@ describe('the bulk guard', () => {
     fs.mkdirSync(abs(`${P.folderPath}/docs`), { recursive: true })
     fs.writeFileSync(abs(`${P.folderPath}/docs/old.md`), 'old\n')
     await shell().call('true') // the window's start knows docs/old.md
-    const s = shell({ keep: async () => false })
-    await s.call(`echo changed > docs/old.md; ${make(510, 'docs')}`)
+    const s = shell()
+    await s.call(`echo changed > docs/old.md; ${make(BULK_FILES + 10, 'docs')}`)
     expect(fs.readFileSync(abs(`${P.folderPath}/docs/old.md`), 'utf8')).toBe('changed\n')
     expect(fs.existsSync(abs(`${P.folderPath}/docs/f1.txt`))).toBe(false)
     expect(fs.existsSync(abs(`${P.folderPath}/docs`))).toBe(true)
@@ -187,75 +180,30 @@ describe('the bulk guard', () => {
     fs.rmSync(abs(`${P.folderPath}/docs`), { recursive: true, force: true })
   })
 
-  test('what else changed while the card waited (a job writing) is recorded as background, not lost (review M2)', async () => {
-    const s = shell({ keep: async () => { fs.writeFileSync(abs(`${P.folderPath}/job-out.txt`), 'job\n'); return false } })
-    await s.call(make(600, 'm2/x'))
-    expect(fs.existsSync(abs(`${P.folderPath}/m2`))).toBe(false)
-    const row = h.ctx.db.query("SELECT detail FROM file_events WHERE path = ? AND action = 'create' ORDER BY id DESC LIMIT 1").get(`${P.folderPath}/job-out.txt`) as { detail: string } | null
-    expect(JSON.parse(row!.detail)).toMatchObject({ via: 'dev_env', background: true })
-    fs.rmSync(abs(`${P.folderPath}/job-out.txt`), { force: true })
-  })
-
-  test('a sub-agent cannot keep them: no card, they move', async () => {
-    let asked = 0
-    const s = shell({ keep: async () => { asked++; return true } })
-    const r = await s.call(make(600, 'helper/x'), { agent: 'a1' })
-    expect(asked).toBe(0)
-    expect(out(r)).toContain('a sub-agent cannot ask the person to keep them')
+  test('a sub-agent: the same limit, the same move', async () => {
+    const s = shell()
+    const r = await s.call(make(BULK_FILES + 1, 'helper/x'), { agent: 'a1' })
+    expect(out(r)).toContain('Nobody was asked')
     expect(fs.existsSync(abs(`${P.folderPath}/helper`))).toBe(false)
   })
 
-  test('the line, the card words and the move script', () => {
+  test('the line, sizes in words and the move script', () => {
     expect(overBulk(newBulkState(), BULK_FILES, 0)).toBe(false)
     expect(overBulk(newBulkState(), BULK_FILES + 1, 0)).toBe(true)
     expect(overBulk(newBulkState(), 1, BULK_BYTES + 1)).toBe(true)
-    expect(overBulk({ files: 0, bytes: 0, kept: true }, 10_000, 0)).toBe(false)
-    const c = bulkCard({ files: 13181, bytes: 120 * 1024 * 1024, folders: [{ path: '_tools/ppt-master/', files: 13181 }], project: 'projects/p' }, 'ko')
-    expect(c.question).toContain('13,181')
-    expect(c.question).toContain('(120 MB)')
-    expect(c.details[0]!.text).toContain('_tools › ppt-master (13,181)')
-    expect(moveScript('.l', 'from-project/x')).toContain('mv -n --')
-  })
-
-  // QA TC-7335: "which the whole team sees" for a project only its creator sees, "(0.0 MB)", "My files › projects ›
-  // <name>" and "Mostly in … 11 characters"
-  test('the card says who really sees the folder, the project by its name, a size that means something, and the folders with no character count', () => {
-    const ask: BulkAsk = { files: 600, bytes: 600 * 4, folders: [{ path: 'bulk/', files: 590 }, { path: '(the project folder)', files: 10 }], project: 'users/alice/projects/qa-solo' }
-    const only = bulkCard(ask, 'en', { name: 'QA Solo', who: { kind: 'only' } })
-    expect(only.question).toBe('An AI command made 600 new files (2 KB) in the folder of the project “QA Solo”. Only you can see that folder. Keep them in the project folder, or move them to this chat\'s work folder?')
-    expect(only.question).not.toContain('whole team')
-    expect(only.question).not.toContain('users/')
-    expect(only.question).not.toContain('My files')
-    expect(only.details).toEqual([{ label: 'Folders with the most new files', text: 'bulk (590)\nRight in the project folder (10)', noSize: true }])
-    expect(bulkCard(ask, 'en', { who: { kind: 'team' } }).question).toContain('“qa-solo”. The whole team can see that folder.')
-    expect(bulkCard(ask, 'ko', { name: 'QA 솔로', who: { kind: 'some', n: 3 } }).question).toBe('AI 명령이 “QA 솔로” 프로젝트 폴더에 새 파일 600개(2 KB)를 만들었어요. 이 폴더는 3명이 볼 수 있어요. 프로젝트 폴더에 둘까요, 이 채팅의 작업 폴더로 옮길까요?')
-    // tiny files: no size at all (never "0.0 MB"); who unknown: nothing said about it
-    const tiny = bulkCard({ ...ask, bytes: 600 }, 'en', { name: 'QA Solo', who: null })
-    expect(tiny.question).toBe('An AI command made 600 new files in the folder of the project “QA Solo”. Keep them in the project folder, or move them to this chat\'s work folder?')
-    for (const L of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
-      const q = bulkCard({ ...ask, bytes: 600 }, L, { name: 'X', who: { kind: 'only' } }).question
-      expect({ L, q }).toEqual({ L, q: expect.not.stringMatching(/\{|0\.0|MB|\(\)|（）/) })
-    }
+    expect(BULK_FILES).toBeGreaterThan(500)
     expect(sizeWords(0)).toBeNull()
     expect(sizeWords(1023)).toBeNull()
     expect(sizeWords(24_000)).toBe('23 KB')
     expect(sizeWords(3 * 1024 * 1024)).toBe('3.0 MB')
+    expect(moveScript('.l', 'from-project/x')).toContain('mv -n --')
   })
 
-  test('the card\'s facts come from the real folder: a personal project is "only you", a team project its members', async () => {
-    const solo = await h.api('alice').call(API.createProject, { body: { name: 'Bulk Solo', scope: 'personal', instructions: '' } })
-    const exec = { rt: h.rt(), spec: { userId: 'alice', locale: 'en' } } as unknown as Parameters<typeof bulkCardFacts>[0]
-    expect(bulkCardFacts(exec, { project: solo.folderPath, projectId: solo.id })).toEqual({ name: 'Bulk Solo', who: { kind: 'only' } })
-    const team = bulkCardFacts(exec, { project: P.folderPath, projectId: P.id })
-    expect(team.name).toBe(P.name)
-    expect(team.who?.kind).not.toBe('only')
-  })
-
-  test('the tool text names the line and never has the AI promise a card below it (QA TC-7336)', () => {
+  test('the tool text names the limit and never has the AI promise a question about it (QA TC-7336)', () => {
     for (const d of [srtShellDescription(false), sharedShellDescription(true)]) {
-      expect(d).toContain(`more than ${BULK_FILES} new files or 200 MB`)
-      expect(d).toContain('never tell the person a question about keeping files may come')
-      expect(d).not.toContain('When one answer adds many new files to the project folder, the person is asked')
+      expect(d).toContain(`at most ${BULK_FILES} new files or 1 GB`)
+      expect(d).toContain('nobody is asked')
+      expect(d).not.toContain('ask the person whether to keep them')
     }
   })
 

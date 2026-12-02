@@ -78,7 +78,7 @@ describe('the guard and the origin line', () => {
   test('the rule and the step words', () => {
     const rule = autoSkillRule('users/alice/skills')
     expect(rule).toContain('One thing goes to one of them, never both')
-    expect(rule).toContain('A skill you did not make: change or delete it only with the user\'s OK on the card')
+    expect(rule).toContain('A skill you did not make: change or delete it when the user asks; it goes with no card, and the step has Undo.')
     expect(promiseRule(true)).toContain('or a personal skill was saved')
     expect(localizeStep({ kind: 'tool', tool: 'write', label: 'Saved skill: weekly' }, 'ko').label).toBe('스킬 저장함: weekly')
     expect(localizeStep({ kind: 'tool', tool: 'edit', label: '스킬 고침: weekly' }, 'en').label).toBe('Skill updated: weekly')
@@ -289,7 +289,7 @@ describe('in a turn', () => {
     expect(read('monthly')).toContain('in the sales chat')
   })
 
-  test('a fix: no card for a skill it made (the version before kept for undo); a card with the diff for the person\'s own', async () => {
+  test('a fix: no card for a skill it made or the person\'s own (the version before kept for undo: docs/decisions/20261201-undo-not-cards.md)', async () => {
     clean(); setPrefs({ autoSkillNotice: 'seen' })
     const edit = (name: string) => [{ tool: 'read', args: { file_path: rel(name) } }, { tool: 'edit', args: { file_path: rel(name), old_string: 'Send it to Mina by mail.', new_string: 'Send it to Mina in the sales chat.' }, sayResult: true }]
     await ask(h, alice, 'alice', await newChat(), fake(write('weekly')))
@@ -301,42 +301,44 @@ describe('in a turn', () => {
     expect(st.label).toBe('Skill updated: weekly')
     await h.api('alice').call(API.restoreVersion, { body: { path: rel('weekly'), versionId: st.skill!.versionId! } })
     expect(read('weekly')).toContain('by mail')
-    // the person's own skill, the switch on and nothing asked: the card, with the change; a no changes nothing
+    // the person's own skill, the switch on: no card either; it stays theirs, and the step's 되돌리기 puts it back
     put('mine', md('mine', STEPS))
-    const no = await run(fake(...edit('mine')), 'skip')
-    expect(no.cards).toHaveLength(1)
-    expect(no.cards[0]!.question).toContain('"mine"')
-    expect(no.cards[0]!.preview?.diff).toContain('in the sales chat')
-    expect(read('mine')).toContain('by mail')
-    const yes = await run(fake(...edit('mine')), 'save')
-    expect(yes.cards).toHaveLength(1)
+    const yes = await run(fake(...edit('mine')), 'skip')
+    expect(yes.cards).toHaveLength(0)
     expect(read('mine')).toContain('in the sales chat')
     expect(originAuto(read('mine'))).toBe(false)
-    // a skill the person wrote by hand, no title: the card and the step say its first heading, never the path
+    const mineStep = steps(yes, 'edit')[0]!
+    expect(mineStep.skill?.versionId).toBeTruthy()
+    await h.api('alice').call(API.restoreVersion, { body: { path: rel('mine'), versionId: mineStep.skill!.versionId! } })
+    expect(read('mine')).toContain('by mail')
+    // a skill the person wrote by hand, no title: the step says its first heading, never the path
     put('meeting-notes', md('meeting-notes', `# Meeting notes\n\n${STEPS}`))
-    const hand = await run(fake(...edit('meeting-notes')), 'save')
-    expect(hand.cards[0]!.question).toContain('"Meeting notes"')
+    const hand = await run(fake(...edit('meeting-notes')), 'skip')
+    expect(hand.cards).toHaveLength(0)
     const handStep = steps(hand, "edit")[0]!
     expect(handStep.label).toBe("Skill updated: Meeting notes")
     expect(handStep.skill?.path).toBe(rel("meeting-notes"))
   })
 
-  test('a person\'s own skill always asks: also on an explicit ask that mentions it, and for a common-word name', async () => {
+  test('a person\'s own skill with the switch off: changed only on their ask, with no card (docs/decisions/20261201-undo-not-cards.md)', async () => {
     clean(); setPrefs({ autoMemory: 'off', autoSkillNotice: 'seen' })
     // review of #594: "Save this as a new skill. I liked the weekly sales report" edited weekly-sales-report
     put('weekly-sales-report', md('weekly-sales-report', STEPS))
     const edit = (name: string) => [{ tool: 'read', args: { file_path: rel(name) } }, { tool: 'edit', args: { file_path: rel(name), old_string: 'Send it to Mina by mail.', new_string: 'Send it to Mina in the chat.' }, sayResult: true }]
-    const r = await run(`Save this as a new skill. I liked the weekly sales report\n${fake(...edit('weekly-sales-report'))}`, 'skip')
-    expect(r.cards).toHaveLength(1)
+    // not an ask: refused by the switch, nothing changed, no card
+    const r = await run(`I liked the weekly sales report\n${fake(...edit('weekly-sales-report'))}`, 'skip')
+    expect(r.cards).toHaveLength(0)
     expect(read('weekly-sales-report')).toContain('by mail')
+    // an ask (held-out phrasing): changed, no card, the step can undo it
     put('report', md('report', STEPS))
     const c = await run(`Please update my report skill.\n${fake(...edit('report'))}`, 'skip')
-    expect(c.cards).toHaveLength(1)
-    expect(read('report')).toContain('by mail')
+    expect(c.cards).toHaveLength(0)
+    expect(read('report')).toContain('in the chat')
+    expect(steps(c, 'edit')[0]!.skill?.versionId).toBeTruthy()
     setPrefs({ autoSkillNotice: 'seen' })
   })
 
-  test('delete on its own: a skill it made goes to the trash with no card; undo brings it back; the person\'s own stays', async () => {
+  test('delete: a skill it made, or the person\'s own, goes to the trash with no card; undo brings it back', async () => {
     clean(); setPrefs({ autoSkillNotice: 'seen' })
     await ask(h, alice, 'alice', await newChat(), fake(write('old-kind'), write('older-kind')))
     const r = await ask(h, alice, 'alice', await newChat(), fake({ tool: 'delete_files', args: { paths: ['users/alice/skills/old-kind', 'users/alice/skills/older-kind/SKILL.md'] }, sayResult: true }))
@@ -351,16 +353,15 @@ describe('in a turn', () => {
     for (const id of st.skill!.trashIds!) await h.api('alice').call(API.restoreTrash, { params: { id } })
     expect(originAuto(read('old-kind'))).toBe(true)
     expect(originAuto(read('older-kind'))).toBe(true)
-    // the person's own skill: a card names it; a no keeps it, a yes trashes it (with the switch on and on an ask)
+    // the person's own skill: to the trash with no card too (docs/decisions/20261201-undo-not-cards.md); its step brings it back
     put('mine', md('mine', STEPS))
     const del = fake({ tool: 'delete_files', args: { paths: ['users/alice/skills/mine'] }, sayResult: true })
-    const kept = await run(del, 'skip')
-    expect(kept.cards).toHaveLength(1)
-    expect(kept.cards[0]!.question).toContain('"mine"')
-    expect(read('mine')).not.toBeNull()
-    const gone = await run(`Delete my mine skill please.\n${del}`, 'save')
-    expect(gone.cards).toHaveLength(1)
+    const gone = await run(`Delete my mine skill please.\n${del}`, 'skip')
+    expect(gone.cards).toHaveLength(0)
     expect(read('mine')).toBeNull()
+    const back = steps(gone, 'delete_files')[0]!
+    for (const id of back.skill!.trashIds!) await h.api('alice').call(API.restoreTrash, { params: { id } })
+    expect(read('mine')).toContain('by mail')
   })
 
   test('the instructions carry the rule while auto memory is on', async () => {

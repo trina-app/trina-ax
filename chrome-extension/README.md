@@ -48,7 +48,7 @@ and for your own scheduled task at 7 am too, not only for an app on your desk.
 **Connect every profile with zero clicks.** With the Trina AX desktop app open, Settings › Browser lists every Chrome,
 Edge and Brave profile on your computer. **Connect all** links them: no sign-in per profile, no code, no names to type.
 
-**A side panel for every AI you use.** Click the icon (or Alt+Shift+T) and chat next to the page with Trina, or (on a Mac
+**A side panel for every AI you use.** Click the icon (or Alt+Shift+T on a Mac, Ctrl+Shift+Y on Windows and Linux) and chat next to the page with Trina, or (on a Mac
 with the desktop app) with your own Claude Code or Codex. Ask about the page you are on, add a screenshot, and let the AI work in that very tab.
 
 **Finds that page you saw last week.** Ask "the pricing page I looked at on Tuesday" and the AI searches your browser

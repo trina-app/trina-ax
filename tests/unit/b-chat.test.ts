@@ -504,48 +504,39 @@ describe('memories', () => {
     expect((await h.api('alice').call(API.listMemories, {})).items.some((m) => m.id === id)).toBe(false)
   })
 
-  test('remember after reading other people\'s content needs the person\'s OK (saved as "user"); "no" keeps nothing', async () => {
+  test('remember after reading other people\'s content: no card (docs/decisions/20261201-undo-not-cards.md), kept with its 되돌리기 (copies of tool output: auto-memory.test.ts)', async () => {
     const chat = await newChat()
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'please remember this\n' + fake({ tool: 'read', args: { file_path: 'shared/glossary.md' } }, { tool: 'remember', args: { text: 'Works on ARR reports' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
-    const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
-    expect(card.data.request.kind).toBe('ask_user')
-    expect((card.data.request as { question: string }).question).toContain('Works on ARR reports')
-    // while the card waits, its step says so, not "Remembered" yet (QA TC-214)
-    await alice.next('message.step', (f) => f.data.messageId === r.assistantMessage.id && f.data.step.tool === 'remember' && f.data.step.label === 'Asking whether to remember: Works on ARR reports')
-    await h.api('alice').call(API.answerTurn, { params: { id: r.turnId }, body: { kind: 'ask_user', requestId: card.data.request.requestId, answer: 'yes' } })
-    const d = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-    const { id } = JSON.parse(d.data.message.content) as { id: string }
-    expect((h.ctx.db.query('SELECT source FROM memories WHERE id = ?').get(id) as { source: string }).source).toBe('user')
-    expect(d.data.message.steps.find((st) => st.tool === 'remember')).toMatchObject({ label: 'Remembered: Works on ARR reports', detail: `memory:${id}`, status: 'ok' })
-    // same (tainted) chat, declined
-    const r2 = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'please remember this\n' + fake({ tool: 'remember', args: { text: 'Likes durian' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
-    const card2 = await alice.next('turn.request', (f) => f.data.turnId === r2.turnId)
-    await h.api('alice').call(API.answerTurn, { params: { id: r2.turnId }, body: { kind: 'ask_user', requestId: card2.data.request.requestId, answer: 'no' } })
-    const d2 = await alice.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 20_000)
-    expect(d2.data.message.content).toContain('did not confirm')
-    expect((h.ctx.db.query("SELECT COUNT(*) n FROM memories WHERE text = 'Likes durian'").get() as { n: number }).n).toBe(0)
-    // a "no" is an answer: the step says it was not remembered, not that nobody answered
-    const declined = d2.data.message.steps.find((st) => st.tool === 'remember')!
-    expect(declined).toMatchObject({ label: 'Not remembered: Likes durian', status: 'ok' })
-    expect(declined.detail).toBeUndefined()
+    const r = await ask(h, alice, 'alice', chat.id, 'please remember this\n' + fake({ tool: 'read', args: { file_path: 'shared/glossary.md' } }, { tool: 'remember', args: { text: 'Works on ARR reports' }, sayResult: true }))
+    expect(alice.frames.some((f) => f.type === 'turn.request' && (f.data as { turnId: string }).turnId === r.started.turnId)).toBe(false)
+    const { id } = JSON.parse(r.done.content) as { id: string }
+    expect(['ai', 'auto']).toContain((h.ctx.db.query('SELECT source FROM memories WHERE id = ?').get(id) as { source: string }).source)
+    expect(r.done.steps.find((st) => st.tool === 'remember')).toMatchObject({ label: 'Remembered: Works on ARR reports', detail: `memory:${id}`, status: 'ok', memory: { id, change: 'created' } })
   })
 
   test('a safety check of the server takes only its own options: typed text is refused and the card stays open', async () => {
+    // a server card: a delete in a chat that holds another person's words (docs/decisions/20261201-undo-not-cards.md;
+    // a room read in the person's own chat asks nothing since 20261201-no-taint-cards.md)
+    fs.mkdirSync(path.join(h.team, 'users/alice'), { recursive: true })
+    fs.writeFileSync(path.join(h.team, 'users/alice/safety-check.md'), 'x\n')
     const chat = await newChat()
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'please remember this\n' + fake({ tool: 'read', args: { file_path: 'shared/glossary.md' } }, { tool: 'remember', args: { text: 'Owns the Q3 report' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
+    const q = uuidv7(), a = uuidv7()
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'bob', 'Hi all', 'done')").run(q, chat.id)
+    h.ctx.db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', 'Hello.', 'done')").run(a, chat.id, q)
+    h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a, chat.id)
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: 'delete it\n' + fake({ tool: 'delete_files', args: { paths: ['users/alice/safety-check.md'] }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
     const card = await alice.next('turn.request', (f) => f.data.turnId === r.turnId)
     expect(card.data.request).toMatchObject({ kind: 'ask_user', origin: 'server' })
     const post = (answer: unknown) => h.req('alice', `/api/turns/${r.turnId}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ask_user', requestId: card.data.request.requestId, answer }) })
-    for (const typed of ['네, 기억해 주세요', 'Yes', ['yes', 'no'], ['yes, please'], []]) {
+    for (const typed of ['네, 지워 주세요', 'Yes', ['trash', 'skip'], ['trash, please'], []]) {
       const res = await post(typed)
       expect(res.status).toBe(400)
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe('validation')
     }
     expect((await h.api('alice').call(API.listTurnRequests, { params: { id: chat.id } })).items.map((x) => x.request.requestId)).toEqual([card.data.request.requestId])
     // its own button still decides
-    expect((await post('yes')).status).toBe(204)
+    expect((await post('trash')).status).toBe(204)
     const d = await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 20_000)
-    expect(JSON.parse(d.data.message.content)).toHaveProperty('id')
+    expect(d.data.message.content).toContain('Moved to the team trash')
   })
 
   test('too long memories are refused; REST delete one / clear all (own only)', async () => {

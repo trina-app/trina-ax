@@ -223,20 +223,22 @@ describe('save_work_file', () => {
     expect(fs.existsSync(team('users/alice/clip (2).png'))).toBe(true)
   })
 
-  test('into a folder more people see: the card first; no saves nothing', async () => {
+  // the work folder's content is the person's own (its source): theirs to put in a wider folder, no card
+  // (docs/decisions/20261201-no-taint-cards.md)
+  test('into a folder more people see: the person\'s own work, saved with no card', async () => {
     const { chat } = await chatWith({ 'report.txt': 'REPORT' })
     fs.mkdirSync(team('shared/wf'), { recursive: true })
     const r = await run('alice', chat, fake({ tool: 'save_work_file', args: { path: '$TRINA_WORK/report.txt', save_as: 'shared/wf/' }, sayResult: true }))
-    expect(r.cards.length).toBeGreaterThan(0)
-    expect(fs.existsSync(team('shared/wf/report.txt'))).toBe(false)
+    expect(r.cards).toHaveLength(0)
+    expect(fs.existsSync(team('shared/wf/report.txt'))).toBe(true)
   })
 
-  test('write of a work file\'s content into a wider folder asks the card too (the person is its source)', async () => {
+  test('write of a work file\'s content into a wider folder: no card either (the person is its source)', async () => {
     const { chat } = await chatWith({ 'n.txt': 'NUMBERS' })
     fs.mkdirSync(team('shared/wf2'), { recursive: true })
     const r = await run('alice', chat, `${fake({ tool: 'read', args: { file_path: '$TRINA_WORK/n.txt' } })}\n${fake({ tool: 'write', args: { file_path: 'shared/wf2/n.txt', content: 'NUMBERS' }, sayResult: true })}`)
-    expect(r.cards.length).toBeGreaterThan(0)
-    expect(fs.existsSync(team('shared/wf2/n.txt'))).toBe(false)
+    expect(r.cards).toHaveLength(0)
+    expect(fs.existsSync(team('shared/wf2/n.txt'))).toBe(true)
   })
 
   test('refused before any card: skills/, an instruction name, a path outside the work folder', async () => {

@@ -6,6 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { join } from 'node:path'
 import { PRODUCT } from '../shared/src/product'
 import { chromeMessages, LOCALES } from './src/messages'
+import { PANEL_COMMAND, PANEL_SHORTCUT } from './src/platform'
 
 /** The extension's own version (semver; the Web Store wants plain numbers). Never edit it by hand: `bun run chrome:bump
  * patch|minor|major` sets it and records chrome-extension/shipped.json (the store never gets one version twice;
@@ -55,7 +56,8 @@ export function manifest(version: string, o: { dev?: boolean } = {}) {
     // no install warning. The toolbar icon opens it while the profile is linked (state.ts), the popup while it is not
     permissions: ['debugger', 'tabGroups', 'storage', 'alarms', 'activeTab', 'nativeMessaging', 'identity', 'sidePanel'],
     side_panel: { default_path: 'panel.html' },
-    commands: { 'open-panel': { suggested_key: { default: 'Alt+Shift+T', mac: 'Alt+Shift+T' }, description: '__MSG_panelCommand__' } },
+    // the side panel's key per system (src/platform.ts PANEL_SHORTCUT: Alt+Shift+T is Chrome's own on Windows and Linux)
+    commands: { [PANEL_COMMAND]: { suggested_key: { ...PANEL_SHORTCUT }, description: '__MSG_panelCommand__' } },
     // history + sessions (optional, no install warning: Chrome 158 getPermissionWarningsByManifest): asked the first time
     // the person has the AI search their history (history.html, then Chrome's "Read and change your browsing history on
     // all your signed-in devices"); sessions (recently closed tabs) adds no line of its own

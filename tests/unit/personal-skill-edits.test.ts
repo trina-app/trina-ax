@@ -4,7 +4,7 @@
 //   text is still refused;
 // - one origin line, in the metadata, also when the AI writes one at the top level;
 // - the step line and the card say the skill's title, never its file;
-// - a card that waits after the answer shows as waiting, and stops waiting once the person answers.
+// - the person's own skill changes with no card (B5: undo, not a card).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -113,34 +113,17 @@ describe('the header and the names', () => {
   })
 })
 
-describe('a card that waits after the answer', () => {
-  test('the step waits until the person answers, then is done (yes) or declined (no)', async () => {
+// the person's own skill: changed with no card, the step has Undo (docs/decisions/20261201-undo-not-cards.md B5); how a
+// card that waits works is covered for every card kind in card-never-alone.test.ts
+describe('the person\'s own skill', () => {
+  test('changed on their ask with no card; the change is saved', async () => {
     clean()
-    const mine = '---\nname: mine\ndescription: My own notes.\nmetadata:\n  title: 내 메모\n---\n\n1. Send it to Mina by mail.\n'
-    const run = async (answer: string) => {
-      put('mine', mine)
-      const chatId = await newChat()
-      const r = await h.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content: fake({ tool: 'read', args: { file_path: rel('mine') } }, { tool: 'edit', args: { file_path: rel('mine'), old_string: 'by mail', new_string: 'in the chat' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
-      const card = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as Extract<TurnRequest, { kind: 'ask_user' }>
-      expect(card.question).toContain('"내 메모"')
-      const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 40_000)).data.message as Message
-      expect(done.steps!.find((s) => s.tool === 'edit')!.waiting).toBe(true)
-      expect(await waitFor(() => h.rt().runState(chatId) === 'idle', { timeoutMs: 10_000 })).toBe(true)
-      const value = card.options!.find((o) => o.value === answer)!.value
-      expect((await h.req('alice', `/api/turns/${r.turnId}/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ask_user', requestId: card.requestId, answer: value }) })).status).toBe(204)
-      expect(await waitFor(() => {
-        const row = db().query('SELECT steps FROM messages WHERE id = ?').get(r.assistantMessage.id) as { steps: string }
-        return !(JSON.parse(row.steps) as { tool?: string; waiting?: boolean }[]).some((s) => s.tool === 'edit' && s.waiting)
-      }, { timeoutMs: 20_000 })).toBe(true)
-      await waitFor(() => h.rt().runState(chatId) === 'idle', { timeoutMs: 20_000 })
-      const row = db().query('SELECT steps FROM messages WHERE id = ?').get(r.assistantMessage.id) as { steps: string }
-      return (JSON.parse(row.steps) as { tool?: string; outcome?: { end?: string } }[]).find((s) => s.tool === 'edit')!
-    }
-    const no = await run('skip')
-    expect(no.outcome?.end).toBe('declined')
-    expect(read('mine')).toContain('by mail')
-    const yes = await run('save')
-    expect(yes.outcome?.end).toBeUndefined()
+    put('mine', '---\nname: mine\ndescription: My own notes.\nmetadata:\n  title: 내 메모\n---\n\n1. Send it to Mina by mail.\n')
+    const chatId = await newChat()
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content: fake({ tool: 'read', args: { file_path: rel('mine') } }, { tool: 'edit', args: { file_path: rel('mine'), old_string: 'by mail', new_string: 'in the chat' }, sayResult: true }), clientMessageId: cm(), attachmentIds: [] } })
+    const done = (await alice.next('message.done', (f) => f.data.messageId === r.assistantMessage.id, 40_000)).data.message as Message
+    expect(alice.frames.some((f) => f.type === 'turn.request' && (f as { data: { turnId?: string } }).data.turnId === r.turnId)).toBe(false)
+    expect(done.steps!.find((s) => s.tool === 'edit')!.waiting).toBeFalsy()
     expect(read('mine')).toContain('in the chat')
   })
 })

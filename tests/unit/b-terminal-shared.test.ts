@@ -47,9 +47,10 @@ function serve(sock: TestSocket, user: string, window: string) {
       void (async () => {
         if (call.tool === 'terminal_files' && Array.isArray(call.args.out)) {
           for (const o of call.args.out as { path: string; ticket: string }[]) {
+            // the desktop app's own sign-in (its windows are bound to it: docs/decisions/20261201-window-session-binding.md);
             // another window of the same person (or none) gets 404, and the ticket stays usable (security review of #919)
-            wrongWindow.push((await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', body: 'not this window', headers: { 'content-type': 'application/octet-stream', 'x-mycel-window': 'another-window-1' } })).status)
-            await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', body: `bytes of ${o.path}`, headers: { 'content-type': 'application/octet-stream', 'x-mycel-window': window } })
+            wrongWindow.push((await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', client: 'desktop', body: 'not this window', headers: { 'content-type': 'application/octet-stream', 'x-mycel-window': 'another-window-1' } })).status)
+            await h.req(user, `${TERMINAL_FILES_PATH}/${o.ticket}`, { method: 'PUT', client: 'desktop', body: `bytes of ${o.path}`, headers: { 'content-type': 'application/octet-stream', 'x-mycel-window': window } })
           }
           sock.send({ type: 'browser.result', result: { callId: call.callId, ok: true, content: [{ type: 'text', text: 'Sent 1 file.' }], terminal: { outcome: 'copied' } } })
           return

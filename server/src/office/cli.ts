@@ -463,7 +463,7 @@ export function configure(home: string, args: string[], env: Record<string, stri
   return s
 }
 
-/** The owner's long-lived Claude token from a file (the output of `claude setup-token`: one sk-ant-oat01-… line). Never
+/** The owner's long-lived Claude token from a file (the output of `claude setup-token`: one sk-ant-oat… line). Never
  * printed. */
 export function readClaudeToken(file: string): string {
   let raw: string
@@ -473,7 +473,7 @@ export function readClaudeToken(file: string): string {
     raw = fs.readFileSync(file, 'utf8')
   } catch (e) { throw new Error(`Claude token file ${file}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`) }
   const t = raw.trim()
-  if (!TOKEN_RE.test(t)) throw new Error(`${file} is not a Claude subscription token (one line starting sk-ant-oat01-, made with \`claude setup-token\`)`)
+  if (!TOKEN_RE.test(t)) throw new Error(`${file} is not a Claude subscription token (one line starting sk-ant-oat, made with \`claude setup-token\`)`)
   return t
 }
 
