@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { devenvPaths, SAFE_ID_RE } from '../devenv/srt/config'
+import { rmTreeHeld } from '../devenv/srt/held'
 import type { Logger } from '../log'
 import { isRegenerableDir } from './regenerable'
 
@@ -131,7 +132,8 @@ export async function cleanDevenv(o: CleanOptions): Promise<CleanResult> {
       // a run may have started during the pass
       const b = o.busy()
       if ((who.user && b.users.has(who.user)) || (who.chat && b.chats.has(who.chat))) { res.keptBusy++; return }
-      try { await fsp.rm(abs, { recursive: true, force: true }) } catch (e) { res.errors.push({ path: path.relative(o.base, abs), error: (e as Error).message }); return }
+      // removed through folders held open, a link never followed (the run account may change these folders)
+      try { rmTreeHeld(abs, p.root) } catch (e) { res.errors.push({ path: path.relative(o.base, abs), error: (e as Error).message }); return }
     }
     res.removed.push({ path: path.relative(o.base, abs), kind, bytes })
     res.removedBytes += bytes

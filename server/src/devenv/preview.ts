@@ -19,6 +19,7 @@ import crypto from 'node:crypto'
 import type { AppContext } from '../context'
 import { audit } from '../admin/audit'
 import { previewAllowed, previewSocket } from './srt/runner'
+import { heldSocket } from './srt/held'
 
 export const TOKEN_TTL_MS = 5 * 60_000
 export const SESSION_TTL_MS = 60 * 60_000
@@ -85,8 +86,15 @@ function upstreamRequest(req: Request, url: URL): Request {
   for (const h of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded']) headers.delete(h)
   return new Request(`http://localhost${url.pathname}${url.search}`, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : req.body, redirect: 'manual' })
 }
-const fetchUpstream: PreviewUpstream = (socket, req) =>
-  fetch(req, { unix: socket, redirect: 'manual', signal: AbortSignal.timeout(120_000) } as RequestInit)
+// the socket by its own inode (srt/held.ts: a link a run put in the helper's folder is never followed), each request on a
+// connection of its own: /proc/self/fd/N names another socket once N is closed, so no connection is kept for reuse
+const fetchUpstream: PreviewUpstream = async (socket, req) => {
+  const h = heldSocket(socket)
+  if (!h) throw new Error('the preview forwarder socket is not the forwarder\'s')
+  try {
+    return await fetch(req, { unix: h.path, keepalive: false, redirect: 'manual', signal: AbortSignal.timeout(120_000) } as RequestInit)
+  } finally { h.close() }
+}
 
 /** The gateway's request handler (the separate listener). */
 export async function previewFetch(ctx: AppContext, req: Request, upstream: PreviewUpstream = fetchUpstream, now = Date.now()): Promise<Response> {

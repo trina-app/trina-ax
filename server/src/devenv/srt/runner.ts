@@ -54,6 +54,7 @@ import { RUN_ID_RE, SRT_PATHS, boxBrowser, realGit, runGuard, chatHome, chatLogs
 import { formatOnce, netNarrowed, netSnapshot, parseOnce, parseSnapshot, personNet, type NetSnapshot } from '../sites'
 import { effectiveLimits, loadPlan, NO_PLAN_MAX_RUNNING, type DevEnvPlan, type PlanState } from './plan'
 import { holdPlaceholders, holdSkillFolders, isSkillPlaceholder } from './placeholders'
+import { openOwnFile, rmTreeHeld } from './held'
 import { gitWrapperSource } from './git-guard'
 import { othersLive, sweepHooks, sweepRoots, visibleOf } from './hook-sweep'
 import { entryGuard, entryPins, hideDeniedNames, lockedTops, lockFolders, makeGuardDir, writePins } from './mounts'
@@ -632,7 +633,7 @@ function writeBoxFonts(c: SrtConfig, platform: ReturnType<typeof runPlatform>) {
 function dropSharedRun(c: SrtConfig, space: Pick<Space, 'userId' | 'chatId' | 'shared'>, runId: string) {
   if (!space.shared) return
   const o = runOwner(space, runId)
-  for (const d of [runHome(c.base, o), runTmp(c.base, o)]) try { fs.rmSync(d, { recursive: true, force: true }) } catch {}
+  for (const d of [runHome(c.base, o), runTmp(c.base, o)]) rmTreeHeld(d)
 }
 /** A shared chat's job or dev server row ended (jobs.ts endRun): its run's home and temp folder go. */
 export function dropRowRun(r: Pick<RunRow, 'shared_key' | 'chat_id' | 'user_id' | 'unit'>) {
@@ -921,9 +922,11 @@ function startBridges(ctx: AppContext, c: SrtConfig, runId: string, targets: rea
   return { stop: () => { stopped = true; for (const b of live) b.stop() } }
 }
 
+// a run's output, exit and log files are in folders the run account writes: opened as regular files with one name,
+// never through a link or on a fifo (held.ts openOwnFile; review of #951 MEDIUM D)
 function readHead(file: string, max: number): { text: string; cut: boolean } {
   let fd: number
-  try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW) } catch { return { text: '', cut: false } }
+  try { fd = openOwnFile(file, fs.constants.O_RDONLY) } catch { return { text: '', cut: false } }
   try {
     const buf = Buffer.alloc(max + 1)
     const n = fs.readSync(fd, buf, 0, max + 1, 0)
@@ -938,7 +941,7 @@ function readHead(file: string, max: number): { text: string; cut: boolean } {
  * ends inside a UTF-8 character; both cuts go to a line break when there is one near. */
 export function readEnds(file: string, head: number, tail: number, redact: (s: string) => string = (x) => x): { text: string; cut: boolean } {
   let fd: number
-  try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW) } catch { return { text: '', cut: false } }
+  try { fd = openOwnFile(file, fs.constants.O_RDONLY) } catch { return { text: '', cut: false } }
   try {
     const size = fs.fstatSync(fd).size
     if (size <= head + tail) {
@@ -983,9 +986,21 @@ function utf8Whole(buf: Buffer, edge: 'start' | 'end'): string {
   return (buf.length - (k - 1) < need ? buf.subarray(0, k - 1) : buf).toString('utf8')
 }
 
+/** A job's log over LOG_MAX_BYTES starts again (the AI reads only its end): cut and noted through one descriptor of
+ * the file itself. */
+function cutLog(log: string) {
+  let fd: number
+  try { fd = openOwnFile(log, fs.constants.O_WRONLY | fs.constants.O_APPEND) } catch { return }
+  try {
+    if (fs.fstatSync(fd).size <= LOG_MAX_BYTES) return
+    fs.ftruncateSync(fd, 0)
+    fs.writeSync(fd, '(log cut at 64 MiB)\n')
+  } catch { /* the next look */ } finally { fs.closeSync(fd) }
+}
+
 function readTail(file: string, max: number): string {
   let fd: number
-  try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW) } catch { return '' }
+  try { fd = openOwnFile(file, fs.constants.O_RDONLY) } catch { return '' }
   try {
     const size = fs.fstatSync(fd).size
     const len = Math.min(size, max)
@@ -1361,7 +1376,9 @@ async function rowStatus(c: SrtConfig, r: RunRow): Promise<{ running: true; tail
   // --wait) lives it runs; ending it here would delete its settings file before srt reads it
   if (u.state === 'active' || u.state === 'activating' || u.state === 'deactivating' || (a && !a.stopReason && (u.state === '' || u.state === 'inactive') && a.pid && alive(a.pid))) {
     // a large log: cut it, the AI reads only the end
-    try { if (fs.statSync(log).size > LOG_MAX_BYTES) { fs.truncateSync(log, 0); fs.appendFileSync(log, '(log cut at 64 MiB)\n') } } catch {}
+    // through the file itself: the logs folder is the run account's to write, and a link there must not make the server
+    // cut a file of its own (review of #951, HIGH B)
+    cutLog(log)
     return { running: true, tail }
   }
   if (u.state === 'failed') await c.system.forget(runId)
@@ -1673,7 +1690,7 @@ export function forgetChatWork(chatId: string) {
   const base = srtConfig().base
   let dirs: string[]
   try { dirs = [chatWork(base, chatId), path.join(devenvPaths(base).workShared, chatWork(base, chatId).split(path.sep).pop()!), chatHome(base, chatId), chatLogs(base, chatId)] } catch { return }
-  for (const d of dirs) try { fs.rmSync(d, { recursive: true, force: true }) } catch {}
+  for (const d of dirs) rmTreeHeld(d)
   forgetCopiedIn(base, chatId)
 }
 

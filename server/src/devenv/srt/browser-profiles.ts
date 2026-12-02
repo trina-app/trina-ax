@@ -3,6 +3,7 @@
 // left there (cookies, cache of the pages it opened) and Chromium's crash dumps are removed when the run ends.
 import fs from 'node:fs'
 import path from 'node:path'
+import { rmTreeHeld } from './held'
 
 export const BROWSER_PROFILE_RE = /^(?:puppeteer_dev_chrome_profile-|playwright_chromiumdev_profile-)/
 
@@ -39,7 +40,8 @@ export function sweepCrashDumps(home: string): number {
       let p = home, real = true
       if (!fs.lstatSync(home).isDirectory()) return n
       for (const part of rel.split('/')) { p = path.join(p, part); if (!fs.lstatSync(p).isDirectory()) { real = false; break } }
-      if (real) { fs.rmSync(p, { recursive: true, force: true }); n++ }
+      // entered folder by folder again, without a link (the check above is only a quick skip)
+      if (real) { rmTreeHeld(p, path.dirname(home)); n++ }
     } catch { /* not there */ }
   }
   return n
@@ -57,7 +59,7 @@ export function sweepBrowserProfiles(tmp: string): number {
   let n = 0
   for (const e of names) {
     if (!e.isDirectory() || !BROWSER_PROFILE_RE.test(e.name)) continue
-    try { fs.rmSync(path.join(tmp, e.name), { recursive: true, force: true }); n++ } catch { /* the next run's end */ }
+    rmTreeHeld(path.join(tmp, e.name), path.dirname(tmp)); n++
   }
   return n
 }
