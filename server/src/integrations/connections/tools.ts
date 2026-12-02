@@ -37,7 +37,7 @@ import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
 import { approved, approvalsFor, dropApprovals, noteApproval } from '../../chat/card-approvals'
 import { HIDDEN } from './hide'
-import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, reasonText, say, type TextKey } from './text'
+import { GENERATION_FIELD_WORDS, GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, reasonText, say, type TextKey } from './text'
 import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, toolTitle, type CardLine, type ChangeAction, type FieldWords, type ToolKind, type ValueWords } from './card-lines'
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
@@ -454,7 +454,11 @@ function argLines(args: unknown, L: Locale, code?: string, extra?: FieldWords, v
 }
 /** a connection's own words for argument names on its card: the Google Workspace library's (thread_id, event_id …) */
 const GOOGLE_WORDS: FieldWords = { ...MAIL_FIELD_WORDS, ...GOOGLE_FIELD_WORDS }
-const fieldWordsOf = (row: Pick<Row, 'google_app'>): FieldWords | undefined => (row.google_app ? GOOGLE_WORDS : undefined)
+/** (a Higgsfield connection, real or the demo's fake: its generation words; HIGGSFIELD_HOSTS) */
+const fieldWordsOf = (row: Pick<Row, 'google_app' | 'url'>): FieldWords | undefined => {
+  if (row.google_app) return GOOGLE_WORDS
+  try { return HIGGSFIELD_HOSTS.has(new URL(row.url).hostname) ? GENERATION_FIELD_WORDS : undefined } catch { return undefined }
+}
 /** a connection's own words for known values of its choice arguments: the Google Workspace library's (action …) */
 const valueWordsOf = (row: Pick<Row, 'google_app'>): ValueWords | undefined => (row.google_app ? GOOGLE_VALUE_WORDS : undefined)
 /** how long the read that names a change's thing may take before the card shows without it */
