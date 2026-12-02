@@ -8,12 +8,11 @@ import type { Database } from 'bun:sqlite'
 import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, type Locale } from '@mycel/shared/api'
 import { Denied, ToolError } from '../policy/errors'
-import { verifyChain } from '../policy/resolve'
-import { chmodPinned, lstatPinned, mkdirPinned, mkdirsPinned, openPinned, readdirPinned, readdirTypesPinned, renamePinned, rmTreePinned, unlinkPinned } from '../policy/pinned'
 import { foldKey } from '../policy/names'
 import { newId } from '../db'
 import { insertVersion } from '../files/store'
-import { copyOffLoop, renameOrCopy } from '../files/copy-off-loop'
+import { copyOffLoop } from '../files/copy-off-loop'
+import { chmodIn, unlinkIfTherePinned, copyFd, createIn, isUnder, lstatIn, lstatPinned, moveAt, moveIn, openDir, openFileIn, openPinned, placeIn, readdirPinned, readdirTypesPinned, renameInto, renameOut, segsUnder, tempName, unlinkAt, unlinkIn, unlinkPinned, withDir, type Dir } from '../policy/pinned'
 
 export { copyOffLoop }
 
@@ -99,16 +98,52 @@ export async function hashOpen(fd: number, from?: { hash: crypto.Hash; offset: n
   return h.digest('hex')
 }
 
-const tmpName = (dir: string) => path.join(dir, PRODUCT.tmpPrefix + crypto.randomBytes(8).toString('hex'))
-
-/** Create missing parent folders (names already checked by authorize) and re-check the chain. */
+/** Create missing parent folders (names already checked by authorize), one name at a time through held folders
+ * (policy/pinned.ts): a link on the way is refused. */
 export function ensureParents(root: string, segs: string[]) {
-  let cur = root
-  for (let i = 0; i < segs.length - 1; i++) {
-    cur = path.join(cur, segs[i]!)
-    try { mkdirPinned(cur, 0o700) } catch (e: any) { if (e.code !== 'EEXIST') throw e }
+  withDir(root, segs.slice(0, -1), () => {}, { create: true })
+}
+
+/** Rename `src` (the server's own file; inside the team folder only in .system or a temp name) to `name` in `d`,
+ * never replacing; a source in the team folder through its held folder too. */
+function renameFrom(root: string, src: string, d: Dir, name: string) {
+  if (!isUnder(root, src)) return renameInto(src, d, name)
+  const segs = segsUnder(root, src)
+  withDir(root, segs.slice(0, -1), (sd) => moveIn(sd, segs[segs.length - 1]!, d, name, { noReplace: true }))
+}
+
+/** Rename `name` in `d` back to `dst` (where it came from: renameFrom's source). */
+function renameBack(root: string, d: Dir, name: string, dst: string) {
+  if (!isUnder(root, dst)) return renameOut(d, name, dst)
+  const segs = segsUnder(root, dst)
+  withDir(root, segs.slice(0, -1), (dd) => moveIn(d, name, dd, segs[segs.length - 1]!, { noReplace: true }))
+}
+
+/** Copy the server's own regular file `src` into a new file `name` (0600) in `d`, off the event loop, flushed. */
+async function copyInto(src: string, d: Dir, name: string): Promise<void> {
+  const fd = openPinned(src, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0))
+  try {
+    const st = fs.fstatSync(fd)
+    if (!st.isFile() || st.nlink > 1) throw new Error('not a regular file')
+    const out = createIn(d, name, 0o600)
+    try {
+      if (await copyFd(fd, out, st.size, { from: src, to: path.join(d.abs, name) }) !== st.size || fs.fstatSync(fd).size !== st.size) throw new Error('the file changed while it was copied')
+    } catch (e) { fs.closeSync(out); try { unlinkIn(d, name, { missingOk: true }) } catch { /* a temp name */ } throw e }
+    fs.closeSync(out)
+  } finally { fs.closeSync(fd) }
+}
+
+/** Bring `src` into held folder `d` under a new temp name: a rename (same volume), else (EXDEV) or with `keepSource`
+ * a copy. `src` stays after a copy. */
+async function bringInto(root: string, d: Dir, src: string, keepSource: boolean): Promise<{ tmp: string; how: 'renamed' | 'copied' }> {
+  const tmp = tempName()
+  if (!keepSource) {
+    const st = lstatPinned(src)
+    if (!st.isFile() || st.nlink > 1) throw new Error('not a regular file')
+    try { renameFrom(root, src, d, tmp); return { tmp, how: 'renamed' } } catch (e: any) { if (e?.code !== 'EXDEV') throw e }
   }
-  verifyChain(root, segs, true)
+  await copyInto(src, d, tmp)
+  return { tmp, how: 'copied' }
 }
 
 /**
@@ -121,6 +156,7 @@ export interface Staged {
   root: string
   /** the folder it waits in (team path) */
   dir: string[]
+  /** its temp name in `dir` */
   tmp: string
   src: string
   /** the source itself was renamed into `tmp`: the temp name may hold the only copy of the bytes */
@@ -138,15 +174,14 @@ export interface Staged {
  * keeps the bytes.
  */
 export async function stageInstall(root: string, dir: string[], src: string, o: { keepSource?: boolean } = {}): Promise<Staged> {
-  ensureParents(root, [...dir, PRODUCT.tmpPrefix])
-  const tmp = tmpName(path.join(root, ...dir))
-  let renamed = false, copied = false
-  if (o.keepSource) await copyOffLoop(src, tmp)
-  else if (await renameOrCopy(src, tmp) === 'renamed') renamed = true
-  else copied = true
-  const s: Staged = { root, dir, tmp, src, renamed, copied, st: null as unknown as fs.Stats, done: false }
-  try { chmodPinned(tmp, 0o600); s.st = lstatPinned(tmp) } catch (e) { abortStaged(s); throw e }
-  return s
+  const d = openDir(root, dir, { create: true })
+  try {
+    const { tmp, how } = await bringInto(root, d, src, !!o.keepSource)
+    const s: Staged = { root, dir, tmp, src, renamed: how === 'renamed', copied: how === 'copied' && !o.keepSource, st: null as unknown as fs.Stats, done: false }
+    // its inode recorded first: abortStaged touches only this very file
+    try { s.st = lstatIn(d, tmp)!; chmodIn(d, tmp, 0o600); s.st = lstatIn(d, tmp)! } catch (e) { abortStaged(s); throw e }
+    return s
+  } finally { d.close() }
 }
 
 
@@ -158,13 +193,9 @@ export async function stageInstall(root: string, dir: string[], src: string, o: 
 export function commitStaged(s: Staged, segs: string[]): void {
   if (s.done) throw new Error('staged content was already placed or dropped')
   if (segs.length !== s.dir.length + 1 || segs.slice(0, -1).some((x, i) => x !== s.dir[i])) throw new Error('staged in another folder')
-  verifyChain(s.root, segs, true)
-  const target = path.join(s.root, ...segs)
-  try {
-    const st = lstatPinned(target)
-    if (!st.isFile() || st.nlink > 1) throw new Denied('target is not a regular file')
-  } catch (e: any) { if (e instanceof Denied) throw e }
-  renamePinned(s.tmp, target)
+  // through the held folder (policy/pinned.ts): a regular file there is replaced, anything else refused; a folder that
+  // changed since the check is refused and the staged file stays at its temp name
+  withDir(s.root, s.dir, (d) => placeIn(d, s.tmp, s.st, segs[segs.length - 1]!, { keepTemp: true }))
   s.done = true
   // the target holds the bytes now; a source that cannot be removed is a leftover copy, not a failed install
   if (s.copied) try { unlinkPinned(s.src) } catch { /* left */ }
@@ -176,8 +207,15 @@ export function commitStaged(s: Staged, segs: string[]): void {
 export function abortStaged(s: Staged): void {
   if (s.done) return
   s.done = true
-  if (!s.renamed) { try { unlinkPinned(s.tmp) } catch { /* a temp name */ } }
-  else try { renamePinned(s.tmp, s.src) } catch { /* left at its temp name: never the only copy deleted */ }
+  try {
+    withDir(s.root, s.dir, (d) => {
+      // only the very file that was staged (its inode): never an entry someone put at that name meanwhile
+      const now = lstatIn(d, s.tmp)
+      if (!now || (s.st && (now.ino !== s.st.ino || now.dev !== s.st.dev))) return
+      if (!s.renamed) unlinkIn(d, s.tmp, { missingOk: true })
+      else renameBack(s.root, d, s.tmp, s.src)
+    })
+  } catch { /* a temp name; a renamed one is left there: never the only copy deleted */ }
 }
 
 /**
@@ -185,11 +223,13 @@ export function abortStaged(s: Staged): void {
  * caller's synchronous step. EXDEV is an error here, never a copy on the event loop.
  */
 export function installRenamed(root: string, segs: string[], src: string): void {
-  ensureParents(root, segs)
-  const tmp = tmpName(path.join(root, ...segs.slice(0, -1)))
-  renamePinned(src, tmp)
-  const s: Staged = { root, dir: segs.slice(0, -1), tmp, src, renamed: true, copied: false, st: null as unknown as fs.Stats, done: false }
-  try { chmodPinned(tmp, 0o600); commitStaged(s, segs) } catch (e) { abortStaged(s); throw e }
+  const dir = segs.slice(0, -1)
+  const s: Staged = { root, dir, tmp: tempName(), src, renamed: true, copied: false, st: null as unknown as fs.Stats, done: false }
+  withDir(root, dir, (d) => {
+    renameFrom(root, src, d, s.tmp)
+    try { s.st = lstatIn(d, s.tmp)!; chmodIn(d, s.tmp, 0o600); s.st = lstatIn(d, s.tmp)! } catch (e) { abortStaged(s); throw e }
+  }, { create: true })
+  try { commitStaged(s, segs) } catch (e) { abortStaged(s); throw e }
 }
 
 /**
@@ -203,25 +243,35 @@ export function installRenamed(root: string, segs: string[], src: string): void 
  */
 export async function onTeamVolume(root: string, src: string, near?: string): Promise<{ file: string; finish: (placed: boolean) => void }> {
   const sys = path.join(root, PRODUCT.systemDir)
-  mkdirsPinned(sys, 0o700)
   // .system (only the server writes there) unless the folder it goes into is surely on another file system (another
-  // st_dev: a mount inside the team folder). One st_dev proves nothing (two mounts of one disk): renameOrCopy tries
-  let dir = sys
-  if (near) try { const st = lstatPinned(near); if (st.isDirectory() && st.dev !== lstatPinned(sys).dev) dir = near } catch { /* made later, on the team's mount */ }
-  const tmp = tmpName(dir)
-  const how = await renameOrCopy(src, tmp)
+  // st_dev: a mount inside the team folder). One st_dev proves nothing (two mounts of one disk): a rename is tried
+  let dir: string[] = [PRODUCT.systemDir]
+  withDir(root, dir, () => {}, { create: true })
+  if (near && isUnder(root, near)) try { const st = lstatPinned(near); if (st.isDirectory() && st.dev !== lstatPinned(sys).dev) dir = segsUnder(root, near) } catch { /* made later, on the team's mount */ }
+  const { tmp, how, st } = await withDirAsync(root, dir, async (d) => { const r = await bringInto(root, d, src, false); return { ...r, st: lstatIn(d, r.tmp) } })
+  // only this very file is removed or put back later (its inode)
+  const same = (d: Dir) => { const now = lstatIn(d, tmp); return !!now && !!st && now.ino === st.ino && now.dev === st.dev }
   let done = false
   return {
-    file: tmp,
+    file: path.join(root, ...dir, tmp),
     finish: (placed) => {
       if (done) return
       done = true
-      if (how === 'copied') { try { unlinkPinned(placed ? src : tmp) } catch { /* a leftover copy */ } }
+      if (how === 'copied') {
+        if (placed) { try { unlinkIfTherePinned(src) } catch { /* a leftover copy */ } }
+        else try { withDir(root, dir, (d) => { if (same(d)) unlinkIn(d, tmp, { missingOk: true }) }) } catch { /* a leftover copy */ }
+      }
       // still at its temp name when it was not placed (installRenamed puts it back there): back to the caller's name;
       // when even that fails it stays at the temp name, never deleted as the only copy
-      else if (!placed) try { renamePinned(tmp, src) } catch { /* left at its temp name */ }
+      else if (!placed) try { withDir(root, dir, (d) => { if (same(d)) renameBack(root, d, tmp, src) }) } catch { /* left at its temp name */ }
     },
   }
+}
+
+/** withDir for an asynchronous `fn` (a copy): the folder stays held until it is done. */
+async function withDirAsync<T>(root: string, segs: string[], fn: (d: Dir) => Promise<T>): Promise<T> {
+  const d = openDir(root, segs)
+  try { return await fn(d) } finally { d.close() }
 }
 
 /**
@@ -231,19 +281,40 @@ export async function onTeamVolume(root: string, src: string, near?: string): Pr
  * between is never copied. Put in place with commitStaged.
  */
 export async function stageTeamCopy(root: string, srcAbs: string, dir: string[]): Promise<Staged> {
-  const before = checkRegular(srcAbs)
+  const checked = checkRegular(srcAbs)
   ensureParents(root, [...dir, PRODUCT.tmpPrefix])
-  const tmp = tmpName(path.join(root, ...dir))
-  await copyOffLoop(srcAbs, tmp)
-  const s: Staged = { root, dir, tmp, src: srcAbs, renamed: false, copied: false, st: null as unknown as fs.Stats, done: false }
+  const s: Staged = { root, dir, tmp: tempName(), src: srcAbs, renamed: false, copied: false, st: null as unknown as fs.Stats, done: false }
+  // the source opened through its held folder (a folder on the way swapped for a link is refused, policy/pinned.ts) and
+  // copied from that descriptor: the bytes are the checked file's, never another file reached through a link; the file
+  // copied must be the one checked (same inode)
+  const copied = await copyTeamFile(root, srcAbs, dir, s.tmp, (st) => { s.st = st }).catch((e) => { abortStaged(s); throw e })
+  if (copied.ino !== checked.ino || copied.dev !== checked.dev) { abortStaged(s); throw new Denied('path changed while copying') }
+  return s
+}
+
+/** Copy the team file `srcAbs` (a regular, singly linked file, opened through held folders) into a new file `tmp`
+ * (0600) in team folder `dir`, off the event loop. `done` gets the copy's stat. The copy is left on a failure (the
+ * caller removes its temp name). */
+export async function copyTeamFile(root: string, srcAbs: string, dir: string[], tmp: string, done: (st: fs.Stats) => void, created = true): Promise<fs.Stats> {
+  const from = segsUnder(root, srcAbs)
+  const sd = openDir(root, from.slice(0, -1))
   try {
-    const after = checkRegular(srcAbs)
-    const out = lstatPinned(tmp)
-    if (after.ino !== before.ino || after.dev !== before.dev || out.size !== after.size || out.size !== before.size) throw new Denied('path changed while copying')
-    chmodPinned(tmp, 0o600)
-    s.st = out
-    return s
-  } catch (e) { abortStaged(s); throw e }
+    const { fd, st: before } = openFileIn(sd, from[from.length - 1]!)
+    try {
+      const d = openDir(root, dir, { create: created })
+      try {
+        const out = createIn(d, tmp, 0o600)
+        try {
+          // the new file's inode at once: a failed copy is removed as this very file
+          done(fs.fstatSync(out))
+          const n = await copyFd(fd, out, before.size, { from: srcAbs, to: path.join(d.abs, tmp) })
+          if (n !== before.size || fs.fstatSync(fd).size !== before.size) throw new Denied('path changed while copying')
+          done(fs.fstatSync(out))
+        } finally { fs.closeSync(out) }
+      } finally { d.close() }
+    } finally { fs.closeSync(fd) }
+    return before
+  } finally { sd.close() }
 }
 
 /** Write bytes to a fresh server-side temp file (for small uploads arriving in memory). */
@@ -268,21 +339,20 @@ export const sameFile = (a: fs.Stats, b: fs.Stats) => a.ino === b.ino && a.dev =
  * yet: nobody can reach it) to become a version. Copied off the event loop (a clone on APFS); `st` is the file as it
  * was before the copy, and the file was the same (sameFile) after it, so the copy is that content.
  */
-export interface KeptCopy { root: string; tmp: string; blob: string[]; st: fs.Stats; done: boolean }
+export interface KeptCopy { root: string; /** temp name in blob's folder */ tmp: string; blob: string[]; st: fs.Stats; done: boolean }
 
 /** Copy the current content of team file `abs` for a version (see KeptCopy). Throws Denied when the file changed
  * while it was copied (the caller looks again). */
 export async function stageVersion(root: string, abs: string): Promise<KeptCopy> {
   const st = checkRegular(abs)
   const blob = blobPath(root, 'history')
-  const dir = path.join(root, ...blob.slice(0, -1))
-  mkdirsPinned(dir, 0o700)
-  const k: KeptCopy = { root, tmp: tmpName(dir), blob, st, done: false }
-  await copyOffLoop(abs, k.tmp)
+  const k: KeptCopy = { root, tmp: tempName(), blob, st, done: false }
   try {
+    // the file opened through its held folder and copied from that descriptor (policy/pinned.ts)
+    let out: fs.Stats | null = null
+    const opened = await copyTeamFile(root, abs, blob.slice(0, -1), k.tmp, (o) => { out = o })
     const now = checkRegular(abs)
-    if (!sameFile(st, now) || lstatPinned(k.tmp).size !== st.size) throw new Denied('path changed while copying')
-    chmodPinned(k.tmp, 0o600)
+    if (!sameFile(st, now) || opened.ino !== st.ino || opened.dev !== st.dev || out!.size !== st.size) throw new Denied('path changed while copying')
   } catch (e) { dropVersion(k); throw e }
   return k
 }
@@ -290,11 +360,11 @@ export async function stageVersion(root: string, abs: string): Promise<KeptCopy>
 /** Make the staged copy a version of `rel` (its row; the copy renamed to its blob name). Synchronous; returns the id. */
 export function commitVersion(db: Database, k: KeptCopy, rel: string, by: { userId: string; turnId: string | null }, kind: 'edit' | 'restore', sha256: string): string {
   if (k.done) throw new Error('kept copy was already used or dropped')
-  renamePinned(k.tmp, path.join(k.root, ...k.blob))
+  withDir(k.root, k.blob.slice(0, -1), (d) => moveIn(d, k.tmp, d, k.blob[k.blob.length - 1]!, { noReplace: true }))
   k.done = true
   const id = newId()
   try { insertVersion(db, { id, rel, sha256, size: k.st.size, by, kind, storage: k.blob.join('/') }) } catch (e) {
-    try { fs.rmSync(path.join(k.root, ...k.blob), { force: true }) } catch { /* an orphan blob, never a row without one */ }
+    try { unlinkAt(k.root, k.blob, { missingOk: true }) } catch { /* an orphan blob, never a row without one */ }
     throw e
   }
   return id
@@ -304,14 +374,14 @@ export function commitVersion(db: Database, k: KeptCopy, rel: string, by: { user
  * is still where it was, so its row and blob go again (no version of a replace that did not happen). */
 export function undoVersion(db: Database, k: KeptCopy, id: string): void {
   db.query('DELETE FROM file_versions WHERE id = ?').run(id)
-  try { fs.rmSync(path.join(k.root, ...k.blob), { force: true }) } catch { /* an orphan blob */ }
+  try { unlinkAt(k.root, k.blob, { missingOk: true }) } catch { /* an orphan blob */ }
 }
 
 /** Drop a staged copy that did not become a version. A no-op once used. */
 export function dropVersion(k: KeptCopy): void {
   if (k.done) return
   k.done = true
-  try { fs.rmSync(k.tmp, { force: true }) } catch { /* a temp name */ }
+  try { unlinkAt(k.root, [...k.blob.slice(0, -1), k.tmp], { missingOk: true }) } catch { /* a temp name */ }
 }
 
 /**
@@ -341,9 +411,9 @@ export async function replaceKeeping(db: Database, root: string, abs: string, re
 /** Move a file or folder into .system/trash (rename: instant, nothing read). Returns the storage path. */
 export function moveIntoTrash(root: string, segs: string[]): string {
   const blob = blobPath(root, 'trash')
-  mkdirsPinned(path.join(root, ...blob.slice(0, -1)), 0o700)
-  verifyChain(root, segs)
-  renamePinned(path.join(root, ...segs), path.join(root, ...blob))
+  withDir(root, blob.slice(0, -1), () => {}, { create: true })
+  // both folders held (policy/pinned.ts): what moves is the entry the check saw, and it goes nowhere but the trash
+  moveAt(root, segs, blob, { noReplace: true })
   return blob.join('/')
 }
 

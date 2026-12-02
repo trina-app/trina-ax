@@ -8,12 +8,13 @@
 // empty when the last run in that cwd ends. srt then sees them as present and never removes them.
 import fs from 'node:fs'
 import path from 'node:path'
+import { createIn, listIn, lstatIn, mkdirAt, mkdirIn, openChild, rmdirIn, unlinkIn, withDir } from '../../policy/pinned'
 
 /** srt 0.0.81 DANGEROUS_FILES and getDangerousDirectories() (sandbox-utils.js). Check them at each srt update. */
 export const SRT_DENY_FILES = ['.gitconfig', '.gitmodules', '.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.profile', '.ripgreprc', '.mcp.json']
 export const SRT_DENY_DIRS = ['.vscode', '.idea', '.claude/commands', '.claude/agents']
 
-const held = new Map<string, { count: number; made: string[] }>()
+const held = new Map<string, { count: number; made: string[]; root: string; ids: Map<string, { ino: number; dev: number }> }>()
 /** every path made now for a run (the names of both holders below): what isRunPlaceholder answers for */
 const madeNow = new Map<string, number>()
 const markMade = (p: string) => madeNow.set(p, (madeNow.get(p) ?? 0) + 1)
@@ -45,14 +46,23 @@ export function holdPlaceholders(cwd: string): () => void {
   let h = held.get(key)
   if (!h) {
     const made: string[] = []
+    // the real folder the names were made in and each one's inode, at make time: the release removes only these very
+    // entries there, never what a folder on the way swapped for a link points at by then
+    const root = realOf(key)
+    const ids = new Map<string, { ino: number; dev: number }>()
     const make = (rel: string, dir: boolean) => {
       const p = path.join(key, rel)
       try {
-        // never through a link: a run can make .claude a link to a server folder, and mkdir follows a link in the
-        // middle of a path
-        if (path.dirname(p) !== key && !fs.lstatSync(path.dirname(p)).isDirectory()) return
-        if (dir) fs.mkdirSync(p)
-        else fs.closeSync(fs.openSync(p, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644))
+        // never through a link: a run can make .claude a link to a server folder (or swap it for one meanwhile), so
+        // the folder above is walked from cwd and held (policy/pinned.ts), and the name is made inside it
+        const segs = rel.split('/')
+        withDir(root, segs.slice(0, -1), (d) => {
+          const name = segs[segs.length - 1]!
+          if (dir) mkdirIn(d, name, 0o777)
+          else fs.closeSync(createIn(d, name, 0o644))
+          const st = lstatIn(d, name)
+          if (st) ids.set(p, { ino: st.ino, dev: st.dev })
+        })
         made.push(p)
         markMade(p)
       } catch { /* present already (it is then the person's), or the folder is not writable */ }
@@ -62,7 +72,7 @@ export function holdPlaceholders(cwd: string): () => void {
       const parts = d.split('/')
       for (let i = 1; i <= parts.length; i++) make(parts.slice(0, i).join('/'), true)
     }
-    h = { count: 0, made }
+    h = { count: 0, made, root, ids }
     held.set(key, h)
   }
   h.count++
@@ -77,13 +87,22 @@ export function holdPlaceholders(cwd: string): () => void {
     for (const p of [...h!.made].sort((a, b) => b.length - a.length)) {
       unmark(p)
       try {
-        const st = fs.lstatSync(p)
-        if (st.isFile() && st.size === 0) fs.unlinkSync(p)
-        else if (st.isDirectory() && fs.readdirSync(p).length === 0) fs.rmdirSync(p)
+        const segs = path.relative(key, p).split(path.sep)
+        const id = h!.ids.get(p)
+        withDir(h!.root, segs.slice(0, -1), (d) => {
+          const name = segs[segs.length - 1]!
+          const st = lstatIn(d, name)
+          if (!st || !id || st.ino !== id.ino || st.dev !== id.dev) return
+          if (st.isFile() && st.size === 0) unlinkIn(d, name)
+          else if (st.isDirectory()) { const c = openChild(d, name); let empty = false; try { empty = listIn(c).length === 0 } finally { c.close() } if (empty) rmdirIn(d, name) }
+        })
       } catch {}
     }
   }
 }
+
+/** The real path of a folder the walks start from (the held-folder check compares real paths). */
+const realOf = (p: string) => { try { return fs.realpathSync(p) } catch { return p } }
 
 const heldSkills = new Map<string, { count: number; made: boolean }>()
 
@@ -101,7 +120,8 @@ export function holdSkillFolders(teamRoot: string, rels: readonly string[]): () 
     if (!h) {
       let made = false
       try {
-        if (fs.lstatSync(path.dirname(abs)).isDirectory()) { fs.mkdirSync(abs, { mode: 0o700 }); made = true; markMade(abs) }
+        // through held folders from the team root (policy/pinned.ts): a link on the way is refused
+        mkdirAt(realOf(teamRoot), rel.split('/'), { mode: 0o700 }); made = true; markMade(abs)
       } catch { /* there already (it is then someone's), or nothing above it to write in */ }
       h = { count: 0, made }
       heldSkills.set(abs, h)
@@ -119,7 +139,15 @@ export function holdSkillFolders(teamRoot: string, rels: readonly string[]): () 
       heldSkills.delete(k)
       if (!h.made) continue
       unmark(k)
-      try { const st = fs.lstatSync(k); if (st.isDirectory() && fs.readdirSync(k).length === 0) fs.rmdirSync(k) } catch {}
+      try {
+        const segs = path.relative(teamRoot, k).split(path.sep)
+        withDir(realOf(teamRoot), segs.slice(0, -1), (d) => {
+          const name = segs[segs.length - 1]!
+          const c = openChild(d, name); let empty = false
+          try { empty = listIn(c).length === 0 } finally { c.close() }
+          if (empty) rmdirIn(d, name)
+        })
+      } catch {}
     }
   }
 }

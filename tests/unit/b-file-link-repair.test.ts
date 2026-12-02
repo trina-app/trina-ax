@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { API } from '@mycel/shared/api'
 import { ask, startHarness, type Harness, type TestSocket } from '../lib/b-harness'
-import { FileLinkRepair, fileLinkResolver, linkPath, repairFileLinks, withLinkPath } from '../../server/src/chat/file-link-repair'
+import { FileLinkRepair, fileLinkResolver, linkPath, linkTeamPaths, pathStart, repairFileLinks, withLinkPath, type PathLabel } from '../../server/src/chat/file-link-repair'
 
 setDefaultTimeout(60_000)
 const fake = (...ds: unknown[]) => ds.map((d) => '@fake ' + JSON.stringify(d)).join('\n')
@@ -122,5 +122,128 @@ describe('in a chat turn', () => {
     if (saved && Array.isArray((saved as { messages?: unknown[] }).messages)) {
       expect(JSON.stringify(saved)).not.toContain('%EB%8B%A8%EA%B8%B0')
     }
+  })
+})
+
+// demo rehearsal 12-02: an answer said "`groups/마케팅팀/브랜드/`" though the prompt asks for a link labelled with the
+// name Files shows (SOURCE_LINK_RULE). Any team path written as text, by any engine, becomes that link.
+describe('team paths written as text become links with the name Files shows', () => {
+  const known: Record<string, string> = { 'groups/마케팅팀/브랜드': '브랜드', 'shared/영업/단가표.xlsx': '단가표.xlsx', 'users/alice': '내 폴더', 'shared/a b': 'a b' }
+  const label: PathLabel = (rel) => known[rel] ?? null
+
+  test('inline code and bare words; a slash at the end, a sentence mark or a particle after it', () => {
+    expect(linkTeamPaths('`groups/마케팅팀/브랜드/`에 저장했어요.', label)).toBe(`[브랜드](${link('groups/마케팅팀/브랜드')})에 저장했어요.`)
+    expect(linkTeamPaths('groups/마케팅팀/브랜드/에 저장했어요', label)).toBe(`[브랜드](${link('groups/마케팅팀/브랜드')})에 저장했어요`)
+    expect(linkTeamPaths('저장 위치: groups/마케팅팀/브랜드/에서 보세요', label)).toBe(`저장 위치: [브랜드](${link('groups/마케팅팀/브랜드')})에서 보세요`)
+    expect(linkTeamPaths('See `shared/영업/단가표.xlsx`.', label)).toBe(`See [단가표.xlsx](${link('shared/영업/단가표.xlsx')}).`)
+    // a file's bare path is what a tool's own line says (an answer quoting it keeps it): only inline code and folders
+    expect(linkTeamPaths('See shared/영업/단가표.xlsx.', label)).toBe('See shared/영업/단가표.xlsx.')
+    // a folder without its slash reads like a tool's line too ("in shared/주간보고, or …"): as written
+    expect(linkTeamPaths('saving in groups/마케팅팀/브랜드 is paused', label)).toBe('saving in groups/마케팅팀/브랜드 is paused')
+    expect(linkTeamPaths('(`users/alice/`)', label)).toBe(`([내 폴더](${link('users/alice')}))`)
+    // a folder name with a space, in code
+    expect(linkTeamPaths('in `shared/a b/`', label)).toBe(`in [a b](${link('shared/a b')})`)
+  })
+
+  test('what the person may not open, a link already, a fenced code block and other text stay as written', () => {
+    for (const t of ['`users/dana/비밀.md`', 'shared/없는/파일.md', `[단가표](${link('shared/영업/단가표.xlsx')})`, 'https://x.example/shared/영업/단가표.xlsx', 'a/shared/영업/단가표.xlsx',
+      '`shared/../users/alice`', 'mygroups/마케팅팀/브랜드', '`npm run build`'])
+      expect(linkTeamPaths(t, label)).toBe(t)
+    const fenced = '경로는 이거예요:\n```\ngroups/마케팅팀/브랜드/\n```\n끝 `groups/마케팅팀/브랜드`'
+    expect(linkTeamPaths(fenced, label)).toBe(`경로는 이거예요:\n\`\`\`\ngroups/마케팅팀/브랜드/\n\`\`\`\n끝 [브랜드](${link('groups/마케팅팀/브랜드')})`)
+  })
+
+  test('streaming: a path cut anywhere is held until its word ends, then linked once; a code block across pieces stays', () => {
+    const whole = '배너는 `groups/마케팅팀/브랜드/`에 있고 단가는 `shared/영업/단가표.xlsx` 기준이에요.\n```\nshared/영업/단가표.xlsx\n```\n끝'
+    const want = `배너는 [브랜드](${link('groups/마케팅팀/브랜드')})에 있고 단가는 [단가표.xlsx](${link('shared/영업/단가표.xlsx')}) 기준이에요.\n\`\`\`\nshared/영업/단가표.xlsx\n\`\`\`\n끝`
+    for (let cut = 1; cut < whole.length; cut += 3) {
+      const r = new FileLinkRepair(() => null, () => label)
+      expect(r.push(whole.slice(0, cut)) + r.push(whole.slice(cut)) + r.flush()).toBe(want)
+    }
+    // without a label (a guest): nothing is held, nothing changes
+    const g = new FileLinkRepair(() => null)
+    expect(g.push('`groups/마케팅팀/브랜드/`')).toBe('`groups/마케팅팀/브랜드/`')
+  })
+
+  // review of #976
+  test('Japanese and Chinese answers (no spaces) stream at once: only what could still be a path or a code span is held', () => {
+    const r = new FileLinkRepair(() => null, () => label)
+    expect(r.push('保存しました。ファイルを確認してください。')).toBe('保存しました。ファイルを確认してください。'.replace('认', '認'))
+    expect(r.push('已保存到文件夹')).toBe('已保存到文件夹')
+    // a start of a team path or an open code span waits for its end
+    expect(r.push(' sha')).toBe(' ')
+    expect(r.push('red/a b')).toBe('shared/a b')
+    expect(r.push(' `gro')).toBe(' ')
+    expect(r.push('ups/마케팅팀/브랜드/` 끝')).toBe(`[브랜드](${link('groups/마케팅팀/브랜드')}) 끝`)
+  })
+
+  test('code spans by their backtick runs; parentheses in a path stay inside the link', () => {
+    expect(linkTeamPaths('``groups/마케팅팀/브랜드/``', label)).toBe(`[브랜드](${link('groups/마케팅팀/브랜드')})`)
+    // a single backtick inside a double-backtick span is no span of its own
+    expect(linkTeamPaths('`` a `groups/마케팅팀/브랜드/` b ``', label)).toBe('`` a `groups/마케팅팀/브랜드/` b ``')
+    const paren: PathLabel = (rel) => (rel === 'shared/보고서 (최종).pdf' ? '보고서 (최종).pdf' : null)
+    const out = linkTeamPaths('`shared/보고서 (최종).pdf`', paren)
+    expect(out).toBe('[보고서 (최종).pdf](/files/view?path=shared%2F%EB%B3%B4%EA%B3%A0%EC%84%9C%20%28%EC%B5%9C%EC%A2%85%29.pdf)')
+    expect(linkPath(out.slice(out.indexOf('](') + 2, -1))).toBe('shared/보고서 (최종).pdf')
+  })
+
+  test('indented code outside a list stays; an indented line in a list is the list\'s', () => {
+    expect(linkTeamPaths('예:\n\n    `groups/마케팅팀/브랜드/`\n\n끝', label)).toBe('예:\n\n    `groups/마케팅팀/브랜드/`\n\n끝')
+    expect(linkTeamPaths('- 배너\n    `groups/마케팅팀/브랜드/`', label)).toBe(`- 배너\n    [브랜드](${link('groups/마케팅팀/브랜드')})`)
+    // a paragraph's indented next line is no code either
+    expect(linkTeamPaths('저장했어요\n    `groups/마케팅팀/브랜드/`', label)).toBe(`저장했어요\n    [브랜드](${link('groups/마케팅팀/브랜드')})`)
+  })
+
+  test('the code block state follows every piece, also before paths are on, and is taken again from the kept text after a cut', () => {
+    let on = false
+    const r = new FileLinkRepair(() => null, () => (on ? label : null))
+    expect(r.push('```\n')).toBe('```\n')
+    on = true
+    expect(r.push('`groups/마케팅팀/브랜드/`\n')).toBe('`groups/마케팅팀/브랜드/`\n')
+    // a cut back into the block: still in it; a cut before it: not
+    r.clear('앞\n```\n')
+    expect(r.push('`groups/마케팅팀/브랜드/`\n')).toBe('`groups/마케팅팀/브랜드/`\n')
+    r.clear('앞\n')
+    expect(r.push('`groups/마케팅팀/브랜드/`\n')).toBe(`[브랜드](${link('groups/마케팅팀/브랜드')})\n`)
+    const st = pathStart()
+    linkTeamPaths('```\nx\n', null, st)
+    expect(st.fence).toBe(true)
+  })
+
+  test('a bare path counts only after a space or an opening mark: never after a quote, a link or a piece cut mid-line', () => {
+    const quoted = 'saved in "groups/마케팅팀/브랜드/", not in a subfolder.'
+    for (let cut = 1; cut < quoted.length; cut++) {
+      const r = new FileLinkRepair(() => null, () => label)
+      expect(r.push(quoted.slice(0, cut)) + r.push(quoted.slice(cut)) + r.flush()).toBe(quoted)
+    }
+    expect(linkTeamPaths(`[x](${link('shared/a b')})groups/마케팅팀/브랜드/`, label)).toBe(`[x](${link('shared/a b')})groups/마케팅팀/브랜드/`)
+    expect(linkTeamPaths('`a`groups/마케팅팀/브랜드/', label)).toBe('`a`groups/마케팅팀/브랜드/')
+  })
+
+  test('a path the person asked for stays visible next to its link', () => {
+    const r = new FileLinkRepair(() => null, () => label, () => true)
+    expect(r.push('경로는 `groups/마케팅팀/브랜드/`예요.\n')).toBe(`경로는 [브랜드](${link('groups/마케팅팀/브랜드')}) (\`groups/마케팅팀/브랜드/\`)예요.\n`)
+  })
+
+  test('in a chat turn: the folder the answer names opens in Files, under its own name', async () => {
+    put('shared/마케팅/브랜드/banner.png')
+    const c = (await h.api('alice').call(API.createChat, { body: {} })).id
+    const r = await ask(h, socks.alice!, 'alice', c, fake({ tool: 'list', args: { path: 'shared/마케팅/브랜드' } }, { tool: 'read', args: { path: 'shared/영업/단가표-2026.xlsx' } }, { say: '배너를 `shared/마케팅/' }, { say: '브랜드/`에 저장했어요. 원본은 `shared/영업/단가표-2026.xlsx` 기준이에요.' }))
+    expect(r.done.status).toBe('done')
+    expect(r.done.content).toContain(`배너를 [브랜드](${link('shared/마케팅/브랜드')})에 저장했어요.`)
+    // a team path the person may not open stays as written (no existence leak): users/dana is not alice's
+    put('users/dana/비밀/a.md')
+    const r2 = await ask(h, socks.alice!, 'alice', c, fake({ tool: 'list', args: { path: 'users/dana/비밀' } }, { say: '`users/dana/비밀/` 는 열 수 없어요.' }))
+    expect(r2.done.content).toContain('`users/dana/비밀/`')
+    // a path no tool of this turn named (an earlier answer, the instructions echoed): as written, nothing held back
+    const r3 = await ask(h, socks.alice!, 'alice', c, fake({ say: '예전엔 `shared/마케팅/브랜드/`였어요.' }))
+    expect(r3.done.content).toBe('예전엔 `shared/마케팅/브랜드/`였어요.')
+    // a tool named the place by the team folder's absolute path: the same place
+    const r4 = await ask(h, socks.alice!, 'alice', c, fake({ tool: 'list', args: { path: `${h.team}/shared/마케팅/브랜드` } }, { say: '`shared/마케팅/브랜드/`에 있어요.' }))
+    expect(r4.done.content).toContain(`[브랜드](${link('shared/마케팅/브랜드')})에 있어요.`)
+    // the person asked for the path: it stays next to the link
+    const r5 = await ask(h, socks.alice!, 'alice', c, `브랜드 폴더 경로 알려줘\n${fake({ tool: 'list', args: { path: 'shared/마케팅/브랜드' } }, { say: '`shared/마케팅/브랜드/`예요.' })}`)
+    expect(r5.done.content).toContain(`[브랜드](${link('shared/마케팅/브랜드')}) (\`shared/마케팅/브랜드/\`)예요.`)
+    expect(r.done.content).toContain(`[단가표-2026.xlsx](${link('shared/영업/단가표-2026.xlsx')}) 기준이에요.`)
   })
 })
