@@ -156,3 +156,22 @@ Filled in as the build finds them (Bun 1.3.12, the CI pin, and the shipped Bun).
    `data/r1-outside` for 5 s while the server saves there in a loop). It runs with the Linux suite (the queue job of
    item 4, or by hand before the batch); the unit race test covers the same swap and was run in the `oven/bun:1.3.12`
    arm64 image.
+9. **Speed** (1000 writes of 1.2 KB with fsync, `writeAt` vs a path-only temp+fsync+rename; measured while other test
+   runs shared the machine, so rough): macOS arm64, Bun 1.3.12: 1.00 ms vs 0.43 ms; Bun 1.4.4: 1.06 ms vs 0.72 ms.
+   Linux in Docker Desktop (VM disk, fsync dominates), Bun 1.3.12: arm64 3.99 ms vs 4.42 ms; x64 (emulated) 4.40 ms
+   vs 1.57 ms. The extra cost is the walk (one `openat` per folder), the before/after path check and, on overwrite, the
+   exchange plus the old file's unlink: well under a person's notice per save.
+
+## Review
+
+Security review of the diff by a separate reviewer (Opus, 2026-12-02). 7 findings, all fixed in this branch:
+
+| # | Sev. | Finding | Fix |
+|---|---|---|---|
+| 1 | medium | `unlinkAt(missingOk)` threw Denied when a parent was gone: one version row whose month folder was gone stopped the history clean-up for good; `mkdirAt` said Denied instead of ENOENT | a gone parent (ENOENT on the walk) is missing for `missingOk`; `mkdirAt` / `rmdirAt` say ENOENT; a link or file on the way stays Denied; unit test |
+| 2 | medium | `routes/chats.ts` `removeMade` removed a new project folder with `rmSync(recursive)` by path under `users/<me>/projects`, which her run can swap for a link to `projects/` | `teamFs.rmTree` |
+| 3 | low-med | other check-then-act writers: `devenv/srt/placeholders.ts` (placeholders, skill folders), `skills/move.ts` mkdir, `freshTree` listing by path | through held folders (walked from the run's folder / the team root, real paths); `chat/project-access.ts` left (members cannot write in `projects/`) |
+| 4 | low | `abortStaged` re-walked and acted on whatever was at the temp name | only the staged inode is removed or renamed back |
+| 5 | low | a create-only write fell back to a plain replace on a file system without no-replace | refused with EEXIST instead (folder moves keep look-then-rename there: rename(2) refuses a non-empty folder) |
+| 6 | low | a very deep tree held one descriptor per level while removed | refused past 256 levels (team paths are at most 64) |
+| 7 | low | the forced swap only hit after the walk; R1 could pass without overlap | a `walk` hook point and a second set of forced cases during the walk; R1 requires both landed and refused writes |

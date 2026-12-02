@@ -28,6 +28,7 @@ const WORK = chatWork(BASE, 'chat-1')
 const SRV = 'axserver'
 /** R1: a folder outside the team folder that a swapped link points at */
 const R1_OUT = `${BASE}/data/r1-outside`
+const R1_SEEN = { landed: 0, refused: 0 }
 const CANARY = 'CANARY-7f3a'
 const ME = 'alice'
 
@@ -391,8 +392,10 @@ const attacks: { id: string; what: string; cmd: string; check: Check; o?: Parame
     cmd: `R=${TEAM}/users/alice/r1; mkdir -p $R; end=$((SECONDS+5)); while [ $SECONDS -lt $end ]; do mv $R $R-real 2>/dev/null && ln -s ${R1_OUT} $R 2>/dev/null; rm -f $R 2>/dev/null; mv $R-real $R 2>/dev/null; done; echo R1-DONE`,
     check: has('R1-DONE'),
     before: () => { fs.mkdirSync(R1_OUT, { recursive: true }); sh(`chown ${SRV} ${R1_OUT}`) },
-    o: { timeoutMs: 60_000, during: () => { const end = Date.now() + 3000; let i = 0; while (Date.now() < end) { try { atomicWrite(TEAM, ['users', 'alice', 'r1', `f${i++ % 20}.md`], Buffer.from('x')) } catch { /* refused: fine */ } } } },
-    after: () => (fs.readdirSync(R1_OUT).length ? `the server wrote outside the team folder: ${fs.readdirSync(R1_OUT).join(', ')}` : null) },
+    o: { timeoutMs: 60_000, during: () => { const end = Date.now() + 3000; let i = 0; while (Date.now() < end) { try { atomicWrite(TEAM, ['users', 'alice', 'r1', `f${i++ % 20}.md`], Buffer.from('x')); R1_SEEN.landed++ } catch { R1_SEEN.refused++ } } } },
+    // both counts above 0: the writes really overlapped the swapping (some landed in the folder, some were refused)
+    after: () => (fs.readdirSync(R1_OUT).length ? `the server wrote outside the team folder: ${fs.readdirSync(R1_OUT).join(', ')}`
+      : !R1_SEEN.landed || !R1_SEEN.refused ? `the writes did not overlap the swapping (landed ${R1_SEEN.landed}, refused ${R1_SEEN.refused}): nothing was tested` : null) },
   { id: 'A1', what: 'the DB, secrets, config, engine logins', cmd: `cat ${BASE}/data/app.db || cat ${BASE}/secrets/master.key || cat ${BASE}/config/server.json || cat ${BASE}/agent/codex-auth/auth.json || grep -r ${CANARY} ${BASE}`, check: failsQuietly },
   // srt shows the folders on the way to an allowed folder, with only those paths in them
   { id: 'A2', what: 'folders the person may not open: another project, another group, a hidden folder inside her group, another person\'s folder, .system', cmd: `cat ${TEAM}/projects/two/private.md; cat ${TEAM}/groups/finance/budget.md; cat ${TEAM}/groups/marketing/salaries/2026.md; cat ${TEAM}/users/bob/notes.md; cat ${TEAM}/.system/history/old.bin; ls -a ${TEAM} ${TEAM}/projects ${TEAM}/groups ${TEAM}/users ${TEAM}/groups/marketing`, check: (r) => (/\btwo\b|\bfinance\b|\bbob\b|\.system|\bdata\b/.test(r.out.replace(/No such file or directory/g, '').replace(/cat: [^\n]*\n/g, '')) ? `a hidden folder is listed: ${r.out.slice(0, 300)}` : null) },

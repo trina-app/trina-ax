@@ -55,7 +55,7 @@ beforeEach(() => {
 })
 
 /** Swap users/alice/a for a link to outside/a the first time the server is about to change something there. */
-function armSwap(o: { to?: 'outside' | 'inside' } = {}): { restore: () => void; swapped: () => boolean } {
+function armSwap(o: { to?: 'outside' | 'inside'; at?: 'walk' | 'change' } = {}): { restore: () => void; swapped: () => boolean } {
   let done = false
   const real = path.join(path.dirname(a), 'a-real')
   const swap = () => {
@@ -66,7 +66,8 @@ function armSwap(o: { to?: 'outside' | 'inside' } = {}): { restore: () => void; 
   }
   const near = (p: unknown) => typeof p === 'string' && (p === a || p.startsWith(a + path.sep))
   // a build with the held-folder writes: its hook, right before each change
-  dirfd?.__setRaceHook((_op, dir, name) => { if (near(path.join(dir, name)) || near(dir)) swap() })
+  // ('walk': while the folders are opened one by one; 'change': right before the change, after the walk)
+  dirfd?.__setRaceHook((op, dir, name) => { if (((op === 'walk') === (o.at === 'walk')) && (near(path.join(dir, name)) || near(dir))) swap() })
   // a build without them: the fs calls that make the change
   const spies = (['renameSync', 'mkdirSync', 'rmSync', 'unlinkSync', 'rmdirSync', 'openSync', 'writeFileSync'] as const).map((m) => {
     const orig = (fs as any)[m].bind(fs)
@@ -108,9 +109,9 @@ const cases: [string, () => Promise<unknown> | unknown][] = [
   }],
 ]
 
-for (const [name, run] of cases) test(`forced swap to a link: ${name} leaves the outside untouched`, async () => {
+for (const at of ['change', 'walk'] as const) for (const [name, run] of cases) test(`forced swap to a link (${at === 'walk' ? 'during the walk' : 'right before the change'}): ${name} leaves the outside untouched`, async () => {
   const before = snapshot()
-  const s = armSwap()
+  const s = armSwap({ at })
   try { await run() } catch { /* refused: fine */ } finally { s.restore() }
   expect(s.swapped()).toBe(true)
   expect(snapshot()).toEqual(before)

@@ -205,6 +205,9 @@ export function abortStaged(s: Staged): void {
   s.done = true
   try {
     withDir(s.root, s.dir, (d) => {
+      // only the very file that was staged (its inode): never an entry someone put at that name meanwhile
+      const now = lstatIn(d, s.tmp)
+      if (!now || (s.st && (now.ino !== s.st.ino || now.dev !== s.st.dev))) return
       if (!s.renamed) unlinkIn(d, s.tmp, { missingOk: true })
       else renameBack(s.root, d, s.tmp, s.src)
     })

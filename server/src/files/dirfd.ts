@@ -366,6 +366,7 @@ export function openDir(root: string, segs: string[], o: { create?: boolean; mod
     for (let i = 0; i < segs.length; i++) {
       const name = segs[i]!
       checkName(name)
+      hook('walk', d, name)
       if (o.create) {
         try { b.mkdirat(d, name, o.mode ?? 0o700); o.made?.(segs.slice(0, i + 1)) } catch (e: any) { if (e?.code !== 'EEXIST') throw isChange(e) ? changed(e) : e }
       }
@@ -473,7 +474,13 @@ export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: {
       tmpHoldsOld = false
       return
     }
-    if (cur || !b.renameat(d, tmp, d, name, 'noreplace')) b.renameat(d, tmp, d, name, 'replace')
+    if (cur) b.renameat(d, tmp, d, name, 'replace')
+    else if (!b.renameat(d, tmp, d, name, 'noreplace')) {
+      // a file system that cannot refuse an existing name atomically: a create-only write is refused rather than risk
+      // replacing a name made meanwhile; an ordinary write replaces as rename(2) does
+      if (o.noReplace) throw new SysError('EEXIST', os.constants.errno.EEXIST, 'rename')
+      b.renameat(d, tmp, d, name, 'replace')
+    }
     if (!d.here()) {
       // landed in a folder that moved meanwhile: taken back (to the temp name when the caller keeps it)
       if (o.keepTemp) { try { b.renameat(d, name, d, tmp, 'noreplace') } catch { /* left where it went */ } }
@@ -591,8 +598,11 @@ export function rmdirIn(d: Dir, name: string): void {
  * Remove `name` in `d` and everything below it, each folder held while its entries go: a link is removed, never
  * followed, and a folder swapped for a link meanwhile is refused (not walked). Missing: nothing to do.
  */
-export function removeTreeIn(d: Dir, name: string): void {
+export function removeTreeIn(d: Dir, name: string, depth = 0): void {
   checkName(name)
+  // a tree deeper than any team path may be (policy/names.ts MAX_DEPTH 64, with room): refused, never a walk that holds
+  // a descriptor per level until the server runs out of them
+  if (depth > 256) throw new Denied('folder is too deep to remove')
   const b = backend()
   hook('rmtree', d, name)
   d.check()
@@ -608,7 +618,7 @@ export function removeTreeIn(d: Dir, name: string): void {
   try {
     for (let round = 0; ; round++) {
       for (const n of listIn(child)) {
-        try { removeTreeIn(child, n) } catch (e: any) { if (e?.code !== 'ENOENT') throw e }
+        try { removeTreeIn(child, n, depth + 1) } catch (e: any) { if (e?.code !== 'ENOENT') throw e }
       }
       try { b.unlinkat(d, name, true); return } catch (e: any) {
         if (e?.code === 'ENOENT') return
@@ -628,7 +638,11 @@ export function writeAt(root: string, segs: string[], data: Uint8Array, o: { cre
 
 /** A new folder at team path `segs` (its parent must exist unless `parents`). */
 export function mkdirAt(root: string, segs: string[], o: { parents?: boolean; mode?: number } = {}): void {
-  withDir(root, segs.slice(0, -1), (d) => mkdirIn(d, segs[segs.length - 1]!, o.mode), { create: !!o.parents })
+  // a parent that is not there: ENOENT, as mkdir says (a link or a file on the way stays Denied)
+  try { withDir(root, segs.slice(0, -1), (d) => mkdirIn(d, segs[segs.length - 1]!, o.mode), { create: !!o.parents }) } catch (e) {
+    if ((e as { gone?: boolean }).gone) throw new SysError('ENOENT', os.constants.errno.ENOENT, 'mkdir')
+    throw e
+  }
 }
 
 /** Rename team path `from` to team path `to`. */
@@ -638,12 +652,16 @@ export function moveAt(root: string, from: string[], to: string[], o: { noReplac
 
 /** Remove the file at team path `segs`. */
 export function unlinkAt(root: string, segs: string[], o: { missingOk?: boolean } = {}): void {
-  withDir(root, segs.slice(0, -1), (d) => unlinkIn(d, segs[segs.length - 1]!, o))
+  // `missingOk`: a parent that is gone is missing too (a link or a file on the way stays Denied)
+  try { withDir(root, segs.slice(0, -1), (d) => unlinkIn(d, segs[segs.length - 1]!, o)) } catch (e) { if (!(o.missingOk && (e as { gone?: boolean }).gone)) throw e }
 }
 
 /** Remove the empty folder at team path `segs`. */
 export function rmdirAt(root: string, segs: string[]): void {
-  withDir(root, segs.slice(0, -1), (d) => rmdirIn(d, segs[segs.length - 1]!))
+  try { withDir(root, segs.slice(0, -1), (d) => rmdirIn(d, segs[segs.length - 1]!)) } catch (e) {
+    if ((e as { gone?: boolean }).gone) throw new SysError('ENOENT', os.constants.errno.ENOENT, 'rmdir')
+    throw e
+  }
 }
 
 /** Remove team path `segs` and everything below it (removeTreeIn). A parent that is gone: nothing to do. */

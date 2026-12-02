@@ -87,6 +87,16 @@ for (const kind of kinds) describe(`backend ${kind}`, () => {
     removeTreeAt(team, ['users', 'alice', 'b'])
   })
 
+  test('missing parents: unlink with missingOk does nothing, mkdir and rmdir say ENOENT, a link on the way stays refused', () => {
+    __useBackendForTests(kind)
+    const { team, outside } = fresh()
+    unlinkAt(team, ['.system', 'history', '2026-01', 'gone'], { missingOk: true })
+    expect(() => mkdirAt(team, ['users', 'nobody', 'd'])).toThrow(expect.objectContaining({ code: 'ENOENT' }))
+    expect(() => rmdirAt(team, ['users', 'nobody', 'd'])).toThrow(expect.objectContaining({ code: 'ENOENT' }))
+    fs.symlinkSync(outside, path.join(team, 'users', 'bob'))
+    expect(() => unlinkAt(team, ['users', 'bob', 'x'], { missingOk: true })).toThrow(Denied)
+  })
+
   test('a held folder that moved after it was opened is refused, and the write is taken back', () => {
     __useBackendForTests(kind)
     const { team } = fresh()

@@ -20,6 +20,7 @@ import { CHAT_COLS, PROJECT_COLS, decodeCursor, encodeCursor, iso, type ChatRow,
 import { hideTitle } from '../chat/title'
 import { isInternalChat, notInternalChat } from '../chat/internal-chats'
 import fs from 'node:fs'
+import { teamFs } from '../files/dirfd'
 import path from 'node:path'
 import { assertFolderFree, canRead, canSeeProject, canWrite, ensureProjectFolderEx, isTeamProject, lookupFolder, mayEditProject, mayManageProject, projectFolderName, projectPaths } from '../chat/projects'
 import { projectsRestored } from '../chat/project-restore'
@@ -147,7 +148,8 @@ function stillEmpty(ctx: AppContext, me: string, r: ProjectRowT): boolean {
 }
 
 /** a folder made for a request goes again when a later step of it fails: nothing half-made stays behind */
-const removeMade = (top: string | null) => { if (top) try { fs.rmSync(top, { recursive: true, force: true }) } catch {} }
+// through held folders (files/dirfd.ts): a folder on the way swapped for a link is refused, never followed
+const removeMade = (root: string, top: string | null) => { if (top) try { teamFs.rmTree(root, top) } catch {} }
 
 /** Tell everyone else who sees the project that its instructions changed (tab 3 지침 6): who can read its folder, and
  * while the folder is in the trash only admins and the owner (canSeeProject; its old path may be read by others now). */
@@ -1142,8 +1144,8 @@ export const chatsRoutes: RouteModule = {
         const want = typed ? `${parent.path}/${typed[3]}` : `${parent.path}/${projectFolderName(path.join(root, ...parent.path.split('/')), parent.path, projectPaths(db), slug ?? body.name, id)}`
         const f = ensureProjectFolderEx(ctx.files, p, want, locale)
         const segs = f.path.split('/')
-        if (segs.length !== 4 || segs[0] !== 'users' || segs[1] !== p.id || segs[2] !== 'projects') { removeMade(parent.createdTop ?? f.createdTop); place(false) }
-        try { db.transaction(() => { insert(f.path); audit(db, { actor: auth.user.id, action: 'project.create', target: id, detail: null }) })() } catch (e) { removeMade(parent.createdTop ?? f.createdTop); throw e }
+        if (segs.length !== 4 || segs[0] !== 'users' || segs[1] !== p.id || segs[2] !== 'projects') { removeMade(ctx.files.fx.root, parent.createdTop ?? f.createdTop); place(false) }
+        try { db.transaction(() => { insert(f.path); audit(db, { actor: auth.user.id, action: 'project.create', target: id, detail: null }) })() } catch (e) { removeMade(ctx.files.fx.root, parent.createdTop ?? f.createdTop); throw e }
         return projectOut(rt.store.projectRow(id)!, p, true, auth.user.id)
       }
 

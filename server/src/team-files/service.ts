@@ -34,7 +34,7 @@ import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folde
 import { PRODUCT } from '@mycel/shared'
 import { publishChanges } from './changes'
 import { FileError, fileError } from './errors'
-import { mkdirAt, mkdirsFor, rmdirAt, segsUnder, teamFs, writeAt } from '../files/dirfd'
+import { listIn, lstatIn, mkdirAt, mkdirsFor, openChild, rmdirAt, segsUnder, teamFs, withDir, writeAt, type Dir } from '../files/dirfd'
 import { abortStaged, checkRegular, commitStaged, copyTeamFile, freeName, hashFile, hashOpen, installRenamed, moveIntoTrash, openChecked, replaceKeeping, restoredName, sameFile, splitExt, stageInstall, stageTeamCopy, treeSize, type Staged } from './place'
 import { AI_TRASH_MAX_ENTRIES, AiTrashChanged, TrashStranded, aiSkillPath, holdsSkillRoot, instructionFile, sameStamps, stampTree, type Stamp } from './ai-trash'
 import crypto from 'node:crypto'
@@ -703,14 +703,16 @@ export class TeamFiles {
       if (isDir) {
         mkdirAt(this.root, tmpSegs)
         // the folders as they are, empty ones too (a folder's rules or a project may name one); never through a link
-        const dirs = (abs: string, segs: string[]) => {
-          for (const d of fs.readdirSync(abs, { withFileTypes: true })) {
-            if (!d.isDirectory() || d.isSymbolicLink() || d.name === '.' || d.name === '..' || d.name.includes('/')) continue
-            mkdirAt(this.root, [...tmpSegs, ...segs, d.name])
-            dirs(path.join(abs, d.name), [...segs, d.name])
+        // listed through held folders too: a folder swapped for a link meanwhile is never listed (its names copied)
+        const dirs = (from: Dir, segs: string[]) => {
+          for (const name of listIn(from)) {
+            if (name === '.' || name === '..' || name.includes('/') || !lstatIn(from, name)?.isDirectory()) continue
+            mkdirAt(this.root, [...tmpSegs, ...segs, name])
+            const child = openChild(from, name)
+            try { dirs(child, [...segs, name]) } finally { child.close() }
           }
         }
-        dirs(fromAbs, [])
+        withDir(this.root, segsUnder(this.root, fromAbs), (from) => dirs(from, []))
         for (const f of files) {
           if (!f.segs.length || f.segs.some((x) => !x || x === '.' || x === '..' || x.includes('/') || x.includes('\\'))) throw new Denied('bad path in a skill folder')
           writeAt(this.root, [...tmpSegs, ...f.segs], f.bytes, { mode: f.exec ? 0o700 : 0o600, noReplace: true, createDirs: true })
