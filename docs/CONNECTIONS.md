@@ -71,6 +71,9 @@ admin asks for a personal tool; it only sorts the list (`shared/src/api/team-too
 - My setup card, "Connect your tools" (`MyToolsRow.tsx`, `myTools.ts`): every member, phone too.
 - Admin: `/admin/connectors/<id>` (label "Connected apps"). Personal: `/settings/connectors/<id>` (label "Connectors").
 - Mobile apps are a wrapper around the web app (`mobile/README.md`): no connection screen of their own.
+- The desktop terminal (not a connection; the person's own computer): desktop app only, never the web or a phone. Its
+  "Always allow" rules are kept by the desktop app per person, computer and folder, and listed in Settings › Allowed
+  for Trina only when that page is open in the desktop app (docs/decisions/20261201-terminal-always-allow.md).
 - Docs site: `docs/site/use/connect-apps.md`, `google-apps.md`, `mcp.md`, `slack.md`, `api-connections.md`,
   `get-started/team-setup.md`.
 

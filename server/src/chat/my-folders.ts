@@ -28,6 +28,7 @@ import { hiddenEntry } from '../policy/names'
 import { actionOff, mainOnly } from './shared-actions'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
+import { readdirTypesPinned } from '../policy/pinned'
 
 export const MY_FOLDERS_TOOL = 'my_folders'
 export const MY_FOLDERS_DESCRIPTION = 'The folders the user\'s AI can see, each with its access (can edit or read only). No parameters. A card under this step shows the user the same list. Call it once when the user asks to see or open a folder or file that is in none of their folders (a file tool answered "not found or no access"), or asks which folders they can open. It never lists a folder the user cannot open, and its answer is the same whether a folder they asked for does not exist or is not open to them, so it never tells you which.'
@@ -63,7 +64,7 @@ export function myFolders(files: FileService, user: Principal): MyFolder[] {
   const managed = files.fx.managed
   const dirs = (rel: string) => {
     try {
-      return fs.readdirSync(path.join(root, ...rel.split('/').filter(Boolean)), { withFileTypes: true })
+      return readdirTypesPinned(path.join(root, ...rel.split('/').filter(Boolean)))
         .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !hiddenEntry(d.name, rel ? 1 : 0))
         .map((d) => (rel ? `${rel}/${d.name}` : d.name))
     } catch { return [] }

@@ -100,7 +100,8 @@ describe('wiring', () => {
     const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
     expect(parts.length).toBeGreaterThan(8)
     for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
-    expect(main).not.toMatch(/bridge:term/)
+    // the team page reaches only the person's rules, to list and remove them (never the pty, never an add)
+    expect(main.match(/bridge:term[\w-]*/g)?.sort()).toEqual(['bridge:terminal-remove-rule', 'bridge:terminal-rules'])
   })
   test("the dock's CSP adds inline styles only; scripts stay 'self'", () => {
     expect(main).toContain(`const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")`)

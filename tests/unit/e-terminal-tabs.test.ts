@@ -1,0 +1,175 @@
+// The terminal's AI calls by behaviour (desktop/src/main/terminal.ts, plan 20261201-1543-terminal-always-shared (c)):
+// tabs are kept per team, person and chat; a call for another person than the one signed in is refused; another
+// person signing in ends the tabs of the one before and drops their removal queue; only the pane's own answer adds a
+// rule. The helper is a small script that ends at once (no real shell runs).
+import { afterAll, describe, expect, test } from 'bun:test'
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { TerminalHost } from '../../desktop/src/main/terminal'
+import type { BrowserResult } from '@mycel/shared/api/browser'
+
+const dirs: string[] = []
+const temp = () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'term-tabs-')))
+  dirs.push(d)
+  return d
+}
+const hosts: TerminalHost[] = []
+afterAll(() => {
+  for (const h of hosts) h.closeAll()
+  for (const d of dirs) if (d.startsWith(realpathSync(tmpdir()))) rmSync(d, { recursive: true, force: true })
+})
+
+/** a helper that ends at once: the tab's run returns without waiting for output */
+function fakeHelper(): string {
+  const f = join(temp(), 'helper.sh')
+  writeFileSync(f, '#!/bin/sh\nexit 0\n')
+  chmodSync(f, 0o755)
+  return f
+}
+const host = (helper: string | null = fakeHelper()) => {
+  const h = new TerminalHost({ userData: temp(), helper, program: 'test', version: '0', send: () => {}, testShell: '/bin/sh' })
+  hosts.push(h)
+  return h
+}
+let seq = 0
+const call = (tool: string, args: unknown, o: { chat?: string; user?: string } = {}) => ({ callId: `c${++seq}`, chatId: o.chat ?? 'chat1', tool, args, ...('user' in o ? { user: o.user } : {}) })
+const text = (r: BrowserResult) => (r.content[0] as { text: string }).text
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+describe('the person check', () => {
+  test('a call for another person than the one signed in is refused (also where the app has no terminal)', async () => {
+    for (const t of [host(), host(null)]) {
+      const r = await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'B' }))
+      expect(r.ok).toBe(false)
+      expect(r.terminal?.outcome).toBe('refused')
+      expect(text(r)).toContain('signed in as another person')
+    }
+  })
+  test('the same call id for another person is not answered from the first person\'s cache', async () => {
+    const t = host()
+    t.setContext('team', 'chat1', null)
+    t.setPerson('team', 'A')
+    t.newTab('person')
+    const c = call('terminal_read', {}, { user: 'A' })
+    const a = await t.aiCall('team', 'A', c)
+    expect(text(a)).toContain('Tabs of this chat: t1')
+    const b = await t.aiCall('team', 'B', { ...c, user: 'B' })
+    expect(text(b)).toBe('This chat has no terminal tab.')
+  })
+})
+
+describe('tabs per team, person and chat', () => {
+  test("person A's tabs are not seen or used by person B; B signing in ends them", async () => {
+    const t = host()
+    t.setContext('team', 'chat1', null)
+    t.setPerson('team', 'A')
+    const id = t.newTab('person')!
+    expect(t.state().tabs.map((x) => x.id)).toEqual([id])
+    // another chat of A: not this chat's tab
+    expect(text(await t.aiCall('team', 'A', call('terminal_read', {}, { chat: 'chat2', user: 'A' })))).toBe('This chat has no terminal tab.')
+    // B's call (B is signed in now): A's tab is gone, B cannot read or stop it
+    const read = await t.aiCall('team', 'B', call('terminal_read', { tab: id }, { user: 'B' }))
+    expect(read.ok).toBe(false)
+    expect(text(read)).toContain(`No tab ${id} in this chat`)
+    const stop = await t.aiCall('team', 'B', call('terminal_stop', { tab: id }, { user: 'B' }))
+    expect(stop.ok).toBe(false)
+    expect(text(stop)).toContain(`No tab ${id} in this chat`)
+    expect(t.state().tabs).toEqual([])
+    expect(t.state().known).toEqual([])
+    // A signs in again: the tab did not come back
+    expect(text(await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' })))).toBe('This chat has no terminal tab.')
+  })
+  test('a sign-out ends the tabs of that team only', () => {
+    const t = host()
+    t.setPerson('team', 'A')
+    t.setPerson('other', 'A')
+    t.setContext('other', 'chat1', null)
+    const keep = t.newTab('person')!
+    t.setContext('team', 'chat1', null)
+    t.newTab('person')
+    t.setPerson('team', null)
+    expect(t.state().known).toEqual([keep])
+  })
+})
+
+describe('rules: only the pane\'s own answer adds one', () => {
+  test('Always allow on the bar, with exactly the offered rules, after the settle time', async () => {
+    const t = host()
+    t.setContext('team', 'chat1', null)
+    t.setPerson('team', 'A')
+    // a call cannot carry a rule: its extra fields do nothing
+    const run = t.aiCall('team', 'A', call('terminal_run', { command: 'make build', always: ['make *'], rules: ['make *'] }, { user: 'A' }))
+    await sleep(50)
+    const ask = t.state().ask!
+    expect(ask.offer).toEqual(['make *'])
+    expect(t.rules('team', 'A')).toEqual([])
+    // a press at once is not taken (a click meant for the question before)
+    t.answer(ask.id, true, ['make *'])
+    expect(t.state().ask?.id).toBe(ask.id)
+    await sleep(1100)
+    // rules other than the ones shown: not taken
+    t.answer(ask.id, true, ['make * ', 'ls *'])
+    t.answer(ask.id, true, ['*'])
+    expect(t.state().ask?.id).toBe(ask.id)
+    t.answer(ask.id, true, ['make *'])
+    const r = await run
+    expect(r.terminal?.outcome).toBe('ran')
+    expect(r.terminal?.added?.map((x) => x.pattern)).toEqual(['make *'])
+    expect(t.rules('team', 'A').map((x) => x.pattern)).toEqual(['make *'])
+    // the next run of that line is covered by the rule: no question
+    const again = await t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))
+    expect(again.terminal?.outcome).toBe('ran')
+    expect(again.terminal?.rule).toBe('make *')
+    // the rule is A's only
+    expect(t.rules('team', 'B')).toEqual([])
+  })
+  test('Run without Always adds no rule; a call that does not name its person gets no Always', async () => {
+    const t = host()
+    t.setContext('team', 'chat1', null)
+    t.setPerson('team', 'A')
+    const run = t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }))
+    await sleep(50)
+    const ask = t.state().ask!
+    expect(ask.offer).toEqual([])
+    expect(ask.why).toBe('person')
+    await sleep(1100)
+    t.answer(ask.id, true, [])
+    t.answer(ask.id, true)
+    expect((await run).terminal?.outcome).toBe('ran')
+    expect(t.rules('team', 'A')).toEqual([])
+  })
+})
+
+describe('the removal queue', () => {
+  const withRule = () => {
+    const t = host(null)
+    const h = t as unknown as { saved: { rules: Record<string, unknown[]> } }
+    h.saved.rules = { 'team/A': [{ id: 'r1', pattern: 'make *', folder: '/Users/a/Site', at: '2026-12-01T00:00:00Z' }] }
+    t.setPerson('team', 'A')
+    expect(t.removeRule('team', 'A', 'r1')).toBe(true)
+    return t
+  }
+  test('a removal goes once with that person\'s next result', async () => {
+    const t = withRule()
+    const r = await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' }))
+    expect(r.terminal?.removed?.map((x) => x.pattern)).toEqual(['make *'])
+    const r2 = await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' }))
+    expect(r2.terminal?.removed).toBeUndefined()
+  })
+  test('a sign-out drops the queue', async () => {
+    const t = withRule()
+    t.setPerson('team', null)
+    t.setPerson('team', 'A')
+    const r = await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' }))
+    expect(r.terminal?.removed).toBeUndefined()
+  })
+  test('another person signing in drops it too', async () => {
+    const t = withRule()
+    t.setPerson('team', 'B')
+    t.setPerson('team', 'A')
+    const r = await t.aiCall('team', 'A', call('terminal_read', {}, { user: 'A' }))
+    expect(r.terminal?.removed).toBeUndefined()
+  })
+})

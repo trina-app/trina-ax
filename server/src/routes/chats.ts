@@ -78,6 +78,7 @@ import { dismissUpdateNotice, joinUpdateNoticeProjects, updateNoticeProjects } f
 import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
 import { windowOf } from '../http/window-owner'
+import { readdirPinned } from '../policy/pinned'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -143,7 +144,7 @@ function stillEmpty(ctx: AppContext, me: string, r: ProjectRowT): boolean {
   if (ctx.db.query('SELECT 1 FROM schedules WHERE project_id = ? LIMIT 1').get(r.id)) return false
   // a job or dev server of its dev environment
   if (ctx.db.query('SELECT 1 FROM dev_env_jobs WHERE project_id = ? LIMIT 1').get(r.id) || ctx.db.query('SELECT 1 FROM dev_env_runs WHERE project_id = ? LIMIT 1').get(r.id)) return false
-  try { return fs.readdirSync(path.join(ctx.files.fx.root, ...segs)).length === 0 } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
+  try { return readdirPinned(path.join(ctx.files.fx.root, ...segs)).length === 0 } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
 }
 
 /** a folder made for a request goes again when a later step of it fails: nothing half-made stays behind */

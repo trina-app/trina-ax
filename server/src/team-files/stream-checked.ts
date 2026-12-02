@@ -24,6 +24,7 @@
 import fs from 'node:fs'
 import { HttpError } from '../http/errors'
 import { Denied, ToolError } from '../policy/errors'
+import { openPinned } from '../policy/pinned'
 import { contentDisposition, HELD_CAP, heldBytes, holdBody, inlineType, parseRange, RANGE_MAX, WHOLE_MAX } from './download'
 import { mimeOf } from './service'
 
@@ -37,7 +38,8 @@ export interface CheckedFile { ino: number; dev: number }
 /** Open `abs` once and prove the descriptor is the regular, singly linked file `expect` names. The caller closes it. */
 export function openSame(abs: string, expect: CheckedFile): { fd: number; st: fs.Stats } {
   let fd: number
-  try { fd = fs.openSync(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0)) } catch (e: any) {
+  try { fd = openPinned(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0)) } catch (e: any) {
+    if (e instanceof Denied) throw e
     if (e.code === 'ELOOP' || e.code === 'EMLINK') throw new Denied('symbolic links are not followed')
     if (e.code === 'ENOENT') throw new ToolError('not found', 'not_found')
     throw new ToolError(`cannot open file (${e.code})`)

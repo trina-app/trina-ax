@@ -1,7 +1,8 @@
 // dev's merge queue (docs/decisions/20261117-merge-queue.md, QA TC-4555): the check the dev ruleset requires must
 // report on a queued entry (merge_group), or every queued pull request waits until the queue's time-out and is
-// removed. A pull request to dev runs the quick jobs only; the queue runs the rest. Jobs that are not required on dev
-// (the phone app, the Linux jobs, desktop.yml's macOS / Windows jobs) never hold up a queued entry.
+// removed. A pull request to dev runs the quick jobs only; the queue runs the rest, the Linux attack suite (T1) included
+// (docs/decisions/20261202-queue-attack-suites.md). Jobs that are not required on dev (the phone app, the Linux release
+// bundle and install test, desktop.yml's macOS / Windows jobs) never hold up a queued entry.
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -36,17 +37,17 @@ describe('the required check reports on every event', () => {
     expect(fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8')).not.toContain('full-ci')
   })
 
-  test('the job with the required name always runs and needs only the scope, docs and build/test jobs', () => {
+  test('the job with the required name always runs and needs only the scope, docs, build/test jobs and the attack suite', () => {
     const [id, job] = Object.entries(ci.jobs).find(([, j]) => j.name === REQUIRED)!
     expect(id).toBe('check')
     expect(job.if).toContain('always()')
-    expect(job.needs).toEqual(['scope', 'docs', 'static', 'unit', 'other'])
+    expect(job.needs).toEqual(['scope', 'docs', 'static', 'unit', 'other', 'linux-docker'])
     // no job-level if on scope: it must run on merge_group too, or the check fails on the scope result
     expect(ci.jobs.scope!.if).toBeUndefined()
   })
 
-  test('the Linux jobs run on neither a pull request nor a queued entry; the phone app typecheck runs everywhere', () => {
-    for (const id of ['linux-docker', 'linux-bundle', 'linux-install']) {
+  test('the Linux bundle and install test run on neither a pull request nor a queued entry; the phone app typecheck runs everywhere', () => {
+    for (const id of ['linux-bundle', 'linux-install']) {
       expect(ci.jobs[id]!.if).toBe("github.event_name != 'pull_request' && github.event_name != 'merge_group'")
     }
     // its own job except on a queued entry, where "typecheck, docs, native, relay" runs the same steps (one job fewer)
@@ -92,6 +93,9 @@ describe('which jobs run in which mode', () => {
 
   test('the job conditions follow the mode', () => {
     expect(ci.jobs.static!.if).toBe("needs.scope.outputs.docs_only != 'true' && needs.scope.outputs.mode != 'tested'")
+    // the attack suite: on a queued entry (not docs-only), never on a pull request, not again on the queue's own push
+    expect(ci.jobs['linux-docker']!.needs).toBe('scope')
+    expect(ci.jobs['linux-docker']!.if?.trim()).toBe("github.event_name != 'pull_request' && needs.scope.outputs.docs_only != 'true' && needs.scope.outputs.mode != 'tested'")
     for (const id of ['unit', 'other']) {
       expect(ci.jobs[id]!.if).toBe("needs.scope.outputs.docs_only != 'true' && needs.scope.outputs.mode == 'full'")
     }
@@ -99,8 +103,8 @@ describe('which jobs run in which mode', () => {
 
   test('the required check passes only when the jobs of its mode passed', () => {
     const run = ci.jobs.check!.steps![0]!.run!
-    const check = (DOCS_ONLY: string, MODE: string, DOCS: string, STATIC: string, HEAVY: string, SCOPE = 'success') =>
-      sh(run, { DOCS_ONLY, MODE, SCOPE, DOCS, STATIC, HEAVY }) !== null
+    const check = (DOCS_ONLY: string, MODE: string, DOCS: string, STATIC: string, HEAVY: string, SCOPE = 'success', EVENT = 'push', T1 = 'skipped') =>
+      sh(run, { DOCS_ONLY, MODE, SCOPE, DOCS, STATIC, HEAVY, EVENT, T1 }) !== null
     expect(check('false', 'quick', 'skipped', 'success', 'skipped skipped')).toBe(true)
     expect(check('false', 'quick', 'skipped', 'failure', 'skipped skipped')).toBe(false)
     expect(check('false', 'quick', 'skipped', 'success', 'success skipped')).toBe(false)
@@ -114,6 +118,25 @@ describe('which jobs run in which mode', () => {
     expect(check('true', 'full', 'failure', 'skipped', 'skipped skipped')).toBe(false)
     expect(check('false', 'full', 'skipped', 'success', 'success success', 'failure')).toBe(false)
     expect(check('false', '', 'skipped', 'success', 'success success')).toBe(false)
+  })
+
+  test('a queued entry passes only when the Linux attack suite (both legs) passed too; other events do not wait on its verdict', () => {
+    const run = ci.jobs.check!.steps![0]!.run!
+    const entry = (T1: string, DOCS_ONLY = 'false', DOCS = 'skipped', STATIC = 'success', HEAVY = 'success success') =>
+      sh(run, { DOCS_ONLY, MODE: 'full', SCOPE: 'success', DOCS, STATIC, HEAVY, EVENT: 'merge_group', T1 }) !== null
+    expect(entry('success')).toBe(true)
+    expect(entry('failure')).toBe(false)
+    expect(entry('cancelled')).toBe(false)
+    // skipped on a code entry is a failure, never a pass
+    expect(entry('skipped')).toBe(false)
+    // a docs-only entry: the doc checks alone, T1 skipped on purpose
+    expect(entry('skipped', 'true', 'success', 'skipped', 'skipped skipped')).toBe(true)
+    // the rest of the entry still counts
+    expect(entry('success', 'false', 'skipped', 'success', 'failure success')).toBe(false)
+    // a push to dev or main, a manual run, a release's call: T1 reports on its own, the required check as before
+    for (const EVENT of ['push', 'workflow_dispatch', 'pull_request']) {
+      expect(sh(run, { DOCS_ONLY: 'false', MODE: 'full', SCOPE: 'success', DOCS: 'skipped', STATIC: 'success', HEAVY: 'success success', EVENT, T1: 'failure' }) !== null).toBe(true)
+    }
   })
 })
 

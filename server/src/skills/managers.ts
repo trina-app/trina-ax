@@ -22,6 +22,7 @@ import {
 import { groupOfFolder, groupSkillRoots, type GroupSkillRoot } from '../chat/skills'
 import { SKILLS_DIR } from './guard'
 import { st } from './text'
+import { readdirPinned } from '../policy/pinned'
 
 const MAX_DEPTH = 3 // skills/a/b
 const GROUP_DEPTH = 5 // groups/<folder>/skills/a/b
@@ -47,7 +48,7 @@ function groupSkillFoldersOnDisk(ctx: AppContext, p: Principal): string[] {
     out.push(g.root)
     const walk = (segs: string[]) => {
       let names: string[] = []
-      try { names = fs.readdirSync(path.join(ctx.files.fx.root, ...segs)).sort() } catch { return }
+      try { names = readdirPinned(path.join(ctx.files.fx.root, ...segs)).sort() } catch { return }
       for (const n of names) {
         if (n.startsWith('.') || badSegment(n) !== null) continue
         let st: fs.Stats
@@ -73,7 +74,7 @@ export function skillFolders(ctx: AppContext): string[] {
     out.add(segs.join('/'))
     if (segs.length >= MAX_DEPTH) return
     let names: string[] = []
-    try { names = fs.readdirSync(path.join(root, ...segs)).sort() } catch {}
+    try { names = readdirPinned(path.join(root, ...segs)).sort() } catch {}
     for (const n of names) if (!n.startsWith('.') && badSegment(n) === null) walk([...segs, n])
   }
   walk([SKILLS_DIR])

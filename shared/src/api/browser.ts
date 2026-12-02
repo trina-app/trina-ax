@@ -41,6 +41,11 @@ export const BrowserCall = z.object({
   args: z.record(z.string(), z.unknown()),
   /** epoch ms after which the server stops waiting */
   deadline: z.number().int(),
+  /** terminal tools: the person the call is for; the desktop app refuses it when another person is signed in there */
+  user: z.string().min(1).max(100).optional(),
+  /** terminal tools: the team's Always switch is off (or the place keeps no Always): the bar offers no "Always allow"
+   * and nothing runs without a click. It can only narrow (docs/decisions/20261201-terminal-always-allow.md) */
+  alwaysOff: z.literal(true).optional(),
   /** public sites the person already allowed for this call (their sites for good, the address the server's card or their
    * own message just approved): the desktop app opens them for this answer without its own site card (one Always per
    * person, docs/decisions/20261125-one-site-always-desktop-browser.md). An older desktop app ignores it. */
@@ -90,6 +95,15 @@ export const BrowserResult = z.object({
   terminal: z.object({
     outcome: TerminalOutcome,
     tab: z.string().max(40).optional(),
+    /** read and stop: whose tab it was (the person's or the AI's) */
+    tabBy: z.enum(['person', 'ai']).optional(),
+    /** a run that went without a question: the person's rule(s) that covered it, or 'read-only' (Claude Code's
+     * read-only set in the folder) (docs/decisions/20261201-terminal-always-allow.md). Missing: the person clicked Run */
+    rule: z.string().max(1000).optional(),
+    /** the rules the person added with this answer's "Always allow" (the folder shortened) */
+    added: z.array(z.object({ pattern: z.string().max(1000), folder: z.string().max(1000) })).max(10).optional(),
+    /** rules the person removed on this computer since their last terminal result (the pane or Settings), sent once */
+    removed: z.array(z.object({ pattern: z.string().max(1000), folder: z.string().max(1000) })).max(50).optional(),
   }).optional(),
 })
 export type BrowserResult = z.infer<typeof BrowserResult>

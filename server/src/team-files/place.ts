@@ -9,6 +9,7 @@ import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, type Locale } from '@mycel/shared/api'
 import { Denied, ToolError } from '../policy/errors'
 import { verifyChain } from '../policy/resolve'
+import { chmodPinned, lstatPinned, mkdirPinned, mkdirsPinned, openPinned, readdirPinned, readdirTypesPinned, renamePinned, rmTreePinned, unlinkPinned } from '../policy/pinned'
 import { foldKey } from '../policy/names'
 import { newId } from '../db'
 import { insertVersion } from '../files/store'
@@ -21,7 +22,7 @@ const C = fs.constants
 /** lstat a team path; it must be a regular, singly linked file (or a folder when allowed). */
 export function checkRegular(abs: string, allowDir = false): fs.Stats {
   let st: fs.Stats
-  try { st = fs.lstatSync(abs) } catch (e: any) { if (e.code === 'ENOENT') throw new ToolError('not found', 'not_found'); throw e }
+  try { st = lstatPinned(abs) } catch (e: any) { if (e.code === 'ENOENT') throw new ToolError('not found', 'not_found'); throw e }
   if (st.isSymbolicLink()) throw new Denied('symbolic links are not followed')
   if (st.isDirectory()) { if (allowDir) return st; throw new ToolError('this is a folder', 'is_folder') }
   if (!st.isFile()) throw new Denied('not a regular file')
@@ -62,7 +63,9 @@ const CHANGED = 'path changed while opening'
 
 function openRegular(abs: string, seen?: fs.Stats): { fd: number; st: fs.Stats } {
   let fd: number
-  try { fd = fs.openSync(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0)) } catch (e: any) {
+  // a team path: every folder on the way reached without a link too (policy/pinned.ts)
+  try { fd = openPinned(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0)) } catch (e: any) {
+    if (e instanceof Denied) throw e
     if (e.code === 'ELOOP' || e.code === 'EMLINK') throw new Denied('symbolic links are not followed')
     if (e.code === 'ENOENT') throw new ToolError('not found', 'not_found')
     throw new ToolError(`cannot open file (${e.code})`)
@@ -103,7 +106,7 @@ export function ensureParents(root: string, segs: string[]) {
   let cur = root
   for (let i = 0; i < segs.length - 1; i++) {
     cur = path.join(cur, segs[i]!)
-    try { fs.mkdirSync(cur, { mode: 0o700 }) } catch (e: any) { if (e.code !== 'EEXIST') throw e }
+    try { mkdirPinned(cur, 0o700) } catch (e: any) { if (e.code !== 'EEXIST') throw e }
   }
   verifyChain(root, segs, true)
 }
@@ -142,9 +145,10 @@ export async function stageInstall(root: string, dir: string[], src: string, o: 
   else if (await renameOrCopy(src, tmp) === 'renamed') renamed = true
   else copied = true
   const s: Staged = { root, dir, tmp, src, renamed, copied, st: null as unknown as fs.Stats, done: false }
-  try { fs.chmodSync(tmp, 0o600); s.st = fs.lstatSync(tmp) } catch (e) { abortStaged(s); throw e }
+  try { chmodPinned(tmp, 0o600); s.st = lstatPinned(tmp) } catch (e) { abortStaged(s); throw e }
   return s
 }
+
 
 /**
  * Put staged content at team path `segs` (in the folder it was staged in), replacing a regular file there: the chain
@@ -157,13 +161,13 @@ export function commitStaged(s: Staged, segs: string[]): void {
   verifyChain(s.root, segs, true)
   const target = path.join(s.root, ...segs)
   try {
-    const st = fs.lstatSync(target)
+    const st = lstatPinned(target)
     if (!st.isFile() || st.nlink > 1) throw new Denied('target is not a regular file')
   } catch (e: any) { if (e instanceof Denied) throw e }
-  fs.renameSync(s.tmp, target)
+  renamePinned(s.tmp, target)
   s.done = true
   // the target holds the bytes now; a source that cannot be removed is a leftover copy, not a failed install
-  if (s.copied) try { fs.rmSync(s.src, { force: true }) } catch { /* left */ }
+  if (s.copied) try { unlinkPinned(s.src) } catch { /* left */ }
 }
 
 /** Undo a stage that was not placed: a copy goes; a renamed source goes back to `src` (the temp name may be the only
@@ -172,8 +176,8 @@ export function commitStaged(s: Staged, segs: string[]): void {
 export function abortStaged(s: Staged): void {
   if (s.done) return
   s.done = true
-  if (!s.renamed) { try { fs.rmSync(s.tmp, { force: true }) } catch { /* a temp name */ } }
-  else try { fs.renameSync(s.tmp, s.src) } catch { /* left at its temp name: never the only copy deleted */ }
+  if (!s.renamed) { try { unlinkPinned(s.tmp) } catch { /* a temp name */ } }
+  else try { renamePinned(s.tmp, s.src) } catch { /* left at its temp name: never the only copy deleted */ }
 }
 
 /**
@@ -183,9 +187,9 @@ export function abortStaged(s: Staged): void {
 export function installRenamed(root: string, segs: string[], src: string): void {
   ensureParents(root, segs)
   const tmp = tmpName(path.join(root, ...segs.slice(0, -1)))
-  fs.renameSync(src, tmp)
+  renamePinned(src, tmp)
   const s: Staged = { root, dir: segs.slice(0, -1), tmp, src, renamed: true, copied: false, st: null as unknown as fs.Stats, done: false }
-  try { fs.chmodSync(tmp, 0o600); commitStaged(s, segs) } catch (e) { abortStaged(s); throw e }
+  try { chmodPinned(tmp, 0o600); commitStaged(s, segs) } catch (e) { abortStaged(s); throw e }
 }
 
 /**
@@ -199,11 +203,11 @@ export function installRenamed(root: string, segs: string[], src: string): void 
  */
 export async function onTeamVolume(root: string, src: string, near?: string): Promise<{ file: string; finish: (placed: boolean) => void }> {
   const sys = path.join(root, PRODUCT.systemDir)
-  fs.mkdirSync(sys, { recursive: true, mode: 0o700 })
+  mkdirsPinned(sys, 0o700)
   // .system (only the server writes there) unless the folder it goes into is surely on another file system (another
   // st_dev: a mount inside the team folder). One st_dev proves nothing (two mounts of one disk): renameOrCopy tries
   let dir = sys
-  if (near) try { const st = fs.lstatSync(near); if (st.isDirectory() && st.dev !== fs.lstatSync(sys).dev) dir = near } catch { /* made later, on the team's mount */ }
+  if (near) try { const st = lstatPinned(near); if (st.isDirectory() && st.dev !== lstatPinned(sys).dev) dir = near } catch { /* made later, on the team's mount */ }
   const tmp = tmpName(dir)
   const how = await renameOrCopy(src, tmp)
   let done = false
@@ -212,10 +216,10 @@ export async function onTeamVolume(root: string, src: string, near?: string): Pr
     finish: (placed) => {
       if (done) return
       done = true
-      if (how === 'copied') { try { fs.rmSync(placed ? src : tmp, { force: true }) } catch { /* a leftover copy */ } }
+      if (how === 'copied') { try { unlinkPinned(placed ? src : tmp) } catch { /* a leftover copy */ } }
       // still at its temp name when it was not placed (installRenamed puts it back there): back to the caller's name;
       // when even that fails it stays at the temp name, never deleted as the only copy
-      else if (!placed) try { fs.renameSync(tmp, src) } catch { /* left at its temp name */ }
+      else if (!placed) try { renamePinned(tmp, src) } catch { /* left at its temp name */ }
     },
   }
 }
@@ -234,9 +238,9 @@ export async function stageTeamCopy(root: string, srcAbs: string, dir: string[])
   const s: Staged = { root, dir, tmp, src: srcAbs, renamed: false, copied: false, st: null as unknown as fs.Stats, done: false }
   try {
     const after = checkRegular(srcAbs)
-    const out = fs.lstatSync(tmp)
+    const out = lstatPinned(tmp)
     if (after.ino !== before.ino || after.dev !== before.dev || out.size !== after.size || out.size !== before.size) throw new Denied('path changed while copying')
-    fs.chmodSync(tmp, 0o600)
+    chmodPinned(tmp, 0o600)
     s.st = out
     return s
   } catch (e) { abortStaged(s); throw e }
@@ -272,13 +276,13 @@ export async function stageVersion(root: string, abs: string): Promise<KeptCopy>
   const st = checkRegular(abs)
   const blob = blobPath(root, 'history')
   const dir = path.join(root, ...blob.slice(0, -1))
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  mkdirsPinned(dir, 0o700)
   const k: KeptCopy = { root, tmp: tmpName(dir), blob, st, done: false }
   await copyOffLoop(abs, k.tmp)
   try {
     const now = checkRegular(abs)
-    if (!sameFile(st, now) || fs.lstatSync(k.tmp).size !== st.size) throw new Denied('path changed while copying')
-    fs.chmodSync(k.tmp, 0o600)
+    if (!sameFile(st, now) || lstatPinned(k.tmp).size !== st.size) throw new Denied('path changed while copying')
+    chmodPinned(k.tmp, 0o600)
   } catch (e) { dropVersion(k); throw e }
   return k
 }
@@ -286,7 +290,7 @@ export async function stageVersion(root: string, abs: string): Promise<KeptCopy>
 /** Make the staged copy a version of `rel` (its row; the copy renamed to its blob name). Synchronous; returns the id. */
 export function commitVersion(db: Database, k: KeptCopy, rel: string, by: { userId: string; turnId: string | null }, kind: 'edit' | 'restore', sha256: string): string {
   if (k.done) throw new Error('kept copy was already used or dropped')
-  fs.renameSync(k.tmp, path.join(k.root, ...k.blob))
+  renamePinned(k.tmp, path.join(k.root, ...k.blob))
   k.done = true
   const id = newId()
   try { insertVersion(db, { id, rel, sha256, size: k.st.size, by, kind, storage: k.blob.join('/') }) } catch (e) {
@@ -337,9 +341,9 @@ export async function replaceKeeping(db: Database, root: string, abs: string, re
 /** Move a file or folder into .system/trash (rename: instant, nothing read). Returns the storage path. */
 export function moveIntoTrash(root: string, segs: string[]): string {
   const blob = blobPath(root, 'trash')
-  fs.mkdirSync(path.join(root, ...blob.slice(0, -1)), { recursive: true, mode: 0o700 })
+  mkdirsPinned(path.join(root, ...blob.slice(0, -1)), 0o700)
   verifyChain(root, segs)
-  fs.renameSync(path.join(root, ...segs), path.join(root, ...blob))
+  renamePinned(path.join(root, ...segs), path.join(root, ...blob))
   return blob.join('/')
 }
 
@@ -347,11 +351,11 @@ export function moveIntoTrash(root: string, segs: string[]): string {
 export function treeSize(abs: string, limit = 200_000): { bytes: number; files: number } {
   let bytes = 0, files = 0, seen = 0
   const walk = (d: string) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    for (const e of readdirTypesPinned(d)) {
       if (++seen > limit) return
       const p = path.join(d, e.name)
       if (e.isDirectory()) walk(p)
-      else if (e.isFile()) { try { bytes += fs.lstatSync(p).size; files++ } catch {} }
+      else if (e.isFile()) { try { bytes += lstatPinned(p).size; files++ } catch {} }
     }
   }
   walk(abs)
@@ -366,7 +370,7 @@ export const splitExt = (name: string, folder = false): [string, string] => {
 }
 /** Fold keys of the entries in `dirAbs`; with `visible`, only those the caller can see (see siblingVisible). */
 const takenKeys = (dirAbs: string, visible?: (name: string) => boolean) =>
-  new Set(fs.readdirSync(dirAbs).filter((n) => !visible || visible(n)).map(foldKey))
+  new Set(readdirPinned(dirAbs).filter((n) => !visible || visible(n)).map(foldKey))
 
 /**
  * `visible`: for a name the caller typed (upload, move, restore), count only siblings they can see. A name held by a
