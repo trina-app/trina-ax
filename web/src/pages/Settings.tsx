@@ -19,7 +19,7 @@ import clsx from 'clsx'
 import { rowName } from '../components/list/List'
 import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2 } from 'lucide-react'
 import { lazy, useEffect, useId, useRef, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { type Effort, type EngineId, type Memory, type Session, type TextSize, type Theme } from '@mycel/shared/api'
 import { APP_DOWNLOADS, PROFILE_TITLE_MAX } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../lib/api'
@@ -1088,6 +1088,16 @@ function About() {
   const app = mobileApp()
   const me = useMe()
   const [reporting, setReporting] = useState(false)
+  // the desktop app's Help › Report a problem opens this page with ?report=1: the sheet opens (where reports are on) and
+  // the address drops the word, so Back or a reload does not open it again
+  const [params, setParams] = useSearchParams()
+  const askedReport = params.get('report') === '1'
+  const reportsOn = !!me?.team.problemReports
+  useEffect(() => {
+    if (!askedReport || !me) return
+    if (reportsOn) setReporting(true)
+    setParams((p) => { p.delete('report'); return p }, { replace: true })
+  }, [askedReport, me, reportsOn, setParams])
   return (
     <Section title={t('settings.about')} page>
       {app && <p className="text-sm" data-testid="about-app-version">{app.appBuild ? t('about.appVersionBuild', { version: app.appVersion, build: app.appBuild }) : t('about.appVersion', { version: app.appVersion })}</p>}

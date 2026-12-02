@@ -397,8 +397,9 @@ export default function Members() {
         title={
           <>
             {t('members.title')}
-            {/* team members only: guests have their own list below and take no seat */}
-            <CountBadge n={users.data?.items.filter((u) => u.role !== 'guest').length} testId="members-count" />
+            {/* the active team members, as Admin Home counts them: guests have their own list below and take no seat, a
+                disabled account is in the list with its badge but is not counted (audit 2026-12-02 #49) */}
+            <CountBadge n={users.data?.items.filter((u) => u.role !== 'guest' && u.status === 'active').length} testId="members-count" />
           </>
         }
         desc={t('members.pageDesc')}

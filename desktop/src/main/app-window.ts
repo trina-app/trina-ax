@@ -600,6 +600,22 @@ export class AppWindow {
     return true
   }
 
+  /**
+   * A page of a team from the app's menu (Settings, Report a problem): the open team's router opens a plain path (no
+   * reload, as a notification's click), a path with a query is loaded; on the team list with no team page behind it,
+   * the last team opens at that page. The offline screen stays as it is.
+   */
+  async openPage(path: string) {
+    if (this.team && this.app && !this.app.webContents.isDestroyed() && this.currentOrigin && this.mode !== 'offline') {
+      if (path.includes('?')) await this.app.webContents.loadURL(this.currentOrigin + path).catch(() => {})
+      else this.send(this.app, 'bridge:open', path)
+      return this.back()
+    }
+    if (this.mode === 'offline') return
+    const last = findTeam(this.teams, this.teams.lastTeamId) ?? this.teamList()[0]
+    if (last) await this.openTeam(last.id, path)
+  }
+
   /** The create screens changed: the first-run screen shows them (over a team that is open: Back on them returns) */
   createChanged(shown: boolean) {
     if (shown && this.mode !== 'welcome') this.showWelcome()

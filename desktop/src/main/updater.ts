@@ -56,6 +56,8 @@ export class DesktopUpdater {
   ready: string | null = null
   private timer?: NodeJS.Timeout
   private busy = false
+  /** the version being downloaded now (the menu's check says so instead of waiting for it) */
+  private downloading: string | null = null
   /** versions whose download the signed release contradicted: not downloaded again in this run */
   private refused = new Set<string>()
   private noticed = new Set<string>()
@@ -103,37 +105,84 @@ export class DesktopUpdater {
     return c?.value ?? null
   }
 
-  async check(): Promise<void> {
+  /** One check (the timer's, or the menu's: `told` hears what it found as soon as it is known; a found download goes on
+   * in the background after that). */
+  async check(told?: (r: CheckResult) => void): Promise<void> {
     const team = this.host.team()
-    if (!team || this.busy || this.ready || this.verifying) return
+    if (!team || this.busy || this.ready || this.verifying) { told?.(this.ready ? { ready: this.ready } : team ? 'failed' : 'signed-out'); return }
     this.busy = true
+    let said = false
+    const say = (r: CheckResult) => { if (!said) { said = true; told?.(r) } }
     try {
       if (this.mode === 'auto-install' && this.mac) {
         // a team server that offers no Mac update feed yet (older than 0.5.5, or no Mac app in its release): the notice.
         // Only then: a download that broke off is simply tried again at the next check
-        try { await this.checkWindows(team) } catch (e) {
+        try { await this.checkWindows(team, say) } catch (e) {
           debug('mac update feed', (e as Error).message)
-          if ((e as { code?: string }).code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND') await this.checkMac(team)
+          if ((e as { code?: string }).code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND') say(await this.checkMac(team, !!told) ? 'shown' : 'latest')
+          else say('failed')
         }
-      } else if (this.mode === 'auto-install') await this.checkWindows(team)
-      else if (this.mode === 'notice' && this.linux) await this.checkLinux(team)
-      else if (this.mode === 'notice') await this.checkMac(team)
+      } else if (this.mode === 'auto-install') await this.checkWindows(team, say)
+      else if (this.mode === 'notice' && this.linux) say(await this.checkLinux(team, !!told) ? 'shown' : 'latest')
+      else if (this.mode === 'notice') say(await this.checkMac(team, !!told) ? 'shown' : 'latest')
     } catch (e) {
       debug('update check failed', (e as Error).message)
+      say('failed')
     } finally {
       this.busy = false
+      // the download is checked next (verifyDownload): it still counts as downloading until that ends
+      if (!this.verifying) this.downloading = null
+      // a download that ended without becoming ready (a refusal said its own line): nothing more to say
+      say(this.ready ? { ready: this.ready } : 'latest')
     }
   }
 
-  private async checkWindows(team: { id: string; origin: string }) {
+  /** "Check for updates…" (the app menu): check now and say in one line what was found. A found update downloads and
+   * installs as the timer's would (quietly: on quit, when idle, or "Restart now" here once it is ready). */
+  async checkNow(): Promise<void> {
+    if (this.mode === 'off') return
+    const r = await this.manualCheck()
+    const L = this.host.locale()
+    if (r === 'shown') return
+    if (typeof r === 'object' && 'ready' in r) {
+      const answer = await this.ask({ message: t(L, 'update.check.ready', { version: r.ready }), buttons: [t(L, 'update.check.restart'), t(L, 'update.later')] })
+      if (answer === 0) this.restartNow()
+      return
+    }
+    const message = typeof r === 'object' ? t(L, 'update.check.found', { version: r.downloading })
+      : r === 'latest' ? t(L, 'update.check.latest', { version: app.getVersion() })
+      : r === 'signed-out' ? t(L, 'update.check.signIn')
+      : t(L, 'update.check.failed')
+    await this.ask({ message, buttons: [t(L, 'update.refused.ok')] })
+  }
+
+  private async manualCheck(): Promise<CheckResult> {
+    if (this.ready) return { ready: this.ready }
+    if (!this.host.team()) return 'signed-out'
+    // the timer's check (or its download) is on: what it found, once it knows (a download that takes long: that it runs)
+    for (let waited = 0; this.busy || this.verifying; waited += 250) {
+      if (this.downloading) return { downloading: this.downloading }
+      if (waited >= 60_000) return 'failed'
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    if (this.ready) return { ready: this.ready }
+    return new Promise<CheckResult>((resolve) => { void this.check(resolve) })
+  }
+
+  private async checkWindows(team: { id: string; origin: string }, say: (r: CheckResult) => void) {
     const feed = genericFeed(team.origin, await this.token(team.id, team.origin))
-    if (!feed?.requestHeaders) return // signed out: /downloads/ would answer 401
+    if (!feed?.requestHeaders) return say('signed-out') // signed out: /downloads/ would answer 401
     const u = await this.autoUpdater()
     u.setFeedURL({ provider: 'generic', url: feed.url })
     u.requestHeaders = feed.requestHeaders
     // downloaded only here (autoDownload off): never while a download is being checked, never a version refused before
     const r = await u.checkForUpdates()
-    if (!r?.isUpdateAvailable || this.refused.has(r.updateInfo.version) || this.verifying || this.ready) return
+    if (!r?.isUpdateAvailable) return say('latest')
+    // a version refused before in this run (its own line said why): this app stays as it is
+    if (this.refused.has(r.updateInfo.version)) return say('failed')
+    if (this.verifying || this.ready) return
+    this.downloading = r.updateInfo.version
+    say({ downloading: r.updateInfo.version })
     await u.downloadUpdate()
   }
 
@@ -164,6 +213,7 @@ export class DesktopUpdater {
   private async verifyDownload(version: string, file: string) {
     if (this.verifying || this.ready) return
     this.verifying = true
+    this.downloading = version
     try {
       let v: Verdict
       try { v = await this.verifyFile(version, file) } catch (e) { v = { ok: false, reason: (e as Error).message, unread: true } }
@@ -204,6 +254,7 @@ export class DesktopUpdater {
       this.becameReady(version)
     } finally {
       this.verifying = false
+      this.downloading = null
     }
   }
 
@@ -382,9 +433,9 @@ export class DesktopUpdater {
 
   /** Linux .deb: the team's signed release names a newer Linux app: one line once per version, with the download page
    * (an edition without one: the team's Settings › Apps) */
-  private async checkLinux(team: { id: string; origin: string }) {
+  private async checkLinux(team: { id: string; origin: string }, again = false): Promise<boolean> {
     const base = feedUrlFor(team.origin)
-    if (!base) return
+    if (!base) return false
     const ses = session.fromPartition(partitionFor(team.id, 'app'))
     let n: { version: string } | null = null
     for (const src of manifestSources(base, app.getVersion()).filter((x) => x.team)) {
@@ -398,11 +449,9 @@ export class DesktopUpdater {
       // the team server offers one channel: its manifest decides
       break
     }
-    if (!n) return
-    let seen: string | null = null
-    try { seen = existsSync(this.dismissedFile()) ? (JSON.parse(readFileSync(this.dismissedFile(), 'utf8')) as { version?: string }).version ?? null : null } catch {}
-    if (seen === n.version) return
-    try { writeFileSync(this.dismissedFile(), JSON.stringify({ version: n.version })) } catch {}
+    if (!n) return false
+    // once per version, unless asked from the menu (`again`)
+    if (!this.firstNotice(n.version) && !again) return false
     const L = this.host.locale()
     const opts = {
       type: 'info' as const,
@@ -417,18 +466,25 @@ export class DesktopUpdater {
     const w = this.host.window()
     const r = w && !w.isDestroyed() ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts)
     if (r.response === 0) { if (APP_DOWNLOADS.page) void shell.openExternal(APP_DOWNLOADS.page); else this.host.openApps() }
+    return true
   }
 
-  private async checkMac(team: { id: string; origin: string }) {
-    const ses = session.fromPartition(partitionFor(team.id, 'app'))
-    const res = await ses.fetch(`${team.origin}/downloads/index.json`, { signal: AbortSignal.timeout(10_000), headers: { accept: 'application/json' } })
-    if (!res.ok) return
-    const n = macNotice(await res.json(), app.getVersion())
-    if (!n) return
+  /** a notice's version not said before (remembered in update-notice.json from now on) */
+  private firstNotice(version: string): boolean {
     let seen: string | null = null
     try { seen = existsSync(this.dismissedFile()) ? (JSON.parse(readFileSync(this.dismissedFile(), 'utf8')) as { version?: string }).version ?? null : null } catch {}
-    if (seen === n.version) return
-    try { writeFileSync(this.dismissedFile(), JSON.stringify({ version: n.version })) } catch {}
+    if (seen === version) return false
+    try { writeFileSync(this.dismissedFile(), JSON.stringify({ version })) } catch {}
+    return true
+  }
+
+  private async checkMac(team: { id: string; origin: string }, again = false): Promise<boolean> {
+    const ses = session.fromPartition(partitionFor(team.id, 'app'))
+    const res = await ses.fetch(`${team.origin}/downloads/index.json`, { signal: AbortSignal.timeout(10_000), headers: { accept: 'application/json' } })
+    if (!res.ok) throw new Error(`downloads index: ${res.status}`)
+    const n = macNotice(await res.json(), app.getVersion())
+    if (!n) return false
+    if (!this.firstNotice(n.version) && !again) return false
     const L = this.host.locale()
     const opts = {
       type: 'info' as const,
@@ -444,8 +500,13 @@ export class DesktopUpdater {
     const w = this.host.window()
     const r = w && !w.isDestroyed() ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts)
     if (r.response === 0) this.host.openApps()
+    return true
   }
 }
+
+/** what the menu's check found: the newest already, a download now running, an update ready, a line of its own shown
+ * (the Mac/Linux notices), not signed in to the open team, or nothing could be read */
+type CheckResult = 'latest' | 'shown' | 'signed-out' | 'failed' | { downloading: string } | { ready: string }
 
 type Verdict = { ok: true; keyId: string; sha256: string } | { ok: false; reason: string; unread?: boolean }
 const MANIFEST_MAX = 400_000

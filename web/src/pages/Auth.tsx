@@ -1090,9 +1090,11 @@ function HaveAccount() {
 
 /**
  * An invite link opened while someone is signed in (a shared phone or computer, an admin trying the link they made, the
- * phone app already on this team): say who is signed in and offer to sign out to accept it, or to keep the account.
- * Before, the link opened Home without a word and the invite was lost (QA TC-134, TC-174). Signing out shows the
- * invite page at the same address (the signed-out routes in App.tsx).
+ * phone app already on this team): the link is read first. One that no longer works (used, expired, turned off, no such
+ * link) says why at once, with a way Home and no sign-out (signing out only to read "expired" was the trap, audit
+ * 2026-12-02 #48). A good one says who is signed in and offers to sign out to accept it, or to keep the account. Before,
+ * the link opened Home without a word and the invite was lost (QA TC-134, TC-174). Signing out shows the invite page at
+ * the same address (the signed-out routes in App.tsx). A link that could not be read (no connection) keeps the choice.
  */
 export function InviteWhileSignedIn() {
   const t = useT()
@@ -1101,11 +1103,18 @@ export function InviteWhileSignedIn() {
   const signedOut = useSession((s) => s.signedOut)
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
-  // a guest link is for someone from outside the team, so a member is not told it is for "someone who joins the team"
-  const [forGuest, setForGuest] = useState<boolean | null>(null)
+  // the link as the server reads it: null while it loads, 'missing' for no such link, 'unread' when it could not be read
+  const [info, setInfo] = useState<InviteInfo | 'missing' | 'unread' | null>(null)
   useEffect(() => {
     let live = true
-    api.call(API.inviteInfo, { params: { token: token ?? '' } }).then((i) => { if (live) setForGuest(i?.role === 'guest') }, () => { if (live) setForGuest(false) })
+    api.call(API.inviteInfo, { params: { token: token ?? '' } }).then(
+      (i) => { if (live) setInfo(i) },
+      (e) => {
+        if (!live) return
+        // the server's own "no such invite" / "used or expired" (a 404 without its answer is a failed read, as AcceptInvite)
+        setInfo((isApiError(e, 'not_found') && e.body.params?.httpStatus === undefined) || isApiError(e, 'gone') ? 'missing' : 'unread')
+      },
+    )
     return () => { live = false }
   }, [token])
   const leave = async () => {
@@ -1115,8 +1124,27 @@ export function InviteWhileSignedIn() {
     signedOut()
     navigate(`/invite/${encodeURIComponent(token ?? '')}`, { replace: true })
   }
+  if (info === null)
+    return (
+      <AuthFrame title={t('invite.title')} switcher={false}>
+        <Loader2 className="mx-auto animate-spin text-faint" aria-label={t('common.loading')} />
+      </AuthFrame>
+    )
+  if (info === 'missing' || (info !== 'unread' && !info.valid)) {
+    const why = info === 'missing' ? null : inviteDeadReason(info)
+    return (
+      <AuthFrame title={t('invite.title')} switcher={false}>
+        <div className="flex flex-col gap-4" data-testid="invite-signed-in-dead">
+          <p className="text-sm text-muted" data-testid="invite-invalid" data-reason={why ?? undefined}>{t(why ? `invite.reason.${why}` : 'invite.invalid')}</p>
+          <Button onClick={() => navigate('/', { replace: true })} data-testid="invite-home">{t('notFound.home')}</Button>
+        </div>
+      </AuthFrame>
+    )
+  }
+  // a guest link is for someone from outside the team, so a member is not told it is for "someone who joins the team"
+  const forGuest = info !== 'unread' && info.role === 'guest'
   return (
-    <AuthFrame title={t('invite.signedInTitle')} sub={forGuest === null ? undefined : t(forGuest ? 'invite.signedInBodyGuest' : 'invite.signedInBody', { name: me?.user.name ?? me?.user.username ?? '' })} switcher={false}>
+    <AuthFrame title={t('invite.signedInTitle')} sub={t(forGuest ? 'invite.signedInBodyGuest' : 'invite.signedInBody', { name: me?.user.name ?? me?.user.username ?? '' })} switcher={false}>
       <div className="flex flex-col gap-2" data-testid="invite-signed-in">
         <Button variant="primary" disabled={busy} onClick={() => void leave()} data-testid="invite-sign-out">{t('invite.signOutAccept')}</Button>
         <Button disabled={busy} onClick={() => navigate('/', { replace: true })} data-testid="invite-keep">{t('invite.keepAccount')}</Button>
