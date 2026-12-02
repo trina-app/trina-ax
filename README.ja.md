@@ -5,7 +5,7 @@
 <h1>Trina AX</h1>
 
 <b>チーム全員で使うAI。</b><br>
-Trina AXは、チームのファイル・スキル・ツールを1台のサーバーにまとめます。全員のAIが、そこから仕事を始めます。<br>同僚のAIセッションをそのまま引き継げます。AIが開くファイルはすべて、質問した本人の権限でチェックされます。
+Trina AXは、チームのファイル・スキル・ツールを1台のサーバーにまとめます。全員のAIが、そこから仕事を始めます。<br>同僚のAIセッションをそのまま引き継げます。AIが開けるのは、質問した本人が開けるファイルだけです。
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-ja.png" height="40" alt="登録なしで1分お試し"></a>
 
@@ -37,15 +37,15 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-ja-dark.webp"><img src="docs/images/readme/v4/set-up-once-ja-light.webp" width="100%" alt="1人がAIアカウント、Google、アプリ、会社のAPI、Slack、スキル、チームのファイルをTrinaサーバーで一度設定すると、MacのAlex、iPhoneのMina、WindowsのSam、ブラウザーのLeo、AndroidのJordan、全員のAIがそれを使えます。"></picture>
 
-| 一度だけ設定するもの | 全員が使えるもの |
-| --- | --- |
-| **AIアカウント**：オーナーか管理者が、ClaudeかOpenAIのAPIキー、または規約で認められたプランを接続します。 | チーム全員がAIに質問できます。トークンの上限は、人・グループ・チームごとに設定できます。 |
-| **Google**：ドライブのフォルダーをチームと共有するか、チーム用のアカウント（共有のメールボックスやカレンダー）を1つ、Gmail・Calendar・Docs・Sheetsに接続します。 | 選んだ人が、自分のチャットで使えます。自分のGoogleアカウントを個別に接続することもできます。 |
-| **アプリ**：アプリ一覧にあるHiggsfield、Notion、Linear、Figmaなど。アドレスがあれば、どのMCPサーバーでも追加できます（例：Bright Data）。 | 全員のチャットで、そのアプリのツールが使えます。サインインは、チーム共通のアカウント1つでも、各自のアカウントでもできます。 |
-| **会社のAPI**：アドレス、キー、使い方のメモ。 | AIが自社のシステムを呼び出します。呼び出せるのは、そのアドレスの配下だけです。 |
-| **Slack**：オーナーか管理者が一度追加します。 | DMや、トリナを招待したチャンネルで、自分の権限のままトリナに聞けます。 |
-| **スキル**：`SKILL.md`を書くか、`.claude`や`.codex`フォルダーにあるスキルをそのまま持ち込みます。 | 全員のAIが同じ手順で動きます。`/`で呼び出せます。 |
-| **チームのファイル**：全社・グループ・プロジェクト・チームスキル・個人フォルダーを、1つのドライブに。 | 全員のAIがチームのファイルから仕事を始め、その人が開けるものだけを開きます。 |
+| | 一度だけ設定するもの | 全員が使えるもの |
+| --- | --- | --- |
+| **AIアカウント** | オーナーか管理者が、ClaudeかOpenAIのAPIキー、または規約で認められたプランを接続します。 | チーム全員がAIに質問できます。トークンの上限は、人・グループ・チームごとに設定できます。 |
+| **Google** | ドライブのフォルダーを共有するか、チームのGoogleアカウントを1つ、Gmail・Calendar・Docs・Sheets用に接続します。 | 選んだ人がチャットで使えます。自分のアカウントも接続できます。 |
+| **アプリ** | Higgsfield、Notion、Linear、Figmaなどを選ぶか、アドレスでどのMCPサーバーでも追加します。 | 全員のチャットでアプリのツールが使えます。サインインはチーム共通でも各自でも。 |
+| **会社のAPI** | アドレス、キー、使い方のメモを登録します。 | AIが自社のシステムを呼び出します。呼び出せるのは、そのアドレスの配下だけです。 |
+| **Slack** | オーナーか管理者が一度追加します。 | DMや、トリナを招待したチャンネルで、自分の権限のままトリナに聞けます。 |
+| **スキル** | `SKILL.md`を書くか、`.claude`や`.codex`フォルダーにあるスキルをそのまま持ち込みます。 | 全員のAIが同じ手順で動きます。`/`で呼び出せます。 |
+| **チームのファイル** | 全社・グループ・プロジェクト・チームスキル・個人フォルダーを、1つのドライブにまとめます。 | 全員のAIがチームのファイルから仕事を始め、その人が開けるものだけを開きます。 |
 
 <table>
 <tr>
@@ -63,23 +63,23 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 ## みんなでできること
 
-### 同僚が進めていた仕事を、そのまま続きから
+### 同僚のAIの使い方を見て、そのまま続きから
 
-チームプロジェクトで同僚のAIセッションを開くと、これまでの会話と回答がすべて見えて、すぐに続けて質問できます。新しい回答は、質問した本人の権限で処理されます。それ以外のセッションも、Googleドライブのファイルと同じように人やグループに共有できます。
+チームプロジェクトで同僚のAIセッションを開くと、何を頼んだのか、AIがどう進めたのかがそのまま見えます。そこから学んで、続きを頼めます。新しい回答はあなた自身の権限で処理され、ほかのセッションもGoogleドライブのファイルのように人やグループに共有できます。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="MinaがFood expoプロジェクトでLeoとSamが始めたExpo card newsのセッションを開き、カードニュースを横に開いたまま2人のやりとりを読んで、見出しを短くするよう頼みます。トリナの回答はMinaの権限で処理され、新しい表紙が開きます。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="MinaがFood expoプロジェクトでLeoとSamが始めたExpo card newsのセッションを開き、横にカードニュース（暗い表紙に「Food arrives cold, every time.」）を開いたまま、2人の依頼を読みます。カウントダウンの表紙を頼むと、Minaの権限で処理されたトリナの回答で、1枚目がクリーム色の背景に大きな「2 days to go」とブースB14のカードに変わります。"></picture>
 
-### どのトークの横でも聞けて、ワンクリックで送れる
+### 頭脳はチームのサーバーに、手はあなたのパソコンに
 
-どのトークにも、自分にだけ見えるサイドチャットがあります。そこで会話やトーク内のファイルについてトリナに聞けば、その回答をワンクリックでトークに送れます。
+トリナのAIはチームのサーバーで動き、チームのファイル・チャット・スキル・接続もそこにあります。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く（デスクトップアプリか自分のChrome）、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。AIが実行したターミナルのコマンドはすべて管理者のアクティビティログに残り、Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="Expo booth crewのグループで、Minaが会場の出展規定PDFを開き、自分にだけ見えるサイドチャットでトリナに1ページのブース用チェックリストを頼んで、その回答をワンクリックでグループに送ります。Samが返信します。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="デスクトップアプリで、MinaがチームのBooth shift planをもとに、社内ネットワークにあるDawnrouteのイベント窓口（Event desk）へ展示会ブースのスタッフを登録するようトリナに頼みます。トリナはサーバー上のチームのファイルから計画を見つけ、社内アドレスを開く前に一度確認し、Minaのパソコンのブラウザーパネルでフォームを入力して保存します。ブースB14に4人が保存されます。"></picture>
 
-### 一人ひとりのAIに見えるのは、本人が開けるものだけ
+### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 
-ファイルへのリクエストは、人からでもその人のAIからでも、すべてサーバー上の1つの権限チェックを通ります。MinaがFinanceを開けなければ、MinaのAIも開けません。[権限のしくみ](docs/PERMISSIONS.md)
+Googleドライブと同じように、フォルダーを人やグループに共有し、閲覧者か編集者を選んだり、一部の人だけに制限したりできます。人からでもその人のAIからでも、ファイルへのリクエストはすべてサーバー上の1つの権限チェックを通るので、AIが開けるのは本人が開けるものだけです。MinaがFinanceを開けなければ、MinaのAIも開けません。[権限のしくみ](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="管理者がフォルダーの権限を開き、SalesフォルダーをSalesグループは編集者、それ以外の全員は閲覧者に設定してから、Minaが開けるものを確認します。Financeは「開けない」の側にあります。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="管理 › フォルダーの権限で、管理者がSalesフォルダーの共有画面（Salesグループは編集者、それ以外の全員は閲覧者、アクセス制限オン）を開き、Minaが開けるものを確認します。Financeは「開けない」の側にあります。"></picture>
 
 **ファイルを中身で探せる。** 毎晩、チームのAIが共有・グループ・プロジェクトのフォルダーにある新しいファイルと変更されたファイルを読み、何のファイルかをファイルごとに1行で書き残します。そのため、`temp.pdf`という名前のスキャンデータや`IMG_2031.jpg`という写真も、中身から見つかります。使うのはチームのAIアカウントで、個人フォルダーは読みません。架空のファイル2,238件でテストしたところ、Claude Codeが正しいファイルを見つけたのは184問中、この1行があると181問、ないと172問でした。
 
@@ -93,7 +93,8 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 <td width="50%"><h4>まとめて検索</h4>⌘Kで、チャット・履歴・プロジェクト・ファイル・スキル・予約タスクから探せます。<br><br><img src="docs/site/images/search/palette.webp" alt="チャット、履歴、プロジェクト、ファイル、スキル、予約タスクを横断して探す⌘K検索"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>Slackのようなチームチャットに、トリナが付いています</h4>全員用・グループ用のチャンネル、プライベートチャンネル、DM、グループトーク、スレッド、@メンションまでそろっています。Web・デスクトップ・スマホで使えて、どのトークでも、自分にだけ見えるサイドチャットでトリナに聞けます。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="チームチャットのMarketingチャンネル：左にチャンネルとDM、リアクションと@メンション、チャンネルに送られた回答、右に開いたスレッド"></td>
+<td width="50%"><h4>トークの横で聞く</h4>自分にだけ見えるサイドチャットでトリナに聞き、ワンクリックで回答をトークに送れます。<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crewのトークにある出展規定のPDFと、その横のトリナのサイドチャット：ブースのチェックリストの回答と［トークに送る］"></td>
+<td width="50%"><h4>Slackのようなチームチャットに、トリナが付いています</h4>全員用・グループ用のチャンネル、プライベートチャンネル、DM、グループトーク、スレッド、@メンションまでそろっています。Web・デスクトップ・スマホで使えます。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="チームチャットのMarketingチャンネル：左にチャンネルとDM、リアクションと@メンション、チャンネルに送られた回答、右に開いたスレッド"></td>
 </tr>
 </table>
 
@@ -116,7 +117,7 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 ### AIは自分だけの権限を持ちません
 
-ファイルへのリクエストは、人からでもその人のAIからでも、すべてサーバー上の1つの権限チェックを通ります。「入社時の規程を要約して」という同じ質問でも、人事のファイルを使えるのは、それを読む権限がある人が聞いたときだけです。スキルは読める範囲の指示であって、権限を増やすものではありません。大きな依頼の一部をAIがヘルパーのAIに任せる場合も、各ヘルパーは同じ人として動き、ファイルへのリクエストごとに同じ権限チェックを受けます。
+ファイルへのリクエストは、人からでもその人のAIからでも、すべてサーバー上の1つの権限チェックを通ります。「入社時の規程を要約して」という同じ質問でも、人事のファイルを使えるのは、それを読む権限がある人が聞いたときだけです。スキルはAIに仕事のやり方を伝えるもので、権限を増やすことはありません。大きな依頼の一部をAIがヘルパーのAIに任せる場合も、各ヘルパーは同じ人として動き、ファイルへのリクエストごとに同じ権限チェックを受けます。
 
 ### エンジンはサンドボックスの中で動きます（Linuxサーバー）
 

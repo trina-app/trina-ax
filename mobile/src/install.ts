@@ -24,10 +24,12 @@ export const MAX_SIGN_OUT_PAGES = 3
  * once the sign-out got its answer (reinstallDone), so a sign-out that did not reach the server is tried again at the
  * next launch, at most MAX_SIGN_OUT_LAUNCHES times. An update from a build that wrote neither, or a first install,
  * writes both and is no reinstall. When the marker cannot be written the answer is false, so a failing file system never
- * signs the person out at every launch. */
+ * signs the person out at every launch. A keychain that cannot be read is no answer either: false, nothing written. */
 export async function wasReinstalled(d: InstallDeps, launch: { ios: boolean; hasTeam: boolean }): Promise<boolean> {
   if (!launch.ios) return false
-  const id = await d.keychain.get().catch(() => null)
+  // a keychain that cannot be read (a launch while the phone is locked) says nothing: no marker is written, no sign-out
+  let id: string | null
+  try { id = await d.keychain.get() } catch { return false }
   if (d.marker.exists()) { if (!id) await d.keychain.set(d.newId()).catch(() => {}); return false }
   if (!id) {
     // the id only with the marker: an id without one would read as a reinstall at the next launch

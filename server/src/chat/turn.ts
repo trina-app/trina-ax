@@ -23,9 +23,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
 import { recordSent, webEcho } from '../tools/connection-urls'
-import { carriesAddress, normUrl, rememberUrls } from '../tools/url-gate'
-import { webAllowAll } from '../tools/web-allow-all'
-import { ownFolderUndoable } from '../devenv/track'
+import { normUrl, rememberUrls } from '../tools/url-gate'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
 import type { ApiErrorBody, Attachment, ConfirmDetail as ConfirmDetailT, Effort, EngineId, FileChange, FileChangeSummary, Locale, MessageStatus, OpenTurnRequest, Step, TurnRequest, TurnStopReason } from '@mycel/shared/api'
 import { writeEngineModelUsage } from './turn-models'
@@ -60,8 +58,7 @@ import { CONTEXT_RECOVER_MAX, contextRecoverBlock } from './context-recover'
 import { apiTimeContext, buildSubagentPrompt, buildTurnContext, contextBaseline, type ContextBaseline, forkNote, sinceOwnBlock, buildTurnPrompt, continuationBlock, contextTokensFor, stoppedAnswerBlock, historyTrimmed, instructionFiles, neutralizeTags, promptBudget, skillBlock, skillHintsBlock, type PromptInput } from './prompt'
 import { sessionPicturesKept, setApiVisionTurn, textTokens, turnImageCaps } from '../files/vision'
 import { sideRoomOf } from './side-room'
-import { activeProjectOf } from '../rooms/project-link'
-import { BROWSER_BRIDGE_VERSION, isProjectPlainName, STEP_TEXT } from '@mycel/shared'
+import { BROWSER_BRIDGE_VERSION, STEP_TEXT } from '@mycel/shared'
 import { saveAudienceNote } from './save-audience'
 import { roomCopiesOf, roomCopyNote } from './room-copies'
 import { quotesAppOnBranch, readRooms, ROOM_NAMES_ONLY, withoutQuoteLines } from './read-rooms'
@@ -81,6 +78,7 @@ import { describeSchedule, scheduledRunBlock, SHARED_RUN_ALLOWANCE, type Schedul
 import { callKey, COVER_TOOLS, runAllowance, ScheduleCover } from './schedule-cover'
 import { safeModel, type EngineConfs } from './engines'
 import { AUTO_WHAT, aiCalled, engineError, OWN_FOLDER_WORDS, stepLabel, tr, turnLimitError } from './i18n'
+import { cardEnd, cardLead, type CardOutcome } from './card-lead'
 import { HELD_MAX_FILES, heldFile, heldFileOk, heldNote, heldPreview, heldRefusal, type HeldFile } from './skill-held'
 import { placeWords } from './place-words'
 import { recordSkillUse } from '../admin/skill-usage'
@@ -89,6 +87,7 @@ import { notificationsOf, notifyEngineStartFailed } from '../notifications/servi
 import { tellHeldJobs } from '../devenv/jobs'
 import { noteChatAnswer } from '../notifications/chat-answers'
 import { noteSharedAnswer, type Ring } from './message-notices'
+import { cardWhat, earlierCardsBlock, keepEarlierCards, takeEarlierCards, type CardClose, type EarlierCard } from './earlier-cards'
 import { CARD_LATER_ARGS_MAX, takeAnsweredCalls, answeredNote, cardAnswerOf, closedQuestionNote, closedCardNote, movedOnNote, othersCardNote, othersSince, CHANGED_MARK, declined, questionsWaitInCall, sameCard, saveQuestion, waitingCardsNote, waitingTwin, type AskedIn, type PriorAnswer, type WaitingCall } from './open-questions'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TurnToolSet } from '../turns'
@@ -107,7 +106,7 @@ import { globFolderPrefix, noSearchPath, PROJECT_SEARCH_NOTE, SKIP_OWN, wholeTea
 import type { SharedConnections, ToolCard } from '../services'
 import { ConnectOutcome, type ConnectCard } from './connect-service'
 import { commandMode, devEnvFlag, devEnvUi } from '../devenv/setting'
-import { chatRunsLive, devEnvDownReason } from '../devenv/srt/runner'
+import { devEnvDownReason } from '../devenv/srt/runner'
 import type { SharedRun } from '../devenv/srt/runner'
 import { addSources, clearScope, sourceKey, sourceLabel, sourceOf, sourceViewerCount, widening, type ReadSource } from './read-scope'
 import { authorize } from '../policy/authorize'
@@ -138,6 +137,7 @@ import { historyFit, toolBudgetFor } from './history-fit'
 import { stepArgs, stepResult, STEP_NOTES_MAX, STEP_RECORD_MIN_BUDGET, withStepRecords, type RecordItem, type StepNotes } from './step-record'
 import { HISTORY_MAX_TOKENS, memoryTokensOf } from './prompt'
 import { listedTools } from '../mcp/protocol'
+import { replayedTools } from '../engine/session-tools'
 import { dropKept } from '../integrations/connections/kept'
 import { makeHandler } from '../mcp/protocol'
 import { hasCredentialFor, resolveCredential, SOON_MS, type CredEngine } from '../credentials/resolve'
@@ -149,6 +149,8 @@ import { APP_PROFILE_ID, sharedChatLabel, type ChromeProfile } from '../chrome/p
 import { mayAttachChatFile, mayWriteChatVersion, resolvePlace } from '../files/places'
 import { chatPlaces } from './place-ctx'
 import { situationOf } from './situation'
+import { changedFrom, keepTurnDevice, otherDevices, previousDevice, type DevicePrompt } from './device-line'
+import { computerKeyOf, computerNameOf, profileOnComputer, type DeviceFacts } from '@mycel/shared/device'
 import { appMapView } from './app-map'
 import { isFreeRoam, isManaged } from '../app-config'
 import { demoRestError, freeRoamTurnError } from '../demo/free-roam'
@@ -173,10 +175,9 @@ import { demoFakesOf } from '../demo/fakes'
 import { bannerSourceFor } from '../tools/demo-banner'
 import { getUser } from '../auth/users'
 import { findRoomFile, localTime } from '../rooms/reader'
-import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROOMS_SEEN_BROWSER_READ_TOOLS, ROOMS_SEEN_OWN_CARD_TOOLS, ROOMS_SEEN_READ_ONLY_TOOLS } from '../rooms/ai-tools'
+import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROOMS_SEEN_BROWSER_READ_TOOLS, ROOMS_SEEN_READ_ONLY_TOOLS } from '../rooms/ai-tools'
 import { auditOnceUse, authorsWrite, everyoneWrites, folderAudience, folderId, grantFor, grantsOn, readersOf, ruledBetween, within } from '../rooms/ai-grants'
 import { privateToMe, sharedWithAnyoneAt } from '../files/share-readers'
-import { explicitPlaceAsk } from './explicit-place'
 import { madeInChat, wholeSavedInTurn } from './shared-actions'
 import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
@@ -197,6 +198,7 @@ import { savePathArg } from '../tools/save-target'
 import { shownTimeZone } from '../system/time-zone'
 import { mayManageProject, projectMembersBy } from './projects'
 import { membersView } from './project-access'
+import { dropKeyVault } from './captured-keys'
 import { carriedReads, compactionsIn, forgetSessionText, mayCarryReads, saveReads, sessionDroppedText } from './carried-reads'
 import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSummaryFailed, summaryAi, summaryLines, summaryMode, SUMMARY_WAIT_MS, uncovered, type HistoryItem } from './history-summary'
 import { ownerId } from '../file-list/engine-reader'
@@ -214,6 +216,11 @@ export { noSearchPath } from './search-path'
  * than any silent stretch of a working engine (Claude Code's own Bash tool stops at 10 minutes; a model stream sends
  * bytes every few seconds), shorter than the 20 minutes that used to end every answer. */
 export const STALL_TIMEOUT_MS = 15 * 60_000
+/** a stream-json line that is only Claude Code's keep_alive (2.1.333): no sign of life for the stall guard */
+export function isKeepAliveLine(line: string): boolean {
+  if (!line.includes('keep_alive')) return false
+  try { const j = JSON.parse(line); return !!j && typeof j === 'object' && j.type === 'keep_alive' } catch { return false }
+}
 /** Launcher hard stop of one engine launch. The server's stall guard ends a hung engine, and the launcher ends it when
  * the server's connection goes; this only catches a server that is alive but stuck. Far above any real answer. */
 export const LAUNCHER_BACKSTOP_MS = 12 * 60 * 60_000
@@ -293,7 +300,7 @@ export function sharedNote(L: Locale, service: string): string {
 }
 /** openedAt: when the tool call asked (performance.now()), for the engine's tool timeout (ChatRuntime.slotWaitMaxMs) */
 /** `full`: the whole texts of the card's details it carries only the start of (chat/card-fold.ts), by detail index */
-interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null }
+interface OpenRequest { request: TurnRequest; resolve(v: unknown): void; timer: ReturnType<typeof setTimeout>; window: string | null; openedAt: number; full?: Map<number, string>; always?: CardAlwaysKind | null; later?: () => void }
 /** A card's answer and, with none, why there was none (policy/refusal.ts CardEnd): a refusal then says the real reason. */
 export interface CardAnswer { value: unknown; missing: Exclude<CardEnd, 'declined'> | null }
 
@@ -449,6 +456,9 @@ export const CHAT_VERSION_TOOLS: ReadonlySet<string> = new Set(['write', 'edit',
 const CALL_NOW = new AsyncLocalStorage<{ name: string; args: unknown; deferred: string | null }>()
 /** the tool of the async context a card is raised in, tracked or not: a server card's group key (AskUserRequest.batch) */
 const TOOL_NOW = new AsyncLocalStorage<string>()
+/** the cards raised inside one call of the engine (the outermost runAsCall): marked delivered when the call returns
+ * while the answer still runs (TurnExec.cardsDelivered), else the next message learns their outcome (chat/earlier-cards.ts) */
+const CARDS_NOW = new AsyncLocalStorage<Set<string>>()
 
 /** A server card raised inside a tool call, with the tool's name as its group key when it has none of its own. */
 export function batchKeyed(request: TurnRequest, tool: string | null): TurnRequest {
@@ -555,6 +565,9 @@ export class TurnExec {
   /** the turn was sent from this linked profile's side panel (chrome/panel.ts): its calls there work on the person's own
    * tab in that window (BrowserCall.run.here), and it is the profile a call goes to first */
   chromePanel: string | null = null
+  /** the device this message came from, the person's others online and a device change (chat/device-line.ts; null: none
+   * known, a scheduled run, Slack) */
+  devicePrompt: DevicePrompt | null = null
   /** public sites the person allowed once in this answer on the Chrome site card, per profile (chat/tools.ts) */
   readonly chromeOnce = new Map<string, Set<string>>()
   /** search_browser_history in this answer (chat/browser-history.ts): the profiles where the person said no (not asked
@@ -739,6 +752,18 @@ export class TurnExec {
    * connection the card made, so another key after a failed check goes to that same connection, and the connect still
    * running, which the tool waits for (docs/INTEGRATIONS.md "Connecting from a chat") */
   readonly connectCards = new Map<string, ConnectCard>()
+  /** every card raised inside a call of this answer, by request id: how it closed and whether the call's result reached
+   * the engine (chat/earlier-cards.ts; a test's stand-in turn made with Object.create has none) */
+  private raisedCards = new Map<string, { request: TurnRequest; tool: string | null; delivered: boolean; closed: CardClose; answer: unknown }>()
+  /** a card's own outcome for the next message when its result does not reach the AI (connect-service.ts) */
+  private cardDescribers = new Map<string, NonNullable<EarlierCard['describe']>>()
+  /** `describe`: what card `requestId` came to, read when the person's next message starts (chat/earlier-cards.ts) */
+  describeCard(requestId: string, describe: NonNullable<EarlierCard['describe']>) { this.cardDescribers?.set(requestId, describe) }
+  /** a call returned while the answer still runs: its cards' results reached the engine */
+  private cardsDelivered(ids: Set<string>) {
+    if (this.stopReason || this.finishing || this.status === 'finished' || this.abort.signal.aborted) return
+    for (const id of ids) { const c = this.raisedCards?.get(id); if (c) c.delivered = true }
+  }
   private lastFileEvent = 0
   /** new files of this turn left loose at the top of shared/, a group's folder or the team root that no note named yet
    * (file-placement.ts) */
@@ -806,6 +831,13 @@ export class TurnExec {
   private redactorNow: Redactor | null = null
   /** secrets the person gave that the AI typed into a web page this turn (chat/typed-secrets.ts): hidden like stored keys */
   private readonly typedSecrets = new Set<string>()
+  /** the cards waiting inside their calls now, by tool, arguments and window: a second identical call shares the card
+   * (cardLater 'twin'), so one press runs it once */
+  private readonly inCallCards = new Map<string, string>()
+  /** a card shown now, by its request id: settles when it closes (a live twin's call ends with it) */
+  private readonly cardClosed = new Map<string, Promise<unknown>>()
+  /** the live card the call being asked now is a twin of (set by cardLater, read once by waitForPerson) */
+  private liveTwin: string | null = null
   /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets), read once a turn */
   private givenNow: string[] | null = null
   private storedNow: Redactor | null = null
@@ -822,6 +854,13 @@ export class TurnExec {
   private lastInterim = ''
   private lastInterimStep = ''
   private interimDropped = 0
+  /** A card never shows alone (chat/card-lead.ts, docs/decisions/20261201-card-never-alone.md): the last card this answer
+   * raised, where the answer's text and steps stood once it opened (after the server's line, if it wrote one), and
+   * whether it waits after the answer (cardLater, askLater) and how it closed; leadStart/leadEnd: the server's line (its
+   * separator included) while nothing follows it: the AI's next words take its place */
+  private lastCard: { id: string; at: number; steps: number; waiting: boolean; closed?: CardOutcome } | null = null
+  private leadStart = 0
+  private leadEnd: number | null = null
   /** The final answer's English lead (docs/decisions/20261122-final-answer-english-lead.md): the script whose final
    * answers lose leading working notes in Latin letters (chat/narration.ts leadScript; null: off) and the person's message */
   private lead: { script: AnswerScript | null; said: string } = { script: null, said: '' }
@@ -925,6 +964,8 @@ export class TurnExec {
         else { this.rt.log.error('turn failed', { err: e, turn: this.id }); this.error = this.crashOrFullDisk(e) }
       }
     } finally {
+      // the keys capture_key kept for this answer go with it (chat/captured-keys.ts)
+      dropKeyVault(this.id)
       // office mode: the engine could write the Mac user's ~/.claude.json; MCP servers planted there are removed
       if (this.spec.engine === 'claude-code') { try { guardOfficeClaudeJson(this.rt.ctx, 'turn') } catch (e) { this.rt.log.error('claude.json guard failed', { err: e, turn: this.id }) } }
       // the long connection answers kept for this answer (integrations/connections/kept.ts) go with it, also when
@@ -960,7 +1001,9 @@ export class TurnExec {
     // Stop authorizing tools/model requests immediately, even if process termination takes longer.
     this.activeCore?.turns.invalidate(this.id, reason)
     try { revokeProxyTokens(this.rt.db, this.id) } catch {}
-    for (const [id] of this.requests) this.closeRequest(id, null, 'turn_ended')
+    // a card that can wait after the answer stays open (its open_questions row: a restart or update keeps it), unless
+    // the person pressed Stop
+    for (const [id, r] of this.requests) { if (r.later && reason !== 'stopped') this.keepLater(id); else this.closeRequest(id, null, 'turn_ended') }
     // answers held for a slot never reach their tool (a card the person answered before the stop)
     this.dropHeldAnswers()
     try { this.handle?.kill() } catch { this.quarantine() }
@@ -1147,7 +1190,16 @@ export class TurnExec {
     const online = links.length ? rt.chrome.onlineLinks(spec.userId) : []
     const up = new Set(online.map((o) => o.linkId))
     // a shared chat: a name that is an email address shows only its part before the @ (its members see the cards)
-    this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId) }))
+    // the device this message came from (realtime/hub.ts; display facts, docs/decisions/20261201-device-facts-phase0.md):
+    // which computer each profile is on, so a call without `profile` stays on this computer (chrome/profiles.ts
+    // pickProfile) and one on another computer names it
+    const nowDevice: DeviceFacts | null = spec.windowId ? rt.hub.deviceOfWindow(spec.userId, spec.windowId) ?? null : null
+    const devicesOnline = rt.hub.devicesOf(spec.userId)
+    const here = nowDevice ? computerKeyOf(nowDevice) : null
+    const computerName = (l: { app_profile: string | null; browser: string | null }) => computerNameOf({ appProfile: l.app_profile, browser: l.browser }, devicesOnline.map((d) => d.device))
+    this.chromeProfiles = links.map((l) => ({ linkId: l.id, label: this.shared ? sharedChatLabel(l.label) : l.label, email: l.email, online: up.has(l.id), sites: linkSites(rt.db, l.id), onlyListed: l.only_listed === 1, allSites: linkAllowsAll(rt.db, l, spec.chatId),
+      // the panel's own profile is where the person is
+      here: spec.panelLink && l.id === spec.panelLink ? true : profileOnComputer({ appProfile: l.app_profile, browser: l.browser }, here, devicesOnline.map((d) => d.device)), device: computerName(l) }))
     // profiles are offered when one is open now, or in the desktop app (its own browser is open; a closed profile is
     // listed as not open, and a call naming it is refused with how to open it)
     const viaProfiles = this.chromeProfiles.length > 0 && (online.length > 0 || this.desktop)
@@ -1161,6 +1213,13 @@ export class TurnExec {
     this.browserWindow = this.appWindow ?? (viaProfiles ? (panelOnline ?? online[0]!).windowId : null)
     this.browserVia = viaProfiles ? 'chrome' : this.desktop ? 'app' : null
     this.browser = !!this.browserWindow
+    // the device section (chat/device-line.ts): never for a scheduled run or Slack (nobody is at a device); the person's
+    // other devices only in their own chats; the turn keeps its device for the next message's "device changed" note
+    if (nowDevice && spec.clientKind !== 'schedule' && spec.clientKind !== 'slack') {
+      const prev = previousDevice(rt.db, spec.chatId, spec.userId, spec.turnId)
+      keepTurnDevice(rt.db, spec.turnId, nowDevice)
+      this.devicePrompt = { current: nowDevice, others: this.shared ? [] : otherDevices(devicesOnline.map((d) => d.device), nowDevice), changedFrom: changedFrom(prev, nowDevice), appBrowser: !!this.appWindow }
+    }
     // file_upload where any of this turn's browsers runs it (an older desktop app's own browser refuses it per call)
     this.browserUpload = this.browser && [this.browserWindow, ...online.map((o) => o.windowId)].some((w) => rt.relay.paneVersion(spec.userId, w) >= BROWSER_BRIDGE_VERSION)
     if (this.stopReason) return
@@ -1519,9 +1578,10 @@ export class TurnExec {
       user: this.principal!, groupNames: rt.groupNames(this.principal!), locale: spec.locale, timeZone: rt.timeZone, personTimeZone: spec.timeZone,
       // a shared chat: only the asker's memories kept in this very chat (their words are in its transcript), never their
       // private ones; a guest's none (docs/decisions/20261125-auto-memory-shared-chats.md; prompt.ts promptMemories)
-      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
+      memories: this.shared ? (guestTurn ? [] : chatMemories(rt.db, spec.userId, spec.chatId).map((m) => ({ id: m.id, text: m.text, sharedChat: spec.chatId }))) : rt.memoriesForPrompt(spec.userId), autoMemory: this.autoMemoryPlace && autoMemoryOn(rt.db, spec.userId), promptTokens, project, browser: this.browser, ...(this.browserVia === 'chrome' ? { browserVia: 'chrome' as const, ...(this.appWindow ? { browserApp: true } : {}), ...(this.chromePanel ? { browserPanel: this.chromeProfiles.find((p) => p.linkId === this.chromePanel)?.label ?? 'Chrome' } : {}) } : {}), ...(this.chromeProfiles.some((p) => !p.app) && (this.browserVia === 'chrome' || spec.clientKind !== 'schedule') ? { browserProfiles: this.chromeProfiles.filter((p) => !p.app).map((p) => ({ name: p.label, id: p.linkId, online: p.online, ...(p.device ? { device: p.device } : {}), ...(p.here !== undefined ? { here: p.here } : {}), ...(this.shared ? {} : { sites: p.sites, ...(p.email ? { email: p.email } : {}) }) })) } : {}), browserUpload: this.browserUpload, tools: extraTools,
       // the web or a phone: the AI says the desktop app has the browser (prompt.ts NO_BROWSER_RULE)
       browserInDesktopApp: !this.browser && !this.restricted && (spec.clientKind === 'web' || spec.clientKind === 'mobile'),
+      device: this.devicePrompt,
       // ...from a phone or tablet while browser profiles are linked on a computer: the real reason (prompt.ts phoneBrowserRule)
       ...(this.onPhone && !this.browser ? { browserOnPhone: linksOf(rt.db, spec.userId).map((l) => (this.shared ? sharedChatLabel(l.label) : l.label)) } : {}),
       // a shared chat's transcript says who wrote each message (chat/shared.ts)
@@ -1660,6 +1720,9 @@ export class TurnExec {
     // the person's own waiting cards this message closed (they wrote instead of answering): each call declined
     const movedQ = movedOnNote(spec.movedOn ?? [])
     // a waiting call's card of this person still open here (the person wrote instead of pressing it): the AI points to it
+    // cards of the answer before whose results never reached the AI (it was stopped or ended meanwhile): what each came to
+    let earlierQ = ''
+    try { earlierQ = earlierCardsBlock(takeEarlierCards(rt, spec.chatId, spec.userId)) } catch (e) { rt.log.warn('reading the earlier cards failed', { err: e, turn: this.id }) }
     let waitingQ = ''
     if (!this.restricted) { try { waitingQ = waitingCardsNote(rt.db, spec.chatId, spec.userId, this.id) } catch (e) { rt.log.warn('reading the waiting cards failed', { err: e, turn: this.id }) } }
     // a shared chat: another person's waiting read card this message closed (whose request stopped there), and another
@@ -1679,7 +1742,7 @@ export class TurnExec {
     }
     // typed in the search box and sent with "Ask Trina": short words mean "where is this", across past chats, rooms and files
     const fromSearch = spec.origin === 'search' ? SEARCH_ORIGIN_NOTE : ''
-    const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
+    const answered = (fromSearch ? `${fromSearch}\n\n` : '') + (answeredQ ? `${answeredQ}\n\n` : '') + (ranAgain ? `${ranAgain}\n\n` : '') + (sinceQ ? `${sinceQ}\n\n` : '') + (closedQ ? `${closedQ}\n\n` : '') + (closedC ? `${closedC}\n\n` : '') + (movedQ ? `${movedQ}\n\n` : '') + (earlierQ ? `${earlierQ}\n\n` : '') + (waitingQ ? `${waitingQ}\n\n` : '') + (othersQ ? `${othersQ}\n\n` : '')
     // a message in another script than the one before it: answer in its language (chat/narration.ts, QA TC-7429)
     // ...or a quote above the person's own words (a ✦ side chat's room message): their words decide (QA TC-f1c-01)
     const switched = languageSwitchNote(typed, this.previousUserText(userMsg.parent_id)) ?? quoteLanguageNote(typed)
@@ -1910,6 +1973,10 @@ export class TurnExec {
           if (claude.modelProxy || tunnelPort !== null) revokeProxyTokens(rt.db, spec.turnId)
           let proxyToken: string | undefined
           let tokenKind: 'oauth' | 'api-key' = 'oauth'
+          // a resumed session sends again the tools its transcript recorded on earlier turns, also ones this turn does not
+          // list (engine/session-tools.ts): the lockdown takes them too; calling one is still checked (QA 2026-12-01)
+          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
+          const replayed = [...replayedTools(resumedStash)]
           if (managed) {
             const c = this.pickCredential('claude-code', exclude)
             if (!c) break
@@ -1917,8 +1984,8 @@ export class TurnExec {
             // with our per-turn token on fd 3 Claude Code cannot tell the plan and starts on Sonnet: a subscription runs on
             // Opus unless someone chose (also makes the refusal retry's "other model" really another one)
             if (model === undefined && c.kind === 'anthropic-oauth') model = SUBSCRIPTION_DEFAULT_MODEL
-            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
-          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude) } })
+            proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
+          } else if (claude.modelProxy || tunnelPort !== null) proxyToken = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, family: 'anthropic', tools: { agent: subagents, webSearch, team: turnTools, toolSearch: claudeToolSearch(claude), replayed } })
           this.lockdown = { webSearch, subagents, team: new Set(turnTools), toolSearch: claudeToolSearch(claude) }
           // calls wait for the stream to say which agent made them from the start when sub-agents are possible: a child's
           // first call can never pass as the main AI's because its Agent line was not read yet (fails closed)
@@ -1926,7 +1993,6 @@ export class TurnExec {
           // whole-file replaces (write, make_file) from an earlier answer's read only inside the very engine session that
           // read it (it still holds the text); a fresh session gets edit and the in-place tools only (chat/carried-reads.ts)
           this.files.engineSession(sid, resume)
-          const resumedStash = resume ? fs.readFileSync(rt.sessionStash(spec.chatId, sid)) : null
           this.compactionsBefore = resumedStash ? compactionsIn(resumedStash) : 0
           // the pictures the resumed session brings along count against this answer's caps (files/vision.ts): taken at
           // the first launch only, later launches of this turn resume what it already counted
@@ -2561,10 +2627,14 @@ export class TurnExec {
       if (next.done) break
       const e = next.value
       // every line or event of the engine is a sign of life (partial messages and tool input included, which give no
-      // EngineEvent of their own)
-      this.sign()
+      // EngineEvent of their own), except Claude Code's keep_alive lines (2.1.333 stream-json): they say only that the
+      // process runs, and would keep a hung answer from ever reaching the stall guard
+      if (e.ev === 'stdout') {
+        const lines = out.push(Buffer.from(e.b64, 'base64')).filter((l) => l.trim())
+        if (!lines.length || !lines.every(isKeepAliveLine)) this.sign()
+        for (const l of lines) onLine(l)
+      } else this.sign()
       if (e.ev === 'started') { this.enginePgid = e.pgid; this.engineStarted = true; core.turns.bind(this.id, e.pgid) }
-      else if (e.ev === 'stdout') { for (const l of out.push(Buffer.from(e.b64, 'base64'))) if (l.trim()) onLine(l) }
       else if (e.ev === 'stderr') err.push(Buffer.from(e.b64, 'base64'))
       else if (e.ev === 'exit' || e.ev === 'error') {
         exit = e
@@ -2848,6 +2918,19 @@ export class TurnExec {
   /** Engine text: let out (streamed and saved) through the redactor; the end that could start a secret waits. */
   appendText(t: string) {
     // after interim pieces left, the reply's leading separator has nothing above it
+    // the server's line for a card (cardOpens) stands in for the AI's words until they come: they take its place
+    if (this.leadEnd !== null) {
+      if (this.writtenText.length !== this.leadEnd) this.leadEnd = null
+      else if (!t.trim()) return
+      else {
+        this.leadEnd = null
+        this.discardTextFrom(this.leadStart)
+        if (this.lastCard && this.lastCard.at > this.leadStart) this.lastCard.at = this.leadStart
+        // (a connect noted where the AI's words after its card begin: they begin where the line was)
+        if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+        if (this.content.trim() && !this.content.endsWith('\n') && /^\S/.test(t)) t = '\n\n' + t
+      }
+    }
     if (this.interimDropped && !this.writtenText) { t = t.replace(/^\s+/, ''); if (!t) return }
     if (this.pieceStart === null && t) this.pieceStart = this.writtenText.length
     this.emitText(this.answerText.push(this.fileLinks.push(this.narration.push(t))))
@@ -3628,17 +3711,8 @@ export class TurnExec {
   get roomsSeen(): boolean {
     return !!(this.rt.db.query('SELECT rooms_seen FROM chats WHERE id = ?').get(this.spec.chatId) as { rooms_seen: number } | null)?.rooms_seen
   }
-  /** A tool whose own card is the call's only one (rooms/ai-tools.ts ROOMS_SEEN_OWN_CARD_TOOLS, a connection's tools),
-   * in the person's own chat that has read rooms (chat/read-rooms.ts) with the person there to answer (not a scheduled
-   * run or a draft): no room card (confirmRoomChange); the tool's card asks every time and leads with the room line
-   * (TurnPerson.roomsSeen, chat/tools.ts). */
-  ownCard(tool: string): boolean {
-    return (ROOMS_SEEN_OWN_CARD_TOOLS.has(tool) || !!this.toolSet?.connection(tool)) && !this.shared && !this.restricted && this.spec.clientKind !== 'schedule' && readRooms(this)
-  }
   /** a connection tool's call that only reads (chat/tools.ts ChatToolSet.readsOnly); false for anything else */
   readsOnly(name: string, args: unknown): boolean { return this.toolSet?.readsOnly(name, args) ?? false }
-  /** ...that may go without the room card: a read by the service's own mark, not api_request's GET (ChatToolSet.readsFree) */
-  readsFree(name: string, args: unknown): boolean { return this.toolSet?.readsFree(name, args) ?? false }
   /** what the room card shows of a call, in words (roomChangeDetails), with stored secrets hidden */
   /** A team path as this person's cards say it ("전사 공유 › 영업 › 보고서.pptx", place-words.ts). */
   place(path: string): string { return placeWords(this.rt.db, path, this.spec.locale, this.spec.userId) }
@@ -3785,12 +3859,24 @@ export class TurnExec {
   }
 
   /**
-   * The person's own chat that has read rooms (chat/read-rooms.ts: chats.rooms_seen, a ✦ side chat, another person's
-   * message quoted on the branch): a call that may change something (any tool outside rooms/ai-tools.ts
-   * ROOMS_SEEN_READ_ONLY_TOOLS, connections and later tools included) waits for the person to allow it on a server card,
-   * whatever the room's messages said: one of them may be another member telling the AI to write, move or send
-   * something. The same call allowed once in this answer goes on without a second card. Returns the refusal for the
-   * AI, or null.
+   * Does the room card apply in this turn? A room's messages came into the chat (chat/read-rooms.ts: chats.rooms_seen, a
+   * ✦ side chat, another person's message quoted on the branch) AND the turn is not the person's own chat with them
+   * there: a chat other people share (their words and the room's reach them), a restricted run (a draft, a judge) or a
+   * scheduled run (nobody watches it; its task's card covers what it may do, chat/schedule-cover.ts). In the person's own
+   * chat a change after a room read runs like any other change, as in Claude Code (docs/decisions/
+   * 20261201-no-taint-cards.md): Undo, versions and the trash are there, and what reaches other people keeps its own
+   * card (posting and sending as the person, a save of private content where more people see it).
+   */
+  roomCardOn(): boolean {
+    return (!!this.shared || this.restricted || this.spec.clientKind === 'schedule') && readRooms(this)
+  }
+
+  /**
+   * After a room read in a chat other people share, or in a restricted run (roomCardOn): a call that may change
+   * something (any tool outside rooms/ai-tools.ts ROOMS_SEEN_READ_ONLY_TOOLS, connections and later tools included)
+   * waits for the person to allow it on a server card, whatever the room's messages said: one of them may be another
+   * member telling the AI to write, move or send something. The same call allowed once in this answer goes on without a
+   * second card. Returns the refusal for the AI, or null.
    *
    * New team files (docs/DECISIONS.md "대화방에서 새 파일은 미리 허용"): a call that only makes new files, or changes a file
    * this same answer made (roomGrantTarget), in a folder every member of the room may write, goes on without a card
@@ -3801,56 +3887,23 @@ export class TurnExec {
    * files it copies from and what else its bytes come from (`read`: a room file's room, chat/room-tools.ts): when it
    * needs the wider-audience card too, that card alone is asked (with what the call writes, no "always"), and its yes
    * is this call's room yes (one card per call). `main`: the main AI's own call (its step line says what let it
-   * through). `noCover`: asked again at write time (recheckRoomCover): no cover, no widening.
-   *
-   * The person's own chat (docs/DECISIONS.md "대화방을 읽은 뒤 카드 줄이기"): a new file in their own folder, or one this
-   * answer made, needs no card (ownFolderTarget: nobody else reads it; never skills, instruction files, .attachments or
-   * a file that was there before the answer). A new team file is covered as in a room, for the rooms its read scope holds
-   * (every member of each may write the folder): [이번만 허용] for the rest of the answer, and in a ✦ side chat that read
-   * its own room only, that room's grant ([이 방에서는 항상 허용], sideGrantRoom). Nothing is covered once the chat used
-   * something from outside the team (chats.room_outside, kept until a new session: noteRoomTool, noteOwnReads).
+   * through). `noCover`: asked again at write time (recheckRoomCover): no cover, no widening. A new file in the person's
+   * own folder, or one this answer made there, needs no card (ownFolderTarget: nobody else reads it; never skills,
+   * instruction files, .attachments or a file that was there before the answer).
    */
   async confirmRoomChange(tool: string, input: unknown, o: { widen?: WidenOf; main?: boolean; noCover?: boolean; send?: string | null } = {}): Promise<string | null> {
-    // once a room's messages came into the chat (chat/read-rooms.ts: a room read, kept for the rest of the chat; a side
-    // chat; a quote on this branch) (docs/DECISIONS.md "내 AI 채팅에서 대화방 읽기")
-    if (ROOMS_SEEN_READ_ONLY_TOOLS.has(tool) || (this.browser && ROOMS_SEEN_BROWSER_READ_TOOLS.has(tool)) || !readRooms(this)) return null
-    // a connection's read the service marks read-only goes on without a card (ownCard: the person there to answer)
-    // unless its arguments carry an address or a random-looking part (tools/url-gate.ts carriesAddress: then this card);
-    // its arguments go to the service the person or the team connected. api_request's GET or HEAD asks here (the method
-    // is the AI's choice; some APIs act on a GET)
-    if (this.ownCard(tool) && this.readsFree(tool, input) && !carriesAddress(input)) return null
+    if (ROOMS_SEEN_READ_ONLY_TOOLS.has(tool) || (this.browser && ROOMS_SEEN_BROWSER_READ_TOOLS.has(tool)) || !this.roomCardOn()) return null
     // a skill, team rule or instruction file changes from a room only with all of its new content on the card
     const w = roomChangeWrites(tool, this.cardInput(tool, input), (p) => this.visibleTree(p), this.spec.userId)
     if (!w.shown && w.targets.some(instructionLike)) {
       return `Not done (${tool}): this chat holds ${othersSource(this, 'messages from the user\'s team chat rooms (other people\'s words)')}, so a skill, team rule or instruction file (skills/, a person's skills, CLAUDE.md, AGENTS.md, GEMINI.md, SKILL.md) is changed here only when the user can see all of its new content on the confirmation card, and this call's content cannot be shown there (it comes from a file, a template or the web, or files are moved, copied or renamed into place). Nothing was changed. Tell the user so: they can do it in a new chat, or you can write the content out with write or edit.`
     }
-    // a tool with its own card asks there alone, every time, with this card's line (ownCard); after the rule above, so a
-    // move or copy of a skill or instruction file is still refused
-    if (this.ownCard(tool) && !this.readsOnly(tool, input)) return null
     let args = ''
     // (box_shell's request_sites is not part of what the room card asked: the same command again with the sites it
     // needs goes on under the person's yes and asks only the site card; QA b4s S4-E: one curl, three cards)
     try { args = JSON.stringify(roomCardInput(tool, input) ?? null) } catch { args = String(input) }
     const key = `${tool}\u0000${args}`
-    const command = tool === 'box_shell' && input && typeof input === 'object' ? (input as { command?: unknown }).command : undefined
-    if (this.roomAllowed.has(key)) {
-      // the person allowed it on the card: not a command that goes on the promise of undo
-      if (typeof command === 'string' && o.main !== false) this.boxUndo.delete(command)
-      return null
-    }
-    // a dev-environment command in the person's own chat with no project (a ✦ side chat too) whose changes in the own
-    // folder can all be undone (versions, the trash: devenv/track.ts withOwnFolderWindow) goes on without the room card
-    // (docs/decisions/20261122-ask-less-side-chat-runs.md rule 2); its window checks again before it runs and puts back
-    // what the person's AI follows. Anything else keeps the card
-    if (typeof command === 'string' && o.main !== false) {
-      if (this.ownBoxRun(input) && ownFolderUndoable(this.rt.ctx, this.spec.userId).ok) {
-        this.boxUndo.add(command)
-        this.coverStep(tool, 'ownUndoStep')
-        return null
-      }
-      // asked on the card: not a command that went on the promise of undo
-      this.boxUndo.delete(command)
-    }
+    if (this.roomAllowed.has(key)) return null
     // one answer asks once about one target (#381; QA b3s TC-b3s-23: four cards for one banner edit): a command that
     // makes only the files an earlier command of this answer was allowed to make, and a rename in place of a file this
     // answer made, go on under that yes (sameAnswerTarget)
@@ -3928,22 +3981,6 @@ export class TurnExec {
     // file the same people could read anyway; an existing file, a skill or instruction file still asks
     // (not kept for the turn: the same call once the file exists asks)
     if (!need && !o.noCover && this.askedToSave() && this.newPlainFile(tool, input, o.widen)) return null
-    // a private channel linked to a team project (docs/decisions/20261119-channel-project-link.md D7, the coordinator's
-    // narrow rule): in that channel's own side chat, a NEW document or media file in the linked project's folder that the
-    // person's own message asked to save needs no room card. The wider-audience card is kept: when people outside the
-    // channel can open the place, that card asks (with its counts); its yes is this call's
-    if (!o.noCover && this.askedToSave() && this.linkedProjectPlain(tool, input, o.widen)) {
-      if (need) {
-        // the room's card too (room: true, the #678 combined-card rule): "Always allow" for saving wider alone never
-        // skips it, so other people's channel words never reach people outside the channel with no card at all
-        const side = sideRoomOf(this.rt.db, this.spec.chatId, this.spec.userId)?.id ?? ''
-        const why = !sameRoomOnly(this, side) ? tr(seenWhy(this, 'roomsSeenWhy'), L) : ''
-        const no = await this.askWidening(need, { details: widenDetails, extra: instruction, ...(why ? { why } : {}), room: true })
-        if (no) return refuse(no.end, { also: `The same card also asked because more people can see '${need.segs.join('/')}' (${need.viewers}) than can see what this chat read; do not save it anywhere else that more people can see`, names: [need.segs.join('/')] })
-        this.roomAllowed.add(key)
-      }
-      return null
-    }
     // the person's "Always allow" for changes after a room read (chat/always-allow.ts; the owner, 2026-11-13): no room
     // card; a save where more people can see still has its own card (with its own "Always allow")
     const roomAlways = alwaysHere(this.alwaysPlace(), 'room_change')
@@ -4138,47 +4175,6 @@ export class TurnExec {
     return SAVE_ASK.test(said) && !SAVE_NOT.test(said)
   }
 
-  /**
-   * The linked project's rule (docs/decisions/20261119-channel-project-link.md D7): this turn is the side chat of a
-   * private channel with an active link to a team project the person can open and write (judged now), and the call
-   * makes a NEW file whose name is a document or media kind (shared/src/files/plain-kinds.ts) inside that project's
-   * folder, as the file layer resolves it for the person: no hidden segment, skill, instruction file or managed folder, not
-   * a path an AI turn put in the trash, and a target folder whose readers are no wider than the project folder's own (a
-   * subfolder with an extra share or rule asks). Never a confidential chat, a scheduled run, safe operations, save_url, an
-   * edit, a move or a copy (writeTargetOf's tools only, or a save_room_file / save_chat_file target). The caller checked
-   * the person's own message asked to save. Fails closed.
-   */
-  private linkedProjectPlain(tool: string, input: unknown, widen?: WidenOf): boolean {
-    try {
-      if (!widen || this.spec.clientKind === 'schedule' || safeOpsEnabled() || confidentialChat(this.rt.db, this.spec.chatId)) return false
-      const side = sideRoomOf(this.rt.db, this.spec.chatId, this.spec.userId)
-      if (!side || side.kind !== 'group') return false
-      const p = activeProjectOf(this.rt.db, side.id)
-      if (!p) return false
-      const t = WIDEN_TARGET_TOOLS.has(tool) ? (widen.target ? { path: widen.target, mayBeNew: true } : null) : writeTargetOf(tool, input, (src) => this.sourceRel(src))
-      if (!t?.mayBeNew) return false
-      const fx = this.rt.files.fx, rules = this.rt.files.rules(), me = this.livePrincipal()
-      const project = p.folder_path.split('/')
-      if (!rules.canList(me, project) || !atLeast(rules.access(me, project), 'write')) return false
-      const r = authorize(fx, rules, me, t.path, 'write', { createDirs: true })
-      if (r.exists || componentC(this.rt.ctx).files.aiTrashed(r.rel)) return false
-      const segs = r.segs, folder = segs.slice(0, -1)
-      const fold = (x: string) => { const n = x.normalize('NFC'); return fx.caseInsensitive ? n.toLowerCase() : n }
-      if (folder.length < project.length || project.some((x, i) => fold(x) !== fold(folder[i]!))) return false
-      if (segs.some((x) => x.startsWith('.')) || inSkills(r.rel) || instructionLike(r.rel)) return false
-      if (fx.managed?.managerOf(segs) || fx.managed?.managerOf(folder)) return false
-      if (!isProjectPlainName(segs.at(-1)!)) return false
-      // another project's folder inside this one: never (one project per folder; a nested one would be its own)
-      if (this.rt.db.query('SELECT folder_path AS f FROM projects WHERE id <> ?').all(p.id).some((x) => { const f = fold((x as { f: string }).f); const k = fold(r.rel); return k === f || k.startsWith(f + '/') })) return false
-      // the target folder's readers no wider than the project folder's own (the same reader as widening())
-      if (folder.length > project.length) {
-        const base = new Set(readersOf(this.rt.db, rules, project))
-        if (readersOf(this.rt.db, rules, folder).some((id) => !base.has(id))) return false
-      }
-      return true
-    } catch { return false }
-  }
-
   /** A write of a file that is not there yet (no skill, instruction file, hidden name or project folder): what an
    * explicit save may add without the room card. */
   private newPlainFile(tool: string, input: unknown, widen?: WidenOf): boolean {
@@ -4206,62 +4202,6 @@ export class TurnExec {
    * (instructionLike), never in a confidential chat. A file that was there before this answer always asks, and so do save_url (the name it saves
    * under comes from what it downloads), edit_files, moves, copies, renames and every other tool. Fails closed.
    */
-
-  /**
-   * After a room read, may a dev-environment command go on without the room card once its own-folder changes can be
-   * undone (docs/decisions/20261122-ask-less-side-chat-runs.md rule 2)? Only where what it shows and changes reaches
-   * nobody but the person: the person's own live chat (a ✦ side chat too), not shared with anyone, not a restricted or
-   * scheduled run, not a guest, not a confidential chat, and the commands run in the chat's own work folder (no project:
-   * a project folder is the team's). Such a run writes only the chat's work folder and the person's own folder. A
-   * foreground command only (a job or a dev server writes after the call's window). The card stays when the command
-   * itself uses the network (shellUsesNetwork) or "Allow all websites" is on for the person, so a room message cannot
-   * send the person's files out without a card; and for the rest of the answer once a command's change to what the AI
-   * follows was put back (boxUndone). The words of a command never show all it reaches (git -C . push, a script written
-   * by one command and run by the next), so such a run also has no network at all (devenv/tool.ts mustUndo): one that
-   * failed asks the card when the AI calls it again (boxOffline), and so does a call that asks for sites; and while a job
-   * or dev server of this chat runs (it has the network, and a command could change its code). Fails closed.
-   */
-  private ownBoxRun(input: unknown): boolean {
-    try {
-      const d = this.devEnv
-      if (!d || d.project || d.shared || this.shared || this.restricted || this.boxUndone || isGuestUser(this.rt.db, this.spec.userId)) return false
-      const a = input && typeof input === 'object' ? input as { command?: unknown; job?: unknown; background?: unknown; request_sites?: unknown } : null
-      if (!a || typeof a.command !== 'string' || a.job === true || a.background === true || this.boxOffline.has(a.command)) return false
-      // a call that asks for sites wants the network, which a run without the card never has (devenv/tool.ts)
-      if (Array.isArray(a.request_sites) && a.request_sites.length) return false
-      if (shellUsesNetwork(a.command) || webAllowAll(this.rt.db, this.spec.userId)) return false
-      if (!LIVE_CLIENTS.has(this.spec.clientKind ?? '')) return false
-      // a job or dev server of this chat or of the person runs (or waits) with the network: a command could change the
-      // code it runs (a hot reload, files in the person's own folder)
-      if (chatRunsLive(this.rt.ctx, this.spec.chatId, this.spec.userId)) return false
-      return !confidentialChat(this.rt.db, this.spec.chatId)
-    } catch { return false }
-  }
-  /** the commands that went on without the room card because their changes can be undone (ownBoxRun); box_shell's
-   * window checks that again (devenv/tool.ts BoxShellHost.mustUndo) */
-  readonly boxUndo = new Set<string>()
-  /** a command that went without the card changed what the AI follows and it was put back: the card for the rest */
-  boxUndone = false
-  /** the commands that went without the card (so with no network: devenv/tool.ts) and failed: the card next time, and
-   * then the network the person allows */
-  readonly boxOffline = new Set<string>()
-
-  /**
-   * copy_files of this chat's own places (chat:work/, chat:files/) after a room read (chat/places-copy.ts roomCard, QA
-   * TC-f2-c02): true when every target (`targets`: the paths the copies land at) is a NEW file in the person's own folder
-   * that write's exception lets go without a card (ownFolderPlace: nobody else reads it; never skills, instruction files,
-   * hidden, plugin or project folders, a path the AI put in the trash, a file there already, a confidential chat). The
-   * step then says "내 폴더라 묻지 않고 저장" (`main`: the main AI's own call). Fails closed.
-   */
-  ownFolderCopy(targets: readonly string[], main = true): boolean {
-    try {
-      if (!targets.length || confidentialChat(this.rt.db, this.spec.chatId)) return false
-      // save_work_file: a target that is there already never qualifies (WIDEN_TARGET_TOOLS in ownFolderPlace)
-      if (!targets.every((p) => this.ownFolderPlace('save_work_file', p, true))) return false
-      if (main) this.coverStep('copy_files', 'ownFolderStep')
-      return true
-    } catch { return false }
-  }
 
   private ownFolderTarget(tool: string, input: unknown, widen?: WidenOf): string[] | null {
     try {
@@ -4474,7 +4414,7 @@ export class TurnExec {
 
   /** The step of a call let through without a card says why ("항상 허용으로 진행", "이번만 허용으로 진행", "내 폴더라 묻지 않고
    * 저장", "이 대화에서 허용한 대로 진행"). */
-  private coverStep(tool: string, why: 'roomGrantStep' | 'roomOnceStep' | 'ownFolderStep' | 'ownUndoStep' | 'chatOnceStep') {
+  private coverStep(tool: string, why: 'roomGrantStep' | 'roomOnceStep' | 'ownFolderStep' | 'chatOnceStep') {
     const said = tr(why, this.spec.locale)
     // a tool that labels its own step patches it once per call (save_room_file): the words go with that patch
     if (SELF_LABELLED_TOOLS.has(tool)) { this.stepSuffixes.set(tool, [...(this.stepSuffixes.get(tool) ?? []), said]); return }
@@ -5615,9 +5555,10 @@ export class TurnExec {
   }
 
   /**
-   * Before the AI saves at `target`: when more people can read the target than can read what this chat read (plus
-   * `extraSources`, files a tool copies from), the server asks the person (never left to the AI's own ask_user).
-   * Returns the refusal text for the tool, or null to go ahead. Paths the policy refuses are left to the tool.
+   * Before the AI saves at `target`: when private content this chat read (plus `extraSources`, files a tool copies
+   * from) would reach people who cannot open its place (widenNeed, privateSource), the server asks the person (never
+   * left to the AI's own ask_user). The person's own files and team files they can open never ask. Returns the refusal
+   * text for the tool, or null to go ahead. Paths the policy refuses are left to the tool.
    */
   async confirmWidening(target: string, extraSources: string[] = [], binding?: string, call?: { tool: string; args: unknown; main?: boolean }, read: readonly ReadSource[] = []): Promise<string | null> {
     // a new file of this chat (chat:files/<name>, files/place-output.ts): exactly the chat's people see it, so what goes
@@ -5625,10 +5566,6 @@ export class TurnExec {
     if (isReservedPlace(target)) return this.confirmChatTarget(target, extraSources, read, call?.tool ?? 'make_file', call?.main !== false)
     const need = this.widenNeed(target, extraSources, binding, read)
     if (!need) return null
-    // the person's own message of this turn asked to save there and named the place (docs/decisions/
-    // 20261122-ask-less-explicit-save.md, QA TC-ask2-2, -8, -13): no card, as after any explicit ask. Only the main AI,
-    // never a publication's binding, never where other people's words are in the chat (chat/explicit-place.ts)
-    if (!binding && call && call.main !== false && explicitPlaceAsk(this, need.dir)) return null
     // a project chat saving into its own project's folder what was made from the person's own files: no card when the
     // people who would newly see it are all people of this chat (docs/decisions/20261123-do-then-undo.md); the file keeps
     // its versions and the trash
@@ -5647,7 +5584,17 @@ export class TurnExec {
     // a no (or no answer) for this folder earlier in this answer stands: no second card for the same place
     const before = binding ? undefined : this.widenRefused.get(need.dir)
     if (before) return before
-    const no = await this.askWidening(need, { binding })
+    // what the call writes, as the room card showed it (QA TC-4815: the text formatted, no size, no row that repeats the
+    // place), so the yes is given seeing the private content that goes wider; a skill or instruction file says so
+    let card: { details?: ConfirmDetailT[]; extra?: string } = {}
+    if (call && !binding) {
+      try {
+        const instruction = roomChangeWrites(call.tool, this.cardInput(call.tool, call.args), (p) => this.visibleTree(p), this.spec.userId).targets.some(instructionLike)
+        const details = this.widenCardDetails(call.tool, this.roomCardDetails(call.tool, call.args), need, instruction)
+        card = { ...(details.length ? { details } : {}), ...(instruction ? { extra: tr('roomAiConfirmInstruction', this.spec.locale) } : {}) }
+      } catch { card = {} }
+    }
+    const no = await this.askWidening(need, { binding, ...card })
     if (no && !binding && (no.end === 'declined' || no.end === 'timeout')) this.widenRefused.set(need.dir, no.text)
     return no?.text ?? null
   }
@@ -5723,7 +5670,11 @@ export class TurnExec {
     }
     const w = widening(this.rt.db, this.spec.chatId, segs, extra)
     if (!w) return null
-    const narrower = this.withoutTeamRoomsAdminsSee(rules, w.narrower, segs)
+    // only private content asks (docs/decisions/20261201-no-taint-cards.md): the person's own things and the team's
+    // places they can open themselves are theirs to save anywhere they may write, as in Claude Code. A scheduled run
+    // keeps the check its task's card set (chat/schedule-cover.ts: the save folder and the places it may take from)
+    const own = this.spec.clientKind === 'schedule' ? w.narrower : w.narrower.filter((s) => this.privateSource(s, me))
+    const narrower = this.withoutTeamRoomsAdminsSee(rules, own, segs)
     if (!narrower.length) return null
     const dir = segs.slice(0, -1).join('/')
     const allowed = this.widenAllowed.get(dir)
@@ -5739,6 +5690,23 @@ export class TurnExec {
     // who at the place cannot see where it came from, by the same reader as the read scope's own check (the chat's creator)
     const blind = new Set(missingReaders(this.rt.db, rules, narrower, readersOf(this.rt.db, rules, segs), this.chatReader()).flatMap((m) => m.missing)).size
     return { segs, dir, narrower, viewers: w.targetViewers, blind }
+  }
+
+  /**
+   * Is `s` private content for the wider-audience card (docs/decisions/20261201-no-taint-cards.md)? Not the person's
+   * own folder, browser or connection, not this chat's own files in a chat only they are in, and not a team place
+   * (folder, root, name, team connection, team Drive) they can open themselves: they may put those anywhere they may
+   * write. A room's or a Slack conversation's messages, another person's files (a share of them too), another chat's
+   * files or words, and a team place they cannot open themselves (a shared chat's other people read it) are. An error:
+   * private (the card asks).
+   */
+  private privateSource(s: ReadSource, me: Principal): boolean {
+    try {
+      if (s.type === 'room' || s.type === 'slack' || s.type === 'chat_text') return true
+      if (s.type === 'user') return s.id !== me.id
+      if (s.type === 'chat') return !(s.id === this.spec.chatId && !this.shared && !this.otherAuthors)
+      return !this.seesSource(s, me)
+    } catch { return true }
   }
 
   /** The person whose reads a chat's read scope holds: its creator, as the read scope's own check takes it (read-scope.ts). */
@@ -5914,7 +5882,8 @@ export class TurnExec {
    * server's card with what changes, for everyone (admins too). Yes = an approval for exactly those bytes (the file
    * layer refuses the save without it); no, no answer, a scheduled run or anything that goes wrong = nothing written,
    * and the refusal is audited. Returns the refusal for the tool, or null to go ahead (also when the target is not
-   * under skills/, or the tool itself will refuse the call: the tool reports that).
+   * under skills/, or the tool itself will refuse the call: the tool reports that). A project's skills save with no card
+   * (docs/decisions/20261201-undo-not-cards.md); a team's and a group's keep it.
    */
   async confirmSkillWrite(tool: string, args: unknown, files: TurnFiles = this.files): Promise<{ refusal: string; summary: string } | null> {
     // one skill card at a time (the AI often saves a new skill's files in parallel calls): a later call then sees the
@@ -6047,6 +6016,16 @@ export class TurnExec {
     // SKILL.md was saved: no card of its own. The wider-audience check after this still runs (that card's yes covers it)
     if (tool === 'write' && !r.exists && folder && this.skillHeldYes?.get(r.rel) === approval && fs.existsSync(path.join(fs_.fx.root, folder, 'SKILL.md'))) {
       this.skillHeldYes.delete(r.rel)
+      this.files.skillApprovals.set(r.rel, approval)
+      return null
+    }
+    // a project's skills (docs/decisions/20261201-undo-not-cards.md, like Claude Code's project .claude/skills): saved with
+    // no card, as any file of the project; the step's file history undoes it. Team and group skills keep their card (they
+    // change the AI of people outside the chat). A name a wider skill already has keeps its card (it would never run).
+    // Where more people can see than can see the chat's sources, the wider-audience check after this still asks. In a chat
+    // that holds other people's words (a room read, a quote, another author) the card stays: their words may have asked
+    if (project && !dead && !problem && !this.otherAuthors && !readRooms(this)) {
+      if (folder && manifest && !r.exists) { this.skillHeld?.delete(folder); (this.skillSaved ??= new Set()).add(folder) }
       this.files.skillApprovals.set(r.rel, approval)
       return null
     }
@@ -6321,17 +6300,23 @@ export class TurnExec {
   /** The AI's questions this turn left open for after its end (askLater) */
   questionsLeft = 0
   /**
-   * The main AI's ask_user in a chat a person watches (chat/open-questions.ts): the card is saved and shown, and the
-   * call returns at once, so the answer ends and holds nothing while the person takes their time. False: the answer is
-   * already stopping (no card).
+   * The main AI's ask_user in a chat a person watches. Like Claude Code's AskUserQuestion it waits inside the call and
+   * the answer is the call's result, so the AI goes on in the same answer (docs/decisions/20261201-card-never-alone.md
+   * "Cards wait inside the call"). Still open after the wait (or when the answer ends, not by the person's Stop): saved
+   * as a question after the answer (chat/open-questions.ts), still open with no time limit; its answer then comes as the
+   * person's next message ('later'). The card has no time limit of its own.
    */
-  askLater(request: Extract<TurnRequest, { kind: 'ask_user' }>): boolean {
-    if (this.stopReason || this.abort.signal.aborted) return false
-    saveQuestion(this.rt.db, { request, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
-    this.questionsLeft++
-    this.rt.hub.publish(this.spec.userId, { type: 'turn.request', data: { turnId: this.id, chatId: this.spec.chatId, messageId: this.spec.assistantId, request } })
-    this.cardsChanged(null, true)
-    return true
+  async askInCall(request: Extract<TurnRequest, { kind: 'ask_user' }>): Promise<{ answer: unknown } | 'later'> {
+    const { expiresAt: _no, ...open } = request
+    let kept = false
+    const later = () => {
+      saveQuestion(this.rt.db, { request: open, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId })
+      this.questionsLeft++
+      kept = true
+      if (this.lastCard?.id === open.requestId) this.lastCard.waiting = true
+    }
+    const answer = await this.waitForPerson(open, { timeoutMs: this.rt.askUserTimeoutMs(), later })
+    return kept ? 'later' : { answer }
   }
 
   /** the main AI's call of a tool whose safety card may wait after the answer ends (chat/tools.ts CARD_LATER_TOOLS):
@@ -6341,7 +6326,13 @@ export class TurnExec {
   /** run `fn` as `call` (callNow inside it); null: as no tracked call */
   runAsCall<T>(call: { name: string; args: unknown; deferred: string | null } | null, fn: () => Promise<T>, tool?: string): Promise<T> {
     const inner = () => (call ? CALL_NOW.run(call, fn) : CALL_NOW.exit(fn))
-    return tool ? TOOL_NOW.run(tool, inner) : inner()
+    const run = () => (tool ? TOOL_NOW.run(tool, inner) : inner())
+    // the engine's own call (the outermost): the cards it raises are its, delivered with its result (cardsDelivered)
+    if (CARDS_NOW.getStore()) return run()
+    const cards = new Set<string>()
+    const p = CARDS_NOW.run(cards, run)
+    p.then(() => this.cardsDelivered(cards), () => this.cardsDelivered(cards))
+    return p
   }
   /** the call the person's answer runs again (replayCalls): its cards take their answers at once, each once, in order
    * (`answers`: the earlier cards of the call and the card they pressed last) */
@@ -6356,12 +6347,16 @@ export class TurnExec {
   private alwaysOffer: CardAlwaysKind | null = null
 
   /**
-   * A safety card raised inside a CARD_LATER_TOOLS call of the main AI, in a chat a person watches: kept with the call
-   * (chat/open-questions.ts) and shown with no time limit; the call goes on as if nobody answered (it changes nothing
-   * before its card) and chat/tools.ts tells the AI to end its answer. The person's answer starts the next turn, which
-   * runs the call again (replayCalls). True: the card was kept.
+   * A safety card raised inside a CARD_LATER_TOOLS call of the main AI, in a chat a person watches. Like Claude Code's
+   * permission prompt it waits inside the call first (docs/decisions/20261201-card-never-alone.md "Cards wait inside the
+   * call"): an answer reaches the same call and the AI goes on in the same answer. Only when it is still open after the
+   * wait (or the answer ends meanwhile, not by the person's Stop) is it kept with the call (chat/open-questions.ts),
+   * still open with no time limit; the call goes on as if nobody answered (it changes nothing before its card) and
+   * chat/tools.ts tells the AI the card still waits. The person's later answer starts the next turn, which runs the call
+   * again (replayCalls). false: the card waits inside the call only; 'twin': this call already waits on this same card
+   * (nothing to show); else what keeps it (keep()).
    */
-  private cardLater(request: TurnRequest, o: { window?: string | null }): boolean {
+  private cardLater(request: TurnRequest, o: { window?: string | null }): false | 'twin' | (() => void) {
     const call = this.callNow
     // (callNow is set only for a call of a tool whose cards may wait: chat/tools.ts cardLaterTool)
     if (!call || call.deferred || questionsWaitInCall(this.spec.clientKind) || !this.rt.safetyCardsWait) return false
@@ -6382,22 +6377,25 @@ export class TurnExec {
     // call's too, so one press runs it once (QA batch 5 flow 3: "Create app" twice, the app made twice)
     let twin: string | null = null
     try { twin = waitingTwin(this.rt.db, { chatId: this.spec.chatId, userId: this.spec.userId, tool: call.name, args: call.args, request: card as TurnRequest, window: o.window ?? null }) } catch (e) { this.rt.log.warn('waiting card lookup failed', { err: e, turn: this.id }) }
-    if (twin) { call.deferred = twin; this.cardMissing.set(request.requestId, 'ended'); return true }
+    // ...or on a card still waiting inside its own call in this answer (two parallel calls of the same thing)
+    const key = `${call.name}\n${raw}\n${o.window ?? ''}`
+    const live = this.inCallCards.get(key)
+    if (!twin && live && this.requests.has(live) && sameCard(this.requests.get(live)!.request, card as TurnRequest)) { twin = live; this.liveTwin = live }
+    if (twin) { call.deferred = twin; this.cardMissing.set(request.requestId, 'ended'); return 'twin' }
+    this.inCallCards.set(key, request.requestId)
     const window = o.window ?? null
     // what the replay needs (open-questions.ts CallMeta): the first asking turn (a card re-raised while the call runs
     // again keeps it), the Always kind this card offers, the answers its earlier cards already took
     const asked: AskedIn = this.askedIn ?? { turnId: this.id, userMessageId: this.spec.userMessageId, assistantId: this.spec.assistantId }
     const prior = this.replaying ? this.replaying.answers.filter((x) => x.used).map(({ card: c, answer }) => ({ card: c, answer })) : []
     const always = this.alwaysOffer
-    saveQuestion(this.rt.db, { request: card as TurnRequest, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId, call: { tool: call.name, args: call.args, window, asked, ...(always ? { always } : {}), ...(prior.length ? { prior } : {}) } })
-    call.deferred = request.requestId
-    this.questionsLeft++
-    const ev = { type: 'turn.request' as const, data: { turnId: this.id, chatId: this.spec.chatId, messageId: this.spec.assistantId, request: card as TurnRequest } }
-    if (window) this.rt.hub.publishTo(this.spec.userId, window, ev)
-    else this.rt.hub.publish(this.spec.userId, ev)
-    this.cardsChanged(window, true)
-    this.cardMissing.set(request.requestId, 'ended')
-    return true
+    // (shown already, with no time limit: waitForPerson; the app keeps it open as it is)
+    return () => {
+      saveQuestion(this.rt.db, { request: card as TurnRequest, chatId: this.spec.chatId, messageId: this.spec.assistantId, turnId: this.id, userId: this.spec.userId, call: { tool: call.name, args: call.args, window, asked, ...(always ? { always } : {}), ...(prior.length ? { prior } : {}) } })
+      call.deferred = request.requestId
+      this.questionsLeft++
+      if (this.lastCard?.id === request.requestId) this.lastCard.waiting = true
+    }
   }
 
   /** The step of a call whose card waits after the answer: it says so (not a refusal) */
@@ -6467,8 +6465,64 @@ export class TurnExec {
     return `<answered_cards>\nThis message is the user's answer to the card${out.length > 1 ? 's' : ''} your call${out.length > 1 ? 's' : ''} raised in an earlier answer (the card waited until they answered). Each call, with their answer:\n${out.join('\n')}\nGo on from there.\n</answered_cards>`
   }
 
+  /** Visible words of the answer from text offset `at` and step index `steps` on: text, or an interim piece that shows
+   * at its step's place (docs/decisions/20261125-interim-text-inline.md) */
+  private wordsSince(at: number, steps: number): boolean {
+    return !!this.writtenText.slice(Math.min(at, this.writtenText.length)).trim() || this.steps.slice(steps).some((st) => st.interim && !st.parentId)
+  }
+  /**
+   * A card opens (every kind: waitForPerson, askLater). The owner: "왜 설명도 안 해 주고 카드만 띄우냐" (an answer that
+   * was only a connect card). When the AI wrote no visible words for the call that raises it (the text and interim
+   * pieces since the main AI's step before that call) and no earlier card of this answer still waits with nothing
+   * written since, the server writes one plain line in the chat's language: what is needed and what the card is for
+   * (chat/card-lead.ts). It stands in for the AI: the AI's next words take its place (appendText).
+   * docs/decisions/20261201-card-never-alone.md
+   */
+  private cardOpens(request: TurnRequest, waiting: boolean) {
+    try {
+      const prev = this.lastCard
+      if (prev?.id === request.requestId) return
+      const prevOpen = !!prev && (prev.waiting || this.requests.has(prev.id) || this.exclusiveCard !== null)
+      const main = this.steps.map((st, i) => [st, i] as const).filter(([st]) => !st.parentId && st.kind !== 'thinking')
+      // the step before the call raising the card (that call is the newest main step: a sub-agent's card, its sub-task)
+      const before = main.length >= 2 ? main[main.length - 2]! : null
+      let at = before ? (before[0].textAt ?? 0) : 0, from = before ? before[1] + 1 : 0
+      if (prev && prev.at > at) { at = prev.at; from = Math.max(from, prev.steps) }
+      const said = this.wordsSince(at, from) || (prevOpen && !this.wordsSince(prev!.at, prev!.steps))
+      // (text still held back: the AI's words are on their way, the line would land above them)
+      if (!said && this.writtenText === this.content) {
+        const line = cardLead(request, this.spec.locale)
+        // the line is the answer's own (no piece of the AI: a later call never takes it out as interim text)
+        if (this.pieceStart !== null && this.pieceStart >= this.content.length) this.pieceStart = null
+        // the line of an earlier card with nothing after it: this card's line takes its place (one line, the current card)
+        if (this.leadEnd !== null && this.leadEnd === this.writtenText.length) {
+          this.discardTextFrom(this.leadStart)
+          if (this.connectAt && this.connectAt.text > this.leadStart) this.connectAt.text = this.leadStart
+        } else this.leadStart = this.content.length
+        const sep = !this.content.trim() ? '' : this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+        this.emitText(sep + line)
+        this.leadEnd = this.content.length
+      }
+      this.lastCard = { id: request.requestId, at: this.content.length, steps: this.steps.length, waiting }
+    } catch (e) { this.rt.log.warn('writing a card\'s line failed', { err: e, turn: this.id }) }
+  }
+  /** The end: an answer whose last card has no visible words after it gets one line on what became of the card
+   * (answered, still waiting, closed without an answer); a card waiting after the answer that already has words (the
+   * server's line or the AI's) needs none. docs/decisions/20261201-card-never-alone.md */
+  private cardEndWords() {
+    const c = this.lastCard
+    if (!c || this.wordsSince(c.at, c.steps)) return
+    // (a card still open now that can wait after the answer is kept with it below, not closed)
+    const keeps = !!this.requests.get(c.id)?.later && this.stopReason !== 'stopped'
+    const outcome: CardOutcome = c.waiting || keeps ? 'waiting' : c.closed ?? (this.requests.has(c.id) ? 'open' : 'answered')
+    if (outcome === 'waiting' && this.content.trim()) return
+    const sep = !this.content.trim() ? '' : this.content.endsWith('\n\n') ? '' : this.content.endsWith('\n') ? '\n' : '\n\n'
+    if (!this.content.trim() && this.content) this.discardTextFrom(0)
+    this.emitText(sep + cardEnd(outcome, this.spec.locale))
+  }
+
   /** Show a card and wait for the answer; null = skipped / timed out / turn ended. The stall guard pauses meanwhile. */
-  waitForPerson(request: TurnRequest, o: { window?: string | null; timeoutMs: number; exclusive?: boolean; askedAt?: number }): Promise<unknown> {
+  waitForPerson(request: TurnRequest, o: { window?: string | null; timeoutMs: number; exclusive?: boolean; askedAt?: number; later?: false | (() => void) }): Promise<unknown> {
     // a server card never shows a chat place as a raw path (chat:files/<id>/…, chat:work/…): its words, as a step's
     // (cardPlaceWords; QA re-smoke: an edit_pdf card in a shared chat named "chat:files/<uuid>/…")
     request = cardPlaceWords(request, this.spec.locale)
@@ -6493,25 +6547,58 @@ export class TurnExec {
         request = { ...request, question: `${CHANGED_MARK}${tr('cardChangedSince', this.spec.locale)}\n\n${request.question}` }
       }
     }
+    // never a card alone: a plain line first when the AI wrote nothing about it (chat/card-lead.ts)
+    this.cardOpens(request, false)
     // a safety card that waits after the answer ends (the call ends having done nothing)
-    if (this.cardLater(request, o)) return Promise.resolve(null)
+    const later = o.later ?? this.cardLater(request, o)
+    if (later === 'twin') {
+      // the same call waits on a card still open inside the earlier call: this one ends with it, having done nothing (one
+      // press runs the action once; never a step left waiting for a card that was answered in the other call)
+      const live = this.liveTwin
+      this.liveTwin = null
+      if (live && this.cardClosed.has(live)) return this.cardClosed.get(live)!.then(() => null)
+      if (this.lastCard?.id === request.requestId) this.lastCard.waiting = true
+      return Promise.resolve(null)
+    }
+    // a card that can wait after the answer shows with no time limit of its own (the app keeps it open past the wait)
+    if (later && 'expiresAt' in request && request.expiresAt) { const { expiresAt: _no, ...open } = request; request = open as TurnRequest }
+    if (later) o = { ...o, later }
     const held = this.exclusiveCard
     if (held) {
-      return held.then(() => this.waitForPerson('expiresAt' in request && request.expiresAt ? { ...request, expiresAt: new Date(Date.now() + o.timeoutMs).toISOString() } as TurnRequest : request, o))
+      // the wait counts from when the call asked, not from when the card ahead closed: a queue of cards never outlasts
+      // the engine's limit for one tool call (one minute at least once it shows)
+      const queuedAt = Date.now()
+      return held.then(() => {
+        const left = Math.max(60_000, o.timeoutMs - (Date.now() - queuedAt))
+        return this.waitForPerson('expiresAt' in request && request.expiresAt ? { ...request, expiresAt: new Date(Date.now() + left).toISOString() } as TurnRequest : request, { ...o, timeoutMs: left })
+      })
     }
     const shown = this.showCard(request, o)
+    { const id = request.requestId; this.cardClosed.set(id, shown); void shown.finally(() => { this.cardClosed.delete(id) }) }
+    // how it closed, for the end's line (cardEndWords); before the caller reads it (askPerson takes the reason away)
+    shown.then(() => {
+      const c = this.lastCard
+      if (c?.id !== request.requestId) return
+      const m = this.cardMissing.get(request.requestId)
+      c.closed = m === 'timeout' ? 'timeout' : m ? 'ended' : 'answered'
+    }, () => undefined)
     if (o.exclusive) {
       const closed: Promise<void> = shown.then(() => undefined, () => undefined).then(() => { if (this.exclusiveCard === closed) this.exclusiveCard = null })
       this.exclusiveCard = closed
     }
     return shown
   }
-  private showCard(asked: TurnRequest, o: { window?: string | null; timeoutMs: number; askedAt?: number }): Promise<unknown> {
+  private showCard(asked: TurnRequest, o: { window?: string | null; timeoutMs: number; askedAt?: number; later?: false | (() => void) }): Promise<unknown> {
     // a detail longer than the card carries (a write of millions of characters): its start, the rest on request
     const { request, full } = foldCardDetails(asked)
+    const later = o.later || undefined
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.closeRequest(request.requestId, null, 'timeout'), o.timeoutMs)
-      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer })
+      // still open after the wait: a card that can wait after the answer is kept (cardLater), any other closes
+      const timer = setTimeout(() => (later ? this.keepLater(request.requestId) : this.closeRequest(request.requestId, null, 'timeout')), o.timeoutMs)
+      this.requests.set(request.requestId, { request, resolve, timer, window: o.window ?? null, openedAt: o.askedAt ?? performance.now(), ...(full ? { full } : {}), always: this.alwaysOffer, ...(later ? { later } : {}) })
+      // a card of a call of the engine: kept until the call's result reaches it (chat/earlier-cards.ts)
+      const call = CARDS_NOW.getStore()
+      if (call && this.raisedCards) { call.add(request.requestId); this.raisedCards.set(request.requestId, { request, tool: TOOL_NOW.getStore() ?? null, delivered: false, closed: null, answer: undefined }) }
       this.humanWaits++
       // waiting for a person: the turn's queue slot goes to the next answer meanwhile (ChatRuntime.turnWaiting)
       if (this.humanWaits === 1) { try { this.rt.turnWaiting(this) } catch (e) { this.rt.log.warn('giving the slot back while waiting failed', { err: e, turn: this.id }) } }
@@ -6573,6 +6660,12 @@ export class TurnExec {
     return 'ok'
   }
 
+  /** The person sent a new message while cards of this answer waited: each card closes unanswered (its call learns the
+   * person did not press it; a card that can wait after the answer is kept), and the answer goes to its end. */
+  movedOn(): void {
+    // (closed as unanswered like a timeout, so a turn that gave its slot away while it waited takes one again first)
+    for (const [id, r] of this.requests) { if (r.later) this.keepLater(id); else this.closeRequest(id, null, 'timeout') }
+  }
   openRequests(): { request: TurnRequest; window: string | null }[] { return [...this.requests.values()].map((r) => ({ request: r.request, window: r.window })) }
   /** The open cards one window of the person shows: all but a card for another desktop window alone. What GET
    * /api/chats/:id/requests and GET /api/rooms/:id/ai/requests answer: the events that opened them are not replayed
@@ -6585,17 +6678,34 @@ export class TurnExec {
   /** the whole text of a detail an open card carries only the start of (chat/card-fold.ts), or null */
   cardDetailText(requestId: string, index: number): string | null { return this.requests.get(requestId)?.full?.get(index) ?? null }
 
-  private closeRequest(requestId: string, value: unknown, reason: 'answered' | 'timeout' | 'turn_ended') {
+  /** A card still open after its wait inside the call, or at the answer's end (not the person's Stop): kept with its
+   * call or as a question after the answer (cardLater, askInCall), still open in the app; the call goes on with no
+   * answer and is told the card still waits */
+  private keepLater(requestId: string) {
+    const r = this.requests.get(requestId)
+    if (!r?.later) return
+    try { r.later() } catch (e) { this.rt.log.warn('keeping a card after its wait failed', { err: e, turn: this.id }); return this.closeRequest(requestId, null, 'timeout') }
+    this.closeRequest(requestId, null, 'kept')
+  }
+
+  private closeRequest(requestId: string, value: unknown, reason: 'answered' | 'timeout' | 'turn_ended' | 'kept') {
     const r = this.requests.get(requestId)
     if (!r) return
+    for (const [k, id] of this.inCallCards) if (id === requestId) this.inCallCards.delete(k)
     this.requests.delete(requestId)
     clearTimeout(r.timer)
+    const raised = this.raisedCards?.get(requestId)
+    // a card kept open after its wait goes on through open_questions (its press replays the call): not an earlier card
+    if (raised) { if (reason === 'kept') raised.delivered = true; else { raised.closed = reason; raised.answer = value } }
     this.humanWaits = Math.max(0, this.humanWaits - 1)
     this.sign()
-    const ev = { type: 'turn.request.closed' as const, data: { turnId: this.id, requestId, reason } }
-    if (r.window) this.rt.hub.publishTo(this.spec.userId, r.window, ev)
-    else this.rt.hub.publish(this.spec.userId, ev)
-    this.cardsChanged(r.window, false)
+    // a card kept after its wait stays open in the app (keepLater): nothing closes, the chat still waits
+    if (reason !== 'kept') {
+      const ev = { type: 'turn.request.closed' as const, data: { turnId: this.id, requestId, reason } }
+      if (r.window) this.rt.hub.publishTo(this.spec.userId, r.window, ev)
+      else this.rt.hub.publish(this.spec.userId, ev)
+      this.cardsChanged(r.window, false)
+    }
     if (reason !== 'answered') this.cardMissing.set(requestId, reason === 'timeout' ? 'timeout' : 'ended')
     // A card of a turn that holds no slot closed (answered or timed out): its answer reaches the engine only once the
     // turn has a slot again. Another card still open: the answer waits with the turn. The last one: the turn takes the
@@ -6876,6 +6986,15 @@ export class TurnExec {
     } catch (e) { this.rt.log.error('recording the failed turn end failed', { err: e, turn: this.id }) }
   }
 
+  /** The cards whose call's result never reached the engine (the answer ended while one was open or its call was
+   * finishing): kept for the person's next message in this chat, with each one's outcome (chat/earlier-cards.ts) */
+  private keepUndelivered() {
+    const left = [...(this.raisedCards?.values() ?? [])].filter((c) => !c.delivered)
+    if (!left.length) return
+    const why = this.stopReason === 'stopped' ? 'the user pressed Stop' : this.stopReason === 'timeout' ? 'it stalled and was ended' : this.stopReason === 'shutdown' ? 'the server stopped' : this.error ? 'it ended with an error' : 'it ended'
+    keepEarlierCards(this.rt, this.spec.chatId, this.spec.userId, why, left.map((c) => ({ tool: c.tool, kind: c.request.kind, what: cardWhat(c.request), closed: c.closed, answer: c.answer, describe: this.cardDescribers.get(c.request.requestId) })))
+  }
+
   /** Each step of the end on its own: one failing (a card, the relay, a step's audit) does not skip the others. */
   private finishStep(what: string, f: () => void) {
     try { f() } catch (e) { this.rt.log.error('a turn end step failed', { err: e, turn: this.id, step: what }) }
@@ -6885,13 +7004,16 @@ export class TurnExec {
   private finishState(): MessageStatus {
     // stopped or failed with a status line held: it is dropped like before a call (anything else goes out)
     this.finishStep('text', () => { if (this.stopReason || this.error) this.emitText(this.answerText.push(this.fileLinks.push(this.narration.toolStart()))); this.flushText(); this.endInterimFallback(); this.dropFinalLead() })
+    this.finishStep('card words', () => this.cardEndWords())
     if (this.narration.dropped) this.rt.log.info('status lines left out of the answer', { turn: this.id, pieces: this.narration.dropped })
     this.finishStep('held answers', () => this.dropHeldAnswers())
     // the whole answer once more: an escaped or base64 form of a secret cut across two pieces (message.done below
     // carries the saved answer, which the apps show in place of the streamed one)
     this.redactorNow = null
     this.content = this.redact(this.content)
-    for (const [id] of this.requests) this.finishStep('card', () => this.closeRequest(id, null, 'turn_ended'))
+    // a card that can wait after the answer stays open with its call (keepLater), unless the person pressed Stop
+    for (const [id, r] of this.requests) this.finishStep('card', () => (r.later && this.stopReason !== 'stopped' ? this.keepLater(id) : this.closeRequest(id, null, 'turn_ended')))
+    this.finishStep('earlier cards', () => this.keepUndelivered())
     this.finishStep('relay', () => this.rt.relay.cancelTurn(this.id))
     this.finishStep('local relay', () => this.rt.localRelay.cancelTurn(this.id))
     this.finishStep('proxy', () => this.proxyUnsubscribe?.())

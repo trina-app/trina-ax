@@ -98,7 +98,7 @@ describe('violations 1-4: Always holds in the person\'s own scheduled run (move,
     // a card with no Always kind (a redirect echo, a connection send) never goes on unwatched
     expect(await askConfirm(p(true), 'Echo?', 'Yes', 'No')).toBe('unattended')
     // another kind's Always does not count
-    expect(await askConfirm(p(true), 'Big?', 'Yes', 'No', { always: 'big_download' })).toBe('unattended')
+    expect(await askConfirm(p(true), 'Big?', 'Yes', 'No', { always: 'delete_files' })).toBe('unattended')
     // a person without alwaysOn (a draft, a call outside a chat): as before
     expect(await askConfirm({ locale: 'en', unattended: true, async confirm() { return true }, *turnUrls() {} }, 'Move?', 'Move', 'No', { always: 'move_files' })).toBe('unattended')
     expect(asked).toEqual([])

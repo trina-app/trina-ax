@@ -95,7 +95,7 @@ Keep FileVault enabled. Use a dedicated signed-in macOS account, not a personal 
 If Claude Code is missing, the source's tested installation command is:
 
 ```sh
-curl -fsSL https://claude.ai/install.sh | bash -s 2.1.305
+curl -fsSL https://claude.ai/install.sh | bash -s 2.1.333
 ```
 
 Use the `claude-code` pin in the received kit's `app/versions.json` if it differs. Reopen Terminal, run `claude`, sign in using an account permitted for this use, and check `claude auth status`. The alternative setup-token path stores the real token for the server and gives the engine a temporary per-turn token; actual token lifetime is determined by the provider. Do not assume a personal subscription grants team-use rights.

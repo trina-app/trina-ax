@@ -18,19 +18,20 @@ const SPEC = { adapter: 'mcp' as const, command: 'aside', args: ['mcp'], env: []
 function fakeHub() {
   const open = new Set<string>()
   const sent: { userId: string; windowId: string; ev: ServerEventInput }[] = []
-  const frames: ((s: { userId: string }, f: ClientFrame) => void)[] = []
+  const frames: ((s: { userId: string; windowId: string }, f: ClientFrame) => void)[] = []
   const windows: ((userId: string, windowId: string, state: 'open' | 'closed') => void)[] = []
   const hub = {
     publishTo(userId: string, windowId: string, ev: ServerEventInput) { sent.push({ userId, windowId, ev }); return 1 },
     isWindowOpen: (userId: string, windowId: string) => open.has(`${userId}/${windowId}`),
-    onClientFrame(h: (s: { userId: string }, f: ClientFrame) => void) { frames.push(h) },
+    onClientFrame(h: (s: { userId: string; windowId: string }, f: ClientFrame) => void) { frames.push(h) },
     onWindow(l: (userId: string, windowId: string, state: 'open' | 'closed') => void) { windows.push(l) },
   } as unknown as Hub
   return {
     hub, sent,
     open(userId: string, windowId: string) { open.add(`${userId}/${windowId}`); for (const l of windows) l(userId, windowId, 'open') },
     close(userId: string, windowId: string) { open.delete(`${userId}/${windowId}`); for (const l of windows) l(userId, windowId, 'closed') },
-    frame(userId: string, f: ClientFrame) { for (const h of frames) h({ userId }, f) },
+    /** a frame from one of the person's windows (the WebSocket's own window: the call's by default) */
+    frame(userId: string, f: ClientFrame, windowId = 'win-desk-0001') { for (const h of frames) h({ userId, windowId }, f) },
   }
 }
 const log = silentLogger
@@ -52,6 +53,9 @@ describe('local relay', () => {
     expect(call).toMatchObject({ turnId: TURN, connectionId: 'c1', name: 'Aside', spec: SPEC, message: { method: 'tools/list' } })
     // bob answering alice's call changes nothing
     f.frame('bob', { type: 'local.result', result: { callId: call!.callId, ok: true, message: { jsonrpc: '2.0', id: 'x1', result: { tools: ['bad'] } } } })
+    // ...and neither does another window of alice's (docs/decisions/20261201-window-session-binding.md)
+    f.frame('alice', { type: 'local.ack', callId: call!.callId }, 'win-other-0002')
+    f.frame('alice', { type: 'local.result', result: { callId: call!.callId, ok: true, message: { jsonrpc: '2.0', id: 'x1', result: { tools: ['forged'] } } } }, 'win-other-0002')
     f.frame('alice', { type: 'local.ack', callId: call!.callId })
     f.frame('alice', { type: 'local.result', result: { callId: call!.callId, ok: true, message: { jsonrpc: '2.0', id: 'x1', result: { tools: [] } } } })
     expect(await p).toMatchObject({ ok: true, message: { result: { tools: [] } } })
@@ -112,7 +116,10 @@ describe('local relay', () => {
     expect(got.map((c) => c.connectionId)).toEqual(['c1'])
     expect(await relay.poll('alice', 'win-poll-0001', 0)).toEqual([])
     expect(await relay.poll('bob', 'win-poll-0001', 0)).toEqual([])
-    expect(relay.result('alice', { callId: got[0]!.callId, ok: false, failure: 'declined', error: 'Cancel' })).toBe(true)
+    // only from the window the call went to (the POST names it): not without one, not from another window
+    expect(relay.result('alice', { callId: got[0]!.callId, ok: true })).toBe(false)
+    expect(relay.result('alice', { callId: got[0]!.callId, ok: true }, 'win-other-0002')).toBe(false)
+    expect(relay.result('alice', { callId: got[0]!.callId, ok: false, failure: 'declined', error: 'Cancel' }, 'win-poll-0001')).toBe(true)
     expect(await p).toMatchObject({ ok: false, failure: 'declined' })
     relay.close()
   })

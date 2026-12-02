@@ -138,7 +138,7 @@ async function withDebugger<T>(tabId: number, f: () => Promise<T>): Promise<T> {
   try { return await f() } finally { await chrome.debugger.detach({ tabId }).catch(() => {}) }
 }
 
-export const PANEL_COMMAND = 'open-panel'
+export { PANEL_COMMAND } from './platform'
 
 /** Messages from the panel page (worker.ts routes them here). */
 export async function panelMessage(msg: { type?: string; [k: string]: unknown }): Promise<unknown> {

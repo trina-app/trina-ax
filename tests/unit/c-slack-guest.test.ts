@@ -156,7 +156,9 @@ test('a link row for the guest (made by hand or before): it counts for nothing, 
 
 test('a guest cannot block a member\'s Slack link with the member\'s e-mail: refused in Profile, and one given first (or by an admin, or old data) proves nothing either way', async () => {
   // Settings › Profile: the member's address is refused (docs/DECISIONS.md "A guest can't take an e-mail used in the team")
-  const refused = await call('erin', 'PATCH', '/api/me', { email: 'Bob@acme.example' })
+  // an e-mail change asks for the password again (routes/auth.ts updateMe): this harness's people have none, so give one
+  h.ctx.db.query('UPDATE users SET password_hash = ? WHERE id = ?').run(await Bun.password.hash('erin lamp river 7', { algorithm: 'argon2id', memoryCost: 4096, timeCost: 1 }), 'erin')
+  const refused = await call('erin', 'PATCH', '/api/me', { email: 'Bob@acme.example', password: 'erin lamp river 7' })
   expect(refused.status).toBe(409)
   expect(refused.json.error.params.reason).toBe('email_in_use')
   // the address there anyway (the guest gave it before bob did): bob's link still passes the e-mail proof

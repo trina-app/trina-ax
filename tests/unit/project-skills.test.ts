@@ -333,11 +333,11 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     expect(h.ctx.db.query('SELECT session_tainted AS t FROM chats WHERE id = ?').get(c)).toEqual({ t: 0 })
   })
 
-  test('the save card names the project; saved, it is audited with the project and its creator is told', async () => {
+  // no card for a project's skills (docs/decisions/20261201-undo-not-cards.md): saved at once, audited and told as before
+  test('a project skill saves with no card; it is audited with the project and its creator is told', async () => {
     const chat = await projectChat('alice')
-    const r = await turn('alice', chat, fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch/SKILL.md', content: md('pitch', 'a pitch') }, sayResult: true }), 'save')
-    expect(r.card!.question).toContain('Save this as a skill of the project "Falcon"?')
-    expect(r.card!.question).toContain('new project skill "pitch"')
+    const r = await turn('alice', chat, fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch/SKILL.md', content: md('pitch', 'a pitch') }, sayResult: true }))
+    expect(socks.alice!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toBe(false)
     expect(fs.existsSync(path.join(h.team, 'projects/falcon/skills/pitch/SKILL.md'))).toBe(true)
     const a = h.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE action = 'skills.change' AND target = 'projects/falcon/skills/pitch/SKILL.md' ORDER BY id DESC LIMIT 1").get() as { actor_id: string; detail: string }
     expect(a.actor_id).toBe('alice')
@@ -352,8 +352,8 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     await socks.carol!.next('notice', (f) => f.data.code === 'skill_changed' && f.data.message.includes('projects/falcon/skills/pitch/SKILL.md'))
     expect(JSON.stringify((await h.api('dana').call(API.listSkillChanges, { query: { limit: 20 } })).items)).not.toContain('projects/falcon')
     expect(socks.dana!.frames.some((f) => f.type === 'notice' && JSON.stringify(f.data).includes('projects/falcon/skills/pitch'))).toBe(false)
-    // without the card the file layer refuses, also where no project is (fail closed by path; carol may write there: a
-    // member of falcon, and named by the rules of projects/nobody-yet)
+    // outside a chat turn (no approval from the turn) the file layer still refuses, also where no project is (fail closed
+    // by path; carol may write there: a member of falcon, and named by the rules of projects/nobody-yet)
     const c = crypto.randomUUID(), t = crypto.randomUUID()
     h.ctx.db.query('INSERT INTO chats (id, user_id) VALUES (?, ?)').run(c, 'carol')
     h.ctx.db.query('INSERT INTO turns (id, chat_id, user_id, engine) VALUES (?,?,?,?)').run(t, c, 'carol', 'claude-code')
@@ -363,10 +363,10 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     }
   })
 
-  test('a skills folder under projects/ that no live project has: the card says no chat follows it', async () => {
-    const r = await turn('carol', await projectChat('carol'), fake({ tool: 'write', args: { file_path: 'projects/nobody-yet/skills/x/SKILL.md', content: md('x', 'x') }, sayResult: true }), 'skip')
-    // (carol reads Korean)
-    expect(r.card!.question).toContain('프로젝트 › nobody-yet의 스킬 폴더에 저장할까요? 아직 이 폴더를 쓰는 프로젝트가 없어서 어떤 채팅도 따르지 않아요.')
+  test('a skills folder under projects/ that no live project has: saved with no card too', async () => {
+    const r = await turn('carol', await projectChat('carol'), fake({ tool: 'write', args: { file_path: 'projects/nobody-yet/skills/x/SKILL.md', content: md('x', 'x') }, sayResult: true }))
+    expect(socks.carol!.frames.some((f) => f.type === 'turn.request' && f.data.turnId === r.turnId)).toBe(false)
+    expect(fs.existsSync(path.join(h.team, 'projects/nobody-yet/skills/x/SKILL.md'))).toBe(true)
   })
 
   test('a side chat beside a room is like a room: no project skills, and it never moves into a project (QA TC-1010)', async () => {
@@ -420,7 +420,7 @@ describe('in the app: the "/" list, chats, the card, removal, the trash, schedul
     h.ctx.db.query("UPDATE projects SET created_by = 'erin' WHERE id = '01900000-0000-7000-8000-00000000f001'").run()
     try {
       const before = socks.erin!.frames.length
-      await turn('alice', await projectChat('alice'), fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch2/SKILL.md', content: md('pitch2', 'x') }, sayResult: true }), 'save')
+      await turn('alice', await projectChat('alice'), fake({ tool: 'write', args: { file_path: 'projects/falcon/skills/pitch2/SKILL.md', content: md('pitch2', 'x') }, sayResult: true }))
       // carol (an admin who is a member) is told; erin, its creator now, does not read it; nor dana, the owner, who is not
       // a member of it
       await socks.carol!.next('notice', (f) => f.data.code === 'skill_changed' && f.data.message.includes('pitch2'))

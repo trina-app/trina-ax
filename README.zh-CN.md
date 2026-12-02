@@ -5,7 +5,7 @@
 <h1>Trina AX</h1>
 
 <b>整个团队共用的 AI。</b><br>
-Trina AX 把团队的文件、技能和工具集中在一台服务器上。每个人的 AI 都从这里开始。<br>同事的 AI 会话，点开就能接着做。AI 打开的每个文件，都会按提问者本人的权限检查。
+Trina AX 把团队的文件、技能和工具集中在一台服务器上。每个人的 AI 都从这里开始。<br>同事的 AI 会话，点开就能接着做。AI 只能打开提问者本人能打开的文件。
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-zh.png" height="40" alt="无需注册，1 分钟试用"></a>
 
@@ -37,15 +37,15 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v4/set-up-once-zh-dark.webp"><img src="docs/images/readme/v4/set-up-once-zh-light.webp" width="100%" alt="一个人在 Trina 服务器上把 AI 账号、Google、应用、公司 API、Slack、技能和团队文件设置一次，用 Mac 的 Alex、用 iPhone 的 Mina、用 Windows 的 Sam、用浏览器的 Leo 和用 Android 的 Jordan，他们的 AI 都能用上。"></picture>
 
-| 设置一次 | 每个人都能用上 |
-| --- | --- |
-| **AI 账号。** 所有者或管理员接入 Claude 或 OpenAI 的 API 密钥，或条款允许的套餐。 | 全员都能提问、得到回答；token 上限可按人、小组或团队设置。 |
-| **Google。** 把 Drive 文件夹共享给团队，或为 Gmail、Calendar、Docs 和 Sheets 接入一个团队账号（共享邮箱或日历）。 | 你选定的人可以在自己的对话里使用。每个人也可以另外接入自己的 Google 账号。 |
-| **应用。** 应用列表里的 Higgsfield、Notion、Linear、Figma 等，或填地址接入任意 MCP 服务器（比如 Bright Data）。 | 每个人的对话里都能用这个应用的工具：可以共用一个团队账号登录，也可以各自用自己的账号登录。 |
-| **公司 API。** 一个地址、一个密钥和几行说明。 | AI 可以调用你们自己的系统，范围仅限这个地址。 |
-| **Slack。** 所有者或管理员添加一次。 | 在私信里，或在邀请了 Trina 的频道里提问，Trina 按你本人的权限回答。 |
-| **技能。** 写一个 `SKILL.md`，或直接导入你 `.claude`、`.codex` 文件夹里的技能。 | 每个人的 AI 都按同样的步骤做。输入 `/` 就能用。 |
-| **团队文件。** 一个团队云盘：全公司、小组、项目、团队技能和个人文件夹。 | 每个人的 AI 都从团队文件开始，只打开本人有权打开的内容。 |
+| | 设置一次 | 每个人都能用上 |
+| --- | --- | --- |
+| **AI&nbsp;账号** | 所有者或管理员接入 Claude 或 OpenAI 的 API 密钥，或条款允许的套餐。 | 全员都能提问、得到回答；token 上限可按人、小组或团队设置。 |
+| **Google** | 共享 Drive 文件夹，或为 Gmail、Calendar、Docs 和 Sheets 接入一个团队 Google 账号。 | 你选定的人在对话里使用；每个人也能接入自己的账号。 |
+| **应用** | 选用 Higgsfield、Notion、Linear、Figma 等，或填地址接入任意 MCP 服务器。 | 每个人的对话里都能用应用的工具：共用团队账号登录，或各自登录。 |
+| **公司&nbsp;API** | 填一个地址、一个密钥和几行说明。 | AI 可以调用你们自己的系统，范围仅限这个地址。 |
+| **Slack** | 所有者或管理员添加一次。 | 在私信里，或在邀请了 Trina 的频道里提问，Trina 按你本人的权限回答。 |
+| **技能** | 写一个 `SKILL.md`，或直接导入你 `.claude`、`.codex` 文件夹里的技能。 | 每个人的 AI 都按同样的步骤做。输入 `/` 就能用。 |
+| **团队文件** | 一个团队云盘，放全公司、小组、项目、团队技能和个人文件夹。 | 每个人的 AI 都从团队文件开始，只打开本人有权打开的内容。 |
 
 <table>
 <tr>
@@ -63,23 +63,23 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 ## 每个人用它做什么
 
-### 同事做到一半，你接着往下做
+### 看同事怎么用 AI，再接着往下做
 
-在团队项目里打开同事的 AI 会话，之前的对话和回答都看得到，马上就能接着问。新的回答按提问者本人的权限处理。其他会话也能像 Google Drive 里的文件一样，共享给个人或小组。
+在团队项目里打开同事的 AI 会话，就能看到他们具体问了什么、AI 是怎么做的；看懂学会了，直接接着往下问。新的回答按你本人的权限处理。其他会话也能像 Google Drive 里的文件一样，共享给个人或小组。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina 打开 Leo 和 Sam 在 Food expo 项目里开始的 Expo card news 会话，一边开着图文卡片，一边读完他们的对话，然后请 Trina 把标题改短；Trina 的回答按她的权限处理，并打开新的封面。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina 打开 Leo 和 Sam 在 Food expo 项目里开始的 Expo card news 会话，一边开着图文卡片（深色封面上写着“Food arrives cold, every time.”），一边读他们问了什么。她请 Trina 把封面改成倒计时，Trina 按她的权限处理，把第 1 张改成奶油色背景、超大的“2 days to go”和展位 B14。"></picture>
 
-### 在任何聊天旁边问 Trina，回答一键发出
+### 大脑在团队服务器上，双手在你的电脑上
 
-每个聊天旁边都有一个只有你能看到的侧边聊天。在那里问 Trina 这段对话或其中某个文件的事，点一下就能把回答发到聊天里。
+团队的 AI 运行在团队服务器上，团队的文件、聊天、技能和连接也都在那里，每一步做什么都在服务器上决定。你的电脑只做服务器让它做的事：打开你允许的网站（在桌面应用或你自己的 Chrome 里）、使用你连接的应用、运行你点“运行”批准的命令。AI 运行的每条终端命令都会记入管理员的活动日志；在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/room-share-dark.webp"><img src="docs/images/readme/v5/room-share-light.webp" width="100%" alt="在 Expo booth crew 群聊里，Mina 打开场馆的参展规定 PDF，在只有她能看到的侧边聊天里请 Trina 做一页展位清单，再一键把回答发到群里；Sam 随后回复。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="在桌面应用里，Mina 请 Trina 根据团队的 Booth shift plan，在 Dawnroute 办公网络上的活动登记页（Event desk）登记展会展位的人员。Trina 在服务器上的团队文件里找到排班表，打开办公网络地址前先问一次，然后在 Mina 电脑上的浏览器面板里填好表单并保存：展位 B14 已保存 4 人。"></picture>
 
-### 每个人的 AI，只能看到本人能打开的内容
+### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 
-每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查。Mina 打不开 Finance，她的 AI 也打不开。[权限说明](docs/PERMISSIONS.md)
+像在 Google Drive 里一样，把文件夹共享给个人或小组：可查看或可编辑，也可以只限几个人打开。每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查，所以每个人的 AI 能打开的正好是本人能打开的。Mina 打不开 Finance，她的 AI 也打不开。[权限说明](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="管理员打开文件夹权限，把 Sales 文件夹设为 Sales 小组可编辑、其他所有人只能查看，然后查看 Mina 能打开哪些：Finance 在“无法打开”下面。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="在管理 › 文件夹权限里，管理员打开 Sales 文件夹的共享窗口（Sales 小组可编辑、其他所有人可查看、已限制访问），然后查看 Mina 能打开哪些：Finance 在“无法打开”下面。"></picture>
 
 **文件按内容就能找到。** 每天夜里，团队的 AI 会读一遍共享、小组和项目文件夹里新增和改动的文件，给每个文件写一行说明，讲清它是什么。所以哪怕扫描件叫 `temp.pdf`、照片叫 `IMG_2031.jpg`，也能按内容找到。这一步用的是团队的 AI 账号，从不读取个人文件夹。我们用 2238 个虚构文件做了测试：184 个问题里，Claude Code 有这些说明时找对了 181 个，没有时找对 172 个。
 
@@ -93,7 +93,8 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 <td width="50%"><h4>全局搜索</h4>用 ⌘K 搜索聊天、历史、项目、文件、技能和定时任务。<br><br><img src="docs/site/images/search/palette.webp" alt="⌘K 搜索：聊天、历史、项目、文件、技能和定时任务"></td>
 </tr>
 <tr>
-<td colspan="2"><h4>像 Slack 一样的团队聊天，自带 Trina AI</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。在任何聊天旁边，都能打开只有你能看到的侧边聊天问 Trina。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
+<td width="50%"><h4>在聊天旁边问</h4>侧边聊天只有你能看到；点一下，Trina 的回答就发到聊天里。<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crew 聊天里的参展规定 PDF，旁边是 Trina 的侧边聊天：一份展位清单的回答和“发送到聊天”按钮"></td>
+<td width="50%"><h4>像 Slack 一样的团队聊天，自带 Trina AI</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
 </tr>
 </table>
 
@@ -116,7 +117,7 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 ### AI 没有自己的权限
 
-每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查。同样一句“总结一下我们的入职政策”，只有有权阅读人事文件的人提问时，才会用到人事文件。技能只是一份你本来就能看到的说明，不会带来额外的权限。AI 把大请求的一部分交给辅助 AI 时，每个辅助 AI 都以同一个人的身份工作，每次请求文件都要经过同样的权限检查。
+每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查。同样一句“总结一下我们的入职政策”，只有有权阅读人事文件的人提问时，才会用到人事文件。技能只是告诉 AI 怎么做一件事，从不带来额外的权限。AI 把大请求的一部分交给辅助 AI 时，每个辅助 AI 都以同一个人的身份工作，每次请求文件都要经过同样的权限检查。
 
 ### 引擎运行在沙箱里（Linux 服务器）
 

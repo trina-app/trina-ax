@@ -1,0 +1,291 @@
+# Engine follow: once a day, a newer Claude Code (its `stable` channel) or Codex CLI (its latest release) than
+# versions.json pins gets the part of the engine gate that needs no login (docs/AGENTS/plan/20261201-0615-engine-auto-follow.md):
+#   Claude Code: tests/engine/lockdown-claude-subagents.ts, with and without --oauth (the real binary, a fake model),
+#                tests/engine/claude-login-real.ts up to the paste prompt, and the engine unit tests;
+#   Codex CLI:   tests/engine/managed-real.ts (the real binary, a fake Responses service) and the engine unit tests.
+# Green: a DRAFT bump PR into dev (versions.json, engines.lock.json, the guides' install line or the Codex catalog),
+# labelled needs-human-login-check. Red: one issue per engine version with the failing output, secrets blanked.
+# The gate jobs run the new engine, so nothing they upload is ever run: the bump job makes every bump file with this
+# repository's code (read-only token), the report job reads the gates' text and copies the bump's exact files, and only
+# its last step has the token.
+#
+# What it never does: hold a Claude or ChatGPT login (Trina owns none; the real lockdown-claude.ts / lockdown-codex.ts
+# runs, the one real setup-token sign-in and a Codex catalog from an account's models_cache.json are a person's, listed
+# in the PR), merge or queue anything, touch dev-build.yml. Secrets: none; GITHUB_TOKEN only, write access only in the
+# report job. A PR made with GITHUB_TOKEN starts no CI and this repository may not let Actions open PRs at all: the
+# report job then opens an issue with the branch and the compare link instead, and either way a person pushes or
+# re-queues to start CI.
+#
+# workflow_dispatch: `claude` / `codex` force a version (empty: the check decides), `dry_run` (default on) prints what
+# the report would do and writes nothing. The schedule always writes.
+name: Engine follow
+
+on:
+  schedule:
+    - cron: '30 21 * * *' # 06:30 KST
+  workflow_dispatch:
+    inputs:
+      claude:
+        description: 'Claude Code version to test (empty: the stable channel, if newer than the pin)'
+        required: false
+        default: ''
+      codex:
+        description: 'Codex CLI version to test (empty: the latest release, if newer than the pin)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Print the PR or issue instead of writing it'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-follow
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: 1.3.12
+  GO_VERSION: 1.27.3
+  # the schedule runs the default branch's copy of this file, but follows dev's pins and code; a manual or push run
+  # tests the ref it ran on
+  TARGET_REF: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
+
+jobs:
+  check:
+    name: Newer engine releases
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      claude: ${{ steps.check.outputs.claude }}
+      codex: ${{ steps.check.outputs.codex }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TARGET_REF }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - id: check
+        name: Compare with versions.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          IN_CLAUDE: ${{ inputs.claude }}
+          IN_CODEX: ${{ inputs.codex }}
+        run: |
+          args=()
+          if [[ -n "$IN_CLAUDE" ]]; then args+=(--claude "$IN_CLAUDE"); fi
+          if [[ -n "$IN_CODEX" ]]; then args+=(--codex "$IN_CODEX"); fi
+          bun scripts/ci/engine-follow.ts check "${args[@]}"
+
+  gate:
+    name: Gate (${{ matrix.engine }})
+    needs: check
+    if: needs.check.outputs.claude != '' || needs.check.outputs.codex != ''
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [claude, codex]
+    env:
+      ENGINE: ${{ matrix.engine }}
+      VERSION: ${{ matrix.engine == 'claude' && needs.check.outputs.claude || needs.check.outputs.codex }}
+    steps:
+      - name: Nothing for this engine
+        if: env.VERSION == ''
+        run: echo "no newer ${ENGINE}"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.VERSION != ''
+        with:
+          ref: ${{ env.TARGET_REF }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: env.VERSION != ''
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: env.VERSION != ''
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/go.sum
+      - name: Install, the test tools, and the native helpers
+        if: env.VERSION != ''
+        run: |
+          # what the test fixtures and lock-engines.ts use (ci.yml installs the same on Linux)
+          brew install pandoc ripgrep poppler gnupg >/dev/null
+          rg --version | head -1; pandoc --version | head -1; gpg --version | head -1
+          bun install --frozen-lockfile
+          bash native/build.sh
+      - name: Download the engine (checked against its manifest or GitHub's digest)
+        if: env.VERSION != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bin=$(bun scripts/ci/engine-follow.ts fetch --engine "$ENGINE" --version "$VERSION" --out "$RUNNER_TEMP/engine" | tail -n 1)
+          echo "ENGINE_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Move the pin in the checkout
+        if: env.VERSION != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$ENGINE" == codex ]]; then bun scripts/ci/engine-follow.ts prepare --engine codex --version "$VERSION" --codex-bin "$ENGINE_BIN"
+          else bun scripts/ci/engine-follow.ts prepare --engine claude --version "$VERSION"; fi
+          # the Linux download pins (the Claude manifest checked with gpg, the Codex digests from GitHub)
+          bun scripts/linux/lock-engines.ts
+      # every gate step runs (continue-on-error) and keeps its output; the last step decides
+      - id: sub
+        name: Sub-agent lockdown (fake model)
+        if: env.VERSION != '' && env.ENGINE == 'claude'
+        continue-on-error: true
+        env:
+          MYCEL_WORK: ${{ runner.temp }}/w1
+        run: bun tests/engine/lockdown-claude-subagents.ts --claude "$ENGINE_BIN" > "$RUNNER_TEMP/gate-subagents.log" 2>&1
+      - id: suboauth
+        name: Sub-agent lockdown --oauth (fake model)
+        if: env.VERSION != '' && env.ENGINE == 'claude'
+        continue-on-error: true
+        env:
+          MYCEL_WORK: ${{ runner.temp }}/w2
+        run: bun tests/engine/lockdown-claude-subagents.ts --claude "$ENGINE_BIN" --oauth > "$RUNNER_TEMP/gate-subagents-oauth.log" 2>&1
+      - id: login
+        name: Claude sign-in up to the paste prompt (no sign-in)
+        if: env.VERSION != '' && env.ENGINE == 'claude'
+        continue-on-error: true
+        run: bun tests/engine/claude-login-real.ts --claude "$ENGINE_BIN" > "$RUNNER_TEMP/gate-login.log" 2>&1
+      - id: managed
+        name: Codex managed run (fake Responses service)
+        if: env.VERSION != '' && env.ENGINE == 'codex'
+        continue-on-error: true
+        env:
+          MYCEL_WORK: ${{ runner.temp }}/w3
+        run: bun tests/engine/managed-real.ts --codex "$ENGINE_BIN" > "$RUNNER_TEMP/gate-managed.log" 2>&1
+      - id: units
+        name: Engine unit tests
+        if: env.VERSION != ''
+        continue-on-error: true
+        env:
+          MYCEL_WORK: ${{ runner.temp }}/w4
+        # a hosted macOS runner is slow and shared: the stall-guard tests time real seconds, so a longer per-test limit
+        run: |
+          bun test --timeout 30000 tests/unit/engine-prompt-pin.test.ts tests/unit/engine.test.ts tests/unit/turn-deadline.test.ts tests/unit/turn-slot-leaks.test.ts \
+            tests/unit/turn-waiting-slots.test.ts tests/unit/turn-write-limits.test.ts tests/unit/a-admin.test.ts tests/unit/subagents.test.ts \
+            tests/unit/anthropic-gateway.test.ts tests/unit/g-bundle-linux.test.ts tests/unit/docs-claude-pin.test.ts tests/unit/codex-local-launch.test.ts \
+            tests/unit/proxy-codex.test.ts > "$RUNNER_TEMP/gate-units.log" 2>&1
+      - name: Result
+        if: env.VERSION != ''
+        env:
+          SUB: ${{ steps.sub.outcome }}
+          SUBOAUTH: ${{ steps.suboauth.outcome }}
+          LOGIN: ${{ steps.login.outcome }}
+          MANAGED: ${{ steps.managed.outcome }}
+          UNITS: ${{ steps.units.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/logs"
+          ok=true
+          for s in "$SUB" "$SUBOAUTH" "$LOGIN" "$MANAGED" "$UNITS"; do if [[ "$s" == failure ]]; then ok=false; fi; done
+          {
+            echo "engine=$ENGINE"; echo "version=$VERSION"; echo "ok=$ok"
+            echo "steps=subagents:${SUB:-skipped} subagents-oauth:${SUBOAUTH:-skipped} sign-in:${LOGIN:-skipped} codex-managed:${MANAGED:-skipped} units:${UNITS:-skipped}"
+          } > "$RUNNER_TEMP/out/result.txt"
+          for f in "$RUNNER_TEMP"/gate-*.log; do [[ -f "$f" ]] && bun scripts/ci/engine-follow.ts redact "$f" > "$RUNNER_TEMP/out/logs/$(basename "$f")"; done
+          # the only file besides text: the Codex catalog, which the bump job checks as data and writes again itself
+          if [[ "$ENGINE" == codex && -f "scripts/linux/engines/codex-$VERSION.model_catalog.json" ]]; then cp "scripts/linux/engines/codex-$VERSION.model_catalog.json" "$RUNNER_TEMP/out/catalog.json"; fi
+          cat "$RUNNER_TEMP/out/result.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.VERSION != ''
+        with:
+          name: gate-${{ matrix.engine }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+
+  # Nothing a gate uploaded is run: it ran the new engine. This job makes the bump with this repository's code
+  # (prepare + lock-engines.ts) and takes from the gate only result.txt (checked) and the Codex catalog (checked as
+  # data, written again). Read-only: its token only reads GitHub's release API.
+  bump:
+    name: Make the bump
+    needs: [check, gate]
+    if: always() && (needs.check.outputs.claude != '' || needs.check.outputs.codex != '')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CLAUDE_V: ${{ needs.check.outputs.claude }}
+      CODEX_V: ${{ needs.check.outputs.codex }}
+    outputs:
+      # engine, path, SHA-256 of every bump file: the report takes only these bytes from the `bumps` artifact
+      digests: ${{ steps.bump.outputs.digests }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TARGET_REF }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: gate-*
+          path: ${{ runner.temp }}/gates
+      - id: bump
+        name: Versions, lock and the guides or the Codex catalog, from this checkout's code
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/engine-follow-report.sh bump "$RUNNER_TEMP/gates" "$RUNNER_TEMP/bumps"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bumps
+          path: ${{ runner.temp }}/bumps
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    name: Draft PR or issue
+    needs: [check, gate, bump]
+    # the bump job must have finished: a gate process could upload a `bumps` artifact of its own before it
+    if: always() && needs.bump.result == 'success' && (needs.check.outputs.claude != '' || needs.check.outputs.codex != '')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      # writes only on the schedule or a manual run with dry_run off; any other run (a push, say) only prints
+      DRY_RUN: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)) && '0' || '1' }}
+      CLAUDE_V: ${{ needs.check.outputs.claude }}
+      CODEX_V: ${{ needs.check.outputs.codex }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TARGET_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: gate-*
+          path: ${{ runner.temp }}/gates
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bumps
+          path: ${{ runner.temp }}/bumps
+        continue-on-error: true
+      - name: Local branches and texts (no token)
+        env:
+          BUMP_DIGESTS: ${{ needs.bump.outputs.digests }}
+        run: bash scripts/ci/engine-follow-report.sh build "$RUNNER_TEMP/gates" "$RUNNER_TEMP/bumps"
+      - name: Push and open the drafts or issues (the only step with the token)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/engine-follow-report.sh publish

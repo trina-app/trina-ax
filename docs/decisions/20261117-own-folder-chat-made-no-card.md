@@ -1,7 +1,7 @@
 # After a room read, a chat changes its own drafts in the person's own folder without a card
 
 - Date: 2026-11-17
-- Status: accepted
+- Status: superseded by [20261201-no-taint-cards.md](20261201-no-taint-cards.md)
 - Supersedes: none (widens, for one case, the own-folder rule of docs/DECISIONS.md "대화방을 읽은 뒤 카드 줄이기", which
   covered a new file in the person's own folder or one made in the same answer)
 - Branch: fix/own-folder-cards
@@ -64,7 +64,7 @@
   counted any share row as "others can open it"; a row counts now only when someone is on it.
 - **Rule A is unchanged:** Always allow stays final; this rule is for people who have not chosen it.
 - **Results:** FL-08 and FL-12, default and always, before and after: see the PR.
-- **Tests:** tests/unit/b-own-folder-chat-made.test.ts (FL-08's own-folder cards gone; a card each for a shared
+- **Tests:** tests/unit/b-own-folder-chat-made.test.ts (removed with 20261201-no-taint-cards.md; FL-08's own-folder cards gone; a card each for a shared
   personal subfolder, a file with a link, a file there before, one made by another chat, one the person changed, a
   copied file, a renamed file, a skill file, an instruction file, a group folder and a room file saved over the draft; the PDF tools' new own-folder outputs, and a card for a replace,
   an output over a file the chat did not make, a team-folder output and a split into a group folder).

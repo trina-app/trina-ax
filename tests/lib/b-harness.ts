@@ -17,6 +17,7 @@ import { insertRow } from '../../server/src/credentials/service'
 import { credentialsOf } from '../../server/src/credentials/store'
 import net from 'node:net'
 import type { AuthInfo, SessionService } from '../../server/src/services'
+import { verifyPassword } from '../../server/src/auth/passwords'
 import { configureChat, getChatRuntime, type ChatRuntimeOptions } from '../../server/src/chat/runtime'
 import { LocalEngines, StaticEngines, type EngineConfs } from '../../server/src/chat/engines'
 import { makeFixture, seed } from './fixtures'
@@ -93,7 +94,13 @@ const sessionModule: RouteModule = {
         return a
       },
       verifyPassword: testSessions.verifyPassword,
-      verifyReauth: testSessions.verifyReauth,
+      // the people here have no password, so a re-check fails, unless a test gives one (password_hash): then the
+      // password is checked as a real sign-in checks it (an e-mail change in Settings › Profile needs it)
+      async verifyReauth(userId, sessionId, proof, info) {
+        const row = ctx.db.query('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash: string | null } | null
+        if (row?.password_hash && 'password' in proof && typeof proof.password === 'string') return verifyPassword(proof.password, row.password_hash)
+        return testSessions.verifyReauth(userId, sessionId, proof, info)
+      },
     }
   },
   register() {},
@@ -109,7 +116,7 @@ export interface Harness {
   api(user: string, o?: { window?: string; client?: ClientKind }): ApiClient
   /** raw request (status checks) */
   req(user: string | null, p: string, init?: RequestInit & { window?: string; client?: ClientKind }): Promise<Response>
-  ws(user: string, o?: { windowId?: string; epoch?: string; after?: number; client?: ClientKind; origin?: string | null; bearer?: boolean; pane?: number; userAgent?: string }): Promise<TestSocket>
+  ws(user: string, o?: { windowId?: string; epoch?: string; after?: number; client?: ClientKind; origin?: string | null; bearer?: boolean; pane?: number; userAgent?: string; query?: Record<string, string> }): Promise<TestSocket>
   rt(): ReturnType<typeof getChatRuntime>
   close(): Promise<void>
 }
@@ -272,6 +279,7 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
       if (w.epoch !== undefined) q.set('epoch', w.epoch)
       if (w.after !== undefined) q.set('after', String(w.after))
       if (w.pane !== undefined) q.set('pane', String(w.pane))
+      for (const [k, v] of Object.entries(w.query ?? {})) q.set(k, v)
       const h: Record<string, string> = w.bearer ? {} : headers(user, undefined, w.client)
       if (w.origin !== null && !w.bearer) h.origin = w.origin ?? url
       if (w.client && w.bearer) h['x-test-client'] = w.client

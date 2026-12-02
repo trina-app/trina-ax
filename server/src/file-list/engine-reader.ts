@@ -26,6 +26,7 @@ import { ClaudeStreamParser } from '../engine/claude-parse'
 import { CodexEventParser } from '../engine/codex-parse'
 import { Utf8Lines, Utf8Text } from '../engine/lines'
 import { LocalEngines, type EngineConfs } from '../chat/engines'
+import { initPluginProblem } from '../chat/subagents'
 import { issueProxyToken, revokeProxyTokens, type ProxyTurnEvent } from '../proxy/model-proxy'
 import { CODEX_IMAGES } from './policy'
 import { blocksAsText, ReaderLimit, ReaderUnavailable, SYSTEM_PROMPT, type Block, type ReadOptions, type Reader, type ReaderAnswer } from './reader'
@@ -198,6 +199,7 @@ export class EngineReader implements Reader {
       const parser = this.engine === 'claude-code' ? new ClaudeStreamParser() : new CodexEventParser()
       const errors: { code: string; message: string }[] = []
       let toolUse = false
+      const stopped: { lockdown: string | null } = { lockdown: null }
       const h = core.launcher.launch(lr)
       kill = () => h.kill()
       const onAbort = () => h.kill()
@@ -212,6 +214,8 @@ export class EngineReader implements Reader {
           if (e.type === 'usage' && !e.running) { usage.input += e.inputTokens; usage.output += e.outputTokens; usage.costUsd += e.costUsd ?? 0 }
           else if (e.type === 'error') errors.push({ code: e.code, message: e.message })
           else if (e.type === 'tool_start') { toolUse = true; h.kill() }
+          // the reader reads untrusted file text: a plugin that loaded despite the lockdown stops it before any answer
+          else if (e.type === 'init' && !stopped.lockdown) { stopped.lockdown = initPluginProblem(e); if (stopped.lockdown) h.kill() }
         }
       }
       try {
@@ -229,6 +233,10 @@ export class EngineReader implements Reader {
           .run(usage.input, usage.output, usage.costUsd, turn.id)
       }
       signal.throwIfAborted()
+      if (stopped.lockdown) {
+        this.ctx.log.warn('file list: reader stopped at the engine lockdown', { engine: this.engine, problem: stopped.lockdown })
+        throw new ReaderUnavailable(`the engine lockdown stopped the reader (${stopped.lockdown.slice(0, 200)})`)
+      }
       if (toolUse) throw new ReaderUnavailable('the reader tried to use a tool')
       if (limited) throw new ReaderLimit(`the AI reported a limit (${limited})`)
       if (refused) throw new ReaderUnavailable(`the AI connection was refused (${refused})`)

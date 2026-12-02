@@ -57,32 +57,12 @@ import { acceptLanguage, precheckTarget } from './web-fetch'
 import { teamDefaultLocale } from '../admin/settings'
 import { diskStat } from '../system/disk-stat'
 
-/** larger downloads ask the person first (save_url's card) */
-export const ASK_ABOVE_BYTES = 1024 ** 3
 // free space a download must leave on the data disk (system/disk-stat.ts, shared with the speech model's download)
 export { DISK_RESERVE_FRACTION, DISK_RESERVE_MAX, DISK_RESERVE_MIN, diskReserve } from '../system/disk-stat'
 import { diskReserve } from '../system/disk-stat'
 import { copyOffLoop } from '../files/copy-off-loop'
 
 export const TEXT = {
-  large: {
-    ko: 'AI가 큰 파일을 받으려고 해요. 이 파일은 {size}예요. 서버 디스크 여유는 {free}예요. 받을까요?\n\n{url}',
-    en: 'The AI wants to download a large file. This file is {size}. The server has {free} of free disk space. Download it?\n\n{url}',
-    id: 'AI ingin mengunduh berkas besar. Berkas ini berukuran {size}. Ruang disk server yang masih kosong {free}. Unduh?\n\n{url}',
-    ja: 'AIが大きなファイルをダウンロードしようとしています。このファイルは{size}です。サーバーのディスクの空きは{free}です。ダウンロードしますか？\n\n{url}',
-    es: 'La IA quiere descargar un archivo grande. Este archivo ocupa {size}. El servidor tiene {free} libres en el disco. ¿Descargarlo?\n\n{url}',
-    zh: 'AI 想下载一个大文件。此文件大小为{size}。服务器剩余磁盘空间为{free}。要下载吗？\n\n{url}',
-  },
-  largeUnknown: {
-    ko: 'AI가 받는 파일이 1 GB를 넘었어요. 사이트가 크기를 미리 알려 주지 않았어요(지금까지 {size}). 서버 디스크 여유는 {free}예요. 계속 받을까요?\n\n{url}',
-    en: 'The file the AI is downloading has passed 1 GB. The site did not say how large it is ({size} so far). The server has {free} of free disk space. Keep downloading?\n\n{url}',
-    id: 'Berkas yang diunduh AI sudah melewati 1 GB. Situs tidak memberi tahu ukurannya ({size} sejauh ini). Ruang disk server yang masih kosong {free}. Lanjutkan mengunduh?\n\n{url}',
-    ja: 'AIがダウンロード中のファイルが1 GBを超えました。サイトはサイズを事前に知らせていません（ここまで{size}）。サーバーのディスクの空きは{free}です。ダウンロードを続けますか？\n\n{url}',
-    es: 'El archivo que la IA está descargando ya pasó de 1 GB. El sitio no indicó su tamaño ({size} hasta ahora). El servidor tiene {free} libres en el disco. ¿Seguir descargando?\n\n{url}',
-    zh: 'AI 正在下载的文件已超过1 GB。网站没有说明文件大小（目前已下载{size}）。服务器剩余磁盘空间为{free}。要继续下载吗？\n\n{url}',
-  },
-  allow: { ko: '받기', en: 'Download', id: 'Unduh', ja: 'ダウンロード', es: 'Descargar', zh: '下载' },
-  deny: { ko: '그만두기', en: 'Stop', id: 'Batalkan', ja: 'やめる', es: 'Cancelar', zh: '停止' },
   redirectEcho: {
     ko: "AI가 저장하려는 주소가 다른 주소로 넘어가는데, 넘어가는 주소에 AI가 이 대화에서 앞서 보낸 내용이 들어 있어요. 내 정보가 새어 나가지 않는지 확인해 주세요.\n\n{url}",
     en: "The address the AI is saving from sends it on to another one, and that address contains something the AI sent earlier in this chat. Check that it doesn't leak your information.\n\n{url}",
@@ -116,7 +96,6 @@ export const humanBytes = (n: number) => n < 1024 ? `${n} B` : n < 1024 ** 2 ? `
 export interface SaveUrlOptions extends Pick<DownloadOptions, 'lookup' | 'testAllow' | 'insecureTlsForTests' | 'connectTimeoutMs' | 'idleTimeoutMs' | 'roomStep' | 'totalTimeoutMs'> {
   statfs?: (p: string) => StatFs
   normalize?: (bytes: Uint8Array, signal?: AbortSignal) => Promise<unknown>
-  askAbove?: number
 }
 
 type Input = z.output<typeof SaveUrlInput>
@@ -239,7 +218,6 @@ export async function saveUrl(ctx: AppContext, a: Input, t: ToolCtx, o: SaveUrlO
       else if (how === 'site') confirmed = ' (site allowed in this chat)'
       else if (how === 'all') confirmed = ' (all websites allowed)'
       await widen()
-      let largeOk = false
       // a redirect to an address that echoes what the AI sent (a link shortener or a service's "/out?to=" given the
       // AI's address): the person decides, whatever opened the first address (tools/connection-urls.ts redirectGuard,
       // shared with web_fetch)
@@ -251,22 +229,13 @@ export async function saveUrl(ctx: AppContext, a: Input, t: ToolCtx, o: SaveUrlO
       const r = await downloadToFile(source, tmp, {
         lookup: o.lookup, testAllow: o.testAllow, insecureTlsForTests: o.insecureTlsForTests, connectTimeoutMs: o.connectTimeoutMs, idleTimeoutMs: o.idleTimeoutMs, roomStep: o.roomStep, totalTimeoutMs: o.totalTimeoutMs,
         blockedIps, signal: t.signal, acceptLanguage: acceptLanguage(t.person?.locale ?? teamDefaultLocale(ctx.db)),
-        askAbove: o.askAbove ?? ASK_ABOVE_BYTES,
-        onLarge: async ({ size: total, received }) => {
-          const shown = humanBytes(total ?? received)
-          // nobody to ask (a scheduled run): only the person's own Always for big downloads lets it go on (Rule A)
-          if (!t.person || (t.person.unattended && !t.person.alwaysOn?.('big_download'))) throw new ToolError(`this file is ${total === null ? 'over' : ''} ${shown}, larger than ${humanBytes(o.askAbove ?? ASK_ABOVE_BYTES)}, and a download that large needs the user's OK, which nobody can give here (a scheduled run), so it was skipped and nothing was saved. Say so in the summary; the user can ask for it in a chat`.replace(/ {2,}/g, ' '))
-          const free = Math.min(...disks([work, ctx.engineConfig.teamRoot], statfs).map((d) => d.free))
-          const question = fill(TEXT[total === null ? 'largeUnknown' : 'large'][L], { size: shown, free: Number.isFinite(free) ? humanBytes(free) : '?' }).replace('{url}', () => source.length > 2000 ? source.slice(0, 2000) + '…' : source)
-          if (!(await t.person.confirm(question, TEXT.allow[L], TEXT.deny[L], { always: 'big_download' }))) throw new ToolError(`the user chose not to download this ${shown} file, so nothing was saved. Do not try to get it another way; ask the user what they want`)
-          largeOk = true
-        },
+        // no card for a big file (docs/decisions/20261201-undo-not-cards.md): the disk guard (`room`) is the limit, a plain
+        // error when the file would not leave the disk's reserve free
         onRedirect: redirects.check,
         room: (more) => room(more, fs.existsSync(tmp)),
         sniff: (b, ct) => { kind = judge(b, ct, firstName || nameFromUrl(source)) },
       })
       if (redirects.confirmed()) confirmed += ' (redirect confirmed by the user)'
-      if (largeOk) confirmed += ' (large file confirmed by the user)'
       ctx.files.events.emit('external', { turnId: t.turnId, userId: t.user.id, source: 'save_url', url: r.url })
       first = r.first
       size = r.size

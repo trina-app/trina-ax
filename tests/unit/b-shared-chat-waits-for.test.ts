@@ -197,9 +197,14 @@ const bobGot = async (chatId: string, from: number) => JSON.stringify([await vie
 
 describe('real cards, raised by their tools', () => {
   test('the widening card', async () => {
+    // private content: a file dana shared with alice alone (a team file alice can open would ask nothing: docs/decisions/
+    // 20261201-no-taint-cards.md)
+    const src = path.join(h.team, 'users/dana/widen-src.md')
+    fs.mkdirSync(path.dirname(src), { recursive: true }); fs.writeFileSync(src, 'only for alice\n')
+    await h.api('dana').call(API.putFileShares, { body: { path: 'users/dana/widen-src.md', add: [{ subjectType: 'user', subjectId: 'alice' }], remove: [] } })
     const chat = await newChat()
     const from = bob.frames.length
-    const { card } = await atRealCard(chat.id, `Save it in Company-wide\n${fake({ tool: 'read', args: { file_path: 'groups/marketing/campaign-brief.md' } }, { tool: 'write', args: { file_path: 'shared/widen-secret-name.md', content: '# n' }, sayResult: true })}`, (q) => q.includes('widen-secret-name'))
+    const { card } = await atRealCard(chat.id, `Save it in Company-wide\n${fake({ tool: 'read', args: { file_path: 'users/dana/widen-src.md' } }, { tool: 'write', args: { file_path: 'shared/widen-secret-name.md', content: '# n' }, sayResult: true })}`, (q) => q.includes('widen-secret-name'))
     expect(await waitFor(async () => (await view('bob', chat.id)).waitsFor === NAME, { timeoutMs: 3000 })).toBe(true)
     expect(await bobGot(chat.id, from)).not.toContain(card.question!.split('\n')[0]!)
     h.ctx.db.query('DELETE FROM open_questions WHERE chat_id = ?').run(chat.id)
