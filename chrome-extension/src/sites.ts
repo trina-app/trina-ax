@@ -8,6 +8,7 @@
 // Pure: unit-tested in tests/unit/chrome-ext-sites.test.ts.
 import { classifyIp, isIpLiteral, isLocalName, isLoopbackName } from '../../desktop/src/common/netaddr'
 import { sensitiveName } from '../../shared/src/sensitive-sites'
+import { siteOfHost } from '../../shared/src/web-site'
 
 /** What the person allowed for one call (BrowserCall sites / office / anySite). */
 export interface SiteRules {
@@ -57,6 +58,29 @@ export function keyMatches(key: string, host: string): boolean {
 }
 
 const anyMatch = (keys: readonly string[] | undefined, host: string) => (keys ?? []).some((k) => keyMatches(k, host))
+
+/** A public site key that is itself a public suffix (co.uk, com.au, github.io: the Public Suffix List with its private
+ * section, shared/src/web-site.ts): as a parent it would cover every site under it, banks included (client review E-1).
+ * Such a key covers only the host of that exact name. IP literals, this computer and office names are not site keys. */
+export function suffixKey(key: string): boolean {
+  const { name } = splitHost(key)
+  if (!name || isIpLiteral(name) || isLoopbackName(name) || isLocalName(name)) return false
+  return siteOfHost(name) === null
+}
+
+/** A site key covers a host: keyMatches, and as a parent (a subdomain host) only when the key is a registrable domain
+ * or deeper, never a public suffix. */
+export function siteKeyCovers(key: string, host: string): boolean {
+  if (!keyMatches(key, host)) return false
+  return splitHost(key).name === splitHost(host).name || !suffixKey(key)
+}
+
+/** A key the person gave for this banking, payment or crypto host itself: its exact name, or a parent that is a
+ * sensitive site too (kbstar.com covers obank.kbstar.com; naver.com does not cover pay.naver.com). */
+function ownSensitiveKey(key: string, host: string): boolean {
+  if (!siteKeyCovers(key, host)) return false
+  return splitHost(key).name === splitHost(host).name || sensitive(key)
+}
 
 // ------------------------------------------------------------------ account pages (history search only)
 
@@ -158,9 +182,12 @@ export function office(host: string): boolean {
 /** May the AI use this host (host[:port]) in this call? Hard blocks are checked separately (checkUrl). */
 export function allowed(host: string, rules: SiteRules): boolean {
   if (office(host)) return anyMatch(rules.office, host)
-  if (anyMatch(rules.sites, host)) return true
+  // banking, payment and crypto first: only a key for that site itself (never "all sites", a public suffix such as
+  // com.au, or a broader site's key)
+  if (sensitive(host)) return (rules.sites ?? []).some((k) => ownSensitiveKey(k, host)) || !!rules.exact?.includes(host)
+  if ((rules.sites ?? []).some((k) => siteKeyCovers(k, host))) return true
   if (rules.exact?.includes(host)) return true
-  return Boolean(rules.anySite) && !sensitive(host)
+  return Boolean(rules.anySite)
 }
 
 /** An address of this computer as the person names it (localhost, *.localhost, 127.x, ::1), with its port always

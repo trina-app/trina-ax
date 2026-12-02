@@ -4,7 +4,7 @@
 // port is checked against these, whatever it carries. Pure: tests/unit/chrome-ext-local-rules.test.ts.
 import { isLoopbackName } from '../../desktop/src/common/netaddr'
 import { LocalSiteSettings } from '../../shared/src/chrome-local'
-import { hostKey, keyMatches, office, sensitive, splitHost, type SiteRules } from './sites'
+import { hostKey, office, sensitive, siteKeyCovers, splitHost, suffixKey, type SiteRules } from './sites'
 
 export interface LocalSettings {
   /** standalone is on in this profile */
@@ -87,12 +87,16 @@ export function removeSite(s: LocalSettings, host: string): LocalSettings {
 }
 
 /** What another profile's offer may add here: plain public sites and office addresses only. Banking, payment and crypto
- * sites, this computer's addresses and "all sites" are never copied (each is asked in this profile), so one click on an
- * offer (which any program of this user could make appear) never grants more than the list it shows. */
+ * sites, public suffixes (co.uk, com.au, github.io: a key that would cover every site under it, client review E-1),
+ * this computer's addresses and "all sites" are never copied (each is asked in this profile), so one click on an offer
+ * (which any program of this user could make appear) never grants more than the list it shows. */
 export function offerSites(offer: LocalSiteSettings): string[] {
   const o = LocalSiteSettings.safeParse(offer)
   if (!o.success) return []
-  return [...new Set([...o.data.sites, ...o.data.office].filter((h) => { const k = askKind(h); return k === 'site' || k === 'office' }))].slice(0, LIST_MAX)
+  return [...new Set([...o.data.sites, ...o.data.office].filter((h) => {
+    const k = askKind(h)
+    return k === 'office' || (k === 'site' && !suffixKey(h))
+  }))].slice(0, LIST_MAX)
 }
 
 /** The settings after this profile's person pressed Copy on an offer: offerSites added, nothing of this profile's removed */
@@ -106,7 +110,7 @@ export function mergeOffer(s: LocalSettings, offer: LocalSiteSettings): LocalSet
 export const offerOf = (s: LocalSettings): LocalSiteSettings => ({ sites: s.sites, office: s.office, loopback: s.loopback, allSites: s.allSites })
 
 /** Is a host covered by these settings for good (the popup's list shows what is) */
-export const covered = (s: LocalSettings, host: string) => [...s.sites, ...s.office].some((k) => keyMatches(k, host)) || s.loopback.includes(host)
+export const covered = (s: LocalSettings, host: string) => [...s.sites, ...s.office].some((k) => siteKeyCovers(k, host)) || s.loopback.includes(host)
 
 // ------------------------------------------------------------------ scripts and network bodies
 

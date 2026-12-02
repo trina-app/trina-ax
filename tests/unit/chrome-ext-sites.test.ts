@@ -3,7 +3,7 @@
 // (chrome-extension/src/guard.ts): what the call allowed, the hard blocks no server value lifts, banking sites that
 // "all websites" never covers, office addresses that need the office card.
 import { describe, expect, test } from 'bun:test'
-import { accountPage, allowed, BLOCK, checkUrl, hardBlock, keyMatches, office, sensitive, splitHost } from '../../chrome-extension/src/sites'
+import { accountPage, allowed, BLOCK, checkUrl, hardBlock, keyMatches, office, sensitive, splitHost, suffixKey } from '../../chrome-extension/src/sites'
 import { documentSourceVerdict, requestVerdict, teamPatterns } from '../../chrome-extension/src/guard'
 
 const TEAM = ['acme.trina.app', 'acme-office.local']
@@ -40,6 +40,22 @@ describe('allowed', () => {
       expect(allowed(h, { anySite: true })).toBe(false)
     }
     expect(allowed('paypal.com', { sites: ['paypal.com'] })).toBe(true)
+  })
+  test('a public suffix key covers only its own exact name, never the sites under it (E-1)', () => {
+    for (const k of ['com.au', 'co.uk', 'github.io', 'co.kr']) expect(suffixKey(k)).toBe(true)
+    for (const k of ['example.com', 'bbc.co.uk', 'alice.github.io', '10.0.0.5', 'nas.lan', 'localhost:3000']) expect(suffixKey(k)).toBe(false)
+    expect(allowed('news.bbc.co.uk', { sites: ['co.uk'] })).toBe(false)
+    expect(allowed('alice.github.io', { sites: ['github.io'] })).toBe(false)
+    expect(allowed('github.io', { sites: ['github.io'] })).toBe(true)
+    expect(allowed('news.bbc.co.uk', { sites: ['bbc.co.uk'] })).toBe(true)
+  })
+  test('banking, payment and crypto first: only a key for that site itself, not a broader one (E-1)', () => {
+    expect(allowed('commbank.com.au', { sites: ['com.au'] })).toBe(false)
+    expect(allowed('pay.naver.com', { sites: ['naver.com'] })).toBe(false)
+    expect(allowed('pay.naver.com', { sites: ['pay.naver.com'] })).toBe(true)
+    expect(allowed('obank.kbstar.com', { sites: ['kbstar.com'] })).toBe(true)
+    expect(allowed('naver.com', { sites: ['naver.com'] })).toBe(true)
+    expect(allowed('pay.naver.com', { exact: ['pay.naver.com'] })).toBe(true)
   })
   test('ordinary sites are not sensitive', () => {
     for (const h of ['example.com', 'naver.com', 'github.com', '8.8.8.8']) expect(sensitive(h)).toBe(false)

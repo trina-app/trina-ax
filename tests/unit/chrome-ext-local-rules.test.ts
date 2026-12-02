@@ -5,7 +5,7 @@
 // bodies; and team calls keep their hard block on this computer (sites.ts, guard.ts).
 import { describe, expect, test } from 'bun:test'
 import { addOnce, applyDecision, askKind, EMPTY, maskTokens, mergeOffer, offerSites, offersAll, parseSettings, removeSite, rulesFor, scriptRefused } from '../../chrome-extension/src/local-rules'
-import { checkUrl, loopbackKey } from '../../chrome-extension/src/sites'
+import { allowed, checkUrl, loopbackKey } from '../../chrome-extension/src/sites'
 import { documentSourceVerdict, requestVerdict } from '../../chrome-extension/src/guard'
 
 const on = { ...EMPTY, on: true }
@@ -56,6 +56,15 @@ describe('what the ask offers and keeps', () => {
     expect(merged.loopback).toEqual(['localhost:1'])
     expect(merged.allSites).toBe(false)
     expect(mergeOffer(s, { bad: true } as never)).toEqual(s)
+  })
+  test('an offer never copies a public suffix (co.uk, com.au, github.io), which would cover every site under it (E-1)', () => {
+    const offer = { sites: ['com.au', 'co.uk', 'github.io', 'com.br', 'example.co.uk', 'alice.github.io'], office: [], loopback: [], allSites: false }
+    expect(offerSites(offer)).toEqual(['example.co.uk', 'alice.github.io'])
+    const merged = mergeOffer(on, offer)
+    expect(merged.sites).toEqual(['example.co.uk', 'alice.github.io'])
+    // even a suffix already in the list (an older copy) covers no bank under it
+    const rules = rulesFor({ ...on, sites: ['com.au', 'co.uk'] })
+    for (const h of ['commbank.com.au', 'netbank.commbank.com.au', 'barclays.co.uk', 'news.bbc.co.uk']) expect(allowed(h, rules)).toBe(false)
   })
   test('history search is its own yes, kept', () => {
     expect(parseSettings({ on: true, history: true }).history).toBe(true)
