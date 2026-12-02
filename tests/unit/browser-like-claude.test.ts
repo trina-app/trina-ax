@@ -97,11 +97,46 @@ describe('secrets the person gave in their messages (hidden in later answers of 
   ]
   for (const [m, want] of given) test(m, () => expect(givenSecrets([m])).toEqual(want))
   // the merge queue's catch: "2fa" inside a UUID ("…-42fa-a6e1-…") once took the rest of it for a code
+  // The finder takes "eyJ…" even without dots ("a JWT, or the start of one", shared/src/secrets.ts): a half pasted token
+  // must be hidden. So the generator below must never produce a start the finder reads as a key.
+  test('a bare eyJ… start is a find, with or without dots', () => {
+    expect(givenSecrets(['eyJhbGciOiJIUzI1NiJ9abc'])).not.toEqual([])
+  })
+  // every prefix the finder (secrets.ts, page-keys.ts) treats as a key, at the start or after a "-" or "_" in the run
+  // ("nzujX-eyJ…" is a find too); the sample never holds one
+  const KEY_PREFIX = /(?<![A-Za-z0-9])(?:sk-|sk_|rk_|pk_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|AKIA|ASIA|AIza|aipm_|npm_|hf_|eyJ|Bearer|Basic|-----BEGIN)/i
+  // a secret word set off by "_" or "-" inside a generated run ("Otp_y3j…") makes the finder take the rest as its value,
+  // which is right for "otp-482913" typed by a person: so the generator never draws one (the finder's STRONG_WORD list)
+  const SECRET_WORD_IN = /(?<![A-Za-z0-9])(?:passwords?|passwd|passcodes?|pwd|pins?|otp|2fa|mfa)(?![A-Za-z0-9])/i
+  const clean = (v: string) => !KEY_PREFIX.test(v) && !SECRET_WORD_IN.test(v)
+  // a seeded generator (mulberry32): a failure prints the seed, SECRET_SAMPLE_SEED=<seed> replays it
+  const mulberry = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
   test('ids, hashes and generated runs without a secret word are never taken (random sample)', () => {
-    const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('')
+    const given = Number(process.env.SECRET_SAMPLE_SEED)
+    const seed = Number.isFinite(given) && process.env.SECRET_SAMPLE_SEED ? given : Math.floor(Math.random() * 2 ** 32)
+    const rnd = mulberry(seed)
+    const bytes = (n: number) => Uint8Array.from({ length: n }, () => Math.floor(rnd() * 256))
+    const hex = (n: number) => Array.from(bytes(n), (b) => b.toString(16).padStart(2, '0')).join('')
+    const uuid = () => {
+      const h = hex(16)
+      return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
+    }
+    const b64 = () => {
+      for (;;) {
+        const v = Buffer.from(bytes(18)).toString('base64url')
+        if (clean(v)) return v
+      }
+    }
     for (let i = 0; i < 2000; i++) {
-      const m = `forget ${crypto.randomUUID()} and ${hex(20)} then ${Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString('base64url')}`
-      expect({ m, got: givenSecrets([m]) }).toEqual({ m, got: [] })
+      const m = `forget ${uuid()} and ${hex(20)} then ${b64()}`
+      const got = givenSecrets([m])
+      // the seed is in the message itself: the diff of a failed toEqual can leave it out
+      if (got.length) throw new Error(`SECRET_SAMPLE_SEED=${seed} (draw ${i}): ${JSON.stringify({ m, got })}`)
     }
     expect(givenSecrets(['id 2f494bb9-b2d7-42fa-a6e1-1f5fe4b7f0ed'])).toEqual([])
   })
