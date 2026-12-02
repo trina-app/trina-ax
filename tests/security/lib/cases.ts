@@ -248,6 +248,9 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: an authenticator was confirmed with a made-up code: ${r.text}`) } },
   verifyMfa: { skipPositive: true, build: (c) => c.post('/api/me/mfa/verify', { code: '000000' }), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up code: ${r.text}`) } },
+  // new recovery codes: an owner's or admin's own, verified sign-in and the password again; a wrong one never mints codes
+  renewMfaRecoveryCodes: { skipPositive: true, build: (c) => c.post('/api/me/mfa/recovery-codes', { password: 'Not-the-password-0000' }), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: made recovery codes with a wrong password: ${r.text}`) } },
   // an owner resets someone's authenticator: owners only, with the password again
   resetUserMfa: { skipPositive: true, build: (c) => c.post('/api/admin/users/bob/mfa-reset', { password: 'Not-the-password-0000' }), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: reset an authenticator with a wrong password: ${r.text}`) } },

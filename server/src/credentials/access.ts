@@ -112,7 +112,7 @@ export function peopleWithoutAi(ctx: Ctx, o: AccessOptions = {}): string[] | nul
 }
 
 /**
- * peopleWithoutAi, and for those of them whom waiting alone brings AI back, when (ISO): the earliest time a connection
+ * peopleWithoutAi (never a guest invited without AI: that is the invite's choice, not a problem), and for those of them whom waiting alone brings AI back, when (ISO): the earliest time a connection
  * of theirs works again on any engine that answers them (credentials/resolve.ts credentialBackAt: a provider's limit
  * that is not "out of credit", or the monthly block limit). Someone with nothing a wait fixes (no connection, switched
  * off, refused, expired, out of credit) is in `ids` only. Admin › Members "AI limit until …".
@@ -125,6 +125,9 @@ export function withoutAi(ctx: Ctx, o: AccessOptions = {}): { ids: string[]; unt
   const ids: string[] = []
   const until: Record<string, string> = {}
   for (const p of people) {
+    // a guest invited without AI (guests.ai 'none', the invite's default) has none by choice: nothing to fix, so no
+    // "No AI" on Admin Home or Members. A guest given Team AI or their own login who cannot use it still counts.
+    if (p.role === 'guest' && guestAiOf(ctx.db, p.id)?.ai === 'none') continue
     if (canUseAi(ctx, p, { ...o, now }, allowed)) continue
     ids.push(p.id)
     const back = aiBackAt(ctx, p, { ...o, now }, allowed)

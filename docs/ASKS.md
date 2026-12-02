@@ -67,10 +67,10 @@ switch); "ask every time" counts the rest (most are one-off confirms of the pers
 | Rooms (대화방) | 5 | 4 | 1 | 0 | 0 |
 | AI questions (AI의 질문) | 2 | 0 | 2 | 0 | 0 |
 | When guests are there (게스트가 있을 때) | 4 | 0 | 4 | 0 | 0 |
-| Screen confirm dialogs (화면 확인창) | 103 | 4 | 99 | 0 | 0 |
+| Screen confirm dialogs (화면 확인창) | 104 | 4 | 100 | 0 | 0 |
 | Sign-in, setup and updates (로그인·설정·업데이트) | 16 | 8 | 8 | 0 | 0 |
 | System permissions (시스템 권한) | 22 | 19 | 3 | 0 | 0 |
-| **all** | 215 | 73 | 142 | 0 | 0 |
+| **all** | 216 | 73 | 143 | 0 | 0 |
 
 ## Registry
 
@@ -273,6 +273,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.settings.browser.clearSites` | `web/src/pages/BrowserSettings.tsx:300` | Clear all always-allowed sites of the desktop app. | Clear all always allowed sites? / 항상 허용한 사이트를 모두 지울까요? | Clear all / Cancel | n/a (removes Always) | n/a | n/a | hidden for guests | other:revoke | OK |
 | `ui.settings.google.connect` | `web/src/components/settings/GoogleAccount.tsx:90` | Settings › Security & devices › Connect Google: password again (or a Google check without a password), then Google's own account page. | Connect a Google account / Google 계정 연결 (`settings.google.connectTitle`) | Connect / Cancel | none | n/a | n/a | same | security | OK |
 | `ui.settings.google.disconnect` | `web/src/components/settings/GoogleAccount.tsx:79` | Settings › Security & devices › Disconnect Google (only with a password set). | Disconnect Google? / Google 연결을 끊을까요? (`settings.google.disconnectTitle`) | Disconnect / Cancel | none | n/a | n/a | same | security | OK |
+| `ui.settings.twoStep.renew` | `web/src/components/settings/TwoStepSignIn.tsx:58` | Settings › Security & devices › Two-step sign-in › Make new codes (owners and admins): password again (or a Google check without a password); the old recovery codes stop working. | Make new recovery codes / 새 복구 코드 만들기 (`settings.twoStep.renewTitle`) | Make new codes / Cancel | none | n/a | n/a | same | security | OK |
 | `ui.settings.profile.emailReauth` | `web/src/pages/Settings.tsx:320` | Settings › Profile: Save with a changed email (a sign-in name); password again, or a Google check without a password (the server refuses the change without it). | Confirm it's you / 본인 확인 (`settings.emailReauthTitle`) | Save / Cancel | none | n/a | n/a | same | security | OK |
 | `ui.settings.security.signOutDevice` | `web/src/pages/Settings.tsx:655` | Sign out another device (phone only). | Sign out on {device}? / {device}에서 로그아웃할까요? | Sign out / Cancel | none | n/a | n/a | same | other:mistap | OK |
 | `ui.settings.memory.clear` | `web/src/pages/Settings.tsx:827` | Settings › Memory › Forget everything. | Forget everything? / 메모리를 모두 지울까요? | Forget everything / Cancel | none | n/a | n/a | hidden for guests | irreversible | OK |
@@ -548,6 +549,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/components/settings/DevEnvSites.tsx` | 2 | `ui.devEnv.siteRemove`, `ui.devEnv.fullInternet` |
 | `web/src/components/settings/DriveConnection.tsx` | 2 | `ui.drive.disconnect` |
 | `web/src/components/settings/GoogleAccount.tsx` | 2 | `ui.settings.google.connect`, `ui.settings.google.disconnect` |
+| `web/src/components/settings/TwoStepSignIn.tsx` | 1 | `ui.settings.twoStep.renew` |
 | `web/src/components/settings/PushNotifications.tsx` | 1 | `ui.push.offEverywhere` |
 | `web/src/components/settings/SlackAccount.tsx` | 1 | `ui.slack.unlink` |
 | `web/src/components/ui.tsx` | 3 | `definition` |

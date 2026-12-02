@@ -49,6 +49,7 @@ import { storeBuild } from '../common/update'
 import { windowsAppUserModelId } from '../common/app-id'
 import { macShareExtensionPath, macShareGroupDir, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
+import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
@@ -188,10 +189,12 @@ else if (primary && process.env.MYCEL_DESKTOP_REGISTER_SCHEME === '1' && process
 // macOS: LaunchServices hands a link to ONE registered copy of the app with this bundle id, and old builds, mounted
 // installers or copies elsewhere on the disk may stay registered (owner's Mac 2026-11-22: 23 of them). It then starts
 // that copy instead of passing the link to this one. Register this copy again at every start, so its path is the
-// newest registration (best effort; ./link-forward.ts covers a newer copy that is started anyway).
-if (primary && app.isPackaged && process.platform === 'darwin' && !process.mas) {
+// newest registration (best effort; ./link-forward.ts covers a newer copy that is started anyway). Only the installed
+// app (in /Applications or ~/Applications) does it: a test copy with its own data folder, a mounted installer or a build
+// folder must not take the links of the whole Mac (../common/link-handler.ts).
+if (primary && process.platform === 'darwin' && !process.mas) {
   const bundle = resolve(process.execPath, '../../..')
-  if (bundle.endsWith('.app')) execFile(LSREGISTER, ['-f', bundle], { timeout: 15_000 }, (e) => handoffLog(`registered this copy for ${LINK_SCHEME}: links: ${e ? 'failed' : 'ok'}`))
+  if (macRegistersBundle({ packaged: app.isPackaged, env: process.env, bundle, home: homedir() })) execFile(LSREGISTER, ['-f', bundle], { timeout: 15_000 }, (e) => handoffLog(`registered this copy for ${LINK_SCHEME}: links: ${e ? 'failed' : 'ok'}`))
 }
 // What another Mac app shared through the share menu (common/share-in.ts; desktop/native/share-extension): the
 // extension's link names a folder in the App Group container, which comes into this app's data folder and waits for the
