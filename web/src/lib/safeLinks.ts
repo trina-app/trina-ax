@@ -44,14 +44,107 @@ export function sanitizeLinks(root: ParentNode) {
   for (const f of root.querySelectorAll('form[action]')) f.removeAttribute('action')
 }
 
+// Everything else a drawn document must not carry into the app page (client review W-1, 2026-12-02). Office previews
+// draw a file someone else made into this page: the app's CSP stops scripts, but markup alone can still lay a fake
+// "sign in again" screen over the app, send same-origin GET requests (an image or a style's url()), or frame an app page.
+// So, whatever the renderer (SheetJS, docx-preview, pptx-renderer): no active or form elements, no event or frame
+// attributes, and media, CSS urls and SVG references only from the file itself (data:, blob:) or within it (#id).
+
+/** Elements a drawn document never needs: removed with what is inside them. */
+const DROP = new Set(['script', 'noscript', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'form', 'input',
+  'button', 'textarea', 'select', 'option', 'base', 'meta', 'link', 'dialog', 'template',
+  // SVG animation sets attributes (an href) without a DOM change the observer would see
+  'animate', 'set', 'animatemotion', 'animatetransform', 'animatecolor', 'discard'])
+/** Attributes that load something: kept only for data:, blob: (and #id inside the document, for SVG). */
+const LOADS = new Set(['src', 'srcset', 'poster', 'background', 'data', 'lowsrc', 'dynsrc', 'href', 'xlink:href'])
+/** Attributes removed wherever they are. */
+const NEVER = new Set(['formaction', 'srcdoc', 'action', 'ping', 'http-equiv', 'contenteditable'])
+const WATCHED = ['href', 'xlink:href', 'action', 'target', 'src', 'srcset', 'poster', 'background', 'data', 'style', 'formaction', 'srcdoc', 'ping']
+
+const fromFile = (v: string) => /^\s*(data:|blob:|#)/i.test(v)
+
+/** CSS text with its escapes read (\75 is u, \@ is @) and line continuations dropped, as a browser reads it. */
+function cssDecoded(css: string): string {
+  return css
+    .replace(/\\(\r\n|[\n\r\f])/g, '')
+    .replace(/\\([0-9a-fA-F]{1,6})(\r\n|[ \t\n\r\f])?/g, (_m, hex: string) => {
+      const n = parseInt(hex, 16)
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd'
+    })
+    .replace(/\\(.)/g, '$1')
+}
+
+/** Where a style text could load from: url(), src(), image(), image-set() and @import. */
+const LOADERS = /url\(|src\(|(?:^|[^-\w])image\(|image-set\(|@import/gi
+const loaders = (t: string) => (t.match(LOADERS) ?? []).length
+
+/** A style text with every url() that is not the file's own (data:, blob:, #id) replaced by `none`, and no @import.
+ * A text whose escapes hide a loader (\75 rl(, @\69mport) is dropped whole: only a crafted file writes that. */
+export function safeCss(css: string): string {
+  if (css.includes('\\') && loaders(cssDecoded(css)) !== loaders(css)) return ''
+  return css
+    .replace(/@import[^;]*;?/gi, '')
+    .replace(/url\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (m, _q: string, target: string) => (fromFile(target) ? m : 'none'))
+    .replace(/image-set\(/gi, 'none(')
+}
+
+function sanitizeOne(e: Element): boolean {
+  const name = e.localName.toLowerCase()
+  if (DROP.has(name)) {
+    e.remove()
+    return false
+  }
+  const names = typeof e.getAttributeNames === 'function' ? e.getAttributeNames() : []
+  for (const a of names) {
+    const n = a.toLowerCase()
+    const v = e.getAttribute(a) ?? ''
+    if (n.startsWith('on') || NEVER.has(n)) e.removeAttribute(a)
+    // a link's own href is sanitizeLinks's (http(s) or #id); everything else that loads stays inside the file
+    else if (LOADS.has(n) && !((name === 'a' || name === 'area') && (n === 'href' || n === 'xlink:href')) && !fromFile(v)) e.removeAttribute(a)
+    else if (n === 'style') {
+      const c = safeCss(v)
+      if (c !== v) e.setAttribute(a, c)
+    }
+  }
+  if (name === 'style') {
+    const t = e.textContent ?? ''
+    const c = safeCss(t)
+    if (c !== t) e.textContent = c
+  }
+  return true
+}
+
+/**
+ * Remove from `root` (itself included) and everything under it what a drawn document must not carry. Only touches what
+ * needs changing, so running it again (from a MutationObserver) changes nothing.
+ */
+export function sanitizeDrawn(root: Element) {
+  const walk = (e: Element) => {
+    if (!sanitizeOne(e)) return
+    for (const c of [...e.children]) walk(c)
+  }
+  walk(root)
+}
+
 /**
  * Keep `el` safe while a library draws into it (some draw lazily): sanitize now and on every change, and handle
  * clicks on links before the document's own handlers. Returns the cleanup.
  */
 export function guardLinks(el: HTMLElement, open: (url: string) => void = openExternal): () => void {
+  sanitizeDrawn(el)
   sanitizeLinks(el)
-  const mo = new MutationObserver(() => sanitizeLinks(el))
-  mo.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ['href', 'xlink:href', 'action', 'target'] })
+  const mo = new MutationObserver((records) => {
+    // only what changed is checked again (a renderer sets styles all the time); links are checked over the whole host
+    for (const r of records) {
+      // a <style> whose text changed is checked again as a whole
+      const style = (r.type === 'attributes' ? null : r.target.nodeType === 1 ? r.target : r.target.parentNode) as Element | null
+      if (style?.localName === 'style') sanitizeDrawn(style)
+      if (r.type === 'childList') r.addedNodes.forEach((n) => { if (n.nodeType === 1) sanitizeDrawn(n as Element) })
+      else if (r.type === 'attributes' && r.target.nodeType === 1) sanitizeDrawn(r.target as Element)
+    }
+    sanitizeLinks(el)
+  })
+  mo.observe(el, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: WATCHED })
   const onClick = (e: MouseEvent) => {
     const target = e.target as Element | null
     const a = target?.closest?.('a, area')

@@ -11,7 +11,7 @@ import { useLocale, useT } from '../../i18n'
 import { guardLinks } from '../../lib/safeLinks'
 import { startDraw } from '../../lib/renderHost'
 import { PreviewLoading } from '../ui'
-import { SHEET_PREVIEW_ROWS, rangeCellIds, sheetMeta, startSheetIndex, type SheetMeta } from '../../lib/sheetPreview'
+import { SHEET_PREVIEW_ROWS, SHEET_READ_OPTIONS, rangeCellIds, sheetMeta, sheetTableHtml, startSheetIndex, type SheetMeta } from '../../lib/sheetPreview'
 import { fillFormulaResults, type SheetFormula } from '../../lib/sheetFormulas'
 import { gridFromCells, picturesReach, placePicture, readSheetPictures, type DrawnCell, type SheetPicture } from '../../lib/sheetPictures'
 
@@ -154,7 +154,7 @@ export function SheetView({ blob, startSheet, range }: { blob: Blob; startSheet?
     ;(async () => {
       const XLSX = await import('xlsx')
       const data = await blob.arrayBuffer()
-      const wb = XLSX.read(data, { type: 'array', dense: true, sheetRows: SHEET_PREVIEW_ROWS, sheetStubs: true, cellNF: true })
+      const wb = XLSX.read(data, { ...SHEET_READ_OPTIONS })
       // pictures anchored in each sheet (its drawing part): SheetJS reads cells only (lib/sheetPictures.ts)
       let pictures = new Map<string, SheetPicture[]>()
       try {
@@ -207,8 +207,9 @@ export function SheetView({ blob, startSheet, range }: { blob: Blob; startSheet?
         }
         return { first: { col: range.s.c, row: range.s.r }, last: { col: range.e.c, row: range.e.r } }
       }
-      // sheet_to_html escapes cell text (cell hyperlinks become <a href>: useSafeLinks); the editable flag stays off
-      const out = meta.map((m) => ({ ...m, ...span(m.name), formulas: formulas.get(m.name) ?? [], html: XLSX.utils.sheet_to_html(wb.Sheets[m.name]!, { header: '', footer: '' }),
+      // only escaped cell text (lib/sheetPreview.ts sheetTableHtml: no cell HTML from the file); cell hyperlinks become
+      // <a href> (useSafeLinks), and guardLinks drops any element a drawn document must not have; editable stays off
+      const out = meta.map((m) => ({ ...m, ...span(m.name), formulas: formulas.get(m.name) ?? [], html: sheetTableHtml(XLSX, wb.Sheets[m.name]!),
         pictures: (pictures.get(m.name) ?? []).map((p) => ({ ...p, url: URL.createObjectURL(new Blob([p.bytes as BlobPart], { type: p.type })) })) }))
       if (!live) { for (const sh of out) for (const p of sh.pictures) URL.revokeObjectURL(p.url); return }
       made = out

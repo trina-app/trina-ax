@@ -6,7 +6,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { asTermPlace, FrameReader, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
+import { askAnswerable, asTermPlace, echoedLine, FrameReader, historyOffLine, TailText, encodeFrame, resizeFrame, shellCommand, shellEnv, shortFolder, type TermOwner, type TermPlace, type TermState, type TermTabView } from '../common/terminal'
 import { debug } from './debug'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import type { BrowserResult, TerminalOutcome } from '@mycel/shared/api/browser'
@@ -17,6 +17,8 @@ interface Tab {
   /** team + chat (chatKey) */
   key: string
   title: string
+  /** the shell program the tab started */
+  argv0: string
   by: TermOwner
   typed: boolean
   exited: number | null
@@ -186,6 +188,9 @@ export class TerminalHost {
 
   state(): TermState {
     const key = this.key
+    // the question on the bar: when it was first shown (an answer that comes sooner is not taken: answer())
+    const head = this.asks[0]
+    if (head && head.shownAt === undefined) head.shownAt = Date.now()
     const tabs: TermTabView[] = [...this.tabs.values()].filter((t) => t.key === key).map((t) => ({ id: t.id, title: t.title, by: t.by, typed: t.typed, exited: t.exited }))
     const active = this.active.get(key)
     const f = this.folder()
@@ -226,7 +231,7 @@ export class TerminalHost {
     const id = `t${++this.seq}`
     const cwd = key === this.key ? this.folder().path : homedir()
     const argv = this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell())
-    const tab: Tab = { id, key, title: shellName(argv[0]), by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
+    const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
     if (by === 'person' || !this.active.has(key)) this.active.set(key, id)
@@ -335,7 +340,7 @@ export class TerminalHost {
 
   // ------------------------------------------------------------ the AI's tools (docs/decisions/20261130-desktop-terminal-ai.md)
 
-  private asks: { id: string; callId: string; key: string; command: string; folder: string; answer: (a: Answer) => void }[] = []
+  private asks: { id: string; callId: string; key: string; command: string; folder: string; shownAt?: number; answer: (a: Answer) => void }[] = []
   private done = new Map<string, Promise<BrowserResult>>()
 
   /** A terminal tool call from the open team's page (main.ts bridge:browser-run). Each callId runs once. */
@@ -353,9 +358,16 @@ export class TerminalHost {
     for (const a of [...this.asks]) if (a.callId === callId) a.answer('cancelled')
   }
 
-  /** The person's answer on the pane's own bar (main.ts fromTerm only). */
-  answer(id: string, yes: boolean) {
-    this.asks.find((a) => a.id === id)?.answer(yes ? 'ran' : 'declined')
+  /** The person's answer on the pane's own bar (main.ts fromTerm only). Taken only for the question on the bar, with the
+   * exact line the bar showed, once it has been shown for a moment: a double-click on Run cannot answer the next queued
+   * line that took the first one's place under the pointer (client review D1). */
+  answer(id: string, yes: boolean, shown: unknown) {
+    const head = this.asks[0]
+    if (!askAnswerable(head, id, shown, Date.now())) {
+      debug('terminal answer not taken', id)
+      return
+    }
+    head!.answer(yes ? 'ran' : 'declined')
   }
 
   private async aiRun(team: string, call: { callId: string; chatId: string; tool: string; args: unknown }): Promise<BrowserResult> {
@@ -394,7 +406,7 @@ export class TerminalHost {
     }
     // terminal_run: one line, checked, then the person's yes on the pane's own bar
     const command = c.input.command
-    const guard = checkCommand(command)
+    const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
     const folder = key === this.key ? this.folder().path : homedir()
     const said = await new Promise<Answer>((resolve) => {
@@ -420,11 +432,25 @@ export class TerminalHost {
     const id = this.newTab('ai', 80, 24, key)
     const tab = id ? this.tabs.get(id) : undefined
     if (!tab?.proc) return result('The terminal tab could not start.', false, 'error')
-    // the shell first prints its prompt (its startup files ran), then the line goes in, exactly as approved
+    // the shell first prints its prompt (its startup files ran); history expansion goes off (common/terminal.ts
+    // historyOffLine), then the line goes in, exactly as approved
     await settle(tab, 300, 4000)
+    const off = process.platform === 'win32' && !this.o.testShell ? null : historyOffLine(tab.argv0)
+    if (off) {
+      tab.proc.stdin.write(encodeFrame('d', Buffer.from(off + '\r', 'utf8')))
+      await settle(tab, 200, 2000)
+    }
+    const mark = tab.tail.text().length
     tab.proc.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
-    return result(`Started in new tab ${tab.id} (in ${shortFolder(folder, homedir())}). It keeps running: read it later with terminal_read, stop it with terminal_stop.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 60))}`, true, 'ran', tab.id)
+    // "started" only when the shell read the line (it shows it back); else say what is known (client review D2)
+    const all = tab.tail.text()
+    const seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
+    const where = `new tab ${tab.id} (in ${shortFolder(folder, homedir())})`
+    const lead = seen
+      ? `Started in ${where}. It keeps running: read it later with terminal_read, stop it with terminal_stop.`
+      : `Typed into ${where}, but the shell did not show the line back, so it may not have run. Check with terminal_read before telling the user it ran.`
+    return result(`${lead}\n${asTerminalData(view(tab), lastLines(all, 60))}`, true, 'ran', tab.id)
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */

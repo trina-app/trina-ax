@@ -1,10 +1,78 @@
 // Spreadsheet preview facts that the sheet tabs show: hidden sheets (R2-FMT-06) and the row limit (R2-FMT-07).
 // The preview reads at most SHEET_PREVIEW_ROWS rows of each sheet (SheetJS sheetRows). The AI read path on the
 // server reads all sheets and all rows; it does not use this file.
-import type { WorkBook } from 'xlsx'
+import type { CellObject, WorkBook, WorkSheet } from 'xlsx'
 
 /** Rows of each sheet that the preview reads, header row included. */
 export const SHEET_PREVIEW_ROWS = 5000
+
+/**
+ * How the preview reads a workbook. `cellHTML: false`: SheetJS would otherwise keep a rich-text cell's HTML in `cell.h`,
+ * built from the file's own run properties (a `<sz val>` is copied into a style attribute unescaped), and
+ * `sheet_to_html` writes `cell.h` as it is, so a crafted .xlsx put its own markup into the app page (client review W-1).
+ */
+export const SHEET_READ_OPTIONS = { type: 'array', dense: true, sheetRows: SHEET_PREVIEW_ROWS, sheetStubs: true, cellNF: true, cellHTML: false } as const
+
+/** What sheetTableHtml needs of SheetJS (its own range and cell helpers; nothing that writes HTML). */
+export interface SheetHtmlLib {
+  utils: {
+    decode_range: (ref: string) => { s: { r: number; c: number }; e: { r: number; c: number } }
+    encode_cell: (c: { r: number; c: number }) => string
+    format_cell: (cell: CellObject) => string
+  }
+}
+
+const escapeHtml = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+
+/**
+ * The drawn table of one sheet, written here rather than by SheetJS's sheet_to_html: that writes a cell's own HTML
+ * (`h`) as it is and its number format (`z`, the file's own text) into an attribute unescaped (client review W-1).
+ * Only the shown text (escaped), the cell's type letter, its address id (sjs-B3, as sheet_to_html names it) and
+ * merges, and an escaped link target go into the page.
+ */
+export function sheetTableHtml(XLSX: SheetHtmlLib, ws: WorkSheet): string {
+  const ref = ws['!ref']
+  if (!ref) return '<table></table>'
+  const r = XLSX.utils.decode_range(ref)
+  const merges = (ws['!merges'] ?? []) as { s: { r: number; c: number }; e: { r: number; c: number } }[]
+  const dense = (ws as { '!data'?: (CellObject | undefined)[][] })['!data']
+  const out: string[] = ['<table>']
+  for (let R = r.s.r; R <= r.e.r; R++) {
+    out.push('<tr>')
+    for (let C = r.s.c; C <= r.e.c; C++) {
+      let span = ''
+      let inside = false
+      for (const m of merges) {
+        if (m.s.r > R || m.s.c > C || m.e.r < R || m.e.c < C) continue
+        if (m.s.r < R || m.s.c < C) { inside = true; break }
+        const rs = m.e.r - m.s.r + 1
+        const cs = m.e.c - m.s.c + 1
+        span = (rs > 1 ? ` rowspan="${rs}"` : '') + (cs > 1 ? ` colspan="${cs}"` : '')
+        break
+      }
+      if (inside) continue
+      const addr = XLSX.utils.encode_cell({ r: R, c: C })
+      const cell = dense ? dense[R]?.[C] : (ws[addr] as CellObject | undefined)
+      let text = ''
+      let type = ''
+      if (cell) {
+        type = /^[a-z]$/.test(String(cell.t)) ? String(cell.t) : 'z'
+        if (cell.v != null) {
+          let w = ''
+          try { w = cell.w ?? XLSX.utils.format_cell(cell) } catch { w = String(cell.v) }
+          if (cell.t === 'n' && typeof cell.v === 'number' && !Number.isFinite(cell.v)) w = Number.isNaN(cell.v) ? '#NUM!' : '#DIV/0!'
+          text = escapeHtml(String(w ?? ''))
+        }
+        const target = cell.l?.Target
+        if (target && !target.startsWith('#')) text = `<a href="${escapeHtml(target)}">${text}</a>`
+      }
+      out.push(`<td${span}${type ? ` data-t="${type}"` : ''} id="sjs-${addr}">${text}</td>`)
+    }
+    out.push('</tr>')
+  }
+  out.push('</table>')
+  return out.join('')
+}
 
 export type SheetMeta = { name: string; hidden: boolean; cut: boolean }
 

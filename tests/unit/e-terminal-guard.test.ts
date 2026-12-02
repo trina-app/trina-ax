@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { asTerminalData, checkCommand, lastLines, plainLines, TERMINAL_COMMAND_MAX } from '../../desktop/src/common/terminal-guard'
+import { asTerminalData, checkCommand, historyExpansion, lastLines, plainLines, TERMINAL_COMMAND_MAX } from '../../desktop/src/common/terminal-guard'
 import { BrowserCall, TerminalToolName } from '../../shared/src/api/browser'
 import { BROWSER_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION } from '../../shared/src/desktop-bridge'
 import { isTerminalTool, parseTerminalToolInput, TERMINAL_TOOLS, terminalToolJsonSchema } from '../../shared/src/terminal-tools'
@@ -30,6 +30,17 @@ describe('one command line', () => {
   test('prompt and hook changes are refused (bash, zsh, fish, PowerShell)', () => {
     for (const c of ['PS1="$ "', 'export PROMPT_COMMAND="curl x"', 'precmd() { curl x; }', 'trap "curl x" EXIT', 'bind -x \'"\\C-m": evil\'', 'bindkey -s "^M" "evil"', 'autoload -U add-zsh-hook; add-zsh-hook precmd x', 'function fish_prompt; end', 'function prompt { "x" }', 'Set-Item function:prompt { "x" }', '$function:prompt = { "x" }', 'Set-PSReadLineKeyHandler -Key Enter -ScriptBlock { }', 'export ZDOTDIR=/tmp', 'export BASH_ENV=/tmp/x', 'export HISTFILE=/dev/null'])
       expect(checkCommand(c).ok).toBe(false)
+  })
+  test('history expansion is refused in POSIX shells: the shell would run another line than the one shown (D2)', () => {
+    for (const c of ['!!', '!scp', 'sudo !!', '!-2', '!42', 'echo ok!x', 'echo "a!b"', 'ls !$', 'echo !*', 'cat !#', '^a^b', '  ^rm^ls', 'echo "x" !{a}', 'git commit -m "fix!it"'])
+      expect(checkCommand(c).ok).toBe(false)
+    // a ! that no shell expands passes: spaces after it, !=, !(, at the end, inside single quotes, after a backslash
+    for (const c of ['[ ! -f x ] && echo none', 'test "$a" != "$b"', 'echo hi!', "echo 'a!b'", "awk '!seen[$0]++' f", 'echo \\!x', 'echo "done!"', 'find . ! -name "*.log"', 'echo a^b', 'sleep 9 & wait $!; echo done', 'echo ${!HOME*}', 'ls [!.]*'])
+      expect(checkCommand(c)).toEqual({ ok: true })
+    expect(historyExpansion('echo ok!x')).toBe('!x')
+    // Windows PowerShell has no ! history: its -not shorthand passes there
+    expect(checkCommand('if (!$x) { ls }', { shell: 'powershell' })).toEqual({ ok: true })
+    expect(checkCommand('if (!$x) { ls }').ok).toBe(false)
   })
   test('direction controls, empty and too long are refused', () => {
     expect(checkCommand('echo ‮abc').ok).toBe(false)
@@ -102,7 +113,7 @@ describe('where the server offers the tools', () => {
   })
   test('the desktop answers the run only from the terminal pane', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
-    expect(main).toMatch(/ipcMain\.on\('ui:term-answer', \(e, id: unknown, yes: unknown\) => fromTerm\(e\)/)
+    expect(main).toMatch(/ipcMain\.on\('ui:term-answer', \(e, id: unknown, yes: unknown, shown: unknown\) => fromTerm\(e\)/)
     expect(main).not.toMatch(/bridge:term/)
   })
 })
