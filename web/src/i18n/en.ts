@@ -882,6 +882,8 @@ export const en: Record<MessageKey, string> = {
   'steps.postView': 'View',
   "steps.postViewLabel": "View in the conversation",
   "steps.memoryUndone": "Undone",
+  "steps.trashUndoGone": "Nothing could be brought back: these items are no longer in the trash.",
+  "steps.trashUndoSome": "Put back {n} of {total}. The others are no longer in the trash.",
   "steps.memoryOpen": "Open your memories in Settings",
   "memory.undoGone": "That memory is already gone.",
   "memory.undoChanged": "That memory has changed since. Edit it in Settings › Memory.",

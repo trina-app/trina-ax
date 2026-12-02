@@ -864,6 +864,8 @@ export const es: Record<MessageKey, string> = {
   'steps.postView': 'Ver',
   "steps.postViewLabel": "Ver en la conversación",
   "steps.memoryUndone": "Deshecho",
+  "steps.trashUndoGone": "No se pudo recuperar nada: estos elementos ya no están en la papelera.",
+  "steps.trashUndoSome": "Se recuperaron {n} de {total}. Los demás ya no están en la papelera.",
   "steps.memoryOpen": "Abrir sus memorias en Configuración",
   "memory.undoGone": "Esa memoria ya no está.",
   "memory.undoChanged": "Esa memoria cambió desde entonces. Edítela en Configuración › Memoria.",

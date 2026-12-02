@@ -864,6 +864,8 @@ export const ja: Record<MessageKey, string> = {
   'steps.postView': '表示',
   "steps.postViewLabel": "トークで表示",
   "steps.memoryUndone": "元に戻しました",
+  "steps.trashUndoGone": "元に戻せませんでした。これらの項目はもうゴミ箱にありません。",
+  "steps.trashUndoSome": "{total}件中{n}件を元に戻しました。ほかの項目はもうゴミ箱にありません。",
   "steps.memoryOpen": "設定でメモリーを開く",
   "memory.undoGone": "そのメモリーはすでに削除されています。",
   "memory.undoChanged": "そのメモリーはその後変更されています。設定 › メモリーで編集してください。",

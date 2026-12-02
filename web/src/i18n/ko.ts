@@ -882,6 +882,8 @@ export const ko = {
   'steps.postView': '보기',
   "steps.postViewLabel": "대화에서 보기",
   "steps.memoryUndone": "되돌림",
+  "steps.trashUndoGone": "되돌릴 수 없어요. 이 항목들은 휴지통에 더 이상 없어요.",
+  "steps.trashUndoSome": "{total}개 중 {n}개를 되돌렸어요. 나머지는 휴지통에 더 이상 없어요.",
   "steps.memoryOpen": "설정에서 내 메모리 열기",
   "memory.undoGone": "이미 지워진 기억이에요.",
   "memory.undoChanged": "그 뒤로 바뀐 기억이에요. 설정 › 메모리에서 고쳐 주세요.",

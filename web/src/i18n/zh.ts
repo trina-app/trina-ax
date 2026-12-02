@@ -863,6 +863,8 @@ export const zh: Record<MessageKey, string> = {
   "steps.postView": "查看",
   "steps.postViewLabel": "在聊天中查看",
   "steps.memoryUndone": "已撤销",
+  "steps.trashUndoGone": "无法恢复：这些项目已不在回收站中。",
+  "steps.trashUndoSome": "已恢复 {total} 项中的 {n} 项。其余项目已不在回收站中。",
   "steps.memoryOpen": "在设置中打开我的记忆",
   "memory.undoGone": "这条记忆已经不在了。",
   "memory.undoChanged": "这条记忆之后已被修改。请在 设置 › 记忆 中编辑。",

@@ -882,6 +882,8 @@ export const id: Record<MessageKey, string> = {
   'steps.postView': 'Lihat',
   "steps.postViewLabel": "Lihat di percakapan",
   "steps.memoryUndone": "Diurungkan",
+  "steps.trashUndoGone": "Tidak ada yang bisa dikembalikan: item ini sudah tidak ada di tempat sampah.",
+  "steps.trashUndoSome": "{n} dari {total} dikembalikan. Sisanya sudah tidak ada di tempat sampah.",
   "steps.memoryOpen": "Buka memori Anda di Pengaturan",
   "memory.undoGone": "Memori itu sudah tidak ada.",
   "memory.undoChanged": "Memori itu sudah berubah sejak itu. Ubah di Pengaturan › Memori.",
