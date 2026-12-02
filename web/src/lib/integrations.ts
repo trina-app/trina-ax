@@ -500,7 +500,7 @@ export function computersOf(i: Pick<Integration, 'kind' | 'devices'>): { name: s
   if (i.kind !== 'local' || (i.devices?.length ?? 0) < 2) return []
   const mine = stateHere(i)
   // this computer first, then the others newest check first (as the server lists them)
-  return [...(mine ? [mine] : []), ...i.devices!.filter((d) => d !== mine)].map((d) => ({ name: d.name, here: d === mine, state: d.status === 'connected' ? 'connected' as const : d.reason === 'local_missing' ? 'missing' as const : 'error' as const }))
+  return [...(mine ? [mine] : []), ...i.devices!.filter((d) => d !== mine)].map((d) => ({ name: d.name, here: d === mine, state: d.status === 'connected' ? 'connected' as const : d.reason === 'local_missing' || d.reason === 'local_cli_missing' ? 'missing' as const : 'error' as const }))
 }
 
 export const awayFromComputer = (i: Pick<Integration, 'kind' | 'lastErrorReason'> & Partial<Pick<Integration, 'status'>>): boolean =>

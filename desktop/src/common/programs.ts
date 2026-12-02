@@ -16,7 +16,7 @@
 //   registry at check time (the app's own PATH is the one it started with). A listed app that names the program it
 //   expects (windowsProduct) never gets an .exe whose version information says another product: that is read from the
 //   file's bytes (peProductName), never by running it (docs/decisions/20261202-local-app-known-paths.md).
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -39,8 +39,8 @@ export interface ProgramHost {
    * cannot be read */
   productName?(p: string): string | null
   /** Windows: the system's and then the person's Path as the registry holds them now (entries not expanded); null: not
-   * read (another system, or reg.exe failed) */
-  registryPath?(): string[] | null
+   * read (another system, or reg.exe failed). Async: it never blocks the app's main process */
+  registryPath?(): Promise<string[] | null>
   /** a folder's entries (the Start Menu search; default: the file system) */
   list?(dir: string): { name: string; dir: boolean }[]
 }
@@ -54,7 +54,7 @@ export function realProgramHost(): ProgramHost {
     isExecutable: (p) => { try { return (fs.statSync(p).mode & 0o111) !== 0 } catch { return false } },
     readText: (p, max) => { try { return fs.statSync(p).size > max ? null : fs.readFileSync(p, 'utf8') } catch { return null } },
     productName: (p) => withFileReader(p, peProductName),
-    registryPath: () => (process.platform === 'win32' ? readRegistryPath(process.env) : null),
+    registryPath: async () => (process.platform === 'win32' ? readRegistryPath(process.env) : null),
   }
 }
 
@@ -85,7 +85,7 @@ export interface ProgramLookup { knownPaths?: readonly string[]; windowsProduct?
 
 /** The program a command names, as resolveProgram finds it, then (a bare name only) the listed app's known paths; on
  * Windows an .exe or .com whose version information is not `windowsProduct` is skipped (`skipped` names it). */
-export function findProgram(command: string, dirs: string[], h: Partial<ProgramHost> | undefined, o: ProgramLookup = {}): { program: string | null; skipped: string[] } {
+export function findProgram(command: string, dirs: string[], h: Partial<ProgramHost> | undefined, o: ProgramLookup = {}): { program: string | null; skipped: { path: string; product: string | null }[] } {
   const host = hostOf(h)
   const win = isWin(host)
   const bare = !command.includes('/') && !(win && command.includes('\\')) && !/^~/.test(command)
@@ -96,14 +96,14 @@ export function findProgram(command: string, dirs: string[], h: Partial<ProgramH
     if (ok) list.push(k)
   }
   const seen = new Set<string>()
-  const skipped: string[] = []
+  const skipped: { path: string; product: string | null }[] = []
   for (const p of list) {
     const id = win ? p.toLowerCase() : p
     if (seen.has(id)) continue
     seen.add(id)
     if (win && o.windowsProduct && /\.(exe|com)$/i.test(p)) {
       const product = host.productName?.(p)?.trim() ?? null
-      if (product?.toLowerCase() !== o.windowsProduct.toLowerCase()) { skipped.push(p); continue }
+      if (product?.toLowerCase() !== o.windowsProduct.toLowerCase()) { skipped.push({ path: p, product }); continue }
     }
     return { program: p, skipped }
   }
@@ -197,21 +197,30 @@ export function parseRegQuery(text: string): string | null {
   return m ? m[1]! : null
 }
 
+/** One program run with a fixed argument list (no shell): its exit code (null: it did not start or timed out) and output */
+export type RunFile = (file: string, args: string[], opts: { shell: false; windowsHide: true; timeout: number; maxBuffer: number }) => Promise<{ code: number | null; stdout: string }>
+const runFile: RunFile = (file, args, opts) => new Promise((resolve) => {
+  try {
+    execFile(file, args, { ...opts, encoding: 'utf8' }, (err, stdout) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : null) : 0, stdout: String(stdout ?? '') }))
+  } catch { resolve({ code: null, stdout: '' }) }
+})
+
 /** The system's and the person's Path now (the registry: a program installed after this app started adds its folder
- * there, and this app's own PATH is the one it started with). reg.exe from System32 by its full path, no shell, 3 s at
- * most per key. Entries are not expanded (expandWinVars). */
-export function readRegistryPath(env: NodeJS.ProcessEnv, run: typeof spawnSync = spawnSync): string[] | null {
+ * there, and this app's own PATH is the one it started with). reg.exe from System32 by its full path, no shell, async
+ * (never blocks the app's main process), 2 s at most per key, both keys at once. Entries are not expanded
+ * (expandWinVars). reg.exe writes in the console's code page: a typed-out entry with letters outside it may not match a
+ * folder and is then skipped (entries written with %USERPROFILE% and the like are read fine). */
+export async function readRegistryPath(env: NodeJS.ProcessEnv, run: RunFile = runFile): Promise<string[] | null> {
   const reg = path.win32.join(systemRoot(env), 'System32', 'reg.exe')
-  const out: string[] = []
-  let any = false
-  for (const key of ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment', 'HKCU\\Environment']) {
+  const keys = ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment', 'HKCU\\Environment']
+  const values = await Promise.all(keys.map(async (key) => {
     try {
-      const r = run(reg, ['query', key, '/v', 'Path'], { shell: false, windowsHide: true, timeout: 3000, encoding: 'utf8', maxBuffer: 256 * 1024 })
-      const v = r.status === 0 && typeof r.stdout === 'string' ? parseRegQuery(r.stdout) : null
-      if (v !== null) { any = true; out.push(...v.split(';').map((x) => x.trim()).filter(Boolean)) }
-    } catch { /* not read: the app's own PATH stays */ }
-  }
-  return any ? out : null
+      const r = await run(reg, ['query', key, '/v', 'Path'], { shell: false, windowsHide: true, timeout: 2000, maxBuffer: 256 * 1024 })
+      return r.code === 0 ? parseRegQuery(r.stdout) : null
+    } catch { return null }
+  }))
+  if (values.every((v) => v === null)) return null
+  return values.flatMap((v) => (v ?? '').split(';').map((x) => x.trim()).filter(Boolean))
 }
 
 // ---------------------------------------------------------------- an .exe's version information, read, never run

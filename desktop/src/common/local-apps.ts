@@ -472,7 +472,11 @@ export class LocalApps {
       // a program that is not on this computer (or not one this system starts): said at once, with no confirm for
       // something that cannot run (a Settings check then shows "needs attention", never Connected; a turn does not
       // wait on a window nobody needs to answer)
-      const found = this.locate(call.spec)
+      // Windows: the registry's Path, read now when it is older than a minute (async: the app never waits on reg.exe in
+      // its main process), and once more when nothing was found (the person may just have installed it)
+      await this.readRegistry(REG_PATH_KEEP_MS)
+      let found = this.locate(call.spec)
+      if ('failure' in found && found.cause === 'not_found' && await this.readRegistry(REG_PATH_FRESH_MS)) found = this.locate(call.spec)
       if ('failure' in found) return fail(found.failure, found.error, found.cause, found.appInstalled)
       if (this.d.confirmed(team, call.connectionId) !== key) {
         if (call.turnId && this.declined.has(`${ck}\u0000${key}`)) return fail('declined', 'Cancel was chosen on this computer')
@@ -503,24 +507,31 @@ export class LocalApps {
   private platform() { return this.d.platform ?? this.d.programHost?.platform ?? process.platform }
   private host(): ProgramHost { return { ...realProgramHost(), ...this.d.programHost, platform: this.platform() } }
   /** where a bare name is looked for: PATH (and the usual folders), and on Windows the Path the registry holds now */
-  private dirs(fresh = false) {
+  private dirs() {
     const base = (this.d.searchPath ?? (() => defaultSearchPath(process.env, os.homedir(), this.platform())))()
-    return this.platform() === 'win32' ? [...new Set([...base, ...this.registryDirs(fresh)])] : base
+    return this.platform() === 'win32' && this.regPath ? [...new Set([...base, ...this.regPath.dirs])] : base
   }
 
   /** Windows: the system's and the person's Path from the registry, expanded (a program installed after this app started
-   * is found without a restart). Kept REG_PATH_KEEP_MS; `fresh`: read again when older than REG_PATH_FRESH_MS (a check
-   * that found nothing). */
+   * is found without a restart), as last read (readRegistry) */
   private regPath: { at: number; dirs: string[] } | null = null
-  private registryDirs(fresh: boolean): string[] {
+  private regReading: Promise<void> | null = null
+  /** Read the registry's Path again when the copy kept is older than `maxAge` (one read at a time). true: it was read. */
+  private async readRegistry(maxAge: number): Promise<boolean> {
+    if (this.platform() !== 'win32') return false
     const now = (this.d.now ?? Date.now)()
-    const age = this.regPath ? now - this.regPath.at : Infinity
-    if (this.regPath && age < (fresh ? REG_PATH_FRESH_MS : REG_PATH_KEEP_MS)) return this.regPath.dirs
-    const host = this.host()
-    const raw = host.registryPath?.() ?? []
-    const dirs = raw.map((e) => expandWinVars(e, host.env, host.home)).filter((d): d is string => !!d)
-    this.regPath = { at: now, dirs }
-    return dirs
+    if (this.regPath && now - this.regPath.at < maxAge) return false
+    if (!this.regReading) {
+      const host = this.host()
+      this.regReading = (async () => {
+        let raw: string[] | null = null
+        try { raw = (await host.registryPath?.()) ?? null } catch { raw = null }
+        const dirs = (raw ?? []).map((e) => expandWinVars(e, host.env, host.home)).filter((d): d is string => !!d)
+        this.regPath = { at: now, dirs }
+      })().finally(() => { this.regReading = null })
+    }
+    await this.regReading
+    return true
   }
 
   /** The program a command names on this computer, and that this system can start it; else why not (not_found:
@@ -535,13 +546,13 @@ export class LocalApps {
     const preset = presetOf(spec)
     const plat = this.platform()
     const lookup = { knownPaths: preset?.knownPaths?.[plat as 'win32' | 'darwin' | 'linux'], windowsProduct: preset?.windowsProduct }
-    let found = findProgram(command, this.dirs(), this.host(), lookup)
-    // nothing: the registry's Path once more, read now (the person may just have installed it)
-    if (!found.program && plat === 'win32') found = findProgram(command, this.dirs(true), this.host(), lookup)
+    const found = findProgram(command, this.dirs(), this.host(), lookup)
     const program = found.program
     if (!program) {
-      const other = found.skipped.length ? ` (${found.skipped.map((p) => path.win32.basename(p)).join(', ')} is another program, not ${preset?.windowsProduct}, so it was not started)` : ''
-      if (preset && this.appInstalled(preset)) return { failure: 'start_failed', error: `${command} was not found on this computer${other}: ${preset.name} is installed, but its command-line tool is not`, cause: 'not_found', appInstalled: true }
+      const other = found.skipped.length ? ` (${found.skipped.map((s) => `${path.win32.basename(s.path)} is ${s.product ? `"${s.product.slice(0, 80)}"` : 'a program without version information'}`).join(', ')}, not ${preset?.windowsProduct}, so it was not started)` : ''
+      // the app is there: its shortcut or bundle, or (Windows) a program by its tool's name that is another of its own
+      // (the Aside browser's Aside.exe)
+      if (preset && (this.appInstalled(preset) || found.skipped.some((s) => !!s.product?.toLowerCase().includes(preset.name.toLowerCase())))) return { failure: 'start_failed', error: `${command} was not found on this computer${other}: ${preset.name} is installed, but its command-line tool is not`, cause: 'not_found', appInstalled: true }
       return { failure: 'start_failed', error: `${command} was not found on this computer${other}`, cause: 'not_found' }
     }
     const l = launchFor(program, [], this.host())

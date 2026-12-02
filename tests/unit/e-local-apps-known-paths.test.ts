@@ -25,7 +25,7 @@ function winHost(o: { files?: Record<string, string>; env?: NodeJS.ProcessEnv; r
     platform: 'win32', home: HOME_W, env: { PATHEXT: '.COM;.EXE;.BAT;.CMD', SystemRoot: 'C:\\Windows', APPDATA: `${HOME_W}\\AppData\\Roaming`, ...o.env },
     isFile: (p) => at.has(p.toLowerCase()), isExecutable: () => true, readText: () => null,
     productName: (p) => at.get(p.toLowerCase()) || null,
-    registryPath: o.registry ?? (() => null),
+    registryPath: async () => (o.registry ? o.registry() : null),
     list: (d) => (d === START ? (o.start ?? []).map((name) => ({ name, dir: false })) : []),
   }
 }
@@ -135,19 +135,20 @@ describe('Windows: PATH read again from the registry at check time', () => {
     // the program started gets that Path too
     expect(String((m.spawned[0]!.opts.env as NodeJS.ProcessEnv).PATH)).toContain(tools)
   })
-  test('reg.exe from System32 by its full path, no shell, both keys; its output read', () => {
+  test('reg.exe from System32 by its full path, no shell, async, both keys; its output read', async () => {
     const runs: { file: string; args: readonly string[]; opts: Record<string, unknown> }[] = []
     const out: Record<string, string> = {
       'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment': '\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\\Environment\r\n    Path    REG_EXPAND_SZ    %SystemRoot%\\system32;C:\\Program Files\\nodejs\\\r\n\r\n',
       'HKCU\\Environment': '\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_SZ    C:\\Users\\qa\\AppData\\Local\\Aside\\CLI;\r\n',
     }
-    const run = ((file: string, args: readonly string[], opts: Record<string, unknown>) => { runs.push({ file, args, opts }); return { status: 0, stdout: out[args[1]!] ?? '' } }) as never
-    expect(readRegistryPath({ SystemRoot: 'C:\\Windows' }, run)).toEqual(['%SystemRoot%\\system32', 'C:\\Program Files\\nodejs\\', 'C:\\Users\\qa\\AppData\\Local\\Aside\\CLI'])
+    const run = (async (file: string, args: readonly string[], opts: Record<string, unknown>) => { runs.push({ file, args, opts }); return { code: 0, stdout: out[args[1]!] ?? '' } }) as never
+    expect(await readRegistryPath({ SystemRoot: 'C:\\Windows' }, run)).toEqual(['%SystemRoot%\\system32', 'C:\\Program Files\\nodejs\\', 'C:\\Users\\qa\\AppData\\Local\\Aside\\CLI'])
     expect(runs.map((r) => r.file)).toEqual(['C:\\Windows\\System32\\reg.exe', 'C:\\Windows\\System32\\reg.exe'])
+    expect(runs.map((r) => r.args[1]).sort()).toEqual(Object.keys(out).sort())
     for (const r of runs) { expect(r.args.slice(2)).toEqual(['/v', 'Path']); expect(r.opts).toMatchObject({ shell: false, windowsHide: true }) }
     expect(parseRegQuery('nothing here')).toBeNull()
     // reg.exe failed: null (the app's own PATH stays)
-    expect(readRegistryPath({}, (() => ({ status: 1, stdout: '' })) as never)).toBeNull()
+    expect(await readRegistryPath({}, (async () => ({ code: 1, stdout: '' })) as never)).toBeNull()
   })
 })
 
@@ -159,7 +160,9 @@ describe('Windows: an .exe by that name but another product is never started', (
     const browserOnly = manager(winHost({ files: { [BROWSER]: 'Aside' } }), { searchPath: ['C:\\Program Files\\Aside\\Application'] })
     const r = await browserOnly.call(ASIDE)
     expect(r).toMatchObject({ ok: false, failure: 'start_failed', cause: 'not_found' })
-    expect(r.error?.toLowerCase()).toContain('aside.exe is another program, not aside cli')
+    expect(r.error).toContain('aside.exe is "Aside", not Aside CLI, so it was not started')
+    // the browser itself says Aside is installed: its tool is what is missing
+    expect(r.appInstalled).toBe(true)
     expect(browserOnly.asked).toHaveLength(0)
     expect(browserOnly.spawned).toHaveLength(0)
     const cli = `${HOME_W}\\.local\\bin\\aside.exe`
