@@ -73,14 +73,15 @@
      its name;
   3. a file named as a type with a fixed signature (PNG, JPEG, GIF, WebP, PDF, ZIP, DOCX/XLSX/PPTX, HWPX) that is
      really markup (HTML, SVG, XML) is refused: a page disguised as a picture or a document;
-  4. voice input takes sound and video containers only.
+  4. voice input: a page is refused, the rest goes to the sound decoder (it reads only sound and video) and is deleted
+     after; nothing of it is kept or served.
 
   | Upload surface | Endpoint | Where the check runs | Accepts |
   |---|---|---|---|
   | Team files (Files screen) | `POST /api/files/upload` | `http/route.ts` multipart, before the handler | any data file; 1-3 above |
   | Chat attachments | `POST /api/uploads` | same | same |
   | Room files | `POST /api/rooms/:id/files` | same | same |
-  | Voice input | `POST /api/transcribe`, `POST /api/transcribe/piece` | same (`AUDIO_UPLOADS` in `http/route.ts`) | sound and video only |
+  | Voice input | `POST /api/transcribe`, `POST /api/transcribe/piece` | same (`AUDIO_UPLOADS` in `http/route.ts`) | 1-2, no page; decoded as sound, then deleted |
   | Plugin inspection (admin) | `POST /api/admin/plugins/inspect` | same; then the signed-package check | `.trinaplugin` signed archives |
   | Chunked uploads (large files to a folder, a chat, a room, voice input) | `POST /api/upload-sessions` and `.../complete` | the name at the start (`uploads/sessions.ts` checkTarget), the assembled file at complete (`finish`); a refused file is deleted | as above for each target |
   | MCP connector (upload links and `upload_file`) | `PUT /connector-uploads/:token`, the `upload_file` tool | `connectors/remote-mcp/upload.ts` placeConnectorUpload | same as team files |

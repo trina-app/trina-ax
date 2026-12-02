@@ -13,7 +13,8 @@
 //      refused whatever its name;
 //   3. a file named as a type with a fixed signature (PNG, JPEG, GIF, WebP, PDF, ZIP and the Office Open XML / HWPX
 //      formats built on it) that is really markup (HTML, SVG, XML: "<" first) is refused: a page disguised as a picture;
-//   4. voice input takes sound and video containers only (WAV, MP3, OGG/Opus, WebM, MP4/M4A/MOV, FLAC, AAC, AMR, CAF).
+//   4. voice input: a markup file is refused; the rest goes to the sound decoder (ffmpeg / whisper), which reads only
+//      sound and video, and is deleted after (never kept or served).
 // Everything else (text, code, documents, archives) is kept as data. Nothing uploaded is ever run or served as a page:
 // team files, attachments and room files are stored outside the web root and served with Content-Disposition,
 // X-Content-Type-Options: nosniff and a sandboxing Content-Security-Policy (team-files/download.ts streamFile), a page or
@@ -92,7 +93,9 @@ export function uploadTypeProblem(name: string, head: Uint8Array, kind: UploadKi
   if (exts.some((e) => BLOCKED_EXTENSIONS.has(e))) return 'blocked_extension'
   const sig = sniff(head)
   if (sig && NATIVE.has(sig)) return 'executable_content'
-  if (kind === 'audio') return head.byteLength > 0 && !(sig && AUDIO.has(sig)) ? 'not_audio' : null
+  // voice input: only what a decoder reads as sound or video becomes text; nothing of it is kept or served, so a file
+  // with no known container is left to the decoder (it refuses it); only a markup file is refused here
+  if (kind === 'audio') return !(sig && AUDIO.has(sig)) && isMarkup(head) ? 'not_audio' : null
   // a picture, PDF or Office file that is really markup (HTML, SVG, XML with script): refused, so it can never be
   // taken for its type and rendered as a page anywhere
   const last = exts[exts.length - 1]

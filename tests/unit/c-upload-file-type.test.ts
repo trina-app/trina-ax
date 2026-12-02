@@ -58,11 +58,11 @@ describe('the check', () => {
     expect(uploadTypeProblem('page.html', text('<html></html>'))).toBeNull()
     expect(uploadTypeProblem('empty.png', new Uint8Array(0))).toBeNull()
   })
-  test('voice input takes sound and video only', () => {
+  test('voice input: sound and video pass, a page or a program is refused', () => {
     expect(uploadTypeProblem('memo.wav', WAV, 'audio')).toBeNull()
     expect(uploadTypeProblem('blob', WEBM, 'audio')).toBeNull()
     expect(uploadTypeProblem('memo.m4a', M4A, 'audio')).toBeNull()
-    expect(uploadTypeProblem('memo.wav', text('hello'), 'audio')).toBe('not_audio')
+    expect(uploadTypeProblem('memo.wav', text('<html><script>'), 'audio')).toBe('not_audio')
     expect(uploadTypeProblem('memo.wav', pe(), 'audio')).toBe('executable_content')
   })
 })
