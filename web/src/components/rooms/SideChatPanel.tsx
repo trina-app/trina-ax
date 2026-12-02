@@ -935,7 +935,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
           voice={voice}
           mic={mic}
           top={<>
-            {question && (
+            {question?.request.keyAsk && (
               <p id={noSecretsId} className="px-4.5 pt-2.5 text-xs text-faint" data-testid="side-chat-no-secrets">
                 {t('ask.noSecrets')}
               </p>
@@ -968,7 +968,7 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
               aria-disabled={demoOut || undefined}
               aria-busy={voice.transcribing || undefined}
               aria-label={boxLabel}
-              aria-describedby={question ? noSecretsId : undefined}
+              aria-describedby={question?.request.keyAsk ? noSecretsId : undefined}
               className={demoOut ? 'cursor-not-allowed text-muted' : undefined}
               data-testid="side-chat-input"
             />

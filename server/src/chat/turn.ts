@@ -161,7 +161,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
+import { answeredSecrets, answerSources, answerTexts, givenSecrets, ownRecentAnswers, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues, type GivenAnswer } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
@@ -838,8 +838,12 @@ export class TurnExec {
   private readonly cardClosed = new Map<string, Promise<unknown>>()
   /** the live card the call being asked now is a twin of (set by cardLater, read once by waitForPerson) */
   private liveTwin: string | null = null
-  /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets), read once a turn */
+  /** the secrets the person gave in their own messages of this chat (typed-secrets.ts givenSecrets) and in their typed
+   * answers to the AI's cards kept there (answeredSecrets), read once a turn */
   private givenNow: string[] | null = null
+  /** what the person typed on the AI's question cards in this answer (answer()): their own words like a message, so a
+   * secret in them is hidden and a value typed into a page counts as given (typed-secrets.ts answeredSecrets) */
+  private readonly cardAnswers: GivenAnswer[] = []
   private storedNow: Redactor | null = null
   private readonly answerText = new RedactingText(() => this.redactor())
   /** team-file links whose path the AI typed wrong, pointed at the file their label names (chat/file-link-repair.ts) */
@@ -899,6 +903,9 @@ export class TurnExec {
     if (stored.withheld) return (this.redactorNow = stored)
     if (this.givenNow === null) {
       try { this.givenNow = givenSecrets(ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)) } catch (e) { this.givenNow = []; this.rt.log.warn('given secrets could not be read', { err: e, turn: this.id }) }
+      // the person's typed answers to the AI's cards are their words too: a card answered after its answer ended and
+      // the answers kept with their messages (the answers of this answer join through answer())
+      try { this.givenNow = [...this.givenNow, ...answeredSecrets(ownRecentAnswers(this.rt.db, this.spec.chatId, this.spec.userId))] } catch (e) { this.rt.log.warn('given answers could not be read', { err: e, turn: this.id }) }
     }
     const extra = [...new Set([...this.givenNow, ...this.typedSecrets])]
     if (!extra.length) return (this.redactorNow = stored)
@@ -912,9 +919,19 @@ export class TurnExec {
   noteTypedSecrets(tool: string, input: unknown) {
     try {
       const typed = typedValues(tool.replace(/^.*__/, ''), input)
-      if (typed.length) this.addTypedSecrets(secretsGiven(typed, ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId)))
+      if (typed.length) this.addTypedSecrets(secretsGiven(typed, this.secretSources()))
     } catch (e) { this.rt.log.warn('typed secrets could not be checked', { err: e, turn: this.id }) }
   }
+  /** Everything the person said in this chat that may hold a secret they gave (typed-secrets.ts secretsGiven reads it):
+   * their own recent messages, and every answer they typed on the AI's cards, kept ones and this answer's, each after
+   * the end of its question. Throws when the messages cannot be read. */
+  secretSources(): string[] {
+    let kept: GivenAnswer[] = []
+    try { kept = ownRecentAnswers(this.rt.db, this.spec.chatId, this.spec.userId) } catch (e) { this.rt.log.warn('given answers could not be read', { err: e, turn: this.id }) }
+    return [...ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId), ...answerSources([...kept, ...this.cardAnswers])]
+  }
+  /** this answer called `tool` (the main AI): an ask_user after connect_service may be about the service's key */
+  calledTool(tool: string): boolean { return this.steps.some((x) => x.tool === tool && !x.parentId) }
   /** Values the person gave as secrets and the AI typed into a page (chat/typed-secrets.ts): from now on the answer, the
    * steps, the audit lines, files the AI writes and later browser results of this turn hide them. Never stored. */
   addTypedSecrets(values: readonly string[]) {
@@ -6647,6 +6664,10 @@ export class TurnExec {
     }
     // a connect_service card ends only with an outcome POST /api/turns/:id/connect made (/answer cannot name the kind)
     if (r.request.kind === 'connect_service' && value !== null && !ConnectOutcome.safeParse(value).success) return 'not_an_option'
+    // what the person typed on the AI's question card is their own words: a password or code in it is hidden from here
+    // on, before the call's step and result take it (typed-secrets.ts answeredSecrets; QA 0.32.1: a card's password
+    // stayed in the step's detail)
+    if (r.request.kind === 'ask_user' && r.request.origin !== 'server') this.noteCardAnswer(r.request.question, value, r.request.options ?? [])
     this.closeRequest(requestId, value, 'answered')
     // "항상 허용하면 뒤에것들은 안해도 되어야지" (owner, 2026-11-23): Always on one card answers every other open card of
     // the same kind of this answer with it, so their calls go on at once (each keeps the choice: withAlways)
@@ -6658,6 +6679,17 @@ export class TurnExec {
       }
     }
     return 'ok'
+  }
+
+  /** An answer typed on the AI's question card joins the person's words of this answer (secretSources) and its
+   * secrets the redactor. Never throws. */
+  noteCardAnswer(question: string, value: unknown, options: readonly { value: string }[] = []) {
+    try {
+      const given = answerTexts(value, options).map((answer) => ({ question, answer }))
+      if (!given.length) return
+      this.cardAnswers.push(...given)
+      this.addTypedSecrets(answeredSecrets(given))
+    } catch (e) { this.rt.log.warn('card answer secrets could not be checked', { err: e, turn: this.id }) }
   }
 
   /** The person sent a new message while cards of this answer waited: each card closes unanswered (its call learns the

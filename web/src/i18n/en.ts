@@ -939,7 +939,7 @@ export const en: Record<MessageKey, string> = {
   'ask.typeAnswer': 'Type your answer',
   'ask.inBox': 'Type your answer in the message box below.',
   'ask.inBoxOr': 'Or type your own answer in the message box below.',
-  'ask.noSecrets': 'Don\'t give the AI passwords or verification codes.',
+  'ask.noSecrets': 'A service\'s key or token goes into its connect card, not here: the AI sees what you type here.',
   'ask.skip': 'Skip',
   'ask.send': 'Answer',
   'ask.siteTitle': 'Opening an office address',

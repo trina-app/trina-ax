@@ -199,6 +199,10 @@ export const AskUserRequest = z.object({
   options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
   multiple: z.boolean().optional(),
   allowText: z.boolean().optional(),
+  /** the AI asked this while its answer connects a service (it called connect_service before): the card may be about
+   * the service's key, so it says that a key goes into the connect card, never into an answer (the AI sees an answer).
+   * Absent on every other question: an answer may hold a password or code the person gives the AI for a sign-in. */
+  keyAsk: z.literal(true).optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people

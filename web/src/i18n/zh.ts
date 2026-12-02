@@ -919,7 +919,7 @@ export const zh: Record<MessageKey, string> = {
   "ask.typeAnswer": "输入你的回答",
   "ask.inBox": "在下方的消息框中输入你的回答。",
   "ask.inBoxOr": "或在下方的消息框中输入你自己的回答。",
-  "ask.noSecrets": "不要把密码或验证码告诉 AI。",
+  "ask.noSecrets": "服务的密钥或令牌请填在它的连接卡片里，不要填在这里：AI 能看到这里输入的内容。",
   "ask.skip": "跳过",
   "ask.send": "回答",
   "ask.siteTitle": "打开办公网址",

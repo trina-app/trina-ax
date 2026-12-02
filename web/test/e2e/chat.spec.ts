@@ -232,12 +232,12 @@ test('ask_user card: pick an option, the answer continues', async ({ page }) => 
   await ask(page, 'please ask me something')
   const card = page.getByTestId('ask-card')
   await expect(card).toContainText('어느 분기를 볼까요?')
-  // one place to type an answer (TRINA-24): the message box, which says not to type secrets; the card says to type below
+  // one place to type an answer (TRINA-24): the message box; the card says to type below. An ordinary question says
+  // nothing about secrets (only a question asked while connecting a service does: keyAsk)
   await expect(card.getByTestId('ask-text')).toHaveCount(0)
   await expect(card.getByTestId('ask-no-secrets')).toHaveCount(0)
   await expect(card.getByTestId('ask-in-box')).toHaveText('직접 답하려면 아래 메시지 칸에 입력하세요.')
-  await expect(page.getByTestId('composer-no-secrets')).toHaveText('비밀번호·인증 코드는 AI에게 알려 주지 마세요.')
-  await expect(page.getByText('비밀번호·인증 코드는 AI에게 알려 주지 마세요.')).toHaveCount(1)
+  await expect(page.getByTestId('composer-no-secrets')).toHaveCount(0)
   // one choice: a press on the option answers (QA TC-ask1-15)
   await card.getByRole('button', { name: '4분기', exact: true }).click()
   await expect(card).toHaveCount(0)

@@ -125,3 +125,74 @@ export function givenSecrets(messages: readonly string[]): string[] {
   }
   return [...out]
 }
+
+/** One answer the person gave on the AI's question card: the card's question and what they typed (a picked option is
+ * never one: its value is the AI's own words). */
+export interface GivenAnswer { question: string; answer: string }
+
+/** a word naming only a secret, for one test (STRONG_WORD is global: its lastIndex must not carry over) */
+const STRONG_ONCE = new RegExp(STRONG_WORD.source, 'iu')
+
+/** The text the person typed in a card's answer (a string, or the items of a list), without a picked option's value. */
+export function answerTexts(value: unknown, options: readonly { value: string }[] = []): string[] {
+  const picked = new Set(options.map((o) => o.value))
+  const all = Array.isArray(value) ? value : [value]
+  return all.filter((v): v is string => typeof v === 'string' && !!v.trim() && !picked.has(v))
+}
+
+/**
+ * The secrets the person gave in their answers to the AI's question cards (docs/AGENTS/plan/20261202-0337-ask-answer-
+ * secrets.md): a card answer is their own words like a message, so what givenSecrets finds in a message it finds there
+ * ("password: X", a key-shaped value). The question supplies the word a bare answer lacks: to a question that names a
+ * secret (a password, a PIN, a code, a key), the answer's tokens with a digit or a symbol are the secret, and a one-word
+ * answer is too when the question names only a secret (password, PIN, one-time code). An address is never one.
+ */
+export function answeredSecrets(answers: readonly GivenAnswer[]): string[] {
+  const out = new Set<string>()
+  for (const { question, answer } of answers) {
+    for (const v of givenSecrets([answer])) out.add(v)
+    if (!SECRET_WORD.test(question)) continue
+    const whole = trimEnd(answer.trim())
+    if (/^\S+$/.test(whole) && whole.length >= MIN && whole.length <= MAX && !ADDRESS.test(whole) && (STRONG_ONCE.test(question) || /[0-9]|[^\p{L}\p{N}]/u.test(whole))) { out.add(whole); continue }
+    for (const raw of answer.split(/[\s"'“”‘’(<>\[]+/u)) {
+      const t = trimEnd(raw.replace(/^[:=：]+/u, ''))
+      if (t.length < MIN || t.length > MAX || ADDRESS.test(t) || !/[0-9]|[^\p{L}\p{N}]/u.test(t)) continue
+      out.add(t)
+    }
+  }
+  return [...out]
+}
+
+/** The answers as texts secretsGiven reads like messages: the question's end right before the answer, so a value typed
+ * into a page counts when the question named a secret ("What is the password?" then "Kx8-mint-22"). */
+export const answerSources = (answers: readonly GivenAnswer[]): string[] => answers.map((a) => `${a.question.slice(-WINDOW)}\n${a.answer}`)
+
+/**
+ * The person's own typed answers to the AI's question cards in this chat that the turn's redactor reads besides their
+ * messages: a card answered after its answer ended, still waiting for its turn (open_questions.answer), and the answers
+ * kept with their recent messages (answered_questions; a picked option there is marked `shown` and left out).
+ */
+export function ownRecentAnswers(db: { query(sql: string): { all(...a: unknown[]): unknown[] } }, chatId: string, userId: string): GivenAnswer[] {
+  const out: GivenAnswer[] = []
+  const open = db.query("SELECT request, answer FROM open_questions WHERE chat_id = ? AND user_id = ? AND answer IS NOT NULL").all(chatId, userId) as { request: string; answer: string }[]
+  for (const r of open) {
+    try {
+      const req = JSON.parse(r.request) as { kind?: string; question?: unknown; options?: { value: string }[] }
+      if (req.kind !== 'ask_user' || typeof req.question !== 'string') continue
+      for (const a of answerTexts(JSON.parse(r.answer), req.options ?? [])) out.push({ question: req.question, answer: a })
+    } catch { /* a row that does not read is no answer */ }
+  }
+  const kept = db.query("SELECT q.questions FROM answered_questions q JOIN messages m ON m.id = q.message_id WHERE m.chat_id = ? AND m.role = 'user' AND (m.author_id IS NULL OR m.author_id = ?) ORDER BY m.created_at DESC LIMIT ?").all(chatId, userId, RECENT) as { questions: string }[]
+  for (const r of kept) {
+    try {
+      const list = JSON.parse(r.questions) as { question?: unknown; answer?: unknown; shown?: unknown; call?: unknown }[]
+      if (!Array.isArray(list)) continue
+      for (const q of list) {
+        // a safety card's button, or an option the person picked (its words are `shown`): not their own text
+        if (q.call || typeof q.shown === 'string' || typeof q.question !== 'string') continue
+        for (const a of answerTexts(q.answer)) out.push({ question: q.question, answer: a })
+      }
+    } catch { /* a row that does not read is no answer */ }
+  }
+  return out
+}

@@ -278,7 +278,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.waitForTimeout(500)
     await audit(page, 'file preview')
     await page.goto('/')
-    await page.getByTestId('composer-input').fill('please ask me something')
+    await page.getByTestId('composer-input').fill('please keyask me something')
     await page.getByTestId('send').click()
     await expect(page.getByTestId('ask-card')).toBeVisible()
     await expect(page.getByTestId('composer-no-secrets')).toBeVisible()

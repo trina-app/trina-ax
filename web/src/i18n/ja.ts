@@ -920,7 +920,7 @@ export const ja: Record<MessageKey, string> = {
   'ask.typeAnswer': "回答を入力",
   'ask.inBox': "下のメッセージ欄に回答を入力してください。",
   'ask.inBoxOr': "自分の言葉で答えるときは、下のメッセージ欄に入力してください。",
-  'ask.noSecrets': "パスワードや認証コードをAIに伝えないでください。",
+  'ask.noSecrets': "サービスのキーやトークンはここではなく接続カードに入力してください。ここに入力した内容はAIに見えます。",
   'ask.skip': "スキップ",
   'ask.send': "回答",
   'ask.siteTitle': "社内アドレスを開きます",

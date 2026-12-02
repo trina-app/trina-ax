@@ -920,7 +920,7 @@ export const es: Record<MessageKey, string> = {
   'ask.typeAnswer': "Escriba su respuesta",
   'ask.inBox': "Escriba su respuesta en el cuadro de mensaje de abajo.",
   'ask.inBoxOr': "O escriba su propia respuesta en el cuadro de mensaje de abajo.",
-  'ask.noSecrets': "No comparta contraseñas ni códigos de verificación con la IA.",
+  'ask.noSecrets': "La clave o el token de un servicio va en su tarjeta de conexión, no aquí: la IA ve lo que escribe aquí.",
   'ask.skip': "Omitir",
   'ask.send': "Responder",
   'ask.siteTitle': "Abrir una dirección interna",

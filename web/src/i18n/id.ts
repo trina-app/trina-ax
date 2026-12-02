@@ -939,7 +939,7 @@ export const id: Record<MessageKey, string> = {
   'ask.typeAnswer': 'Ketik jawaban',
   'ask.inBox': 'Ketik jawaban di kotak pesan di bawah.',
   'ask.inBoxOr': 'Atau ketik jawaban sendiri di kotak pesan di bawah.',
-  'ask.noSecrets': 'Jangan berikan kata sandi atau kode verifikasi ke AI.',
+  'ask.noSecrets': 'Kunci atau token layanan dimasukkan ke kartu sambungannya, bukan di sini: AI melihat apa yang Anda ketik di sini.',
   'ask.skip': 'Lewati',
   'ask.send': 'Jawab',
   'ask.siteTitle': 'Membuka alamat kantor',

@@ -29,7 +29,7 @@ import { PANE_TOOLS, scriptsOf, urlsOf } from '../realtime/browser-tools'
 import { BatchResume } from '../realtime/browser-batch'
 import { guardedBrowserCall, guardSummary, KEY_CHECK_READ, type BrowserCall } from './browser-keys'
 import { CAPTURE_KEY_DESCRIPTION, CAPTURE_KEY_SCHEMA, CAPTURE_KEY_TOOL, candidatesIn, capturedText, existingVault, keyVault, pick } from './captured-keys'
-import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
+import { secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
@@ -1886,6 +1886,8 @@ function bTools(exec: TurnExec): Tool[] {
           // (and an option that points at a thread: by who started it and its first words, QA TC-4054)
           ...(a.data.options ? { options: threadOptionWords(rt.db, optionWords(rt.db, a.data.options, L, spec.userId), threadLook(rt.ctx, spec.userId)) } : {}), ...(a.data.multiple !== undefined ? { multiple: a.data.multiple } : {}),
           ...(a.data.allowText !== undefined ? { allowText: a.data.allowText } : {}),
+          // asked while this answer connects a service: the card may be about its key, so it says where a key goes
+          ...(exec.calledTool('connect_service') ? { keyAsk: true as const } : {}),
           expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),
         }
         // a chat a person watches: the card waits inside the call, like Claude Code's AskUserQuestion, and the answer is
@@ -2201,7 +2203,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       if (capture) return captureFromTab(exec, args, call, ranIn)
       // a password, code or key the person gave that this call types into the page: hidden from here on (typed-secrets.ts)
       const typed = typedValues(name, args)
-      if (typed.length) exec.addTypedSecrets(secretsGiven(typed, ownRecentMessages(rt.db, spec.chatId, spec.userId)))
+      if (typed.length) exec.addTypedSecrets(secretsGiven(typed, exec.secretSources()))
       const g = await guardedBrowserCall(name, args, call, spec.locale, exec.redactor())
       const r = g.result
       const content: McpContent[] = []

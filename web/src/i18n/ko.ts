@@ -939,7 +939,7 @@ export const ko = {
   'ask.typeAnswer': '답을 입력하세요',
   'ask.inBox': '아래 메시지 칸에 답을 입력하세요.',
   'ask.inBoxOr': '직접 답하려면 아래 메시지 칸에 입력하세요.',
-  'ask.noSecrets': '비밀번호·인증 코드는 AI에게 알려 주지 마세요.',
+  'ask.noSecrets': '서비스 키나 토큰은 여기 말고 연결 카드에 넣어 주세요. 여기 적은 내용은 AI가 봐요.',
   'ask.skip': '건너뛰기',
   'ask.send': '답하기',
   'ask.siteTitle': '사내 주소를 열려고 해요',

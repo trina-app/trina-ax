@@ -117,7 +117,7 @@ export default function Composer({
    * thread under an AI answer (docs/decisions/20261122-ai-session-no-main-mention.md) */
   onSend: (text: string, attachments: Attachment[]) => Promise<void>
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
-  answering?: { question: string; onAnswer: (text: string) => Promise<void> }
+  answering?: { question: string; onAnswer: (text: string) => Promise<void>; keyAsk?: boolean }
   /** a card in this chat waits for a choice only its own buttons make (a server safety check, a browser site,
    * connecting a service) */
   choiceWaiting?: boolean
@@ -500,7 +500,7 @@ export default function Composer({
           {roomMenu.list}
           {/* answering the AI's open question: the placeholder says so and the card is right above, so no line naming
               the question again (QA TC-ask1-18); the typed answer goes to the AI */}
-          {answering && (
+          {answering?.keyAsk && (
             <p id={`${answeringId}-secrets`} className="px-5 pt-3 text-xs text-faint" data-testid="composer-no-secrets">
               {t('ask.noSecrets')}
             </p>
@@ -535,7 +535,7 @@ export default function Composer({
           // keeps Korean input, selection and spell check
           overlay={tokens && <TokenLayer text={text} ranges={roomMenu.ranges} scrollTop={scrollTop} className={clsx('text-reading leading-reading', pad)} />}
           aria-label={t('composer.label')}
-          aria-describedby={answering ? `${answeringId}-secrets` : hold || note ? `${answeringId}-hold` : undefined}
+          aria-describedby={answering?.keyAsk ? `${answeringId}-secrets` : answering ? undefined : hold || note ? `${answeringId}-hold` : undefined}
           {...roomMenu.inputProps}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onPaste={onPaste}
