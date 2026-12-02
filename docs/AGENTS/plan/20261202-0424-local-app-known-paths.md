@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 04:24
 - Branch: `fix/local-app-known-paths`
-- Status: in progress
+- Status: done
 - Where: desktop/src/common, shared/src/api, server/src/integrations/connections, web. Why: the desktop app finds and
   starts the program; the server and the page say what is wrong (see docs/REPOSITORY-RULES.md)
 - Version impact: patch: a fix to how an existing connector finds its program and what it says when it can't; no new
@@ -40,6 +40,15 @@ In:
    says "Aside is installed, but its command-line tool isn't. Open Aside › Settings › Developers to install it, then
    try again." (en.ts first, then ko, id, ja, es, zh).
 
+5. Added during the work (the owner): ego lite gets the same, from data only. Its Mac paths
+   (`~/.local/share/ego/active_version_dir/Helpers/ego-browser`, the app framework's `Versions/Current/Helpers`) were
+   seen on an installed Mac and in its install guide; its Windows folder and its .exe's ProductName could not be
+   confirmed from a real source, so neither is declared (its setup adds the folder to the person's Path, which the
+   registry read finds). Its Start Menu shortcut and Mac bundle mark the app as installed.
+6. The note links to the app's own guide, a preset field `cliHelpUrl`: Aside https://aside.com/developers ("Install
+   the CLI from Aside's Developer settings"), ego lite https://lite.ego.app/document/en/docs/ego-browser ("If the
+   command cannot be found, finish browser onboarding"). No screenshots.
+
 Out: other programs' version information (only listed apps name one); a typed command keeps today's lookup (PATH, then
 the usual folders) and gets the fresh registry PATH like every command.
 
@@ -72,4 +81,6 @@ installed without its tool → new reason and words, Mac unchanged plus its know
 
 ## Result
 
-Filled in at the end.
+Built as planned, with items 5 and 6 added. Tests: tests/unit/e-local-apps-known-paths.test.ts (16), the web page's
+note and link (web/test/unit/local-app-page.test.tsx). The PE reader is tested with a built file and 200 random byte
+changes (never throws).

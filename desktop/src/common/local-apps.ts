@@ -22,7 +22,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { commandStyleFor, LOCAL_APP_PRESETS, localCommandKey, presetOf, localCommandLines, type LocalAppSpec, type LocalCall, type LocalCliTool, type LocalFailure, type LocalResult } from '@mycel/shared/api/local-apps'
 import { insideAppDir, withoutAppImage } from './linux'
-import { launchFor, realProgramHost, resolveProgram, SHARE_REFUSED, windowsShare, type Launch, type ProgramHost } from './programs'
+import { expandKnownPath, expandWinVars, findProgram, launchFor, realProgramHost, SHARE_REFUSED, windowsShare, type Launch, type ProgramHost } from './programs'
 import { t, DEFAULT_UI_LOCALE, type UiKey, type UiLocale } from './i18n'
 
 /** the most one answer may be, in bytes: it goes back as one WebSocket frame, and the server's frames end at 16 MB
@@ -64,12 +64,12 @@ const EGO_SETTLE_MS = 2000
 /** ego lite's app on the Mac (its Info.plist CFBundleIdentifier) and its process name */
 export const EGO_BUNDLE_ID = 'com.citrolabs.ego.lite'
 /** ego lite's Start Menu shortcut on Windows (its installer's name for it), and how long it gets after it was opened */
-export const EGO_SHORTCUT = /^ego[ _-]?lite\.lnk$/i
+export const EGO_SHORTCUT = LOCAL_APP_PRESETS.find((p) => p.id === 'ego-lite')!.app!.winShortcut!
 export const EGO_WINDOWS_WAIT_MS = 6000
 
 /** Windows: the Start Menu shortcut whose file name matches `name`, the person's own Start Menu first, then everyone's
  * (two folders deep at most). null: none. */
-export function findStartMenuShortcut(name: RegExp, host: Pick<ProgramHost, 'env'> & { list?: (dir: string) => { name: string; dir: boolean }[] }): string | null {
+export function findStartMenuShortcut(name: RegExp, host: Pick<ProgramHost, 'env' | 'list'>): string | null {
   const list = host.list ?? ((dir: string) => { try { return fs.readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, dir: e.isDirectory() })) } catch { return [] } })
   const roots = [host.env.APPDATA, host.env.ProgramData ?? host.env.PROGRAMDATA].filter((x): x is string => !!x).map((r) => path.win32.join(r, 'Microsoft', 'Windows', 'Start Menu', 'Programs'))
   const walk = (dir: string, depth: number): string | null => {
@@ -287,6 +287,9 @@ export interface LocalAppsDeps {
 
 /** A call's confirm stops waiting this long before the call's deadline, so the server hears why (unconfirmed). */
 export const CONFIRM_EARLY_MS = 2000
+/** Windows: how long the registry's Path is kept, and how old it may be when a check found nothing */
+const REG_PATH_KEEP_MS = 60_000
+const REG_PATH_FRESH_MS = 2_000
 
 export const commandHash = (spec: LocalAppSpec) => crypto.createHash('sha256').update(localCommandKey(spec)).digest('hex')
 
@@ -294,7 +297,8 @@ export const commandHash = (spec: LocalAppSpec) => crypto.createHash('sha256').u
  * started from the Dock gets a short PATH on macOS) */
 export function defaultSearchPath(env: NodeJS.ProcessEnv = process.env, home = os.homedir(), platform: string = process.platform): string[] {
   // Homebrew's own folder only on the Mac (Apple silicon); Linux also: Ubuntu's snap programs
-  const extra = platform === 'win32' ? [] : [path.join(home, '.local', 'bin'), ...(platform === 'darwin' ? ['/opt/homebrew/bin'] : []), '/usr/local/bin', '/usr/bin', '/bin', ...(platform === 'linux' ? ['/snap/bin'] : [])]
+  // Windows: the folder tools such as Aside CLI and uv link themselves into (~\.local\bin), as on the other systems
+  const extra = platform === 'win32' ? [path.win32.join(home, '.local', 'bin')] : [path.join(home, '.local', 'bin'), ...(platform === 'darwin' ? ['/opt/homebrew/bin'] : []), '/usr/local/bin', '/usr/bin', '/bin', ...(platform === 'linux' ? ['/snap/bin'] : [])]
   // never the AppImage's own mount (Linux): its programs are the app's, not the person's
   return [...new Set([...(env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean), ...extra])].filter((d) => !insideAppDir(d, env.APPDIR))
 }
@@ -457,7 +461,7 @@ export class LocalApps {
 
   /** Run one call. Never throws: a failure is a result the server puts into words. */
   async call(team: string, call: LocalCall): Promise<LocalResult> {
-    const fail = (failure: LocalFailure, error: string, cause?: LocalResult['cause']): LocalResult => ({ callId: call.callId, ok: false, failure, error: this.hide(team, call.connectionId, error).slice(0, 4000), ...(cause ? { cause } : {}) })
+    const fail = (failure: LocalFailure, error: string, cause?: LocalResult['cause'], appInstalled?: boolean): LocalResult => ({ callId: call.callId, ok: false, failure, error: this.hide(team, call.connectionId, error).slice(0, 4000), ...(cause ? { cause } : {}), ...(appInstalled ? { appInstalled } : {}) })
     const isRoot = this.d.isRoot ?? (() => typeof process.getuid === 'function' && process.getuid() === 0)
     if (isRoot()) return fail('root', 'the app runs as root')
     const ac = new AbortController()
@@ -468,8 +472,8 @@ export class LocalApps {
       // a program that is not on this computer (or not one this system starts): said at once, with no confirm for
       // something that cannot run (a Settings check then shows "needs attention", never Connected; a turn does not
       // wait on a window nobody needs to answer)
-      const found = this.locate(call.spec.command)
-      if ('failure' in found) return fail(found.failure, found.error, found.cause)
+      const found = this.locate(call.spec)
+      if ('failure' in found) return fail(found.failure, found.error, found.cause, found.appInstalled)
       if (this.d.confirmed(team, call.connectionId) !== key) {
         if (call.turnId && this.declined.has(`${ck}\u0000${key}`)) return fail('declined', 'Cancel was chosen on this computer')
         const yes = await this.askUntil(team, call, key)
@@ -498,23 +502,68 @@ export class LocalApps {
 
   private platform() { return this.d.platform ?? this.d.programHost?.platform ?? process.platform }
   private host(): ProgramHost { return { ...realProgramHost(), ...this.d.programHost, platform: this.platform() } }
-  private dirs() { return (this.d.searchPath ?? (() => defaultSearchPath(process.env, os.homedir(), this.platform())))() }
+  /** where a bare name is looked for: PATH (and the usual folders), and on Windows the Path the registry holds now */
+  private dirs(fresh = false) {
+    const base = (this.d.searchPath ?? (() => defaultSearchPath(process.env, os.homedir(), this.platform())))()
+    return this.platform() === 'win32' ? [...new Set([...base, ...this.registryDirs(fresh)])] : base
+  }
+
+  /** Windows: the system's and the person's Path from the registry, expanded (a program installed after this app started
+   * is found without a restart). Kept REG_PATH_KEEP_MS; `fresh`: read again when older than REG_PATH_FRESH_MS (a check
+   * that found nothing). */
+  private regPath: { at: number; dirs: string[] } | null = null
+  private registryDirs(fresh: boolean): string[] {
+    const now = (this.d.now ?? Date.now)()
+    const age = this.regPath ? now - this.regPath.at : Infinity
+    if (this.regPath && age < (fresh ? REG_PATH_FRESH_MS : REG_PATH_KEEP_MS)) return this.regPath.dirs
+    const host = this.host()
+    const raw = host.registryPath?.() ?? []
+    const dirs = raw.map((e) => expandWinVars(e, host.env, host.home)).filter((d): d is string => !!d)
+    this.regPath = { at: now, dirs }
+    return dirs
+  }
 
   /** The program a command names on this computer, and that this system can start it; else why not (not_found:
-   * nothing by that name; unsupported: a kind of file it does not start, such as a .ps1 on Windows). */
-  private locate(command: string): { program: string } | { failure: LocalFailure; error: string; cause: NonNullable<LocalResult['cause']> } {
+   * nothing by that name, with appInstalled when a listed app is there without its program; unsupported: a kind of file
+   * it does not start, such as a .ps1 on Windows). A listed app (its exact command: presetOf) is also looked for in its
+   * own install folders and, on Windows, only as the program it names (LocalAppPreset.windowsProduct). The spec keeps
+   * its command as it is: the confirm's key and the preset match do not change with where it was found. */
+  private locate(spec: LocalAppSpec): { program: string } | { failure: LocalFailure; error: string; cause: NonNullable<LocalResult['cause']>; appInstalled?: boolean } {
+    const command = spec.command
     // a network share or device path on Windows: refused with words, never looked at (programs.ts windowsShare)
     if (this.platform() === 'win32' && windowsShare(command)) return { failure: 'start_failed', error: SHARE_REFUSED(command), cause: 'unsupported' }
-    const program = resolveProgram(command, this.dirs(), this.host())
-    if (!program) return { failure: 'start_failed', error: `${command} was not found on this computer`, cause: 'not_found' }
+    const preset = presetOf(spec)
+    const plat = this.platform()
+    const lookup = { knownPaths: preset?.knownPaths?.[plat as 'win32' | 'darwin' | 'linux'], windowsProduct: preset?.windowsProduct }
+    let found = findProgram(command, this.dirs(), this.host(), lookup)
+    // nothing: the registry's Path once more, read now (the person may just have installed it)
+    if (!found.program && plat === 'win32') found = findProgram(command, this.dirs(true), this.host(), lookup)
+    const program = found.program
+    if (!program) {
+      const other = found.skipped.length ? ` (${found.skipped.map((p) => path.win32.basename(p)).join(', ')} is another program, not ${preset?.windowsProduct}, so it was not started)` : ''
+      if (preset && this.appInstalled(preset)) return { failure: 'start_failed', error: `${command} was not found on this computer${other}: ${preset.name} is installed, but its command-line tool is not`, cause: 'not_found', appInstalled: true }
+      return { failure: 'start_failed', error: `${command} was not found on this computer${other}`, cause: 'not_found' }
+    }
     const l = launchFor(program, [], this.host())
     if ('refused' in l && l.refused === 'unsupported') return { failure: 'start_failed', error: l.error, cause: 'unsupported' }
     return { program }
   }
 
-  /** How to start `command` with `args` here (common/programs.ts): found and startable, or why not. */
-  private launch(command: string, args: string[]): Launch | { failure: LocalFailure; error: string; cause?: LocalResult['cause'] } {
-    const found = this.locate(command)
+  /** A listed app itself is on this computer (LocalAppPreset.app): Windows, its Start Menu shortcut; Mac, its .app. */
+  private appInstalled(preset: NonNullable<ReturnType<typeof presetOf>>): boolean {
+    const app = preset.app
+    if (!app) return false
+    const host = this.host()
+    if (this.platform() === 'win32') return !!app.winShortcut && !!findStartMenuShortcut(app.winShortcut, host)
+    if (this.platform() === 'darwin') {
+      return (app.macBundles ?? []).some((b) => { const at = expandKnownPath(b, host); return !!at && host.isFile(path.posix.join(at, 'Contents', 'Info.plist')) })
+    }
+    return false
+  }
+
+  /** How to start `spec`'s program with `args` here (common/programs.ts): found and startable, or why not. */
+  private launch(spec: LocalAppSpec, args: string[]): Launch | { failure: LocalFailure; error: string; cause?: LocalResult['cause'] } {
+    const found = this.locate(spec)
     if ('failure' in found) return found
     return launchFor(found.program, args, this.host())
   }
@@ -534,7 +583,8 @@ export class LocalApps {
     let entry = this.asking.get(k)
     if (!entry) {
       // found already (call() looks it up before asking)
-      const program = resolveProgram(call.spec.command, this.dirs(), this.host()) ?? call.spec.command
+      const found = this.locate(call.spec)
+      const program = 'program' in found ? found.program : call.spec.command
       const e: { p: Promise<boolean>; late: boolean } = { p: Promise.resolve(false), late: false }
       e.p = this.d.confirm({ team, id: call.connectionId, name: call.name, lines: localCommandLines(call.spec, commandStyleFor(this.platform())), program }).then((yes) => {
         if (yes) {
@@ -568,7 +618,7 @@ export class LocalApps {
     const dirs = this.dirs()
     // the listed Aside with the account found to have profiles: the same program and command, one account chosen
     const account = pool ?? (isListedAside(spec) ? this.asideAccount.get(ck) : undefined)
-    const l = this.launch(spec.command, account ? [...spec.args, '--account', account] : spec.args)
+    const l = this.launch(spec, account ? [...spec.args, '--account', account] : spec.args)
     if ('failure' in l) return l
     if ('refused' in l) return { failure: 'start_failed', error: l.error, cause: l.refused }
     let child: ChildProcessWithoutNullStreams
@@ -889,7 +939,7 @@ export class LocalApps {
    * when it failed). */
   private runProgram(team: string, call: LocalCall, args: string[]): Promise<string> {
     const dirs = this.dirs()
-    const l = this.launch(call.spec.command, args)
+    const l = this.launch(call.spec, args)
     if ('failure' in l || 'refused' in l) return Promise.resolve('')
     return new Promise((resolve) => {
       let out = '', done = false
@@ -1016,7 +1066,7 @@ export class LocalApps {
 
   private runCli(team: string, call: LocalCall, spec: Extract<LocalAppSpec, { adapter: 'cli' }>, argv: { args: string[]; stdin: string | null }, signal: AbortSignal): Promise<CliRun | { failure: LocalFailure; error: string; cause?: LocalResult['cause'] }> {
     const dirs = this.dirs()
-    const l = this.launch(spec.command, argv.args)
+    const l = this.launch(spec, argv.args)
     if ('failure' in l) return Promise.resolve(l)
     // a value cmd.exe would read (a batch file on Windows): this call is refused, the connection itself is fine
     if ('refused' in l) return Promise.resolve(l.refused === 'unsafe_arg' ? { stdout: '', stderr: l.error, outChars: 0, errChars: l.error.length, code: 1 } : { failure: 'start_failed', error: l.error, cause: l.refused })

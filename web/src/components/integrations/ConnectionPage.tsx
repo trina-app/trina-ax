@@ -82,7 +82,7 @@ export function errorLine(t: ReturnType<typeof useT>, i: Pick<Integration, 'last
 }
 
 /** Reasons of an app on the computer whose words end "press Check again" (server text.ts): checking again is the fix. */
-const LOCAL_CHECK_AGAIN: ReadonlySet<string> = new Set(['local_declined', 'local_failed', 'local_missing'])
+const LOCAL_CHECK_AGAIN: ReadonlySet<string> = new Set(['local_declined', 'local_failed', 'local_missing', 'local_cli_missing'])
 
 /** The failed check's fix is to check again here (its words say "Check again"): the page shows a Check again button by
  * the words, not only in ⋯ (QA TC-9009). Same rule as errorLine's step 'checkAgain'. */

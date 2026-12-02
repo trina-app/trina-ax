@@ -209,20 +209,62 @@ function splitWindows(line: string): string[] | null {
  * text as the server's instructions, after `note`, which says how its command-line words map to the tools here
  * (docs/decisions/20261125-connector-guide-and-account-choice.md). Only for the exact listed command. */
 export interface LocalAppGuide { args: readonly string[]; note: string; helpArgs: readonly string[]; helpHas: RegExp }
-export const LOCAL_APP_PRESETS: readonly { id: string; name: string; spec: LocalAppSpec; reads?: readonly string[]; notOn?: readonly string[]; download?: string; guide?: LocalAppGuide }[] = [
+/** Where a listed app's own program installs itself, per system (process.platform), tried after PATH: full paths where
+ * `~` is the home folder and, on Windows, `%NAME%` is that variable's value (desktop/src/common/programs.ts
+ * expandKnownPath; LOCALAPPDATA, APPDATA and USERPROFILE fall back to Windows' own folders, any other unset variable
+ * skips the path). The spec keeps its bare command, so the confirm (localCommandKey) and the preset match stay the same
+ * (docs/decisions/20261202-local-app-known-paths.md). */
+export type LocalAppKnownPaths = Partial<Record<'win32' | 'darwin' | 'linux', readonly string[]>>
+/** The app a listed program belongs to, to tell "the app is installed, its command-line tool is not" from "nothing is
+ * installed": Windows, a Start Menu shortcut with this file name; Mac, one of these .app bundles (`~` is home). */
+export interface LocalAppInstalled { winShortcut?: RegExp; macBundles?: readonly string[] }
+export interface LocalAppPreset {
+  id: string; name: string; spec: LocalAppSpec; reads?: readonly string[]; notOn?: readonly string[]; download?: string; guide?: LocalAppGuide
+  knownPaths?: LocalAppKnownPaths
+  /** Windows: the ProductName in the version information of the .exe it runs. An .exe found by the command's name whose
+   * version information says something else (or cannot be read) is never started (Aside's browser is `Aside.exe` too) */
+  windowsProduct?: string
+  app?: LocalAppInstalled
+  /** the app's own page on installing its command-line tool, linked where Trina says the app is installed without it */
+  cliHelpUrl?: string
+}
+export const LOCAL_APP_PRESETS: readonly LocalAppPreset[] = [
   // browser_profiles lists profile ids, labels and whether each is connected; memory_search searches the person's own
   // Aside notes. repl (JavaScript in the logged-in browser) and exec (Aside's browser agent) are not here: they ask.
   // download: the app's own download page (macOS and Windows), said when its program is not on the computer (the npx
   // presets below have none: their install line names Node.js)
+  // knownPaths: Aside CLI's own lookup order on Windows (its install folder, then the two bin folders); on the Mac it
+  // installs itself as an app under ~/.aside/cli and links ~/.local/bin/aside there (that folder is searched already).
+  // windowsProduct: a case-blind `aside` lookup can find the Aside browser's Aside.exe, so only the CLI's .exe counts
   { id: 'aside', name: 'Aside', spec: { adapter: 'mcp', command: 'aside', args: ['mcp'], env: [] }, reads: ['browser_profiles', 'memory_search'], download: 'https://aside.com/download',
+    knownPaths: {
+      win32: ['%ASIDE_CLI_INSTALL_DIR%\\current\\aside.exe', '%LOCALAPPDATA%\\Aside\\CLI\\current\\aside.exe', '~\\.local\\bin\\aside.exe', '~\\.aside\\bin\\aside.exe'],
+      darwin: ['~/.aside/cli/Aside CLI.app/Contents/MacOS/aside', '~/.aside/bin/aside'],
+    },
+    windowsProduct: 'Aside CLI',
+    // Aside's developer docs: "Install the CLI from Aside's Developer settings or follow the Aside CLI installation guide"
+    cliHelpUrl: 'https://aside.com/developers',
+    app: { winShortcut: /^aside\.lnk$/i, macBundles: ['/Applications/Aside.app', '~/Applications/Aside.app'] },
     guide: {
       args: ['guide'],
       // only an Aside CLI whose help lists `guide` is asked for it (an older one would take the word as a task)
       helpArgs: ['--help'], helpHas: /^\s*guide\b/m,
       note: 'Aside\'s own guide follows (what `aside guide` prints). It is written for Aside\'s command line; here Aside is connected through its tools instead, and no command line is there: `aside exec` / `aside "<task>"` is the exec tool, `aside repl` is the repl tool (its description is its guide), `aside host profiles` is browser_profiles, `aside memory search` is memory_search. Where the guide says --profile or --account, pass a profile_id from browser_profiles to exec or repl; a profile of any Aside account works.',
     } },
+  // knownPaths (Mac): ego lite's first-run setup links ~/.local/bin/ego-browser (searched already) to
+  // ~/.local/share/ego/active_version_dir/Helpers/ego-browser, a link into the app's framework, whose Current version is
+  // there too (seen on ego lite 0.6.4 and its skill's install guide). Windows: its setup adds the program's folder to
+  // the person's PATH (the guide), which the registry read finds; the folder itself and the .exe's ProductName were not
+  // confirmed from a real source, so neither is declared.
   {
-    id: 'ego-lite', name: 'ego lite', download: 'https://lite.ego.app/download', spec: {
+    id: 'ego-lite', name: 'ego lite', download: 'https://lite.ego.app/download',
+    knownPaths: {
+      darwin: ['~/.local/share/ego/active_version_dir/Helpers/ego-browser', '/Applications/ego lite.app/Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser', '~/Applications/ego lite.app/Contents/Frameworks/ego Framework.framework/Versions/Current/Helpers/ego-browser'],
+    },
+    app: { winShortcut: /^ego[ _-]?lite\.lnk$/i, macBundles: ['/Applications/ego lite.app', '~/Applications/ego lite.app'] },
+    // ego lite's ego-browser page: "If the command cannot be found, finish browser onboarding and reopen the terminal"
+    cliHelpUrl: 'https://lite.ego.app/document/en/docs/ego-browser',
+    spec: {
       adapter: 'cli', command: 'ego-browser', env: [], tools: [
         { name: 'read_guide', title: 'Read the guide', description: 'How to write ego-browser scripts (its helpers, pages, waits and the rules for starting and ending a reply). Read it before the first run_script of a chat.', args: ['skill'], slots: [], readOnly: true },
         {
@@ -312,6 +354,9 @@ export const LocalResult = z.object({
    * unsupported, a kind of file this system does not start (a .ps1 on Windows); unsafe_arg, a value cmd.exe would read
    * (a batch file on Windows). Optional: older desktop apps do not send it, and an older server drops it. */
   cause: z.enum(['not_found', 'unsupported', 'unsafe_arg']).optional(),
+  /** with cause not_found: the listed app itself is installed on this computer, only its command-line tool is not
+   * (LocalAppPreset.app). A field of its own, not a new cause, so an older server reads the answer as before. */
+  appInstalled: z.boolean().optional(),
 })
 export type LocalResult = z.infer<typeof LocalResult>
 
