@@ -123,6 +123,8 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 无论用哪种方式安装，Trina 都会关闭引擎自带的 shell 和文件工具（Claude Code 的 Bash、Read、Edit 等，Codex 的 shell 和补丁工具）。AI 只能通过 Trina 的工具做事，用这些工具打开的每个文件，都会按提问者本人的权限检查。
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### 引擎运行在沙箱里（Linux 服务器）
 
 在 Linux 服务器上，引擎以专用账号运行在 bubblewrap、Landlock 和 seccomp 沙箱里。这个沙箱只在 Linux 上有：办公室 Mac 以当前登录的用户身份运行引擎，开发模式也不提供正式环境的账号隔离。

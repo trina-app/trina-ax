@@ -124,6 +124,8 @@ Every file request, from a person or their AI, goes through one permission check
 
 On every install, Trina turns off the engines' own shell and file tools (Bash, Read, Edit and the rest in Claude Code; the shell and patch tools in Codex). The AI can act only through Trina's tools, and every file it opens through them is checked against the access of the person who asked.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### The engine runs in a sandbox (Linux servers)
 
 On a Linux server the engine runs as its own account inside a bubblewrap, Landlock and seccomp sandbox. This sandbox is Linux-only: an office Mac runs the engine as the logged-in user, and development mode is not production account isolation.

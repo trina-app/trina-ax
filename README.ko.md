@@ -124,6 +124,8 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 어떤 방식으로 설치해도 엔진 자체의 셸과 파일 도구(Claude Code의 Bash·Read·Edit 등, Codex의 셸·패치 도구)는 꺼 둬요. AI는 트리나 도구로만 움직이고, 그 도구로 여는 파일은 모두 물어본 사람의 권한으로 확인해요.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### 엔진은 샌드박스 안에서 돌아요(리눅스 서버)
 
 리눅스 서버에서는 엔진이 전용 계정으로 bubblewrap, Landlock, seccomp 샌드박스 안에서 돌아요. 이 샌드박스는 리눅스에만 있어요. 사무실 맥은 로그인한 사용자로 엔진을 돌리고, 개발 모드는 운영 수준의 계정 격리가 아니에요.

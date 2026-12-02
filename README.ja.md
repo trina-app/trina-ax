@@ -123,6 +123,8 @@ Googleドライブと同じように、フォルダーを人やグループに�
 
 どの方法でインストールしても、エンジン自身のシェルとファイルツール（Claude CodeのBash・Read・Editなど、Codexのシェルとパッチのツール）はオフにしています。AIが動けるのはTrinaのツールを通してだけで、そのツールで開くファイルはすべて、依頼した人の権限で確認します。
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### エンジンはサンドボックスの中で動きます（Linuxサーバー）
 
 Linuxサーバーでは、エンジンは専用のアカウントで、bubblewrap・Landlock・seccompのサンドボックスの中で動きます。このサンドボックスはLinuxだけのものです。オフィスMacではログイン中のユーザーとしてエンジンが動き、開発モードは本番環境レベルのアカウント分離ではありません。

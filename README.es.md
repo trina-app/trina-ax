@@ -123,6 +123,8 @@ Cada petición de archivos, de una persona o de su IA, pasa por una única compr
 
 En cualquier instalación, Trina desactiva las herramientas propias de shell y de archivos de los motores (Bash, Read, Edit y las demás en Claude Code; las de shell y parches en Codex). La IA solo puede actuar con las herramientas de Trina, y cada archivo que abre con ellas se comprueba con el acceso de la persona que lo pidió.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### El motor se ejecuta en un sandbox (servidores Linux)
 
 En un servidor Linux, el motor se ejecuta con su propia cuenta dentro de un sandbox de bubblewrap, Landlock y seccomp. Este sandbox existe solo en Linux: un Mac de oficina ejecuta el motor como el usuario que ha iniciado sesión, y el modo de desarrollo no aísla las cuentas como en producción.

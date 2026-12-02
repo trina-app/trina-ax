@@ -44,3 +44,10 @@ Wording only. The claim must match the code on every install type.
 Built as planned. Checked on dev: server/src/chat/turn.ts builds every chat turn with buildClaudeLaunch / buildCodexLaunch
 (server/src/engine/claude.ts, codex.ts), with no per-platform branch; Windows runs the Linux server in WSL2. The
 security docs did not say it, so one sentence was added in English, Korean and Chinese.
+
+Added after the first pass (owner): a diagram under the new subsection in all six READMEs,
+docs/images/readme/v5/engine-tools-{light,dark}.png (2x PNG, labels in English, same style as architecture-*.png).
+It draws what the code does: the server makes a random per-turn token for the asking person (server/src/turns.ts
+create), the launcher writes it to a 0600 file that the MCP bridge reads and deletes (native/cmd/mycel-launcher,
+native/cmd/mycel-bridge), and the tool socket runs every call as that turn's user (server/src/mcp/socket.ts). The
+model never sees the token and no tool argument names the user.
