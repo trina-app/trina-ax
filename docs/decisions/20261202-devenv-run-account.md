@@ -24,7 +24,11 @@
   - It never reaches `data/`, `secrets/`, `config/`, `setup/`, `agent/` (the Codex login) or `team/.system` (history
     and trash): no ACL there, an explicit entry that refuses it on `team/.system`, and `InaccessiblePaths=` in the
     template as a second layer. It cannot change `team/` itself or the area folders `users/`, `projects/`, `groups/`
-    (read and search only), so it cannot rename `.system` or make its own.
+    (read and search only), so it cannot rename `.system` or make its own. Skills (`team/skills`, and `skills/` in a
+    person's, group's or project's folder) are read-only to it: a run that escapes srt cannot plant a skill that every
+    member's AI follows.
+  - A person's own folders in `devenv/` (home with its logins, `hp`, `chat-home`, `work`) open to `axrun` for that
+    person's run and close again at its done pass, unless another live run uses them.
   - Root's walk never follows a link (review finding 1, critical): every name is opened from a held folder with
     `O_NOFOLLOW`, an ACL is set through the descriptor or `/proc/self/fd/N` of an `O_PATH` descriptor, a file with more
     than one name is never changed, and no shell `setfacl -R` or `chown -R` runs anywhere. The first switch stops the
@@ -49,8 +53,12 @@
     cannot reach such a folder (fail closed).
   - A file the server writes while a long job runs (an upload into the project) has no `axrun` entry until the next
     run's pass: a dev server started earlier cannot read it until then.
-  - One account for all runs (D3): a run that escapes srt can signal another person's run or read its environment
-    through `/proc` (same uid). One uid per run, like the Mac team server's slot pool, is the follow-up.
+  - One account for all runs (D3): a run that escapes srt reaches what other live runs reach (their `/proc`, their
+    open devenv folders, the preview socket of another person's dev server in `devenv/rt`) and the team files outside
+    `.system` and the skills folders. That is less than before (the server's own files are out of reach), not per
+    person. One uid per run, like the Mac team server's slot pool, is the follow-up.
+  - An older `mycel-ctl` (a downgrade) re-applies the firewall without the run account's line: runs then go out like
+    any other local account until this version's install-srt.sh runs again.
   - Docker keeps the server account for its runs (D1, follow-up): it has no systemd to start a run as another account.
     The office Mac and the Mac team server are unchanged.
 - **Why ACLs, not a group:** the server unit's `UMask=0027` and the server's explicit `0600`/`0700` modes take every
