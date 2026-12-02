@@ -19,7 +19,7 @@ import clsx from 'clsx'
 import { rowName } from '../components/list/List'
 import { Brain, KeyRound, Laptop, Loader2, LogOut, MessageSquareWarning, Monitor, Pencil, Plus, Send, ShieldAlert, Smartphone, Tablet, Trash2 } from 'lucide-react'
 import { lazy, useEffect, useId, useRef, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { type Effort, type EngineId, type Memory, type Session, type TextSize, type Theme } from '@mycel/shared/api'
 import { APP_DOWNLOADS, PROFILE_TITLE_MAX } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../lib/api'
@@ -66,6 +66,7 @@ import { MemoryForm } from '../components/settings/MemoryForm'
 import { AutoMemoryRow } from '../components/settings/AutoMemoryRow'
 import { MyExport } from '../components/settings/MyExport'
 import { GoogleAccount } from '../components/settings/GoogleAccount'
+import { TwoStepSignIn } from '../components/settings/TwoStepSignIn'
 import { needsGoogleCheck } from '../lib/googleCheck'
 import AiApps from './AiApps'
 import { PhoneListGroup, PhoneListRow } from '../components/phone/PhoneList'
@@ -775,6 +776,8 @@ function Security({ all = false }: { all?: boolean }) {
           </PhoneListGroup>
           {/* Sign in with Google: shown where it can work, or while one is connected */}
           <GoogleAccount phone />
+          {/* an owner's or admin's authenticator and recovery codes */}
+          <TwoStepSignIn phone />
           <PhoneListGroup title={t('settings.devices')} labelId="security-devices-title" footer={t('settings.devicesHint')} testId="security-devices">
             {current.map((s) => deviceRow(s))}
             {others.length > 0 && (
@@ -796,6 +799,7 @@ function Security({ all = false }: { all?: boolean }) {
         </Section>
       )}
       {!all && <GoogleAccount phone={false} frame={(row) => <Section title={t('settings.google.title')} desc={t('settings.google.desc')}>{row}</Section>} />}
+      {!all && <TwoStepSignIn phone={false} frame={(rows) => <Section title={t('settings.twoStep.title')} desc={t('settings.twoStep.desc')}>{rows}</Section>} />}
       <Section title={t('settings.devices')} desc={t('settings.devicesHint')}>
         {loading}
         <ul className="divide-y divide-line md:rounded-xl md:border md:border-line">
@@ -1088,6 +1092,16 @@ function About() {
   const app = mobileApp()
   const me = useMe()
   const [reporting, setReporting] = useState(false)
+  // the desktop app's Help › Report a problem opens this page with ?report=1: the sheet opens (where reports are on) and
+  // the address drops the word, so Back or a reload does not open it again
+  const [params, setParams] = useSearchParams()
+  const askedReport = params.get('report') === '1'
+  const reportsOn = !!me?.team.problemReports
+  useEffect(() => {
+    if (!askedReport || !me) return
+    if (reportsOn) setReporting(true)
+    setParams((p) => { p.delete('report'); return p }, { replace: true })
+  }, [askedReport, me, reportsOn, setParams])
   return (
     <Section title={t('settings.about')} page>
       {app && <p className="text-sm" data-testid="about-app-version">{app.appBuild ? t('about.appVersionBuild', { version: app.appVersion, build: app.appBuild }) : t('about.appVersion', { version: app.appVersion })}</p>}

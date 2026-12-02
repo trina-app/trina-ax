@@ -8,6 +8,7 @@
 // Uses the same config as the server (--config / MYCEL_* env). The password is read from stdin, never from argv.
 // Installed server: bundled as server/src/account.js and run through root/mycel-account (scripts/macos/account.sh), so a
 // Mac administrator (sudo) can recover the owner without email: the local admin password is the proof.
+import { notifySignInChange } from '../notifications/service'
 import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, Locale, PersonName, Username } from '@mycel/shared/api'
 import { loadAppConfig, type AppConfig } from '../app-config'
@@ -18,7 +19,9 @@ import path from 'node:path'
 import { bootstrapOwner, createResetLink, setupStatus, userCount } from './accounts'
 import { getTeamSettings } from '../admin/settings'
 import { passwordProblem } from './passwords'
-import { installAuth } from './service'
+import { authOf, installAuth } from './service'
+import { resetMfa } from './mfa'
+import { audit } from '../admin/audit'
 import { getUserByUsername } from './users'
 import { resetLinkRefused } from '../admin/handover'
 
@@ -79,13 +82,26 @@ export async function runCli(argv: string[], o: { config?: AppConfig; stdin?: ()
         const link = createResetLink(ctx, user.id, null, base)
         return `one-time password reset link for "${user.username}" (valid until ${link.expiresAt}):\n${link.url}`
       }
+      case 'mfa-reset': {
+        // a lost authenticator and lost recovery codes (auth/mfa.ts): whoever runs the server removes it; the person adds
+        // a new one at the next sign-in. Their sign-ins end, so nobody keeps a verified session with the old one.
+        const u = arg(argv, 'username')
+        if (!u) throw new CliError('--username is required')
+        const user = getUserByUsername(ctx.db, u)
+        if (!user) throw new CliError(`no account "${u}"`)
+        const had = resetMfa(ctx.db, user.id)
+        authOf(ctx).endUserSessions(user.id, 'logout')
+        audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: user.id, detail: { via: 'cli' } })
+        notifySignInChange(ctx, user.id, null, 'signin_mfa_reset', { alsoTarget: true, owners: true })
+        return had ? `authenticator removed for "${user.username}"; they add a new one at their next sign-in` : `"${user.username}" had no authenticator; their sign-ins were ended`
+      }
       case 'list-owners': {
         const rows = ctx.db.query("SELECT username, name, status FROM users WHERE role = 'owner' AND deleted_at IS NULL ORDER BY created_at").all() as { username: string; name: string; status: string }[]
         if (!rows.length) return 'no owner yet (run create-owner, or open the setup page)'
         return rows.map((r) => `${r.username}\t${r.name}\t${r.status}`).join('\n')
       }
       default:
-        throw new CliError(`usage: ${PRODUCT.id}-account status | list-owners | create-owner --username U --name N --team T [--locale en|ko|id|ja|es] < password | reset-link [--username U]`)
+        throw new CliError(`usage: ${PRODUCT.id}-account status | list-owners | create-owner --username U --name N --team T [--locale en|ko|id|ja|es] < password | reset-link [--username U] | mfa-reset --username U`)
     }
   } finally {
     await ctx.close()

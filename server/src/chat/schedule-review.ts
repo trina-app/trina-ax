@@ -16,7 +16,7 @@ import type { AppContext } from '../context'
 import { HttpError } from '../http/errors'
 import { ToolError } from '../policy/errors'
 import { tr } from './i18n'
-import type { ChatRuntime } from './runtime'
+import { getChatRuntime, type ChatRuntime } from './runtime'
 import { needsReview, nextRun, type ScheduleRow } from './schedules'
 import { scopeColumns, type SaveLapse } from './schedule-scope'
 import { timingOf } from './schedule-timing'
@@ -46,7 +46,7 @@ function build(ctx: AppContext, s: ScheduleRow, L: Locale) {
   const writable = again ? [] : taskConnections(writableConnections(ctx, s.user_id), input)
   const scope = scopeNow(ctx, s, L, again)
   // what a run can open on this server now (tools/egress.ts): the card promises nothing it cannot keep
-  const card = scheduleCard({ ...input, prompt: profileIdsAsNames(ctx.db, s.user_id, input.prompt) }, writable.map((r) => r.name), L, again ? 'recheck' : 'review', { urlsOpen: egressOf(ctx).known, allSites: runOpensUnderAllSites(ctx, s.chat_id ?? null, s.user_id), scope: cardScope(ctx.db, s.user_id, L, scope.save, scope.sources, again ? [] : scope.sends), why: (s.save_lapse_reason as SaveLapse | null) ?? 'folder' })
+  const card = scheduleCard({ ...input, prompt: profileIdsAsNames(ctx.db, s.user_id, input.prompt) }, writable.map((r) => r.name), L, again ? 'recheck' : 'review', { zone: { team: getChatRuntime(ctx).timeZone }, urlsOpen: egressOf(ctx).known, allSites: runOpensUnderAllSites(ctx, s.chat_id ?? null, s.user_id), scope: cardScope(ctx.db, s.user_id, L, scope.save, scope.sources, again ? [] : scope.sends), why: (s.save_lapse_reason as SaveLapse | null) ?? 'folder' })
   const options = scheduleOptions(L, writable.length > 0 || (!again && scope.sends.length > 0), again ? 'recheck' : 'review')
   // what the answer approves: the task as it is, the connections offered and the save scope (not the wording, which
   // follows the language)

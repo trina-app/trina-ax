@@ -27,17 +27,18 @@ import { addSources } from '../../chat/read-scope'
 import { tr } from '../../chat/i18n'
 import { cardEndShort, cardNext, cardReason, refusal, SCREEN, type CardEnd } from '../../policy/refusal'
 import { asksFor, explicitWriteTool, ownWords, WRITE_ASK, writtenByAsker } from '../../chat/shared-actions'
+import { TYPED_COLS, typedText, type TypedRow } from '../../chat/typed-text'
 import { askConfirm, carriesAddress, opaqueParts } from '../../tools/url-gate'
 import { parse as parseHost } from 'tldts'
 import { MAX_BODY, type NetResponse } from './net'
 import { CallError, integrationsOf } from './service'
-import { accountKey, activeUser, bareUrl, isAdmin, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
+import { accountKey, activeUser, bareUrl, getRow, isAdmin, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
 import { getTeamSettings } from '../../admin/settings'
 import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
 import { approved, approvalsFor, dropApprovals, noteApproval } from '../../chat/card-approvals'
 import { HIDDEN } from './hide'
-import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, reasonText, say, type TextKey } from './text'
+import { GENERATION_FIELD_WORDS, GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, reasonText, say, type TextKey } from './text'
 import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, toolTitle, type CardLine, type ChangeAction, type FieldWords, type ToolKind, type ValueWords } from './card-lines'
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
@@ -65,6 +66,8 @@ import { getChatRuntime } from '../../chat/runtime'
 import { deviceStates, stateOf, type DeviceStateRow } from './device-state'
 import { awayWords, localSpecOf, notReadyWords, offlineWords, turnAway, turnWindow, type LocalVia } from './local'
 import { PRODUCT } from '@mycel/shared'
+import { auditLocalApp, resultOf } from '../../chat/ai-action-audit'
+import { redactorFor } from './redact'
 
 export const MAX_RESULT_CHARS = 40_000
 /** connection tools offered as tools of their own in one answer: at most this many, with at most MAX_TURN_TOOL_CHARS of
@@ -199,12 +202,31 @@ function hiding(ctx: AppContext, start: Row[], run: (args: unknown, tc: TurnTool
     let r: TurnToolResult
     try { r = await run(args, tc, h) } catch (e) { throw new Error(h.hide(e instanceof Error ? e.message : String(e))) }
     const hide = svc.hider(rows)
+    // a call that failed while a connection it used needs a new sign-in or key now (its token expired or was revoked,
+    // the service refused its key: service.ts noteFailure, or it had none left: forCall): named for the chat, which
+    // raises that connection's own connect card (chat/reconnect-card.ts), so the person gets a button, not directions
+    const lost = r.isError ? signInLost(ctx, rows) : null
     return {
       ...r,
+      ...(lost ? { signInLost: lost } : {}),
       content: r.content.map((c) => (c.type === 'text' ? { ...c, text: hide(c.text) } : c)),
       ...(r.summary !== undefined ? { summary: hide(r.summary) } : {}),
     }
   }
+}
+
+/** The first of these connections that, read again now, needs a new sign-in or key from a person (not an app on the
+ * computer, which has none): its id, or null. The same test as the turn's list of connections that are not usable
+ * (connectedServices below). */
+export function signInLost(ctx: AppContext, rows: Row[]): string | null {
+  const seen = new Set<string>()
+  for (const r of rows) {
+    if (seen.has(r.id)) continue
+    seen.add(r.id)
+    const now = getRow(ctx.db, r.id)
+    if (now && !now.local_app && now.auth !== 'none' && (now.status === 'needs_auth' || !now.secret_enc)) return now.id
+  }
+  return null
 }
 
 const fail = (name: string, e: CallError, confirmed = false): TurnToolResult => {
@@ -452,7 +474,11 @@ function argLines(args: unknown, L: Locale, code?: string, extra?: FieldWords, v
 }
 /** a connection's own words for argument names on its card: the Google Workspace library's (thread_id, event_id …) */
 const GOOGLE_WORDS: FieldWords = { ...MAIL_FIELD_WORDS, ...GOOGLE_FIELD_WORDS }
-const fieldWordsOf = (row: Pick<Row, 'google_app'>): FieldWords | undefined => (row.google_app ? GOOGLE_WORDS : undefined)
+/** (a Higgsfield connection, real or the demo's fake: its generation words; HIGGSFIELD_HOSTS) */
+const fieldWordsOf = (row: Pick<Row, 'google_app' | 'url'>): FieldWords | undefined => {
+  if (row.google_app) return GOOGLE_WORDS
+  try { return HIGGSFIELD_HOSTS.has(new URL(row.url).hostname) ? GENERATION_FIELD_WORDS : undefined } catch { return undefined }
+}
 /** a connection's own words for known values of its choice arguments: the Google Workspace library's (action …) */
 const valueWordsOf = (row: Pick<Row, 'google_app'>): ValueWords | undefined => (row.google_app ? GOOGLE_VALUE_WORDS : undefined)
 /** how long the read that names a change's thing may take before the card shows without it */
@@ -695,9 +721,10 @@ function keepAlwaysAllow(ctx: AppContext, row: Row, userId: string) {
 
 /** The person's own message of this turn (never a quoted line) asks for a change and holds what `raw` writes. */
 function writeAsked(ctx: AppContext, turnId: string, raw: unknown): boolean {
-  const m = ctx.db.query('SELECT m.content, m.auto_sent FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE t.id = ?').get(turnId) as { content: string | null; auto_sent: number | null } | null
+  const m = ctx.db.query(`SELECT ${TYPED_COLS('m')}, m.auto_sent AS auto_sent FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE t.id = ?`).get(turnId) as (TypedRow & { auto_sent: number | null }) | null
   if (!m || m.auto_sent) return false
-  const said = ownWords(m.content ?? '')
+  // only what the person typed (chat/typed-text.ts: never the AI's question or option labels on a card answer)
+  const said = ownWords(typedText(m))
   return asksFor(WRITE_ASK, said) && writtenByAsker(raw, said)
 }
 
@@ -1331,7 +1358,7 @@ function linkTeamFiles(ctx: AppContext, tc: TurnToolContext, row: Row, files: At
 }
 
 function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name: string): TurnTool {
-  return {
+  return withLocalAudit(ctx, row, tool.name, {
     name,
     description: toolDescription(row, tool),
     inputSchema: tool.inputSchema,
@@ -1474,6 +1501,8 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         }
         // withDemoChat: a demo fake knows the chat it answers for (demo/fakes/scope.ts)
         const calling = current
+        // the activity log names the connection this call used (read again above: a rename or another account)
+        if (calling.local_app) usedLocal.set(tc, calling)
         // the app's answer with each link put back as its handle: the AI never sees a link (local-file-links.ts)
         const r = await withDemoChat(chat, () => svc.callTool(calling, t.name, sending, tc.signal, calling.local_app ? localVia(ctx, tc, calling) : null)).then((x) => unlinked(x, fileLinks), (e) => {
           // an attachment whose answer was cut off at the size limit: said plainly (the connection is fine)
@@ -1521,6 +1550,29 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         return fail(name, e, confirmed)
       }
     }),
+  })
+}
+
+/** The connection a local-app call was sent with, per call (its context): read again during the call, it may differ from
+ * the row the tool was built with */
+const usedLocal = new WeakMap<TurnToolContext, Row>()
+
+/** An app on the person's computer: each call is one row of the admins' activity log (`ai.local_app`,
+ * chat/ai-action-audit.ts): who, which chat, the app, the tool, an address the call names, the result. Never its other
+ * arguments or its answer. Any other connection is left as it is (its calls are in tool_events). */
+function withLocalAudit(ctx: AppContext, row: Row, toolName: string, t: TurnTool): TurnTool {
+  if (!row.local_app) return t
+  return {
+    ...t,
+    async call(args, tc) {
+      let r: TurnToolResult | null = null
+      try { r = await t.call(args, tc); return r } finally {
+        const keys = redactorFor(ctx, tc.userId)
+        const used = usedLocal.get(tc) ?? row
+        usedLocal.delete(tc)
+        auditLocalApp({ db: ctx.db, userId: tc.userId, chatId: tc.chatId, turnId: tc.turnId, redact: (s) => keys.hide(s) }, { app: used.name, connectionId: used.id, tool: toolName, args, result: resultOf(r), summary: r?.summary })
+      }
+    },
   }
 }
 
@@ -1988,7 +2040,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         if (states.length < 2) return ''
         const mine = stateOf(states, turnDevice)
         const others = states.filter((r) => r !== mine && !(turnDevice && r.device_key === `os:${turnDevice.os ?? 'unknown'}`))
-        const said = (r: DeviceStateRow) => r.status === 'connected' ? 'works there' : r.reason === 'local_missing' ? 'not installed there' : `not working there ("${reasonText(r.reason, 'en', undefined, row.name)}")`
+        const said = (r: DeviceStateRow) => r.status === 'connected' ? 'works there' : r.reason === 'local_missing' ? 'not installed there' : r.reason === 'local_cli_missing' ? 'installed there without its command-line tool' : `not working there ("${reasonText(r.reason, 'en', undefined, row.name)}")`
         const parts = [
           ...(mine && mine.status !== 'connected' ? [`its last check on this computer (${mine.device_name}): ${said(mine).replace(' there', ' here')}`] : []),
           ...(others.length && !b.shared ? [`on the user's other computers: ${others.map((r) => `${r.device_name}: ${said(r)}`).join('; ')} (it runs only on the computer the user writes from; say which computer it is on, never guess)`] : []),
@@ -2015,9 +2067,10 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
           stopped = true
           // made from an admin's template: the person connects their own key again on a card in the chat
           if (row.template_id) { const own = methodOf(row.auth) ?? 'key'; lines.push(`- ${row.name} (team template, the user's own ${own}${row.status === 'needs_auth' ? ' stopped working' : ' is not connected yet'}): when they ask for ${row.name}, call connect_service with template "${row.template_id}" and name "${row.name}" so they can connect with their own ${own} (not in a scheduled run)`) }
-          // the person's own connection: they sign in again (or give a new key) on a card in the chat (QA TC-127)
-          else if (row.scope === 'personal' && !row.google_app) lines.push(`- ${row.name} (personal connection): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${methodOf(row.auth) === 'sign-in' ? 'sign in again' : methodOf(row.auth) === 'key' ? 'give the key' : 'fix it'} on a card in this chat (not in a scheduled run)`)
-          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
+          // the person's own connection (a Google app too: its card starts Google's sign-in, audit 2026-12-02 #5): they
+          // sign in again (or give a new key) on a card in the chat (QA TC-127)
+          else if (row.scope === 'personal') lines.push(`- ${row.name} (personal connection): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${methodOf(row.auth) === 'sign-in' ? 'sign in again' : methodOf(row.auth) === 'key' ? 'give the key' : 'fix it'} on a card in this chat (not in a scheduled run)`)
+          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'} (${row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
           continue
         }
         // an app on the person's computer (local.ts): only in a turn sent from the person's own desktop window, connected

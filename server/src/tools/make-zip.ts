@@ -39,6 +39,7 @@ import { freeName } from '../team-files/place'
 import type { TeamFiles } from '../team-files/service'
 import { makeWorkDir } from './isolate'
 import { confirmSources, placeProduced } from './make-file'
+import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 type MakeZipIn = z.output<typeof MakeZipInput>
 
@@ -144,8 +145,8 @@ export async function makeZip(ctx: AppContext, files: TeamFiles, c: ToolCtx, a: 
   let total = 0
   const over = () => items.length + folders.length > MAKE_ZIP_LIMITS.entries || total > MAKE_ZIP_TOTAL_MAX
   const walk = (segs: string[], inZip: string): void => {
-    let ents: fs.Dirent[]
-    try { ents = fs.readdirSync(path.join(fx.root, ...segs), { withFileTypes: true }) } catch { return }
+    let ents: DirEntry[]
+    try { ents = readdirTypesPinned(path.join(fx.root, ...segs)) } catch { return }
     ents.sort((x, y) => x.name.localeCompare(y.name))
     for (const e of ents) {
       if (over()) return

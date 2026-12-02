@@ -35,6 +35,7 @@
 //   from the deck itself, never from the team folder; the deck is the PDF's only source.
 import { movedFact } from '../files/moved'
 import { assertSafeTeamPath, readVouchers, replacedAsRead } from '../files/office-exit'
+import { producedTypeProblem, readHead } from '../uploads/file-type'
 import { addFormulaResults } from './formula-values'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -60,6 +61,7 @@ import { readForMakeFile, readThisAnswer, type ToolCtx } from '../files/service'
 import { conflictCopyName, fileEvent, READ_REGULAR_MAX, readRegular, recordConflictCopy, saveVersion, sha256 } from '../files/store'
 import { sourceOf, widening } from '../chat/read-scope'
 import { authorize } from '../policy/authorize'
+import { openPinned } from '../policy/pinned'
 import { Denied, ToolError } from '../policy/errors'
 import { writeLimitText } from '../policy/refusal'
 import { badSegment } from '../policy/names'
@@ -659,17 +661,31 @@ export class MakeFile {
       const candidates = [path.posix.normalize([...base.dir, decoded].join('/')), path.posix.normalize(decoded)]
       for (const rel of candidates) {
         if (rel.startsWith('..')) continue
-        let abs: string, size: number, found: string
+        let abs: string, seen: fs.Stats, found: string
         try {
           const r = authorize(fx, rules, c.user, rel, 'read')
           abs = r.abs
-          size = checkRegular(abs).size
+          seen = checkRegular(abs)
           found = r.rel
         } catch { continue }
+        const size = seen.size
         if (size > MAX_IMAGE) bad(target, 'larger than 20 MB')
         if ((bytes += size) > MAX_IMAGES_BYTES) bad(target, 'the images together are larger than 100 MB')
         const name = freshName(work, `img-${n}`, x)
-        fs.copyFileSync(abs, path.join(work, name), fs.constants.COPYFILE_EXCL)
+        // the file the check saw, opened without a link at any step (policy/pinned.ts), never named again
+        const fd = openPinned(abs, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0))
+        let data: Buffer
+        try {
+          const st = fs.fstatSync(fd)
+          if (!st.isFile() || st.ino !== seen.ino || st.dev !== seen.dev) bad(target, 'not found or no access')
+          // at most the size the check saw (+1 to tell a file that grew since): the limits above hold for what is read
+          const buf = Buffer.alloc(seen.size + 1)
+          let n = 0
+          for (let k; n < buf.length && (k = fs.readSync(fd, buf, n, buf.length - n, n)) > 0;) n += k
+          if (n > seen.size) bad(target, 'it changed while it was read')
+          data = buf.subarray(0, n)
+        } finally { fs.closeSync(fd) }
+        fs.writeFileSync(path.join(work, name), data, { flag: 'wx' })
         rels.push(found)
         return name
       }
@@ -1070,6 +1086,10 @@ const MADE_BY = new Set(['make_file', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'st
 export interface PlaceOptions { turnBytes?: boolean; turnFiles?: boolean; detail?: Record<string, unknown>; thisAnswerOnly?: boolean; movedCheck?: boolean; fetched?: boolean }
 
 export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCtx, segs: string[], produced: string, tool = 'make_file', guard?: () => void, po: PlaceOptions = {}): Promise<MadeFile> {
+  // the upload type check, as for a file a person uploads (uploads/file-type.ts): no program or Windows script name,
+  // no native program, no page disguised as a picture, PDF or Office file; in a chat's files too
+  const typeProblem = producedTypeProblem(segs[segs.length - 1] ?? '', readHead(produced))
+  if (typeProblem) throw new ToolError(typeProblem, 'blocked_type')
   // `chat:files/<name>` (files/place-output.ts authorizeOutput): attached to this answer, never a team file
   if (isChatTarget(segs)) { guard?.(); return attachProduced(ctx, c, segs, produced, { turnBytes: po.turnBytes, turnFiles: po.turnFiles, ...(po.fetched ? { fetched: true } : {}) }) }
   // a guest has the smaller pair (files/turn-write-limits.ts)

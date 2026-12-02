@@ -26,6 +26,7 @@ export const INTEGRATION_SPECS: Record<string, Spec> = {
   deleteIntegrationIcon: { build: c => c.del(`/api/integrations/${NONE}/icon`), scope: 'nobody' },
   // ending one's own Always allow on a team connection: anyone who may use it (tests/unit/c-connector-approval-gate.test.ts)
   stopAlwaysAllow: { build: c => c.del(`/api/integrations/${NONE}/always-allow`), scope: 'nobody' },
+  githubReach: { build: c => c.get(`/api/integrations/${NONE}/github-reach`), scope: 'nobody' },
   authorizeIntegration: { build: c => c.post(`/api/integrations/${NONE}/authorize`, {}), scope: 'nobody' },
   integrationFlow: { build: c => c.get(`/api/integrations/flows/${NONE}`), scope: 'nobody' },
   cancelIntegrationFlow: { build: c => c.del(`/api/integrations/flows/${NONE}`), scope: 'nobody' },

@@ -34,6 +34,7 @@ import { useSession } from './session'
 import { isGuestMe } from '../lib/guests'
 import { chatThreadEvent, chatUpdated, roomMessage, roomUpdated, startSessionMarkers, stopSessionMarkers } from './sessionMarkers'
 import { toast, useUi } from './ui'
+import { accessChangedText } from '../lib/accessNotice'
 import { useWelcome } from './welcome'
 
 /** files.changed (only paths this person can read): the file screen refreshes the folder it shows. */
@@ -92,6 +93,12 @@ export function serverHello(serverVersion: string) {
 
 /** replay: the server sent it again after a reconnect (lib/realtime.ts); it is applied, but nothing rings for it */
 export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: false }) {
+  // Every toast an event raises goes through `say`: a replayed event is old news (it happened while this window was
+  // away), so it changes the screens but raises no toast. One rule for every case, not a check per case (audit
+  // 2026-12-02 A1: replayed conflict notices piled up over a waiting card). Nothing told here exists only as a toast:
+  // a conflict copy is in the files list, a job's end and a connection request are in Activity, an MCP app's browser
+  // ask is linked in its answer, a skill change on Team skills.
+  const say = (n: Parameters<typeof toast>[0]) => { if (!meta.replay || n.level === 'error') toast({ ...n, fold: true }) }
   if (ev.type === 'message.step' || ev.type === 'message.done') chatActivity.emit(ev.data.chatId)
   // a free-roam demo's meter and limit (store/demo.ts): read again after each answer, at once when one hit the limit
   if (ev.type === 'message.done' && ev.data.message.role === 'assistant' && !meta.replay) demoAnswerEnded(ev.data.message.error)
@@ -160,7 +167,8 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
       // (lib/conflictNotice.ts: a save from this window already said it)
       const copy = ev.data.copyPath
       if (toldHere(ev.data.path)) return
-      toast({ level: 'warn', text: conflictText(ev.data.path, ev.data.by), sticky: true, action: { label: t('files.openCopy'), run: () => openTeamFile(copy) } })
+      // not sticky (it sat over the composer until closed): the copy stays in the files list, so a long time is enough
+      say({ level: 'warn', text: conflictText(ev.data.path, ev.data.by), ms: 15_000, action: { label: t('files.openCopy'), run: () => openTeamFile(copy) } })
       return
     }
     case 'job.progress':
@@ -270,7 +278,7 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
           void useHandover.getState().load(true).catch(() => {})
           if (useWelcome.getState().loaded) void useWelcome.getState().load(true).catch(() => {})
         })
-        if (!meta.replay && !transferredHere()) toast({ level: 'info', text: ev.data.message })
+        if (!transferredHere()) say({ level: 'info', text: ev.data.message })
         return
       }
       if (ev.data.code === 'owner_lead_joined') {
@@ -281,8 +289,11 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         return
       }
       if (ev.data.code === 'access_changed') {
-        // the server sends the folders whose access changed as data ("groups/finance, shared"), not a sentence
-        toast({ level: 'info', text: t('notice.accessChanged', { paths: ev.data.message }) })
+        // the server sends what changed in words (`access`: each folder by its name, a project's folder by the project's
+        // name, gained / lost / changed; QA audit 12-02 B4), and nothing to say to the person who made the change
+        // (`self`: a project they just made). An older server sends the paths only (`message`)
+        const words = accessChangedText(t, ev.data.access, ev.data.message)
+        if (words) say({ level: 'info', text: words })
         accessChanged.emit()
         // shared project chats follow their project's people: the list is read again (one I can see again comes back;
         // the server already told me which ones I lost)
@@ -290,12 +301,10 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         return
       }
       if (ev.data.code === 'browser_ask' && ev.data.link) {
-        // a notice sent again after a reconnect is old: no second toast
-        if (meta.replay) return
         // one of my own MCP apps waits for my OK to open a site in my browser (connectors/remote-mcp/browser.ts): the
         // message is the app's name only, the sentence is said here in my language
         const link = ev.data.link
-        toast({ level: 'info', text: t('notice.browserAsk', { name: ev.data.message }), action: { label: t('notice.open'), run: () => navigateTo(link) } })
+        say({ level: 'info', text: t('notice.browserAsk', { name: ev.data.message }), action: { label: t('notice.open'), run: () => navigateTo(link) } })
         return
       }
       if (ev.data.link) {
@@ -306,10 +315,10 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         const label = ev.data.code === 'skill_changed' ? (toTrash ? t('notice.open') : t('notice.openHistory')) : ev.data.code.startsWith('skill_') ? t('notice.openSkills') : t('notice.open')
         if (ev.data.code.startsWith('skill_')) skillsChanged.emit()
         // not sticky: it would sit over the composer; the same changes and suggestions stay on the 팀 스킬 screen
-        toast({ level: ev.data.level, text: ev.data.message, action: { label, run: () => navigateTo(link) } })
+        say({ level: ev.data.level, text: ev.data.message, action: { label, run: () => navigateTo(link) } })
         return
       }
-      toast({ level: ev.data.level, text: ev.data.message, sticky: ev.data.level === 'error' })
+      say({ level: ev.data.level, text: ev.data.message, sticky: ev.data.level === 'error' })
       return
     case 'browser.call':
       relay?.handleCall(ev.data.call)
@@ -383,7 +392,15 @@ export function startLive() {
       // a "stopped" may have been missed while the link was down: nobody stays "typing" on a guess
       if (s !== 'open') useTyping.getState().clear()
       // session.ended (handled above) comes before the close and already says why
-      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') useSession.getState().signedOut('expired')
+      // the socket closed for sign-in: ask the server who this is first. An owner's or admin's sign-in that now needs its
+      // code (made admin meanwhile: server/src/auth/mfa.ts) answers /api/me and the app shows the code step, not
+      // "session expired"; a sign-in that really ended answers 401 and the app signs out as before
+      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') {
+        void useSession.getState().load().catch(() => {}).then(() => {
+          const now = useSession.getState().status
+          if (now.kind === 'signed-in' && !(now.me.session.mfa && !now.me.session.mfa.verified)) useSession.getState().signedOut('expired')
+        })
+      }
     },
     onHello: ({ serverVersion }) => {
       // the server takes a window that has just connected as in use: say how this one is
@@ -408,10 +425,12 @@ export function startLive() {
   try { startSessionMarkers() } catch { /* no markers' extras in this window */ }
   try { startRoomSound() } catch { /* no sound in this window */ }
   window.addEventListener('online', nudge)
+  window.addEventListener('offline', lost)
   document.addEventListener('visibilitychange', onVisible)
 }
 
 const nudge = () => client?.nudge()
+const lost = () => client?.lost()
 const onVisible = () => document.visibilityState === 'visible' && client?.nudge()
 
 export function stopLive() {
@@ -430,5 +449,6 @@ export function stopLive() {
   setTypingOut(() => {})
   setLookingOut(null)
   window.removeEventListener('online', nudge)
+  window.removeEventListener('offline', lost)
   document.removeEventListener('visibilitychange', onVisible)
 }

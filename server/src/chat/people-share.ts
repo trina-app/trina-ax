@@ -51,7 +51,8 @@ import { sourceKey, sourceOf, type ReadSource } from './read-scope'
 import { chatNodes, withheldAmong, type ReadGroup } from './shared-answers'
 import { placeWords } from './place-words'
 import { wideningAnswers, type WideningResult, type WideningSubject } from './widening'
-import { isPeopleRow, peopleAudience, rememberAudience, resolveSubjects, subjectsOf, type AudienceSubject } from './chat-audience'
+import { isPeopleRow, peopleAudience, rememberAudience, resolveSubjects, sharedRoomOf, sideRoomPeople, subjectsOf, type AudienceSubject } from './chat-audience'
+import { groupName } from '../rooms/store'
 import { tr } from './i18n'
 import { notificationsOf } from '../notifications/service'
 import { chatFilesOf } from './chat-files'
@@ -143,9 +144,12 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
   }
   // a chat that went back to being only its creator's (the last person left or was taken out): its lines stay for them,
   // so "{actor} left" shows after the leave too (QA TC-v1a-02)
+  // a side chat: its room (the only people it can be shared with), while its creator is still in it
+  const room = r.side_room_id ? sideRoomCard(ctx, r, userId) : null
+  const roomOut = room ? { room: { ...room, shared: !!sharedRoomOf(r) } } : {}
   if (!isPeopleRow(r)) {
     const events = a.creator && !r.project_id && !r.side_room_id ? chatEventsOf(ctx, r.id, userId, true) : []
-    return { kind: 'private', canEdit: a.creator && !r.project_id && !r.side_room_id, by, subjects: [], ...(events.length ? { events } : {}) }
+    return { kind: 'private', canEdit: a.creator && !r.project_id && (!r.side_room_id || !!room), by, subjects: [], ...roomOut, ...(events.length ? { events } : {}) }
   }
   const me = loadPrincipal(db, userId)
   // a group's size, and with a group in it the count, only for the creator and admins (S8)
@@ -188,7 +192,7 @@ export function chatAudienceView(ctx: AppContext, rt: ChatRuntime, userId: strin
   const mentionable = new Audiences(db, ctx.files).ofChat(r).filter((id) => id !== userId && visibleTo(id)).flatMap((id) => { const u = rt.store.userRef(id); return u ? [{ id: u.id, name: u.name }] : [] })
     .sort((x, y) => x.name.localeCompare(y.name) || x.id.localeCompare(y.id))
   const events = chatEventsOf(ctx, r.id, userId, full)
-  return { kind: 'people', canEdit: a.creator, by, subjects: rows, ...(!groups || full ? { count: peopleAudience(db, r).length } : {}), ...files, ...(events.length ? { events } : {}), mentionable }
+  return { kind: 'people', canEdit: a.creator, by, subjects: rows, ...(!groups || full ? { count: peopleAudience(db, r).length } : {}), ...roomOut, ...files, ...(events.length ? { events } : {}), mentionable }
 }
 
 /** The most lines of who changed a chat's people that GET …/audience gives (the newest). */
@@ -292,7 +296,7 @@ export function leaveChat(ctx: AppContext, rt: ChatRuntime, userId: string, a: C
     // the name entry is the only one that held them (checked above, again here: nothing waited in between)
     if (!db.query("SELECT 1 FROM chat_audience WHERE chat_id = ? AND subject_type = 'user' AND subject_id = ?").get(r.id, userId)) fail('not_found')
     db.query("DELETE FROM chat_audience WHERE chat_id = ? AND subject_type = 'user' AND subject_id = ?").run(r.id, userId)
-    if (everyone) {
+    if (everyone && !sharedRoomOf(r)) {
       db.query('UPDATE chats SET people_shared_at = NULL WHERE id = ?').run(r.id)
       db.query('DELETE FROM chat_list_hidden WHERE chat_id = ?').run(r.id)
     } else db.query('DELETE FROM chat_list_hidden WHERE chat_id = ? AND user_id = ?').run(r.id, userId)
@@ -323,7 +327,7 @@ export function leaveChat(ctx: AppContext, rt: ChatRuntime, userId: string, a: C
  * personal one); a scheduled run's chat and a room's side chat are never shared. Also the "Ask for access" of a chat's
  * link (chat/access-requests.ts): a chat with a refusal here offers no request.
  */
-export function peopleShareRefusal(ctx: AppContext, r: ChatRow): { status: 'not_found' } | { status: 'conflict'; reason: string; key: Parameters<typeof tr>[0] } | null {
+export function peopleShareRefusal(ctx: AppContext, r: ChatRow, room = false): { status: 'not_found' } | { status: 'conflict'; reason: string; key: Parameters<typeof tr>[0] } | null {
   if (r.room_id || r.deleted_at || isInternalChat(ctx.db, r.id)) return { status: 'not_found' }
   if (r.project_id) {
     const p = ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(r.project_id) as { folder_path: string } | null
@@ -333,20 +337,44 @@ export function peopleShareRefusal(ctx: AppContext, r: ChatRow): { status: 'not_
   // a run in a chat already shared with people ran with its gates (a task made there posts there, chat/schedules.ts
   // postsInto), like any turn there: its people can still be changed. A private chat a run made or ran in is never shared
   if (!isPeopleRow(r) && scheduledRun(ctx, r)) return { status: 'conflict', reason: 'scheduled_run', key: 'chatShareScheduled' }
-  // a room's side chat holds the room's words; only the room's members may read them (QA TC-1010)
-  if (r.side_room_id) return { status: 'conflict', reason: 'side_chat', key: 'chatShareSideChat' }
+  // a room's side chat holds the room's words; only the room's members may read them (QA TC-1010): never with chosen
+  // people or groups, only with the people of its room (`room`; docs/decisions/20261202-side-chat-share-room.md), while
+  // its creator is still in that room and it is not archived
+  if (r.side_room_id) {
+    if (!room) return { status: 'conflict', reason: 'side_chat', key: 'chatShareSideChat' }
+    if (!sideRoomPeople(ctx.db, r)) return { status: 'conflict', reason: 'side_chat_room_gone', key: 'chatShareSideRoomGone' }
+  }
   return null
+}
+
+/** The room a side chat was opened beside, as the people in it see it: its id, its name (a channel's own, a team room's
+ * group's; a DM: the other person's) and how many see the chat once it is shared with the room (sideRoomPeople, its
+ * creator included). Null: not a side chat, or its room is gone for its creator. */
+export function sideRoomCard(ctx: AppContext, r: Pick<ChatRow, 'id' | 'user_id' | 'side_room_id'>, viewer: string): { id: string; name: string; members: number } | null {
+  if (!r.side_room_id) return null
+  const people = sideRoomPeople(ctx.db, r)
+  if (!people || !people.includes(viewer)) return null
+  const room = ctx.db.query('SELECT id, kind, name, group_id FROM rooms WHERE id = ?').get(r.side_room_id) as { id: string; kind: string; name: string | null; group_id: string | null } | null
+  if (!room) return null
+  const name = room.kind === 'dm'
+    ? (ctx.db.query('SELECT u.name FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND m.user_id <> ? ORDER BY u.name LIMIT 1').get(room.id, viewer) as { name: string } | null)?.name ?? ''
+    : room.name || groupName(ctx.db, room as Parameters<typeof groupName>[1]) || ''
+  return { id: room.id, name, members: people.length }
 }
 
 /**
  * The refusals of a change of who sees the chat, against the chat as it is now: someone else's chat is chatFor's 404
  * (or 403 for someone who sees it); then peopleShareRefusal.
  */
-function changeable(ctx: AppContext, userId: string, a: ChatAccess, locale: Locale): void {
+function changeable(ctx: AppContext, userId: string, a: ChatAccess, locale: Locale, room = false): void {
   const r = a.row
   if (r.room_id || r.deleted_at || isInternalChat(ctx.db, r.id)) fail('not_found')
   if (!a.creator) fail('forbidden', tr('chatShareCreatorOnly', locale), { params: { reason: 'chat_share_creator_only' } })
-  const no = peopleShareRefusal(ctx, r)
+  // "with the people of its room" is a side chat's only way (and only its): anything else is refused as it was
+  if (room && !r.side_room_id) fail('validation', tr('chatShareRoomOnlySide', locale), { params: { reason: 'room_only_side_chat' } })
+  // (a side chat whose sharing goes away, `room` false with nobody listed: allowed even after its room went)
+  const stopping = !room && !!r.side_room_id && isPeopleRow(r)
+  const no = stopping ? null : peopleShareRefusal(ctx, r, room)
   if (!no) return
   if (no.status === 'not_found') return fail('not_found')
   fail('conflict', tr(no.key, locale), { params: { reason: no.reason } })
@@ -409,8 +437,8 @@ async function findingsFor(ctx: AppContext, viewer: Principal, chat: ChatRow, ne
 
 /** The cache key of a check: who asks, the chat's state (its entries, its people, every message), the list, the people
  * it brings and the folder rules. */
-const checkCacheKey = (ctx: AppContext, userId: string, chatId: string, state: ReturnType<typeof stateOf>, wanted: readonly AudienceSubject[], newPeople: readonly string[]) =>
-  createHash('sha256').update(JSON.stringify([userId, chatId, state, wanted.map(subjectKey).sort(), newPeople, rulesFingerprint(ctx)])).digest('base64url')
+const checkCacheKey = (ctx: AppContext, userId: string, chatId: string, state: ReturnType<typeof stateOf>, wanted: readonly AudienceSubject[], newPeople: readonly string[], room = false) =>
+  createHash('sha256').update(JSON.stringify([userId, chatId, state, wanted.map(subjectKey).sort(), newPeople, rulesFingerprint(ctx), room])).digest('base64url')
 
 /**
  * The widening list of one chat (chat/widening.ts wideningAnswers with the chat target; POST
@@ -468,8 +496,8 @@ const filesCheck = (ctx: AppContext, made: readonly MadeFile[], L: Locale, me: s
 })
 /** The key a save of `wanted` must carry: over the list, the people it brings, every answer id each warning is about
  * (not counts), the places, the earlier uploads and every message of every branch. */
-const keyOf = (ctx: AppContext, userId: string, chatId: string, wanted: readonly AudienceSubject[], x: Findings, messages: readonly string[]) =>
-  confirmMac(ctx, { kind: 'chat.audience', v: 3, userId, chatId, subjects: wanted.map(subjectKey).sort(), ...findingsState(x.f), earlierFiles: x.earlierFiles, made: madeState(x.made), messages, ...(x.hidden.length ? { hidden: x.hidden } : {}) })
+const keyOf = (ctx: AppContext, userId: string, chatId: string, wanted: readonly AudienceSubject[], x: Findings, messages: readonly string[], room: readonly string[] | null = null) =>
+  confirmMac(ctx, { kind: 'chat.audience', v: 3, userId, chatId, subjects: wanted.map(subjectKey).sort(), ...findingsState(x.f), earlierFiles: x.earlierFiles, made: madeState(x.made), messages, ...(x.hidden.length ? { hidden: x.hidden } : {}), ...(room ? { room: [...room].sort() } : {}) })
 
 /** The list as asked, without repeats or me (the creator is always in it, never an entry); at most CHAT_AUDIENCE_MAX. */
 function wantedOf(subjects: readonly { subjectType: 'user' | 'group'; subjectId: string }[], userId: string, locale: Locale): { wanted: AudienceSubject[]; seen: Set<string> } {
@@ -488,15 +516,22 @@ function wantedOf(subjects: readonly { subjectType: 'user' | 'group'; subjectId:
 
 /** What a list would change against the chat as it is now, with the refusals of an add (safe operations, a turn running
  * or queued, an entry the creator may not add). */
-function planOf(ctx: AppContext, rt: ChatRuntime, userId: string, me: Principal, a: ChatAccess, wanted: readonly AudienceSubject[], seen: ReadonlySet<string>, locale: Locale) {
+function planOf(ctx: AppContext, rt: ChatRuntime, userId: string, me: Principal, a: ChatAccess, wanted: readonly AudienceSubject[], seen: ReadonlySet<string>, locale: Locale, room = false) {
   const db = ctx.db
   const r = rt.store.chatRow(a.row.id) ?? fail('not_found')
-  changeable(ctx, userId, { ...a, row: r }, locale)
+  changeable(ctx, userId, { ...a, row: r }, locale, room)
+  // a side chat lists nobody by name or group: only its room's people (never more than the room)
+  if (r.side_room_id && wanted.length) fail('conflict', tr('chatShareSideChat', locale), { params: { reason: 'side_chat' } })
+  // a guest shares nothing (their one place is a room or a project)
+  if (room && ctx.files.rules().isGuest(me)) fail('forbidden', tr('chatShareCreatorOnly', locale), { params: { reason: 'chat_share_creator_only' } })
   const before = stateOf(ctx, r)
   const existing = new Set(before.subjects)
   const added = wanted.filter((s) => !existing.has(subjectKey(s)))
   const removed = subjectsOf(db, r.id).filter((s) => !seen.has(subjectKey(s)))
-  if (added.length) {
+  const roomAdded = room && !before.room, roomRemoved = !room && before.room
+  // the people of its room now (its creator included); null: the room is gone for its creator (refused above for an add)
+  const roomPeople = room ? sideRoomPeople(db, r) ?? fail('conflict', tr('chatShareSideRoomGone', locale), { params: { reason: 'side_chat_room_gone' } }) : []
+  if (added.length || roomAdded) {
     // while 1A is on every conversation is confidential, and a shared chat never is: no new people (removals go on)
     if (safeOpsEnabled() || confidentialChat(db, r.id)) fail('conflict', tr('chatShareSafeOps', locale), { params: { reason: 'safe_ops' } })
     // nothing may start or run while new people come in (a turn of the private chat would run without the read card)
@@ -506,35 +541,37 @@ function planOf(ctx: AppContext, rt: ChatRuntime, userId: string, me: Principal,
   }
   const after = [...existing].filter((k) => !removed.some((s) => subjectKey(s) === k)).map((k) => { const i = k.indexOf(':'); return { type: k.slice(0, i) as AudienceSubject['type'], id: k.slice(i + 1) } }).concat(added)
   const nowPeople = new Set(before.shared ? before.people : [userId])
-  const afterPeople = new Set([userId, ...resolveSubjects(db, after)])
+  const afterPeople = new Set([userId, ...resolveSubjects(db, after), ...roomPeople])
   const newPeople = [...afterPeople].filter((id) => !nowPeople.has(id)).sort()
   const lost = [...nowPeople].filter((id) => !afterPeople.has(id) && id !== userId)
-  return { r, before, added, removed, after, nowPeople, afterPeople, newPeople, lost }
+  return { r, before, added, removed, after, nowPeople, afterPeople, newPeople, lost, room, roomAdded, roomRemoved }
 }
 
 /** POST /api/chats/:id/audience/preview: the save's check without saving (the Share dialog, while picking). The same
  * refusals as a save; a 60-second cache per chat state, list, people and rules. `a`: the chat as chatFor found it. */
-export async function previewChatAudience(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess, body: { subjects: { subjectType: 'user' | 'group'; subjectId: string }[] }, locale: Locale): Promise<ChatAudiencePreview> {
-  changeable(ctx, userId, a, locale)
+export async function previewChatAudience(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess, body: { subjects: { subjectType: 'user' | 'group'; subjectId: string }[]; room?: boolean }, locale: Locale): Promise<ChatAudiencePreview> {
+  const room = !!body.room
+  changeable(ctx, userId, a, locale, room)
   const { wanted, seen } = wantedOf(body.subjects, userId, locale)
   const me = loadPrincipal(ctx.db, userId)
   if (!me) return fail('forbidden')
-  const plan = planOf(ctx, rt, userId, me, a, wanted, seen, locale)
+  const plan = planOf(ctx, rt, userId, me, a, wanted, seen, locale, room)
   const empty: ShareCheck = { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }
   if (!plan.newPeople.length) return { check: empty, previewKey: '' }
-  const x = await findingsFor(ctx, me, plan.r, plan.newPeople, { cache: checkCacheKey(ctx, userId, plan.r.id, plan.before, wanted, plan.newPeople) })
+  const x = await findingsFor(ctx, me, plan.r, plan.newPeople, { cache: checkCacheKey(ctx, userId, plan.r.id, plan.before, wanted, plan.newPeople, room) })
   // someone new would see a room it read but for old answers hidden from them: never shown, as a save says
   if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
-  return { check: checkOf(ctx, plan.newPeople.length, x, locale, userId, { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages) }
+  return { check: checkOf(ctx, plan.newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages, room ? plan.newPeople : null) }
 }
 
 /** What a save is made against, read synchronously: the chat's entries, the people who see it now and every message of
  * every branch. The save goes ahead only while it is still this. */
 function stateOf(ctx: AppContext, r: ChatRow) {
-  const row = ctx.db.query('SELECT people_shared_at, project_id FROM chats WHERE id = ?').get(r.id) as Pick<ChatRow, 'people_shared_at' | 'project_id'> | null
+  const row = ctx.db.query('SELECT people_shared_at, project_id, side_room_id, room_shared_at FROM chats WHERE id = ?').get(r.id) as Pick<ChatRow, 'people_shared_at' | 'project_id' | 'side_room_id' | 'room_shared_at'> | null
   const shared = !!row && isPeopleRow(row)
   return {
     shared,
+    room: !!row && !!sharedRoomOf(row),
     subjects: subjectsOf(ctx.db, r.id).map(subjectKey).sort(),
     people: shared ? peopleAudience(ctx.db, r) : [r.user_id],
     messages: (ctx.db.query('SELECT id FROM messages WHERE chat_id = ? ORDER BY id').all(r.id) as { id: string }[]).map((m) => m.id),
@@ -543,18 +580,21 @@ function stateOf(ctx: AppContext, r: ChatRow) {
 const same = (a: ReturnType<typeof stateOf>, b: ReturnType<typeof stateOf>) => JSON.stringify(a) === JSON.stringify(b)
 
 /** PUT /api/chats/:id/audience. `a`: the caller's chat as chatFor found it ('view'). */
-export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess, body: { subjects: { subjectType: 'user' | 'group'; subjectId: string }[]; confirmKey?: string; withFiles?: boolean }, locale: Locale): Promise<PutChatAudienceResult> {
+export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: string, a: ChatAccess, body: { subjects: { subjectType: 'user' | 'group'; subjectId: string }[]; confirmKey?: string; withFiles?: boolean; room?: boolean }, locale: Locale): Promise<PutChatAudienceResult> {
   const db = ctx.db
   // from the room-send budget first (429): the check is no free probe of who may read what
   roomsOf(ctx).takeSendToken(userId)
-  changeable(ctx, userId, a, locale)
+  // a side chat with the people of its room (docs/decisions/20261202-side-chat-share-room.md); false or absent on a side
+  // chat shared that way, with nobody listed, makes it its creator's alone again
+  const room = !!body.room
+  changeable(ctx, userId, a, locale, room)
   const { wanted, seen } = wantedOf(body.subjects, userId, locale)
   const me = loadPrincipal(db, userId)
   if (!me) return fail('forbidden')
 
   for (let round = 0; round < 3; round++) {
-    const { r, before, added, removed, after, nowPeople, afterPeople, newPeople, lost } = planOf(ctx, rt, userId, me, a, wanted, seen, locale)
-    if (!added.length && !removed.length) {
+    const { r, before, added, removed, after, nowPeople, afterPeople, newPeople, lost, roomAdded, roomRemoved } = planOf(ctx, rt, userId, me, a, wanted, seen, locale, room)
+    if (!added.length && !removed.length && !roomAdded && !roomRemoved) {
       // nothing to change; a private chat with nobody picked asks for someone first
       if (!before.shared) fail('validation', tr('chatShareNeedsPeople', locale), { params: { reason: 'needs_people' } })
       // a chat already shared: "Share with files" on its own (the files the chat made in my own folder)
@@ -586,8 +626,8 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       if (!same(now, before)) continue
       // someone new would see a room it read but for old answers hidden from them: never shown, confirmed or not
       if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
-      const key = keyOf(ctx, userId, r.id, wanted, x, before.messages)
-      if (body.confirmKey !== key) confirm = { status: 'confirm', check: checkOf(ctx, newPeople.length, x, locale, userId, { list: body.subjects, added, people: newPeople }), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
+      const key = keyOf(ctx, userId, r.id, wanted, x, before.messages, room ? newPeople : null)
+      if (body.confirmKey !== key) confirm = { status: 'confirm', check: checkOf(ctx, newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added, people: newPeople }), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
       checked = x.f
       madeSeen = x.made
     } else if (body.withFiles && before.shared) {
@@ -615,8 +655,8 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
     // live text would reach them)
     for (const id of lost) stopTurnsIn(ctx, id, [r.id])
     const at = new Date().toISOString()
-    const first = !before.shared && after.length > 0
-    const everyone = after.length === 0
+    const first = !before.shared && (after.length > 0 || room)
+    const everyone = after.length === 0 && !room
     let auditId = 0
     try { db.transaction(() => {
       // nothing changed since the check (synchronously: no turn can start in between)
@@ -644,15 +684,18 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
           const group: ReadGroup = { c, s: sources, ...(allNotAll || notAllIds?.has(id) ? { x: 1 as const } : {}) }
           add.run(id, r.id, JSON.stringify([group]))
         }
-        audit(db, { actor: userId, action: 'chat.share', target: r.id, detail: { kind: 'people', audience: newPeople.length, answers: checked ? new Set([...checked.fileAnswers, ...checked.memoryAnswers, ...checked.accountAnswers]).size : 0, unchecked: checked?.unchecked.length ?? 0, memories: (checked?.memoryAnswers.length ?? 0) > 0, confirmed: body.confirmKey !== undefined } })
+        audit(db, { actor: userId, action: 'chat.share', target: r.id, detail: { kind: room ? 'room' : 'people', audience: newPeople.length, answers: checked ? new Set([...checked.fileAnswers, ...checked.memoryAnswers, ...checked.accountAnswers]).size : 0, unchecked: checked?.unchecked.length ?? 0, memories: (checked?.memoryAnswers.length ?? 0) > 0, confirmed: body.confirmKey !== undefined } })
       }
+      // a side chat with the people of its room: marked (its people are the room's, read per request)
+      if (roomAdded) db.query('UPDATE chats SET room_shared_at = ? WHERE id = ? AND side_room_id IS NOT NULL').run(at, r.id)
+      if (roomRemoved) db.query('UPDATE chats SET room_shared_at = NULL WHERE id = ?').run(r.id)
       const ins = db.query('INSERT OR IGNORE INTO chat_audience (chat_id, subject_type, subject_id, added_by, added_at) VALUES (?, ?, ?, ?, ?)')
       for (const s of added) ins.run(r.id, s.type, s.id, userId, at)
       const del = db.query('DELETE FROM chat_audience WHERE chat_id = ? AND subject_type = ? AND subject_id = ?')
       for (const s of removed) del.run(r.id, s.type, s.id)
       // everyone taken out: the chat is its creator's alone again (sharing again runs the check again)
       if (everyone) {
-        db.query('UPDATE chats SET people_shared_at = NULL WHERE id = ?').run(r.id)
+        db.query('UPDATE chats SET people_shared_at = NULL, room_shared_at = NULL WHERE id = ?').run(r.id)
         db.query('DELETE FROM chat_list_hidden WHERE chat_id = ?').run(r.id)
       }
       for (const id of lost) db.query('DELETE FROM chat_list_hidden WHERE chat_id = ? AND user_id = ?').run(r.id, id)
@@ -669,7 +712,7 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       auditId = audit(db, { actor: userId, action: 'chat.audience', target: r.id, detail: {
         added: { people: added.filter((s) => s.type === 'user').length, groups: added.filter((s) => s.type === 'group').length },
         removed: { people: removed.filter((s) => s.type === 'user').length, groups: removed.filter((s) => s.type === 'group').length },
-        newPeople: newPeople.length, lost: lost.length, ...(everyone ? { private: true } : {}), confirmed: body.confirmKey !== undefined,
+        newPeople: newPeople.length, lost: lost.length, ...(everyone ? { private: true } : {}), ...(roomAdded ? { room: 'shared' } : roomRemoved ? { room: 'stopped' } : {}), confirmed: body.confirmKey !== undefined,
       } })
     })() } catch (e) { discardVerified(verified); throw e }
     // a command running in this chat now is checked against its new people at once, not at the next poll
@@ -748,7 +791,7 @@ export function peopleSharedChatsOf(ctx: AppContext, userId: string): number {
 /** This person's chats shared with people and groups (not in the trash) that someone else sees now. */
 export function peopleSharedChatIdsOf(ctx: AppContext, userId: string): string[] {
   const rows = ctx.db.query('SELECT id, user_id FROM chats WHERE user_id = ? AND people_shared_at IS NOT NULL AND project_id IS NULL AND deleted_at IS NULL AND room_id IS NULL').all(userId) as { id: string; user_id: string }[]
-  return rows.filter((c) => resolveSubjects(ctx.db, subjectsOf(ctx.db, c.id)).some((id) => id !== userId)).map((c) => c.id)
+  return rows.filter((c) => peopleAudience(ctx.db, c).some((id) => id !== userId)).map((c) => c.id)
 }
 
 /** The creator's account was switched off or deleted: everyone in their chats shared with people reads it under the box
@@ -760,7 +803,7 @@ export function creatorChatsChanged(ctx: AppContext, userId: string, ids: readon
 /** The people in this person's chats shared with others, per chat, read before their account is deleted (the Inbox
  * notice 'account' then names the chats they lose, QA TC-7341). */
 export function peopleInChatsOf(ctx: AppContext, userId: string): { chatId: string; people: string[] }[] {
-  return peopleSharedChatIdsOf(ctx, userId).map((chatId) => ({ chatId, people: resolveSubjects(ctx.db, subjectsOf(ctx.db, chatId)).filter((id) => id !== userId) }))
+  return peopleSharedChatIdsOf(ctx, userId).map((chatId) => ({ chatId, people: peopleAudience(ctx.db, { id: chatId, user_id: userId }).filter((id) => id !== userId) }))
 }
 
 /** After an account deletion: each person in its chats shared with others gets the notice 'account' (who, and when the

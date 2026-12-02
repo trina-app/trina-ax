@@ -551,6 +551,8 @@ export function DialogHost() {
  * window or the visual viewport (the phone keyboard), a bar resizing, and the page changing under it (another route
  * mounts another bar). */
 const TOAST_COLUMN = 12 + 384
+/** the most notices a phone shows at once */
+const PHONE_TOASTS = 2
 function useBottomBarLift(toasts: unknown[]) {
   const [lift, setLift] = useState<number | null>(null)
   useLayoutEffect(() => {
@@ -596,8 +598,12 @@ function useBottomBarLift(toasts: unknown[]) {
 
 export function Toaster() {
   const t = useT()
-  const toasts = useUi((s) => s.toasts)
+  const all = useUi((s) => s.toasts)
   const dismiss = useUi((s) => s.dismiss)
+  // on a phone the column is the whole width above the message box: more than two notices cover a card and the box
+  // (audit 2026-12-02 A1), so only the newest two show; an older one shows again when one of them goes
+  const phone = !useMediaQuery('(min-width: 768px)')
+  const toasts = phone ? all.slice(-PHONE_TOASTS) : all
   const lift = useBottomBarLift(toasts)
   return (
     <div
@@ -619,6 +625,7 @@ export function Toaster() {
           {x.image && <img src={x.image} alt="" className="mr-1 aspect-video w-[72px] shrink-0 rounded border border-line object-cover" data-testid="toast-image" />}
           <span className="min-w-0 flex-1 break-words">
             {x.text}
+            {x.count && x.count > 1 && <span className="ml-1.5 text-xs font-medium tabular-nums opacity-70" data-testid="toast-count">×{x.count}</span>}
             {x.detail && <span className="block text-xs text-faint">{x.detail}</span>}
           </span>
           {x.action?.primary ? (

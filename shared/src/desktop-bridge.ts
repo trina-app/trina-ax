@@ -241,6 +241,17 @@ export type DesktopDictationEvent =
   | { id: number; event: 'done' }
   | { id: number; event: 'error'; code: string }
 
+/** One "Always allow" rule of the terminal (DesktopBridge.terminalRules): a command pattern in Claude Code's form
+ * (`npm run *`, `ffmpeg *`, an exact line) for the runs that start in `folder` or a folder under it. */
+export interface DesktopTerminalRule {
+  id: string
+  pattern: string
+  /** the folder's full path on this computer */
+  folder: string
+  /** ISO time it was added */
+  at: string
+}
+
 export interface DesktopBridge {
   bridgeVersion: number
   /** desktop app (shell) version, e.g. "0.1.0" */
@@ -505,6 +516,16 @@ export interface DesktopBridge {
     stop(id: number): void
     cancel(id: number): void
     onEvent(cb: (e: DesktopDictationEvent) => void): () => void
+  }
+  /**
+   * The terminal's "Always allow" rules of the person signed in to this team on this computer
+   * (docs/decisions/20261201-terminal-always-allow.md): Settings › Allowed for <app> lists them and can remove one. There
+   * is no way to add one from a page: only the terminal pane's own bar does. Optional: store builds, browsers and
+   * desktop apps before this addition do not have it.
+   */
+  terminalRules?: {
+    list(): Promise<DesktopTerminalRule[]>
+    remove(id: string): Promise<boolean>
   }
   browserSettings?: {
     get(): Promise<DesktopBrowserSettings | null>

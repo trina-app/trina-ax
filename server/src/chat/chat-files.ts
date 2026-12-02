@@ -46,6 +46,7 @@ import { tr } from './i18n'
 import { seesChatFiles } from './chat-files-access'
 import { answerRecord, withheldFrom } from './shared-answers'
 import { copyOffLoop, moveOffLoop } from '../files/copy-off-loop'
+import { lstatPinned } from '../policy/pinned'
 
 /** An upload not sent in a message within a day is removed (as a room's). */
 export const UNSENT_CHAT_FILE_MS = 24 * 3600_000
@@ -526,7 +527,7 @@ export class ChatFiles {
     const who = loadPrincipal(this.ctx.db, att.user_id)
     if (!who) throw new Error('sender gone')
     const src = authorize(this.ctx.files.fx, rules, who, att.path, 'read')
-    const st = await fs.promises.lstat(src.abs)
+    const st = lstatPinned(src.abs)
     if (!st.isFile() || st.nlink > 1) throw new Error('not a plain file')
     if (st.size > CHAT_FILE_MAX) throw new Error('too large')
     assertStorageRoom(st.size)

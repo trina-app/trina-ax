@@ -78,7 +78,6 @@ export function WebPushAsk({ at }: { at: 'top' | 'bottom' }) {
           {busy && <Loader2 size={14} className="animate-spin" aria-hidden />}
           {t('push.turnOn')}
         </Button>
-        <span aria-hidden className="text-faint">·</span>
         <Button size="sm" variant="ghost" onClick={later} data-testid="web-push-later">{t('push.later')}</Button>
       </span>
     </div>

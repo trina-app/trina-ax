@@ -15,13 +15,13 @@ import clsx from 'clsx'
 import { Globe, MessageCircleQuestion, ShieldAlert } from 'lucide-react'
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react'
 import { api, API, errorText, isApiError } from '../../lib/api'
-import { BoxAnswers, forgetPicks, rememberPicks } from '../../lib/askAnswer'
+import { BoxAnswers, forgetForm, forgetPicks, rememberForm, rememberPicks } from '../../lib/askAnswer'
 import { useFolderWords } from '../../lib/folderLabels'
 import { issueText } from '../../lib/skillIssues'
 import { useLocale, useT } from '../../i18n'
 import { useChats, type OpenRequest } from '../../store/chats'
 import { PRODUCT_NAMED_AFTER_AI, type ConfirmDetail, type IntegrationList, type Locale, type SkillWritePreview } from '@mycel/shared/api'
-import { ALL_SITES_ANSWER } from '@mycel/shared'
+import { ALL_SITES_ANSWER, askFormAnswer, type AskFormAnswer, type AskQuestion } from '@mycel/shared'
 import { navigateTo } from '../../lib/nav'
 import { isPhone } from '../../lib/screenHistory'
 import { toast } from '../../store/ui'
@@ -117,11 +117,13 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
         )}
       />
     )
+    // an office-network address in the person's Chrome says so (QA TC-9642: it read "in the in-app browser")
+    const chromeTitle = t(r.office ? 'ask.chromeOfficeTitle' : 'ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })
     if (chromeSite)
       return (
-        <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })} data-testid="site-card" data-chrome="">
+        <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={chromeTitle} data-testid="site-card" data-chrome="">
           <p className="flex items-start gap-1.5 text-sm font-medium">
-            <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })}</span>
+            <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{chromeTitle}</span>
           </p>
           <div className="mt-1 space-y-2 text-sm">
             <p className="line-clamp-2 break-all text-xs text-faint" title={r.url}>
@@ -188,6 +190,8 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
 
   const options = r.options ?? []
   const fromServer = r.origin === 'server'
+  // the AI asks several things at once (shared/src/ask-questions.ts): one short form, one send
+  if (!fromServer && r.questions && r.questions.length > 1) return <AskForm r={r} questions={r.questions} run={run} busy={busy} error={error} inBox={!onAnswer && boxAnswers === r.requestId} />
   // the message box under the chat answers this question (lib/askAnswer.ts, docs/DECISIONS.md "The message box answers
   // the AI's open question"): typing goes there only, so the card has no second text box and no second secrets line,
   // just a line saying where to type (TRINA-24). Text already typed here (the card became the box's question later,
@@ -362,7 +366,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             <textarea
               ref={textRef}
               aria-label={t('ask.ownAnswer')}
-              aria-describedby={`${name}-secrets`}
               className={clsx(inputCls, 'h-auto min-h-16 resize-y py-2')}
               placeholder={options.length ? t('ask.orType') : t('ask.typeAnswer')}
               value={text}
@@ -377,13 +380,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
           {inBox && (
             <p className="text-xs text-muted" data-testid="ask-in-box">
               {t(options.length ? 'ask.inBoxOr' : 'ask.inBox')}
-            </p>
-          )}
-          {/* tab 5 "확인 카드": the free-text answer goes to the AI; this line is always under the box it is typed in (here, or
-              the message box's own when that answers: inBox) */}
-          {allowText && (
-            <p id={`${name}-secrets`} className="text-xs text-faint" data-testid="ask-no-secrets">
-              {t('ask.noSecrets')}
             </p>
           )}
           {secret.held && (
@@ -414,6 +410,120 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             {t('ask.send')}
           </Button>
         )}
+      </div>
+    </form>
+  )
+}
+
+type AskRequest = Extract<OpenRequest['request'], { kind: 'ask_user' }>
+
+/**
+ * The AI's card that asks several things at once (docs/decisions/20261202-ask-several-questions.md), like Claude Code's
+ * AskUserQuestion: each question on its own plain row (no box per question, so four still fit a phone) with its options
+ * as small buttons (one picked, or several where it takes several) and, where the AI allows the person's own words, a
+ * one-line box. One [답하기] sends them all as one text that names each question with its answer (askFormAnswer); a
+ * question left blank says so. Typing in the message box answers the whole card, with what is picked here
+ * (lib/askAnswer.ts composerAnswer).
+ */
+function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; questions: AskQuestion[]; run: (body: AnswerBody) => Promise<void>; busy: boolean; error: string | null; inBox: boolean }) {
+  const t = useT()
+  const [picks, setPicks] = useState<string[][]>(() => questions.map(() => []))
+  const [texts, setTexts] = useState<string[]>(() => questions.map(() => ''))
+  const values: AskFormAnswer[] = questions.map((q, i) => {
+    const own = texts[i]?.trim() ?? ''
+    const p = picks[i] ?? []
+    return q.multiple ? [...p, ...(own ? [own] : [])] : own || p[0] || null
+  })
+  const key = JSON.stringify(values)
+  useEffect(() => rememberForm(r.requestId, values), [r.requestId, key]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => forgetForm(r.requestId), [r.requestId])
+  const typed = texts.join('\n')
+  const secret = useSecretHold(typed)
+  const answer = askFormAnswer(questions, values, t('ask.formBlank'))
+  const pick = (i: number, v: string, multiple: boolean) => {
+    setPicks((all) => all.map((p, j) => (j !== i ? p : multiple ? (p.includes(v) ? p.filter((x) => x !== v) : [...p, v]) : p[0] === v ? [] : [v])))
+    // one choice: a pick takes the place of words typed for that question
+    if (!multiple) setTexts((all) => all.map((x, j) => (j === i ? '' : x)))
+  }
+  const type = (i: number, v: string, multiple: boolean) => {
+    setTexts((all) => all.map((x, j) => (j === i ? v : x)))
+    if (!multiple && v) setPicks((all) => all.map((p, j) => (j === i ? [] : p)))
+  }
+  return (
+    <form
+      className="my-3 overflow-hidden rounded-2xl border border-line"
+      data-testid="ask-card"
+      data-origin="ai"
+      data-kind="form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (answer && secret.pass()) void run({ kind: 'ask_user', answer })
+      }}
+    >
+      <div className="flex items-center gap-2 bg-subtle px-4 py-2.5 text-sm font-semibold">
+        <MessageCircleQuestion size={16} className="text-accent-text" aria-hidden /> {t('ask.titleMany', { n: questions.length })}
+      </div>
+      <div className="space-y-3.5 px-4 pt-3.5 pb-3">
+        {r.intro && <p className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{r.intro}</p>}
+        {questions.map((q, i) => {
+          const opts = q.options ?? []
+          const multiple = !!q.multiple
+          return (
+            <fieldset key={i} className="min-w-0" data-testid="ask-question">
+              <legend className="mb-1.5 text-sm font-medium [overflow-wrap:anywhere]">{q.question}</legend>
+              {opts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {opts.map((o) => {
+                    const on = picks[i]?.includes(o.value) ?? false
+                    return (
+                      <button
+                        key={o.value}
+                        type="button"
+                        aria-pressed={on}
+                        disabled={busy}
+                        onClick={() => pick(i, o.value, multiple)}
+                        className={clsx('touch-hit max-w-full rounded-full border px-3 py-1 text-left text-sm [overflow-wrap:anywhere] disabled:opacity-50', on ? 'border-accent bg-accent-soft text-accent-text' : 'border-line hover:bg-hover')}
+                        data-testid="ask-chip"
+                      >
+                        {o.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {(q.allowText || !opts.length) && (
+                <input
+                  className={clsx(inputCls, opts.length > 0 && 'mt-1.5')}
+                  aria-label={q.question}
+                  placeholder={opts.length ? t('ask.orType') : t('ask.typeAnswer')}
+                  value={texts[i] ?? ''}
+                  disabled={busy}
+                  onChange={(e) => type(i, e.target.value, multiple)}
+                  data-testid="ask-question-text"
+                />
+              )}
+            </fieldset>
+          )
+        })}
+        {inBox && <p className="text-xs text-muted" data-testid="ask-in-box">{t('ask.inBoxOr')}</p>}
+        {secret.held && (
+          <SecretWarning
+            onSendAnyway={() => {
+              secret.release()
+              if (answer) void run({ kind: 'ask_user', answer })
+            }}
+            onEdit={() => secret.release()}
+          />
+        )}
+      </div>
+      <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-2.5">
+        {error && <span role="alert" className="mr-auto text-xs text-danger">{error}</span>}
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => run({ kind: 'ask_user', answer: null })}>
+          {t('ask.skip')}
+        </Button>
+        <Button size="sm" variant="primary" type="submit" disabled={!answer} busy={busy} data-testid="ask-send">
+          {t('ask.send')}
+        </Button>
       </div>
     </form>
   )

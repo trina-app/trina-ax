@@ -22,6 +22,7 @@ import { carriesAddress, opaqueParts } from '../tools/url-gate'
 import { placeWords } from './place-words'
 import { tr } from './i18n'
 import { seesChatFiles } from './chat-files-access'
+import { readdirTypesPinned } from '../policy/pinned'
 
 // ---- the rules ----
 
@@ -290,7 +291,7 @@ export function shareableIn(root: string, shares: Pick<FileShares, 'view'>, user
   if (!segs.length || segs.some((s) => s === '.' || s === '..')) return null
   let names: string[]
   try {
-    names = fs.readdirSync(path.join(root, ...segs), { withFileTypes: true }).filter((d) => d.isFile() && !hiddenEntry(d.name, segs.length) && !d.name.startsWith('.') && d.name !== '_FILES.md').map((d) => d.name).sort((a, b) => a.localeCompare(b))
+    names = readdirTypesPinned(path.join(root, ...segs)).filter((d) => d.isFile() && !hiddenEntry(d.name, segs.length) && !d.name.startsWith('.') && d.name !== '_FILES.md').map((d) => d.name).sort((a, b) => a.localeCompare(b))
   } catch { return null }
   const files: string[] = []
   let more = 0

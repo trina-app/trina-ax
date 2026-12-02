@@ -7,7 +7,7 @@ import type { Context, Hono } from 'hono'
 import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
-import { isSchema, type BinaryBody, type Endpoint, type MultipartBody, type ParamsOf, type ParsedQueryOf, type StreamResponse, type EmptyResponse } from '@mycel/shared/api'
+import { API, isSchema, type BinaryBody, type Endpoint, type MultipartBody, type ParamsOf, type ParsedQueryOf, type StreamResponse, type EmptyResponse } from '@mycel/shared/api'
 import type { AppEnv } from './env'
 import { HttpError, fail } from './errors'
 import { GUEST_ENDPOINTS } from '../auth/guest-endpoints'
@@ -19,6 +19,7 @@ import type { AppContext } from '../context'
 import { demoGuard, freeRoamBody, freeRoamFence, freeRoamRawFenced } from '../demo/guard'
 import { spoolMultipart, type SpooledFile } from './multipart'
 import { endConnectionAfter } from './tunnel'
+import { assertUploadType } from '../uploads/file-type'
 
 /** Default JSON body limit; endpoints that need more set it in BODY_LIMITS below (or via kit.handle options). */
 export const DEFAULT_JSON_LIMIT = 1024 * 1024
@@ -83,6 +84,16 @@ export async function readBoundedText(req: Request, maxBytes: number): Promise<s
   return new TextDecoder().decode(Buffer.concat(parts))
 }
 
+/** Voice input: sound and video files only (uploads/file-type.ts) */
+const AUDIO_UPLOADS = new Set<Endpoint>([API.transcribe, API.transcribePiece])
+/** what a sign-in that still has to enter its second factor may call besides /api/me, logout and (a temporary-password
+ * sign-in only) the forced password change */
+const MFA_STEP = new Set<Endpoint>([API.startMfaEnrolment, API.confirmMfaEnrolment, API.verifyMfa])
+
+/** a sign-in still at its code step: /api/me, logout, and the password change only when it is the forced one */
+const mfaPendingMay = (ep: Endpoint, auth: AuthInfo): boolean =>
+  !!ep.allowWhilePasswordChange && (ep !== API.changePassword || !!auth.session.tempLogin)
+
 export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   if (ep.auth === 'public') return
   if (!auth) fail('unauthorized')
@@ -94,6 +105,12 @@ export function enforceAuth(ep: Endpoint, auth: AuthInfo | null) {
   if (auth!.session.panel && !PANEL_ENDPOINTS.has(ep)) fail('forbidden')
   if ((ep.auth === 'admin' || ep.auth === 'admin-reauth') && role !== 'admin' && role !== 'owner') fail('forbidden')
   if ((ep.auth === 'owner' || ep.auth === 'owner-reauth') && role !== 'owner') fail('forbidden')
+  // an owner's or admin's sign-in reaches nothing but its code step, /api/me and logout until a code is entered in it
+  // (auth/mfa.ts, CASA 3.3.1): the web app shows the code step when it reads this reason. The password change only as
+  // the forced change of a temporary-password sign-in (tempLogin): otherwise someone with only the leaked password
+  // could change it from the code step and end the real person's verified sign-ins (a lock-out the second factor is
+  // there to stop; deep review 2026-12-02 P2-1)
+  if (auth!.session.mfaPending && !MFA_STEP.has(ep) && !mfaPendingMay(ep, auth!)) fail('forbidden', undefined, { params: { reason: 'mfa_required' } })
 }
 
 export class RouteKit {
@@ -151,6 +168,11 @@ export class RouteKit {
         if (!form.file) fail('validation', undefined, { fields: { 'body.file': 'file part missing' } })
         const r = spec.fields.safeParse(form.fields)
         if (!r.success) fail('validation', undefined, { fields: zodFields('body', r.error) })
+        // the file's type before anything else sees it (uploads/file-type.ts, CASA 5.2.1): under the name it is kept
+        // as (a `name` field, else the part's file name) and under the part's file name
+        const named = (r.data as { name?: unknown }).name
+        const file = form.file!
+        for (const n of new Set([typeof named === 'string' ? named : '', file.name])) assertUploadType(n, file.path, c.get('locale'), AUDIO_UPLOADS.has(ep) ? 'audio' : 'any')
         body = { fields: r.data, file: form.file }
       } else if (spec && spec.kind === 'binary') {
         body = boundedBody(c.req.raw, spec.maxBytes)

@@ -84,6 +84,9 @@ export interface PendingSend {
   error?: string
   /** on its way, waiting while Trina is updating: it goes once the server is back */
   updating?: boolean
+  /** on its way, its try failed for want of a connection: it goes once the connection is back (Cancel lets it go; the
+   * bubble says so, audit 12-02 #38). Set only after the try failed, so a send still in flight never shows Cancel. */
+  offline?: boolean
   createdAt: string
   /** kept on this device from an earlier page (the app was closed, the page loaded again) and not confirmed since: it
    * may have reached the server. Try again is safe (the same client id). */
@@ -878,10 +881,12 @@ export const useRooms = create<RoomsState>((set, get) => {
       // offline (QA TC-r2d-06): it stays on its way, however long, and goes once the connection is back, with the same
       // client id; it is kept on this device meanwhile (keepUnsent), so a reload does not lose it either
       if (isNetworkError(e) && connectionDown()) {
+        setPending(roomId, (list) => list.map((x) => (x.clientMessageId === p.clientMessageId ? { ...x, offline: true } : x)))
         await whenConnected()
         const still = get().pending[roomId]?.find((x) => x.clientMessageId === p.clientMessageId)
         if (!still || still.state !== 'sending') return
-        return post(roomId, still)
+        setPending(roomId, (list) => list.map((x) => (x.clientMessageId === p.clientMessageId ? { ...x, offline: undefined } : x)))
+        return post(roomId, { ...still, offline: undefined })
       }
       const error = errorText(e, currentLocale(), t('error.network'))
       // the server said no (not a lost connection): sending it again would get the same answer, so the text goes back

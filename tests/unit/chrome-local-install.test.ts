@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
-import { addToClaudeDesktop, hostManifest, install, removeFromClaudeDesktop, uninstall } from '../../chrome-extension/local/src/install'
+import { addToClaudeDesktop, hostManifest, install, parseOnly, removeFromClaudeDesktop, uninstall } from '../../chrome-extension/local/src/install'
 import { pathsFor, pathsOfProgram } from '../../chrome-extension/local/src/paths'
 import { installScript } from '../../chrome-extension/local/build'
 
@@ -75,6 +75,44 @@ describe('install', () => {
     expect(addToClaudeDesktop(home, '/p')).toBe('unreadable')
     expect(fs.readFileSync(path.join(desk, 'claude_desktop_config.json'), 'utf8')).toBe('{ not json')
     expect(addToClaudeDesktop(path.join(home, 'nobody'), '/p')).toBe('absent')
+  })
+  test('each step names the file it changed; CODEX_HOME and CLAUDE_CONFIG_DIR are the files named', async () => {
+    const desk = path.join(home, 'Library', 'Application Support', 'Claude')
+    fs.mkdirSync(desk, { recursive: true })
+    const d = deps()
+    expect(await install(d, { profiles: 'none' })).toBe(true)
+    expect(lines).toContain(`✓ Added to Codex (${path.join(home, '.codex', 'config.toml')})`)
+    expect(lines).toContain(`✓ Added to Claude Code (${path.join(home, '.claude.json')})`)
+    expect(lines.some((l) => l.startsWith('✓ Added to the Claude desktop app (') && l.includes(path.join(desk, 'claude_desktop_config.json')))).toBe(true)
+    expect(lines.some((l) => l.includes(path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_local.json')))).toBe(true)
+    lines = []
+    const other = path.join(home, 'other-codex')
+    const e = deps()
+    await install({ ...e, env: { ...e.env, env: { ...e.env.env, CODEX_HOME: other, CLAUDE_CONFIG_DIR: path.join(home, 'cc') } } }, { profiles: 'none' })
+    expect(lines).toContain(`✓ Added to Codex (${path.join(other, 'config.toml')}, from CODEX_HOME)`)
+    expect(lines).toContain(`✓ Added to Claude Code (${path.join(home, 'cc', '.claude.json')}, from CLAUDE_CONFIG_DIR)`)
+  })
+  test('--only adds to the apps named and leaves the others as they are', async () => {
+    const desk = path.join(home, 'Library', 'Application Support', 'Claude')
+    fs.mkdirSync(desk, { recursive: true })
+    const d = deps()
+    await install(d, { profiles: 'none', only: ['claude'] })
+    expect(calls.map((c) => c[0])).toEqual(['claude', 'claude'])
+    expect(fs.existsSync(path.join(desk, 'claude_desktop_config.json'))).toBe(false)
+    expect(lines.some((l) => l.includes('Codex'))).toBe(false)
+    expect(parseOnly('claude, codex')).toEqual(['claude', 'codex'])
+    expect(parseOnly('claude-desktop')).toEqual(['claude-desktop'])
+    expect(parseOnly(undefined)).toBeUndefined()
+    expect(parseOnly('cursor')).toContain('--only takes claude, codex, claude-desktop')
+    expect(parseOnly('')).toContain('--only takes')
+  })
+  test('no browser: says what to install and fails', async () => {
+    const d = deps()
+    const r = await install({ ...d, env: { ...d.env, env: { PATH: d.env.env.PATH, MYCEL_CHROME_DATA_DIRS: `chrome=${path.join(home, 'no-such-browser')}` } } }, { profiles: 'installed' })
+    expect(r).toBe(false)
+    expect(lines).toContain('! No Chrome, Edge or Brave was found.')
+    expect(lines.at(-1)).toContain('Not finished: install Chrome')
+    expect(lines.some((l) => l.startsWith('Done.'))).toBe(false)
   })
   test('--dry-run changes nothing', async () => {
     const d = deps()

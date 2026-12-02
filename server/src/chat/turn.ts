@@ -21,7 +21,7 @@ import { safeOpsEnabled } from "../safe-ops/runner"
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
+import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, enginePrepTool, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
 import { recordSent, webEcho } from '../tools/connection-urls'
 import { normUrl, rememberUrls } from '../tools/url-gate'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
@@ -68,7 +68,7 @@ import { formatsSafely } from './share-words'
 import { grantOnly, othersSource, sameRoomOnly, seenWhy } from './grant-reads'
 import { componentC } from '../team-files/component'
 import { looseArea, placementNote } from './file-placement'
-import { FileLinkRepair, fileLinkResolver } from './file-link-repair'
+import { FileLinkRepair, fileLinkResolver, type PathLabel } from './file-link-repair'
 import { buildAgentDefinitions, initProblem, LOCAL_LOGIN_CONFIDENTIAL_SUBAGENTS, PARENT_ONLY_TOOLS, SUBTASK_STEPS_KEPT, subtaskSummary } from './subagents'
 import { getTeamSettings } from '../admin/settings'
 import { everyoneMayUse, invokedSkill, isGroupSkill, listSkills, mayNotUse, ownPersonalSkill, projectOfFolder, projectSkillSections, sameSkillName, skillAlias, skillFolder, skillTier, widerSkillsNamed, type ChatProject, type SkillScope } from './skills'
@@ -161,6 +161,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { askRecordOutput } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
@@ -179,6 +180,7 @@ import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROO
 import { auditOnceUse, authorsWrite, everyoneWrites, folderAudience, folderId, grantFor, grantsOn, readersOf, ruledBetween, within } from '../rooms/ai-grants'
 import { privateToMe, sharedWithAnyoneAt } from '../files/share-readers'
 import { madeInChat, wholeSavedInTurn } from './shared-actions'
+import { TYPED_COLS, typedText, typedTextOf, type TypedRow } from './typed-text'
 import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
@@ -203,6 +205,7 @@ import { carriedReads, compactionsIn, forgetSessionText, mayCarryReads, saveRead
 import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSummaryFailed, summaryAi, summaryLines, summaryMode, SUMMARY_WAIT_MS, uncovered, type HistoryItem } from './history-summary'
 import { ownerId } from '../file-list/engine-reader'
 import { sessionPictures, slimSession } from './session-slim'
+import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 /** The engine message's note for a question typed in ⌘K and sent with "Ask Trina" (TurnSpec.origin 'search'). */
 export const SEARCH_ORIGIN_NOTE = '<from_search>\nThe user typed this in the app\'s search box and chose to ask you. When it reads as words to find rather than a question, find where they are: search_chats for their past chats, then rooms for team conversations, then the team files, and give each place found with its link. When it is a question, answer it.\n</from_search>'
@@ -493,7 +496,7 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
 
 /** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
  * each sees it (LiveAnswer.step): its waiting row goes for them too (docs/decisions/20261130-shared-chat-waiting-card.md). */
-function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
+export function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
   const chat = rt.store.chatRow(chatId)
   if (!chat || chat.deleted_at || !isSharedRow(chat)) return
   const turnId = (rt.db.query('SELECT turn_id FROM messages WHERE id = ?').get(messageId) as { turn_id: string | null } | null)?.turn_id ?? null
@@ -843,7 +846,61 @@ export class TurnExec {
   private storedNow: Redactor | null = null
   private readonly answerText = new RedactingText(() => this.redactor())
   /** team-file links whose path the AI typed wrong, pointed at the file their label names (chat/file-link-repair.ts) */
-  private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label))
+  private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label),
+    // on once a tool of this turn named a team place or saved a file (afterTool: lastFileEvent); before that nothing is held
+    () => (this.placesNamed.size || this.lastFileEvent > 0 ? this.teamPathLabel() : null), () => this.askedForPath())
+  /** a team path the AI wrote as text, as a link labelled the way Files shows it (file-link-repair.ts linkTeamPaths):
+   * only a place this turn's tools named or saved to (or a folder above one), and only one the person may open. Null for
+   * a guest, who has no file view page. Set on first use. */
+  private pathLabel: PathLabel | null | undefined
+  /** the team places this turn's tool calls named in their arguments (notePlaces), with every folder above them */
+  private readonly placesNamed = new Set<string>()
+  private notePlaces(input: unknown, depth = 0) {
+    if (depth > 6 || this.placesNamed.size > 2000) return
+    if (typeof input === 'string') {
+      // a path as the tools take it: relative, under $TRINA_TEAM, or the team folder's absolute path on this server
+      const root = `${this.rt.files.fx.root.replace(/\/+$/, '')}/`
+      const t = input.trim()
+      const rel = (t.startsWith(root) ? t.slice(root.length) : t).replace(/^\$\{?TRINA_TEAM\}?\//, '').replace(/\/+$/, '').normalize('NFC')
+      if (rel.length < 1000 && /^(?:shared|groups|projects|skills|users)(?:\/|$)/.test(rel) && !rel.includes('\n')) this.placesNamed.add(rel)
+      return
+    }
+    if (input && typeof input === 'object') for (const v of Object.values(input as Record<string, unknown>)) this.notePlaces(v, depth + 1)
+  }
+  private namedThisTurn(rel: string): boolean {
+    const under = (p: string) => p === rel || p.startsWith(`${rel}/`)
+    for (const p of this.placesNamed) if (under(p)) return true
+    try { return this.turnFilePaths().some(under) } catch { return false }
+  }
+  /** The person asked for a path in their message (Korean "gyeongno", "path", "パス" …; the Hangul as escapes: no Korean
+   * outside the language tables): a path the answer writes stays visible next
+   * to its link. Read once. */
+  private askedPath: boolean | undefined
+  private askedForPath(): boolean {
+    if (this.askedPath !== undefined) return this.askedPath
+    let text = ''
+    try { text = (this.rt.db.query('SELECT content FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null } | null)?.content ?? '' } catch { text = '' }
+    // the word, not a "path" key of something pasted as JSON
+    this.askedPath = /(^|[^\w"'])(paths?|ruta|jalur)(?![\w"'])|\uACBD\uB85C|パス|路径|路徑/i.test(text)
+    return this.askedPath
+  }
+  private teamPathLabel(): PathLabel | null {
+    if (this.pathLabel !== undefined) return this.pathLabel
+    let guest = true
+    try { guest = isGuestUser(this.rt.db, this.spec.userId) } catch { guest = true }
+    // A shared chat: everyone in it reads this answer, and "내 폴더" would be each reader's own folder, so the asker's
+    // folder is said by their name there (place-words.ts with no `me`), as the cards in a shared chat say it. Only places
+    // the asker may open get a link; another reader without access sees the link and gets the Files screen's refusal,
+    // as with any link the AI writes.
+    this.pathLabel = guest ? null : (rel) => {
+      if (!this.namedThisTurn(rel)) return null
+      const files = this.rt.files
+      const may = (need: 'read' | 'list') => { try { authorize(files.fx, files.rules(), this.livePrincipal(), rel, need); return true } catch { return false } }
+      if (!may('read') && !may('list')) return null
+      return placeWords(this.rt.db, rel, this.spec.locale, this.shared ? '' : this.spec.userId).split(' › ').pop()?.trim() || null
+    }
+    return this.pathLabel
+  }
   /** English status lines before a tool call, held until the call decides them (chat/narration.ts); set once the
    * person's message is read */
   private narration = new NarrationHold(null)
@@ -1646,7 +1703,8 @@ export class TurnExec {
     // the schedule owner): team skills they can read and their own personal skills
     // the sender's own skill of that name (in a shared chat, one some of its people cannot read asks first, below)
     // a guest uses no skills (docs/DECISIONS.md "Guests: only what they were invited to"), a project's own included
-    let invoked = this.restricted || guestTurn ? null : invokedSkill(allSkills, userMsg.content)
+    // (a "/name" the person typed: never one in the AI's question on a card answer, chat/typed-text.ts)
+    let invoked = this.restricted || guestTurn ? null : invokedSkill(allSkills, userMsg.id ? typedTextOf(rt.db, userMsg.id) : userMsg.content)
     // a shared project chat: a skill some of its people cannot read goes in only after the person's yes
     let skillNotShared = ''
     const skillNo = invoked && this.shared ? await this.sharedReadRefusal('skill', { path: skillFolder(invoked.skill.path) }, { step: false }) : null
@@ -2244,7 +2302,7 @@ export class TurnExec {
           revokeProxyTokens(rt.db, spec.turnId)
           const c = this.pickCredential('codex', exclude)
           if (!c) break
-          const t = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch } })
+          const t = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch, team: [...Object.keys(FILE_TOOLS), ...o.extraTools] } })
           const row = getRow(rt.db, c.credentialId)
           const meta = row ? metaOf(row) : {}
           const kind = c.kind === 'chatgpt' ? 'chatgpt' as const : 'openai-api-key' as const
@@ -2711,6 +2769,7 @@ export class TurnExec {
         // a call that types a secret the person gave into a page: hidden before the text written ahead of it goes out
         // (typed-secrets.ts; the browser handler adds it too)
         this.noteTypedSecrets(e.name, e.input)
+        this.notePlaces(e.input)
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())
@@ -2731,8 +2790,9 @@ export class TurnExec {
         // called (chat/tools.ts), before the call reaches the service (tools/connection-urls.ts)
         if (!e.name.startsWith(TEAM_TOOL_PREFIX)) { recordSent(this.rt.db, this.spec.chatId, e.input); this.engineToolIds.add(e.id) }
         if (tool === 'agent') return this.startSubtask(e.id, e.input)
-        // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header
-        if (HIDDEN_STEP_TOOLS.has(tool)) return
+        // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header; nor is
+        // an engine getting a tool ready (Claude Code's tool search: step-labels.ts enginePrepTool)
+        if (HIDDEN_STEP_TOOLS.has(tool) || enginePrepTool(tool)) return
         const kind = ENGINE_TEXT_STEP_KIND(tool)
         // a search whose query is not known yet (Codex names it at the end) shows as running, not as "Web search: "
         // a read of the work folder shows $TRINA_WORK/…, never the server's absolute path, and names no team path
@@ -2803,7 +2863,11 @@ export class TurnExec {
         this.updateStep(e.id, patch)
         if (patch.sources) this.rememberSearchResults(e.id)
         // the start of its result, for the same record (secrets hidden before it is cut)
-        if (this.stepNotes[stepId(e.id)] && e.output) this.noteStep(stepId(e.id), { o: stepResult(tool, this.redact(e.output)) })
+        // (an answer to the AI's question keeps only what its step shows: never the person's typed text, chat/ask-record.ts)
+        if (this.stepNotes[stepId(e.id)] && e.output) {
+          const out = tool === 'ask_user' ? askRecordOutput(e.output, this.steps.find((x) => x.id === stepId(e.id))?.detail, this.spec.locale) : e.output
+          this.noteStep(stepId(e.id), { o: stepResult(tool, this.redact(out)) })
+        }
         return
       }
       case 'agent_progress':
@@ -2941,7 +3005,7 @@ export class TurnExec {
   private endPiece(name: string, input: unknown) {
     // bookkeeping calls (a title, a to-do list, a memory) end no piece: "answer, then remember" keeps its answer (review)
     const tool = name.startsWith(TEAM_TOOL_PREFIX) ? name.slice(TEAM_TOOL_PREFIX.length) : name
-    if (HIDDEN_STEP_TOOLS.has(tool) || INTERIM_KEEPS.has(tool)) return false
+    if (HIDDEN_STEP_TOOLS.has(tool) || INTERIM_KEEPS.has(tool) || enginePrepTool(tool)) return false
     const at = this.pieceStart
     // (a command, a sub-agent's brief and a step's label deliver no words: a piece that repeats them is narration)
     if (at !== null && this.narration.active && this.narration.copiedInto(this.writtenText.slice(at), deliveredArgs(name, input, this.writtenText.slice(at)))) { this.pieceStart = null; return false }
@@ -3045,7 +3109,8 @@ export class TurnExec {
     // a card placed in the cut text sits where the text now ends (review)
     for (const st of this.steps) if (st.textAt !== undefined && st.textAt > at) st.textAt = at
     this.answerText.clear()
-    this.fileLinks.clear()
+    // the code block state follows the answer as it stands after the cut
+    this.fileLinks.clear(this.content.slice(0, Math.max(0, at)))
     this.narration.clear()
     if (at >= this.content.length) return
     this.content = this.content.slice(0, at)
@@ -3627,7 +3692,7 @@ export class TurnExec {
   /** The names of the files right inside `d` that a listing, glob or grep showed (fileNameLevel each, as on disk now), out
    * of the call's `budget` of names: more files than are left in it: 2. */
   private childNamesLevel(d: string, budget: { left: number }): number {
-    const ents = fs.readdirSync(path.join(this.rt.files.fx.root, ...d.split('/')), { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.'))
+    const ents = readdirTypesPinned(path.join(this.rt.files.fx.root, ...d.split('/'))).filter((e) => e.isFile() && !e.name.startsWith('.'))
     budget.left -= ents.length
     if (budget.left < 0) return 2
     let level = 0
@@ -3844,8 +3909,8 @@ export class TurnExec {
     const todo: { abs: string; segs: string[]; rel: string[] }[] = [{ ...root, rel: [] }]
     while (todo.length) {
       const d = todo.pop()!
-      let ents: fs.Dirent[]
-      try { ents = fs.readdirSync(d.abs, { withFileTypes: true }) } catch { continue }
+      let ents: DirEntry[]
+      try { ents = readdirTypesPinned(d.abs) } catch { continue }
       for (const e of ents) {
         if (hiddenEntry(e.name, d.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(d.abs, e.name))) continue
         const segs = [...d.segs, e.name], rel = [...d.rel, e.name]
@@ -4169,9 +4234,10 @@ export class TurnExec {
   private askedToSave(): boolean {
     // a scheduled run's message is the task's text, not the person asking now; a message the app sent for them neither
     if (this.spec.clientKind === 'schedule') return false
-    const m = this.rt.db.query('SELECT content, auto_sent FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null; auto_sent: number | null } | null
+    const m = this.rt.db.query(`SELECT ${TYPED_COLS('m')}, m.auto_sent AS auto_sent FROM messages m WHERE m.id = ?`).get(this.spec.userMessageId) as (TypedRow & { auto_sent: number | null }) | null
     if (!m || m.auto_sent) return false
-    const said = withoutQuoteLines(m.content ?? '')
+    // only what the person typed (chat/typed-text.ts: never the AI's question on a card answer)
+    const said = withoutQuoteLines(typedText(m))
     return SAVE_ASK.test(said) && !SAVE_NOT.test(said)
   }
 
@@ -4568,7 +4634,7 @@ export class TurnExec {
       })
       if (!fresh) return { args, note: null }
       // the asker named the folder in this turn's own message: a sub-folder by its name; the folder itself by "my files"
-      const asked = fold(((this.rt.db.query('SELECT content FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null } | null)?.content ?? ''))
+      const asked = fold(typedTextOf(this.rt.db, this.spec.userMessageId))
       const dir = segsOf(written[0]!).slice(0, -1)
       // (a whole word: a folder called "ai" is not named by every message with those letters; a Korean particle may
       // follow it: "QA-SQ에")
@@ -4907,7 +4973,7 @@ export class TurnExec {
           const r = authorize(fx, rules, me, start, 'list')
           if (!r.exists || !r.st?.isDirectory()) { note(start); return done() }
           let n = 0, files = false
-          for (const e of fs.readdirSync(r.abs, { withFileTypes: true })) {
+          for (const e of readdirTypesPinned(r.abs)) {
             if (hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
             const segs = [...r.segs, e.name]
             if (++n > 2000) {
@@ -7194,6 +7260,10 @@ type Saved = FileChangeSummary['saved'][number]
  * A folder made empty (move_files / copy_files making their target, ensureFolder) is not a file and is left out; a
  * folder that came with its files (moved, or copied like a skill) stays one row, as before. A moved item is `moved`,
  * unless this answer made it (then it is new where it is now); its old place leaves the list.
+ * Each file as the answer left it (audit A #4: "Created a.txt" for a file a later step put in the trash): a rename or a
+ * move names its new place (a moved folder takes this answer's files in it along), a move to the trash keeps the line
+ * with the trash item (`trashId`: the app says "In the trash" until that step is undone), a restore in the same answer
+ * clears it, and a file deleted for good leaves the list.
  */
 export function fileSummaryOf(rows: readonly FileEventRow[]): FileChangeSummary | null {
   if (!rows.length) return null
@@ -7212,16 +7282,31 @@ export function fileSummaryOf(rows: readonly FileEventRow[]): FileChangeSummary 
       const was = saved.get(r.path)
       saved.delete(r.path)
       if (was) movedOn.set(d.movedTo, was)
+      // a folder moved or renamed: this answer's files in it are where the folder is now
+      const to = d.movedTo
+      for (const [p, s] of [...saved]) if (p.startsWith(`${r.path}/`)) { saved.delete(p); saved.set(to + p.slice(r.path.length), { ...s, path: to + p.slice(r.path.length) }) }
+      continue
+    }
+    if (r.action === 'delete') {
+      // to the trash (its item: the step's Undo or Files › Trash brings it back) or gone for good; a folder takes its files
+      const trashId = typeof d.trashId === 'string' ? d.trashId : undefined
+      for (const [p, s] of [...saved]) if (p === r.path || p.startsWith(`${r.path}/`)) { if (trashId) saved.set(p, { ...s, trashId }); else saved.delete(p) }
+      continue
+    }
+    if (r.action === 'restore' && typeof d.trashId === 'string') {
+      for (const [p, s] of saved) if (s.trashId === d.trashId) { const { trashId: _t, ...rest } = s; saved.set(p, rest) }
       continue
     }
     if ((r.action === 'create' || r.action === 'update' || r.action === 'upload') && !d.conflictCopyOf) {
-      if (saved.has(r.path)) continue
+      // (a file made again where one of this answer went to the trash is a new file there)
+      if (saved.has(r.path) && !saved.get(r.path)!.trashId) continue
       if (typeof d.movedFrom === 'string') {
         const was = movedOn.get(r.path)
         movedOn.delete(r.path)
         // made by this answer: new where it is now; anything else moved here
         saved.set(r.path, was?.action === 'create' && !was.moved ? { path: r.path, action: 'create' } : { path: r.path, action: 'create', moved: true })
-      } else saved.set(r.path, { path: r.path, action: r.action === 'update' ? 'update' : 'create' })
+      } else if (saved.has(r.path)) saved.set(r.path, { path: r.path, action: 'create' })
+      else saved.set(r.path, { path: r.path, action: r.action === 'update' ? 'update' : 'create' })
     } else if (r.action === 'conflict' && typeof d.copy === 'string') conflicts.push({ path: r.path, copyPath: d.copy })
     else if (r.action === 'rejected') rejected.push({ path: r.path.slice(0, 1024), reason: String(d.reason ?? 'denied').slice(0, 300) })
   }

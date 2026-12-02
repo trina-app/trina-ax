@@ -10,7 +10,10 @@ export interface AuthInfo {
   session: { id: string; client: ClientKind; expiresAt?: string; tempLogin?: boolean
     /** a linked browser profile's side panel (chrome/panel.ts): the link's id. Such a session reaches only the panel's
      * endpoints (auth/panel-endpoints.ts) */
-    panel?: string }
+    panel?: string
+    /** an owner's or admin's sign-in that has not entered its second factor yet (auth/mfa.ts): no admin or owner
+     * endpoint answers it (http/route.ts enforceAuth) */
+    mfaPending?: boolean }
   /** cookie: CSRF header required on state-changing requests; bearer: not */
   via: 'cookie' | 'bearer'
 }
@@ -155,6 +158,9 @@ export interface TurnToolResult {
   /** what the call came back with, beside its step's line (Step.outcome), and a service's error in its own words (the
    * step's detail, its secrets hidden): the person whose turn it is sees them, nobody else (ChatStore.viewSteps) */
   stepOutcome?: import('@mycel/shared/api').StepOutcome & { detail?: string }
+  /** a connection this failed call used needs a new sign-in or key now (integrations/connections/tools.ts signInLost):
+   * the chat raises its connect card (chat/reconnect-card.ts) */
+  signInLost?: string
 }
 /**
  * A tool the engine can call besides the six file tools (as mcp__team__<name>). C registers make_file,

@@ -20,12 +20,14 @@ import { audit } from '../admin/audit'
 import { atLeast, isStaff, loadPrincipal, RuleSet, setProjectsCaseInsensitive, type Principal } from '../policy/access'
 import { authorize, type Authorized, type FsCtx } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
+import { HEAD_BYTES, producedTypeProblem } from '../uploads/file-type'
 import { LOST_ACCESS_NOTE, lostAccess, movedFact, movedNoteForAi, refusedFolder, refusedPath } from './moved'
 import { shareReaders } from './share-readers'
 import { writeLimitText } from '../policy/refusal'
 import { badSegment, hiddenEntry } from '../policy/names'
 import { isRunPlaceholder } from '../devenv/srt/placeholders'
 import { detectCaseInsensitive } from '../policy/resolve'
+import { registerTeamRoot, statsInPinned } from '../policy/pinned'
 import { ext, extractText, isOffice, officeWorkerWrite, utf16Kind, utf16Text } from './extract'
 import { decodePagesResult, encodePagesRequest, PDF_PAGES_MODE } from './pdf-pages'
 import { formFieldsText } from './pdf-form'
@@ -582,6 +584,8 @@ export class FileService {
     recoverWorkflows(db)
     recoverPublications(db, cfg.teamRoot)
     relockWorkedChats(db)
+    // every use of a path below the team folder goes through policy/pinned.ts (no link at any step)
+    registerTeamRoot(cfg.teamRoot)
     this.fx = { quarantine: this.quarantine, root: cfg.teamRoot, caseInsensitive: detectCaseInsensitive(cfg.teamRoot) }
     // only the lowercase projects/ is the members-only root on a case-sensitive disk (policy/access.ts isProjectsName)
     setProjectsCaseInsensitive(this.fx.caseInsensitive)
@@ -823,14 +827,15 @@ export class FileService {
     if (!r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a file; use read`, 'not_folder')
     const lines: string[] = []
     let shownFiles = 0
-    const ents = fs.readdirSync(r.abs, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name))
+    // the folder opened once, each entry stat'ed in it (policy/pinned.ts statsInPinned)
+    const ents = statsInPinned(r.abs).sort((x, y) => x.name.localeCompare(y.name))
     for (const e of ents) {
-      if (hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
+      const st = e.st
+      if (!st || hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || st.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
       const c = [...r.segs, e.name]
       // a sub-folder shows its name only (who else may list it decides who may see that, read-scope.ts {type:'name'})
-      if (e.isDirectory()) { if (rules.canList(ctx.user, c)) { lines.push(e.name + '/'); ctx.files.listedNames.add(c.join('/')) } }
-      else if (e.isFile() && atLeast(rules.access(ctx.user, c), 'read')) {
-        let st: fs.Stats; try { st = fs.lstatSync(path.join(r.abs, e.name)) } catch { continue }
+      if (st.isDirectory()) { if (rules.canList(ctx.user, c)) { lines.push(e.name + '/'); ctx.files.listedNames.add(c.join('/')) } }
+      else if (st.isFile() && atLeast(rules.access(ctx.user, c), 'read')) {
         if (st.nlink > 1) continue
         lines.push(`${e.name}  (${human(st.size)}, ${st.mtime.toISOString().slice(0, 16).replace('T', ' ')})`)
         shownFiles++
@@ -2377,6 +2382,9 @@ export class FileService {
   writeBytes(ctx: ToolCtx, input: string, data: Buffer, seen: Map<string, string>, tool: string): ToolOutput {
     const r = authorize(this.fx, this.rules(), ctx.user, input, 'write', { createDirs: true })
     if (BINARY_WRITE.has(ext(r.rel)) && tool !== 'human') throw new ToolError(`'${ext(r.rel)}' files cannot be written as text: ${binaryWriteHint(ext(r.rel), ctx.turnId === null)}`)
+    // the upload type check (uploads/file-type.ts): a program or Windows script name, or markup under a picture's name
+    const typeProblem = producedTypeProblem(r.rel, data.subarray(0, HEAD_BYTES))
+    if (typeProblem) throw new ToolError(typeProblem, 'blocked_type')
     this.limits(ctx, r.rel, data.length)
     if (r.exists) {
       if (r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a folder`, 'is_folder')

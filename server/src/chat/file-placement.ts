@@ -9,6 +9,7 @@ import type { FileService } from '../files/service'
 import { atLeast, type Principal } from '../policy/access'
 import { badSegment, hiddenEntry } from '../policy/names'
 import { inSkills } from '../skills/guard'
+import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 /** subfolders a note names */
 export const PLACEMENT_FOLDERS_MAX = 8
@@ -54,8 +55,8 @@ export function plainFolderName(s: string): string | null {
  */
 export function areaSubfolders(files: FileService, user: Principal, area: string, shown?: ((rel: string) => boolean) | null): { names: string[]; more: number } {
   const segs = area ? area.split('/') : []
-  let ents: fs.Dirent[]
-  try { ents = fs.readdirSync(path.join(files.fx.root, ...segs), { withFileTypes: true }) } catch { return { names: [], more: 0 } }
+  let ents: DirEntry[]
+  try { ents = readdirTypesPinned(path.join(files.fx.root, ...segs)) } catch { return { names: [], more: 0 } }
   const rules = files.rules()
   const all: string[] = []
   for (const e of ents.slice(0, PLACEMENT_SCAN_MAX)) {

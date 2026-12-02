@@ -600,6 +600,23 @@ export class AppWindow {
     return true
   }
 
+  /**
+   * A page of a team from the app's menu (Settings, Report a problem): the open team's router opens a plain path (no
+   * reload, as a notification's click), a path with a query is loaded; on the team list with no team page behind it,
+   * the last team opens at that page. The offline screen stays as it is.
+   */
+  async openPage(path: string) {
+    if (this.team && this.app && !this.app.webContents.isDestroyed() && this.currentOrigin && this.mode !== 'offline') {
+      if (path.includes('?')) await this.app.webContents.loadURL(this.currentOrigin + path).catch(() => {})
+      else this.send(this.app, 'bridge:open', path)
+      return this.back()
+    }
+    // the offline screen, or a team still connecting (its page opens on its own): nothing to open over it
+    if (this.mode === 'offline' || (this.team && this.mode === 'team')) return
+    const last = findTeam(this.teams, this.teams.lastTeamId) ?? this.teamList()[0]
+    if (last) await this.openTeam(last.id, path)
+  }
+
   /** The create screens changed: the first-run screen shows them (over a team that is open: Back on them returns) */
   createChanged(shown: boolean) {
     if (shown && this.mode !== 'welcome') this.showWelcome()
@@ -1311,6 +1328,9 @@ export class AppWindow {
       if (clearFailed(cleared)) throw new Error('the in-app browser data could not be cleared')
     }
     if (change.clear || this.o.store.loadBrowserOwner(teamId) !== change.owner) this.o.store.saveBrowserOwner(teamId, change.owner)
+    // the terminal's tabs and rules belong to who is signed in now too: another person or a sign-out closes the tabs of
+    // the one before (main/terminal.ts setPerson)
+    this.o.terminal?.setPerson(teamId, change.owner)
     // an Always on the pane's cards belongs to who is signed in now (pane.ts PendingAlways)
     if (pane && this.pane === pane) pane.setOwner(change.owner)
   }
@@ -1320,6 +1340,14 @@ export class AppWindow {
   async ensureBrowserOwner(): Promise<boolean> {
     if (this.teamInfo) await this.teamInfo.p
     return this.refreshTeamInfo()
+  }
+
+  /** The person the app itself checked is signed in to the open team now (a fresh check), for the terminal's AI calls
+   * and its rules; null when nobody is or the check failed. Never a value a page or a call sends. */
+  async terminalPerson(): Promise<string | null> {
+    const team = this.team?.id
+    if (!team || !(await this.ensureBrowserOwner().catch(() => false)) || this.team?.id !== team) return null
+    return this.o.store.loadBrowserOwner(team) ?? null
   }
 
   // ------------------------------------------------------------- connection

@@ -311,6 +311,22 @@ describe('RealtimeClient', () => {
     expect(r.client.connState).toBe('open')
   })
 
+  test("the browser's offline event: the link is down at once (no ping wait), and it reconnects as after a drop", () => {
+    const r = setup()
+    r.client.start()
+    const s = r.sockets[0]!
+    s.open()
+    s.recv(hello('E1', 0))
+    r.client.lost()
+    expect(r.client.connState).toBe('reconnecting')
+    expect(s.readyState).toBe(3)
+    // a second offline event, or one while not open, changes nothing
+    r.client.lost()
+    expect(r.sockets).toHaveLength(1)
+    r.timers.advance(1000)
+    expect(r.sockets).toHaveLength(2)
+  })
+
   test('app-level ping; no pong within the timeout = dead link, reconnect', () => {
     const r = setup()
     r.client.start()

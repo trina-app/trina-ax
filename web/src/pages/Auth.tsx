@@ -30,6 +30,8 @@ import { platform } from '../lib/pwa'
 import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
+import QrCode from '../components/QrCode'
+import { RecoveryCodes } from '../components/RecoveryCodes'
 import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
@@ -159,6 +161,14 @@ export function AuthFrame({ title, children, sub, switcher = true }: { title: st
       </main>
     </div>
   )
+}
+
+/** Under the sign-in title, in the phone app only: which team this is, by its address (audit 12-02 #44: only the app's
+ * small grey footer said it). The address, not the team's name: the server tells an anonymous visitor no name (GET
+ * /api/setup teamName, security review round 4), and the address is what the person typed or tapped to get here. */
+function PhoneTeamLine({ host }: { host: string }) {
+  const t = useT()
+  return <span data-testid="login-team-host"><span className="sr-only">{t('system.address')}: </span><bdi className="font-medium text-ink">{host}</bdi></span>
 }
 
 /**
@@ -585,6 +595,8 @@ export function Login() {
   const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const reveal = usePasswordReveal()
+  const phoneHost = mobileApp() && typeof window !== 'undefined' ? window.location.host || null : null
   const { busy, error, run } = useSubmit()
   const { errorOf, check } = useFieldChecks({ username: requiredCheck(username), password: password ? null : 'auth.required' })
   const reason = status.kind === 'signed-out' ? status.reason : undefined
@@ -630,7 +642,7 @@ export function Login() {
     )
   }
   return (
-    <AuthFrame title={removedTeam ? t(left ? 'auth.guestLeftTitle' : 'auth.guestRemovedTitle', { team: removedTeam }) : t('auth.signIn')} sub={removedTeam ? <span data-testid="login-removed" data-left={left || undefined}>{t(left ? 'auth.guestLeft' : 'auth.guestRemoved')}</span> : line ? t(line) : undefined}>
+    <AuthFrame title={removedTeam ? t(left ? 'auth.guestLeftTitle' : 'auth.guestRemovedTitle', { team: removedTeam }) : t('auth.signIn')} sub={removedTeam ? <span data-testid="login-removed" data-left={left || undefined}>{t(left ? 'auth.guestLeft' : 'auth.guestRemoved')}</span> : line ? t(line) : phoneHost ? <PhoneTeamLine host={phoneHost} /> : undefined}>
       <form onSubmit={submit} noValidate className="space-y-4">
         {googleResult && !error && (
           <p role="alert" className="text-sm text-danger" data-testid="login-google-result">
@@ -649,9 +661,8 @@ export function Login() {
 
           <input className={inputCls} name="username" autoComplete="username" autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} required data-testid="login-username" />
         </Field>
-        <Field label={t('auth.password')} error={errorOf('password')}>
-          <input className={inputCls} name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required data-testid="login-password" />
-        </Field>
+        {/* the eye shows what was typed (audit 12-02 #44: a phone keyboard hides typos) */}
+        <PasswordField label={t('auth.password')} error={errorOf('password')} reveal={reveal} eyeTestId="login-password-eye" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required data-testid="login-password" />
         <SubmitBar>
           {error && (
             <p role="alert" className="text-sm text-danger">
@@ -1089,9 +1100,11 @@ function HaveAccount() {
 
 /**
  * An invite link opened while someone is signed in (a shared phone or computer, an admin trying the link they made, the
- * phone app already on this team): say who is signed in and offer to sign out to accept it, or to keep the account.
- * Before, the link opened Home without a word and the invite was lost (QA TC-134, TC-174). Signing out shows the
- * invite page at the same address (the signed-out routes in App.tsx).
+ * phone app already on this team): the link is read first. One that no longer works (used, expired, turned off, no such
+ * link) says why at once, with a way Home and no sign-out (signing out only to read "expired" was the trap, audit
+ * 2026-12-02 #48). A good one says who is signed in and offers to sign out to accept it, or to keep the account. Before,
+ * the link opened Home without a word and the invite was lost (QA TC-134, TC-174). Signing out shows the invite page at
+ * the same address (the signed-out routes in App.tsx). A link that could not be read (no connection) keeps the choice.
  */
 export function InviteWhileSignedIn() {
   const t = useT()
@@ -1100,11 +1113,18 @@ export function InviteWhileSignedIn() {
   const signedOut = useSession((s) => s.signedOut)
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
-  // a guest link is for someone from outside the team, so a member is not told it is for "someone who joins the team"
-  const [forGuest, setForGuest] = useState<boolean | null>(null)
+  // the link as the server reads it: null while it loads, 'missing' for no such link, 'unread' when it could not be read
+  const [info, setInfo] = useState<InviteInfo | 'missing' | 'unread' | null>(null)
   useEffect(() => {
     let live = true
-    api.call(API.inviteInfo, { params: { token: token ?? '' } }).then((i) => { if (live) setForGuest(i?.role === 'guest') }, () => { if (live) setForGuest(false) })
+    api.call(API.inviteInfo, { params: { token: token ?? '' } }).then(
+      (i) => { if (live) setInfo(i) },
+      (e) => {
+        if (!live) return
+        // the server's own "no such invite" / "used or expired" (a 404 without its answer is a failed read, as AcceptInvite)
+        setInfo((isApiError(e, 'not_found') && e.body.params?.httpStatus === undefined) || isApiError(e, 'gone') ? 'missing' : 'unread')
+      },
+    )
     return () => { live = false }
   }, [token])
   const leave = async () => {
@@ -1114,8 +1134,27 @@ export function InviteWhileSignedIn() {
     signedOut()
     navigate(`/invite/${encodeURIComponent(token ?? '')}`, { replace: true })
   }
+  if (info === null)
+    return (
+      <AuthFrame title={t('invite.title')} switcher={false}>
+        <Loader2 className="mx-auto animate-spin text-faint" aria-label={t('common.loading')} />
+      </AuthFrame>
+    )
+  if (info === 'missing' || (info !== 'unread' && !info.valid)) {
+    const why = info === 'missing' ? null : inviteDeadReason(info)
+    return (
+      <AuthFrame title={t('invite.title')} switcher={false}>
+        <div className="flex flex-col gap-4" data-testid="invite-signed-in-dead">
+          <p className="text-sm text-muted" data-testid="invite-invalid" data-reason={why ?? undefined}>{t(why ? `invite.reason.${why}` : 'invite.invalid')}</p>
+          <Button onClick={() => navigate('/', { replace: true })} data-testid="invite-home">{t('notFound.home')}</Button>
+        </div>
+      </AuthFrame>
+    )
+  }
+  // a guest link is for someone from outside the team, so a member is not told it is for "someone who joins the team"
+  const forGuest = info !== 'unread' && info.role === 'guest'
   return (
-    <AuthFrame title={t('invite.signedInTitle')} sub={forGuest === null ? undefined : t(forGuest ? 'invite.signedInBodyGuest' : 'invite.signedInBody', { name: me?.user.name ?? me?.user.username ?? '' })} switcher={false}>
+    <AuthFrame title={t('invite.signedInTitle')} sub={t(forGuest ? 'invite.signedInBodyGuest' : 'invite.signedInBody', { name: me?.user.name ?? me?.user.username ?? '' })} switcher={false}>
       <div className="flex flex-col gap-2" data-testid="invite-signed-in">
         <Button variant="primary" disabled={busy} onClick={() => void leave()} data-testid="invite-sign-out">{t('invite.signOutAccept')}</Button>
         <Button disabled={busy} onClick={() => navigate('/', { replace: true })} data-testid="invite-keep">{t('invite.keepAccount')}</Button>
@@ -1572,6 +1611,106 @@ export function ForcedPassword() {
         }}
       />
       <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="forced-other-account">
+        {t('auth.otherAccount')}
+      </button>
+    </AuthFrame>
+  )
+}
+
+/**
+ * An owner's or admin's sign-in before its second factor (server/src/auth/mfa.ts, CASA 3.3.1): the first time, add an
+ * authenticator app (a QR code and the key to type, then a code from it, then the ten recovery codes shown once);
+ * after that, the code from the app (or one recovery code) at every sign-in. Until then the server answers no admin or
+ * owner endpoint, so the app shows nothing else.
+ */
+export function MfaGate() {
+  const t = useT()
+  const locale = useLocale()
+  const me = useMe()
+  const load = useSession((s) => s.load)
+  const signedOut = useSession((s) => s.signedOut)
+  const navigate = useNavigate()
+  const next = safeNext(useLocation().search)
+  const enrolled = !!me?.session.mfa?.enrolled
+  const [enrolment, setEnrolment] = useState<{ secret: string; otpauthUrl: string } | null>(null)
+  const [recovery, setRecovery] = useState<string[] | null>(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const broken = !!me?.session.mfa?.broken
+  useEffect(() => {
+    if (enrolled || enrolment || broken) return
+    api.call(API.startMfaEnrolment).then(setEnrolment).catch((e: unknown) => setError(errorText(e, locale, t('error.network'))))
+  }, [enrolled, enrolment, broken, locale, t])
+
+  const finish = async () => {
+    await load()
+    navigate(next ?? signedInHome(), { replace: true })
+  }
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      if (enrolled) {
+        await api.call(API.verifyMfa, { body: { code } })
+        await finish()
+      } else {
+        const r = await api.call(API.confirmMfaEnrolment, { body: { code } })
+        setRecovery(r.recoveryCodes)
+      }
+    } catch (err) {
+      setError(errorText(err, locale, t('error.network')))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const otherAccount = async () => {
+    await api.call(API.logout).catch(() => {})
+    clearLocalData()
+    signedOut()
+    navigate('/login', { replace: true })
+  }
+
+  // the authenticator can no longer be checked on this server (a restore without its key): only a reset helps
+  if (broken) {
+    return (
+      <AuthFrame title={t('mfa.brokenTitle')} sub={t('mfa.brokenSub')}>
+        <button type="button" onClick={() => void otherAccount()} className="mt-2 block text-sm text-accent-text underline" data-testid="mfa-other-account">
+          {t('auth.otherAccount')}
+        </button>
+      </AuthFrame>
+    )
+  }
+  if (recovery) {
+    return (
+      <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>
+        <RecoveryCodes codes={recovery} onDone={() => void finish()} />
+      </AuthFrame>
+    )
+  }
+  return (
+    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t('mfa.enrolSub')}>
+      <form onSubmit={(e) => void submit(e)} className="space-y-4" data-testid="mfa-gate">
+        {!enrolled && enrolment && (
+          <div className="flex flex-col items-center gap-2">
+            <QrCode text={enrolment.otpauthUrl} label={t('mfa.qrLabel')} />
+            <p className="text-xs text-muted">{t('mfa.keyLine')}</p>
+            <code className="select-all break-all rounded bg-canvas px-2 py-1 text-center font-mono text-xs" data-testid="mfa-secret">{enrolment.secret.replace(/(.{4})/g, '$1 ').trim()}</code>
+          </div>
+        )}
+        <Field label={t(enrolled ? 'mfa.codeOrRecovery' : 'mfa.code')}>
+          <input className={inputCls} name="code" inputMode={enrolled ? 'text' : 'numeric'} autoComplete="one-time-code" autoCapitalize="none" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
+        </Field>
+        <SubmitBar>
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+          <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="mfa-submit">
+            {t('mfa.continue')}
+          </Button>
+        </SubmitBar>
+      </form>
+      <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="mfa-other-account">
         {t('auth.otherAccount')}
       </button>
     </AuthFrame>

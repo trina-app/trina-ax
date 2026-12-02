@@ -25,7 +25,7 @@ describe('files and folders are named by a link with their name', () => {
     // top folders and the person's own folder by the names folderPurposeLines puts in quotes (전사 공유, 내 폴더…)
     expect(r).toContain('a top folder or the user\'s own folder labelled with the name shown in quotes under "Team folders" (without the quotes)')
     // only the answer: paths stay in tool calls, sub-agent tasks, file contents and post_to_room text; Slack keeps them
-    expect(r).toContain('In your answer, never write a team path as text or in code unless the user asks for it (or the App line says otherwise).')
+    expect(r).toContain('In your answer, never write a team path as text or in inline code; one the user asks for goes in a code block (```).')
     // the source links with their place stay
     expect(r).toContain('When your answer relies on a team file, link it where you mention it, adding &page=N for a PDF page')
     // in every turn: about 150 tokens on Claude's tokenizer

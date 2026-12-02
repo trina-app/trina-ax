@@ -32,7 +32,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { chatErrorReason, uuidv7, type Attachment, type Chat, type Effort, type EngineId, type Project } from '@mycel/shared/api'
 import { api, API, errorText, isApiError } from '../lib/api'
-import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProject, refusalKey, refusalReason, shareKindOf, sharedRights } from '../lib/sharedChat'
+import { isPeopleShared, noLongerMemberOf, noLongerSharedWith, privateInTeamProject, refusalKey, refusalReason, shareBlockOf, shareKindOf, sharedRights } from '../lib/sharedChat'
 import { answerTooLong, BoxAnswers, choiceWaiting, composerAnswer, composerQuestion, picksOf } from '../lib/askAnswer'
 import { desktop, isDesktop, usePaneState } from '../lib/desktop'
 import { rememberChat } from '../lib/teamAttach'
@@ -73,6 +73,8 @@ import { PrivateChatMark, SharedByLine, SharedChatMark, SharedReadOnly, sharedBy
 import { WhoSeesLine } from '../components/chat/WhoSees'
 import { openChatShare, startShare, useSharedWithNames } from '../components/chat/ChatShareDialog'
 import { HeaderShare, WhoSeesWords } from '../components/HeaderShare'
+import { useSideRoomLabel } from '../components/chat/SideChatShareDialog'
+import ShareToRoom from '../components/chat/ShareToRoom'
 import { ProjectRoomButton } from '../components/rooms/ProjectRoomButton'
 import { PeopleStack, useProjectPeople } from '../components/ProjectPeople'
 import { ProjectMembersDialog } from '../components/ProjectMembersDialog'
@@ -292,9 +294,20 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // the Share dialog of my chat outside projects, the members' share of my private chat in a team project, the
   // explanation with Move of my chat in a personal project); on a shared project chat, the project's members dialog for
   // whoever may change them (as the line under the box). Anyone else: no button, who sees it stays beside where it was.
-  const shareKind = chat && !chat.deletedAt ? shareKindOf(chat, project, me.user.id, !!me.server.allChatsConfidential) : null
+  // a room's side chat (✦): its room in the header's words, and whether I am still in it (my rooms, once read)
+  const sideRoomId = chat?.sideRoomId ?? null
+  const sideRoomName = useSideRoomLabel(sideRoomId)
+  const roomsLoaded = useRooms((s) => s.loaded)
+  const inSideRoom = useRooms((s) => !!sideRoomId && s.rooms.some((r) => r.id === sideRoomId))
+  const sideRoomGone = !!sideRoomId && roomsLoaded && !inSideRoom
+  const shareKindRaw = chat && !chat.deletedAt ? shareKindOf(chat, project, me.user.id, !!me.server.allChatsConfidential) : null
+  // (a side chat whose room I left: nobody to share it with; its reason says so)
+  const shareKind = shareKindRaw === 'room' && sideRoomGone && !shared ? null : shareKindRaw
+  // where my chat can't be shared, why, in Share's place (docs/decisions/20261202-side-chat-share-room.md)
+  const shareBlock = chat && !shareKind ? shareBlockOf(chat, me.user.id, !!me.server.allChatsConfidential, sideRoomGone) : null
+  const shareReason = shareBlock ? t(`chat.shareBlocked.${shareBlock}`) : null
   const projectChat = !!shared && !people
-  const onShare = shareKind ? () => startShare({ id: chat!.id, title: chat!.title ?? title, projectId: chat!.projectId, shared: chat!.shared }, shareKind) : projectChat && project?.membersEditable && !chat?.deletedAt ? () => setMembers(true) : undefined
+  const onShare = shareKind ? () => startShare({ id: chat!.id, title: chat!.title ?? title, projectId: chat!.projectId, shared: chat!.shared, ...(chat!.sideRoomId ? { sideRoomId: chat!.sideRoomId } : {}) }, shareKind) : projectChat && project?.membersEditable && !chat?.deletedAt ? () => setMembers(true) : undefined
   // who sees it, beside Share (a computer; a phone's line under the box says it): a shared project chat by its project's
   // faces (they open the members, read only for whoever cannot change them), else in words
   const projectPeople = useProjectPeople(projectChat && project ? project : null)
@@ -302,7 +315,11 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // who sees it; QA TC-b4s s2, the faces showed 정하늘 while the line said 3)
   const seers = projectChat && projectPeople ? projectPeople.people.filter((x) => !x.guest || x.id === shared?.by.id) : null
   const faces = seers && seers.length > 1 ? seers : null
-  const whoWords = !chat ? null : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
+  // a side chat: whose room it is beside, or (shared with the room) the room's people
+  const whoWords = !chat ? null : sideRoomId && !shared ? (sideRoomName ? t('chat.sideOf', { room: sideRoomName }) : t('chat.whoMe'))
+    // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
+    : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
+    : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
   const headerWho = faces ? <PeopleStack people={faces} onOpen={() => setMembers(true)} testId="chat-header" />
     : whoWords ? <WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /> : null
   // someone else's chat shared with me: when it can't be opened any more, it says so (QA TC-1405)
@@ -413,6 +430,9 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   /** who asked the question an answer answers (a shared chat: edit, regenerate and "send to a room" are for one's own) */
   const askedBy = (m: { parentId: string | null }) => messages.find((x) => x.id === m.parentId)?.author?.id
   const mine = (id: string | undefined) => !shared || id === me.user.id
+  // a side chat's header: "Send to a conversation" with my newest finished answer, its room picked (ShareToRoom)
+  const [sendingLatest, setSendingLatest] = useState<{ id: string; content: string } | null>(null)
+  const latestMine = sideRoomId && shareable && inSideRoom && !chat?.deletedAt ? [...messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done' && !!m.content && !m.withheld && mine(askedBy(m))) : undefined
   // who asked, above each question: a shared chat, and a chat of mine that holds other people's questions (a fork of a
   // shared chat keeps their names: docs/decisions/20261126-chat-fork.md)
   const authorsShown = !!shared || messages.some((x) => x.role === 'user' && !!x.author && x.author.id !== me.user.id)
@@ -613,7 +633,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     const max = answerTooLong(q.request, text)
     if (max) throw new Error(t('composer.answerTooLong', { n: max.toLocaleString(locale) }))
     stick.current = true
-    await useChats.getState().answer(requestId, { kind: 'ask_user', answer: composerAnswer(q.request, picksOf(requestId), text) })
+    await useChats.getState().answer(requestId, { kind: 'ask_user', answer: composerAnswer(q.request, picksOf(requestId), text, t('ask.formBlank')) })
   }
 
   /** "이어서 하기" under an answer that paused at the per-answer limit: a plain message in this chat; the server tells
@@ -854,9 +874,14 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             a phone: its icon, a dot while something is unread) */}
         {chat && !chat.deletedAt && <ProjectRoomButton project={project} look={phone ? 'icon' : 'button'} testId="chat-project-room" />}
         {/* who sees it and Share (components/HeaderShare.tsx); a phone: the Share icon only */}
-        {chat && !phone && <HeaderShare who={headerWho} onShare={onShare} testId="chat-share" />}
+        {chat && !phone && (
+          <HeaderShare who={headerWho} onShare={onShare} testId="chat-share" reason={shareReason}
+            {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})}
+            extra={latestMine ? <Button size="sm" variant="ghost" onClick={() => setSendingLatest({ id: latestMine.id, content: latestMine.content })} className="shrink-0 pointer-coarse:min-h-11" data-testid="chat-send-latest">{t('chat.shareToRoom')}</Button> : undefined} />
+        )}
         {isDesktop() && <BrowserToggle />}
-        {chat && phone && <HeaderShare icon onShare={onShare} testId="chat-share" />}
+        {chat && phone && <HeaderShare icon onShare={onShare} reason={shareReason} testId="chat-share" {...(shareKind === 'room' && !shared ? { label: t('chat.roomShare.button') } : {})} />}
+        {sendingLatest && <ShareToRoom chatId={chatId} messageId={sendingLatest.id} answer={sendingLatest.content} roomId={sideRoomId ?? undefined} onClose={() => setSendingLatest(null)} />}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} onScroll={onScroll} className="scroll-thin min-h-0 flex-1 overflow-y-auto" data-testid="messages">

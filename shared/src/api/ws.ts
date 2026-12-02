@@ -199,6 +199,16 @@ export const AskUserRequest = z.object({
   options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
   multiple: z.boolean().optional(),
   allowText: z.boolean().optional(),
+  /** the AI's card that asks several things at once (2-4, shared/src/ask-questions.ts): each question with its own
+   * options, answered together with one send; `question` then names them all (askQuestionsText) and `intro` is the
+   * AI's line above them. A client that does not know this shows `question` and takes a typed answer. */
+  questions: z.array(z.object({
+    question: z.string(),
+    options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+    multiple: z.boolean().optional(),
+    allowText: z.boolean().optional(),
+  })).max(4).optional(),
+  intro: z.string().optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people
@@ -255,14 +265,17 @@ export const AskUserRequest = z.object({
 export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), requestId: z.string(), url: z.string(), host: z.string(), reason: z.string().optional(),
   /** the team's "Always allow" switch is off (Admin › Team AI settings): the card offers no Always; older servers omit it */
   noAlways: z.literal(true).optional(),
-  /** a public site the AI wants to use in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md); absent: an
-   * office-network address (the in-app browser's office card) */
+  /** the card is about the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md): a public site, or an
+   * office-network address with `office`; absent: the in-app browser's office-network card */
   chrome: z.literal(true).optional(),
   /** the site "Always allow" keeps (shared/src/web-site.ts siteToKeep), named on its button; absent: no Always for good
    * here (an IP address, a public suffix, a random-looking name) */
   site: z.string().max(260).optional(),
   /** the name of the person's browser profile the site would open in (`chrome`) */
   profile: z.string().max(60).optional(),
+  /** with `chrome`: an office-network address (not a public site) in that profile; Always keeps the office grant for
+   * the host (`site` is the host). Older web apps ignore it and show the Chrome card (QA TC-9642) */
+  office: z.literal(true).optional(),
   /** "Allow all sites in this profile" is offered (decision `all`; docs/decisions/20261129-chrome-profile-allow-all.md) */
   allSites: z.literal(true).optional(),
   /** ...and with it "모든 프로필에 적용" (decision `all_profiles`; docs/decisions/20261130-browser-all-profiles.md); an older
@@ -427,7 +440,15 @@ export const ServerEvent = z.discriminatedUnion('type', [
   /** budget warnings, scheduled update, engine trouble (shown as a banner/toast) */
   ev('notice', z.object({ level: z.enum(['info', 'warn', 'error']), code: z.string(), message: z.string(), error: ApiErrorBody.optional(),
     /** an app address to open from the banner (e.g. the version history of a changed team skill) */
-    link: z.string().max(2000).regex(/^\/[^/]/).optional() })),
+    link: z.string().max(2000).regex(/^\/[^/]/).optional(),
+    /** code 'access_changed' only: what changed, in words (`message` keeps the paths for older apps). `self`: the person
+     * made the change themselves (a project they just made, a rule they saved): their lists read again, no toast.
+     * `places`: each folder named (the same ones as `message`) by its name, a team project's folder by the project's
+     * name; `change`: they can open it now, can't any more, or their access to it changed (read <-> write) */
+    access: z.object({
+      self: z.literal(true).optional(),
+      places: z.array(z.object({ name: z.string().max(300), project: z.literal(true).optional(), change: z.enum(['gained', 'lost', 'changed']) })).max(50),
+    }).optional() })),
   /** a ChatGPT sign-in this person started (Admin / Settings > AI connections): the device address and code, then the
    * result. Sent to the person who started it only, never to the other admins. */
   ev('credential.login', CredentialLogin),

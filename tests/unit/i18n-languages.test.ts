@@ -104,6 +104,7 @@ describe('server and relay texts', () => {
  * `t('…', 'English', 'Indonesian')` / `fail('…', …)` call) may hold Korean, plus the lines a file's own pattern names.
  */
 const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
+  'shared/src/schedule-zone.ts': { why: 'the zone\'s city names and "{city} time" lines in each language (shared by server tool results and the app), written as language tables' },
   'server/src/chat/person-aliases.ts': { why: 'title and team words the server matches in the person\'s own message (팀장, 팀원들 …) and Korean particles after them, in every language: data, not screen text (docs/decisions/20261123-do-then-undo.md)', also: /./ },
   'server/src/files/office-profile.ts': { why: 'the Korean names of Office fonts (맑은 고딕, 바탕 …) the page render replaces with the kit\'s fonts: data a file holds, not screen text', also: /^\s*\.\.\.\['[^']*'(, '[^']*')*\]/ },
   'server/src/docs-help/search.ts': { why: 'Korean words the docs search leaves out (어떻게, 해요 …), and names and loanwords written in Hangul, katakana or Han that it reads as the English words of the docs (슬랙 → slack, 로그인 → sign): grammar and data, not screen text (docs/decisions/20261124-trina-docs-tool.md)', also: /./ },
@@ -134,6 +135,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'shared/src/api/errors.ts': { why: 'error messages (ko next to en/id/ja/es); the older wordings (합니다체, and every language before the plain-words pass) kept only to match stored errors', also: /^\s*\w+: '[^']*니다[^']*',$|^\s*\w+: \[.*\],$/ },
   'shared/src/step-labels.ts': { why: 'step words (ko next to en/id/ja/es); the older wordings (합니다체, and every language before the plain-words pass) kept only to match stored steps', also: /^\s*\w+: '[^']*니다[^']*',$|^\s*\w+: \[.*\],$/ },
   'shared/src/browser-step-words.ts': { why: 'the in-app browser step words (ko next to en/id/ja/es), split out of step-labels.ts for the desktop app', also: /^\s*\w+: t\('|^export const BROWSER_STEP_FALLBACK/ },
+  'shared/src/key-labels.ts': { why: 'Korean words that name a key or token before a pasted value, for the message box hold (not screen text)', also: /토큰\|인증키/ },
   'shared/src/secrets.ts': { why: 'Korean words that announce a password or token in pasted text (not screen text)', also: /비밀번호\|비번\|패스워드/ },
   'shared/src/page-keys.ts': { why: 'Korean words that label a key on a web page and say a key is shown only once (patterns the server matches in browser results, not screen text)', also: /^const KO_(KEY_WORD|WEAK_KEY_WORD|PASSWORD_WORD|TOKEN_WORD|NAMED_KEY|REVEAL|SAMPLE_BEFORE) = \// },
   'shared/src/search-text.ts': { why: 'the Korean particles a room message search leaves off a word ("회의를" is searched as "회의") and the Hangul syllable range (grammar, not screen text)', also: /^const (PARTICLES|HANGUL_WORD)\b/ },
@@ -151,6 +153,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/admin/users.ts': { why: 'archived-accounts folder name (ko next to en/id/ja/es)' },
   'server/src/admin/handover.ts': { why: '팀장 넘기기 refusals and the role-refresh lines (ko next to en/id/ja/es)' },
   'server/src/auth/messages.ts': { why: 'auth messages (ko next to en/id/ja/es)' },
+  'server/src/uploads/file-type.ts': { why: 'why an upload was refused: a program, a disguised page, not a sound (ko next to en/id/ja/es/zh)' },
   'server/src/http/route-messages.ts': { why: 'API route refusals (ko next to en/id/ja/es/zh)' },
   'server/src/devenv/messages.ts': { why: 'dev environment refusals in the team settings (ko next to en/id/ja/es)' },
   'server/src/chat/i18n.ts': { why: 'chat texts (ko next to en/id/ja/es)' },
@@ -186,6 +189,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'shared/src/tools.ts': { why: 'a Korean example project name in a tool description the AI reads (not screen text)', also: /e\.g\. "견적"/ },
   'server/src/system/system-packages.ts': { why: 'the system packages line in diagnostics (ko next to en/id/ja/es)' },
   'server/src/notifications/push-secrets.ts': { why: 'the push secrets folder line in diagnostics (ko next to en/id/ja/es)' },
+  'server/src/policy/pinned.ts': { why: 'the team file saves line in diagnostics, shown on a fallback (ko next to en/id/ja/es/zh)' },
   'server/src/system/messages.ts': { why: 'diagnostics texts (ko next to en/id/ja/es)' },
   'server/src/team-files/errors.ts': { why: 'file errors (ko next to en/id/ja/es)' },
   'server/src/team-files/place.ts': { why: 'restored names (ko next to en/id/ja/es)', also: /복원됨\|/ },

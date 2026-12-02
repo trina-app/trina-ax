@@ -11,7 +11,9 @@ import { PRODUCT } from '@mycel/shared'
 import { componentC } from '../../server/src/team-files/component'
 import { copyOffLoop } from '../../server/src/files/copy-off-loop'
 import { writeTemp } from '../../server/src/team-files/place'
+import { __setCopyGate, __setRaceHook } from '../../server/src/policy/pinned'
 import { makeCApp, sha256hex, type CApp } from '../lib/c-app'
+import { restoreCopyFile, restoreRename, setCopyFile, setRename } from '../lib/fs-faults'
 
 setDefaultTimeout(60_000)
 
@@ -43,7 +45,6 @@ function calls(re: RegExp): Map<string, number> {
  */
 const SYNC_COPIES_ALLOWED: Record<string, { n: number; why: string }> = {
   'demo/fakes/banner.ts': { n: 1, why: 'a demo kit photo' },
-  'tools/make-file.ts': { n: 1, why: 'pictures of a document, at most 20 MB each and 100 MB together' },
   'chat/fork.ts': { n: 2, why: 'thumbnails and the engine session file, inside the fork step' },
   'office/desktop.ts': { n: 1, why: 'an app installer added by the office CLI' },
   'office/update.ts': { n: 4, why: 'latest-*.yml update files (a few KB)' },
@@ -94,13 +95,11 @@ function gateCopies(onCopy?: (src: string, dst: string) => void) {
   const gate = new Promise<void>((r) => { release = r })
   let started!: () => void
   const first = new Promise<void>((r) => { started = r })
-  ;(fs.promises as any).copyFile = async (src: string, dst: string, mode?: number) => {
-    onCopy?.(String(src), String(dst))
-    started()
-    await gate
-    return realCopy(src, dst, mode)
-  }
-  return { started: first, release, done: () => { (fs.promises as any).copyFile = realCopy } }
+  const hold = async (src: string, dst: string) => { onCopy?.(src, dst); started(); await gate }
+  ;(fs.promises as any).copyFile = async (src: string, dst: string, mode?: number) => { await hold(String(src), String(dst)); return realCopy(src, dst, mode) }
+  // team-file copies go through held folders (policy/pinned.ts copyFd), not fs.promises.copyFile
+  __setCopyGate((src, dst) => hold(src ?? '', dst ?? ''))
+  return { started: first, release, done: () => { (fs.promises as any).copyFile = realCopy; __setCopyGate(null) } }
 }
 
 const temps = (dir: string): string[] => {
@@ -201,7 +200,7 @@ test('a file changed while its old version was copied: looked at again, every ve
   expect(v.map((x) => x.sha256)).toEqual([sha256hex(outside)])
   for (const x of v) expect(blobOk(x)).toBe(true)
   // the copy that waited was the old version's (in .system/history), after the hash: not the upload's
-  expect(dsts[0]!.startsWith(path.join(A.team, PRODUCT.systemDir, 'history') + path.sep)).toBe(true)
+  expect(fs.realpathSync(path.dirname(dsts[0]!)).startsWith(fs.realpathSync(path.join(A.team, PRODUCT.systemDir, 'history')))).toBe(true)
   expect(temps(A.team)).toEqual([])
 })
 
@@ -211,13 +210,12 @@ test('the rename of the new content fails: no version of a replace that did not 
   fs.writeFileSync(abs, 'keep me')
   const up = await writeTemp(path.join(A.data, 'up'), new TextEncoder().encode('never placed'))
   const before = versionsOf(p).length
-  const orig = fs.renameSync
   let failed = false
-  ;(fs as any).renameSync = (a: fs.PathLike, b: fs.PathLike) => {
-    if (!failed && String(b) === abs && String(a).includes(PRODUCT.tmpPrefix)) { failed = true; const e = new Error('EIO') as NodeJS.ErrnoException; e.code = 'EIO'; throw e }
-    return orig(a, b)
-  }
-  try { await expect(files.placeUpload('alice', 'shared', 'rollback.txt', up, 'replace', sha256hex('never placed'))).rejects.toThrow() } finally { (fs as any).renameSync = orig }
+  // the rename of the new content into place (policy/pinned.ts placeIn) fails once
+  __setRaceHook((op, _dir, name) => {
+    if (!failed && op === 'place' && name === 'rollback.txt') { failed = true; const e = new Error('EIO') as NodeJS.ErrnoException; e.code = 'EIO'; throw e }
+  })
+  try { await expect(files.placeUpload('alice', 'shared', 'rollback.txt', up, 'replace', sha256hex('never placed'))).rejects.toThrow() } finally { __setRaceHook(null) }
   expect(failed).toBe(true)
   expect(fs.readFileSync(abs, 'utf8')).toBe('keep me')
   expect(versionsOf(p).length).toBe(before)
@@ -259,7 +257,8 @@ test('restoring a version: copied off the event loop, kept as a version, and not
   // the same version again: the file holds it already, nothing is copied
   copies = 0
   ;(fs.promises as any).copyFile = async (a: string, b: string, m?: number) => { copies++; return realCopy(a, b, m) }
-  try { await files.restoreVersion('alice', p, first.id) } finally { (fs.promises as any).copyFile = realCopy }
+  __setCopyGate(() => { copies++ })
+  try { await files.restoreVersion('alice', p, first.id) } finally { (fs.promises as any).copyFile = realCopy; __setCopyGate(null) }
   expect(copies).toBe(0)
   expect(versionsOf(p)).toHaveLength(2)
   expect(temps(A.team)).toEqual([])

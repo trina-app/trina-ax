@@ -46,6 +46,8 @@ async function setup() {
   const all = mine.find((r) => r.kind === 'all')
   const dm = await mia.client.call('POST', '/api/rooms', { kind: 'dm', userId: nora.id })
   const chat = await mia.client.call('POST', '/api/rooms', { kind: 'group', userIds: [nora.id, otto.id] })
+  // nora and otto open it once: their "added you" line (room.added) is read, so the counts below are the messages' alone
+  for (const c of [nora.client, otto.client]) await c.call('POST', `/api/rooms/${chat.id}/read`, { seq: 0 })
   /** nora's unread notices of a room, by code (quiet ones marked) */
   const notices = (roomId: string, uid = nora.id) => (h.ctx.db.query('SELECT event_type, quiet FROM room_notices WHERE user_id = ? AND room_id = ? AND read_at IS NULL ORDER BY created_at, id').all(uid, roomId) as { event_type: string; quiet: number }[])
     .map((r) => r.event_type + (r.quiet ? ' (quiet)' : ''))

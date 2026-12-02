@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { PRODUCT } from '@mycel/shared/product'
 import { close, launch, newUserData, view, welcome, stopLeftoverApps } from './helpers'
-import { startFakeConsole, type FakeConsole } from './fake-console'
+import { MFA_CODE, startFakeConsole, type FakeConsole } from './fake-console'
 
 stopLeftoverApps()
 
@@ -134,19 +134,19 @@ test('an e-mail owner signs in in the app with a code (no browser) and chooses a
     await w.getByLabel('Email').fill('owner@example.com')
     await w.getByTestId('signin-send').click()
     await expect(w.getByRole('heading', { name: 'Check your email' })).toBeVisible()
-    await expect(w.getByText('We sent a 6-digit code to owner@example.com.')).toBeVisible()
+    await expect(w.getByText('We sent a 6-character code (letters and digits) to owner@example.com.')).toBeVisible()
     expect(fake.sent).toMatchObject([{ email: 'owner@example.com', locale: 'en', store: false }])
     // a wrong code, then Send again (a new code; the old one no longer works), then an expired one
-    await w.getByLabel('6-digit code').fill('000000')
+    await w.getByLabel('6-character code').fill('000000')
     await w.getByTestId('signin-verify').click()
     await expect(w.getByTestId('create-error')).toHaveText('That code is not right. Check it and try again.')
     await w.getByTestId('signin-send-again').click()
     await expect.poll(() => fake.sent.length).toBe(2)
-    await w.getByLabel('6-digit code').fill(fake.sent[0]!.code)
+    await w.getByLabel('6-character code').fill(fake.sent[0]!.code)
     await w.getByTestId('signin-verify').click()
     await expect(w.getByTestId('create-error')).toHaveText('That code is not right. Check it and try again.')
     fake.sc.emailCodeExpired = true
-    await w.getByLabel('6-digit code').fill(fake.sent[1]!.code)
+    await w.getByLabel('6-character code').fill(fake.sent[1]!.code)
     await w.getByTestId('signin-verify').click()
     await expect(w.getByTestId('create-error')).toHaveText('That code has expired. Send a new one.')
     fake.sc.emailCodeExpired = false
@@ -158,14 +158,16 @@ test('an e-mail owner signs in in the app with a code (no browser) and chooses a
     await expect.poll(() => fake.sent.length).toBe(3)
     // too many wrong tries
     for (let i = 0; i < 3; i++) {
-      await w.getByLabel('6-digit code').fill('000000')
+      await w.getByLabel('6-character code').fill('000000')
       await w.getByTestId('signin-verify').click()
       await expect(w.getByTestId('create-error')).toBeVisible()
     }
     await expect(w.getByTestId('create-error')).toHaveText('Too many tries. Wait a few minutes, then send a new code.')
     await w.getByTestId('signin-send-again').click()
     await expect.poll(() => fake.sent.length).toBe(4)
-    await w.getByLabel('6-digit code').fill(fake.sent[3]!.code)
+    // typed in lower case with a dash: the same code (letters and digits, any case, dashes ignored)
+    const c4 = fake.sent[3]!.code
+    await w.getByLabel('6-character code').fill(`${c4.slice(0, 3).toLowerCase()}-${c4.slice(3).toLowerCase()}`)
     await w.getByTestId('signin-verify').click()
     // signed in: the name screen; the browser was never opened
     await expect(w.getByText('Signed in as owner@example.com')).toBeVisible()
@@ -179,6 +181,48 @@ test('an e-mail owner signs in in the app with a code (no browser) and chooses a
     expect(fake.setups).toEqual([{ claim: expect.any(String), password: 'a long test password 1' }])
   } finally {
     await close(app)
+  }
+})
+
+test('the console asks for the authenticator code after the e-mail code (CASA 3.3.1): both are sent; no authenticator yet: the browser', async () => {
+  fake.sc.owner = 'email'
+  fake.sc.emailMfa = 'required'
+  const { app, w } = await start()
+  try {
+    await w.getByTestId('create-team').click()
+    await w.getByLabel('Email').fill('owner@example.com')
+    await w.getByTestId('signin-send').click()
+    await expect.poll(() => fake.sent.length).toBe(1)
+    await w.getByLabel('6-character code').fill(fake.sent[0]!.code)
+    await w.getByTestId('signin-verify').click()
+    // the mail code was right: now the authenticator's 6 digits
+    await expect(w.getByRole('heading', { name: 'Authenticator code' })).toBeVisible()
+    await w.getByLabel('6-digit authenticator code').fill('111111')
+    await w.getByTestId('signin-verify-mfa').click()
+    await expect(w.getByTestId('create-error')).toHaveText('That authenticator code is not right. Enter the code it shows now.')
+    await w.getByLabel('6-digit authenticator code').fill(MFA_CODE)
+    await w.getByTestId('signin-verify-mfa').click()
+    await expect(w.getByText('Signed in as owner@example.com')).toBeVisible()
+    const verifies = fake.log.filter((l) => l.path === '/api/app/v1/email/verify').map((l) => (l.body as { code: string; mfaCode?: string }))
+    expect(verifies.map((v) => v.mfaCode ?? null)).toEqual([null, '111111', MFA_CODE])
+    expect(new Set(verifies.map((v) => v.code)).size).toBe(1)
+  } finally {
+    await close(app)
+  }
+  fake.sc.emailMfa = 'setup'
+  const again = await start()
+  try {
+    await again.w.getByTestId('create-team').click()
+    await again.w.getByLabel('Email').fill('owner@example.com')
+    await again.w.getByTestId('signin-send').click()
+    await expect.poll(() => fake.sent.length).toBe(2)
+    await again.w.getByLabel('6-character code').fill(fake.sent[1]!.code)
+    await again.w.getByTestId('signin-verify').click()
+    await expect(again.w.getByTestId('create-error')).toHaveText('This account has no authenticator app yet. Sign in once in your browser to set it up.')
+    await again.w.getByTestId('signin-mfa-browser').click()
+    await expect.poll(async () => (await opened(again.app)).some((u) => u.includes('/app/connect'))).toBe(true)
+  } finally {
+    await close(again.app)
   }
 })
 
@@ -320,7 +364,8 @@ test('a lost setup link: "Get a new link" on the team page and the console\'s fi
     const page = await teamView(app, '/app-setup')
     await expect(page.locator('#welcome')).toHaveText('Welcome to Acme Cafe, owner')
     const claimsAsked = () => fake.log.filter((l) => l.method === 'POST' && l.path.endsWith('/owner-claim')).length
-    expect(claimsAsked()).toBe(1)
+    // the log line may land a moment after the page shows (CI flake): wait for it, never more than one
+    await expect.poll(claimsAsked).toBe(1)
     // at once after the claim: ignored (it would revoke the claim on screen)
     await page.evaluate(() => (window as unknown as { mycelDesktop: { finishTeamSetup(): void } }).mycelDesktop.finishTeamSetup())
     await new Promise((r) => setTimeout(r, 400))
@@ -482,7 +527,7 @@ test('the Mac App Store build signs in with an e-mail code too (login only: stor
     await w.getByTestId('signin-send').click()
     await expect.poll(() => fake.sent.length).toBe(1)
     expect(fake.sent[0]).toMatchObject({ store: true })
-    await w.getByLabel('6-digit code').fill(fake.sent[0]!.code)
+    await w.getByLabel('6-character code').fill(fake.sent[0]!.code)
     await w.getByTestId('signin-verify').click()
     const home = await teamView(app, '/')
     await expect(home.locator('#team-home')).toBeVisible()

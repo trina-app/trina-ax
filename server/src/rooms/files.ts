@@ -65,9 +65,10 @@ import { cleanImage, imageFormat, PHOTO, plainPicture } from '../uploads/metadat
 import { personLocale } from '../files/media-text'
 import { tr } from '../chat/i18n'
 import { SAFE_OPS_TEXT } from '../safe-ops/strings'
-import { canSee, fileOut, memberRow, messageRow, roomRow, type FileRow } from './store'
+import { canSee, fileOut, memberRow, messageRow, roomRow, type FileRow, type RoomRow } from './store'
 import { roomFileRefsOf, type RoomRefRow } from './file-refs'
-import { projectRoomLink } from './project-room'
+import { isHeld, projectRoomLink } from './project-room'
+import { dmPairOk } from './guest-reach'
 import { roomHasTeamPlace, teamPlaceFor, type TeamPlace } from './team-place'
 import { safeName } from './file-moves'
 import { smallWebImage, teamThumbPossible, thumbKey, TeamThumbs } from './team-thumbs'
@@ -76,6 +77,7 @@ import { otherRefTo } from '../uploads/ref-follow'
 import { ATTACH_RATE_MAX, hashChecked } from '../uploads/team-refs'
 import { FileError } from '../team-files/errors'
 import { componentC } from '../team-files/component'
+import { copyPinned } from '../policy/pinned'
 
 /** How a room file was made (room_files.origin, migration 433): from the computer, a phone's team pick, a copy of a team
  * file an AI answer attached. NULL on older rows. */
@@ -116,6 +118,12 @@ const teamThumbsByCtx = new WeakMap<AppContext, TeamThumbs>()
 /** A room file opened for a read (`seen`: a team file's stat as the read check saw it, for the stream to hold to). */
 export interface OpenedRoomFile { abs: string; name: string; quarantined: boolean; sha256: string; teamFile?: true; seen?: fs.Stats }
 
+/** A room refused to everyone in it, as if it were not there (Rooms.mine, the one rule for the room and its files): a
+ * project's room while the project is in the trash (rooms/project-room.ts), a DM whose two no longer share a guest's
+ * place (rooms/guest-reach.ts). */
+export const roomClosed = (db: import('bun:sqlite').Database, room: Pick<RoomRow, 'id' | 'kind' | 'dm_key'>): boolean =>
+  (room.kind === 'group' && isHeld(db, room.id)) || !dmPairOk(db, room.kind, room.dm_key)
+
 export class RoomFiles {
   constructor(readonly ctx: AppContext) {}
   /** teamCopy: bytes of copies on their way, per person (counted by the cap until their row carries them) */
@@ -136,9 +144,10 @@ export class RoomFiles {
   private thumbBase(f: Pick<FileRow, 'room_id' | 'id'>) { return path.join(this.dir(f.room_id), `${f.id}.thumb`) }
   private removeThumbs(f: Pick<FileRow, 'room_id' | 'id'>) { for (const e of THUMB_EXTS) fs.rmSync(`${this.thumbBase(f)}.${e}`, { force: true }) }
 
+  /** my member row, or 404 as the room itself is (Rooms.mine: not in it, archived, closed: roomClosed) */
   private member(userId: string, roomId: string) {
     const room = roomRow(this.ctx.db, roomId)
-    const me = room && !room.archived_at ? memberRow(this.ctx.db, roomId, userId) : null
+    const me = room && !room.archived_at && !roomClosed(this.ctx.db, room) ? memberRow(this.ctx.db, roomId, userId) : null
     return me ?? fail('not_found')
   }
 
@@ -446,7 +455,7 @@ export class RoomFiles {
       assertStorageRoom(size)
       fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
       if ('bytes' in src) fs.writeFileSync(tmp, src.bytes, { mode: 0o600, flag: 'wx' })
-      else await fs.promises.copyFile(src.abs, tmp, fs.constants.COPYFILE_EXCL)
+      else await copyPinned(src.abs, tmp)
       fs.chmodSync(tmp, 0o600)
       sha = 'bytes' in src ? createHash('sha256').update(src.bytes).digest('hex') : await hashTemp(tmp)
     } catch (e) {

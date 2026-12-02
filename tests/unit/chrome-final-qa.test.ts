@@ -96,8 +96,8 @@ describe('the side panel', () => {
     expect(line).not.toContain('users/')
     expect(line).not.toContain('.attachments')
     expect(line).toContain('page-example.org.txt')
-    // a line without a team path stays as it is
-    expect(stepLine({ tool: 'navigate', label: '페이지 열기 · https://example.org/' }, 'ko')).toBe('페이지 열기 · https://example.org/')
+    // a line without a team path keeps its place; a web address reads as its site since the plain step names (#972)
+    expect(stepLine({ tool: 'navigate', label: '페이지 열기 · https://example.org/' }, 'ko')).toBe('페이지 열기 · example.org')
   })
 
   test('the page the person asked about counts as allowed, that host exactly; never an office, bank or team address (A-42)', async () => {

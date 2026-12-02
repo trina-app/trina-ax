@@ -1614,3 +1614,86 @@ body.term[data-place='window'] .term-bar {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
+.term-ask-btn[hidden],
+.term-ask-rule[hidden],
+.term-ask-note[hidden],
+.term-ask-details[hidden],
+.term-ask-why[hidden],
+.term-rules[hidden],
+.term-rules-btn[hidden] {
+  display: none;
+}
+/* "Always allow": the plain sentence, a quieter note, the exact rules behind Details */
+.term-ask-rule {
+  margin-top: 6px;
+  font-size: 12px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.term-ask-note,
+.term-ask-why {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+.term-ask-details {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+}
+.term-ask-details summary {
+  cursor: pointer;
+}
+.term-ask-patterns {
+  display: block;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  font: 11px/1.4 Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+/* a tab the AI's run opened without a question (the person's rule or the read-only set) */
+.term-tab-rule {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10px;
+}
+/* the person's rules on this computer */
+.term-rules {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--field-border);
+  max-height: 40%;
+  overflow: auto;
+  font-size: 12px;
+}
+.term-rules-note {
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.term-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.term-rule-pattern {
+  font: 12px/1.4 Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  overflow-wrap: anywhere;
+}
+.term-rule-folder {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -29,12 +29,13 @@ import { skillEntriesOnDisk } from '../chat/skills'
 import { currentPlan } from '../system/limits'
 import { assertStorageRoom, assertStorageRoomForAI } from '../system/storage'
 import { parseInput, verifyChain } from '../policy/resolve'
+import { CHANGED, listIn, lstatIn, lstatPinned, mkdirAt, mkdirPinned, mkdirsFor, mkdirsPinned, openChild, readdirPinned, readdirTypesPinned, renamePinned, rmdirAt, rmdirPinned, rmTreePinned, segsUnder, statsInPinned, teamFs, withDir, writeAt, type Dir, type DirEntry } from '../policy/pinned'
 import { getTeamSettings } from '../admin/settings'
 import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folders'
 import { PRODUCT } from '@mycel/shared'
 import { publishChanges } from './changes'
 import { FileError, fileError } from './errors'
-import { abortStaged, checkRegular, commitStaged, copyOffLoop, freeName, hashFile, hashOpen, installRenamed, moveIntoTrash, openChecked, replaceKeeping, restoredName, sameFile, splitExt, stageInstall, stageTeamCopy, treeSize, type Staged } from './place'
+import { abortStaged, checkRegular, commitStaged, copyTeamFile, freeName, hashFile, hashOpen, installRenamed, moveIntoTrash, openChecked, replaceKeeping, restoredName, sameFile, splitExt, stageInstall, stageTeamCopy, treeSize, type Staged } from './place'
 import { AI_TRASH_MAX_ENTRIES, AiTrashChanged, TrashStranded, aiSkillPath, holdsSkillRoot, instructionFile, sameStamps, stampTree, type Stamp } from './ai-trash'
 import crypto from 'node:crypto'
 import { folderSharesOf } from '../files/folder-shares'
@@ -146,7 +147,7 @@ export class TeamFiles {
   /** `mark`: look up FileEntry.downloadOnly (a listing that pages its entries marks only the page it returns) */
   entry(user: Principal, rules: RuleSet, segs: string[], st?: fs.Stats, mark = true): FileEntry {
     const abs = path.join(this.root, ...segs)
-    const s = st ?? fs.lstatSync(abs)
+    const s = st ?? lstatPinned(abs)
     const folder = s.isDirectory()
     return {
       name: segs[segs.length - 1] ?? '',
@@ -183,11 +184,11 @@ export class TeamFiles {
     const r = authorize(this.fx, rules, user, rel, 'list')
     if (!r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a file`, 'not_folder')
     const out: FileEntry[] = []
-    for (const e of fs.readdirSync(r.abs, { withFileTypes: true })) {
-      if (hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
+    // the folder opened once, each entry stat'ed in it (policy/pinned.ts statsInPinned)
+    for (const e of statsInPinned(r.abs)) {
+      const st = e.st
+      if (!st || hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || st.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
       const c = [...r.segs, e.name]
-      let st: fs.Stats
-      try { st = fs.lstatSync(path.join(r.abs, e.name)) } catch { continue }
       if (st.isDirectory()) { if (rules.canList(user, c)) out.push(this.entry(user, rules, c, st)) }
       else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, c), 'read')) out.push(this.entry(user, rules, c, st, false))
     }
@@ -374,8 +375,7 @@ export class TeamFiles {
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { mustExist: false })
     if (r.exists) fileError('conflict', 'exists', { path: r.rel })
-    fs.mkdirSync(r.abs, { mode: 0o700 })
-    verifyChain(this.root, r.segs)
+    teamFs.mkdir(this.root, r.abs)
     fileEvent(this.ctx.db, { turnId: null, userId, path: r.rel, action: 'create', detail: { folder: true, tool: 'file-screen' } })
     this.publish([{ path: r.rel, action: 'mkdir', by: this.by(userId), turnId: null }])
     return this.entry(user, rules, r.segs)
@@ -548,8 +548,8 @@ export class TeamFiles {
   private touchesSkills(fr: { rel: string; segs: string[]; abs: string }, target: string[], isDir: boolean): boolean {
     // NFKC as policy/names.ts foldKey: a folding disk reads "ſkills" as skills
     const fold = (n: string) => n.normalize('NFKC').toLowerCase().normalize('NFKC')
-    const hasSkills = (abs: string) => { try { return fs.readdirSync(abs).some((n) => fold(n) === 'skills') } catch { return true } }
-    const children = (abs: string) => { try { return fs.readdirSync(abs, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(abs, d.name)) } catch { return null } }
+    const hasSkills = (abs: string) => { try { return readdirPinned(abs).some((n) => fold(n) === 'skills') } catch { return true } }
+    const children = (abs: string) => { try { return readdirTypesPinned(abs).filter((d) => d.isDirectory()).map((d) => path.join(abs, d.name)) } catch { return null } }
     // groups/<g>/skills and projects/<name>/skills are both skill roots by their path (skills/guard.ts)
     const holder = (n: string | undefined) => fold(n ?? '') === 'groups' || fold(n ?? '') === 'projects'
     const intoGroup = isDir && target.length === 2 && holder(target[0]) && hasSkills(fr.abs)
@@ -631,7 +631,7 @@ export class TeamFiles {
       // the new path)
       const inTx = changed.length ? () => { for (const c of changed) saveVersion(this.ctx.db, this.root, [...target, ...c.segs].join('/'), c.old, { userId, turnId: o.turnId ?? null }) } : undefined
       aside = this.relocate(userId, fr, target, isDir, { ...o, narrowed, widened, readers, unshared, ...(fresh ? { fresh } : {}), ...(inTx ? { inTx } : {}) })
-    } catch (e) { if (fresh) fs.rmSync(fresh, { recursive: true, force: true }); throw e }
+    } catch (e) { if (fresh) try { teamFs.rmTree(this.root, fresh) } catch { /* a temp name */ } throw e }
     // what was moved: the files the card showed go; anything else (written after the last check) goes to the trash
     if (aside && grant?.fresh) {
       const was = new Map(changed.map((c) => [c.segs.join('/'), sha256(c.old)]))
@@ -674,11 +674,11 @@ export class TeamFiles {
       return skillEntriesOnDisk(this.root, rootRel).map((e) => `${rootRel}/${e.path}`).filter((p) => p === fr.rel || p.startsWith(fr.rel + '/'))
         .map((p) => ({ from: p, to: toRel + p.slice(fr.rel.length), state: 'off' as const, owner }))
     }
-    const dir = (abs: string) => { try { return fs.lstatSync(abs).isDirectory() } catch { return false } }
+    const dir = (abs: string) => { try { return lstatPinned(abs).isDirectory() } catch { return false } }
     const roots: string[] = []
     if (dir(path.join(fr.abs, SKILLS_DIR))) roots.push(SKILLS_DIR)
-    let kids: fs.Dirent[] = []
-    try { kids = fs.readdirSync(fr.abs, { withFileTypes: true }) } catch { kids = [] }
+    let kids: DirEntry[] = []
+    try { kids = readdirTypesPinned(fr.abs) } catch { kids = [] }
     for (const k of kids) if (k.isDirectory() && !k.name.startsWith('.') && dir(path.join(fr.abs, k.name, SKILLS_DIR))) roots.push(`${k.name}/${SKILLS_DIR}`)
     const out: CarriedSkill[] = []
     for (const r of roots) {
@@ -696,29 +696,32 @@ export class TeamFiles {
   /** "I": the bytes skill_files' card showed (`files`, segments below the moved folder; [] for a single file), written as
    * new files under a server temp name beside where the move goes (the parent folder exists: the move needs it). */
   private freshTree(target: string[], isDir: boolean, files: { segs: string[]; bytes: Uint8Array; exec?: boolean }[], fromAbs: string): string {
-    const tmp = path.join(this.root, ...target.slice(0, -1), PRODUCT.tmpPrefix + crypto.randomUUID())
+    const tmpSegs = [...target.slice(0, -1), PRODUCT.tmpPrefix + crypto.randomUUID()]
+    const tmp = path.join(this.root, ...tmpSegs)
+    // every folder and file made through held folders (policy/pinned.ts): a folder swapped for a link meanwhile is refused
     try {
       if (isDir) {
-        fs.mkdirSync(tmp, { mode: 0o700 })
+        mkdirAt(this.root, tmpSegs)
         // the folders as they are, empty ones too (a folder's rules or a project may name one); never through a link
-        const dirs = (abs: string, segs: string[]) => {
-          for (const d of fs.readdirSync(abs, { withFileTypes: true })) {
-            if (!d.isDirectory() || d.isSymbolicLink() || d.name === '.' || d.name === '..' || d.name.includes('/')) continue
-            fs.mkdirSync(path.join(tmp, ...segs, d.name), { mode: 0o700 })
-            dirs(path.join(abs, d.name), [...segs, d.name])
+        // listed through held folders too: a folder swapped for a link meanwhile is never listed (its names copied)
+        const dirs = (from: Dir, segs: string[]) => {
+          for (const name of listIn(from)) {
+            if (name === '.' || name === '..' || name.includes('/') || !lstatIn(from, name)?.isDirectory()) continue
+            mkdirAt(this.root, [...tmpSegs, ...segs, name])
+            const child = openChild(from, name)
+            try { dirs(child, [...segs, name]) } finally { child.close() }
           }
         }
-        dirs(fromAbs, [])
+        withDir(this.root, segsUnder(this.root, fromAbs), (from) => dirs(from, []))
         for (const f of files) {
           if (!f.segs.length || f.segs.some((x) => !x || x === '.' || x === '..' || x.includes('/') || x.includes('\\'))) throw new Denied('bad path in a skill folder')
-          fs.mkdirSync(path.join(tmp, ...f.segs.slice(0, -1)), { recursive: true, mode: 0o700 })
-          fs.writeFileSync(path.join(tmp, ...f.segs), f.bytes, { mode: f.exec ? 0o700 : 0o600, flag: 'wx' })
+          writeAt(this.root, [...tmpSegs, ...f.segs], f.bytes, { mode: f.exec ? 0o700 : 0o600, noReplace: true, createDirs: true })
         }
       } else {
         if (files.length !== 1 || files[0]!.segs.length) throw new Denied('bad file in a skill folder')
-        fs.writeFileSync(tmp, files[0]!.bytes, { mode: files[0]!.exec ? 0o700 : 0o600, flag: 'wx' })
+        writeAt(this.root, tmpSegs, files[0]!.bytes, { mode: files[0]!.exec ? 0o700 : 0o600, noReplace: true, createDirs: false })
       }
-    } catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); throw e }
+    } catch (e) { try { teamFs.rmTree(this.root, tmp) } catch { /* a temp name */ } throw e }
     return tmp
   }
 
@@ -731,21 +734,21 @@ export class TeamFiles {
   private settleAside(userId: string, aside: string, fr: { rel: string; segs: string[] }, isDir: boolean, shown: Map<string, string>, turnId: string | null) {
     const same = (abs: string, key: string) => { try { return shown.get(key) === sha256(readRegular(abs).bytes) } catch { return false } }
     try {
-      if (!isDir) { if (same(aside, '')) { fs.rmSync(aside, { force: true }); return } }
+      if (!isDir) { if (same(aside, '')) { teamFs.unlink(this.root, aside, { missingOk: true }); return } }
       else {
         const prune = (abs: string, segs: string[]) => {
-          for (const d of fs.readdirSync(abs, { withFileTypes: true })) {
+          for (const d of readdirTypesPinned(abs)) {
             const p = path.join(abs, d.name), key = [...segs, d.name].join('/')
-            if (d.isDirectory()) { prune(p, [...segs, d.name]); try { fs.rmdirSync(p) } catch { /* something left in it */ } }
-            else if (d.isFile() && same(p, key)) fs.rmSync(p, { force: true })
+            if (d.isDirectory()) { prune(p, [...segs, d.name]); try { teamFs.rmdir(this.root, p) } catch { /* something left in it */ } }
+            else if (d.isFile() && same(p, key)) teamFs.unlink(this.root, p, { missingOk: true })
           }
         }
         prune(aside, [])
-        if (!fs.readdirSync(aside).length) { fs.rmdirSync(aside); return }
+        if (!readdirPinned(aside).length) { teamFs.rmdir(this.root, aside); return }
       }
       const storage = moveIntoTrash(this.root, [...fr.segs.slice(0, -1), path.basename(aside)])
       const id = newId()
-      const size = isDir ? treeSize(path.join(this.root, ...storage.split('/'))).bytes : fs.lstatSync(path.join(this.root, ...storage.split('/'))).size
+      const size = isDir ? treeSize(path.join(this.root, ...storage.split('/'))).bytes : lstatPinned(path.join(this.root, ...storage.split('/'))).size
       const purgeAt = iso(Date.now() + getTeamSettings(this.ctx.db).trashRetentionDays * DAY)
       this.ctx.db.query('INSERT INTO trash_items (id, original_path, storage_path, size, deleted_by, turn_id, purge_at, kind) VALUES (?,?,?,?,?,?,?,?)')
         .run(id, fr.rel, storage, size, userId, turnId, purgeAt, isDir ? 'folder' : 'file')
@@ -761,7 +764,7 @@ export class TeamFiles {
     for (const f of files) {
       const abs = isDir ? path.join(fr.abs, ...f.segs) : fr.abs
       let old: Buffer
-      try { old = readRegular(abs, undefined, fs.lstatSync(abs)).bytes } catch { continue }
+      try { old = readRegular(abs, undefined, lstatPinned(abs)).bytes } catch { continue }
       if (sha256(old) !== sha256(f.bytes)) out.push({ from: isDir ? [fr.rel, ...f.segs].join('/') : fr.rel, segs: f.segs, old, bytes: f.bytes })
     }
     return out
@@ -799,10 +802,10 @@ export class TeamFiles {
     const segs = segsOf(fromRel), target = segsOf(toRel)
     if (segs.length !== 2 || segs[0] !== 'users' || target.length < 3 || target[0] !== 'users' || target[1] === segs[1]) throw new Error(`not a personal folder to archive: ${fromRel} -> ${toRel}`)
     const abs = path.join(this.root, ...segs)
-    const st = fs.lstatSync(abs)
+    const st = lstatPinned(abs)
     if (!st.isDirectory() || st.isSymbolicLink()) throw new Error(`not a folder: ${fromRel}`)
     if (fs.existsSync(path.join(this.root, ...target))) throw new Error(`already there: ${toRel}`)
-    fs.rmSync(path.join(abs, '.attachments'), { recursive: true, force: true })
+    teamFs.rmTree(this.root, path.join(abs, '.attachments'))
     this.dropTextCache(`${fromRel}/.attachments`, true)
     const before = this.rules()
     this.relocate(actorId, { rel: fromRel, segs, abs }, target, true, { tool: 'member-delete' })
@@ -909,20 +912,20 @@ export class TeamFiles {
         // onto the empty folder made for it: POSIX rename(2) replaces an empty folder in one step, so the target never
         // goes missing and the files land under its rules at once. Windows refuses that: there the empty folder goes
         // first and comes back if the rename fails (the database part rolls back with it)
-        if (process.platform !== 'win32') fs.renameSync(fr.abs, toAbs)
+        if (process.platform !== 'win32') teamFs.rename(this.root, fr.abs, toAbs)
         else {
-          fs.rmdirSync(toAbs)
-          try { fs.renameSync(fr.abs, toAbs) } catch (e) { try { fs.mkdirSync(toAbs, { mode: 0o700 }) } catch {} throw e }
+          rmdirPinned(toAbs)
+          try { renamePinned(fr.abs, toAbs) } catch (e) { try { mkdirPinned(toAbs, 0o700) } catch {} throw e }
         }
         renamed = true
-      } else if (!o.fresh) fs.renameSync(fr.abs, toAbs)
+      } else if (!o.fresh) teamFs.rename(this.root, fr.abs, toAbs)
       else {
         // skill_files: the new files (the card's bytes) go where the move goes, and what moved is put aside to be
         // removed: either both happen or neither (the database part rolls back with them)
-        fs.renameSync(o.fresh, toAbs)
-        try { fs.renameSync(fr.abs, aside) } catch (e) {
+        teamFs.rename(this.root, o.fresh, toAbs)
+        try { teamFs.rename(this.root, fr.abs, aside, { noReplace: true }) } catch (e) {
           // the card's files never stay without the move: put back, or else removed
-          try { fs.renameSync(toAbs, o.fresh) } catch { fs.rmSync(toAbs, { recursive: true, force: true }) }
+          try { teamFs.rename(this.root, toAbs, o.fresh, { noReplace: true }) } catch { try { teamFs.rmTree(this.root, toAbs) } catch { /* left */ } }
           throw e
         }
       }
@@ -930,9 +933,9 @@ export class TeamFiles {
     } catch (e) {
       // onto: renamed, but the transaction did not commit (its COMMIT failed, say): the folder goes back where the
       // database still says it is, so nothing is left where its caller would take the empty folder away again
-      const gone = (abs: string) => { try { fs.lstatSync(abs); return false } catch { return true } }
+      const gone = (abs: string) => { try { lstatPinned(abs); return false } catch { return true } }
       if (renamed || (o.onto && gone(fr.abs) && !gone(path.join(this.root, ...target)))) {
-        try { fs.renameSync(path.join(this.root, ...target), fr.abs); if (process.platform !== 'win32') fs.mkdirSync(path.join(this.root, ...target), { mode: 0o700 }) } catch (err) {
+        try { teamFs.rename(this.root, path.join(this.root, ...target), fr.abs, { noReplace: true }); if (process.platform !== 'win32') mkdirAt(this.root, target) } catch (err) {
           this.ctx.log.error('a folder moved onto a project folder could not go back after the move failed', { from: fr.rel, to: toRel, err: String((err as Error)?.message ?? err) })
         }
       }
@@ -1028,9 +1031,7 @@ export class TeamFiles {
     try {
       for (let i = r.existing; i < r.segs.length; i++) {
         const segs = r.segs.slice(0, i + 1)
-        verifyChain(this.root, segs, true)
-        try { fs.mkdirSync(path.join(this.root, ...segs), { mode: 0o700 }) } catch (e: any) { if (e.code !== 'EEXIST') throw e; continue }
-        verifyChain(this.root, segs)
+        try { mkdirAt(this.root, segs) } catch (e: any) { if (e.code !== 'EEXIST') throw e; continue }
         created.push(segs.join('/'))
       }
     } catch (e) { this.dropFolders(created); throw e }
@@ -1043,7 +1044,7 @@ export class TeamFiles {
   }
   /** The folders ensureFolder made, taken away again while still empty (nothing went in), the deepest first. */
   dropFolders(created: string[]) {
-    for (const at of [...created].reverse()) { try { fs.rmdirSync(path.join(this.root, ...at.split('/'))) } catch { /* not empty, or gone: left */ } }
+    for (const at of [...created].reverse()) { try { rmdirAt(this.root, at.split('/')) } catch { /* not empty, or gone: left */ } }
   }
 
   // ---------------- copy: sharing a personal file / project (design tab 2 rule 3, tab 4 POST /api/files/copy) ----------------
@@ -1149,7 +1150,7 @@ export class TeamFiles {
       }
       out = inc.st
     } finally { abortStaged(inc) }
-    const sha = await this.sha(path.join(this.root, ...r.segs), fs.lstatSync(path.join(this.root, ...r.segs)))
+    const sha = await this.sha(path.join(this.root, ...r.segs), lstatPinned(path.join(this.root, ...r.segs)))
     // a conflict copy is told to both people and listed in the original's history, like a conflicting save
     const turnId = o.turnId ?? null, tool = o.tool ?? 'file-screen'
     if (conflictOf) recordConflictCopy(this.ctx.db, this.ctx.files.events, { original: conflictOf, copy: r.rel, userId, turnId, size: out.size, sha256: sha, tool })
@@ -1201,7 +1202,7 @@ export class TeamFiles {
     const parentAbs = path.join(this.root, ...parent)
     verifyChain(this.root, parent, true)
     const made = !fs.existsSync(parentAbs)
-    if (made) fs.mkdirSync(parentAbs, { mode: 0o700 })
+    if (made) mkdirAt(this.root, parent)
     try { this.placeTree(tr, files, o.folder, () => grant.recheck()) } catch (e) { if (made) this.dropEmptySkillsFolder(parent.join('/')); throw e }
     fileEvent(this.ctx.db, { turnId: o.turnId, userId, path: tr.rel, action: 'create', size, detail: { folder: o.folder, copiedFrom: from, sourcePaths: [from], ...(o.folder ? { files: files.length } : {}), tool: o.tool } })
     for (const f of files) this.extractText(o.folder ? [...tr.segs, ...f.segs].join('/') : tr.rel)
@@ -1213,22 +1214,22 @@ export class TeamFiles {
    * it; else the one file). `last`: run right before the rename (a card's plan checked again). Nothing is left when
    * anything fails. */
   private placeTree(tr: Authorized, files: { segs: string[]; bytes: Uint8Array; exec?: boolean }[], folder: boolean, last?: () => void) {
-    const dir = path.join(this.root, ...tr.segs.slice(0, -1))
-    const tmp = path.join(dir, PRODUCT.tmpPrefix + crypto.randomUUID())
+    const tmpSegs = [...tr.segs.slice(0, -1), PRODUCT.tmpPrefix + crypto.randomUUID()]
+    const tmp = path.join(this.root, ...tmpSegs)
+    // built and placed through held folders (policy/pinned.ts)
     try {
       if (folder) {
-        fs.mkdirSync(tmp, { mode: 0o700 })
+        mkdirAt(this.root, tmpSegs)
         for (const f of files) {
           if (!f.segs.length || f.segs.some((s) => !s || s === '.' || s === '..' || s.includes('/') || s.includes('\\'))) throw new Denied('bad path in a skill copy')
-          fs.mkdirSync(path.join(tmp, ...f.segs.slice(0, -1)), { recursive: true, mode: 0o700 })
-          fs.writeFileSync(path.join(tmp, ...f.segs), f.bytes, { mode: f.exec ? 0o700 : 0o600, flag: 'wx' })
+          writeAt(this.root, [...tmpSegs, ...f.segs], f.bytes, { mode: f.exec ? 0o700 : 0o600, noReplace: true, createDirs: true })
         }
-      } else fs.writeFileSync(tmp, files[0]?.bytes ?? new Uint8Array(), { mode: files[0]?.exec ? 0o700 : 0o600, flag: 'wx' })
+      } else writeAt(this.root, tmpSegs, files[0]?.bytes ?? new Uint8Array(), { mode: files[0]?.exec ? 0o700 : 0o600, noReplace: true, createDirs: false })
       verifyChain(this.root, tr.segs, true)
       if (fs.existsSync(tr.abs)) fileError('conflict', 'exists', { to: tr.rel })
       last?.()
-      fs.renameSync(tmp, tr.abs)
-    } catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); throw e }
+      teamFs.rename(this.root, tmp, tr.abs, { noReplace: true })
+    } catch (e) { try { teamFs.rmTree(this.root, tmp) } catch { /* a temp name */ } throw e }
   }
 
   /** skill_files' "I" into a skills folder that is not there yet (a project's first skill): made now, right before the
@@ -1241,9 +1242,7 @@ export class TeamFiles {
     const k = (n: string | undefined) => (n ?? '').normalize('NFC').toLowerCase()
     const rootFolder = (r.segs.length === 1 && k(r.segs[0]) === SKILLS_DIR) || (r.segs.length === 3 && (k(r.segs[0]) === 'groups' || k(r.segs[0]) === 'projects') && k(r.segs[2]) === SKILLS_DIR)
     if (!rootFolder) throw new Denied(SKILL_FILES_REFUSAL)
-    verifyChain(this.root, r.segs, true)
-    fs.mkdirSync(r.abs, { mode: 0o700 })
-    verifyChain(this.root, r.segs)
+    teamFs.mkdir(this.root, r.abs)
     return true
   }
   /** The skills folder ensureSkillsFolder made, taken away again while it is still empty. */
@@ -1258,14 +1257,14 @@ export class TeamFiles {
     // only inside my own personal folder, never the folder itself
     if (r.segs[0] !== 'users' || r.segs[1] !== userId || r.segs.length < 3) return false
     if (!r.st!.isDirectory() || r.st!.isSymbolicLink()) return false
-    try { fs.rmdirSync(r.abs) } catch { return false }
+    try { teamFs.rmdir(this.root, r.abs) } catch { return false }
     fileEvent(this.ctx.db, { turnId: null, userId, path: r.rel, action: 'delete', detail: { folder: true, empty: true, tool: 'file-screen' } })
     this.publish([{ path: r.rel, action: 'delete', by: this.by(userId), turnId: null }])
     return true
   }
 
   dropEmptySkillsFolder(rel: string) {
-    try { fs.rmdirSync(path.join(this.root, ...rel.split('/'))) } catch { /* not empty, or gone: left */ }
+    try { rmdirAt(this.root, rel.split('/')) } catch { /* not empty, or gone: left */ }
   }
 
   /**
@@ -1305,7 +1304,7 @@ export class TeamFiles {
       authorize(this.fx, nowRules, nowUser, tr.rel, 'write', { mustExist: false })
       const nowAdded = this.viewersAdded(nowRules, nowUser.id, fr.segs, tr.segs)
       if (nowAdded > added) this.assertSharedConfirmed(tr.segs, nowAdded, o.confirm)
-      verifyChain(this.root, tr.segs, true); fs.renameSync(tmp, tr.abs)
+      teamFs.rename(this.root, tmp, tr.abs, { noReplace: true })
     }, o)
     this.hookSafe(userId, tr.abs)
     fileEvent(this.ctx.db, { turnId: null, userId, path: tr.rel, action: 'create', size: bytes, detail: { folder: true, sourcePaths: [fr.rel], widened: added > 0, files: files.length, tool: 'file-screen' } })
@@ -1322,21 +1321,21 @@ export class TeamFiles {
   private async copyTree(user: Principal, rules: RuleSet, fr: Authorized, intoAbs: string, place: (tmp: string) => void, o: { maxFiles?: number; maxBytes?: number }): Promise<{ files: { segs: string[]; size: number }[]; bytes: number }> {
     const maxFiles = o.maxFiles ?? SHARE_MAX_FILES, maxBytes = o.maxBytes ?? SHARE_MAX_BYTES
     // what to copy: readable regular files and listable folders, walked without following anything
-    const dirs: string[][] = [], files: { segs: string[]; size: number }[] = []
+    const dirs: string[][] = [], files: { segs: string[]; size: number; st: fs.Stats }[] = []
     let bytes = 0
     const walk = (segs: string[]) => {
-      for (const e of fs.readdirSync(path.join(this.root, ...fr.segs, ...segs), { withFileTypes: true })) {
+      for (const e of readdirTypesPinned(path.join(this.root, ...fr.segs, ...segs))) {
         if (hiddenEntry(e.name, fr.segs.length + segs.length) || badSegment(e.name) || e.isSymbolicLink()) continue
         const rel = [...segs, e.name]
         const abs = path.join(this.root, ...fr.segs, ...rel)
         let st: fs.Stats
-        try { st = fs.lstatSync(abs) } catch { continue }
+        try { st = lstatPinned(abs) } catch { continue }
         if (st.isDirectory()) {
           if (!atLeast(rules.access(user, [...fr.segs, ...rel]), 'read')) continue
           dirs.push(rel)
           walk(rel)
         } else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, [...fr.segs, ...rel]), 'read')) {
-          files.push({ segs: rel, size: st.size })
+          files.push({ segs: rel, size: st.size, st })
           bytes += st.size
           if (files.length > maxFiles || bytes > maxBytes) fileError('payload_too_large', 'tooLarge')
         }
@@ -1344,22 +1343,20 @@ export class TeamFiles {
     }
     walk([])
     if (currentPlan()) assertStorageRoom(bytes)
-    const tmp = path.join(intoAbs, PRODUCT.tmpPrefix + crypto.randomUUID())
-    fs.mkdirSync(tmp, { mode: 0o700 })
+    const tmpSegs = [...segsUnder(this.root, intoAbs), PRODUCT.tmpPrefix + crypto.randomUUID()]
+    const tmp = path.join(this.root, ...tmpSegs)
+    mkdirAt(this.root, tmpSegs)
     try {
-      for (const d of dirs) fs.mkdirSync(path.join(tmp, ...d), { mode: 0o700 })
+      for (const d of dirs) mkdirAt(this.root, [...tmpSegs, ...d])
       for (const f of files) {
-        const src = path.join(this.root, ...fr.segs, ...f.segs)
-        const before = checkRegular(src)
-        const dst = path.join(tmp, ...f.segs)
-        // off the event loop (place.ts copyOffLoop): a clone on APFS, a copy on the file threads elsewhere
-        await copyOffLoop(src, dst)
-        const after = checkRegular(src)
-        if (after.ino !== before.ino || after.dev !== before.dev || fs.lstatSync(dst).size !== after.size) throw new Denied('path changed while copying')
-        fs.chmodSync(dst, 0o600)
+        // each source opened through its held folders and copied from that descriptor, off the event loop; each copy
+        // made in its held folder (policy/pinned.ts): a folder swapped for a link on either side is refused, never followed
+        const copied = await copyTeamFile(this.root, path.join(this.root, ...fr.segs, ...f.segs), [...tmpSegs, ...f.segs.slice(0, -1)], f.segs[f.segs.length - 1]!, () => {}, false)
+        // the file copied is the one walked and checked above (same inode), not one swapped in since
+        if (copied.ino !== f.st.ino || copied.dev !== f.st.dev) throw new Denied(CHANGED)
       }
       place(tmp)
-    } catch (e) { fs.rmSync(tmp, { recursive: true, force: true }); throw e }
+    } catch (e) { try { teamFs.rmTree(this.root, tmp) } catch { /* a temp name */ } throw e }
     return { files, bytes }
   }
 
@@ -1372,7 +1369,7 @@ export class TeamFiles {
   discardCopy(userId: string, rel: string) {
     const segs = segsOf(rel)
     verifyChain(this.root, segs)
-    fs.rmSync(path.join(this.root, ...segs), { recursive: true, force: true })
+    teamFs.rmTree(this.root, path.join(this.root, ...segs))
     this.dropTextCache(rel, true)
     fileEvent(this.ctx.db, { turnId: null, userId, path: rel, action: 'delete', detail: { folder: true, discarded: true, tool: 'file-screen' } })
     this.publish([{ path: rel, action: 'delete', by: this.by(userId), turnId: null }])
@@ -1399,7 +1396,7 @@ export class TeamFiles {
     const tr = authorize(this.fx, rules, user, to, 'write', { mustExist: true })
     if (!tr.st!.isDirectory() || tr.st!.isSymbolicLink()) throw new ToolError('not a folder', 'not_folder')
     if (tr.segs.length !== 2 || !inProjectZone(tr.segs)) throw new Denied('only onto a projects/<name> folder')
-    if (fs.readdirSync(tr.abs).length) fileError('conflict', 'exists', { to: tr.rel })
+    if (readdirPinned(tr.abs).length) fileError('conflict', 'exists', { to: tr.rel })
     const db = this.ctx.db
     const rows = db.query("SELECT id FROM folders WHERE path = ? OR substr(path, 1, length(?) + 1) = ? || '/'").all(fr.rel, fr.rel, fr.rel) as { id: string }[]
     for (const f of rows) {
@@ -1432,14 +1429,14 @@ export class TeamFiles {
       const src = isDir ? path.join(office.dir, ...from.split('/')) : office.cachePath(from)
       if (!fs.existsSync(src)) return
       const dst = isDir ? path.join(office.dir, ...to.split('/')) : office.cachePath(to)
-      fs.mkdirSync(path.dirname(dst), { recursive: true, mode: 0o700 })
-      fs.rmSync(dst, { recursive: true, force: true })
-      fs.renameSync(src, dst)
+      mkdirsPinned(path.dirname(dst), 0o700)
+      rmTreePinned(dst)
+      renamePinned(src, dst)
     } catch (e) { this.ctx.log.warn('text cache move failed', { err: e }) }
   }
   private dropTextCache(rel: string, isDir: boolean) {
     const office = this.ctx.files.office
-    try { fs.rmSync(isDir ? path.join(office.dir, ...rel.split('/')) : office.cachePath(rel), { recursive: true, force: true }) } catch {}
+    try { rmTreePinned(isDir ? path.join(office.dir, ...rel.split('/')) : office.cachePath(rel)) } catch {}
   }
   /** Pre-extract office text into the grep sidecar cache (design tab 2 "업로드·변경 때 추출"). Fire and forget. */
   extractText(rel: string) {
@@ -1611,8 +1608,8 @@ export class TeamFiles {
     try {
       verifyChain(this.root, segs, true)
       const to = path.join(this.root, ...segs)
-      try { fs.lstatSync(to); return false } catch (e: any) { if (e?.code !== 'ENOENT') return false }
-      fs.renameSync(fromAbs, to)
+      try { lstatPinned(to); return false } catch (e: any) { if (e?.code !== 'ENOENT') return false }
+      teamFs.rename(this.root, fromAbs, to, { noReplace: true })
       return true
     } catch { return false }
   }
@@ -1710,12 +1707,9 @@ export class TeamFiles {
   /** A skill root is in the folder `segs` now: an entry named skills, in any letter case or Unicode form (the guard
    * reads its path that way). Unreadable: counted as one. */
   private skillsFolderIn(segs: string[]): boolean {
-    let d: fs.Dir | null = null
     try {
-      d = fs.opendirSync(path.join(this.root, ...segs))
-      for (let e = d.readSync(); e !== null; e = d.readSync()) if (e.name.normalize('NFC').toLowerCase() === SKILLS_DIR) return true
-      return false
-    } catch { return true } finally { try { d?.closeSync() } catch {} }
+      return readdirPinned(path.join(this.root, ...segs)).some((n) => n.normalize('NFC').toLowerCase() === SKILLS_DIR)
+    } catch { return true }
   }
 
   /** An unused, unexpired upload link of the app connector (connectors/remote-mcp/upload-link.ts) points at `rel` (or,
@@ -2005,7 +1999,7 @@ export class TeamFiles {
    * same name is there, so a version can go into it.
    */
   private placeInTrash(segs: readonly string[]): boolean {
-    try { if (fs.statSync(path.join(this.root, ...segs.slice(0, -1))).isDirectory()) return false } catch {}
+    try { if (lstatPinned(path.join(this.root, ...segs.slice(0, -1))).isDirectory()) return false } catch {}
     return !!this.ctx.db.query(`SELECT 1 FROM trash_items WHERE kind = 'folder' AND restored_at IS NULL
       AND (original_path = '' OR substr(?1, 1, length(original_path) + 1) = original_path || '/') LIMIT 1`).get(segs.join('/'))
   }
@@ -2331,11 +2325,10 @@ export class TeamFiles {
     const src = path.join(this.root, ...t.storage_path.split('/'))
     let back: string[] = []
     if (isDir) {
-      const st = fs.lstatSync(src)
+      const st = lstatPinned(src)
       if (!st.isDirectory()) throw new Denied('trash item changed')
-      let cur = this.root
-      for (const s of r.segs.slice(0, -1)) { cur = path.join(cur, s); try { fs.mkdirSync(cur, { mode: 0o700 }) } catch (e: any) { if (e.code !== 'EEXIST') throw e } }
-      verifyChain(this.root, r.segs, true)
+      // parents made through held folders (policy/pinned.ts); the rename below goes through them as well
+      mkdirsFor(this.root, r.segs)
       this.ctx.db.transaction(() => {
         rebaseFolders(this.ctx.db, t.storage_path, r.rel)
         // items trashed from inside this folder before it went to the trash (hidden meanwhile, trashHome) come back
@@ -2352,7 +2345,7 @@ export class TeamFiles {
           .run(r.rel, t.original_path, t.id)
         back = this.projectsBack(t, r.rel)
         sharesRestored(this.ctx.db, t.id, t.original_path, r.rel)
-        fs.renameSync(src, r.abs)
+        teamFs.rename(this.root, src, r.abs)
       })()
     } else {
       checkRegular(src)
@@ -2420,7 +2413,7 @@ export class TeamFiles {
   private purgeRow(t: Pick<TrashRow, 'id' | 'storage_path' | 'kind'>) {
     const db = this.ctx.db
     const abs = path.join(this.root, ...t.storage_path.split('/'))
-    if (t.storage_path.startsWith(`${PRODUCT.systemDir}/trash/`)) fs.rmSync(abs, { recursive: true, force: true })
+    if (t.storage_path.startsWith(`${PRODUCT.systemDir}/trash/`)) teamFs.rmTree(this.root, abs)
     if (t.kind === 'folder') {
       // the folder's parked rules and the history kept under them go for good as well
       const ids = (db.query("SELECT id FROM folders WHERE path = ? OR substr(path, 1, length(?) + 1) = ? || '/'").all(t.storage_path, t.storage_path, t.storage_path) as { id: string }[]).map((x) => x.id)
@@ -2429,7 +2422,7 @@ export class TeamFiles {
         // alone would put it into whatever folder takes the old name)
         for (const inner of db.query('SELECT id, storage_path, kind FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]) this.purgeRow(inner)
         for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE folder_id = ?').all(fid) as { id: string; storage_path: string | null }[]) {
-          if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) fs.rmSync(path.join(this.root, ...v.storage_path.split('/')), { force: true })
+          if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })
           db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
         }
         db.query('DELETE FROM folders WHERE id = ?').run(fid)
@@ -2447,13 +2440,13 @@ export class TeamFiles {
     const fr = authorize(this.fx, rules, user, folder, 'write', { mustExist: true })
     if (!fr.st!.isDirectory()) throw new ToolError('not a folder', 'not_folder')
     const here = new Map<string, string>()
-    for (const n of fs.readdirSync(fr.abs)) if (siblingVisible(this.fx, rules, user, fr.segs, n)) here.set(foldKey(n), n)
+    for (const n of readdirPinned(fr.abs)) if (siblingVisible(this.fx, rules, user, fr.segs, n)) here.set(foldKey(n), n)
     const taken: NamesTaken['taken'] = []
     for (const name of names) {
       const existing = here.get(foldKey(name.normalize('NFC')))
       if (existing === undefined) continue
       let dir = false
-      try { dir = fs.lstatSync(path.join(fr.abs, existing)).isDirectory() } catch { continue }
+      try { dir = lstatPinned(path.join(fr.abs, existing)).isDirectory() } catch { continue }
       taken.push({ name, existing, type: dir ? 'folder' : 'file' })
     }
     return { taken }
@@ -2532,7 +2525,7 @@ export class TeamFiles {
       const segs = [...folder, cand]
       const abs = path.join(this.root, ...segs)
       let st: fs.Stats
-      try { st = fs.lstatSync(abs) } catch { return null } // the first free name: nothing after it is this upload's
+      try { st = lstatPinned(abs) } catch { return null } // the first free name: nothing after it is this upload's
       if (!st.isFile() || st.nlink !== 1 || st.size !== size) continue
       if (!siblingVisible(this.fx, rules, user, folder, cand) || !atLeast(rules.access(user, segs), 'read')) continue
       if ((await this.sha(abs, st)) !== sha) continue
@@ -2569,7 +2562,7 @@ export class TeamFiles {
     sharesForgotten(db, prefix)
     let versions = 0
     for (const v of db.query(`SELECT id, storage_path FROM file_versions WHERE ${under}`).all(prefix, prefix, prefix) as { id: string; storage_path: string | null }[]) {
-      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) fs.rmSync(path.join(this.root, ...v.storage_path.split('/')), { force: true })
+      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })
       db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
       versions++
     }
@@ -2583,12 +2576,18 @@ export class TeamFiles {
   sweep(now = Date.now()) {
     const db = this.ctx.db
     let trash = 0, versions = 0
-    for (const t of db.query('SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) { this.purgeRow(t); trash++ }
+    // one item that cannot be removed is logged and left; it never stops the clean-up of the others
+    for (const t of db.query('SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
+      try { this.purgeRow(t); trash++ } catch (err) { this.ctx.log.warn('a trash item could not be removed', { id: t.id, err: String((err as Error)?.message ?? err) }) }
+    }
     // the value the admin screen shows (stored setting or DEFAULT_SETTINGS): one source, so the two cannot drift
     const keepDays = getTeamSettings(db).fileHistoryRetentionDays
     const cutoff = iso(now - keepDays * DAY)
     for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE created_at < ? LIMIT 5000').all(cutoff) as { id: string; storage_path: string | null }[]) {
-      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) fs.rmSync(path.join(this.root, ...v.storage_path.split('/')), { force: true })
+      try { if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true }) } catch (err) {
+        this.ctx.log.warn('a kept version could not be removed', { id: v.id, err: String((err as Error)?.message ?? err) })
+        continue
+      }
       db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
       versions++
     }

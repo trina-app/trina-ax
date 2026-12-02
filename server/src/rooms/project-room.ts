@@ -27,6 +27,7 @@ import { newId, nowIso } from '../db'
 import { fail } from '../http/errors'
 import { audit } from '../admin/audit'
 import { tr } from '../chat/i18n'
+import { unshareRoomSideChats } from '../chat/chat-audience'
 import { atLeast, loadPrincipal, RuleSet, type Principal } from '../policy/access'
 import { FileError, httpError } from '../team-files/errors'
 import { sharedUploadPlace } from '../uploads/shared-chat'
@@ -199,6 +200,8 @@ export function archiveRoomsOf(db: Database, projectId: string): { roomId: strin
     for (const r of rows) {
       const members = (db.query('SELECT user_id FROM room_members WHERE room_id = ?').all(r.room_id) as { user_id: string }[]).map((x) => x.user_id)
       db.query('UPDATE rooms SET archived_at = ? WHERE id = ?').run(now, r.room_id)
+      // its side chats shared with its people: their creators' own again (chat/side-share.ts)
+      unshareRoomSideChats(db, r.room_id)
       // (its link goes in the same write: nothing later treats it as a link to unlink or tell about)
       db.query('DELETE FROM room_project_links WHERE room_id = ?').run(r.room_id)
       audit(db, { actor: null, action: 'project.room', target: projectId, detail: { room: { kind: 'group' }, via: 'archived' } })

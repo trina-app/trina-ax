@@ -35,6 +35,10 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
+import { checkCode, confirmEnrolment, markSessionVerified, mfaBroken, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment } from '../auth/mfa'
+import { reauthKey } from '../auth/rate-limit'
+import { notifySignInChange } from '../notifications/service'
+import type { Locale, Role } from '@mycel/shared/api'
 
 /** a guest's e-mail changes (an address, not clearing it) per hour, in this process: enough for typos, too few to probe */
 export const GUEST_EMAIL_TRIES = 10
@@ -123,6 +127,71 @@ export const authRoutes: RouteModule = {
     })
 
     kit.handle(API.me, ({ c, auth }) => a().me(auth.user.id, auth.session.id, reachedAt(c)))
+
+    // the second factor of owners and admins (auth/mfa.ts, CASA 3.3.1)
+    const mfaFor = (auth: { user: { id: string; role: Role } }, locale: Locale) => {
+      if (!mfaRequired(ctx, auth.user.role)) fail('forbidden', msg('mfaNotNeeded', locale))
+    }
+    /** one code check on the person's re-check limit (rate-limit.ts reauthKey): held before the check */
+    const withCodeLimit = <T>(userId: string, check: () => T | null): T | null => {
+      const hold = a().limiter.hold([reauthKey(userId)])
+      if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
+      const out = check()
+      if (out !== null) hold.release()
+      return out
+    }
+    kit.handle(API.startMfaEnrolment, ({ c, auth }) => {
+      mfaFor(auth, c.get('locale'))
+      const e = startEnrolment(ctx, auth.user.id, auth.user.username, a().now())
+      if (!e) fail('conflict', msg('mfaAlreadyEnrolled', c.get('locale')))
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrol_started', target: auth.user.id })
+      return e!
+    })
+    kit.handle(API.confirmMfaEnrolment, ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      if (mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaAlreadyEnrolled', locale))
+      if (!ctx.db.query('SELECT 1 FROM user_mfa WHERE user_id = ?').get(auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
+      const codes = withCodeLimit(auth.user.id, () => confirmEnrolment(ctx, auth.user.id, body.code, a().now()))
+      if (!codes) {
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'enrol' } })
+        fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
+      }
+      markSessionVerified(ctx.db, auth.session.id, a().now())
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrolled', target: auth.user.id })
+      // the person and the owner see it in Activity: an authenticator someone else added with a leaked password is
+      // noticed (a first enrolment needs only the password)
+      notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_enrolled', { alsoTarget: true, owners: true })
+      return { recoveryCodes: codes! }
+    })
+    // new recovery codes (Settings › Security): the route already checked the role, the verified second factor and the
+    // password (admin-reauth); the codes are only in this answer
+    kit.handle(API.renewMfaRecoveryCodes, ({ c, auth }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
+      if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
+      const codes = renewRecoveryCodes(ctx, auth.user.id)
+      if (!codes) fail('conflict', msg('mfaNotStarted', locale))
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_recovery_renewed', target: auth.user.id })
+      notifySignInChange(ctx, auth.user.id, auth.user.id, 'signin_mfa_codes_renewed', { alsoTarget: true, owners: true })
+      return { recoveryCodes: codes! }
+    })
+    kit.handle(API.verifyMfa, ({ c, auth, body }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
+      // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
+      if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
+      const how = withCodeLimit(auth.user.id, () => checkCode(ctx, auth.user.id, body.code, a().now()))
+      if (!how) {
+        audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })
+        fail('validation', msg('mfaWrongCode', locale), { fields: { 'body.code': 'wrong code' } })
+      }
+      markSessionVerified(ctx.db, auth.session.id, a().now())
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
+      return { ok: true as const }
+    })
 
     // my "Allow all websites" for the AI's web reads (tools/web-allow-all.ts, docs/DECISIONS.md "Allow all websites
     // covers the AI's web reads"): on only with the risk sentence the person was shown and while the team allows it;

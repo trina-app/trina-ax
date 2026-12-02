@@ -147,11 +147,12 @@ function Probe({ run }: { run: (h: { project: ReturnType<typeof useCopyProjectLi
 }
 async function press(run: Parameters<typeof Probe>[0]['run'], wait = true) {
   const m = await mount(<Probe run={run} />)
-  const before = useUi.getState().toasts.length
+  const before = useUi.getState().toasts
   try {
     await m.click('probe')
-    // done once it said something (copied or not)
-    if (wait) await m.until(() => useUi.getState().toasts.length > before, 'the toast')
+    // done once it said something (copied or not); the same words again fold into the toast on screen (store/ui.ts),
+    // so a new list, not a longer one
+    if (wait) await m.until(() => useUi.getState().toasts !== before, 'the toast')
     await m.settle(50)
   } finally {
     await m.unmount()

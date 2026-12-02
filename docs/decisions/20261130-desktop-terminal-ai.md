@@ -1,7 +1,7 @@
 # The AI reads the person's terminal freely, runs one approved line in its own tab, and stops only its own tabs
 
 - Date: 2026-11-30
-- Status: accepted
+- Status: accepted (its "No Always" rule is superseded by [20261201-terminal-always-allow](20261201-terminal-always-allow.md))
 - Supersedes: none (builds on [20261130-desktop-terminal](20261130-desktop-terminal.md))
 - Branch: feat/desktop-terminal-ai (owner pras, product owner Dion, 2026-11-30: "the same as Claude Desktop")
 

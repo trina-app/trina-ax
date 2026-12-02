@@ -29,7 +29,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { z } from 'zod'
 import { cleanLeadFor, type Budget, type CreatedInvite as CreatedInviteSchema, type Group, type Invite, type Locale, type Me, type TeamLink, type User } from '@mycel/shared/api'
-import { PRODUCT, TEMP_PASSWORD_TTL_DAYS, tempPasswordCharsOk } from '@mycel/shared'
+import { PRODUCT, TEMP_PASSWORD_TTL_HOURS, tempPasswordCharsOk } from '@mycel/shared'
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { formatDate, formatDateTime, formatMonthDay, formatShortDateTime } from '../../lib/format'
 import { chatTrashDays } from '../../lib/chat-trash'
@@ -60,6 +60,7 @@ import { PhoneListGroup, PhoneListRow } from '../../components/phone/PhoneList'
 import { useAdminBar, useUpTo } from './phoneBar'
 import { AdminBarActions, BarAdd, BarMore } from './barActions'
 import { confirmOriginKept } from './originKept'
+import { MfaMissing } from './MfaMissing'
 import { loadAdminInvites, readAdmin, useAdminGroups, useAdminRead, useAdminUsersNoAi } from '../../store/adminPeople'
 import { GuestsSection } from './Guests'
 import { GuestChoiceButtons, GuestChoiceForm, GuestChoicePanel, InviteKindTabs, useGuestChoice, type InviteKind } from '../../components/GuestInviteChoice'
@@ -397,8 +398,9 @@ export default function Members() {
         title={
           <>
             {t('members.title')}
-            {/* team members only: guests have their own list below and take no seat */}
-            <CountBadge n={users.data?.items.filter((u) => u.role !== 'guest').length} testId="members-count" />
+            {/* the active team members, as Admin Home counts them: guests have their own list below and take no seat, a
+                disabled account is in the list with its badge but is not counted (audit 2026-12-02 #49) */}
+            <CountBadge n={users.data?.items.filter((u) => u.role !== 'guest' && u.status === 'active').length} testId="members-count" />
           </>
         }
         desc={t('members.pageDesc')}
@@ -441,6 +443,8 @@ export default function Members() {
           <BarAdd label={t('members.inviteToTeam')} onClick={() => setInviteOpen(true)} testId="invite-new" />
         </AdminBarActions>
       )}
+      {/* owners and admins without two-step sign-in yet: a reminder to send them */}
+      {roleFilter !== 'guest' && <MfaMissing ids={users.data?.mfaMissing} people={users.data?.items ?? []} />}
       {/* the Role filter's Guests: only the guests' list below */}
       <section className="mb-8" aria-label={t('members.title')} hidden={roleFilter === 'guest'}>
         <Loadable state={users}>
@@ -1104,7 +1108,7 @@ function ResetPasswordDialog({ user, onClose, onDone }: { user: User; onClose: (
 }
 
 /** When a temporary password set now stops working (the server's answer is used when it gives one). */
-const inTempTtl = () => new Date(Date.now() + TEMP_PASSWORD_TTL_DAYS * 24 * 3600_000).toISOString()
+const inTempTtl = () => new Date(Date.now() + TEMP_PASSWORD_TTL_HOURS * 3600_000).toISOString()
 
 function AddMember({ groups, onClose, onCreated }: { groups: Group[]; onClose: () => void; onCreated: (user: User, r: { password: string; expiresAt: string; signInUrl: string }) => void }) {
   const t = useT()

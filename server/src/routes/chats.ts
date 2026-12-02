@@ -20,6 +20,7 @@ import { CHAT_COLS, PROJECT_COLS, decodeCursor, encodeCursor, iso, type ChatRow,
 import { hideTitle } from '../chat/title'
 import { isInternalChat, notInternalChat } from '../chat/internal-chats'
 import fs from 'node:fs'
+import { teamFs } from '../policy/pinned'
 import path from 'node:path'
 import { assertFolderFree, canRead, canSeeProject, canWrite, ensureProjectFolderEx, isTeamProject, lookupFolder, mayEditProject, mayManageProject, projectFolderName, projectPaths } from '../chat/projects'
 import { projectsRestored } from '../chat/project-restore'
@@ -42,6 +43,7 @@ import { budgetBlock } from '../admin/budgets'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
 import { deleteReply, listThread, markRead as markThreadRead, sendReply, threadSummaries } from '../chat/threads'
+import { markStepsUndone } from '../chat/step-undone'
 import { roomsOf } from '../rooms/service'
 import { confirmMac } from '../chat/confirm-key'
 import { WIDENING_PAGE } from '../chat/widening'
@@ -78,6 +80,7 @@ import { dismissUpdateNotice, joinUpdateNoticeProjects, updateNoticeProjects } f
 import { askSkillsOn, recordSkillsOn, skillsUnder } from '../skills/switch-on'
 import { canonicalTimeZone } from '../system/time-zone'
 import { windowOf } from '../http/window-owner'
+import { readdirPinned } from '../policy/pinned'
 
 /** The sender's device time zone for the turn (TurnSpec.timeZone, QA TC-4549), by its canonical IANA name: a name this
  * server does not know, or an offset, is dropped (the team's zone is used), never a refusal (an older browser's list
@@ -143,11 +146,12 @@ function stillEmpty(ctx: AppContext, me: string, r: ProjectRowT): boolean {
   if (ctx.db.query('SELECT 1 FROM schedules WHERE project_id = ? LIMIT 1').get(r.id)) return false
   // a job or dev server of its dev environment
   if (ctx.db.query('SELECT 1 FROM dev_env_jobs WHERE project_id = ? LIMIT 1').get(r.id) || ctx.db.query('SELECT 1 FROM dev_env_runs WHERE project_id = ? LIMIT 1').get(r.id)) return false
-  try { return fs.readdirSync(path.join(ctx.files.fx.root, ...segs)).length === 0 } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
+  try { return readdirPinned(path.join(ctx.files.fx.root, ...segs)).length === 0 } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
 }
 
 /** a folder made for a request goes again when a later step of it fails: nothing half-made stays behind */
-const removeMade = (top: string | null) => { if (top) try { fs.rmSync(top, { recursive: true, force: true }) } catch {} }
+// through held folders (policy/pinned.ts): a folder on the way swapped for a link is refused, never followed
+const removeMade = (root: string, top: string | null) => { if (top) try { teamFs.rmTree(root, top) } catch {} }
 
 /** Tell everyone else who sees the project that its instructions changed (tab 3 지침 6): who can read its folder, and
  * while the folder is in the trash only admins and the owner (canSeeProject; its old path may be read by others now). */
@@ -742,6 +746,15 @@ export const chatsRoutes: RouteModule = {
       return viewSources(ctx.db, ctx.files.fx, () => ctx.files.rules(), auth.user.id, m.id)
     })
 
+    // "Undone" on steps of my own answer the app took back (chat/step-undone.ts): the asker alone; anyone else, or a
+    // question, gets the 404 of a missing message
+    kit.handle(API.markStepsUndone, ({ c, params, body, auth }) => {
+      const chat = chatOf(rt, c, auth, params.id, 'view').row
+      const m = messageInChat(rt, chat.id, params.messageId)
+      if (m.role !== 'assistant' || !m.turn_id || rt.store.turnUser(m.turn_id) !== auth.user.id) fail('not_found')
+      markStepsUndone(rt, auth.user.id, m.id, body.stepIds)
+    })
+
     // "대화방에 보내기": a finished answer of my own chat to a room I am in, as my message, with the linked files asked
     // for attached; "confirm" first when some member cannot open a linked file or see material it used
     // (chat/answer-share.ts). Not from a room's AI session or a deleted chat (404).
@@ -1142,8 +1155,8 @@ export const chatsRoutes: RouteModule = {
         const want = typed ? `${parent.path}/${typed[3]}` : `${parent.path}/${projectFolderName(path.join(root, ...parent.path.split('/')), parent.path, projectPaths(db), slug ?? body.name, id)}`
         const f = ensureProjectFolderEx(ctx.files, p, want, locale)
         const segs = f.path.split('/')
-        if (segs.length !== 4 || segs[0] !== 'users' || segs[1] !== p.id || segs[2] !== 'projects') { removeMade(parent.createdTop ?? f.createdTop); place(false) }
-        try { db.transaction(() => { insert(f.path); audit(db, { actor: auth.user.id, action: 'project.create', target: id, detail: null }) })() } catch (e) { removeMade(parent.createdTop ?? f.createdTop); throw e }
+        if (segs.length !== 4 || segs[0] !== 'users' || segs[1] !== p.id || segs[2] !== 'projects') { removeMade(ctx.files.fx.root, parent.createdTop ?? f.createdTop); place(false) }
+        try { db.transaction(() => { insert(f.path); audit(db, { actor: auth.user.id, action: 'project.create', target: id, detail: null }) })() } catch (e) { removeMade(ctx.files.fx.root, parent.createdTop ?? f.createdTop); throw e }
         return projectOut(rt.store.projectRow(id)!, p, true, auth.user.id)
       }
 

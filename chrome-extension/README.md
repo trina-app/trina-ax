@@ -8,7 +8,7 @@
 Ask from Trina, Claude Code, Codex or Chrome's side panel. It works in its own background windows,<br>
 so your mouse, your keyboard and the tab you are reading stay yours.
 
-[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
+[Chrome Web Store](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (live, version 0.10.3, unlisted) · [Benchmarks](#benchmarks) · [Privacy](https://trina.app/privacy) · [한국어](README.ko.md)
 
 </div>
 
@@ -99,16 +99,6 @@ Claude in Chrome was not part of this test round: we compared tools an agent dri
 and did not run Claude in Chrome alongside them. Vendor numbers come from each vendor's own setup and cannot be compared
 with ours.
 
-**Where the others are better**
-
-- **Aside:** it publishes the best number on this
-  benchmark. It is a complete AI browser with its own agent, memory, password vault and a Windows app, and it works with
-  the ChatGPT or Claude plan you already pay for. No team server needed.
-- **ego lite:** free, no team server, and it runs many tasks at once in isolated spaces from any coding agent.
-- **Claude in Chrome:** made by Anthropic, already in the Chrome Web Store, nothing else to set up if you have a Claude
-  plan, and built into Claude Code (`claude --chrome`). It adds scheduled tasks and recorded workflows.
-- **Trina AX in Chrome without a team is Mac-only for now** (one setup command), Chrome shows its "debugging" bar
-  while it works, and linking profiles from the app is Mac-only for now.
 
 <sub>Sources, read 2026-11-30.
 [A1] [aside.com](https://aside.com) ·
@@ -149,12 +139,6 @@ The charts at the top, as numbers:
 10 minutes per task, and ran at the same time; automation flags were off for all of them. Two judges (Claude Opus and
 Claude Sonnet) read every run, and a task counts only when **both** say it was done.
 
-**Why you can trust these numbers more than our first ones.** Our first test, on 30 tasks, said Trina was ahead (24/30
-against Aside's 23). But we had tuned Trina on those very tasks. So we drew 40 new ones and ran everything again: Trina
-came **last** (21/40). We found the causes on a separate set (the AI was shown about 8 times less of each page than
-with Playwright MCP), fixed them without touching anything task-specific, and only then ran the 40-task set above,
-which nobody had opened. Its fingerprint was written down before the first change.
-
 **Read with care.**
 - 40 tasks is a small sample: a gap of 1–2 tasks is noise. Aside, Trina and Playwright MCP are on the same level.
 - \* ego lite did not run properly on our Mac (18 of 40 tasks timed out). Treat its row as our setup, not ego's best.
@@ -166,7 +150,7 @@ Every task, judge's reason, script and result file: [docs/benchmarks/chrome-onli
 ## Install
 
 1. **Chrome Web Store:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc)
-   (version 0.9.3, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
+   (version 0.10.3, unlisted: open it from this link). It updates itself and also installs in Edge and Brave.
 2. **As a developer, install it by hand:** build it ([DEVELOPING.md](DEVELOPING.md#build)), open `chrome://extensions`,
    turn on **Developer mode**, **Load unpacked** and pick `chrome-extension/dist`.
 
@@ -183,7 +167,9 @@ curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
 ```
 
 It puts one small program in `~/.trina-chrome`, registers it with your browsers and adds it to Claude Code, Codex and the
-Claude desktop app when they are there (no sudo, only your own files). Quit your AI app and open it again, press
+Claude desktop app when they are there (no sudo, only your own files). Each step prints the settings file it changed;
+Codex's is in `$CODEX_HOME` when that is set. To set up only one app, add `-s -- --only claude` (or `codex`,
+`claude-desktop`) after `sh`. Quit your AI app and open it again, press
 **Done — check** in the extension, then ask: *"Open example.com in my Chrome and summarize it."* The first time the AI needs
 a site, a small window in that profile asks you. **Connect all profiles** turns on every Chrome, Edge and Brave profile
 that has the extension with no click, and opens the store page in the others. Windows and Linux: coming soon.

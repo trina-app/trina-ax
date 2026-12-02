@@ -12,6 +12,7 @@ import { fileBody, lentDescriptors, streamFile } from '../../server/src/team-fil
 import { hashOpen, openChecked } from '../../server/src/team-files/place'
 import { HeicPreviews, previewKey } from '../../server/src/files/heic-preview'
 import { sha256hex as sha256 } from '../lib/c-app'
+import { onOpen, restoreOpen } from '../lib/fs-faults'
 
 const CHECKED = 'the file that was checked\n'.repeat(400)
 const OTHER = 'a file that was never checked\n'.repeat(400)
@@ -263,13 +264,13 @@ describe('HEIC preview', () => {
     const cache = path.join(a.data, `previewcache-${dir}`)
     cached(cache, PHOTO_A, 'jpeg of the checked photo')
     const f = check(`${dir}/photo.heic`)
-    const real = fs.openSync
+    // every open by name (fs.openSync or the team-path open, as its caller named it; not the Linux walk's own steps)
     let opens = 0
-    fs.openSync = ((p: fs.PathLike, ...rest: unknown[]) => { if (String(p) === f.abs) opens++; return (real as (...x: unknown[]) => number)(p, ...rest) }) as typeof fs.openSync
+    onOpen((p) => { if (p === f.abs) opens++ })
     try {
       const r = await new HeicPreviews(cache, { heifDec: null, imageIo: null }).jpeg(f.abs, { seen: f.st })
       expect(r?.bytes.toString()).toBe('jpeg of the checked photo')
-    } finally { fs.openSync = real }
+    } finally { restoreOpen() }
     expect(opens).toBe(1)
   })
 

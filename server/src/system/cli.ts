@@ -50,6 +50,7 @@
 //   restore-verify --dir <chain> --expect JSON   the same into a throwaway folder, compared with the backup's totals
 //   cloud-status [--onboarding]                  the app's part of TenantStatus (system/cloud-tenant.ts)
 //   cloud-idle                                   F2 sleep facts from status.json (system/cloud-tenant.ts)
+//   mfa-reset --username U                       remove an owner's or admin's authenticator (lost phone), JSON
 //   reset-link [--username U]                    one-time reset link at publicOrigins[0] (the owner by default), JSON;
 //                                                exit 3 "owner_recovery_locked" for an owner or admin after a hosted
 //                                                handover until owner-recovery-claimed (admin/handover.ts)
@@ -101,9 +102,10 @@ import { rekeyCredentials } from '../credentials/rekey'
 import { cloudIdle, cloudStatus, credentialsEscrowOut, resetLinkBase, setHostedSpeechKey } from './cloud-tenant'
 import { createResetLink } from '../auth/accounts'
 import { clearRecoveryLock, resetLinkRefused } from '../admin/handover'
-import { installAuth } from '../auth/service'
+import { authOf, installAuth } from '../auth/service'
+import { resetMfa } from '../auth/mfa'
 import { audit } from '../admin/audit'
-import { notifyHosting, type HostingNoticeEvent } from '../notifications/service'
+import { notifyHosting, notifySignInChange, type HostingNoticeEvent } from '../notifications/service'
 
 async function stdinJson(): Promise<unknown> {
   const text = await new Response(Bun.stdin.stream()).text()
@@ -378,6 +380,25 @@ export async function main(argv: string[]): Promise<number> {
       } finally { await ctx.close() }
       return 0
     }
+    // the control plane (tenant command mfa-reset, shared/src/cloud-protocol/tenant-commands.ts) and the operator: an owner
+    // or admin lost the authenticator and its recovery codes (auth/mfa.ts). JSON { ok, removed }
+    case 'mfa-reset': {
+      const u = arg(args, '--username')
+      if (!u) throw new Error('mfa-reset needs --username U')
+      const ctx = createContext({ config: cfg, db: openDb(dbFile), log: silentLogger })
+      ctx.onClose(() => ctx.db.close())
+      installAuth(ctx)
+      try {
+        const row = ctx.db.query('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL').get(u) as { id: string } | null
+        if (!row) throw new Error(`no account "${u}"`)
+        const removed = resetMfa(ctx.db, row.id)
+        authOf(ctx).endUserSessions(row.id, 'logout')
+        audit(ctx.db, { actor: null, action: 'auth.mfa_reset', target: row.id, detail: { via: 'ctl', had: removed } })
+        notifySignInChange(ctx, row.id, null, 'signin_mfa_reset', { alsoTarget: true, owners: true })
+        out({ ok: true, removed })
+      } finally { await ctx.close() }
+      return 0
+    }
     // the control plane: the new owner confirmed a recovery and billing contact in the product (its claim link), so
     // owner and admin reset links may go out again (to that contact). JSON { ok, cleared }
     case 'owner-recovery-claimed': {
@@ -444,7 +465,7 @@ export async function main(argv: string[]): Promise<number> {
       return 0
     }
     default:
-      console.error('usage: admin.js backup|list-backups|archive|restore-archive|restore-team|stage-restore|stage-update|switch|rollback|prune-versions|desktop-refresh|codex-login|codex-status|codex-logout|credentials-rekey|drive-rekey|google-broker-key|lan-cert|install-state|compare-versions|relay-key|setup-status|setup-token-rotate|cloud-backup|restore-artifacts|restore-verify|cloud-status|cloud-idle|reset-link|credentials-escrow-out|hosted-speech-key|update-window (see server/src/system/cli.ts)')
+      console.error('usage: admin.js backup|list-backups|archive|restore-archive|restore-team|stage-restore|stage-update|switch|rollback|prune-versions|desktop-refresh|codex-login|codex-status|codex-logout|credentials-rekey|drive-rekey|google-broker-key|lan-cert|install-state|compare-versions|relay-key|setup-status|setup-token-rotate|cloud-backup|restore-artifacts|restore-verify|cloud-status|cloud-idle|reset-link|mfa-reset|credentials-escrow-out|hosted-speech-key|update-window (see server/src/system/cli.ts)')
       return 2
   }
 }

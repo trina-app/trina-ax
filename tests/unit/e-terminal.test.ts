@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { asTermPlace, chatOfUrl, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
+import { askAnswerable, asTermPlace, chatOfUrl, echoedLine, historyOffLine, TERM_ASK_LOCK_MS, TERM_ASK_MIN_SHOWN_MS, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
 
 const desktop = join(import.meta.dir, '../../desktop')
@@ -94,13 +94,52 @@ describe('kept output and the dock', () => {
   })
 })
 
+describe("the AI's run question (D1, D2)", () => {
+  const head = { id: 'a2', command: 'rm -rf build', shownAt: 1000 }
+  test('an answer is taken only for the question on the bar, with the line it showed, once shown for a moment', () => {
+    expect(askAnswerable(head, 'a2', 'rm -rf build', 1000 + TERM_ASK_MIN_SHOWN_MS)).toBe(true)
+    // a double-click: the second click lands right after the next line took the first one's place
+    expect(askAnswerable(head, 'a2', 'rm -rf build', 1000 + 50)).toBe(false)
+    // the click was for the line before (its id or its text)
+    expect(askAnswerable(head, 'a1', 'ls', 2000)).toBe(false)
+    expect(askAnswerable(head, 'a2', 'ls', 2000)).toBe(false)
+    expect(askAnswerable(head, 'a2', undefined, 2000)).toBe(false)
+    // not shown yet, or no question
+    expect(askAnswerable({ id: 'a2', command: 'x' }, 'a2', 'x', 2000)).toBe(false)
+    expect(askAnswerable(undefined, 'a2', 'x', 2000)).toBe(false)
+    // the dock's own lock is longer than main's, so a real click is never refused
+    expect(TERM_ASK_LOCK_MS).toBeGreaterThan(TERM_ASK_MIN_SHOWN_MS)
+  })
+  test('the dock locks Run and sends the line it showed', () => {
+    const ui = readFileSync(join(desktop, 'src/ui/terminal.ts'), 'utf8')
+    expect(ui).toMatch(/const changed = askId !== s\.ask\.id \|\| askShown !== s\.ask\.command/)
+    expect(ui).toMatch(/if \(changed\) \{\n\s+askChanged = Date\.now\(\)\n\s+lockAsk\(\)/)
+    expect(ui).toContain('ui.term.answer(askId, yes, askShown, always)')
+    const main = readFileSync(join(desktop, 'src/main/main.ts'), 'utf8')
+    expect(main).toContain('terminal.answer(id, yes === true, shown, always)')
+  })
+  test('history expansion goes off in the AI tab of zsh, bash and csh', () => {
+    expect(historyOffLine('/bin/zsh')).toBe(' setopt no_bang_hist')
+    expect(historyOffLine('/usr/local/bin/bash')).toBe(' set +H')
+    expect(historyOffLine('/bin/tcsh')).toBe(' unset histchars')
+    expect(historyOffLine('/usr/bin/fish')).toBeNull()
+    expect(historyOffLine('/bin/sh')).toBeNull()
+  })
+  test('"started" only when the shell showed the line back', () => {
+    expect(echoedLine('\u001b[1m%\u001b[0m npm \u001b[32mrun\u001b[0m dev\r\n> dev\r\n', 'npm run dev')).toBe(true)
+    expect(echoedLine('% ', 'npm run dev')).toBe(false)
+    expect(echoedLine('% ' + 'x'.repeat(60) + '\r\n', 'x'.repeat(200))).toBe(true)
+  })
+})
+
 describe('wiring', () => {
   const main = readFileSync(join(desktop, 'src/main/main.ts'), 'utf8')
   test('only the dock page reaches the pty: every ui:term-* handler checks fromTerm', () => {
     const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
     expect(parts.length).toBeGreaterThan(8)
     for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
-    expect(main).not.toMatch(/bridge:term/)
+    // the team page reaches only the person's rules, to list and remove them (never the pty, never an add)
+    expect(main.match(/bridge:term[\w-]*/g)?.sort()).toEqual(['bridge:terminal-remove-rule', 'bridge:terminal-rules'])
   })
   test("the dock's CSP adds inline styles only; scripts stay 'self'", () => {
     expect(main).toContain(`const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")`)

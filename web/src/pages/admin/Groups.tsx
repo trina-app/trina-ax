@@ -12,7 +12,7 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import type { Group, User } from '@mycel/shared/api'
+import type { AdminGroup as Group, User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
 import { Button, Field, Modal, confirmDialog, inputCls, useMediaQuery } from '../../components/ui'
@@ -46,7 +46,16 @@ export default function Groups() {
   const remove = async (g: Group) => {
     // AI connections only this group may use are switched off by the delete (never given to the whole team): named here
     const off = connectionsOnlyFor(connections.data, { subjectType: 'group', subjectId: g.id })
-    const body = off.length ? <><p>{t('groups.deleteBody')}</p><p className="mt-2" data-testid="group-delete-ai-off">{t('groups.deleteAiOff', { names: off.join(', ') })}</p></> : t('groups.deleteBody')
+    // its folder stays, for admins only from now on, with what is in it (QA audit 12-02 B2: the dialog said nothing of
+    // it while its members lost it at once); a count of its first level when it can be read in time
+    const folder = g.folder ? await folderLine(g.folder) : null
+    const body = (
+      <>
+        <p>{t('groups.deleteBody')}</p>
+        {folder && <p className="mt-2" data-testid="group-delete-folder">{folder}</p>}
+        {off.length > 0 && <p className="mt-2" data-testid="group-delete-ai-off">{t('groups.deleteAiOff', { names: off.join(', ') })}</p>}
+      </>
+    )
     if (!(await confirmDialog({ title: t('groups.deleteTitle', { name: g.name }), body, confirm: t('common.delete'), danger: true }))) return
     // people the folder conversion added by name keep that access without the group: said with the delete
     if (!(await confirmOriginKept(g.memberIds.map((userId) => ({ userId, groupId: g.id })), { title: t('groups.originTitle'), show: t('groups.originShow'), close: t('common.close') }))) return
@@ -54,6 +63,17 @@ export default function Groups() {
     focus.removed(groups.data?.findIndex((x) => x.id === g.id) ?? 0)
     if (off.length) void connections.reload()
     await groups.reload()
+  }
+  /** "The folder “Sales” and the 12 items in it stay, but after this only admins can open it. …" (the count left out
+   * when the folder can't be read) */
+  const folderLine = async (folderPath: string): Promise<string> => {
+    const folder = folderPath.slice(folderPath.lastIndexOf('/') + 1)
+    try {
+      const r = await api.call(API.tree, { query: { path: folderPath } })
+      const n = r.entries.length
+      if (n > 0 && !r.nextCursor) return t('groups.deleteFolderItems', { folder, n })
+    } catch { /* the line without the count */ }
+    return t('groups.deleteFolder', { folder })
   }
   // a phone: a group's own page, pushed from its row
   const sub = useParams().sub
@@ -235,7 +255,9 @@ function GroupForm({ group, users, onClose, onSaved }: { group: Group | null; us
       }
     >
       <div className="space-y-3">
-        <Field label={t('groups.name')}>
+        {/* a rename keeps the folder's name (its links, scheduled tasks and skills point at it): said while the name differs
+            (docs/decisions/20261202-files-sharing-p1.md) */}
+        <Field label={t('groups.name')} hint={group?.folder && name.trim() && name.trim() !== group.name ? t('groups.renameFolder', { folder: group.folder.slice(group.folder.lastIndexOf('/') + 1) }) : undefined}>
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} data-autofocus data-testid="group-name" />
         </Field>
         <Field label={t('groups.description')}>

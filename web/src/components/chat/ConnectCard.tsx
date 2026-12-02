@@ -11,11 +11,13 @@
 // A team connection: who may use it, just the admin or everyone.
 // Google for an owner or admin (`teamOffer`, #253): Connect for the team opens the very dialog of Admin › Connected apps
 // and the welcome tools step (integrations/GoogleTeam.tsx: a shared Drive, or the team's shared Google account), beside
-// the person's own Drive sign-in; for Gmail, Calendar, Docs or Sheets (google_app) their own connects on its page in
-// Settings › Connectors, as for everyone, and "I've connected it" then finishes the card. Not in the phone app (no
-// Google sign-in there). Members never get these cards' team way: a member's Gmail, Calendar, Docs or Sheets card has only
-// "Connect my Gmail", to the same page (QA TC-8034). In the phone app, where that page cannot sign in, the card says to
-// connect on a computer and "I've connected it" finishes it afterwards.
+// the person's own Drive sign-in; for Gmail, Calendar, Docs or Sheets (google_app) their own Connect (or Reconnect, for
+// one whose sign-in stopped working) starts Google's sign-in right here, the same steps as on its page in Settings ›
+// Connectors (useGoogleAppSignIn), and the card finishes once Google is done (audit 2026-12-02 #5: the button only
+// opened that page, where the person pressed Connect a second time). Not in the phone app (no Google sign-in there).
+// Members never get these cards' team way: a member's Gmail, Calendar, Docs or Sheets card has only "Connect my Gmail"
+// (QA TC-8034). In the phone app, where Google cannot sign in, the card says to connect on a computer and "I've connected
+// it" finishes it afterwards.
 // "Not now" skips. A failed check keeps the card and the box for another key. The card closes when the server sends
 // turn.request.closed, and right away here after a connected or skipped answer. Never answered from the message box.
 // Trust (lib/connectCard.ts cardTrust): a service in the app's list at exactly its official address says so; any other
@@ -32,9 +34,7 @@ import { adminAllowsDomains } from '@mycel/shared'
 import type { TurnConnectResult } from '@mycel/shared/api'
 import { errorText, isApiError } from '../../lib/api'
 import { cardTrust, connectCase, notOfficialOf, connectWithKey, connectWithoutKey, finishConnect, hostOffName, skipConnect, type ConnectAccess, type ConnectServiceRequest } from '../../lib/connectCard'
-import { builtInName, lineKey, type BuiltInId } from '../../lib/googleApps'
-import { connectorHref } from '../../lib/connectors'
-import { navigateTo } from '../../lib/nav'
+import { builtInName, lineKey, signInFailedKey, type BuiltInId } from '../../lib/googleApps'
 import { signInReturnHost } from '../../lib/integrations'
 import { mobileApp } from '../../lib/mobile'
 import { canSeal } from '../../lib/seal'
@@ -44,6 +44,7 @@ import { reserveSignInWindow, useSignIn } from '../integrations/IntegrationRow'
 import { DriveFlowPanel, useDriveFlow } from '../settings/DriveConnection'
 import { CopySignInLink } from '../integrations/CopySignInLink'
 import { GoogleTeamDialog, googleTeamOn, useGoogleTeam } from '../integrations/GoogleTeam'
+import { SignInSteps, useGoogleAppSignIn } from '../integrations/GoogleAppConnector'
 import { Badge, Button, ErrorNote, LinkButton, inputCls } from '../ui'
 
 type Busy = 'connect' | 'done' | 'skip' | null
@@ -65,9 +66,10 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const [signInId, setSignInId] = useState<string | null>(null)
   /** signed in / Drive connected but telling the server failed: offer it again */
   const [doneFailed, setDoneFailed] = useState(false)
-  /** google_app: the person opened the app's page to connect their own (the card then offers "I've connected it") */
-  const [ownOpened, setOwnOpened] = useState(false)
   const signIn = useSignIn(() => void finish())
+  // google_app: the person's own Google sign-in for the app, on the card (any app id when the card is another kind: the
+  // hook is always called, and started only from a google_app card's button)
+  const gapp = useGoogleAppSignIn((r.googleApp ?? 'gmail') as GoogleAppId, () => void finish())
   const drive = useDriveFlow((c) => {
     if (c.status === 'connected') void finish()
   })
@@ -89,7 +91,7 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const phone = !!mobileApp()
   const secure = canSeal()
   const flow = signIn.state
-  const working = busy !== null || (!!flow && ['starting', 'pending', 'exchanging'].includes(flow.state))
+  const working = busy !== null || gapp.busy || (!!flow && ['starting', 'pending', 'exchanging'].includes(flow.state))
   /** the Google tool of a google_drive or google_app card, and whether it offers Connect for the team */
   const googleId: BuiltInId | null = r.target === 'google_drive' ? 'google-drive' : r.target === 'google_app' && r.googleApp ? r.googleApp : null
   const teamWay = !!googleId && !!r.teamOffer && !phone
@@ -172,11 +174,12 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
   const skip = () => {
     signIn.cancel()
     if (drive.inProgress) void drive.cancel()
+    if (gapp.inProgress) void gapp.cancel()
     void run('skip', () => skipConnect(r))
   }
 
   const teamConnect = teamWay && googleId && !drive.inProgress && (
-    <TeamConnect id={googleId} primary={kase === 'google_app' && !ownOpened} disabled={working} onConnected={() => void finish()} />
+    <TeamConnect id={googleId} primary={kase === 'google_app' && !gapp.inProgress} disabled={working} onConnected={() => void finish()} />
   )
   const primary = doneFailed ? (
     <Button size="sm" variant="primary" busy={busy === 'done'} onClick={() => void finish()} data-testid="connect-finish">
@@ -201,13 +204,14 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
       </Button>
     )
   ) : kase === 'google_app' ? (
-    ownOpened || phone ? (
+    phone ? (
       <Button size="sm" variant="primary" busy={busy === 'done'} disabled={working} onClick={() => void finish()} data-testid="connect-own-done">
         {t('connect.ownDone')}
       </Button>
-    ) : r.googleApp && (
-      <Button size="sm" variant={teamWay ? 'secondary' : 'primary'} disabled={working} onClick={() => { setOwnOpened(true); navigateTo(connectorHref(r.googleApp as GoogleAppId)) }} data-testid="connect-own">
-        {r.teamOffer ? t('connect.ownConnect') : t('connect.ownConnectApp', { name })}
+    ) : r.googleApp && !gapp.inProgress && (
+      // Google's sign-in starts in the click (its window is reserved then), the same as Connect on the app's page
+      <Button size="sm" variant={teamWay ? 'secondary' : 'primary'} busy={gapp.busy} disabled={working} onClick={() => void gapp.start()} data-testid="connect-own">
+        {r.reconnect ? t('drive.reconnect') : r.teamOffer ? t('connect.ownConnect') : t('connect.ownConnectApp', { name })}
       </Button>
     )
   ) : (
@@ -390,8 +394,9 @@ export default function ConnectCard({ request: r }: { request: ConnectServiceReq
             <p className="text-muted">{t(lineKey(googleId))}</p>
             {teamWay && <p className="text-muted" data-testid="connect-team-way">{t('connect.teamWay')}</p>}
             {phone
-              ? <p className="text-muted" data-testid="connect-own-on-computer">{t('integrations.onComputer', { name: builtInName(googleId) })}</p>
-              : <p className="text-xs text-muted" data-testid="connect-own-where">{t('connect.ownWhere')}</p>}
+              ? <p className="text-muted" data-testid="connect-own-on-computer">{t(r.reconnect ? 'integrations.reconnectOnComputer' : 'integrations.onComputer', { name: builtInName(googleId) })}</p>
+              : !gapp.inProgress && <p className="flex items-start gap-1.5 text-xs text-muted" data-testid="connect-own-where"><Lock size={12} className="mt-0.5 shrink-0" aria-hidden /><span className="min-w-0 [overflow-wrap:anywhere]">{t('connect.signInWhere')}</span></p>}
+            <SignInSteps d={gapp} testId="connect-gapp" failed={t(signInFailedKey(gapp.reason))} />
           </>
         )}
 

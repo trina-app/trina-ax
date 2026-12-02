@@ -5,7 +5,8 @@
 // docs/INTEGRATIONS.md "Your own app"), cited "Calendar MCP server" pages to the person and asked for the event's length
 // and place before anything was connected (AI scenario CON-01.calendar, 2026-11-17). The tool now answers for these
 // four by name, or by a Google API address, with the app's real state and the one next step. Where the next step is a
-// person's own Connect, a card carries it as a button (googleAppTeamCard, googleAppOwnCard); the sign-in stays on the page.
+// person's own Connect or Reconnect, a card carries it as a button (googleAppTeamCard, googleAppOwnCard,
+// googleAppReconnectCard) that starts the same Google sign-in as the app's page.
 import type { GoogleAppId, GoogleAppView, Locale, Role } from '@mycel/shared/api'
 import { SCREEN } from '../policy/refusal'
 
@@ -70,4 +71,11 @@ export function googleAppTeamCard(app: { status: GoogleAppView['status']; reason
  * no connections, so never. */
 export function googleAppOwnCard(app: { status: GoogleAppView['status']; reason: GoogleAppView['reason']; shared?: { status: 'connected' | 'needs_reconnect' } | null }, role: Role): boolean {
   return role === 'member' && app.status === 'disconnected' && app.reason === null && !app.shared
+}
+
+/** Anyone (not a guest) whose own connection of the app needs a new sign-in (it expired or was revoked at Google): a card
+ * whose button starts Google's sign-in again, the same as Reconnect on the app's page (audit 2026-12-02 #5: the AI only
+ * said "go to Settings › Connectors and press Reconnect"). Their own account, never the team's. */
+export function googleAppReconnectCard(app: { status: GoogleAppView['status'] }, role: Role): boolean {
+  return role !== 'guest' && app.status === 'needs_reconnect'
 }

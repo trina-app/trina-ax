@@ -3,7 +3,7 @@
 // Shown only when all of these hold (webPushAskShows): a web browser that can get Web Push (not the desktop app, not the
 // phone app, an https address, not an iPhone browser tab), the browser has not been asked yet (permission 'default'),
 // the team server offers Web Push with a valid key, the person is signed in and did not turn push off themselves, and
-// this device did not put the line away in the last 7 days ([나중에]) or block notifications from it (for good: Settings
+// this device did not put the line away in the last 30 days ([나중에]) or block notifications from it (for good: Settings
 // › Notifications says how to undo that). Microsoft Edge too: the team server delivers through its push service (WNS)
 // since feat/edge-push. [알림 켜기] runs enablePush right in the click (the browser's question needs the click), so the
 // server's settings and the service worker are made ready before the line shows.
@@ -19,7 +19,7 @@ import { pushNeedsInstall } from './pwa'
 type Settings = z.infer<typeof PushSettings>
 /** this device's answers: [나중에] (when, ms) and a "block" from the line (for good) */
 export const ASK_LATER_KEY = 'mycel.webPush.later', ASK_BLOCKED_KEY = 'mycel.webPush.blocked'
-export const ASK_LATER_MS = 7 * 24 * 60 * 60 * 1000
+export const ASK_LATER_MS = 30 * 24 * 60 * 60 * 1000
 const read = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const write = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* storage blocked */ } }
 
@@ -125,7 +125,7 @@ export async function turnOnWebPush(): Promise<'on' | 'blocked' | 'failed' | nul
   }
 }
 
-/** [나중에]: away for 7 days on this device. */
+/** [나중에]: away for 30 days on this device (audit 12-02 #41: a week felt like every visit). */
 export function webPushAskLater(now = Date.now()): void {
   write(ASK_LATER_KEY, String(now))
   useWebPushAsk.setState({ show: false, failure: null })

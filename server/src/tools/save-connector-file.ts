@@ -21,6 +21,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import type { z } from 'zod'
 import type { SaveConnectorFileInput } from '@mycel/shared'
+import { fileShareUrl } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { ToolCtx } from '../files/service'
 import { getMedia, MEDIA_PREFIX } from '../integrations/connections/media'
@@ -169,7 +170,8 @@ export async function saveConnectorFile(ctx: AppContext, a: Input, t: ToolCtx): 
     const note = made.conflictCopyOf ? `\n${made.conflictCopyOf} already existed and was not read in this turn, so this was saved as a copy next to it; the original is unchanged.` : ''
     const picture = SHOWN_PICTURE.test(made.path) && type.startsWith('image/')
     return {
-      text: `Saved the original file "${name}" as ${made.path} (${humanBytes(made.size)}).${note}${picture ? `\n${PICTURE_SHOWN}` : ''}`,
+      // the link to give the user, like every other save (SOURCE_LINK_RULE: the file by its name, never its path)
+      text: `Saved the original file "${name}" as ${made.path} (${humanBytes(made.size)}). Link for the user: [${made.path.split('/').pop()!.replace(/([[\]\\])/g, '\\$1')}](${fileShareUrl(made.path, 'preview')})${note}${picture ? `\n${PICTURE_SHOWN}` : ''}`,
       ...(picture ? { stepImages: [{ path: made.path, alt: name }] } : {}),
       summary: `save_connector_file -> ${made.path} (${made.size} B, ${type.slice(0, 100)}, sha256 ${made.sha256}) from ${from.slice(0, 300)}`,
       structured: { path: made.path, size: made.size, sha256: made.sha256, type, ...(made.conflictCopyOf ? { conflictCopyOf: made.conflictCopyOf } : {}) },

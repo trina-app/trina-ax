@@ -160,11 +160,12 @@ for (const timezoneId of ['Asia/Jakarta', 'UTC']) {
         await expect(list.getByTestId('schedule-item')).toHaveCount(6)
         await expect(list.getByTestId('schedule-item').filter({ hasText: 'Completed once' })).toContainText(dict['schedules.completed'])
         await expect(list.getByTestId('schedule-item').filter({ hasText: 'Future once' })).toContainText(dict['schedules.paused'])
-        await expect(page.getByTestId('scheduled-tz')).toHaveText(dict['schedules.timeZone'].replace('{tz}', 'Asia/Seoul'))
-        // Expected Seoul wall time, independent of the browser zone and ICU punctuation.
+        // the zone line: the times are the reader's (this browser's zone), the team runs on Seoul (audit 2026-12-02 A3)
+        await expect(page.getByTestId('scheduled-tz')).toHaveText(dict['schedules.timeZoneYours'].replace('{tz}', timezoneId === 'UTC' ? 'UTC' : `${{ ko: '자카르타', en: 'Jakarta', id: 'Jakarta' }[locale]} (UTC+7)`).replace('{team}', `${{ ko: '서울', en: 'Seoul', id: 'Seoul' }[locale]} (UTC+9)`))
+        // the next run on the reader's clock (this browser's zone), as everywhere else in the app
         const wall = await page.evaluate(({ locale }) => {
-          const formatter = new Intl.DateTimeFormat({ ko: 'ko-KR', en: 'en-US', id: 'id-ID' }[locale], { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })
-          return [formatter.format(new Date('2026-10-29T00:09:00Z')), formatter.format(new Date('2026-10-29T00:10:00Z'))]
+          const formatter = new Intl.DateTimeFormat({ ko: 'ko-KR', en: 'en-US', id: 'id-ID' }[locale], { dateStyle: 'medium', timeStyle: 'short' })
+          return [formatter.format(new Date('2026-10-28T15:09:00Z')), formatter.format(new Date('2026-10-28T15:10:00Z'))]
         }, { locale })
         let view = await open('active')
         await expect(view.getByTestId('schedule-status')).toHaveText(dict['schedules.next'].replace('{time}', wall[0]!))

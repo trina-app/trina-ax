@@ -3,6 +3,8 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
+import { mfaMissing, resetMfa } from '../auth/mfa'
+import { notifySignInChange } from '../notifications/service'
 import { mailInOf } from '../rooms/apps/mail/service'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import { linkPeopleIn } from '../files/shares'
@@ -11,7 +13,9 @@ import { API, EngineId, OWNER_ONLY_SETTINGS, type EngineId as EngineIdT } from '
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { fail } from '../http/errors'
-import { createGuestInviteFor, createInvite, guestInviteLimit, createResetLink, linkBase, listInvites, revokeInvite } from '../auth/accounts'
+import { createGuestInviteFor, createInvite, guestInviteLimit, createResetLink, linkBase, listInvites, renewGuestLinkFor, revokeInvite } from '../auth/accounts'
+import { cancelGuestLink, listGuestLinks } from '../auth/guest-invites'
+import { userRef } from '../auth/users'
 import { convertGuest, disablePlacelessGuests, updateGuestAi } from '../admin/guests'
 import { msg } from '../auth/messages'
 import { requireReauth } from '../auth/reauth'
@@ -84,6 +88,8 @@ export const adminRoutes: RouteModule = {
     const engineCache = engineStatusCache(ctx)
 
     // ---------------- users ----------------
+    // owners and admins without two-step sign-in yet (auth/mfa.ts): Admin › Members reminds them
+    const mfaMissingOf = () => { const ids = mfaMissing(ctx); return ids ? { mfaMissing: ids } : {} }
     kit.handle(API.listUsers, ({ query, auth }) => {
       // "No AI" only for the screens that show it (Admin › Members, the owner's checklist)
       let problems = {}
@@ -94,12 +100,22 @@ export const adminRoutes: RouteModule = {
       const open = openDeletionRequests(ctx, auth.user.role === 'owner' ? undefined : 'member')
       const deletionDue = Object.fromEntries(open.flatMap((r) => (r.dueAt ? [[r.userId, r.dueAt]] : [])))
       // who connected a Google account to sign in with: "Google" beside them (ids only, never the account)
-      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db) }
+      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db), ...mfaMissingOf() }
     })
     kit.handle(API.createUser, ({ c, body }) => createUser(c, ctx, body))
     kit.handle(API.updateUser, ({ c, params, body }) => updateUser(c, ctx, params.id, body))
     kit.handle(API.deleteUser, ({ c, params, query, body }) => deleteUser(c, ctx, params.id, query.personalFolder, body))
     kit.handle(API.resetPassword, ({ c, params, body }) => resetPassword(c, ctx, params.id, body))
+    // an owner resets someone's authenticator (auth/mfa.ts): a lost phone, or a secret this server can no longer open
+    kit.handle(API.resetUserMfa, ({ params, auth }) => {
+      const u = ctx.db.query('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').get(params.id) as { id: string } | null
+      if (!u) fail('not_found')
+      const had = resetMfa(ctx.db, u!.id)
+      authOf(ctx).endUserSessions(u!.id, 'logout')
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_reset', target: u!.id, detail: { via: 'admin', had } })
+      notifySignInChange(ctx, u!.id, auth.user.id, 'signin_mfa_reset', { alsoTarget: true, owners: true })
+      return { ok: true as const }
+    })
     kit.handle(API.createResetLink, ({ c, params, auth }) => {
       guardResetLink(c, ctx, params.id)
       return createResetLink(ctx, params.id, auth.user.id, linkBase(c, ctx))
@@ -122,6 +138,9 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.createInvite, ({ c, body }) => createInvite(c, ctx, body))
     kit.handle(API.createGuestInvite, ({ c, body }) => createGuestInviteFor(c, ctx, body))
     kit.handle(API.guestInviteLimit, ({ c }) => guestInviteLimit(c, ctx))
+    kit.handle(API.listGuestLinks, ({ c, query }) => listGuestLinks(ctx, c.get('auth')!.user.id, query, (id) => userRef(ctx.db, id)))
+    kit.handle(API.cancelGuestLink, ({ c, params }) => cancelGuestLink(ctx, c.get('auth')!.user.id, params.id))
+    kit.handle(API.renewGuestLink, ({ c, params }) => renewGuestLinkFor(c, ctx, params.id))
     kit.handle(API.convertGuest, ({ c, params }) => convertGuest(c, ctx, params.id))
     kit.handle(API.updateGuestAi, ({ c, params, body }) => updateGuestAi(c, ctx, params.id, body))
     kit.handle(API.revokeInvite, ({ c, params }) => revokeInvite(c, ctx, params.id))

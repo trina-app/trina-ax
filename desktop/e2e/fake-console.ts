@@ -34,6 +34,10 @@ export interface Scenario {
   resumeError: { code: string; status: number } | null
   /** POST /email/verify answers code_expired for the newest code */
   emailCodeExpired: boolean
+  /** the console's second factor at /email/verify (CASA 3.3.1, owner-claim.ts): 'required' = a right mail code without
+   * mfaCode answers mfa_required (the code is not spent) and mfaCode must be MFA_CODE; 'setup' = mfa_setup_required.
+   * null (the default): no second factor asked */
+  emailMfa: 'required' | 'setup' | null
   /** the next GET /teams/:id of a team being made says this setup failure (still provisioning), until a retry */
   provisionError: 'slug_conflict' | 'setup_failed' | null
   /** the bodies of POST /teams/:id/retry */
@@ -41,6 +45,9 @@ export interface Scenario {
   /** the first unauthenticated GET /me answers (the app's "does the console offer it" ask), then as usual */
   meFirst: Array<'redirect' | number>
 }
+
+/** the authenticator code the fake console takes when it asks for one (Scenario.emailMfa) */
+export const MFA_CODE = '246810'
 
 const freePlan = { maxActiveMembers: 3, maxConcurrency: 1, diskGB: 5, termsUrl: 'https://terms.example.test/free', privacyUrl: 'https://terms.example.test/privacy', termsVersion: 'free-2026-11' }
 
@@ -53,7 +60,7 @@ export async function startFakeConsole() {
   let mailSeq = 0
   const log: { method: string; path: string; body: unknown; auth: string | null; cookie: string | null }[] = []
   let polls = 0
-  const sc: Scenario = { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, provisionError: null, retries: [], meFirst: [] }
+  const sc: Scenario = { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, emailMfa: null, provisionError: null, retries: [], meFirst: [] }
   const claims = new Set<string>()
   const setups: { claim: string; password: string | null }[] = []
 
@@ -93,7 +100,8 @@ export async function startFakeConsole() {
     if (p === '/api/app/v1/email/start' && req.method === 'POST') {
       const b = parseAppEmailStart(body)
       if (!b) return fail(res, 400, 'invalid_request')
-      const code = String(100000 + ++mailSeq)
+      // the console's letters-and-digits code (trina-cloud #235: no 0, O, 1, I, L)
+      const code = 'K7' + [...String(++mailSeq).padStart(4, '0')].map((d) => 'ABCDEFGHJK'[Number(d)]).join('')
       mails.set(b.email, { code, challenge: b.challenge, store: b.store === true, wrong: 0 })
       sent.push({ email: b.email, code, locale: String(b.locale), store: b.store === true })
       return send(res, 200, { ok: true })
@@ -103,9 +111,15 @@ export async function startFakeConsole() {
       const m = b ? mails.get(b.email) : undefined
       if (!b || !m || typeof b.verifier !== 'string' || createHash('sha256').update(b.verifier).digest('base64url') !== m.challenge) return fail(res, 400, 'code_invalid')
       if (sc.emailCodeExpired) return fail(res, 400, 'code_expired')
-      if (b.code !== m.code) {
+      // the console compares the code in upper case (trina-cloud #235)
+      if (b.code.toUpperCase() !== m.code) {
         if (++m.wrong >= 3) { mails.delete(b.email!); return fail(res, 429, 'code_exhausted') }
         return fail(res, 400, 'code_invalid')
+      }
+      if (sc.emailMfa === 'setup') return fail(res, 403, 'mfa_setup_required')
+      if (sc.emailMfa === 'required') {
+        if (!b.mfaCode) return fail(res, 403, 'mfa_required')
+        if (b.mfaCode !== MFA_CODE) return fail(res, 400, 'mfa_invalid')
       }
       mails.delete(b.email!)
       const token = randomBytes(32).toString('base64url')
@@ -273,7 +287,7 @@ else fetch('/api/setup/console/preview', { method: 'POST', headers: { 'content-t
     /** the codes "mailed" so far (newest last) */
     sent,
     reset() {
-      Object.assign(sc, { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, provisionError: null, retries: [], meFirst: [] })
+      Object.assign(sc, { old: false, email: 'owner@example.com', owner: 'google', team: null, freeLeft: true, waitlist: false, createError: null, claimError: null, provisionPolls: 1, expireOnPoll: false, resumeError: null, emailCodeExpired: false, emailMfa: null, provisionError: null, retries: [], meFirst: [] })
       log.length = 0
       sent.length = 0
       mails.clear()

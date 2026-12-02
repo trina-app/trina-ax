@@ -1017,7 +1017,16 @@ function PendingRow({ roomId, p }: { roomId: string; p: PendingSend }) {
         </p>
       )}
       {p.files.length > 0 && <p className="truncate text-xs text-muted">{p.files.map((f) => f.name).join(', ')}</p>}
-      {p.state === 'sending' ? (
+      {p.state === 'sending' && p.offline && !p.updating ? (
+        // no connection (QA audit 12-02 #38): it goes by itself once the connection is back (store/rooms.ts post), and
+        // Cancel lets it go instead
+        <div className="flex flex-wrap items-center gap-2 text-xs" role="status" data-testid="room-send-waiting-connection">
+          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
+          <Button size="sm" variant="ghost" onClick={() => useRooms.getState().discard(roomId, p.clientMessageId)} data-testid="room-send-cancel">
+            {t('common.cancel')}
+          </Button>
+        </div>
+      ) : p.state === 'sending' ? (
         <p className="text-xs text-faint" role="status" data-testid={p.updating ? 'room-send-waiting-update' : undefined}>
           {p.updating ? t('conn.updatingUnsent') : t('rooms.sending')}
         </p>

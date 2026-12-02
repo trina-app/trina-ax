@@ -37,6 +37,16 @@ describe('trashedProjects', () => {
     expect(trashedProjects(list)).toEqual([])
     expect(trashedProjects(null)).toEqual([])
   })
+  test('one past the day the trash deletes it for good (the day it went there + the team\'s trash days): not listed (QA audit 12-02 B6)', () => {
+    const now = Date.parse('2026-12-02T00:00:00.000Z')
+    const list = [
+      P('gone', { trashed: { by: null, at: '2026-11-01T00:00:00.000Z' }, inTrash: true, wasMember: true }),
+      P('kept', { trashed: { by: null, at: '2026-11-20T00:00:00.000Z' }, inTrash: true, wasMember: true }),
+    ]
+    expect(trashedProjects(list, { days: 30, now }).map((p) => p.id)).toEqual(['kept'])
+    // days unknown (an older server): nothing hidden
+    expect(trashedProjects(list, { now }).map((p) => p.id)).toEqual(['kept', 'gone'])
+  })
 })
 
 describe('showsProjectsTrash', () => {

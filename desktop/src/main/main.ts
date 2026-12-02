@@ -49,6 +49,7 @@ import { storeBuild } from '../common/update'
 import { windowsAppUserModelId } from '../common/app-id'
 import { macShareExtensionPath, macShareGroupDir, ShareInbox, shareLinkId } from '../common/share-in'
 import { refusesUnsandboxed, registersLinkHandler } from '../common/linux'
+import { macRegistersBundle } from '../common/link-handler'
 import { AppWindow, type AllowAllOutcome } from './app-window'
 import { workFilesVersion } from './work-files'
 import { scanAsk } from '../common/work-files'
@@ -188,10 +189,12 @@ else if (primary && process.env.MYCEL_DESKTOP_REGISTER_SCHEME === '1' && process
 // macOS: LaunchServices hands a link to ONE registered copy of the app with this bundle id, and old builds, mounted
 // installers or copies elsewhere on the disk may stay registered (owner's Mac 2026-11-22: 23 of them). It then starts
 // that copy instead of passing the link to this one. Register this copy again at every start, so its path is the
-// newest registration (best effort; ./link-forward.ts covers a newer copy that is started anyway).
-if (primary && app.isPackaged && process.platform === 'darwin' && !process.mas) {
+// newest registration (best effort; ./link-forward.ts covers a newer copy that is started anyway). Only the installed
+// app (in /Applications or ~/Applications) does it: a test copy with its own data folder, a mounted installer or a build
+// folder must not take the links of the whole Mac (../common/link-handler.ts).
+if (primary && process.platform === 'darwin' && !process.mas) {
   const bundle = resolve(process.execPath, '../../..')
-  if (bundle.endsWith('.app')) execFile(LSREGISTER, ['-f', bundle], { timeout: 15_000 }, (e) => handoffLog(`registered this copy for ${LINK_SCHEME}: links: ${e ? 'failed' : 'ok'}`))
+  if (macRegistersBundle({ packaged: app.isPackaged, env: process.env, bundle, home: homedir() })) execFile(LSREGISTER, ['-f', bundle], { timeout: 15_000 }, (e) => handoffLog(`registered this copy for ${LINK_SCHEME}: links: ${e ? 'failed' : 'ok'}`))
 }
 // What another Mac app shared through the share menu (common/share-in.ts; desktop/native/share-extension): the
 // extension's link names a folder in the App Group container, which comes into this app's data folder and waits for the
@@ -489,6 +492,7 @@ function registerIpc() {
   ipcMain.on('ui:create-google', (e) => fromShell(e) && createTeam?.google())
   ipcMain.on('ui:create-send-code', (e, email: unknown) => fromShell(e) && typeof email === 'string' && void createTeam?.sendCode(email.slice(0, 300)))
   ipcMain.on('ui:create-verify', (e, code: unknown) => fromShell(e) && typeof code === 'string' && void createTeam?.verifyCode(code.slice(0, 20)))
+  ipcMain.on('ui:create-verify-mfa', (e, code: unknown) => fromShell(e) && typeof code === 'string' && void createTeam?.verifyMfa(code.slice(0, 20)))
   ipcMain.on('ui:create-other-email', (e) => fromShell(e) && createTeam?.otherEmail())
   ipcMain.on('ui:create-cancel', (e) => fromShell(e) && createTeam?.cancel())
   ipcMain.on('ui:create-submit', (e, name: unknown, slug: unknown, agreedAt: unknown) => {
@@ -513,7 +517,12 @@ function registerIpc() {
   ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
   ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
   // the person's answer to the AI's run, on the pane's own bar only (never the team page)
-  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true))
+  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown, always))
+  // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
+  ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
+    if (!fromTerm(e) || typeof id !== 'string') return
+    void win?.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) terminal.removeRule(team, me, id) })
+  })
   ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
   ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
@@ -580,7 +589,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -610,6 +619,20 @@ function registerIpc() {
   })
   // app-led Chrome linking (main/chrome-profiles.ts): the team page lists the profiles, opens one, and answers the
   // app's pair requests (only the page that was asked)
+  // the terminal's rules for Settings › Allowed for <app> (main/terminal.ts): the signed-in person's own on this computer;
+  // the page may list and remove them, never add one
+  ipcMain.handle('bridge:terminal-rules', async (e) => {
+    if (!fromApp(e) || !terminal.available) return []
+    const me = await win?.terminalPerson()
+    const team = win?.team?.id
+    return me && team ? terminal.rules(team, me).map((r) => ({ id: r.id, pattern: r.pattern, folder: r.folder, at: r.at })) : []
+  })
+  ipcMain.handle('bridge:terminal-remove-rule', async (e, id: unknown) => {
+    if (!fromApp(e) || typeof id !== 'string') return false
+    const me = await win?.terminalPerson()
+    const team = win?.team?.id
+    return !!(me && team && terminal.removeRule(team, me, id))
+  })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
   ipcMain.handle('bridge:chrome-profiles-connect', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.connect(p as { browser: unknown; dir: unknown }) : 'failed'))
@@ -629,7 +652,10 @@ function registerIpc() {
     if (isTerminalTool(call.data.tool)) {
       const team = win!.team?.id
       if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
-      return terminal.aiCall(team, call.data)
+      // the person signed in to this team, as the app itself checks it (the tabs and rules are theirs)
+      const me = await win!.terminalPerson()
+      if (!me || win!.team?.id !== team) return errorResult(call.data.callId, 'Who is signed in could not be checked. Sign in and try again.')
+      return terminal.aiCall(team, me, call.data)
     }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')
     const pane = win!.pane
@@ -803,12 +829,27 @@ function teamMenuItems(): MenuItemConstructorOptions[] {
   return [...teamItems, ...(teamItems.length ? [{ type: 'separator' as const }] : []), { label: tr('menu.teams'), click: () => win?.showWelcome() }]
 }
 
+/** The product's help pages: the docs on the website of its download page (none in an edition without one). */
+const DOCS_URL = APP_DOWNLOADS.page ? new URL('/docs/', APP_DOWNLOADS.page).href : ''
+
 function buildMenu() {
   const L = locale()
   const tr = (k: UiKey) => t(L, k)
+  const mac = process.platform === 'darwin'
+  // Settings of the open team (Cmd/Ctrl+,, as in every app); on the team list it opens the last team's
+  const settings: MenuItemConstructorOptions = { id: 'settings', label: tr('menu.settings'), accelerator: 'CmdOrCtrl+,', click: () => void win?.openPage('/settings') }
+  // a check now, with one line on what it found (updater.ts checkNow); none where the store or nothing updates the app
+  const checkUpdates: MenuItemConstructorOptions[] = updater.mode === 'off' ? [] : [{ id: 'check-updates', label: tr('menu.checkUpdates'), click: () => void updater.checkNow() }]
+  const help: MenuItemConstructorOptions[] = [
+    // Settings › About with the report sheet open (a team server that has no reports shows About: version and source)
+    { id: 'report-problem', label: tr('menu.reportProblem'), click: () => void win?.openPage('/settings/about?report=1') },
+    ...(DOCS_URL ? [{ id: 'docs', label: tr('menu.docs'), click: () => void openExternal(DOCS_URL) }] : []),
+    // Windows and Linux have no app menu: About and the update check are here, as in most apps there
+    ...(mac ? [] : [{ type: 'separator' as const }, ...checkUpdates, { role: 'about' as const, label: tr('menu.about') }]),
+  ]
   const template: MenuItemConstructorOptions[] = [
-    ...(process.platform === 'darwin'
-      ? [{ label: PRODUCT.displayName, submenu: [{ role: 'about' as const, label: tr('menu.about') }, { type: 'separator' as const }, { role: 'hide' as const, label: tr('menu.hide') }, { role: 'hideOthers' as const, label: tr('menu.hideOthers') }, { role: 'unhide' as const, label: tr('menu.showAll') }, { type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit') }] }]
+    ...(mac
+      ? [{ label: PRODUCT.displayName, submenu: [{ role: 'about' as const, label: tr('menu.about') }, ...checkUpdates, { type: 'separator' as const }, settings, { type: 'separator' as const }, { role: 'hide' as const, label: tr('menu.hide') }, { role: 'hideOthers' as const, label: tr('menu.hideOthers') }, { role: 'unhide' as const, label: tr('menu.showAll') }, { type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit') }] }]
       : []),
     // every item carries its label from the app's own strings: a role's default label follows the OS language,
     // which would mix two languages in one menu (docs/DECISIONS.md "언어")
@@ -818,7 +859,9 @@ function buildMenu() {
       { type: 'separator' },
       { id: 'find', label: tr('menu.find'), accelerator: 'CmdOrCtrl+F', click: () => win?.find('open') },
       { id: 'find-next', label: tr('menu.findNext'), accelerator: 'CmdOrCtrl+G', click: () => win?.find('next') },
-      { id: 'find-prev', label: tr('menu.findPrev'), accelerator: 'Shift+CmdOrCtrl+G', click: () => win?.find('prev') }] },
+      { id: 'find-prev', label: tr('menu.findPrev'), accelerator: 'Shift+CmdOrCtrl+G', click: () => win?.find('prev') },
+      // Windows and Linux: Settings at the end of Edit (their apps' Edit › Preferences)
+      ...(mac ? [] : [{ type: 'separator' as const }, settings])] },
     {
       label: tr('menu.view'),
       submenu: [
@@ -851,6 +894,8 @@ function buildMenu() {
               ...(process.platform === 'linux' ? [{ type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit'), accelerator: 'Ctrl+Q' }] : [])]),
       ],
     },
+    // the Help menu (on a Mac with the system's search field over the menus)
+    { label: tr('menu.help'), role: 'help', submenu: help },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

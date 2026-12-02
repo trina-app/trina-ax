@@ -19,6 +19,7 @@ const write = (rel: string, s = 'x\n') => { const p = path.join(h.team, rel); fs
 const userId = (name: string) => (h.ctx.db.query('SELECT id FROM users WHERE username = ?').get(name) as { id: string }).id
 const future = new Date(Date.now() + 86_400_000)
 const origVisible = authorize.visiblePath
+const origVisibles = authorize.visiblePaths
 
 beforeAll(async () => {
   h = await startHarness({ name: 'find-files-cap' })
@@ -77,9 +78,10 @@ test('the checks run in chunks: at most CHECK_CHUNK permission checks between tw
   expect(HIT_CAP).toBeLessThanOrEqual(1000)
   const files = componentC(h.ctx).files
   let sinceTick = 0, most = 0, total = 0, done = false
-  const spy = spyOn(authorize, 'visiblePath').mockImplementation((...a: Parameters<typeof visiblePath>) => {
-    sinceTick++; total++; most = Math.max(most, sinceTick)
-    return origVisible(...a)
+  // the search checks its names a folder at a time (visiblePaths): every name counts as one check
+  const spy = spyOn(authorize, 'visiblePaths').mockImplementation((...a: Parameters<typeof authorize.visiblePaths>) => {
+    sinceTick += a[3].length; total += a[3].length; most = Math.max(most, sinceTick)
+    return origVisibles(...a)
   })
   const spin = () => { sinceTick = 0; if (!done) setImmediate(spin) }
   setImmediate(spin)

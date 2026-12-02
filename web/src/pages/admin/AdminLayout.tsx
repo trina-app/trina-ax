@@ -189,6 +189,21 @@ export function AdminOnly() {
   )
 }
 
+/** An Admin address with no page (a typo, a retired page): "Page not found" inside the Admin frame, with a way to Admin
+ * Home. Before, it opened Admin Home without a word, so a wrong link looked like it had worked (audit 2026-12-02 #50). */
+function AdminNotFound() {
+  const t = useT()
+  return (
+    <div className="flex flex-col items-center gap-2 px-6 py-12 text-center" data-testid="admin-not-found">
+      <h2 className="text-title font-semibold text-balance text-ink">{t('notFound.title')}</h2>
+      <p className="max-w-md text-sm text-balance text-muted">{t('notFound.hint')}</p>
+      <Link to="/admin" replace className="mt-3 text-sm font-medium text-accent-text underline max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:px-3" data-testid="admin-not-found-home">
+        {t('admin.notFoundHome')}
+      </Link>
+    </div>
+  )
+}
+
 export default function AdminLayout() {
   const t = useT()
   const me = useMeStrict()
@@ -248,10 +263,9 @@ export default function AdminLayout() {
   }
   if (!admin) return <AdminOnly />
   if (redirect) return <Navigate to={redirect} replace state={resized ? { [BELOW]: entryBelow(location.key) ?? null } : undefined} />
-  if (!known) return <Navigate to="/admin" replace />
-  const current = menu.flatMap((g) => g.items).find((s) => s.id === section)!
+  const current = menu.flatMap((g) => g.items).find((s) => s.id === section)
 
-  const page = (
+  const page = !current ? <AdminNotFound /> : (
     <AdminBarProvider value={setBar}>
     <AdminBarSlot value={phone ? barSlot : null}>
     <Suspense fallback={<Spinner />}>
@@ -277,7 +291,7 @@ export default function AdminLayout() {
     return (
       <div className="flex h-full min-h-0 flex-col" data-testid="admin-phone">
         {/* the list's bar: ‹ back to where it came from (the 나 list: "‹ Settings"); its big title is in the list */}
-        <PhonePageBar onBack={setupBack ? undefined : back} backLabel={label} title={bar?.title ?? (group ? t(group.label) : isAdminDetail(here) && section !== 'folders' ? '' : section ? t(phoneLabel(current)) : '')} titleHidden={!!section} backTestId="admin-back" titleTestId="admin-bar-title"
+        <PhonePageBar onBack={setupBack ? undefined : back} backLabel={label} title={bar?.title ?? (group ? t(group.label) : isAdminDetail(here) && section !== 'folders' ? '' : current && section ? t(phoneLabel(current)) : '')} titleHidden={!!section} backTestId="admin-back" titleTestId="admin-bar-title"
           action={<span ref={setBarSlot} className="contents" />} />
         <div ref={content} className="min-h-0 flex-1 overflow-y-auto" data-testid="admin-content">
           {section === '' ? (
@@ -338,7 +352,7 @@ export default function AdminLayout() {
           <div className={clsx('w-full', NARROW.has(section) && 'mx-auto max-w-3xl')} data-testid="admin-column">
             {/* opened from the welcome steps: the way back to them (components/onboarding/SetupReturn.tsx) */}
             <SetupReturn className="mb-3" />
-            <AdminScope />
+            {current && <AdminScope />}
             {page}
           </div>
         </div>

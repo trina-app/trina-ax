@@ -46,16 +46,37 @@ export const mayHideChat = (chat: Partial<Pick<Chat, 'shared' | 'deletedAt'>> | 
  * - 'people': a chat outside projects that is mine (private, or already shared with people): the Share dialog;
  * - 'personal': a private chat of mine in a personal project: the dialog explains it and offers Move;
  * - 'project': my private chat in a team project: the check, then shared with the project's members (ShareChat.tsx);
- * - null: no item (a shared project chat, someone else's chat, a room's side chat, a confidential or scheduled task's
- *   chat, one in the trash, or any chat while safe operations are on). The server checks all of it again.
+ * - 'room': my room's side chat (✦): shared only with the people of its room (docs/decisions/
+ *   20261202-side-chat-share-room.md; components/chat/SideChatShareDialog.tsx);
+ * - null: no item (a shared project chat, someone else's chat, a confidential or scheduled task's chat, one in the
+ *   trash, or any chat while safe operations are on: shareBlockOf says why to its creator). The server checks all of it
+ *   again.
  */
-export type ShareKind = 'people' | 'personal' | 'project'
+export type ShareKind = 'people' | 'personal' | 'project' | 'room'
 export function shareKindOf(chat: Partial<Pick<Chat, 'shared' | 'confidential' | 'deletedAt' | 'sideRoomId' | 'projectId' | 'schedule'>>, project: Pick<Project, 'folderPath' | 'inTrash'> | null | undefined, me: string, safeOps: boolean): ShareKind | null {
-  if (safeOps || chat.confidential || chat.sideRoomId || chat.deletedAt || chat.schedule) return null
+  if (safeOps || chat.confidential || chat.deletedAt || chat.schedule) return null
+  // a side chat: with its room's people only, by its creator
+  if (chat.sideRoomId) return !chat.shared || (isPeopleShared(chat) && chat.shared.by.id === me) ? 'room' : null
   if (chat.shared) return isPeopleShared(chat) && chat.shared.by.id === me && !chat.projectId ? 'people' : null
   if (!chat.projectId) return 'people'
   if (project && !isTeamProject(project)) return 'personal'
   return privateInTeamProject(chat, project) ? 'project' : null
+}
+
+/**
+ * Why my own chat can't be shared, said in Share's place in its header (docs/decisions/20261202-side-chat-share-room.md:
+ * never hidden without a reason): the team made every chat confidential (safe operations), a confidential chat, a
+ * scheduled task's chat. Null: it can be (shareKindOf), it is someone else's (who sees it is said instead), or it is in
+ * the trash. A side chat whose room I left: 'sideGone' (the caller knows the room; `roomGone`).
+ */
+export type ShareBlock = 'teamConfidential' | 'confidential' | 'schedule' | 'sideGone'
+export function shareBlockOf(chat: Partial<Pick<Chat, 'shared' | 'confidential' | 'deletedAt' | 'sideRoomId' | 'schedule'>>, me: string, safeOps: boolean, roomGone = false): ShareBlock | null {
+  if (chat.deletedAt || (chat.shared && chat.shared.by.id !== me)) return null
+  if (safeOps) return 'teamConfidential'
+  if (chat.confidential) return 'confidential'
+  if (chat.schedule) return 'schedule'
+  if (chat.sideRoomId && roomGone && !chat.shared) return 'sideGone'
+  return null
 }
 
 /** A chat started now in this project is a shared chat unless it starts "Only me" (server/src/chat/shared.ts

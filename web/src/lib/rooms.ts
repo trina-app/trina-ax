@@ -452,3 +452,10 @@ export const allMentionNames = (m: { mentionsAll?: boolean }, words: readonly st
 export const mentionsMe = (m: { mentions: readonly string[]; mentionsAll?: boolean; author?: { id: string } | null }, meId: string | null | undefined) =>
   !!meId && (m.mentions.includes(meId) || (!!m.mentionsAll && m.author?.id !== meId))
 
+
+/** "who: what" for a room's row; an app's card whose text starts with the app's name already says it once (audit 12-02
+ * #69: "QA1130 Notice: QA1130 Notice: …"). */
+export function previewLine(who: string | null, what: string): string {
+  if (!who) return what
+  return what === who || what.startsWith(`${who}:`) ? what : `${who}: ${what}`
+}
