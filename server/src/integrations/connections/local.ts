@@ -62,14 +62,15 @@ export function turnAway(db: Database, turnId: string): LocalAway {
 /** Why a program did not start, more exactly than LocalResult's cause: `share` is an `unsupported` whose command is a
  * network share or device path (the desktop app refuses those: programs.ts), told from the command the server keeps, so
  * no new value goes over the wire (an older server would refuse the whole answer). */
-export type LocalCause = NonNullable<LocalResult['cause']> | 'share'
-export type LocalReason = 'local_offline' | 'local_declined' | 'local_confirm' | 'local_failed' | 'local_missing' | 'local_share' | 'local_unsupported' | 'local_unsafe'
+export type LocalCause = NonNullable<LocalResult['cause']> | 'share' | 'cli_missing'
+export type LocalReason = 'local_offline' | 'local_declined' | 'local_confirm' | 'local_failed' | 'local_missing' | 'local_cli_missing' | 'local_share' | 'local_unsupported' | 'local_unsafe'
 /** the start_failed causes that have words of their own (text.ts); any other start failure is local_failed */
-const CAUSE_REASON: Record<LocalCause, LocalReason> = { not_found: 'local_missing', share: 'local_share', unsupported: 'local_unsupported', unsafe_arg: 'local_unsafe' }
+const CAUSE_REASON: Record<LocalCause, LocalReason> = { not_found: 'local_missing', cli_missing: 'local_cli_missing', share: 'local_share', unsupported: 'local_unsupported', unsafe_arg: 'local_unsafe' }
 
-/** The cause a result names, with a refused share told apart (LocalCause). */
-export const causeOf = (r: Pick<LocalResult, 'cause'>, spec: Pick<LocalAppSpec, 'command'>): LocalCause | undefined =>
-  r.cause === 'unsupported' && windowsShare(spec.command) ? 'share' : r.cause
+/** The cause a result names, with a refused share told apart (LocalCause), and `cli_missing`: not found, but the listed
+ * app itself is on the computer (LocalResult.appInstalled; docs/decisions/20261202-local-app-known-paths.md). */
+export const causeOf = (r: Pick<LocalResult, 'cause' | 'appInstalled'>, spec: Pick<LocalAppSpec, 'command'>): LocalCause | undefined =>
+  r.cause === 'unsupported' && windowsShare(spec.command) ? 'share' : r.cause === 'not_found' && r.appInstalled === true ? 'cli_missing' : r.cause
 
 /** Why a local call did not run, with words for the AI (never a setting's value) and the reason stored on the
  * connection (text.ts: local_offline, local_declined, local_failed, and for a program that did not start the one known
@@ -118,12 +119,20 @@ export function missingWords(name: string, spec: LocalAppSpec | null, where = pa
   return `${name} is not installed on the user's computer${program}. Tell them in plain words that ${name} is not installed on this computer and that they ${download ? `can download it at ${download} (give them this link)` : 'need to install it or fix the command'}, then press Check again on ${where}.`
 }
 
+/** For the AI: a listed app that is on the computer without its command-line tool, and the app's own page on installing
+ * it (LocalAppPreset.cliHelpUrl). */
+export function cliMissingWords(name: string, spec: LocalAppSpec | null, where = page(name)): string {
+  const help = spec ? presetOf(spec)?.cliHelpUrl : undefined
+  return `${name} is installed on the user's computer, but its command-line tool${spec ? ` ("${programName(spec.command)}")` : ''}, which Trina starts, is not. Tell them in plain words that ${name} is installed but its command-line tool isn't, that they install it from ${name} itself${help ? ` (its guide: ${help}, give them this link)` : ''}, then press Check again on ${where}. Do not tell them to download ${name} again.`
+}
+
 /** For the AI's instructions: an app on the computer whose tools are not known yet, in the words of its last check
  * (the same words its page shows, text.ts), never a vague "not set up" (QA TC-9006). `where`: its page, as the AI
  * names it to this reader (policy/refusal.ts SCREEN.connectors). */
 export function notReadyWords(row: Pick<Row, 'name' | 'last_error'>, spec: LocalAppSpec | null, where = page(row.name)): string {
   const reason = row.last_error?.split(':')[0]
   if (reason === 'local_missing') return `not usable yet: ${missingWords(row.name, spec, where)}`
+  if (reason === 'local_cli_missing') return `not usable yet: ${cliMissingWords(row.name, spec, where)}`
   const said = reason?.startsWith('local_') && reason !== 'local_offline' ? reasonText(row.last_error, 'en', undefined, row.name) : null
   return said
     ? `not usable yet; its last check on the computer said: "${said}" When they ask for it, tell them that in plain words; the fix is on ${where} in the desktop app on that computer`
@@ -134,6 +143,7 @@ function errorOf(name: string, r: LocalResult, spec: LocalAppSpec): LocalError {
   const detail = (r.error ?? '').replace(/[\u0000-\u001f]/g, ' ').slice(0, 300)
   const cause = r.failure === 'start_failed' ? causeOf(r, spec) : undefined
   if (cause === 'not_found') return new LocalError('start_failed', `Nothing ran: ${missingWords(name, spec)}`, cause)
+  if (cause === 'cli_missing') return new LocalError('start_failed', `Nothing ran: ${cliMissingWords(name, spec)}`, cause)
   // a program that did not start for a known cause: the same words its page shows (text.ts), passed on by the AI
   if (cause) return new LocalError('start_failed', `Nothing ran: ${reasonText(CAUSE_REASON[cause], 'en', undefined, name)} Tell them that in plain words; the fix is on ${page(name)}.`, cause)
   switch (r.failure) {

@@ -102,7 +102,7 @@ describe('resolveProgram, Windows (PATH + PATHEXT)', () => {
   test('PATHEXT: the person\'s endings, Windows\' own when unset; PATH split on ; for Windows', () => {
     expect(pathExts({ PATHEXT: '.EXE;;.CMD;bad;.exe' })).toEqual(['.exe', '.cmd'])
     expect(pathExts({})).toEqual(['.com', '.exe', '.bat', '.cmd'])
-    expect(defaultSearchPath({ PATH: 'C:\\Windows\\System32;C:\\Program Files\\nodejs' }, 'C:\\Users\\qa', 'win32')).toEqual(['C:\\Windows\\System32', 'C:\\Program Files\\nodejs'])
+    expect(defaultSearchPath({ PATH: 'C:\\Windows\\System32;C:\\Program Files\\nodejs' }, 'C:\\Users\\qa', 'win32')).toEqual(['C:\\Windows\\System32', 'C:\\Program Files\\nodejs', 'C:\\Users\\qa\\.local\\bin'])
   })
 })
 
