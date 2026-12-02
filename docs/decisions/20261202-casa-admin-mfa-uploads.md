@@ -71,7 +71,8 @@
      shortcuts, `.reg`, Java programs), any of the name's extensions;
   2. content sniffing of the first 4 KiB: a native program (Windows PE, Linux ELF, macOS Mach-O) is refused whatever
      its name;
-  3. a type with a fixed signature must have it (PNG, JPEG, GIF, WebP, PDF, ZIP, DOCX/XLSX/PPTX, HWPX);
+  3. a file named as a type with a fixed signature (PNG, JPEG, GIF, WebP, PDF, ZIP, DOCX/XLSX/PPTX, HWPX) that is
+     really markup (HTML, SVG, XML) is refused: a page disguised as a picture or a document;
   4. voice input takes sound and video containers only.
 
   | Upload surface | Endpoint | Where the check runs | Accepts |

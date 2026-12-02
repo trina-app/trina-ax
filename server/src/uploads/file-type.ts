@@ -11,8 +11,8 @@
 //      "x.exe.txt" stays refused only for the last).
 //   2. content sniffing (magic bytes of the first 4 KiB): a native program (Windows PE, Linux ELF, macOS Mach-O) is
 //      refused whatever its name;
-//   3. for types with a fixed signature (PNG, JPEG, GIF, WebP, PDF, ZIP and the Office Open XML / HWPX formats built on
-//      it) the content must be that type: a file named .png that is not a PNG is refused;
+//   3. a file named as a type with a fixed signature (PNG, JPEG, GIF, WebP, PDF, ZIP and the Office Open XML / HWPX
+//      formats built on it) that is really markup (HTML, SVG, XML: "<" first) is refused: a page disguised as a picture;
 //   4. voice input takes sound and video containers only (WAV, MP3, OGG/Opus, WebM, MP4/M4A/MOV, FLAC, AAC, AMR, CAF).
 // Everything else (text, code, documents, archives) is kept as data. Nothing uploaded is ever run or served as a page:
 // team files, attachments and room files are stored outside the web root and served with Content-Disposition,
@@ -93,10 +93,20 @@ export function uploadTypeProblem(name: string, head: Uint8Array, kind: UploadKi
   const sig = sniff(head)
   if (sig && NATIVE.has(sig)) return 'executable_content'
   if (kind === 'audio') return head.byteLength > 0 && !(sig && AUDIO.has(sig)) ? 'not_audio' : null
+  // a picture, PDF or Office file that is really markup (HTML, SVG, XML with script): refused, so it can never be
+  // taken for its type and rendered as a page anywhere
   const last = exts[exts.length - 1]
   const want = last ? EXPECTED[last] : undefined
-  if (want && head.byteLength > 0 && !(sig && want.includes(sig))) return 'type_mismatch'
+  if (want && !(sig && want.includes(sig)) && isMarkup(head)) return 'type_mismatch'
   return null
+}
+
+/** The first characters after a byte-order mark and white space are markup ("<"). */
+function isMarkup(head: Uint8Array): boolean {
+  let i = 0
+  if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) i = 3
+  while (i < head.length && (head[i] === 0x20 || head[i] === 0x09 || head[i] === 0x0a || head[i] === 0x0d)) i++
+  return head[i] === 0x3c
 }
 
 export const HEAD_BYTES = 4096
