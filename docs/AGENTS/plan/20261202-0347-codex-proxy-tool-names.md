@@ -69,3 +69,7 @@ The Codex chat token carries `team` (FILE_TOOLS + the turn's extra tools, the sa
 list's Codex reader carries `team: []`. `CODEX_BUILTIN_TOOLS` is the one list, also read by tests/engine/managed-real.ts.
 The existing Codex proxy tests used a made-up function name (`team__read`); they now use our real flat name
 (`mcp__team__read`). Note in `changes/codex-proxy-tool-names.md`.
+Queue batch #946 failed: the fake Codex engine (tests/lib/b-fake-engine.ts), used by the unit tests and the Linux
+attack suite T1, sent the same made-up function `team__read`, so every managed fake-Codex turn hit the new check and
+stopped with the lockdown error. The fake now sends the real Codex 0.163 shape: the turn's `enabled_tools` in the
+`mcp__team` namespace (none without the MCP server), the inert built-ins in `functions`, and web search.
