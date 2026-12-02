@@ -120,9 +120,13 @@ One server runs Claude Code and Codex as the engine for the whole team. Everyone
 
 Every file request, from a person or their AI, goes through one permission check on the server. The same question, "Summarize our onboarding policy," can use an HR file only for a person permitted to read it. A skill tells the AI how to do a task; it never gives extra access. When the AI hands part of a big request to helper AIs, each helper works as the same person, with the same access check on every file request.
 
+### Claude Code and Codex work only through Trina's tools
+
+On every install, Trina turns off the engines' own shell and file tools (Bash, Read, Edit and the rest in Claude Code; the shell and patch tools in Codex). The AI can act only through Trina's tools, and every file it opens through them is checked against the access of the person who asked.
+
 ### The engine runs in a sandbox (Linux servers)
 
-On a Linux server the engine runs as its own account inside a bubblewrap, Landlock and seccomp sandbox. Its shell and built-in file tools are turned off: it reaches files only through Trina's tools. This sandbox is Linux-only: an office Mac runs the engine as the logged-in user, and development mode is not production account isolation.
+On a Linux server the engine runs as its own account inside a bubblewrap, Landlock and seccomp sandbox. This sandbox is Linux-only: an office Mac runs the engine as the logged-in user, and development mode is not production account isolation.
 
 ### Secrets stay out of answers
 

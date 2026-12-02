@@ -119,9 +119,13 @@ Un servidor ejecuta Claude Code y Codex como motor para todo el equipo. Los disp
 
 Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. La misma pregunta, «Resume nuestra política de incorporación», solo puede usar un archivo de RR. HH. si la hace alguien con permiso para leerlo. Una skill le dice a la IA cómo hacer una tarea; nunca da acceso extra. Cuando la IA reparte parte de una petición grande entre IA auxiliares, cada una trabaja como la misma persona, con la misma comprobación de acceso en cada petición de archivos.
 
+### Claude Code y Codex solo trabajan con las herramientas de Trina
+
+En cualquier instalación, Trina desactiva las herramientas propias de shell y de archivos de los motores (Bash, Read, Edit y las demás en Claude Code; las de shell y parches en Codex). La IA solo puede actuar con las herramientas de Trina, y cada archivo que abre con ellas se comprueba con el acceso de la persona que lo pidió.
+
 ### El motor se ejecuta en un sandbox (servidores Linux)
 
-En un servidor Linux, el motor se ejecuta con su propia cuenta dentro de un sandbox de bubblewrap, Landlock y seccomp. Su shell y sus herramientas de archivos integradas están desactivadas: solo llega a los archivos a través de las herramientas de Trina. Este sandbox existe solo en Linux: un Mac de oficina ejecuta el motor como el usuario que ha iniciado sesión, y el modo de desarrollo no aísla las cuentas como en producción.
+En un servidor Linux, el motor se ejecuta con su propia cuenta dentro de un sandbox de bubblewrap, Landlock y seccomp. Este sandbox existe solo en Linux: un Mac de oficina ejecuta el motor como el usuario que ha iniciado sesión, y el modo de desarrollo no aísla las cuentas como en producción.
 
 ### Los secretos no aparecen en las respuestas
 

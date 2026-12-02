@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 01:02
 - Branch: `docs/readme-engine-tools`
-- Status: in progress
+- Status: done
 - Where: README.md and its five translations, docs/security-and-permissions(.ko/.zh).md. Why: the README says the engine's own tools are off only under the Linux sandbox heading, but the code turns them off on every install (see docs/REPOSITORY-RULES.md)
 - Version impact: none, docs only
 
@@ -41,3 +41,6 @@ Wording only. The claim must match the code on every install type.
 
 ## Result
 
+Built as planned. Checked on dev: server/src/chat/turn.ts builds every chat turn with buildClaudeLaunch / buildCodexLaunch
+(server/src/engine/claude.ts, codex.ts), with no per-platform branch; Windows runs the Linux server in WSL2. The
+security docs did not say it, so one sentence was added in English, Korean and Chinese.
