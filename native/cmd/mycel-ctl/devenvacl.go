@@ -213,15 +213,23 @@ type rule struct {
 	// keep: add to the run account's entry, never take from it (a folder above a granted path: another grant of the
 	// same pass may have given it more, e.g. the folder of the exit file above the output file)
 	keep bool
+	// dfltRWX: the default ACL gives the run account rwx although the folder's own entry is r-x (a group's, project's
+	// or person's folder: what is made in it is the run's to write, the folder's own names are not; security review H2)
+	dfltRWX bool
 }
 
-// isSkillPath: team/skills or team/<area>/<name>/skills, or below them
+// isSkillPath: team/skills or team/<area>/<name>/skills, or below them. Any letter case: the server takes a skill root
+// by its name folded (shared/src/skill-roots.ts), so "Skills" is one too.
 func isSkillPath(segs []string) bool {
-	if len(segs) >= 1 && segs[0] == "skills" {
+	if len(segs) >= 1 && strings.EqualFold(segs[0], "skills") {
 		return true
 	}
-	return len(segs) >= 3 && areaTops[segs[0]] && segs[2] == "skills"
+	return len(segs) >= 3 && areaTops[segs[0]] && strings.EqualFold(segs[2], "skills")
 }
+
+// isAreaFolder: team/<area>/<name> (a person's, a project's or a group's folder), segs relative to the team folder.
+// Its skills/ is a name in it: only write on this folder renames, removes or makes it.
+func isAreaFolder(segs []string) bool { return len(segs) == 2 && areaTops[segs[0]] }
 
 // teamRule: the rule of team/<segs...> (segs relative to the team folder; empty = the team folder itself).
 func teamRule(segs []string) rule {
@@ -233,6 +241,12 @@ func teamRule(segs []string) rule {
 	case len(segs) == 1 && areaTops[segs[0]]:
 		// the area's own entry r-x; the walk goes on below it, where each folder gets its own rule
 		return rule{ok: true, run: permRX, dflt: true, recurse: true}
+	case isAreaFolder(segs):
+		// a person's, project's or group's folder: its own names (its skills/ among them) are not the run account's to
+		// change; what is in it is. A run that may write the folder itself (srt's allowWrite names it) gets write on
+		// it for that run only (pathGrant; the done pass takes it back): an escaped run cannot swap another folder's
+		// skills/ for one of its own (security review H2)
+		return rule{ok: true, run: permRX, dflt: true, dfltRWX: true, recurse: true}
 	case isSkillPath(segs):
 		// skills (the team's, a group's, a project's, a person's) steer every member's AI: a run never writes them (srt
 		// does not either), so a run that escapes srt cannot plant one (security review H1)
@@ -279,7 +293,17 @@ func pathGrant(base, abs string, write bool) (grant, bool) {
 		if len(segs) > 1 && segs[1] == ".system" {
 			return grant{}, false
 		}
-		return grant{segs: segs, r: teamRule(segs[1:])}, true
+		r := teamRule(segs[1:])
+		if isAreaFolder(segs[1:]) {
+			if write {
+				// the run's own project or person's folder: write on the folder itself while the run lives
+				r.run = permRWX
+			} else {
+				// read: never takes away the write another grant of the same pass gave
+				r.keep = true
+			}
+		}
+		return grant{segs: segs, r: r}, true
 	case "devenv":
 		// a kind's own folder is never given whole (another person's home, logs or work); bin is the server's
 		// programs, the same for every run, read-only
@@ -308,6 +332,9 @@ func ancestorRule(segs []string) rule {
 	if segs[0] == "team" {
 		r := teamRule(segs[1:])
 		r.recurse = false
+		// a person's, project's or group's folder above a granted path: never takes away the write a grant of the
+		// folder itself gave in the same pass (security review H2)
+		r.keep = isAreaFolder(segs[1:])
 		return r
 	}
 	// r-x, not only --x: bubblewrap 0.12 (Debian 13) opens every folder above a mount point it binds, so a folder the
@@ -381,6 +408,21 @@ func runGrants(base, runID string, s *runSettings, a *runArgs) []grant {
 			if segs, err := splitUnder(base, f); err == nil && len(segs) >= 4 && segs[0] == "devenv" && (devenvLogs[segs[1]] || segs[1] == "rt") {
 				out = append(out, grant{segs: segs, r: rule{ok: true, run: permRW}, file: true})
 			}
+		}
+	}
+	return out
+}
+
+// writtenAreaFolders: the team folders of a person, project or group that srt lets the run write by name (its
+// allowWrite names exactly team/<area>/<name>): the run pass gives write on them, the done pass takes it back.
+func writtenAreaFolders(base string, s *runSettings) [][]string {
+	if s == nil {
+		return nil
+	}
+	var out [][]string
+	for _, p := range s.Filesystem.AllowWrite {
+		if segs, err := splitUnder(base, p); err == nil && len(segs) == 3 && segs[0] == "team" && isAreaFolder(segs[1:]) {
+			out = append(out, segs)
 		}
 	}
 	return out

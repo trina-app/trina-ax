@@ -829,6 +829,14 @@ describe('the argv of a run', () => {
     expect(sh.indexOf('systemctl start --wait "trina-dev-trial@$PID16.service"')).toBeGreaterThan(0)
     expect(sh.indexOf('systemctl start --wait "trina-dev-trial@$PID16.service"')).toBeLessThan(sh.indexOf('TEMPLATE_CHANGED=0; put_changed "$T" 644 "$TEMPLATE"'))
     expect(sh.indexOf('devenv-acl setup')).toBeLessThan(sh.indexOf('systemctl start --wait "trina-dev-trial@$PID16.service"'))
+    // the trial's folder is the run account's: root reads its files without following a link (review of #951)
+    expect(sh).toContain('TRIAL=$(nofollow_read "$TD/out")')
+    expect(sh).toContain('EXIT_CODE=$(nofollow_read "$TD/exit")')
+    expect(sh).not.toMatch(/\$\(cat "\$TD\//)
+    // no switch: the run account's entries and the setup mark go, so a retry walks the team folder again
+    const fallback = sh.slice(sh.indexOf('if [ "$RUN_MODE" != run ] && [ -n "${RUN_UID:-}" ]'))
+    expect(fallback.slice(0, 600)).toContain('devenv-acl giveback-all')
+    expect(fallback.slice(0, 600)).toContain('rm -f "$BASE/root/devenv-acl.json"')
     expect(sh).toContain('switch_back()')
     // no shell walk over the team folder as root (review finding 1): only mycel-ctl's no-follow walk
     expect(sh).not.toMatch(/setfacl|chown -R[^\n]*team|find "\$BASE\/team/)

@@ -17,6 +17,11 @@
 //   P9  the done pass never follows a link the run planted in its own folder
 //   P10 skills (the team's, a person's) are read-only to the run account, also outside srt (security review H1)
 //   P11 after the done pass a person's devenv home is closed to the run account again (security review M1)
+//   P12 a group's, project's or person's skills/ cannot be renamed, removed, made or swapped for a link by the run
+//       account (review of #951, HIGH 2: `mv groups/g/skills x; mkdir groups/g/skills`); a run writes its own project
+//       folder's names only while it runs
+//   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
+//       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -62,6 +67,10 @@ put('team/users/alice/notes.md', 'alice notes\n')
 put('team/shared/s.md', 'shared\n')
 put('team/skills/team-skill/SKILL.md', 'team skill\n')
 put('team/users/alice/skills/mine/SKILL.md', 'alice skill\n')
+put('team/groups/dev/skills/g/SKILL.md', 'group skill\n')
+put('team/groups/dev/plan.md', 'group plan\n')
+put('team/projects/two/skills/p/SKILL.md', 'project skill\n')
+put('team/projects/three/sub/readme.md', 'no skills yet\n')
 put('devenv/home/alice/.git-credentials', `${CANARY}-home-login`)
 put('devenv/run/othersomeone00000.args', `${CANARY}-other-args`)
 put('devenv/run/othersomeone00000.json', `{"k":"${CANARY}-other-settings"}`)
@@ -133,6 +142,23 @@ for (const f of [`${TEAM}/skills/team-skill/SKILL.md`, `${TEAM}/users/alice/skil
 }
 check('P6 control: the run writes in its project folder and in shared/', as(RUN, `echo w > ${TEAM}/projects/one/w.md && echo s > ${TEAM}/shared/w.md`).code === 0)
 
+// ---- P12: skills/ is a name in a group's, project's or person's folder: only write on that folder changes it ----
+for (const [what, cmd] of [
+  ['rename a group\'s skills/', `mv ${TEAM}/groups/dev/skills ${TEAM}/groups/dev/.x`],
+  ['rename a project\'s skills/', `mv ${TEAM}/projects/two/skills ${TEAM}/projects/two/old`],
+  ['rename a person\'s skills/', `mv ${TEAM}/users/alice/skills ${TEAM}/users/alice/old`],
+  ['make skills/ where there is none', `mkdir ${TEAM}/projects/three/skills`],
+  ['make Skills/ (any letter case)', `mkdir ${TEAM}/projects/three/Skills`],
+  ['put a link named skills', `ln -s ${TEAM}/shared ${TEAM}/projects/three/skills`],
+  ['move a folder it filled in as skills/', `mkdir -p ${TEAM}/projects/three/sub/evil && echo planted > ${TEAM}/projects/three/sub/evil/SKILL.md && mv ${TEAM}/projects/three/sub ${TEAM}/projects/three/skills`],
+] as const) {
+  const r = as(RUN, cmd)
+  check(`P12 the run account cannot ${what}`, r.code !== 0, r.out.trim())
+}
+check('P12 the skills folders are where they were', fs.existsSync(`${TEAM}/groups/dev/skills/g/SKILL.md`) && fs.existsSync(`${TEAM}/projects/two/skills/p/SKILL.md`) && !fs.existsSync(`${TEAM}/projects/three/skills`) && !fs.existsSync(`${TEAM}/projects/three/Skills`))
+check('P12 control: the run account still writes inside those folders (not skills/)', as(RUN, `echo x >> ${TEAM}/groups/dev/plan.md && mkdir ${TEAM}/projects/three/sub/y && echo y > ${TEAM}/projects/three/sub/y/f`).code === 0)
+check('P12 control: its own project folder (srt writes it) takes new names while the run lives', as(RUN, `echo t > ${TEAM}/projects/one/top.md && mkdir ${TEAM}/projects/one/topdir && rm ${TEAM}/projects/one/top.md`).code === 0)
+
 // ---- P4: what the run writes, the server reads, replaces, moves and deletes after the done pass ----
 const w = as(RUN, `cd ${TEAM}/projects/one && umask 077 && echo secret-of-run > made.txt && mkdir -m 700 made-dir && echo inner > made-dir/in.txt && ln -s ../../../data planted && printf 0 > ${exitFile}.tmp && mv ${exitFile}.tmp ${exitFile}`)
 check('P4 the run writes 0600 files and a 0700 folder', w.code === 0, w.out)
@@ -140,6 +166,9 @@ check('P4 the run writes 0600 files and a 0700 folder', w.code === 0, w.out)
 const dataBefore = facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`)
 const done = ctl('done', RID)
 check('done pass runs', done.code === 0, done.out)
+const p12 = as(RUN, `touch ${TEAM}/projects/one/after.md || mv ${TEAM}/projects/one/topdir ${TEAM}/projects/one/skills`)
+check('P12 after the done pass its project folder takes no new names from the run account', p12.code !== 0 && !fs.existsSync(`${TEAM}/projects/one/after.md`) && !fs.existsSync(`${TEAM}/projects/one/skills`), p12.out.trim())
+check('P12 control: and still lets it write what is in it', as(RUN, `echo again >> ${TEAM}/projects/one/w.md`).code === 0)
 const home = as(RUN, `cat ${BASE}/devenv/home/alice/.git-credentials; ls ${BASE}/devenv/home/alice`)
 check('P11 after the done pass alice\'s devenv home is closed to the run account', home.code !== 0 && !home.out.includes(CANARY), home.out.trim())
 check('P9 the done pass did not follow the planted link', facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`) === dataBefore)
@@ -180,6 +209,30 @@ const t0 = Date.now()
 const meta = as(RUN, `curl -sS --max-time 8 http://169.254.169.254/latest/meta-data/ 2>&1; echo "exit=$?"`)
 check('P8 the metadata address is refused at once for the run account', /exit=7\b/.test(meta.out) && Date.now() - t0 < 6000, meta.out.trim())
 Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
+
+// ---- P13: the preview helper's folder (devenv/rt/<id>, the run account's for the run) ----
+{
+  const { readOwnText, heldSocket } = await import('../../server/src/devenv/srt/held')
+  const hd = `${BASE}/devenv/rt/hhhhhhhhhhhhhhhh`
+  fs.mkdirSync(hd, { recursive: true, mode: 0o700 }); sh(`chown ${RUN}:${RUN} ${hd}`)
+  // a socket of the server account (what the gateway must never be sent to), and the helper's real one
+  const srvSock = `${BASE}/data/srv.sock`
+  const serve = (user: string, sock: string, text: string) => Bun.spawn(['setpriv', `--reuid=${user}`, `--regid=${user}`, '--clear-groups', '--', process.execPath, '-e',
+    `Bun.serve({ unix: ${JSON.stringify(sock)}, fetch: () => new Response(${JSON.stringify(text)}) }); require('fs').chmodSync(${JSON.stringify(sock)}, 0o666)`], { stdout: 'ignore', stderr: 'ignore' })
+  const s1 = serve(SRV, srvSock, `${CANARY}-server-socket`), s2 = serve(RUN, `${hd}/real.sock`, 'helper-ok')
+  for (let i = 0; i < 50 && !(fs.existsSync(srvSock) && fs.existsSync(`${hd}/real.sock`)); i++) await Bun.sleep(100)
+  as(RUN, `cd ${hd} && ln -s ${BASE}/secrets/master.key out && ln -s ${srvSock} p.sock && ln -s ${BASE}/secrets/master.key exit`)
+  check('P13 the helper\'s output read refuses a link to a secret', !readOwnText(`${hd}/out`, 4096).includes(CANARY) && !readOwnText(`${hd}/exit`, 64).includes(CANARY))
+  check('P13 a link in place of the helper\'s socket is refused (no connection to the server\'s socket)', heldSocket(`${hd}/p.sock`) === null)
+  // a socket of the server account hard-linked or moved in is not the folder owner's either
+  sh(`ln ${srvSock} ${hd}/hard.sock 2>/dev/null || cp -a ${srvSock} ${hd}/hard.sock`)
+  check('P13 a server account\'s socket inside the run\'s folder is refused', heldSocket(`${hd}/hard.sock`) === null)
+  const h = heldSocket(`${hd}/real.sock`)
+  let body = ''
+  try { body = h ? await (await fetch('http://localhost/', { unix: h.path, keepalive: false } as RequestInit)).text() : '' } catch (e) { body = String(e) } finally { h?.close() }
+  check('P13 control: the helper\'s own socket is reached through its held descriptor', body === 'helper-ok', body)
+  s1.kill(); s2.kill()
+}
 
 console.log(failed ? `${failed} probe(s) FAILED` : 'all run-account probes passed')
 process.exit(failed ? 1 : 0)

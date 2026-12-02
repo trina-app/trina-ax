@@ -25,12 +25,19 @@
     and trash): no ACL there, an explicit entry that refuses it on `team/.system`, and `InaccessiblePaths=` in the
     template as a second layer. That layer is the folder limit of 20261202-box-shell-dedicated-user.md (only `team/`
     and `devenv/` writable; `data/`, `config/`, `secrets/`, `setup/`, `status/`, `root/`, `run/`, `agent/` and the
-    server's environment file not there) with `team/.system` added; both stay. It cannot change `team/` itself or the area folders `users/`, `projects/`, `groups/`
-    (read and search only), so it cannot rename `.system` or make its own. Skills (`team/skills`, and `skills/` in a
-    person's, group's or project's folder) are read-only to it: a run that escapes srt cannot plant a skill that every
-    member's AI follows.
+    server's environment file not there) with `team/.system` added; both stay. It cannot change `team/` itself or the
+    area folders `users/`, `projects/`, `groups/` (read and search only), so it cannot rename `.system` or make its own.
+    Skills (`team/skills`, and `skills/` in a person's, group's or project's folder, any letter case) are read-only to
+    it: a run that escapes srt cannot plant a skill that every member's AI follows.
+  - `skills/` is also a name in its person's, group's or project's folder, and a rename there would swap it (review of
+    #951, HIGH 2: `mv groups/g/skills x; mkdir -p groups/g/skills/evil`). So that folder's own entry is r-x to `axrun`
+    as well (what is made in it inherits rwx, and everything below it stays the run's to write): only a run whose srt
+    settings write that very folder (its project folder, the person's own folder) gets write on it, from its run pass
+    to its done pass, and keeps it while another live run that writes it is still going.
   - A person's own folders in `devenv/` (home with its logins, `hp`, `chat-home`, `work`) open to `axrun` for that
-    person's run and close again at its done pass, unless another live run uses them.
+    person's run and get an entry that refuses `axrun` at their top at its done pass, unless another live run uses
+    them. A run that overlapped and still holds a descriptor or its working folder inside one keeps that until it ends
+    (part of D3 below).
   - Root's walk never follows a link (review finding 1, critical): every name is opened from a held folder with
     `O_NOFOLLOW`, an ACL is set through the descriptor or `/proc/self/fd/N` of an `O_PATH` descriptor, a file with more
     than one name is never changed, and no shell `setfacl -R` or `chown -R` runs anywhere. The first switch stops the
@@ -40,7 +47,13 @@
   - The preview of a dev server: only the owner of a run's user namespace may enter its network namespace, so
     `mycel-sandbox port-forward` and `port-bridge` run as `axrun` too, each as a run unit of its own
     (`--unit`: it ends when the unit stops; the forwarder's socket is `0660` in its own folder `devenv/rt/<id>`, which
-    root hands to `axrun` for that run, and the server connects through the folder's ACL).
+    root hands to `axrun` for that run, and the server connects through the folder's ACL). That folder is `axrun`'s, so
+    the server never follows a link there (review of #951, HIGH 1; `server/src/devenv/srt/held.ts`): it reads the
+    helper's output with `O_NOFOLLOW` (a regular file with one name only), and the preview gateway connects to the
+    socket through `/proc/self/fd/N` of an `O_PATH` descriptor of the socket entry, which must be a socket of the
+    folder's owner, one connection per request (no connection kept for a reused descriptor number). install-srt.sh's
+    trial reads its files with `dd iflag=nofollow`, and a switch that does not happen takes the run account's entries
+    and the setup mark away, so the next try walks the whole team folder again.
   - The git hook sweep cannot `chmod` a hook a live `axrun` run made (Linux gives no chmod through an ACL): it puts a
     copy of the server's own without the exec bit in its place, through the folder, as it does for a hard link. When
     that fails too, the run is refused as before (fail closed).
@@ -57,7 +70,8 @@
     run's pass: a dev server started earlier cannot read it until then.
   - One account for all runs (D3): a run that escapes srt reaches what other live runs reach (their `/proc`, their
     open devenv folders, the preview socket of another person's dev server in `devenv/rt`) and the team files outside
-    `.system` and the skills folders. That is less than before (the server's own files are out of reach), not per
+    `.system` and the skills folders (and, while another person's run that writes its own project or person's folder is
+    going, the names in that folder, its `skills/` among them). That is less than before (the server's own files are out of reach), not per
     person. One uid per run, like the Mac team server's slot pool, is the follow-up.
   - An older `mycel-ctl` (a downgrade) re-applies the firewall without the run account's line: runs then go out like
     any other local account until this version's install-srt.sh runs again.
@@ -68,7 +82,9 @@
     (people's ids), not what is in them. `devenv/run` (every run's settings and arguments) stays pass-through only.
 - **Why ACLs, not a group:** the server unit's `UMask=0027` and the server's explicit `0600`/`0700` modes take every
   group bit, and `run-launcher/` already relies on group ownership. Root's passes fix the mask instead of every writer.
-- **Tests:** `tests/linux/srt-axrun.ts` P1-P9 in the Linux attack suite (a run outside srt reads none of the server's
+- **Tests:** `tests/linux/srt-axrun.ts` P1-P13 in the Linux attack suite (P12: skills/ cannot be renamed, made or swapped
+  for a link in a group's, project's or person's folder; P13: links and a server socket in a helper's folder are not
+  followed), `tests/security/devenv-run-account-links.test.ts` (a run outside srt reads none of the server's
   files; links and hard links planted before the switch, and a folder swapped for a link in a loop during root's
   passes, never get followed; the server reads, replaces, moves and deletes what a run wrote; a run reads and appends to
   what the server wrote; `.system` and the areas; a real command through srt as `axrun`; the firewall line; the done

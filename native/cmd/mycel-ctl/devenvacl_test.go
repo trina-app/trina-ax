@@ -92,26 +92,53 @@ func TestTeamRule(t *testing.T) {
 		rec  bool
 		deny bool
 	}{
-		{nil, false, false, false},                              // team/: read and search only (finding 4)
-		{[]string{".system"}, false, false, true},               // history and trash: refused
-		{[]string{".system", "trash"}, false, false, true},      // and below
-		{[]string{"users"}, false, true, false},                 // an area's own entry: not writable
-		{[]string{"projects"}, false, true, false},              //
-		{[]string{"groups"}, false, true, false},                //
-		{[]string{"shared"}, true, true, false},                 // shared files sit right in shared/
-		{[]string{"users", "alice"}, true, true, false},         // her folder: the run writes there
-		{[]string{"projects", "one", "src"}, true, true, false}, //
-		{[]string{"skills"}, false, true, false},                // skills steer every member's AI: read only (review H1)
+		{nil, false, false, false},                               // team/: read and search only (finding 4)
+		{[]string{".system"}, false, false, true},                // history and trash: refused
+		{[]string{".system", "trash"}, false, false, true},       // and below
+		{[]string{"users"}, false, true, false},                  // an area's own entry: not writable
+		{[]string{"projects"}, false, true, false},               //
+		{[]string{"groups"}, false, true, false},                 //
+		{[]string{"shared"}, true, true, false},                  // shared files sit right in shared/
+		{[]string{"users", "alice"}, false, true, false},         // her folder itself: its names (skills/) not the run's (review H2)
+		{[]string{"groups", "dev"}, false, true, false},          //
+		{[]string{"users", "alice", "notes"}, true, true, false}, // what is in it: the run writes there
+		{[]string{"projects", "one", "src"}, true, true, false},  //
+		{[]string{"skills"}, false, true, false},                 // skills steer every member's AI: read only (review H1)
 		{[]string{"skills", "x", "SKILL.md"}, false, true, false},
 		{[]string{"users", "alice", "skills", "a"}, false, true, false},
 		{[]string{"groups", "dev", "skills"}, false, true, false},
 		{[]string{"projects", "one", "skills", "s", "f"}, false, true, false},
-		{[]string{"projects", "skills"}, true, true, false}, // a project called skills is a project
+		{[]string{"projects", "skills"}, false, true, false}, // a project called skills is a project folder
+		{[]string{"projects", "skills", "x"}, true, true, false},
+		{[]string{"groups", "dev", "Skills", "x"}, false, true, false}, // any letter case: the server folds the name
+		{[]string{"Skills", "x"}, false, true, false},
 	} {
 		r := teamRule(c.segs)
 		if r.run.w != c.w || r.recurse != c.rec || r.deny != c.deny || !r.ok {
 			t.Errorf("%v: %+v", c.segs, r)
 		}
+	}
+	// a person's, project's or group's folder: what is made in it is the run's to write
+	if r := teamRule([]string{"projects", "one"}); !r.dfltRWX || !r.dflt {
+		t.Errorf("area folder default: %+v", r)
+	}
+	if r := teamRule([]string{"projects", "one", "skills"}); r.dfltRWX {
+		t.Errorf("skills default: %+v", r)
+	}
+}
+
+func TestWrittenAreaFolders(t *testing.T) {
+	b := "/var/lib/mycel"
+	s, _ := parseRunSettings([]byte(`{"filesystem":{"allowWrite":["/var/lib/mycel/team/projects/one","/var/lib/mycel/team/users/alice/sub","/var/lib/mycel/team/shared","/var/lib/mycel/devenv/home/alice","/var/lib/mycel/team/groups/dev"],"allowRead":["/var/lib/mycel/team/groups/sales"]}}`))
+	var got []string
+	for _, segs := range writtenAreaFolders(b, s) {
+		got = append(got, joinSegs(segs))
+	}
+	if strings.Join(got, " ") != "team/projects/one team/groups/dev" {
+		t.Fatalf("got %v", got)
+	}
+	if writtenAreaFolders(b, nil) != nil {
+		t.Fatal("no settings")
 	}
 }
 
@@ -133,6 +160,13 @@ func TestPathGrant(t *testing.T) {
 	}
 	if g := ok(b+"/team/projects/one", true); !g.r.run.w || !g.r.recurse {
 		t.Fatal("a project folder is not writable")
+	}
+	// read: never takes away the write a grant of the same folder gave
+	if g := ok(b+"/team/projects/one", false); g.r.run.w || !g.r.keep {
+		t.Fatalf("a project folder to read: %+v", g.r)
+	}
+	if g := ok(b+"/team/projects/one/src", false); !g.r.run.w || g.r.keep {
+		t.Fatalf("below it: %+v", g.r)
 	}
 	if g := ok(b+"/devenv/home/alice", true); !g.r.run.w || !g.r.dflt {
 		t.Fatal("a home is not writable")
@@ -204,6 +238,10 @@ func TestAncestorRule(t *testing.T) {
 		t.Fatalf("devenv/run lists: %+v", r)
 	}
 	if r := ancestorRule([]string{"team", "projects"}); r.keep || r.recurse {
+		t.Fatalf("%+v", r)
+	}
+	// a project's folder above a granted folder: keeps the write a grant of the folder itself gave (review H2)
+	if r := ancestorRule([]string{"team", "projects", "one"}); !r.keep || r.recurse || r.run.w {
 		t.Fatalf("%+v", r)
 	}
 }

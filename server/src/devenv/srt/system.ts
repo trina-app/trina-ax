@@ -6,6 +6,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { readOwnText } from './held'
 import { SRT_PATHS, UNIT_RE, devenvPaths, scopeArgv, srtArgv, templateInstalled, unitArgs, unitLimits, unitName, wrappedArgv, type ScopeLimits } from './config'
 
 export interface SpawnSpec {
@@ -230,7 +231,8 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     // the folder goes when the unit has ended (root gave it back to the server account after the run)
     const exited = sp.exited.then(() => { ended = true; fs.rmSync(dir, { recursive: true, force: true }) })
     const stop = () => { void run([SRT_PATHS.systemctl, 'stop', '--no-ask-password', unitName(hid, true)], 30_000).catch(() => null) }
-    const text = () => { try { return fs.readFileSync(out, 'utf8') } catch { return '' } }
+    // the folder is the run account's while the unit runs: its output is read without following a link (held.ts)
+    const text = () => readOwnText(out, 16_384)
     for (const end = Date.now() + o.timeoutMs; Date.now() < end && !ended; await Bun.sleep(100)) {
       if (text().includes('ready\n')) return { socket, stop, exited }
     }
@@ -285,7 +287,7 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
           fs.mkdirSync(probeDir, { recursive: true, mode: 0o700 })
           const sp = await startUnit({ runId: probe, cwd: '/', env: {}, limits: { cpus: 1, memoryMiB: 64, pids: 16, runtimeMaxSec: 30 }, exitFile, stdoutFile: '/dev/null', stderrFile: '/dev/null', argv: ['/bin/true'] })
           await Promise.race([sp.exited, Bun.sleep(15_000)])
-          const code = (() => { try { return fs.readFileSync(exitFile, 'utf8').trim() } catch { return '' } })()
+          const code = readOwnText(exitFile, 64).trim()
           return code === '0' ? '' : `a run unit did not run (${unitName(probe, true)}): check the polkit rule, ${SRT_PATHS.template} and run-wrap (install-srt.sh)`
         } catch (e) {
           return `cannot start a run unit: ${String((e as Error).message ?? e).slice(0, 300)}`

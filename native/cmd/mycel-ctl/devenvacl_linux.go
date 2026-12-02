@@ -179,7 +179,11 @@ func (w *aclWalker) apply(fd int, st *unix.Stat_t, dir bool, r rule, x xa, where
 	}
 	if r.dflt || r.own {
 		// what is made below inherits the run account's permission here (r-x under skills, rwx elsewhere)
-		d := defaultACL(map[uint32]uint16{uint32(w.ids.run): r.run.bits(true, 0o777), uint32(w.ids.srv): 7})
+		rd := r.run.bits(true, 0o777)
+		if r.dfltRWX {
+			rd = 7
+		}
+		d := defaultACL(map[uint32]uint16{uint32(w.ids.run): rd, uint32(w.ids.srv): 7})
 		if curD, err := getACL(x.get, xattrDefault); err != nil || !sameACL(curD, d) {
 			if err := x.set(xattrDefault, encodeACL(d)); err != nil {
 				w.note("%s: set default ACL: %v", where, err)
@@ -337,11 +341,13 @@ func (w *aclWalker) doGrant(g grant) {
 	w.walkDir(cur, g.segs, g.r, len(g.segs))
 }
 
-// closeDevenv: the devenv folders this run was granted get an empty entry for the run account at their top, unless the
+// closeDevenv: the devenv folders this run was granted get an empty entry for the run account at their top, and the team
+// folders it wrote by name (a project's, a person's) lose the run account's write on the folder itself, unless the
 // grants of another run whose settings are still in devenv/run (a live run: the server removes them when it ends)
 // name the same folder.
 func (w *aclWalker) closeDevenv(base, id string, s *runSettings, a *runArgs) {
 	still := map[string]bool{}
+	done := map[string]bool{}
 	if dfd, err := w.openChain([]string{"devenv", "run"}); err == nil {
 		names, _ := readNames(dfd)
 		unix.Close(dfd)
@@ -363,9 +369,23 @@ func (w *aclWalker) closeDevenv(base, id string, s *runSettings, a *runArgs) {
 					still[joinSegs(g.segs[:3])] = true
 				}
 			}
+			for _, segs := range writtenAreaFolders(base, os2) {
+				still[joinSegs(segs)] = true
+			}
 		}
 	}
-	done := map[string]bool{}
+	// the team folders this run could write by name (its project, the person's folder) are r-x again, unless another
+	// live run writes them too (security review H2)
+	for _, segs := range writtenAreaFolders(base, s) {
+		k := joinSegs(segs)
+		if still[k] || done[k] {
+			continue
+		}
+		done[k] = true
+		r := teamRule(segs[1:])
+		r.recurse = false
+		w.doGrant(grant{segs: segs, r: r})
+	}
 	for _, g := range runGrants(base, id, s, a) {
 		if len(g.segs) < 3 || g.segs[0] != "devenv" || !devenvOwn[g.segs[1]] || g.segs[1] == "rt" {
 			continue

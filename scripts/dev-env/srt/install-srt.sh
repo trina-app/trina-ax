@@ -351,19 +351,28 @@ if [ "$RUN_MODE" = run ]; then
   T=$(mktemp); render_template run "$T"
   sed -e "s#^Slice=.*#Slice=$ID-devenv.slice#" "$T" > "/run/systemd/system/$TU"; rm -f "$T"
   systemctl daemon-reload
+  # the trial's folder is the run account's while it runs, and a live run of that account (an update) could put a link
+  # there: root reads its files without following one (dd iflag=nofollow), a few KiB at most, never waiting on a fifo
+  nofollow_read() { timeout 5 dd if="$1" iflag=nofollow,nonblock bs=4096 count=1 status=none 2>/dev/null || true; }
   TRIAL=""
   if timeout 120 systemctl start --wait "trina-dev-trial@$PID16.service" 2>/dev/null; then
-    TRIAL=$(cat "$TD/out" 2>/dev/null || true)
+    TRIAL=$(nofollow_read "$TD/out")
   fi
   systemctl reset-failed "trina-dev-trial@$PID16.service" >/dev/null 2>&1 || true
   rm -f "/run/systemd/system/$TU" "$BASE/devenv/run/$PID16.args" "$BASE/devenv/run/trial-$PID16"; systemctl daemon-reload
   OWN_EXIT=$(stat -c %U "$TD/exit" 2>/dev/null || echo none); OWN_MINE=$(stat -c %U "$TD/mine" 2>/dev/null || echo none)
-  EXIT_CODE=$(cat "$TD/exit" 2>/dev/null || true)
+  EXIT_CODE=$(nofollow_read "$TD/exit")
   rm -rf --one-file-system "$TD"
   if [ "$EXIT_CODE" != 0 ] || ! grep -qx "$RUN_USER" <<< "$TRIAL" || ! grep -qx trial-in <<< "$TRIAL" || ! grep -qx TEAM-OK <<< "$TRIAL" \
      || grep -qx DATA-OPEN <<< "$TRIAL" || ! grep -qx ARGS-SHUT <<< "$TRIAL" || [ "$OWN_EXIT" != "$SRV_USER" ] || [ "$OWN_MINE" != "$SRV_USER" ]; then
     RUN_MODE=server; RUN_WHY="the trial run as $RUN_USER did not do what a run must (exit ${EXIT_CODE:-none}, files of ${OWN_EXIT}/${OWN_MINE}: ${TRIAL//$'\n'/ | })"
   fi
+fi
+if [ "$RUN_MODE" != run ] && [ -n "${RUN_UID:-}" ] && [ "${RUN_UID:-0}" != 0 ]; then
+  # the switch did not happen (the ACLs or the trial failed): the run account's entries close and the mark goes, so the
+  # next try walks the whole team folder again instead of trusting a pass that may not have finished
+  "$CTL" devenv-acl giveback-all --base "$BASE" --run-uid "$RUN_UID" --server-uid "$SRV_UID" --server-gid "$SRV_GID" >/dev/null 2>&1 || true
+  rm -f "$BASE/root/devenv-acl.json"
 fi
 [ "$RUN_MODE" = run ] || say "note: runs stay the server account $SRV_USER: $RUN_WHY. Run this script again to retry"
 RUN_UID=${RUN_UID:-0}
