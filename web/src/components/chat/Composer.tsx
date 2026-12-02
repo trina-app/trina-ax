@@ -117,7 +117,7 @@ export default function Composer({
    * thread under an AI answer (docs/decisions/20261122-ai-session-no-main-mention.md) */
   onSend: (text: string, attachments: Attachment[]) => Promise<void>
   /** the AI waits for the answer to its question in this chat: sending answers it with the text */
-  answering?: { question: string; onAnswer: (text: string) => Promise<void>; keyAsk?: boolean }
+  answering?: { question: string; onAnswer: (text: string) => Promise<void> }
   /** a card in this chat waits for a choice only its own buttons make (a server safety check, a browser site,
    * connecting a service) */
   choiceWaiting?: boolean
@@ -499,12 +499,8 @@ export default function Composer({
           {skillMenu.menu}
           {roomMenu.list}
           {/* answering the AI's open question: the placeholder says so and the card is right above, so no line naming
-              the question again (QA TC-ask1-18); the typed answer goes to the AI */}
-          {answering?.keyAsk && (
-            <p id={`${answeringId}-secrets`} className="px-5 pt-3 text-xs text-faint" data-testid="composer-no-secrets">
-              {t('ask.noSecrets')}
-            </p>
-          )}
+              the question again (QA TC-ask1-18), and no line about secrets (owner 2026-12-02: the AI types the passwords
+              and codes the person gives, like Claude) */}
           {/* a shared chat: someone else's question is being answered (or its card waits for them); the text stays */}
           {(hold || note) && !answering && (
             <p id={`${answeringId}-hold`} role="status" className={clsx('flex items-start gap-1.5 pt-3 text-xs leading-5 break-keep text-muted', phone ? 'px-3' : 'px-5')} data-testid="composer-hold">
@@ -535,7 +531,7 @@ export default function Composer({
           // keeps Korean input, selection and spell check
           overlay={tokens && <TokenLayer text={text} ranges={roomMenu.ranges} scrollTop={scrollTop} className={clsx('text-reading leading-reading', pad)} />}
           aria-label={t('composer.label')}
-          aria-describedby={answering?.keyAsk ? `${answeringId}-secrets` : answering ? undefined : hold || note ? `${answeringId}-hold` : undefined}
+          aria-describedby={!answering && (hold || note) ? `${answeringId}-hold` : undefined}
           {...roomMenu.inputProps}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onPaste={onPaste}

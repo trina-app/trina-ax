@@ -940,7 +940,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
             ensureChat={async () => chatId}
             running={runningMine}
             onSend={onSend}
-            answering={question ? { question: question.request.question, onAnswer: (text) => onAnswer(question.request.requestId, text), keyAsk: !!question.request.keyAsk } : undefined}
+            answering={question ? { question: question.request.question, onAnswer: (text) => onAnswer(question.request.requestId, text) } : undefined}
             choiceWaiting={choosing}
             onStop={() => stopAndSendQueued(chatId)}
             engine={{ engine: chat?.engine, model: chat?.model, effort: chat?.effort ?? null }}

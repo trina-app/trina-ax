@@ -362,7 +362,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             <textarea
               ref={textRef}
               aria-label={t('ask.ownAnswer')}
-              aria-describedby={r.keyAsk ? `${name}-secrets` : undefined}
               className={clsx(inputCls, 'h-auto min-h-16 resize-y py-2')}
               placeholder={options.length ? t('ask.orType') : t('ask.typeAnswer')}
               value={text}
@@ -377,14 +376,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
           {inBox && (
             <p className="text-xs text-muted" data-testid="ask-in-box">
               {t(options.length ? 'ask.inBoxOr' : 'ask.inBox')}
-            </p>
-          )}
-          {/* the free-text answer goes to the AI: a question asked while the AI connects a service (keyAsk) says under the box
-              it is typed in (here, or the message box's own when that answers: inBox) that a service's key goes into the
-              connect card. Any other question says nothing: a password or code the person gives for a sign-in is fine */}
-          {allowText && r.keyAsk && (
-            <p id={`${name}-secrets`} className="text-xs text-faint" data-testid="ask-no-secrets">
-              {t('ask.noSecrets')}
             </p>
           )}
           {secret.held && (

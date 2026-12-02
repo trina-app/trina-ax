@@ -69,8 +69,7 @@ test('TRINA-24: the card keeps its box where no message box answers it', async (
     const m = await mount(ui)
     try {
       expect(m.find('ask-text'), what).not.toBeNull()
-      // a question about anything but a service's key says nothing about secrets: a password the person gives for a
-      // sign-in is fine (QA 0.32.1, docs/AGENTS/plan/20261202-0337-ask-answer-secrets.md)
+      // no line about secrets on any card (owner 2026-12-02: the AI types the passwords and codes a person gives)
       expect(m.find('ask-no-secrets'), what).toBeNull()
       expect(m.find('ask-in-box'), what).toBeNull()
     } finally {
@@ -79,15 +78,6 @@ test('TRINA-24: the card keeps its box where no message box answers it', async (
   }
 })
 
-test('the key line shows only on a question asked while the AI connects a service (keyAsk)', async () => {
-  const m = await mount(<AskCard req={{ request: aiAsk({ keyAsk: true }) }} />)
-  try {
-    expect(m.get('ask-no-secrets').textContent).toBe('A service\'s key or token goes into its connect card, not here: the AI sees what you type here.')
-    expect(m.get('ask-text').getAttribute('aria-describedby')).toBe(m.get('ask-no-secrets').id)
-  } finally {
-    await m.unmount()
-  }
-})
 
 const sideAnswer = (m: ReturnType<typeof msg>, isLast: boolean, side: boolean, onRegenerate: (m: { id: string }) => void = () => {}) => (
   <AssistantMessage m={m} chatId={CHAT} isLast={isLast} busy={false} switchedFrom={null} onRegenerate={onRegenerate} onSelectBranch={() => {}} onAskOwnFolder={() => {}} shareable sendHere={side ? { roomId: 'room-1', target: null, onView: () => {} } : undefined} canSuggest={false} />

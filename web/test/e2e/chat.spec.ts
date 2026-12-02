@@ -232,8 +232,8 @@ test('ask_user card: pick an option, the answer continues', async ({ page }) => 
   await ask(page, 'please ask me something')
   const card = page.getByTestId('ask-card')
   await expect(card).toContainText('어느 분기를 볼까요?')
-  // one place to type an answer (TRINA-24): the message box; the card says to type below. An ordinary question says
-  // nothing about secrets (only a question asked while connecting a service does: keyAsk)
+  // one place to type an answer (TRINA-24): the message box; the card says to type below. No line about secrets
+  // (owner 2026-12-02)
   await expect(card.getByTestId('ask-text')).toHaveCount(0)
   await expect(card.getByTestId('ask-no-secrets')).toHaveCount(0)
   await expect(card.getByTestId('ask-in-box')).toHaveText('직접 답하려면 아래 메시지 칸에 입력하세요.')

@@ -29,7 +29,7 @@ import { PANE_TOOLS, scriptsOf, urlsOf } from '../realtime/browser-tools'
 import { BatchResume } from '../realtime/browser-batch'
 import { guardedBrowserCall, guardSummary, KEY_CHECK_READ, type BrowserCall } from './browser-keys'
 import { CAPTURE_KEY_DESCRIPTION, CAPTURE_KEY_SCHEMA, CAPTURE_KEY_TOOL, candidatesIn, capturedText, existingVault, keyVault, pick } from './captured-keys'
-import { typedValues } from './typed-secrets'
+import { ownRecentMessages, secretsGiven, typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
@@ -49,6 +49,7 @@ import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../poli
 import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
+import { askShownAnswer } from './ask-record'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
@@ -1886,8 +1887,6 @@ function bTools(exec: TurnExec): Tool[] {
           // (and an option that points at a thread: by who started it and its first words, QA TC-4054)
           ...(a.data.options ? { options: threadOptionWords(rt.db, optionWords(rt.db, a.data.options, L, spec.userId), threadLook(rt.ctx, spec.userId)) } : {}), ...(a.data.multiple !== undefined ? { multiple: a.data.multiple } : {}),
           ...(a.data.allowText !== undefined ? { allowText: a.data.allowText } : {}),
-          // asked while this answer connects a service: the card may be about its key, so it says where a key goes
-          ...(exec.calledTool('connect_service') ? { keyAsk: true as const } : {}),
           expiresAt: new Date(Date.now() + rt.askUserTimeoutMs()).toISOString(),
         }
         // a chat a person watches: the card waits inside the call, like Claude Code's AskUserQuestion, and the answer is
@@ -1904,7 +1903,9 @@ function bTools(exec: TurnExec): Tool[] {
           exec.patchToolStep('ask_user', () => ({ detail: tr('notAnswered', L) }))
           return { ...text(JSON.stringify({ skipped: true })), summary: 'ask_user -> skipped' }
         }
-        exec.patchToolStep('ask_user', () => ({ detail: (Array.isArray(answer) ? answer.join(', ') : String(answer)).slice(0, 4000) }))
+        // the step shows and keeps a picked option's label, never text the person typed (a password, a code: chat/ask-record.ts);
+        // the AI gets the real answer as this call's result
+        exec.patchToolStep('ask_user', () => ({ detail: askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L).slice(0, 4000) }))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
     },
@@ -2203,7 +2204,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       if (capture) return captureFromTab(exec, args, call, ranIn)
       // a password, code or key the person gave that this call types into the page: hidden from here on (typed-secrets.ts)
       const typed = typedValues(name, args)
-      if (typed.length) exec.addTypedSecrets(exec.givenAmong(typed))
+      if (typed.length) exec.addTypedSecrets(secretsGiven(typed, ownRecentMessages(rt.db, spec.chatId, spec.userId)))
       const g = await guardedBrowserCall(name, args, call, spec.locale, exec.redactor())
       const r = g.result
       const content: McpContent[] = []

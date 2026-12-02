@@ -1,84 +1,49 @@
-// Every answer the person gives counts as a secret source (docs/AGENTS/plan/20261202-0337-ask-answer-secrets.md). QA on
-// 0.32.1: a password the person typed on the AI's question card (ask_user) stayed in the clear in the call's step detail
-// and in the step record of its result, because the turn's redactor read only the person's role='user' messages. Now a
-// live card answer (TurnExec.answer), a card answered after its answer ended (open_questions.answer) and the answers kept
-// with a later message (answered_questions) all join it. The wording: the "don't give the AI passwords" line only on a
-// card asked while connecting a service, the connect rule about service keys only, the browser rule asks then types, and
-// an old desktop app is told to update.
+// What the app keeps of an answer to the AI's question card (docs/AGENTS/plan/20261202-0337-ask-answer-secrets.md). QA
+// on 0.32.1: a password the person typed on the card (ask_user) stayed in the clear in the step's detail and in the
+// step record of the call's result. The rule is structural (chat/ask-record.ts): the step, its events and its record
+// never keep text the person typed on the card; a picked option keeps its label. The AI still gets the real answer as
+// the call's result, so it can type a password it was given. No guess about which text is a secret, so a letters-only
+// password, an authenticator code and a plain search word are all treated alike. Plus the wording: the connect rule
+// about service keys only, the browser rule asks then types, and an old desktop app is told to update.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { harness, withOwner, type Harness } from './a-lib'
 import { getChatRuntime, type ChatRuntime } from '../../server/src/chat/runtime'
 import { TurnExec } from '../../server/src/chat/turn'
 import { newId } from '../../server/src/db'
 import { waitFor } from '../lib/wait'
-import { answeredSecrets, answerTexts, secretsGiven, typedFromAnswers } from '../../server/src/chat/typed-secrets'
+import { askRecordOutput, askShownAnswer } from '../../server/src/chat/ask-record'
 import { CONNECT_RULE } from '../../server/src/chat/prompt'
 import { LIKE_CLAUDE_WEB_RULE } from '../../server/src/chat/web-action-rule'
 import { deviceSection } from '../../server/src/chat/device-line'
 import type { DeviceFacts } from '../../shared/src/device'
 import { en } from '../../web/src/i18n/en'
 
-const PASSWORD = 'Kx8-mint-22'
-const OTP = '482913'
+const MARK = "(Answered the AI's question)"
 
-describe('answeredSecrets: what a card answer gives', () => {
-  test('a password typed on a card that asks for one', () => {
-    expect(answeredSecrets([{ question: 'What is the password for the shop site?', answer: PASSWORD }])).toEqual([PASSWORD])
-    expect(answeredSecrets([{ question: '비밀번호를 알려 주세요', answer: 'sunny7day' }])).toEqual(['sunny7day'])
+describe('askShownAnswer / askRecordOutput: never the typed text', () => {
+  const options = [{ label: 'Use my saved account', value: 'saved' }, { label: 'Skip sign-in', value: 'skip' }]
+  test('typed text shows as the marker; a picked option keeps its label', () => {
+    expect(askShownAnswer('bluesky', options, 'en')).toBe(MARK)
+    expect(askShownAnswer('saved', options, 'en')).toBe('Use my saved account')
+    expect(askShownAnswer(['saved', 'Kx8-mint-22', 'another'], options, 'en')).toBe(`Use my saved account, ${MARK}`)
+    expect(askShownAnswer(null, options, 'en')).toBe('')
   })
-  test('a one-time code typed on a card that asks for the code', () => {
-    expect(answeredSecrets([{ question: 'Enter the 6-digit code the site sent you by text', answer: OTP }])).toEqual([OTP])
+  test('the record keeps the shown answer, and other results as they are', () => {
+    expect(askRecordOutput(JSON.stringify({ answer: 'bluesky' }), MARK, 'en')).toBe(JSON.stringify({ answer: MARK }))
+    expect(askRecordOutput(JSON.stringify({ answer: '482913' }), undefined, 'en')).toBe(JSON.stringify({ answer: MARK }))
+    expect(askRecordOutput(JSON.stringify({ skipped: true }), undefined, 'en')).toBe(JSON.stringify({ skipped: true }))
+    // a result that does not read never passes through
+    expect(askRecordOutput('bluesky', undefined, 'en')).not.toContain('bluesky')
   })
-  test('the value inside a longer answer, never an address', () => {
-    expect(answeredSecrets([{ question: 'Which email and password should I use?', answer: `mina@example.org / ${PASSWORD}` }])).toEqual([PASSWORD])
-  })
-  test('"password: X" in an answer to any question', () => {
-    expect(answeredSecrets([{ question: 'Anything else before I sign in?', answer: `the password is ${PASSWORD}` }])).toEqual([PASSWORD])
-  })
-  test('an ordinary answer stays (independent review of #937: a question with a word like key, code or 암호 in it)', () => {
-    const plain: [string, string][] = [
-      ['Which file should I use?', 'report-2024.xlsx'],
-      ['Which key points should the summary cover?', 'pricing'],
-      ['어떤 키워드로 검색할까요?', '2024년 매출'],
-      ['¿Qué palabras clave uso?', 'ventas 2025'],
-      ['Which key dates should I add?', 'Q3 2026, 12/15'],
-      ['어떤 암호화폐를 볼까요?', '비트코인'],
-      ['Which pins should I keep on the map?', 'Seoul'],
-      ['Which code file should I open?', 'src/app.ts'],
-      ['What is the error code?', 'E-4021'],
-      ['Which code version should I use?', 'v2'],
-      ['What is the error code?', '4021'],
-      ['우편번호가 뭐예요?', '06236'],
-      ['주문번호를 알려 주세요', '20261202'],
-      ['Should I save the password in the browser?', 'sure'],
-      ['Did the verification code arrive?', 'Nope'],
-      ['Which account is the password reset for?', 'work'],
-      ['비밀번호를 바꿀까요?', '바꿔줘요'],
-    ]
-    for (const [question, answer] of plain) expect({ question, got: answeredSecrets([{ question, answer }]) }).toEqual({ question, got: [] })
-  })
-  test('a picked option is never the person\'s text', () => {
-    expect(answerTexts('keep', [{ value: 'keep' }])).toEqual([])
-    expect(answerTexts(['keep', PASSWORD], [{ value: 'keep' }])).toEqual([PASSWORD])
-  })
-  test('a value typed into a page from a card answer counts as given, also when the question names no secret', () => {
-    expect(typedFromAnswers(['Kx8mint22'], [{ question: 'How should I sign in to the shop?', answer: 'Kx8mint22' }])).toEqual(['Kx8mint22'])
-    expect(typedFromAnswers(['sunny7day'], [{ question: '로그인 정보를 알려 주세요', answer: 'mina / sunny7day' }])).toEqual(['sunny7day'])
-    expect(typedFromAnswers(['hunter22'], [{ question: 'What should I enter on the sign-in page?', answer: 'hunter22' }])).toEqual(['hunter22'])
-    // a user name, a search of several words, and a value never given stay
-    expect(typedFromAnswers(['mina'], [{ question: '로그인 정보를 알려 주세요', answer: 'mina / sunny7day' }])).toEqual([])
-    expect(typedFromAnswers(['blue lamp'], [{ question: 'What should I search for?', answer: 'blue lamp' }])).toEqual([])
-    expect(typedFromAnswers(['other99'], [{ question: 'How should I sign in?', answer: 'hunter22' }])).toEqual([])
-    // ordinary values typed into a search or a form (re-review of #937)
-    expect(typedFromAnswers(['headphones'], [{ question: 'What should I search for?', answer: 'headphones' }])).toEqual([])
-    expect(typedFromAnswers(['2026'], [{ question: 'Which year?', answer: '2026' }])).toEqual([])
-    expect(typedFromAnswers(['iPhone15'], [{ question: 'Which model should I look up?', answer: 'iPhone15' }])).toEqual([])
-    // "password: X" in an answer reads like one in a message
-    expect(secretsGiven([PASSWORD], [`password: ${PASSWORD}`])).toEqual([PASSWORD])
+  test('long questions and answers: no slow path (no wording heuristics)', () => {
+    const long = 'Which password should I use for the sign-in page that was sent by text? '.repeat(30).slice(0, 2000)
+    const t0 = performance.now()
+    for (let i = 0; i < 2000; i++) askShownAnswer(long, [{ label: long, value: long.slice(0, 50) }], 'en')
+    expect(performance.now() - t0).toBeLessThan(500)
   })
 })
 
-// ---------------- the turn: step detail and step record ----------------
+// ---------------- the real ask_user tool in a turn ----------------
 let h: Harness, rt: ChatRuntime
 const spies: { mockRestore(): void }[] = []
 const engines = new Map<string, (exec: TurnExec) => Promise<void>>()
@@ -96,122 +61,65 @@ afterEach(async () => {
   engines.clear(); execs.length = 0
   if (h) await h.close()
 })
-function newChat() {
-  const id = newId()
-  h.ctx.db.query('INSERT INTO chats(id,user_id) VALUES(?,?)').run(id, 'olga')
-  return id
-}
-const send = (chatId: string, content = 'sign in to the shop site for me') => rt.createTurn({ chat: rt.store.chatRow(chatId)!, userId: 'olga', locale: 'en', windowId: null, clientKind: 'web', engine: 'api', model: null,
-  user: { content, parentId: null, attachments: [], clientMessageId: crypto.randomUUID() } })
-const execOf = (chatId: string) => execs.find((e) => e.spec.chatId === chatId)
 
-/** an engine whose AI asks on a card (as the ask_user tool does: its step, the wait, the detail, the result) */
-function asking(question: string, done: { resolve(): void }) {
-  return async (exec: TurnExec) => {
-    const x = exec as any
-    x.onEvent({ type: 'tool_start', id: 'call-ask', name: 'mcp__team__ask_user', input: { question, allowText: true } }, [])
-    const answer = await exec.waitForPerson({ kind: 'ask_user', requestId: crypto.randomUUID(), question, allowText: true } as any, { timeoutMs: 60_000 })
-    exec.patchToolStep('ask_user', () => ({ detail: String(answer) }))
-    x.onEvent({ type: 'tool_end', id: 'call-ask', ok: true, output: JSON.stringify({ answer }) }, [])
-    done.resolve()
-  }
-}
-
+/** The AI asks on a card through the real ask_user tool (its step, the wait, the detail) and the person types `reply`:
+ * what the AI got back, the step, its record, the audit lines and every event the person's apps were sent. */
 async function cardReply(name: string, question: string, reply: string) {
   await setup(name)
-  const chat = newChat()
+  const chat = newId()
+  h.ctx.db.query('INSERT INTO chats(id,user_id) VALUES(?,?)').run(chat, 'olga')
+  const events: unknown[] = []
+  let result = ''
   let resolve!: () => void
   const ended = new Promise<void>((r) => (resolve = r))
-  engines.set(chat, asking(question, { resolve }))
-  send(chat)
-  expect(await waitFor(() => !!execOf(chat)?.waitingForPerson)).toBe(true)
-  const exec = execOf(chat)!
-  const card = exec.openRequests()[0]!.request.requestId
-  expect(exec.answer(card, 'ask_user', reply)).toBe('ok')
+  engines.set(chat, async (exec) => {
+    const { buildToolSet } = await import('../../server/src/chat/tools')
+    const { makeHandler } = await import('../../server/src/mcp/protocol')
+    const handler = makeHandler(h.ctx.files, h.ctx.db, { user: h.ctx.files.principal('olga'), turnId: exec.id, files: exec.files }, buildToolSet(exec))
+    const x = exec as any
+    x.onEvent({ type: 'tool_start', id: 'call-ask', name: 'mcp__team__ask_user', input: { question, allowText: true } }, [])
+    const res: any = await handler({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_user', arguments: { question, allowText: true, options: [{ label: 'Skip it', value: 'skip' }] } } })
+    result = res.result.content.map((c: any) => c.text).join('\n')
+    x.onEvent({ type: 'tool_end', id: 'call-ask', ok: true, output: result }, [])
+    resolve()
+  })
+  spies.push(spyOn(rt.hub, 'publish').mockImplementation(((_u: string, ev: unknown) => { events.push(ev) }) as any))
+  rt.createTurn({ chat: rt.store.chatRow(chat)!, userId: 'olga', locale: 'en', windowId: null, clientKind: 'web', engine: 'api', model: null,
+    user: { content: 'sign in to the shop site for me', parentId: null, attachments: [], clientMessageId: crypto.randomUUID() } })
+  expect(await waitFor(() => !!execs.find((e) => e.spec.chatId === chat)?.waitingForPerson)).toBe(true)
+  const exec = execs.find((e) => e.spec.chatId === chat)!
+  expect(exec.answer(exec.openRequests()[0]!.request.requestId, 'ask_user', reply)).toBe('ok')
   await ended
-  return exec
+  const step = exec.steps.find((s) => s.tool === 'ask_user')!
+  const audit = JSON.stringify(h.ctx.db.query('SELECT summary FROM tool_events WHERE turn_id = ?').all(exec.id))
+  return { result, step, notes: JSON.stringify((exec as any).stepNotes), audit, events: JSON.stringify(events) }
 }
 
-describe('a card reply is hidden in the step and its record', () => {
-  test('a card reply carrying a password', async () => {
-    const exec = await cardReply('pw', 'What is the password for the shop site?', PASSWORD)
-    const step = exec.steps.find((s) => s.tool === 'ask_user')!
-    expect(step.detail).toBeDefined()
-    expect(step.detail).not.toContain(PASSWORD)
-    const notes = JSON.stringify((exec as any).stepNotes)
-    expect(notes).not.toContain(PASSWORD)
-    // and from here on in the answer, its audit lines and browser results
-    expect(exec.redact(`signed in with ${PASSWORD}`)).not.toContain(PASSWORD)
-  })
-  test('a card reply carrying a one-time code', async () => {
-    const exec = await cardReply('otp', 'Enter the 6-digit code the site sent you by text', OTP)
-    const step = exec.steps.find((s) => s.tool === 'ask_user')!
-    expect(step.detail).not.toContain(OTP)
-    expect(JSON.stringify((exec as any).stepNotes)).not.toContain(OTP)
-  })
-  test('a card reply to a question that names no secret: hidden on its step once the AI types it into a page', async () => {
-    const exec = await cardReply('typed', 'How should I sign in to the shop?', 'Kx8mint22')
-    expect(exec.steps.find((s) => s.tool === 'ask_user')!.detail).toBe('Kx8mint22')
-    exec.noteTypedSecrets('mcp__team__computer', { action: 'type', text: 'Kx8mint22' })
-    expect(exec.steps.find((s) => s.tool === 'ask_user')!.detail).not.toContain('Kx8mint22')
-    expect(JSON.stringify((exec as any).stepNotes)).not.toContain('Kx8mint22')
-    expect(exec.redact('typed Kx8mint22')).not.toContain('Kx8mint22')
-  })
-  test('a question asked after connect_service in the same answer is marked as one about a key', async () => {
-    const exec = await cardReply('keyask', 'Which file should I use?', 'a.txt')
-    expect(exec.calledTool('connect_service')).toBe(false)
-    exec.addStep({ kind: 'tool', tool: 'connect_service', label: 'Connecting', status: 'ok' })
-    expect(exec.calledTool('connect_service')).toBe(true)
-  })
-  test('an ordinary card reply stays as the person wrote it', async () => {
-    const exec = await cardReply('plain', 'Which file should I use?', 'report-2024.xlsx')
-    expect(exec.steps.find((s) => s.tool === 'ask_user')!.detail).toBe('report-2024.xlsx')
-  })
-})
-
-describe('the other ask paths', () => {
-  /** a later message of the person that answered the AI's card after its answer ended (answered_questions) */
-  test('a card answered after its answer ended: the next turns hide it', async () => {
-    await setup('later')
-    const chat = newChat()
-    const msg = newId()
-    h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status, created_at) VALUES (?, ?, 'user', 'olga', ?, 'done', ?)").run(msg, chat, PASSWORD, new Date(Date.now() - 60_000).toISOString())
-    h.ctx.db.query('INSERT INTO answered_questions (message_id, questions) VALUES (?, ?)').run(msg, JSON.stringify([{ question: 'What is the password for the shop site?', answer: PASSWORD, typed: true }]))
-    let resolve!: () => void
-    const ran = new Promise<void>((r) => (resolve = r))
-    let said = ''
-    engines.set(chat, async (exec) => { said = exec.redact(`I typed ${PASSWORD} into the page`); resolve() })
-    send(chat, 'go on')
-    await ran
-    expect(said).not.toContain(PASSWORD)
-  })
-  test('a card answered while its next turn has not started (open_questions.answer)', async () => {
-    await setup('open')
-    const chat = newChat()
-    let resolve!: () => void
-    const ran = new Promise<void>((r) => (resolve = r))
-    let said = '', given: string[] = []
-    engines.set(chat, async (exec) => {
-      // a card of an earlier answer of this chat, answered and waiting for its turn
-      const asked = newId()
-      h.ctx.db.query("INSERT INTO messages (id, chat_id, role, content, status, created_at) VALUES (?, ?, 'assistant', 'asked', 'done', ?)").run(asked, chat, new Date().toISOString())
-      h.ctx.db.query('INSERT INTO open_questions (request_id, chat_id, message_id, turn_id, user_id, request, answer, created_at) VALUES (?,?,?,?,?,?,?,?)')
-        .run(crypto.randomUUID(), chat, asked, 'turn-before', 'olga', JSON.stringify({ kind: 'ask_user', requestId: 'r1', question: 'Enter the verification code', allowText: true }), JSON.stringify(OTP), new Date().toISOString())
-      said = exec.redact(`the code ${OTP} worked`)
-      given = exec.givenAmong([OTP])
-      resolve()
+describe('a typed card answer never reaches the step, its record, the audit or the events', () => {
+  for (const [name, question, reply] of [
+    ['a letters-only password', 'What is the password for the shop site?', 'bluesky'],
+    ['an authenticator code', 'What does your authenticator app show now?', '482913'],
+    ['a plain search word', 'What should I search for?', 'headphones'],
+  ] as const) {
+    test(name, async () => {
+      const r = await cardReply(name.replace(/\W+/g, '-'), question, reply)
+      // the AI gets the real answer in the live answer
+      expect(r.result).toContain(reply)
+      expect(r.step.detail).toBe(MARK)
+      for (const [where, text] of [['step', JSON.stringify(r.step)], ['record', r.notes], ['audit', r.audit], ['events', r.events]] as const)
+        expect({ where, has: text.includes(reply) }).toEqual({ where, has: false })
+      expect(r.notes).toContain(MARK)
     })
-    send(chat, 'continue')
-    await ran
-    expect(said).not.toContain(OTP)
-    expect(given).toEqual([OTP])
+  }
+  test('a picked option keeps its label', async () => {
+    const r = await cardReply('picked', 'Should I sign in?', 'skip')
+    expect(r.step.detail).toBe('Skip it')
   })
 })
 
 describe('the wording', () => {
-  test('the card\'s line is about a service\'s key and the connect card, not passwords', () => {
-    expect(en['ask.noSecrets']).toMatch(/key or token/)
-    expect(en['ask.noSecrets']).not.toMatch(/password/i)
+  test('no "don\'t give the AI passwords" line in the app', () => {
+    expect(Object.keys(en).filter((k) => /noSecrets/.test(k))).toEqual([])
   })
   test('the connect rule covers keys for connecting a service, not a browser sign-in', () => {
     expect(CONNECT_RULE).toContain('This is only about keys and tokens for connecting a service: it does not cover signing in to a website in the browser')

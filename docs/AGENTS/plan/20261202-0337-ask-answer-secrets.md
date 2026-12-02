@@ -23,35 +23,32 @@ QA (24/24 runs): the AI types passwords the person gives in the desktop pane and
 ## Scope
 
 In:
-- Every answer the person gives this turn, through any channel, is a source of given secrets like their own messages:
-  a live card answer (`TurnExec.answer`, the one path for the app, the Chrome side panel and Slack), a card answered after
-  its answer ended (`open_questions.answer`) and the answers kept with the person's later message
-  (`answered_questions`). In an answer to a question that asks for a password, a PIN or a one-time code, the tokens with a
-  digit or a symbol are hidden (a question about a code that was sent: a 4-8 digit answer); a key-shaped value or
-  "password: X" inside any answer is hidden; a password-shaped value (letters and digits mixed, or a symbol) from an
-  answer to a sign-in question that the AI types into a page is hidden from then on, steps already written included; a
-  picked option is never a secret. Not caught: a letters-only password given on a sign-in question that names no
-  password (too like a user name). The `ask_user` step detail and its
-  result in the step record go through the same redactor.
-- `ask.noSecrets` shows only on a card the AI asks while it connects a service in this answer (a new `keyAsk` mark on the
-  card, set by the server when this answer called `connect_service`), and says "a service's key or token goes into the
-  connect card". All six languages.
+- A structural rule, not a guess about which text is a secret (chat/ask-record.ts): the `ask_user` step, its events and
+  its step record never keep text the person typed on the card. A picked option keeps its label; typed text shows as
+  "(Answered the AI's question)". The AI still gets the real answer as the call's result. `open_questions.answer` and
+  `answered_questions` are never copied into step records (they feed the AI's context and the person's own message).
+  The typed-secrets behaviour for the person's messages stays as it is on dev.
+- Owner 2026-12-02: no "don't give the AI passwords or verification codes" notice anywhere. `ask.noSecrets` (card,
+  message box, side chat), `skillForm.noSecrets` and the sentence in `memory.hint` are removed in all six languages.
+  The message box's hold before sending (SecretWarning) keeps only its existing part for service keys and tokens
+  (shared/src/secrets.ts hasLikelyKey: key prefixes, a private key, a JWT, Bearer, a value labelled as a key or token),
+  never a password, a password in an address or a code; its text says "key or token for a service".
 - `CONNECT_RULE`: the "never ask for a key, token or password" sentence covers keys and tokens for connecting a service
   only, and says it does not cover signing in to a website in the browser.
 - `LIKE_CLAUDE_WEB_RULE`: a sign-in that needs a password the person has not given: ask for it, then type it; never tell
   them to change it afterwards or to type it themselves.
 - Device line: an app older than 0.30.0 says plainly, in everyday words, to update the desktop app so it can type
-  passwords.
+  passwords (never promising that a newer version is out).
 
-Out: the composer's "This looks like a key or password" hold on send (a separate warning; unchanged).
+Out: hiding a card answer in the AI's later prose (the browser rule tells it never to repeat a secret); values typed
+into pages (password and payment fields are hidden by field kind in the pane and the extension).
 
 ## Steps
 
-1. `typed-secrets.ts`: `answeredSecrets`, `answerSources`, `ownRecentAnswers`, `answerTexts`.
-2. `turn.ts`: `answer()` adds an ask_user card's typed answer; `redactor()` and typed checks read the answers too;
-   `tools.ts` browser handler the same; `ask_user` marks `keyAsk`.
-3. Wording: prompt, web-action-rule, device-line, i18n, web components.
-4. Tests: card reply with a password, with an OTP, a later answer (`answered_questions`/`open_questions`), wording.
+1. `chat/ask-record.ts`; `tools.ts` ask_user detail; `turn.ts` tool_end record of ask_user.
+2. Remove the notices and narrow the send hold; wording in prompt, web-action-rule, device-line.
+3. Tests: a card answer with a letters-only password, an authenticator code and "headphones" through the real tool:
+   none in the step, record, audit or events, all in the AI's result; a picked label; the send hold.
 
 ## Decisions
 
@@ -59,9 +56,8 @@ none (follows docs/decisions/20261130-browser-like-claude.md).
 
 ## Risks
 
-Over-hiding: a value hidden by a question's word is hidden everywhere in the turn. Only strong words count (never bare
-key, code, token; never "암호화폐"), only tokens with a digit or a symbol, and a plain word only once it is typed into a
-page. Negative cases are in the test.
+A step no longer shows what the person typed on a card (they see it in their card while it is open; the AI's answer
+goes on from it). An old client still shows the removed lines until it updates.
 
 ## Tests
 
@@ -70,10 +66,6 @@ device-line, i18n; the web unit tests for the ask card.
 
 ## Result
 
-Built as planned in https://github.com/trina-app/trina-ax/pull/937. Changed after an independent review: the question
-words are the strong ones only (the broad list hid "2026", "sure", "Seoul"); a value typed verbatim from any card answer
-from a sign-in question counts, when password-shaped (a sign-in question with no secret word missed a password; a
-search value like "headphones" or "2026" must stay); a code question needs a code that was sent (not an error code, a
-postal or an order number); steps written before a value became a secret are
-hidden again; the engine prompt pins re-recorded. Kept answers in `answered_questions` cannot tell a picked option from
-typed text when one answer of the message was typed (a picked value then counts only by the rules above).
+https://github.com/trina-app/trina-ax/pull/937. A first version guessed secrets from the card's question wording; two
+independent reviews found it both missed passwords and hid ordinary answers, so the coordinator chose the structural rule
+above and the owner removed the notices. The guessing code is gone; typed-secrets.ts is as on dev.
