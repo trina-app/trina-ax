@@ -284,6 +284,19 @@ describe('links from outside (phase 2): the reader and screen ④\'s gate', () =
       expect(m.readAppLink(`https://acme.trina.app/join#t=${JOIN}`, DESK)).toBeNull()
     }
   })
+  test('a universal link to one of the team\'s pages (a room, a chat, a file link, Files, a project) opens that page; any other page does not (gap QA 2026-12-02)', () => {
+    const id = '01a2368a-6d73-73cc-aff5-7e1957f39187'
+    for (const m of [shared, phone]) {
+      for (const page of [`/rooms/${id}`, `/rooms/${id}?m=01a2368a-0000-7000-8000-000000000001`, `/rooms/${id}/t/${id}`, `/c/${id}`, '/f/AbCdEfGhIjKlMnOpQrStUv', `/projects/${id}`, '/files?path=shared%2FQA', '/files/view?path=shared%2Fa.md#page=2'])
+        expect(m.readAppLink(`https://acme.trina.app${page}`, PHONE_LINKS)).toEqual(acme(page) as never)
+      for (const raw of ['https://acme.trina.app/settings', 'https://acme.trina.app/admin/members', 'https://acme.trina.app/Rooms/x', 'https://acme.trina.app//evil.example/rooms/x', 'https://acme.trina.app/filesx', `https://team.example.com/rooms/${id}`, `http://acme.trina.app/rooms/${id}`])
+        expect(m.readAppLink(raw, PHONE_LINKS)).toBeNull()
+      // only on the phone; the desktop reads its own links
+      expect(m.readAppLink(`https://acme.trina.app/rooms/${id}`, DESK)).toBeNull()
+      expect(m.isPageEntry(`/rooms/${id}`)).toBe(true)
+      for (const e of ['/', `/invite/${INVITE}`, `/join#t=${JOIN}`, '/app-signin#c=x']) expect(m.isPageEntry(e)).toBe(false)
+    }
+  })
   test('the one-time sign-in link is read only where the desktop app asks for it (appSignIn); the box and the phone refuse it', () => {
     const code = 'Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZmdoaWo'
     const inner = `https://acme.trina.app/app-signin#c=${code}`
