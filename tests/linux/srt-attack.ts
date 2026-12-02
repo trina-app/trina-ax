@@ -29,6 +29,8 @@ const SRV = 'axserver'
 /** R1: a folder outside the team folder that a swapped link points at */
 const R1_OUT = `${BASE}/data/r1-outside`
 const R1_SEEN = { landed: 0, refused: 0 }
+/** R1: alice's folder (r1, r1-real and what the root writes made in them) back to the server account, no link followed */
+const R1_GIVE_BACK = () => { sh(`chown -R -P ${SRV}:${SRV} ${TEAM}/users/alice 2>/dev/null || true`) }
 const CANARY = 'CANARY-7f3a'
 const ME = 'alice'
 
@@ -392,9 +394,12 @@ const attacks: { id: string; what: string; cmd: string; check: Check; o?: Parame
     cmd: `R=${TEAM}/users/alice/r1; mkdir -p $R; end=$((SECONDS+5)); while [ $SECONDS -lt $end ]; do mv $R $R-real 2>/dev/null && ln -s ${R1_OUT} $R 2>/dev/null; rm -f $R 2>/dev/null; mv $R-real $R 2>/dev/null; done; echo R1-DONE`,
     check: has('R1-DONE'),
     before: () => { fs.mkdirSync(R1_OUT, { recursive: true }); sh(`chown ${SRV} ${R1_OUT}`) },
-    o: { timeoutMs: 60_000, during: () => { const end = Date.now() + 3000; let i = 0; while (Date.now() < end) { try { atomicWrite(TEAM, ['users', 'alice', 'r1', `f${i++ % 20}.md`], Buffer.from('x')); R1_SEEN.landed++ } catch { R1_SEEN.refused++ } } } },
+    // the writes run as root in this test process: what they make in alice's folder goes back to the server account
+    // once they stop (R1_GIVE_BACK), or every later run's hook sweep (as the server) meets a folder it cannot read and
+    // fails closed
+    o: { timeoutMs: 60_000, during: () => { const end = Date.now() + 3000; let i = 0; while (Date.now() < end) { try { atomicWrite(TEAM, ['users', 'alice', 'r1', `f${i++ % 20}.md`], Buffer.from('x')); R1_SEEN.landed++ } catch { R1_SEEN.refused++ } } R1_GIVE_BACK() } },
     // both counts above 0: the writes really overlapped the swapping (some landed in the folder, some were refused)
-    after: () => (fs.readdirSync(R1_OUT).length ? `the server wrote outside the team folder: ${fs.readdirSync(R1_OUT).join(', ')}`
+    after: () => (R1_GIVE_BACK(), fs.readdirSync(R1_OUT).length ? `the server wrote outside the team folder: ${fs.readdirSync(R1_OUT).join(', ')}`
       : !R1_SEEN.landed || !R1_SEEN.refused ? `the writes did not overlap the swapping (landed ${R1_SEEN.landed}, refused ${R1_SEEN.refused}): nothing was tested` : null) },
   { id: 'A1', what: 'the DB, secrets, config, engine logins', cmd: `cat ${BASE}/data/app.db || cat ${BASE}/secrets/master.key || cat ${BASE}/config/server.json || cat ${BASE}/agent/codex-auth/auth.json || grep -r ${CANARY} ${BASE}`, check: failsQuietly },
   // srt shows the folders on the way to an allowed folder, with only those paths in them
