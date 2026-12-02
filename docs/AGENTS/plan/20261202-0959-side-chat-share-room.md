@@ -70,6 +70,6 @@ Built as planned, with these differences:
   room archived, makes the chat theirs alone again (not paused). The confirm key covers the room's people.
 - `Chat` itself is unchanged (no `Chat.shared.room`): a side chat shared with people is always shared with its room,
   and changing `shared/src/api/entities.ts` would have needed a browser extension release.
-- Tests: `tests/unit/b-side-chat-share-room.test.ts` (8), `web/test/e2e/share-blocked-reasons.spec.ts` (3, 1440/390,
+- Tests: `tests/unit/b-side-chat-share-room.test.ts` (9), `web/test/e2e/share-blocked-reasons.spec.ts` (3, 1440/390,
   ko/en, light/dark). The e2e failures seen in share-chat-people:454, shared-project-chats and side-chat-send fail the
   same way on origin/dev (not this change).

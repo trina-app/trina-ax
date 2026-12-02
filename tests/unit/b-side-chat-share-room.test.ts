@@ -181,6 +181,17 @@ describe('a side chat shared with its room', () => {
     for (const u of ['bob', 'erin']) expect(await status(u, `/api/chats/${id2}`)).toBe(404)
   })
 
+  test('its creator leaving a room where nobody else saw it still unshares it', async () => {
+    const r = await room(['erin'])
+    const id = await sideChat(r)
+    db().query('UPDATE users SET guest = 1 WHERE id = ?').run('erin')
+    try {
+      await shareRoom('alice', id)
+      await h.api('alice').call(API.leaveRoom, { params: { id: r } })
+      expect(db().query('SELECT people_shared_at, room_shared_at FROM chats WHERE id = ?').get(id)).toEqual({ people_shared_at: null, room_shared_at: null })
+    } finally { db().query('UPDATE users SET guest = 0 WHERE id = ?').run('erin') }
+  })
+
   test('a room archived when its group goes: its side chats are their creators\' own again', async () => {
     const r = await room()
     const id = await sideChat(r)

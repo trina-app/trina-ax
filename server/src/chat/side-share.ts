@@ -25,11 +25,11 @@ export function sideChatsAfterRoomDrop(ctx: AppContext, roomId: string, gone: re
   for (const c of chats) {
     // its creator left: everyone else in the room loses it too; else only the people who left
     const lost = (left.has(c.user_id) ? [...new Set([...still, ...gone])] : [...left]).filter((id) => id !== c.user_id)
+    // its creator left: theirs alone again, even when nobody else saw it (invited back, never shared again unchecked)
+    if (left.has(c.user_id)) unshareRoomSideChats(db, roomId, c.user_id)
     if (!lost.length) continue
     for (const id of lost) stopTurnsIn(ctx, id, [c.id])
     db.transaction(() => {
-      // its creator left: theirs alone again
-      if (left.has(c.user_id)) unshareRoomSideChats(db, roomId, c.user_id)
       for (const id of lost) {
         db.query('DELETE FROM chat_list_hidden WHERE chat_id = ? AND user_id = ?').run(c.id, id)
         forgetChatNotices(db, id, c.id)
