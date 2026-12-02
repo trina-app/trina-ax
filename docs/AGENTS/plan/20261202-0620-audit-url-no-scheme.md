@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 06:20
 - Branch: `fix/audit-url-no-scheme`
-- Status: in progress
+- Status: done
 - Where: server/src/chat/ai-action-audit.ts, server/src/integrations/connections/tools.ts. Why: security review
   follow-up of #941 (in batch #946).
 - Version impact: patch: the rows #941 adds keep an address and the right connection name they missed.
@@ -29,4 +29,6 @@ Out: anything else in the audit rows. Based on origin/dev with #941's branch mer
 
 ## Result
 
-(filled in at the end)
+Built as planned. `auditUrl` reads the address through `browserUrl` first; `mcpTool` records the connection it sent a
+local-app call with per call context (WeakMap) and `withLocalAudit` logs its name and `connectionId`. Tests added in
+`tests/unit/b-ai-action-audit.test.ts`.
