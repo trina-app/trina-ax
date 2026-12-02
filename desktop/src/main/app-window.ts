@@ -611,7 +611,8 @@ export class AppWindow {
       else this.send(this.app, 'bridge:open', path)
       return this.back()
     }
-    if (this.mode === 'offline') return
+    // the offline screen, or a team still connecting (its page opens on its own): nothing to open over it
+    if (this.mode === 'offline' || (this.team && this.mode === 'team')) return
     const last = findTeam(this.teams, this.teams.lastTeamId) ?? this.teamList()[0]
     if (last) await this.openTeam(last.id, path)
   }

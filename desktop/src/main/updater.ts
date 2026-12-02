@@ -56,6 +56,8 @@ export class DesktopUpdater {
   ready: string | null = null
   private timer?: NodeJS.Timeout
   private busy = false
+  /** a Mac or Linux notice is on screen (its check waits for the answer): the menu's check has nothing to add */
+  private noticing = false
   /** the version being downloaded now (the menu's check says so instead of waiting for it) */
   private downloading: string | null = null
   /** versions whose download the signed release contradicted: not downloaded again in this run */
@@ -162,6 +164,7 @@ export class DesktopUpdater {
     // the timer's check (or its download) is on: what it found, once it knows (a download that takes long: that it runs)
     for (let waited = 0; this.busy || this.verifying; waited += 250) {
       if (this.downloading) return { downloading: this.downloading }
+      if (this.noticing) return 'shown'
       if (waited >= 60_000) return 'failed'
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
@@ -464,7 +467,9 @@ export class DesktopUpdater {
       noLink: true,
     }
     const w = this.host.window()
-    const r = w && !w.isDestroyed() ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts)
+    this.noticing = true
+    let r: Electron.MessageBoxReturnValue
+    try { r = w && !w.isDestroyed() ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts) } finally { this.noticing = false }
     if (r.response === 0) { if (APP_DOWNLOADS.page) void shell.openExternal(APP_DOWNLOADS.page); else this.host.openApps() }
     return true
   }
@@ -498,7 +503,9 @@ export class DesktopUpdater {
       noLink: true,
     }
     const w = this.host.window()
-    const r = w && !w.isDestroyed() ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts)
+    this.noticing = true
+    let r: Electron.MessageBoxReturnValue
+    try { r = w && !w.isDestroyed() ? await dialog.showMessageBox(w, opts) : await dialog.showMessageBox(opts) } finally { this.noticing = false }
     if (r.response === 0) this.host.openApps()
     return true
   }
