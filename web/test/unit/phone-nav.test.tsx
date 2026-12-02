@@ -2,7 +2,7 @@
 // - lib/tabs.ts: which tab an address belongs to, the tab the app opens on (START_TAB, one constant), the page names the
 //   top bar shows, the AI's one name;
 // - the tab bar: 트리나 · 대화 · 파일 · 나 in that order, the tab on screen marked, one count per kind of thing (unread room
-//   messages on 대화, unread Inbox notices on 나), none at 0;
+//   messages on 대화, unread notices on 활동), none at 0;
 // - the top bar: ⊕ (a new conversation) only on 대화, no bar on 트리나's list, on 파일 or in a chat or a room, ‹ and the
 //   page's name below a tab;
 // - ‹ goes back in the history when the entry before is the app's own and otherwise replaces this entry with the tab's
@@ -98,13 +98,14 @@ const historyAt = (idx: number) => Object.defineProperty(globalThis, 'history', 
 
 describe('which tab an address belongs to', () => {
   test('the five tabs and their lists', async () => {
-    expect(TAB_ROOT).toEqual({ ai: '/', chats: '/rooms', projects: '/projects', files: '/files', me: '/settings' })
+    expect(TAB_ROOT).toEqual({ ai: '/', chats: '/rooms', projects: '/projects', files: '/files', activity: '/activity' })
     for (const p of ['/', '/new', '/c/abc', '/scheduled', '/scheduled/s1', '/skills', '/trash', '/connectors/authorize']) expect(tabOf(p)).toBe('ai')
     for (const p of ['/projects', '/projects/p1', '/projects/p1/files']) expect(tabOf(p)).toBe('projects')
     for (const p of ['/rooms', '/rooms/r1']) expect(tabOf(p)).toBe('chats')
     for (const p of ['/files', '/files/view']) expect(tabOf(p)).toBe('files')
-    // Connectors is a section of Settings (its old /connectors addresses lead there)
-    for (const p of ['/settings', '/settings/notifications', '/settings/connectors/gmail', '/connectors', '/connectors/gmail', '/admin', '/admin/members', '/activity']) expect(tabOf(p)).toBe('me')
+    expect(tabOf('/activity')).toBe('activity')
+    // 나 is no tab (it opens from the photo); Connectors is a section of Settings (its old /connectors addresses lead there)
+    for (const p of ['/settings', '/settings/notifications', '/settings/connectors/gmail', '/connectors', '/connectors/gmail', '/admin', '/admin/members']) expect(tabOf(p)).toBeNull()
     for (const p of ['/welcome', '/skillsx', '/roomsy', '/nothing']) expect(tabOf(p)).toBeNull()
   })
 
@@ -143,15 +144,15 @@ describe('the tab bar', () => {
 
   test('five tabs in order, each to its list', async () => {
     const html = await bar('/')
-    expect(tabs(html)).toEqual(['tab-ai', 'tab-chats', 'tab-projects', 'tab-files', 'tab-me'])
-    for (const [id, to] of [['tab-ai', '/'], ['tab-chats', '/rooms'], ['tab-projects', '/projects'], ['tab-files', '/files'], ['tab-me', '/settings']]) {
+    expect(tabs(html)).toEqual(['tab-ai', 'tab-chats', 'tab-projects', 'tab-files', 'tab-activity'])
+    for (const [id, to] of [['tab-ai', '/'], ['tab-chats', '/rooms'], ['tab-projects', '/projects'], ['tab-files', '/files'], ['tab-activity', '/activity']]) {
       expect(new RegExp(`<a [^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0]).toContain(`href="${to}"`)
     }
     expect(html).toContain(`>${aiName(ko)}</span></a>`)
     // each label within the tab's width (QA TC-255), on up to two lines, never an ellipsis (ja "アクティビティ" was cut:
     // QA 2026-11-22 F15)
     const labels = [...html.matchAll(/<span class="([^"]*)" data-testid="bottom-tab-label">([^<]*)</g)]
-    expect(labels.map((m) => m[2])).toEqual([aiName(ko), ko('tabs.chats'), ko('projects.title'), ko('sidebar.files'), ko('tabs.me')])
+    expect(labels.map((m) => m[2])).toEqual([aiName(ko), ko('tabs.chats'), ko('projects.title'), ko('sidebar.files'), ko('inbox.title')])
     for (const m of labels) expect(m[1]).toContain('line-clamp-2')
     for (const m of labels) expect(m[1]).not.toContain('truncate')
   })
@@ -187,7 +188,11 @@ describe('the tab bar', () => {
     expect(current(await bar('/projects/p1'))).toBe('tab-projects')
     expect(current(await bar('/files'))).toBe('tab-files')
     expect(current(await bar('/trash'))).toBe('tab-ai')
-    expect(current(await bar('/admin'))).toBe('tab-me')
+    expect(current(await bar('/activity'))).toBe('tab-activity')
+    expect(current(await bar('/activity?n=n1'))).toBe('tab-activity')
+    // 나 (Settings, Admin) is no tab: opened from outside, none is marked
+    expect(current(await bar('/admin'))).toBeNull()
+    expect(current(await bar('/settings'))).toBeNull()
     expect(current(await bar('/welcome'))).toBeNull()
   })
 
@@ -197,15 +202,15 @@ describe('the tab bar', () => {
   })
 
   // the stores' current state needs a client render (a server render reads their first state)
-  test('one count per kind: conversations with unread messages on 대화 (muted rooms left out, as the rail), unread Inbox notices on 나', async () => {
+  test('one count per kind: conversations with unread messages on 대화 (muted rooms left out, as the rail), unread notices on 활동', async () => {
     useRooms.setState({ rooms: [room({ kind: 'group', unreadCount: 3 }), room({ unreadCount: 4 }), room({ unreadCount: 2, muted: true }), room({ unreadCount: 120, kind: 'dm' })] })
     inboxCount = 4
     const m = await mount(<MemoryRouter initialEntries={['/']}><BottomTabs /></MemoryRouter>)
     try {
-      await m.until(() => m.find('tab-me-unread'), 'the Inbox count')
+      await m.until(() => m.find('tab-activity-unread'), 'the Inbox count')
       // two conversations, not 123 messages: the rail's number (rail/railBadges.ts chatsMark)
       expect(m.get('tab-chats-unread').textContent).toBe(`2${ko('rail.unreadRooms', { n: 2 })}`)
-      expect(m.get('tab-me-unread').textContent).toBe(`4${ko('notifications.unread', { count: 4 })}`)
+      expect(m.get('tab-activity-unread').textContent).toBe(`4${ko('notifications.unread', { count: 4 })}`)
       // no count on 트리나 (no AI chat wants me) or 파일
       expect(m.get('tab-ai').textContent).toBe(aiName(ko))
       expect(m.get('tab-files').textContent).toBe(ko('sidebar.files'))
@@ -219,7 +224,7 @@ describe('the tab bar', () => {
     try {
       await m.settle(30)
       expect(m.find('tab-chats-unread')).toBeNull()
-      expect(m.find('tab-me-unread')).toBeNull()
+      expect(m.find('tab-activity-unread')).toBeNull()
     } finally {
       await m.unmount()
     }
@@ -249,6 +254,17 @@ describe('the top bar', () => {
     expect(h).not.toContain('data-testid="topbar-back"')
     expect(h).toMatch(new RegExp(`data-testid="topbar-title">${aiName(ko)}<`))
     if (PRODUCT_NAMED_AFTER_AI) expect(h).not.toContain(PRODUCT.displayName)
+  })
+
+  test('my photo (나) at the right end of every tab\'s own top bar, never on a page under it', async () => {
+    useSession.setState({ status: { kind: 'signed-in', me: me('member') } } as never)
+    for (const p of ['/', '/rooms', '/projects', '/activity']) {
+      const h = await html(p)
+      expect(h).toContain('data-testid="me-open"')
+      // the last thing in the bar
+      expect(h.slice(h.indexOf('data-testid="me-open"')).includes('<button')).toBe(false)
+    }
+    for (const p of ['/projects/p1', '/skills', '/sent-files']) expect(await html(p)).not.toContain('data-testid="me-open"')
   })
 
   test('대화: its name and ⊕ a new conversation', async () => {
@@ -383,23 +399,25 @@ describe('‹ never pushes', () => {
   })
 })
 
-describe('the 나 tab\'s list on a phone', () => {
+describe('나\'s list on a phone', () => {
   const dialog = () => mount(<MemoryRouter initialEntries={['/settings']}><Routes><Route path="/settings/:tab?" element={<SettingsDialog onClose={() => {}} />} /></Routes></MemoryRouter>)
 
-  test('활동 (Activity) first, with the unread count; the 알림 settings row stays in its group', async () => {
+  test('no 활동 row (활동 is a tab of its own) and no count; ‹ back to where 나 was opened from; the 알림 settings row stays in its group', async () => {
     useSession.setState({ status: { kind: 'signed-in', me: me('member') } } as never)
     inboxCount = 7
     const m = await dialog()
     try {
-      const inbox = m.get('settings-inbox')
-      expect(inbox.getAttribute('href')).toBe('/activity')
-      expect(inbox.textContent).toContain(ko('inbox.title'))
-      await m.until(() => m.find('settings-inbox-unread'), 'the inbox count')
-      expect(m.get('settings-inbox-unread').textContent).toContain('7')
+      await m.settle(30)
+      expect(m.find('settings-inbox')).toBeNull()
+      expect(m.find('settings-inbox-unread')).toBeNull()
+      expect(m.get('settings-menu').querySelector('a[href="/activity"]')).toBeNull()
+      // 나 is no tab: its list has ‹ (opened from outside: back to 트리나), headed 나
+      expect(m.get('settings-leave').getAttribute('aria-label')).toBe(ko('tabs.backTo', { page: aiName(ko) }))
+      expect(m.get('settings-title').textContent).toBe(ko('tabs.me'))
       // a member: no 관리자 row
       expect(m.find('settings-admin')).toBeNull()
       // the phone's list (phone/PhoneList.tsx): 알림, the notification settings, is a row of its own in its group
-      const own = m.get('settings-menu').querySelectorAll('a[href="/settings/notifications"]').filter((a) => a !== inbox)
+      const own = [...m.get('settings-menu').querySelectorAll('a[href="/settings/notifications"]')]
       expect(own.length).toBe(1)
       expect(own[0]!.getAttribute('class')).not.toContain('max-md:hidden')
       expect(own[0]!.getAttribute('data-testid')).toBe('settings-row-notifications')

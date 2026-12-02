@@ -1817,6 +1817,7 @@ export const en: Record<MessageKey, string> = {
   'feed.tab.threads': 'Threads',
   'feed.unreads': 'Unreads',
   'feed.markAllRead': 'Mark all as read',
+  'feed.meHint': 'Settings are under your photo, top right.',
   'feed.search': 'Search activity',
   'feed.today': 'Today',
   'feed.settings': 'Notification settings',

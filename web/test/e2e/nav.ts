@@ -1,7 +1,7 @@
 // How a test moves around the app (docs/AGENTS/plan/20261112-1839-nav-rail.md, phases P6–P7; docs/DECISIONS.md "Projects:
 // a place of their own", "Phones: the 트리나 tab as before the redesign"): the rail with one list panel at a time on
 // computers (트리나 · 대화 · 프로젝트 · 파일 · 활동; the team's logo on top, my photo at the bottom) and the phone's tabs
-// 트리나 · 대화 · 프로젝트 · 파일 · 나 (the 트리나 tab is Home's message box, its ☰ opens the history drawer).
+// 트리나 · 대화 · 프로젝트 · 파일 · 활동, 나 from the photo (the 트리나 tab is Home's message box, its ☰ opens the history drawer).
 //
 // A spec never uses a navigation selector itself (no `rail-*`, panel, `sidebar-*`, `recents-*`, `trina-*` or `tab-*`
 // ids): it asks here, and this file is the one place that knows where each thing is. When an id changes, adapt it here.
@@ -41,20 +41,40 @@ export async function showPanel(page: Page, place: Place): Promise<Locator> {
 // ---------------------------------------------------------------------------------------------------------------------
 // phones: the tabs
 
-/** A phone's tab: 트리나 · 대화 · 프로젝트 · 파일 · 나. */
-export type PhoneTab = 'ai' | 'chats' | 'projects' | 'files' | 'me'
+/** A phone's tab: 트리나 · 대화 · 프로젝트 · 파일 · 활동 (docs/decisions/20261201-phone-activity-tab.md); 'me' is 나,
+ * which is no tab: the photo at the right of a tab's own top bar opens it (openTab below). */
+export type PhoneTab = 'ai' | 'chats' | 'projects' | 'files' | 'activity'
 
 /** A phone tab's button (to check it is the lit one). The 나 list draws its own bar over the page's: the last one is
  * the one on show. */
 export const tabButton = (page: Page, which: PhoneTab) => page.getByTestId(`tab-${which}`).last()
 
-/** Press a phone tab. The bar shows on a tab's root and its pages, not inside a room or a chat: from there the page's ‹
- * first, as a person does. */
-export async function openTab(page: Page, tab: PhoneTab) {
+/** 나's button: my photo at the right of a tab's own top bar (components/MeButton.tsx). */
+export const meButton = (page: Page) => page.getByTestId('me-open')
+
+/** Press a phone tab, or 'me': 나's list, from my photo. The bar shows on a tab's root and its pages, not inside a room
+ * or a chat: from there the page's ‹ first, as a person does. The photo is on a tab's own top only: from a page under
+ * it, ‹ first; with no ‹ left, the 트리나 tab, whose top has it. */
+export async function openTab(page: Page, tab: PhoneTab | 'me') {
+  if (tab === 'me') return openMe(page)
   const button = tabButton(page, tab)
   const back = page.getByTestId('topbar-back').or(page.getByTestId('chat-back')).or(page.getByTestId('room-back')).first()
   for (let i = 0; i < 3 && !(await button.isVisible()) && (await back.isVisible()); i++) await back.click()
   await button.click()
+}
+
+async function openMe(page: Page) {
+  const list = page.getByTestId('settings-menu')
+  const dialog = page.getByTestId('settings-dialog')
+  // in 나 already: back to its list (a section's ‹)
+  for (let i = 0; i < 3 && (await dialog.isVisible()) && !(await list.isVisible()); i++) await page.getByTestId('settings-back').click()
+  if (await list.isVisible()) return
+  const photo = meButton(page)
+  const back = page.getByTestId('topbar-back').or(page.getByTestId('chat-back')).or(page.getByTestId('room-back')).first()
+  for (let i = 0; i < 4 && !(await photo.isVisible()) && (await back.isVisible()); i++) await back.click()
+  if (!(await photo.isVisible())) await tabButton(page, 'ai').click()
+  await photo.click()
+  await expect(list).toBeVisible()
 }
 
 /** The tab bar itself (to check it shows or hides). */
@@ -93,14 +113,9 @@ export async function openProjectsTab(page: Page) {
 // ---------------------------------------------------------------------------------------------------------------------
 // places and their lists
 
-/** Go to a place the way a person does: the rail on a computer; a phone's tab (활동: 나 › 활동). */
+/** Go to a place the way a person does: the rail on a computer; a phone's tab. */
 export async function openPlace(page: Page, place: Place) {
   if (isPhone(page)) {
-    if (place === 'activity') {
-      await openTab(page, 'me')
-      await page.getByTestId('settings-inbox').click()
-      return
-    }
     await openTab(page, place === 'trina' ? 'ai' : place)
     return
   }
@@ -253,11 +268,10 @@ export async function openNewConversation(page: Page) {
 }
 
 /** Activity's mentions (the one Activity, docs/decisions/20261126-one-activity.md): 활동 and its 멘션 chip (a computer),
- * 나 › 활동 and its Mentions tab (a phone). */
+ * the 활동 tab and its Mentions tab (a phone). */
 export async function openMentions(page: Page) {
   if (isPhone(page)) {
-    await openTab(page, 'me')
-    await page.getByTestId('settings-inbox').click()
+    await openTab(page, 'activity')
     await expect(page).toHaveURL(/\/activity/)
     await page.getByTestId('activity-tab-mentions').click()
     return
@@ -298,13 +312,13 @@ export async function openNotice(page: Page, text: string | RegExp): Promise<Loc
   return page.getByTestId('activity-opened').getByTestId('notification-item')
 }
 
-/** The 활동 count: the rail's 활동 mark; on a phone the 나 tab's. It leaves out mentions, threads and DMs (they are 대화's). */
-export const activityCount = (page: Page) => page.getByTestId(isPhone(page) ? 'tab-me-unread' : 'rail-activity-mark')
+/** The 활동 count: the rail's 활동 mark; on a phone the 활동 tab's. */
+export const activityCount = (page: Page) => page.getByTestId(isPhone(page) ? 'tab-activity-unread' : 'rail-activity-mark')
 
 // ---------------------------------------------------------------------------------------------------------------------
 // me and the team
 
-/** My photo's menu at the bottom of the rail: returns it open. Computers only (a phone's is the 나 tab). */
+/** My photo's menu at the bottom of the rail: returns it open. Computers only (a phone's is 나, from the photo in a tab's top bar). */
 export async function openAccountMenu(page: Page): Promise<Locator> {
   await accountButton(page).click()
   const menu = page.getByTestId('account-dropdown')
@@ -315,11 +329,11 @@ export async function openAccountMenu(page: Page): Promise<Locator> {
 /** My photo itself (its status emoji, its focus). */
 export const accountButton = (page: Page) => page.getByTestId('account-menu')
 
-/** The Settings dialog ("설정" on a computer, the 나 tab on a phone). */
+/** The Settings dialog ("설정" on a computer, 나 (my photo) on a phone). */
 // the dialog itself (on a phone an open section draws its own bar, without the list's settings-title)
 export const settingsDialog = (page: Page) => page.getByTestId('settings-dialog')
 
-/** Settings: my photo's menu › 설정 on a computer, the 나 tab on a phone. */
+/** Settings: my photo's menu › 설정 on a computer, 나 (my photo) on a phone. */
 export async function openSettings(page: Page) {
   if (isPhone(page)) await openTab(page, 'me')
   else await (await openAccountMenu(page)).getByTestId('account-settings').click()
@@ -331,19 +345,19 @@ export async function openUsage(page: Page) {
   await page.goto('/settings/usage')
 }
 
-/** My status row on a phone: the 나 tab's. */
+/** My status row on a phone: 나's. */
 export async function myStatusRow(page: Page): Promise<Locator> {
   await openTab(page, 'me')
   return page.getByTestId('settings-status')
 }
 
-/** "상태 설정": the photo's menu item on a computer, the 나 tab's row on a phone. */
+/** "상태 설정": the photo's menu item on a computer, 나's row on a phone. */
 export async function openStatusDialog(page: Page) {
   if (isPhone(page)) await (await myStatusRow(page)).click()
   else await (await openAccountMenu(page)).getByTestId('account-status').click()
 }
 
-/** Sign out: the photo's menu › 로그아웃 (a computer), the 나 tab's last row and its confirm (a phone). */
+/** Sign out: the photo's menu › 로그아웃 (a computer), 나's last row and its confirm (a phone). */
 export async function signOut(page: Page) {
   if (isPhone(page)) {
     await openTab(page, 'me')

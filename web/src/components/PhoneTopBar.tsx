@@ -1,9 +1,11 @@
 // The phone's top bar (below 768 px): it says where you are and holds one action at most, each in one place.
+//   every tab's own list (트리나, 대화, 프로젝트, 파일, 활동): my photo at the right end, which opens 나 (MeButton.tsx;
+//                    docs/decisions/20261201-phone-activity-tab.md), always in that place
 //   트리나 (Home):  ☰ the AI's history (phone/TrinaDrawer.tsx: 검색, 예약 작업, 팀 스킬, 트리나 기록, 삭제한 기록), a
-//                    dot on it when an AI chat wants me · the AI's name (as before the navigation redesign)
+//                    dot on it when an AI chat wants me · the AI's name (as before the navigation redesign) · my photo
 //   파일 (/files…):  none here: its places draw their own bar (FilesPanel.tsx; pages/Files.tsx), as Admin does
 //   대화 (/rooms):   its name · 🔍 search on its rooms, people and messages (SearchDialog's 대화 type) · ⊕ a new
-//                    conversation (the people list)
+//                    conversation (the people list) · my photo
 //   a page under a tab (팀 스킬, a project, …): ‹ back · the page's name (the page keeps its heading for screen readers
 //                    only, so the name is not said twice), in the bar every phone page uses (phone/PhonePageBar.tsx);
 //                    the page's one action on the right ("+", "Edit": phone/PhoneBarAction.tsx); a detail page that
@@ -33,6 +35,7 @@ import { IconButton } from './ui'
 import { PhonePageBar } from './phone/PhonePageBar'
 import { useSetupReturnShown } from './onboarding/SetupReturn'
 import { PhoneBarSlot, usePhoneBarPress, usePhoneBarTitle } from './phone/PhoneBarAction'
+import { MeButton } from './MeButton'
 
 const icon = 'size-11 shrink-0'
 
@@ -48,7 +51,7 @@ export function PhoneTopBar() {
   const tab = tabOf(path)
   const up = parentOf(`${path}${search}`) ?? TAB_ROOT[tab ?? START_TAB]
   const back = useGoBack(up)
-  // /settings is the 나 tab on a phone: a page under it (Activity) goes back to "‹ Me", not "‹ Settings" (QA TC-5614)
+  // /settings is 나 on a phone: a page under it goes back to "‹ Me", not "‹ Settings" (QA TC-5614)
   const backLabel = useBackLabel(up, (p) => (p === '/settings' ? t('tabs.me') : null))
   // a page's own name for the bar (one project's page: phone/PhoneBarAction.tsx PhoneBarTitle)
   const pageTitle = usePhoneBarTitle()
@@ -73,7 +76,7 @@ export function PhoneTopBar() {
           {aiName(t)}
         </span>
         {/* as wide as ☰, so the name stays in the middle */}
-        <span className="w-11 shrink-0" aria-hidden />
+        <MeButton />
       </div>
     )
   const rooms = path === '/rooms'
@@ -83,22 +86,25 @@ export function PhoneTopBar() {
   // tab's screens, from search, keeps its ‹ back there)
   const root = !!rootTab(`${path}${search}`) && !stackNow()?.below
   if (!rooms)
-    return <PhonePageBar onBack={root || setupBack ? undefined : back} backLabel={backLabel} title={pageTitle ?? title} titlePress={pageTitle ? titlePress : null} titleHidden={!!titleKey} action={<PhoneBarSlot />} backTestId="topbar-back" titleTestId="topbar-title" className="md:hidden" />
+    return <PhonePageBar onBack={root || setupBack ? undefined : back} backLabel={backLabel} title={pageTitle ?? title} titlePress={pageTitle ? titlePress : null} titleHidden={!!titleKey} action={root ? <><PhoneBarSlot /><MeButton /></> : <PhoneBarSlot />} backTestId="topbar-back" titleTestId="topbar-title" className="md:hidden" />
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 border-b border-line px-1 md:hidden" data-testid="phone-topbar">
-      {/* as wide as the two buttons on the right and the gap between them, so the name stays in the middle */}
-      <span className="w-23 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1 truncate text-center text-sm font-semibold" data-testid="topbar-title">
+    // two equal sides, so the name stays in the middle whatever the right side holds
+    <div className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center border-b border-line px-1 md:hidden" data-testid="phone-topbar">
+      <span aria-hidden />
+      <span className="min-w-0 truncate px-1 text-center text-sm font-semibold" data-testid="topbar-title">
         {title}
       </span>
-      <IconButton label={t('rooms.search')} onClick={() => setSearchOpen(true, 'rooms')} className={icon} data-testid="topbar-search">
-        <Search size={20} />
-      </IconButton>
-      {canStart && (
-        <IconButton label={t('rooms.newChat')} onClick={() => navigate('/rooms?new=1', { replace: true })} className={icon} data-testid="topbar-new-dm">
-          <MessageCirclePlus size={20} />
+      <div className="flex min-w-0 items-center justify-end">
+        <IconButton label={t('rooms.search')} onClick={() => setSearchOpen(true, 'rooms')} className={icon} data-testid="topbar-search">
+          <Search size={20} />
         </IconButton>
-      )}
+        {canStart && (
+          <IconButton label={t('rooms.newChat')} onClick={() => navigate('/rooms?new=1', { replace: true })} className={icon} data-testid="topbar-new-dm">
+            <MessageCirclePlus size={20} />
+          </IconButton>
+        )}
+        <MeButton />
+      </div>
     </div>
   )
 }
