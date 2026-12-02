@@ -104,6 +104,7 @@ describe('server and relay texts', () => {
  * `t('…', 'English', 'Indonesian')` / `fail('…', …)` call) may hold Korean, plus the lines a file's own pattern names.
  */
 const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
+  'shared/src/schedule-zone.ts': { why: 'the zone\'s city names and "{city} time" lines in each language (shared by server tool results and the app), written as language tables' },
   'server/src/chat/person-aliases.ts': { why: 'title and team words the server matches in the person\'s own message (팀장, 팀원들 …) and Korean particles after them, in every language: data, not screen text (docs/decisions/20261123-do-then-undo.md)', also: /./ },
   'server/src/files/office-profile.ts': { why: 'the Korean names of Office fonts (맑은 고딕, 바탕 …) the page render replaces with the kit\'s fonts: data a file holds, not screen text', also: /^\s*\.\.\.\['[^']*'(, '[^']*')*\]/ },
   'server/src/docs-help/search.ts': { why: 'Korean words the docs search leaves out (어떻게, 해요 …), and names and loanwords written in Hangul, katakana or Han that it reads as the English words of the docs (슬랙 → slack, 로그인 → sign): grammar and data, not screen text (docs/decisions/20261124-trina-docs-tool.md)', also: /./ },
