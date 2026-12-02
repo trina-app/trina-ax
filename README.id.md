@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>AI yang dipakai seluruh tim Anda.</b><br>
+<b>Ruang kerja AI yang dipakai seluruh tim Anda.</b><br>
 Trina AX menyatukan file, skill, dan alat tim Anda di satu server. AI setiap orang mulai dari situ.<br>Lanjutkan sesi AI rekan kerja dari titik terakhirnya. AI hanya bisa membuka file yang bisa dibuka orang yang bertanya.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-id.png" height="40" alt="Coba dalam 1 menit, tanpa daftar"></a>

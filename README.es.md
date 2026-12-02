@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>La IA que todo tu equipo comparte.</b><br>
+<b>El espacio de trabajo con IA que todo tu equipo comparte.</b><br>
 Trina AX reúne los archivos, las skills y las herramientas de tu equipo en un solo servidor. La IA de cada persona parte de ahí.<br>Retoma la sesión de IA de un compañero donde la dejó. La IA solo puede abrir los archivos que puede abrir quien pregunta.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-es.png" height="40" alt="Pruébalo en 1 minuto, sin registro"></a>

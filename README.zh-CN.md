@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>整个团队共用的 AI。</b><br>
+<b>整个团队共用的 AI 工作空间。</b><br>
 Trina AX 把团队的文件、技能和工具集中在一台服务器上。每个人的 AI 都从这里开始。<br>同事的 AI 会话，点开就能接着做。AI 只能打开提问者本人能打开的文件。
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-zh.png" height="40" alt="无需注册，1 分钟试用"></a>

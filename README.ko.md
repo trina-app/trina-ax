@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>팀 모두가 같이 쓰는 AI</b><br>
+<b>팀 모두가 같이 쓰는 AI 워크스페이스</b><br>
 트리나 AX는 팀의 파일, 스킬, 도구를 서버 하나에 모아요. 모두의 AI가 그걸 바탕으로 일해요.<br>동료가 하던 AI 세션을 그대로 이어받을 수 있어요. AI는 물어본 사람이 열 수 있는 파일만 열 수 있어요.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-ko.png" height="40" alt="가입 없이 1분 만에 써 보기"></a>

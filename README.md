@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>The AI your whole team shares.</b><br>
+<b>The AI workspace your whole team shares.</b><br>
 Trina AX puts your team's files, skills and tools on one server. Everyone's AI starts from them.<br>Pick up a teammate's AI session where they left off. It can open only the files the person asking can open.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-en.png" height="40" alt="Try it in 1 minute, no sign-up"></a>

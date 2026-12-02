@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>チーム全員で使うAI。</b><br>
+<b>チーム全員で使うAIワークスペース。</b><br>
 Trina AXは、チームのファイル・スキル・ツールを1台のサーバーにまとめます。全員のAIが、そこから仕事を始めます。<br>同僚のAIセッションをそのまま引き継げます。AIが開けるのは、質問した本人が開けるファイルだけです。
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-ja.png" height="40" alt="登録なしで1分お試し"></a>
