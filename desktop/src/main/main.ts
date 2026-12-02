@@ -514,7 +514,12 @@ function registerIpc() {
   ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
   ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
   // the person's answer to the AI's run, on the pane's own bar only (never the team page)
-  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true))
+  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, always?: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, always))
+  // the pane's Allowed commands: remove one of the signed-in person's rules (adding is only the bar's Always allow)
+  ipcMain.on('ui:term-remove-rule', (e, id: unknown) => {
+    if (!fromTerm(e) || typeof id !== 'string') return
+    void win?.terminalPerson().then((me) => { const team = win?.team?.id; if (me && team) terminal.removeRule(team, me, id) })
+  })
   ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
   ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))
@@ -581,7 +586,7 @@ function registerIpc() {
   // team page bridge (shared/src/desktop-bridge.ts); store: a Mac App Store or Microsoft Store build, where Settings >
   // Apps offers no installer
   ipcMain.on('bridge:info', (e) => {
-    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
+    e.returnValue = fromApp(e) ? { global: DESKTOP_BRIDGE_GLOBAL, bridgeVersion: DESKTOP_BRIDGE_VERSION, appVersion: app.getVersion(), platform: process.platform, store: storeBuild(process), workFiles: workFilesVersion({ platform: process.platform, mas: process.mas }), workFilesWide: workFilesVersion({ platform: process.platform, mas: process.mas }) ? WORK_FILES_WIDE_VERSION : 0, downloads: !process.mas, localApps: process.mas ? 0 : LOCAL_APPS_BRIDGE_VERSION, dictation: process.mas ? 0 : dictation.version(), googleSignIn: GOOGLE_SIGNIN_BRIDGE_VERSION, paneVersion: terminal.available ? TERMINAL_BRIDGE_VERSION : BROWSER_BRIDGE_VERSION, chromeProfiles: chromeProfiles ? 1 : 0, locale: chosenLocale(), shareIn: shareInbox ? 1 : 0, terminalRules: terminal.available ? 1 : 0, device: deviceInfo({ userData: app.getPath('userData'), dataDirName: PRODUCT.desktopDataDir, systemVersion: process.getSystemVersion() }) } : null
   })
   // voice input on this Mac (main/dictation.ts): the team page's top frame only; the sound comes in as samples, the
   // words go back to that page alone, and a reload or another page ends its recording
@@ -611,6 +616,20 @@ function registerIpc() {
   })
   // app-led Chrome linking (main/chrome-profiles.ts): the team page lists the profiles, opens one, and answers the
   // app's pair requests (only the page that was asked)
+  // the terminal's rules for Settings › Allowed for <app> (main/terminal.ts): the signed-in person's own on this computer;
+  // the page may list and remove them, never add one
+  ipcMain.handle('bridge:terminal-rules', async (e) => {
+    if (!fromApp(e) || !terminal.available) return []
+    const me = await win?.terminalPerson()
+    const team = win?.team?.id
+    return me && team ? terminal.rules(team, me).map((r) => ({ id: r.id, pattern: r.pattern, folder: r.folder, at: r.at })) : []
+  })
+  ipcMain.handle('bridge:terminal-remove-rule', async (e, id: unknown) => {
+    if (!fromApp(e) || typeof id !== 'string') return false
+    const me = await win?.terminalPerson()
+    const team = win?.team?.id
+    return !!(me && team && terminal.removeRule(team, me, id))
+  })
   ipcMain.handle('bridge:chrome-profiles-list', (e) => (fromApp(e) && chromeProfiles ? chromeProfiles.list() : []))
   ipcMain.handle('bridge:chrome-profiles-find', (e, mark: unknown) => (fromApp(e) && chromeProfiles ? chromeProfiles.find(mark) : null))
   ipcMain.handle('bridge:chrome-profiles-connect', (e, p: unknown) => (fromApp(e) && chromeProfiles && p && typeof p === 'object' ? chromeProfiles.connect(p as { browser: unknown; dir: unknown }) : 'failed'))
@@ -630,7 +649,10 @@ function registerIpc() {
     if (isTerminalTool(call.data.tool)) {
       const team = win!.team?.id
       if (!team) return errorResult(call.data.callId, 'No team is open in the desktop app.')
-      return terminal.aiCall(team, call.data)
+      // the person signed in to this team, as the app itself checks it (the tabs and rules are theirs)
+      const me = await win!.terminalPerson()
+      if (!me || win!.team?.id !== team) return errorResult(call.data.callId, 'Who is signed in could not be checked. Sign in and try again.')
+      return terminal.aiCall(team, me, call.data)
     }
     if (!win!.pane) return errorResult(call.data.callId, 'The browser pane is not available (no team is open).')
     const pane = win!.pane

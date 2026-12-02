@@ -388,6 +388,9 @@ function Details({ e, times }: { e: AuditEntry; times?: string[] }) {
     delete detail[k]
     return v
   }
+  // the terminal's run that went without a question: the person's rule that covered it (or the read-only set), and a
+  // rule added or removed (docs/decisions/20261201-terminal-always-allow.md)
+  if (typeof detail.rule === 'string') rows.push([t('audit.key.rule'), take('rule') as string])
   const summary = typeof detail.summary === 'string' ? (take('summary') as string) : null
   if (summary) rows.push([t('adminux.audit.key.summary'), arrows(summary)])
   if (typeof detail.ok === 'number' || typeof detail.ok === 'boolean') {

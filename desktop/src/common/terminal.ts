@@ -14,6 +14,8 @@ export interface TermTabView {
   typed: boolean
   /** the shell ended with this code; null while it runs */
   exited: number | null
+  /** the AI's run went without a question: the person's rule that covered it, or 'read-only' (the tab's tag) */
+  rule?: string
 }
 
 /** where the terminal pane is: under the team page, on its right, or in a window of its own */
@@ -43,7 +45,30 @@ export interface TermState {
   known: string[]
   /** the AI asks to run this line in a new tab (the first question; one at a time). `otherChat`: for a chat that is not
    * the one shown */
-  ask: { id: string; command: string; folder: string; otherChat: boolean } | null
+  ask: {
+    id: string
+    command: string
+    /** the folder, shortened (~/work/Site), and its last name (Site) */
+    folder: string
+    name: string
+    otherChat: boolean
+    /** the rules "Always allow" adds, exactly as the bar shows them (none: no Always button) */
+    offer: string[]
+    /** why there is no Always button: the platform or shell, a form that is asked every time, a path or flag outside
+     * the folder, too many parts, or the team's switch is off */
+    why?: 'platform' | 'form' | 'never' | 'outside' | 'too many' | 'unshowable' | 'off' | 'person'
+  } | null
+  /** the signed-in person's rules on this computer (the pane's Allowed commands) */
+  rules: { id: string; pattern: string; folder: string; name: string }[]
+}
+
+/** The plain sentence under "Always allow" (docs/decisions/20261201-terminal-always-allow.md): what a rule's commands
+ * start with, without its `*` (the raw pattern is behind Details). `exact`: the rule has no `*`. */
+export function ruleStart(pattern: string): { start: string; exact: boolean } {
+  let p = pattern
+  if (p.endsWith(':*')) p = p.slice(0, -2)
+  else if (p.endsWith(' *')) p = p.slice(0, -2)
+  return { start: p, exact: !pattern.includes('*') }
 }
 
 /** Scrollback of each tab in the dock (lines). */

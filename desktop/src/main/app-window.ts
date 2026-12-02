@@ -1311,6 +1311,9 @@ export class AppWindow {
       if (clearFailed(cleared)) throw new Error('the in-app browser data could not be cleared')
     }
     if (change.clear || this.o.store.loadBrowserOwner(teamId) !== change.owner) this.o.store.saveBrowserOwner(teamId, change.owner)
+    // the terminal's tabs and rules belong to who is signed in now too: another person or a sign-out closes the tabs of
+    // the one before (main/terminal.ts setPerson)
+    this.o.terminal?.setPerson(teamId, change.owner)
     // an Always on the pane's cards belongs to who is signed in now (pane.ts PendingAlways)
     if (pane && this.pane === pane) pane.setOwner(change.owner)
   }
@@ -1320,6 +1323,14 @@ export class AppWindow {
   async ensureBrowserOwner(): Promise<boolean> {
     if (this.teamInfo) await this.teamInfo.p
     return this.refreshTeamInfo()
+  }
+
+  /** The person the app itself checked is signed in to the open team now (a fresh check), for the terminal's AI calls
+   * and its rules; null when nobody is or the check failed. Never a value a page or a call sends. */
+  async terminalPerson(): Promise<string | null> {
+    const team = this.team?.id
+    if (!team || !(await this.ensureBrowserOwner().catch(() => false)) || this.team?.id !== team) return null
+    return this.o.store.loadBrowserOwner(team) ?? null
   }
 
   // ------------------------------------------------------------- connection

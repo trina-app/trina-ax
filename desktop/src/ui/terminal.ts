@@ -5,7 +5,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 // xterm.js's own styles: this page's CSP allows inline styles (xterm.js writes <style> elements itself)
 import xtermCss from '@xterm/xterm/css/xterm.css' with { type: 'text' }
-import { TERM_SCROLLBACK, type TermState } from '../common/terminal'
+import { ruleStart, TERM_SCROLLBACK, type TermState } from '../common/terminal'
 import { h, onLocaleChange, tr, ui } from './dom'
 
 const style = document.createElement('style')
@@ -48,11 +48,30 @@ const askLine = h('code', { class: 'term-ask-line', 'data-testid': 'term-ask-lin
 const askWhere = h('div', { class: 'term-ask-where' })
 const askRun = h('button', { type: 'button', class: 'term-ask-btn term-ask-run', 'data-testid': 'term-ask-run-confirm' })
 const askDeny = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-deny' })
-const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askRun))
+// "Always allow" (docs/decisions/20261201-terminal-always-allow.md): the plain sentence says what it covers; the exact
+// rules (Claude Code's patterns) and the full folder are behind Details. The press sends the rules shown, and the main
+// process keeps them only when they are the ones it offered.
+const askAlways = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-always' })
+const askRule = h('div', { class: 'term-ask-rule', 'data-testid': 'term-ask-rule' })
+const askPatterns = h('code', { class: 'term-ask-patterns', 'data-testid': 'term-ask-patterns' })
+const askDetails = h('details', { class: 'term-ask-details', 'data-testid': 'term-ask-details' }, h('summary', {}), askPatterns)
+const askNote = h('div', { class: 'term-ask-note' })
+const askWhy = h('div', { class: 'term-ask-why', 'data-testid': 'term-ask-why' })
+const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy)
 let askId = ''
-askRun.addEventListener('click', () => askId && ui.term.answer(askId, true))
-askDeny.addEventListener('click', () => askId && ui.term.answer(askId, false))
-const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), folder, placeBtn, hide), askBar, body)
+let askOffer: string[] = []
+/** when the question on the bar last changed: a press within a second of it is not taken (one meant for the question
+ * before); the main process checks the same */
+let askChanged = 0
+const settled = () => Date.now() - askChanged >= 1000
+askRun.addEventListener('click', () => askId && settled() && ui.term.answer(askId, true))
+askDeny.addEventListener('click', () => askId && settled() && ui.term.answer(askId, false))
+askAlways.addEventListener('click', () => askId && askOffer.length && settled() && ui.term.answer(askId, true, askOffer))
+// the person's rules on this computer: the list opens under the bar, each with Remove
+const rulesBtn = h('button', { type: 'button', class: 'term-btn term-rules-btn', 'data-testid': 'term-rules-btn', 'aria-expanded': 'false', onclick: () => { rulesOpen = !rulesOpen; render() } })
+const rulesPanel = h('div', { class: 'term-rules', 'data-testid': 'term-rules', hidden: true })
+let rulesOpen = false
+const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), rulesBtn, folder, placeBtn, hide), askBar, rulesPanel, body)
 root.replaceChildren(edge, main)
 
 // the edge: drag to change the height (screen coordinates: the view moves under the pointer), double-click: default
@@ -166,12 +185,49 @@ function render() {
   document.body.dataset.place = s.place
   askBar.hidden = !s.ask
   if (s.ask) {
+    const changed = askId !== s.ask.id || askLine.textContent !== s.ask.command || askOffer.join('\n') !== s.ask.offer.join('\n')
+    if (changed) askChanged = Date.now()
     askId = s.ask.id
+    askOffer = [...s.ask.offer]
     askText.textContent = tr(s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
     // the line exactly as it will be typed (text, never markup)
     askLine.textContent = s.ask.command
     askWhere.textContent = tr('term.askWhere', { folder: s.ask.folder })
-  } else askId = ''
+    const offer = s.ask.offer
+    askAlways.hidden = !offer.length
+    askAlways.textContent = tr('term.askAlways')
+    askRule.hidden = askNote.hidden = askDetails.hidden = !offer.length
+    if (offer.length) {
+      const starts = offer.map(ruleStart)
+      // the sentence: what the commands start with, in the folder's own name; an exact line says so
+      const sentence = starts.every((x) => x.exact) && starts.length === 1
+        ? tr('term.alwaysExact', { folder: s.ask.name })
+        : tr('term.alwaysStart', { folder: s.ask.name, start: starts.map((x) => x.start).join(tr('term.alwaysOr')) })
+      askRule.textContent = sentence
+      askNote.textContent = tr('term.alwaysNote')
+      ;(askDetails.firstChild as HTMLElement).textContent = tr('term.alwaysDetails')
+      askPatterns.textContent = `${offer.join('\n')}\n${s.ask.folder}`
+    }
+    const why = s.ask.why
+    askWhy.hidden = !why
+    askWhy.textContent = !why ? '' : why === 'off' ? tr('term.whyOff') : why === 'person' ? tr('term.whyPerson') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
+  } else {
+    askId = ''
+    askOffer = []
+  }
+  // the person's rules on this computer
+  rulesBtn.textContent = tr('term.rules')
+  rulesBtn.hidden = !s.rules.length && !rulesOpen
+  rulesBtn.setAttribute('aria-expanded', String(rulesOpen))
+  rulesPanel.hidden = !rulesOpen
+  if (rulesOpen) {
+    rulesPanel.replaceChildren(
+      h('div', { class: 'term-rules-note' }, tr('term.rulesHere')),
+      ...(s.rules.length
+        ? s.rules.map((r) => h('div', { class: 'term-rule', 'data-testid': 'term-rule', 'data-rule': r.id }, h('code', { class: 'term-rule-pattern' }, r.pattern), h('span', { class: 'term-rule-folder', title: r.folder }, r.folder), h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-rule-remove', onclick: () => ui.term.removeRule(r.id) }, tr('term.ruleRemove'))))
+        : [h('div', { class: 'term-rules-note' }, tr('term.rulesNone'))]),
+    )
+  }
   edge.setAttribute('aria-orientation', s.place === 'right' ? 'vertical' : 'horizontal')
   edge.hidden = s.place === 'window'
   // a project's chat: the folder linked to the project (the button changes it); a chat without one: the home folder
@@ -196,6 +252,7 @@ function render() {
           onclick: () => ui.term.select(t.id),
         },
         h('span', { class: 'term-tab-name' }, t.title),
+        ...(t.rule ? [h('span', { class: 'term-tab-rule', 'data-testid': 'term-tab-rule', title: t.rule === 'read-only' ? tr('term.byReadOnly') : tr('term.byRuleTitle', { rule: t.rule }) }, tr('term.byRule'))] : []),
         h('button', { type: 'button', class: 'term-x', 'aria-label': tr('term.closeTab'), title: tr('term.closeTab'), 'data-testid': 'term-close-tab', onclick: (e: Event) => { e.stopPropagation(); ui.term.close(t.id) } }, '×'),
       ),
     ),
