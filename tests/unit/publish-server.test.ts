@@ -42,7 +42,7 @@ function fakeElf(arch: LinuxArch, extra = ''): Buffer {
 }
 
 /** An unsigned Linux build folder like `build-bundle.ts --os linux --out` leaves it (and the workflow's artifact holds). */
-async function unsignedBuild(dir: string, version: string, arch: LinuxArch, o: { root?: string; feed?: string; server?: string; safeops?: string } = {}) {
+async function unsignedBuild(dir: string, version: string, arch: LinuxArch, o: { root?: string; feed?: string; server?: string; safeops?: string; pin?: string } = {}) {
   fs.rmSync(dir, { recursive: true, force: true })
   const app = path.join(dir, 'app', version)
   for (const d of ['root/systemd', 'bin', 'native', 'server/src', 'server/migrations']) fs.mkdirSync(path.join(app, d), { recursive: true })
@@ -50,6 +50,10 @@ async function unsignedBuild(dir: string, version: string, arch: LinuxArch, o: {
   fs.writeFileSync(path.join(app, 'native', 'mycel-safeops'), fakeElf(arch, `safeops ${o.safeops ?? ''}`), { mode: 0o755 })
   fs.writeFileSync(path.join(app, 'root', 'mycel-ctl'), fakeElf(arch, o.root ?? ''), { mode: 0o755 })
   fs.writeFileSync(path.join(app, 'root', 'systemd', 'server.service.in'), '[Service]\n', { mode: 0o644 })
+  // the engine pins: the top-level copy (the installer) and root's (mycel-ctl), as build-bundle.ts writes them
+  const lock = `{"format":1,"claude":{"version":"${o.pin ?? '2.1.333'}"}}\n`
+  fs.writeFileSync(path.join(app, 'engines.lock.json'), lock, { mode: 0o644 })
+  fs.writeFileSync(path.join(app, 'root', 'engines.lock.json'), lock, { mode: 0o644 })
   fs.writeFileSync(path.join(app, 'bin', 'bun'), '#!/bin/sh\n', { mode: 0o755 })
   fs.writeFileSync(path.join(app, 'server', 'src', 'main.js'), `// server ${version} ${o.server ?? ''}\n`, { mode: 0o644 })
   fs.writeFileSync(path.join(app, 'server', 'migrations', '001_a.sql'), '-- min_compatible_reader: 2\n', { mode: 0o644 })
@@ -61,7 +65,7 @@ async function unsignedBuild(dir: string, version: string, arch: LinuxArch, o: {
 }
 
 /** Both archs signed (release-ci.ts sign-linux) into one folder, as the publish job has them. */
-async function signedBuilds(name: string, version: string, o: { root?: string; feed?: string; server?: string; safeops?: string; pem?: string } = {}) {
+async function signedBuilds(name: string, version: string, o: { root?: string; feed?: string; server?: string; safeops?: string; pem?: string; pin?: string } = {}) {
   const out = path.join(T, name, 'server')
   fs.mkdirSync(out, { recursive: true })
   for (const arch of ARCHS) {
@@ -273,6 +277,12 @@ describe('publish-server', () => {
     await publishServer(opts(b030, f3, { channel: 'stable' }))
     const safeops = await signedBuilds('b031-safeops', '0.3.1', { server: 'new app', safeops: 'new' })
     expect((await publishServer(opts(safeops, f3, { channel: 'stable', version: '0.3.1' }))).rootChanged).toBe(true)
+    // only an engine pin moved (root/engines.lock.json): a root release, so the update timer installs the engines
+    // (docs/decisions/20261203-engines-follow-kit.md)
+    const f4 = path.join(T, 'feed-e4')
+    await publishServer(opts(b030, f4, { channel: 'stable' }))
+    const pin = await signedBuilds('b031-pin', '0.3.1', { server: 'new app', pin: '2.1.340' })
+    expect(await publishServer(opts(pin, f4, { channel: 'stable', version: '0.3.1' }))).toMatchObject({ rootChanged: true, needsRoot: true, rootSince: '0.3.1' })
   }, 60_000)
 
   test('rootSince: the oldest release with these root files, so a server that skipped a root release still gets it (update audit P4)', async () => {

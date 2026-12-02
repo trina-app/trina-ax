@@ -333,6 +333,9 @@ export function linuxBundleFiles(o: { arch: LinuxArch; codexVersion: string; whi
     'root/packages.flat',
     ...o.systemd.map((u) => `root/systemd/${u}`),
     'engines.lock.json', codexCatalogName(o.codexVersion),
+    // root's copies of the pins (mycel-ctl update installs the engines from these only; a pin change is a root change,
+    // so the update timer takes the release: docs/decisions/20261203-engines-follow-kit.md)
+    'root/engines.lock.json', 'root/codex.model_catalog.json',
   ]
 }
 
@@ -463,6 +466,11 @@ export async function buildLinuxBundle(o: {
   fs.copyFileSync(lockFile, path.join(dir, 'engines.lock.json'))
   fs.mkdirSync(path.join(dir, 'engines'), { recursive: true })
   fs.copyFileSync(catalogSrc, path.join(dir, codexCatalogName(codexV)))
+  // root's copies, the same bytes: mycel-ctl reads the pins only from root/ (app/ is the server account's), and a pin
+  // change then changes root files, so publish-server.ts sets needsRoot/rootSince and the update timer takes it
+  fs.copyFileSync(lockFile, path.join(root, 'engines.lock.json'))
+  fs.copyFileSync(catalogSrc, path.join(root, 'codex.model_catalog.json'))
+  for (const f of ['engines.lock.json', 'codex.model_catalog.json']) fs.chmodSync(path.join(root, f), 0o644)
   if (o.notes) fs.copyFileSync(o.notes, path.join(dir, 'RELEASE_NOTES.md'))
   const web = path.join(REPO, 'web', 'dist')
   if (fs.existsSync(web)) fs.cpSync(web, path.join(dir, 'web'), { recursive: true })
