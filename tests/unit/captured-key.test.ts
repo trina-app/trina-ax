@@ -94,7 +94,12 @@ describe('the vault (captured-keys.ts)', () => {
   })
   test('the rule: "connect X" is enough; the AI makes, captures and connects; the card only as the fallback, said', () => {
     expect(CONNECT_RULE).toContain(DO_IT_YOURSELF_RULE)
-    for (const w of ['"connect X" is enough, never wait for "do it yourself"', 'capture_key', 'capturedKey', 'confirm it with one real read call', 'Show the card (connect_service without capturedKey) only when you truly cannot', 'say in one plain line why, before the card']) expect(DO_IT_YOURSELF_RULE).toContain(w)
+    for (const w of ['"connect X" is enough, never wait for "do it yourself"', 'capture_key', 'capturedKey', 'confirm it with one real read call', 'When you cannot make one', 'call connect_service without capturedKey']) expect(DO_IT_YOURSELF_RULE).toContain(w)
+    // audit 2026-12-02 #6: "No browser of yours is open here, so I can't make the key for you" to a person who never
+    // asked for a key to be made, and who had one: theirs is used, and why no key was made is said only when asked
+    expect(DO_IT_YOURSELF_RULE).toContain('When the person says they already have a key, use theirs: make none, call connect_service with method "key"')
+    expect(DO_IT_YOURSELF_RULE).toContain('say why you did not make the key only when the person asked you to make or get it')
+    expect(DO_IT_YOURSELF_RULE).not.toContain('say in one plain line why, before the card')
     expect(B_TOOL_DESCRIPTIONS.connect_service).toContain('capturedKey')
     // general words only: no host or address of any one service in the rule
     expect(DO_IT_YOURSELF_RULE).not.toMatch(/https?:|\.(com|app|io|ai)\b/)
