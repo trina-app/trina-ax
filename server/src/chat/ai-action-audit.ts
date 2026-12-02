@@ -8,6 +8,7 @@
 import type { Database } from 'bun:sqlite'
 import { stepUrl } from '@mycel/shared'
 import { audit } from '../admin/audit'
+import { browserUrl } from '../realtime/private-net'
 
 export const BROWSER_AUDIT_ACTION = 'ai.browser'
 export const LOCAL_APP_AUDIT_ACTION = 'ai.local_app'
@@ -26,7 +27,10 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 /** An address as the row keeps it: as a step shows it (shared stepUrl: host and path, no scheme, user, query, fragment
  * or id-like segment), then the person's own secrets hidden. null: not an address a step shows (data:, file:, …). */
 export function auditUrl(raw: string, redact: (s: string) => string): string | null {
-  const u = stepUrl(raw, URL_MAX)
+  // an address without a scheme ("bank.example.com/transfer") opens as https, as the browser tools read it
+  // (realtime/private-net.ts browserUrl); stepUrl needs the scheme
+  const b = browserUrl(raw)
+  const u = stepUrl(b.ok && b.href ? b.href : raw, URL_MAX)
   return u ? redact(u).slice(0, URL_MAX) : null
 }
 
@@ -100,11 +104,12 @@ export function auditBrowser(w: Who, e: { tool: string; args: unknown; result: A
 
 /** One row per AI call to an app on the person's computer (`ai.local_app`): the app's name, the tool, an address the
  * call names (an app that drives a browser), the result. Never its other arguments or its answer. */
-export function auditLocalApp(w: Who, e: { app: string; tool: string; args: unknown; result: AiActionResult; summary?: string }) {
+export function auditLocalApp(w: Who, e: { app: string; connectionId?: string; tool: string; args: unknown; result: AiActionResult; summary?: string }) {
   const args = isObj(e.args) ? e.args : {}
   const url = typeof args.url === 'string' ? auditUrl(args.url, w.redact) : null
   write(w, LOCAL_APP_AUDIT_ACTION, {
     app: w.redact(e.app).slice(0, 100),
+    ...(e.connectionId ? { connectionId: e.connectionId } : {}),
     tool: e.tool.slice(0, 100),
     result: e.result,
     ...(url ? { url } : {}),
