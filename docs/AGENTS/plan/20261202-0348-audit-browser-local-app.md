@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 03:48
 - Branch: `feat/audit-browser-local-app`
-- Status: in progress
+- Status: done
 - Where: server/src/chat (browser tools), server/src/integrations/connections (local apps), web admin Audit page.
   Why: admins see the AI's terminal runs in Admin › Audit but not what it did in a browser or in an app on a computer.
 - Version impact: minor: admins see new rows in the activity log (new behaviour, nothing removed).
@@ -47,4 +47,7 @@ via connector). No migration: `audit_log` exists.
 
 ## Result
 
-(filled in at the end)
+Built as planned. `ai.browser` and `ai.local_app` rows (server/src/chat/ai-action-audit.ts), hooked once around
+`browserTool` and `mcpTool` (local connections only). Admin › Audit names the fields in words; decision in
+docs/decisions/20261202-audit-browser-local-app.md. Tests: tests/unit/b-ai-action-audit.test.ts (9, also on Bun
+1.3.12), web e2e activity-log.spec.ts (7), 65 related browser/terminal/local-app/chrome unit files green.
