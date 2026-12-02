@@ -1,10 +1,31 @@
 // Spreadsheet preview facts that the sheet tabs show: hidden sheets (R2-FMT-06) and the row limit (R2-FMT-07).
 // The preview reads at most SHEET_PREVIEW_ROWS rows of each sheet (SheetJS sheetRows). The AI read path on the
 // server reads all sheets and all rows; it does not use this file.
-import type { WorkBook } from 'xlsx'
+import type { WorkBook, WorkSheet } from 'xlsx'
 
 /** Rows of each sheet that the preview reads, header row included. */
 export const SHEET_PREVIEW_ROWS = 5000
+
+/**
+ * How the preview reads a workbook. `cellHTML: false`: SheetJS would otherwise keep a rich-text cell's HTML in `cell.h`,
+ * built from the file's own run properties (a `<sz val>` is copied into a style attribute unescaped), and
+ * `sheet_to_html` writes `cell.h` as it is, so a crafted .xlsx put its own markup into the app page (client review W-1).
+ */
+export const SHEET_READ_OPTIONS = { type: 'array', dense: true, sheetRows: SHEET_PREVIEW_ROWS, sheetStubs: true, cellNF: true, cellHTML: false } as const
+
+/**
+ * The drawn table of one sheet: every cell's own HTML (`h`, from a reader option or another path) is dropped first, so
+ * `sheet_to_html` writes only escaped cell text and escaped link targets.
+ */
+export function sheetTableHtml(XLSX: { utils: { sheet_to_html: (ws: WorkSheet, o: { header: string; footer: string }) => string } }, ws: WorkSheet): string {
+  const drop = (c: unknown) => {
+    if (c && typeof c === 'object' && 'h' in c) delete (c as { h?: unknown }).h
+  }
+  const dense = (ws as { '!data'?: unknown[][] })['!data']
+  if (dense) for (const row of dense) row?.forEach(drop)
+  for (const k of Object.keys(ws)) if (k[0] !== '!') drop(ws[k])
+  return XLSX.utils.sheet_to_html(ws, { header: '', footer: '' })
+}
 
 export type SheetMeta = { name: string; hidden: boolean; cut: boolean }
 
