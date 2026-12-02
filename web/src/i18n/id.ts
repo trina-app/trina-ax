@@ -3048,7 +3048,7 @@ export const id: Record<MessageKey, string> = {
   'usage.cost': 'Perkiraan biaya',
   'usage.total': 'Total',
   'usage.none': 'Tidak ada pemakaian di periode ini.',
-  'usage.console.desc': "Jawaban dan token seluruh tim dari waktu ke waktu. Tanggal dalam {tz}. Data per {at}.",
+  'usage.console.desc': "Jawaban dan token seluruh tim dari waktu ke waktu. Hari dihitung dalam zona waktu tim ({tz}). Data per {at}, waktu Anda.",
   'usage.pill.all': "Semua",
   'usage.pill.range': "Rentang",
   'usage.range.today': "Hari ini",
@@ -3099,6 +3099,7 @@ export const id: Record<MessageKey, string> = {
   "usage.noPrice": "Tanpa harga",
 
   'audit.desc': 'Aksi admin, perubahan file, pemakaian alat AI, dan login.',
+  'audit.timesInZone': 'Waktu ditampilkan dalam zona waktu Anda ({tz}).',
   'audit.kind': 'Jenis',
   'audit.all': 'Semua',
   'audit.actor': 'Siapa',

@@ -13,7 +13,7 @@ import { ChevronDown, ChevronRight, FileText, LogIn, Search, ShieldCheck, Wrench
 import { BROWSER_STEP_VERB, FILE_STEP_VERB } from '@mycel/shared'
 import type { AuditEntry } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
-import { intlTag } from '../../lib/format'
+import { intlTag, otherZone } from '../../lib/format'
 import {
   ACTIVITY_KINDS, ACTIVITY_RANGES, NO_FILTERS, dayLabel, filtersActive, groupActivity, inSentence, matchesQuery, pathQuery,
   rangeBounds, readFilters, writeFilters, type ActivityFilters, type ActivityKind, type ActivityRun,
@@ -23,6 +23,7 @@ import { Badge, Button, ErrorNote, Skeleton, StickyHeader, useMediaQuery } from 
 import { PhoneFilters } from '../../components/PhoneFilters'
 import { useAdminBar, useUpTo } from './phoneBar'
 import { useAdminUsers } from '../../store/adminPeople'
+import { useMe } from '../../store/session'
 
 const KIND_ICON: Record<ActivityKind, LucideIcon> = { auth: LogIn, admin: ShieldCheck, file: FileText, tool: Wrench }
 const ctl = 'h-8 rounded-lg border border-field-border bg-surface px-2.5 text-sm text-ink outline-none transition focus:border-accent focus:ring-1 focus:ring-accent max-md:min-h-10'
@@ -90,6 +91,9 @@ export default function Audit() {
     setParams(writeFilters(NO_FILTERS), { replace: true })
   }
   const words = { today: t('sidebar.today'), yesterday: t('sidebar.yesterday') }
+  // times here are the device's, as everywhere in the app (docs/decisions/20261117-ai-times-viewer-zone.md); where the
+  // team's zone is another (Usage counts its days there), the header says which (gap QA 2026-12-02)
+  const zone = otherZone(useMe()?.server.timeZone)
   // a phone: a record's own page, pushed from its row with the list's filters kept in the address
   const sub = useParams().sub
   const navigate = useNavigate()
@@ -187,7 +191,7 @@ export default function Audit() {
         <StickyHeader className="-mt-3 mb-1 py-3" testId="activity-header">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="text-title font-semibold tracking-tight">{t('admin.audit')}</h2>
-            <p className="text-xs text-faint">{t('audit.desc')}</p>
+            <p className="text-xs text-faint">{t('audit.desc')}{zone && <> <span data-testid="audit-zone">{t('audit.timesInZone', { tz: zone })}</span></>}</p>
             {active && clearButton}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="activity-filters">

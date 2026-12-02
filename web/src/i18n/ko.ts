@@ -3048,7 +3048,7 @@ export const ko = {
   'usage.cost': '추정 금액',
   'usage.total': '합계',
   'usage.none': '이 기간에 사용 기록이 없어요.',
-  'usage.console.desc': "팀 전체의 답변과 토큰을 기간별로 봐요. 날짜는 {tz} 기준이고, {at} 기준 데이터예요.",
+  'usage.console.desc': "팀 전체의 답변과 토큰을 기간별로 봐요. 날짜는 팀 시간대({tz}) 기준이고, 데이터는 내 시간으로 {at} 기준이에요.",
   'usage.pill.all': "전체",
   'usage.pill.range': "기간",
   'usage.range.today': "오늘",
@@ -3099,6 +3099,7 @@ export const ko = {
   "usage.noPrice": "금액 없음",
 
   'audit.desc': '관리자 작업, 파일 변경, AI 도구 사용, 로그인 기록이에요.',
+  'audit.timesInZone': '시간은 내 시간대({tz}) 기준이에요.',
   'audit.kind': '종류',
   'audit.all': '전체',
   'audit.actor': '누가',

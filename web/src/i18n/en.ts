@@ -3050,7 +3050,7 @@ export const en: Record<MessageKey, string> = {
   'usage.cost': 'Est. cost',
   'usage.total': 'Total',
   'usage.none': 'No usage in this period.',
-  'usage.console.desc': "Answers and tokens across your team over time. Dates in {tz}. Data as of {at}.",
+  'usage.console.desc': "Answers and tokens across your team over time. Days are counted in the team's time zone ({tz}). Data as of {at}, your time.",
   'usage.pill.all': "All",
   'usage.pill.range': "Range",
   'usage.range.today': "Today",
@@ -3101,6 +3101,7 @@ export const en: Record<MessageKey, string> = {
   "usage.noPrice": "No price",
 
   'audit.desc': 'Admin actions, file changes, AI tool use and sign-ins.',
+  'audit.timesInZone': 'Times are in your time zone ({tz}).',
   'audit.kind': 'Kind',
   'audit.all': 'All',
   'audit.actor': 'Who',

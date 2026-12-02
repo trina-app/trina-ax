@@ -175,3 +175,9 @@ export function formatCardTime(value: string, locale: Locale): string | null {
   const o = /^([+-])(\d{2}):?(\d{2})$/.exec(off)!
   return `${text} UTC${o[1]}${+o[2]!}${o[3] === '00' ? '' : `:${o[3]}`}`
 }
+
+/** The device's time zone when it is not the team's (the app shows times in the device's: admin pages name it then,
+ * docs/decisions/20261117-ai-times-viewer-zone.md), else null. */
+export function otherZone(team: string | null | undefined, device = Intl.DateTimeFormat().resolvedOptions().timeZone): string | null {
+  return team && device && team !== device ? device : null
+}
