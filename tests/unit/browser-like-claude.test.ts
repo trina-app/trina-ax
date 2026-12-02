@@ -117,7 +117,8 @@ describe('secrets the person gave in their messages (hidden in later answers of 
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
   test('ids, hashes and generated runs without a secret word are never taken (random sample)', () => {
-    const seed = Number(process.env.SECRET_SAMPLE_SEED ?? Math.floor(Math.random() * 2 ** 32))
+    const given = Number(process.env.SECRET_SAMPLE_SEED)
+    const seed = Number.isFinite(given) && process.env.SECRET_SAMPLE_SEED ? given : Math.floor(Math.random() * 2 ** 32)
     const rnd = mulberry(seed)
     const bytes = (n: number) => Uint8Array.from({ length: n }, () => Math.floor(rnd() * 256))
     const hex = (n: number) => Array.from(bytes(n), (b) => b.toString(16).padStart(2, '0')).join('')
@@ -133,7 +134,9 @@ describe('secrets the person gave in their messages (hidden in later answers of 
     }
     for (let i = 0; i < 2000; i++) {
       const m = `forget ${uuid()} and ${hex(20)} then ${b64()}`
-      expect({ seed, m, got: givenSecrets([m]) }).toEqual({ seed, m, got: [] })
+      const got = givenSecrets([m])
+      // the seed is in the message itself: the diff of a failed toEqual can leave it out
+      if (got.length) throw new Error(`SECRET_SAMPLE_SEED=${seed} (draw ${i}): ${JSON.stringify({ m, got })}`)
     }
     expect(givenSecrets(['id 2f494bb9-b2d7-42fa-a6e1-1f5fe4b7f0ed'])).toEqual([])
   })
