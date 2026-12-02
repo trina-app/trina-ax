@@ -159,8 +159,8 @@ describe('checked, then swapped for a link, then used', () => {
     fs.mkdirSync(at('q'))
     const r = authorize(env.files.fx, rules, alice, 'users/alice/q/new.md', 'write')
     swap(at('q'))
-    // refused by the chain check or by the walk itself, whichever meets the link first
-    try { expect(code(() => atomicWrite(team, r.segs, Buffer.from('PLANTED')))).toMatch(/^denied:path changed .*\(symbolic link\)$/) } finally { unswap(at('q')) }
+    // refused by the held-folder walk (policy/pinned.ts openDir: "path changed while writing"), which meets the link first
+    try { expect(code(() => atomicWrite(team, r.segs, Buffer.from('PLANTED')))).toMatch(/^denied:path changed (while writing|.*\(symbolic link\))$/) } finally { unswap(at('q')) }
     expect(finNames()).toEqual(FIN)
     expect(fs.readdirSync(at('q'))).toEqual([])
   })

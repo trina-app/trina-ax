@@ -12,6 +12,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readdirPinned, readFilePinned, withDir } from '../policy/pinned'
 import type { Locale, SkillLevel, SkillMoveOptions, SkillMoveTarget } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { audit } from '../admin/audit'
@@ -27,7 +28,6 @@ import { activePeople } from '../team-files/service'
 import { SKILLS_DIR, skillRootOf } from './guard'
 import { mayChangeSkill, skillAtPath } from './versions'
 import { SKILL_TEXT, st } from './text'
-import { mkdirsPinned, readFilePinned, readdirPinned } from '../policy/pinned'
 const st_ = st
 
 /** A skill folder this large is moved on the Files screen. */
@@ -382,7 +382,8 @@ function replan(ctx: AppContext, user: Principal, rel: string, to: SkillLevel, t
   // the target's skills folder may not be there yet: made now (it has no rules of its own, so its folder's rules apply)
   const parent = plan.target.split('/').slice(0, -1)
   authorize(ctx.files.fx, ctx.files.rules(), user, parent.join('/'), 'write', { mustExist: false, createDirs: true })
-  mkdirsPinned(path.join(ctx.files.fx.root, ...parent), 0o700)
+  // made one name at a time through held folders (policy/pinned.ts): a link on the way is refused
+  withDir(ctx.files.fx.root, parent, () => {}, { create: true })
   return plan
 }
 
