@@ -366,7 +366,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             <textarea
               ref={textRef}
               aria-label={t('ask.ownAnswer')}
-              aria-describedby={`${name}-secrets`}
               className={clsx(inputCls, 'h-auto min-h-16 resize-y py-2')}
               placeholder={options.length ? t('ask.orType') : t('ask.typeAnswer')}
               value={text}
@@ -381,13 +380,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
           {inBox && (
             <p className="text-xs text-muted" data-testid="ask-in-box">
               {t(options.length ? 'ask.inBoxOr' : 'ask.inBox')}
-            </p>
-          )}
-          {/* tab 5 "확인 카드": the free-text answer goes to the AI; this line is always under the box it is typed in (here, or
-              the message box's own when that answers: inBox) */}
-          {allowText && (
-            <p id={`${name}-secrets`} className="text-xs text-faint" data-testid="ask-no-secrets">
-              {t('ask.noSecrets')}
             </p>
           )}
           {secret.held && (

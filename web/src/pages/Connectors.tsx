@@ -57,7 +57,7 @@ import { createLocalApp, localAppsBridge } from '../components/integrations/Loca
 import { LocalProgramsHere } from '../components/integrations/LocalProgramsHere'
 import { desktop } from '../lib/desktop'
 import { connectionIconUrl } from '../lib/connectionLogo'
-import { localAppById, localAppDownload, localAppLogo, localAppOf, localAppSpec, localAppsFor, type LocalAppEntry } from '../lib/localApps'
+import { localAppById, localAppCliHelp, localAppDownload, localAppLogo, localAppOf, localAppSpec, localAppsFor, type LocalAppEntry } from '../lib/localApps'
 import { AskAdminAction, ListedAsk, useServiceAsks } from '../components/integrations/AskAdmin'
 import { readMyTemplates, TEMPLATES_KEY, useFromTeam } from '../components/integrations/TemplatesView'
 import { mobileApp } from '../lib/mobile'
@@ -651,11 +651,25 @@ function LocalAppInstall({ a, missing }: { a: LocalAppEntry; missing?: boolean }
   )
 }
 
+/** The app is on this computer but its command-line tool is not (reason local_cli_missing): the short steps and the
+ * app's own guide (LocalAppPreset.cliHelpUrl). */
+export function LocalAppCliMissing({ a }: { a: LocalAppEntry }) {
+  const t = useT()
+  const href = localAppCliHelp(a)
+  if (!a.cliMissing) return null
+  return (
+    <Note testId="local-app-cli-missing" tone="warn" reason="local_cli_missing">
+      {t(a.cliMissing)}
+      {href && <>{' '}<a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-text hover:underline" data-testid="local-app-cli-help">{t('localApps.cliHelp', { name: a.name })}</a></>}
+    </Note>
+  )
+}
+
 /** A connected Aside or ego lite: its connection's page, with its own About and help (and, when its check found no
  * program on this computer, where to get it). */
 function LocalMinePage({ i, a }: { i: Integration; a: LocalAppEntry }) {
   const t = useT()
-  return <McpShell privacy={false}><MinePage i={i} about={t('localApps.about')}>{i.lastErrorReason === 'local_missing' && <LocalAppInstall a={a} missing />}<LocalAppHelp a={a} /></MinePage></McpShell>
+  return <McpShell privacy={false}><MinePage i={i} about={t('localApps.about')}>{i.lastErrorReason === 'local_missing' && <LocalAppInstall a={a} missing />}{i.lastErrorReason === 'local_cli_missing' && <LocalAppCliMissing a={a} />}<LocalAppHelp a={a} /></MinePage></McpShell>
 }
 
 /** /settings/connectors/mcp/:integrationId: one of the person's own connections (added by address, from the list or

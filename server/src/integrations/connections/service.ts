@@ -6,7 +6,7 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import net from 'node:net'
-import type { Integration, IntegrationAccess, IntegrationFlow, IntegrationInput, IntegrationKind, IntegrationList, IntegrationPatch, LocalAppSpec, LocalIntegrationInput, Locale, OAuthClientInput } from '@mycel/shared/api'
+import type { GitHubReach, Integration, IntegrationAccess, IntegrationFlow, IntegrationInput, IntegrationKind, IntegrationList, IntegrationPatch, LocalAppSpec, LocalIntegrationInput, Locale, OAuthClientInput } from '@mycel/shared/api'
 import type { AppContext } from '../../context'
 import { newId } from '../../db'
 import { audit } from '../../admin/audit'
@@ -30,7 +30,7 @@ import { NOTIFICATION_RETENTION_MS, notifyConnectionReconnect, notifyTemplateLef
 import { refreshGoogleApp } from '../google-apps/tokens'
 import { ADDRESS_KEY_MARK_ENCODED, fillAddressKeys, officialService, serverAppAt, splitAddressKeys, teamAppAt, type ServerApp } from '@mycel/shared'
 import { CLAIM_MS, appReturnKey, appReturnPort, heldProofOk, newToken, tokenHash, tokenMatches } from '../google-drive/app-return'
-import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, revokeGitHubToken } from '../github/app'
+import { GITHUB_AUTHORIZE_URL, GITHUB_TOKEN_URL, githubAppOf, githubAppView, readGitHubReach, revokeGitHubToken } from '../github/app'
 import { MICROSOFT_SCOPE, microsoftAppOf, microsoftAppView, microsoftAuthorizeUrl, microsoftTokenUrl } from '../microsoft/app'
 import { answerMicrosoftMcp } from '../microsoft/mcp-server'
 import { Graph, microsoftMe } from '../microsoft/graph'
@@ -83,6 +83,10 @@ const loopbackKey = (s: OAuthServer) => JSON.stringify([s.issuer, s.registration
 const CLIENT_IDLE_MS = 10 * 60_000
 /** after Graph did not name a Microsoft 365 connection's account, how long until a check tries again */
 const MS_NAME_RETRY_MS = 10 * 60_000
+/** how long GitHub's list of the app's installations is kept for a connection's page (githubReach) */
+const GITHUB_REACH_KEEP_MS = 60_000
+/** the least time between two reads of it, also for Check again (`fresh`) */
+const GITHUB_REACH_FRESH_MS = 10_000
 /** earlier secret values remembered per connection for hiding (OAuth tokens rotate; an old one may still work) */
 const RECENT_SECRETS = 16
 /** what is shown instead of an answer when the connection's secret cannot be read to hide it */
@@ -541,6 +545,57 @@ export class Integrations {
     const sees = row.scope === 'personal' ? row.owner_user_id === viewer.id : isAdmin(viewer.role) || mayUse(this.db, row, viewer.id)
     if (!sees) return null
     return readIcon(this.db, id)
+  }
+
+  /** What a GitHub connection signed in through the server's GitHub App can reach (docs/INTEGRATIONS.md "GitHub"):
+   * GitHub's own list of the app's installations this account sees, read with the connection's token at api.github.com
+   * only (the service that issued it). For someone who sees the connection (as iconFor); any other connection is a 404,
+   * one without a usable sign-in a 409, GitHub not answering a 503. Kept for a minute per connection and sign-in, so a
+   * page that reads it again does not ask GitHub each time (`fresh`: ask again, after an install there, at most every
+   * 10 s). One read at a time per connection. */
+  async githubReach(viewer: Viewer, id: string, fresh = false): Promise<GitHubReach> {
+    const row = getRow(this.db, id)
+    if (!row || !activeUser(this.db, viewer.id)) return fail('not_found')
+    const sees = row.scope === 'personal' ? row.owner_user_id === viewer.id : isAdmin(viewer.role) || mayUse(this.db, row, viewer.id)
+    if (!sees || row.kind !== 'mcp' || row.auth !== 'oauth' || serverAppAt(row.url) !== 'github') return fail('not_found')
+    // only a missing or unusable sign-in is "sign in"; the server's own key trouble or a race is not the person's to fix
+    const signIn = (e: unknown) => e instanceof NeedsAuth ? fail('conflict') : e instanceof CallError && e.kind === 'changed' ? fail('conflict') : null
+    let s: Secret
+    try { s = this.secretOf(row) } catch (e) { signIn(e); throw e }
+    if (s.type !== 'oauth' || s.serverApp !== 'github') return fail('not_found')
+    const installUrl = githubAppView(this.ctx).installUrl
+    // per connection and version (a new sign-in or address is a new version); Check again (`fresh`) asks GitHub again,
+    // but not more often than GITHUB_REACH_FRESH_MS: every member who uses a team connection may press it, and each read
+    // is up to 21 requests on its one token's hourly limit
+    const key = `${row.id}:${row.version}`
+    const kept = this.githubReaches.get(key)
+    const age = kept ? this.now() - kept.at : Infinity
+    if (kept && age < (fresh ? GITHUB_REACH_FRESH_MS : GITHUB_REACH_KEEP_MS)) return { ...kept.reach, installUrl }
+    let reading = this.githubReading.get(key)
+    if (!reading) {
+      reading = this.readGitHubReach(row).finally(() => this.githubReading.delete(key))
+      this.githubReading.set(key, reading)
+    }
+    const reach = await reading.catch((e) => { signIn(e); return null })
+    if (reach === 'refused') return fail('conflict')
+    if (!reach) return fail('unavailable')
+    for (const [k, v] of this.githubReaches) if (this.now() - v.at >= GITHUB_REACH_KEEP_MS || k.startsWith(row.id + ':')) this.githubReaches.delete(k)
+    this.githubReaches.set(key, { at: this.now(), reach })
+    return { ...reach, installUrl }
+  }
+  private githubReaches = new Map<string, { at: number; reach: Omit<GitHubReach, 'installUrl'> }>()
+  private githubReading = new Map<string, Promise<Omit<GitHubReach, 'installUrl'> | 'refused'>>()
+  /** GitHub's list with the connection's token; a token GitHub refuses is refreshed once and the list asked again (as
+   * send does). Throws NeedsAuth without a usable sign-in; GitHub not answering is logged and thrown. */
+  private async readGitHubReach(row: Row): Promise<Omit<GitHubReach, 'installUrl'> | 'refused'> {
+    try {
+      const token = await this.oauthToken(row)
+      const first = await readGitHubReach(token, this.net)
+      return first === 'refused' ? await readGitHubReach(await this.oauthToken(row, token), this.net) : first
+    } catch (e) {
+      if (!(e instanceof NeedsAuth) && !(e instanceof CallError)) this.ctx.log.warn('github installations not read', { id: row.id, err: errorForLog(e) })
+      throw e
+    }
   }
 
   /** One tool of an MCP connection on or off for the AI, by whoever manages the connection (manageable: the owner of a

@@ -2007,7 +2007,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         if (states.length < 2) return ''
         const mine = stateOf(states, turnDevice)
         const others = states.filter((r) => r !== mine && !(turnDevice && r.device_key === `os:${turnDevice.os ?? 'unknown'}`))
-        const said = (r: DeviceStateRow) => r.status === 'connected' ? 'works there' : r.reason === 'local_missing' ? 'not installed there' : `not working there ("${reasonText(r.reason, 'en', undefined, row.name)}")`
+        const said = (r: DeviceStateRow) => r.status === 'connected' ? 'works there' : r.reason === 'local_missing' ? 'not installed there' : r.reason === 'local_cli_missing' ? 'installed there without its command-line tool' : `not working there ("${reasonText(r.reason, 'en', undefined, row.name)}")`
         const parts = [
           ...(mine && mine.status !== 'connected' ? [`its last check on this computer (${mine.device_name}): ${said(mine).replace(' there', ' here')}`] : []),
           ...(others.length && !b.shared ? [`on the user's other computers: ${others.map((r) => `${r.device_name}: ${said(r)}`).join('; ')} (it runs only on the computer the user writes from; say which computer it is on, never guess)`] : []),
