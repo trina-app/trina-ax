@@ -6,7 +6,7 @@ import { atLeast, hiddenNow, holdsHiddenNow, inProjectZone, type Principal, type
 import { Denied, ToolError } from './errors'
 import { badSegment, foldKey, hiddenEntry } from './names'
 import { parseInput, realpathCheck, walk } from './resolve'
-import { lstatPinned, readdirPinned } from './pinned'
+import { lstatPinned, readdirPinned, statsInPinned } from './pinned'
 
 export type Op = 'read' | 'write' | 'list'
 
@@ -144,14 +144,34 @@ export function siblingVisible(fx: FsCtx, rules: RuleSet, user: Principal, paren
   return st.isFile() && st.nlink === 1 && atLeast(rules.access(user, segs), 'read')
 }
 
+/** visiblePath for many paths at once: each folder opened once and its names stat'ed in it (policy/pinned.ts
+ * statsInPinned). Only the visible ones are in the answer. */
+export function visiblePaths(fx: FsCtx, rules: RuleSet, user: Principal, rels: readonly string[]): Map<string, fs.Stats> {
+  const out = new Map<string, fs.Stats>()
+  const byDir = new Map<string, { segs: string[]; names: string[] }>()
+  for (const rel of rels) {
+    const segs = rel.split('/')
+    if (segs.some((s, i) => badSegment(s) !== null || hiddenEntry(s, i))) continue
+    if (!atLeast(rules.access(user, segs), 'read')) continue
+    const dir = segs.slice(0, -1)
+    const k = dir.join('/')
+    const g = byDir.get(k) ?? { segs: dir, names: [] }
+    g.names.push(segs[segs.length - 1]!)
+    byDir.set(k, g)
+  }
+  for (const g of byDir.values()) {
+    let got: { name: string; st: fs.Stats | null }[]
+    try { got = statsInPinned(path.join(fx.root, ...g.segs), g.names) } catch { continue }
+    for (const { name, st } of got) {
+      const abs = path.join(fx.root, ...g.segs, name)
+      if (!st || !st.isFile() || st.nlink > 1 || fx.quarantine?.hasFile(abs)) continue
+      out.set([...g.segs, name].join('/'), st)
+    }
+  }
+  return out
+}
+
 /** Check a path produced by the server itself (e.g. a ripgrep result, already actual names) without the walk. */
 export function visiblePath(fx: FsCtx, rules: RuleSet, user: Principal, rel: string): fs.Stats | null {
-  const segs = rel.split('/')
-  if (segs.some((s, i) => badSegment(s) !== null || hiddenEntry(s, i))) return null
-  if (!atLeast(rules.access(user, segs), 'read')) return null
-  try {
-    const st = lstatPinned(path.join(fx.root, ...segs))
-    if (!st.isFile() || st.nlink > 1 || fx.quarantine?.hasFile(path.join(fx.root, ...segs))) return null
-    return st
-  } catch { return null }
+  return visiblePaths(fx, rules, user, [rel]).get(rel) ?? null
 }

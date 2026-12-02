@@ -11,7 +11,7 @@ import { makeEnv } from '../lib/env'
 import { RuleSet } from '../../server/src/policy/access'
 import { authorize } from '../../server/src/policy/authorize'
 import { Denied } from '../../server/src/policy/errors'
-import { copyPinned, LINKED, lstatPinned, mkdirPinned, mkdirsPinned, openPinned, pinnedMode, readdirPinned, readdirTypesPinned, readFilePinned, renamePinned, rmdirPinned, rmTreePinned, teamPathOf, unlinkPinned, writeNewPinned } from '../../server/src/policy/pinned'
+import { copyPinned, LINKED, lstatPinned, mkdirPinned, mkdirsPinned, openPinned, pinnedMode, readdirPinned, readdirTypesPinned, readFilePinned, renamePinned, rmdirPinned, rmTreePinned, statsInPinned, teamPathOf, unlinkIfTherePinned, unlinkPinned, writeNewPinned } from '../../server/src/policy/pinned'
 import { atomicWrite, readRegular } from '../../server/src/files/store'
 
 const env = makeEnv('unit-files-pinned')
@@ -60,6 +60,9 @@ describe('a link on the way is refused by every operation, and nothing happens b
     expect(code(() => unlinkPinned(via('budget.md')))).toBe(refused)
     expect(code(() => rmdirPinned(via('nothing')))).toBe(refused)
     expect(code(() => rmTreePinned(via('budget.md')))).toBe(refused)
+    expect(code(() => statsInPinned(via()))).toBe(refused)
+    expect(code(() => statsInPinned(via(), ['budget.md']))).toBe(refused)
+    expect(code(() => unlinkIfTherePinned(via('budget.md')))).toBe(refused)
     let copied = 'ok'
     try { await copyPinned(via('budget.md'), at('p/copy.md')) } catch (e: any) { copied = e instanceof Denied ? `denied:${e.message}` : e.code }
     expect(copied).toBe(refused)
@@ -97,6 +100,23 @@ describe('without a link: the answers of node:fs', () => {
     rmdirPinned(at('n/a/b'))
     rmTreePinned(at('n'))
     expect(fs.existsSync(at('n'))).toBe(false)
+  })
+  test('the names of a folder with their lstat, the folder opened once', () => {
+    const got = new Map(statsInPinned(at('p')).map((e) => [e.name, e.st]))
+    expect([...got.keys()].sort()).toEqual(fs.readdirSync(at('p')).sort())
+    for (const [n, st] of got) expect(st?.ino).toBe(fs.lstatSync(at('p', n)).ino)
+    expect(got.get('lnk')?.isSymbolicLink()).toBe(true)
+    const some = statsInPinned(at('p/sub'), ['f.txt', 'none.md', '../f.txt'])
+    expect(some.map((e) => [e.name, e.st?.isFile() ?? null])).toEqual([['f.txt', true], ['none.md', null], ['../f.txt', null]])
+  })
+  test('a name with NUL is refused as node:fs refuses it (never cut short at the C call)', () => {
+    fs.writeFileSync(at('p/victim'), 'keep')
+    for (const fn of [() => unlinkPinned(at('p/victim\0.tmp')), () => lstatPinned(at('p/victim\0.tmp')), () => mkdirPinned(at('p/victim\0d')),
+      () => renamePinned(at('p/victim\0.tmp'), at('p/other')), () => rmdirPinned(at('p/victim\0d'))]) expect(code(fn)).toBe('ERR_INVALID_ARG_VALUE')
+    expect(fs.readFileSync(at('p/victim'), 'utf8')).toBe('keep')
+    unlinkIfTherePinned(at('p/victim'))
+    unlinkIfTherePinned(at('p/victim'))
+    expect(fs.existsSync(at('p/victim'))).toBe(false)
   })
   test('the same error codes', () => {
     expect(code(() => openPinned(at('p/none.md'), C.O_RDONLY))).toBe('ENOENT')

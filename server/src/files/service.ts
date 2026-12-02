@@ -26,7 +26,7 @@ import { writeLimitText } from '../policy/refusal'
 import { badSegment, hiddenEntry } from '../policy/names'
 import { isRunPlaceholder } from '../devenv/srt/placeholders'
 import { detectCaseInsensitive } from '../policy/resolve'
-import { lstatPinned, readdirTypesPinned, registerTeamRoot } from '../policy/pinned'
+import { registerTeamRoot, statsInPinned } from '../policy/pinned'
 import { ext, extractText, isOffice, officeWorkerWrite, utf16Kind, utf16Text } from './extract'
 import { decodePagesResult, encodePagesRequest, PDF_PAGES_MODE } from './pdf-pages'
 import { formFieldsText } from './pdf-form'
@@ -826,14 +826,15 @@ export class FileService {
     if (!r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a file; use read`, 'not_folder')
     const lines: string[] = []
     let shownFiles = 0
-    const ents = readdirTypesPinned(r.abs).sort((x, y) => x.name.localeCompare(y.name))
+    // the folder opened once, each entry stat'ed in it (policy/pinned.ts statsInPinned)
+    const ents = statsInPinned(r.abs).sort((x, y) => x.name.localeCompare(y.name))
     for (const e of ents) {
-      if (hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
+      const st = e.st
+      if (!st || hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || st.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
       const c = [...r.segs, e.name]
       // a sub-folder shows its name only (who else may list it decides who may see that, read-scope.ts {type:'name'})
-      if (e.isDirectory()) { if (rules.canList(ctx.user, c)) { lines.push(e.name + '/'); ctx.files.listedNames.add(c.join('/')) } }
-      else if (e.isFile() && atLeast(rules.access(ctx.user, c), 'read')) {
-        let st: fs.Stats; try { st = lstatPinned(path.join(r.abs, e.name)) } catch { continue }
+      if (st.isDirectory()) { if (rules.canList(ctx.user, c)) { lines.push(e.name + '/'); ctx.files.listedNames.add(c.join('/')) } }
+      else if (st.isFile() && atLeast(rules.access(ctx.user, c), 'read')) {
         if (st.nlink > 1) continue
         lines.push(`${e.name}  (${human(st.size)}, ${st.mtime.toISOString().slice(0, 16).replace('T', ' ')})`)
         shownFiles++

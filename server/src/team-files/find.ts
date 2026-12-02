@@ -15,7 +15,7 @@ import path from 'node:path'
 import { nearMatcher, nearPossible, searchForms, searchWords } from '@mycel/shared'
 import type { FileEntry, FileList } from '@mycel/shared/api'
 import { allowedRoots, excludeArgs, runRg } from '../files/search'
-import { authorize, siblingVisible, visiblePath } from '../policy/authorize'
+import { authorize, siblingVisible, visiblePath, visiblePaths } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
 import type { TeamFiles } from './service'
 import { isRunPlaceholder } from '../devenv/srt/placeholders'
@@ -89,10 +89,10 @@ export async function findFiles(files: TeamFiles, userId: string, q: string, bas
   const hits: { rel: string; st: fs.Stats }[] = []
   for (let i = 0; i < names.length; i += CHECK_CHUNK) {
     if (i) await new Promise((res) => setImmediate(res))
-    for (const rel of names.slice(i, i + CHECK_CHUNK)) {
-      const st = isRunPlaceholder(path.join(files.root, rel)) ? null : visiblePath(files.fx, rules, user, rel)
-      if (st) hits.push({ rel, st })
-    }
+    // each folder of the chunk opened once (visiblePaths), not one walk per name
+    const chunk = names.slice(i, i + CHECK_CHUNK).filter((rel) => !isRunPlaceholder(path.join(files.root, rel)))
+    const seen = visiblePaths(files.fx, rules, user, chunk)
+    for (const rel of chunk) { const st = seen.get(rel); if (st) hits.push({ rel, st }) }
   }
   const byTime = (x: { rel: string; st: fs.Stats }, y: { rel: string; st: fs.Stats }) => (rank.get(x.rel) ?? 0) - (rank.get(y.rel) ?? 0) || y.st.mtimeMs - x.st.mtimeMs || x.rel.localeCompare(y.rel)
   hits.sort(byTime)

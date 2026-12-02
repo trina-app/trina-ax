@@ -21,7 +21,7 @@
 // A path outside every team root (uploads, caches, work folders: the server's own) goes to node:fs unchanged.
 import fs from 'node:fs'
 import path from 'node:path'
-import { CString, dlopen, FFIType, ptr, read } from 'bun:ffi'
+import { CString, dlopen, FFIType, read } from 'bun:ffi'
 import { Denied } from './errors'
 
 const C = fs.constants
@@ -31,10 +31,16 @@ export const LINKED = 'path changed while it was being used (symbolic link)'
 /** registered team roots (as callers name them) -> their real path (the start of every walk: the root itself is the
  * server's, never a person's) */
 const roots = new Map<string, string>()
-/** A team folder: paths below it are used only through this module's walk. */
+/** A team folder: paths below it are used only through this module's walk. Linux and macOS must have their walk
+ * (/proc/self/fd; bun:ffi): without it the check-then-use gap is back, so Linux refuses to start and macOS says so. */
 export function registerTeamRoot(root: string): void {
   const r = path.resolve(root)
   if (roots.has(r)) return
+  if (platform() === 'plain' && (process.platform === 'linux' || process.platform === 'darwin')) {
+    const why = process.platform === 'linux' ? '/proc/self/fd is not available (mount /proc)' : 'bun:ffi could not load libSystem'
+    if (!plainSaid) { plainSaid = true; console.error(`team folder: no link-safe file access here: ${why}; a path could be swapped for a link between its permission check and its use`) }
+    if (process.platform === 'linux') throw new Error(`team folder: refusing to start without link-safe file access: ${why}`)
+  }
   let real = r
   try { real = fs.realpathSync(r) } catch { /* made later: as named */ }
   roots.set(r, real)
@@ -55,6 +61,7 @@ export function teamPathOf(abs: string): { root: string; segs: string[] } | null
 
 type Mode = 'linux' | 'mac' | 'plain'
 let mode: Mode | null = null
+let plainSaid = false
 /** How paths below a team root are used here: 'linux' (/proc/self/fd), 'mac' (O_NOFOLLOW_ANY and bun:ffi *at calls),
  * 'plain' (elsewhere: the call with the chain checked before and after). */
 export function pinnedMode(): Mode { return platform() }
@@ -103,19 +110,25 @@ function mac(): MacLib | null {
       fclonefileat: { args: [I, I, P, FFIType.u32], returns: I },
       __error: { args: [], returns: P },
     }).symbols as any
-    const cs = (s: string) => Buffer.from(s + '\0', 'utf8')
-    const fail = (sys: string, name: string) => {
+    // a name with NUL would end early at the C call (another name): refused as node:fs refuses one
+    const cs = (s: string) => {
+      if (s.includes('\0')) throw Object.assign(new TypeError(`The argument 'path' must be a string without null bytes. Received '${s.replace(/\0/g, '\\x00')}'`), { code: 'ERR_INVALID_ARG_VALUE' })
+      return Buffer.from(s + '\0', 'utf8')
+    }
+    const errnoError = (sys: string, name: string) => {
       const n = read.i32(lib.__error(), 0)
       const code = ERRNO_MAC[n] ?? `E${n}`
-      throw Object.assign(new Error(`${code}: ${sys} '${name}'`), { code, errno: -n, syscall: sys })
+      return Object.assign(new Error(`${code}: ${sys} '${name}'`), { code, errno: -n, syscall: sys })
     }
+    const fail = (sys: string, name: string): never => { throw errnoError(sys, name) }
     macLib = {
-      mkdirat(fd, name, m) { if (lib.mkdirat(fd, ptr(cs(name)), m) !== 0) fail('mkdir', name) },
-      renameat(a, from, b, to) { if (lib.renameatx_np(a, ptr(cs(from)), b, ptr(cs(to)), RENAME_NOFOLLOW_ANY) !== 0) fail('rename', from) },
-      unlinkat(fd, name, dir) { if (lib.unlinkat(fd, ptr(cs(name)), dir ? AT_REMOVEDIR_MAC : 0) !== 0) fail(dir ? 'rmdir' : 'unlink', name) },
+      mkdirat(fd, name, m) { const n = cs(name); if (lib.mkdirat(fd, n, m) !== 0) fail('mkdir', name) },
+      renameat(a, from, b, to) { const f = cs(from), t = cs(to); if (lib.renameatx_np(a, f, b, t, RENAME_NOFOLLOW_ANY) !== 0) fail('rename', from) },
+      unlinkat(fd, name, dir) { const n = cs(name); if (lib.unlinkat(fd, n, dir ? AT_REMOVEDIR_MAC : 0) !== 0) fail(dir ? 'rmdir' : 'unlink', name) },
       fstatat(fd, name) {
         const buf = new Uint8Array(256)
-        if (lib[`fstatat${x}`](fd, ptr(cs(name)), ptr(buf), AT_SYMLINK_NOFOLLOW_MAC) !== 0) fail('lstat', name)
+        const n = cs(name)
+        if (lib[`fstatat${x}`](fd, n, buf, AT_SYMLINK_NOFOLLOW_MAC) !== 0) fail('lstat', name)
         // struct stat (64-bit inodes): dev i32 @0, mode u16 @4, nlink u16 @6, ino u64 @8, uid @16, gid @20, rdev @24,
         // atime @32, mtime @48, ctime @64, birthtime @80 (timespec), size @96, blocks @104, blksize @112
         const v = new DataView(buf.buffer)
@@ -125,7 +138,8 @@ function mac(): MacLib | null {
           ms(32), ms(48), ms(64), ms(80)) as fs.Stats
       },
       clone(src, dir, name) {
-        if (lib.fclonefileat(src, dir, ptr(cs(name)), 0) === 0) return true
+        const c = cs(name)
+        if (lib.fclonefileat(src, dir, c, 0) === 0) return true
         const n = read.i32(lib.__error(), 0)
         if (n === 45 /* ENOTSUP */ || n === 18 /* EXDEV */) return false
         return fail('clonefile', name)
@@ -134,7 +148,8 @@ function mac(): MacLib | null {
         const d2 = lib.dup(fd)
         if (d2 < 0) fail('scandir', String(fd))
         const dir = lib[`fdopendir${x}`](d2)
-        if (!dir) { fs.closeSync(d2); fail('scandir', String(fd)) }
+        // errno first: the close below may set it again
+        if (!dir) { const e = errnoError('scandir', String(fd)); fs.closeSync(d2); throw e }
         const out: { name: string; type: number }[] = []
         try {
           for (;;) {
@@ -320,6 +335,37 @@ export function unlinkPinned(abs: string): void {
   if (m === 'linux') return inParent(t.root, t.segs, (dir, name) => fs.unlinkSync(at(dir, name)))
   if (m === 'mac') return inParent(t.root, t.segs, (dir, name) => mac()!.unlinkat(dir, name, false))
   return plain(t.root, t.segs.slice(0, -1), () => fs.unlinkSync(abs))
+}
+
+/** fs.rmSync(abs, { force: true }) of one file (never a tree): unlinkPinned, a missing name is no error. */
+export function unlinkIfTherePinned(abs: string): void {
+  try { unlinkPinned(abs) } catch (e: any) { if (e?.code !== 'ENOENT') throw e }
+}
+
+/**
+ * The entries of a folder with their lstat, the folder opened once (no link on the way) and each name stat'ed in it
+ * (Linux /proc/self/fd/<folder>/<name>, macOS fstatat): one walk for a whole listing instead of one per entry.
+ * `names`: only these (the others are not read); otherwise every entry of the folder. `st` null: gone meanwhile.
+ */
+export function statsInPinned(abs: string, names?: readonly string[]): { name: string; st: fs.Stats | null }[] {
+  const one = (stat: (n: string) => fs.Stats, list: () => string[]) => (names ?? list()).map((name) => {
+    let st: fs.Stats | null = null
+    try { st = stat(name) } catch { /* gone */ }
+    return { name, st }
+  })
+  const t = teamPathOf(abs)
+  if (!t) return one((n) => fs.lstatSync(path.join(abs, n)), () => fs.readdirSync(abs))
+  const m = platform()
+  if (m === 'plain') return plain(t.root, t.segs, () => one((n) => fs.lstatSync(path.join(abs, n)), () => fs.readdirSync(abs)))
+  const dir = openDir(t.root, t.segs)
+  try {
+    const bad = (n: string) => n.includes('/') || n === '' || n === '.' || n === '..'
+    const stat = m === 'linux'
+      ? (n: string) => { if (bad(n)) throw new Error('not a name'); return fs.lstatSync(at(dir, n)) }
+      : (n: string) => { if (bad(n)) throw new Error('not a name'); return mac()!.fstatat(dir, n) }
+    const list = m === 'linux' ? () => fs.readdirSync(`/proc/self/fd/${dir}`) : () => mac()!.readdir(dir).map((e) => e.name)
+    return one(stat, list)
+  } finally { fs.closeSync(dir) }
 }
 
 /** fs.rmdirSync(abs) (an empty folder) in its parent reached without a link. */

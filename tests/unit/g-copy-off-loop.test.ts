@@ -44,7 +44,6 @@ function calls(re: RegExp): Map<string, number> {
  */
 const SYNC_COPIES_ALLOWED: Record<string, { n: number; why: string }> = {
   'demo/fakes/banner.ts': { n: 1, why: 'a demo kit photo' },
-  'tools/make-file.ts': { n: 1, why: 'pictures of a document, at most 20 MB each and 100 MB together' },
   'chat/fork.ts': { n: 2, why: 'thumbnails and the engine session file, inside the fork step' },
   'office/desktop.ts': { n: 1, why: 'an app installer added by the office CLI' },
   'office/update.ts': { n: 4, why: 'latest-*.yml update files (a few KB)' },

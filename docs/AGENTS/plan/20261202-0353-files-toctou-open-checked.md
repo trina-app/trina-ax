@@ -79,3 +79,9 @@ none (applies the existing rule "links are not followed", docs/decisions/2026111
   `tests/lib/fs-faults.ts` (also the team-path seam `pinnedSeam`).
 - Not in this PR (follow-ups): ripgrep content search (rg reads by path; names are now filtered pinned), devenv
   work-write (own realpath checks), `.system` blob removals, the authorize walk itself (lstat only; uses are pinned).
+- Review round 1: a name with NUL is refused (ERR_INVALID_ARG_VALUE, as node:fs) instead of being cut at the C call;
+  Linux refuses to start without /proc/self/fd and macOS logs once without bun:ffi; make_file pictures are read through
+  a pinned open with the checked inode; file-list readSafe opens pinned; settleAside and version removals unlink one
+  file (never a tree); FFI calls keep their buffers alive and read errno before close; listings (tree, AI list) and the
+  name search open each folder once (statsInPinned / visiblePaths): 5,000 files 18.5 ms vs 14.1 ms plain on macOS,
+  15.5 ms vs 15.8 ms on Linux (per-entry walks were 108.7 / 63.9 ms).

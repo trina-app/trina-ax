@@ -29,7 +29,7 @@ import { skillEntriesOnDisk } from '../chat/skills'
 import { currentPlan } from '../system/limits'
 import { assertStorageRoom, assertStorageRoomForAI } from '../system/storage'
 import { parseInput, verifyChain } from '../policy/resolve'
-import { chmodPinned, lstatPinned, mkdirPinned, mkdirsPinned, readdirPinned, readdirTypesPinned, renamePinned, rmdirPinned, rmTreePinned, writeNewPinned, type DirEntry } from '../policy/pinned'
+import { chmodPinned, lstatPinned, mkdirPinned, mkdirsPinned, readdirPinned, readdirTypesPinned, renamePinned, rmdirPinned, rmTreePinned, statsInPinned, unlinkIfTherePinned, writeNewPinned, type DirEntry } from '../policy/pinned'
 import { getTeamSettings } from '../admin/settings'
 import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folders'
 import { PRODUCT } from '@mycel/shared'
@@ -184,11 +184,11 @@ export class TeamFiles {
     const r = authorize(this.fx, rules, user, rel, 'list')
     if (!r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a file`, 'not_folder')
     const out: FileEntry[] = []
-    for (const e of readdirTypesPinned(r.abs)) {
-      if (hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
+    // the folder opened once, each entry stat'ed in it (policy/pinned.ts statsInPinned)
+    for (const e of statsInPinned(r.abs)) {
+      const st = e.st
+      if (!st || hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || st.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
       const c = [...r.segs, e.name]
-      let st: fs.Stats
-      try { st = lstatPinned(path.join(r.abs, e.name)) } catch { continue }
       if (st.isDirectory()) { if (rules.canList(user, c)) out.push(this.entry(user, rules, c, st)) }
       else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, c), 'read')) out.push(this.entry(user, rules, c, st, false))
     }
@@ -732,13 +732,13 @@ export class TeamFiles {
   private settleAside(userId: string, aside: string, fr: { rel: string; segs: string[] }, isDir: boolean, shown: Map<string, string>, turnId: string | null) {
     const same = (abs: string, key: string) => { try { return shown.get(key) === sha256(readRegular(abs).bytes) } catch { return false } }
     try {
-      if (!isDir) { if (same(aside, '')) { rmTreePinned(aside); return } }
+      if (!isDir) { if (same(aside, '')) { unlinkIfTherePinned(aside); return } }
       else {
         const prune = (abs: string, segs: string[]) => {
           for (const d of readdirTypesPinned(abs)) {
             const p = path.join(abs, d.name), key = [...segs, d.name].join('/')
             if (d.isDirectory()) { prune(p, [...segs, d.name]); try { rmdirPinned(p) } catch { /* something left in it */ } }
-            else if (d.isFile() && same(p, key)) rmTreePinned(p)
+            else if (d.isFile() && same(p, key)) unlinkIfTherePinned(p)
           }
         }
         prune(aside, [])
@@ -2427,7 +2427,7 @@ export class TeamFiles {
         // alone would put it into whatever folder takes the old name)
         for (const inner of db.query('SELECT id, storage_path, kind FROM trash_items WHERE folder_id = ? AND restored_at IS NULL AND id <> ?').all(fid, t.id) as Pick<TrashRow, 'id' | 'storage_path' | 'kind'>[]) this.purgeRow(inner)
         for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE folder_id = ?').all(fid) as { id: string; storage_path: string | null }[]) {
-          if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) rmTreePinned(path.join(this.root, ...v.storage_path.split('/')))
+          if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) unlinkIfTherePinned(path.join(this.root, ...v.storage_path.split('/')))
           db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
         }
         db.query('DELETE FROM folders WHERE id = ?').run(fid)
@@ -2567,7 +2567,7 @@ export class TeamFiles {
     sharesForgotten(db, prefix)
     let versions = 0
     for (const v of db.query(`SELECT id, storage_path FROM file_versions WHERE ${under}`).all(prefix, prefix, prefix) as { id: string; storage_path: string | null }[]) {
-      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) rmTreePinned(path.join(this.root, ...v.storage_path.split('/')))
+      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) unlinkIfTherePinned(path.join(this.root, ...v.storage_path.split('/')))
       db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
       versions++
     }
@@ -2586,7 +2586,7 @@ export class TeamFiles {
     const keepDays = getTeamSettings(db).fileHistoryRetentionDays
     const cutoff = iso(now - keepDays * DAY)
     for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE created_at < ? LIMIT 5000').all(cutoff) as { id: string; storage_path: string | null }[]) {
-      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) rmTreePinned(path.join(this.root, ...v.storage_path.split('/')))
+      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) unlinkIfTherePinned(path.join(this.root, ...v.storage_path.split('/')))
       db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
       versions++
     }
