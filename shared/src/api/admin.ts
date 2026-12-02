@@ -25,7 +25,7 @@ export const CreateUserBody = z.object({
   /** the temporary password the admin hands over (the form pre-fills a memorable one); omitted = the server makes one */
   temporaryPassword: Password.optional(),
 })
-/** The temporary password is shown once; the person must change it at first sign-in (valid 7 days). */
+/** The temporary password is shown once; the person must change it at first sign-in (valid 48 hours). */
 export const CreatedUser = z.object({
   user: User, temporaryPassword: z.string(),
   /** until when the temporary password works, and the address the person signs in at (for the hand-over) */
@@ -710,7 +710,7 @@ export const ADMIN = {
   createUser: endpoint({ method: 'POST', path: '/api/admin/users', auth: 'admin', owner: 'A', status: 201, body: CreateUserBody, response: CreatedUser, summary: 'Add a member with a temporary password (alternative to an invite).' }),
   updateUser: endpoint({ method: 'PATCH', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', body: UpdateUserBody, response: User, summary: 'Role, groups, disable (ends their sessions). Only the owner changes admins. An e-mail another account here already has is refused (409 conflict, reason email_in_use): one e-mail signs in one account.' }),
   deleteUser: endpoint({ method: 'DELETE', path: '/api/admin/users/:id', auth: 'admin', owner: 'A', query: DeleteUserQuery, body: DeleteUserBody, response: empty, status: 204, summary: 'The owner removes anyone but themselves; an admin removes a member only (never the owner, an admin or themselves), with their password again in the body. Sessions end now, chats and memories are purged after the chat retention period; the personal folder goes to the owner or is deleted.' }),
-  resetPassword: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-password', auth: 'admin', owner: 'A', body: ResetPasswordBody, response: ResetPasswordResult, summary: 'New temporary password (given, or a memorable one is made); the person must change it at next sign-in; valid 7 days; audited.' }),
+  resetPassword: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-password', auth: 'admin', owner: 'A', body: ResetPasswordBody, response: ResetPasswordResult, summary: 'New temporary password (given, or a memorable one is made); the person must change it at next sign-in; valid 48 hours; audited.' }),
   createResetLink: endpoint({ method: 'POST', path: '/api/admin/users/:id/reset-link', auth: 'admin', owner: 'A', response: ResetLinkResult, summary: 'One-time password reset link (24 h) to hand over; ends their sessions when used; audited.' }),
   // Sign in with Google (server/src/auth/google-login.ts): the same rules as the other actions on people
   disconnectUserGoogle: endpoint({ method: 'DELETE', path: '/api/admin/users/:id/google', auth: 'admin', owner: 'A', response: empty, status: 204, summary: "Disconnect a person's Google account: it no longer signs them in (their sessions stay). Never the owner or yourself; only the owner acts on admins; audited." }),

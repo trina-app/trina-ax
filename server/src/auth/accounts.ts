@@ -2,11 +2,12 @@
 import { settleNewTeamMemberChoice } from '../admin/engine-choice'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import { projectJoinsOfNewAccount } from '../chat/project-joins'
 import path from 'node:path'
 import type { Context } from 'hono'
 import type { Database } from 'bun:sqlite'
-import { TEMP_PASSWORD_MAX_FAILURES, TEMP_PASSWORD_TTL_DAYS } from '@mycel/shared'
+import { TEMP_PASSWORD_MAX_FAILURES, TEMP_PASSWORD_TTL_HOURS } from '@mycel/shared'
 import { ROOM_GROUP_MAX, SETUP_TOKEN_HEADER } from '@mycel/shared/api'
 import {
   type AcceptInviteBody, type ChangePasswordBody, type CreateGuestInviteBody, type CompletePasswordResetBody, type CreateInviteBody, type GuestInviteLimit, type Invite,
@@ -46,7 +47,7 @@ import { afterLeadJoin, handoverText, leadInviteBeforeInsert, leadInviteShape, r
 
 export const RESET_TTL_MS = 24 * 3600_000
 /** A temporary password (admin "add member" / "new temporary password") stops working this long after it was set. */
-export const TEMP_PASSWORD_TTL_MS = TEMP_PASSWORD_TTL_DAYS * 24 * 3600_000
+export const TEMP_PASSWORD_TTL_MS = TEMP_PASSWORD_TTL_HOURS * 3600_000
 
 /** Until when a temporary password set now works (users.temp_password_expires_at). */
 export const tempPasswordExpiry = (now: number): string => new Date(now + TEMP_PASSWORD_TTL_MS).toISOString()
@@ -139,6 +140,7 @@ function withToken(c: Context<AppEnv>, ctx: AppContext, s: ReturnType<typeof set
   const sent = c.req.header(SETUP_TOKEN_HEADER)?.trim()
   if (!sent) return { ...s, needed: false }
   const guard = tokenGuard(ctx, c.get('info').ip)
+  refreshSetupToken(ctx)
   const expected = ctx.config.setupToken
   if (s.needed && expected && safeEqual(sent, expected)) return s
   guard.fail()
@@ -207,6 +209,34 @@ export async function bootstrapOwner(ctx: AppContext, o: OwnerInput): Promise<st
   return id
 }
 
+/** A first-run setup token is valid this long (CASA 1.1.2): an older one from the setup-token file is replaced. */
+export const SETUP_TOKEN_TTL_MS = 48 * 3600_000
+
+/**
+ * The first-run setup token made by this server (<data>/setup-token, main.ts ensureSetupToken) stops working 48 hours
+ * after it was made: a new random one replaces it in that file and in the installer's copy for the administrator
+ * (<base>/setup/code, the server account's own file), so the one an administrator reads is always the valid one. A
+ * token given to the server by its environment (MYCEL_SETUP_TOKEN) is the operator's and is left alone. Either way the
+ * token is spent at setup.
+ */
+export function refreshSetupToken(ctx: AppContext, now = Date.now()): void {
+  const file = path.join(ctx.config.dataDir, 'setup-token')
+  let st: fs.Stats
+  try { st = fs.statSync(file) } catch { return }
+  if (now - st.mtimeMs < SETUP_TOKEN_TTL_MS) return
+  let held = ''
+  try { held = fs.readFileSync(file, 'utf8').trim() } catch { return }
+  if (!ctx.config.setupToken || held !== ctx.config.setupToken) return
+  const t = crypto.randomBytes(24).toString('base64url')
+  fs.writeFileSync(file, t + '\n', { mode: 0o600 })
+  try {
+    const code = path.join(resolveLayout(ctx.config).setupDir, 'code')
+    if (fs.existsSync(code)) fs.writeFileSync(code, t + '\n')
+  } catch (e) { ctx.log.warn('the setup code file could not be renewed', { err: e }) }
+  ctx.config.setupToken = t
+  audit(ctx.db, { actor: null, action: 'setup.token_renewed', target: null })
+}
+
 /** The setup token as the first-run setup checks it: POST /api/setup, and the start of a setup with Google
  * (auth/google-signup.ts), which must refuse exactly what the password form refuses. */
 export function checkSetupToken(c: Context<AppEnv>, ctx: AppContext, token: string): void {
@@ -223,6 +253,8 @@ export function checkSetupToken(c: Context<AppEnv>, ctx: AppContext, token: stri
   const relay = info.via === 'relay'
   if (!relay && userCount(ctx.db) > 0) fail('conflict', msg('setupDone', locale))
   const guard = tokenGuard(ctx, info.ip)
+  // a token older than 48 hours is replaced first, so it no longer matches
+  refreshSetupToken(ctx)
   const expected = ctx.config.setupToken
   if (!expected || !safeEqual(token, expected)) { guard.fail(); fail('forbidden', msg('setupTokenWrong', locale)) }
   if (relay && userCount(ctx.db) > 0) fail('conflict', msg('setupDone', locale))
@@ -316,7 +348,7 @@ export async function changePassword(c: Context<AppEnv>, ctx: AppContext, b: In<
   if (forced) {
     if (!auth.session.tempLogin || !auth.user.mustChangePassword) fail('validation', msg('currentPasswordRequired', locale), { fields: { 'body.currentPassword': 'required' } })
     const u = getUser(ctx.db, auth.user.id)
-    // the temporary password ran out (7 days) or was voided after this session was made: the session no longer
+    // the temporary password ran out (48 hours) or was voided after this session was made: the session no longer
     // stands for it, so it may not set a new password without it (sign in again with a new one from the admin)
     if (!u || tempExpired(u, a.now())) fail('validation', msg('currentPasswordRequired', locale), { fields: { 'body.currentPassword': 'required' } })
     if (await verifyPassword(b.newPassword, u!.password_hash)) fail('validation', msg('samePassword', locale), { fields: { 'body.newPassword': 'same as current' } })
