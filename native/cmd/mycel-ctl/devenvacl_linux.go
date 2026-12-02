@@ -309,6 +309,11 @@ func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, where string) {
 // whatever a move or a rename brought there (a folder keeps its ACL when it moves: review of 2ebf3988 HIGH-1). Each
 // run and done pass does it, under the lock.
 func (w *aclWalker) normalizeAreas(writers map[string]bool) {
+	// what the run account owns there goes to the server account first: an owner changes its own mode and ACL whatever
+	// entry root gives it (a folder a run made in shared/ and an admin moved to projects/: review of de22665f HIGH-1)
+	sg := w.giveback
+	w.giveback = true
+	defer func() { w.giveback = sg }()
 	tfd, err := w.openChain([]string{"team"})
 	if err != nil {
 		return
@@ -326,13 +331,15 @@ func (w *aclWalker) normalizeAreas(writers map[string]bool) {
 				continue // a file, a link, gone: not a folder of the area
 			}
 			segs := []string{"team", area, n}
-			if !writers[joinSegs(segs)] {
-				var st unix.Stat_t
-				if unix.Fstat(fd, &st) == nil {
-					r := teamRule(segs[1:])
-					r.recurse, r.keep = false, false
-					w.apply(fd, &st, true, r, fdXattr(fd), "/"+joinSegs(segs))
+			var st unix.Stat_t
+			if unix.Fstat(fd, &st) == nil {
+				r := teamRule(segs[1:])
+				r.recurse, r.keep = false, false
+				if writers[joinSegs(segs)] {
+					// a live run writes it by name: its write stays
+					r.run, r.keep = permRWX, true
 				}
+				w.apply(fd, &st, true, r, fdXattr(fd), "/"+joinSegs(segs))
 			}
 			inner, _ := readNames(fd)
 			for _, c := range inner {
@@ -662,14 +669,19 @@ func (w *aclWalker) dropRecord(id string) {
 // finish: the done pass of one run: what it made goes back to the server account, then what it opened closes unless
 // another live run needs it, then its record goes.
 func (w *aclWalker) finish(base, id string, s *runSettings, a *runArgs) {
+	still := w.liveOthers(base, id)
 	w.giveback = true
 	for _, segs := range writableRoots(base, s, a) {
 		g, _ := pathGrant(base, base+"/"+joinSegs(segs), true)
 		g.r.own = false
+		if len(segs) == 3 && segs[0] == "team" && isAreaFolder(segs[1:]) && !still[joinSegs(segs)] {
+			// the folder itself is r-x again (closeAfter); what is in it goes back
+			g.r = teamRule(segs[1:])
+		}
 		w.doGrant(g)
 	}
 	w.giveback = false
-	w.closeAfter(base, s, a, id, w.liveOthers(base, id))
+	w.closeAfter(base, s, a, id, still)
 	w.dropRecord(id)
 }
 
@@ -861,15 +873,16 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 	}
 	defer unix.Close(baseFd)
 	w := &aclWalker{ids: ids, baseFd: baseFd}
-	if *limit > 0 {
-		w.deadline = time.Now().Add(*limit)
-	}
 	if pos[0] != "probe" {
 		unlock, err := w.lock()
 		if err != nil {
 			return 1, fmt.Errorf("devenv-acl lock: %v", err)
 		}
 		defer unlock()
+	}
+	// the time limit counts from when this pass has the lock (review of de22665f LOW-3)
+	if *limit > 0 {
+		w.deadline = time.Now().Add(*limit)
 	}
 	switch pos[0] {
 	case "probe":
@@ -950,11 +963,8 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 			// recorded before anything opens: the done pass closes exactly this
 			w.writeRecord(id, sb, ab)
 			// whatever a move brought into an area or a skills folder since the last pass is set straight first
-			writers := w.liveOthers(e.base, id)
-			for _, segs := range writtenAreaFolders(e.base, s) {
-				writers[joinSegs(segs)] = true
-			}
-			w.normalizeAreas(writers)
+			// (this run's own folders get their write below, only when their skills/ is held)
+			w.normalizeAreas(w.liveOthers(e.base, id))
 			// a person's, project's or group's folder the run writes by name: its skills/ is held in place first; a
 			// folder whose skills/ cannot be held gets no write on itself (review of #951 HIGH A)
 			noWrite := map[string]bool{}
@@ -981,8 +991,9 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 		} else {
 			// what the run made goes back to the server account; what it opened closes unless another live run
 			// needs it (security review M1, review of #951 HIGH 2 and LOW G)
-			w.finish(e.base, id, s, a)
+			// the folders' own entries first (no time limit there), then what the run made
 			w.normalizeAreas(w.liveOthers(e.base, id))
+			w.finish(e.base, id, s, a)
 		}
 	case "giveback-all":
 		// every run's held skills/ is let go and its record dropped (uninstall, or a switch that did not happen)

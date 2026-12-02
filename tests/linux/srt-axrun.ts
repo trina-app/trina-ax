@@ -175,6 +175,15 @@ for (const [what, cmd] of [
   const r = as(RUN, cmd)
   check(`P12 while its run lives the run account cannot ${what}`, r.code !== 0, r.out.trim())
 }
+// from a user and mount namespace of its own (what bwrap does): the hold is a locked mount there, so it can neither be
+// taken off nor bound around (review of de22665f HIGH-2)
+{
+  const P = `${TEAM}/projects/one`
+  // bwrap (what srt runs) makes the namespaces: uid 0 with every capability there, the team folder bound as it is
+  const r = as(RUN, `bwrap --unshare-user --uid 0 --gid 0 --cap-add ALL --bind / / --proc /proc --dev /dev -- sh -c 'd=$(mktemp -d); mount --bind ${P} $d 2>&1; echo BIND=$?; mv ${P}/skills ${P}/sk2 2>&1; echo MV=$?; umount -l ${P}/skills 2>&1; mv ${P}/skills ${P}/sk3 2>&1; echo MV2=$?; e=$(mktemp -d); mount --rbind ${P} $e 2>&1; umount -l $e/skills 2>&1; mv $e/skills $e/sk4 2>&1; echo MV3=$?'`)
+  const moved = ['sk2', 'sk3', 'sk4'].some((n) => fs.existsSync(`${P}/${n}`))
+  check('P12 from a namespace of its own the run account cannot bind around, take off or rename the held skills/', !moved && /BIND=[1-9]/.test(r.out) && /MV=[1-9]/.test(r.out) && /MV2=[1-9]/.test(r.out) && /MV3=[1-9]/.test(r.out), r.out.trim())
+}
 check('P12 its project\'s skill is still there', fs.readFileSync(`${TEAM}/projects/one/skills/own/SKILL.md`, 'utf8') === 'project one skill\n')
 check('P12 control: the server still writes in a held skills/', as(SRV, `echo s > ${TEAM}/projects/one/skills/own/notes.md && rm ${TEAM}/projects/one/skills/own/notes.md`).code === 0)
 as(RUN, `rmdir ${TEAM}/projects/one/emptyd`)
@@ -244,7 +253,13 @@ Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
   ctl('setup')
   as(SRV, `mv ${TEAM}/shared/moved ${TEAM}/projects/moved && mv ${TEAM}/groups/dev/skills ${TEAM}/groups/dev/old-skills && mv ${TEAM}/groups/dev/drafts ${TEAM}/groups/dev/skills`)
   check('P15 control: right after the moves the run account could plant there', as(RUN, `mkdir ${TEAM}/projects/moved/skills && rmdir ${TEAM}/projects/moved/skills && mkdir ${TEAM}/groups/dev/skills/x && rmdir ${TEAM}/groups/dev/skills/x`).code === 0)
+  // and a folder the run account made itself in shared/ (it owns it: an owner changes its own ACL), moved the same way
+  as(RUN, `mkdir -p ${TEAM}/shared/runmade/in && echo x > ${TEAM}/shared/runmade/in/f`)
+  as(SRV, `mv ${TEAM}/shared/runmade ${TEAM}/projects/runmade`)
+  check('P15 control: the run account owns the folder it made, now a project\'s', sh(`stat -c %U ${TEAM}/projects/runmade`).trim() === RUN)
   serverWritesRunFiles(); ctl('run', RID)
+  const r3 = as(RUN, `mkdir ${TEAM}/projects/runmade/skills || chmod 777 ${TEAM}/projects/runmade`)
+  check('P15 after the next pass a moved folder the run account made is the server\'s and closed to new names', r3.code !== 0 && sh(`stat -c %U ${TEAM}/projects/runmade`).trim() === SRV && !fs.existsSync(`${TEAM}/projects/runmade/skills`), r3.out)
   const r1 = as(RUN, `mkdir ${TEAM}/projects/moved/skills`), r2 = as(RUN, `mkdir ${TEAM}/groups/dev/skills/x`)
   check('P15 after the next pass the moved project folder and the renamed skills/ are closed to new names', r1.code !== 0 && r2.code !== 0, r1.out + r2.out)
   check('P15 control: what is inside the moved project folder stays the run\'s to write', as(RUN, `echo x > ${TEAM}/projects/moved/sub/f.md`).code === 0)

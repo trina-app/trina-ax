@@ -40,8 +40,13 @@
   - A folder keeps its ACL when it is moved or renamed (an admin moves `shared/x` to `projects/x`, a member renames
     `drafts` to `skills`). So every run and done pass sets each person's, project's and group's folder back to r-x on
     itself (unless a live run writes it by name) and every `skills/` there and `team/skills` to r-x all the way down
-    (review of 2ebf3988, HIGH-1). Between such a move and the next pass, a run that is live and has escaped srt could
-    still write there.
+    (review of 2ebf3988, HIGH-1), and what `axrun` owns there goes to the server account (an owner changes its own
+    ACL; review of de22665f HIGH-1). Between such a move and the next pass, a run that is live and has escaped srt
+    could still write there. The hold of a `skills/` is a locked mount in any namespace a run makes (as bwrap does):
+    it can be neither taken off nor bound around there (`tests/linux/srt-axrun.ts` P12). Each pass's time limit counts
+    from when it has the lock, and the done pass closes the folders' own entries before it gives back what the run
+    made. A pass reads every ACL in the folders a run reads and writes, so a run's start takes longer in a large team
+    folder; a pass cut by its limit leaves what it did not reach closed or as it was.
   - A file with more than one name never gains a right from root's passes, but loses any entry of `axrun` and, in a
     done pass, `axrun`'s ownership (review of 2ebf3988, MEDIUM-2): a hard link to `data/` planted before the switch
     with an ACL entry of its own is closed too.
