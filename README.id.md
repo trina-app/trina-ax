@@ -67,7 +67,7 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 AI semua orang mulai dari skill tim, aplikasi terhubung, dan file yang sama. Jadi saat karyawan baru meminta proposal, laporan, atau daftar periksa dengan kata-kata biasa, AI-nya menemukan sendiri skill dan templat tim, lalu mengikuti langkah dan format yang sama seperti AI ketua tim.
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="Jordan, yang baru bergabung, meminta Trina dengan kata-kata biasa untuk membuat proposal bagi Northwind Foods. Trina sendiri memakai skill proposal dan templat tim, lalu proposalnya terbuka. Di akhir, proposal Sam sebelumnya untuk Harbor Market dan proposal Jordan tampil berdampingan dengan desain yang sama, masing-masing dengan pelanggan dan angkanya sendiri.">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Di hari pertama Jordan, beranda Trina menampilkan “Welcome to Dawnroute, Jordan · Sam invited you”. Jordan meminta Trina dengan kata-kata biasa untuk membuat proposal bagi Northwind Foods; Trina sendiri memakai skill proposal dan templat tim, lalu proposalnya terbuka. Di akhir, “Same team skill, same result”: Sam (ketua tim, 6 tahun di Dawnroute) dan Jordan (karyawan baru, hari pertama) dengan proposal mereka berdampingan dalam desain yang sama.">
 
 ### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 

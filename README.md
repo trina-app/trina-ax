@@ -67,7 +67,7 @@ One person sets things up on the team server. Everyone's AI has it from their fi
 
 Everyone's AI starts from the same team skills, connected apps and files. So when a new hire just asks in plain words for a proposal, a report or a checklist, their AI picks up the team's skill and template by itself and follows the same steps and format as the team lead's.
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="Jordan, who just joined, asks Trina in plain words for a proposal for Northwind Foods. Trina picks up the team's proposal skill and template by itself, and the proposal opens. At the end, Sam's earlier proposal for Harbor Market and Jordan's sit side by side in the same design, each with its own customer and numbers.">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="On Jordan's first day, Trina's home shows “Welcome to Dawnroute, Jordan · Sam invited you”. Jordan asks Trina in plain words for a proposal for Northwind Foods; Trina picks up the team's proposal skill and template by itself, and the proposal opens. At the end, “Same team skill, same result”: Sam (team lead, 6 years at Dawnroute) and Jordan (new hire, day 1) with their proposals side by side in the same design.">
 
 ### See how teammates use AI, and pick up where they left off
 

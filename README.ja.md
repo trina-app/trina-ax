@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 全員のAIが、同じチームのスキル・接続したアプリ・ファイルから仕事を始めます。だから新人が提案書やレポート、チェックリストをふだんの言葉で頼んでも、AIがチームのスキルとテンプレートを自分で見つけ、リーダーのAIと同じ手順で、同じ書式で作ります。
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="入ったばかりのJordanが、Northwind Foods向けの提案書をふだんの言葉でトリナに頼みます。トリナはチームの提案書スキルとテンプレートを自分で見つけて使い、できた提案書が開きます。最後に、Samが以前作ったHarbor Market向けの提案書とJordanの提案書を並べると、デザインは同じで、顧客と数字だけが違います。">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordanの初出勤日、トリナのホームに「Welcome to Dawnroute, Jordan · Sam invited you」と表示されます。JordanがNorthwind Foods向けの提案書をふだんの言葉で頼むと、トリナがチームの提案書スキルとテンプレートを自分で見つけて使い、提案書が開きます。最後は「Same team skill, same result」：リーダーのSam（Dawnroute 6年目）と新人のJordan（初日）の提案書が、同じデザインで並びます。">
 
 ### 同僚のAIの使い方を見て、そのまま続きから
 

@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 모두의 AI가 같은 팀 스킬, 연결한 앱, 파일에서 시작해요. 그래서 신입이 제안서나 보고서, 체크리스트를 평소 말로 부탁해도, AI가 팀 스킬과 양식을 알아서 찾아 팀장의 AI와 같은 순서로 같은 양식에 맞춰 만들어요.
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="막 들어온 Jordan이 트리나에게 Northwind Foods 제안서를 평소 말로 부탁해요. 트리나는 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고, 완성된 제안서가 열려요. 마지막에 Sam이 전에 만든 Harbor Market 제안서와 Jordan의 제안서를 나란히 놓으면 디자인이 같고, 고객과 숫자만 달라요.">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordan의 첫 출근날, 트리나 홈에 “Welcome to Dawnroute, Jordan · Sam invited you”가 떠요. Jordan이 Northwind Foods 제안서를 평소 말로 부탁하면, 트리나가 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고 완성된 제안서가 열려요. 마지막 화면은 “Same team skill, same result”: 팀장 Sam(Dawnroute 6년 차)과 신입 Jordan(첫날)의 제안서가 같은 디자인으로 나란히 놓여요.">
 
 ### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
 

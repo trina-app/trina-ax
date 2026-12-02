@@ -67,7 +67,7 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 La IA de todos parte de las mismas skills del equipo, las mismas apps conectadas y los mismos archivos. Así, cuando alguien recién llegado pide con sus propias palabras una propuesta, un informe o una checklist, su IA encuentra sola la skill y la plantilla del equipo, y sigue los mismos pasos y el mismo formato que la del jefe de equipo.
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="Jordan, recién llegado, le pide a Trina con sus propias palabras una propuesta para Northwind Foods. Trina usa sola la skill de propuestas y la plantilla del equipo, y la propuesta se abre. Al final, la propuesta que Sam hizo antes para Harbor Market y la de Jordan aparecen una al lado de la otra con el mismo diseño, cada una con su cliente y sus cifras.">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="En el primer día de Jordan, el inicio de Trina muestra «Welcome to Dawnroute, Jordan · Sam invited you». Jordan le pide a Trina con sus propias palabras una propuesta para Northwind Foods; Trina usa sola la skill de propuestas y la plantilla del equipo, y la propuesta se abre. Al final, «Same team skill, same result»: Sam (jefe de equipo, 6 años en Dawnroute) y Jordan (recién llegado, primer día) con sus propuestas una al lado de la otra y el mismo diseño.">
 
 ### Mira cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
 

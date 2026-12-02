@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人用平常的话要一份方案、报告或清单时，AI 会自己找到团队的技能和模板，按和组长的 AI 一样的步骤、一样的格式来做。
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="刚入职的 Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案。Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后，Sam 之前给 Harbor Market 做的方案和 Jordan 的方案并排放在一起：设计一样，只有客户和数字不同。">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordan 入职第一天，Trina 首页显示“Welcome to Dawnroute, Jordan · Sam invited you”。Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案；Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后是“Same team skill, same result”：组长 Sam（在 Dawnroute 6 年）和新人 Jordan（第一天）的方案并排放在一起，设计一样。">
 
 ### 看同事怎么用 AI，再接着往下做
 
