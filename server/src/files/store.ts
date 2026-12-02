@@ -1,5 +1,6 @@
 // Low-level file operations inside the team folder. Callers must have authorize()d the path first.
-// Writes: temp file (O_CREAT|O_EXCL|O_NOFOLLOW) in the same folder -> fsync -> re-check -> rename.
+// Writes go through the held parent folder (policy/pinned.ts): temp file (O_CREAT|O_EXCL|O_NOFOLLOW) in that folder ->
+// fsync -> the folder checked to be where it was -> rename inside it.
 // The whole read-compare-write sequence is synchronous so concurrent tool calls in this process can't interleave.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,8 +9,7 @@ import type { Database } from 'bun:sqlite'
 import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, type Locale } from '@mycel/shared/api'
 import { Denied, ToolError } from '../policy/errors'
-import { verifyChain } from '../policy/resolve'
-import { lstatPinned, mkdirPinned, openPinned, renamePinned, unlinkPinned } from '../policy/pinned'
+import { CHANGED, lstatIn, openPinned, unlinkIn, withDir, writeAt } from '../policy/pinned'
 import { newId } from '../db'
 import { zonedParts } from '../system/time-zone'
 import { contentOrigin } from './timeline'
@@ -193,40 +193,16 @@ export function currentHash(abs: string): string | null {
   try { return sha256(readRegular(abs).bytes) } catch (e) { if (e instanceof ToolError && e.code === 'not_found') return null; throw e }
 }
 
-export function atomicWrite(root: string, segs: string[], data: Uint8Array, opts: { createDirs?: boolean; existing?: number } = {}) {
-  // create missing parent folders one by one (names were checked by authorize), each in the one before it: the temp
-  // file, the check of the target and the rename are made in folders reached without a link (policy/pinned.ts), so a
-  // folder swapped for a link after the check never takes the write somewhere else
-  let cur = root
-  for (let i = 0; i < segs.length - 1; i++) {
-    cur = path.join(cur, segs[i])
-    try { mkdirPinned(cur, 0o700) } catch (e: any) { if (e.code !== 'EEXIST') throw e }
-  }
-  verifyChain(root, segs, true)
-  const dir = path.join(root, ...segs.slice(0, -1))
-  const target = path.join(dir, segs[segs.length - 1])
-  const tmp = path.join(dir, PRODUCT.tmpPrefix + crypto.randomBytes(8).toString('hex'))
-  const fd = openPinned(tmp, C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW, 0o600)
-  try {
-    let off = 0
-    while (off < data.length) off += fs.writeSync(fd, data, off, data.length - off)
-    fs.fsyncSync(fd)
-  } finally { fs.closeSync(fd) }
-  try {
-    verifyChain(root, segs, true)
-    try {
-      const st = lstatPinned(target)
-      if (!st.isFile() || st.nlink > 1) throw new Denied('target is not a regular file')
-    } catch (e: any) { if (e instanceof Denied) throw e }
-    renamePinned(tmp, target)
-  } catch (e) { try { unlinkPinned(tmp) } catch { /* gone, or its folder moved: a temp name nobody lists */ } throw e }
+/** Write `data` at team path `segs` (names on disk, as authorize gives them): missing parent folders are made, a
+ * regular file there is replaced, through the held parent folder (policy/pinned.ts writeAt). */
+export function atomicWrite(root: string, segs: string[], data: Uint8Array, _opts: { createDirs?: boolean; existing?: number } = {}) {
+  writeAt(root, segs, data, { createDirs: true })
 }
 
 function storeBlob(root: string, kind: 'history' | 'trash', bytes: Uint8Array): string {
   const now = new Date()
   const rel = [PRODUCT.systemDir, kind, `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`, crypto.randomUUID()]
-  fs.mkdirSync(path.join(root, ...rel.slice(0, -1)), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(path.join(root, ...rel), bytes, { mode: 0o600, flag: 'wx' })
+  writeAt(root, rel, bytes, { createDirs: true, noReplace: true })
   return rel.join('/')
 }
 
@@ -303,10 +279,16 @@ export function recordConflictCopy(db: Database, events: { emit(name: string, e:
  * is of the file that was checked. */
 export function moveToTrash(db: Database, root: string, segs: string[], by: { userId: string; turnId: string | null }, seen?: fs.Stats) {
   const abs = path.join(root, ...segs)
-  const { bytes } = readRegular(abs, undefined, seen)
-  verifyChain(root, segs)
-  const storage = storeBlob(root, 'trash', bytes)
-  unlinkPinned(abs)
+  const { bytes, st } = readRegular(abs, undefined, seen)
+  // removed through its held folder, and only when the name is still the file that was read (policy/pinned.ts)
+  const storage = withDir(root, segs.slice(0, -1), (d) => {
+    const name = segs[segs.length - 1]!
+    const now = lstatIn(d, name)
+    if (!now || now.ino !== st.ino || now.dev !== st.dev) throw new Denied(CHANGED)
+    const blob = storeBlob(root, 'trash', bytes)
+    unlinkIn(d, name)
+    return blob
+  })
   const id = newId()
   const purge = new Date(Date.now() + 30 * 86400_000).toISOString()
   db.query('INSERT INTO trash_items (id, original_path, storage_path, size, deleted_by, turn_id, purge_at) VALUES (?,?,?,?,?,?,?)')

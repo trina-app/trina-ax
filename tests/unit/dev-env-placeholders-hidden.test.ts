@@ -81,3 +81,20 @@ describe('the names made for a run are on the disk only, never shown', () => {
   })
 })
 
+describe('the release removes only the very entries it made', () => {
+  test('the run folder swapped for a link to another folder with the same empty names: nothing there is removed', () => {
+    put('shared/ph2/sub/readme.md', 'hello\n')
+    const cwd = abs('shared/ph2/sub')
+    const release = holdPlaceholders(cwd)
+    expect(fs.existsSync(path.join(cwd, '.vscode'))).toBe(true)
+    // someone else's folder with the same empty names; the run's folder above cwd becomes a link to it
+    const elsewhere = abs('shared/elsewhere')
+    fs.mkdirSync(path.join(elsewhere, 'sub', '.vscode'), { recursive: true })
+    fs.writeFileSync(path.join(elsewhere, 'sub', '.bashrc'), '')
+    fs.renameSync(abs('shared/ph2'), abs('shared/ph2-moved'))
+    fs.symlinkSync(elsewhere, abs('shared/ph2'))
+    release()
+    expect(fs.existsSync(path.join(elsewhere, 'sub', '.vscode'))).toBe(true)
+    expect(fs.existsSync(path.join(elsewhere, 'sub', '.bashrc'))).toBe(true)
+  })
+})

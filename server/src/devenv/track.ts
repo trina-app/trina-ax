@@ -16,6 +16,7 @@ import type { FileChange } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { atomicWrite, conflictCopyName, fileEvent, onFileEvent, recordConflictCopy, saveVersion, trashBytes, trashRow } from '../files/store'
 import { moveIntoTrash, treeSize } from '../team-files/place'
+import { mkdirsFor } from '../policy/pinned'
 import { publishChanges } from '../team-files/changes'
 import { getSetting, getTeamSettings, setSetting } from '../admin/settings'
 import { sharesTrashed } from '../files/shares'
@@ -347,15 +348,8 @@ export interface OwnWindowOptions { exclude?: readonly string[] }
 /** The folders above `segs` as real folders under `root` (made where missing, never through a link the box swapped in):
  * false when one is not a folder. */
 function realParents(root: string, segs: readonly string[]): boolean {
-  let cur = root
-  for (const seg of segs.slice(0, -1)) {
-    cur = path.join(cur, seg)
-    let st: fs.Stats | null = null
-    try { st = fs.lstatSync(cur) } catch {}
-    if (!st) { try { fs.mkdirSync(cur, { mode: 0o700 }) } catch { return false } continue }
-    if (!st.isDirectory()) return false
-  }
-  return true
+  // one name at a time through held folders (policy/pinned.ts): a link or a file on the way is refused
+  try { mkdirsFor(root, [...segs]); return true } catch { return false }
 }
 
 /** Undo one change of a command in the own folder (a guarded path): the command's file or folder goes to the trash, the
