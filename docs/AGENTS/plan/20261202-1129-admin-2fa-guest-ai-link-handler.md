@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 11:29
 - Branch: `fix/admin-2fa-guest-ai-link-handler`
-- Status: in progress
+- Status: done
 - Where: server/src/auth, server/src/credentials, shared/src/api, web/src/pages, desktop/src. Why: three findings of
   the 2026-12-02 full audit (items 13, 14 and the internal P1 "test copy registers the link handler").
 - Version impact: minor — a new endpoint (`POST /api/me/mfa/recovery-codes`) and a new Settings › Security section.
@@ -53,4 +53,19 @@ factor, password re-entry with the re-check limit). The codes are never logged o
 
 ## Result
 
-(to fill in)
+- `POST /api/me/mfa/recovery-codes` (admin-reauth) and `renewRecoveryCodes`; audit `auth.mfa_recovery_renewed`
+  (never the codes). Shared `RecoveryCodes` (Copy, Download .txt, a question before leaving without either) used by the
+  enrolment screen and the new Settings › Security › Two-step sign-in section (computer rows, phone list group).
+- Added from the deep server review (P2-1): a sign-in at its code step (`mfaPending`) may no longer change the password;
+  only a temporary-password sign-in's forced change passes there (http/route.ts `mfaPendingMay`). Tests in
+  tests/unit/a-admin-mfa-manage.test.ts.
+- Enrolment at first sign-in (trust on first use) is left as it is: an owner or admin who has no authenticator yet has
+  no verified sign-in to come from, and a password re-check proves nothing more than the sign-in did. Someone with the
+  leaked password of a not-yet-enrolled admin can still enrol first; the real person then sees a code step for an app
+  they never added and the owner resets it (Admin › Members) or `mfa-reset` on the server. Follow-up proposed: tell the
+  person and the owner when an authenticator is added, and show the owner which admins have not enrolled yet.
+- `withoutAi` skips guests whose AI is "none"; Admin Home and Members follow.
+- Desktop: `macRegistersBundle` (desktop/src/common/link-handler.ts) gates `lsregister -f`: packaged, in
+  /Applications or ~/Applications, no `MYCEL_DESKTOP_USER_DATA`. Windows and Linux unchanged (they register the
+  installer's fixed path; the Linux install check runs the installed .deb with its own data folder and expects the
+  handler).

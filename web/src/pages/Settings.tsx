@@ -66,6 +66,7 @@ import { MemoryForm } from '../components/settings/MemoryForm'
 import { AutoMemoryRow } from '../components/settings/AutoMemoryRow'
 import { MyExport } from '../components/settings/MyExport'
 import { GoogleAccount } from '../components/settings/GoogleAccount'
+import { TwoStepSignIn } from '../components/settings/TwoStepSignIn'
 import { needsGoogleCheck } from '../lib/googleCheck'
 import AiApps from './AiApps'
 import { PhoneListGroup, PhoneListRow } from '../components/phone/PhoneList'
@@ -775,6 +776,8 @@ function Security({ all = false }: { all?: boolean }) {
           </PhoneListGroup>
           {/* Sign in with Google: shown where it can work, or while one is connected */}
           <GoogleAccount phone />
+          {/* an owner's or admin's authenticator and recovery codes */}
+          <TwoStepSignIn phone />
           <PhoneListGroup title={t('settings.devices')} labelId="security-devices-title" footer={t('settings.devicesHint')} testId="security-devices">
             {current.map((s) => deviceRow(s))}
             {others.length > 0 && (
@@ -796,6 +799,7 @@ function Security({ all = false }: { all?: boolean }) {
         </Section>
       )}
       {!all && <GoogleAccount phone={false} frame={(row) => <Section title={t('settings.google.title')} desc={t('settings.google.desc')}>{row}</Section>} />}
+      {!all && <TwoStepSignIn phone={false} frame={(rows) => <Section title={t('settings.twoStep.title')} desc={t('settings.twoStep.desc')}>{rows}</Section>} />}
       <Section title={t('settings.devices')} desc={t('settings.devicesHint')}>
         {loading}
         <ul className="divide-y divide-line md:rounded-xl md:border md:border-line">

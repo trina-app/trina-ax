@@ -56,6 +56,7 @@ export const UsersResponse = z.object({
   /** "No AI": the active people who cannot use any AI connection now: no personal connection of theirs and no team
    * connection they may use, for every engine that answers them (server/src/credentials/access.ts, the same rules as
    * the turn and the model proxy). A provider's limit that ends within the hour counts as usable (not out of credit).
+   * A guest invited without AI (the default) is not in it: no AI is what the invite chose, not a problem to fix.
    * Only when asked for (`?noAi=1`), and absent when this server does not answer with AI connections (engine.authMode
    * other than managed). */
   noAi: z.array(UserId).optional(),

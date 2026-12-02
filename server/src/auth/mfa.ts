@@ -14,7 +14,8 @@
 //   another does not open. A secret the key no longer opens (a restore without the key) is "broken": the person is told
 //   the authenticator must be reset (an owner, or `mfa-reset` on the server), never "wrong code".
 // - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), only their SHA-256 stored, each
-//   spent once. Shown once, when the authenticator is confirmed.
+//   spent once. Shown once, when the authenticator is confirmed, or when the person makes new ones in Settings ›
+//   Security (renewRecoveryCodes: a verified sign-in and the password again; the old ones stop working).
 // - Wrong codes count on the person's re-check limit (rate-limit.ts reauthKey: the same counter as a wrong password at
 //   a re-check), held before the check so parallel guesses cannot slip past it; audit rows auth.mfa_* carry who and
 //   which way, never the code.
@@ -203,6 +204,18 @@ export function confirmEnrolment(ctx: AppContext, userId: string, code: string, 
   const at = new Date(now).toISOString()
   ctx.db.transaction(() => {
     ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ?').run(at, userId)
+    ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
+    for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
+  })()
+  return codes
+}
+
+/** New recovery codes for a confirmed authenticator (Settings › Security): the old ones are gone in the same
+ * transaction, so a lost sheet stops working at once. null when no authenticator is confirmed or it is broken. */
+export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | null {
+  if (!mfaEnrolled(ctx.db, userId) || mfaBroken(ctx, userId)) return null
+  const codes = newRecoveryCodes()
+  ctx.db.transaction(() => {
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
     for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
   })()

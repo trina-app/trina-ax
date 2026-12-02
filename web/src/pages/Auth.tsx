@@ -31,6 +31,7 @@ import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
 import QrCode from '../components/QrCode'
+import { RecoveryCodes } from '../components/RecoveryCodes'
 import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
@@ -1648,12 +1649,7 @@ export function MfaGate() {
   if (recovery) {
     return (
       <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>
-        <ul className="mb-4 grid grid-cols-2 gap-2 font-mono text-sm" data-testid="mfa-recovery-codes">
-          {recovery.map((c) => <li key={c} className="rounded border border-line px-2 py-1 text-center">{c}</li>)}
-        </ul>
-        <Button type="button" variant="primary" className="w-full" onClick={() => void finish()} data-testid="mfa-recovery-done">
-          {t('mfa.recoveryDone')}
-        </Button>
+        <RecoveryCodes codes={recovery} onDone={() => void finish()} />
       </AuthFrame>
     )
   }

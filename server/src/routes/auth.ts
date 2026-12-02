@@ -35,7 +35,7 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, confirmEnrolment, markSessionVerified, mfaBroken, mfaEnrolled, mfaRequired, startEnrolment } from '../auth/mfa'
+import { checkCode, confirmEnrolment, markSessionVerified, mfaBroken, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment } from '../auth/mfa'
 import { reauthKey } from '../auth/rate-limit'
 import type { Locale, Role } from '@mycel/shared/api'
 
@@ -158,6 +158,18 @@ export const authRoutes: RouteModule = {
       }
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrolled', target: auth.user.id })
+      return { recoveryCodes: codes! }
+    })
+    // new recovery codes (Settings › Security): the route already checked the role, the verified second factor and the
+    // password (admin-reauth); the codes are only in this answer
+    kit.handle(API.renewMfaRecoveryCodes, ({ c, auth }) => {
+      const locale = c.get('locale')
+      mfaFor(auth, locale)
+      if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
+      if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
+      const codes = renewRecoveryCodes(ctx, auth.user.id)
+      if (!codes) fail('conflict', msg('mfaNotStarted', locale))
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_recovery_renewed', target: auth.user.id })
       return { recoveryCodes: codes! }
     })
     kit.handle(API.verifyMfa, ({ c, auth, body }) => {
