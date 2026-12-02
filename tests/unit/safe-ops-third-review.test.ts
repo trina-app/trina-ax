@@ -5,6 +5,7 @@ import { Database } from 'bun:sqlite'
 import { makeCApp } from '../lib/c-app'
 import { SearchAdmission } from '../../server/src/files/search-admission'
 import { sha256 } from '../../server/src/files/store'
+import { pinnedMode } from '../../server/src/policy/pinned'
 
 test('R3: empty-ledger live search blocks first quarantine on an independent connection in both passes', async () => {
   const a = await makeCApp('r3-empty-search'), q = a.ctx.files.quarantine
@@ -15,7 +16,12 @@ test('R3: empty-ledger live search blocks first quarantine on an independent con
   const spy = spyOn(Bun, 'spawn').mockImplementation(((argv: string[], opts: any) => {
     if (argv[0] === a.ctx.files.cfg.rg && !argv.includes('--files') && !argv.includes('*.txt')) {
       passes++
-      expect(opts.cwd).toBe(a.team)
+      // the search runs inside the team folder: macOS from the team folder by name; Linux from the searched folder
+      // held open (/proc/<pid>/fd/<n>, reached without a link: files/search.ts runRg), never a path a link could redirect
+      if (pinnedMode() === 'linux') {
+        expect(opts.cwd).toMatch(/^\/proc\/\d+\/fd\/\d+$/)
+        expect(fs.realpathSync(opts.cwd)).toBe(fs.realpathSync(path.join(a.team, 'shared')))
+      } else expect(opts.cwd).toBe(a.team)
       expect(() => other.query('INSERT INTO safe_ops_artifacts(hash,size,kind) VALUES(?,?,?)').run(sha256(bytes), bytes.length, 'image')).toThrow('safe_ops_search_busy')
       expect(() => q.add(bytes, 'pptx')).toThrow('active search')
       // Copy/rename/replacement cannot introduce registered output while the

@@ -4,8 +4,8 @@
 // rule these tests keep: a link placed under a personal folder is never followed (not in the last name, not in a
 // folder on the way), and what is read comes from the one descriptor that was checked.
 //
-// The change is made at the moment the file is opened (fs.openSync of that path), so the test does not depend on
-// timing: on code that opens the checked path again by name, the open goes wherever the name leads now.
+// The change is made at the moment the file is opened (an open of that path by name: tests/lib/fs-faults.ts onOpen),
+// so the test does not depend on timing: on code that opens the checked path again by name, the open goes wherever the name leads now.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -16,6 +16,7 @@ import { SearchAdmission } from '../../server/src/files/search-admission'
 import * as XLSX from 'xlsx'
 import { API } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
+import { onOpen, restoreOpen } from '../lib/fs-faults'
 
 const CHECKED = 'the file that was checked\n'.repeat(40)
 const OTHER = 'a file that was never checked\n'.repeat(40)
@@ -52,16 +53,13 @@ function docx(md: string, out: string) {
   if (p.exitCode !== 0) throw new Error('pandoc failed: ' + p.stderr.toString())
 }
 
-const realOpen = fs.openSync
-/** run `change` once, right before the first open of a path that ends with `/<dir>/<name>` */
+/** run `change` once, right before the first open of a path that ends with `/<dir>/<name>`, by the name its caller
+ * gave (tests/lib/fs-faults.ts onOpen: on Linux before the walk from the team root starts, as on macOS) */
 function atOpen(dir: string, change: (dir: string) => void, name = 'report.txt') {
   let done = false
-  fs.openSync = ((p: fs.PathLike, ...rest: unknown[]) => {
-    if (!done && String(p).endsWith(`/${dir}/${name}`)) { done = true; change(dir) }
-    return (realOpen as (...x: unknown[]) => number)(p, ...rest)
-  }) as typeof fs.openSync
+  onOpen((p) => { if (!done && p.endsWith(`/${dir}/${name}`)) { done = true; change(dir) } })
 }
-afterEach(() => { fs.openSync = realOpen })
+afterEach(() => { restoreOpen() })
 
 const readTool = (rel: string, args: Record<string, unknown> = {}) => a.ctx.files.call('read', { file_path: `users/alice/${rel}`, ...args }, a.toolCtx('alice'))
 const panel = (rel: string, o: Record<string, string> = {}) => a.json('/api/files/content' + q({ path: `users/alice/${rel}`, ...o }), { as: 'alice' })

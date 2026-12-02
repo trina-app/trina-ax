@@ -25,6 +25,7 @@ import { inSkills } from '../skills/guard'
 import { fileListOf } from '../file-list/service'
 import type { Fields } from '../file-list/format'
 import type { TeamFiles } from './service'
+import { lstatPinned, readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 /** shown only at or above this (0..1) */
 export const THRESHOLD = 0.5
@@ -263,14 +264,9 @@ export function rank(queries: readonly Query[], folders: readonly Folder[], drop
 }
 
 /** At most `max` entries of a folder, streamed (a huge folder is not read whole). */
-function firstEntries(abs: string, max: number): fs.Dirent[] {
-  const out: fs.Dirent[] = []
-  let d: fs.Dir | null = null
-  try {
-    d = fs.opendirSync(abs)
-    for (let e = d.readSync(); e && out.length < max; e = d.readSync()) out.push(e)
-  } catch { /* gone or unreadable: what was read */ } finally { try { d?.closeSync() } catch {} }
-  return out
+function firstEntries(abs: string, max: number): DirEntry[] {
+  // the folder reached without a link at any step (policy/pinned.ts)
+  try { return readdirTypesPinned(abs, max) } catch { return [] }
 }
 
 /** `p` is one of the moved folders or inside one (a folder never moves into itself) */
@@ -321,7 +317,7 @@ function writableFolder(files: TeamFiles, user: Principal, rules: RuleSet, p: st
   const segs = p.split('/')
   if (!p || segs.some((s, i) => badSegment(s) !== null || hiddenEntry(s, i))) return false
   if (!siblingVisible(files.fx, rules, user, segs.slice(0, -1), segs[segs.length - 1]!) || !atLeast(rules.access(user, segs), 'write')) return false
-  try { return fs.lstatSync(path.join(files.root, ...segs)).isDirectory() } catch { return false }
+  try { return lstatPinned(path.join(files.root, ...segs)).isDirectory() } catch { return false }
 }
 
 /** Folders this person recently moved or saved files into (their file events), that they can still write. */
