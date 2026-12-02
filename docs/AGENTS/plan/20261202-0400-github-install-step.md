@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 04:00
 - Branch: `feat/github-install-step`
-- Status: in progress
+- Status: done
 - Where: server/src/integrations (C), web/src/components/integrations, shared/src/api. Why: the GitHub connector's reach is its app's installations, and nothing tells people that (see docs/REPOSITORY-RULES.md)
 - Version impact: minor, a new read-only endpoint and a new line on the GitHub connection's page
 
@@ -47,3 +47,10 @@ never repository names or tokens. The token is sent only to api.github.com. Five
 ## Tests
 
 `bun run typecheck`, `bun run check:i18n`, `bun run check:docs`, `bun run check:prepush`, tests/unit/c-integrations-github.test.ts.
+
+## Result
+
+Built as planned. A review added: enterprise-level installations (no login) are left out instead of failing the whole
+list; only a missing sign-in is a 409 (GitHub not answering is a 503); one read at a time per connection and at most one
+every 10 s even with `fresh`; a refused token is refreshed once; only the person who signs the connection in gets the
+install button and the "none yet" warning (a team connection's members use the admin's sign-in).
