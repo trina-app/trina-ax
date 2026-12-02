@@ -2,9 +2,10 @@
 
 - Date (UTC): 2026-12-02 00:58
 - Branch: `fix/step-label-search-term`
-- Status: in progress
+- Status: done
 - Where: shared/src/step-labels.ts. Why: the step line is built there for every surface (see docs/REPOSITORY-RULES.md)
-- Version impact: patch, a wording fix in step lines with no API change
+- Version impact: patch, a wording fix in step lines with no API change. The Chrome extension bundles
+  `shared/src/step-labels.ts`, so its version goes 0.10.3 -> 0.10.4 (`bun run chrome:bump patch`, docs/RELEASE-CI.md)
 
 ## Goal
 
@@ -24,6 +25,7 @@ Out: the query tools (drive_search, find_skills, rooms …) take plain words, no
 1. Unit tests that reproduce the bug for glob and grep (`*[Bb]ooth*`, `[Bb][Oo][Oo][Tt][Hh]`, `[Bb]ooth`).
 2. The helper and its use in `globLabel` and `searchPatternWords`.
 3. `changes/step-label-search-term.md`.
+4. `bun run chrome:bump patch`: the extension's zip is built from this file.
 
 ## Decisions
 
@@ -39,4 +41,6 @@ Shared code read by the web, desktop and server step lines; no migration, no i18
 
 ## Result
 
-(filled in at the end)
+`classWords` in `shared/src/step-labels.ts`: a one-letter class reads as its letter (word start as written, then the
+word's case), any other class is a gap; `globLabel` and `searchPatternWords` both use it. Glob classes such as
+`[0-9]` no longer show raw ("report 0-9" -> "report"). Test: `tests/unit/step-label-search-term.test.ts`.
