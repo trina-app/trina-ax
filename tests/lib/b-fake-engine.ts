@@ -383,6 +383,19 @@ function codexProxy(): { host: string; port: string; token: string } {
   try { const a = JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME ?? '', 'auth.json'), 'utf8')); token = a.tokens?.access_token ?? a.OPENAI_API_KEY ?? '' } catch {}
   try { const u = new URL(base); return { host: u.hostname, port: u.port, token } } catch { return { host: '127.0.0.1', port: '1', token } }
 }
+/** the tool list as Codex 0.163 sends it (tests/engine/managed-real.ts): our MCP server's tools in the `mcp__team`
+ * namespace (the names of mcp_servers.team.enabled_tools; none without the server, like the file list's reader), Codex's
+ * inert built-ins in `functions`, and web search. The model proxy checks these names against the turn (codex-path.ts). */
+function codexTools(): unknown[] {
+  let team: string[] = []
+  try { team = JSON.parse((argv.find((a) => a.startsWith('mcp_servers.team.enabled_tools=')) ?? '').split('=').slice(1).join('=') || '[]') } catch {}
+  const fn = (name: string) => ({ type: 'function', name, parameters: {} })
+  return [
+    ...(team.length ? [{ type: 'namespace', name: 'mcp__team', tools: team.map(fn) }] : []),
+    { type: 'namespace', name: 'functions', tools: ['list_mcp_resources', 'read_mcp_resource', 'request_user_input'].map(fn) },
+    { type: 'web_search' },
+  ]
+}
 /** call the model like Codex 0.163 with the custom provider: POST <base_url>/responses, SSE */
 async function callCodexModel(prompt: string) {
   const base = (argv.find((a) => a.startsWith('model_providers.teamax.base_url=')) ?? '').split('=').slice(1).join('=').replace(/^"|"$/g, '')
@@ -397,7 +410,7 @@ async function callCodexModel(prompt: string) {
   let r: Response
   const hangUp = new AbortController()
   try {
-    r = await fetch(base.replace(/\/$/, '') + '/responses', { method: 'POST', headers, signal: hangUp.signal, body: JSON.stringify({ model, instructions: 'x', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] }], tools: [{ type: 'function', name: 'team__read', parameters: {} }, { type: 'web_search' }], stream: true, store: false }) })
+    r = await fetch(base.replace(/\/$/, '') + '/responses', { method: 'POST', headers, signal: hangUp.signal, body: JSON.stringify({ model, instructions: 'x', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] }], tools: codexTools(), stream: true, store: false }) })
   } catch (e) { return finish({ error: `stream error: ${(e as Error).message}` }) }
   if (!r.ok) return finish({ error: `unexpected status ${r.status}: ${(await r.text()).slice(0, 300)}` })
   let buf = ''
