@@ -26,6 +26,7 @@ import { roomFilesOf } from '../../server/src/rooms/files'
 import { componentC } from '../../server/src/team-files/component'
 import { makeZip } from '../../server/src/tools/make-zip'
 import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
+import { restoreChmod, restoreRename, setChmod, setRename } from '../lib/fs-faults'
 
 setDefaultTimeout(120_000)
 let h: Harness
@@ -424,12 +425,12 @@ test('C1: an error inside placing (stageInstall) after its first rename keeps th
   const { chat } = await convert(mia.client, roomId)
   const orig = fs.chmodSync
   let once = false
-  ;(fs as any).chmodSync = (p: fs.PathLike, m: fs.Mode) => {
+  setChmod((p: fs.PathLike, m: fs.Mode) => {
     // team-files/place.ts stageInstall: the chmod of its temp name, after src was renamed there
     if (!once && String(p).includes(PRODUCT.tmpPrefix)) { once = true; const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e }
     return orig(p, m)
-  }
-  try { await restarted().run() } finally { (fs as any).chmodSync = orig }
+  })
+  try { await restarted().run() } finally { restoreChmod() }
   expect(once).toBe(true)
   expect(moveOf(f.id).state).toBe('placing')
   expect(fs.readFileSync(at(moveOf(f.id).staged), 'utf8')).toBe('the only copy')
@@ -553,14 +554,14 @@ test('R1: a cross-disk install (EXDEV) that fails after its copy keeps the sourc
   const origChmod = fs.chmodSync
   let exdev = 0, eperm = false
   // every rename from staging to a temp name crosses disks; the first chmod of the copy fails
-  ;(fs as any).renameSync = (a: fs.PathLike, b: fs.PathLike) => {
+  setRename((a: fs.PathLike, b: fs.PathLike) => {
     if (String(a).includes(`${path.sep}room-moves${path.sep}`) && String(b).includes(PRODUCT.tmpPrefix)) { exdev++; const e = new Error('EXDEV') as NodeJS.ErrnoException; e.code = 'EXDEV'; throw e }
     return origRename(a, b)
-  }
-  ;(fs as any).chmodSync = (p: fs.PathLike, m: fs.Mode) => {
+  })
+  setChmod((p: fs.PathLike, m: fs.Mode) => {
     if (!eperm && String(p).includes(PRODUCT.tmpPrefix)) { eperm = true; const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e }
     return origChmod(p, m)
-  }
+  })
   try {
     await restarted().run()
     expect([exdev, eperm]).toEqual([1, true])
@@ -570,7 +571,7 @@ test('R1: a cross-disk install (EXDEV) that fails after its copy keeps the sourc
     expect((await fileGet(nora.client, roomId, f.id)).body).toBe('the only copy, across disks')
     // the next pass copies again and only then removes the staged source
     await restarted().run()
-  } finally { (fs as any).renameSync = origRename; (fs as any).chmodSync = origChmod }
+  } finally { restoreRename(); restoreChmod() }
   expect(exdev).toBe(2)
   expect(moveOf(f.id)).toMatchObject({ state: 'done', staged: null })
   expect(fs.readFileSync(at(`${chat}/deck.pdf`), 'utf8')).toBe('the only copy, across disks')

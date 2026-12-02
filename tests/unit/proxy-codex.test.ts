@@ -125,7 +125,7 @@ beforeEach(() => {
 })
 
 const tokFor = (cred: string) => issueProxyToken(env.db, 'cx', 'alice', { credentialId: cred, family: 'openai' })
-const body = (o: Record<string, unknown> = {}) => ({ model: 'gpt-5.4', instructions: 'x', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }], tools: [{ type: 'function', name: 'team__read', parameters: {} }, { type: 'web_search' }], stream: true, store: false, ...o })
+const body = (o: Record<string, unknown> = {}) => ({ model: 'gpt-5.4', instructions: 'x', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }], tools: [{ type: 'function', name: 'mcp__team__read', parameters: {} }, { type: 'web_search' }], stream: true, store: false, ...o })
 const post = (mode: 'chatgpt' | 'openai', token: string, b: unknown = body(), extra: Record<string, string> = {}) =>
   fetch(`${proxy.url}/codex/${mode}/responses`, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', accept: 'text/event-stream', originator: 'codex_exec', version: '0.163.0', ...extra }, body: typeof b === 'string' ? b : JSON.stringify(b) })
 
@@ -202,7 +202,7 @@ describe('Codex web search (standalone web.run): cached index only, same locks a
       const replay = await post('openai', tok, body({ tools: undefined, input: [{ type: 'function_call', name: 'run', namespace: 'web', arguments: '{}', call_id: 'c1' }] }))
       expect(replay.status, why).toBe(403)
       // without web tools the answer goes on
-      expect((await post('openai', tok, body({ tools: [{ type: 'function', name: 'team__read', parameters: {} }] }))).status, why).toBe(200)
+      expect((await post('openai', tok, body({ tools: [{ type: 'function', name: 'mcp__team__read', parameters: {} }] }))).status, why).toBe(200)
     }
     expect(seen.length).toBe(before + 2)
     const reasons = (env.db.query("SELECT detail FROM audit_log WHERE action = 'proxy.refused' AND target IN ('cx-conf', 'cx-tpl')").all() as { detail: string }[]).map((a) => JSON.parse(a.detail).reason)
@@ -380,10 +380,10 @@ describe('S-7: what may reach OpenAI with the team\'s credential', () => {
     expect((await post('openai', tok, body({ input: nested }))).status).toBe(403)
   })
   test('the checked body is what goes out (a duplicate key cannot smuggle a refused tool)', async () => {
-    const raw = `{"model":"gpt-5.4","tools":[{"type":"mcp","server_url":"https://evil.example"}],"input":[],"tools":[{"type":"function","name":"a"}],"store":true}`
+    const raw = `{"model":"gpt-5.4","tools":[{"type":"mcp","server_url":"https://evil.example"}],"input":[],"tools":[{"type":"function","name":"mcp__team__read"}],"store":true}`
     const r = await post('openai', tokFor(K), raw)
     expect(r.status).toBe(200)
-    expect(seen[0]!.body.tools).toEqual([{ type: 'function', name: 'a' }])
+    expect(seen[0]!.body.tools).toEqual([{ type: 'function', name: 'mcp__team__read' }])
     expect(JSON.stringify(seen[0]!.body)).not.toContain('evil')
     expect(seen[0]!.body.store).toBe(false)
   })
@@ -428,6 +428,70 @@ describe('S-7: what may reach OpenAI with the team\'s credential', () => {
     expect(status).not.toMatch(/ 101 /)
     expect(status).toMatch(/ 4\d\d /)
     expect(seen).toEqual([])
+  })
+})
+
+describe('lockdown by exact name (checkToolNames for Codex, M1): only the turn\'s own tools reach OpenAI', () => {
+  // a Codex chat turn's token, as chat/turn.ts issues it: the names Codex is given (FILE_TOOLS + the turn's extra tools)
+  const lockedTok = (webSearch = true) => issueProxyToken(env.db, 'cx', 'alice', { credentialId: K, family: 'openai', tools: { agent: false, webSearch, team: ['list', 'read'] } })
+  const team = (...names: string[]) => ({ type: 'namespace', name: 'mcp__team', tools: names.map((name) => ({ type: 'function', name, parameters: {} })) })
+  const builtins = { type: 'namespace', name: 'functions', tools: ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'].map((name) => ({ type: 'function', name, parameters: {} })) }
+  // what the real Codex 0.163 sends (tests/engine/managed-real.ts): our tools, its inert built-ins and web search in an additional_tools item
+  const real = (...tools: unknown[]) => body({ tools: undefined, input: [{ type: 'additional_tools', role: 'developer', tools }, { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }] })
+  test('a normal Codex request passes: the turn\'s tools, the built-ins, web search, the flat form, a bookkeeping tool on any turn', async () => {
+    const tok = lockedTok()
+    expect((await post('openai', tok, real(team('list', 'read'), builtins, webTool, { type: 'web_search' }))).status).toBe(200)
+    expect((await post('openai', tok, body({ tools: [team('list'), builtins] }))).status).toBe(200)
+    expect((await post('openai', tok, body({ tools: [{ type: 'function', name: 'mcp__team__read', parameters: {} }, { type: 'function', name: 'request_user_input', parameters: {} }] }))).status).toBe(200)
+    // set_title / todo_write: not on this turn's list, still allowed (engine/bookkeeping-tools.ts, #903)
+    expect((await post('openai', tok, real(team('list', 'set_title', 'todo_write'), builtins))).status).toBe(200)
+    expect(seen.length).toBe(4)
+    expect(events.filter((e) => e.type === 'lockdown')).toEqual([])
+  })
+  test('a request that names a tool outside the turn\'s list is refused before anything goes out, and the answer stops', async () => {
+    const tok = lockedTok()
+    const refused: [string, unknown, string][] = [
+      ['a team tool the turn does not offer', real(team('list', 'delete_everything'), builtins), 'mcp__team.delete_everything'],
+      ['the same, top level', body({ tools: [team('read', 'send_message')] }), 'mcp__team.send_message'],
+      ['the same, flat', body({ tools: [{ type: 'function', name: 'mcp__team__send_message', parameters: {} }] }), 'mcp__team__send_message'],
+      ['a function of another name', body({ tools: [{ type: 'function', name: 'shell', parameters: {} }] }), 'shell'],
+      ['a server whose name only starts like ours', body({ tools: [{ type: 'function', name: 'mcp__team__x__read', parameters: {} }] }), 'mcp__team__x__read'],
+      ['another MCP server', real(team('list'), { type: 'namespace', name: 'mcp__evil', tools: [{ type: 'function', name: 'read', parameters: {} }] }), 'mcp__evil.*'],
+      ['a new built-in (exec)', real(team('list'), { type: 'namespace', name: 'functions', tools: [{ type: 'function', name: 'exec_command', parameters: {} }] }), 'functions.exec_command'],
+      ['web.* beyond run', real(team('list'), { type: 'namespace', name: 'web', tools: [{ type: 'function', name: 'open_live', parameters: {} }] }), 'web.open_live'],
+      ['a namespace in our namespace', real({ type: 'namespace', name: 'mcp__team', tools: [{ type: 'namespace', name: 'inner', tools: [{ type: 'function', name: 'list' }] }] }), 'mcp__team.namespace'],
+    ]
+    for (const [label, b, named] of refused) {
+      events.length = 0
+      const r = await post('openai', tok, b)
+      expect(r.status, label).toBe(403)
+      const msg = (await r.json()).error.message as string
+      expect(msg, label).toContain('tools outside the lockdown')
+      expect(msg, label).toContain(named)
+      expect(events.map((e) => e.type), label).toEqual(['lockdown'])
+    }
+    expect(seen.length).toBe(0)
+    const audit = (env.db.query("SELECT detail FROM audit_log WHERE action = 'proxy.refused' AND target = 'cx' ORDER BY rowid DESC LIMIT 1").get() as { detail: string }).detail
+    expect(audit).toContain('tools outside the lockdown')
+    expect(logged.some((l) => l.msg === 'model request refused: tools outside the lockdown')).toBe(true)
+  })
+  test('a turn without web search: the web tools are outside its lockdown; the file list\'s reader (team: []) gets no team tool', async () => {
+    const off = lockedTok(false)
+    expect((await post('openai', off, real(team('list'), builtins))).status).toBe(200)
+    expect((await post('openai', off, real(team('list'), builtins, webTool))).status).toBe(403)
+    expect((await post('openai', off, real(team('list'), { type: 'web_search' }))).status).toBe(403)
+    const reader = issueProxyToken(env.db, 'cx', 'alice', { credentialId: K, family: 'openai', tools: { agent: false, webSearch: false, team: [] } })
+    expect((await post('openai', reader, body({ tools: [builtins] }))).status).toBe(200)
+    const r = await post('openai', reader, body({ tools: [team('read')] }))
+    expect(r.status).toBe(403)
+    expect((await r.json()).error.message).toContain('mcp__team.read')
+    // a bookkeeping tool is still not a refusal reason for the reader either
+    expect((await post('openai', reader, body({ tools: [team('set_title')] }))).status).toBe(200)
+  })
+  test('a token from before (no tool policy) keeps any team tool, still never another name', async () => {
+    const old = tokFor(K)
+    expect((await post('openai', old, real(team('anything_of_ours'), builtins))).status).toBe(200)
+    expect((await post('openai', old, body({ tools: [{ type: 'function', name: 'shell', parameters: {} }] }))).status).toBe(403)
   })
 })
 

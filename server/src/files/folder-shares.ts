@@ -52,6 +52,7 @@ import { childSegs, hiddenName, neverShared, personalProjectFolders, receiverSee
 import { saveUndo } from './share-undo'
 import { devRunAlive } from '../devenv/srt/alive'
 import { shareGrantees } from './share-readers'
+import { lstatPinned, readdirTypesPinned } from '../policy/pinned'
 
 const now = () => new Date().toISOString()
 const segsOf = (p: string) => (p ? p.split('/') : [])
@@ -160,7 +161,7 @@ export class FolderShares {
    * device number alone may differ (a remount or a move to another host renumbers every folder at once and changes
    * neither): the row then takes the new id. `missing`: nothing is at the path (no access, not a pause). */
   private pin(row: Pick<ShareRow, 'id' | 'folder_id'>, segs: readonly string[]): Pin {
-    try { fs.lstatSync(path.join(this.fx.root, ...segs)) } catch (e: any) { return e?.code === 'ENOENT' || e?.code === 'ENOTDIR' ? 'missing' : 'differs' }
+    try { lstatPinned(path.join(this.fx.root, ...segs)) } catch (e: any) { return e?.code === 'ENOENT' || e?.code === 'ENOTDIR' ? 'missing' : 'differs' }
     const cur = saveFolderId(this.fx, segs)
     if (!cur || !row.folder_id) return 'differs'
     if (cur === row.folder_id) return 'same'
@@ -210,7 +211,7 @@ export class FolderShares {
     const segs = segsOf(s.path)
     const o = this.shares.principal(s.owner_id, memo)
     if (!o || o.role === 'guest' || ownerIn(segs) !== s.owner_id || neverShared(this.db, segs)) return false
-    try { return fs.lstatSync(path.join(this.fx.root, ...segs)).isDirectory() } catch { return false }
+    try { return lstatPinned(path.join(this.fx.root, ...segs)).isDirectory() } catch { return false }
   }
 
   /** The folder's link (POST /api/files/link): its owner only, only a folder that can be shared. Makes the row with
@@ -270,7 +271,7 @@ export class FolderShares {
       const s = this.liveAt(r.rel)
       if (!s) throw new HttpError('not_found')
       if (s.paused_at) {
-        const st = fs.lstatSync(r.abs)
+        const st = lstatPinned(r.abs)
         this.db.query('UPDATE file_shares SET folder_id = ?, ino = ?, dev = ?, paused_at = NULL WHERE id = ?').run(saveFolderId(this.fx, r.segs), st.ino, st.dev, s.id)
         audit(this.db, { actor: me.id, action: 'folder_share.resumed', target: `file-share:${s.id}`, detail: { personal: true } })
         this.shares.changedSoon()
@@ -356,16 +357,14 @@ export class FolderShares {
   /** What the folder holds at its first level, as its owner sees it (hidden and temp names left out), up to the cap. */
   private holds(abs: string): { files: number; folders: number; more: boolean } {
     let files = 0, folders = 0, more = false
-    let dir: fs.Dir | null = null
     try {
-      dir = fs.opendirSync(abs)
-      for (let e = dir.readSync(); e; e = dir.readSync()) {
+      for (const e of readdirTypesPinned(abs)) {
         if (hiddenName(e.name) || e.isSymbolicLink()) continue
         if (files + folders >= FOLDER_HOLDS_MAX) { more = true; break }
         if (e.isDirectory()) folders++
         else if (e.isFile()) files++
       }
-    } catch {} finally { try { dir?.closeSync() } catch {} }
+    } catch {}
     return { files, folders, more }
   }
   /** The files AND folders inside `rel` that have people of their own (they keep them when this share stops). */
@@ -510,7 +509,7 @@ export class FolderShares {
       try { child = authorize(this.fx, rules, ownerP, [...root.segs, ...names].join('/'), 'read') } catch { return no }
     }
     let st: fs.Stats
-    try { st = fs.lstatSync(child.abs) } catch { return no }
+    try { st = lstatPinned(child.abs) } catch { return no }
     if (child.rel !== root.rel && !child.rel.startsWith(root.rel + '/')) return no
     if (child.segs.length !== root.segs.length + names.length || !receiverSees(this.db, child.segs, projects)) return no
     if (st.isDirectory()) { if (st.isSymbolicLink()) return no }
@@ -547,18 +546,16 @@ export class FolderShares {
     const projects = personalProjectFolders(this.db, o.root.segs[1]!)
     const found: { name: string; dir: boolean; key: string }[] = []
     let truncated = false
-    let dir: fs.Dir | null = null
     try {
-      dir = fs.opendirSync(o.child.abs)
       let read = 0
-      for (let e = dir.readSync(); e; e = dir.readSync()) {
+      for (const e of readdirTypesPinned(o.child.abs)) {
         if (++read > FOLDER_LIST_SCAN) { truncated = true; break }
         if (hiddenName(e.name) || e.isSymbolicLink() || (!e.isDirectory() && !e.isFile())) continue
         const segs = [...o.child.segs, e.name]
         if (!withinPathLimits(segs) || !receiverSees(this.db, segs, projects)) continue
         found.push({ name: e.name, dir: e.isDirectory(), key: foldKey(e.name) })
       }
-    } catch { throw new HttpError('not_found') } finally { try { dir?.closeSync() } catch {} }
+    } catch { throw new HttpError('not_found') }
     const order = (a: { name: string; dir: boolean; key: string }, b: { name: string; dir: boolean; key: string }) =>
       a.dir !== b.dir ? (a.dir ? -1 : 1) : a.key < b.key ? -1 : a.key > b.key ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0
     found.sort(order)
@@ -575,7 +572,7 @@ export class FolderShares {
     for (; i < found.length && items.length < max; i++) {
       const e = found[i]!
       let st: fs.Stats
-      try { st = fs.lstatSync(path.join(o.child.abs, e.name)) } catch { continue }
+      try { st = lstatPinned(path.join(o.child.abs, e.name)) } catch { continue }
       // (the entry as it is now: a link put there since the directory was read, or a hard-linked file, is dropped)
       if (st.isSymbolicLink() || (e.dir ? !st.isDirectory() : !st.isFile() || st.nlink !== 1)) continue
       items.push({ name: e.name, dir: e.dir, size: e.dir ? null : st.size, modifiedAt: st.mtime.toISOString(), mime: e.dir ? null : mimeOf(e.name) })

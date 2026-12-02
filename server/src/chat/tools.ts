@@ -125,6 +125,7 @@ import { hideAllArgs, hideKeysInArgs, KEY_HIDING_TOOLS, KeyRefusal, UNCHECKED_RE
 import { mapCopyPaths } from './copy-paths'
 import { sharedCopyMap } from './chat-files-share'
 import { completeRedactorFor } from '../integrations/connections/redact'
+import { auditBrowser, resultOf } from './ai-action-audit'
 
 export interface Tool {
   name: string
@@ -1973,14 +1974,17 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
   /** where the call runs, for its step ("· 'Work' 프로필", "· 앱 브라우저"): `labelled` once the call's end put it on
    * the step with its one patch; a call that ends sooner (a refusal, a card that waits after the answer: QA of 0.22.0, a
    * step without its profile) gets it on the way out, so every step in the person's Chrome says where it ran */
-  type At = { ranIn: string; labelled: boolean }
+  type At = { ranIn: string; labelled: boolean; where?: { app: true } | { profile: string } }
   return {
     name: stepTool, description, inputSchema,
     async call(rawArgs) {
-      const at: At = { ranIn: '', labelled: false }
-      try { return await run(rawArgs, at) } finally {
+      const at: At = { ranIn: '', labelled: false, ...(exec.browserVia === 'chrome' ? {} : { where: { app: true as const } }) }
+      let r: Awaited<ReturnType<Tool['call']>> | null = null
+      try { r = await run(rawArgs, at); return r } finally {
         const said = at.ranIn
         if (said && !at.labelled) exec.patchToolStep(stepTool, (s) => ({ label: s.label.endsWith(said) ? s.label : `${s.label} · ${said}` }))
+        // the admins' activity log: one row per call (chat/ai-action-audit.ts), never the page or what was typed
+        auditBrowser({ db: rt.db, userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, redact: (t) => exec.redact(t) }, { tool: stepTool, args: rawArgs, result: resultOf(r), summary: r?.summary, ...(at.where ? { where: at.where } : {}) })
       }
     },
   }
@@ -2004,6 +2008,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           // the call runs as in a desktop turn without profiles (its sites, its cards, its Always)
           win = exec.appWindow!
           ranIn = at.ranIn = exec.redact(tr('chromeStepApp', spec.locale))
+          at.where = { app: true }
           if (name === 'file_upload' && rt.relay.paneVersion(spec.userId, win) < BROWSER_BRIDGE_VERSION) {
             return { ...text('Not run: the desktop app on this computer is too old to attach files in its own browser. Use one of the user\'s browser profiles for this step, or tell the user to update the desktop app (it updates itself when restarted).', true), summary: `${name} -> not run (app browser too old for file_upload)` }
           }
@@ -2012,6 +2017,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           win = chromeWindowOf(profile.linkId)
           // the step says which profile it ran in (two profiles of one person look the same otherwise)
           ranIn = at.ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profileWhere(profile) }))
+          at.where = { profile: profile.label }
         }
         // a scheduled run: no script of the AI's own in the person's signed-in pages (nobody watches it)
         if (profile && spec.clientKind === 'schedule' && (name === 'javascript_tool' || (name === 'browser_batch' && Array.isArray(args.actions) && args.actions.some((a) => (a as { name?: unknown })?.name === 'javascript_tool')))) {

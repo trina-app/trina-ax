@@ -17,6 +17,7 @@ import { authorize } from '../policy/authorize'
 import { assertStorageRoom } from '../system/storage'
 import { peopleAudience } from './chat-audience'
 import { CHAT_FILE_MAX, chatFileAttachment, chatFilesOf } from './chat-files'
+import { copyPinned } from '../policy/pinned'
 
 /** The attachments of a message in the people-shared chat `chat`, with each team file not everyone in it may open
  * replaced by a copy kept with the chat (sent by `userId`, who may read it). Order kept. */
@@ -41,7 +42,7 @@ export async function copyTeamAttachments(ctx: AppContext, chat: { id: string; u
       if (!src.exists || !src.st?.isFile() || src.st.nlink > 1) throw new AttachCopyError('gone')
       if (src.st.size > CHAT_FILE_MAX) throw new AttachCopyError('too_big')
       assertStorageRoom(src.st.size)
-      await fs.promises.copyFile(src.abs, tmp, fs.constants.COPYFILE_EXCL)
+      await copyPinned(src.abs, tmp, src.st)
       const st = await fs.promises.stat(tmp)
       if (st.size !== src.st.size) throw new AttachCopyError('gone')
       // the bytes as copied: a download-only one never becomes a chat file the AI is handed

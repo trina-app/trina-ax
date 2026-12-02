@@ -65,6 +65,8 @@ import { getChatRuntime } from '../../chat/runtime'
 import { deviceStates, stateOf, type DeviceStateRow } from './device-state'
 import { awayWords, localSpecOf, notReadyWords, offlineWords, turnAway, turnWindow, type LocalVia } from './local'
 import { PRODUCT } from '@mycel/shared'
+import { auditLocalApp, resultOf } from '../../chat/ai-action-audit'
+import { redactorFor } from './redact'
 
 export const MAX_RESULT_CHARS = 40_000
 /** connection tools offered as tools of their own in one answer: at most this many, with at most MAX_TURN_TOOL_CHARS of
@@ -1331,7 +1333,7 @@ function linkTeamFiles(ctx: AppContext, tc: TurnToolContext, row: Row, files: At
 }
 
 function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name: string): TurnTool {
-  return {
+  return withLocalAudit(ctx, row, tool.name, {
     name,
     description: toolDescription(row, tool),
     inputSchema: tool.inputSchema,
@@ -1474,6 +1476,8 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         }
         // withDemoChat: a demo fake knows the chat it answers for (demo/fakes/scope.ts)
         const calling = current
+        // the activity log names the connection this call used (read again above: a rename or another account)
+        if (calling.local_app) usedLocal.set(tc, calling)
         // the app's answer with each link put back as its handle: the AI never sees a link (local-file-links.ts)
         const r = await withDemoChat(chat, () => svc.callTool(calling, t.name, sending, tc.signal, calling.local_app ? localVia(ctx, tc, calling) : null)).then((x) => unlinked(x, fileLinks), (e) => {
           // an attachment whose answer was cut off at the size limit: said plainly (the connection is fine)
@@ -1521,6 +1525,29 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         return fail(name, e, confirmed)
       }
     }),
+  })
+}
+
+/** The connection a local-app call was sent with, per call (its context): read again during the call, it may differ from
+ * the row the tool was built with */
+const usedLocal = new WeakMap<TurnToolContext, Row>()
+
+/** An app on the person's computer: each call is one row of the admins' activity log (`ai.local_app`,
+ * chat/ai-action-audit.ts): who, which chat, the app, the tool, an address the call names, the result. Never its other
+ * arguments or its answer. Any other connection is left as it is (its calls are in tool_events). */
+function withLocalAudit(ctx: AppContext, row: Row, toolName: string, t: TurnTool): TurnTool {
+  if (!row.local_app) return t
+  return {
+    ...t,
+    async call(args, tc) {
+      let r: TurnToolResult | null = null
+      try { r = await t.call(args, tc); return r } finally {
+        const keys = redactorFor(ctx, tc.userId)
+        const used = usedLocal.get(tc) ?? row
+        usedLocal.delete(tc)
+        auditLocalApp({ db: ctx.db, userId: tc.userId, chatId: tc.chatId, turnId: tc.turnId, redact: (s) => keys.hide(s) }, { app: used.name, connectionId: used.id, tool: toolName, args, result: resultOf(r), summary: r?.summary })
+      }
+    },
   }
 }
 

@@ -32,6 +32,7 @@ import { companyLines, runFilesTurn, sweepFileRanks } from './file-rank'
 import { parseOrganize, type OrganizeMaterial } from './files-organize-ai'
 import { formNameSpecifics } from './form-skill'
 import { namesOf } from './skill-draft'
+import { readdirPinned } from '../policy/pinned'
 
 export const ORGANIZED_SETTING = 'onboarding.filesOrganized'
 /** a job is forgotten this long after it started */
@@ -262,7 +263,7 @@ function applyMoves(ctx: AppContext, who: OrganizeCaller, moves: readonly { from
     // truly empty on disk (no hidden or temporary entry either), then to the trash
     try {
       const r = authorize(ctx.files.fx, ctx.files.rules(), ctx.files.principal(who.id), dir, 'write', { mustExist: true })
-      if (r.st?.isDirectory() && fs.readdirSync(r.abs).length === 0) svc.remove(who.id, dir)
+      if (r.st?.isDirectory() && readdirPinned(r.abs).length === 0) svc.remove(who.id, dir)
     } catch { /* gone, or not theirs */ }
   }
   if (moved.length) setSetting(ctx.db, ORGANIZED_SETTING, { at: new Date().toISOString(), by: who.id })
