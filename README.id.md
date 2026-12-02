@@ -63,6 +63,12 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 ## Cara semua orang memakainya
 
+### AI karyawan baru bekerja seperti AI ketua tim
+
+AI semua orang mulai dari skill tim, aplikasi terhubung, dan file yang sama. Jadi saat karyawan baru meminta penawaran harga, laporan, atau daftar periksa, AI-nya mengikuti langkah yang sama dan memakai format yang sama seperti AI ketua tim.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="Sam, ketua tim penjualan, menjalankan skill tim Customer quote dari formulirnya untuk Harbor Market; lalu Jordan, yang baru bergabung, menjalankan skill yang sama untuk Northwind Foods. Di akhir, kedua penawaran berdampingan dengan desain penawaran tim: tata letak, bagian, dan kotak total yang sama, masing-masing dengan pelanggan, barang, dan harganya sendiri."></picture>
+
 ### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
 Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka minta dan bagaimana AI mengerjakannya, belajar darinya, lalu lanjutkan dari situ. Setiap jawaban baru berjalan dengan akses Anda sendiri. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
@@ -71,9 +77,9 @@ Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka mint
 
 ### Satu otak tim di server, tangan di komputer Anda
 
-AI tim Anda berjalan di server tim, bersama file, chat, skill, dan koneksi tim, dan memutuskan setiap langkah di sana. Komputer Anda hanya melakukan yang diminta server: membuka situs yang Anda izinkan (di aplikasi desktop atau Chrome Anda sendiri), memakai aplikasi yang Anda hubungkan, dan menjalankan perintah yang Anda setujui dengan Jalankan. Setiap perintah terminal dari AI tercatat di log aktivitas admin, dan di situs web AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
+AI tim Anda berjalan di server tim dan memutuskan setiap langkah di sana; pekerjaannya sendiri berjalan di komputer Anda, di Chrome Anda sendiri, dengan situs yang sudah Anda masuki. Komputer Anda hanya melakukan yang diminta server: membuka situs yang Anda izinkan, memakai aplikasi yang Anda hubungkan, dan menjalankan perintah yang Anda setujui dengan Jalankan. Di situs web, AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="Di aplikasi desktop, Mina meminta Trina mendaftarkan staf booth pameran di Event desk Dawnroute, halaman di jaringan kantor, berdasarkan Booth shift plan tim. Trina menemukan rencana itu di file tim di server, bertanya sekali sebelum membuka alamat kantor, lalu mengisi dan menyimpan formulir di panel browser di komputer Mina: 4 orang tersimpan untuk booth B14."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="Di Chrome, Mina meminta Trina lewat chat tim untuk mendaftarkan staf booth pameran di Event desk Dawnroute, halaman di jaringan kantor, berdasarkan Booth shift plan tim. Trina membaca rencana itu di server tim, lalu bekerja di jendela Chrome miliknya sendiri (grup tab “Trina AX · Register”, di bawah bilah debugging Chrome): mengisi empat orang dan menyimpan daftarnya."></picture>
 
 ### Bagikan folder seperti di Google Drive. AI setiap orang mendapat akses yang sama
 

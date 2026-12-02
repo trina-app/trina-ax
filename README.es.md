@@ -63,6 +63,12 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 ## Lo que hace cada uno con Trina
 
+### La IA de quien acaba de entrar trabaja como la del jefe de equipo
+
+La IA de todos parte de las mismas skills del equipo, las mismas apps conectadas y los mismos archivos. Así, cuando alguien recién llegado pide un presupuesto, un informe o una checklist, su IA sigue los mismos pasos y usa el mismo formato que la del jefe de equipo.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="Sam, jefe de ventas, ejecuta la skill del equipo Customer quote desde su formulario para Harbor Market; luego Jordan, que acaba de entrar, ejecuta la misma skill para Northwind Foods. Al final, uno al lado del otro, los dos presupuestos tienen el diseño del equipo: el mismo esquema, secciones y recuadro del total, cada uno con su cliente, artículos y precios."></picture>
+
 ### Mira cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
 
 Abre la sesión de IA de un compañero en un proyecto del equipo para ver exactamente qué pidió y cómo lo hizo la IA, aprende de ello y continúa desde ahí. Cada respuesta nueva se hace con tus propios permisos. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
@@ -71,9 +77,9 @@ Abre la sesión de IA de un compañero en un proyecto del equipo para ver exacta
 
 ### Un cerebro del equipo en el servidor, manos en tu ordenador
 
-La IA de tu equipo funciona en el servidor del equipo, con sus archivos, chats, skills y conexiones, y decide allí cada paso. Tu ordenador solo hace lo que pide el servidor: abrir sitios que permitiste (en la app de escritorio o en tu propio Chrome), usar apps que conectaste y ejecutar comandos que apruebas con Ejecutar. Cada comando de terminal de la IA queda en el registro de actividad de administración, y en los sitios web te pregunta antes de comprar, pagar, borrar algo para siempre o publicar en tu nombre.
+La IA de tu equipo funciona en el servidor del equipo y decide allí cada paso; el trabajo en sí se hace en tu ordenador, en tu propio Chrome, con tus sesiones iniciadas. Tu ordenador solo hace lo que pide el servidor: abrir sitios que permitiste, usar apps que conectaste y ejecutar comandos que apruebas con Ejecutar. En los sitios web te pregunta antes de comprar, pagar, borrar algo para siempre o publicar en tu nombre.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="En la app de escritorio, Mina pide a Trina que registre al personal del stand en el Event desk de Dawnroute, una página de la red de la oficina, a partir del Booth shift plan del equipo. Trina encuentra el plan en los archivos del equipo en el servidor, pregunta una vez antes de abrir la dirección de la oficina y luego rellena y guarda el formulario en el panel del navegador del ordenador de Mina: 4 personas guardadas para el stand B14."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="En Chrome, Mina pide a Trina en el chat del equipo que registre al personal del stand en el Event desk de Dawnroute, una página de la red de la oficina, a partir del Booth shift plan del equipo. Trina lee el plan en el servidor del equipo y luego trabaja en una ventana de Chrome propia (el grupo de pestañas «Trina AX · Register», bajo la barra de depuración de Chrome): rellena a cuatro personas y guarda la lista."></picture>
 
 ### Comparte carpetas como en Google Drive. La IA de cada persona tiene el mismo acceso
 

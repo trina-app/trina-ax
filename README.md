@@ -63,6 +63,12 @@ One person sets things up on the team server. Everyone's AI has it from their fi
 
 ## What everyone does with it
 
+### A new hire's AI works like the team lead's
+
+Everyone's AI starts from the same team skills, connected apps and files. So when a new hire asks for a quote, a report or a checklist, their AI follows the same steps and uses the same format as the team lead's.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="Sam, the sales lead, runs the team skill Customer quote from its form for Harbor Market; then Jordan, who just joined, runs the same skill for Northwind Foods. Side by side at the end, both quotes are in the team's quote design: the same layout, sections and total box, each with its own customer, items and prices."></picture>
+
 ### See how teammates use AI, and pick up where they left off
 
 Open a teammate's AI session in a team project to see exactly what they asked and how the AI did it, learn from it, and keep going from there. Each new answer runs with your own access. Share any other session with people or groups, like a file in Google Drive.
@@ -71,9 +77,9 @@ Open a teammate's AI session in a team project to see exactly what they asked an
 
 ### One team brain on the server, hands on your computer
 
-Your team's AI runs on the team server, with the team's files, chats, skills and connections, and decides each step there. Your computer only does what the server asks: open sites you allowed (in the desktop app or your own Chrome), use apps you connected, and run commands you approve with Run. Every AI terminal command is recorded in the admin activity log, and on websites the AI checks with you before it buys, pays, deletes for good or posts as you.
+Your team's AI runs on the team server and decides each step there; the actual work runs on your own computer, in your own Chrome, signed in to your own sites. Your computer only does what the server asks: open sites you allowed, use apps you connected, and run commands you approve with Run. On websites the AI checks with you before it buys, pays, deletes for good or posts as you.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="In the desktop app, Mina asks Trina to register the expo booth staff on Dawnroute's event desk, a page on the office network, from the team's Booth shift plan. Trina finds the plan in the team files on the server, asks once before opening the office address, then fills in and saves the form in the browser pane on Mina's computer: 4 people saved for booth B14."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="In Chrome, Mina asks Trina in her team's chat to register the expo booth staff on Dawnroute's event desk, a page on the office network, from the team's Booth shift plan. Trina reads the plan on the team server, then works in a Chrome window of its own (the tab group “Trina AX · Register”, under Chrome's debugging bar): it fills in four people and saves the list."></picture>
 
 ### Share folders like Google Drive. Each person's AI gets the same access
 
