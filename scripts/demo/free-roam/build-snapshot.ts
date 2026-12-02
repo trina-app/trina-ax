@@ -115,6 +115,8 @@ export function scrub(base: string): void {
       // "<who> added you to '<project>'" and "<who> joined '<project>'" (project_notices, #335): raised by the seed's own
       // member changes at the build's time, not part of the story (the people were in their projects long before)
       if (tables.has('project_notices')) db.exec('DELETE FROM project_notices')
+      // "<who> added you to <chat>" (room_added_notices): the same, for the group chats the seed fills
+      if (tables.has('room_added_notices')) db.exec('DELETE FROM room_added_notices')
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
       // one self-contained file (the server turns WAL on again when it opens it)
       db.exec('PRAGMA journal_mode = DELETE')
