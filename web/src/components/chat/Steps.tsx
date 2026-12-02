@@ -36,8 +36,9 @@ import { api, API, ApiError, errorText } from '../../lib/api'
 import { refreshQueue, useQueuePlace } from '../../lib/devEnvQueue'
 import { toast } from '../../store/ui'
 import { chatPlaceWords, enginePrepTool, localizeStep, mediaStepKind, READ_ONLY_TOOLS, REMOVED_READ_ONLY_TOOLS, slidesStep, stepPlace, unansweredStep } from '@mycel/shared'
-import type { Memory, Message, Step } from '@mycel/shared/api'
+import type { Message, Step } from '@mycel/shared/api'
 import { useSkillTitle } from '../../lib/skillTitles'
+import { StepUndo } from './stepUndo'
 import { useLocale, useT } from '../../i18n'
 import { openExternal, safeHref } from '../../lib/safeLinks'
 import { aiName } from '../../lib/tabs'
@@ -222,120 +223,6 @@ function PreviewLine({ step }: { step: Step }) {
   )
 }
 
-/** The person's memories as they are now (their own list, newest first; a few pages at most): for 되돌리기. */
-async function currentMemories(): Promise<Memory[]> {
-  const out: Memory[] = []
-  let cursor: string | undefined
-  for (let i = 0; i < 5; i++) {
-    const r = await api.call(API.listMemories, { query: { limit: 100, ...(cursor ? { cursor } : {}) } })
-    out.push(...r.items)
-    if (!r.nextCursor) break
-    cursor = r.nextCursor
-  }
-  return out
-}
-
-/** 되돌리기 on a memory step (remember, a change, forget), through the memory routes the person has in Settings (no
- * route of its own): a new memory is deleted, a change put back, a forgotten one kept again. One that is gone, or that
- * changed since the step, is left as it is, with a line saying so. */
-function MemoryUndo({ memory }: { memory: NonNullable<Step['memory']> }) {
-  const t = useT()
-  const locale = useLocale()
-  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
-  if (state === 'done') return <span className="shrink-0 text-xs text-faint" data-testid="step-memory-undone">{t('steps.memoryUndone')}</span>
-  const undo = async () => {
-    setState('busy')
-    try {
-      const now = await currentMemories()
-      const it = now.find((m) => m.id === memory.id)
-      if (memory.change === 'forgotten') {
-        if (it || now.some((m) => m.text === memory.text)) { toast({ level: 'info', text: t('memory.undoBack') }); setState('done'); return }
-        await api.call(API.createMemory, { body: { text: memory.text } })
-      } else {
-        if (!it) { toast({ level: 'info', text: t('memory.undoGone') }); setState('done'); return }
-        if (it.text !== memory.text) { toast({ level: 'info', text: t('memory.undoChanged') }); setState('idle'); return }
-        if (memory.change === 'created') await api.call(API.deleteMemory, { params: { id: memory.id } })
-        else if (memory.before !== undefined) await api.call(API.updateMemory, { params: { id: memory.id }, body: { text: memory.before } })
-      }
-      setState('done')
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) { toast({ level: 'info', text: t('memory.undoGone') }); setState('done'); return }
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
-      setState('idle')
-    }
-  }
-  return (
-    <button type="button" disabled={state === 'busy'} onClick={() => void undo()}
-      className="touch-hit shrink-0 rounded-sm text-xs font-medium text-ink underline-offset-2 hover:underline disabled:opacity-50" data-testid="step-memory-undo">
-      {t('common.undo')}
-    </button>
-  )
-}
-
-/** Undo on a delete_files step (docs/decisions/20261201-undo-not-cards.md): every item it moved to the team trash comes
- * back through the Files screen's restore; one already back (404: restored on the Files screen, or a second press) is
- * done. */
-function TrashUndo({ ids }: { ids: readonly string[] }) {
-  const t = useT()
-  const locale = useLocale()
-  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
-  if (state === 'done') return <span className="shrink-0 text-xs text-faint" data-testid="step-trash-undone">{t('steps.memoryUndone')}</span>
-  const undo = async () => {
-    setState('busy')
-    try {
-      for (const id of ids) await api.call(API.restoreTrash, { params: { id } }).catch((e: unknown) => { if (!(e instanceof ApiError && e.status === 404)) throw e })
-      setState('done')
-    } catch (e) {
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
-      setState('idle')
-    }
-  }
-  return (
-    <button type="button" disabled={state === 'busy'} onClick={() => void undo()}
-      className="touch-hit shrink-0 rounded-sm text-xs font-medium text-ink underline-offset-2 hover:underline disabled:opacity-50" data-testid="step-trash-undo">
-      {t('common.undo')}
-    </button>
-  )
-}
-
-/** 되돌리기 on a personal skill step (docs/decisions/20261125-auto-personal-skills.md), through the file routes people
- * have on the Files screen: a new skill's folder goes to the trash, a fix restores the version before it, a delete
- * brings the skill back from the trash. */
-function SkillUndo({ skill }: { skill: NonNullable<Step['skill']> }) {
-  const t = useT()
-  const locale = useLocale()
-  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
-  // nothing the step can put back (an older step without the version or the trash item): said, not offered
-  const none = (skill.change === 'fixed' && !skill.versionId) || (skill.change === 'deleted' && !skill.trashIds?.length)
-  if (none) return <span className="shrink-0 text-xs text-faint" data-testid="step-skill-undo-none">{t('skill.undoGone')}</span>
-  if (state === 'done') return <span className="shrink-0 text-xs text-faint" data-testid="step-skill-undone">{t('steps.memoryUndone')}</span>
-  const undo = async () => {
-    setState('busy')
-    try {
-      if (skill.change === 'saved') {
-        // the SKILL.md only; its folder too when nothing else is in it now
-        await api.call(API.remove, { query: { path: skill.path } })
-        const folder = skill.path.replace(/\/SKILL\.md$/, '')
-        const left = await api.call(API.tree, { query: { path: folder, limit: 1 } }).then((r) => r.entries.length, () => 1)
-        if (!left) await api.call(API.remove, { query: { path: folder } }).catch(() => undefined)
-      } else if (skill.change === 'fixed') await api.call(API.restoreVersion, { body: { path: skill.path, versionId: skill.versionId! } })
-      // each skill back from the trash; one already back (404: restored on the Files screen or a second press) is done
-      else for (const id of skill.trashIds ?? []) await api.call(API.restoreTrash, { params: { id } }).catch((e: unknown) => { if (!(e instanceof ApiError && e.status === 404)) throw e })
-      setState('done')
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) { toast({ level: 'info', text: t('skill.undoGone') }); setState('done'); return }
-      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
-      setState('idle')
-    }
-  }
-  return (
-    <button type="button" disabled={state === 'busy'} onClick={() => void undo()}
-      className="touch-hit shrink-0 rounded-sm text-xs font-medium text-ink underline-offset-2 hover:underline disabled:opacity-50" data-testid="step-skill-undo">
-      {t('common.undo')}
-    </button>
-  )
-}
-
 /** The words beside a step's line for what it came back with (Step.outcome), or for a mark that is no success. */
 export function outcomeWords(step: Step, mark: StepMark, t: TFunction, again = false): string {
   const end = step.outcome?.end
@@ -472,7 +359,9 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
           {t('steps.postView')}
         </button>
       ) : null}
-      {step.memory && !expandable && !running && ownMemory ? <MemoryUndo memory={step.memory} /> : null}
+      {/* Undo of a memory, a skill or the trash (stepUndo.tsx): inside an answer with one such step the answer's Undo is
+          the button and the row says only "Undone" */}
+      {step.memory && !expandable && !running && ownMemory ? <StepUndo step={step} /> : null}
       {step.skill && !expandable && !running && ownMemory ? (
         <>
           {step.skill.change !== 'deleted' && (
@@ -481,10 +370,10 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
               {t('skill.view')}
             </button>
           )}
-          <SkillUndo skill={step.skill} />
+          <StepUndo step={step} />
         </>
       ) : null}
-      {step.trashed && !step.skill && !expandable && !running && ownMemory ? <TrashUndo ids={step.trashed.ids} /> : null}
+      {step.trashed && !step.skill && !expandable && !running && ownMemory ? <StepUndo step={step} /> : null}
       {expandable && (open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />)}
     </>
   )
