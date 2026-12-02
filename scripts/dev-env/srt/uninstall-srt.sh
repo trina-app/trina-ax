@@ -21,6 +21,16 @@ for u in $(systemctl list-units --all --plain --no-legend 'trina-dev@*.service' 
   systemctl stop "$u" || true; systemctl reset-failed "$u" 2>/dev/null || true
 done
 TEMPLATE=/etc/systemd/system/trina-dev@.service
+# what runs of the run account (axrun) made goes back to the server account, so nothing of the team folder stays a
+# file the server cannot replace (docs/decisions/20261202-devenv-run-account.md). The ACL entries stay: harmless, the
+# account has no process and no login.
+RUN_UID=$(sed -n 's/^# run-uid=\([0-9]*\)$/\1/p' "$TEMPLATE" 2>/dev/null | head -n 1)
+SRV_USER=$(systemctl show -p User --value "$ID-server.service" 2>/dev/null || true)
+if grep -qsx "# install=$ID" "$TEMPLATE" && [ -n "$RUN_UID" ] && [ "$RUN_UID" != 0 ] && [ -n "$SRV_USER" ] && [ -x "$BASE/root/mycel-ctl" ]; then
+  "$BASE/root/mycel-ctl" devenv-acl giveback-all --base "$BASE" --run-uid "$RUN_UID" --server-uid "$(id -u "$SRV_USER")" --server-gid "$(id -g "$SRV_USER")" \
+    || echo "uninstall-srt: some files of the run account were not given back (see above)" >&2
+fi
+rm -f "$BASE/root/devenv-acl.json"
 # the template of this install only (one dev environment per machine)
 if grep -qsx "# install=$ID" "$TEMPLATE"; then rm -f "$TEMPLATE"; fi
 # runtime limits of runs that never started (a run removes its own when it ends)
@@ -31,6 +41,8 @@ rm -rf /opt/trina/devenv /opt/trina/srt /opt/trina/node-libs
 [ -d /opt/trina/hyperframes ] || rm -rf /opt/trina/node /opt/trina/node-v*
 rmdir /opt/trina 2>/dev/null || true
 systemctl daemon-reload
+# the engine firewall without the run account's line (it reads the template, now gone)
+[ ! -f "$BASE/root/firewall.conf.json" ] || "$BASE/root/mycel-ctl" firewall apply --base "$BASE" >/dev/null 2>&1 || true
 systemctl restart "$ID-server.service" || true
 [ "$PURGE" = 0 ] || rm -rf --one-file-system "$BASE/devenv"
 echo "uninstall-srt: done"

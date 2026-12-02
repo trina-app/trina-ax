@@ -30,8 +30,8 @@ command -v jq >/dev/null && command -v curl >/dev/null || { apt-get update -q &&
 
 # ---- 1. the server account and its folders ----
 id "$ID" >/dev/null 2>&1 || useradd --system -U -d "$BASE/data" -s /usr/sbin/nologin "$ID"
-install -d -o root -g root -m 755 "$BASE" "$BASE/root"
-for d in app data team config secrets setup status run run/tools agent agent/codex-auth; do install -d -o "$ID" -g "$ID" -m 750 "$BASE/$d"; done
+install -d -o root -g root -m 755 "$BASE" "$BASE/root" "$BASE/run"
+for d in app data team config secrets setup status run/tools agent agent/codex-auth; do install -d -o "$ID" -g "$ID" -m 750 "$BASE/$d"; done
 echo '{"hosted":true}' > "$BASE/root/install.json"
 # the preview runs two dev servers at once: a plan with more slots
 RUNNING=1; [ "$MODE" != preview ] || RUNNING=3
@@ -44,6 +44,10 @@ case "$(uname -m)" in x86_64) GOARCH=amd64 ;; aarch64) GOARCH=arm64 ;; *) GOARCH
 HELPER_SRC=$REPO/native/bin/linux-$GOARCH/mycel-sandbox
 if [ -f "$HELPER_SRC" ]; then install -o root -g root -m 755 "$HELPER_SRC" "$BASE/root/mycel-sandbox"
 elif [ "$MODE" = preview ]; then echo "no $HELPER_SRC (native/build.sh)" >&2; exit 1; fi
+# mycel-ctl (root-owned, as install-linux.sh puts it): install-srt.sh sets the run account's ACLs with it; without it
+# the runs stay the server account (MYCEL_VM_RUN_USER tells srt-vm.ts which account to expect)
+RUN_USER=$ID
+if [ -f "$REPO/native/bin/linux-$GOARCH/mycel-ctl" ]; then install -o root -g root -m 755 "$REPO/native/bin/linux-$GOARCH/mycel-ctl" "$BASE/root/mycel-ctl"; RUN_USER=axrun; fi
 printf 'MYCEL_TOKEN=CANARY-7f3a-etcdefault\n' > "/etc/default/$ID"; chown "root:$ID" "/etc/default/$ID"; chmod 640 "/etc/default/$ID"
 # where AppArmor restricts user namespaces (Ubuntu 24.04): the bwrap profile, as install-linux.sh step 4 writes it
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
@@ -61,7 +65,7 @@ sed -e "s#@ID@#$ID#g" -e "s#@SRV@#$ID#g" -e "s#@BASE@#$BASE#g" -e "s#@PUBKEYS@##
     -e "/^After=/s/ $ID-launcher.service//" -e "/^Wants=/s/ $ID-launcher.service//" \
     "$REPO/scripts/linux/systemd/server.service.in" > "/etc/systemd/system/$UNIT"
 install -d "/etc/systemd/system/$UNIT.d"
-printf '[Service]\nEnvironment=MYCEL_VM_PHASE=checks MYCEL_WORK=%s\n' "$BASE/data/work" > "/etc/systemd/system/$UNIT.d/vm.conf"
+printf '[Service]\nEnvironment=MYCEL_VM_PHASE=checks MYCEL_WORK=%s MYCEL_VM_RUN_USER=%s\n' "$BASE/data/work" "$RUN_USER" > "/etc/systemd/system/$UNIT.d/vm.conf"
 # the bench and the preview run once: no restart after a crash
 [ "$MODE" = checks ] || printf 'Restart=no\n' >> "/etc/systemd/system/$UNIT.d/vm.conf"
 systemctl daemon-reload
