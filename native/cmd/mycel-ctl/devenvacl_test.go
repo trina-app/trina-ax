@@ -197,8 +197,11 @@ func TestRunGrantsFromTheServersFiles(t *testing.T) {
 func TestAncestorRule(t *testing.T) {
 	// a folder above a granted devenv path only adds search: the exit file's folder, granted rwx by one grant, keeps it
 	// when the output file's grant passes through it (found in the VM test: run-wrap could not write the exit file)
-	if r := ancestorRule([]string{"devenv", "logs", "alice"}); !r.keep || r.run.w || r.run.r {
+	if r := ancestorRule([]string{"devenv", "logs", "alice"}); !r.keep || r.run.w || !r.run.r {
 		t.Fatalf("%+v", r)
+	}
+	if r := ancestorRule([]string{"devenv", "run"}); !r.keep || r.run.r {
+		t.Fatalf("devenv/run lists: %+v", r)
 	}
 	if r := ancestorRule([]string{"team", "projects"}); r.keep || r.recurse {
 		t.Fatalf("%+v", r)

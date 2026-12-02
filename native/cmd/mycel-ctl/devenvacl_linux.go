@@ -489,16 +489,16 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 		return 0, nil
 	case "setup":
 		w.doGrant(grant{segs: []string{"team"}, r: rule{ok: true, run: permRX, dflt: true, recurse: true}})
-		w.doGrant(grant{segs: []string{"devenv"}, r: rule{ok: true, run: permX}})
+		w.doGrant(grant{segs: []string{"devenv"}, r: rule{ok: true, run: permRX}})
 		for k := range devenvOwn {
-			w.doGrant(grant{segs: []string{"devenv", k}, r: rule{ok: true, run: permX}})
+			w.doGrant(grant{segs: []string{"devenv", k}, r: rule{ok: true, run: permRX}})
 		}
 		for k := range devenvLogs {
-			w.doGrant(grant{segs: []string{"devenv", k}, r: rule{ok: true, run: permX}})
+			w.doGrant(grant{segs: []string{"devenv", k}, r: rule{ok: true, run: permRX}})
 		}
 		w.doGrant(grant{segs: []string{"devenv", "run"}, r: rule{ok: true, run: permX}})
-		w.doGrant(grant{segs: []string{"devenv", "guard"}, r: rule{ok: true, run: permX}})
-		w.doGrant(grant{segs: []string{"devenv", "stage"}, r: rule{ok: true, run: permX}})
+		w.doGrant(grant{segs: []string{"devenv", "guard"}, r: rule{ok: true, run: permRX}})
+		w.doGrant(grant{segs: []string{"devenv", "stage"}, r: rule{ok: true, run: permRX}})
 		w.doGrant(grant{segs: []string{"devenv", "bin"}, r: rule{ok: true, run: permRX, recurse: true}})
 	case "run", "done":
 		if len(pos) != 2 || !validRunID(pos[1]) {

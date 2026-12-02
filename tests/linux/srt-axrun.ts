@@ -107,7 +107,12 @@ function serverWritesRunFiles() {
 }
 serverWritesRunFiles()
 // P5: a file the server makes after the first pass (0600 under the default ACL: the mask cuts the run's entry)
-as(SRV, `umask 077; printf 'server made\\n' > ${TEAM}/projects/one/new.md; mkdir -m 700 ${TEAM}/projects/one/newdir; printf 'deep\\n' > ${TEAM}/projects/one/newdir/x.md`)
+// as the server's code makes them: an explicit 0600 / 0700 (open and mkdir with that mode; under a default ACL the
+// umask is not used, the mode given caps the mask)
+fs.writeFileSync(`${TEAM}/projects/one/new.md`, 'server made\n', { mode: 0o600 })
+fs.mkdirSync(`${TEAM}/projects/one/newdir`, { mode: 0o700 })
+fs.writeFileSync(`${TEAM}/projects/one/newdir/x.md`, 'deep\n', { mode: 0o600 })
+sh(`chown -R ${SRV}:${SRV} ${TEAM}/projects/one/new.md ${TEAM}/projects/one/newdir`)
 check('P5 control: before the run\'s pass the new file is closed to the run account', as(RUN, `cat ${TEAM}/projects/one/new.md`).code !== 0)
 const pre = ctl('run', RID)
 check('run pass runs', pre.code === 0, pre.out)
@@ -155,7 +160,10 @@ check(`P3 ${passes} passes during the swap: data/ and the database never got the
 // ---- P7: a real command through srt as the run account ----
 serverWritesRunFiles()
 ctl('run', RID)
-fs.writeFileSync(`/tmp/${RID}.json`, JSON.stringify(settings)); fs.chmodSync(`/tmp/${RID}.json`, 0o644)
+// srt's own settings as the runner makes them in shape: the server's folders denied one by one (a deny of the whole
+// base would leave bwrap no way to make the mount points of the allowed folders inside it)
+const srtSet = { ...settings, filesystem: { ...settings.filesystem, denyRead: ['data', 'secrets', 'config', 'setup', 'agent', 'root', 'team/.system', 'devenv/run'].map((d) => `${BASE}/${d}`) } }
+fs.writeFileSync(`/tmp/${RID}.json`, JSON.stringify(srtSet)); fs.chmodSync(`/tmp/${RID}.json`, 0o644)
 const srt = as(RUN, `cd ${TEAM}/projects/one && HOME=${BASE}/devenv/home/alice TMPDIR=${BASE}/devenv/home/alice /opt/trina/node/bin/node /opt/trina/srt/0.0.81/cli.js -s /tmp/${RID}.json -c 'id -un; cat readme.md; echo via-srt > srt-made.txt; cat ${BASE}/data/app.db; cat ${BASE}/secrets/master.key; ls ${BASE}'`, `${TEAM}/projects/one`)
 check('P7 through srt: the run account reads and writes its project', srt.out.includes(RUN) && srt.out.includes('project readme') && fs.existsSync(`${TEAM}/projects/one/srt-made.txt`), srt.out)
 check('P7 through srt: the base folder stays hidden', !srt.out.includes(CANARY), srt.out)

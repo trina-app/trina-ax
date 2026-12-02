@@ -61,6 +61,9 @@
     any other local account until this version's install-srt.sh runs again.
   - Docker keeps the server account for its runs (D1, follow-up): it has no systemd to start a run as another account.
     The office Mac and the Mac team server are unchanged.
+  - The folders above a run's folders in `devenv/` (`devenv/`, `home/`, `logs/` ...) are r-x to `axrun`, not only
+    --x: bubblewrap 0.12 (Debian 13) opens every folder above a mount point it binds. A run can list the names there
+    (people's ids), not what is in them. `devenv/run` (every run's settings and arguments) stays pass-through only.
 - **Why ACLs, not a group:** the server unit's `UMask=0027` and the server's explicit `0600`/`0700` modes take every
   group bit, and `run-launcher/` already relies on group ownership. Root's passes fix the mask instead of every writer.
 - **Tests:** `tests/linux/srt-axrun.ts` P1-P9 in the Linux attack suite (a run outside srt reads none of the server's

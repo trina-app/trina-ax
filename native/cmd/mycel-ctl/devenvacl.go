@@ -310,7 +310,13 @@ func ancestorRule(segs []string) rule {
 		r.recurse = false
 		return r
 	}
-	return rule{ok: true, run: permX, keep: true}
+	// r-x, not only --x: bubblewrap 0.12 (Debian 13) opens every folder above a mount point it binds, so a folder the
+	// run account can only pass through stops srt ("Can't mkdir parents"); the run then lists names there, never more
+	if len(segs) == 2 && segs[0] == "devenv" && segs[1] == "run" {
+		// the settings and arguments files of every run: no bind goes below it, so the run account only passes through
+		return rule{ok: true, run: permX, keep: true}
+	}
+	return rule{ok: true, run: permRX, keep: true}
 }
 
 // ---------------- the files the server wrote for one run ----------------
