@@ -30,6 +30,7 @@ import { platform } from '../lib/pwa'
 import { copyInTap } from '../lib/copy-in-tap'
 import { APP_LINKS } from '@mycel/shared/app-links'
 import { SourceCodeLink } from '../components/SourceCodeLink'
+import QrCode from '../components/QrCode'
 import { Button, buttonClass, Field, IconButton, inputCls, TextAction } from '../components/ui'
 import { LanguageSelect } from '../components/LanguageSelect'
 import { isSignInPath } from '@mycel/shared/team-link'
@@ -1572,6 +1573,100 @@ export function ForcedPassword() {
         }}
       />
       <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="forced-other-account">
+        {t('auth.otherAccount')}
+      </button>
+    </AuthFrame>
+  )
+}
+
+/**
+ * An owner's or admin's sign-in before its second factor (server/src/auth/mfa.ts, CASA 3.3.1): the first time, add an
+ * authenticator app (a QR code and the key to type, then a code from it, then the ten recovery codes shown once);
+ * after that, the code from the app (or one recovery code) at every sign-in. Until then the server answers no admin or
+ * owner endpoint, so the app shows nothing else.
+ */
+export function MfaGate() {
+  const t = useT()
+  const locale = useLocale()
+  const me = useMe()
+  const load = useSession((s) => s.load)
+  const signedOut = useSession((s) => s.signedOut)
+  const navigate = useNavigate()
+  const next = safeNext(useLocation().search)
+  const enrolled = !!me?.session.mfa?.enrolled
+  const [enrolment, setEnrolment] = useState<{ secret: string; otpauthUrl: string } | null>(null)
+  const [recovery, setRecovery] = useState<string[] | null>(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (enrolled || enrolment) return
+    api.call(API.startMfaEnrolment).then(setEnrolment).catch((e: unknown) => setError(errorText(e, locale, t('error.network'))))
+  }, [enrolled, enrolment, locale, t])
+
+  const finish = async () => {
+    await load()
+    navigate(next ?? signedInHome(), { replace: true })
+  }
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      if (enrolled) {
+        await api.call(API.verifyMfa, { body: { code } })
+        await finish()
+      } else {
+        const r = await api.call(API.confirmMfaEnrolment, { body: { code } })
+        setRecovery(r.recoveryCodes)
+      }
+    } catch (err) {
+      setError(errorText(err, locale, t('error.network')))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const otherAccount = async () => {
+    await api.call(API.logout).catch(() => {})
+    clearLocalData()
+    signedOut()
+    navigate('/login', { replace: true })
+  }
+
+  if (recovery) {
+    return (
+      <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>
+        <ul className="mb-4 grid grid-cols-2 gap-2 font-mono text-sm" data-testid="mfa-recovery-codes">
+          {recovery.map((c) => <li key={c} className="rounded border border-line px-2 py-1 text-center">{c}</li>)}
+        </ul>
+        <Button type="button" variant="primary" className="w-full" onClick={() => void finish()} data-testid="mfa-recovery-done">
+          {t('mfa.recoveryDone')}
+        </Button>
+      </AuthFrame>
+    )
+  }
+  return (
+    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={t(enrolled ? 'mfa.verifySub' : 'mfa.enrolSub')}>
+      <form onSubmit={(e) => void submit(e)} className="space-y-4" data-testid="mfa-gate">
+        {!enrolled && enrolment && (
+          <div className="flex flex-col items-center gap-2">
+            <QrCode text={enrolment.otpauthUrl} label={t('mfa.qrLabel')} />
+            <p className="text-xs text-muted">{t('mfa.keyLine')}</p>
+            <code className="select-all break-all rounded bg-canvas px-2 py-1 text-center font-mono text-xs" data-testid="mfa-secret">{enrolment.secret.replace(/(.{4})/g, '$1 ').trim()}</code>
+          </div>
+        )}
+        <Field label={t(enrolled ? 'mfa.codeOrRecovery' : 'mfa.code')}>
+          <input className={inputCls} name="code" inputMode={enrolled ? 'text' : 'numeric'} autoComplete="one-time-code" autoCapitalize="none" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={20} data-testid="mfa-code" />
+        </Field>
+        <SubmitBar>
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+          <Button type="submit" variant="primary" className="w-full" busy={busy} data-testid="mfa-submit">
+            {t('mfa.continue')}
+          </Button>
+        </SubmitBar>
+      </form>
+      <button type="button" onClick={() => void otherAccount()} className="mt-4 block text-sm text-accent-text underline" data-testid="mfa-other-account">
         {t('auth.otherAccount')}
       </button>
     </AuthFrame>

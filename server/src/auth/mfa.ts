@@ -1,0 +1,202 @@
+// A second factor for the people who run the team (CASA 3.3.1, docs/decisions/20261202-casa-admin-mfa-uploads.md):
+// owners and admins confirm every sign-in with a code from an authenticator app (TOTP, RFC 6238) or a one-time
+// recovery code before any admin or owner endpoint answers them (http/route.ts enforceAuth, `mfa_required`). It does
+// not matter how they signed in (password, Google, an invite, a desktop or phone sign-in code): a session of an owner
+// or admin is "pending" until a code is entered in it (sessions.mfa_at, migration 136_a).
+//
+// - TOTP: HMAC-SHA1, 30-second steps, 6 digits, the step before and after accepted for clock drift, and a step once
+//   accepted never again for that person (user_mfa.last_step, an atomic UPDATE), so a code seen over a shoulder or in
+//   a log cannot be replayed.
+// - The secret: 20 random bytes (crypto.randomBytes), shown once as base32 and an otpauth:// QR code at enrolment,
+//   stored only AES-256-GCM sealed with its own key file <secrets>/mfa/credentials.key (credentials/vault.ts: 0600,
+//   never in the database or a backup of it), bound to the person's id (AAD) so a row copied onto another does not open.
+// - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), only their SHA-256 stored, each
+//   spent once. Shown once, when the authenticator is confirmed.
+// - Wrong codes count on the person's re-check limit (rate-limit.ts reauthKey: the same counter as a wrong password at
+//   a re-check), held before the check so parallel guesses cannot slip past it; audit rows auth.mfa_* carry who and
+//   which way, never the code.
+// - A person who lost the authenticator and the recovery codes: the server CLI `mfa-reset --username U` (auth/cli.ts),
+//   run by whoever runs the server, removes it; the next sign-in enrols again. Ends the person's sessions.
+// - A demo server (MYCEL_DEMO: fictional people with a public password, no real data) asks for none.
+import crypto from 'node:crypto'
+import path from 'node:path'
+import type { Database } from 'bun:sqlite'
+import type { Role } from '@mycel/shared/api'
+import { PRODUCT } from '@mycel/shared'
+import type { AppContext } from '../context'
+import { Vault } from '../credentials/vault'
+import { resolveLayout } from '../system/layout'
+import { hashToken, safeEqual } from './passwords'
+
+export const TOTP_STEP_SEC = 30
+export const TOTP_DIGITS = 6
+/** steps before and after the current one that are still accepted (clock drift between the phone and the server) */
+export const TOTP_WINDOW = 1
+export const RECOVERY_CODE_COUNT = 10
+const RECOVERY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+
+/** Unit-test harnesses that sign people in for other features (tests/unit/a-lib.ts) leave the second factor out for
+ * their context; only code can add one (no setting, variable or request does), and the MFA tests keep it on. */
+export const mfaOffForTests = new WeakSet<AppContext>()
+
+/** Owners and admins reach the team's administration: they need the second factor (not on a demo server). */
+export function mfaRequired(ctx: AppContext, role: Role): boolean {
+  return (role === 'owner' || role === 'admin') && !ctx.config.demo && !mfaOffForTests.has(ctx)
+}
+
+export function base32Encode(buf: Buffer): string {
+  let bits = 0, value = 0, out = ''
+  for (const b of buf) {
+    value = (value << 8) | b
+    bits += 8
+    while (bits >= 5) { out += B32[(value >>> (bits - 5)) & 31]; bits -= 5 }
+  }
+  if (bits > 0) out += B32[(value << (5 - bits)) & 31]
+  return out
+}
+
+export function base32Decode(s: string): Buffer {
+  const clean = s.replace(/[\s=-]/g, '').toUpperCase()
+  let bits = 0, value = 0
+  const out: number[] = []
+  for (const ch of clean) {
+    const i = B32.indexOf(ch)
+    if (i < 0) throw new Error('not base32')
+    value = (value << 5) | i
+    bits += 5
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8 }
+  }
+  return Buffer.from(out)
+}
+
+/** The TOTP code of one 30-second step (RFC 6238 / RFC 4226 dynamic truncation). */
+export function totpAt(secret: Buffer, step: number): string {
+  const msg = Buffer.alloc(8)
+  msg.writeBigUInt64BE(BigInt(step))
+  const h = crypto.createHmac('sha1', secret).update(msg).digest()
+  const off = h[h.length - 1]! & 0x0f
+  const bin = ((h[off]! & 0x7f) << 24) | (h[off + 1]! << 16) | (h[off + 2]! << 8) | h[off + 3]!
+  return String(bin % 10 ** TOTP_DIGITS).padStart(TOTP_DIGITS, '0')
+}
+
+export const stepOf = (ms: number): number => Math.floor(ms / 1000 / TOTP_STEP_SEC)
+
+/** The step a code matches, newer than `after`, within the window around `now`; null = no match. */
+export function matchTotp(secret: Buffer, code: string, now: number, after = 0): number | null {
+  if (!/^\d{6}$/.test(code)) return null
+  const cur = stepOf(now)
+  let found: number | null = null
+  // every step of the window is compared (no early return), so the time taken does not tell which one matched
+  for (let s = cur - TOTP_WINDOW; s <= cur + TOTP_WINDOW; s++) {
+    if (safeEqual(totpAt(secret, s), code) && s > after && found === null) found = s
+  }
+  return found
+}
+
+const vaults = new WeakMap<AppContext, Vault>()
+/** The key of the sealed TOTP secrets: its own folder under the secrets (left out of backups and exports with them). */
+function vaultOf(ctx: AppContext): Vault {
+  let v = vaults.get(ctx)
+  if (!v) { v = new Vault(path.join(resolveLayout(ctx.config).secretsDir, 'mfa')); vaults.set(ctx, v) }
+  return v
+}
+
+interface MfaRow { user_id: string; secret_enc: string; key_version: number; enabled_at: string | null; last_step: number }
+const rowOf = (db: Database, userId: string) =>
+  db.query('SELECT user_id, secret_enc, key_version, enabled_at, last_step FROM user_mfa WHERE user_id = ?').get(userId) as MfaRow | null
+
+function secretOf(ctx: AppContext, r: MfaRow): Buffer {
+  return base32Decode(vaultOf(ctx).decrypt(r.user_id, 'totp', r.secret_enc, r.key_version) as string)
+}
+
+export interface MfaState { required: boolean; enrolled: boolean; verified: boolean; recoveryLeft: number }
+
+/** This person's authenticator and whether this sign-in entered a code. */
+export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId: string): MfaState {
+  const r = rowOf(ctx.db, userId)
+  const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null
+  const left = (ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
+  return { required: mfaRequired(ctx, role), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left }
+}
+
+/** An authenticator is set up and confirmed for this person. */
+export const mfaEnrolled = (db: Database, userId: string): boolean => !!rowOf(db, userId)?.enabled_at
+
+/**
+ * Start (or start again) adding an authenticator: a new secret, sealed, not yet in force. Refused (null) when one is
+ * confirmed already: replacing it needs the old one first (a reset at the server).
+ */
+export function startEnrolment(ctx: AppContext, userId: string, username: string, now: number): { secret: string; otpauthUrl: string } | null {
+  const r = rowOf(ctx.db, userId)
+  if (r?.enabled_at) return null
+  const secret = base32Encode(crypto.randomBytes(20))
+  const { enc, keyVersion } = vaultOf(ctx).encrypt(userId, 'totp', secret)
+  ctx.db.query(`INSERT INTO user_mfa (user_id, secret_enc, key_version, created_at, enabled_at, last_step) VALUES (?, ?, ?, ?, NULL, 0)
+    ON CONFLICT(user_id) DO UPDATE SET secret_enc = excluded.secret_enc, key_version = excluded.key_version, created_at = excluded.created_at, last_step = 0 WHERE user_mfa.enabled_at IS NULL`)
+    .run(userId, enc, keyVersion, new Date(now).toISOString())
+  const issuer = PRODUCT.displayName
+  const label = encodeURIComponent(`${issuer}:${username}`)
+  const otpauthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_STEP_SEC}`
+  return { secret, otpauthUrl }
+}
+
+function newRecoveryCodes(): string[] {
+  const out: string[] = []
+  for (let i = 0; i < RECOVERY_CODE_COUNT; i++) {
+    let c = ''
+    for (let j = 0; j < 10; j++) c += RECOVERY_ALPHABET[crypto.randomInt(RECOVERY_ALPHABET.length)]
+    out.push(`${c.slice(0, 5)}-${c.slice(5)}`)
+  }
+  return out
+}
+
+const recoveryHash = (code: string) => hashToken(code.trim().toLowerCase().replace(/[\s-]/g, ''))
+
+/** Accept a TOTP code for the person's secret (pending or confirmed): the step is used up atomically. */
+function spendTotp(ctx: AppContext, r: MfaRow, code: string, now: number): boolean {
+  let secret: Buffer
+  try { secret = secretOf(ctx, r) } catch { return false }
+  const step = matchTotp(secret, code, now, r.last_step)
+  if (step === null) return false
+  // atomic: two requests with the same code cannot both pass
+  return ctx.db.query('UPDATE user_mfa SET last_step = ? WHERE user_id = ? AND last_step < ?').run(step, r.user_id, step).changes === 1
+}
+
+/** Confirm a started enrolment with a code from the app: in force from now on, with ten new recovery codes (shown once). */
+export function confirmEnrolment(ctx: AppContext, userId: string, code: string, now: number): string[] | null {
+  const r = rowOf(ctx.db, userId)
+  if (!r || r.enabled_at) return null
+  if (!spendTotp(ctx, r, code.trim(), now)) return null
+  const codes = newRecoveryCodes()
+  const at = new Date(now).toISOString()
+  ctx.db.transaction(() => {
+    ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ?').run(at, userId)
+    ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
+    for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
+  })()
+  return codes
+}
+
+/** A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. */
+export function checkCode(ctx: AppContext, userId: string, code: string, now: number): 'totp' | 'recovery' | null {
+  const r = rowOf(ctx.db, userId)
+  if (!r?.enabled_at) return null
+  const c = code.trim()
+  if (/^\d{6}$/.test(c)) return spendTotp(ctx, r, c, now) ? 'totp' : null
+  const h = recoveryHash(c)
+  const spent = ctx.db.query('UPDATE user_mfa_recovery SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(new Date(now).toISOString(), userId, h).changes
+  return spent === 1 ? 'recovery' : null
+}
+
+/** This sign-in entered a code. */
+export function markSessionVerified(db: Database, sessionId: string, now: number): void {
+  db.query('UPDATE sessions SET mfa_at = ? WHERE id = ?').run(new Date(now).toISOString(), sessionId)
+}
+
+/** Remove the person's authenticator and recovery codes (server CLI after a lost phone). */
+export function resetMfa(db: Database, userId: string): boolean {
+  const n = db.query('DELETE FROM user_mfa WHERE user_id = ?').run(userId).changes
+  db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
+  return n > 0
+}

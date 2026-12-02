@@ -1,0 +1,92 @@
+# CASA revalidation on team servers: MFA for owners and admins, 48-hour temporary credentials, upload type checks
+
+- Date: 2026-12-02
+- Status: accepted
+- Supersedes: the 7-day lifetime of temporary passwords (docs/DECISIONS.md, temporary passwords); uploads of any type
+  into team files
+- Branch: fix/casa-reval-ax (Google CASA AL1 by TAC Security, results 2026-12-02; the CTO approved fixing all of them)
+
+## 3.3.1: administrative interfaces use MFA
+
+- **Ask:** the tester found that team owners and admins reach the team server's administration with a password (or a
+  Google sign-in) alone.
+- **Rule:** every owner and admin has a second factor, an authenticator app (TOTP, RFC 6238: HMAC-SHA1, 30-second
+  steps, 6 digits, one step of drift each way, a step once accepted never again). A session of an owner or admin is
+  pending until a code is entered in it (`sessions.mfa_at`, migration 136_a); every endpoint whose auth level is
+  admin, admin-reauth, owner or owner-reauth refuses a pending session with 403 `forbidden`, `params.reason`
+  `mfa_required` (`server/src/http/route.ts` enforceAuth). How the person signed in does not matter (password, Google,
+  invite, the desktop or phone app's codes). The web app (also inside the desktop and phone apps) shows only the code
+  step until then: the first time a QR code, the key to type, a code to confirm, and ten recovery codes shown once.
+  - The secret: 20 random bytes, AES-256-GCM sealed with its own key file `<secrets>/mfa/credentials.key` (0600, never
+    in the database or its backups), bound to the person's id.
+  - Recovery codes: ten, 10 characters each, only their SHA-256 stored, each used once.
+  - Wrong codes count on the person's re-check limit (the same counter as a wrong password at a re-check) and are
+    audited (`auth.mfa_failed`); `auth.mfa_enrol_started`, `auth.mfa_enrolled`, `auth.mfa_verified` (`method` totp or
+    recovery) and `auth.mfa_reset` record the rest.
+  - Lost phone and codes: the server's CLI `mfa-reset --username U` (whoever administers the server) removes the
+    authenticator and ends the person's sessions; the next sign-in enrols again.
+  - A member made owner or admin is asked at their next request to an admin endpoint.
+- **Left out:** a demo server (MYCEL_DEMO: fictional people, a public password, no real data). Members and guests
+  (no administration). WebAuthn/passkeys (later).
+- **Why TOTP:** it works offline on the self-installed and office servers, with no SMS or e-mail provider, and every
+  common authenticator app reads it.
+
+## 1.1.2: system-generated initial passwords and activation codes
+
+- **Ask:** initial passwords and activation codes have letters and numbers, at least 6 characters, are valid at most
+  48 hours and cannot become a permanent credential.
+- **Rule:**
+  - A temporary password (admin "add member" or "new temporary password") is valid 48 hours, was 7 days
+    (`TEMP_PASSWORD_TTL_HOURS`; migration 136_a cuts one set before to 48 hours from the update). The one the server
+    makes is a word and four digits (8-11 characters); one the admin types must also have a letter and a digit. It is
+    one-time as before: the person must set their own password at the first sign-in (`must_change_password`), the
+    temporary sign-in lives one hour, and 50 wrong tries void it.
+  - The first-run setup token the server makes (`<data>/setup-token`, the installer's copy `<base>/setup/code`) is
+    replaced by a new random one 48 hours after it was made (`refreshSetupToken`: at start and at every setup check),
+    and is spent at setup. A token the operator gives in `MYCEL_SETUP_TOKEN` is theirs and is left alone.
+  - Already within the rule: the desktop app's sign-in codes (32 random bytes, 3 minutes, once), reset links (32
+    bytes, 24 hours, once), invite links, the hosting console's owner claim (32 bytes, 30 minutes, once).
+- **Left out:** the account console's e-mail sign-in code (account.trina.app) belongs to trina-cloud. If it changes
+  from 6 digits to letters and digits, `APP_EMAIL_CODE_RE` in `shared/src/cloud-protocol/owner-claim.ts` and the
+  desktop app's input follow it.
+
+## 5.2.1: malicious file uploads
+
+- **Ask:** describe the file-type validation of every upload surface; team files took any type.
+- **Rule:** one check, `server/src/uploads/file-type.ts`, on the bytes as they arrived and before a file is put
+  anywhere:
+  1. a denylist of extensions that run when opened (Windows programs and libraries, installers, script host files,
+     shortcuts, `.reg`, Java programs), any of the name's extensions;
+  2. content sniffing of the first 4 KiB: a native program (Windows PE, Linux ELF, macOS Mach-O) is refused whatever
+     its name;
+  3. a type with a fixed signature must have it (PNG, JPEG, GIF, WebP, PDF, ZIP, DOCX/XLSX/PPTX, HWPX);
+  4. voice input takes sound and video containers only.
+
+  | Upload surface | Endpoint | Where the check runs | Accepts |
+  |---|---|---|---|
+  | Team files (Files screen) | `POST /api/files/upload` | `http/route.ts` multipart, before the handler | any data file; 1-3 above |
+  | Chat attachments | `POST /api/uploads` | same | same |
+  | Room files | `POST /api/rooms/:id/files` | same | same |
+  | Voice input | `POST /api/transcribe`, `POST /api/transcribe/piece` | same (`AUDIO_UPLOADS` in `http/route.ts`) | sound and video only |
+  | Plugin inspection (admin) | `POST /api/admin/plugins/inspect` | same; then the signed-package check | `.trinaplugin` signed archives |
+  | Chunked uploads (large files to a folder, a chat, a room, voice input) | `POST /api/upload-sessions` and `.../complete` | the name at the start (`uploads/sessions.ts` checkTarget), the assembled file at complete (`finish`); a refused file is deleted | as above for each target |
+  | MCP connector (upload links and `upload_file`) | `PUT /connector-uploads/:token`, the `upload_file` tool | `connectors/remote-mcp/upload.ts` placeConnectorUpload | same as team files |
+  | Profile photo, team icon, connection and room app icons | `PUT /api/me/avatar`, `/api/admin/team-icon`, ... | decoded where taken | PNG, JPEG, WebP images only |
+
+  Nothing uploaded is run or served as a page: files are stored outside the web root and served with
+  Content-Disposition, `X-Content-Type-Options: nosniff` and a sandboxing Content-Security-Policy, a page or script
+  type shown inline as text/plain (`team-files/download.ts` streamFile).
+- **Why a denylist and not an allowlist for team files:** team files are the team's shared drive (code, documents,
+  archives, data of any program); an allowlist would refuse ordinary work files. What can harm a person who opens a
+  file, a program or a script host file, is refused.
+- **Left out:** antivirus scanning.
+
+## Tests
+
+`tests/unit/a-admin-mfa.test.ts` (RFC 6238 vectors, enrolment, refusal before the code, replay, recovery codes,
+rate limit, CLI reset, demo), `tests/unit/a-temp-passwords.test.ts` (48 hours, letters and digits),
+`tests/unit/a-setup-token-ttl.test.ts`, `tests/unit/c-upload-file-type.test.ts`.
+
+## Version impact
+
+minor: owners and admins add an authenticator app at their next sign-in.
