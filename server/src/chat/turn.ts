@@ -21,7 +21,7 @@ import { safeOpsEnabled } from "../safe-ops/runner"
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
+import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, enginePrepTool, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
 import { recordSent, webEcho } from '../tools/connection-urls'
 import { normUrl, rememberUrls } from '../tools/url-gate'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
@@ -2731,8 +2731,9 @@ export class TurnExec {
         // called (chat/tools.ts), before the call reaches the service (tools/connection-urls.ts)
         if (!e.name.startsWith(TEAM_TOOL_PREFIX)) { recordSent(this.rt.db, this.spec.chatId, e.input); this.engineToolIds.add(e.id) }
         if (tool === 'agent') return this.startSubtask(e.id, e.input)
-        // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header
-        if (HIDDEN_STEP_TOOLS.has(tool)) return
+        // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header; nor is
+        // an engine getting a tool ready (Claude Code's tool search: step-labels.ts enginePrepTool)
+        if (HIDDEN_STEP_TOOLS.has(tool) || enginePrepTool(tool)) return
         const kind = ENGINE_TEXT_STEP_KIND(tool)
         // a search whose query is not known yet (Codex names it at the end) shows as running, not as "Web search: "
         // a read of the work folder shows $TRINA_WORK/…, never the server's absolute path, and names no team path
@@ -2941,7 +2942,7 @@ export class TurnExec {
   private endPiece(name: string, input: unknown) {
     // bookkeeping calls (a title, a to-do list, a memory) end no piece: "answer, then remember" keeps its answer (review)
     const tool = name.startsWith(TEAM_TOOL_PREFIX) ? name.slice(TEAM_TOOL_PREFIX.length) : name
-    if (HIDDEN_STEP_TOOLS.has(tool) || INTERIM_KEEPS.has(tool)) return false
+    if (HIDDEN_STEP_TOOLS.has(tool) || INTERIM_KEEPS.has(tool) || enginePrepTool(tool)) return false
     const at = this.pieceStart
     // (a command, a sub-agent's brief and a step's label deliver no words: a piece that repeats them is narration)
     if (at !== null && this.narration.active && this.narration.copiedInto(this.writtenText.slice(at), deliveredArgs(name, input, this.writtenText.slice(at)))) { this.pieceStart = null; return false }

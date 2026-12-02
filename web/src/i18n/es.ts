@@ -863,7 +863,7 @@ export const es: Record<MessageKey, string> = {
   'steps.calls': "{n, plural, one {# vez} other {# veces}}",
   'steps.runNotDone': "{n, plural, one {# no funcionó} other {# no funcionaron}}",
   'steps.runShow': "Ver cada una",
-  'steps.subtaskToolUses': "{n, plural, one {# uso de herramienta} other {# usos de herramientas}}",
+  'steps.subtaskToolUses': "{n, plural, one {# paso} other {# pasos}}",
   'steps.secs': "{s} s",
   'steps.minSecs': "{m} min {s} s",
   'steps.subtaskShow': "Ver los pasos de la subtarea",

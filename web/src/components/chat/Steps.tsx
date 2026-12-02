@@ -35,7 +35,7 @@ import { meGuest } from '../../lib/guests'
 import { api, API, ApiError, errorText } from '../../lib/api'
 import { refreshQueue, useQueuePlace } from '../../lib/devEnvQueue'
 import { toast } from '../../store/ui'
-import { chatPlaceWords, localizeStep, mediaStepKind, READ_ONLY_TOOLS, REMOVED_READ_ONLY_TOOLS, slidesStep, stepPlace, unansweredStep } from '@mycel/shared'
+import { chatPlaceWords, enginePrepTool, localizeStep, mediaStepKind, READ_ONLY_TOOLS, REMOVED_READ_ONLY_TOOLS, slidesStep, stepPlace, unansweredStep } from '@mycel/shared'
 import type { Memory, Message, Step } from '@mycel/shared/api'
 import { useSkillTitle } from '../../lib/skillTitles'
 import { useLocale, useT } from '../../i18n'
@@ -52,7 +52,7 @@ type TFunction = ReturnType<typeof useT>
 const ICON = { tool: Wrench, thinking: Brain, web_search: Globe, browser: Monitor, artifact: Shapes, ask_user: MessageCircleQuestion } as const
 const FILE_TOOLS = new Set(['read', 'grep', 'glob', 'list', 'write', 'edit', 'edit_files'])
 
-/** "12 tool uses · 1m 20s" of a sub-task (either part may be unknown yet) */
+/** "12 steps · 1m 20s" of a sub-task (either part may be unknown yet) */
 export function subtaskStats(sub: Step['subtask'], t: TFunction): string {
   if (!sub) return ''
   const parts: string[] = []
@@ -676,8 +676,9 @@ export default function Steps({ steps: all, streaming, failed = false, receipt, 
   const [open, setOpen] = useState(false)
   // a demo server's replayed answer: its note is no step of the work (shown in the opened list only)
   const note = all.find((s) => s.tool === DEMO_REPLAY_STEP)
-  // the to-do list is its own card under the steps (TodoCard.tsx), not a row of them
-  const steps = all.filter((s) => s !== note && !s.todos)
+  // the to-do list is its own card under the steps (TodoCard.tsx), not a row of them; an engine getting a tool ready
+  // (a tool search saved before the server stopped making its step) is no step of the work
+  const steps = all.filter((s) => s !== note && !s.todos && !enginePrepTool(s.tool))
   // a team skill on team files, once the answer is done
   const rec = !streaming && receipt && receipt.teamFiles > 0 ? receipt : null
   const skill = useSkillTitle(rec?.skill.path ?? null, rec?.skill.name ?? '')
