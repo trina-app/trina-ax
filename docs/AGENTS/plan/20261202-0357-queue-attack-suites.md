@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 03:57
 - Branch: `ci/queue-attack-suites`
-- Status: in progress
+- Status: done
 - Where: `.github/workflows/ci.yml` (the workflow the queue runs) and its test `tests/unit/ci-merge-queue.test.ts`.
   Why: the queue's own CI decides what lands on dev; `dev-build.yml` is not touched.
 - Version impact: none, CI only (no shipped code changes).
@@ -60,4 +60,7 @@ YAML parse of `ci.yml`.
 
 ## Result
 
-Filled in at the end.
+Built as planned. `linux-docker` runs on `merge_group` (needs `scope`; not docs-only, not in mode `tested`), restores
+the native cache, and the required check needs it and requires its success on a queued entry only. tests/security was
+already in the queue's unit shards. `t1-alert.yml` and `dev-build.yml` are unchanged. Decision:
+`docs/decisions/20261202-queue-attack-suites.md`.
