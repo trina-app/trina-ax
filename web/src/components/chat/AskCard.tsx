@@ -117,11 +117,13 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
         )}
       />
     )
+    // an office-network address in the person's Chrome says so (QA TC-9642: it read "in the in-app browser")
+    const chromeTitle = t(r.office ? 'ask.chromeOfficeTitle' : 'ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })
     if (chromeSite)
       return (
-        <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })} data-testid="site-card" data-chrome="">
+        <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={chromeTitle} data-testid="site-card" data-chrome="">
           <p className="flex items-start gap-1.5 text-sm font-medium">
-            <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })}</span>
+            <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{chromeTitle}</span>
           </p>
           <div className="mt-1 space-y-2 text-sm">
             <p className="line-clamp-2 break-all text-xs text-faint" title={r.url}>

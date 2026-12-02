@@ -946,6 +946,7 @@ export const ko = {
   'ask.siteBody': 'AI가 앱 안 브라우저로 {host} 사이트를 열려고 해요. 허용할까요?',
   // the site card for the person's own Chrome (components/chat/AskCard.tsx)
   "ask.chromeSiteTitle": "AI가 내 브라우저 프로필 '{profile}'에서 {host} 사이트를 쓰려고 해요",
+  "ask.chromeOfficeTitle": "AI가 내 브라우저 프로필 '{profile}'에서 사내망 주소 {host}를 열려고 해요",
   "ask.chromeAlways": "이 사이트 항상 허용 ({site})",
   "ask.chromeAllSites": "이 프로필에서 모든 사이트 허용",
   "ask.chromeAllProfiles": "모든 프로필에 적용",

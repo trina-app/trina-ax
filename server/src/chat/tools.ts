@@ -2101,7 +2101,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           const keep = teamAllowsAlways(rt.db)
           const allowedHere = () => { const k = paneSiteKey(u.href!); if (k) { officeHosts.add(k); sites.add(k) } }
           if (exec.allowedHosts.has(host) || (keep && rt.siteGranted(spec.userId, host))) { allowedHere(); return 'ok' }
-          const decision = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url: url.slice(0, 2000), host, reason: tr('browserSite', spec.locale, { host }), ...(keep ? {} : { noAlways: true as const }) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+          const decision = await exec.waitForPerson(officeSiteCard(exec, url.slice(0, 2000), host, keep, profile), { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
           if (decision === 'once' || decision === 'always') allowedHere()
           if (decision === 'always' && keep) rt.grantSite(spec.userId, host)
           else if (decision === 'once' || decision === 'always') exec.allowedHosts.add(host)
@@ -2237,6 +2237,18 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
  * to do next"): no retry, no other tool, one short question. */
 export const CHROME_STOPPED = 'The user pressed Stop in their browser, so this answer stops here: nothing more is done, in the browser or with any other tool. Do not call any tool again in this answer. Tell the user in one short sentence what was done so far, and ask what they want to do next.'
 
+/**
+ * The office-network card (a private address: the office grant, browser_site_grants). In one of the person's own
+ * Chrome profiles it says so, as every other card there does: `chrome` and the profile, and Always names the host it
+ * keeps; else (the desktop app's own browser) the in-app browser's office card. QA TC-9642: the card for a Chrome
+ * profile said "in the in-app browser".
+ */
+export function officeSiteCard(exec: Pick<TurnExec, 'spec'>, url: string, host: string, keep: boolean, profile: { label: string; app?: boolean } | null): Extract<TurnRequest, { kind: 'browser_site' }> {
+  const L = exec.spec.locale
+  if (profile && !profile.app) return { kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, office: true, profile: profile.label, reason: tr('chromeOfficeSite', L, { host, profile: profile.label }), ...(keep ? { site: host } : { noAlways: true as const }) }
+  return { kind: 'browser_site', requestId: uuidv7(), url, host, reason: tr('browserSite', L, { host }), ...(keep ? {} : { noAlways: true as const }) }
+}
+
 /** a call asks the person about at most this many sites in a row in their Chrome (a page that keeps sending it on to new
  * sites stops here) */
 const CHROME_SITE_ASKS = 3
@@ -2270,7 +2282,7 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   if (spec.clientKind === 'schedule') return `Not opened: ${host} is not allowed in ${where}, and nobody can answer a question during a scheduled run. Tell the user: open it once in a chat and press "Always allow" for that profile (or add it in Settings › Browser), and the task can use it from then on.`
   if (need.office) {
     if (exec.allowedHosts.has(host) || (keep && rt.siteGranted(spec.userId, host))) { office.add(host); sites.add(host); return null }
-    const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, reason: tr('browserSite', spec.locale, { host }), ...(keep ? {} : { noAlways: true as const }) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+    const d = await exec.waitForPerson(officeSiteCard(exec, url, host, keep, profile), { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
     if (d !== 'once' && d !== 'always') return `The user did not allow opening ${host} (an office-network address) in their Chrome. Stop and tell the user what you could not do.`
     if (d === 'always' && keep) rt.grantSite(spec.userId, host)
     else exec.allowedHosts.add(host)
