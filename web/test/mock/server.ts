@@ -7588,7 +7588,7 @@ export class MockServer {
   // roomsUnseen?, unchecked?, earlierFiles?} | null (what the preview and a save's check say for adds that bring in new
   // people until the next reset; a save of new people needs the key "ok:<the picks>", the preview's), fail?: n (the
   // next n saves answer 500), previewFail?: n (the next n previews answer 503)}. A saved add leaves a "chat.shared" notice for each person who starts to see it.
-  peopleShared = new Map<string, { subjects: { subjectType: 'user' | 'group'; subjectId: string }[] }>()
+  peopleShared = new Map<string, { subjects: { subjectType: 'user' | 'group'; subjectId: string }[]; room?: string }>()
   /** `${userId}:${chatId}`: hidden from that person's lists ("Hide from my list") */
   peopleHidden = new Set<string>()
   /** who was one of a chat's people (chat_audience_past): their link says "no longer shared with you" (QA TC-2009) */
@@ -7612,7 +7612,16 @@ export class MockServer {
       if (x.subjectType === 'user') { if (this.users.some((u) => u.id === x.subjectId && u.status === 'active')) out.add(x.subjectId) }
       else for (const id of this.groups.find((g) => g.id === x.subjectId)?.memberIds ?? []) if (this.users.some((u) => u.id === id && u.status === 'active')) out.add(id)
     }
+    // a side chat shared with its room (docs/decisions/20261202-side-chat-share-room.md): the room's people, never a guest
+    if (ps.room) for (const id of this.sideRoomPeople(ps.room) ?? []) out.add(id)
     return [...out]
+  }
+
+  /** the people of a room (its manager and peers here), active and not guests; null: no such room */
+  sideRoomPeople(roomId: string): string[] | null {
+    const room = this.rooms.find((r) => r.id === roomId)
+    if (!room) return null
+    return [...new Set([...(room.managerId ? [room.managerId] : []), ...room.peers.map((p) => p.id)])].filter((id) => this.users.some((u) => u.id === id && u.status === 'active' && !(u as { guest?: boolean }).guest))
   }
 
   // ---------------- a member shares their own file (server/src/files/shares.ts, short; QA TC-3093) ----------------
@@ -7855,6 +7864,8 @@ export class MockServer {
         const p = (await h.previewChatAudience!({ ...c, body: { subjects: body.subjects } } as Ctx)) as { check: unknown; previewKey: string }
         return { status: 'confirm', check: p.check, confirmKey: p.previewKey, reason: 'changed' }
       }
+      // (a side chat's room mode passes through as it is: SideChatShareDialog)
+      if ((c.body as { room?: boolean }).room !== undefined) return base(c)
       const r = (await base({ ...c, body: { subjects: body.subjects, ...(k ? { confirmKey: k } : {}) } } as Ctx)) as Record<string, unknown> & { status: string; confirmKey?: string; check?: Record<string, unknown> }
       if (r.status === 'confirm') return left.length ? { ...r, check: { ...r.check, madeFiles: out(left) }, confirmKey: `${r.confirmKey}#${filesKey(chatId)}` } : r
       const n = body.withFiles ? copyAll(chatId, left) : 0
@@ -8801,6 +8812,7 @@ export class MockServer {
           answering: runner ? { name: runner.name, ...(s.waiting ? { waiting: true as const } : {}) } : null,
           ...this.othersWaiting(chat.id, viewer.id),
           mine: true, canDelete: creator, canUpload: !this.allConfidential,
+          ...(ps.room ? { room: { id: ps.room, name: this.rooms.find((r) => r.id === ps.room)?.name ?? '' } } : {}),
         },
       }
     }
@@ -8881,13 +8893,17 @@ export class MockServer {
       const ownerId = s?.by.id ?? this.chatOwners.get(chat.id) ?? viewer.id
       const owner = this.users.find((u) => u.id === ownerId)
       const by = { id: ownerId, name: owner?.name ?? ownerId }
+      // a side chat: its room, the only people it can be shared with
+      const people = chat.sideRoomId ? this.sideRoomPeople(chat.sideRoomId) : null
+      const roomRow = chat.sideRoomId ? this.rooms.find((r) => r.id === chat.sideRoomId) : undefined
+      const room = people && roomRow ? { room: { id: roomRow.id, name: roomRow.name ?? '', members: people.length, shared: !!this.peopleShared.get(chat.id)?.room } } : {}
       if (!this.peopleShared.has(chat.id)) {
         if (s) return { kind: 'project', canEdit: false, by, subjects: [] }
-        return { kind: 'private', canEdit: ownerId === viewer.id && !chat.projectId && !chat.sideRoomId, by, subjects: [] }
+        return { kind: 'private', canEdit: ownerId === viewer.id && !chat.projectId && (!chat.sideRoomId || !!people), by, subjects: [], ...room }
       }
       const groups = this.peopleShared.get(chat.id)!.subjects.some((x) => x.subjectType === 'group')
       const full = ownerId === viewer.id || viewer.role !== 'member'
-      return { kind: 'people', canEdit: ownerId === viewer.id, by, subjects: rowsOf(chat.id, viewer), ...(!groups || full ? { count: this.peopleAudience(chat.id).length } : {}) }
+      return { kind: 'people', canEdit: ownerId === viewer.id, by, subjects: rowsOf(chat.id, viewer), ...(!groups || full ? { count: this.peopleAudience(chat.id).length } : {}), ...room }
     }
     /** the chat as `u` may see it here: anyone else gets the 404 of a missing chat */
     const sees = (chatId: string, u: User): Chat => {
@@ -8912,7 +8928,7 @@ export class MockServer {
       })
     }
     // the save and its dry run (the Share dialog's preview, QA TC-3092): one body, `dry` returns the check and its key
-    const putOrPreview = (c: Ctx & { body: { subjects: unknown[]; confirmKey?: string } }, dry: boolean): unknown => {
+    const putOrPreview = (c: Ctx & { body: { subjects: unknown[]; confirmKey?: string; room?: boolean } }, dry: boolean): unknown => {
       const chat = sees(c.params.id!, c.user)
       const no = (status: number, reason: string, message: string): never => fail(status === 400 ? 'validation' : 'conflict', status, message, undefined, { reason })
       const s = this.sharedChats.get(chat.id)
@@ -8923,7 +8939,39 @@ export class MockServer {
         if (p?.folderPath.startsWith('users/')) no(409, 'project_personal', '개인 프로젝트의 채팅은 나만 봐요. 다른 사람과 공유하려면 채팅을 프로젝트 밖으로 옮겨 주세요.')
         no(409, 'share_people_in_project', '프로젝트에 있는 채팅은 프로젝트 멤버와 공유돼요.')
       }
-      if (chat.sideRoomId) no(409, 'side_chat', '대화방의 사이드 채팅은 공유할 수 없어요.')
+      if (c.body.room && !chat.sideRoomId) no(400, 'room_only_side_chat', '방 사람에게 공유는 대화 옆에서 연 채팅만 할 수 있어요.')
+      if (chat.sideRoomId) {
+        // a side chat: its room's people only (server/src/chat/people-share.ts room mode)
+        if ((c.body.subjects as unknown[]).length) no(409, 'side_chat', '대화 옆에서 연 채팅은 그 대화의 사람에게만 공유할 수 있어요.')
+        const ps0 = this.peopleShared.get(chat.id)
+        const people = this.sideRoomPeople(chat.sideRoomId)
+        if (c.body.room) {
+          if (!people) no(409, 'side_chat_room_gone', '이 옆 채팅의 방에 더 이상 있지 않아서 방 사람에게 공유할 수 없어요.')
+          if (ps0?.room) return dry ? { check: { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }, previewKey: '' } : { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
+          if (this.allConfidential || chat.confidential) no(409, 'safe_ops', '팀의 보안 설정 때문에 지금은 채팅을 새로 공유할 수 없어요.')
+          const gained = people!.filter((id) => id !== c.user.id)
+          const ask = this.peopleConfirm ?? {}
+          const check = { added: gained.length, memoryAnswers: ask.memoryAnswers ?? 0, fileAnswers: ask.fileAnswers ?? 0, accountAnswers: ask.accountAnswers ?? 0, places: ask.places ?? [], otherPlaces: false, roomsUnseen: !!ask.roomsUnseen, unchecked: ask.unchecked ?? 0 }
+          const k = `room:${chat.sideRoomId}`
+          if (dry) return { check, previewKey: gained.length ? k : '' }
+          if (gained.length && c.body.confirmKey !== k) return { status: 'confirm', check, confirmKey: k, reason: c.body.confirmKey === undefined ? 'unchecked' as const : 'changed' as const }
+          this.sharedChats.set(chat.id, { by: { id: c.user.id, name: c.user.name }, projectId: '', runner: null, waiting: false })
+          this.peopleShared.set(chat.id, { subjects: [], room: chat.sideRoomId })
+          const past = this.peoplePast.get(chat.id) ?? new Set<string>()
+          for (const id of gained) past.add(id)
+          this.peoplePast.set(chat.id, past)
+          this.publish({ type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } })
+          return { status: 'saved', chat: this.sharedView(chat, c.user)!, audience: audienceOf(chat, c.user) }
+        }
+        if (!ps0) no(409, 'side_chat', '대화 옆에서 연 채팅은 그 대화의 사람에게만 공유할 수 있어요.')
+        if (dry) return { check: { added: 0, memoryAnswers: 0, fileAnswers: 0, accountAnswers: 0, places: [], otherPlaces: false, roomsUnseen: false, unchecked: 0 }, previewKey: '' }
+        const lost = this.peopleAudience(chat.id).filter((id) => id !== c.user.id)
+        for (const id of lost) this.sharedSend((uid) => (uid === id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'deleted', chat: null } } : null))
+        this.peopleShared.delete(chat.id)
+        this.sharedChats.delete(chat.id)
+        this.sharedSend((uid) => (uid === c.user.id ? { type: 'chat.updated', data: { chatId: chat.id, change: 'updated', chat } } : null))
+        return { status: 'saved', chat, audience: audienceOf(chat, c.user) }
+      }
       const wanted = (c.body.subjects as { subjectType: 'user' | 'group'; subjectId: string }[]).filter((x, i, all) => !(x.subjectType === 'user' && x.subjectId === c.user.id) && all.findIndex((y) => y.subjectType === x.subjectType && y.subjectId === x.subjectId) === i)
       if (wanted.length > 100) no(400, 'audience_full', '채팅 하나는 사람과 부서를 합쳐 100개까지 공유할 수 있어요. 먼저 몇 개를 빼 주세요.')
       const ps = this.peopleShared.get(chat.id)

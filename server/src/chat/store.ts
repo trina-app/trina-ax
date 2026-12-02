@@ -30,6 +30,9 @@ export interface ChatRow {
   /** migration 298: shared with chosen people and groups (chat_audience; chat/people-share.ts); its project_id is NULL
    * and shared_at stays NULL. null: not shared that way */
   people_shared_at: string | null
+  /** migration 704: a side chat (side_room_id) shared with the people of its room (chat/chat-audience.ts sharedRoomOf);
+   * people_shared_at is set too. null or absent: not */
+  room_shared_at?: string | null
   /** migration 456: the chat's depth (Effort: quick | normal | thorough); null = not chosen (the team default) */
   effort: string | null
   /** migration 462: a copy of this shared chat, made by "Continue in a chat only you see" (chat/fork.ts), ending at its
@@ -72,7 +75,7 @@ export interface ProjectRow {
   folder_made?: number
 }
 
-export const CHAT_COLS = 'id, user_id, project_id, title, engine, model, engine_session_id, engine_session_leaf_id, session_tainted, active_leaf_id, created_at, updated_at, deleted_at, title_source, room_id, seen_at, shared_at, side_room_id, people_shared_at, effort, fork_of, fork_at, fork_title, fork_pending, fork_parent'
+export const CHAT_COLS = 'id, user_id, project_id, title, engine, model, engine_session_id, engine_session_leaf_id, session_tainted, active_leaf_id, created_at, updated_at, deleted_at, title_source, room_id, seen_at, shared_at, side_room_id, people_shared_at, room_shared_at, effort, fork_of, fork_at, fork_title, fork_pending, fork_parent'
 export const MESSAGE_COLS = 'id, chat_id, parent_id, role, author_id, content, attachments, steps, status, error, turn_id, engine, model, files, client_message_id, created_at, updated_at, stop_reason, history_trimmed, history_small_model, stopped_for, fork_copy, withheld_copy'
 export const PROJECT_COLS = 'id, name, folder_path, instructions, created_by, created_at, instructions_author, instructions_authored, trashed_with, share_chats, folder_made'
 

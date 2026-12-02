@@ -57,6 +57,7 @@ import { historyRoom, openHistories } from './history'
 import { countedUnreadIn } from './inbox'
 import { searchRoomFiles, searchRoomMessages, type SearchInput, listMyRoomFiles, listRoomFiles, recentRoomFiles } from './search'
 import { tr } from '../chat/i18n'
+import { sideChatsAfterRoomDrop } from '../chat/side-share'
 import { roomMentionAllIn } from '@mycel/shared/api'
 import { loadPrincipal, RuleSet, type Principal } from '../policy/access'
 import { dropLinksInTx, linkedRoomSeats, linkedRoomsOf, linkedSightFlips } from './project-link'
@@ -564,6 +565,8 @@ export class Rooms {
     }
     // a guest out of every place of theirs is switched off (owner decisions 2026-11-14, 2026-11-15)
     afterGuestsLeft(this.ctx, gone, actorId)
+    // the room's side chats shared with its people: the people out of it lose them now (chat/side-share.ts)
+    try { sideChatsAfterRoomDrop(this.ctx, roomId, gone) } catch (e) { this.ctx.log.warn('side chats after a room leave failed', { err: e }) }
     if (r.archived) return
     const room = roomRow(this.db, roomId)
     const rules = rulesOnce(this.db)

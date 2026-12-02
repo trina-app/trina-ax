@@ -46,7 +46,7 @@ opens the same dialog / says the reason in a toast).
 ## Decisions
 
 `docs/decisions/20261202-side-chat-share-room.md`: amends
-[Share in the title row](../../DECISIONS.md#share-in-the-title-row--공유-버튼은-제목-줄-오른쪽에-feat project-share-button-2026-11-15-the-owner-qa-tc-3283-and-the-next-row)
+"Share in the title row" in [the archive](../../DECISIONS.md)
 ("can't share → hidden" becomes "can't share → the reason in its place") and the side-chat rule that a side chat is
 never shared.
 
