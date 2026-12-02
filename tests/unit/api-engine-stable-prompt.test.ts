@@ -59,11 +59,11 @@ describe('tools on demand', () => {
     loaded.add('edit_pdf')
     expect(apiOfferedTools(all, loaded).tools.map((t) => t.function.name)).not.toContain(LOAD_TOOLS)
   })
-  test('the set: decks, video, PDF and Office editing, zip, schedules, access changes, skill files, past chats', () => {
-    // (22: #365 added promo_video_versions to the video tools a turn loads when it needs them; 23: search_chats,
-    // docs/decisions/20261130-past-chat-search.md)
-    expect(API_DEFERRED_TOOLS.size).toBe(23)
-    expect(API_DEFERRED_TOOLS.has('search_chats')).toBe(true)
+  test('the set: decks, video, PDF and Office editing, zip, schedules, access changes, skill files', () => {
+    // (22: #365 added promo_video_versions to the video tools a turn loads when it needs them; search_chats was here for
+    // a day and left: the instructions send everyday requests to it, tests/unit/routed-tools-loaded.test.ts)
+    expect(API_DEFERRED_TOOLS.size).toBe(22)
+    expect(API_DEFERRED_TOOLS.has('search_chats')).toBe(false)
     for (const keep of ['list', 'glob', 'grep', 'read', 'write', 'edit', 'share_file', 'make_file', 'ask_user', 'rooms', 'room_read', 'post_to_room', 'skill']) expect(API_DEFERRED_TOOLS.has(keep)).toBe(false)
   })
 
