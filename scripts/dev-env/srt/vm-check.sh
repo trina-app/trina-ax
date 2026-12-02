@@ -30,8 +30,8 @@ command -v jq >/dev/null && command -v curl >/dev/null || { apt-get update -q &&
 
 # ---- 1. the server account and its folders ----
 id "$ID" >/dev/null 2>&1 || useradd --system -U -d "$BASE/data" -s /usr/sbin/nologin "$ID"
-install -d -o root -g root -m 755 "$BASE" "$BASE/root"
-for d in app data team config secrets setup status run run/tools agent agent/codex-auth; do install -d -o "$ID" -g "$ID" -m 750 "$BASE/$d"; done
+install -d -o root -g root -m 755 "$BASE" "$BASE/root" "$BASE/run"
+for d in app data team config secrets setup status run/tools agent agent/codex-auth; do install -d -o "$ID" -g "$ID" -m 750 "$BASE/$d"; done
 echo '{"hosted":true}' > "$BASE/root/install.json"
 # the preview runs two dev servers at once: a plan with more slots
 RUNNING=1; [ "$MODE" != preview ] || RUNNING=3

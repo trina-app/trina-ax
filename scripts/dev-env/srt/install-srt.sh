@@ -285,7 +285,7 @@ CTL_HELP=$([ -x "$CTL" ] && "$CTL" devenv-acl --help 2>&1 || true)
 if ! grep -q 'run-uid' <<< "$CTL_HELP"; then RUN_MODE=server; RUN_WHY="root/mycel-ctl has no devenv-acl (an older kit)"
 elif ! ensure_run_account; then RUN_MODE=server
 elif ! PROBE_OUT=$("$CTL" devenv-acl probe --base "$BASE" --run-uid "$(id -u "$RUN_USER")" --server-uid "$SRV_UID" --server-gid "$SRV_GID" 2>&1); then
-  RUN_MODE=server; RUN_WHY="the team folder takes no POSIX ACLs (${PROBE_OUT//$'\n'/ })"
+  RUN_MODE=server; RUN_WHY="mycel-ctl devenv-acl probe: ${PROBE_OUT//$'\n'/ } (the team folder must take POSIX ACLs)"
 fi
 TEMPLATE_WAS=$(mktemp); HAD_TEMPLATE=0
 [ -f "$TEMPLATE" ] && cp "$TEMPLATE" "$TEMPLATE_WAS" && HAD_TEMPLATE=1
