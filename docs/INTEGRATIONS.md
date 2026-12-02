@@ -377,9 +377,11 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   rule, `prompt.ts` `CONNECT_RULE`). The web app also warns
   before sending text that almost surely holds a key, with "Send anyway" and "Edit" (`SecretWarning`), in every box
   whose text reaches the AI: the message box, an ask_user card's own answer, editing a sent message and editing a
-  waiting one. It warns on `hasLikelySecret`: known key prefixes (also Notion, Linear, Groq and `sk-` keys in lower
-  case or hex), private keys, JWTs, `Bearer` and `Authorization: Basic` values, and labelled values such as
-  `password: hunter22` or `SECRET_KEY=…` when the label is a whole word naming a secret and the value looks like one
+  waiting one. It warns on `hasLikelyKey` (web/src/components/chat/SecretWarning.tsx): known key prefixes (also Notion,
+  Linear, Groq and `sk-` keys in lower case or hex, also inside an address), private keys, JWTs, `Bearer` values, and
+  values labelled as a key or token such as `SECRET_KEY=…`, `token: …` or a Korean key or token label (shared/src/key-labels.ts) when the label is a whole word naming a key or
+  token and the value looks like one. Never a password or a verification code (`password: hunter22`, a password in an
+  address, `Authorization: Basic`): the owner (2026-12-02) wants the AI to type the ones a person gives, like Claude
   (6+ characters, letters with digits or symbols, not an expression such as `process.env.API_KEY`,
   `response.json()` or `config.auth.token`). Not random-looking text such as a commit hash or a document link, and
   not code or settings such as `token: 4096` or `Password: required`.
@@ -758,7 +760,14 @@ or paste ([decision](decisions/20261120-github-connector.md)).
 - **Repositories.** The AI sees what the person may see AND what the app's installation covers. People choose the
   repositories on GitHub's installation page (`https://github.com/apps/<slug>/installations/new`), linked from the
   connection's page ("Choose on GitHub"); an organization's owner installs it there, or a member asks
-  them to (GitHub's own request flow). No picker of our own.
+  them to (GitHub's own request flow). No picker of our own. Signing in never installs the app, so a connected GitHub
+  connection's page says, right under its header, where GitHub lets it reach: `GET /api/integrations/:id/github-reach`
+  reads GitHub's `GET /user/installations` (and, for "Only select repositories", `/user/installations/:id/repositories`
+  for a count, at most 20) with the connection's token, at api.github.com only, and answers logins, "all" and counts,
+  never repository names. Nothing installed: a warning and "Install on GitHub"; otherwise the accounts and
+  organizations and "Add an account or organization". Kept a minute per connection; "Check again" (`fresh=1`) asks
+  GitHub now. For someone who sees the connection; 404 for any other connection, 409 without a sign-in, 503 when GitHub
+  does not answer (`service.ts githubReach`, `github/app.ts readGitHubReach`, `web/.../GitHubReach.tsx`).
 - **Without the file** the card says "Not set up yet" (a member can ask an admin; an owner or admin reads, in plain
   words, that adding the company's own GitHub App in Admin › Connected apps turns it on), and a
   sign-in fails with "registers no apps" as before. The GitHub dialog keeps Advanced › "Sign in with my own app" (hidden

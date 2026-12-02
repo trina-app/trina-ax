@@ -145,7 +145,7 @@ test('a program the person typed (not Aside or ego lite) keeps the generic line'
 })
 
 test('a failed check whose fix is to check again: a Check again button by its words, not only in ⋯ (QA TC-9009)', async () => {
-  for (const reason of ['local_failed', 'local_missing', 'local_declined']) {
+  for (const reason of ['local_failed', 'local_missing', 'local_cli_missing', 'local_declined']) {
     const m = await mount(<Page i={{ ...aside, status: 'error', lastError: 'x', lastErrorReason: reason }} />)
     try {
       expect(m.get('integration-error-refresh').textContent).toBe(translate('en', 'integrations.refresh'))
@@ -161,4 +161,21 @@ test('a failed check whose fix is to check again: a Check again button by its wo
   // a slow service: the step names the button that is now there
   expect(checkAgainFixes({ kind: 'mcp', lastError: 'x', lastErrorReason: 'timeout' }, true)).toBe(true)
   expect(translate('en', 'connectors.step.checkAgain')).not.toContain('⋯')
+})
+
+test('the app is installed without its command-line tool: its own steps and a link to its guide, never "install it first"', async () => {
+  const { LocalAppCliMissing } = await import('../../src/pages/Connectors')
+  const { localAppById } = await import('../../src/lib/localApps')
+  const m = await mount(<MemoryRouter><LocalAppCliMissing a={localAppById('aside')!} /></MemoryRouter>)
+  try {
+    const note = m.get('local-app-cli-missing')
+    expect(note.textContent).toContain(translate('en', 'localApps.aside.cliMissing'))
+    expect(note.getAttribute('data-reason')).toBe('local_cli_missing')
+    const link = m.get('local-app-cli-help')
+    expect(link.getAttribute('href')).toBe('https://aside.com/developers')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.textContent).toBe(translate('en', 'localApps.cliHelp', { name: 'Aside' }))
+  } finally { await m.unmount() }
+  const e = await mount(<MemoryRouter><LocalAppCliMissing a={localAppById('ego-lite')!} /></MemoryRouter>)
+  try { expect(e.get('local-app-cli-help').getAttribute('href')).toBe('https://lite.ego.app/document/en/docs/ego-browser') } finally { await e.unmount() }
 })

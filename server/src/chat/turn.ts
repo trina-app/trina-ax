@@ -161,6 +161,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { askRecordOutput } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
@@ -2803,7 +2804,11 @@ export class TurnExec {
         this.updateStep(e.id, patch)
         if (patch.sources) this.rememberSearchResults(e.id)
         // the start of its result, for the same record (secrets hidden before it is cut)
-        if (this.stepNotes[stepId(e.id)] && e.output) this.noteStep(stepId(e.id), { o: stepResult(tool, this.redact(e.output)) })
+        // (an answer to the AI's question keeps only what its step shows: never the person's typed text, chat/ask-record.ts)
+        if (this.stepNotes[stepId(e.id)] && e.output) {
+          const out = tool === 'ask_user' ? askRecordOutput(e.output, this.steps.find((x) => x.id === stepId(e.id))?.detail, this.spec.locale) : e.output
+          this.noteStep(stepId(e.id), { o: stepResult(tool, this.redact(out)) })
+        }
         return
       }
       case 'agent_progress':
