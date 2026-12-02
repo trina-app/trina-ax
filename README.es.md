@@ -121,6 +121,8 @@ Un servidor ejecuta Claude Code y Codex como motor para todo el equipo. Los disp
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Los dispositivos de todos (Mac, Windows, iPhone, Android, navegador) se conectan al servidor de Trina del equipo. Dentro, una única comprobación de permisos está delante del motor (Claude Code o Codex; con su propia cuenta del sistema y su sandbox en Linux), la unidad del equipo y las apps conectadas. El servidor envía las peticiones a la cuenta de IA que conecta el equipo."></picture>
 
+Cómo un solo servidor mantiene separada la IA de cada persona: [los detalles técnicos](docs/how-permissions-work.md) (en inglés).
+
 ### La IA no tiene acceso propio
 
 Cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. La misma pregunta, «Resume nuestra política de incorporación», solo puede usar un archivo de RR. HH. si la hace alguien con permiso para leerlo. Una skill le dice a la IA cómo hacer una tarea; nunca da acceso extra. Cuando la IA reparte parte de una petición grande entre IA auxiliares, cada una trabaja como la misma persona, con la misma comprobación de acceso en cada petición de archivos.
