@@ -2,8 +2,9 @@
 // profile of the person, linked now or later. "모든 프로필에 적용" on the site card, the address card and an MCP app's ask
 // page turns it on; Settings › Browser turns it on and off; a profile limited to its list stays limited; banking sites
 // still ask; the team's switches and a confidential chat decide where it holds.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import crypto from 'node:crypto'
+import dns from 'node:dns/promises'
 import { API, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type BrowserCall, type ChromeServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { updateTeamSettings } from '../../server/src/admin/settings'
@@ -98,8 +99,16 @@ describe('every profile', () => {
       // another chat, a new site in the second profile: no card, anySite sent there
       const chat2 = (await h.api('alice').call(API.createChat, { body: {} })).id
       const before = win.frames.filter((f) => f.type === 'turn.request').length
-      const r2 = await h.api('alice', { window: 'win-web-every1', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: say('https://to.news.example.org/', 'Home'), clientMessageId: cm(), attachmentIds: [] } })
-      const d2 = await win.next('message.done', (f) => f.data.messageId === r2.assistantMessage.id, 20_000)
+      // a public site: the name looks up to a public address (a name this server cannot look up asks the office-network
+      // question since the deep server review of 12-02, P3-4; this test is about the site card, not that one)
+      const lookup = spyOn(dns, 'lookup').mockImplementation((async () => [{ address: '93.184.215.14', family: 4 }]) as unknown as typeof dns.lookup)
+      let d2
+      let r2
+      try {
+        r2 = await h.api('alice', { window: 'win-web-every1', client: 'web' }).call(API.sendMessage, { params: { id: chat2 }, body: { content: say('https://to.news.example.org/', 'Home'), clientMessageId: cm(), attachmentIds: [] } })
+        const id = r2.assistantMessage.id
+        d2 = await win.next('message.done', (f) => f.data.messageId === id, 20_000)
+      } finally { lookup.mockRestore() }
       expect(win.frames.filter((f) => f.type === 'turn.request').length).toBe(before)
       expect(d2.data.message.content).not.toContain('did not allow')
       const c2 = eh.calls().filter((c) => c.turnId === r2.turnId)
