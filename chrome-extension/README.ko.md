@@ -8,7 +8,7 @@
 트리나, Claude Code, Codex, 크롬 옆 패널 어디서든 시키면 돼요.<br>
 AI는 뒤에 따로 띄운 창에서 일해요. 마우스도, 키보드도, 보던 탭도 그대로예요.
 
-[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.9.3, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
+[Chrome 웹 스토어](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.3, 비공개 링크) · [벤치마크](#벤치마크) · [개인정보 처리방침](https://trina.app/privacy) · [English](README.md)
 
 </div>
 
@@ -86,7 +86,7 @@ AI에게 브라우저를 맡기는 방법 네 가지를 나란히 놓았어요. 
 | 방문 기록에서 페이지 찾기 | ✓ 허용한 뒤에 [T2] | ✓ 메모리를 켜면 [A6] | 일부: 메모리는 "곧 나와요" [E1] | ? |
 | ***팀과 비용*** | | | | |
 | 팀 허용 관리와 감사 기록 | ✓ 프로필별 사이트 허용, 감사 기록 [T1] | 일부: 엔터프라이즈에서 누가 AI를 돌릴지 관리, 계정 정보 사용 기록 [A2] | ? | 일부: 관리자가 켜고 끄고 사이트 목록을 정해요 [C1] |
-| 가격 | 확장 프로그램은 무료, 트리나 AX 팀이 필요해요(직접 설치하면 무료, [호스팅 요금](https://ax.trina.app/pricing)) | 무료, 월 $20, $200, 엔터프라이즈 [A2] | 무료 [E1] | Claude Pro, Max, Team, Enterprise 요금제 [C1] |
+| 가격 | 확장 프로그램은 무료. 내 Claude Code·Codex·Claude로 쓰면 계정이 필요 없어요(맥). 팀 기능은 트리나 AX 팀이 필요해요(직접 설치하면 무료, [호스팅 요금](https://ax.trina.app/pricing)) | 무료, 월 $20, $200, 엔터프라이즈 [A2] | 무료 [E1] | Claude Pro, Max, Team, Enterprise 요금제 [C1] |
 | AI 모델 | 팀이 쓰는 AI: Claude Code, Codex, API 키 | 쓰고 있는 ChatGPT·Claude 요금제나 API 키 [A2] | 가져온 AI 무엇이든 [E1] | Claude [C1] |
 | ***측정*** | | | | |
 | 저희 40개 시험 (모두 같은 AI) | 30/40, 42.9초 | 30/40, 58.7초 | 15/40\*, 257.1초 | 측정 안 함 |
@@ -96,12 +96,6 @@ AI에게 브라우저를 맡기는 방법 네 가지를 나란히 놓았어요. 
 Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같은 시각에 따로따로 돌리는 방식이었는데, Claude in Chrome은 그렇게 같이 돌려 보지 않았어요.
 회사가 밝힌 숫자는 각자 환경에서 잰 값이라 저희 숫자와 비교할 수 없어요.
 
-**다른 도구가 더 나은 점**
-
-- **Aside:** 이 벤치마크에서 가장 높은 숫자를 밝혔어요. 자체 AI, 메모리, 비밀번호 보관함까지 갖춘 브라우저이고 Windows 앱도 있어요. 이미 내고 있는 ChatGPT·Claude 요금제로 쓸 수 있고, 팀 서버가 필요 없어요.
-- **ego lite:** 무료이고 팀 서버가 필요 없어요. 어떤 코딩 AI로든 분리된 공간에서 여러 일을 동시에 돌려요.
-- **Claude in Chrome:** Anthropic이 직접 만들었고 이미 Chrome 웹 스토어에 있어요. Claude 요금제만 있으면 따로 설정할 게 없고, Claude Code에 들어 있어요(`claude --chrome`). 예약 작업과 작업 녹화도 돼요.
-- **Trina AX in Chrome은 트리나 AX 팀이 있어야 해요.** 일하는 동안 크롬의 "디버깅" 막대가 보이고, 앱에서 프로필을 연결하는 건 지금은 맥만 돼요.
 
 <sub>출처, 2026-11-30에 읽음.
 [A1] [aside.com](https://aside.com) ·
@@ -140,11 +134,6 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 네 도구 모두 같은 AI(Claude Code의 Claude Sonnet), 같은 지시문, 과제당 같은 10분을 받고 같은 시각에 돌았어요. 자동화 표시는 넷 다 껐어요.
 채점자 둘(Claude Opus, Claude Sonnet)이 모든 실행을 읽고, **둘 다** 성공이라고 해야 성공으로 셌어요.
 
-**처음 숫자보다 이 숫자를 믿어도 되는 이유.** 처음 30개로 잰 시험에서는 트리나가 앞섰어요(24/30, Aside 23).
-그런데 그 30개를 보면서 트리나를 고쳤거든요. 그래서 새 과제 40개를 뽑아 다시 돌렸더니 트리나가 **꼴찌**(21/40)였어요.
-원인은 따로 뽑은 진단 세트에서 찾았어요. AI가 받는 페이지 내용이 Playwright MCP보다 8배쯤 적었어요.
-특정 과제에 맞춘 코드 없이 고친 다음에야, 아무도 열어 보지 않은 위 40개 세트를 돌렸어요. 이 세트의 지문(해시)은 코드를 고치기 전에 적어 뒀어요.
-
 **읽을 때 주의할 점**
 - 과제 40개는 작은 표본이라 1–2개 차이는 잡음이에요. Aside, 트리나, Playwright MCP는 같은 수준이에요.
 - \* ego lite는 우리 맥에서 제대로 돌지 않았어요(40개 중 18개 시간 초과). ego의 실력이 아니라 우리 환경의 결과로 봐 주세요.
@@ -154,12 +143,20 @@ Claude in Chrome은 이번 시험에 넣지 않았어요. 여러 도구를 같�
 
 ## 설치
 
-1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.9.3, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
+1. **Chrome 웹 스토어:** [Trina AX in Chrome](https://chromewebstore.google.com/detail/pfalalpmbomdafcmobbjlgekhdfjepmc) (0.10.3, 목록에 노출되지 않는 링크라 이 주소로 열어요). 자동으로 업데이트되고 엣지와 브레이브에도 깔려요.
 2. **개발자라면 직접 설치:** 빌드하고([DEVELOPING.md](DEVELOPING.md#build)), `chrome://extensions`를 열어 **개발자 모드**를 켠 다음 **압축해제된 확장 프로그램을 로드합니다**에서 `chrome-extension/dist`를 고르면 돼요.
 
-트리나 AX 팀이 있어야 해요. 호스팅이든 우리 서버든 괜찮아요. 확장 프로그램은 무료예요.
+내 Claude Code, Codex, Claude 앱으로 쓰면 팀도 계정도 필요 없어요. 트리나 AX 팀과 쓸 수도 있어요(호스팅이든 우리 서버든 괜찮아요). 확장 프로그램은 무료예요.
 
 ## 바로 시작하기
+
+**Claude Code, Codex, Claude에서 팀 없이(맥).** 확장 아이콘을 누르면 첫 화면에 명령이 하나 나와요. 터미널에 한 번 붙여 넣어요.
+
+```sh
+curl -fsSL https://trina.app/chrome/<버전>/install.sh | sh
+```
+
+작은 프로그램 하나를 `~/.trina-chrome`에 두고, 브라우저에 등록하고, 있는 Claude Code·Codex·Claude 데스크톱 앱에 추가해요(sudo 없이, 내 파일만 건드려요). AI 앱을 껐다 켠 다음 확장 프로그램에서 **다 했어요 — 확인**을 누르고 *"내 크롬에서 example.com 열어서 요약해 줘."*라고 해 보세요. AI가 처음 사이트가 필요하면 그 프로필에 작은 창이 떠서 물어봐요. **모든 프로필 연결**을 누르면 확장 프로그램이 있는 모든 Chrome·Edge·Brave 프로필이 한 번에 켜져요. 윈도우와 리눅스는 준비 중이에요. 트리나로는 아무것도 가지 않아요. 페이지 글과 스크린샷은 요청한 AI 앱으로만 가요.
 
 **트리나에서.** 맥에서 데스크톱 앱을 쓰면 설정 › 브라우저 › **모두 연결**. 그 밖에는 그 프로필에서 우리 팀을 열고 확장 아이콘 › **연결**을 누르면 돼요.
 그다음엔 아무 채팅에서나 말하면 돼요. *"회사 프로필에서 CRM 열고 오늘 들어온 신규 리드 정리해 줘."*
