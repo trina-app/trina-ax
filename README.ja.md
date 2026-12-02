@@ -119,9 +119,15 @@ Googleドライブと同じように、フォルダーを人やグループに�
 
 ファイルへのリクエストは、人からでもその人のAIからでも、すべてサーバー上の1つの権限チェックを通ります。「入社時の規程を要約して」という同じ質問でも、人事のファイルを使えるのは、それを読む権限がある人が聞いたときだけです。スキルはAIに仕事のやり方を伝えるもので、権限を増やすことはありません。大きな依頼の一部をAIがヘルパーのAIに任せる場合も、各ヘルパーは同じ人として動き、ファイルへのリクエストごとに同じ権限チェックを受けます。
 
+### Claude CodeとCodexは、Trinaのツールだけで動きます
+
+どの方法でインストールしても、エンジン自身のシェルとファイルツール（Claude CodeのBash・Read・Editなど、Codexのシェルとパッチのツール）はオフにしています。AIが動けるのはTrinaのツールを通してだけで、そのツールで開くファイルはすべて、依頼した人の権限で確認します。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### エンジンはサンドボックスの中で動きます（Linuxサーバー）
 
-Linuxサーバーでは、エンジンは専用のアカウントで、bubblewrap・Landlock・seccompのサンドボックスの中で動きます。シェルと組み込みのファイルツールはオフなので、エンジンがファイルを開けるのはTrinaのツール経由だけです。このサンドボックスはLinuxだけのものです。オフィスMacではログイン中のユーザーとしてエンジンが動き、開発モードは本番環境レベルのアカウント分離ではありません。
+Linuxサーバーでは、エンジンは専用のアカウントで、bubblewrap・Landlock・seccompのサンドボックスの中で動きます。このサンドボックスはLinuxだけのものです。オフィスMacではログイン中のユーザーとしてエンジンが動き、開発モードは本番環境レベルのアカウント分離ではありません。
 
 ### 秘密の情報は回答に出ません
 

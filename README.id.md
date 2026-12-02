@@ -119,9 +119,15 @@ Satu server menjalankan Claude Code dan Codex sebagai mesin untuk seluruh tim. P
 
 Setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Pertanyaan yang sama, "Ringkas kebijakan onboarding kita", hanya bisa memakai file HR jika yang bertanya memang boleh membacanya. Skill memberi tahu AI cara mengerjakan tugas; skill tidak pernah memberi akses tambahan. Saat AI menyerahkan sebagian permintaan besar ke AI pembantu, setiap pembantu bekerja sebagai orang yang sama, dengan pengecekan akses yang sama di setiap permintaan file.
 
+### Claude Code dan Codex hanya bekerja lewat alat Trina
+
+Di setiap cara pemasangan, Trina mematikan alat shell dan file bawaan mesin (Bash, Read, Edit, dan lainnya di Claude Code; alat shell dan patch di Codex). AI hanya bisa bertindak lewat alat Trina, dan setiap file yang dibukanya lewat alat itu dicek dengan akses orang yang bertanya.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### Mesin berjalan di sandbox (server Linux)
 
-Di server Linux, mesin berjalan dengan akunnya sendiri di dalam sandbox bubblewrap, Landlock, dan seccomp. Shell dan alat file bawaannya dimatikan: mesin hanya bisa menjangkau file lewat alat Trina. Sandbox ini hanya ada di Linux: Mac kantor menjalankan mesin sebagai pengguna yang sedang masuk, dan mode pengembangan bukan isolasi akun setingkat produksi.
+Di server Linux, mesin berjalan dengan akunnya sendiri di dalam sandbox bubblewrap, Landlock, dan seccomp. Sandbox ini hanya ada di Linux: Mac kantor menjalankan mesin sebagai pengguna yang sedang masuk, dan mode pengembangan bukan isolasi akun setingkat produksi.
 
 ### Rahasia tidak muncul di jawaban
 
