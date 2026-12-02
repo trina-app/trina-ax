@@ -784,9 +784,14 @@ function macLibBackend(): Backend {
       checkName(name)
       d.check()
       const fd = fs.openSync(path.join(d.abs, name), (flags & ~O_CLOEXEC & ~C.O_NOFOLLOW) | O_NOFOLLOW_ANY, mode)
-      // the name opened must be in the held folder (a folder on the way renamed meanwhile ends somewhere else)
-      const at = openedPath(fd)
-      if (at !== null && path.dirname(at) !== d.abs) { fs.closeSync(fd); throw new Denied(CHANGED) }
+      // the file opened must be the entry `name` of the held folder itself (same device and inode, asked of the held
+      // descriptor), not of another real folder put at the same path meanwhile; a failed look is refused
+      let same = false
+      try {
+        const got = fs.fstatSync(fd), there = mac()!.fstatat(d.fd, name)
+        same = got.ino === there.ino && got.dev === there.dev
+      } catch { same = false }
+      if (!same) { fs.closeSync(fd); throw new Denied(CHANGED) }
       return fd
     },
     lstatAt: macLstatAt,

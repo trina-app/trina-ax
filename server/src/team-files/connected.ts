@@ -285,17 +285,22 @@ export class ConnectedFolders {
       // the copy is made and put in place through the held mirror folder (policy/pinned.ts): a folder on the way swapped
       // for a link after dest() is refused, so the server never writes outside the team folder
       const tmp = tempName()
-      let after: fs.Stats
+      let tmpSt: fs.Stats
       try {
         const out = withDir(this.root, dir, (d) => createIn(d, tmp, 0o644))
-        let tmpSt: fs.Stats
         try {
           await copyNoFollow(path.join(c.source, ...(listed.raw.get(rel) ?? rel).split('/')), c.source, out)
           fs.futimesSync(out, st.atime, st.mtime)
           tmpSt = fs.fstatSync(out)
         } finally { fs.closeSync(out) }
-        after = withDir(this.root, dir, (d) => { placeIn(d, tmp, tmpSt, name); return lstatIn(d, name)! })
-      } catch { try { unlinkAt(this.root, [...dir, tmp], { missingOk: true }) } catch { /* its folder moved */ } r.skipped++; continue }
+      } catch {
+        // the copy failed before it was put in place: its temp file goes, and only when it is still this copy
+        try { withDir(this.root, dir, (d) => { const t = lstatIn(d, tmp); if (t) unlinkIn(d, tmp) }) } catch { /* its folder moved */ }
+        r.skipped++; continue
+      }
+      let after: fs.Stats
+      // placeIn removes its own temp file (or keeps an old file it could not swap back, which is not deleted here)
+      try { after = withDir(this.root, dir, (d) => { placeIn(d, tmp, tmpSt, name); return lstatIn(d, name) ?? tmpSt }) } catch { r.skipped++; continue }
       put.run(id, rel, after.size, Math.floor(after.mtimeMs), st.size, Math.floor(st.mtimeMs))
       budget -= st.size
       if (cur) r.updated++; else r.copied++
