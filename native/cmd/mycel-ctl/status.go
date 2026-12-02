@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -55,6 +56,8 @@ type Status struct {
 	// replaced them one by one and wrote root/VERSION last: a reset or power cut, QA TC-340); empty when they all match
 	// or that release's version folder is gone
 	RootUnfinished []string `json:"rootUnfinished,omitempty"`
+	// Engines: the AI engines against root's pin (engines.go enginesLine); not in the hosted service's `status --json`
+	Engines string `json:"engines,omitempty"`
 }
 
 // SystemPackagesStatus is the sync of the list in root/ (root/packages.synced against root/packages.json).
@@ -125,6 +128,9 @@ func cmdStatus(e *env, args []string) (int, error) {
 	printUpdateSettings(e.stdout, s.Updates, in, in.Systemd && fileExists(systemdRunDir))
 	if s.SystemPackages != nil {
 		fmt.Fprintf(e.stdout, "  system packages: %s\n", s.SystemPackages.Summary)
+	}
+	if s.Engines != "" {
+		fmt.Fprintf(e.stdout, "  engines: %s\n", s.Engines)
 	}
 	return 0, nil
 }
@@ -218,6 +224,9 @@ func collectStatus(e *env, in *Install) Status {
 	s := Status{ID: in.ID, Base: in.Base, Version: currentVersion(in.Base), RootVersion: rootVersion(e), Units: map[string]string{}, History: []json.RawMessage{},
 		Updates: collectUpdateSettings(e, in)}
 	s.RootUnfinished = rootUnfinished(e, s.RootVersion)
+	if len(in.Engines) > 0 {
+		s.Engines = enginesLine(e, in, runtime.GOARCH)
+	}
 	if line, synced, pending := syncStatus(e, e.now()); line != "" {
 		s.SystemPackages = &SystemPackagesStatus{Summary: line, List: listSum(e), Pending: pending, Synced: synced}
 	}

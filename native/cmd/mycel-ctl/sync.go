@@ -344,6 +344,22 @@ func (u *updater) runSyncScript(priv, verified string, timeout time.Duration) st
 // syncOnly ends the scheduled gate when root has no release to install now (why): with a pending sync the run goes on,
 // installs nothing and syncs (run's syncOnlyRun, then syncAfter); else it is a skip. So a pending sync never makes root
 // take a release the app takes by itself, and a staged roll-out or a hold does not delay the catch-up.
+// engineOnly is syncOnly for the gate's "nothing for root to install" (already at the release, an app-only release):
+// when an AI engine is behind the root lock (engines.go enginesBehind) the run goes on and catches it up, looking for
+// a quiet moment until the window's end like a release would.
+func (u *updater) engineOnly(why string, s updateSchedule, now time.Time) bool {
+	goOn := u.syncOnly(why)
+	if u.enginesBehind() {
+		u.engineOnlyRun = true
+		u.quietBy = s.w.end(now)
+		if lim := now.Add(scheduleRunWait); lim.Before(u.quietBy) {
+			u.quietBy = lim
+		}
+		return true
+	}
+	return goOn
+}
+
 func (u *updater) syncOnly(why string) bool {
 	u.res.Result, u.res.Skipped, u.res.Detail = "ok", true, why
 	if pending, reason := syncPending(u.e, u.e.now(), false); pending {

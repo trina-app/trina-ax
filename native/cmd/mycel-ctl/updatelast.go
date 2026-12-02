@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -37,17 +38,34 @@ type updateLast struct {
 	// Scheduled / OnlyIfNeedsRoot: the update timer's run (--scheduled, --only-if-needs-root)
 	Scheduled       bool `json:"scheduled,omitempty"`
 	OnlyIfNeedsRoot bool `json:"onlyIfNeedsRoot,omitempty"`
+	// Engines: the AI engines' steps of the run (engines.go), reasons short and scrubbed
+	Engines []EngineStep `json:"engines,omitempty"`
 }
 
 // lastOf: the record of a finished run.
 func lastOf(res *UpdateResult, at time.Time, scheduled, onlyRoot bool) updateLast {
 	l := updateLast{At: at.UTC().Truncate(time.Second), Code: res.Result, From: res.From, To: res.To, Reason: res.Detail, Scheduled: scheduled, OnlyIfNeedsRoot: onlyRoot}
+	var switched []string
+	for _, s := range res.Engines {
+		s.Reason = scrubReason(s.Reason)
+		if len(s.Reason) > 120 {
+			s.Reason = s.Reason[:116] + "..."
+		}
+		l.Engines = append(l.Engines, s)
+		if s.Step == "switch" && s.Result == "ok" {
+			switched = append(switched, s.Engine+" "+orNone(s.From)+" to "+s.To)
+		}
+	}
 	switch {
 	case res.Result != "ok":
 		l.Result = "failed"
 		if l.Reason == "" {
 			l.Reason = res.Result
 		}
+	case len(switched) > 0 && (res.Skipped || (!res.RootUpdated && !res.AppUpdated)):
+		// only the AI engines caught up with the root lock
+		l.Result = "installed"
+		l.Reason = "updated the AI engines (" + strings.Join(switched, ", ") + ")"
 	case res.Skipped || (!res.RootUpdated && !res.AppUpdated):
 		l.Result = "skipped"
 		if l.Reason == "" {
@@ -65,6 +83,9 @@ func lastOf(res *UpdateResult, at time.Time, scheduled, onlyRoot bool) updateLas
 		l.Reason = fmt.Sprintf("updated %s from %s to %s", what, orNone(res.From), orNone(res.To))
 		if res.Detail != "" {
 			l.Reason += "; " + res.Detail
+		}
+		if len(switched) > 0 {
+			l.Reason += "; AI engines: " + strings.Join(switched, ", ")
 		}
 	}
 	l.Reason = withoutURLQueries(l.Reason)
