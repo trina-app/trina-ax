@@ -24,6 +24,19 @@ import { LocalEngines, StaticEngines, type EngineConfs } from '../../server/src/
 import { makeFixture, seed } from './fixtures'
 import { registerCTools } from '../../server/src/tools'
 import { WORK } from './env'
+import dns from 'node:dns/promises'
+
+// Made-up public names the tests browse (RFC 2606/6761: *.example, *.test, example.org/com/net and their subdomains) look up
+// to a public documentation address, as a real site would: since the deep server review of 12-02 (P3-4) a name this server
+// cannot look up asks the office-network question, and these names never resolve. Tests of that rule pass their own resolver
+// (tests/unit/deep-review-1202-security.test.ts); any other name goes to the real lookup.
+const TEST_PUBLIC_NAME = /(^|\.)(example|test)$|(^|\.)example\.(org|com|net)$/i
+const realLookup = dns.lookup.bind(dns) as (host: string, o?: unknown) => Promise<unknown>
+;(dns as { lookup: unknown }).lookup = (host: string, o?: { all?: boolean } | number) => {
+  if (!TEST_PUBLIC_NAME.test(String(host).replace(/\.$/, ''))) return realLookup(host, o)
+  const a = { address: '93.184.215.14', family: 4 }
+  return Promise.resolve(typeof o === 'object' && o?.all ? [a] : a)
+}
 
 export const FAKE_ENGINE_TS = path.join(import.meta.dir, 'b-fake-engine.ts')
 
