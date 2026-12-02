@@ -213,19 +213,27 @@ Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
 // ---- P13: the preview helper's folder (devenv/rt/<id>, the run account's for the run) ----
 {
   const { readOwnText, heldSocket } = await import('../../server/src/devenv/srt/held')
-  const hd = `${BASE}/devenv/rt/hhhhhhhhhhhhhhhh`
-  fs.mkdirSync(hd, { recursive: true, mode: 0o700 }); sh(`chown ${RUN}:${RUN} ${hd}`)
+  // as the server makes it (system.ts helperUnit) and the helper unit's run pass hands it to the run account
+  const HID = 'hhhhhhhhhhhhhhhh', hd = `${BASE}/devenv/rt/${HID}`
+  fs.mkdirSync(`${BASE}/devenv/rt`, { mode: 0o700 }); fs.mkdirSync(hd, { mode: 0o700 }); fs.writeFileSync(`${hd}/out`, '', { mode: 0o640 })
+  fs.writeFileSync(`${BASE}/devenv/run/${HID}.args`, ['trina-run-1', '/', `${hd}/out`, `${hd}/out`, `${hd}/exit`, '0', '/bin/true'].join('\0') + '\0', { mode: 0o600 })
+  sh(`chown -R ${SRV}:${SRV} ${BASE}/devenv/rt ${BASE}/devenv/run/${HID}.args`)
+  const hp = ctl('run', HID)
+  check('P13 the helper\'s run pass hands its folder to the run account', hp.code === 0 && sh(`stat -c %U ${hd}`).trim() === RUN, hp.out)
   // a socket of the server account (what the gateway must never be sent to), and the helper's real one
   const srvSock = `${BASE}/data/srv.sock`
   const serve = (user: string, sock: string, text: string) => Bun.spawn(['setpriv', `--reuid=${user}`, `--regid=${user}`, '--clear-groups', '--', process.execPath, '-e',
     `Bun.serve({ unix: ${JSON.stringify(sock)}, fetch: () => new Response(${JSON.stringify(text)}) }); require('fs').chmodSync(${JSON.stringify(sock)}, 0o666)`], { stdout: 'ignore', stderr: 'ignore' })
   const s1 = serve(SRV, srvSock, `${CANARY}-server-socket`), s2 = serve(RUN, `${hd}/real.sock`, 'helper-ok')
   for (let i = 0; i < 50 && !(fs.existsSync(srvSock) && fs.existsSync(`${hd}/real.sock`)); i++) await Bun.sleep(100)
-  as(RUN, `cd ${hd} && ln -s ${BASE}/secrets/master.key out && ln -s ${srvSock} p.sock && ln -s ${BASE}/secrets/master.key exit`)
+  const planted = as(RUN, `cd ${hd} && rm -f out && ln -s ${BASE}/secrets/master.key out && ln -s ${srvSock} p.sock && ln -s ${BASE}/secrets/master.key exit && echo PLANTED`)
+  check('P13 control: the run account puts the links in its folder, and both sockets listen', planted.out.includes('PLANTED') && fs.existsSync(srvSock) && fs.existsSync(`${hd}/real.sock`), planted.out + ` srv=${fs.existsSync(srvSock)} real=${fs.existsSync(`${hd}/real.sock`)}`)
   check('P13 the helper\'s output read refuses a link to a secret', !readOwnText(`${hd}/out`, 4096).includes(CANARY) && !readOwnText(`${hd}/exit`, 64).includes(CANARY))
+  const naive = await fetch('http://localhost/', { unix: `${hd}/p.sock`, keepalive: false } as RequestInit).then((r) => r.text()).catch((e) => String(e))
+  check('P13 control: a connect by the path would reach the server account\'s socket', naive.includes(CANARY), naive)
   check('P13 a link in place of the helper\'s socket is refused (no connection to the server\'s socket)', heldSocket(`${hd}/p.sock`) === null)
   // a socket of the server account hard-linked or moved in is not the folder owner's either
-  sh(`ln ${srvSock} ${hd}/hard.sock 2>/dev/null || cp -a ${srvSock} ${hd}/hard.sock`)
+  sh(`ln ${srvSock} ${hd}/hard.sock`)
   check('P13 a server account\'s socket inside the run\'s folder is refused', heldSocket(`${hd}/hard.sock`) === null)
   const h = heldSocket(`${hd}/real.sock`)
   let body = ''
