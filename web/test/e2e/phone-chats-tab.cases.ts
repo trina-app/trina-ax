@@ -11,7 +11,7 @@
 // phone-chats-tab.spec.ts).
 import { expect, test, type Page } from '@playwright/test'
 import { reset, signIn } from './helpers'
-import { tabButton, tabMark } from './nav'
+import { openTab, tabButton, tabMark } from './nav'
 import { routeRooms, type MockRoomSpec } from './rooms-mock'
 import { DICTS } from '../../src/i18n'
 
@@ -76,7 +76,7 @@ const palette = (page: Page) => page.getByTestId('search-palette')
 const historyLength = (page: Page) => page.evaluate(() => history.length)
 /** a tab of the bar on top (나 is the Settings dialog, which has its own bar over the page's) */
 /** a phone tab (the 나 list draws its own bar over the page's: the last one is the one on show) */
-const tab = (page: Page, name: 'chats' | 'me') => tabButton(page, name)
+const tab = (page: Page, name: 'chats' | 'activity') => tabButton(page, name)
 /** Back as the phone does it (the iOS edge swipe, Android's Back): the history's own back */
 const back = (page: Page) => page.goBack({ waitUntil: 'commit' })
 
@@ -137,15 +137,15 @@ export function chatsTabCases() {
       await expect(tab(page, 'chats')).toHaveAttribute('aria-current', 'page')
     })
 
-    test('step 2: mentions and thread replies are in 나 › 활동, the one Activity; 대화 counts its rooms, 나 every notice', async ({ page }) => {
+    test('step 2: mentions and thread replies are in the 활동 tab, the one Activity; 대화 counts its rooms, 활동 every notice', async ({ page }) => {
       await start(page)
       // 대화: how many conversations have something unread (the rail's one number, rail/railBadges.ts chatsMark: 디자인
-      // 리뷰 and 지호's DM); 나: every unread notice, the mention and the reply with the scheduled task's result
+      // 리뷰 and 지호's DM); 활동: every unread notice, the mention and the reply with the scheduled task's result
       await expect(tabMark(page, 'chats')).toContainText('2')
-      await expect(tabMark(page, 'me')).toContainText('3')
-      // 나's 활동 row says what the 나 tab says
-      await tab(page, 'me').click()
-      await expect(page.getByTestId('settings-inbox-unread')).toContainText('3')
+      await expect(tabMark(page, 'activity')).toContainText('3')
+      // 나 has no 활동 row (활동 is a tab of its own) and no count
+      await openTab(page, 'me')
+      await expect(page.getByTestId('settings-inbox')).toHaveCount(0)
 
       // 대화: no 멘션·스레드 row, the rooms first
       await tab(page, 'chats').click()
@@ -153,12 +153,12 @@ export function chatsTabCases() {
       await expect(page.getByTestId('rooms-row').first()).toBeVisible()
       await expect(page.getByTestId('rooms-activity')).toHaveCount(0)
 
-      // 나 › 활동: ‹ 설정, 나 marked, All · DM · Mentions · Threads
-      await tab(page, 'me').click()
-      await page.getByTestId('settings-inbox').click()
+      // 활동: its own tab, marked, its list at the root (no ‹), All · DM · Mentions · Threads
+      await tab(page, 'activity').click()
       await expect(page).toHaveURL(/\/activity$/)
       await expect(page.getByTestId('topbar-title')).toHaveText(t['inbox.title'])
-      await expect(tab(page, 'me')).toHaveAttribute('aria-current', 'page')
+      await expect(page.getByTestId('topbar-back')).toHaveCount(0)
+      await expect(tab(page, 'activity')).toHaveAttribute('aria-current', 'page')
       await expect(page.getByRole('tab')).toHaveCount(4)
       const rows = page.getByTestId('notification-room-row')
       await expect(rows).toHaveCount(2)
@@ -182,12 +182,12 @@ export function chatsTabCases() {
       await expect(page.getByTestId('topbar-title')).toHaveText(t['inbox.title'])
     })
 
-    test('an old 멘션·스레드 link (?in=chats) opens the one Activity in 나, its tab kept, never a 404', async ({ page }) => {
+    test('an old 멘션·스레드 link (?in=chats) opens the one Activity, its tab kept, never a 404', async ({ page }) => {
       await start(page)
       await page.goto('/activity?in=chats')
       await expect(page).toHaveURL(/\/activity$/)
       await expect(page.getByTestId('topbar-title')).toHaveText(t['inbox.title'])
-      await expect(tab(page, 'me')).toHaveAttribute('aria-current', 'page')
+      await expect(tab(page, 'activity')).toHaveAttribute('aria-current', 'page')
       // everything, the app's own notice too, with DMs
       await expect(page.getByRole('tab')).toHaveCount(4)
       await expect(page.getByTestId('notification-room-row')).toHaveCount(2)
@@ -216,18 +216,17 @@ export function chatsTabCases() {
   test.describe('a phone, past the first page', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-    test('35 newer notices of the app and one mention: 나 counts all 36; no 멘션·스레드 row on 대화', async ({ page }) => {
+    test('35 newer notices of the app and one mention: 활동 counts all 36; no 멘션·스레드 row on 대화', async ({ page }) => {
       await startBusy(page)
-      await expect(tabMark(page, 'me')).toContainText('36')
+      await expect(tabMark(page, 'activity')).toContainText('36')
       await tab(page, 'chats').click()
       await expect(page.getByTestId('rooms-activity')).toHaveCount(0)
       await expect(page.getByTestId('rooms-activity-unread')).toHaveCount(0)
     })
 
-    test('나 › 활동 › 멘션: older pages are read by themselves until the mention shows; no "nothing here" meanwhile', async ({ page }) => {
+    test('활동 › 멘션: older pages are read by themselves until the mention shows; no "nothing here" meanwhile', async ({ page }) => {
       const asked = await startBusy(page, 1500)
-      await tab(page, 'me').click()
-      await page.getByTestId('settings-inbox').click()
+      await tab(page, 'activity').click()
       await expect(page).toHaveURL(/\/activity$/)
       await expect(page.getByTestId('notification-item')).toHaveCount(30)
       await page.getByTestId('activity-tab-mentions').click()
@@ -243,13 +242,13 @@ export function chatsTabCases() {
       expect(asked.some((q) => q.includes('cursor=30') && !q.includes('only='))).toBe(true)
     })
 
-    test('Settings › 알림: no way to Activity on a phone; its count is the 나 tab\'s, every notice (the one Activity)', async ({ page }) => {
+    test('Settings › 알림: no way to Activity on a phone; its count is the 활동 tab\'s, every notice (the one Activity)', async ({ page }) => {
       await startBusy(page)
-      await tab(page, 'me').click()
-      await expect(page.getByTestId('settings-inbox-unread')).toContainText('36')
+      await expect(tabMark(page, 'activity')).toContainText('36')
+      await openTab(page, 'me')
       await page.getByTestId('settings-row-notifications').click()
       await expect(page.getByTestId('notifications')).toBeVisible()
-      // its way to Activity is the computer's (hidden here); its count is the 나 tab's all the same
+      // its way to Activity is the computer's (hidden here); its count is the 활동 tab's all the same
       await expect(page.getByTestId('notifications-activity')).toBeHidden()
       await expect(page.getByTestId('notifications-activity')).toContainText('36')
     })

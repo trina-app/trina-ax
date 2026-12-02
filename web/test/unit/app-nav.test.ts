@@ -17,7 +17,19 @@ describe('where Back goes', () => {
     expect(appNavOf(entry('chats', 4, 4, '/rooms'), '/rooms', true)).toEqual({ canGoBack: false, home: false })
     // 파일: its places are a root like the others; Android's Back goes to 트리나 from there
     expect(appNavOf(entry('files', 2, 2, '/files'), '/files', true)).toEqual({ canGoBack: false, home: false })
+    // 활동 is a tab's root like the others
+    expect(appNavOf(entry('activity', 1, 1, '/activity'), '/activity', true)).toEqual({ canGoBack: false, home: false })
+    // 나 opened from outside is a stack of no tab: Android's Back goes to 트리나, never out of the app
+    expect(appNavOf(entry(null, 1, 1, '/settings'), '/settings', true)).toEqual({ canGoBack: false, home: false })
+    // an old 나 entry kept over the update: its Settings root is no tab's now, still not home
     expect(appNavOf(entry('me', 1, 1, '/settings'), '/settings', true)).toEqual({ canGoBack: false, home: false })
+    // 나 opened from a tab's photo is on that tab's stack: Back returns there
+    expect(appNavOf(entry('chats', 5, 4, '/rooms', '/settings'), '/settings', true)).toEqual({ canGoBack: true, home: false })
+    // a tablet's width (no phone stack): 나's pages leave the app, as before
+    expect(appNavOf(entry(null, 0, 0, '/settings'), '/settings', false)).toEqual({ canGoBack: false, home: true })
+    expect(appNavOf({ idx: 0 }, '/admin', false)).toEqual({ canGoBack: false, home: true })
+    // any other page in no tab (the sign-in pages): Back leaves
+    expect(appNavOf(entry(null, 0, 0, '/welcome'), '/welcome', true)).toEqual({ canGoBack: false, home: true })
     // 프로젝트's list is a root like the others; Android's Back goes to 트리나 from there
     expect(appNavOf(entry('projects', 2, 2, '/projects'), '/projects', true)).toEqual({ canGoBack: false, home: false })
     // an entry kept from the old 프로젝트 tab (its first screen the team folder) takes that screen's tab

@@ -1,25 +1,29 @@
-// The phone tab bar (below 768 px; Layout.tsx, and the Settings dialog, which is the 나 tab; docs/DECISIONS.md "Phone
-// tabs: 트리나 · 대화 · 파일 · 나", "Projects: a place of their own"): 트리나 (the AI: its list first, a new chat behind
-// its button), 대화 (rooms, DMs and group chats), 프로젝트 (every project, panels/ProjectsPanel.tsx), 파일 (the team folder's places), 나 (Settings, opened on its list: 활동 and, for admins, Admin on top).
-// lib/tabs.ts says which tab an address belongs to and which one the app opens on. A hairline above, no frame; the tab
-// on screen in ink and medium weight. Each label takes at most two lines (a long word may break), cut with "…" after
-// the second when a language's words do not fit a fifth of a narrow phone at a large text size. Each unread thing counted once (QA TC-256): on 대화 the rail's own mark
-// (rail/railBadges.ts chatsMark: how many conversations have something unread, the same number the computer shows), on 프로젝트 the rail's own mark (rail/useProjectsMark.ts: how many projects
-// have an unread mention of me or unread messages), on 나 every unread notice (활동 is in 나: store/inbox.ts
-// useActivityUnread), on 트리나 the AI chats' mark (a dot, amber while a chat waits on me, else
-// the accent for a new answer: store/sessionMarkers.ts). Not shown inside a conversation (a room, an AI chat):
-// their message box needs the bottom. 트리나's icon is Trina's own star (TrinaStar, as the room header's ✦, the AI's
-// face in rooms and the rail's 트리나) where the product is named after its AI, in its own orange (the owner,
-// 2026-11-12: "AI 아이콘은 색넣는게 좋지 않을까?"), dimmed while another tab is on show so the bar still marks where you
-// are; the sparkle in the core edition, in the tab's colours (as rooms/AiFace.tsx). The star is thin (it fills about 4/5
-// of its box), so it is drawn 26 px to read as big as the 22 px icons, overhanging its 22 px slot so the bar keeps its
-// height (the owner, 2026-11-12: "모바일에서는 트리나 아이콘이 달라서 좀 헷갈리는듯").
+// The phone tab bar (below 768 px; Layout.tsx, and the Settings dialog; docs/decisions/20261201-phone-activity-tab.md,
+// as Slack's Home · DMs · Activity): 트리나 (the AI: its list first, a new chat behind its button), 대화 (rooms, DMs and
+// group chats), 프로젝트 (every project, panels/ProjectsPanel.tsx), 파일 (the team folder's places) and 활동 (every
+// notice, pages/Activity.tsx): the computer rail's five places in its order (lib/rail.ts). 나 is no tab: the person's
+// photo at the right of each tab's own top bar opens it (MeButton.tsx). lib/tabs.ts says which tab an address belongs
+// to and which one the app opens on. A hairline above, no frame; the tab on show in ink and medium weight. Each label
+// takes at most two lines (a long word may break), cut with "…" after the second when a language's words do not fit a
+// fifth of a narrow phone at a large text size. Each unread thing counted once (QA TC-256): on 대화 the rail's own mark
+// (rail/railBadges.ts chatsMark: how many conversations have something unread, the same number the computer shows), on
+// 프로젝트 the rail's own mark (rail/useProjectsMark.ts: how many projects have an unread mention of me or unread
+// messages), on 활동 every unread notice (store/inbox.ts useActivityUnread, the rail's 활동 count), on 트리나 the AI
+// chats' mark (a dot, amber while a chat waits on me, else the accent for a new answer: store/sessionMarkers.ts). Not
+// shown inside a conversation (a room, an AI chat): their message box needs the bottom. 트리나's icon is Trina's own
+// star (TrinaStar, as the room header's ✦, the AI's face in rooms and the rail's 트리나) where the product is named
+// after its AI, in its own orange (the owner, 2026-11-12: "AI 아이콘은 색넣는게 좋지 않을까?"), dimmed while another tab
+// is on show so the bar still marks where you are; the sparkle in the core edition, in the tab's colours (as
+// rooms/AiFace.tsx). The star is thin (it fills about 4/5 of its box), so it is drawn 26 px to read as big as the 22 px
+// icons, overhanging its 22 px slot so the bar keeps its height (the owner, 2026-11-12: "모바일에서는 트리나 아이콘이 달라서
+// 좀 헷갈리는듯").
 // A tap never adds a history entry (lib/screenHistory.ts switchTab): another tab puts its own stack back where it was
 // left, the tab on show goes back to its root, so the phone's Back never walks from one tab into another. The tab
-// marked is the stack's: a page opened from 나 (연결한 서비스, a notice's page) keeps 나 marked.
+// marked is the stack's: 나 opened from 활동's photo (and its pages) keeps 활동 marked; 나 opened from outside (a link, a
+// notification) marks none.
 import { useGuestHidden } from './GuestView'
 import clsx from 'clsx'
-import { FolderOpen, MessageCircle, Sparkles, SquareKanban, UserRound } from 'lucide-react'
+import { Bell, FolderOpen, MessageCircle, Sparkles, SquareKanban } from 'lucide-react'
 import { useEffect, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
@@ -36,7 +40,6 @@ import { useRooms } from '../store/rooms'
 import { useMe } from '../store/session'
 import { chatsMark } from './rail/railBadges'
 import { useProjectsMark } from './rail/useProjectsMark'
-import { settingsOpenedFrom } from './settings/SettingsDialog'
 import { TrinaStar } from './TrinaStar'
 
 /** 트리나's tab icon (see the top of this file); `active`: its tab is on show; `named`: this build's
@@ -55,7 +58,7 @@ export function BottomTabs() {
   const chats = chatsMark(rooms)
   // 프로젝트's mark is the rail's too (rail/useProjectsMark.ts): projects with an unread mention of me or unread messages
   const projects = useProjectsMark()
-  // 나 holds 활동, the one Activity: every unread notice (docs/decisions/20261126-one-activity.md)
+  // 활동, the one Activity: every unread notice (docs/decisions/20261126-one-activity.md)
   const inbox = useActivityUnread()
   const user = useMe()?.user.id ?? ''
   const attention = useAttention()
@@ -103,8 +106,8 @@ export function BottomTabs() {
       </TabLink>
       )}
       {!guestHidden.has('files') && <TabLink to={TAB_ROOT.files} active={current === 'files'} icon={<FolderOpen size={22} aria-hidden />} label={t('sidebar.files')} testId="tab-files" onClick={go('files')} />}
-      <TabLink to={TAB_ROOT.me} active={current === 'me'} icon={<UserRound size={22} aria-hidden />} label={t('tabs.me')} testId="tab-me" onClick={(e) => { settingsOpenedFrom(e.currentTarget); go('me')(e) }}>
-        {inbox > 0 && <Count n={inbox} label={t('notifications.unread', { count: inbox })} testId="tab-me-unread" />}
+      <TabLink to={TAB_ROOT.activity} active={current === 'activity'} icon={<Bell size={22} aria-hidden />} label={t('inbox.title')} testId="tab-activity" onClick={go('activity')}>
+        {inbox > 0 && <Count n={inbox} label={t('notifications.unread', { count: inbox })} testId="tab-activity-unread" />}
       </TabLink>
     </nav>
   )

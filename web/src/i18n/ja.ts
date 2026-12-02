@@ -1801,6 +1801,7 @@ export const ja: Record<MessageKey, string> = {
   'feed.tab.threads': 'スレッド',
   'feed.unreads': '未読',
   'feed.markAllRead': 'すべて既読にする',
+  'feed.meHint': '設定は右上の自分の写真から開けます。',
   'feed.search': 'アクティビティを検索',
   'feed.today': '今日',
   'feed.settings': '通知設定',

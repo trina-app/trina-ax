@@ -164,7 +164,7 @@ test.describe('the tab labels on a 360px phone at 140 %', () => {
       expect(await rootSize(page)).toBe('22.4px')
       const tabs = tabBar(page)
       await expect(tabs.getByRole('link')).toHaveCount(5)
-      for (const [id, word] of [['tab-ai', PRODUCT_NAMED_AFTER_AI ? t['rooms.aiName'] : PRODUCT.shortName], ['tab-chats', t['tabs.chats']], ['tab-projects', t['projects.title']], ['tab-files', t['sidebar.files']], ['tab-me', t['tabs.me']]] as const) {
+      for (const [id, word] of [['tab-ai', PRODUCT_NAMED_AFTER_AI ? t['rooms.aiName'] : PRODUCT.shortName], ['tab-chats', t['tabs.chats']], ['tab-projects', t['projects.title']], ['tab-files', t['sidebar.files']], ['tab-activity', t['inbox.title']]] as const) {
         const link = tabs.getByTestId(id)
         // the whole word is the tab's name, however much of it shows
         await expect(link).toHaveAccessibleName(new RegExp(word))

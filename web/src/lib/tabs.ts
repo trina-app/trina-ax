@@ -1,15 +1,18 @@
-// The phone's five tabs (below 768 px; components/BottomTabs.tsx) and where each address belongs (docs/DECISIONS.md
-// "Phone tabs: 트리나 · 대화 · 파일 · 나", "Projects: a place of their own"): 트리나 (the Trina list first: pinned, folders,
-// recent chats; a new chat is /new), 대화 (rooms, DMs and group chats), 프로젝트 (every project and its page), 파일 (the team folder's places:
-// recent files, team and project folders, 내 파일, the trash) and 나 (Settings, with 활동 and the team's row). The app
-// opens on START_TAB: one line to change. A saved entry with a tab that is gone takes its first screen's tab
-// (screenHistory.ts knownTab): the team folder → 파일.
+// The phone's five tabs (below 768 px; components/BottomTabs.tsx) and where each address belongs
+// (docs/decisions/20261201-phone-activity-tab.md, as Slack's Activity tab): 트리나 (the Trina list first: pinned,
+// folders, recent chats; a new chat is /new), 대화 (rooms, DMs and group chats), 프로젝트 (every project and its page),
+// 파일 (the team folder's places: recent files, team and project folders, 내 파일, the trash) and 활동 (every notice).
+// The computer's rail has the same five, in the same order (lib/rail.ts). 나 (Settings, Admin) is no tab: the person's
+// photo at the right of each tab's own top bar opens it (components/MeButton.tsx), on top of the tab on show, so its
+// pages are in that tab's stack and ‹ goes back to where the person was. The app opens on START_TAB: one line to change.
+// A saved entry with a tab that is gone takes its first screen's tab (screenHistory.ts knownTab): an entry of the old
+// 나 tab that started on 활동 → 활동, one that started on Settings → no tab.
 import { PRODUCT } from '@mycel/shared'
 import { PRODUCT_NAMED_AFTER_AI } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 
 /** The bar's tabs, in its order. */
-export const PHONE_TABS = ['ai', 'chats', 'projects', 'files', 'me'] as const
+export const PHONE_TABS = ['ai', 'chats', 'projects', 'files', 'activity'] as const
 export type Tab = (typeof PHONE_TABS)[number]
 /** Is this one of the bar's tabs (an entry saved under a tab that is gone is not). */
 export const isTabNow = (tab: string): tab is Tab => (PHONE_TABS as readonly string[]).includes(tab)
@@ -18,7 +21,7 @@ export const isTabNow = (tab: string): tab is Tab => (PHONE_TABS as readonly str
 export const START_TAB: Tab = 'ai'
 
 /** each tab's own list, where its ‹ falls back to and where the tab bar's button goes */
-export const TAB_ROOT: Record<Tab, string> = { ai: '/', chats: '/rooms', projects: '/projects', files: '/files', me: '/settings' }
+export const TAB_ROOT: Record<Tab, string> = { ai: '/', chats: '/rooms', projects: '/projects', files: '/files', activity: '/activity' }
 
 const under = (path: string, base: string) => path === base || path.startsWith(`${base}/`)
 
@@ -34,10 +37,14 @@ export function tabOf(path: string): Tab | null {
   if (path === '/new') return 'ai'
   if (under(path, '/projects')) return 'projects'
   if (under(path, '/files')) return 'files'
-  // Connectors' old addresses open Settings › Connectors (App.tsx)
-  if (under(path, '/settings') || under(path, '/admin') || under(path, '/activity') || under(path, '/connectors')) return 'me'
+  if (under(path, '/activity')) return 'activity'
+  // 나 (Settings, Admin; Connectors' old addresses open Settings › Connectors, App.tsx) belongs to no tab: it opens on
+  // top of the tab on show (MeButton.tsx)
   return null
 }
+
+/** 나's pages (Settings, Admin, Connectors' old addresses): no tab's (MeButton.tsx opens them on top of a tab) */
+export const isMePath = (path: string) => under(path, '/settings') || under(path, '/admin') || under(path, '/connectors')
 
 /** where the bar stays away: inside a room and inside an AI chat (their message box needs the bottom), on the
  * new-chat page (/new, the same box), and on Getting started (/welcome), a full-screen flow with its own

@@ -63,6 +63,12 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 ## みんなでできること
 
+### 新人のAIも、チームリーダーと同じように働く
+
+全員のAIが、同じチームのスキル・接続したアプリ・ファイルから仕事を始めます。だから新人が見積書やレポート、チェックリストを頼んでも、AIはリーダーのAIと同じ手順で、同じ書式で作ります。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="営業リーダーのSamがチームのスキル「Customer quote」をフォームから実行してHarbor Market向けの見積書を作り、続いて入ったばかりのJordanが同じスキルでNorthwind Foods向けの見積書を作ります。最後に2つを並べると、レイアウト・項目・合計欄までチームの書式どおりで、違うのは顧客・品目・金額だけです。"></picture>
+
 ### 同僚のAIの使い方を見て、そのまま続きから
 
 チームプロジェクトで同僚のAIセッションを開くと、何を頼んだのか、AIがどう進めたのかがそのまま見えます。そこから学んで、続きを頼めます。新しい回答はあなた自身の権限で処理され、ほかのセッションもGoogleドライブのファイルのように人やグループに共有できます。
@@ -71,9 +77,9 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 ### 頭脳はチームのサーバーに、手はあなたのパソコンに
 
-トリナのAIはチームのサーバーで動き、チームのファイル・チャット・スキル・接続もそこにあります。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く（デスクトップアプリか自分のChrome）、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。AIが実行したターミナルのコマンドはすべて管理者のアクティビティログに残り、Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
+トリナのAIはチームのサーバーで動き、実際の作業はあなたのパソコンの自分のChromeで、サインイン済みのサイトを使って行います。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="デスクトップアプリで、MinaがチームのBooth shift planをもとに、社内ネットワークにあるDawnrouteのイベント窓口（Event desk）へ展示会ブースのスタッフを登録するようトリナに頼みます。トリナはサーバー上のチームのファイルから計画を見つけ、社内アドレスを開く前に一度確認し、Minaのパソコンのブラウザーパネルでフォームを入力して保存します。ブースB14に4人が保存されます。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="Chromeで、Minaがチームのチャットからトリナに、チームのBooth shift planをもとに社内ネットワークにあるDawnrouteのイベント窓口（Event desk）へ展示会ブースのスタッフを登録するよう頼みます。トリナはチームのサーバーで計画を読み、自分用のChromeウィンドウ（タブグループ「Trina AX · Register」、Chromeのデバッグ中の表示の下）で4人を入力して保存します。"></picture>
 
 ### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 

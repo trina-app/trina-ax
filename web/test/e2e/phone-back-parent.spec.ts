@@ -26,7 +26,7 @@ const idx = (page: Page) => page.evaluate(() => (history.state as { idx?: number
 const len = (page: Page) => page.evaluate(() => history.length)
 const row = (page: Page, name: string) => page.getByTestId('file-row').filter({ hasText: name }).getByRole('button').first()
 /** a tab of the bar on show (the 나 list draws its own over the page's) */
-const tab = (page: Page, id: 'ai' | 'chats' | 'projects' | 'files' | 'me') => tabButton(page, id)
+const tab = (page: Page, id: 'ai' | 'chats' | 'projects' | 'files' | 'activity') => tabButton(page, id)
 const path = (page: Page) => page.evaluate(() => new URLSearchParams(location.search).get('path') ?? '')
 
 /** 파일: the tab's root, its places (QA TC-255 → the new tabs: 트리나 · 대화 · 파일 · 나) */
@@ -108,7 +108,7 @@ test('tabs: a tap adds no entry, Back never walks into another tab, each tab kee
   await openTab(page, 'ai')
   await expect(page).toHaveURL(/\/$/)
   const start = await len(page)
-  for (const id of ['files', 'chats', 'me', 'chats'] as const) {
+  for (const id of ['files', 'chats', 'activity', 'chats'] as const) {
     await tab(page, id).click()
     await expect(tab(page, id)).toHaveAttribute('aria-current', 'page')
   }
@@ -142,26 +142,31 @@ test('tabs: a tap adds no entry, Back never walks into another tab, each tab kee
   await expect(page).toHaveURL(/\/files$/)
   expect(await idx(page)).toBe(0)
 
-  // 나 inside 메모리: back to the 나 list
-  await tab(page, 'me').click()
+  // 나 from the photo goes on 파일's stack (파일 stays marked); 메모리 under it; 파일's tab: back to its root
+  await openTab(page, 'me')
+  await expect(page).toHaveURL(/\/settings$/)
+  expect(await idx(page)).toBe(1)
+  await expect(tab(page, 'files')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByTestId('settings-leave')).toContainText(t['sidebar.files'])
   const dialog = settingsDialog(page)
   await dialog.getByTestId('settings-row-memory').click()
   await expect(page).toHaveURL(/\/settings\/memory$/)
-  expect(await idx(page)).toBe(1)
-  await tab(page, 'me').click()
-  await expect(page).toHaveURL(/\/settings$/)
+  expect(await idx(page)).toBe(2)
+  await tab(page, 'files').click()
+  await expect(page).toHaveURL(/\/files$/)
   expect(await idx(page)).toBe(0)
 })
 
-test('나 › 커넥터 stays in the 나 tab, ‹ says so and Back returns to the list; pages name where ‹ goes', async ({ page }) => {
+test('나 › 커넥터 stays on the tab 나 was opened from, ‹ says so and Back returns to the list; pages name where ‹ goes', async ({ page }) => {
   await reset(page)
   await signIn(page)
   // Connectors is a row of 나's list (Settings › Connectors, QA TC-400), not an item of the 트리나 list
   await openTab(page, 'me')
   await page.getByTestId('settings-row-connectors').click()
   await expect(page).toHaveURL(/\/settings\/connectors$/)
-  await expect(tab(page, 'me')).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('settings-back')).toContainText(t['settings.title'])
+  await expect(tab(page, 'ai')).toHaveAttribute('aria-current', 'page')
+  // ‹ names 나, never "설정" (QA TC-5614)
+  await expect(page.getByTestId('settings-back')).toContainText(t['tabs.me'])
   // a connector's page and ‹: back to the list, not a new entry on top
   const atList = await idx(page)
   await page.getByTestId('connector-open').first().click()
@@ -173,12 +178,17 @@ test('나 › 커넥터 stays in the 나 tab, ‹ says so and Back returns to th
   await page.goBack()
   await expect(page).toHaveURL(/\/settings$/)
 
-  // 활동 from 나: "‹ 설정"; 팀 스킬 from the 트리나 list: "‹ 트리나"
-  await tab(page, 'me').click()
-  const dialog = settingsDialog(page)
-  await dialog.getByTestId('settings-inbox').click()
+  // 나's list: "‹ 트리나", where it was opened from; ‹ goes back there
+  await expect(page.getByTestId('settings-leave')).toContainText(ai)
+  await page.getByTestId('settings-leave').click()
+  await expect(page).toHaveURL(/\/$/)
+  // 활동: its own tab's root (no ‹); its gear's 알림: "‹ 활동"; 팀 스킬 from the 트리나 list: "‹ 트리나"
+  await tab(page, 'activity').click()
   await expect(page).toHaveURL(/\/activity$/)
-  await expect(page.getByTestId('topbar-back-label')).toHaveText(t['settings.title'])
+  await expect(page.getByTestId('topbar-back')).toHaveCount(0)
+  await page.getByTestId('activity-settings-phone').click()
+  await expect(page).toHaveURL(/\/settings\/notifications$/)
+  await expect(page.getByTestId('settings-back')).toContainText(t['inbox.title'])
   await tab(page, 'ai').click()
   await expect(page).toHaveURL(/\/$/)
   await openTrinaRow(page, 'skills')
