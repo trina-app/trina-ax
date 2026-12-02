@@ -291,7 +291,7 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `DELETE` | `/api/guest-invites/:id` | Signed in | Cancel an unused guest link (its maker, the owner, an admin): its guest place is free again. 404 for anyone else and for a used, cancelled or member link. |
 | `POST` | `/api/guest-invites/:id/renew` | Signed in | A new link for the same guest, place and AI in place of an unused one (its maker, the owner, an admin): the old link stops in the same write, so no second guest place is taken. 404 as cancel. |
 | `DELETE` | `/api/admin/invites/:id` | Admin | Revoke an unused invite. |
-| `GET` | `/api/admin/groups` | Admin | Groups with members. |
+| `GET` | `/api/admin/groups` | Admin | Groups with members and their folders. |
 | `POST` | `/api/admin/groups` | Admin | New group. |
 | `PATCH` | `/api/admin/groups/:id` | Admin | Rename / change members. |
 | `DELETE` | `/api/admin/groups/:id` | Admin | Delete a group (its folder rules go too). |

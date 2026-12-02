@@ -12,7 +12,7 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import type { Group, User } from '@mycel/shared/api'
+import type { AdminGroup as Group, User } from '@mycel/shared/api'
 import { api, API } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
 import { Button, Field, Modal, confirmDialog, inputCls, useMediaQuery } from '../../components/ui'

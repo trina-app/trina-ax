@@ -128,6 +128,12 @@ export const CreateGuestInviteBody = z.object({
   /** who the link is for, in the inviter's words (shown in the invite list); not the account's name */
   name: z.string().trim().min(1).max(100).optional(),
 })
+/** A group as Admin › Groups reads it: also its folder (groups/<name>; the owner's and admins' answers only). It keeps
+ * its name when the group is renamed and stays, for admins only, when the group is deleted (the dialogs say so). Null:
+ * none; absent from older servers. (Not on Group itself: entities.ts is part of the Chrome extension's inputs.) */
+export const AdminGroup = Group.extend({ folder: z.string().nullable().optional() })
+export type AdminGroup = z.infer<typeof AdminGroup>
+
 /** GET /api/guest-invites?kind=&id=: the guest links into one place nobody has used yet that still work (each holds one
  * of the plan's guest places), for someone who may invite into that place (else 403). A member gets the ones they made;
  * the owner and admins every one into it. The token is never here (it is kept hashed): a lost link is replaced with
@@ -751,9 +757,9 @@ export const ADMIN = {
   renewGuestLink: endpoint({ method: 'POST', path: '/api/guest-invites/:id/renew', auth: 'user', owner: 'A', status: 201, response: CreatedInvite, summary: 'A new link for the same guest, place and AI in place of an unused one (its maker, the owner, an admin): the old link stops in the same write, so no second guest place is taken. 404 as cancel.' }),
   revokeInvite: endpoint({ method: 'DELETE', path: '/api/admin/invites/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Revoke an unused invite.' }),
 
-  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Group) }), summary: 'Groups with members.' }),
-  createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: Group, summary: 'New group.' }),
-  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: Group, summary: 'Rename / change members.' }),
+  listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(AdminGroup) }), summary: 'Groups with members and their folders.' }),
+  createGroup: endpoint({ method: 'POST', path: '/api/admin/groups', auth: 'admin', owner: 'A', status: 201, body: GroupBody, response: AdminGroup, summary: 'New group.' }),
+  updateGroup: endpoint({ method: 'PATCH', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', body: UpdateGroupBody, response: AdminGroup, summary: 'Rename / change members.' }),
   deleteGroup: endpoint({ method: 'DELETE', path: '/api/admin/groups/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Delete a group (its folder rules go too).' }),
   folderAccessNotice: endpoint({ method: 'GET', path: '/api/admin/folder-access/notice', auth: 'admin', owner: 'A', response: FolderAccessNotice, summary: 'The one-time notice after the folder access conversion: folders that now list their people by name.' }),
   dismissFolderAccessNotice: endpoint({ method: 'POST', path: '/api/admin/folder-access/notice/dismiss', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Dismiss the folder access conversion notice for the team.' }),

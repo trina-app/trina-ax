@@ -325,10 +325,9 @@ export const chatsRoutes: RouteModule = {
     const branchBusy = (a: ChatAccess, locale: Locale) => branchBusyCheck(rt, a, locale)
     /** who moved a team project to the trash and when, while its folder is still in the files trash (null: in place, or
      * its folder was deleted for good from there) */
-    const trashOf = (r: ProjectRowT): { by: UserRef | null; at: string; until?: string } | null => {
-      const t = r.trashed_with ? ctx.db.query('SELECT deleted_by, deleted_at, purge_at FROM trash_items WHERE id = ? AND restored_at IS NULL').get(r.trashed_with) as { deleted_by: string; deleted_at: string; purge_at: string | null } | null : null
-      // `until`: the day the files trash deletes its folder for good (the Projects trash says it on each row)
-      return t ? { by: rt.store.userRef(t.deleted_by), at: iso(t.deleted_at), ...(t.purge_at ? { until: iso(t.purge_at) } : {}) } : null
+    const trashOf = (r: ProjectRowT): { by: UserRef | null; at: string } | null => {
+      const t = r.trashed_with ? ctx.db.query('SELECT deleted_by, deleted_at FROM trash_items WHERE id = ? AND restored_at IS NULL').get(r.trashed_with) as { deleted_by: string; deleted_at: string } | null : null
+      return t ? { by: rt.store.userRef(t.deleted_by), at: iso(t.deleted_at) } : null
     }
     /** may restore it now (restoreProject below): a team project in the trash, its folder not deleted for good; the owner
      * and admins, or its creator while they are one of its members (QA TC-1062) */

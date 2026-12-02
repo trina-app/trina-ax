@@ -13,18 +13,27 @@ import type { Project } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { formatShortDate } from '../../lib/format'
 import { readManagedList } from '../../store/projects'
+import { useMe } from '../../store/session'
 import { trashProject } from '../projectActions'
 import { useTrashLines } from '../ProjectTrashNote'
 import { Button, Modal } from '../ui'
 import { ListIcon } from '../list/List'
 import { panelRow } from './PanelFrame'
 
+/** When the files trash deletes a trashed project's folder for good: the day it went there plus the team's trash days
+ * (Me.team.trashRetentionDays, what the server's purge date was made from; null when unknown) */
+export function goesForGood(p: Pick<Project, 'trashed'>, days: number | undefined): number | null {
+  const at = p.trashed ? Date.parse(p.trashed.at) : NaN
+  return Number.isFinite(at) && days && days > 0 ? at + days * 86_400_000 : null
+}
+
 /** The trashed projects of the manage=1 list the person may see there: a member's (wasMember) or one they may restore
  * (canRestore), its folder still in the trash (`trashed`; one deleted for good from Files › Trash is not restorable),
- * and not past the day the trash deletes it for good (`trashed.until`: nobody can bring it back then; QA audit 12-02 B6) */
-export function trashedProjects(list: readonly Project[] | null | undefined, now = Date.now()): Project[] {
+ * and not past the day the trash deletes it for good (nobody can bring it back then; QA audit 12-02 B6) */
+export function trashedProjects(list: readonly Project[] | null | undefined, o: { days?: number; now?: number } = {}): Project[] {
+  const now = o.now ?? Date.now()
   return (list ?? [])
-    .filter((p) => p.inTrash && !!p.trashed && (!!p.wasMember || !!p.canRestore) && !(p.trashed.until && Date.parse(p.trashed.until) <= now))
+    .filter((p) => p.inTrash && !!p.trashed && (!!p.wasMember || !!p.canRestore) && !((goesForGood(p, o.days) ?? Infinity) <= now))
     .sort((a, b) => (b.trashed?.at ?? '').localeCompare(a.trashed?.at ?? '') || a.id.localeCompare(b.id))
 }
 
@@ -33,7 +42,8 @@ export const showsProjectsTrash = (trashed: readonly Project[]) => trashed.some(
 
 export function ProjectsTrash({ managed }: { managed: readonly Project[] | null }) {
   const t = useT()
-  const trashed = useMemo(() => trashedProjects(managed), [managed])
+  const days = useMe()?.team.trashRetentionDays
+  const trashed = useMemo(() => trashedProjects(managed, { days }), [managed, days])
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   return (
@@ -79,7 +89,8 @@ function TrashedProject({ project: p, onOpen }: { project: Project; onOpen: () =
   const { moved, restores } = useTrashLines(p)
   // when it goes for good, and on a row without Restore who can bring it back (QA audit 12-02 B6: rows with no button
   // and no reason)
-  const until = p.trashed?.until ? t('projectsPanel.trashUntil', { date: formatShortDate(p.trashed.until, locale) }) : null
+  const end = goesForGood(p, useMe()?.team.trashRetentionDays)
+  const until = end ? t('projectsPanel.trashUntil', { date: formatShortDate(new Date(end).toISOString(), locale) }) : null
   const [busy, setBusy] = useState(false)
   const restore = async () => {
     if (busy) return
