@@ -16,6 +16,7 @@ import path from 'node:path'
 import { openDb } from '../../server/src/db'
 import { codexArgs, catalogModels, CODEX_VERSION, type CodexConf } from '../../server/src/engine/codex'
 import { issueProxyToken, startModelProxy } from '../../server/src/proxy/model-proxy'
+import { CODEX_BUILTIN_TOOLS } from '../../server/src/proxy/codex-path'
 import { createBroker } from '../../server/src/credentials/broker'
 import { makeCredCtx } from '../../server/src/credentials/store'
 import { insertRow } from '../../server/src/credentials/service'
@@ -97,7 +98,8 @@ const check = (name: string, ok: boolean, detail = '') => { checks.push({ name, 
 // Inspect the actual request sent by the real CLI, including deferred tool definitions.
 // A successful answer alone cannot prove that a catalog/feature change kept exec or patch disabled.
 const teamTools = new Set([...Object.keys(FILE_TOOLS), ...Object.keys(OTHER_TOOLS), ...SCHEDULE_TOOL_NAMES])
-const builtinTools = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'])
+// the proxy's own list (proxy/codex-path.ts checkCodexToolNames): a new built-in fails here before the engine follows
+const builtinTools = CODEX_BUILTIN_TOOLS
 const webTools = new Set(['run'])
 /** `team`: our tool names (part 2: the server's own listing; default: the shared tool tables) */
 function lockedTools(body: any, team: ReadonlySet<string> = teamTools): boolean {

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 03:47
 - Branch: `fix/codex-proxy-tool-names`
-- Status: in progress
+- Status: done
 - Where: `server/src/proxy/` (model proxy, Codex path) and the Codex token issuers in `server/src/chat/turn.ts` and
   `server/src/file-list/engine-reader.ts`. Why: the lockdown check of model requests lives in the proxy (core).
 - Version impact: patch, a security fix with no visible change for a normal Codex answer.
@@ -63,4 +63,9 @@ tests (`tests/unit/subagents.test.ts`, `tests/unit/safe-ops.test.ts`).
 
 ## Result
 
-Filled in at the end.
+Built as planned. `checkCodexToolNames` (proxy/codex-path.ts) runs after the kind check on `/responses` and shares
+`teamToolAllowed` (model-proxy.ts) with `checkToolNames`, so the bookkeeping-tool exemption is the same on both paths.
+The Codex chat token carries `team` (FILE_TOOLS + the turn's extra tools, the same list as `enabled_tools`); the file
+list's Codex reader carries `team: []`. `CODEX_BUILTIN_TOOLS` is the one list, also read by tests/engine/managed-real.ts.
+The existing Codex proxy tests used a made-up function name (`team__read`); they now use our real flat name
+(`mcp__team__read`). Note in `changes/codex-proxy-tool-names.md`.
