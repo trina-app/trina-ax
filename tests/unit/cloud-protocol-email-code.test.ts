@@ -1,18 +1,26 @@
-// The e-mail sign-in code of the desktop app (shared/src/cloud-protocol/owner-claim.ts, CASA 1.1.2, trina-cloud #235):
-// 6 characters of letters and digits without 0, O, 1, I, L, or 6 digits; any case, spaces and dashes ignored.
+// The desktop app's e-mail sign-in (shared/src/cloud-protocol/owner-claim.ts, byte-identical to trina-cloud's mirror at
+// PR #235): the mail code is 6 letters and digits (CASA 1.1.2; the older 6 digits still match), and the console's
+// second factor (CASA 3.3.1) rides in an optional `mfaCode`, 6 digits.
 import { describe, expect, test } from 'bun:test'
-import { APP_EMAIL_CODE_RE, normalizeAppEmailCode, parseAppEmailVerify } from '../../shared/src/cloud-protocol/owner-claim'
+import { APP_EMAIL_CODE_RE, APP_ERRORS, APP_MFA_CODE_RE, parseAppEmailVerify } from '../../shared/src/cloud-protocol/owner-claim'
 
 const verifier = Buffer.alloc(32, 3).toString('base64url')
-describe('e-mail sign-in code', () => {
-  test('the new letters-and-digits code and the old 6 digits both pass, whatever the order of the deploys', () => {
-    for (const c of ['K7M4P2', 'k7m4p2', 'k7m-4p2', ' K7M 4P2 ', '042917', '042-917']) expect(APP_EMAIL_CODE_RE.test(normalizeAppEmailCode(c))).toBe(true)
+const email = 'owner@example.com'
+describe('e-mail sign-in code and second factor', () => {
+  test('the mail code: 6 letters and digits, any case, and the older 6 digits', () => {
+    for (const c of ['K7M4P2', 'k7m4p2', '042917']) expect(APP_EMAIL_CODE_RE.test(c)).toBe(true)
+    for (const c of ['K7M4P', 'K7M4P22', 'K7M-4P', '']) expect(APP_EMAIL_CODE_RE.test(c)).toBe(false)
+    expect(APP_MFA_CODE_RE.test('123456')).toBe(true)
+    expect(APP_MFA_CODE_RE.test('12345a')).toBe(false)
   })
-  test('refused: the ambiguous letters, a wrong length, other characters', () => {
-    for (const c of ['K7M4PO', 'K7M4PI', 'K7M4PL', 'K7M4P1', 'K7M4P0', 'K7M4P', 'K7M4P22', 'K7M4P!', '04291', '']) expect(APP_EMAIL_CODE_RE.test(normalizeAppEmailCode(c))).toBe(false)
+  test('verify: mfaCode optional, 6 digits; no other new key', () => {
+    expect(parseAppEmailVerify({ email, code: 'K7M4P2', verifier })).toEqual({ email, code: 'K7M4P2', verifier })
+    expect(parseAppEmailVerify({ email, code: 'K7M4P2', verifier, mfaCode: '123456' })).toEqual({ email, code: 'K7M4P2', verifier, mfaCode: '123456' })
+    expect(parseAppEmailVerify({ email, code: 'K7M4P2', verifier, mfaCode: '12345' })).toBeNull()
+    expect(parseAppEmailVerify({ email, code: 'K7M4P2', verifier, mfaCode: 123456 })).toBeNull()
+    expect(parseAppEmailVerify({ email, code: 'K7M4P2', verifier, totp: '123456' })).toBeNull()
   })
-  test('the verify body is normalised', () => {
-    expect(parseAppEmailVerify({ email: 'owner@example.com', code: 'k7m-4p2', verifier })).toEqual({ email: 'owner@example.com', code: 'K7M4P2', verifier })
-    expect(parseAppEmailVerify({ email: 'owner@example.com', code: 'x'.repeat(30), verifier })).toBeNull()
+  test('the console\'s second-factor answers', () => {
+    expect(APP_ERRORS).toMatchObject({ mfa_required: 403, mfa_setup_required: 403, mfa_invalid: 400 })
   })
 })

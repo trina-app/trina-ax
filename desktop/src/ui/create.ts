@@ -46,11 +46,12 @@ const card = (testid: string, title: string, ...children: (Node | string | null)
 const back = (primary = false) => h('button', { type: 'button', class: primary ? 'primary' : undefined, 'data-testid': 'create-back', 'data-autofocus': primary, onclick: () => ui.create.cancel() }, tr('nav.back'))
 
 /** S2's typing (kept while the screen redraws) */
-const signForm = { email: '', code: '' }
+const signForm = { email: '', code: '', mfa: '' }
 
 const SIGNIN_ERROR: Record<NonNullable<Extract<CreateView, { screen: 'signin' }>['error']>, UiKey> = {
   cancelled: 'signin.cancelled', expired: 'signin.expired', offline: 'signin.offline', emailInvalid: 'signin.emailInvalid',
   codeInvalid: 'signin.codeInvalid', codeExpired: 'signin.codeExpired', tooMany: 'signin.tooMany', failed: 'signin.failed',
+  mfaRequired: 'signin.mfaBody', mfaInvalid: 'signin.mfaInvalid', mfaSetup: 'signin.mfaSetup',
 }
 
 /** "By continuing you agree to the Terms and Privacy." with the console's two pages */
@@ -81,6 +82,26 @@ function signIn(v: Extract<CreateView, { screen: 'signin' }>) {
       h('div', { class: 'actions' }, h('button', { type: 'button', 'data-autofocus': true, 'data-testid': 'create-cancel', onclick: () => ui.create.cancel() }, tr('welcome.cancel'))),
     )
   }
+  if (v.step === 'mfa') {
+    // the console's second factor (CASA 3.3.1): the mail code was right; now the authenticator app's 6 digits
+    return card(
+      'create-signin-view',
+      tr('signin.mfaTitle'),
+      h('p', { class: 'sub' }, tr('signin.mfaBody')),
+      h(
+        'form',
+        { onsubmit: (e: Event) => { e.preventDefault(); ui.create.verifyMfa(signForm.mfa) } },
+        h('label', { for: 'signin-mfa', class: 'field-label' }, tr('signin.mfaLabel')),
+        h('input', {
+          id: 'signin-mfa', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, value: signForm.mfa, disabled: v.busy, 'data-autofocus': true,
+          'aria-invalid': v.error === 'mfaInvalid' ? 'true' : undefined, 'aria-describedby': 'signin-mfa-error',
+          oninput: (e: Event) => { signForm.mfa = (e.target as HTMLInputElement).value },
+        }),
+        why ? h('div', { id: 'signin-mfa-error' }, why) : null,
+        h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'primary', 'data-testid': 'signin-verify-mfa', disabled: v.busy }, tr('signin.verify')), back()),
+      ),
+    )
+  }
   if (v.step === 'code') {
     return card(
       'create-signin-view',
@@ -96,6 +117,8 @@ function signIn(v: Extract<CreateView, { screen: 'signin' }>) {
           oninput: (e: Event) => { signForm.code = (e.target as HTMLInputElement).value },
         }),
         why ? h('div', { id: 'signin-code-error' }, why) : null,
+        // no authenticator yet: it is set up in the browser sign-in (/app/connect)
+        v.error === 'mfaSetup' ? h('button', { type: 'button', class: 'primary', 'data-testid': 'signin-mfa-browser', onclick: () => ui.create.google() }, tr('signin.mfaBrowser')) : null,
         h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'primary', 'data-testid': 'signin-verify', disabled: v.busy }, tr('signin.verify')), back()),
       ),
       h(

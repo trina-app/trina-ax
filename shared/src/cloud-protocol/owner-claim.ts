@@ -112,18 +112,20 @@ export function appCallbackUrl(port: number, answer: { code: string; state: stri
 }
 
 /** Sign-in with an e-mail code inside the app (no browser; owner change 2026-11-26). The app sends a PKCE challenge
- * with the address; the console mails a 6-character code (APP_EMAIL_CODE_RE; its own mail-code limits) and records the terms consent the app
- * showed ("By continuing you agree to the Terms and Privacy"). The verify answers the same token as `/token`; the
- * verifier binds it to the app that started it. `store: true` (the Mac App Store build): a sign-in-only token, never a
- * new account. */
+ * with the address; the console mails a 6-character code of letters and digits (CASA 1.1.2; its own mail-code limits)
+ * and records the terms consent the app showed ("By continuing you agree to the Terms and Privacy"). The verify answers
+ * the same token as `/token`; the verifier binds it to the app that started it. `store: true` (the Mac App Store
+ * build): a sign-in-only token, never a new account.
+ * Second factor (CASA 3.3.1): the verify also needs `mfaCode`, the 6 digits of the person's authenticator app. Without
+ * it the answer is `mfa_required` (the mail code is NOT spent: send the verify again with both); a person with no
+ * authenticator yet gets `mfa_setup_required` (set it up by signing in once through the browser, `/app/connect`). */
 export interface AppEmailStart { email: string; locale: string; challenge: string; store?: true }
-export interface AppEmailVerify { email: string; code: string; verifier: string }
-/** The e-mail sign-in code (CASA 1.1.2, trina-cloud #235): 6 characters of letters and digits from an alphabet
- * without 0, O, 1, I and L, or (codes mailed before that change) 6 digits. Checked after normalizeAppEmailCode, so
- * matching is case-insensitive and spaces and dashes are ignored. trina-cloud mirrors this file. */
-export const APP_EMAIL_CODE_RE = /^(?:[0-9]{6}|[A-HJKMNP-Z2-9]{6})$/
-/** What the person typed, as the code is checked and sent: spaces and dashes out, upper case. */
-export const normalizeAppEmailCode = (s: string): string => s.replace(/[\s-]+/g, '').toUpperCase()
+export interface AppEmailVerify { email: string; code: string; verifier: string; mfaCode?: string }
+/** the mail code as the app sends it: 6 letters and digits (any case; the console compares it in upper case). The
+ *  older 6-digit codes match too, so both formats work during the change. */
+export const APP_EMAIL_CODE_RE = /^[A-Za-z0-9]{6}$/
+/** the authenticator app's code (RFC 6238) */
+export const APP_MFA_CODE_RE = /^[0-9]{6}$/
 /** an e-mail address the app sends: trimmed, one @, no spaces or controls, at most 254 characters */
 export const isAppEmail = (s: unknown): s is string =>
   typeof s === 'string' && s.length <= 254 && s === s.trim() && /^[^\s@\p{Cc}]{1,64}@[^\s@\p{Cc}]+\.[^\s@\p{Cc}]+$/u.test(s)
@@ -139,10 +141,12 @@ export function parseAppEmailStart(raw: unknown): AppEmailStart | null {
 }
 export function parseAppEmailVerify(raw: unknown): AppEmailVerify | null {
   const o = plain(raw)
-  if (!o || !exactly(o, ['email', 'code', 'verifier'])) return null
-  const code = typeof o.code === 'string' && o.code.length <= 20 ? normalizeAppEmailCode(o.code) : ''
-  if (!isAppEmail(o.email) || !APP_EMAIL_CODE_RE.test(code) || typeof o.verifier !== 'string' || !VERIFIER.test(o.verifier)) return null
-  return { email: o.email, code, verifier: o.verifier }
+  if (!o) return null
+  const keys = Object.keys(o)
+  if (!keys.every((k) => ['email', 'code', 'verifier', 'mfaCode'].includes(k)) || !['email', 'code', 'verifier'].every((k) => k in o)) return null
+  if (!isAppEmail(o.email) || typeof o.code !== 'string' || !APP_EMAIL_CODE_RE.test(o.code) || typeof o.verifier !== 'string' || !VERIFIER.test(o.verifier)) return null
+  if ('mfaCode' in o && (typeof o.mfaCode !== 'string' || !APP_MFA_CODE_RE.test(o.mfaCode))) return null
+  return { email: o.email, code: o.code, verifier: o.verifier, ...(typeof o.mfaCode === 'string' ? { mfaCode: o.mfaCode } : {}) }
 }
 
 export interface AppTokenRequest { v: 1; code: string; verifier: string }
@@ -341,6 +345,14 @@ export const APP_ERRORS = {
   not_ready: 409,
   /** `email/verify`: the code is wrong (try again) */
   code_invalid: 400,
+  /** `email/verify`: the mail code is right; now the authenticator app's code (`mfaCode`) is needed too. The mail code
+   * is not spent: send the verify again with both */
+  mfa_required: 403,
+  /** `email/verify`: this person has no authenticator app set up yet: sign in once through the browser (`/app/connect`),
+   * where the console sets it up; the mail code is not spent */
+  mfa_setup_required: 403,
+  /** `email/verify`: the authenticator code is wrong or already used */
+  mfa_invalid: 400,
   /** `email/verify`: the code is too old or was replaced: send a new one */
   code_expired: 400,
   /** `email/start` or `email/verify`: too many codes or tries for this address; later */

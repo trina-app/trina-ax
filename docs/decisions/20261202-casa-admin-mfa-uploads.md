@@ -55,12 +55,16 @@
     theirs and is left alone.
   - Already within the rule: the desktop app's sign-in codes (32 random bytes, 3 minutes, once), reset links (32
     bytes, 24 hours, once), invite links, the hosting console's owner claim (32 bytes, 30 minutes, once).
-  - The account console's e-mail sign-in code (trina-cloud #235) is 6 characters of letters and digits without 0, O,
-    1, I and L. The shared contract `APP_EMAIL_CODE_RE` (`shared/src/cloud-protocol/owner-claim.ts`, with
-    `normalizeAppEmailCode`: case-insensitive, spaces and dashes ignored) accepts it and still the old 6 digits, so the
-    order of the trina-cloud and trina-ax deploys does not matter; the desktop app's code field takes letters
-    (`desktop/src/ui/create.ts`, `desktop/src/main/create-team.ts`). trina-cloud mirrors that file
-    (docs/CONTRACT-SYNC there).
+  - The account console's e-mail sign-in code (trina-cloud #235) is 6 letters and digits. The shared contract
+    (`shared/src/cloud-protocol/owner-claim.ts`, byte-identical to trina-cloud's mirror
+    `src/vendor/public/cloud-protocol/owner-claim.ts` at #235 head 01a05322) has `APP_EMAIL_CODE_RE = /^[A-Za-z0-9]{6}$/`,
+    so the older 6-digit codes still match and the order of the deploys does not matter. The desktop app's code field
+    takes letters (`desktop/src/ui/create.ts`; spaces and dashes are dropped before sending, `desktop/src/main/create-team.ts`).
+  - The same contract carries the console's second factor for the app's e-mail sign-in (CASA 3.3.1 on the console):
+    an optional `mfaCode` (`APP_MFA_CODE_RE`, 6 digits) and the answers `mfa_required` (403), `mfa_setup_required`
+    (403) and `mfa_invalid` (400). The desktop app asks for the authenticator code on `mfa_required` and sends the
+    verify again with both codes; on `mfa_setup_required` it says to sign in once in the browser (`/app/connect`,
+    where the console sets the authenticator up) and offers that button.
 
 ## 5.2.1: malicious file uploads
 
