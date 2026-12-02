@@ -1,6 +1,6 @@
 # Flaky random-sample test: generated strings that start like a key
 
-Status: in progress
+Status: done
 Version impact: none (test only; the finder does not change)
 
 ## Goal
@@ -20,6 +20,9 @@ hidden, so requiring two dots would reopen a leak. The generator is wrong: it ca
 - The sample generator rejects and redraws any generated run that starts like a key, with one list of every prefix the
   finder treats as a key (sk-, rk_/pk_, gh?_, github_pat_, glpat-, xox?-, AKIA/ASIA, AIza, aipm_, npm_, hf_, eyJ,
   Bearer, Basic, -----BEGIN), not only eyJ.
+- The same draw also rejects a secret word set off by "_" or "-" ("Otp_y3j…": the finder's STRONG_WORD list; found when
+  the first loop still failed 6 of 200), and a key prefix after a "-" or "_" inside the run ("nzujX-eyJ…"). A probe of
+  2.5 million draws then found no other class. The finder is right here too: "otp-482913" typed by a person is a secret.
 - The sample is deterministic: a seeded RNG (mulberry32). The seed is `SECRET_SAMPLE_SEED` or a fresh one, and it is in
   the failure output so a failure can be replayed.
 - A new test pins the intent: a bare `eyJ…` with no dots is a find.
