@@ -3,7 +3,8 @@
 // team document. So the server, not the AI, decides when a person must confirm the full URL first:
 //   ① opened without asking: URLs that appear verbatim in what the person typed in this chat (user messages; not the
 //     messages a scheduled run sent for them, whose text the AI wrote: auto_sent; not the "> " lines of a quote, another
-//     person's words: chat/read-rooms.ts isQuoteLine; a bare site name typed there, "ai.jdrtour.com", counts as the one
+//     person's words: chat/read-rooms.ts isQuoteLine; not the AI's questions and option labels in an answer to its
+//     cards, only what the person typed into a card: chat/typed-text.ts; a bare site name typed there, "ai.jdrtour.com", counts as the one
 //     typed address https://<host>/ and nothing more: typedHosts), URLs the person allowed on a card
 //     (chat_seen_urls 'allowed', also those a scheduled task's card carried into its run), and learned links: web
 //     search results of this chat (this turn's and the saved steps of earlier answers) and links of an earlier
@@ -75,6 +76,7 @@ export const PROFILES_ALL_ANSWER = 'profiles_all_sites'
 import { ToolError } from '../policy/errors'
 import type { CardOutcome } from '../policy/refusal'
 import { withoutQuoteLines } from '../chat/read-rooms'
+import { TYPED_COLS, typedText, type TypedRow } from '../chat/typed-text'
 import { isConfidentialChat } from '../safe-ops/confidential'
 import { staticPrivateHost } from '../realtime/private-net'
 import { usable } from '../integrations/connections/store'
@@ -269,13 +271,15 @@ export function typedUrls(db: Database, chatId: string, userId?: string | null):
   // information for this turn, not an address this person gave)
   const shared = sharedChat(db, chatId)
   if (shared && !userId) return seen
-  for (const r of db.query(`SELECT content FROM messages WHERE chat_id = ? AND role = 'user' AND auto_sent = 0
-    AND id NOT IN (SELECT user_message_id FROM turns WHERE chat_id = ? AND client_kind = 'schedule' AND user_message_id IS NOT NULL)
-    ${shared ? 'AND author_id = ?' : ''}`).all(...(shared ? [chatId, chatId, userId!] : [chatId, chatId])) as { content: string }[]) {
+  for (const r of db.query(`SELECT ${TYPED_COLS('m')} FROM messages m WHERE m.chat_id = ? AND m.role = 'user' AND m.auto_sent = 0
+    AND m.id NOT IN (SELECT user_message_id FROM turns WHERE chat_id = ? AND client_kind = 'schedule' AND user_message_id IS NOT NULL)
+    ${shared ? 'AND m.author_id = ?' : ''}`).all(...(shared ? [chatId, chatId, userId!] : [chatId, chatId])) as TypedRow[]) {
     // a "#" room token's title is a room's name (any member of a group chat sets it), not the person's typing; a quote
     // line ("Ask Trina about this" quotes another person's room message, web components/rooms/SideChatPanel.tsx
-    // withQuote) is someone else's words (chat/read-rooms.ts isQuoteLine): its links ask like any the person did not type
-    const text = withoutQuoteLines(r.content).replace(ROOM_REF_RE, ' ')
+    // withQuote) is someone else's words (chat/read-rooms.ts isQuoteLine): its links ask like any the person did not type;
+    // an answer to the AI's cards holds the AI's questions and option labels: only what the person typed into a card
+    // counts (chat/typed-text.ts)
+    const text = withoutQuoteLines(typedText(r)).replace(ROOM_REF_RE, ' ')
     for (const u of extractUrls(text)) seen.add(u)
     for (const u of typedHosts(text)) seen.add(u)
   }
@@ -644,9 +648,13 @@ export function chatSites(db: Database, chatId: string | null, userId?: string |
   const out = new Set<string>()
   if (!chatId || sharedChat(db, chatId) || isConfidentialChat(db, chatId)) return out
   if (o.typed !== false) {
-    for (const m of db.query(`SELECT content FROM messages WHERE chat_id = ? AND role = 'user' AND auto_sent = 0 AND length(content) <= ${SHORT_MESSAGE}
-      AND id NOT IN (SELECT user_message_id FROM turns WHERE chat_id = ? AND client_kind = 'schedule' AND user_message_id IS NOT NULL)`).all(chatId, chatId) as { content: string }[]) {
-      const text = withoutQuoteLines(m.content).replace(ROOM_REF_RE, ' ')
+    for (const m of db.query(`SELECT ${TYPED_COLS('m')} FROM messages m WHERE m.chat_id = ? AND m.role = 'user' AND m.auto_sent = 0
+      AND m.id NOT IN (SELECT user_message_id FROM turns WHERE chat_id = ? AND client_kind = 'schedule' AND user_message_id IS NOT NULL)`).all(chatId, chatId) as TypedRow[]) {
+      // only what the person typed (chat/typed-text.ts: never the AI's question or option on a card answer), and only
+      // when that is short
+      const own = typedText(m)
+      if (!own || own.length > SHORT_MESSAGE) continue
+      const text = withoutQuoteLines(own).replace(ROOM_REF_RE, ' ')
       for (const u of [...extractUrls(text), ...typedHosts(text)]) { const s = siteOf(u); if (s) out.add(s) }
     }
   }

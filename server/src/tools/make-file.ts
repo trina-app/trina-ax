@@ -35,6 +35,7 @@
 //   from the deck itself, never from the team folder; the deck is the PDF's only source.
 import { movedFact } from '../files/moved'
 import { assertSafeTeamPath, readVouchers, replacedAsRead } from '../files/office-exit'
+import { producedTypeProblem, readHead } from '../uploads/file-type'
 import { addFormulaResults } from './formula-values'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -1070,6 +1071,10 @@ const MADE_BY = new Set(['make_file', 'edit_pdf', 'merge_pdfs', 'split_pdf', 'st
 export interface PlaceOptions { turnBytes?: boolean; turnFiles?: boolean; detail?: Record<string, unknown>; thisAnswerOnly?: boolean; movedCheck?: boolean; fetched?: boolean }
 
 export async function placeProduced(ctx: AppContext, files: TeamFiles, c: ToolCtx, segs: string[], produced: string, tool = 'make_file', guard?: () => void, po: PlaceOptions = {}): Promise<MadeFile> {
+  // the upload type check, as for a file a person uploads (uploads/file-type.ts): no program or Windows script name,
+  // no native program, no page disguised as a picture, PDF or Office file; in a chat's files too
+  const typeProblem = producedTypeProblem(segs[segs.length - 1] ?? '', readHead(produced))
+  if (typeProblem) throw new ToolError(typeProblem, 'blocked_type')
   // `chat:files/<name>` (files/place-output.ts authorizeOutput): attached to this answer, never a team file
   if (isChatTarget(segs)) { guard?.(); return attachProduced(ctx, c, segs, produced, { turnBytes: po.turnBytes, turnFiles: po.turnFiles, ...(po.fetched ? { fetched: true } : {}) }) }
   // a guest has the smaller pair (files/turn-write-limits.ts)

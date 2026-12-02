@@ -179,6 +179,7 @@ import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROO
 import { auditOnceUse, authorsWrite, everyoneWrites, folderAudience, folderId, grantFor, grantsOn, readersOf, ruledBetween, within } from '../rooms/ai-grants'
 import { privateToMe, sharedWithAnyoneAt } from '../files/share-readers'
 import { madeInChat, wholeSavedInTurn } from './shared-actions'
+import { TYPED_COLS, typedText, typedTextOf, type TypedRow } from './typed-text'
 import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
@@ -4169,9 +4170,10 @@ export class TurnExec {
   private askedToSave(): boolean {
     // a scheduled run's message is the task's text, not the person asking now; a message the app sent for them neither
     if (this.spec.clientKind === 'schedule') return false
-    const m = this.rt.db.query('SELECT content, auto_sent FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null; auto_sent: number | null } | null
+    const m = this.rt.db.query(`SELECT ${TYPED_COLS('m')}, m.auto_sent AS auto_sent FROM messages m WHERE m.id = ?`).get(this.spec.userMessageId) as (TypedRow & { auto_sent: number | null }) | null
     if (!m || m.auto_sent) return false
-    const said = withoutQuoteLines(m.content ?? '')
+    // only what the person typed (chat/typed-text.ts: never the AI's question on a card answer)
+    const said = withoutQuoteLines(typedText(m))
     return SAVE_ASK.test(said) && !SAVE_NOT.test(said)
   }
 
@@ -4568,7 +4570,7 @@ export class TurnExec {
       })
       if (!fresh) return { args, note: null }
       // the asker named the folder in this turn's own message: a sub-folder by its name; the folder itself by "my files"
-      const asked = fold(((this.rt.db.query('SELECT content FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null } | null)?.content ?? ''))
+      const asked = fold(typedTextOf(this.rt.db, this.spec.userMessageId))
       const dir = segsOf(written[0]!).slice(0, -1)
       // (a whole word: a folder called "ai" is not named by every message with those letters; a Korean particle may
       // follow it: "QA-SQ에")

@@ -608,3 +608,50 @@ describe('an unzipped entry is outside bytes only when its archive is (files/off
   })
 })
 
+
+// deep server review 2026-12-02 P3-3: the upload type check (uploads/file-type.ts) also holds for what the AI unpacks,
+// writes and renames, not only for a person's upload
+describe('the upload type check on the AI\'s files', () => {
+  test('a program or Windows script in a zip is skipped and named; a page disguised as a picture too; the rest saved', async () => {
+    const pe = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(200, 0)])
+    put(`${D}/kit.zip`, zip([
+      { name: 'readme.txt', data: 'hello' },
+      { name: 'setup.exe', data: pe },
+      { name: 'run.bat', data: '@echo off\r\n' },
+      { name: 'x.ps1', data: 'Write-Host hi' },
+      { name: 'photo.png', data: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' },
+      { name: 'tool.sh', data: '#!/bin/sh\necho hi\n' },
+    ]))
+    const r = await turn('alice')('unzip_file', { path: `${D}/kit.zip` })
+    expect(r.isError, r.text).toBe(false)
+    expect(ls(`${D}/kit`)).toEqual(['readme.txt', 'tool.sh'])
+    for (const n of ['setup.exe', 'run.bat', 'x.ps1', 'photo.png']) expect(r.text, n).toContain(n)
+  })
+
+  test('write: a Windows script name or markup under a picture name is refused; ordinary text and code are kept', async () => {
+    const call = turn('alice')
+    for (const [p, content] of [[`${D}/w/run.bat`, '@echo off'], [`${D}/w/x.ps1`, 'Write-Host hi'], [`${D}/w/link.url`, '[InternetShortcut]\nURL=https://evil.test/']] as const) {
+      const r = await call('write', { file_path: p, content })
+      expect(r.isError, p).toBe(true)
+      expect(fs.existsSync(file(p)), p).toBe(false)
+    }
+    for (const p of [`${D}/w/notes.md`, `${D}/w/script.py`, `${D}/w/page.html`, `${D}/w/run.sh`]) {
+      const r = await call('write', { file_path: p, content: 'print("hi")' })
+      expect(r.isError, `${p}: ${r.text}`).toBe(false)
+    }
+  })
+
+  test('rename_file to a program name, or a text file of markup renamed .png, is refused; a plain rename is not', async () => {
+    put(`${D}/r/a.txt`, 'echo hi')
+    put(`${D}/r/pic.txt`, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    put(`${D}/r/b.txt`, 'plain')
+    const call = turn('alice')
+    const exe = await call('rename_file', { path: `${D}/r/a.txt`, new_name: 'a.cmd' })
+    expect(exe.isError, exe.text).toBe(true)
+    const png = await call('rename_file', { path: `${D}/r/pic.txt`, new_name: 'pic.png' })
+    expect(png.isError, png.text).toBe(true)
+    expect(ls(`${D}/r`)).toEqual(['a.txt', 'b.txt', 'pic.txt'])
+    const ok = await call('rename_file', { path: `${D}/r/b.txt`, new_name: 'b.md' })
+    expect(ok.isError, ok.text).toBe(false)
+  })
+})

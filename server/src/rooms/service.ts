@@ -51,7 +51,7 @@ import {
   dmPeerGone, lastSeqFor, MENTIONS_SQL, refsOf, PIN_COUNTS_SQL, pinOf, threadable, threadSummary, threadsUnread, TIMELINE_SQL, unreadCount,
   type EventData, type MemberRow, type MessageRow, type RoomRow,
 } from './store'
-import { roomFilesOf } from './files'
+import { roomClosed, roomFilesOf } from './files'
 import { roomFileRefsOf } from './file-refs'
 import { historyRoom, openHistories } from './history'
 import { countedUnreadIn } from './inbox'
@@ -118,11 +118,9 @@ export class Rooms {
     const room = roomRow(this.db, roomId)
     let me = room && !room.archived_at ? memberRow(this.db, roomId, userId) : null
     if (!room || !me) return fail('not_found')
-    // a project's room while the project is in the trash: held as it is, refused like a room that is not there
-    // (rooms/project-room.ts)
-    if (room.kind === 'group' && isHeld(this.db, roomId)) return fail('not_found')
-    // a DM whose two no longer share a guest's place: closed to both, as if it were not there (rooms/guest-reach.ts)
-    if (!dmPairOk(this.db, room.kind, room.dm_key)) return fail('not_found')
+    // a project's room while the project is in the trash (held as it is), a DM whose two no longer share a guest's
+    // place: refused like a room that is not there (rooms/files.ts roomClosed: the room's files go by the same rule)
+    if (roomClosed(this.db, room)) return fail('not_found')
     // a team room or the everyone room whose history is not open to me yet (rooms/history.ts): now, before anything is
     // read; a failure leaves me seeing it from my join on
     if ((me.history_from_seq === null || me.history_recheck) && historyRoom(this.db, room)) {

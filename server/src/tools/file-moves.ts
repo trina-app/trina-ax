@@ -16,6 +16,7 @@
 import { internalWhy } from './internal-error'
 import path from 'node:path'
 import { renameProblem } from '../files/office-exit'
+import { extensionsOf, producedTypeProblem, readHead } from '../uploads/file-type'
 import { readThisAnswer } from '../files/service'
 import { placeWords } from '../chat/place-words'
 import { CopyFilesInput, MoveFilesInput, RENAME_FILES_MAX, RenameFileInput, RenameFilesInput } from '@mycel/shared'
@@ -296,6 +297,13 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     // a rename that changes how the file opens (files/office-exit.ts): the one check of the AI's files
     const risk = renameProblem(nameOf(p), name, path.join(ctx.files.fx.root, ...p.split('/')))
     if (risk) throw new ToolError(`'${nameOf(p)}' is not renamed to '${name}': ${risk}`, 'office_unsafe')
+    // a new extension: the upload type check under the new name (uploads/file-type.ts), as the Files screen's rename
+    if (extensionsOf(nameOf(p)).at(-1) !== extensionsOf(name).at(-1)) {
+      let head: Uint8Array = new Uint8Array(0)
+      try { head = readHead(path.join(ctx.files.fx.root, ...p.split('/'))) } catch { /* a folder or a missing file: the name alone */ }
+      const typeProblem = producedTypeProblem(name, head)
+      if (typeProblem) throw new ToolError(typeProblem, 'blocked_type')
+    }
     return svc.move(tc.user.id, p, join(parentOf(p), name), 'fail', { turnId: tc.turnId, tool }).entry.path
   }
 
