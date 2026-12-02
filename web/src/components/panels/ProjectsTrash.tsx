@@ -10,19 +10,30 @@ import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import clsx from 'clsx'
 import type { Project } from '@mycel/shared/api'
-import { useT } from '../../i18n'
+import { useLocale, useT } from '../../i18n'
+import { formatShortDate } from '../../lib/format'
 import { readManagedList } from '../../store/projects'
+import { useMe } from '../../store/session'
 import { trashProject } from '../projectActions'
 import { useTrashLines } from '../ProjectTrashNote'
 import { Button, Modal } from '../ui'
 import { ListIcon } from '../list/List'
 import { panelRow } from './PanelFrame'
 
+/** When the files trash deletes a trashed project's folder for good: the day it went there plus the team's trash days
+ * (Me.team.trashRetentionDays, what the server's purge date was made from; null when unknown) */
+export function goesForGood(p: Pick<Project, 'trashed'>, days: number | undefined): number | null {
+  const at = p.trashed ? Date.parse(p.trashed.at) : NaN
+  return Number.isFinite(at) && days && days > 0 ? at + days * 86_400_000 : null
+}
+
 /** The trashed projects of the manage=1 list the person may see there: a member's (wasMember) or one they may restore
- * (canRestore), its folder still in the trash (`trashed`; one deleted for good from Files › Trash is not restorable) */
-export function trashedProjects(list: readonly Project[] | null | undefined): Project[] {
+ * (canRestore), its folder still in the trash (`trashed`; one deleted for good from Files › Trash is not restorable),
+ * and not past the day the trash deletes it for good (nobody can bring it back then; QA audit 12-02 B6) */
+export function trashedProjects(list: readonly Project[] | null | undefined, o: { days?: number; now?: number } = {}): Project[] {
+  const now = o.now ?? Date.now()
   return (list ?? [])
-    .filter((p) => p.inTrash && !!p.trashed && (!!p.wasMember || !!p.canRestore))
+    .filter((p) => p.inTrash && !!p.trashed && (!!p.wasMember || !!p.canRestore) && !((goesForGood(p, o.days) ?? Infinity) <= now))
     .sort((a, b) => (b.trashed?.at ?? '').localeCompare(a.trashed?.at ?? '') || a.id.localeCompare(b.id))
 }
 
@@ -31,7 +42,8 @@ export const showsProjectsTrash = (trashed: readonly Project[]) => trashed.some(
 
 export function ProjectsTrash({ managed }: { managed: readonly Project[] | null }) {
   const t = useT()
-  const trashed = useMemo(() => trashedProjects(managed), [managed])
+  const days = useMe()?.team.trashRetentionDays
+  const trashed = useMemo(() => trashedProjects(managed, { days }), [managed, days])
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
   return (
@@ -73,7 +85,12 @@ export function ProjectsTrash({ managed }: { managed: readonly Project[] | null 
  * may (the project's page's own restore: lib/optimistic.ts, so it leaves this list and is back in its group at once) */
 function TrashedProject({ project: p, onOpen }: { project: Project; onOpen: () => void }) {
   const t = useT()
-  const { moved } = useTrashLines(p)
+  const locale = useLocale()
+  const { moved, restores } = useTrashLines(p)
+  // when it goes for good, and on a row without Restore who can bring it back (QA audit 12-02 B6: rows with no button
+  // and no reason)
+  const end = goesForGood(p, useMe()?.team.trashRetentionDays)
+  const until = end ? t('projectsPanel.trashUntil', { date: formatShortDate(new Date(end).toISOString(), locale) }) : null
   const [busy, setBusy] = useState(false)
   const restore = async () => {
     if (busy) return
@@ -91,6 +108,11 @@ function TrashedProject({ project: p, onOpen }: { project: Project; onOpen: () =
           {p.name}
         </Link>
         {moved && <p className="mt-0.5 text-meta text-muted break-keep" data-testid="projects-trash-moved">{moved}</p>}
+        {(until || !p.canRestore) && (
+          <p className="mt-0.5 text-meta text-faint break-keep" data-testid="projects-trash-when">
+            {[!p.canRestore ? restores : null, until].filter(Boolean).join(' · ')}
+          </p>
+        )}
       </div>
       {p.canRestore && (
         <Button size="sm" busy={busy} onClick={() => void restore()} data-testid="projects-trash-restore">

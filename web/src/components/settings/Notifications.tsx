@@ -181,6 +181,12 @@ export function noticeText(item: InboxNotification, t: T, locale: Locale): React
   if (item.code === 'chat.lost' && item.chatLost) return chatLostText(item.chatLost, t, locale)
   // someone left a chat I shared (QA TC-v1a-02)
   if (item.code === 'chat.left') return item.chatLeft?.name ? t('notifications.event.chat.leftNamed', { name: item.chatLeft.name }) : t('notifications.event.chat.left')
+  // a group I was in was deleted: its folder stays, for admins only (docs/decisions/20261202-files-sharing-p1.md)
+  if (item.code === 'group.deleted') {
+    const g = item.groupDeleted
+    if (!g?.name || !g.folder) return t('notifications.event.group.deleted')
+    return g.by ? t('notifications.event.group.deletedNamed', { by: g.by, name: g.name, folder: g.folder }) : t('notifications.event.group.deletedNoBy', { name: g.name, folder: g.folder })
+  }
   // a reply in a thread I follow under an AI answer of a shared chat: who and which chat while I still see it; else it
   // says so with nothing of it
   // a reply of it mentions me (docs/decisions/20261118-chat-thread-mentions.md): "mentioned you", by who did

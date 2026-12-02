@@ -13,7 +13,9 @@ import { API, EngineId, OWNER_ONLY_SETTINGS, type EngineId as EngineIdT } from '
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { fail } from '../http/errors'
-import { createGuestInviteFor, createInvite, guestInviteLimit, createResetLink, linkBase, listInvites, revokeInvite } from '../auth/accounts'
+import { createGuestInviteFor, createInvite, guestInviteLimit, createResetLink, linkBase, listInvites, renewGuestLinkFor, revokeInvite } from '../auth/accounts'
+import { cancelGuestLink, listGuestLinks } from '../auth/guest-invites'
+import { userRef } from '../auth/users'
 import { convertGuest, disablePlacelessGuests, updateGuestAi } from '../admin/guests'
 import { msg } from '../auth/messages'
 import { requireReauth } from '../auth/reauth'
@@ -136,6 +138,9 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.createInvite, ({ c, body }) => createInvite(c, ctx, body))
     kit.handle(API.createGuestInvite, ({ c, body }) => createGuestInviteFor(c, ctx, body))
     kit.handle(API.guestInviteLimit, ({ c }) => guestInviteLimit(c, ctx))
+    kit.handle(API.listGuestLinks, ({ c, query }) => listGuestLinks(ctx, c.get('auth')!.user.id, query, (id) => userRef(ctx.db, id)))
+    kit.handle(API.cancelGuestLink, ({ c, params }) => cancelGuestLink(ctx, c.get('auth')!.user.id, params.id))
+    kit.handle(API.renewGuestLink, ({ c, params }) => renewGuestLinkFor(c, ctx, params.id))
     kit.handle(API.convertGuest, ({ c, params }) => convertGuest(c, ctx, params.id))
     kit.handle(API.updateGuestAi, ({ c, params, body }) => updateGuestAi(c, ctx, params.id, body))
     kit.handle(API.revokeInvite, ({ c, params }) => revokeInvite(c, ctx, params.id))

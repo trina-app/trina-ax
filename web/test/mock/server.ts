@@ -1813,7 +1813,7 @@ export class MockServer {
       ...this.guestDetail(u),
       user: { id: u.id, username: u.username, name: u.name, email: u.email, role: u.role, locale: u.localeChoice ?? this.settings.defaultLocale, localeChoice: u.localeChoice, mustChangePassword: u.mustChangePassword, prefs, canChooseEngine: choose, ...((st) => (st ? { statusMessage: st } : {}))(this.myStatus(u.id)), ...(this.webTeam() && this.webAccess.has(u.id) ? { webAllowAll: true as const } : {}), ...(this.autoOn(u) ? { autoMode: true as const } : {}) },
       groups: this.groups.filter((g) => u.groupIds.includes(g.id)).map((g) => ({ id: g.id, name: g.name })),
-      team: { name: this.settings.teamName, defaultLocale: this.settings.defaultLocale, browserAllowAll: this.settings.browserAllowAll, ...(this.webTeam() ? { webAllowAll: true as const } : {}), iconVersion: this.teamIcon?.version ?? null, voiceInput: (this.speechNow() === 'local' && this.speechHost.localMissing.length === 0) || (this.speechNow() === 'openrouter' && this.speechKey.set), ...(this.speechNow() === 'openrouter' && this.speechKey.set ? { voiceInputOutside: true as const } : {}), chatTrashRetentionDays: this.settings.chatTrashRetentionDays, projectCreators: this.settings.projectCreators, ...(this.autoAvailable(u) ? { autoMode: this.settings.autoMode as 'allowed' | 'default' } : {}), ...(this.teamAddress ? { address: this.teamAddress } : {}) },
+      team: { name: this.settings.teamName, defaultLocale: this.settings.defaultLocale, browserAllowAll: this.settings.browserAllowAll, ...(this.webTeam() ? { webAllowAll: true as const } : {}), iconVersion: this.teamIcon?.version ?? null, voiceInput: (this.speechNow() === 'local' && this.speechHost.localMissing.length === 0) || (this.speechNow() === 'openrouter' && this.speechKey.set), ...(this.speechNow() === 'openrouter' && this.speechKey.set ? { voiceInputOutside: true as const } : {}), chatTrashRetentionDays: this.settings.chatTrashRetentionDays, trashRetentionDays: this.settings.trashRetentionDays, projectCreators: this.settings.projectCreators, ...(this.autoAvailable(u) ? { autoMode: this.settings.autoMode as 'allowed' | 'default' } : {}), ...(this.teamAddress ? { address: this.teamAddress } : {}) },
       session: { id: '0192f0a0-0000-7000-8000-000000000000', client: 'web', expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(), tempLogin: u.mustChangePassword && this.tempLogins.has(u.id) },
       server: {
         version: this.serverVersion, dev: !this.cloud, deployment: this.cloud ? 'hosted' : 'self', timeZone: this.settings.timeZone,
@@ -3596,6 +3596,30 @@ export class MockServer {
       const { token: _t, guestAi: _a, ...invite } = i as typeof i & { guestName?: string }
       return { status: 201, body: { invite, token, url: `/invite/${token}` } }
     },
+    // like server/src/auth/guest-invites.ts listGuestLinks / cancelGuestLink / renewGuestLink (short): the open guest links
+    // into a place, a member's own or every one for the owner and admins; cancel or renew by the maker or staff
+    listGuestLinks: (c) => {
+      if (c.user.role === 'guest') fail('forbidden', 403)
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      const open = this.invites.filter((i) => i.role === 'guest' && !i.usedAt && Date.parse(i.expiresAt) > Date.now() && (i as { guestPlace?: { kind: string; id: string } }).guestPlace?.kind === c.query.kind && (i as { guestPlace?: { kind: string; id: string } }).guestPlace?.id === c.query.id && (staff || i.createdBy?.id === c.user.id))
+      return { items: open.map((i) => ({ id: i.id, ...((i as { guestName?: string }).guestName ? { guestName: (i as { guestName?: string }).guestName } : {}), createdBy: i.createdBy, createdAt: i.createdAt, expiresAt: i.expiresAt, mine: i.createdBy?.id === c.user.id, ai: ((i as { guestAi?: GuestAiChoice }).guestAi?.mode ?? 'none') as 'none' | 'own' | 'team' })) }
+    },
+    cancelGuestLink: (c) => {
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      const i = this.invites.find((x) => x.id === c.params.id && x.role === 'guest' && !x.usedAt && (staff || x.createdBy?.id === c.user.id)) ?? fail('not_found', 404)
+      this.invites = this.invites.filter((x) => x !== i)
+      return undefined
+    },
+    renewGuestLink: (c) => {
+      const staff = c.user.role === 'owner' || c.user.role === 'admin'
+      const old = this.invites.find((x) => x.id === c.params.id && x.role === 'guest' && !x.usedAt && (staff || x.createdBy?.id === c.user.id)) ?? fail('not_found', 404)
+      this.invites = this.invites.filter((x) => x !== old)
+      const token = 'inv' + uuidv7().replace(/-/g, '')
+      const i = { ...old, id: uuidv7(), createdBy: { id: c.user.id, name: c.user.name }, createdAt: now(), expiresAt: new Date(Date.now() + 168 * 3600_000).toISOString(), token }
+      this.invites.push(i)
+      const { token: _t, guestAi: _a, ...invite } = i as typeof i & { guestAi?: unknown }
+      return { status: 201, body: { invite, token, url: `/invite/${token}` } }
+    },
     // like server/src/auth/accounts.ts guestInviteLimit: the guest cap now; seats and the plan page for the owner and admins
     guestInviteLimit: (c) => {
       const used = this.users.filter((u) => u.role === 'guest' && u.status === 'active').length
@@ -5065,7 +5089,7 @@ export class MockServer {
     // onboarding G: no 7-day team goal card unless a test sets one (/__test/team-goal); Home then shows the owner checklist
     getTeamGoal: () => ({ goal: this.teamGoal }),
     // members as the server counts them (group_members): those the group lists and those whose groups name it
-    listGroups:() => ({ items: this.groups.map((g) => ({ ...g, memberIds: [...new Set([...g.memberIds, ...this.users.filter((u) => u.groupIds.includes(g.id)).map((u) => u.id)])] })) }),
+    listGroups:() => ({ items: this.groups.map((g) => ({ ...g, folder: this.files.get(`groups/${g.name}`)?.type === 'folder' ? `groups/${g.name}` : null, memberIds: [...new Set([...g.memberIds, ...this.users.filter((u) => u.groupIds.includes(g.id)).map((u) => u.id)])] })) }),
     createGroup: (c) => {
       const g: Group = { id: uuidv7(), name: c.body.name, description: c.body.description ?? null, memberIds: c.body.memberIds ?? [] }
       this.groups.push(g)
@@ -7224,7 +7248,7 @@ export class MockServer {
     else if (p === '/__test/revoke') {
       // like the server after a folder-rule change: the folder is gone for everyone, who get an access_changed notice
       this.revoked.add(String(body.path))
-      this.publish({ type: 'notice', data: { level: 'info', code: 'access_changed', message: String(body.path) } })
+      this.publish({ type: 'notice', data: { level: 'info', code: 'access_changed', message: String(body.path), access: { places: [{ name: String(body.path).slice(String(body.path).lastIndexOf('/') + 1), change: 'lost' }] } } })
     }
     return Response.json({ ok: true })
   }

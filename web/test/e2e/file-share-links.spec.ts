@@ -88,10 +88,13 @@ test('Share dialog: one press adds Bob, ✕ asks and removes him; a team file sa
   await page.getByTestId('file-share-done').click()
   await expect(dialog).toHaveCount(0)
 
-  // a team file: the folder's people open it too
+  // a team file: the folder's people open it too, as one row of the list with how many (QA audit 12-02 B1)
   await page.goto('/files?path=marketing')
   await rowMenu(page, 'plan.md', t['folderAccess.menu'])
-  await expect(page.getByTestId('file-share-folder-too')).toHaveText(t['fileShare.folderToo'])
+  const folderRow = page.getByTestId('file-share-folder-row')
+  await expect(folderRow).toContainText(tr('fileShare.folderRow', { folder: 'marketing' }))
+  await expect(folderRow).toContainText(/\d+ (person|people)|Everyone on the team/)
+  await expect(page.getByTestId('file-share-folder-too')).toHaveCount(0)
   await shots(page, 'share-dialog-team-file')
 })
 
@@ -101,12 +104,19 @@ test('Share dialog for someone who may not share: who has it, who to ask, Copy l
   const bob = await windowOf(browser, page, BOB)
   await bob.goto('/files?path=marketing')
   await rowMenu(bob, 'plan.md', t['folderAccess.menu'])
-  // who to ask, by name, and the people to ask Olga for (QA TC-7230); never the owner's own picker
-  await expect(bob.getByTestId('file-share-why')).toHaveText(t['fileShare.ownerOnlyNamed'].replaceAll('{owner}', 'Olga'))
+  // who can share it, by name, the folder's people as one row, and one button to ask Olga (QA TC-7230; QA audit 12-02
+  // B1: no search box that looks like ordinary sharing until he asks); never the owner's own picker
+  await expect(bob.getByTestId('file-share-why')).toHaveText(tr('fileShare.ownerOnlyAsk', { owner: 'Olga' }))
+  await expect(bob.getByTestId('file-share-folder-row')).toContainText(tr('fileShare.folderRow', { folder: 'marketing' }))
   await expect(bob.getByTestId('file-share-picker-search')).toHaveCount(0)
-  await expect(bob.getByTestId('file-share-ask-picker-search')).toBeVisible()
+  await expect(bob.getByTestId('file-share-ask-picker-search')).toHaveCount(0)
   await expect(bob.getByTestId('file-share-copy-link')).toBeVisible()
   await shots(bob, 'share-dialog-not-owner')
+  await bob.getByTestId('file-share-ask-start').click()
+  await expect(bob.getByTestId('file-share-ask-start')).toHaveCount(0)
+  await expect(bob.getByTestId('file-share-ask-picker-search')).toBeVisible()
+  await expect(bob.getByTestId('file-share-ask-picker-search')).toHaveAttribute('placeholder', tr('fileShare.askWho', { owner: 'Olga' }))
+  await shots(bob, 'share-dialog-not-owner-asking')
   await bob.context().close()
 })
 

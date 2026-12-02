@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Context } from 'hono'
 import type { z } from 'zod'
-import type { Group, GroupBody, Locale, UpdateGroupBody } from '@mycel/shared/api'
+import type { AdminGroup as Group, GroupBody, Locale, UpdateGroupBody } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
 import { rememberAudience } from '../chat/chat-audience'
@@ -16,7 +16,8 @@ import { badSegment, foldKey } from '../policy/names'
 import { msg } from '../auth/messages'
 import { audit } from './audit'
 import { afterAccessChange, captureState, ensureFolderRow, foldersWithRuleOf, keepProjectFloors, originKeepers, resolveFolderPath, rulesOf, writeFolderAccess, type SeenStates } from './folders'
-import { notifyTemplateOffers } from '../notifications/service'
+import { notificationsOf, notifyTemplateOffers } from '../notifications/service'
+import { atLeast } from '../policy/access'
 import { noTeamRoom } from '../rooms/service'
 import { afterPrune, pruneAssignments, type Pruned } from '../credentials/assignees'
 
@@ -27,7 +28,7 @@ interface GroupRow { id: string; name: string; description: string | null }
 function members(ctx: AppContext, id: string): string[] {
   return (ctx.db.query('SELECT m.user_id FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? AND u.deleted_at IS NULL ORDER BY m.user_id').all(id) as { user_id: string }[]).map((r) => r.user_id)
 }
-const toGroup = (ctx: AppContext, g: GroupRow): Group => ({ id: g.id, name: g.name, description: g.description, memberIds: members(ctx, g.id) })
+const toGroup = (ctx: AppContext, g: GroupRow): Group => ({ id: g.id, name: g.name, description: g.description, memberIds: members(ctx, g.id), folder: groupFolder(ctx, g.id) })
 
 export function listGroups(ctx: AppContext): Group[] {
   return (ctx.db.query('SELECT id, name, description FROM groups ORDER BY name').all() as GroupRow[]).map((g) => toGroup(ctx, g))
@@ -171,7 +172,11 @@ export function deleteGroupAs(ctx: AppContext, actorId: string, id: string, from
   // (C1-A: its members named by the folder access conversion keep that access by name)
   const kept = originKeepers(ctx.db, (ctx.db.query('SELECT user_id FROM group_members WHERE group_id = ?').all(id) as { user_id: string }[]).map((m) => ({ userId: m.user_id, groupId: id })))
   if (from.seen) from.seen.originKept = kept
+  // its folder (it stays: admins only from now on) and its members, for the Activity row of those who lose it (below)
+  const folder = groupFolder(ctx, id)
+  const was = members(ctx, id)
   let pruned: Pruned[] = []
+  let auditId = 0
   ctx.db.transaction(() => {
     // chats shared with the group: who is in them through it, before its members go with it (their old link says it is
     // no longer shared with them, chat/chat-audience.ts)
@@ -197,9 +202,31 @@ export function deleteGroupAs(ctx: AppContext, actorId: string, id: string, from
     // AI connections assigned to it: the rows go; one left with no group or person is switched off, not team-wide
     pruned = pruneAssignments(ctx.db, auth.user.id, new Date().toISOString())
     const off = pruned.filter((p) => p.switchedOff).map((p) => ({ id: p.id, label: p.label }))
-    audit(ctx.db, { actor: auth.user.id, action: 'group.delete', target: id, detail: { name: g!.name, ...(off.length ? { aiConnectionsOff: off } : {}), ...viaOf(from), ...(kept.length ? { originKept: kept.map((k) => ({ userId: k.userId, path: k.path, access: k.access })) } : {}) } })
+    auditId = audit(ctx.db, { actor: auth.user.id, action: 'group.delete', target: id, detail: { name: g!.name, ...(folder ? { folder } : {}), ...(off.length ? { aiConnectionsOff: off } : {}), ...viaOf(from), ...(kept.length ? { originKept: kept.map((k) => ({ userId: k.userId, path: k.path, access: k.access })) } : {}) } })
   })()
   afterPrune(ctx, auth.user.id, pruned)
   afterAccessChange(ctx, before, byOf(auth.user.id, id, from))
+  if (folder) tellFolderLost(ctx, before, folder, was, auditId, auth.user.id)
   return pruned
+}
+
+/**
+ * The group's members who could open its folder before the delete and can't now (the owner and admins still can; a
+ * member named on the folder by the conversion keeps it, C1-A) get one Activity row each, 'group.deleted' (QA audit
+ * 12-02 B2: their group folder vanished with no word): who deleted which group, and that its folder is now open to
+ * admins only. Never the person who deleted it. Never throws: the delete is saved.
+ */
+function tellFolderLost(ctx: AppContext, before: ReturnType<typeof captureState>, folder: string, was: readonly string[], auditId: number, actor: string): void {
+  try {
+    const after = captureState(ctx.db)
+    const segs = folder.split('/')
+    const n = notificationsOf(ctx)
+    for (const userId of was) {
+      if (userId === actor) continue
+      const pb = before.principals.find((p) => p.id === userId)
+      const pa = after.principals.find((p) => p.id === userId)
+      if (!pb || !pa || pa.role === 'guest') continue
+      if (atLeast(before.rules.access(pb, segs), 'read') && !atLeast(after.rules.access(pa, segs), 'read')) n.groupDeleted(userId, String(auditId))
+    }
+  } catch (e) { ctx.log.warn('group delete notices not sent', { err: e }) }
 }
