@@ -23,8 +23,8 @@ describe('setHostLookupForTests', () => {
   })
 
   test('a name the lookup cannot answer asks (the rule itself is unchanged under a test lookup)', async () => {
-    setHostLookupForTests(async () => { throw Object.assign(new Error('nx'), { code: 'ENOTFOUND' }) })
-    // put back what the test harness sets (tests/lib/b-harness.ts), for the files after this one in the same process
-    try { expect(await isPrivateHost('wiki.acme.com')).toBe(true) } finally { setHostLookupForTests(async () => ['93.184.215.14']) }
+    const was = setHostLookupForTests(async () => { throw Object.assign(new Error('nx'), { code: 'ENOTFOUND' }) })
+    // put back whatever was there (the test harness's, when a file before this one loaded it)
+    try { expect(await isPrivateHost('wiki.acme.com')).toBe(true) } finally { setHostLookupForTests(was) }
   })
 })
