@@ -151,6 +151,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/admin/users.ts': { why: 'archived-accounts folder name (ko next to en/id/ja/es)' },
   'server/src/admin/handover.ts': { why: '팀장 넘기기 refusals and the role-refresh lines (ko next to en/id/ja/es)' },
   'server/src/auth/messages.ts': { why: 'auth messages (ko next to en/id/ja/es)' },
+  'server/src/uploads/file-type.ts': { why: 'why an upload was refused: a program, a disguised page, not a sound (ko next to en/id/ja/es/zh)' },
   'server/src/http/route-messages.ts': { why: 'API route refusals (ko next to en/id/ja/es/zh)' },
   'server/src/devenv/messages.ts': { why: 'dev environment refusals in the team settings (ko next to en/id/ja/es)' },
   'server/src/chat/i18n.ts': { why: 'chat texts (ko next to en/id/ja/es)' },

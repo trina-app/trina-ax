@@ -54,7 +54,8 @@ import { screenHistory } from './lib/screenHistory'
 import { ChunkErrorBoundary } from './components/ChunkErrorBoundary'
 import { AnnounceProvider, Button, DialogHost, Spinner, Toaster } from './components/ui'
 import { StatusDialogHost } from './components/StatusMessage'
-import { AcceptInvite, ForcedPassword, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
+import { AcceptInvite, ForcedPassword, MfaGate, GoogleReturn, InviteGoogleBack, InviteWhileSignedIn, Login, ResetPassword, Setup, signedInHome, TeamJoin } from './pages/Auth'
+import type { Me } from '@mycel/shared/api'
 import { AppSetup, AppSignIn, OpenApp } from './pages/OpenApp'
 import { ConnectChrome, ConnectChromeDone } from './pages/ConnectChrome'
 import Home from './pages/Home'
@@ -224,6 +225,10 @@ const restoreUploadsOf = (s: ReturnType<typeof useSession.getState>) => {
 restoreUploadsOf(useSession.getState())
 useSession.subscribe(restoreUploadsOf)
 
+/** An owner's or admin's sign-in that has not entered its second factor yet (server/src/auth/mfa.ts): the app shows
+ * only the code step until it has. */
+export const mfaPending = (me: Me): boolean => !!me.session.mfa && !me.session.mfa.verified
+
 /** The page load after another person signed in over the signed-in one (tests replace it). */
 export const personSwitch = { reload: () => location.reload() }
 
@@ -233,7 +238,7 @@ export const personSwitch = { reload: () => location.reload() }
  * person's data stays either. Returns whether signed in. */
 export function useSessionLifecycle(): boolean {
   const status = useSession((s) => s.status)
-  const signedIn = status.kind === 'signed-in' && !status.me.user.mustChangePassword
+  const signedIn = status.kind === 'signed-in' && !status.me.user.mustChangePassword && !mfaPending(status.me)
   const userId = status.kind === 'signed-in' ? status.me.user.id : null
   /** the person this window last had signed in (also while changing a forced password) */
   const lastUser = useRef<string | null>(null)
@@ -337,7 +342,7 @@ function Gate() {
   // the desktop app restarted for Full Disk Access ("Restart <product>" on Find work files): it starts on Home, so the
   // page the person was on opens again, where that dialog opens by itself (lib/workFiles.ts saveResume)
   const navigate = useNavigate()
-  const signedInId = status.kind === 'signed-in' && !status.me.user.mustChangePassword ? status.me.user.id : null
+  const signedInId = status.kind === 'signed-in' && !status.me.user.mustChangePassword && !mfaPending(status.me) ? status.me.user.id : null
   // the desktop app links browser profiles of this computer through this page (lib/chromeAppLink.ts)
   useChromeAppLinking(signedInId)
   useEffect(() => {
@@ -397,6 +402,17 @@ function Gate() {
       <Routes>
         <Route path="/password" element={<ForcedPassword />} />
         <Route path="*" element={<Navigate to={`/password${heading ? `?next=${encodeURIComponent(heading)}` : ''}`} replace />} />
+      </Routes>
+    )
+  }
+  if (mfaPending(status.me)) {
+    // an owner or admin before this sign-in's second factor (server/src/auth/mfa.ts): only the code step, then where
+    // the person was heading
+    const heading = location.pathname !== '/' && location.pathname !== '/mfa' && location.pathname !== '/login' ? location.pathname + location.search : null
+    return (
+      <Routes>
+        <Route path="/mfa" element={<MfaGate />} />
+        <Route path="*" element={<Navigate to={`/mfa${heading ? `?next=${encodeURIComponent(heading)}` : ''}`} replace />} />
       </Routes>
     )
   }

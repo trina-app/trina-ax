@@ -1,6 +1,7 @@
 // Route module "files" — owner: component C (docs/WORKPLAN.md).
 // Implements: FILES (tree, content, save, download, upload, mkdir, move, delete, history, restore, trash, attachments,
 // team-file references and the picker's find / recent, upload sessions). Contract: shared/src/api/files.ts. Logic: server/src/team-files/*, server/src/uploads/*.
+import { assertNameAllowed, extensionsOf } from '../uploads/file-type'
 import { BY_PERSON } from '../files/own-upload'
 import { registerConnectionsAccountCleanup } from '../integrations/account-cleanup'
 import path from 'node:path'
@@ -119,7 +120,8 @@ export const filesRoutes: RouteModule = {
     }))
 
     // the team disk near full (system/storage.ts; Linux / a plan): 507 storage_full before anything is written
-    kit.handle(API.saveContent, ({ c, body, auth }) => mapErrors(c.get('locale'), () => { assertStorageRoom(Buffer.byteLength(body.content)); return svc.save(auth.user.id, body.path, body.content, body.baseSha256) }), { jsonLimit: 25 * 1024 * 1024 })
+    // programs and scripts are kept out of the team's files under any name a person gives them (uploads/file-type.ts)
+    kit.handle(API.saveContent, ({ c, body, auth }) => mapErrors(c.get('locale'), () => { assertNameAllowed(body.path, c.get('locale'), 'body.path'); assertStorageRoom(Buffer.byteLength(body.content)); return svc.save(auth.user.id, body.path, body.content, body.baseSha256) }), { jsonLimit: 25 * 1024 * 1024 })
 
     kit.handle(API.download, ({ c, query, auth }) => mapErrors(c.get('locale'), () => {
       const f = svc.fileForDownload(auth.user.id, query.path, !query.preview && query.disposition === 'attachment')
@@ -203,8 +205,9 @@ export const filesRoutes: RouteModule = {
     }, 'name'))
 
     kit.handle(API.mkdir, ({ c, body, auth }) => mapErrors(c.get('locale'), () => svc.mkdir(auth.user.id, body.path)))
-    kit.handle(API.move, ({ c, body, auth }) => mapErrors(c.get('locale'), () => svc.move(auth.user.id, body.from, body.to, body.onExists, { confirm: body.confirm, skillsOk: body.skillsOk, askWiden: body.askWiden }), 'to'))
-    kit.handle(API.copy, ({ c, body, auth }) => mapErrors(c.get('locale'), () => svc.copy(auth.user.id, body.from, body.to, { baseSha256: body.baseSha256, dryRun: body.dryRun, onExists: body.onExists, confirm: body.confirm === true }), 'to'))
+    // a rename to another extension (a move that keeps the name keeps it: refused only when the extension changes)
+    kit.handle(API.move, ({ c, body, auth }) => mapErrors(c.get('locale'), () => { if (extensionsOf(body.to).at(-1) !== extensionsOf(body.from).at(-1)) assertNameAllowed(body.to, c.get('locale')); return svc.move(auth.user.id, body.from, body.to, body.onExists, { confirm: body.confirm, skillsOk: body.skillsOk, askWiden: body.askWiden }) }, 'to'))
+    kit.handle(API.copy, ({ c, body, auth }) => mapErrors(c.get('locale'), () => { assertNameAllowed(body.to, c.get('locale')); return svc.copy(auth.user.id, body.from, body.to, { baseSha256: body.baseSha256, dryRun: body.dryRun, onExists: body.onExists, confirm: body.confirm === true }) }, 'to'))
     kit.handle(API.remove, ({ c, query, auth }) => mapErrors(c.get('locale'), () => svc.remove(auth.user.id, query.path)))
     // an AI-saved version names its chat only when the caller may open that chat now (chat/version-chats.ts)
     kit.handle(API.history, ({ c, query, auth }) => mapErrors(c.get('locale'), async () => withChatLinks(auth.user.id, await svc.history(auth.user.id, query.path))))

@@ -65,27 +65,27 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 ### 新人のAIも、チームリーダーと同じように働く
 
-全員のAIが、同じチームのスキル・接続したアプリ・ファイルから仕事を始めます。だから新人が見積書やレポート、チェックリストを頼んでも、AIはリーダーのAIと同じ手順で、同じ書式で作ります。
+全員のAIが、同じチームのスキル・接続したアプリ・ファイルから仕事を始めます。だから新人が提案書やレポート、チェックリストをふだんの言葉で頼んでも、AIがチームのスキルとテンプレートを自分で見つけ、リーダーのAIと同じ手順で、同じ書式で作ります。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="営業リーダーのSamがチームのスキル「Customer quote」をフォームから実行してHarbor Market向けの見積書を作り、続いて入ったばかりのJordanが同じスキルでNorthwind Foods向けの見積書を作ります。最後に2つを並べると、レイアウト・項目・合計欄までチームの書式どおりで、違うのは顧客・品目・金額だけです。"></picture>
+<img src="docs/images/readme/v6/same-skill.webp" width="100%" alt="入ったばかりのJordanが、Northwind Foods向けの提案書をふだんの言葉でトリナに頼みます。トリナはチームの提案書スキルとテンプレートを自分で見つけて使い、できた提案書が開きます。最後に、Samが以前作ったHarbor Market向けの提案書とJordanの提案書を並べると、デザインは同じで、顧客と数字だけが違います。">
 
 ### 同僚のAIの使い方を見て、そのまま続きから
 
 チームプロジェクトで同僚のAIセッションを開くと、何を頼んだのか、AIがどう進めたのかがそのまま見えます。そこから学んで、続きを頼めます。新しい回答はあなた自身の権限で処理され、ほかのセッションもGoogleドライブのファイルのように人やグループに共有できます。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="MinaがFood expoプロジェクトでLeoとSamが始めたExpo card newsのセッションを開き、横にカードニュース（暗い表紙に「Food arrives cold, every time.」）を開いたまま、2人の依頼を読みます。カウントダウンの表紙を頼むと、Minaの権限で処理されたトリナの回答で、1枚目がクリーム色の背景に大きな「2 days to go」とブースB14のカードに変わります。"></picture>
+<img src="docs/images/readme/v6/shared-sessions.webp" width="100%" alt="MinaがFood expoプロジェクトでSamのExpo card newsのセッションを開き、Samがどう進めたかを読みます。依頼の文、トリナが読んだ3つのファイル（Expo brief、Brand notes、Card news template）を含む6つのステップ、そして結果です。カードニュース（暗い表紙に「Food arrives cold, every time.」）を開いてカウントダウンの表紙を頼むと、Minaの権限で処理されたトリナの回答で、1枚目がクリーム色の背景に大きな「2 days to go」とブースB14のカードに変わります。">
 
-### 頭脳はチームのサーバーに、手はあなたのパソコンに
+### チーム全体の頭脳で、あなたのパソコンで働きます
 
 トリナのAIはチームのサーバーで動き、実際の作業はあなたのパソコンの自分のChromeで、サインイン済みのサイトを使って行います。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="Chromeで、Minaがチームのチャットからトリナに、チームのBooth shift planをもとに社内ネットワークにあるDawnrouteのイベント窓口（Event desk）へ展示会ブースのスタッフを登録するよう頼みます。トリナはチームのサーバーで計画を読み、自分用のChromeウィンドウ（タブグループ「Trina AX · Register」、Chromeのデバッグ中の表示の下）で4人を入力して保存します。"></picture>
+<img src="docs/images/readme/v6/your-chrome.webp" width="100%" alt="Minaが自分のChromeで、パソコンにあるExpo booth staff.xlsxを添付し、社内ネットワークにあるDawnrouteのイベント窓口（Event desk）にブースB14のスタッフとシフトを登録するよう頼みます。トリナはシートを読み、自分用のChromeウィンドウ（タブグループ「Trina AX · Register」、Chromeのデバッグ中の表示の下）で、ステップ1に4人、ステップ2に木曜と金曜のシフトを入力して保存します。回答には入力した内容が表で並びます。">
 
 ### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 
 Googleドライブと同じように、フォルダーを人やグループに共有し、閲覧者か編集者を選んだり、一部の人だけに制限したりできます。人からでもその人のAIからでも、ファイルへのリクエストはすべてサーバー上の1つの権限チェックを通るので、AIが開けるのは本人が開けるものだけです。MinaがFinanceを開けなければ、MinaのAIも開けません。[権限のしくみ](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="管理 › フォルダーの権限で、管理者がSalesフォルダーの共有画面（Salesグループは編集者、それ以外の全員は閲覧者、アクセス制限オン）を開き、Minaが開けるものを確認します。Financeは「開けない」の側にあります。"></picture>
+<img src="docs/images/readme/v6/folder-access.webp" width="100%" alt="管理 › フォルダーの権限で、管理者がSalesフォルダーの共有画面（Salesグループは編集者、それ以外の全員は閲覧者、アクセス制限オン）を開き、Minaが開けるものを確認します。Financeは「開けない」の側にあります。">
 
 **ファイルを中身で探せる。** 毎晩、チームのAIが共有・グループ・プロジェクトのフォルダーにある新しいファイルと変更されたファイルを読み、何のファイルかをファイルごとに1行で書き残します。そのため、`temp.pdf`という名前のスキャンデータや`IMG_2031.jpg`という写真も、中身から見つかります。使うのはチームのAIアカウントで、個人フォルダーは読みません。架空のファイル2,238件でテストしたところ、Claude Codeが正しいファイルを見つけたのは184問中、この1行があると181問、ないと172問でした。
 
@@ -99,8 +99,7 @@ Googleドライブと同じように、フォルダーを人やグループに�
 <td width="50%"><h4>まとめて検索</h4>⌘Kで、チャット・履歴・プロジェクト・ファイル・スキル・予約タスクから探せます。<br><br><img src="docs/site/images/search/palette.webp" alt="チャット、履歴、プロジェクト、ファイル、スキル、予約タスクを横断して探す⌘K検索"></td>
 </tr>
 <tr>
-<td width="50%"><h4>トークの横で聞く</h4>自分にだけ見えるサイドチャットでトリナに聞き、ワンクリックで回答をトークに送れます。<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crewのトークにある出展規定のPDFと、その横のトリナのサイドチャット：ブースのチェックリストの回答と［トークに送る］"></td>
-<td width="50%"><h4>Slackのようなチームチャットに、トリナが付いています</h4>全員用・グループ用のチャンネル、プライベートチャンネル、DM、グループトーク、スレッド、@メンションまでそろっています。Web・デスクトップ・スマホで使えます。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="チームチャットのMarketingチャンネル：左にチャンネルとDM、リアクションと@メンション、チャンネルに送られた回答、右に開いたスレッド"></td>
+<td colspan="2"><h4>Slackのようなチームチャット。どのトークの横にもトリナ</h4>全員とグループごとのチャンネル、非公開チャンネル、DM、グループチャット、スレッド、@メンションを、Web・デスクトップ・スマホで使えます。自分にだけ見えるサイドチャットでトリナに聞き、ワンクリックで回答をトークに送れます。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="チームチャットのMarketingチャンネル：左にチャンネルとDM、リアクションと@メンション、チャンネルに送られた回答、右に開いたスレッド"></td>
 </tr>
 </table>
 

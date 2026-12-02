@@ -135,11 +135,12 @@ export class ConsoleSignIn {
     return { ok: true }
   }
 
-  /** step 2: the code the person typed becomes the same token the browser's sign-in gives */
-  async emailVerify(code: string): Promise<EmailResult> {
+  /** step 2: the code the person typed becomes the same token the browser's sign-in gives. `mfaCode`: the
+   * authenticator app's code, after the console answered mfa_required (the mail code is not spent then) */
+  async emailVerify(code: string, mfaCode?: string): Promise<EmailResult> {
     const e = this.email
     if (!e) return { ok: false, error: 'codeExpired' }
-    const body: AppEmailVerify = { email: e.address, code, verifier: e.verifier }
+    const body: AppEmailVerify = { email: e.address, code, verifier: e.verifier, ...(mfaCode ? { mfaCode } : {}) }
     const r = await this.post(APP_PATHS.emailVerify, body)
     if (r.status === null) return { ok: false, error: 'offline' }
     const token = r.status < 300 ? parseAppTokenAnswer(r.body) : null

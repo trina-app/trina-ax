@@ -112,6 +112,13 @@ export const Me = z.object({
     /** this sign-in's key for addresses of pictures that never change (a room file thumbnail's ?k=): with it the server
      * lets this browser keep them (server/src/auth/media-key.ts); a new sign-in gets a new one. Absent from older servers. */
     mediaKey: z.string().max(64).optional(),
+    /** an owner or admin (server/src/auth/mfa.ts, CASA 3.3.1): their authenticator is set up, this sign-in entered a
+     * code (until then no admin or owner endpoint answers: 403 forbidden, params.reason mfa_required), and how many
+     * recovery codes are left. Absent for everyone else and from older servers. */
+    mfa: z.object({ enrolled: z.boolean(), verified: z.boolean(), recoveryLeft: z.number().int().min(0),
+      /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
+       * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server); no code is asked */
+      broken: z.literal(true).optional() }).optional(),
   }),
   server: z.object({
     version: z.string(), dev: z.boolean(),
@@ -424,6 +431,19 @@ export type MyWebAccess = z.infer<typeof MyWebAccess>
  * Monday, this month), never anyone else's, and the usage limits (Admin budgets) that apply to them. A group's or the
  * team's limit shows only how full it is, not who used it. */
 const MyUsagePeriod = z.enum(['day', 'week', 'month'])
+/** The second factor of an owner or admin (server/src/auth/mfa.ts). */
+export const MfaEnrolment = z.object({
+  /** base32, for typing into the authenticator app by hand */
+  secret: z.string().regex(/^[A-Z2-7]{16,64}$/),
+  /** the otpauth:// address the QR code holds */
+  otpauthUrl: z.string().max(500),
+})
+export type MfaEnrolment = z.infer<typeof MfaEnrolment>
+/** a 6-digit code from the app, or (verify only) one recovery code "xxxxx-xxxxx" */
+export const MfaCodeBody = z.object({ code: z.string().trim().min(6).max(20) })
+export const MfaRecoveryCodes = z.object({ recoveryCodes: z.array(z.string()) })
+export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>
+
 export const MyUsageQuery = z.object({ period: MyUsagePeriod.default('month') })
 const MyUsageAmount = z.object({ turns: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(), costUsd: z.number(), unpricedTurns: z.number().int().optional(), estimatedTurns: z.number().int().optional() })
 /** one engine and model the person's answers used (model null = the engine's default) */
@@ -492,6 +512,11 @@ export const AUTH = {
   // account without a password, with a Google account connected, from a browser's cookie session
   startGoogleReauth: endpoint({ method: 'POST', path: '/api/me/google/reauth', auth: 'user', owner: 'A', response: GoogleReauthStart, summary: 'Start a Google check instead of the password (an account without one): Google\'s address to open in a new window, and the check\'s id. Refused while my re-check limit is locked.' }),
   googleReauthState: endpoint({ method: 'GET', path: '/api/me/google/reauth/:id', auth: 'user', owner: 'A', response: GoogleReauthState, summary: 'Whether my Google check came back confirmed (only the session that started it; no-store).' }),
+  // the second factor of owners and admins (server/src/auth/mfa.ts): 'user' level, so a sign-in that still has to enter
+  // its code reaches them; every admin and owner endpoint refuses it until then
+  startMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol', auth: 'user', owner: 'A', response: MfaEnrolment, summary: 'Owner or admin: start adding an authenticator app (a new secret, shown once). Refused (409) when one is set up already.' }),
+  confirmMfaEnrolment: endpoint({ method: 'POST', path: '/api/me/mfa/enrol/confirm', auth: 'user', owner: 'A', body: MfaCodeBody, response: MfaRecoveryCodes, summary: 'Confirm the authenticator with a code from it: in force from now on, this sign-in counts as verified, and ten one-time recovery codes are shown once. Rate-limited.' }),
+  verifyMfa: endpoint({ method: 'POST', path: '/api/me/mfa/verify', auth: 'user', owner: 'A', body: MfaCodeBody, response: Ok, summary: 'Enter the authenticator code (or a recovery code) for this sign-in. Rate-limited per person.' }),
   setPassword: endpoint({ method: 'POST', path: '/api/me/password', auth: 'user', owner: 'A', body: SetPasswordBody, response: Ok, summary: 'Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop.' }),
 } as const
 
