@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 09:59
 - Branch: `feat/side-chat-share-room`
-- Status: in progress
+- Status: done
 - Where: web (chat header), server/src/chat (who sees a chat), shared/src/api. Why: the owner could not find Share on a
   room's ✦ side chat: the header hid it with no reason (see docs/REPOSITORY-RULES.md)
 - Version impact: minor (a new way to share a chat; one additive migration and optional API fields)
@@ -62,4 +62,14 @@ audience rule, web unit for the reasons, e2e for the header in each case.
 
 ## Result
 
-(at the end)
+Built as planned, with these differences:
+- Migration is 477 (component B's range), not 704.
+- Security review (independent): a room member sees the shared side chat only when they see the room at least as far
+  back as its creator (history_from_seq / visible_from_seq, no room answer hidden from them that the creator sees), so a
+  later joiner of a group chat or someone an old answer is kept from does not. The creator leaving the room, or the
+  room archived, makes the chat theirs alone again (not paused). The confirm key covers the room's people.
+- `Chat` itself is unchanged (no `Chat.shared.room`): a side chat shared with people is always shared with its room,
+  and changing `shared/src/api/entities.ts` would have needed a browser extension release.
+- Tests: `tests/unit/b-side-chat-share-room.test.ts` (8), `web/test/e2e/share-blocked-reasons.spec.ts` (3, 1440/390,
+  ko/en, light/dark). The e2e failures seen in share-chat-people:454, shared-project-chats and side-chat-send fail the
+  same way on origin/dev (not this change).
