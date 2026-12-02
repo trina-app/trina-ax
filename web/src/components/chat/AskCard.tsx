@@ -427,7 +427,6 @@ type AskRequest = Extract<OpenRequest['request'], { kind: 'ask_user' }>
  */
 function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; questions: AskQuestion[]; run: (body: AnswerBody) => Promise<void>; busy: boolean; error: string | null; inBox: boolean }) {
   const t = useT()
-  const name = useId()
   const [picks, setPicks] = useState<string[][]>(() => questions.map(() => []))
   const [texts, setTexts] = useState<string[]>(() => questions.map(() => ''))
   const values: AskFormAnswer[] = questions.map((q, i) => {
@@ -450,7 +449,6 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
     setTexts((all) => all.map((x, j) => (j === i ? v : x)))
     if (!multiple && v) setPicks((all) => all.map((p, j) => (j === i ? [] : p)))
   }
-  const anyBox = questions.some((q) => q.allowText || !q.options?.length)
   return (
     <form
       className="my-3 overflow-hidden rounded-2xl border border-line"
@@ -497,7 +495,6 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
                 <input
                   className={clsx(inputCls, opts.length > 0 && 'mt-1.5')}
                   aria-label={q.question}
-                  aria-describedby={`${name}-secrets`}
                   placeholder={opts.length ? t('ask.orType') : t('ask.typeAnswer')}
                   value={texts[i] ?? ''}
                   disabled={busy}
@@ -509,11 +506,6 @@ function AskForm({ r, questions, run, busy, error, inBox }: { r: AskRequest; que
           )
         })}
         {inBox && <p className="text-xs text-muted" data-testid="ask-in-box">{t('ask.inBoxOr')}</p>}
-        {anyBox && (
-          <p id={`${name}-secrets`} className="text-xs text-faint" data-testid="ask-no-secrets">
-            {t('ask.noSecrets')}
-          </p>
-        )}
         {secret.held && (
           <SecretWarning
             onSendAnyway={() => {
