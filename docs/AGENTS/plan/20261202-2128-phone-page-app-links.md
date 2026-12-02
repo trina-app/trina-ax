@@ -23,8 +23,9 @@ In:
   every team server) are made from that list, so the app never claims a link it does not open.
 - `readAppLink`: a universal link to one of those pages on a hosted team gives that page as its first page.
 - mobile/App.tsx: a page link of the team the phone is in opens there at once (as a tapped notification does, by the
-  page's router); a page link of another team goes through screen ④ as an invite does, then opens that page. A link
-  that started the app waits until the saved team is read.
+  page's router); another team's page link opens in the browser's in-app tab as before (the phone never leaves its team
+  for a link); with no team yet, screen ④ offers to connect and opens that page. A link that started the app waits
+  until the saved team is read.
 
 Out:
 - The scheme link (`trina-ax://open?url=…`) keeps opening the team's start for pages (the desktop has its own reader).

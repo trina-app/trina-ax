@@ -163,24 +163,32 @@ export default function App() {
   // a page link that came before the saved team was read (the link started the app): decided once it is
   const pagePending = useRef<TeamInputOk | null>(null)
   /** A link to a page of a team (a room, a file a teammate sent: src/team-link.ts APP_PAGE_LINKS): on the team this
-   * phone is in it opens there at once, nothing to connect; another team's goes through ④ like an invite. */
+   * phone is in it opens there at once, nothing to connect. Another team's page opens in the browser as before, so the
+   * phone never leaves its team for a link (④ would only offer to switch); with no team yet, ④ offers to connect. */
   const pageLink = (p: TeamInputOk) => {
     if (teamNow.current === p.origin) { setOpened(o => ({ path: p.entryPath, n: (o?.n ?? 0) + 1 })); return }
+    if (teamNow.current) { inBrowser(p.origin + p.entryPath); return }
     setLink(gate.current.put(p))
   }
+  /** an https link the app was handed but does not open itself: the browser's in-app tab (it never hands the link back) */
+  const inBrowser = (url: string) => { void WebBrowser.openBrowserAsync(url).catch(() => Alert.alert(product.name, words.current.browserFailed)) }
   useEffect(() => {
     const take = (url: string | null | undefined) => {
       if (!url) return
       // a share from another app's share sheet: its items, not a team link
       if (isShareLink(url)) { void shares.ingest(); return }
       const p = readAppLink(url, LINKS)
-      if (!p) return
+      // an https link the system handed to the app that is none of the pages it opens (a crafted path the filters
+      // matched): the browser, never nothing
+      if (!p) { if (/^https:\/\//i.test(url)) inBrowser(url); return }
       if (!p.ok) { Alert.alert(product.name, words.current.linkBad); return }
       if (isPageEntry(p.entryPath)) {
         if (teamNow.current === undefined) { pagePending.current = p; return }
         pageLink(p)
         return
       }
+      // an invite or a team link after a page link that still waits for the saved team: the newer one counts
+      pagePending.current = null
       setLink(gate.current.put(p))
     }
     void Linking.getInitialURL().then(take, () => {})

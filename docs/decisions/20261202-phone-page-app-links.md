@@ -13,8 +13,11 @@
   (`shared/src/app-links.ts`), so the app never claims a link it does not open. Other pages (settings, admin) stay in
   the browser.
   - The team the phone is in: the page opens there at once, by the page's router, as a tapped notification does.
-  - Another hosted team: screen ④ asks first, as for an invite, and that team opens at the page.
-  - A link that started the app waits until the saved team is read, then one of the two above.
+  - Another team, while the phone is in a team: the browser's in-app tab, as before (the phone never leaves its team
+    for a link; ④ could only offer to switch).
+  - No team yet: screen ④ offers to connect, as for an invite, and the team opens at the page.
+  - A link that started the app waits until the saved team is read, then one of the above. An https link the system
+    handed over that is none of these pages (a crafted path its filters matched) opens in the browser, never nothing.
 - **Why:** these are the links the web app names as chips (docs/decisions/20261118-named-app-links.md) and that
   notifications and messages carry; a phone with the app should open them where the person is signed in.
 - **Left out:** the scheme link (`<scheme>://open?url=…`) still opens the team's start for a page; self-hosted teams
