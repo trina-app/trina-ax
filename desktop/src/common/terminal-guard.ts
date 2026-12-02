@@ -47,6 +47,9 @@ export function historyExpansion(command: string): string | null {
     if (c === "'" && !quote) quote = "'"
     else if (c === '"') quote = quote ? '' : '"'
     else if (c === '!') {
+      // $! (the last background job), ${!name} (indirection) and [!...] (a glob) are not history
+      const p = command[i - 1]
+      if (p === '$' || p === '[' || (p === '{' && command[i - 2] === '$')) continue
       const n = command[i + 1]
       if (n === undefined || /[\s=(]/.test(n) || (quote === '"' && n === '"')) continue
       return command.slice(i, i + 2)

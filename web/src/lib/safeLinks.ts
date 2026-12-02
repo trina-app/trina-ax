@@ -52,7 +52,9 @@ export function sanitizeLinks(root: ParentNode) {
 
 /** Elements a drawn document never needs: removed with what is inside them. */
 const DROP = new Set(['script', 'noscript', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'form', 'input',
-  'button', 'textarea', 'select', 'option', 'base', 'meta', 'link', 'dialog', 'template'])
+  'button', 'textarea', 'select', 'option', 'base', 'meta', 'link', 'dialog', 'template',
+  // SVG animation sets attributes (an href) without a DOM change the observer would see
+  'animate', 'set', 'animatemotion', 'animatetransform', 'animatecolor', 'discard'])
 /** Attributes that load something: kept only for data:, blob: (and #id inside the document, for SVG). */
 const LOADS = new Set(['src', 'srcset', 'poster', 'background', 'data', 'lowsrc', 'dynsrc', 'href', 'xlink:href'])
 /** Attributes removed wherever they are. */
@@ -61,11 +63,28 @@ const WATCHED = ['href', 'xlink:href', 'action', 'target', 'src', 'srcset', 'pos
 
 const fromFile = (v: string) => /^\s*(data:|blob:|#)/i.test(v)
 
-/** A style text with every url() that is not the file's own (data:, blob:, #id) replaced by `none`, and no @import. */
+/** CSS text with its escapes read (\75 is u, \@ is @) and line continuations dropped, as a browser reads it. */
+function cssDecoded(css: string): string {
+  return css
+    .replace(/\\(\r\n|[\n\r\f])/g, '')
+    .replace(/\\([0-9a-fA-F]{1,6})(\r\n|[ \t\n\r\f])?/g, (_m, hex: string) => {
+      const n = parseInt(hex, 16)
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '\ufffd'
+    })
+    .replace(/\\(.)/g, '$1')
+}
+
+/** Where a style text could load from: url(), src(), image(), image-set() and @import. */
+const LOADERS = /url\(|src\(|(?:^|[^-\w])image\(|image-set\(|@import/gi
+const loaders = (t: string) => (t.match(LOADERS) ?? []).length
+
+/** A style text with every url() that is not the file's own (data:, blob:, #id) replaced by `none`, and no @import.
+ * A text whose escapes hide a loader (\75 rl(, @\69mport) is dropped whole: only a crafted file writes that. */
 export function safeCss(css: string): string {
+  if (css.includes('\\') && loaders(cssDecoded(css)) !== loaders(css)) return ''
   return css
     .replace(/@import[^;]*;?/gi, '')
-    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gi, (m, _q: string, target: string) => (fromFile(target) ? m : 'none'))
+    .replace(/url\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (m, _q: string, target: string) => (fromFile(target) ? m : 'none'))
     .replace(/image-set\(/gi, 'none(')
 }
 

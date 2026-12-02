@@ -43,6 +43,7 @@ export function rulesFor(s: LocalSettings, once: OnceGrants = { sites: [], offic
     office: [...s.office, ...once.office],
     loopback: [...s.loopback, ...once.loopback],
     ...(s.allSites ? { anySite: true } : {}),
+    ownSensitive: true,
   }
 }
 

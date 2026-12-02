@@ -20,6 +20,10 @@ export interface SiteRules {
   /** standalone calls only (docs/decisions/20261201-chrome-standalone-local-mcp.md): this computer's addresses the
    * person allowed, each as name:port (loopbackKey). Absent (team calls): this computer stays a hard block. */
   loopback?: readonly string[]
+  /** standalone calls: a banking, payment or crypto host needs a key for that site itself (a key copied from another
+   * profile's offer for naver.com does not cover pay.naver.com). Team calls: the server's own site card asked the
+   * person for that host and keeps its site (siteToKeep), which may be the parent (naver.com). */
+  ownSensitive?: boolean
 }
 
 export type SiteVerdict =
@@ -184,7 +188,7 @@ export function allowed(host: string, rules: SiteRules): boolean {
   if (office(host)) return anyMatch(rules.office, host)
   // banking, payment and crypto first: only a key for that site itself (never "all sites", a public suffix such as
   // com.au, or a broader site's key)
-  if (sensitive(host)) return (rules.sites ?? []).some((k) => ownSensitiveKey(k, host)) || !!rules.exact?.includes(host)
+  if (sensitive(host)) return (rules.sites ?? []).some((k) => (rules.ownSensitive ? ownSensitiveKey(k, host) : siteKeyCovers(k, host))) || !!rules.exact?.includes(host)
   if ((rules.sites ?? []).some((k) => siteKeyCovers(k, host))) return true
   if (rules.exact?.includes(host)) return true
   return Boolean(rules.anySite)

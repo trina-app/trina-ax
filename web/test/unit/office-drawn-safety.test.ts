@@ -48,6 +48,24 @@ describe('spreadsheet preview: no cell HTML from the file', () => {
     expect(html).toContain('>a</td>')
   })
 
+  test('a number format from the file (cell.z) never reaches an attribute (review: data-z)', () => {
+    const ws = XLSX.utils.aoa_to_sheet([[1234]])
+    ws.A1!.z = '0"><img src=/api/auth/logout>'
+    // SheetJS's own sheet_to_html writes it unescaped (so the test means something)
+    expect(XLSX.utils.sheet_to_html(ws, { header: '', footer: '' })).toContain('<img')
+    const html = sheetTableHtml(XLSX, ws)
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('data-z')
+  })
+
+  test('the table keeps what the preview reads: ids, types, merges, shown text, links', () => {
+    const ws = XLSX.utils.aoa_to_sheet([['a <b>', 2, null], ['x', 'y', 'z']])
+    ws['!merges'] = [{ s: { r: 0, c: 1 }, e: { r: 0, c: 2 } }]
+    ws.A2!.l = { Target: 'https://example.com/?a=1&b=2' }
+    expect(sheetTableHtml(XLSX, ws)).toBe('<table><tr><td data-t="s" id="sjs-A1">a &lt;b&gt;</td><td colspan="2" data-t="n" id="sjs-B1">2</td></tr>'
+      + '<tr><td data-t="s" id="sjs-A2"><a href="https://example.com/?a=1&amp;b=2">x</a></td><td data-t="s" id="sjs-B2">y</td><td data-t="s" id="sjs-C2">z</td></tr></table>')
+  })
+
   test('a cell link target is escaped, never markup', () => {
     const ws = XLSX.utils.aoa_to_sheet([['x']])
     ws.A1!.l = { Target: 'https://e.com/"><img src=/api/x>' }
@@ -129,6 +147,21 @@ describe('drawn documents (xlsx, docx, pptx): what a file must not carry into th
     run(new El('div', {}, [box, st]))
     expect(box.getAttribute('style')).toBe('position: fixed; background-image: none')
     expect(st.text).toBe('.docx p { background: none } @font-face { src: url(blob:https://t/1) }')
+  })
+
+  test('CSS escapes and line continuations cannot hide a load (review)', () => {
+    for (const css of ['p{background:\\75 rl(https://evil.example/a)}', 'p{background:u\\rl(https://evil.example/a)}', '@\\69mport "https://evil.example/b.css";', 'p{background:\\69mage-set("https://evil.example" 1x)}'])
+      expect(safeCss(css)).toBe('')
+    expect(safeCss('p{background:url("https://ev\\\nil.example/c")}')).toBe('p{background:none}')
+    // a bullet's escaped character (docx-preview) stays
+    expect(safeCss('.docx-num-1:before{content:"\\2022\\9"}')).toBe('.docx-num-1:before{content:"\\2022\\9"}')
+  })
+
+  test('SVG animation elements go (they change an href without a DOM change)', () => {
+    const root = new El('svg', {}, [new El('a', {}, [new El('set', { attributeName: 'href', to: '/api/x' })]), new El('animate', {})])
+    run(root)
+    expect(root.find('set')).toEqual([])
+    expect(root.find('animate')).toEqual([])
   })
 
   test('running it again changes nothing', () => {

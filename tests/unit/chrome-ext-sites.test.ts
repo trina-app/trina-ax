@@ -49,13 +49,18 @@ describe('allowed', () => {
     expect(allowed('github.io', { sites: ['github.io'] })).toBe(true)
     expect(allowed('news.bbc.co.uk', { sites: ['bbc.co.uk'] })).toBe(true)
   })
-  test('banking, payment and crypto first: only a key for that site itself, not a broader one (E-1)', () => {
+  test('banking, payment and crypto first: never a public suffix; standalone needs a key for that site itself (E-1)', () => {
+    const own = { ownSensitive: true }
     expect(allowed('commbank.com.au', { sites: ['com.au'] })).toBe(false)
-    expect(allowed('pay.naver.com', { sites: ['naver.com'] })).toBe(false)
-    expect(allowed('pay.naver.com', { sites: ['pay.naver.com'] })).toBe(true)
-    expect(allowed('obank.kbstar.com', { sites: ['kbstar.com'] })).toBe(true)
-    expect(allowed('naver.com', { sites: ['naver.com'] })).toBe(true)
-    expect(allowed('pay.naver.com', { exact: ['pay.naver.com'] })).toBe(true)
+    expect(allowed('commbank.com.au', { ...own, sites: ['com.au'] })).toBe(false)
+    expect(allowed('pay.naver.com', { ...own, sites: ['naver.com'] })).toBe(false)
+    expect(allowed('pay.naver.com', { ...own, sites: ['pay.naver.com'] })).toBe(true)
+    expect(allowed('obank.kbstar.com', { ...own, sites: ['kbstar.com'] })).toBe(true)
+    expect(allowed('naver.com', { ...own, sites: ['naver.com'] })).toBe(true)
+    expect(allowed('pay.naver.com', { ...own, exact: ['pay.naver.com'] })).toBe(true)
+    // team calls: the server's site card asked for this host and keeps its site (server siteToKeep), as before
+    for (const [h, k] of [['pay.naver.com', 'naver.com'], ['pay.google.com', 'google.com'], ['onlinebanking.mtb.com', 'mtb.com'], ['banking.hsbc.co.uk', 'hsbc.co.uk']])
+      expect(allowed(h!, { sites: [k!] })).toBe(true)
   })
   test('ordinary sites are not sensitive', () => {
     for (const h of ['example.com', 'naver.com', 'github.com', '8.8.8.8']) expect(sensitive(h)).toBe(false)

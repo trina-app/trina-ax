@@ -13,8 +13,8 @@ const on = { ...EMPTY, on: true }
 describe('rules come from this profile only', () => {
   test('rulesFor: the settings and the run\'s once-answers, nothing else', () => {
     const s = { ...on, sites: ['example.com'], office: ['10.0.0.5'], loopback: ['localhost:3000'], allSites: false }
-    expect(rulesFor(s)).toEqual({ sites: ['example.com'], office: ['10.0.0.5'], loopback: ['localhost:3000'] })
-    expect(rulesFor({ ...s, allSites: true }, { sites: ['a.com'], office: [], loopback: [] })).toEqual({ sites: ['example.com', 'a.com'], office: ['10.0.0.5'], loopback: ['localhost:3000'], anySite: true })
+    expect(rulesFor(s)).toEqual({ sites: ['example.com'], office: ['10.0.0.5'], loopback: ['localhost:3000'], ownSensitive: true })
+    expect(rulesFor({ ...s, allSites: true }, { sites: ['a.com'], office: [], loopback: [] })).toEqual({ sites: ['example.com', 'a.com'], office: ['10.0.0.5'], loopback: ['localhost:3000'], anySite: true, ownSensitive: true })
   })
   test('parseSettings keeps only what it knows', () => {
     expect(parseSettings({ on: true, sites: ['a.com', 7, ''], allSites: 'yes', evil: 1 })).toEqual({ on: true, sites: ['a.com'], office: [], loopback: [], allSites: false, skip: [] })

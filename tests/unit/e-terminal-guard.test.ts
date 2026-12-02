@@ -35,7 +35,7 @@ describe('one command line', () => {
     for (const c of ['!!', '!scp', 'sudo !!', '!-2', '!42', 'echo ok!x', 'echo "a!b"', 'ls !$', 'echo !*', 'cat !#', '^a^b', '  ^rm^ls', 'echo "x" !{a}', 'git commit -m "fix!it"'])
       expect(checkCommand(c).ok).toBe(false)
     // a ! that no shell expands passes: spaces after it, !=, !(, at the end, inside single quotes, after a backslash
-    for (const c of ['[ ! -f x ] && echo none', 'test "$a" != "$b"', 'echo hi!', "echo 'a!b'", "awk '!seen[$0]++' f", 'echo \\!x', 'echo "done!"', 'find . ! -name "*.log"', 'echo a^b'])
+    for (const c of ['[ ! -f x ] && echo none', 'test "$a" != "$b"', 'echo hi!', "echo 'a!b'", "awk '!seen[$0]++' f", 'echo \\!x', 'echo "done!"', 'find . ! -name "*.log"', 'echo a^b', 'sleep 9 & wait $!; echo done', 'echo ${!HOME*}', 'ls [!.]*'])
       expect(checkCommand(c)).toEqual({ ok: true })
     expect(historyExpansion('echo ok!x')).toBe('!x')
     // Windows PowerShell has no ! history: its -not shorthand passes there

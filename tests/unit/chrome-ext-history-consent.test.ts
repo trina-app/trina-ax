@@ -105,6 +105,26 @@ describe('history search: a yes per audience (E-2)', () => {
     expect((await search({ team: 'link-9', ask: false })).outcome).toBe('needed')
   })
 
+  test('one Allow answers one audience: a team search waiting while the window asks for the AI apps here gets its own window', async () => {
+    const frames: Frame[] = []
+    const base = { type: 'history.search' as const, text: '', max: 5, closed: false, ask: true, deadline: Date.now() + 60_000 }
+    const until = async (cond: () => boolean) => { for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)) }
+    const local = mod.searchHistory({ ...base, id: 'L' }, [], 0, (x) => frames.push(x as Frame))
+    await until(() => opened === 1)
+    const team = mod.searchHistory({ ...base, id: 'T' }, [], 0, (x) => frames.push(x as Frame), { team: 'link-1' })
+    await new Promise((r) => setTimeout(r, 20))
+    // the person allows the AI apps here; Chrome gives the permission
+    permission = true
+    mod.answerAsk('T', true) // not this window's search: ignored
+    mod.answerAsk('L', true)
+    await local
+    await until(() => opened === 2)
+    expect(opened).toBe(2)
+    mod.answerAsk('T', false)
+    await team
+    expect(frames.filter((f) => f.type === 'history.result').map((f) => [f.id, f.outcome])).toEqual([['L', 'ok'], ['T', 'denied']])
+  })
+
   test('the AI apps here (no team) use Chrome\'s permission after their own yes (local.ts checks it first)', async () => {
     permission = true
     expect((await search()).outcome).toBe('ok')
