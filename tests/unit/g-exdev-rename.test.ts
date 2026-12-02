@@ -17,6 +17,7 @@ import { installRenamed, onTeamVolume, stageInstall, commitStaged, writeTemp } f
 import { moveOffLoop, renameOrCopy } from '../../server/src/files/copy-off-loop'
 import { placeProduced } from '../../server/src/tools/make-file'
 import { TurnFiles, type ToolCtx } from '../../server/src/files/service'
+import { __useBackendForTests } from '../../server/src/files/dirfd'
 
 setDefaultTimeout(60_000)
 
@@ -36,6 +37,9 @@ let crossings = 0
 /** Two mounts of one disk: a rename between the data and the team folder fails with EXDEV, inside either one works. */
 function twoMounts() {
   crossings = 0
+  // team-file writes go through held folders (files/dirfd.ts); its 'path' backend renames with fs.renameSync, so the
+  // EXDEV below reaches the same EXDEV-then-copy step a real renameat(2) failure takes
+  __useBackendForTests('path')
   ;(fs as any).renameSync = (a: fs.PathLike, b: fs.PathLike) => {
     const x = path.resolve(String(a)), y = path.resolve(String(b))
     if (under(dataRoots, x) !== under(dataRoots, y) || under(teamRoots, x) !== under(teamRoots, y)) {
@@ -45,7 +49,7 @@ function twoMounts() {
     return realRename(a, b)
   }
 }
-afterEach(() => { (fs as any).renameSync = realRename })
+afterEach(() => { (fs as any).renameSync = realRename; __useBackendForTests(null) })
 
 const temps = (dir: string): string[] => {
   const out: string[] = []
