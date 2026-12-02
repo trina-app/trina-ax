@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 11:35
 - Branch: `fix/settings-admin-menu-audit`
-- Status: in progress
+- Status: done
 - Where: desktop/ (menu, updater), web/ (Settings, Auth, Admin). Why: full audit 2026-12-02 items 45, 47, 48, 49, 50
 - Version impact: patch — fixes and small additions to existing screens and the desktop menu; no API or data change
 
@@ -58,4 +58,4 @@ admin/people, desktop e2e for the menu; ui-polish screenshots 1440/390 ko/en.
 
 ## Result
 
-(filled in at the end)
+Built as planned in PR #969. Two low review points fixed (an open update notice; Settings over a team still connecting). Browser and Apps kept their names (shipped desktop apps and texts cite them).
