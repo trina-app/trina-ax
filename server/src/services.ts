@@ -158,6 +158,9 @@ export interface TurnToolResult {
   /** what the call came back with, beside its step's line (Step.outcome), and a service's error in its own words (the
    * step's detail, its secrets hidden): the person whose turn it is sees them, nobody else (ChatStore.viewSteps) */
   stepOutcome?: import('@mycel/shared/api').StepOutcome & { detail?: string }
+  /** a connection this failed call used needs a new sign-in or key now (integrations/connections/tools.ts signInLost):
+   * the chat raises its connect card (chat/reconnect-card.ts) */
+  signInLost?: string
 }
 /**
  * A tool the engine can call besides the six file tools (as mcp__team__<name>). C registers make_file,
