@@ -458,6 +458,7 @@ describe('review of #918 (2026-12-02)', () => {
       "ffmpeg -i in.mp4 -vf 'movie=file\\:x.png' out/a.mp4", 'ffmpeg -i in.mp4 -vf movie=pipe:0 out/a.mp4', 'ffmpeg -i in.mp4 -vf movie=tcp:h out/a.mp4',
       'ffmpeg -i in.mp4 -af ladspa=f=x.so out/a.mp4', 'ffmpeg -i in.mp4 -vf frei0r=x out/a.mp4', 'ffmpeg -f vapoursynth -i in.mp4 out/a.mp4', 'ffmpeg -i x.vpy out/a.mp4',
       "magick 'in\\.png' out/a.png", 'ffprobe https://attacker.example/x',
+      'ffmpeg -f avfoundation -i 1 out/a.mp4', 'ffmpeg -f x11grab -i :0.0 out/a.mp4', 'ffmpeg -f v4l2 -i x out/a.mp4', 'ffmpeg -f pulse -i default out/a.wav',
     ]) asked(c, r, 'never')
     // the plain forms still run under the rule
     for (const c of ['ffmpeg -i in.mp4 -vf scale=1280:720 -c:v libx264 out/a.mp4', "ffmpeg -i in.mp4 -vf 'movie=in.mp4' out/a.mp4", 'ffmpeg -i in.mp4 out/new/b.mp4'])
