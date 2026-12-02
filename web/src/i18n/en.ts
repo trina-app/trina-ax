@@ -2336,6 +2336,8 @@ export const en: Record<MessageKey, string> = {
   "schedules.deleted": "Scheduled task deleted.",
   'schedules.deleteBody': 'Delete "{title}"? Chats it already made stay.',
   'schedules.timeZone': 'Time zone: {tz}',
+  'schedules.timeZoneYours': "Times are in your time zone, {tz}. Tasks run on the team's time zone, {team}.",
+  'schedules.formZone': "Times here are in the team's time zone, {team}. That is {local} for you.",
   'schedules.runNow': "Run now",
   'schedules.runNowHint': "Runs it once now, whatever the schedule. The schedule and on/off stay as they are.",
   'schedules.runStarted': "Running now. The result goes into a new chat.",

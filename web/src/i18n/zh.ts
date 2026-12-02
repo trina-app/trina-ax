@@ -2304,6 +2304,8 @@ export const zh: Record<MessageKey, string> = {
   "schedules.deleted": "已删除定时任务。",
   "schedules.deleteBody": "删除“{title}”？已生成的对话会保留。",
   "schedules.timeZone": "时区：{tz}",
+  'schedules.timeZoneYours': "时间按你的时区（{tz}）显示。任务按团队时区（{team}）运行。",
+  'schedules.formZone': "这里的时间是团队时区（{team}）。按你的时间是 {local}。",
   "schedules.runNow": "立即运行",
   "schedules.runNowHint": "不管定时设置，现在运行一次。定时设置和开关状态保持不变。",
   "schedules.runStarted": "正在运行。结果会放到一个新对话中。",

@@ -2307,6 +2307,8 @@ export const es: Record<MessageKey, string> = {
   "schedules.deleted": "Tarea programada eliminada.",
   'schedules.deleteBody': "¿Eliminar \"{title}\"? Los chats que ya creó se conservan.",
   'schedules.timeZone': "Zona horaria: {tz}",
+  'schedules.timeZoneYours': "Las horas están en su zona horaria, {tz}. Las tareas se ejecutan en la zona horaria del equipo, {team}.",
+  'schedules.formZone': "Las horas de aquí están en la zona horaria del equipo, {team}. Para usted son las {local}.",
   'schedules.runNow': "Ejecutar ahora",
   'schedules.runNowHint': "La ejecuta una vez ahora, sea cual sea el horario. El horario y si está activa no cambian.",
   'schedules.runStarted': "Se está ejecutando. El resultado queda en un chat nuevo.",

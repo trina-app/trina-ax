@@ -17,7 +17,9 @@ import { formatDateTime, formatElapsed } from '../lib/format'
 import { readDraft, writeDraft } from '../lib/localData'
 import { newChatPath } from '../lib/newChat'
 import { optimistic } from '../lib/optimistic'
-import { cardLine, lastRunOf, nextDueRead, outcomeLabel, outcomeReason, outcomeTone, repeatText, runLabel, runReason, runTone, saveLine, scheduleName, schedulePreview, scheduleState, sourceName, stateLabel, type Tone } from '../lib/scheduleText'
+import { cardLine, lastRunOf, nextDueRead, outcomeLabel, outcomeReason, outcomeTone, runLabel, runReason, runTone, saveLine, scheduleName, schedulePreview, scheduleState, sourceName, stateLabel, zonedRepeat, type Tone } from '../lib/scheduleText'
+import { browserTimeZone, zoneLabel } from '../lib/time-zones'
+import { zoneOffset } from '@mycel/shared/schedule-zone'
 import { useLocale, useT } from '../i18n'
 import { putCached, readSchedules, scheduleKey, SHARED, useCachedRead } from '../store/listCache'
 import { chatChanged, reloadAsked, schedulesChanged } from '../store/live'
@@ -171,7 +173,17 @@ function NewTaskSheet({ onTemplate }: { onTemplate: () => void }) {
   )
 }
 
-function ScheduleCard({ s }: { s: Schedule }) {
+/** The zone line under the list and a task's repeat: the team's zone by its city ("Time zone: Seoul (UTC+9)"), or, for a
+ * reader in another zone, that the times are theirs and which zone the team runs on. */
+function zoneLine(tz: string, t: ReturnType<typeof useT>, locale: string): string {
+  const mine = browserTimeZone()
+  const now = new Date()
+  return mine && mine !== tz && zoneOffset(mine, now) !== zoneOffset(tz, now)
+    ? t('schedules.timeZoneYours', { tz: zoneLabel(mine, locale), team: zoneLabel(tz, locale) })
+    : t('schedules.timeZone', { tz: zoneLabel(tz, locale) })
+}
+
+function ScheduleCard({ s, tz }: { s: Schedule; tz: string }) {
   const t = useT(), locale = useLocale()
   const place = useTeamPlace()
   const waiting = scheduleState(s) === 'review'
@@ -184,7 +196,7 @@ function ScheduleCard({ s }: { s: Schedule }) {
         {waiting && <ShieldAlert size={14} className="shrink-0 text-warn" aria-hidden />}
       </span>
       <span className="mt-1 line-clamp-2 text-label leading-5 text-muted">{s.templateId ? schedulePreview(s, place) : <WithRoomNames text={s.prompt} />}</span>
-      <span className={clsx('mt-1.5 block truncate text-xs', waiting ? 'text-warn' : 'text-faint')}>{cardLine(s, t, locale)}</span>
+      <span className={clsx('mt-1.5 block truncate text-xs', waiting ? 'text-warn' : 'text-faint')}>{cardLine(s, t, locale, { team: tz, viewer: browserTimeZone() })}</span>
       {/* where its runs may save without asking, like a template's folders; a lapsed one asks to be checked again */}
       {s.saveFolder && (
         <span className={clsx('mt-1 block truncate text-xs', s.saveLapsed ? 'text-warn' : 'text-faint')} data-testid="schedule-card-save" data-lapsed={s.saveLapsed ? 'yes' : undefined}>
@@ -205,7 +217,7 @@ function ScheduleCard({ s }: { s: Schedule }) {
 
 /** /scheduled */
 export function ScheduledList() {
-  const t = useT()
+  const t = useT(), locale = useLocale()
   const { items, tz, error, load, add } = useScheduleList()
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
@@ -285,14 +297,14 @@ export function ScheduledList() {
               <ul className="grid gap-3 sm:grid-cols-2 max-sm:gap-0 max-sm:divide-y max-sm:divide-line" data-testid="schedule-list">
                 {shown.map((s) => (
                   <li key={s.id} className="min-w-0">
-                    <ScheduleCard s={s} />
+                    <ScheduleCard s={s} tz={tz} />
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="py-12 text-center text-sm text-muted" data-testid="scheduled-no-match">{t('scheduled.noMatch', { q: query.trim() })}</p>
             )}
-            {tz && <p className="mt-4 text-xs text-faint" data-testid="scheduled-tz">{t('schedules.timeZone', { tz })}</p>}
+            {tz && <p className="mt-4 text-xs text-faint" data-testid="scheduled-tz">{zoneLine(tz, t, locale)}</p>}
           </>
         )}
       </div>
@@ -354,7 +366,7 @@ function useScheduleRuns(s: Schedule | null): RunsState {
 
 /** The runs under the task's "Runs" heading: a row each, with its dot, date and time, how long it took and, for one
  * that did not succeed, why; the row opens its chat ("Open"). A run of it now is the live first row. */
-function RunList({ s, tz, runs }: { s: Schedule; tz: string | null; runs?: RunsState }) {
+function RunList({ s, runs }: { s: Schedule; runs?: RunsState }) {
   const t = useT(), locale = useLocale()
   const last = lastRunOf(s)
   // the history on its way: a skeleton (not the last run as a placeholder row whose time then jumps)
@@ -384,7 +396,7 @@ function RunList({ s, tz, runs }: { s: Schedule; tz: string | null; runs?: RunsS
                 // the dot in the name's line (not a row icon: on a phone that is a 32px tile)
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden className={clsx('size-2 shrink-0 rounded-full', tone ? DOT[tone] : 'bg-accent motion-safe:animate-pulse')} />
-                  {r.startedAt ? <time dateTime={r.startedAt} className="truncate">{formatDateTime(r.startedAt, locale, tz || undefined)}</time> : <span className="truncate">{runLabel(r, t)}</span>}
+                  {r.startedAt ? <time dateTime={r.startedAt} className="truncate">{formatDateTime(r.startedAt, locale)}</time> : <span className="truncate">{runLabel(r, t)}</span>}
                 </span>
               }
               meta={
@@ -448,7 +460,9 @@ export function ScheduleView({ s, tz, project, onToggle, onRunNow, running, onRe
   // its save folder lapsed (moved, renamed, its permissions changed): runs save in the own folder until checked again
   const lapsed = !waiting && !!s.saveFolder && !!s.saveLapsed
   const name = scheduleName(s, t)
-  const when = (iso: string | null | undefined) => formatDateTime(iso, locale, tz || undefined)
+  // every time on the page on the reader's clock, like the rest of the app (audit 2026-12-02 A3)
+  const when = (iso: string | null | undefined) => formatDateTime(iso, locale)
+  const repeat = zonedRepeat(s, t, locale, tz, browserTimeZone())
   const hintId = `${base}-hint`
   const status = state === 'on' ? (s.nextRunAt ? t('schedules.next', { time: when(s.nextRunAt) }) : '') : stateLabel(s, t)
   // a last run that did not succeed also shows under the title: on a phone the run section is far below the fold (not
@@ -522,7 +536,7 @@ export function ScheduleView({ s, tz, project, onToggle, onRunNow, running, onRe
       <div className="mt-8 grid gap-x-12 gap-y-8 border-t border-line pt-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section aria-labelledby={`${base}-history`} className="order-2 min-w-0 lg:order-1" data-testid="schedule-history">
           <ListHeading as="h2" id={`${base}-history`}>{t('scheduled.runsTitle')}</ListHeading>
-          <RunList s={s} tz={tz} runs={runs} />
+          <RunList s={s} runs={runs} />
         </section>
         <div className="order-1 min-w-0 divide-y divide-line lg:order-2">
           <Side label={t('schedules.field.prompt')} testId="schedule-instructions">
@@ -541,8 +555,9 @@ export function ScheduleView({ s, tz, project, onToggle, onRunNow, running, onRe
             )}
           </Side>
           <Side label={t('scheduled.repeats')} testId="schedule-repeats">
-            <p>{repeatText(s, t, locale)}</p>
-            {tz && <p className="mt-0.5 text-xs text-faint">{t('schedules.timeZone', { tz })}</p>}
+            <p>{repeat.text}</p>
+            {repeat.note ? <p className="mt-0.5 text-xs text-faint" data-testid="schedule-team-time">{repeat.note}</p>
+              : tz && <p className="mt-0.5 text-xs text-faint">{zoneLine(tz, t, locale)}</p>}
           </Side>
           {/* made in a shared chat: each run's result goes there, for everyone in it */}
           {s.postsIn && (

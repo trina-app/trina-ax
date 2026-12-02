@@ -1242,6 +1242,7 @@ export function turnPerson(exec: TurnExec): TurnPerson {
   }
   return {
     locale: exec.spec.locale,
+    timeZone: exec.shownZone,
     choose,
     async confirm(question, allow, deny, extra) {
       return (await confirmWhy(question, allow, deny, extra)) === 'yes'
