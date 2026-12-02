@@ -496,8 +496,8 @@ const filesCheck = (ctx: AppContext, made: readonly MadeFile[], L: Locale, me: s
 })
 /** The key a save of `wanted` must carry: over the list, the people it brings, every answer id each warning is about
  * (not counts), the places, the earlier uploads and every message of every branch. */
-const keyOf = (ctx: AppContext, userId: string, chatId: string, wanted: readonly AudienceSubject[], x: Findings, messages: readonly string[], room = false) =>
-  confirmMac(ctx, { kind: 'chat.audience', v: 3, userId, chatId, subjects: wanted.map(subjectKey).sort(), ...findingsState(x.f), earlierFiles: x.earlierFiles, made: madeState(x.made), messages, ...(x.hidden.length ? { hidden: x.hidden } : {}), ...(room ? { room: 1 } : {}) })
+const keyOf = (ctx: AppContext, userId: string, chatId: string, wanted: readonly AudienceSubject[], x: Findings, messages: readonly string[], room: readonly string[] | null = null) =>
+  confirmMac(ctx, { kind: 'chat.audience', v: 3, userId, chatId, subjects: wanted.map(subjectKey).sort(), ...findingsState(x.f), earlierFiles: x.earlierFiles, made: madeState(x.made), messages, ...(x.hidden.length ? { hidden: x.hidden } : {}), ...(room ? { room: [...room].sort() } : {}) })
 
 /** The list as asked, without repeats or me (the creator is always in it, never an entry); at most CHAT_AUDIENCE_MAX. */
 function wantedOf(subjects: readonly { subjectType: 'user' | 'group'; subjectId: string }[], userId: string, locale: Locale): { wanted: AudienceSubject[]; seen: Set<string> } {
@@ -561,7 +561,7 @@ export async function previewChatAudience(ctx: AppContext, rt: ChatRuntime, user
   const x = await findingsFor(ctx, me, plan.r, plan.newPeople, { cache: checkCacheKey(ctx, userId, plan.r.id, plan.before, wanted, plan.newPeople, room) })
   // someone new would see a room it read but for old answers hidden from them: never shown, as a save says
   if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
-  return { check: checkOf(ctx, plan.newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages, room) }
+  return { check: checkOf(ctx, plan.newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added: plan.added, people: plan.newPeople }), previewKey: keyOf(ctx, userId, plan.r.id, wanted, x, plan.before.messages, room ? plan.newPeople : null) }
 }
 
 /** What a save is made against, read synchronously: the chat's entries, the people who see it now and every message of
@@ -626,7 +626,7 @@ export async function putChatAudience(ctx: AppContext, rt: ChatRuntime, userId: 
       if (!same(now, before)) continue
       // someone new would see a room it read but for old answers hidden from them: never shown, confirmed or not
       if (x.f.hidden) fail('conflict', tr('chatShareHidden', locale), { params: { reason: 'share_hidden' } })
-      const key = keyOf(ctx, userId, r.id, wanted, x, before.messages, room)
+      const key = keyOf(ctx, userId, r.id, wanted, x, before.messages, room ? newPeople : null)
       if (body.confirmKey !== key) confirm = { status: 'confirm', check: checkOf(ctx, newPeople.length, x, locale, userId, room ? undefined : { list: body.subjects, added, people: newPeople }), confirmKey: key, reason: body.confirmKey === undefined ? 'unchecked' : 'changed' }
       checked = x.f
       madeSeen = x.made

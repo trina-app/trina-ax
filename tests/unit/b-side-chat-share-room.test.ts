@@ -132,10 +132,30 @@ describe('a side chat shared with its room', () => {
     // taken out by the room's manager: the same
     await h.api('alice').call(API.removeRoomMember, { params: { id: r, userId: 'bob' } })
     expect(await status('bob', `/api/chats/${id}`)).toBe(404)
-    // carol joins the room: she sees it now (an admin, as a member of the room)
+    // carol joins the group chat later: she does not see what was said before she came, so not the chat either
     await h.api('alice').call(API.inviteRoomMembers, { params: { id: r }, body: { userIds: ['carol'] } })
+    expect(await status('carol', `/api/chats/${id}`)).toBe(404)
+    expect(inList('carol', id)).toBe(false)
+    // once her history reaches as far back as alice's (a team room's whole history), she sees it (an admin, as a member)
+    db().query('UPDATE room_members SET history_from_seq = 0 WHERE room_id = ? AND user_id = ?').run(r, 'carol')
     expect(await status('carol', `/api/chats/${id}`)).toBe(200)
+    expect(inList('carol', id)).toBe(true)
+    expect(inListOn('carol', id)).toBe(true)
     expect(peopleAudience(db(), { id, user_id: 'alice' })).toEqual(['alice', 'carol'])
+  })
+
+  test('a member an old answer of the room is kept from (and alice is not) does not see it', async () => {
+    const r = await room()
+    const id = await sideChat(r)
+    await shareRoom('alice', id)
+    const msg = db().query('SELECT id, seq FROM room_messages WHERE room_id = ? ORDER BY seq LIMIT 1').get(r) as { id: string; seq: number }
+    db().query('INSERT INTO room_hidden_answers (room_id, user_id, message_id, see_seq) VALUES (?, ?, ?, ?)').run(r, 'bob', msg.id, msg.seq)
+    expect(await status('bob', `/api/chats/${id}`)).toBe(404)
+    expect(inList('bob', id)).toBe(false)
+    expect(await status('erin', `/api/chats/${id}`)).toBe(200)
+    // hidden from alice too: nothing of it is in her side chat, so bob sees it again
+    db().query('INSERT INTO room_hidden_answers (room_id, user_id, message_id, see_seq) VALUES (?, ?, ?, ?)').run(r, 'alice', msg.id, msg.seq)
+    expect(await status('bob', `/api/chats/${id}`)).toBe(200)
   })
 
   test('its creator leaving the room takes it from everyone else; stop sharing makes it theirs alone', async () => {
@@ -145,11 +165,11 @@ describe('a side chat shared with its room', () => {
     await h.api('alice').call(API.leaveRoom, { params: { id: r } })
     for (const u of ['bob', 'erin']) expect(await status(u, `/api/chats/${id}`)).toBe(404)
     expect(await status('alice', `/api/chats/${id}`)).toBe(200)
-    // sharing again is refused (the room is gone for her); stopping still works
-    expect(await reason(put('alice', id, { room: true }))).toEqual([409, 'side_chat_room_gone'])
-    const stopped = await put('alice', id, { room: false })
-    expect(stopped.status).toBe('saved')
+    // hers alone again: invited back, it is not shared again without the check
     expect(db().query('SELECT people_shared_at, room_shared_at FROM chats WHERE id = ?').get(id)).toEqual({ people_shared_at: null, room_shared_at: null })
+    expect(await reason(put('alice', id, { room: true }))).toEqual([409, 'side_chat_room_gone'])
+    await h.api('bob').call(API.inviteRoomMembers, { params: { id: r }, body: { userIds: ['alice'] } })
+    expect(await status('bob', `/api/chats/${id}`)).toBe(404)
 
     const r2 = await room()
     const id2 = await sideChat(r2)
@@ -158,6 +178,16 @@ describe('a side chat shared with its room', () => {
     expect(off.status).toBe('saved')
     if (off.status === 'saved') expect(off.chat.shared).toBeUndefined()
     for (const u of ['bob', 'erin']) expect(await status(u, `/api/chats/${id2}`)).toBe(404)
+  })
+
+  test('a room archived when its group goes: its side chats are their creators\' own again', async () => {
+    const r = await room()
+    const id = await sideChat(r)
+    await shareRoom('alice', id)
+    const { unshareRoomSideChats } = await import('../../server/src/chat/chat-audience')
+    expect(unshareRoomSideChats(db(), r)).toEqual([id])
+    expect(db().query('SELECT people_shared_at, room_shared_at FROM chats WHERE id = ?').get(id)).toEqual({ people_shared_at: null, room_shared_at: null })
+    expect(await status('bob', `/api/chats/${id}`)).toBe(404)
   })
 
   test('an archived room shows it to nobody else', async () => {

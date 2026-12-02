@@ -6,5 +6,5 @@
 --     active non-guest members of that room, read per request (chat/chat-audience.ts), only while the room is not
 --     archived and its creator is still in it. An older build sees a people-shared chat with nobody listed: its
 --     creator's alone.
--- Additive only (reader 1). 703 is the highest on dev.
+-- Additive only (reader 1). 476 is the highest component B migration on dev.
 ALTER TABLE chats ADD COLUMN room_shared_at TEXT;

@@ -17,7 +17,7 @@
 ## Scope
 
 In:
-- Migration 704: `chats.room_shared_at` (set while a side chat is shared with its room's members).
+- Migration 477: `chats.room_shared_at` (set while a side chat is shared with its room's members).
 - Who sees such a chat (chat/chat-audience.ts, the one predicate every place uses): its creator, and the active
   non-guest members of its room, read per request, only while the room is open and its creator is still in it. Leaving
   the room (or being taken out) loses it at once; a new member sees it. Guests never (as with every chat shared with
@@ -53,7 +53,7 @@ never shared.
 ## Risks
 
 Security: the audience must never exceed the room's members (server-side predicate, tests). Older build: sees a
-people-shared chat with no entries (its creator's alone): safe. Migration number 704 (highest on dev 703).
+people-shared chat with no entries (its creator's alone): safe. Migration number 477 (component B; highest B on dev 476).
 
 ## Tests
 

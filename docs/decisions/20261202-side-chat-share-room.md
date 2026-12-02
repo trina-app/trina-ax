@@ -23,7 +23,7 @@
   `room_only_side_chat`.
 - **Who sees it** (server-side, `server/src/chat/chat-audience.ts`, the one predicate every list, open, search, live
   answer, file and notice uses): its creator and the room's active members who are not guests, read per request, only
-  while the room is not archived and its creator is still in it (migration 704 `chats.room_shared_at`, no
+  while the room is not archived and its creator is still in it (migration 477 `chats.room_shared_at`, no
   `chat_audience` rows). A new member sees it at once; someone who leaves or is taken out loses it at once (their
   running turns there stop, their windows drop it, their link says it is no longer shared with them:
   `chat/side-share.ts`); its creator leaving takes it from everyone else. Admins and the owner outside the room never see

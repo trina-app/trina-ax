@@ -1,11 +1,13 @@
-// A room's side chat shared with the people of its room (docs/decisions/20261202-side-chat-share-room.md; migration 704):
+// A room's side chat shared with the people of its room (docs/decisions/20261202-side-chat-share-room.md; migration 477):
 // who sees it is read per request (chat/chat-audience.ts), so someone out of the room cannot open it any more at once.
 // This file does the rest when people leave a room (or are taken out, or the last one leaves and it is archived): what
 // runs or waits there for them stops (S7, as a save that removes someone), their windows drop the chat, their notices
 // of it go, and a later link of theirs says "This chat is no longer shared with you". When the chat's creator is the
-// one who left, the chat goes back to being theirs alone for everyone else in the room.
+// one who left, the chat goes back to being theirs alone (no longer shared: invited back, it is not shared again
+// without the check). An archived room: rooms/service.ts and rooms/project-room.ts unshare its side chats in their write
+// (chat-audience.ts unshareRoomSideChats).
 import type { AppContext } from '../context'
-import { rememberAudience } from './chat-audience'
+import { rememberAudience, unshareRoomSideChats } from './chat-audience'
 import { forgetChatNotices } from './message-notices'
 import { getChatRuntime, stopTurnsIn } from './runtime'
 
@@ -26,6 +28,8 @@ export function sideChatsAfterRoomDrop(ctx: AppContext, roomId: string, gone: re
     if (!lost.length) continue
     for (const id of lost) stopTurnsIn(ctx, id, [c.id])
     db.transaction(() => {
+      // its creator left: theirs alone again
+      if (left.has(c.user_id)) unshareRoomSideChats(db, roomId, c.user_id)
       for (const id of lost) {
         db.query('DELETE FROM chat_list_hidden WHERE chat_id = ? AND user_id = ?').run(c.id, id)
         forgetChatNotices(db, id, c.id)

@@ -30,7 +30,7 @@ export interface ChatRow {
   /** migration 298: shared with chosen people and groups (chat_audience; chat/people-share.ts); its project_id is NULL
    * and shared_at stays NULL. null: not shared that way */
   people_shared_at: string | null
-  /** migration 704: a side chat (side_room_id) shared with the people of its room (chat/chat-audience.ts sharedRoomOf);
+  /** migration 477: a side chat (side_room_id) shared with the people of its room (chat/chat-audience.ts sharedRoomOf);
    * people_shared_at is set too. null or absent: not */
   room_shared_at?: string | null
   /** migration 456: the chat's depth (Effort: quick | normal | thorough); null = not chosen (the team default) */
