@@ -79,7 +79,7 @@ Open a teammate's AI session in a team project to see exactly what they asked an
 
 Your team's AI runs on the team server and decides each step there; the actual work runs on your own computer, in your own Chrome, signed in to your own sites. Your computer only does what the server asks: open sites you allowed, use apps you connected, and run commands you approve with Run. On websites the AI checks with you before it buys, pays, deletes for good or posts as you.
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina attaches Expo booth staff.xlsx from her computer and asks Trina to register these people on the office event desk in her Chrome. Trina reads the sheet, finds the desk's address in the team's Expo brief, and fills the two steps on the Dawnroute event desk in her own Chrome: four people, then their Thursday and Friday shifts. The page confirms “4 people and 8 shifts saved for booth B14”.">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina attaches Expo booth staff.xlsx from her computer and asks Trina to register these people on the office event desk in her Chrome. Trina reads the sheet, finds the desk's address in the team's Expo brief, and fills the two steps on the Dawnroute event desk in her own Chrome: four people, then their Thursday and Friday shifts. The page confirms “4 people and 8 shifts saved for booth B14”. Then, in the desktop app, she asks Trina to save the booth shift plan as a CSV in her Downloads: Trina shows the exact command, she clicks Run, and the file is printed in her own terminal.">
 
 ### Share folders like Google Drive. Each person's AI gets the same access
 

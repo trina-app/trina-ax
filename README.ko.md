@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 트리나 AI는 팀 서버에서 돌고, 실제 작업은 내 컴퓨터의 내 크롬에서, 내가 로그인한 사이트로 해요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고, 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요.">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요. 이어서 데스크톱 앱에서 부스 근무표를 CSV로 다운로드 폴더에 저장해 달라고 하면, 트리나가 실행할 명령을 그대로 보여 주고 Mina가 실행을 누르면 자기 터미널에 파일 내용이 찍혀요.">
 
 ### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 

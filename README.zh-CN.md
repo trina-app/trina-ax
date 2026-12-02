@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 团队的 AI 运行在团队服务器上，每一步也在那里决定；真正的操作在你自己的电脑上、你自己的 Chrome 里，用你已登录的网站完成。你的电脑只做服务器让它做的事：打开你允许的网站、使用你连接的应用、运行你点“运行”批准的命令。在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina 从电脑上附上 Expo booth staff.xlsx，请 Trina 在她的 Chrome 里把这些人登记到办公室的活动登记页。Trina 读完表格，从团队的 Expo brief 里找到登记页地址，在 Mina 的 Chrome 里填好 Dawnroute 活动登记页的两步：四个人，以及他们周四和周五的班次。页面显示“4 people and 8 shifts saved for booth B14”。">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina 从电脑上附上 Expo booth staff.xlsx，请 Trina 在她的 Chrome 里把这些人登记到办公室的活动登记页。Trina 读完表格，从团队的 Expo brief 里找到登记页地址，在 Mina 的 Chrome 里填好 Dawnroute 活动登记页的两步：四个人，以及他们周四和周五的班次。页面显示“4 people and 8 shifts saved for booth B14”。 接着在桌面应用里，她请 Trina 把展位排班表存成 CSV 放进下载文件夹：Trina 先显示要运行的完整命令，她点 Run，文件内容就打印在她自己的终端里。">
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 

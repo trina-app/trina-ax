@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 トリナのAIはチームのサーバーで動き、実際の作業はあなたのパソコンの自分のChromeで、サインイン済みのサイトを使って行います。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Minaがパソコンにある Expo booth staff.xlsx を添付し、自分のChromeで社内のイベント窓口にこの人たちを登録するよう頼みます。トリナはシートを読み、チームのExpo briefから窓口のアドレスを見つけて、MinaのChromeでDawnrouteのイベント窓口の2つのステップを入力します。4人と、木曜・金曜のシフトです。ページに「4 people and 8 shifts saved for booth B14」と表示されます。">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Minaがパソコンにある Expo booth staff.xlsx を添付し、自分のChromeで社内のイベント窓口にこの人たちを登録するよう頼みます。トリナはシートを読み、チームのExpo briefから窓口のアドレスを見つけて、MinaのChromeでDawnrouteのイベント窓口の2つのステップを入力します。4人と、木曜・金曜のシフトです。ページに「4 people and 8 shifts saved for booth B14」と表示されます。 続いてデスクトップアプリで、ブースのシフト表をCSVでダウンロードフォルダに保存するよう頼むと、トリナが実行するコマンドをそのまま見せ、Minaが［Run］を押すと自分のターミナルにファイルの中身が表示されます。">
 
 ### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 
