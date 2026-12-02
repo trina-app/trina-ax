@@ -398,8 +398,8 @@ PR 2 unit tests:
   - `out`: inside the folder only.
 - **`tests/unit/b-terminal-off.test.ts` (new):** `terminalOff` for a guest's turn, a confidential chat, restricted,
   template, Slack, scheduled and resumed turns and older apps; sub-agents never get the tools and their call is refused.
-- **Engine parity:** a Codex turn's tool list and enabled tools (`b-terminal-shared.test.ts`). The API engine takes
-  the same server tool set.
+- **Engine parity:** a Codex turn's tool list and enabled tools (`b-terminal-shared.test.ts`), and the tools an
+  API-engine turn sends to the model (`b-terminal-api-engine.test.ts`), from the desktop app and from the web.
 - **Bridge version:** `tests/unit/e-browser-tools.test.ts` and `tests/unit/windows-cadence.test.ts` follow
   `TERMINAL_BRIDGE_VERSION` 3.
 
