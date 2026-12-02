@@ -32,7 +32,7 @@ export default function Home() {
   // what it reads and the "needs attention" rows: overview.tsx (the phone's Admin list reads the same)
   const {
     owner, users, engines, credentials, services, plugins, usage, audit, storage, diagnostics,
-    active, guests, openInvites, noAi, badEngines, noEngine, limitedEngines, badCredentials, badServices, storageBad, checksToLook,
+    active, disabled, guests, openInvites, noAi, badEngines, noEngine, limitedEngines, badCredentials, badServices, storageBad, checksToLook,
     allChecksOk, attention, ready, unchecked, defaultEngine, latest, install,
   } = useAdminOverview()
   // the plan's guest cap, for "1/3 guests" (read only when the team has guests: the card shows then)
@@ -89,7 +89,7 @@ export default function Home() {
         </h2>
         <div className="grid gap-3 md:grid-cols-2">
           <Area id="members" to="/admin/members" icon={Users} title={t('admin.members')} state={users}
-            line={t('adminHome.members', { count: active.length }) + (openInvites ? ` · ${t('adminHome.invites', { count: openInvites })}` : '')}
+            line={[t('adminHome.members', { count: active.length }), disabled ? t('adminHome.disabled', { count: disabled }) : '', openInvites ? t('adminHome.invites', { count: openInvites }) : ''].filter(Boolean).join(' · ')}
             meta={names(active.map((u) => u.name))}
           />
           {/* guests (walkthrough S2): how many against the plan's cap, opening Members filtered to guests; only once the

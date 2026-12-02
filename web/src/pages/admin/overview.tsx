@@ -142,6 +142,8 @@ export function useAdminOverview() {
   // team members only (the Members page's own count); guests take no seat and have their own card (Home)
   const active = users.data?.items.filter((u) => u.status === 'active' && u.role !== 'guest') ?? []
   const guests = users.data?.items.filter((u) => u.role === 'guest') ?? []
+  // disabled accounts are on the Members list but take no seat: Home says how many beside the count (audit #49)
+  const disabled = users.data?.items.filter((u) => u.status === 'disabled' && u.role !== 'guest').length ?? 0
   const noAiPeople = users.data ? users.data.items.filter((u) => users.data?.noAi?.includes(u.id)) : []
   const noAi = noAiPeople.map((u) => u.name)
   // every one of them only waits for a limit to end (noAiUntil): the line says until when (the last end: all have AI then)
@@ -217,7 +219,7 @@ export function useAdminOverview() {
 
   return {
     owner, users, engines, credentials, services, plugins, usage, audit, storage, diagnostics,
-    active, guests, openInvites, noAi, badEngines, noEngine, limitedEngines, badCredentials, badServices, storageBad, checksToLook,
+    active, disabled, guests, openInvites, noAi, badEngines, noEngine, limitedEngines, badCredentials, badServices, storageBad, checksToLook,
     allChecksOk, attention, ready, unchecked, defaultEngine, latest, install, toFix,
   }
 }

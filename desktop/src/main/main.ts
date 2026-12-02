@@ -807,12 +807,27 @@ function teamMenuItems(): MenuItemConstructorOptions[] {
   return [...teamItems, ...(teamItems.length ? [{ type: 'separator' as const }] : []), { label: tr('menu.teams'), click: () => win?.showWelcome() }]
 }
 
+/** The product's help pages: the docs on the website of its download page (none in an edition without one). */
+const DOCS_URL = APP_DOWNLOADS.page ? new URL('/docs/', APP_DOWNLOADS.page).href : ''
+
 function buildMenu() {
   const L = locale()
   const tr = (k: UiKey) => t(L, k)
+  const mac = process.platform === 'darwin'
+  // Settings of the open team (Cmd/Ctrl+,, as in every app); on the team list it opens the last team's
+  const settings: MenuItemConstructorOptions = { id: 'settings', label: tr('menu.settings'), accelerator: 'CmdOrCtrl+,', click: () => void win?.openPage('/settings') }
+  // a check now, with one line on what it found (updater.ts checkNow); none where the store or nothing updates the app
+  const checkUpdates: MenuItemConstructorOptions[] = updater.mode === 'off' ? [] : [{ id: 'check-updates', label: tr('menu.checkUpdates'), click: () => void updater.checkNow() }]
+  const help: MenuItemConstructorOptions[] = [
+    // Settings › About with the report sheet open (a team server that has no reports shows About: version and source)
+    { id: 'report-problem', label: tr('menu.reportProblem'), click: () => void win?.openPage('/settings/about?report=1') },
+    ...(DOCS_URL ? [{ id: 'docs', label: tr('menu.docs'), click: () => void openExternal(DOCS_URL) }] : []),
+    // Windows and Linux have no app menu: About and the update check are here, as in most apps there
+    ...(mac ? [] : [{ type: 'separator' as const }, ...checkUpdates, { role: 'about' as const, label: tr('menu.about') }]),
+  ]
   const template: MenuItemConstructorOptions[] = [
-    ...(process.platform === 'darwin'
-      ? [{ label: PRODUCT.displayName, submenu: [{ role: 'about' as const, label: tr('menu.about') }, { type: 'separator' as const }, { role: 'hide' as const, label: tr('menu.hide') }, { role: 'hideOthers' as const, label: tr('menu.hideOthers') }, { role: 'unhide' as const, label: tr('menu.showAll') }, { type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit') }] }]
+    ...(mac
+      ? [{ label: PRODUCT.displayName, submenu: [{ role: 'about' as const, label: tr('menu.about') }, ...checkUpdates, { type: 'separator' as const }, settings, { type: 'separator' as const }, { role: 'hide' as const, label: tr('menu.hide') }, { role: 'hideOthers' as const, label: tr('menu.hideOthers') }, { role: 'unhide' as const, label: tr('menu.showAll') }, { type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit') }] }]
       : []),
     // every item carries its label from the app's own strings: a role's default label follows the OS language,
     // which would mix two languages in one menu (docs/DECISIONS.md "언어")
@@ -822,7 +837,9 @@ function buildMenu() {
       { type: 'separator' },
       { id: 'find', label: tr('menu.find'), accelerator: 'CmdOrCtrl+F', click: () => win?.find('open') },
       { id: 'find-next', label: tr('menu.findNext'), accelerator: 'CmdOrCtrl+G', click: () => win?.find('next') },
-      { id: 'find-prev', label: tr('menu.findPrev'), accelerator: 'Shift+CmdOrCtrl+G', click: () => win?.find('prev') }] },
+      { id: 'find-prev', label: tr('menu.findPrev'), accelerator: 'Shift+CmdOrCtrl+G', click: () => win?.find('prev') },
+      // Windows and Linux: Settings at the end of Edit (their apps' Edit › Preferences)
+      ...(mac ? [] : [{ type: 'separator' as const }, settings])] },
     {
       label: tr('menu.view'),
       submenu: [
@@ -855,6 +872,8 @@ function buildMenu() {
               ...(process.platform === 'linux' ? [{ type: 'separator' as const }, { role: 'quit' as const, label: tr('menu.quit'), accelerator: 'Ctrl+Q' }] : [])]),
       ],
     },
+    // the Help menu (on a Mac with the system's search field over the menus)
+    { label: tr('menu.help'), role: 'help', submenu: help },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

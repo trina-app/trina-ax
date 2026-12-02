@@ -253,6 +253,32 @@ test('members cannot open admin screens', async ({ page }) => {
   expect((await page.request.get('/api/admin/users')).status()).toBe(403)
 })
 
+test('a disabled account: Admin Home and Members count the same active members; an unknown Admin address says "page not found" inside Admin', async ({ page }) => {
+  await reset(page)
+  const errors = watchConsole(page)
+  await signIn(page)
+  const csrf = { [CSRF_HEADER]: '1' }
+  expect((await page.request.post('/api/admin/users', { headers: csrf, data: { username: 'dan', name: 'Dan', role: 'member', groupIds: [], temporaryPassword: 'tiger4271x' } })).ok()).toBeTruthy()
+  expect((await page.request.patch('/api/admin/users/dan', { headers: csrf, data: { status: 'disabled' } })).ok()).toBeTruthy()
+  const users = (await (await page.request.get('/api/admin/users')).json()) as { items: { role: string; status: string }[] }
+  const active = users.items.filter((u) => u.role !== 'guest' && u.status === 'active').length
+  // audit 2026-12-02 #49: Home said 18 and Members 19 for the same team (one disabled account)
+  await page.goto('/admin')
+  await expect(page.getByTestId('admin-home-members')).toContainText(`${translate('ko', 'adminHome.members', { count: active })} · ${translate('ko', 'adminHome.disabled', { count: 1 })}`)
+  await page.goto('/admin/members')
+  await expect(page.getByTestId('members-count')).toHaveText(String(active))
+  await expect(page.getByTestId('members-table')).toContainText('Dan')
+  // audit #50: a typo'd address stays where it is and says so, in the Admin frame, with a way to Admin Home
+  await page.goto('/admin/zzz')
+  await expect(page.getByTestId('admin-not-found')).toContainText(DICTS.ko['notFound.title'])
+  await expect(page).toHaveURL(/\/admin\/zzz$/)
+  await expect(page.getByTestId('admin-menu')).toBeVisible()
+  await page.getByTestId('admin-not-found-home').click()
+  await expect(page).toHaveURL(/\/admin$/)
+  await expect(page.getByTestId('admin-home')).toBeVisible()
+  expect(realErrors(errors)).toEqual([])
+})
+
 test('system: the Mac App Store build shows the plan with no Manage plan link (App Review 3.1.1)', async ({ page }) => {
   await reset(page)
   // the Mac App Store build's desktop bridge, as far as this page reads it (the store flag)

@@ -19,6 +19,8 @@ const before = useLocaleStore.getState().locale
 const status = useSession.getState().status
 const calls: string[] = []
 let inviteRole: 'member' | 'guest' = 'member'
+/** the invite's answer: a good link, a used one, or no such link (404 with the server's own answer) */
+let inviteState: 'ok' | 'used' | 'missing' = 'ok'
 let at = ''
 let locationBefore: PropertyDescriptor | undefined
 function Where() { at = useLocation().pathname; return null }
@@ -29,7 +31,10 @@ beforeAll(() => {
   useLocaleStore.setState({ locale: 'en' })
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push(`${init?.method ?? 'GET'} ${String(input).split('?')[0]}`)
-    if (String(input).includes('/api/invites/')) return Response.json({ teamName: 'Acme', role: inviteRole, expiresAt: '2026-12-04T00:00:00.000Z', valid: true })
+    if (String(input).includes('/api/invites/')) {
+      if (inviteState === 'missing') return Response.json({ error: { code: 'not_found', message: 'Not found' } }, { status: 404 })
+      return Response.json({ teamName: 'Acme', role: inviteRole, expiresAt: '2026-12-04T00:00:00.000Z', valid: inviteState === 'ok', ...(inviteState === 'used' ? { reason: 'used' } : {}) })
+    }
     return new Response(null, { status: 204 })
   }) as unknown as typeof fetch
 })
@@ -94,3 +99,24 @@ test('a guest link says it is for a guest from outside the team, not for someone
     expect(m.find('invite-sign-out')).not.toBeNull()
   } finally { inviteRole = 'member'; await m.unmount() }
 })
+
+// audit 2026-12-02 #48: a link that no longer works said "sign out to accept it", and only after signing out "expired"
+for (const state of ['used', 'missing'] as const) {
+  test(`a ${state === 'used' ? 'used' : 'made-up'} link says why at once, with Home and no sign-out offer`, async () => {
+    inviteState = state
+    calls.length = 0
+    useLocaleStore.getState().setLocale('en')
+    useSession.setState({ status: { kind: 'signed-in', me } } as never)
+    const m = await mount(page())
+    try {
+      await m.until(() => m.find('invite-invalid'), 'the reason')
+      expect(document.body.textContent).toContain(state === 'used' ? 'This invite link was already used' : 'This invite link has expired or was already used')
+      expect(m.find('invite-sign-out')).toBeNull()
+      expect(document.body.textContent).not.toContain('sign out first')
+      await m.click('invite-home')
+      await m.until(() => m.find('home'), 'home')
+      expect(calls).not.toContain('POST /api/auth/logout')
+      expect(useSession.getState().status.kind).toBe('signed-in')
+    } finally { inviteState = 'ok'; await m.unmount() }
+  })
+}
