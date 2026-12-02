@@ -54,11 +54,13 @@ describe('skill_changed', () => {
     setNavigator((to) => went.push(to))
     useUi.setState({ toasts: [] })
     try {
-      dispatch(changed('/files?view=trash'))
-      // a notice from before this change still says the chats' /trash, with the same button
-      dispatch(changed('/trash'))
-      dispatch(changed('/files?path=skills&select=skills%2Fweekly.md&history=skills%2Fweekly.md'))
-      const actions = useUi.getState().toasts.map((x) => x.action!)
+      // each on its own (the same words twice fold into one notice: store/ui.ts)
+      const actions = ['/files?view=trash', '/trash', '/files?path=skills&select=skills%2Fweekly.md&history=skills%2Fweekly.md'].map((link) => {
+        useUi.setState({ toasts: [] })
+        // a notice from before this change still says the chats' /trash, with the same button
+        dispatch(changed(link))
+        return useUi.getState().toasts[0]!.action!
+      })
       expect(actions.map((a) => a.label)).toEqual([t('notice.open'), t('notice.open'), t('notice.openHistory')])
       actions[0]!.run()
       expect(went).toEqual(['/files?view=trash'])
