@@ -578,7 +578,10 @@ export class Dir {
   close() { if (!this.closed) { this.closed = true; try { fs.closeSync(this.fd) } catch { /* closed */ } } }
   /** Still where it was authorized (a folder moved meanwhile has another path; the open folder follows it). */
   here(): boolean {
-    if (openedPath(this.fd) !== this.abs) return false
+    const p = openedPath(this.fd)
+    // a system that cannot tell (neither Linux nor macOS): only the path backend runs there, and its guard checks the
+    // chain and the folder's device/inode instead
+    if (p === null ? backend().kind !== 'path' : p !== this.abs) return false
     if (backend().kind === 'path') { try { pathGuard(this) } catch { return false } }
     return true
   }
@@ -598,7 +601,7 @@ export function openedPath(fd: number): string | null {
 
 type How = 'replace' | 'noreplace' | 'exchange'
 interface Backend {
-  kind: 'ffi' | 'procfd' | 'path'
+  kind: 'ffi' | 'maclib' | 'procfd' | 'path'
   /** `d` null: `name` is an absolute path of the server's own (an upload, a file in .system) */
   openat(d: Dir | null, name: string, flags: number, mode: number): number
   mkdirat(d: Dir, name: string, mode: number): void
@@ -701,7 +704,10 @@ function linuxRaw(): Raw {
 
 function ffiBackend(): Backend {
   if (!MAC && !LINUX) throw new Error('no held-folder calls on this system')
-  const S = MAC ? macRaw() : linuxRaw()
+  return rawBackend(MAC ? macRaw() : linuxRaw())
+}
+
+function rawBackend(S: Raw): Backend {
   const openat = (d: Dir | null, name: string, flags: number, mode: number) => {
     const r = S.openat(fdOf(d), cstr(name), flags, mode)
     if (r < 0) failRaw(r, 'openat')
@@ -729,6 +735,7 @@ function ffiBackend(): Backend {
     },
     unlinkat(d, name, folder) { const r = S.unlinkat(d.fd, cstr(name), folder ? AT_REMOVEDIR : 0); if (r < 0) failRaw(r, 'unlinkat') },
     lstatAt(d, name) {
+      if (MAC && mac()) return macLstatAt(d, name)
       let fd: number
       try { fd = openat(d, name, LINUX ? O_PATH | C.O_NOFOLLOW | O_CLOEXEC : C.O_RDONLY | O_SYMLINK | C.O_NONBLOCK | O_CLOEXEC, 0) } catch (e: any) {
         if (e.code === 'ENOENT') return null
@@ -737,6 +744,52 @@ function ffiBackend(): Backend {
       try { return fs.fstatSync(fd) } finally { fs.closeSync(fd) }
     },
     list: listNames,
+  }
+}
+
+/** The entry `name` in a held folder (a link is a link), or null: fstatat(AT_SYMLINK_NOFOLLOW) on the folder. */
+function macLstatAt(d: Dir, name: string): fs.Stats | null {
+  try { return mac()!.fstatat(d.fd, name) } catch (e: any) { if (e.code === 'ENOENT') return null; throw e }
+}
+
+/** macOS when the shim cannot be built (cc refused, e.g. a signed app without unsigned executable memory): mkdirat,
+ * renameatx_np, unlinkat and linkat through dlopen on the held folder (none is variadic), and opens by the held
+ * folder's path with O_NOFOLLOW_ANY (the variadic openat cannot be called through dlopen on Apple arm64: its mode
+ * would be random). No link anywhere on that path is followed; a folder moved meanwhile (a rename, not a link) is
+ * caught by asking the new descriptor where it is, and by the held folder's checks before and after each change. */
+function macLibBackend(): Backend {
+  if (!MAC || !mac()) throw new Error('no libSystem calls')
+  const I = FFIType.i32, P = FFIType.ptr
+  const L = dlopen('libSystem.B.dylib', {
+    mkdirat: { args: [I, P, FFIType.u16], returns: I },
+    renameatx_np: { args: [I, P, I, P, FFIType.u32], returns: I },
+    unlinkat: { args: [I, P, I], returns: I },
+    linkat: { args: [I, P, I, P, I], returns: I },
+    __error: { args: [], returns: P },
+  }).symbols as any
+  const ret = (r: number) => (r < 0 ? -read.i32(L.__error(), 0) : r)
+  const S: Raw = {
+    openat: () => { throw new Error('not used') },
+    mkdirat: (dd, p, m) => ret(L.mkdirat(dd, p, m)),
+    unlinkat: (dd, p, f) => ret(L.unlinkat(dd, p, f)),
+    linkat: (sd, sp, dd, dp) => ret(L.linkat(sd, sp, dd, dp, 0)),
+    renameat: (sd, sp, dd, dp, how) => ret(L.renameatx_np(sd, sp, dd, dp, how === 0 ? 0 : how === 1 ? 0x4 : 0x2)),
+  }
+  const b = rawBackend(S)
+  return {
+    ...b,
+    kind: 'maclib',
+    openat(d, name, flags, mode) {
+      if (!d) return fs.openSync(name, flags & ~O_CLOEXEC, mode)
+      checkName(name)
+      d.check()
+      const fd = fs.openSync(path.join(d.abs, name), (flags & ~O_CLOEXEC & ~C.O_NOFOLLOW) | O_NOFOLLOW_ANY, mode)
+      // the name opened must be in the held folder (a folder on the way renamed meanwhile ends somewhere else)
+      const at = openedPath(fd)
+      if (at !== null && path.dirname(at) !== d.abs) { fs.closeSync(fd); throw new Denied(CHANGED) }
+      return fd
+    },
+    lstatAt: macLstatAt,
   }
 }
 
@@ -836,6 +889,7 @@ function backend(): Backend {
   if (chosen) return chosen
   const tries: (() => Backend)[] = []
   if (!forced || forced === 'ffi') tries.push(ffiBackend)
+  if ((!forced || forced === 'maclib') && MAC) tries.push(macLibBackend)
   if ((!forced || forced === 'procfd') && LINUX && fs.existsSync('/proc/self/fd')) tries.push(procBackend)
   if (!forced || forced === 'path') tries.push(pathBackend)
   const why: string[] = []
@@ -1005,8 +1059,10 @@ export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: {
     if (cur && o.noReplace) throw new SysError('EEXIST', os.constants.errno.EEXIST, 'rename')
     if (cur && b.renameat(d, tmp, d, name, 'exchange')) {
       tmpHoldsOld = true
-      if (!d.here()) {
-        // the folder moved after the check: the old file goes back, the new one goes
+      const was = b.lstatAt(d, tmp)
+      if (!d.here() || !was || was.ino !== cur.ino || was.dev !== cur.dev) {
+        // the folder moved after the check, or the name was swapped for something else between the check and the
+        // exchange: what was there goes back, the new file goes
         if (b.renameat(d, tmp, d, name, 'exchange')) tmpHoldsOld = false
         throw new Denied(CHANGED)
       }

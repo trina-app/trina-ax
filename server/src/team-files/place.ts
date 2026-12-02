@@ -281,12 +281,14 @@ async function withDirAsync<T>(root: string, segs: string[], fn: (d: Dir) => Pro
  * between is never copied. Put in place with commitStaged.
  */
 export async function stageTeamCopy(root: string, srcAbs: string, dir: string[]): Promise<Staged> {
-  checkRegular(srcAbs)
+  const checked = checkRegular(srcAbs)
   ensureParents(root, [...dir, PRODUCT.tmpPrefix])
   const s: Staged = { root, dir, tmp: tempName(), src: srcAbs, renamed: false, copied: false, st: null as unknown as fs.Stats, done: false }
   // the source opened through its held folder (a folder on the way swapped for a link is refused, policy/pinned.ts) and
-  // copied from that descriptor: the bytes are the checked file's, never another file reached through a link
-  await copyTeamFile(root, srcAbs, dir, s.tmp, (st) => { s.st = st }).catch((e) => { abortStaged(s); throw e })
+  // copied from that descriptor: the bytes are the checked file's, never another file reached through a link; the file
+  // copied must be the one checked (same inode)
+  const copied = await copyTeamFile(root, srcAbs, dir, s.tmp, (st) => { s.st = st }).catch((e) => { abortStaged(s); throw e })
+  if (copied.ino !== checked.ino || copied.dev !== checked.dev) { abortStaged(s); throw new Denied('path changed while copying') }
   return s
 }
 

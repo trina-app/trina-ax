@@ -22,6 +22,7 @@ import { resolveLayout } from '../system/layout'
 import { currentPlan } from '../system/limits'
 import { storageRoom } from '../system/storage'
 import { openedPath } from './place'
+import { createIn, lstatIn, lstatPinned, mkdirAt, mkdirsFor, placeIn, readdirPinned, rmdirPinned, tempName, unlinkAt, unlinkIn, withDir } from '../policy/pinned'
 
 export const CONNECTED_ROOT = 'connected'
 const FILE_MAX = 100 * 1024 * 1024
@@ -113,7 +114,7 @@ export class ConnectedFolders {
     const rel = `${CONNECTED_ROOT}/${name}`
     const abs = path.join(this.root, CONNECTED_ROOT, name)
     if (fs.existsSync(abs)) throw new ConnectedError('name_taken')
-    fs.mkdirSync(abs, { recursive: true })
+    mkdirAt(this.root, [CONNECTED_ROOT, name], { parents: true })
     const id = newId()
     const rules: FolderRuleInput[] = [{ subjectType: 'everyone', subjectId: null, access: 'read' }]
     const before = captureState(this.db)
@@ -135,11 +136,12 @@ export class ConnectedFolders {
     const base = path.join(this.root, CONNECTED_ROOT, c.name)
     const prune = (dir: string): boolean => {
       let st: fs.Stats
-      try { st = fs.lstatSync(dir) } catch { return true }
+      // never through a link (policy/pinned.ts): a folder swapped for one is left, not listed or removed through it
+      try { st = lstatPinned(dir) } catch { return true }
       if (!st.isDirectory()) return false
       let empty = true
-      for (const n of fs.readdirSync(dir)) if (!prune(path.join(dir, n))) empty = false
-      if (empty) fs.rmdirSync(dir)
+      for (const n of readdirPinned(dir)) if (!prune(path.join(dir, n))) empty = false
+      if (empty) { try { rmdirPinned(dir) } catch { return false } }
       return empty
     }
     const gone = prune(base)
@@ -185,27 +187,28 @@ export class ConnectedFolders {
     return { files, raw, skipped }
   }
 
-  /** A path inside the mirror folder whose every folder is a real folder (no link planted on the way). */
-  private dest(c: ConnectedRow, rel: string): string {
-    const base = path.join(this.root, CONNECTED_ROOT, c.name)
-    const parts = rel.split('/')
-    let cur = base
-    for (const p of parts.slice(0, -1)) {
-      cur = path.join(cur, p)
-      try { if (!fs.lstatSync(cur).isDirectory()) throw new ConnectedError('blocked') } catch (e) { if (e instanceof ConnectedError) throw e; fs.mkdirSync(cur) }
-    }
-    return path.join(cur, parts[parts.length - 1]!)
+  /** The team path (names from the team root) of `rel` in the mirror folder, its folders made through held folders
+   * (policy/pinned.ts): a link or a file on the way is refused, never followed. */
+  private dest(c: ConnectedRow, rel: string): string[] {
+    const segs = [CONNECTED_ROOT, c.name, ...rel.split('/')]
+    try { mkdirsFor(this.root, segs) } catch { throw new ConnectedError('blocked') }
+    return segs
   }
 
   private dropMirrored(c: ConnectedRow, man: Manifest, keep: Set<string>): { removed: number; kept: number } {
     let removed = 0, kept = 0
     for (const [rel, m] of man) {
       if (keep.has(rel)) continue
-      const dst = path.join(this.root, CONNECTED_ROOT, c.name, ...rel.split('/'))
+      const segs = [CONNECTED_ROOT, c.name, ...rel.split('/')]
       try {
-        const st = fs.lstatSync(dst)
-        if (st.isFile() && st.size === m.size && Math.floor(st.mtimeMs) === m.mtime_ms) { fs.rmSync(dst); removed++ } else kept++
-      } catch { /* already gone */ }
+        // looked at and removed in its held folder (policy/pinned.ts): what goes is the file that was looked at
+        withDir(this.root, segs.slice(0, -1), (d) => {
+          const name = segs[segs.length - 1]!
+          const st = lstatIn(d, name)
+          if (!st) return
+          if (st.isFile() && st.size === m.size && Math.floor(st.mtimeMs) === m.mtime_ms) { unlinkIn(d, name); removed++ } else kept++
+        })
+      } catch { /* already gone, or its folder is no longer a folder */ }
       this.db.query('DELETE FROM connected_files WHERE folder_id = ? AND path = ?').run(c.id, rel)
     }
     return { removed, kept }
@@ -268,23 +271,31 @@ export class ConnectedFolders {
       // the server keeps answering while a big share is copied
       if (++n % 50 === 0) await new Promise((r) => setImmediate(r))
       const m = man.get(rel)
-      let dst: string
+      let dst: string[]
       try { dst = this.dest(c, rel) } catch { r.skipped++; continue }
+      const dir = dst.slice(0, -1), name = dst[dst.length - 1]!
       let cur: fs.Stats | null = null
-      try { cur = fs.lstatSync(dst) } catch {}
+      try { cur = withDir(this.root, dir, (d) => lstatIn(d, name)) } catch { r.skipped++; continue }
       const unchangedHere = !!cur && !!m && cur.isFile() && cur.size === m.size && Math.floor(cur.mtimeMs) === m.mtime_ms
       const srcChanged = !m || m.src_size !== st.size || m.src_mtime_ms !== Math.floor(st.mtimeMs)
       if (cur && !unchangedHere) { r.kept++; if (m) this.db.query('DELETE FROM connected_files WHERE folder_id = ? AND path = ?').run(id, rel); continue }
       if (cur && !srcChanged) continue
       // with a plan, the disk near full or over the plan's limit (system/storage.ts): the file waits for the next sync
       if (r.copied + r.updated >= RUN_COPIES_MAX || st.size > budget || (currentPlan() && storageRoom(st.size)?.ok === false)) { r.pending = true; continue }
-      const tmp = path.join(path.dirname(dst), `.mycel-sync-${process.pid}-${Date.now()}`)
+      // the copy is made and put in place through the held mirror folder (policy/pinned.ts): a folder on the way swapped
+      // for a link after dest() is refused, so the server never writes outside the team folder
+      const tmp = tempName()
+      let after: fs.Stats
       try {
-        await copyNoFollow(path.join(c.source, ...(listed.raw.get(rel) ?? rel).split('/')), c.source, tmp)
-        await fs.promises.utimes(tmp, st.atime, st.mtime)
-        await fs.promises.rename(tmp, dst)
-      } catch { fs.rmSync(tmp, { force: true }); r.skipped++; continue }
-      const after = fs.lstatSync(dst)
+        const out = withDir(this.root, dir, (d) => createIn(d, tmp, 0o644))
+        let tmpSt: fs.Stats
+        try {
+          await copyNoFollow(path.join(c.source, ...(listed.raw.get(rel) ?? rel).split('/')), c.source, out)
+          fs.futimesSync(out, st.atime, st.mtime)
+          tmpSt = fs.fstatSync(out)
+        } finally { fs.closeSync(out) }
+        after = withDir(this.root, dir, (d) => { placeIn(d, tmp, tmpSt, name); return lstatIn(d, name)! })
+      } catch { try { unlinkAt(this.root, [...dir, tmp], { missingOk: true }) } catch { /* its folder moved */ } r.skipped++; continue }
       put.run(id, rel, after.size, Math.floor(after.mtimeMs), st.size, Math.floor(st.mtimeMs))
       budget -= st.size
       if (cur) r.updated++; else r.copied++
@@ -329,7 +340,7 @@ export { openedPath }
 /** Copy one source file without ever following a link: not in its last name (O_NOFOLLOW), and not in a folder on the
  * way that was swapped for a link after the listing (the opened file must really be inside the source). O_NONBLOCK:
  * a pipe planted in place of a file cannot hang the sync. Unknown where the file is: refused. */
-async function copyNoFollow(file: string, source: string, dst: string): Promise<void> {
+async function copyNoFollow(file: string, source: string, out: number): Promise<void> {
   const k = fs.constants
   const inp = await fs.promises.open(file, k.O_RDONLY | k.O_NOFOLLOW | k.O_NONBLOCK)
   try {
@@ -337,18 +348,17 @@ async function copyNoFollow(file: string, source: string, dst: string): Promise<
     if (!st.isFile() || st.size > FILE_MAX) throw new Error('not a file')
     const where = openedPath(inp.fd)
     if (!where || !within(where, source)) throw new Error('outside the source')
-    const out = await fs.promises.open(dst, k.O_WRONLY | k.O_CREAT | k.O_EXCL | k.O_NOFOLLOW, 0o644)
-    try {
-      const buf = Buffer.allocUnsafe(Math.min(st.size + 1, 1 << 20)) // per call: syncs of two folders may run at once
-      let total = 0
-      for (;;) {
-        const { bytesRead } = await inp.read(buf, 0, buf.length, null)
-        if (bytesRead <= 0) break
-        total += bytesRead
-        if (total > FILE_MAX) throw new Error('too large')
-        await out.write(buf, 0, bytesRead)
-      }
-    } finally { await out.close() }
+    // `out`: the new file, made in its held folder by the caller
+    const buf = Buffer.allocUnsafe(Math.min(st.size + 1, 1 << 20)) // per call: syncs of two folders may run at once
+    let total = 0
+    for (;;) {
+      const { bytesRead } = await inp.read(buf, 0, buf.length, null)
+      if (bytesRead <= 0) break
+      total += bytesRead
+      if (total > FILE_MAX) throw new Error('too large')
+      let off = 0
+      while (off < bytesRead) off += await new Promise<number>((res, rej) => fs.write(out, buf, off, bytesRead - off, null, (e, n) => (e ? rej(e) : res(n))))
+    }
   } finally { await inp.close() }
 }
 

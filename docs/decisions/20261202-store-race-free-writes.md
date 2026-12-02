@@ -22,7 +22,12 @@
   there because TinyCC links against `libc.so`, which only the C development package installs (Bun 1.3.12: "library
   'c' not found"). Each backend runs a self-test at first use. Fallbacks: Linux `/proc/self/fd/<fd>/<name>` with plain
   fs calls (no race); macOS path calls with a device/inode check of the folder around each (narrows, does not close).
+  macOS without `cc` (a signed app that refuses it): `mkdirat`/`renameatx_np`/`unlinkat`/`linkat` through `dlopen` on
+  the held folder and opens by path with `O_NOFOLLOW_ANY`, the new descriptor asked where it is (as strong as the
+  single calls of `pinned.ts`). A system that is neither Linux nor macOS uses the path calls with their guard.
   A fallback is logged once and shown in Admin › Diagnostics ("Team file saves").
+- **Also through held folders:** the connected-folder mirror (`team-files/connected.ts`: its folders, the copy, the
+  rename into place and the removal of a mirrored file), since a person can be given write access there.
 - **Left out:** the office text cache and the dev environment's stage folders (in the server's data folder, which no run
   can write); the Windows branch of a move onto an empty folder (the server does not run on Windows); copies lose
   APFS clones (fd-to-fd copies on Bun's file threads, never holding the event loop).

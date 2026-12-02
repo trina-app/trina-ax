@@ -9,7 +9,7 @@ import {
 } from '../../server/src/policy/pinned'
 import { Denied } from '../../server/src/policy/errors'
 
-const kinds = (['ffi', 'procfd', 'path'] as const).filter((k) => k !== 'procfd' || process.platform === 'linux')
+const kinds = (['ffi', 'maclib', 'procfd', 'path'] as const).filter((k) => (k !== 'procfd' || process.platform === 'linux') && (k !== 'maclib' || process.platform === 'darwin'))
 const roots: string[] = []
 const fresh = () => {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dirfd-')))

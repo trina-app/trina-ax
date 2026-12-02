@@ -29,7 +29,7 @@ import { skillEntriesOnDisk } from '../chat/skills'
 import { currentPlan } from '../system/limits'
 import { assertStorageRoom, assertStorageRoomForAI } from '../system/storage'
 import { parseInput, verifyChain } from '../policy/resolve'
-import { listIn, lstatIn, lstatPinned, mkdirAt, mkdirPinned, mkdirsFor, mkdirsPinned, openChild, readdirPinned, readdirTypesPinned, renamePinned, rmdirAt, rmdirPinned, rmTreePinned, segsUnder, statsInPinned, teamFs, withDir, writeAt, type Dir, type DirEntry } from '../policy/pinned'
+import { CHANGED, listIn, lstatIn, lstatPinned, mkdirAt, mkdirPinned, mkdirsFor, mkdirsPinned, openChild, readdirPinned, readdirTypesPinned, renamePinned, rmdirAt, rmdirPinned, rmTreePinned, segsUnder, statsInPinned, teamFs, withDir, writeAt, type Dir, type DirEntry } from '../policy/pinned'
 import { getTeamSettings } from '../admin/settings'
 import { dropFolderRow, hasAccessSettings, runAccessHooks } from '../admin/folders'
 import { PRODUCT } from '@mycel/shared'
@@ -1321,7 +1321,7 @@ export class TeamFiles {
   private async copyTree(user: Principal, rules: RuleSet, fr: Authorized, intoAbs: string, place: (tmp: string) => void, o: { maxFiles?: number; maxBytes?: number }): Promise<{ files: { segs: string[]; size: number }[]; bytes: number }> {
     const maxFiles = o.maxFiles ?? SHARE_MAX_FILES, maxBytes = o.maxBytes ?? SHARE_MAX_BYTES
     // what to copy: readable regular files and listable folders, walked without following anything
-    const dirs: string[][] = [], files: { segs: string[]; size: number }[] = []
+    const dirs: string[][] = [], files: { segs: string[]; size: number; st: fs.Stats }[] = []
     let bytes = 0
     const walk = (segs: string[]) => {
       for (const e of readdirTypesPinned(path.join(this.root, ...fr.segs, ...segs))) {
@@ -1335,7 +1335,7 @@ export class TeamFiles {
           dirs.push(rel)
           walk(rel)
         } else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, [...fr.segs, ...rel]), 'read')) {
-          files.push({ segs: rel, size: st.size })
+          files.push({ segs: rel, size: st.size, st })
           bytes += st.size
           if (files.length > maxFiles || bytes > maxBytes) fileError('payload_too_large', 'tooLarge')
         }
@@ -1351,7 +1351,9 @@ export class TeamFiles {
       for (const f of files) {
         // each source opened through its held folders and copied from that descriptor, off the event loop; each copy
         // made in its held folder (policy/pinned.ts): a folder swapped for a link on either side is refused, never followed
-        await copyTeamFile(this.root, path.join(this.root, ...fr.segs, ...f.segs), [...tmpSegs, ...f.segs.slice(0, -1)], f.segs[f.segs.length - 1]!, () => {}, false)
+        const copied = await copyTeamFile(this.root, path.join(this.root, ...fr.segs, ...f.segs), [...tmpSegs, ...f.segs.slice(0, -1)], f.segs[f.segs.length - 1]!, () => {}, false)
+        // the file copied is the one walked and checked above (same inode), not one swapped in since
+        if (copied.ino !== f.st.ino || copied.dev !== f.st.dev) throw new Denied(CHANGED)
       }
       place(tmp)
     } catch (e) { try { teamFs.rmTree(this.root, tmp) } catch { /* a temp name */ } throw e }
