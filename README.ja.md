@@ -67,25 +67,25 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 全員のAIが、同じチームのスキル・接続したアプリ・ファイルから仕事を始めます。だから新人が提案書やレポート、チェックリストをふだんの言葉で頼んでも、AIがチームのスキルとテンプレートを自分で見つけ、リーダーのAIと同じ手順で、同じ書式で作ります。
 
-<img src="docs/images/readme/v7/same-skill.webp" width="100%" alt="入ったばかりのJordanが、Northwind Foods向けの提案書をふだんの言葉でトリナに頼みます。トリナはチームの提案書スキルとテンプレートを自分で見つけて使い、できた提案書が開きます。最後に、Samが以前作ったHarbor Market向けの提案書とJordanの提案書を並べると、デザインは同じで、顧客と数字だけが違います。">
+<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="入ったばかりのJordanが、Northwind Foods向けの提案書をふだんの言葉でトリナに頼みます。トリナはチームの提案書スキルとテンプレートを自分で見つけて使い、できた提案書が開きます。最後に、Samが以前作ったHarbor Market向けの提案書とJordanの提案書を並べると、デザインは同じで、顧客と数字だけが違います。">
 
 ### 同僚のAIの使い方を見て、そのまま続きから
 
 チームプロジェクトで同僚のAIセッションを開くと、何を頼んだのか、AIがどう進めたのかがそのまま見えます。そこから学んで、続きを頼めます。新しい回答はあなた自身の権限で処理され、ほかのセッションもGoogleドライブのファイルのように人やグループに共有できます。
 
-<img src="docs/images/readme/v7/shared-sessions.webp" width="100%" alt="Food expoプロジェクトで、MinaがSamのExpo card newsのセッションを開き、Samのステップを広げます。トリナが読んだファイルと、保存したBooth card news.htmlが見えます。Minaがクリーム色の「2 days to go」カウントダウンとブースB14のバッジが入った表紙を頼むと、Minaの権限で処理されたトリナの回答がカードニュースを更新し、新しい表紙がチャットの横に開きます。">
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="Food expoプロジェクトで、MinaがSamのExpo card newsのセッションを開き、Samのステップを広げてから結果を開きます。青緑の表紙のシンプルなカードニュース4枚です。Minaがチームの新しいブランド写真とカードニュースのスキルで作り直すよう頼むと、Minaの権限で処理されたトリナの回答が、同じファイルに写真入りの4枚を作り直します。大きなB14の表紙、箱のサイズ、展示会の10%オフ、午後2時のライブデモです。">
 
 ### チーム全体の頭脳で、あなたのパソコンで働きます
 
 トリナのAIはチームのサーバーで動き、実際の作業はあなたのパソコンの自分のChromeで、サインイン済みのサイトを使って行います。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<img src="docs/images/readme/v7/your-chrome.webp" width="100%" alt="Minaがパソコンにある Expo booth staff.xlsx を添付し、自分のChromeで社内のイベント窓口にこの人たちを登録するよう頼みます。トリナはシートを読み、チームのExpo briefから窓口のアドレスを見つけて、MinaのChromeでDawnrouteのイベント窓口の2つのステップを入力します。4人と、木曜・金曜のシフトです。ページに「4 people and 8 shifts saved for booth B14」と表示されます。">
+<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Minaがパソコンにある Expo booth staff.xlsx を添付し、自分のChromeで社内のイベント窓口にこの人たちを登録するよう頼みます。トリナはシートを読み、チームのExpo briefから窓口のアドレスを見つけて、MinaのChromeでDawnrouteのイベント窓口の2つのステップを入力します。4人と、木曜・金曜のシフトです。ページに「4 people and 8 shifts saved for booth B14」と表示されます。">
 
 ### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 
 Googleドライブと同じように、フォルダーを人やグループに共有し、閲覧者か編集者を選んだり、一部の人だけに制限したりできます。人からでもその人のAIからでも、ファイルへのリクエストはすべてサーバー上の1つの権限チェックを通るので、AIが開けるのは本人が開けるものだけです。MinaがFinanceを開けなければ、MinaのAIも開けません。[権限のしくみ](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v7/folder-access.webp" width="100%" alt="管理 › フォルダの権限で、管理者がSalesフォルダの共有ダイアログを開き、Marketingグループを追加し、アクセス制限をオンにしてMarketingを閲覧者にして保存します。「人ごとに開けるもの」でMinaの一覧を見ると、Financeは「開けない」にあります。MinaのAIもMinaが開けるフォルダだけを開きます。">
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="管理 › フォルダの権限で、管理者がSalesフォルダの共有ダイアログを開き、Marketingグループを追加し、アクセス制限をオンにしてMarketingを閲覧者にして保存します。「人ごとに開けるもの」でMinaの一覧を見ると、Financeは「開けない」にあります。MinaのAIもMinaが開けるフォルダだけを開きます。">
 
 **ファイルを中身で探せる。** 毎晩、チームのAIが共有・グループ・プロジェクトのフォルダーにある新しいファイルと変更されたファイルを読み、何のファイルかをファイルごとに1行で書き残します。そのため、`temp.pdf`という名前のスキャンデータや`IMG_2031.jpg`という写真も、中身から見つかります。使うのはチームのAIアカウントで、個人フォルダーは読みません。架空のファイル2,238件でテストしたところ、Claude Codeが正しいファイルを見つけたのは184問中、この1行があると181問、ないと172問でした。
 
