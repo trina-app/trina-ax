@@ -47,6 +47,9 @@ describe('which messages wait for "Send anyway"', () => {
       'my api key: 9f8e7d6c5b4a',
       'token: 9f8e7d6c5b4a',
       'accessToken=9f8e7d6c5b4a3',
+      '토큰: 9f8e7d6c5b4a',
+      '인증키=9f8e7d6c5b4a',
+      '새토큰: 9f8e7d6c5b4a',
       'https://user:ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8@github.com/x.git',
     ])
       expect({ text, held: holdForSecret(text) }).toEqual({ text, held: true })
@@ -56,6 +59,8 @@ describe('which messages wait for "Send anyway"', () => {
     for (const text of [
       'password: hunter2222',
       '비밀번호: correct-horse-9',
+      '비번: hunter2222x',
+      '암호=Tr0ub4dor9',
       'pwd=Tr0ub4dor',
       'my password is Kx8-mint-22, sign in to the shop for me',
       'the verification code is 482913',

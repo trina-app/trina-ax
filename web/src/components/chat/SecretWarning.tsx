@@ -8,7 +8,7 @@
 // hold a message back.
 import { ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { findLikelySecrets, secretLabel } from '@mycel/shared'
+import { findLikelySecrets, koreanKeyLabelBefore, secretLabel } from '@mycel/shared'
 import { useT } from '../../i18n'
 import { Button } from '../ui'
 
@@ -41,8 +41,9 @@ export function hasLikelyKey(text: string): boolean {
     }
     if (s.kind === 'basic-auth') return false
     if (s.kind !== 'labelled') return true
-    const label = LABEL_BEFORE.exec(text.slice(0, s.start))?.[1]
-    return !!label && keyLabel(label)
+    const before = text.slice(0, s.start)
+    const label = LABEL_BEFORE.exec(before)?.[1]
+    return (!!label && keyLabel(label)) || koreanKeyLabelBefore(before)
   })
 }
 

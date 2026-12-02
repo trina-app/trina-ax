@@ -379,7 +379,7 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   whose text reaches the AI: the message box, an ask_user card's own answer, editing a sent message and editing a
   waiting one. It warns on `hasLikelyKey` (web/src/components/chat/SecretWarning.tsx): known key prefixes (also Notion,
   Linear, Groq and `sk-` keys in lower case or hex, also inside an address), private keys, JWTs, `Bearer` values, and
-  values labelled as a key or token such as `SECRET_KEY=…` or `token: …` when the label is a whole word naming a key or
+  values labelled as a key or token such as `SECRET_KEY=…`, `token: …` or a Korean key or token label (shared/src/key-labels.ts) when the label is a whole word naming a key or
   token and the value looks like one. Never a password or a verification code (`password: hunter22`, a password in an
   address, `Authorization: Basic`): the owner (2026-12-02) wants the AI to type the ones a person gives, like Claude
   (6+ characters, letters with digits or symbols, not an expression such as `process.env.API_KEY`,
