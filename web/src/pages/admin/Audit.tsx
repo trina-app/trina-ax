@@ -408,6 +408,19 @@ function Details({ e, times }: { e: AuditEntry; times?: string[] }) {
     take('via')
     rows.push([t('adminux.audit.key.via'), t('audit.viaConnector')])
   }
+  // the AI in a browser or an app on a computer (server chat/ai-action-audit.ts): what it used, where, the result
+  if (e.action === 'ai.browser' || e.action === 'ai.local_app') {
+    if (typeof detail.app === 'string') rows.push([t('audit.key.app'), take('app') as string])
+    if (typeof detail.tool === 'string') rows.push([t('audit.key.aiTool'), take('tool') as string])
+    if (Array.isArray(detail.actions)) rows.push([t('audit.key.steps'), (take('actions') as unknown[]).map(String).join(' · ')])
+    const urls = typeof detail.url === 'string' ? [take('url') as string] : Array.isArray(detail.urls) ? (take('urls') as unknown[]).map(String) : []
+    if (urls.length) rows.push([t('audit.key.address'), urls.join(', ')])
+    if (detail.browser === 'app') { take('browser'); rows.push([t('audit.key.where'), t('audit.where.appBrowser')]) }
+    else if (detail.browser === 'chrome' && typeof detail.profile === 'string') { take('browser'); rows.push([t('audit.key.where'), t('audit.where.profile', { profile: take('profile') as string })]) }
+    const result = detail.result
+    const words = result === 'ok' ? 'adminux.audit.done' : result === 'error' ? 'audit.failed' : result === 'not_run' ? 'audit.result.notRun' : result === 'stopped' ? 'audit.result.stopped' : null
+    if (words) { take('result'); rows.push([t('adminux.audit.key.result'), t(words)]) }
+  }
   if (typeof detail.reason === 'string') {
     const reason = take('reason') as string
     const words = REASON_WORDS[`${e.action}:${reason}`]
