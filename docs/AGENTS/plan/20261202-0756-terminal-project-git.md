@@ -5,7 +5,7 @@
 - Branch: `plan/terminal-project-git` (this plan). Code: see "PR split". Everything starts after #918 and #919 are on
   `dev`. Both are still open (not merged). Same files: `desktop/src/main/terminal.ts`,
   `desktop/src/common/terminal-rules.ts`, `server/src/chat/terminal-tools.ts`, `server/src/chat/terminal-files.ts`.
-- Status: draft. Four open questions for the owner (see the end).
+- Status: draft, decided (see "Decided 2026-12-02 (pras)").
 - Where: server (files, chat, system), web (Files), desktop (E). Why: the owner's decisions of 2026-12-02 on several
   people working on one code-made video project (HyperFrames) from their own computers through shared chats (see
   docs/REPOSITORY-RULES.md). Code owner: pras. Product owner: Dion.
@@ -45,7 +45,7 @@ changed which files together and put the whole project back to an earlier point.
 10. The synced folder is one everyone in the chat can open (project folder, a `shared/` or group folder), never the
     chat owner's personal folder for a shared chat. Solo chats use the personal folder.
 11. **A solo chat shared by name:** its folder moves to `shared/<chat title>/`, limited to the chat's people, with rules
-    managed by the chat. *Review 2: moved to "Later", pending owner question (a).*
+    managed by the chat. *Moved to "Later" (decision a, 2026-12-02).*
 12. **Code pulled from others:** if a sync brought another person's change to a non-media file, the next run a rule
     would allow asks once, with no Always on that question; media-only changes keep the rule. This **narrows Rule A**
     for code that came from someone else (Rule A, #918 (g)). *Tightened by review 2: any received byte change that
@@ -53,7 +53,7 @@ changed which files together and put the whole project back to an earlier point.
 13. **Developer projects:** when linking a folder the person can choose "Connect a GitHub repository" instead. GitHub is
     then the sync, Trina's sync never touches that folder, and the AI uses real git in the terminal under #918's exact
     rules for pull, push and checkout. "Export a Trina project to GitHub" is later (listed only). *Review 2: moved to
-    "Later", pending owner question (a).*
+    "Later" (decision a, 2026-12-02).*
 
 ## What is there today (origin/dev `4b7d8041c`)
 
@@ -91,7 +91,8 @@ changed which files together and put the whole project back to an earlier point.
   `server/src/devenv/srt/config.ts:289`.
 - **Backup** archives `.system` incrementally by size and mtime (`server/src/system/backup.ts` header); local
   retention 14 days (`BACKUP_RETENTION_DAYS`). On hosted servers the off-site copy is the real backup; its retention is
-  set outside this repo.
+  set in trina-cloud (`src/backups/model.ts`): daily 14 days, weekly full 56 days (8 weeks), pre-update, final and
+  manual 30 days.
 - **Storage use** (`server/src/system/storage.ts:28-31`) has categories (team, rooms, history, trash, backups, …);
   none for `.system/git`.
 - **Content leaves the team for good** in: `server/src/auth/sweeper.ts` (account deletion),
@@ -212,7 +213,7 @@ changed which files together and put the whole project back to an earlier point.
 | Team project chat, shared or "Only me" | the project folder, or a subfolder chosen when linking | the project's people (`canSeeProject`): the chat's people by construction |
 | Chat in a personal project | that personal project's folder | its owner only (its chats are never shared) |
 | Solo chat, no project | not synced in v1 (Later) | |
-| Chat shared by name, no project | not synced in v1 (Later, owner question (a)) | |
+| Chat shared by name, no project | not synced in v1 (Later, decision a) | |
 | A room's side chat | not synced (later) | |
 
 - **No access, no sync:** "You can't open this chat's folder (Projects ▸ Promo), so your computer can't get its
@@ -286,8 +287,8 @@ Only around AI runs and turns, never on a timer: a left-open app never keeps a s
   - `.git` and every `.git*` name (`.gitattributes`, `.gitmodules`, case and Unicode variants), `GIT~1`;
   - `node_modules`, `.next`, `.venv`, `__pycache__`, `.cache`, `.turbo`, `.svelte-kit`, `.parcel-cache` (from
     `SKIP_NAMES`), `.env`, `.env.*`, `.env-*`, `.envrc`;
-  - `dist` and `build`: **excluded by default** (each computer rebuilds them). This differs from the backup, where
-    `server/src/system/regenerable.ts` keeps them as results, not as rebuildable. Owner question (c);
+  - `dist` and `build`: **excluded** (each computer builds them; decision c). This differs from the backup, where
+    `server/src/system/regenerable.ts` keeps them as results, not as rebuildable;
   - tool settings that run programs or hold tokens: `mise.toml`, `.mise.toml`, `.vscode`, `.idea`, `.npmrc`,
     `.yarnrc*`, `bunfig.toml`, `.netrc`;
   - keys: `*.pem`, `id_rsa*`, `id_ed25519*`, `*.p12` (not `*.key`: Keynote);
@@ -400,13 +401,14 @@ history, and other restore points stay.
   from **its own manifest** (its own edits), as changes with no base (text: the AI combines; binary: keep both).
   Files the computer holds that the team no longer has and that it did not change are moved to its trash, never sent.
   A purged file therefore never comes back from a computer.
-- **If the full rewrite does not fit v1** (owner question (b)): re-root (a new repo whose first commit is the folder
-  now, "History restarted because files were permanently deleted" / "파일이 영구 삭제되어 기록을 새로 시작했어요") only for
-  account deletion and a folder becoming limited, and batch trash-expiry purges into one weekly re-root. This loses
-  restore points older than the re-root; the Version history list says so.
-- **Backups** still hold the purged bytes until their retention ends: 14 days locally (`BACKUP_RETENTION_DAYS`). On
-  hosted servers the off-site copy is the real backup and its retention is set outside this repo; the purge notice in
-  Settings uses the off-site number (owner question (d)).
+- **Fallback only when the rewrite fails** (decision b): re-root (a new repo whose first commit is the folder now,
+  "History restarted because files were permanently deleted" / "파일이 영구 삭제되어 기록을 새로 시작했어요") at once for
+  account deletion and a folder becoming limited; trash-expiry purges that failed are batched into one weekly re-root.
+  This loses restore points older than the re-root; the Version history list says so, and an audit row
+  `sync.reroot` records why.
+- **Backups** still hold the purged bytes until their retention ends (decision d). Self-hosted: the local 14 days
+  (`BACKUP_RETENTION_DAYS`); the purge notice says "up to 14 days". Hosted: the off-site weekly full backup keeps 56
+  days, so the purge notice says "up to 8 weeks" / "최대 8주".
 - **The server's dev environment** (track.ts): a sync apply records its writes as outside edits during a box command,
   so the existing conflict-copy rule applies.
 - **Audit:** `sync.send`, `sync.receive`, `sync.restore`, `sync.rewrite`, `sync.reroot` (counts, sizes, chat, turn; no
@@ -497,8 +499,8 @@ Each send is applied under one lock: a dropped connection leaves the old or the 
 | 3 | `feat/folder-history` | web: the folder's Version history, "Restore the folder to this point", "Start the history again"; server restore route (lock, pending closed, journal) | minor: new visible feature |
 
 Order: 0a and 0b first (any order), then 1a, 1b, 1c, then 2; 3 after 1c. **No receive reaches computers before PR 2:**
-C1, C2 and H3 ship in the same desktop PR that first turns on receive. If 1c does not fit, owner question (b) decides
-the fallback before 2 ships. Each goes into the day's batch, never queued alone (0a with the release owner). Desktop
+C1, C2 and H3 ship in the same desktop PR that first turns on receive. The full rewrite with the id map is in v1
+(PR 1c, decision b). Each goes into the day's batch, never queued alone (0a with the release owner). Desktop
 PRs run the desktop e2e and the Mac and Windows jobs before queueing.
 
 **Later (listed only):**
@@ -541,8 +543,9 @@ PRs run the desktop e2e and the Mac and Windows jobs before queueing.
 - **Load (1 vCPU):** merges in a worker with time and size caps, rename detection off over 1,000 paths; rate limits,
   `terminal_read` not a send; zip caps; render frames sent as media; 1 GB per repo with a way out; mapped pack window
   limits; nightly repack.
-- **History on purge:** the rewrite keeps every restore point and drops only the purged content; the fallback
-  (owner question (b)) drops points and says so. Backups keep purged bytes until their retention ends.
+- **History on purge:** the rewrite keeps every restore point and drops only the purged content; the re-root
+  fallback (only when the rewrite fails) drops points and says so. Backups keep purged bytes until their retention
+  ends: up to 14 days self-hosted, up to 8 weeks hosted.
 - **Git itself:** an empty environment, `gitEnv()` with the extra pairs in one `GIT_CONFIG_COUNT`, version check for
   `attr.tree`, `--git-dir` always, `-z` and `--`, memory and time limits; backup by bundle under the lock; a rewrite
   is crash-safe (`.new`/`.old` swap with roll-forward); every write is journaled.
@@ -656,22 +659,19 @@ Two reports: claims against code, and a security and feasibility review with pro
 - **MVP cut:** PR 4 (GitHub mode) and PR 5 (shared by name, solo chats) moved to Later; PR 1 split into 1a, 1b, 1c;
   C1, C2 and H3 in PR 2, before any receive reaches computers.
 
-## Open questions for the owner
+## Decided 2026-12-02 (pras)
 
-Decisions 2, 5, 11, 12 and 13 were decided on 2026-12-02. Review 2 asks:
+pras owns this plan and decided the four questions of review 2:
 
-a. **Cut GitHub mode and shared-by-name (with solo chats) from v1?** Recommended: yes. Both need extra design (GitHub:
-   pull detection by commit id and no Always for "pull then run"; shared by name: invariant 7 and a re-root on the
-   move). v1 keeps project chats only.
-b. **Rewrite or re-root, and if the history rewrite with an id map is too big for v1:** the rewrite replaces the
-   owner's "re-root" wording and needs the owner's yes (it keeps restore points that a re-root on every trash expiry
-   would wipe). If it is too big for v1: batch trash-expiry purges into one weekly re-root, or re-root at each
-   purge? Both lose restore points older than the re-root; weekly loses them less often. Recommended:
-   the full rewrite; weekly batching only as the fallback.
-c. **`dist` and `build`: in or out of the sync?** Recommended: out (each computer builds them); a project that keeps
-   its output there would need it in.
-d. **Hosted off-site backup retention:** what number does the purge notice show? The off-site copy is the real backup
-   on hosted servers and its retention is not in this repo.
+a. **GitHub mode, shared-by-name and solo chats are cut from v1.** They stay under "Later" with the fixes each needs
+   first. v1 syncs project chats only.
+b. **Purge: the full history rewrite with the id map is in v1 (PR 1c).** It replaces the owner's earlier "re-root"
+   wording, because it keeps restore points. The re-root (at once for account deletion and limited folders, weekly
+   batched for trash expiry) is only the fallback when the rewrite fails.
+c. **`dist/` and `build/` are out of the sync.** Each computer builds them.
+d. **Purge notice and backups:** hosted off-site retention (trina-cloud `src/backups/model.ts`) is daily 14 days,
+   weekly full 56 days (8 weeks), pre-update, final and manual 30 days. Purged bytes can stay in off-site backups up to
+   56 days, so the purge notice on hosted servers says "up to 8 weeks". Self-hosted servers keep the local 14 days.
 
 ## Result
 
