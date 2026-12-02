@@ -230,7 +230,7 @@ export const TEXT = {
   terminalRun: t('터미널에서 실행', 'Run in the terminal', 'Menjalankan di terminal', 'ターミナルで実行', 'Ejecutar en el terminal', '在终端中运行'),
   terminalStop: t('터미널 탭 멈추기', 'Stop a terminal tab', 'Menghentikan tab terminal', 'ターミナルタブを止める', 'Detener una pestaña del terminal', '停止终端标签页'),
   terminalFiles: t('컴퓨터와 파일 주고받기', 'Copy files with the computer', 'Menyalin file dengan komputer', 'コンピューターとファイルをやり取り', 'Copiar archivos con el ordenador', '与电脑互传文件'),
-  /** the desktop terminal's name where Settings › Allowed for Trina lists its one shared-chat notice */
+  /** the desktop terminal's name where Settings › Allowed for <app> lists its one shared-chat notice */
   terminalName: t('터미널', 'Terminal', 'Terminal', 'ターミナル', 'Terminal', '终端'),
   /** a terminal tool's step in a shared chat, as everyone in it sees it (chat/terminal-tools.ts): whose computer, while it
    * runs and once it is done (docs/decisions/20261201-terminal-shared-heavy-jobs.md) */

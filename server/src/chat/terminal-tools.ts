@@ -1,4 +1,4 @@
-// The desktop terminal tools for Trina's own AI (docs/decisions/20261130-desktop-terminal-ai.md and
+// The desktop terminal tools for <app>'s own AI (docs/decisions/20261130-desktop-terminal-ai.md and
 // 20261201-terminal-shared-heavy-jobs.md; inputs: shared/src/terminal-tools.ts). They ride on the browser.call channel
 // to the desktop window that sent the turn; the desktop app runs them on its terminal dock's tabs of this chat, and asks
 // the person in its own bar before every terminal_run its rules do not cover. The terminal is the person's own computer,

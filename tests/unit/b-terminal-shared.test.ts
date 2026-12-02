@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { API, BROWSER_UPLOAD_PATH, TERMINAL_FILES_PATH, type BrowserCall, type Message } from '@mycel/shared/api'
+import { API, BROWSER_UPLOAD_PATH, TERMINAL_FILES_PATH, type BrowserCall, type EngineId, type Message } from '@mycel/shared/api'
 import { TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED } from '@mycel/shared'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { oldProject } from '../lib/legacy-project'
@@ -133,6 +133,25 @@ describe('where the terminal tools are offered', () => {
     expect((await doneOn(aliceDesk, chat.id, s3.assistantMessage.id)).content).toContain('prefer the user\'s computer through the terminal tools')
     const web = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ echo: 'system' }), clientMessageId: cm(), attachmentIds: [] } })
     expect((await doneOn(aliceWeb, chat.id, web.assistantMessage.id)).content).not.toContain('prefer the user\'s computer through the terminal tools')
+  })
+
+  // engine parity (plan (j)): the tools are server tools in the turn's tool set, so Codex gets the same ones from the
+  // same window (its tool list and the team server's enabled_tools); the API engine takes the same set
+  // (tests/unit/b-terminal-off.test.ts covers where the set is off)
+  test('a Codex turn from the desktop app gets the same terminal tools, in its list and in its enabled tools', async () => {
+    const chat = await h.api('alice').call(API.createChat, { body: { engine: 'codex' as EngineId } })
+    const s1 = await fromDesk('alice', ALICE_DESK, chat.id, fake({ echo: 'tools' }))
+    const listed = await doneOn(aliceDesk, chat.id, s1.assistantMessage.id)
+    expect(listed.engine).toBe('codex')
+    for (const t of ['terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files']) expect(listed.content.split(',')).toContain(t)
+    const s2 = await fromDesk('alice', ALICE_DESK, chat.id, fake({ echo: 'args' }))
+    const argv = JSON.parse((await doneOn(aliceDesk, chat.id, s2.assistantMessage.id)).content) as string[]
+    const entry = argv.find((x) => x.startsWith('mcp_servers.team.enabled_tools='))!
+    const enabled = JSON.parse(entry.slice('mcp_servers.team.enabled_tools='.length)) as string[]
+    for (const t of ['terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files']) expect(enabled).toContain(t)
+    // from the web, Codex gets none
+    const w = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake({ echo: 'tools' }), clientMessageId: cm(), attachmentIds: [] } })
+    expect((await doneOn(aliceWeb, chat.id, w.assistantMessage.id)).content.split(',')).not.toContain('terminal_run')
   })
 })
 
