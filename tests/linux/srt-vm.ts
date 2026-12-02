@@ -105,7 +105,7 @@ check('S1a', 'self test: the server account can start a run unit', selfTest === 
   check('S1d', 'run limits: MemoryMax 1536M, TasksMax 512, CPUQuota 150%, OOMPolicy kill, the devenv slice', okLimits, JSON.stringify(props))
   // the sandbox the template copies from the server unit (a scope inherited it from the server process)
   const sb = await show('a'.repeat(16), 'User,NoNewPrivileges,ProtectSystem,PrivateTmp,ProtectHome,CapabilityBoundingSet,RuntimeMaxUSec,Type')
-  check('S1e', `the run template: ${RUN_USER}, NoNewPrivileges, ProtectSystem strict, PrivateTmp, no capabilities, RuntimeMaxSec 8h 10min', sb.User === RUN_USER && sb.NoNewPrivileges === 'yes' && sb.ProtectSystem === 'strict' && sb.PrivateTmp === 'yes' && sb.CapabilityBoundingSet === '' && sb.RuntimeMaxUSec === '8h 10min', JSON.stringify(sb))
+  check('S1e', `the run template: ${RUN_USER}, NoNewPrivileges, ProtectSystem strict, PrivateTmp, no capabilities, RuntimeMaxSec 8h 10min`, sb.User === RUN_USER && sb.NoNewPrivileges === 'yes' && sb.ProtectSystem === 'strict' && sb.PrivateTmp === 'yes' && sb.CapabilityBoundingSet === '' && sb.RuntimeMaxUSec === '8h 10min', JSON.stringify(sb))
   const left = fs.existsSync('/run/systemd/system.control') ? fs.readdirSync('/run/systemd/system.control').filter((n) => n.startsWith('trina-dev@')) : []
   check('S1f', 'no runtime drop-ins of ended runs are left', left.length === 0, JSON.stringify(left.slice(0, 5)))
 }
