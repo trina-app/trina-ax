@@ -59,6 +59,7 @@ import type { TurnExec } from './turn'
 import { RAN_UNDER_ALWAYS, alwaysHere, withAlways } from './always-allow'
 import { quietRun } from './explicit-send'
 import { askerMessageId } from './asked-in'
+import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { askerText, guestInShared, namedInFull, namesGroup, othersWordsIn, ownWords as asked } from './shared-actions'
 
 export const PROJECT_MEMBERS_TOOL = 'change_project_members'
@@ -227,12 +228,13 @@ export const OWN_WORDS_MAX = 200_000
 export function ownWords(db: import('bun:sqlite').Database, answerId: string): { text: string } {
   const rows = db.query(`WITH RECURSIVE up(id, parent_id, role, depth) AS (SELECT id, parent_id, role, 0 FROM messages WHERE id = ?
       UNION ALL SELECT m.id, m.parent_id, m.role, up.depth + 1 FROM messages m JOIN up ON m.id = up.parent_id WHERE up.depth < 2000)
-    SELECT substr(m.content, 1, 20000) content FROM up JOIN messages m ON m.id = up.id WHERE up.role = 'user' ORDER BY up.depth LIMIT 500`).all(answerId) as { content: string | null }[]
+    SELECT ${TYPED_COLS('m')} FROM up JOIN messages m ON m.id = up.id WHERE up.role = 'user' ORDER BY up.depth LIMIT 500`).all(answerId) as TypedRow[]
   const kept: string[] = []
   // the newest words first, at most OWN_WORDS_MAX characters (the red mark's regex runs over them once per name: a
   // member's long messages must not stall the server; leaving older words out only makes more names red)
   let size = 0
-  for (const r of rows) for (const line of (r.content ?? '').split('\n')) {
+  // (only what the person typed: chat/typed-text.ts, never the AI's question on a card answer)
+  for (const r of rows) for (const line of typedText(r).slice(0, 20000).split('\n')) {
     if (/^\s*>/.test(line)) continue
     // a room picked with "#" is in the message as #[its title](room:<id>): the title is other people's words (a group
     // chat's name is its members')

@@ -13,6 +13,7 @@
 //
 // Matching data, not screen text (no Korean on screen from here).
 import type { Database } from 'bun:sqlite'
+import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 
 /** Titles that mean the team's head: the owner. */
 const OWNER_WORDS = ['대표', '대표이사', '사장', '사장님', 'ceo', 'owner', 'founder', '社長', '代表', '代表取締役', '老板', '总裁', '总经理', 'presidente', 'dueño', 'dueña', 'pemilik', 'direktur utama']
@@ -111,7 +112,8 @@ export function learnAlias(db: Database, userId: string, target: { id: string; n
     // a chat only this person writes in, asked from their app (no Slack question, no scheduled run's message)
     if (db.query("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND author_id IS NOT NULL AND author_id <> ? LIMIT 1").get(o.chatId, userId)) return null
     const since = new Date(Date.now() - PENDING_MS).toISOString()
-    rows = db.query("SELECT m.content FROM messages m LEFT JOIN turns t ON t.user_message_id = m.id WHERE m.chat_id = ? AND m.role = 'user' AND m.auto_sent = 0 AND (t.client_kind IS NULL OR t.client_kind NOT IN ('slack', 'schedule')) AND m.created_at >= ? ORDER BY m.created_at DESC LIMIT 2").all(o.chatId, since) as { content: string }[]
+    // (only what the person typed: chat/typed-text.ts, never the AI's question on a card answer)
+    rows = (db.query(`SELECT ${TYPED_COLS('m')} FROM messages m LEFT JOIN turns t ON t.user_message_id = m.id WHERE m.chat_id = ? AND m.role = 'user' AND m.auto_sent = 0 AND (t.client_kind IS NULL OR t.client_kind NOT IN ('slack', 'schedule')) AND m.created_at >= ? ORDER BY m.created_at DESC LIMIT 2`).all(o.chatId, since) as TypedRow[]).map((r) => ({ content: typedText(r) }))
   } catch { return null }
   // (quoted lines are someone else's words)
   const own = (t: string) => t.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n')

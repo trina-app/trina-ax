@@ -9,7 +9,7 @@
 // at create (counting the open links too: assertGuestLinkFree) and inside the accept's write.
 import type { Context } from 'hono'
 import type { Database } from 'bun:sqlite'
-import type { CreateGuestInviteBody, GuestAiChoice, GuestPlace, Invite, Locale } from '@mycel/shared/api'
+import type { CreateGuestInviteBody, GuestAiChoice, GuestPlace, Invite, Locale, PendingGuestLinks } from '@mycel/shared/api'
 import type { z } from 'zod'
 import type { AppContext } from '../context'
 import type { AppEnv } from '../http/env'
@@ -137,3 +137,93 @@ export function createGuestInvite(c: Context<AppEnv>, ctx: AppContext, b: In<typ
   return { invite: toInvite(id), token, url: `${linkBase}/invite/${token}` }
 }
 
+
+// ---------------- a place's waiting guest links (QA audit 12-02 B3) ----------------
+// A member who made a guest link could not see it again, make a new copy or cancel it, and each lost link held one of
+// the plan's guest places for 7 days (on Free, 3: the whole team waited). The Share dialog of the place now lists them
+// (GET /api/guest-invites), with "Copy new link" (renew: the token is kept hashed, so the old address can't be shown
+// again; the new one replaces it in the same write) and Cancel. Who: its maker, and the owner and admins (who could
+// cancel any link in Admin already). Someone else, a used, cancelled or run-out link, a member invite: 404, the same
+// answer as a link that does not exist.
+
+interface LinkRow extends GuestInviteFields { id: string; created_by: string | null; created_at: string | null; expires_at: string; guest_name: string | null }
+const LINK_COLS = 'id, created_by, created_at, expires_at, guest_place_kind, guest_place_id, guest_ai, guest_name'
+
+function roleOf(db: Database, userId: string): string | null {
+  return (db.query("SELECT CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE id = ? AND status = 'active' AND deleted_at IS NULL").get(userId) as { role: string } | null)?.role ?? null
+}
+const isStaffRole = (r: string | null) => r === 'owner' || r === 'admin'
+
+/** An open link still works now (the rule openGuestLinks counts by): its place open, its AI there, its maker may still invite. */
+function linkWorks(db: Database, r: LinkRow): boolean {
+  const place = guestPlaceOf(r)
+  const ai = parseGuestAi(r.guest_ai)
+  return !!place && placeAlive(db, place) && !(ai.mode === 'team' && !teamCredentialOk(db, ai.credentialId)) && inviteMakerOk(db, r.created_by, place, ai)
+}
+
+/** GET /api/guest-invites?kind=&id=: the waiting links into a place the caller may invite into (403 otherwise). */
+export function listGuestLinks(ctx: AppContext, userId: string, place: GuestPlace, userRef: (id: string | null) => { id: string; name: string } | null): PendingGuestLinks {
+  const db = ctx.db
+  const role = roleOf(db, userId)
+  if (!role || role === 'guest' || !inviteMakerOk(db, userId, place, { mode: 'none' })) fail('forbidden')
+  const staff = isStaffRole(role)
+  const rows = db.query(`SELECT ${LINK_COLS} FROM invites WHERE role = 'guest' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND guest_place_kind = ? AND guest_place_id = ?
+    ${staff ? '' : 'AND created_by = ?'} ORDER BY created_at DESC, id DESC LIMIT 100`)
+    .all(...[new Date(authOf(ctx).now()).toISOString(), place.kind, place.id, ...(staff ? [] : [userId])]) as LinkRow[]
+  return {
+    items: rows.filter((r) => linkWorks(db, r)).map((r) => ({
+      id: r.id, ...(r.guest_name ? { guestName: r.guest_name } : {}), createdBy: userRef(r.created_by), createdAt: r.created_at ?? r.expires_at,
+      expiresAt: r.expires_at, mine: r.created_by === userId, ai: parseGuestAi(r.guest_ai).mode,
+    })),
+  }
+}
+
+/** The open guest link `id` the caller may cancel or renew (its maker, the owner, an admin), or 404. */
+function ownLink(ctx: AppContext, userId: string, id: string): LinkRow {
+  const db = ctx.db
+  const role = roleOf(db, userId)
+  const r = db.query(`SELECT ${LINK_COLS} FROM invites WHERE id = ? AND role = 'guest' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`).get(id, new Date(authOf(ctx).now()).toISOString()) as LinkRow | null
+  if (!r || !role || role === 'guest' || !(r.created_by === userId || isStaffRole(role))) fail('not_found')
+  return r!
+}
+
+/** DELETE /api/guest-invites/:id: the link stops; its guest place is free again. */
+export function cancelGuestLink(ctx: AppContext, userId: string, id: string): void {
+  ownLink(ctx, userId, id)
+  ctx.db.transaction(() => {
+    const r = ctx.db.query('UPDATE invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').run(new Date(authOf(ctx).now()).toISOString(), id)
+    if (r.changes < 1) fail('not_found')
+    audit(ctx.db, { actor: userId, action: 'invite.revoke', target: id, detail: { role: 'guest', via: 'guest_links' } })
+  }).immediate()
+}
+
+/** POST /api/guest-invites/:id/renew: a new link for the same guest name, place and AI, made by the caller (who must
+ * be allowed to make it now, as at create), 7 days from now; the old one stops in the same write. */
+export function renewGuestLink(c: Context<AppEnv>, ctx: AppContext, id: string, linkBase: string, toInvite: (id: string) => Invite) {
+  const auth = c.get('auth')!
+  const locale = c.get('locale')
+  const old = ownLink(ctx, auth.user.id, id)
+  const place = guestPlaceOf(old)
+  const ai = parseGuestAi(old.guest_ai)
+  if (!place || !inviteMakerOk(ctx.db, auth.user.id, place, ai)) fail('forbidden')
+  const now = authOf(ctx).now()
+  const token = newToken()
+  const newIdV = newId()
+  const createdAt = new Date(now).toISOString()
+  const expiresAt = new Date(now + GUEST_LINK_HOURS * 3600_000).toISOString()
+  ctx.db.transaction(() => {
+    // the old link first: the new one takes its guest place, never a second one
+    const r = ctx.db.query('UPDATE invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').run(createdAt, id)
+    if (r.changes < 1) fail('not_found')
+    if (!inviteMakerOk(ctx.db, auth.user.id, place!, ai)) fail('forbidden')
+    assertGuestLinkFree(ctx.db, locale, now)
+    ctx.db.query(`INSERT INTO invites (id, role, group_ids, token_hash, created_by, created_at, expires_at, guest_place_kind, guest_place_id, guest_ai, guest_name)
+      VALUES (?, 'guest', '[]', ?, ?, ?, ?, ?, ?, ?, ?)`).run(newIdV, hashToken(token), auth.user.id, createdAt, expiresAt, place!.kind, place!.id, JSON.stringify(ai), old.guest_name)
+    audit(ctx.db, { actor: auth.user.id, action: 'invite.revoke', target: id, detail: { role: 'guest', via: 'guest_links', renewedAs: newIdV } })
+    audit(ctx.db, { actor: auth.user.id, action: 'invite.create', target: newIdV, detail: { role: 'guest', place, ai: ai.mode, expiresAt, renews: id } })
+  }).immediate()
+  return { invite: toInvite(newIdV), token, url: `${linkBase}/invite/${token}` }
+}
+
+/** How long a renewed guest link works: the create default (CreateGuestInviteBody.expiresInHours). */
+const GUEST_LINK_HOURS = 24 * 7

@@ -5,6 +5,7 @@ import { api, API, ApiError, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
 import { useMeStrict } from '../../store/session'
 import FolderPicker from '../FolderPicker'
+import { ZoneNote } from './ScheduleEditDialog'
 import { Button, ErrorNote, Field, inputCls } from '../ui'
 
 /** Templates are dormant until the person explicitly chooses folders and creates one. `inDialog`: inside the "From a
@@ -68,7 +69,7 @@ export function ScheduleTemplates({ onCreated, inDialog, onCancel }: { onCreated
         <Field label={t('scheduleTemplates.time')}><input type="time" required className={inputCls} value={time} onChange={e => { setTime(e.target.value); setCreated(false) }} data-testid="template-time" /></Field>
         {templateId === 'weekly-summary' && <Field label={t('scheduleTemplates.weekday')}><select className={inputCls} value={weekday} onChange={e => { setWeekday(Number(e.target.value)); setCreated(false) }} data-testid="template-weekday">{Array.from({ length: 7 }, (_, i) => <option key={i} value={i}>{dayName(i)}</option>)}</select></Field>}
       </div>
-      {timeZone && <p className="text-xs text-muted">{t('schedules.timeZone', { tz: timeZone })}</p>}
+      <ZoneNote tz={timeZone || null} time={time} weekday={templateId === 'weekly-summary' ? weekday : null} />
       <p className="text-xs text-muted">{t('scheduleTemplates.cost')}</p>
       <div className={onCancel ? 'flex flex-wrap justify-end gap-2' : undefined}>
         {onCancel && <Button variant="ghost" onClick={onCancel} data-testid="template-cancel">{t('common.cancel')}</Button>}

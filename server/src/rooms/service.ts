@@ -51,7 +51,7 @@ import {
   dmPeerGone, lastSeqFor, MENTIONS_SQL, refsOf, PIN_COUNTS_SQL, pinOf, threadable, threadSummary, threadsUnread, TIMELINE_SQL, unreadCount,
   type EventData, type MemberRow, type MessageRow, type RoomRow,
 } from './store'
-import { roomFilesOf } from './files'
+import { roomClosed, roomFilesOf } from './files'
 import { roomFileRefsOf } from './file-refs'
 import { historyRoom, openHistories } from './history'
 import { countedUnreadIn } from './inbox'
@@ -120,11 +120,9 @@ export class Rooms {
     const room = roomRow(this.db, roomId)
     let me = room && !room.archived_at ? memberRow(this.db, roomId, userId) : null
     if (!room || !me) return fail('not_found')
-    // a project's room while the project is in the trash: held as it is, refused like a room that is not there
-    // (rooms/project-room.ts)
-    if (room.kind === 'group' && isHeld(this.db, roomId)) return fail('not_found')
-    // a DM whose two no longer share a guest's place: closed to both, as if it were not there (rooms/guest-reach.ts)
-    if (!dmPairOk(this.db, room.kind, room.dm_key)) return fail('not_found')
+    // a project's room while the project is in the trash (held as it is), a DM whose two no longer share a guest's
+    // place: refused like a room that is not there (rooms/files.ts roomClosed: the room's files go by the same rule)
+    if (roomClosed(this.db, room)) return fail('not_found')
     // a team room or the everyone room whose history is not open to me yet (rooms/history.ts): now, before anything is
     // read; a failure leaves me seeing it from my join on
     if ((me.history_from_seq === null || me.history_recheck) && historyRoom(this.db, room)) {
@@ -314,7 +312,10 @@ export class Rooms {
       this.db.query("INSERT INTO rooms (id, kind, created_by, created_at, activity_at, name) VALUES (?, 'group', ?, ?, ?, ?)").run(id, userId, now, now, name?.trim() || null)
       const add = this.db.query('INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)')
       for (const u of [userId, ...others]) add.run(id, u, now)
-      this.eventLine(id, userId, { type: 'created', userIds: others }, now)
+      const line = this.eventLine(id, userId, { type: 'created', userIds: others }, now)
+      // one quiet Activity line for each person put in, never a push (docs/decisions/20261202-activity-quiet-cleanup.md)
+      const told = notificationsOf(this.ctx)
+      for (const u of others) told.roomAdded(u, id, line, now)
       // not audited: the audit log is the admins' to read, and they must not learn who talks to whom
       // (a caller's own step in this same write: a throw rolls back the room, its members and a guest's claim)
       inTx?.(id)
@@ -489,6 +490,9 @@ export class Rooms {
       return this.addInTx(roomId, userId, fresh)
     }).immediate()
     this.announceAdded(roomId, fresh, line)
+    // one quiet Activity line for each person added, never a push (docs/decisions/20261202-activity-quiet-cleanup.md)
+    const told = notificationsOf(this.ctx)
+    for (const u of fresh) told.roomAdded(u, roomId, line)
     return this.get(userId, roomId)
   }
   /** Put people into a group chat inside the caller's write (no events): their member rows and the "added" line by
@@ -1178,6 +1182,8 @@ export class Rooms {
       this.readEvent(roomId, userId)
       this.markNoticesRead(userId, roomId, to)
     }
+    // the room opened: its "added you" line in Activity has said what it had to (rooms with nothing to read too)
+    notificationsOf(this.ctx).roomAddedSeen(userId, roomId)
     const now = memberRow(this.db, roomId, userId)!
     return this.readState(roomId, now)
   }

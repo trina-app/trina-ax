@@ -12,7 +12,8 @@ import type { Project, Schedule, ScheduleReviewCard, ScheduleTaskEdit } from '@m
 import { api, API, errorText, isApiError } from '../../lib/api'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { zoneDay } from '../../lib/format'
-import { intervalUnit, sourceName } from '../../lib/scheduleText'
+import { intervalUnit, readerTime, sourceName } from '../../lib/scheduleText'
+import { browserTimeZone, zoneLabel } from '../../lib/time-zones'
 import { useTeamPlace } from '../../lib/teamPlace'
 import { useMeStrict } from '../../store/session'
 import AskCard from '../chat/AskCard'
@@ -247,7 +248,7 @@ function TaskEdit({ s, tz, onClose, onSaved }: { s: Schedule; tz: string | null;
               </ul>
             </Field>
           )}
-          {tz && <p className="text-xs text-faint">{t('schedules.timeZone', { tz })}</p>}
+          <ZoneNote tz={tz} time={f.repeat === 'cron' ? '' : f.time} weekday={f.repeat === 'weekly' && f.weekdays.length === 1 ? f.weekdays[0]! : null} />
           <p className="text-xs text-muted">{t('schedules.checkHint')}</p>
           <button type="submit" hidden aria-hidden tabIndex={-1} />
         </form>
@@ -287,9 +288,19 @@ function TemplateEdit({ s, tz, onClose, onSaved }: { s: Schedule; tz: string | n
           <Field label={t('scheduleTemplates.time')} error={fieldErr(error, 'time')}><input type="time" required className={inputCls} value={time} onChange={(e) => setTime(e.target.value)} data-testid="schedule-edit-time" /></Field>
           {weekly && <Field label={t('scheduleTemplates.weekday')} error={fieldErr(error, 'weekday')}><select className={inputCls} value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} data-testid="schedule-edit-weekday">{Array.from({ length: 7 }, (_, i) => <option key={i} value={i}>{dayName(i)}</option>)}</select></Field>}
         </div>
-        {tz && <p className="text-xs text-faint">{t('schedules.timeZone', { tz })}</p>}
+        <ZoneNote tz={tz} time={time} weekday={weekly ? weekday : null} />
       </div>
       <FolderPicker open={picker !== null} title={t(picker === 'output' ? 'scheduleTemplates.output' : 'scheduleTemplates.source')} confirmLabel={t('scheduleTemplates.select')} initial={picker === 'output' ? privateRoot : source} needWrite={picker === 'output'} allowCreate={false} selectableRoot={picker === 'output' ? privateRoot : undefined} onClose={() => setPicker(null)} onPick={(path) => { if (picker === 'output') setOutput(path); else setSource(path); setPicker(null) }} />
     </Modal>
   )
+}
+
+/** Under a form's time: the form edits the team's clock (the time a task runs in), so it names that zone by its city and,
+ * for a reader in another zone, the same time on their own clock ("Seoul (UTC+9) time. That is 09:00 for you."),
+ * the way the Scheduled pages and the chat show the task (audit 2026-12-02 A3). */
+export function ZoneNote({ tz, time, weekday }: { tz: string | null; time: string; weekday: number | null }) {
+  const t = useT(), locale = useLocale()
+  if (!tz) return null
+  const local = readerTime(time, weekday, tz, browserTimeZone(), locale)
+  return <p className="text-xs text-faint" data-testid="schedule-zone-note">{local ? t('schedules.formZone', { team: zoneLabel(tz, locale), local }) : t('schedules.timeZone', { tz: zoneLabel(tz, locale) })}</p>
 }

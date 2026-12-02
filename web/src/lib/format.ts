@@ -141,10 +141,15 @@ export function localDayBounds(from: string, to: string): { from?: string; to?: 
 }
 
 /** A list's time (the 대화 list, the Inbox's conversation rows): today the time, yesterday the word, before the date. */
-export function listTime(iso: string, locale: Locale, yesterday: string): string {
-  const b = dateBucket(iso)
+export function listTime(iso: string, locale: Locale, yesterday: string, now = new Date()): string {
+  const b = dateBucket(iso, now)
   if (b === 'today') return new Intl.DateTimeFormat(intlTag(locale), { timeStyle: 'short' }).format(new Date(iso))
   if (b === 'yesterday') return yesterday
+  // the rest of the last week by its weekday ("Mon"), as Slack's lists; older this year without the year (audit 12-02 #70)
+  const d = new Date(iso)
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  if (d.getTime() >= start - 6 * 86400_000) return new Intl.DateTimeFormat(intlTag(locale), { weekday: 'short' }).format(d)
+  if (d.getFullYear() === now.getFullYear()) return new Intl.DateTimeFormat(intlTag(locale), { month: 'short', day: 'numeric' }).format(d)
   return formatDate(iso, locale)
 }
 

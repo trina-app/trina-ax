@@ -185,7 +185,7 @@ test('Claude only waits for a limit to end, Codex and the API engine were never 
   await expect(page.getByTestId('admin-home-providers')).toContainText('1 to fix')
 })
 
-test('nothing to fix: Home says so in one line; an unknown admin page goes to Home', async ({ page }) => {
+test('nothing to fix: Home says so in one line; an unknown admin page says so, with a way to Home', async ({ page }) => {
   await start(page)
   await dismissHwp(page)
   await page.route('**/api/admin/engines', async (r) => {
@@ -202,7 +202,10 @@ test('nothing to fix: Home says so in one line; an unknown admin page goes to Ho
     const body = await res.json()
     await r.fulfill({ response: res, json: { ...body, checks: body.checks.map((c: object) => ({ ...c, status: 'ok' })) } })
   })
+  // an unknown admin page: "page not found" inside Admin (audit 2026-12-02 #50), its link goes to Home
   await page.goto('/admin/nothing-here')
+  await expect(page.getByTestId('admin-not-found')).toBeVisible()
+  await page.getByTestId('admin-not-found-home').click()
   await expect(page).toHaveURL(/\/admin$/)
   await expect(page.getByTestId('admin-all-good')).toHaveText(t['adminHome.allGood'])
   await expect(page.getByTestId('admin-attention')).toHaveCount(0)

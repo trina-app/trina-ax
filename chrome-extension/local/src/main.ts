@@ -2,7 +2,7 @@
 // 20261201-chrome-standalone-local-mcp.md). One program, several modes:
 //   trina-chrome mcp                      the MCP server an AI app starts (stdio)
 //   trina-chrome chrome-extension://…/    the helper (Chrome starts it so, for our extension ids only)
-//   trina-chrome install [--profiles=installed|all|none] [--dry-run]
+//   trina-chrome install [--profiles=installed|all|none] [--only=claude,codex,claude-desktop] [--dry-run]
 //   trina-chrome connect --all            turn on every profile (store pages where the extension is missing)
 //   trina-chrome uninstall | status | version
 import os from 'node:os'
@@ -10,7 +10,7 @@ import path from 'node:path'
 import { browserEnv, extensionIds, pathsFor, pathsOfProgram } from './paths'
 import { runHost, VERSION } from './host'
 import { runMcp } from './mcp'
-import { install, registerHost, status, uninstall } from './install'
+import { install, parseOnly, registerHost, status, uninstall } from './install'
 import { checklistText, ConnectAll } from './connect-all'
 import { liveProfiles } from './peers'
 import fs from 'node:fs'
@@ -21,7 +21,12 @@ const mode0 = process.argv[2] ?? ''
 const paths = (mode0 === 'mcp' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null) ?? pathsFor(home)
 const args = process.argv.slice(2)
 const flag = (name: string) => args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`))
-const value = (name: string) => flag(name)?.split('=')[1]
+/** `--name=value` or `--name value` */
+const value = (name: string) => {
+  const i = args.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`))
+  if (i < 0) return undefined
+  return args[i]!.includes('=') ? args[i]!.slice(args[i]!.indexOf('=') + 1) : args[i + 1] && !args[i + 1]!.startsWith('--') ? args[i + 1] : ''
+}
 const log = (l: string) => process.stdout.write(`${l}\n`)
 /** this program's own file (a compiled program is its own executable) */
 const self = path.basename(process.execPath).startsWith('bun') || path.basename(process.execPath).startsWith('node') ? undefined : process.execPath
@@ -47,8 +52,10 @@ async function main() {
       return
     case 'install': {
       const p = value('profiles')
-      await install(deps, { profiles: p === 'all' || p === 'none' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev') })
-      process.exit(0)
+      const only = parseOnly(value('only'))
+      if (typeof only === 'string') { log(`! ${only}`); process.exit(2) }
+      const ok = await install(deps, { profiles: p === 'all' || p === 'none' ? p : 'installed', dryRun: !!flag('dry-run'), dev: !!flag('dev'), ...(only ? { only } : {}) })
+      process.exit(ok ? 0 : 1)
     }
     case 'connect': {
       const job = new ConnectAll({ env, ids, live: () => liveProfiles(paths.run) }, { stores: true, onChange: () => {} })

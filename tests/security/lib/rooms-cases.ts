@@ -361,6 +361,19 @@ export const ROOM_SPECS: Record<string, Spec> = {
       if (staff && typeof r.json.seatsFull !== 'boolean') throw new Error(`${who} was not told the seats`)
     },
   },
+  // the waiting guest links into the group chat (docs/decisions/20261202-files-sharing-p1.md): only people who may invite
+  // there (its people); the owner and the admin, not in it, are refused like everyone outside it
+  listGuestLinks: {
+    build: (c, w) => c.get(`/api/guest-invites?kind=room&id=${encodeURIComponent(w.ids.groupRoom)}`), scope: 'room-group',
+    check: (r, _w, who) => {
+      if (r.status !== 200) return
+      if (!Array.isArray(r.json.items) || r.text.includes('token')) throw new Error(`${who}: the list answered ${r.text.slice(0, 300)}`)
+    },
+  },
+  // cancel / renew a guest link: the world's invite is a member invite, which these routes never touch (404 for everyone,
+  // the owner and the admin too); a member's own guest link is covered in tests/unit/a-guest-links.test.ts
+  cancelGuestLink: { build: (c, w) => c.del(`/api/guest-invites/${w.ids.invite}`), scope: 'nobody' },
+  renewGuestLink: { build: (c, w) => c.post(`/api/guest-invites/${w.ids.invite}/renew`, {}), scope: 'nobody' },
   inviteRoomMembers: {
     build: (c, w) => c.post(`/api/rooms/${w.ids.groupRoom}/members`, { userIds: ['frank'] }), scope: 'room-group',
     check: async (r, w, who) => {

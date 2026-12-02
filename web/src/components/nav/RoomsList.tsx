@@ -89,6 +89,31 @@ export function UnreadBadge({ room, className, testId }: { room: Room; className
   return <CountPill text={roomBadge(room)} label={`${t('rooms.unread', { n: c.number })}${c.mention ? `, ${t('rooms.mentionedYou')}` : ''}`} quiet={c.quiet} className={className} testId={testId} data-muted={c.quiet ? '' : undefined} />
 }
 
+/** A thread I follow here has replies I have not read, and nothing else marks the row (audit 12-02 #42): a small dot,
+ * no number and no bold, as Slack marks its Threads (docs/decisions/20261202-activity-quiet-cleanup.md; the row's own
+ * rule stays docs/decisions/20261119-room-unread-after-read.md). Not in a room I turned off. */
+export function ThreadDot({ room, className }: { room: Room; className?: string }) {
+  const t = useT()
+  const c = roomCounts(room)
+  if (c.bold || c.quiet || room.hidden || !(room.threadsUnread > 0)) return null
+  return (
+    <span className={clsx('ml-auto size-1.5 shrink-0 rounded-full bg-faint', className)} role="img" aria-label={t('rooms.threadsUnread', { n: room.threadsUnread })} data-testid="room-thread-dot" />
+  )
+}
+
+/** An unnamed group chat's head count after its name (audit 12-02 #39): it sits among the 1:1s, and two faces alone
+ * did not tell it apart. Named groups (a lock) and the other kinds say what they are already. */
+export function GroupCount({ room, className }: { room: Room; className?: string }) {
+  const t = useT()
+  if (room.kind !== 'group' || isPrivateChannel(room) || isProjectRoom(room) || !(room.memberCount > 2)) return null
+  return (
+    <span className={clsx('shrink-0 text-meta font-normal text-faint tabular-nums', className)} data-testid="room-group-count">
+      <span aria-hidden>{room.memberCount}</span>
+      <span className="sr-only">{t('rooms.members', { n: room.memberCount })}</span>
+    </span>
+  )
+}
+
 /** A file of mine is still going up in this room (store/roomUploads.ts): its row says so while I am somewhere else, so
  * an upload that goes on is never out of sight. */
 export function RoomUploadMark({ roomId, className }: { roomId: string; className?: string }) {
@@ -149,6 +174,7 @@ export function RoomRow({ room, onNavigate, section }: { room: Room; onNavigate:
               <RoomName room={room} />
             </span>
             {room.kind === 'dm' && room.peers[0] && <PresenceText userId={room.peers[0].id} />}
+            <GroupCount room={room} />
             {room.muted && (
               <>
                 <BellOff size={12} className={clsx('shrink-0 text-faint', ROW_MENU_SHOWN)} aria-hidden />
@@ -158,6 +184,7 @@ export function RoomRow({ room, onNavigate, section }: { room: Room; onNavigate:
             <RoomPinIcon room={room} className={ROW_MENU_SHOWN} />
             <RoomUploadMark roomId={room.id} className={ROW_MENU_SHOWN} />
             <UnreadBadge room={room} className={clsx('ml-auto', ROW_MENU_SHOWN)} testId="room-unread" />
+            <ThreadDot room={room} className={clsx('mr-1.5', ROW_MENU_SHOWN)} />
           </>
         )}
       </NavLink>

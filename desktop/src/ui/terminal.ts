@@ -5,7 +5,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 // xterm.js's own styles: this page's CSP allows inline styles (xterm.js writes <style> elements itself)
 import xtermCss from '@xterm/xterm/css/xterm.css' with { type: 'text' }
-import { ruleStart, TERM_SCROLLBACK, type TermState } from '../common/terminal'
+import { ruleStart, TERM_ASK_LOCK_MS, TERM_SCROLLBACK, type TermState } from '../common/terminal'
 import { h, onLocaleChange, tr, ui } from './dom'
 
 const style = document.createElement('style')
@@ -59,14 +59,31 @@ const askNote = h('div', { class: 'term-ask-note' })
 const askWhy = h('div', { class: 'term-ask-why', 'data-testid': 'term-ask-why' })
 const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askAlways, askRun), askRule, askNote, askDetails, askWhy)
 let askId = ''
+let askShown = ''
 let askOffer: string[] = []
 /** when the question on the bar last changed: a press within a second of it is not taken (one meant for the question
  * before); the main process checks the same */
 let askChanged = 0
 const settled = () => Date.now() - askChanged >= 1000
-askRun.addEventListener('click', () => askId && settled() && ui.term.answer(askId, true))
-askDeny.addEventListener('click', () => askId && settled() && ui.term.answer(askId, false))
-askAlways.addEventListener('click', () => askId && askOffer.length && settled() && ui.term.answer(askId, true, askOffer))
+// a new line on the bar (the next queued question took the last one's place): the buttons stay off for a moment, so a
+// double-click or a second click meant for the line before cannot answer it (client review D1). The answer carries the
+// line the bar showed; main takes it only for that line.
+let askLock: ReturnType<typeof setTimeout> | undefined
+function lockAsk() {
+  clearTimeout(askLock)
+  askRun.disabled = askDeny.disabled = askAlways.disabled = true
+  askBar.dataset.locked = 'true'
+  askLock = setTimeout(() => {
+    askRun.disabled = askDeny.disabled = askAlways.disabled = false
+    delete askBar.dataset.locked
+  }, TERM_ASK_LOCK_MS)
+}
+const answerAsk = (yes: boolean, always?: string[]) => {
+  if (askId && !askRun.disabled && settled()) ui.term.answer(askId, yes, askShown, always)
+}
+askRun.addEventListener('click', () => answerAsk(true))
+askDeny.addEventListener('click', () => answerAsk(false))
+askAlways.addEventListener('click', () => askOffer.length && answerAsk(true, askOffer))
 // the person's rules on this computer: the list opens under the bar, each with Remove
 const rulesBtn = h('button', { type: 'button', class: 'term-btn term-rules-btn', 'data-testid': 'term-rules-btn', 'aria-expanded': 'false', onclick: () => { rulesOpen = !rulesOpen; render() } })
 const rulesPanel = h('div', { class: 'term-rules', 'data-testid': 'term-rules', hidden: true })
@@ -185,9 +202,13 @@ function render() {
   document.body.dataset.place = s.place
   askBar.hidden = !s.ask
   if (s.ask) {
-    const changed = askId !== s.ask.id || askLine.textContent !== s.ask.command || askOffer.join('\n') !== s.ask.offer.join('\n')
-    if (changed) askChanged = Date.now()
+    const changed = askId !== s.ask.id || askShown !== s.ask.command || askOffer.join('\n') !== s.ask.offer.join('\n')
+    if (changed) {
+      askChanged = Date.now()
+      lockAsk()
+    }
     askId = s.ask.id
+    askShown = s.ask.command
     askOffer = [...s.ask.offer]
     askText.textContent = tr(s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
     // the line exactly as it will be typed (text, never markup)
@@ -213,6 +234,7 @@ function render() {
     askWhy.textContent = !why ? '' : why === 'off' ? tr('term.whyOff') : why === 'person' ? tr('term.whyPerson') : why === 'platform' ? tr('term.whyPlatform') : why === 'outside' ? tr('term.whyOutside') : tr('term.whyEvery')
   } else {
     askId = ''
+    askShown = ''
     askOffer = []
   }
   // the person's rules on this computer

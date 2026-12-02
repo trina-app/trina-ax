@@ -107,7 +107,7 @@ test('a member never gets mcp:admin, whatever the app asked or the body says, an
   expect(f.names(m.token).filter(n => GROUP.includes(n))).toEqual([])
   for (const name of GROUP) {
     const r = await f.call(m.token, name, name === 'group_create' ? { name: 'Sneaky' } : {})
-    expect(r.isError).toBe(true); expect(text(r)).toContain('no permission')
+    expect(r.isError).toBe(true); expect(text(r)).toContain('owners and admins can use')
   }
   // a refresh cannot add it
   expect(() => f.oauth.token({ client_id: f.client.client_id, grant_type: 'refresh_token', refresh_token: m.refresh, scope: ALL, resource: f.oauth.resource() })).toThrow('invalid_scope')
@@ -143,7 +143,7 @@ test('an admin demoted after granting loses the group tools on the next call, fo
   // demoted in Admin › Members: the scope comes off the grant at once
   await f.owner.call('PATCH', `/api/admin/users/${f.helper.id}`, { role: 'member' })
   expect(f.names(g.token).filter(n => GROUP.includes(n))).toEqual([])
-  expect(text(await f.call(g.token, 'group_create', { name: 'Late group' }))).toContain('no permission')
+  expect(text(await f.call(g.token, 'group_create', { name: 'Late group' }))).toContain('owners and admins can use')
   expect(f.groupCount()).toBe(0)
   // made admin again: the old grant does not get it back; the file tools keep working
   await f.owner.call('PATCH', `/api/admin/users/${f.helper.id}`, { role: 'admin' })
@@ -321,8 +321,8 @@ test('group_delete removes the group and its rules as the web does; members lose
   const web = await f.owner.call('POST', '/api/admin/groups', { name: 'Web temp' })
   await f.owner.call('DELETE', `/api/admin/groups/${web.id}`)
   const [mine, theirs] = f.audits('group.delete')
-  expect(mine).toEqual({ actor: f.ownerId, target: id, detail: { name: 'Temp team', via: 'connector' } })
-  expect(theirs).toEqual({ actor: f.ownerId, target: web.id, detail: { name: 'Web temp' } })
+  expect(mine).toEqual({ actor: f.ownerId, target: id, detail: { name: 'Temp team', folder: 'groups/Temp team', via: 'connector' } })
+  expect(theirs).toEqual({ actor: f.ownerId, target: web.id, detail: { name: 'Web temp', folder: 'groups/Web temp' } })
   expect(f.audits('folder.access_lost').at(-1)!.detail.via).toBe('connector')
   const again = await f.call(g.token, 'group_delete', { group: id })
   expect(again.isError).toBe(true); expect(text(again)).toContain('No group')
@@ -427,7 +427,7 @@ test('what else a group gives: listed in groups_list and said on every change (t
   expect(f.h.ctx.db.query("SELECT count(*) AS n FROM integration_access WHERE subject_type = 'group' AND subject_id = ?").get(sales.id)).toEqual({ n: 0 })
   expect(f.h.ctx.db.query("SELECT count(*) AS n FROM budgets WHERE subject_type = 'group' AND subject_id = ?").get(sales.id)).toEqual({ n: 0 })
   expect(shareAccess(f.h.ctx.db, 'synthetic-share').groups).toEqual([])
-  expect(f.audits('group.delete').at(-1)!.detail).toEqual({ name: 'Sales team', via: 'connector' })
+  expect(f.audits('group.delete').at(-1)!.detail).toEqual({ name: 'Sales team', folder: 'groups/Sales', via: 'connector' })
   // a new group gives its members its team chat room
   expect(text(await f.call(g.token, 'group_create', { name: 'Room only', members: ['reader'] }))).toContain("Its members also get through this group: the group's team chat room.")
 })

@@ -150,7 +150,8 @@ test('edit: the same schedule card as creation (a long-query address listed apar
   await expect(dialog).toHaveCount(0)
   await expect(page.getByText('예약 작업을 바꿨어요.')).toBeVisible()
   await expect(item).toContainText('매일 회의록 요약')
-  await expect(item.getByTestId('schedule-repeats')).toContainText('매일 08:30')
+  // on the reader's clock with the team's time as a note when the browser is not in Seoul (audit 2026-12-02 A3)
+  await expect(item.getByTestId('schedule-repeats')).toContainText(/매일 08:30|서울 시간 08:30/)
   const log = (await (await page.request.post('/__test/log')).json()) as string[]
   expect(log.filter((l) => /^(POST|PUT) \/api\/schedules\/[^/]+(\/edit)?$/.test(l)).map((l) => l.split(' ')[0] + (l.endsWith('/edit') ? ' edit' : ''))).toEqual(['POST edit', 'POST edit', 'POST edit', 'PUT'])
   // the refused past date is the one 400

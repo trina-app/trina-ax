@@ -2,13 +2,16 @@
 // address. Every one is an MCP server that signs in with OAuth (dynamic client registration), as the list's entries
 // answered on 2026-11-02 (docs/INTEGRATIONS.md "Discover"), except GitHub (`serverApp`), which registers no apps: it signs
 // in through the GitHub App this server holds (docs/INTEGRATIONS.md "GitHub"), and the services that sign in only
-// through the team's own app (`teamApp`: Asana, HubSpot, Box). The web adds its logos and descriptions
+// through the team's own app (`teamApp`: Asana, HubSpot, Box). A few also take the person's own key (`key`: Linear,
+// Stripe), offered only when the person says they have one. The web adds its logos and descriptions
 // (web/src/lib/connectors.ts); the server uses the same list so that the AI's connect card for a known service always
 // goes to the official address (server/src/chat/connect-service.ts, docs/DECISIONS.md "The chat's connect card trusts
 // the app's list"). One list, here only.
 export const SERVICE_CATALOG = [
   { id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', aliases: ['노션', 'ノーション'] },
-  { id: 'linear', name: 'Linear', url: 'https://mcp.linear.app/mcp', ambiguous: true, aliases: ['리니어'] },
+  // https://linear.app/docs/mcp (FAQ, 2026-12-02): "supports passing OAuth token and API keys directly in the
+  // Authorization: Bearer header"; a personal API key is made in Settings › Account › Security & access
+  { id: 'linear', name: 'Linear', url: 'https://mcp.linear.app/mcp', ambiguous: true, key: { page: 'https://linear.app/settings/account/security' }, aliases: ['리니어'] },
   // https://developer.atlassian.com/cloud/rovo-mcp/ (2026-11-12) gives v2; the v1 address still works for users outside
   // the v2 rollout cohort (https://developer.atlassian.com/cloud/rovo-mcp/changelog/), so a connection saved there
   // stays Atlassian's
@@ -20,7 +23,9 @@ export const SERVICE_CATALOG = [
   // still signs in without an app of one's own, and counts the documented one as Canva's too
   { id: 'canva', name: 'Canva', url: 'https://mcp.canva.com/mcp', otherUrls: ['https://api.canva.com/connect/v1/mcp'], aliases: ['캔바'] },
   { id: 'figma', name: 'Figma', url: 'https://mcp.figma.com/mcp', aliases: ['피그마', 'フィグマ'] },
-  { id: 'stripe', name: 'Stripe', url: 'https://mcp.stripe.com/', ambiguous: true, aliases: ['스트라이프'] },
+  // https://docs.stripe.com/mcp (2026-12-02): "If your client doesn't support OAuth, use an agent API key as a bearer
+  // token in the Authorization header"; keys are made on the dashboard's API keys page
+  { id: 'stripe', name: 'Stripe', url: 'https://mcp.stripe.com/', ambiguous: true, key: { page: 'https://dashboard.stripe.com/apikeys' }, aliases: ['스트라이프'] },
   { id: 'supabase', name: 'Supabase', url: 'https://mcp.supabase.com/mcp', aliases: ['수파베이스'] },
   { id: 'cloudflare', name: 'Cloudflare', url: 'https://mcp.cloudflare.com/mcp', aliases: ['클라우드플레어'] },
   { id: 'higgsfield', name: 'Higgsfield', url: 'https://mcp.higgsfield.ai/mcp', aliases: ['힉스필드'] },
@@ -88,6 +93,13 @@ export type CatalogServiceId = CatalogService['id']
 /** how every listed service connects */
 export const CATALOG_KIND = 'mcp' as const
 export const CATALOG_AUTH = 'oauth' as const
+
+/** A listed service that also takes the person's own key at its official address, as "Authorization: Bearer" (`key`,
+ * from the service's own docs, cited at its entry), and the page on its site where that key is made. Signing in stays
+ * the way to connect it; a key card is offered only when the person says they have a key (connect_service method key,
+ * server/src/chat/connect-service.ts). Null: the service signs in only. */
+export interface CatalogKey { page: string }
+export const catalogKeyOf = (c: CatalogService): CatalogKey | null => ('key' in c ? c.key : null)
 
 /** The same service, whatever the spelling of its address: host and path, in lower case, without a trailing slash
  * (no scheme, query or fragment). */

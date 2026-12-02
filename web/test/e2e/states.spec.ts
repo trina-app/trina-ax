@@ -103,7 +103,7 @@ test('when an admin takes a folder away, the open files screen says so in words 
   await expect(page.getByTestId('file-row').first()).toBeVisible()
   await page.request.post('/__test/revoke', { data: { path: 'marketing' } })
   // a sentence, not the bare folder list the server sends as data
-  await expect(page.getByText('폴더 권한이 바뀌었어요: marketing')).toBeVisible()
+  await expect(page.getByText('이제 “marketing” 폴더를 열 수 없어요.')).toBeVisible()
   await expect(page.getByText('이 폴더에 대한 권한이 바뀌었어요.', { exact: false })).toBeVisible()
   await expect(page).toHaveURL(/\/files$/)
 })

@@ -106,17 +106,50 @@ export function removeFromClaudeDesktop(home: string, program: string): boolean 
   }
 }
 
-export interface InstallOptions { profiles: 'installed' | 'all' | 'none'; dryRun?: boolean; dev?: boolean; connectWaitMs?: number }
+/** The AI apps setup adds itself to; `--only` picks some of them (the others are left as they are). */
+export const AI_APPS = ['claude', 'codex', 'claude-desktop'] as const
+export type AiApp = typeof AI_APPS[number]
+/** `--only=claude,codex` (or `--only claude`): the apps named, or an error line for a name that is not one */
+export function parseOnly(v: string | undefined): AiApp[] | string | undefined {
+  if (v === undefined) return undefined
+  const names = v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)
+  const bad = names.filter((n) => !(AI_APPS as readonly string[]).includes(n))
+  if (!names.length || bad.length) return `--only takes ${AI_APPS.join(', ')} (several with commas), not "${bad.join(', ') || v}".`
+  return [...new Set(names)] as AiApp[]
+}
 
+/** The settings file each app's own command writes (what setup tells the person it changed). Codex keeps its settings
+ * in $CODEX_HOME when that is set (another account's folder, a dev setup), else ~/.codex; Claude Code in
+ * $CLAUDE_CONFIG_DIR/.claude.json when that is set, else ~/.claude.json. */
+export function codexConfig(d: Pick<InstallDeps, 'home' | 'env'>): { file: string; fromEnv: boolean } {
+  const dir = String(d.env.env.CODEX_HOME ?? '').trim()
+  return dir ? { file: path.join(path.resolve(dir), 'config.toml'), fromEnv: true } : { file: path.join(d.home, '.codex', 'config.toml'), fromEnv: false }
+}
+export function claudeCodeConfig(d: Pick<InstallDeps, 'home' | 'env'>): { file: string; fromEnv: boolean } {
+  const dir = String(d.env.env.CLAUDE_CONFIG_DIR ?? '').trim()
+  return dir ? { file: path.join(path.resolve(dir), '.claude.json'), fromEnv: true } : { file: path.join(d.home, '.claude.json'), fromEnv: false }
+}
+const shown = (c: { file: string; fromEnv: boolean }, env: string) => `${c.file}${c.fromEnv ? `, from ${env}` : ''}`
+
+export interface InstallOptions { profiles: 'installed' | 'all' | 'none'; dryRun?: boolean; dev?: boolean; connectWaitMs?: number; only?: AiApp[] }
+
+/**
+ * Sets everything up and says, per step, which file it changed. false (the setup exits 1): nothing for the AI app to
+ * reach, because no Chrome, Edge or Brave is here, or (when profiles were looked at) no profile has the extension.
+ */
 export async function install(d: InstallDeps, o: InstallOptions): Promise<boolean> {
   const run = d.run ?? defaultRun
   const program = d.paths.program
+  const want = (app: AiApp) => !o.only || o.only.includes(app)
+  const claude = want('claude') ? findProgram('claude', d) : null
+  const codex = want('codex') ? findProgram('codex', d) : null
+  const desktopThere = want('claude-desktop') && fs.existsSync(path.dirname(claudeDesktopConfig(d.home)))
   if (o.dryRun) {
     d.log(`Would put the program at ${program}`)
     for (const dir of nativeHostDirs(d.env)) d.log(`Would register the helper in ${dir}`)
-    if (findProgram('claude', d)) d.log(`Would add "${CHROME_LOCAL_MCP_NAME}" to Claude Code (claude mcp add --scope user)`)
-    if (findProgram('codex', d)) d.log(`Would add "${CHROME_LOCAL_MCP_NAME}" to Codex (codex mcp add)`)
-    if (fs.existsSync(path.dirname(claudeDesktopConfig(d.home)))) d.log('Would add it to the Claude desktop app\'s settings (a backup first)')
+    if (claude) d.log(`Would add "${CHROME_LOCAL_MCP_NAME}" to Claude Code (claude mcp add --scope user: ${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})`)
+    if (codex) d.log(`Would add "${CHROME_LOCAL_MCP_NAME}" to Codex (codex mcp add: ${shown(codexConfig(d), 'CODEX_HOME')})`)
+    if (desktopThere) d.log(`Would add it to the Claude desktop app (${claudeDesktopConfig(d.home)}, a backup first)`)
     d.log('Would turn on every browser profile that has the extension')
     return true
   }
@@ -129,28 +162,41 @@ export async function install(d: InstallDeps, o: InstallOptions): Promise<boolea
     fs.renameSync(tmp, program)
   }
   if (o.dev) fs.writeFileSync(d.paths.devFlag, 'the public development extension id is allowed\n', { mode: 0o600 })
+  d.log(`✓ Program in ${program}`)
   const files = registerHost(d)
-  d.log(files.length ? `✓ Registered with your browsers (${files.length})` : '! No Chrome, Edge or Brave found yet. Open Chrome once, then run this again.')
-  const claude = findProgram('claude', d)
+  if (files.length) d.log(`✓ Registered with your browsers:\n${files.map((f) => `  ${f}`).join('\n')}`)
+  else d.log('! No Chrome, Edge or Brave was found.')
   if (claude) {
     run(claude, ['mcp', 'remove', '--scope', 'user', CHROME_LOCAL_MCP_NAME])
-    d.log(run(claude, ['mcp', 'add', '--scope', 'user', CHROME_LOCAL_MCP_NAME, '--', program, 'mcp']) ? '✓ Added to Claude Code' : '! Could not add it to Claude Code. Run: claude mcp add --scope user trina-chrome -- ' + program + ' mcp')
+    d.log(run(claude, ['mcp', 'add', '--scope', 'user', CHROME_LOCAL_MCP_NAME, '--', program, 'mcp']) ? `✓ Added to Claude Code (${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})` : '! Could not add it to Claude Code. Run: claude mcp add --scope user trina-chrome -- ' + program + ' mcp')
   }
-  const codex = findProgram('codex', d)
   if (codex) {
     run(codex, ['mcp', 'remove', CHROME_LOCAL_MCP_NAME])
-    d.log(run(codex, ['mcp', 'add', CHROME_LOCAL_MCP_NAME, '--', program, 'mcp']) ? '✓ Added to Codex' : '! Could not add it to Codex. Run: codex mcp add trina-chrome -- ' + program + ' mcp')
+    d.log(run(codex, ['mcp', 'add', CHROME_LOCAL_MCP_NAME, '--', program, 'mcp']) ? `✓ Added to Codex (${shown(codexConfig(d), 'CODEX_HOME')})` : '! Could not add it to Codex. Run: codex mcp add trina-chrome -- ' + program + ' mcp')
   }
-  const desktop = addToClaudeDesktop(d.home, program)
-  if (desktop === 'added') d.log('✓ Added to the Claude desktop app')
-  if (desktop === 'unreadable') d.log('! The Claude desktop app\'s settings file could not be read; it was left as it is.')
-  if (!claude && !codex && desktop === 'absent') d.log('! Claude Code, Codex or the Claude desktop app was not found. Install one, then run this again.')
-  if (o.profiles !== 'none') {
+  const desktop = want('claude-desktop') ? addToClaudeDesktop(d.home, program) : 'absent'
+  if (desktop === 'added') d.log(`✓ Added to the Claude desktop app (${claudeDesktopConfig(d.home)}; the settings before are in ${claudeDesktopConfig(d.home)}.bak)`)
+  if (desktop === 'unreadable') d.log(`! The Claude desktop app's settings file (${claudeDesktopConfig(d.home)}) could not be read; it was left as it is.`)
+  if (!claude && !codex && desktop === 'absent') {
+    d.log(o.only ? `! ${o.only.map((a) => ({ claude: 'Claude Code', codex: 'Codex', 'claude-desktop': 'The Claude desktop app' })[a]).join(' or ')} was not found. Install ${o.only.length > 1 ? 'one' : 'it'}, then run this again.`
+      : '! Claude Code, Codex or the Claude desktop app was not found. Install one, then run this again.')
+  }
+  let noExtension = false
+  if (files.length && o.profiles !== 'none') {
     const job = new ConnectAll({ env: d.env, ids: d.ids, live: () => liveProfiles(d.paths.run) }, { stores: o.profiles === 'all' })
     const rows = await job.run(o.connectWaitMs ?? 40_000)
     if (rows.length) d.log(`Browser profiles:\n${checklistText(rows)}`)
     const missing = rows.filter((r) => r.state === 'install').length
-    if (missing && o.profiles !== 'all') d.log(`${missing} profile(s) do not have the extension. To add it there too: ${program} connect --all`)
+    noExtension = missing === rows.length
+    if (missing && !noExtension && o.profiles !== 'all') d.log(`${missing} profile(s) do not have the extension. To add it there too: ${program} connect --all`)
+  }
+  if (!files.length) {
+    d.log('Not finished: install Chrome (or Edge or Brave) and the Trina AX extension in it, then run this same command again.')
+    return false
+  }
+  if (noExtension) {
+    d.log('Not finished: no browser profile has the Trina AX extension yet. Add the extension in Chrome, then run this same command again.')
+    return false
   }
   d.log('Done. Quit your AI app completely (⌘Q) and open it again, then press "Done — check" in the extension.')
   return true
@@ -163,10 +209,10 @@ export function uninstall(d: InstallDeps): void {
     try { fs.unlinkSync(f); d.log(`✓ Removed ${f}`) } catch { /* not there */ }
   }
   const claude = findProgram('claude', d)
-  if (claude && run(claude, ['mcp', 'remove', '--scope', 'user', CHROME_LOCAL_MCP_NAME])) d.log('✓ Removed from Claude Code')
+  if (claude && run(claude, ['mcp', 'remove', '--scope', 'user', CHROME_LOCAL_MCP_NAME])) d.log(`✓ Removed from Claude Code (${shown(claudeCodeConfig(d), 'CLAUDE_CONFIG_DIR')})`)
   const codex = findProgram('codex', d)
-  if (codex && run(codex, ['mcp', 'remove', CHROME_LOCAL_MCP_NAME])) d.log('✓ Removed from Codex')
-  if (removeFromClaudeDesktop(d.home, d.paths.program)) d.log('✓ Removed from the Claude desktop app')
+  if (codex && run(codex, ['mcp', 'remove', CHROME_LOCAL_MCP_NAME])) d.log(`✓ Removed from Codex (${shown(codexConfig(d), 'CODEX_HOME')})`)
+  if (removeFromClaudeDesktop(d.home, d.paths.program)) d.log(`✓ Removed from the Claude desktop app (${claudeDesktopConfig(d.home)})`)
   // only our own folder, by its absolute path
   if (path.isAbsolute(d.paths.base) && path.basename(d.paths.base) === '.trina-chrome' && fs.existsSync(d.paths.base)) {
     fs.rmSync(d.paths.base, { recursive: true, force: true })

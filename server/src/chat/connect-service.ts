@@ -20,7 +20,7 @@
 // account. A member's google_app card has no `teamOffer`: only their own Connect, on the app's page (QA TC-8034). A team
 // connection the person may use is "connected", no card.
 import { z } from 'zod'
-import { ADDRESS_KEY_MARK, addressHasSecret, CATALOG_AUTH, splitAddressKeys, CATALOG_KIND, officialService, posesAsListed, teamAppOf, sameListedService, ConnectServiceInput, hasSecret, stepLabel, trustedServiceName, uuidv7, type CatalogService } from '@mycel/shared'
+import { ADDRESS_KEY_MARK, addressHasSecret, CATALOG_AUTH, splitAddressKeys, CATALOG_KIND, officialService, posesAsListed, teamAppOf, sameListedService, ConnectServiceInput, hasSecret, catalogKeyOf, type ConnectCardShown, stepLabel, trustedServiceName, uuidv7, type CatalogService } from '@mycel/shared'
 import { GoogleAppId, IntegrationInput, type Integration, type IntegrationAccess, type IntegrationPatch, type Locale, type TurnConnectBody, type TurnConnectResult, type TurnRequest } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { AuthInfo } from '../services'
@@ -38,7 +38,7 @@ import { googleDriveOf } from '../integrations/google-drive/oauth'
 import { googleAppsOf } from '../integrations/google-apps/service'
 import { APP_NAMES } from '../integrations/google-apps/catalog'
 import { driveAdminStatus } from '../integrations/google-drive/admin-setup'
-import { googleAppAsked, googleAppOwnCard, googleAppTeamCard, googleAppWay } from './connect-google-app'
+import { googleAppAsked, googleAppOwnCard, googleAppReconnectCard, googleAppTeamCard, googleAppWay } from './connect-google-app'
 import { questionsWaitInCall } from './open-questions'
 import { getTemplate, templatesOf } from '../integrations/connections/templates'
 import { DRIVE_TOOL_NAMES } from '../tools/drive'
@@ -65,6 +65,14 @@ export function connectRows(db: Database, userId: string, scope: 'personal' | 't
 }
 
 export const CONNECT_TOOL = 'connect_service'
+/** turns whose connect card the server raised itself (a connection's sign-in that stopped working mid-call:
+ * chat/reconnect-card.ts), while that card is open: there is no connect_service step of the AI's to write the outcome
+ * on, and a patch kept for later would land on the AI's next connect_service step */
+const quiet = new WeakMap<TurnExec, number>()
+/** the outcome beside the AI's connect_service step (none for a card the server raised itself) */
+function patchStep(exec: TurnExec, patch: Parameters<TurnExec['patchToolStep']>[1]) {
+  if (!quiet.get(exec)) exec.patchToolStep(CONNECT_TOOL, patch)
+}
 /** stepLabel's browser tools: connect_service is not one */
 const NO_BROWSER_TOOLS: ReadonlySet<string> = new Set()
 /** tool names the result lists at most (the AI gets them all as tools: in this answer where it goes on, else from the
@@ -133,7 +141,7 @@ export const CONNECTED_NEXT = {
 
 /** the tool result when the card connected it; `drive`: Google Drive, whose tools every turn already has */
 function connectedResult(exec: TurnExec, out: { name: string; status: string; tools?: string[]; note?: string; happened?: string }, drive = false, label?: string): ToolOut {
-  exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectConnected', exec.spec.locale), ...(label ? relabel(st.label, label) : {}) }))
+  patchStep(exec, (st) => ({ detail: tr('connectConnected', exec.spec.locale), ...(label ? relabel(st.label, label) : {}) }))
   const next = drive ? null : CONNECTED_NEXT[exec.noteConnected(out.name) ?? 'next']
   return { content: json({ connected: true, happened: out.happened ?? `${out.name} is connected: the person finished the sign-in on the card and it works now.`, ...out, ...(next ? { next } : {}) }), summary: `${CONNECT_TOOL} -> connected` }
 }
@@ -152,7 +160,7 @@ export function happenedOf(r: Row): string {
  * "not connected". An HTTP API: the AI confirms it now with one harmless read call, whose answer sets the status
  * (service.ts apiRequest). An MCP server: its tools are not known yet, so the AI says it is saved and not checked yet. */
 function unconfirmedResult(exec: TurnExec, row: Row, label: string): ToolOut {
-  exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectUnconfirmed', exec.spec.locale), ...relabel(st.label, label) }))
+  patchStep(exec, (st) => ({ detail: tr('connectUnconfirmed', exec.spec.locale), ...relabel(st.label, label) }))
   const http = row.kind === 'http'
   const next = http ? CONNECTED_NEXT[exec.noteConnected(row.name, true) ?? 'next'] : undefined
   const verify = http
@@ -163,7 +171,7 @@ function unconfirmedResult(exec: TurnExec, row: Row, label: string): ToolOut {
 /** the card's Connect for the team made a team connection that the person who made it is not among the users of */
 const teamOnlyNote = (name: string, L: Locale) => `${name} is connected for the team, but this person is not among the people who may use it, so its tools are not theirs. Say so in one sentence: they can add themselves in ${SCREEN.adminMcp(L)} › ${name} (who may use it), or connect their own in ${SCREEN.connectors(L, name)}.`
 function teamOnlyResult(exec: TurnExec, name: string, L: Locale, label: string): ToolOut {
-  exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectConnected', exec.spec.locale), ...relabel(st.label, label) }))
+  patchStep(exec, (st) => ({ detail: tr('connectConnected', exec.spec.locale), ...relabel(st.label, label) }))
   return { content: json({ connected: true, name, status: 'connected for the team', note: teamOnlyNote(name, L) }), summary: `${CONNECT_TOOL} -> connected for the team` }
 }
 /** the step's label set to the card's (a label that already starts with it keeps what was added after it) */
@@ -309,13 +317,20 @@ export function keyLinksFor(given: { keyPage?: string; keyHelp?: string }, servi
   return { ...(h ? { keyHelp: h.href } : {}), dropped }
 }
 
-/** The tool: early answers without a card, else the card and the wait for the person. */
-export async function connectService(exec: TurnExec, args: unknown): Promise<ToolOut> {
+/** The tool: early answers without a card, else the card and the wait for the person. `quiet`: the server raised it
+ * itself (chat/reconnect-card.ts), so no connect_service step of the AI's takes its outcome. */
+export async function connectService(exec: TurnExec, args: unknown, o: { quiet?: boolean } = {}): Promise<ToolOut> {
+  if (!o.quiet) return connectServiceRun(exec, args)
+  quiet.set(exec, (quiet.get(exec) ?? 0) + 1)
+  try { return await connectServiceRun(exec, args) } finally { quiet.set(exec, (quiet.get(exec) ?? 1) - 1) }
+}
+
+async function connectServiceRun(exec: TurnExec, args: unknown): Promise<ToolOut> {
   const { rt, spec } = exec
   const db = rt.db, L = spec.locale
   /** no card: the AI is told why, in words it can act on; `error`: a refusal, not information */
   const early = (text: string, code: string, error = true): ToolOut => {
-    exec.patchToolStep(CONNECT_TOOL, () => ({ detail: tr(error ? 'connectNotConnected' : 'connectConnected', L) }))
+    patchStep(exec, () => ({ detail: tr(error ? 'connectNotConnected' : 'connectConnected', L) }))
     // a refusal always says no card was shown: the AI had already written "I'll show a connect card" (AI scenario CON-02)
     const said = error && !/no card/i.test(text) ? `${text} No card was shown.` : text
     return { content: [{ type: 'text', text: said }], ...(error ? { isError: true } : {}), summary: `${CONNECT_TOOL} -> no card (${code})` }
@@ -341,13 +356,16 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
    * card for it (Connect for the team, or their own on its page) and a member one with their own Connect; else the words,
    * which hold the app's real next step */
   let gAppCard = false
+  /** the person's own connection of the app needs a new sign-in: the card signs in again (no team way on it) */
+  let gAppReconnect = false
   if (gApp) {
     let way: ReturnType<typeof googleAppWay>
     try {
       const v = googleAppsOf(rt.ctx).view(viewer.id, gApp)
       const app = { name: APP_NAMES[gApp], status: v.status, reason: v.reason, serviceDown: v.serviceDown, shared: v.shared ?? null }
       way = googleAppWay(app, isAdmin(viewer.role), L)
-      gAppCard = !questionsWaitInCall(spec.clientKind) && (googleAppTeamCard(app, isAdmin(viewer.role)) || googleAppOwnCard(app, viewer.role))
+      gAppReconnect = !questionsWaitInCall(spec.clientKind) && googleAppReconnectCard(app, viewer.role)
+      gAppCard = gAppReconnect || (!questionsWaitInCall(spec.clientKind) && (googleAppTeamCard(app, isAdmin(viewer.role)) || googleAppOwnCard(app, viewer.role)))
     } catch { way = { connected: false, text: `${APP_NAMES[gApp]} cannot be connected for this account now.` } }
     if (!gAppCard) return early(way.text, way.connected ? 'google app connected' : 'google app', !way.connected)
   }
@@ -386,7 +404,7 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     // Gmail, Calendar, Docs or Sheets. An owner or admin (#253): the card offers the team's shared Google account (the
     // dialog of Admin › Connected apps) and their own on the app's page, as the welcome tools step does. A member: their
     // own on its page only
-    card = { kind: 'connect_service', requestId: uuidv7(), target: 'google_app', googleApp: gApp, name: APP_NAMES[gApp], scope: 'personal', ...(isAdmin(viewer.role) ? { teamOffer: true } : {}), ...(why ? { why } : {}), expiresAt: expiresAt() }
+    card = { kind: 'connect_service', requestId: uuidv7(), target: 'google_app', googleApp: gApp, name: APP_NAMES[gApp], scope: 'personal', ...(gAppReconnect ? { reconnect: true } : isAdmin(viewer.role) ? { teamOffer: true } : {}), ...(why ? { why } : {}), expiresAt: expiresAt() }
   } else if (a.data.connection) {
     // the person's own connection (or, for an owner or admin, a team connection): anyone else's is the same as none
     const r = getRow(db, a.data.connection)
@@ -395,8 +413,11 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     // an app on the person's computer has no sign-in or key, and only the person sets its command, in Settings on
     // that computer (docs/decisions/20261118-local-app-connectors.md): never a card
     if (r.local_app) return early(`${r.name} is an app on the person's computer: it has no sign-in or key, and only the person sets it up, in ${SCREEN.connectors(L, r.name)} in the desktop app on that computer. No card was shown.`, 'app on the computer')
-    if (r.google_app) return early(`${r.name} signs in again on its own page: the person can do it in ${SCREEN.connectors(L, r.name)} (Reconnect). No card was shown.`, 'google app')
-    if (r.template_id) return early(`"${r.name}" is made from a team template: call connect_service with template "${r.template_id}" instead.`, 'from template')
+    // the person's own Gmail, Calendar, Docs or Sheets: the same card as asking for it by name (a new sign-in when it
+    // needs one, the words of its state otherwise)
+    if (r.google_app) return connectServiceRun(exec, { name: APP_NAMES[r.google_app], ...(a.data.why ? { why: a.data.why } : {}) })
+    // made from an admin's template: that template's card, for the same connection
+    if (r.template_id) return connectServiceRun(exec, { name: r.name, template: r.template_id, ...(a.data.why ? { why: a.data.why } : {}) })
     if (!teamFix && offByTeam(db, r)) return early(ownOff(r.name, viewer, L), 'personal connections off')
     // the person asked to change its key or sign in again (another account, more access) while it works: the same card;
     // a new key is checked before it replaces the old one. A team connection: an admin fixes it here too
@@ -411,7 +432,8 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     if (!t || !templateCovers(db, t.id, viewer.id)) return early('No card: there is no such template for this person. Use the id listed under "Connected services", or fill in the service (kind, url, auth).', 'no template')
     const mine = fromTemplate(db, t.id, viewer.id)
     if (templateDone(mine)) return early(`"${t.name}" is already connected with this person's own key. Its tools are yours in this chat; if you do not have them now, from the person's next message.`, 'template connected', false)
-    card = templateCard(t, why, expiresAt())
+    // one they connected before whose key or sign-in stopped working: the card says it is a reconnect
+    card = { ...templateCard(t, why, expiresAt()), ...(mine ? { reconnect: true } : {}) }
   } else if (target === 'google_drive') {
     let d: ReturnType<ReturnType<typeof googleDriveOf>['status']>
     try { d = googleDriveOf(rt.ctx).status(spec.userId) } catch { return early('Google Drive cannot be connected for this account now.', 'drive unavailable') }
@@ -438,6 +460,15 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     let kind = listed ? CATALOG_KIND : a.data.kind
     const url = listed ? listed.url : a.data.url
     let auth = listed ? CATALOG_AUTH : a.data.auth
+    // the person said they have a key (method key): a listed service that takes one at its official address (the list's
+    // `key`, from its own docs) gets the key card, with the list's page where the key is made; one that only signs in
+    // keeps its sign-in card, and the AI is told so (audit 2026-12-02 #6: "I have an API key" got a sign-in card while
+    // the AI promised a key field). Never a rule for one service: the list says which take a key.
+    const listedKey = listed ? catalogKeyOf(listed) : null
+    if (listed && a.data.method === 'key') {
+      if (listedKey) { auth = 'bearer'; if (!a.data.keyPage && !a.data.keyHelp) a.data.keyPage = listedKey.page }
+      else note = [note, `${listed.name} connects only by signing in at ${listed.name}, not with a key: the card shows a sign-in, with no key field. Tell the person in one line that their key is not needed.`].filter(Boolean).join(' ')
+    }
     const scope = a.data.scope ?? 'personal'
     // who can do it instead, by name, and where (docs/DECISIONS.md "Refusals say why, who and what next"). First, so a
     // member never learns anything about the team's connections from a team request (nor is anything asked first).
@@ -459,7 +490,9 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
         if (found === 'unreachable') return early(`${url} did not answer just now (no answer, or its name did not resolve), so it was not checked and no card was shown. This says nothing about whether it can be connected: tell the person in one sentence and offer to try again in a moment; never say it cannot be connected.`, 'not reachable now')
         if (found === 'none') return early(noEntrance(url, { any: exec.browser, app: !!exec.appWindow, chrome: exec.chromeProfiles.some((p) => !p.app && p.online) }), 'no AI entrance')
         kind = 'mcp'
-        auth = found === 'open' ? 'none' : found === 'sign_in' ? 'oauth' : auth === 'header' ? 'header' : 'bearer'
+        // a service that offers a sign-in may also take a key (Linear's does): the person who said they have a key gets
+        // the key card, and the service's own check of the key on Connect says whether it does
+        auth = found === 'open' ? 'none' : found === 'sign_in' && a.data.method !== 'key' ? 'oauth' : auth === 'header' ? 'header' : 'bearer'
       }
     }
     const missing = [!kind && 'kind', !url && 'url', !auth && 'auth'].filter(Boolean)
@@ -575,9 +608,35 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   }
   // a scheduled run: nobody is there to finish a card (waitForPerson would answer at once)
   if (spec.clientKind === 'schedule') {
-    exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
+    patchStep(exec, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
     return { content: json({ skipped: true, reason: 'a scheduled run: nobody is there to finish a card. Say in the result that the person can ask you to connect it in a chat.' }), summary: `${CONNECT_TOOL} -> skipped (scheduled run)` }
   }
+  return withShown(await cardAndWait(exec, viewer, card, existing, note, shownLabel), card)
+}
+
+/** Which card this is, as the AI is told it (ConnectCardShown): the same cases the web card shows (web/src/lib/
+ * connectCard.ts connectCase). The AI never says before the call which card comes; it describes it from this. */
+export function cardShown(card: Card): ConnectCardShown {
+  const reconnect = !!card.reconnect
+  if (card.target === 'google_drive' || card.target === 'google_app') return { kind: 'google_sign_in', reconnect }
+  if (card.addressKey) return { kind: 'address_with_key', reconnect }
+  const auth = card.service?.auth
+  return { kind: auth === 'bearer' || auth === 'header' ? 'key' : auth === 'oauth' ? 'sign_in' : 'nothing_to_give', reconnect }
+}
+/** the card's kind added to a result of the AI's that is a JSON object (a text answer is left as it is) */
+function withShown(out: ToolOut, card: Card): ToolOut {
+  const first = out.content[0]
+  if (!first || first.type !== 'text') return out
+  let v: unknown
+  try { v = JSON.parse(first.text) } catch { return out }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  return { ...out, content: [{ type: 'text', text: JSON.stringify({ card: cardShown(card), ...v }) }, ...out.content.slice(1)] }
+}
+
+/** The card shown, the wait for the person, and what it came to, for the AI. */
+async function cardAndWait(exec: TurnExec, viewer: Viewer, card: Card, existing: Row | null, note: string | undefined, shownLabel: string): Promise<ToolOut> {
+  const { rt } = exec
+  const db = rt.db, L = exec.spec.locale
   // a reconnect card is for the person's own connection: another key or sign-in goes to it, and Not now never removes it
   const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null, replaceKey: !!card.replaceKey }
   exec.connectCards.set(card.requestId, kept)
@@ -609,16 +668,16 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
     const timedOut = !(o.success && o.data.outcome === 'skipped')
     if (now?.teamOnly && timedOut) return teamOnlyResult(exec, card.name, L, shownLabel)
     if (now?.teamOnly) {
-      exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectConnected', L), ...relabel(st.label, shownLabel) }))
+      patchStep(exec, (st) => ({ detail: tr('connectConnected', L), ...relabel(st.label, shownLabel) }))
       return { content: json({ skipped: true, reason: `The person pressed Not now on the card. ${teamOnlyNote(card.name, L)}` }), summary: `${CONNECT_TOOL} -> skipped (connected for the team)` }
     }
     if (now?.connected && timedOut) return connectedResult(exec, { name: card.name, status: 'connected', note: now.text }, true, shownLabel)
     if (now?.connected) {
-      exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectConnected', L), ...relabel(st.label, shownLabel) }))
+      patchStep(exec, (st) => ({ detail: tr('connectConnected', L), ...relabel(st.label, shownLabel) }))
       return { content: json({ skipped: true, reason: `The person pressed Not now on the card. ${now.text} Do not use it for this request unless they ask.` }), summary: `${CONNECT_TOOL} -> skipped (connected)` }
     }
     if (timedOut) {
-      exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
+      patchStep(exec, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
       const reason = `The card closed with no answer (its time ran out, or the answer was stopped). ${now?.text ?? `Whether ${card.name} is connected could not be checked: do not say it is.`}`
       return { content: json({ skipped: true, reason }), summary: `${CONNECT_TOOL} -> skipped (no answer)` }
     }
@@ -630,13 +689,13 @@ export async function connectService(exec: TurnExec, args: unknown): Promise<Too
   if (kept.integrationId && (!made || (card.target === 'service' && !asShown(made, card)))) { made = null; kept.changed = true }
   // a key change the person closed (or that timed out): nothing changed, the old key still works
   if (kept.replaceKey && !(o.success && o.data.outcome === 'connected')) {
-    exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
+    patchStep(exec, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
     return { content: json({ skipped: true, happened: `No new key was saved: the card closed without a new key that the service took. The old key is still the one in use, and it was not checked again here.`, reason: `The key was not changed: the card closed without a new key that the service took. "${made?.name ?? card.name}" keeps working with its old key; say so in one sentence.` }), summary: `${CONNECT_TOOL} -> key not changed` }
   }
   if (made?.status === 'connected') { const tools = toolNames(exec, made); return connectedResult(exec, { name: made.name, status: made.status, happened: happenedOf(made), ...(tools ? { tools } : {}), ...(note ? { note } : {}) }, false, shownLabel) }
   // saved, checked without a clear answer (the card's outcome, or a card that closed while it read so): the AI confirms it
   if (made && unconfirmedRow(made) && !made.local_app) return unconfirmedResult(exec, made, shownLabel)
-  exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
+  patchStep(exec, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, shownLabel) }))
   const switchToKey = o.success && o.data.outcome === 'skipped' && !!o.data.switchToKey
   const reason = switchToKey ? `The service offers no sign-in for apps, and the person pressed "connect with a key" on the card: call connect_service again now with the same url and auth bearer (and keyPage or keyHelp if you found one). Do not suggest signing in.`
     : made ? `"${made.name}" ${kept.created ? 'was added but is not working yet' : 'is still not working'} (${stateOf(made)}); ${made.scope === 'team' ? `an admin can fix it in ${SCREEN.adminMcp(L)}` : `the person can fix it in ${SCREEN.connectors(L)}`}`
@@ -674,7 +733,7 @@ async function connectCaptured(exec: TurnExec, viewer: Viewer, card: Card, exist
   // a team connection: the admin's own click on its card (who may use it is chosen there)
   if (card.scope === 'team') return { lead: tr('connectCapturedTeam', L, { host }), note: 'A team connection is added on its card by the admin (who may use it is chosen there): the card asks them to paste the key they see on the page. Say that in one line.' }
   const kept: ConnectCard = { integrationId: existing?.id ?? null, running: null, changed: false, version: existing?.version ?? null, created: false, lastProblem: null, replaceKey: !!card.replaceKey }
-  const notConnected = () => exec.patchToolStep(CONNECT_TOOL, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, label) }))
+  const notConnected = () => patchStep(exec, (st) => ({ detail: tr('connectNotConnected', L), ...relabel(st.label, label) }))
   let res: TurnConnectResult
   try { res = await connectSecret(rt.ctx, exec, viewer, card, kept, k.reveal(), {}, L, false) } catch (e) {
     notConnected()

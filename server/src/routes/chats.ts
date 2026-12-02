@@ -43,6 +43,7 @@ import { budgetBlock } from '../admin/budgets'
 import { viewSources } from '../files/sources'
 import { shareAnswerToRoom } from '../chat/answer-share'
 import { deleteReply, listThread, markRead as markThreadRead, sendReply, threadSummaries } from '../chat/threads'
+import { markStepsUndone } from '../chat/step-undone'
 import { roomsOf } from '../rooms/service'
 import { confirmMac } from '../chat/confirm-key'
 import { WIDENING_PAGE } from '../chat/widening'
@@ -743,6 +744,15 @@ export const chatsRoutes: RouteModule = {
       // a shared chat's answer hidden from me: nothing of it (chat/shared-answers.ts)
       if (messageView(rt, chat, auth.user.id, c.get('locale'))?.withheld?.(m.id) && (!m.turn_id || rt.store.turnUser(m.turn_id) !== auth.user.id)) return { files: [], unavailable: 0 }
       return viewSources(ctx.db, ctx.files.fx, () => ctx.files.rules(), auth.user.id, m.id)
+    })
+
+    // "Undone" on steps of my own answer the app took back (chat/step-undone.ts): the asker alone; anyone else, or a
+    // question, gets the 404 of a missing message
+    kit.handle(API.markStepsUndone, ({ c, params, body, auth }) => {
+      const chat = chatOf(rt, c, auth, params.id, 'view').row
+      const m = messageInChat(rt, chat.id, params.messageId)
+      if (m.role !== 'assistant' || !m.turn_id || rt.store.turnUser(m.turn_id) !== auth.user.id) fail('not_found')
+      markStepsUndone(rt, auth.user.id, m.id, body.stepIds)
     })
 
     // "대화방에 보내기": a finished answer of my own chat to a room I am in, as my message, with the linked files asked

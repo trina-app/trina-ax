@@ -68,9 +68,15 @@ async function dialog() {
 test('a member who may not share: who to ask by name, and Ask <owner> for the people picked (no groups offered)', async () => {
   const m = await dialog()
   try {
-    expect(m.get('file-share-why').textContent).toBe('Only Seoyeon can share this file. Ask Seoyeon to share it.')
+    expect(m.get('file-share-why').textContent).toBe('Only Seoyeon can share this file.')
     expect(m.find('file-share-picker-search')).toBeNull()
     expect(m.find('file-share-ask')).toBeNull()
+    // the search shows only after "Ask Seoyeon to share it" (QA audit 12-02 B1)
+    expect(m.find('file-share-ask-picker-search')).toBeNull()
+    const start = m.get('file-share-ask-start')
+    expect(start.textContent).toBe('Ask Seoyeon to share it')
+    await m.click(start)
+    await m.until(() => m.find('file-share-ask-picker-search'), 'the ask search', 2000)
     await m.type('file-share-ask-picker-search', 'sales')
     await m.settle(200)
     expect(m.find('participant-add-group-g1')).toBeNull()

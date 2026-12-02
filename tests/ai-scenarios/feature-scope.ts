@@ -40,6 +40,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'chat.message-notices': { reach: 'explains', why: 'people ask why they were told about a message in a shared chat, or how to mute one' },
   'chat.threads': { reach: 'explains', why: 'the AI reads a thread only when a person asks it to (answer_comments); people ask how it works' },
   'chat.edit-regenerate': { reach: 'explains' },
+  'chat.answer-undo': { reach: 'none', why: 'a button under an answer that takes back its own steps; the answer then says Undone, nothing the AI does or is asked about' },
   'chat.cards': { reach: 'acts', tools: ['ask_user'] },
   'chat.sources': { reach: 'acts', tools: ['read', 'grep'] },
   'chat.share': { reach: 'acts', tools: ['post_to_room'] },

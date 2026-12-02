@@ -703,6 +703,8 @@ async function dropDt(el: FakeElement, dt: Dt) {
   return fire(el, 'drop', dt)
 }
 const folderToasts = () => useUi.getState().toasts.filter((x) => x.text === ko('composer.folders'))
+/** how often the folders line was told: the same notice again folds into the one on screen with a count (store/ui.ts) */
+const folderTold = () => folderToasts().reduce((n, x) => n + (x.count ?? 1), 0)
 
 describe('folders are never attachments', () => {
   test('filesOfDrop: entries tell the folders, which are counted and left out; without entries every file comes back', () => {
@@ -764,13 +766,13 @@ describe('folders dropped on each box', () => {
       await m.settle(30)
       expect(chips(roomBox)).toHaveLength(1)
       expect(roomUploads).toEqual(['notes.txt'])
-      expect(folderToasts()).toHaveLength(1)
+      expect(folderTold()).toBe(1)
       // the thread's box: only a folder, so no chip at all, and its own one line
       await dropDt(m.get('thread-scroller'), folderDrag(['reports'], []))
       await m.settle(30)
       expect(chips(threadBox)).toHaveLength(0)
       expect(roomUploads).toEqual(['notes.txt'])
-      expect(folderToasts()).toHaveLength(2)
+      expect(folderTold()).toBe(2)
     } finally { await m.unmount() }
   })
 
@@ -783,14 +785,14 @@ describe('folders dropped on each box', () => {
       await m.until(() => roomChips(m)[0]?.getAttribute('data-status') === 'done', 'the file\'s chip')
       await m.settle(30)
       expect(roomChips(m)).toHaveLength(1)
-      expect(folderToasts()).toHaveLength(1)
+      expect(folderTold()).toBe(1)
       const input = m.get('room-file-input')
       Object.assign(input, { files: [folderFile('drafts')] })
       await act(async () => { input.dispatchEvent(new FakeEvent('change', { bubbles: true })) })
       await m.settle(30)
       expect(roomChips(m)).toHaveLength(1)
       expect(roomUploads).toEqual(['notes.txt'])
-      expect(folderToasts()).toHaveLength(2)
+      expect(folderTold()).toBe(2)
     } finally { await m.unmount() }
   })
 
@@ -804,7 +806,7 @@ describe('folders dropped on each box', () => {
       await m.until(() => roomChips(m)[0]?.getAttribute('data-status') === 'failed', 'the failed chip')
       expect(roomChips(m)[0]!.textContent).toContain(ko('composer.unreadable'))
       expect(roomChips(m)[0]!.textContent).not.toContain(ko('error.network'))
-      expect(folderToasts()).toHaveLength(0)
+      expect(folderTold()).toBe(0)
     } finally { await m.unmount() }
   })
 

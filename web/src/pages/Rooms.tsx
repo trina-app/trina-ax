@@ -26,14 +26,14 @@ import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import type { Room } from '@mycel/shared/api'
 import { errorText } from '../lib/api'
 import { listTime } from '../lib/format'
-import { listedRoom, plainLine, roomCounts } from '../lib/rooms'
+import { listedRoom, plainLine, previewLine, roomCounts } from '../lib/rooms'
 import { useLocale, useT } from '../i18n'
 import { useRooms } from '../store/rooms'
 import { toast } from '../store/ui'
 import { useMe } from '../store/session'
 import { PeoplePicker } from '../components/rooms/PeoplePicker'
 import { RoomIcon, RoomName, useRoomTitle } from '../components/rooms/RoomIcon'
-import { ROW_MENU_BUTTON, ROW_MENU_SHOWN, RoomPinIcon, RoomSectionAction, RoomUploadMark, SECTION_WORD, UnreadBadge } from '../components/nav/RoomsList'
+import { ROW_MENU_BUTTON, ROW_MENU_SHOWN, RoomPinIcon, RoomSectionAction, RoomUploadMark, SECTION_WORD, ThreadDot, GroupCount, UnreadBadge } from '../components/nav/RoomsList'
 import { SectionEmpty, SectionMenu, useSections } from '../components/nav/SidebarSections'
 import { foldedLook, roomsByKind, withKinds } from '../components/panels/RoomsByKind'
 import { RoomMenu, useRowMenu } from '../components/rooms/RoomMenu'
@@ -231,6 +231,7 @@ function RoomListRow({ room, className }: { room: Room; className: string }) {
         <span className="flex min-w-0 items-center gap-1.5">
           <span className={clsx('truncate', rowName({ unread: bold }))}><RoomName room={room} /></span>
           {room.kind === 'dm' && room.peers[0] && <PresenceText userId={room.peers[0].id} />}
+          <GroupCount room={room} />
           {room.muted && (
             <>
               <BellOff size={12} className="shrink-0 text-faint" aria-hidden />
@@ -242,8 +243,9 @@ function RoomListRow({ room, className }: { room: Room; className: string }) {
           {m && <span className={clsx('ml-auto shrink-0 pl-2 text-xs text-faint', ROW_MENU_SHOWN)}>{listTime(m.createdAt, locale, t('sidebar.yesterday'))}</span>}
         </span>
         <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-sm text-muted">{who ? `${who}: ${what}` : what}</span>
+          <span className="min-w-0 flex-1 truncate text-sm text-muted">{previewLine(who, what)}</span>
           <UnreadBadge room={room} className={ROW_MENU_SHOWN} testId="rooms-row-unread" />
+          <ThreadDot room={room} className={clsx('mr-1', ROW_MENU_SHOWN)} />
         </span>
       </span>
     </Link>

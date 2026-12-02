@@ -21,7 +21,7 @@ import { safeOpsEnabled } from "../safe-ops/runner"
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
+import { chatPlaceWords, CLAUDE_AGENT_TOOL_NAMES, enginePrepTool, FILE_STEP_VERB, FILE_TOOLS, isUuid7, knownStepTool, readableToolName, shellKind, shellWords, STEP_WORDS_OTHER, TEAM_TOOL_PREFIX, type AgentStats, type EngineEvent } from '@mycel/shared'
 import { recordSent, webEcho } from '../tools/connection-urls'
 import { normUrl, rememberUrls } from '../tools/url-gate'
 import { FILE_SUMMARY_LIST_MAX } from '@mycel/shared/api'
@@ -180,6 +180,7 @@ import { namedPaths, NO_OUTSIDE_TOOLS, OWN_CHAT_TEAM_TOOLS, OWN_WORDS_TOOLS, ROO
 import { auditOnceUse, authorsWrite, everyoneWrites, folderAudience, folderId, grantFor, grantsOn, readersOf, ruledBetween, within } from '../rooms/ai-grants'
 import { privateToMe, sharedWithAnyoneAt } from '../files/share-readers'
 import { madeInChat, wholeSavedInTurn } from './shared-actions'
+import { TYPED_COLS, typedText, typedTextOf, type TypedRow } from './typed-text'
 import { wouldSeeFrom } from '../rooms/history'
 import { isOwnerOrAdmin, roomRow } from '../rooms/store'
 import { ext } from '../files/extract'
@@ -495,7 +496,7 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
 
 /** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
  * each sees it (LiveAnswer.step): its waiting row goes for them too (docs/decisions/20261130-shared-chat-waiting-card.md). */
-function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
+export function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
   const chat = rt.store.chatRow(chatId)
   if (!chat || chat.deleted_at || !isSharedRow(chat)) return
   const turnId = (rt.db.query('SELECT turn_id FROM messages WHERE id = ?').get(messageId) as { turn_id: string | null } | null)?.turn_id ?? null
@@ -1702,7 +1703,8 @@ export class TurnExec {
     // the schedule owner): team skills they can read and their own personal skills
     // the sender's own skill of that name (in a shared chat, one some of its people cannot read asks first, below)
     // a guest uses no skills (docs/DECISIONS.md "Guests: only what they were invited to"), a project's own included
-    let invoked = this.restricted || guestTurn ? null : invokedSkill(allSkills, userMsg.content)
+    // (a "/name" the person typed: never one in the AI's question on a card answer, chat/typed-text.ts)
+    let invoked = this.restricted || guestTurn ? null : invokedSkill(allSkills, userMsg.id ? typedTextOf(rt.db, userMsg.id) : userMsg.content)
     // a shared project chat: a skill some of its people cannot read goes in only after the person's yes
     let skillNotShared = ''
     const skillNo = invoked && this.shared ? await this.sharedReadRefusal('skill', { path: skillFolder(invoked.skill.path) }, { step: false }) : null
@@ -2788,8 +2790,9 @@ export class TurnExec {
         // called (chat/tools.ts), before the call reaches the service (tools/connection-urls.ts)
         if (!e.name.startsWith(TEAM_TOOL_PREFIX)) { recordSent(this.rt.db, this.spec.chatId, e.input); this.engineToolIds.add(e.id) }
         if (tool === 'agent') return this.startSubtask(e.id, e.input)
-        // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header
-        if (HIDDEN_STEP_TOOLS.has(tool)) return
+        // naming the chat is not part of the answer: the new title itself shows in the Trina list and the header; nor is
+        // an engine getting a tool ready (Claude Code's tool search: step-labels.ts enginePrepTool)
+        if (HIDDEN_STEP_TOOLS.has(tool) || enginePrepTool(tool)) return
         const kind = ENGINE_TEXT_STEP_KIND(tool)
         // a search whose query is not known yet (Codex names it at the end) shows as running, not as "Web search: "
         // a read of the work folder shows $TRINA_WORK/…, never the server's absolute path, and names no team path
@@ -3002,7 +3005,7 @@ export class TurnExec {
   private endPiece(name: string, input: unknown) {
     // bookkeeping calls (a title, a to-do list, a memory) end no piece: "answer, then remember" keeps its answer (review)
     const tool = name.startsWith(TEAM_TOOL_PREFIX) ? name.slice(TEAM_TOOL_PREFIX.length) : name
-    if (HIDDEN_STEP_TOOLS.has(tool) || INTERIM_KEEPS.has(tool)) return false
+    if (HIDDEN_STEP_TOOLS.has(tool) || INTERIM_KEEPS.has(tool) || enginePrepTool(tool)) return false
     const at = this.pieceStart
     // (a command, a sub-agent's brief and a step's label deliver no words: a piece that repeats them is narration)
     if (at !== null && this.narration.active && this.narration.copiedInto(this.writtenText.slice(at), deliveredArgs(name, input, this.writtenText.slice(at)))) { this.pieceStart = null; return false }
@@ -4231,9 +4234,10 @@ export class TurnExec {
   private askedToSave(): boolean {
     // a scheduled run's message is the task's text, not the person asking now; a message the app sent for them neither
     if (this.spec.clientKind === 'schedule') return false
-    const m = this.rt.db.query('SELECT content, auto_sent FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null; auto_sent: number | null } | null
+    const m = this.rt.db.query(`SELECT ${TYPED_COLS('m')}, m.auto_sent AS auto_sent FROM messages m WHERE m.id = ?`).get(this.spec.userMessageId) as (TypedRow & { auto_sent: number | null }) | null
     if (!m || m.auto_sent) return false
-    const said = withoutQuoteLines(m.content ?? '')
+    // only what the person typed (chat/typed-text.ts: never the AI's question on a card answer)
+    const said = withoutQuoteLines(typedText(m))
     return SAVE_ASK.test(said) && !SAVE_NOT.test(said)
   }
 
@@ -4630,7 +4634,7 @@ export class TurnExec {
       })
       if (!fresh) return { args, note: null }
       // the asker named the folder in this turn's own message: a sub-folder by its name; the folder itself by "my files"
-      const asked = fold(((this.rt.db.query('SELECT content FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null } | null)?.content ?? ''))
+      const asked = fold(typedTextOf(this.rt.db, this.spec.userMessageId))
       const dir = segsOf(written[0]!).slice(0, -1)
       // (a whole word: a folder called "ai" is not named by every message with those letters; a Korean particle may
       // follow it: "QA-SQ에")
@@ -7256,6 +7260,10 @@ type Saved = FileChangeSummary['saved'][number]
  * A folder made empty (move_files / copy_files making their target, ensureFolder) is not a file and is left out; a
  * folder that came with its files (moved, or copied like a skill) stays one row, as before. A moved item is `moved`,
  * unless this answer made it (then it is new where it is now); its old place leaves the list.
+ * Each file as the answer left it (audit A #4: "Created a.txt" for a file a later step put in the trash): a rename or a
+ * move names its new place (a moved folder takes this answer's files in it along), a move to the trash keeps the line
+ * with the trash item (`trashId`: the app says "In the trash" until that step is undone), a restore in the same answer
+ * clears it, and a file deleted for good leaves the list.
  */
 export function fileSummaryOf(rows: readonly FileEventRow[]): FileChangeSummary | null {
   if (!rows.length) return null
@@ -7274,16 +7282,31 @@ export function fileSummaryOf(rows: readonly FileEventRow[]): FileChangeSummary 
       const was = saved.get(r.path)
       saved.delete(r.path)
       if (was) movedOn.set(d.movedTo, was)
+      // a folder moved or renamed: this answer's files in it are where the folder is now
+      const to = d.movedTo
+      for (const [p, s] of [...saved]) if (p.startsWith(`${r.path}/`)) { saved.delete(p); saved.set(to + p.slice(r.path.length), { ...s, path: to + p.slice(r.path.length) }) }
+      continue
+    }
+    if (r.action === 'delete') {
+      // to the trash (its item: the step's Undo or Files › Trash brings it back) or gone for good; a folder takes its files
+      const trashId = typeof d.trashId === 'string' ? d.trashId : undefined
+      for (const [p, s] of [...saved]) if (p === r.path || p.startsWith(`${r.path}/`)) { if (trashId) saved.set(p, { ...s, trashId }); else saved.delete(p) }
+      continue
+    }
+    if (r.action === 'restore' && typeof d.trashId === 'string') {
+      for (const [p, s] of saved) if (s.trashId === d.trashId) { const { trashId: _t, ...rest } = s; saved.set(p, rest) }
       continue
     }
     if ((r.action === 'create' || r.action === 'update' || r.action === 'upload') && !d.conflictCopyOf) {
-      if (saved.has(r.path)) continue
+      // (a file made again where one of this answer went to the trash is a new file there)
+      if (saved.has(r.path) && !saved.get(r.path)!.trashId) continue
       if (typeof d.movedFrom === 'string') {
         const was = movedOn.get(r.path)
         movedOn.delete(r.path)
         // made by this answer: new where it is now; anything else moved here
         saved.set(r.path, was?.action === 'create' && !was.moved ? { path: r.path, action: 'create' } : { path: r.path, action: 'create', moved: true })
-      } else saved.set(r.path, { path: r.path, action: r.action === 'update' ? 'update' : 'create' })
+      } else if (saved.has(r.path)) saved.set(r.path, { path: r.path, action: 'create' })
+      else saved.set(r.path, { path: r.path, action: r.action === 'update' ? 'update' : 'create' })
     } else if (r.action === 'conflict' && typeof d.copy === 'string') conflicts.push({ path: r.path, copyPath: d.copy })
     else if (r.action === 'rejected') rejected.push({ path: r.path.slice(0, 1024), reason: String(d.reason ?? 'denied').slice(0, 300) })
   }
