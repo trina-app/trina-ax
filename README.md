@@ -18,7 +18,7 @@ English · [한국어](README.ko.md) · [日本語](README.ja.md) · [Español](
 
 </div>
 
-https://github.com/user-attachments/assets/d33907fe-6539-4fc6-b8d6-d0e90ebe04df
+https://github.com/user-attachments/assets/03c2f2a7-1b6c-45b0-ad7f-4a5fcfc228ea
 
 <p align="center"><sub>What a new hire's AI can do on day one. The 80-second story.</sub><br>Open source (AGPL-3.0) · Self-host free, no seat limit<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-en.png" height="44" alt="Star Trina AX on GitHub"></a><br><sub>Then press ☆ Star at the top of the page. A star helps more teams find Trina AX.</sub></p>
 
