@@ -103,7 +103,9 @@ func newEngineFix(t *testing.T, from string) *engineFix {
 	return f
 }
 
-func (f *engineFix) base(p ...string) string { return filepath.Join(append([]string{f.tb.base}, p...)...) }
+func (f *engineFix) base(p ...string) string {
+	return filepath.Join(append([]string{f.tb.base}, p...)...)
+}
 
 // install puts a program at app/engines/<n>/<sha12>/<n> and points current at it; returns the sha12.
 func (f *engineFix) install(n string, prog []byte) string {
