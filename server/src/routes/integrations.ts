@@ -64,6 +64,7 @@ export function registerIntegrationRoutes(kit: RouteKit, ctx: AppContext) {
   kit.handle(API.deleteIntegrationIcon, ({ c, auth, params }) => svc().removeIcon(viewer(auth), params.id, c.get('locale')))
   kit.handle(API.setIntegrationTool, ({ c, auth, params, body }) => svc().setTool(viewer(auth), params.id, body.name, body.enabled, c.get('locale')))
   kit.handle(API.stopAlwaysAllow, ({ c, auth, params }) => svc().stopAlwaysAllow(viewer(auth), params.id, c.get('locale')))
+  kit.handle(API.githubReach, ({ auth, params, query }) => svc().githubReach(viewer(auth), params.id, query.fresh === '1'))
   kit.handle(API.refreshIntegration, ({ c, auth, params }) => svc().refresh(viewer(auth), params.id, c.get('locale'), desktopWindow(c, auth, ctx)))
   kit.handle(API.createLocalIntegration, ({ c, auth, body }) => svc().createLocal(viewer(auth), body, c.get('locale'), desktopWindow(c, auth, ctx)))
   kit.handle(API.updateLocalIntegration, ({ c, auth, params, body }) => svc().updateLocal(viewer(auth), params.id, body.spec, c.get('locale'), desktopWindow(c, auth, ctx)))

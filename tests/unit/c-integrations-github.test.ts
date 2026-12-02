@@ -46,6 +46,12 @@ class FakeGitHub {
     { name: 'issue_write', title: 'Write issue', description: 'Create or update an issue', readOnly: false, inputSchema: { type: 'object', properties: { title: { type: 'string' } } }, call: () => text('{"number":1}') },
   ]
 
+  /** the app's installations this account sees (GET /user/installations), and how many repositories each chosen one has */
+  installs: { id: number; account: { login: string; type: string }; repository_selection: 'all' | 'selected' }[] = []
+  chosen = new Map<number, number>()
+  /** answer the installations list with this HTTP status instead */
+  installsStatus = 200
+
   code(verifier: string, redirect = REDIRECT) { const c = `code-${++this.n}`; this.codes.set(c, { verifier, redirect }); return c }
 
   net(): NetOptions {
@@ -63,6 +69,16 @@ class FakeGitHub {
         if (url === 'https://api.githubcopilot.com/.well-known/oauth-protected-resource/mcp/') return json(200, { resource: MCP, authorization_servers: ['https://github.com/login/oauth'], scopes_supported: ['repo', 'read:org'] })
         if (url === 'https://github.com/.well-known/oauth-authorization-server/login/oauth') {
           return json(200, { issuer: 'https://github.com/login/oauth', authorization_endpoint: AUTHORIZE, token_endpoint: TOKEN, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] })
+        }
+        if (url === 'https://api.github.com/user/installations?per_page=100' && r.method === 'GET') {
+          if (auth !== `Bearer ${this.access}` || !this.access) return json(401, { message: 'Bad credentials' })
+          if (this.installsStatus !== 200) return json(this.installsStatus, { message: 'nope' })
+          return json(200, { total_count: this.installs.length, installations: this.installs })
+        }
+        const repos = /^https:\/\/api\.github\.com\/user\/installations\/(\d+)\/repositories\?per_page=1$/.exec(url)
+        if (repos && r.method === 'GET') {
+          if (auth !== `Bearer ${this.access}` || !this.access) return json(401, { message: 'Bad credentials' })
+          return json(200, { total_count: this.chosen.get(Number(repos[1])) ?? 0, repositories: [] })
         }
         if (url === MCP) {
           if (auth !== `Bearer ${this.access}` || !this.access) {
@@ -269,4 +285,56 @@ test('Disconnect ends the token at GitHub with the app as it is now (the person\
   for (let i = 0; i < 100 && gh.revoked.at(-1)!.token !== first; i++) await Bun.sleep(20)
   expect(gh.revoked.at(-1)!.token).toBe(first)
   expect(everything()).not.toContain(SECRET2)
+})
+
+test('the page says where GitHub lets the connection reach: nothing until the app is installed, then the accounts and organizations, from GitHub\'s own list', async () => {
+  putApp()
+  const c = await bob.call('POST', '/api/integrations', github())
+  // before a sign-in there is no token to ask GitHub with
+  expect((await bob.try('GET', `/api/integrations/${c.id}/github-reach`)).status).toBe(409)
+  await signIn(bob, c.id)
+  // signed in, but the app is installed nowhere this account sees: an empty list and the installation page
+  expect(await bob.call('GET', `/api/integrations/${c.id}/github-reach`)).toEqual({ installations: [], more: false, installUrl: 'https://github.com/apps/trina-test/installations/new' })
+  // an organization's owner installs it for all its repositories, and the person chooses three of their own
+  gh.installs = [
+    { id: 11, account: { login: 'trina-app', type: 'Organization' }, repository_selection: 'all' },
+    { id: 12, account: { login: 'octo', type: 'User' }, repository_selection: 'selected' },
+  ]
+  gh.chosen.set(12, 3)
+  // kept a minute, and kept 10 s even for fresh=1 (Check again); after that fresh=1 asks GitHub now
+  expect((await bob.call('GET', `/api/integrations/${c.id}/github-reach`)).installations).toEqual([])
+  expect((await bob.call('GET', `/api/integrations/${c.id}/github-reach?fresh=1`)).installations).toEqual([])
+  gh.now += 10_000
+  // an enterprise-level installation (an account with no login) is left out, never the whole list
+  gh.installs.push({ id: 13, account: { slug: 'big-co', name: 'Big Co' } as any, repository_selection: 'all' })
+  expect(await bob.call('GET', `/api/integrations/${c.id}/github-reach?fresh=1`)).toEqual({
+    installations: [{ account: 'trina-app', kind: 'organization', all: true, repos: null }, { account: 'octo', kind: 'user', all: false, repos: 3 }],
+    more: false, installUrl: 'https://github.com/apps/trina-test/installations/new',
+  })
+  // the token went only to GitHub's MCP server and GitHub's own API, never the app's secret
+  const tokenUrls = new Set(gh.seen.filter((s) => s.auth?.startsWith('Bearer ghu_')).map((s) => new URL(s.url).host))
+  expect([...tokenUrls].sort()).toEqual(['api.github.com', 'api.githubcopilot.com'])
+  expect(gh.seen.filter((s) => s.url.startsWith('https://api.github.com/user/')).some((s) => JSON.stringify(s).includes(SECRET))).toBe(false)
+  // nobody else reads it: another member gets a 404, as for a connection they cannot see
+  expect((await olga.try('GET', `/api/integrations/${c.id}/github-reach`)).status).toBe(404)
+  // GitHub not answering is a 503, and the log names no token
+  gh.installsStatus = 500
+  gh.now += 10_000
+  expect((await bob.try('GET', `/api/integrations/${c.id}/github-reach?fresh=1`)).status).toBe(503)
+  // GitHub refuses the token: refreshed once and asked again, as for any call
+  gh.installsStatus = 200
+  gh.now += 10_000
+  gh.access = 'ghu_CANARY-access-revoked'
+  const before = tokenCalls().length
+  expect((await bob.call('GET', `/api/integrations/${c.id}/github-reach?fresh=1`)).installations).toHaveLength(2)
+  expect(tokenCalls().slice(before)).toEqual([expect.objectContaining({ grant_type: 'refresh_token' })])
+  expect(everything()).not.toContain('CANARY-access-')
+})
+
+test('only a GitHub connection signed in through the server\'s app has a reach: another service, or GitHub with an own app, is a 404', async () => {
+  putApp()
+  const other = await bob.call('POST', '/api/integrations', { kind: 'mcp', name: 'Other', url: 'https://mcp.example.com/mcp', auth: 'oauth' })
+  expect((await bob.try('GET', `/api/integrations/${other.id}/github-reach`)).status).toBe(404)
+  expect((await bob.try('GET', '/api/integrations/does-not-exist/github-reach')).status).toBe(404)
+  expect(gh.seen.some((s) => s.url.startsWith('https://api.github.com/user/'))).toBe(false)
 })

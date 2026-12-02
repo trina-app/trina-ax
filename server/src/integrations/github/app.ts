@@ -88,3 +88,47 @@ export function githubAppView(ctx: AppContext): { ready: boolean; installUrl: st
   const app = githubAppOf(ctx)
   return { ready: !!app, installUrl: app?.slug ? `https://github.com/apps/${app.slug}/installations/new` : null }
 }
+
+/** GitHub's own addresses for what an app's user token reaches (docs.github.com REST "List app installations accessible
+ * to the user access token" and "List repositories accessible to the user access token"). Fixed here: the token goes to
+ * no other address. */
+export const GITHUB_INSTALLATIONS_URL = 'https://api.github.com/user/installations?per_page=100'
+export const githubInstallationReposUrl = (id: number) => `https://api.github.com/user/installations/${id}/repositories?per_page=1`
+/** at most this many "Only select repositories" installations are counted (one request each) */
+const COUNTED = 20
+
+// one installation as GitHub lists it; an account without a login (an enterprise: slug and name) or anything else that
+// does not fit is left out, never the whole list
+const Installation = z.object({
+  id: z.number().int().positive(),
+  account: z.object({ login: z.string().min(1).max(100), type: z.string().max(40).optional() }).passthrough(),
+  repository_selection: z.enum(['all', 'selected']),
+}).passthrough()
+const Installations = z.object({ total_count: z.number().int().nonnegative().optional(), installations: z.array(z.unknown()) }).passthrough()
+const Repos = z.object({ total_count: z.number().int().nonnegative() }).passthrough()
+
+/** The accounts and organizations a GitHub App user token reaches, as GitHub lists them: logins and counts only.
+ * 'refused': GitHub refused the token (401). Throws when GitHub did not answer or answered something else. */
+export async function readGitHubReach(token: string, net: NetOptions): Promise<{ installations: { account: string; kind: 'user' | 'organization'; all: boolean; repos: number | null }[]; more: boolean } | 'refused'> {
+  const get = (url: string) => serviceRequest(url, {
+    method: 'GET',
+    headers: [['Authorization', `Bearer ${token}`], ['Accept', 'application/vnd.github+json'], ['X-GitHub-Api-Version', '2022-11-28']],
+    maxBytes: 1024 * 1024,
+  }, net)
+  const r = await get(GITHUB_INSTALLATIONS_URL)
+  if (r.status === 401) return 'refused'
+  if (r.status !== 200) throw new Error(`github installations: HTTP ${r.status}`)
+  const list = Installations.parse(JSON.parse(r.body.toString('utf8')))
+  const usable = list.installations.flatMap((x) => { const p = Installation.safeParse(x); return p.success ? [p.data] : [] })
+  const shown = usable.slice(0, 100)
+  let counted = 0
+  const installations = await Promise.all(shown.map(async (i) => {
+    let repos: number | null = null
+    if (i.repository_selection === 'selected' && counted++ < COUNTED) {
+      try { const c = await get(githubInstallationReposUrl(i.id)); if (c.status === 200) repos = Repos.parse(JSON.parse(c.body.toString('utf8'))).total_count } catch {}
+    }
+    return { account: i.account.login, kind: i.account.type === 'Organization' ? 'organization' as const : 'user' as const, all: i.repository_selection === 'all', repos }
+  }))
+  // more: GitHub has further pages, or more than 100 it listed (left-out ones that do not fit are not "more")
+  return { installations, more: (list.total_count ?? list.installations.length) > list.installations.length || usable.length > shown.length }
+}

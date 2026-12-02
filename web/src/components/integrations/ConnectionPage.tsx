@@ -24,6 +24,7 @@ import { PhonePickSheet, useDevicePick } from '../DevicePick'
 import { AppDetail, Detail, ExtLink } from './AppDetail'
 import { CardMenu, type CardMenuItem } from './AppConnectorCard'
 import { Note } from './GoogleAppConnector'
+import { GitHubReach } from './GitHubReach'
 import { SignInPanel, type IntegrationActions } from './IntegrationRow'
 import { LocalAppDetails, LocalAppDevices, LocalAppWhere, localAppsBridge } from './LocalApp'
 import { localAppLogo, localAppOf } from '../../lib/localApps'
@@ -240,6 +241,9 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
   // GitHub: the repositories its app may see are chosen on GitHub, on the app's installation page (an organization's
   // owner installs it there, or a member asks them to); the server knows the page (docs/INTEGRATIONS.md "GitHub")
   const installUrl = useCachedRead<IntegrationList>(c?.id === 'github' ? SHARED.integrations : null, readIntegrations).data?.github?.installUrl ?? null
+  // a GitHub connection signed in through that app: where GitHub lets it reach, or that it reaches nothing yet, right
+  // under the header with the install button (GitHubReach.tsx); a connection with an app of its own has no such page
+  const reach = !!installUrl && i.status === 'connected' && i.hasSecret && !i.oauthClient
   // before its tools are known (not signed in, not answering), it may change things: the line says it asks first
   const canChange = i.writePolicy !== 'deny' && (!i.tools.length || i.tools.some((x) => !x.readOnly && x.enabled !== false))
   const toolsNote = i.kind === 'http' ? null : (
@@ -280,7 +284,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
             )}
           </>
         )}
-        status={(flow || failing || unsure || note || alert || teamOff || i.kind === 'local') ? (
+        status={(flow || failing || unsure || note || alert || teamOff || reach || i.kind === 'local') ? (
           <>
             {i.kind === 'local' && <LocalAppWhere />}
             {i.kind === 'local' && <LocalAppDevices i={i} />}
@@ -300,6 +304,7 @@ export function ConnectionPage({ i, actions, onEdit, readOnly, about, alert, chi
                 {manage && <Button size="sm" busy={checking} onClick={() => void actions.refresh(i)} data-testid="integration-error-refresh">{t('integrations.refresh')}</Button>}
               </div>
             )}
+            {reach && !flow && <GitHubReach i={i} manage={manage} />}
             {note && <Note tone="warn" testId="integration-check-failed">{t(note.key, { reason: note.reason, date: note.date ? formatDateTime(note.date, locale) : '' })}</Note>}
             {alert}
           </>
