@@ -834,6 +834,8 @@ describe('the argv of a run', () => {
     expect(sh).toContain('EXIT_CODE=$(nofollow_read "$TD/exit")')
     expect(sh).not.toMatch(/\$\(cat "\$TD\//)
     expect(sh).toContain('[ "$(nofollow_read "$PEXIT")" = 0 ]')
+    // root's passes tell live runs by their cgroup v2 path: no switch without the unified hierarchy
+    expect(sh).toContain('[ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" != cgroup2fs ]; then RUN_MODE=server')
     expect(sh).not.toMatch(/cat "\$PEXIT"/)
     // runs that are the run account already never go back to the server account on a failed trial or walk (an escaped
     // run could spoil either: review of 7fada7cd MEDIUM E)

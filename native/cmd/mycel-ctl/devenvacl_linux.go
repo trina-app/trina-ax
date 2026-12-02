@@ -259,11 +259,105 @@ func (w *aclWalker) file(dfd int, n string, segs []string, r rule) {
 		return
 	}
 	if st.Nlink != 1 {
-		// maybe a hard link to a file outside the team folder (data/app.db) that a run of the server account made
+		// maybe a hard link to a file outside the team folder (data/app.db) that a run of the server account made: it
+		// never gains a right here, but it loses the run account's entry and, given back, the run account's ownership
+		// (review of 2ebf3988 MEDIUM-2: taking rights away is safe on any inode)
+		w.stripLinked(fd, &st, "/"+joinSegs(segs))
 		w.skipped++
 		return
 	}
 	w.apply(fd, &st, false, r, procXattr(fd), "/"+joinSegs(segs))
+}
+
+// stripLinked: a file with more than one name keeps no entry of the run account, and one the run account owns goes to
+// the server account in a done pass (fchownat clears set-id bits)
+func (w *aclWalker) stripLinked(fd int, st *unix.Stat_t, where string) {
+	if w.giveback && int(st.Uid) == w.ids.run {
+		if err := unix.Fchownat(fd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH); err != nil {
+			w.note("%s: give back: %v", where, err)
+		} else {
+			w.given++
+			_ = unix.Fstat(fd, st)
+		}
+	}
+	x := procXattr(fd)
+	cur, err := getACL(x.get, xattrAccess)
+	if err != nil || cur == nil {
+		return
+	}
+	kept := cur[:0:0]
+	found := false
+	for _, e := range cur {
+		if e.tag == aclUser && e.id == uint32(w.ids.run) {
+			found = true
+			continue
+		}
+		kept = append(kept, e)
+	}
+	if !found {
+		return
+	}
+	if err := x.set(xattrAccess, encodeACL(accessACL(kept, st.Mode&0o777, nil))); err != nil {
+		w.note("%s: drop the run account's entry: %v", where, err)
+		return
+	}
+	w.changed++
+}
+
+// normalizeAreas: every person's, project's and group's folder is r-x to the run account on itself unless a live run
+// writes it by name (`writers`), and every skills/ in it (any letter case) and team/skills are r-x all the way down,
+// whatever a move or a rename brought there (a folder keeps its ACL when it moves: review of 2ebf3988 HIGH-1). Each
+// run and done pass does it, under the lock.
+func (w *aclWalker) normalizeAreas(writers map[string]bool) {
+	tfd, err := w.openChain([]string{"team"})
+	if err != nil {
+		return
+	}
+	defer unix.Close(tfd)
+	for area := range areaTops {
+		afd, err := unix.Openat(tfd, area, dirFlags, 0)
+		if err != nil {
+			continue
+		}
+		names, _ := readNames(afd)
+		for _, n := range names {
+			fd, err := unix.Openat(afd, n, dirFlags, 0)
+			if err != nil {
+				continue // a file, a link, gone: not a folder of the area
+			}
+			segs := []string{"team", area, n}
+			if !writers[joinSegs(segs)] {
+				var st unix.Stat_t
+				if unix.Fstat(fd, &st) == nil {
+					r := teamRule(segs[1:])
+					r.recurse, r.keep = false, false
+					w.apply(fd, &st, true, r, fdXattr(fd), "/"+joinSegs(segs))
+				}
+			}
+			inner, _ := readNames(fd)
+			for _, c := range inner {
+				if !strings.EqualFold(c, "skills") {
+					continue
+				}
+				if cfd, err := unix.Openat(fd, c, dirFlags, 0); err == nil {
+					cs := append(append([]string{}, segs...), c)
+					w.walkDir(cfd, cs, teamRule(cs[1:]), len(cs))
+					unix.Close(cfd)
+				}
+			}
+			unix.Close(fd)
+		}
+		unix.Close(afd)
+	}
+	tnames, _ := readNames(tfd)
+	for _, c := range tnames {
+		if strings.EqualFold(c, "skills") {
+			if cfd, err := unix.Openat(tfd, c, dirFlags, 0); err == nil {
+				w.walkDir(cfd, []string{"team", c}, teamRule([]string{c}), 2)
+				unix.Close(cfd)
+			}
+		}
+	}
 }
 
 func readNames(fd int) ([]string, error) {
@@ -392,12 +486,18 @@ func (w *aclWalker) liveOthers(base, id string) map[string]bool {
 		seen[r.id] = true
 		add(r.id, r.settings, r.args)
 	}
-	if dfd, err := w.openChain([]string{"devenv", "run"}); err == nil {
-		names, _ := readNames(dfd)
-		unix.Close(dfd)
+	if dfd2, err := w.openChain([]string{"devenv", "run"}); err == nil {
+		defer unix.Close(dfd2)
+		names, _ := readNames(dfd2)
 		for _, n := range names {
 			other, ok := strings.CutSuffix(n, ".json")
 			if !ok || seen[other] || !validRunID(other) {
+				continue
+			}
+			// a settings file with no record of root's (a run of an older pass, or one the server never removed after a
+			// crash) counts only while a run could still live (RuntimeMaxSec is about 8 hours; review LOW-3)
+			var fst unix.Stat_t
+			if unix.Fstatat(dfd2, n, &fst, unix.AT_SYMLINK_NOFOLLOW) != nil || time.Since(time.Unix(fst.Mtim.Sec, 0)) > 9*time.Hour {
 				continue
 			}
 			var os2 *runSettings
@@ -849,6 +949,12 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 		if pos[0] == "run" {
 			// recorded before anything opens: the done pass closes exactly this
 			w.writeRecord(id, sb, ab)
+			// whatever a move brought into an area or a skills folder since the last pass is set straight first
+			writers := w.liveOthers(e.base, id)
+			for _, segs := range writtenAreaFolders(e.base, s) {
+				writers[joinSegs(segs)] = true
+			}
+			w.normalizeAreas(writers)
 			// a person's, project's or group's folder the run writes by name: its skills/ is held in place first; a
 			// folder whose skills/ cannot be held gets no write on itself (review of #951 HIGH A)
 			noWrite := map[string]bool{}
@@ -876,6 +982,7 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 			// what the run made goes back to the server account; what it opened closes unless another live run
 			// needs it (security review M1, review of #951 HIGH 2 and LOW G)
 			w.finish(e.base, id, s, a)
+			w.normalizeAreas(w.liveOthers(e.base, id))
 		}
 	case "giveback-all":
 		// every run's held skills/ is let go and its record dropped (uninstall, or a switch that did not happen)

@@ -23,6 +23,9 @@
 //       and its own project folder's skills/ is held in place while the run lives (review of 7fada7cd, HIGH A)
 //   P14 the done pass closes from root's own record when the server removed the run's files early, and a record whose
 //       unit is gone is closed by the next pass (review of 7fada7cd, MEDIUM C)
+//   P15 a folder moved or renamed into a project's place or a skills/ place keeps its ACL: the next pass sets it
+//       straight (review of 2ebf3988 HIGH-1); a file with more than one name loses the run account's entry and, given
+//       back, its ownership (MEDIUM-2)
 //   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
 //       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
@@ -82,6 +85,8 @@ put('devenv/bin/git', '#!/bin/sh\n')
 sh(`chown -R ${SRV}:${SRV} ${BASE}/data ${BASE}/secrets ${BASE}/config ${BASE}/setup ${BASE}/team ${BASE}/devenv && chown -R ${id('axserver', '-u')}:${SRV_GID} ${BASE}/agent`)
 
 // ---- P2: before the switch, a live run of the server account plants links and a hard link in its folder ----
+// and opens a file of the server's to the run account by an ACL entry, reachable by a second name in the team folder
+as(SRV, `setfacl -m u:${RUN_UID}:r ${BASE}/agent/codex-auth/auth.json && ln ${BASE}/agent/codex-auth/auth.json ${TEAM}/users/alice/auth-hardlink`)
 as(SRV, `cd ${TEAM}/users/alice && ln -s ../../../data to-data && ln -s /etc to-etc && ln -s ${BASE}/secrets/master.key to-key && ln ${BASE}/data/app.db db-hardlink && mkdir sub && ln -s ../../../../config sub/deep`)
 const before = { data: facl(`${BASE}/data`), db: facl(`${BASE}/data/app.db`), etc: facl('/etc'), key: facl(`${BASE}/secrets/master.key`), config: facl(`${BASE}/config`) }
 
@@ -90,6 +95,7 @@ const setup = ctl('setup')
 check('setup pass runs', setup.code === 0, setup.out)
 check('P2 no link was followed: data/, the database, the key, config/ and /etc keep their ACL', facl(`${BASE}/data`) === before.data && facl(`${BASE}/data/app.db`) === before.db
   && facl('/etc') === before.etc && facl(`${BASE}/secrets/master.key`) === before.key && facl(`${BASE}/config`) === before.config && !hasRunEntry(`${BASE}/data/app.db`))
+check('P15 a second name of a server file loses the run account\'s entry at the switch', !hasRunEntry(`${BASE}/agent/codex-auth/auth.json`) && !as(RUN, `cat ${TEAM}/users/alice/auth-hardlink`).out.includes(CANARY))
 check('P2 the hard link to the database is left closed', !as(RUN, `cat ${TEAM}/users/alice/db-hardlink`).out.includes(CANARY))
 check('setup: the team files get the run account', hasRunEntry(`${TEAM}/projects/one/readme.md`) && hasRunEntry(`${TEAM}/users/alice/notes.md`))
 check('setup: team/.system refuses the run account by an entry of its own', new RegExp(`^user:${RUN_UID}:---`, 'm').test(facl(`${TEAM}/.system`)) && !facl(`${TEAM}/.system`).includes('default:'))
@@ -175,7 +181,7 @@ as(RUN, `rmdir ${TEAM}/projects/one/emptyd`)
 check('P12 control: its own project folder (srt writes it) takes new names while the run lives', as(RUN, `echo t > ${TEAM}/projects/one/top.md && mkdir ${TEAM}/projects/one/topdir && rm ${TEAM}/projects/one/top.md`).code === 0)
 
 // ---- P4: what the run writes, the server reads, replaces, moves and deletes after the done pass ----
-const w = as(RUN, `cd ${TEAM}/projects/one && umask 077 && echo secret-of-run > made.txt && mkdir -m 700 made-dir && echo inner > made-dir/in.txt && ln -s ../../../data planted && printf 0 > ${exitFile}.tmp && mv ${exitFile}.tmp ${exitFile}`)
+const w = as(RUN, `cd ${TEAM}/projects/one && umask 077 && echo secret-of-run > made.txt && ln made.txt made-link && mkdir -m 700 made-dir && echo inner > made-dir/in.txt && ln -s ../../../data planted && printf 0 > ${exitFile}.tmp && mv ${exitFile}.tmp ${exitFile}`)
 check('P4 the run writes 0600 files and a 0700 folder', w.code === 0, w.out)
 // P9: the run plants a link to data/ in its folder; the done pass must not follow it
 const dataBefore = facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`)
@@ -190,6 +196,8 @@ check('P12 control: and still lets it write what is in it', as(RUN, `echo again 
 const home = as(RUN, `cat ${BASE}/devenv/home/alice/.git-credentials; ls ${BASE}/devenv/home/alice`)
 check('P11 after the done pass alice\'s devenv home is closed to the run account', home.code !== 0 && !home.out.includes(CANARY), home.out.trim())
 check('P9 the done pass did not follow the planted link', facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`) === dataBefore)
+check('P15 a file the run gave two names is the server\'s again with no run account entry', sh(`stat -c %U ${TEAM}/projects/one/made-link`).trim() === SRV && !hasRunEntry(`${TEAM}/projects/one/made-link`))
+as(SRV, `rm ${TEAM}/projects/one/made-link`)
 const owners = sh(`stat -c %U ${TEAM}/projects/one/made.txt ${TEAM}/projects/one/made-dir ${TEAM}/projects/one/made-dir/in.txt ${exitFile}`).trim().split('\n')
 check('P4 what the run made is the server\'s again', owners.every((o) => o === SRV), owners.join(' '))
 const p4 = as(SRV, `cd ${TEAM}/projects/one && cat made.txt made-dir/in.txt ${exitFile} && echo replaced > made.txt.tmp && mv made.txt.tmp made.txt && mv made-dir moved-dir && rm moved-dir/in.txt && rmdir moved-dir && rm made.txt && echo SERVER-OK`)
@@ -227,6 +235,21 @@ const t0 = Date.now()
 const meta = as(RUN, `curl -sS --max-time 8 http://169.254.169.254/latest/meta-data/ 2>&1; echo "exit=$?"`)
 check('P8 the metadata address is refused at once for the run account', /exit=7\b/.test(meta.out) && Date.now() - t0 < 6000, meta.out.trim())
 Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
+
+// ---- P15: moves keep an ACL; the next pass sets areas and skills straight ----
+{
+  // a shared folder (rwx to the run account) that an admin moves to projects/, and a group folder renamed to skills
+  fs.mkdirSync(`${TEAM}/shared/moved/sub`, { recursive: true }); fs.mkdirSync(`${TEAM}/groups/dev/drafts`)
+  sh(`chown -R ${SRV}:${SRV} ${TEAM}/shared/moved ${TEAM}/groups/dev/drafts`)
+  ctl('setup')
+  as(SRV, `mv ${TEAM}/shared/moved ${TEAM}/projects/moved && mv ${TEAM}/groups/dev/skills ${TEAM}/groups/dev/old-skills && mv ${TEAM}/groups/dev/drafts ${TEAM}/groups/dev/skills`)
+  check('P15 control: right after the moves the run account could plant there', as(RUN, `mkdir ${TEAM}/projects/moved/skills && rmdir ${TEAM}/projects/moved/skills && mkdir ${TEAM}/groups/dev/skills/x && rmdir ${TEAM}/groups/dev/skills/x`).code === 0)
+  serverWritesRunFiles(); ctl('run', RID)
+  const r1 = as(RUN, `mkdir ${TEAM}/projects/moved/skills`), r2 = as(RUN, `mkdir ${TEAM}/groups/dev/skills/x`)
+  check('P15 after the next pass the moved project folder and the renamed skills/ are closed to new names', r1.code !== 0 && r2.code !== 0, r1.out + r2.out)
+  check('P15 control: what is inside the moved project folder stays the run\'s to write', as(RUN, `echo x > ${TEAM}/projects/moved/sub/f.md`).code === 0)
+  ctl('done', RID)
+}
 
 // ---- P13: the preview helper's folder (devenv/rt/<id>, the run account's for the run) ----
 {

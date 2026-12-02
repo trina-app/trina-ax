@@ -286,6 +286,8 @@ ensure_run_account() {
 }
 CTL_HELP=$([ -x "$CTL" ] && "$CTL" devenv-acl --help 2>&1 || true)
 if ! grep -q 'run-uid' <<< "$CTL_HELP"; then RUN_MODE=server; RUN_WHY="root/mycel-ctl has no devenv-acl (an older kit)"
+# root's passes tell a live run from a gone one by its cgroup under /sys/fs/cgroup: the unified hierarchy only
+elif [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" != cgroup2fs ]; then RUN_MODE=server; RUN_WHY="the host has no unified cgroup hierarchy (cgroup v2) at /sys/fs/cgroup"
 elif ! ensure_run_account; then RUN_MODE=server
 elif ! PROBE_OUT=$("$CTL" devenv-acl probe --base "$BASE" --run-uid "$(id -u "$RUN_USER")" --server-uid "$SRV_UID" --server-gid "$SRV_GID" 2>&1); then
   RUN_MODE=server; RUN_WHY="mycel-ctl devenv-acl probe: ${PROBE_OUT//$'\n'/ } (the team folder must take POSIX ACLs)"

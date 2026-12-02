@@ -37,6 +37,14 @@
     `skills/` (any letter case; the server makes an empty one for the run when there is none) is bound onto itself by
     root: a mount point cannot be renamed, removed or replaced by anyone, the server still writes in it, and the done
     pass lets it go (review of 7fada7cd, HIGH A). A folder whose `skills/` cannot be held gets no write on itself.
+  - A folder keeps its ACL when it is moved or renamed (an admin moves `shared/x` to `projects/x`, a member renames
+    `drafts` to `skills`). So every run and done pass sets each person's, project's and group's folder back to r-x on
+    itself (unless a live run writes it by name) and every `skills/` there and `team/skills` to r-x all the way down
+    (review of 2ebf3988, HIGH-1). Between such a move and the next pass, a run that is live and has escaped srt could
+    still write there.
+  - A file with more than one name never gains a right from root's passes, but loses any entry of `axrun` and, in a
+    done pass, `axrun`'s ownership (review of 2ebf3988, MEDIUM-2): a hard link to `data/` planted before the switch
+    with an ACL entry of its own is closed too.
   - A person's own folders in `devenv/` (home with its logins, `hp`, `chat-home`, `work`, its `rt/` folder) open to
     `axrun` for that person's run and lose every entry of `axrun`, all the way down, at its done pass, unless another
     live run uses them: a run that overlapped and still holds a folder open inside cannot change anything there either
@@ -44,7 +52,8 @@
   - The done pass closes from root's own record (`<base>/root/devenv-runs/<runId>.json`, written by the run pass with
     the run's cgroup), not from the server's settings file, which the server removes as soon as the exit file is there
     (a run that escaped srt can write it early). A record whose cgroup is gone (a unit that ended without its done
-    pass) is closed by the next pass. One pass at a time (`flock` on `<base>/root/devenv-acl.lock`). Review of
+    pass) is closed by the next pass; a settings file without a record counts for at most 9 hours. The switch needs
+    the unified cgroup hierarchy (cgroup v2) at `/sys/fs/cgroup`, as Debian 13 and Ubuntu 24.04 have. One pass at a time (`flock` on `<base>/root/devenv-acl.lock`). Review of
     7fada7cd, MEDIUM C.
   - The server never acts through a link in a folder `axrun` writes: a run's output, exit and log files are opened as
     regular files with one name, without following a link and without waiting on a fifo (a job's log is cut through
@@ -89,6 +98,8 @@
     person. One uid per run, like the Mac team server's slot pool, is the follow-up.
   - An older `mycel-ctl` (a downgrade) re-applies the firewall without the run account's line: runs then go out like
     any other local account until this version's install-srt.sh runs again.
+  - While a run lives, the server cannot rename or move to the trash a `skills/` that run's folder holds (the mount
+    point is busy): Files says the move failed; it works after the run.
   - In the folder a run writes by name, it can make a folder named `Skills` (another letter case) while it runs:
     the server loads skills only from `skills` (exact name), so nobody's AI follows it.
   - Docker keeps the server account for its runs (D1, follow-up): it has no systemd to start a run as another account.
