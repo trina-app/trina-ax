@@ -95,6 +95,22 @@ describe('the boundary instead of a blank page', () => {
     expect(() => b.render()).toThrow('a real bug')
     expect(ChunkErrorBoundary.getDerivedStateFromError(other)).toEqual({ error: other, decided: false, reloading: false })
   })
+  test('it tells the layout when its part failed and when it is tried again (the phone\'s bars come back meanwhile)', () => {
+    const told: boolean[] = []
+    const b = new ChunkErrorBoundary({ children: createElement('p', null, 'page'), resetKey: '/rooms/a', onFailed: (f) => told.push(f) })
+    b.setState = ((p: object) => { b.state = { ...b.state, ...p } }) as never
+    b.state = { error: chunk, decided: false, reloading: false }
+    useUi.setState({ conn: 'reconnecting' })
+    b.componentDidCatch(chunk)
+    b.componentDidCatch(new Error('a real bug'))
+    expect(told).toEqual([true])
+    ;(b as { props: { resetKey: string } }).props = { ...b.props, resetKey: '/rooms' } as never
+    b.componentDidUpdate({ resetKey: '/rooms/a' })
+    expect(told).toEqual([true, false])
+    b.componentWillUnmount()
+    useUi.setState({ conn: 'open' })
+    _resetChunkReloadForTest()
+  })
   test('another page tries again; nothing is remounted for that', () => {
     const b = boundary('/admin/members')
     let next: unknown = null
