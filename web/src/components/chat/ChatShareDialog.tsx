@@ -63,6 +63,7 @@ import { openShareChat } from './ShareChat'
 import { useCopyChatLink } from './copyChatLink'
 import { useChatActions } from './chatActions'
 import { ShareCopyLink } from '../ShareCopyLink'
+import { SideChatShareDialog } from './SideChatShareDialog'
 
 /** The check for one list of picks (`for`: its audienceKey): asking, answered (with the key a save carries), or failed.
  * `again`: the save answered with the check instead of saving (no key: the preview failed; or something changed). */
@@ -528,12 +529,13 @@ function shareAgain(c: Chat) {
  * project, this dialog for the rest. */
 export function startShare(chat: Target['chat'], kind: ShareKind) {
   if (kind === 'project') openShareChat(chat.id)
+  // (a side chat: the host opens its room's share, SideChatShareDialog.tsx)
   else openChatShare(chat, { personal: kind === 'personal' })
 }
 
 /** What the Share items open, from anywhere (the title menu, every row's "⋯", the line under the box, the move dialog
  * after a move): one dialog for the app (ChatShareHost, App.tsx). */
-type Target = { chat: Pick<Chat, 'id' | 'title'> & Partial<Pick<Chat, 'projectId' | 'shared'>>; personal: boolean; seq: number; returnTo: HTMLElement | null; pick?: readonly ProjectParticipant[] }
+type Target = { chat: Pick<Chat, 'id' | 'title'> & Partial<Pick<Chat, 'projectId' | 'shared' | 'sideRoomId'>>; personal: boolean; seq: number; returnTo: HTMLElement | null; pick?: readonly ProjectParticipant[] }
 const useChatShareHost = create<{ open: Target | null; seq: number }>(() => ({ open: null, seq: 0 }))
 export const openChatShare = (chat: Target['chat'], o: { personal?: boolean; pick?: readonly ProjectParticipant[] } = {}) => {
   // the control that opened it, found now: a menu item goes with its menu, so focus returns to the menu's trigger
@@ -555,6 +557,8 @@ export function ChatShareHost() {
     else if (at.current.key !== here.key) useChatShareHost.setState({ open: null })
   }, [open, here.key])
   if (!open) return null
+  // a room's side chat is shared with its room's people only (docs/decisions/20261202-side-chat-share-room.md)
+  if (open.chat.sideRoomId) return <SideChatShareDialog key={open.seq} chat={open.chat} returnTo={open.returnTo} onClose={() => useChatShareHost.setState({ open: null })} />
   return <ChatShareDialog key={open.seq} chat={open.chat} personal={open.personal} returnTo={open.returnTo} pick={open.pick} onClose={() => useChatShareHost.setState({ open: null })} />
 }
 

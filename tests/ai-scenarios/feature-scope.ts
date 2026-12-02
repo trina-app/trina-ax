@@ -26,6 +26,7 @@ export const FEATURE_SCOPE: Record<string, Scope> = {
   'auth.google-signup': { reach: 'explains' },
   'auth.google-reauth': { reach: 'explains' },
   'auth.devices': { reach: 'explains' },
+  'auth.admin-mfa': { reach: 'none', why: 'the code step comes before the app opens: no chat until it is done' },
   'account.profile': { reach: 'explains' },
   'account.status': { reach: 'explains' },
   'account.deletion': { reach: 'explains' },

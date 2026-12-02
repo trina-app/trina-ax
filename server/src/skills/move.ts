@@ -27,6 +27,7 @@ import { activePeople } from '../team-files/service'
 import { SKILLS_DIR, skillRootOf } from './guard'
 import { mayChangeSkill, skillAtPath } from './versions'
 import { SKILL_TEXT, st } from './text'
+import { mkdirsPinned, readFilePinned, readdirPinned } from '../policy/pinned'
 const st_ = st
 
 /** A skill folder this large is moved on the Files screen. */
@@ -178,11 +179,11 @@ function skillFiles(ctx: AppContext, user: Principal, from: string, L: Locale): 
     const r = authorize(ctx.files.fx, ctx.files.rules(), user, rel, 'read')
     const st = fs.lstatSync(r.abs)
     if (st.isSymbolicLink()) throw new HttpError('conflict', st_('moveLink', L), { params: { reason: 'skill_link' } })
-    if (st.isDirectory()) { for (const n of fs.readdirSync(r.abs).sort()) walk(`${r.rel}/${n}`); return }
+    if (st.isDirectory()) { for (const n of readdirPinned(r.abs).sort()) walk(`${r.rel}/${n}`); return }
     if (!st.isFile()) return
     if (st.nlink > 1) throw new HttpError('conflict', st_('moveHardLink', L, { path: r.rel }), { params: { reason: 'skill_hard_link' } })
     if (out.length >= MOVE_MAX_FILES || (total += st.size) > MOVE_MAX_BYTES) throw new HttpError('payload_too_large', st_('moveTooLarge', L), { params: { reason: 'skill_too_large' } })
-    const bytes = fs.readFileSync(path.join(root, ...r.rel.split('/')))
+    const bytes = readFilePinned(path.join(root, ...r.rel.split('/')))
     out.push({ path: r.rel, size: bytes.length, sha: crypto.createHash('sha256').update(bytes).digest('hex'), bytes })
   }
   walk(from)
@@ -381,7 +382,7 @@ function replan(ctx: AppContext, user: Principal, rel: string, to: SkillLevel, t
   // the target's skills folder may not be there yet: made now (it has no rules of its own, so its folder's rules apply)
   const parent = plan.target.split('/').slice(0, -1)
   authorize(ctx.files.fx, ctx.files.rules(), user, parent.join('/'), 'write', { mustExist: false, createDirs: true })
-  fs.mkdirSync(path.join(ctx.files.fx.root, ...parent), { recursive: true, mode: 0o700 })
+  mkdirsPinned(path.join(ctx.files.fx.root, ...parent), 0o700)
   return plan
 }
 
@@ -396,7 +397,7 @@ export function runMove(ctx: AppContext, userId: string, rel: string, to: SkillL
   componentC(ctx).files.move(userId, plan.source, plan.target, 'fail', { confirm: true, turnId: o.turnId ?? null, tool: o.tool ?? 'skill_move', skillMove: true })
   // into the person's own folder: the moved SKILL.md loses its origin line (it is theirs now); the bytes the card showed
   if (plan.dropsOrigin) {
-    const moved = fs.readFileSync(path.join(ctx.files.fx.root, ...plan.entry.split('/')))
+    const moved = readFilePinned(path.join(ctx.files.fx.root, ...plan.entry.split('/')))
     ctx.files.humanSave(userId, plan.entry, Buffer.from(withOrigin(moved.toString('utf8'), false), 'utf8'), crypto.createHash('sha256').update(moved).digest('hex'))
   }
   audit(ctx.db, {

@@ -299,6 +299,9 @@ export const TENANT_COMMANDS = {
     args: z.union([z.strictObject({ owner: z.literal(true) }), z.strictObject({ username: AccountUsername })]),
     stdin: null, output: z.object({ url: HttpsUrl, expiresAt: IsoTime }), timeoutSec: 30,
   },
+  /** an owner or admin lost the authenticator app and the recovery codes (trina-ax server/src/auth/mfa.ts, CASA 3.3.1):
+   * remove it and end the person's sign-ins; they add a new one at their next sign-in. `removed`: there was one. */
+  'mfa-reset': { args: z.strictObject({ username: AccountUsername }), stdin: null, output: z.object({ ok: z.literal(true), removed: z.boolean() }), timeoutSec: 30 },
   /** the new owner of a hosted team claimed recovery (a recovery and billing contact) in the console: reset links for
    * owners and admins may go out again (trina-ax docs/DECISIONS.md W6 "Hosted teams"). `cleared`: there was a lock. */
   'owner-recovery-claimed': { args: NoArgs, stdin: null, output: z.object({ ok: z.literal(true), cleared: z.boolean() }), timeoutSec: 30 },

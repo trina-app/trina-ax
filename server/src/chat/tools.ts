@@ -49,6 +49,7 @@ import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../poli
 import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
+import { askShownAnswer } from './ask-record'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
@@ -124,6 +125,7 @@ import { hideAllArgs, hideKeysInArgs, KEY_HIDING_TOOLS, KeyRefusal, UNCHECKED_RE
 import { mapCopyPaths } from './copy-paths'
 import { sharedCopyMap } from './chat-files-share'
 import { completeRedactorFor } from '../integrations/connections/redact'
+import { auditBrowser, resultOf } from './ai-action-audit'
 
 export interface Tool {
   name: string
@@ -1903,7 +1905,9 @@ function bTools(exec: TurnExec): Tool[] {
           exec.patchToolStep('ask_user', () => ({ detail: tr('notAnswered', L) }))
           return { ...text(JSON.stringify({ skipped: true })), summary: 'ask_user -> skipped' }
         }
-        exec.patchToolStep('ask_user', () => ({ detail: (Array.isArray(answer) ? answer.join(', ') : String(answer)).slice(0, 4000) }))
+        // the step shows and keeps a picked option's label, never text the person typed (a password, a code: chat/ask-record.ts);
+        // the AI gets the real answer as this call's result
+        exec.patchToolStep('ask_user', () => ({ detail: askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L).slice(0, 4000) }))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
     },
@@ -1971,14 +1975,17 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
   /** where the call runs, for its step ("· 'Work' 프로필", "· 앱 브라우저"): `labelled` once the call's end put it on
    * the step with its one patch; a call that ends sooner (a refusal, a card that waits after the answer: QA of 0.22.0, a
    * step without its profile) gets it on the way out, so every step in the person's Chrome says where it ran */
-  type At = { ranIn: string; labelled: boolean }
+  type At = { ranIn: string; labelled: boolean; where?: { app: true } | { profile: string } }
   return {
     name: stepTool, description, inputSchema,
     async call(rawArgs) {
-      const at: At = { ranIn: '', labelled: false }
-      try { return await run(rawArgs, at) } finally {
+      const at: At = { ranIn: '', labelled: false, ...(exec.browserVia === 'chrome' ? {} : { where: { app: true as const } }) }
+      let r: Awaited<ReturnType<Tool['call']>> | null = null
+      try { r = await run(rawArgs, at); return r } finally {
         const said = at.ranIn
         if (said && !at.labelled) exec.patchToolStep(stepTool, (s) => ({ label: s.label.endsWith(said) ? s.label : `${s.label} · ${said}` }))
+        // the admins' activity log: one row per call (chat/ai-action-audit.ts), never the page or what was typed
+        auditBrowser({ db: rt.db, userId: spec.userId, chatId: spec.chatId, turnId: spec.turnId, redact: (t) => exec.redact(t) }, { tool: stepTool, args: rawArgs, result: resultOf(r), summary: r?.summary, ...(at.where ? { where: at.where } : {}) })
       }
     },
   }
@@ -2002,6 +2009,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           // the call runs as in a desktop turn without profiles (its sites, its cards, its Always)
           win = exec.appWindow!
           ranIn = at.ranIn = exec.redact(tr('chromeStepApp', spec.locale))
+          at.where = { app: true }
           if (name === 'file_upload' && rt.relay.paneVersion(spec.userId, win) < BROWSER_BRIDGE_VERSION) {
             return { ...text('Not run: the desktop app on this computer is too old to attach files in its own browser. Use one of the user\'s browser profiles for this step, or tell the user to update the desktop app (it updates itself when restarted).', true), summary: `${name} -> not run (app browser too old for file_upload)` }
           }
@@ -2010,6 +2018,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           win = chromeWindowOf(profile.linkId)
           // the step says which profile it ran in (two profiles of one person look the same otherwise)
           ranIn = at.ranIn = exec.redact(tr('chromeStepProfile', spec.locale, { profile: profileWhere(profile) }))
+          at.where = { profile: profile.label }
         }
         // a scheduled run: no script of the AI's own in the person's signed-in pages (nobody watches it)
         if (profile && spec.clientKind === 'schedule' && (name === 'javascript_tool' || (name === 'browser_batch' && Array.isArray(args.actions) && args.actions.some((a) => (a as { name?: unknown })?.name === 'javascript_tool')))) {
@@ -2102,7 +2111,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
           const keep = teamAllowsAlways(rt.db)
           const allowedHere = () => { const k = paneSiteKey(u.href!); if (k) { officeHosts.add(k); sites.add(k) } }
           if (exec.allowedHosts.has(host) || (keep && rt.siteGranted(spec.userId, host))) { allowedHere(); return 'ok' }
-          const decision = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url: url.slice(0, 2000), host, reason: tr('browserSite', spec.locale, { host }), ...(keep ? {} : { noAlways: true as const }) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+          const decision = await exec.waitForPerson(officeSiteCard(exec, url.slice(0, 2000), host, keep, profile), { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
           if (decision === 'once' || decision === 'always') allowedHere()
           if (decision === 'always' && keep) rt.grantSite(spec.userId, host)
           else if (decision === 'once' || decision === 'always') exec.allowedHosts.add(host)
@@ -2238,6 +2247,18 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
  * to do next"): no retry, no other tool, one short question. */
 export const CHROME_STOPPED = 'The user pressed Stop in their browser, so this answer stops here: nothing more is done, in the browser or with any other tool. Do not call any tool again in this answer. Tell the user in one short sentence what was done so far, and ask what they want to do next.'
 
+/**
+ * The office-network card (a private address: the office grant, browser_site_grants). In one of the person's own
+ * Chrome profiles it says so, as every other card there does: `chrome` and the profile, and Always names the host it
+ * keeps; else (the desktop app's own browser) the in-app browser's office card. QA TC-9642: the card for a Chrome
+ * profile said "in the in-app browser".
+ */
+export function officeSiteCard(exec: Pick<TurnExec, 'spec'>, url: string, host: string, keep: boolean, profile: { label: string; app?: boolean } | null): Extract<TurnRequest, { kind: 'browser_site' }> {
+  const L = exec.spec.locale
+  if (profile && !profile.app) return { kind: 'browser_site', requestId: uuidv7(), url, host, chrome: true, office: true, profile: profile.label, reason: tr('chromeOfficeSite', L, { host, profile: profile.label }), ...(keep ? { site: host } : { noAlways: true as const }) }
+  return { kind: 'browser_site', requestId: uuidv7(), url, host, reason: tr('browserSite', L, { host }), ...(keep ? {} : { noAlways: true as const }) }
+}
+
 /** a call asks the person about at most this many sites in a row in their Chrome (a page that keeps sending it on to new
  * sites stops here) */
 const CHROME_SITE_ASKS = 3
@@ -2271,7 +2292,7 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
   if (spec.clientKind === 'schedule') return `Not opened: ${host} is not allowed in ${where}, and nobody can answer a question during a scheduled run. Tell the user: open it once in a chat and press "Always allow" for that profile (or add it in Settings › Browser), and the task can use it from then on.`
   if (need.office) {
     if (exec.allowedHosts.has(host) || (keep && rt.siteGranted(spec.userId, host))) { office.add(host); sites.add(host); return null }
-    const d = await exec.waitForPerson({ kind: 'browser_site', requestId: uuidv7(), url, host, reason: tr('browserSite', spec.locale, { host }), ...(keep ? {} : { noAlways: true as const }) }, { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
+    const d = await exec.waitForPerson(officeSiteCard(exec, url, host, keep, profile), { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
     if (d !== 'once' && d !== 'always') return `The user did not allow opening ${host} (an office-network address) in their Chrome. Stop and tell the user what you could not do.`
     if (d === 'always' && keep) rt.grantSite(spec.userId, host)
     else exec.allowedHosts.add(host)

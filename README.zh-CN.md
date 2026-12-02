@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>整个团队共用的 AI。</b><br>
+<b>整个团队共用的 AI 工作空间。</b><br>
 Trina AX 把团队的文件、技能和工具集中在一台服务器上。每个人的 AI 都从这里开始。<br>同事的 AI 会话，点开就能接着做。AI 只能打开提问者本人能打开的文件。
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-zh.png" height="40" alt="无需注册，1 分钟试用"></a>
@@ -18,7 +18,7 @@ Trina AX 把团队的文件、技能和工具集中在一台服务器上。每�
 
 </div>
 
-https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
+https://github.com/user-attachments/assets/69b253cb-f86a-4322-b6b4-ad0065cf8e95
 
 <p align="center"><sub>入职第一天，新员工的 AI 能做什么？80 秒短片。</sub><br>开源（AGPL-3.0）· 自托管免费，不限人数<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-zh.png" height="44" alt="在 GitHub 上为 Trina AX 点 Star"></a><br><sub>点开后，再点页面顶部的 ☆ Star。Star 越多，知道 Trina AX 的团队就越多。</sub></p>
 
@@ -65,27 +65,27 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 ### 新人的 AI，也像组长一样干活
 
-每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人要一份报价单、报告或清单时，AI 会按和组长的 AI 一样的步骤、一样的格式来做。
+每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人用平常的话要一份方案、报告或清单时，AI 会自己找到团队的技能和模板，按和组长的 AI 一样的步骤、一样的格式来做。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="销售负责人 Sam 通过表单运行团队技能 Customer quote，为 Harbor Market 做报价单；接着刚入职的 Jordan 用同一个技能为 Northwind Foods 做报价单。最后两份并排摆着：版式、栏目和合计框都是团队的报价单样式，只有客户、品目和金额不同。"></picture>
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordan 入职第一天，Trina 首页显示“Welcome to Dawnroute, Jordan · Sam invited you”。Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案；Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后是“Same team skill, same result”：组长 Sam（在 Dawnroute 6 年）和新人 Jordan（第一天）的方案并排放在一起，设计一样。">
 
 ### 看同事怎么用 AI，再接着往下做
 
 在团队项目里打开同事的 AI 会话，就能看到他们具体问了什么、AI 是怎么做的；看懂学会了，直接接着往下问。新的回答按你本人的权限处理。其他会话也能像 Google Drive 里的文件一样，共享给个人或小组。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina 打开 Leo 和 Sam 在 Food expo 项目里开始的 Expo card news 会话，一边开着图文卡片（深色封面上写着“Food arrives cold, every time.”），一边读他们问了什么。她请 Trina 把封面改成倒计时，Trina 按她的权限处理，把第 1 张改成奶油色背景、超大的“2 days to go”和展位 B14。"></picture>
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="在 Food expo 项目里，Mina 打开 Sam 的 Expo card news 会话，展开 Sam 的步骤，再打开他的成果：四张青绿色封面的普通卡片新闻。她请 Trina 用团队新的品牌照片和卡片新闻技能重做；用她的权限运行的 Trina 回答在同一个文件里重做了四张带照片的卡片：超大的 B14 封面、箱子尺寸、展会 9 折优惠和下午 2 点的现场演示。">
 
-### 大脑在团队服务器上，双手在你的电脑上
+### 用整个团队的大脑，在你自己的电脑上干活
 
 团队的 AI 运行在团队服务器上，每一步也在那里决定；真正的操作在你自己的电脑上、你自己的 Chrome 里，用你已登录的网站完成。你的电脑只做服务器让它做的事：打开你允许的网站、使用你连接的应用、运行你点“运行”批准的命令。在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="在 Chrome 里，Mina 在团队聊天中请 Trina 根据团队的 Booth shift plan，在 Dawnroute 办公网络上的活动登记页（Event desk）登记展会展位的人员。Trina 在团队服务器上读取排班表，然后在它自己的 Chrome 窗口里（标签组“Trina AX · Register”，位于 Chrome 的调试提示栏下方）填好四个人并保存。"></picture>
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina 从电脑上附上 Expo booth staff.xlsx，请 Trina 在她的 Chrome 里把这些人登记到办公室的活动登记页。Trina 读完表格，从团队的 Expo brief 里找到登记页地址，在 Mina 的 Chrome 里填好 Dawnroute 活动登记页的两步：四个人，以及他们周四和周五的班次。页面显示“4 people and 8 shifts saved for booth B14”。 接着在桌面应用里，她请 Trina 把展位排班表存成 CSV 放进下载文件夹：Trina 先显示要运行的完整命令，她点 Run，文件内容就打印在她自己的终端里。">
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 
 像在 Google Drive 里一样，把文件夹共享给个人或小组：可查看或可编辑，也可以只限几个人打开。每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查，所以每个人的 AI 能打开的正好是本人能打开的。Mina 打不开 Finance，她的 AI 也打不开。[权限说明](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="在管理 › 文件夹权限里，管理员打开 Sales 文件夹的共享窗口（Sales 小组可编辑、其他所有人可查看、已限制访问），然后查看 Mina 能打开哪些：Finance 在“无法打开”下面。"></picture>
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="在管理 › 文件夹权限里，管理员打开 Sales 文件夹的共享对话框，添加 Marketing 组，打开限制访问，把 Marketing 设为查看者，然后保存。在“每个人能打开什么”里，Mina 的列表中 Finance 在“无法打开”下：她的 AI 也只能打开她能打开的文件夹。">
 
 **文件按内容就能找到。** 每天夜里，团队的 AI 会读一遍共享、小组和项目文件夹里新增和改动的文件，给每个文件写一行说明，讲清它是什么。所以哪怕扫描件叫 `temp.pdf`、照片叫 `IMG_2031.jpg`，也能按内容找到。这一步用的是团队的 AI 账号，从不读取个人文件夹。我们用 2238 个虚构文件做了测试：184 个问题里，Claude Code 有这些说明时找对了 181 个，没有时找对 172 个。
 
@@ -99,8 +99,7 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 <td width="50%"><h4>全局搜索</h4>用 ⌘K 搜索聊天、历史、项目、文件、技能和定时任务。<br><br><img src="docs/site/images/search/palette.webp" alt="⌘K 搜索：聊天、历史、项目、文件、技能和定时任务"></td>
 </tr>
 <tr>
-<td width="50%"><h4>在聊天旁边问</h4>侧边聊天只有你能看到；点一下，Trina 的回答就发到聊天里。<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crew 聊天里的参展规定 PDF，旁边是 Trina 的侧边聊天：一份展位清单的回答和“发送到聊天”按钮"></td>
-<td width="50%"><h4>像 Slack 一样的团队聊天，自带 Trina AI</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
+<td colspan="2"><h4>像 Slack 一样的团队聊天，每个聊天旁都有 Trina</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。在只有你能看到的侧边聊天里问 Trina，点一下就把回答发到聊天里。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
 </tr>
 </table>
 
@@ -120,6 +119,8 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 一台服务器以 Claude Code 和 Codex 作为整个团队的引擎。每个人的设备都连到这台服务器，服务器再连到你们团队接入的 AI 账号。
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="每个人的设备（Mac、Windows、iPhone、Android、浏览器）都连到团队的 Trina 服务器。服务器里，一道权限检查挡在引擎（Claude Code 或 Codex；在 Linux 上有自己的系统账号和沙箱）、团队云盘和已连接应用的前面。服务器把请求发给团队接入的 AI 账号。"></picture>
+
+一台服务器如何把每个人的 AI 隔开：[技术细节](docs/how-permissions-work.md)（英文）。
 
 ### AI 没有自己的权限
 

@@ -489,6 +489,7 @@ function registerIpc() {
   ipcMain.on('ui:create-google', (e) => fromShell(e) && createTeam?.google())
   ipcMain.on('ui:create-send-code', (e, email: unknown) => fromShell(e) && typeof email === 'string' && void createTeam?.sendCode(email.slice(0, 300)))
   ipcMain.on('ui:create-verify', (e, code: unknown) => fromShell(e) && typeof code === 'string' && void createTeam?.verifyCode(code.slice(0, 20)))
+  ipcMain.on('ui:create-verify-mfa', (e, code: unknown) => fromShell(e) && typeof code === 'string' && void createTeam?.verifyMfa(code.slice(0, 20)))
   ipcMain.on('ui:create-other-email', (e) => fromShell(e) && createTeam?.otherEmail())
   ipcMain.on('ui:create-cancel', (e) => fromShell(e) && createTeam?.cancel())
   ipcMain.on('ui:create-submit', (e, name: unknown, slug: unknown, agreedAt: unknown) => {

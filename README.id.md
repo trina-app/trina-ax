@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>AI yang dipakai seluruh tim Anda.</b><br>
+<b>Ruang kerja AI yang dipakai seluruh tim Anda.</b><br>
 Trina AX menyatukan file, skill, dan alat tim Anda di satu server. AI setiap orang mulai dari situ.<br>Lanjutkan sesi AI rekan kerja dari titik terakhirnya. AI hanya bisa membuka file yang bisa dibuka orang yang bertanya.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-id.png" height="40" alt="Coba dalam 1 menit, tanpa daftar"></a>
@@ -18,7 +18,7 @@ Trina AX menyatukan file, skill, dan alat tim Anda di satu server. AI setiap ora
 
 </div>
 
-https://github.com/user-attachments/assets/b1837bf4-0ea6-442c-8404-a72e9962057b
+https://github.com/user-attachments/assets/65b491a6-220e-47bb-acc8-266704e5b2b5
 
 <p align="center"><sub>80 detik: apa yang bisa dilakukan AI karyawan baru di hari pertama.</sub><br>Open source (AGPL-3.0) · Pasang sendiri gratis, tanpa batas jumlah pengguna<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-id.png" height="44" alt="Beri bintang Trina AX di GitHub"></a><br><sub>Lalu tekan ☆ Star di bagian atas halaman. Bintang dari Anda membantu lebih banyak tim menemukan Trina AX.</sub></p>
 
@@ -65,27 +65,27 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 ### AI karyawan baru bekerja seperti AI ketua tim
 
-AI semua orang mulai dari skill tim, aplikasi terhubung, dan file yang sama. Jadi saat karyawan baru meminta penawaran harga, laporan, atau daftar periksa, AI-nya mengikuti langkah yang sama dan memakai format yang sama seperti AI ketua tim.
+AI semua orang mulai dari skill tim, aplikasi terhubung, dan file yang sama. Jadi saat karyawan baru meminta proposal, laporan, atau daftar periksa dengan kata-kata biasa, AI-nya menemukan sendiri skill dan templat tim, lalu mengikuti langkah dan format yang sama seperti AI ketua tim.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="Sam, ketua tim penjualan, menjalankan skill tim Customer quote dari formulirnya untuk Harbor Market; lalu Jordan, yang baru bergabung, menjalankan skill yang sama untuk Northwind Foods. Di akhir, kedua penawaran berdampingan dengan desain penawaran tim: tata letak, bagian, dan kotak total yang sama, masing-masing dengan pelanggan, barang, dan harganya sendiri."></picture>
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Di hari pertama Jordan, beranda Trina menampilkan “Welcome to Dawnroute, Jordan · Sam invited you”. Jordan meminta Trina dengan kata-kata biasa untuk membuat proposal bagi Northwind Foods; Trina sendiri memakai skill proposal dan templat tim, lalu proposalnya terbuka. Di akhir, “Same team skill, same result”: Sam (ketua tim, 6 tahun di Dawnroute) dan Jordan (karyawan baru, hari pertama) dengan proposal mereka berdampingan dalam desain yang sama.">
 
 ### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
 Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka minta dan bagaimana AI mengerjakannya, belajar darinya, lalu lanjutkan dari situ. Setiap jawaban baru berjalan dengan akses Anda sendiri. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina membuka sesi Expo card news yang dimulai Leo dan Sam di proyek Food expo dan membaca apa yang mereka minta, dengan konten carousel terbuka di sampingnya: sampul gelap bertuliskan “Food arrives cold, every time.”. Ia meminta sampul hitung mundur, dan jawaban Trina, yang berjalan dengan akses Mina, mengubah kartu 1 menjadi kartu krem dengan “2 days to go” besar dan booth B14."></picture>
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="Di proyek Food expo, Mina membuka sesi Expo card news milik Sam, membuka langkah-langkah Sam, lalu membuka hasilnya: empat kartu berita polos dengan sampul hijau toska. Ia meminta Trina membuatnya ulang dengan foto merek baru dan skill kartu berita milik tim; jawaban Trina, dengan akses Mina, membuat ulang empat kartu di file yang sama dengan foto, sampul B14 besar, ukuran kotak, penawaran pameran 10%, dan demo langsung pukul 2 siang.">
 
-### Satu otak tim di server, tangan di komputer Anda
+### Bekerja di komputer Anda sendiri, dengan otak seluruh tim
 
 AI tim Anda berjalan di server tim dan memutuskan setiap langkah di sana; pekerjaannya sendiri berjalan di komputer Anda, di Chrome Anda sendiri, dengan situs yang sudah Anda masuki. Komputer Anda hanya melakukan yang diminta server: membuka situs yang Anda izinkan, memakai aplikasi yang Anda hubungkan, dan menjalankan perintah yang Anda setujui dengan Jalankan. Di situs web, AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="Di Chrome, Mina meminta Trina lewat chat tim untuk mendaftarkan staf booth pameran di Event desk Dawnroute, halaman di jaringan kantor, berdasarkan Booth shift plan tim. Trina membaca rencana itu di server tim, lalu bekerja di jendela Chrome miliknya sendiri (grup tab “Trina AX · Register”, di bawah bilah debugging Chrome): mengisi empat orang dan menyimpan daftarnya."></picture>
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina melampirkan Expo booth staff.xlsx dari komputernya dan meminta Trina mendaftarkan orang-orang ini di meja acara kantor lewat Chrome-nya. Trina membaca lembar itu, menemukan alamat meja acara di Expo brief tim, lalu mengisi dua langkah di meja acara Dawnroute dalam Chrome Mina: empat orang, lalu shift Kamis dan Jumat mereka. Halaman menampilkan “4 people and 8 shifts saved for booth B14”. Lalu, di aplikasi desktop, ia meminta Trina menyimpan jadwal shift booth sebagai CSV di folder Unduhan: Trina menampilkan perintah persisnya, Mina mengeklik Run, dan isi file tercetak di terminalnya sendiri.">
 
 ### Bagikan folder seperti di Google Drive. AI setiap orang mendapat akses yang sama
 
 Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, atau batasi folder hanya untuk beberapa orang. AI setiap orang bisa membuka persis apa yang bisa dibuka orang itu, karena setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Mina tidak bisa membuka Finance, jadi AI-nya juga tidak bisa. [Cara kerja izin](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="Di Admin › Izin folder, admin membuka dialog Bagikan untuk folder Sales (Editor untuk grup Sales, Viewer untuk semua orang lain, akses dibatasi), lalu mengecek apa yang bisa dibuka Mina: Finance ada di bagian yang tidak bisa dibuka."></picture>
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="Di Admin › Izin folder, admin membuka dialog Bagikan untuk folder Sales, menambahkan grup Marketing, menyalakan Batasi akses dan menjadikan Marketing sebagai Pelihat, lalu menyimpan. Di Apa yang bisa dibuka seseorang, daftar Mina menampilkan Finance di bawah Tidak bisa dibuka: AI-nya membuka folder yang sama dengan Mina.">
 
 **File ditemukan dari isinya.** Setiap malam, AI tim membaca file baru dan yang berubah di folder bersama, grup, dan proyek, lalu menulis keterangan satu baris untuk setiap file. Jadi, hasil pindai bernama `temp.pdf` atau foto bernama `IMG_2031.jpg` tetap ditemukan dari isinya. Fitur ini memakai akun AI tim dan tidak pernah membaca folder pribadi. Dalam pengujian dengan 2.238 file fiktif, Claude Code menemukan file yang tepat untuk 181 dari 184 pertanyaan dengan keterangan ini, dan 172 tanpa keterangan.
 
@@ -99,8 +99,7 @@ Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, at
 <td width="50%"><h4>Cari apa saja</h4>⌘K di seluruh chat, riwayat, proyek, file, skill, dan tugas terjadwal.<br><br><img src="docs/site/images/search/palette.webp" alt="Pencarian ⌘K di chat, riwayat, proyek, file, skill, dan tugas terjadwal"></td>
 </tr>
 <tr>
-<td width="50%"><h4>Tanya di samping ruang mana pun</h4>Chat samping yang hanya Anda lihat; satu klik mengirim jawaban Trina ke ruang itu.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="PDF aturan peserta pameran dari ruang Expo booth crew, dengan chat samping Trina di sebelahnya: jawaban berupa daftar periksa booth dan tombol kirim ke ruang"></td>
-<td width="50%"><h4>Chat tim seperti Slack, tetapi dengan Trina AI</h4>Saluran untuk semua orang dan untuk setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
+<td colspan="2"><h4>Chat tim seperti Slack, dengan Trina di samping setiap ruang</h4>Saluran untuk semua orang dan setiap grup, saluran privat, pesan langsung, obrolan grup, utas, dan @mention, di web, desktop, dan ponsel. Tanya Trina di chat samping yang hanya Anda lihat, lalu kirim jawabannya ke ruang itu dengan satu klik.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="Saluran Marketing di chat tim: saluran dan pesan langsung di kiri, reaksi dan @mention, jawaban yang dikirim ke saluran, dan utas yang terbuka di kanan"></td>
 </tr>
 </table>
 
@@ -120,6 +119,8 @@ Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, at
 Satu server menjalankan Claude Code dan Codex sebagai mesin untuk seluruh tim. Perangkat semua orang terhubung ke server itu, dan server terhubung ke akun AI yang dihubungkan tim Anda.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Perangkat semua orang (Mac, Windows, iPhone, Android, browser) terhubung ke server Trina milik tim. Di dalamnya, satu pengecekan izin berada di depan mesin (Claude Code atau Codex; dengan akun OS dan sandbox sendiri di Linux), drive tim, dan aplikasi yang terhubung. Server mengirim permintaan ke akun AI yang dihubungkan tim."></picture>
+
+Bagaimana satu server memisahkan AI setiap orang: [detail teknisnya](docs/how-permissions-work.md) (bahasa Inggris).
 
 ### AI tidak punya akses sendiri
 

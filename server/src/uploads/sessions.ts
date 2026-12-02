@@ -14,7 +14,7 @@ import type { UploadComplete, UploadSession, UploadTarget } from '@mycel/shared/
 import { UPLOAD_CHUNK_SIZE } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import { newId } from '../db'
-import { HttpError } from '../http/errors'
+import { HttpError, fail } from '../http/errors'
 import { authorize } from '../policy/authorize'
 import { badSegment } from '../policy/names'
 import { assertStorageRoom } from '../system/storage'
@@ -30,6 +30,10 @@ import { assertGuestUploadSize } from './guest-limit'
 import { roomsOf } from '../rooms/service'
 import { assertRoomUpload } from '../rooms/project-room'
 import { personLocale } from '../files/media-text'
+import { assertUploadType, typeProblemMessage, uploadTypeProblem } from './file-type'
+
+/** The name an upload is kept under: a folder target's last segment, else the target's name. */
+const targetName = (t: UploadTarget): string => (t.kind === 'path' ? t.path.slice(t.path.lastIndexOf('/') + 1) : t.name)
 
 /** idle expiry: every accepted chunk moves expires_at to now + this */
 export const SESSION_TTL_MS = 24 * 3600_000
@@ -112,6 +116,11 @@ export class UploadSessions {
 
   /** Early checks (complete checks again: rules may change during a long upload). */
   private checkTarget(userId: string, t: UploadTarget, sha256: string, size?: number) {
+    // a program or script by its name: refused before a byte is sent (uploads/file-type.ts; the content is checked at
+    // complete)
+    if (uploadTypeProblem(targetName(t), new Uint8Array(0)) === 'blocked_extension') {
+      fail('validation', typeProblemMessage('blocked_extension', personLocale(this.ctx.db, userId)), { fields: { 'body.target': 'blocked_extension' } })
+    }
     // a guest's own limit, whatever the target (uploads/guest-limit.ts; a room target checks it in its own words below):
     // refused before a byte is sent or any disk room is reserved
     if (t.kind !== 'room' && size !== undefined) assertGuestUploadSize(this.ctx.db, userId, size)
@@ -225,6 +234,8 @@ export class UploadSessions {
       fileError('conflict', 'checksum', { sha256: sha })
     }
     const target = JSON.parse(r.target) as UploadTarget
+    // the assembled file's type (uploads/file-type.ts, CASA 5.2.1): refused for good, nothing of it is kept
+    try { assertUploadType(targetName(target), this.part(id), personLocale(this.ctx.db, userId), target.kind === 'transcribe' ? 'audio' : 'any') } catch (e) { this.drop(id); throw e }
     let result: UploadComplete
     if (target.kind === 'path') {
       const slash = target.path.lastIndexOf('/')

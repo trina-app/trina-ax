@@ -146,8 +146,7 @@
                       "enum": [
                         "terminal_read",
                         "terminal_run",
-                        "terminal_stop",
-                        "terminal_files"
+                        "terminal_stop"
                       ]
                     }
                   ]
@@ -163,15 +162,6 @@
                   "type": "integer",
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991
-                },
-                "user": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "alwaysOff": {
-                  "type": "boolean",
-                  "const": true
                 },
                 "sites": {
                   "maxItems": 2000,
@@ -222,23 +212,6 @@
                     "id",
                     "title"
                   ]
-                },
-                "shared": {
-                  "type": "object",
-                  "properties": {
-                    "chat": {
-                      "type": "string",
-                      "maxLength": 120
-                    }
-                  },
-                  "required": [
-                    "chat"
-                  ]
-                },
-                "window": {
-                  "type": "string",
-                  "minLength": 8,
-                  "maxLength": 64
                 }
               },
               "required": [
@@ -676,66 +649,12 @@
                         "closed",
                         "refused",
                         "cancelled",
-                        "copied",
                         "error"
                       ]
                     },
                     "tab": {
                       "type": "string",
                       "maxLength": 40
-                    },
-                    "tabBy": {
-                      "type": "string",
-                      "enum": [
-                        "person",
-                        "ai"
-                      ]
-                    },
-                    "rule": {
-                      "type": "string",
-                      "maxLength": 1000
-                    },
-                    "added": {
-                      "maxItems": 10,
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "pattern": {
-                            "type": "string",
-                            "maxLength": 1000
-                          },
-                          "folder": {
-                            "type": "string",
-                            "maxLength": 1000
-                          }
-                        },
-                        "required": [
-                          "pattern",
-                          "folder"
-                        ]
-                      }
-                    },
-                    "removed": {
-                      "maxItems": 50,
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "pattern": {
-                            "type": "string",
-                            "maxLength": 1000
-                          },
-                          "folder": {
-                            "type": "string",
-                            "maxLength": 1000
-                          }
-                        },
-                        "required": [
-                          "pattern",
-                          "folder"
-                        ]
-                      }
                     }
                   },
                   "required": [

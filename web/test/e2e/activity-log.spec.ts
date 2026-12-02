@@ -157,6 +157,25 @@ test('grouped by day, repeats folded into one row that opens, and each row has i
   await expect.poll(() => rows(page).count()).toBeGreaterThan(before)
 })
 
+test("the AI's browser and app actions: what it used, the address, where, the result, in words", async ({ page }) => {
+  await open(page)
+  const browser = rows(page).filter({ has: page.locator('[title="ai.browser"]') })
+  await expect(browser).toContainText('Bob used a browser through the AI')
+  await browser.getByRole('button').click()
+  const d = browser.getByTestId('activity-detail')
+  await expect(d).toContainText(t['audit.key.address'])
+  await expect(d).toContainText('shop.example.com/cart')
+  await expect(d).toContainText(t['audit.where.profile'].replace('{profile}', 'Work'))
+  await expect(d).toContainText(t['adminux.audit.done'])
+  const app = rows(page).filter({ has: page.locator('[title="ai.local_app"]') })
+  await expect(app).toContainText('Bob used an app on a computer through the AI')
+  await app.getByRole('button').click()
+  const a = app.getByTestId('activity-detail')
+  await expect(a).toContainText('Aside')
+  await expect(a).toContainText('open_page')
+  await expect(a).toContainText(t['audit.result.notRun'])
+})
+
 for (const scheme of ['light', 'dark'] as const) {
   test(`the activity log has no serious accessibility problems (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })

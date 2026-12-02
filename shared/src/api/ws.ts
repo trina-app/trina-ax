@@ -255,14 +255,17 @@ export const AskUserRequest = z.object({
 export const BrowserSiteRequest = z.object({ kind: z.literal('browser_site'), requestId: z.string(), url: z.string(), host: z.string(), reason: z.string().optional(),
   /** the team's "Always allow" switch is off (Admin › Team AI settings): the card offers no Always; older servers omit it */
   noAlways: z.literal(true).optional(),
-  /** a public site the AI wants to use in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md); absent: an
-   * office-network address (the in-app browser's office card) */
+  /** the card is about the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md): a public site, or an
+   * office-network address with `office`; absent: the in-app browser's office-network card */
   chrome: z.literal(true).optional(),
   /** the site "Always allow" keeps (shared/src/web-site.ts siteToKeep), named on its button; absent: no Always for good
    * here (an IP address, a public suffix, a random-looking name) */
   site: z.string().max(260).optional(),
   /** the name of the person's browser profile the site would open in (`chrome`) */
   profile: z.string().max(60).optional(),
+  /** with `chrome`: an office-network address (not a public site) in that profile; Always keeps the office grant for
+   * the host (`site` is the host). Older web apps ignore it and show the Chrome card (QA TC-9642) */
+  office: z.literal(true).optional(),
   /** "Allow all sites in this profile" is offered (decision `all`; docs/decisions/20261129-chrome-profile-allow-all.md) */
   allSites: z.literal(true).optional(),
   /** ...and with it "모든 프로필에 적용" (decision `all_profiles`; docs/decisions/20261130-browser-all-profiles.md); an older

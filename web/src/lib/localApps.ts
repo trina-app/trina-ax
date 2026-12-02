@@ -18,11 +18,13 @@ export interface LocalAppEntry {
   install: MessageKey
   /** what to do when it connects and still cannot reach anything (Aside: an account no Aside Browser profile uses) */
   help?: MessageKey
+  /** the app is on the computer but its command-line tool is not (reason local_cli_missing): how to add the tool */
+  cliMissing?: MessageKey
 }
 
 export const LISTED_LOCAL_APPS: readonly LocalAppEntry[] = [
-  { id: 'aside', name: 'Aside', logo: 'aside.png', line: 'localApps.aside.line', install: 'localApps.aside.install', help: 'localApps.aside.noProfiles' },
-  { id: 'ego-lite', name: 'ego lite', logo: 'ego-lite.svg', line: 'localApps.egoLite.line', install: 'localApps.egoLite.install' },
+  { id: 'aside', name: 'Aside', logo: 'aside.png', line: 'localApps.aside.line', install: 'localApps.aside.install', help: 'localApps.aside.noProfiles', cliMissing: 'localApps.aside.cliMissing' },
+  { id: 'ego-lite', name: 'ego lite', logo: 'ego-lite.svg', line: 'localApps.egoLite.line', install: 'localApps.egoLite.install', cliMissing: 'localApps.egoLite.cliMissing' },
   { id: 'playwright', name: 'Playwright', logo: 'playwright.svg', line: 'localApps.playwright.line', install: 'localApps.playwright.install' },
   { id: 'chrome-devtools', name: 'Chrome DevTools', logo: 'chrome-devtools.png', line: 'localApps.chromeDevtools.line', install: 'localApps.chromeDevtools.install' },
 ]
@@ -38,6 +40,8 @@ export const localAppById = (id: string) => LISTED_LOCAL_APPS.find((a) => a.id =
 export const localAppSpec = (a: LocalAppEntry): LocalAppSpec => LOCAL_APP_PRESETS.find((p) => p.id === a.id)!.spec
 /** the app's own download page (macOS and Windows builds); none for the npx presets (their install line names Node.js) */
 export const localAppDownload = (a: LocalAppEntry): string | null => LOCAL_APP_PRESETS.find((p) => p.id === a.id)?.download ?? null
+/** the app's own page on installing its command-line tool (LocalAppPreset.cliHelpUrl), or null */
+export const localAppCliHelp = (a: LocalAppEntry): string | null => LOCAL_APP_PRESETS.find((p) => p.id === a.id)?.cliHelpUrl ?? null
 
 /** Two commands run the same program the same way: the part the computer's confirm covers (its settings' names aside:
  * those are the person's own). */

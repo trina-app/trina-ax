@@ -5,7 +5,8 @@
 # The instance name gives no arguments: run-wrap reads them from <base>/devenv/run/<runId>.args (the server writes it;
 # the sandbox cannot read that folder). Per-run memory, CPU and tasks come from `systemctl set-property --runtime`.
 # A run is not a child of the server, so it does not inherit the server unit's sandbox as a scope did. The lines
-# below the mark copy it from scripts/linux/systemd/server.service.in (tests/unit/dev-env-srt.test.ts compares them).
+# below the mark copy it from scripts/linux/systemd/server.service.in, except the folders, which are fewer
+# (tests/unit/dev-env-srt.test.ts compares them).
 # install=@ID@
 [Unit]
 Description=Trina dev environment run %i (@ID@)
@@ -28,11 +29,16 @@ MemorySwapMax=0
 RuntimeMaxSec=29400
 KillMode=control-group
 TimeoutStopSec=20
-# ---- the server unit's sandbox (same values) ----
+# ---- the server unit's sandbox (same values, but the folders: below) ----
 UMask=0027
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=-@BASE@/app -@BASE@/data -@BASE@/team -@BASE@/config -@BASE@/secrets -@BASE@/setup -@BASE@/status -@BASE@/run/tools -@BASE@/devenv
+# A run writes only the team folder and the dev environment's folders (srt's settings narrow it further per run). The
+# server's own folders, the engine's and the server's environment file are not there at all in a run unit: a second
+# wall under srt's settings, so a settings or srt bug does not reach the database, the secrets or the engine's login
+# (docs/decisions/20261202-box-shell-dedicated-user.md; the account switch of the Mac team server is not here yet).
+ReadWritePaths=-@BASE@/team -@BASE@/devenv
+InaccessiblePaths=-@BASE@/data -@BASE@/config -@BASE@/secrets -@BASE@/setup -@BASE@/status -@BASE@/root -@BASE@/run -@BASE@/run-launcher -@BASE@/agent -/etc/default/@ID@
 ProtectHome=yes
 PrivateTmp=yes
 ProtectClock=yes

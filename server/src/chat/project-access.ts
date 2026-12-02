@@ -28,6 +28,7 @@ import { tr } from './i18n'
 import { wideningAnswers, type WideningResult, type WideningSubject } from './widening'
 import { placeWords } from './place-words'
 import { skillsUnder } from '../skills/switch-on'
+import { readdirTypesPinned, rmTreePinned, rmdirPinned, type DirEntry } from '../policy/pinned'
 
 const isAdminRole = (p: Pick<Principal, 'role'>) => p.role === 'owner' || p.role === 'admin'
 const segsOf = (p: string) => (p === '' ? [] : p.split('/'))
@@ -144,10 +145,10 @@ export function makeProjectFolder(ctx: AppContext, o: { id: string; name: string
  * otherwise folder, row and rules all stay, so whatever is in it stays the members' alone. */
 export function unmakeProjectFolder(ctx: AppContext, made: { path: string; abs: string }, o: { onlyEmpty?: boolean } = {}): void {
   if (o.onlyEmpty) {
-    try { fs.rmdirSync(made.abs) } catch (e) {
+    try { rmdirPinned(made.abs) } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') { ctx.log.warn('project folder kept after a failed share: not empty', { path: made.path }); return }
     }
-  } else try { fs.rmSync(made.abs, { recursive: true, force: true }) } catch {}
+  } else try { rmTreePinned(made.abs) } catch {}
   const f = getFolderByPath(ctx.db, made.path)
   if (f) ctx.db.transaction(() => { ctx.db.query('DELETE FROM folder_rules WHERE folder_id = ?').run(f.id); ctx.db.query('DELETE FROM folders WHERE id = ?').run(f.id) })()
 }
@@ -305,8 +306,8 @@ function whatTheySee(ctx: AppContext, folder: string, caller: string, readable: 
   }
   let files = 0, othersFiles = 0, seen = 0
   const walk = (segs: string[]) => {
-    let entries: fs.Dirent[]
-    try { entries = fs.readdirSync(path.join(root, ...segs), { withFileTypes: true }) } catch { return }
+    let entries: DirEntry[]
+    try { entries = readdirTypesPinned(path.join(root, ...segs)) } catch { return }
     for (const e of entries) {
       if (++seen > FILES_SCAN_MAX) return
       if (hiddenEntry(e.name, segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(root, ...segs, e.name))) continue

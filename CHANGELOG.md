@@ -5,6 +5,46 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.33.1 — 2026-12-02
+
+- Admin notes: 0.33.1 is an app update (no root change since 0.33.0). No migration; the reader level stays 9, so going back to 0.33.0 needs no backup. This release carries the Windows installer with the Electron 44.11.6 security update that the Mac and Linux apps already had in 0.33.0.
+- Phones: **Activity** is now a tab of its own at the bottom, with the unread count (Trina · Chats · Projects · Files · Activity, the same five places as on a computer). **Me** (your profile, status, settings, Admin) is no longer a tab: tap your photo at the top right of any tab. Its list has a back button to where you were.
+- Asking Trina to find an earlier chat ("where did we talk about …") now always searches your past chats; once in a while it answered that it could not.
+- A file search step now shows the word the AI looked for. A case-blind search for "Booth" read `Find files "Bb ooth"` (and `Search "ooth"` when searching inside files); it now reads `Find files "Booth"`. Other letter ranges such as `[0-9]` no longer show in the step line.
+
+## 0.33.0 — 2026-12-02
+
+- Admin notes: 0.33.0 is a root release (the launcher, `mycel-launcher` Claude sign-in, changed), so a Linux server takes it through the root update timer in the team's update window, or run `sudo mycel-ctl update`; rootSince becomes 0.33.0. Migration 475_b only adds a table (reader level 1); the reader level stays 9, so going back to 0.32.1 needs no backup.
+- **"Connect X" is enough.** With a browser in the chat (the desktop app's browser, one of your Chrome profiles, or an app on your computer that drives your browser), Trina opens the service's key page, makes a new key, puts it into the connection and checks it, without the AI ever seeing the key. The connect card shows only when Trina can't do it (no browser, the site needs your own sign-in or phone code), and Trina says why in one line.
+- A connect card always comes with a short sentence saying what happened and what the card is for, and Trina reports only what really happened on it.
+- A card from Trina (a question, a confirmation, a connection, a site to allow) no longer shows on its own. When Trina wrote nothing about it, the answer now says in one plain line what is needed and what the card is for. If Trina then says nothing more, the answer ends with what became of the card (answered, still waiting, or closed without an answer so nothing was done).
+- A card no longer ends Trina's answer. When you answer a question or a confirmation card while Trina waits, it goes on with the same answer right away, as Claude Code does. A card you leave for later stays open, and Trina carries on with the rest of the work meanwhile. A second delete while another card is open now waits its turn instead of being refused.
+- Security updates in the libraries the app is built on: the desktop app moves to Electron 44.11.6 (it no longer trusts a compromised certificate authority), and the relay, the server and the web page take the fixed versions of `ws`, `hono`, `yaml`, KaTeX, `uuid` and `postcss-selector-parser`. Nothing changes in how the app works.
+- The AI engine is now Claude Code 2.1.333; it was 2.1.305. New installs and Docker images download it. An installed Linux server gets it when the installer runs again with `--engine claude`, because the automatic update does not change the engine.
+- Claude subscription sign-in in the browser works with Claude Code 2.1.330 and later. Those versions print a short sign-in link, which the sign-in refused.
+- Every built-in Claude Code plugin is turned off for the team's AI, including the ones Claude Code 2.1.333 added. If a plugin still loads, the answer stops with the lockdown error instead of running with it.
+- Claude Code on a model gateway (OpenRouter and others) again assumes a 200K context. Since Claude Code 2.1.323 it assumed 1M for model names it does not know.
+- The Claude token messages say "starts with sk-ant-oat". Tokens can now start with `sk-ant-oat02-`, not only `oat01-`.
+- Connecting a service from a chat no longer says "the address does not seem right" when the service's answer only named a path under the address (for example "this key is for /api/*" at the site's address). The key is saved as "not checked yet" and the AI confirms it with a real call. "Wrong address" now means calls through that address can never reach the path the service named.
+- When an answer is stopped or ends while a card is open (a connect card, a delete card, any other), the AI now learns with your next message what each card came to, for example that the key was saved and the service refused it, instead of seeing the call as "interrupted". Its connect results also state exactly what happened (saved and verified, saved but not verified, refused, dismissed).
+- **Trina knows which device you're on.** Each message tells the AI the device it came from (for example "Trina AX desktop app 0.20.1 on Windows"), your other devices that are online, and when you switched devices in the middle of a chat, so it no longer treats your Mac's files or paths as this computer's.
+- **Your browser stays on this computer.** When you don't name a browser profile, Trina uses one on the computer you're typing on (or the app's own browser) and only uses another computer's Chrome when you name it. A step there says which computer, like "Work · MacBook Pro". Settings › Browser shows each profile's computer when you have two or more.
+- **Apps on your computer, per computer.** If Aside isn't installed on your Windows PC, your Mac still shows it as connected. With two or more computers, its page shows one line such as "MacBook Pro: Connected · Windows PC (this computer): Not installed".
+- **Honest about what the app's browser can't do.** It can't reach programs on your computer (such as certificate programs for Korean e-signing), so Trina offers Chrome or Edge on this computer instead of telling you to reinstall. On an older desktop app it says when typing passwords or linking Chrome needs a newer app.
+- Changing your own email in **Settings › Profile** now asks for your current password first, because the email also signs you in. An account without a password (made with Google) confirms with Google instead, in a web browser. Changing your name, job title, photo, language or theme still saves without it.
+- Chrome extension 0.10.3: the side panel opens with Ctrl+Shift+Y on Windows and Linux (Alt+Shift+T is Chrome's own key there; a Mac keeps Alt+Shift+T), and the popup shows the key Chrome really gave it.
+- Choosing "Apply to all profiles" on a site card now shows as "Chose Allow all sites in every profile" in the chat, in your language, instead of the raw word "all_profiles".
+- The side panel's Claude Code and Codex say "Only on a Mac for now" on Windows and Linux instead of asking you to install the Mac app, and the popup no longer offers linking from the desktop app on Windows.
+- The extension keeps one language through Connect: the popup follows your team page only when that page is in front, and the "connected" page speaks your account's language.
+- The phone app no longer asks for your team again ("Join your team") after the iPhone started it in the background while locked, after an app update, or after a storage error. It forgets the team only when you switch to another team.
+- After Trina reads one of your conversations in your own chat, she no longer stops to ask before every change for the rest of that chat, and commands keep their network. In a chat shared with other people, and in scheduled runs, she still asks.
+- Saving into a folder more people can see no longer asks when Trina made the file from your own files or from team files you can open. It still asks when someone else's private messages or files would reach people who cannot open them.
+- Trina asks less before things you can undo, like Claude Code. When you ask it to delete files, they go to the trash right away, and the step under the answer has **Undo**. It still asks first when the files can't be brought back, or when the chat has other people's words in it.
+- Stopping a share, saving or changing your own skills and a project's skills, remembering something, downloading a big file and moving or renaming many files no longer show a card first. Trina no longer asks for a new skill's name; it picks one, and you can rename it. Team and group skills still ask, because they change everyone's AI.
+- A scheduled task is now made right away, with Pause and Delete on its step. A card shows only when its runs may send or post for you. That card now offers **Always allow**.
+- A command in a project chat can add up to 5,000 new files (or 1 GB) to the project folder without a question. Past that, the new files move to the chat's work folder.
+- Security: a window of the app now belongs to the sign-in that opened it. Another sign-in of the same account (another device or browser) can no longer send messages as that window, pick up or answer its browser and computer-app calls, or push it off its connection.
+
 ## 0.32.1 — 2026-12-02
 
 - Admin notes: 0.32.1 is an app update (no root change since 0.26.0). No migration; the reader level stays 9, so going back to 0.32.0 needs no backup.

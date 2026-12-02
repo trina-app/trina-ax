@@ -7,29 +7,21 @@
 // __pycache__, .cache, .turbo. A file is hashed again only when its size, mtime, ctime or inode changed: the box can
 // set mtime back (touch -d) but not ctime. Content of small text-like files goes into a content store by hash, so a
 // changed file's previous content can become a file version (track.ts).
-import crypto from 'node:crypto'
+//
+// The walk, the skip names, the caps and the "same file" check are in shared/src/manifest/walk.ts (the desktop app
+// uses them too). This file keeps what only the server does: the safe read (readInside, openFilePath: Bun only), the
+// content store and the run's placeholder names.
 import fs from 'node:fs'
 import path from 'node:path'
+import { HASH_MAX_BYTES, holdsSomething, safeList, sameStat, sha256, skipName, walkFolder, type Change, type Entry, type Manifest } from '@mycel/shared/manifest/walk'
 import { isRunPlaceholder } from './srt/placeholders'
 
-export const SKIP_NAMES: ReadonlySet<string> = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.venv', '__pycache__', '.cache', '.turbo', '.svelte-kit', '.parcel-cache'])
-export const skipName = (n: string) => SKIP_NAMES.has(n) || n === '.env' || n.startsWith('.env.') || n.startsWith('.env-')
+export { diffSnapshots, HASH_MAX_BYTES, SKIP_NAMES, skipName, SNAPSHOT_MAX_FILES } from '@mycel/shared/manifest/walk'
+export type { Change, Entry, Manifest }
 
-export const SNAPSHOT_MAX_FILES = 20_000
-/** larger files are not hashed (size and times only) */
-export const HASH_MAX_BYTES = 32 << 20
 /** files kept in the content store (for versions) */
 export const CAS_FILE_MAX = 1 << 20
 export const CAS_TOTAL_MAX = 256 << 20
-
-export interface Entry { size: number; mtimeMs: number; ctimeMs: number; ino: number; sha256: string | null }
-/** `unkept`: files whose content is not in the store (too large for it, over its total, or unreadable now);
- * `skipped`: folders skipped by name that hold something (node_modules, .git, .env*: no content of theirs is tracked).
- * Both only when the snapshot was taken with `report` (the own-folder window, track.ts). */
-export interface Manifest { at: string; files: Record<string, Entry>; truncated: boolean; unkept?: string[]; skipped?: string[] }
-export interface Change { path: string; action: 'create' | 'update' | 'delete'; before: string | null; after: string | null; size: number | null }
-
-const sha = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
 
 /**
  * The kernel's path of an open file, or null (throws for a bad fd; readInside catches it). Linux: /proc/self/fd. macOS: Bun's realpath of /dev/fd/N asks the kernel
@@ -112,76 +104,48 @@ export class SnapshotStore {
   }
 }
 
-function safeList(d: string): fs.Dirent[] {
-  try { return fs.readdirSync(d, { withFileTypes: true }) } catch { return [] }
-}
-
 /**
  * Snapshot of `root/folder` (folder relative to the team root; manifest paths are relative to the team root too, like
  * file_events). Links are not followed and not listed. `prev`: reuse hashes of unchanged files.
  */
 export function takeSnapshot(root: string, folder: string, prev: Manifest | null, store?: SnapshotStore, o: { report?: boolean } = {}): Manifest {
   const files: Record<string, Entry> = {}
-  let count = 0, truncated = false
   const unkept: string[] = [], skipped: string[] = []
   const budget = { left: store ? Math.max(0, store.caps.totalMax - store.casBytes()) : 0 }
   let within = path.join(root, folder)
   try { within = fs.realpathSync(within) } catch { return { at: new Date().toISOString(), files, truncated: true } }
-  const walk = (rel: string) => {
-    for (const e of safeList(path.join(root, rel))) {
-      if (truncated) return
+  const { truncated } = walkFolder(root, folder, {
+    enter: (r, e) => {
       if (skipName(e.name)) {
         // a skipped name that holds something: none of it can come back (report: the caller says so)
-        if (o.report) { const r0 = rel ? `${rel}/${e.name}` : e.name; if (e.isFile() || (e.isDirectory() && safeList(path.join(root, r0)).length)) skipped.push(r0) }
-        continue
+        if (o.report && holdsSomething(path.join(root, r), e)) skipped.push(r)
+        return 'skip'
       }
-      const r = rel ? `${rel}/${e.name}` : e.name
       // the empty names this server made for a run (srt's mount points) are no change of the folder (QA TC-5349)
-      if (isRunPlaceholder(path.join(root, r))) continue
-      if (e.isDirectory()) { walk(r); continue }
-      if (!e.isFile()) continue
-      if (++count > SNAPSHOT_MAX_FILES) { truncated = true; return }
-      const abs = path.join(root, r)
-      let st: fs.Stats
-      try { st = fs.lstatSync(abs) } catch { continue }
-      if (!st.isFile()) continue
+      return isRunPlaceholder(path.join(root, r)) ? 'skip' : 'go'
+    },
+    file: (r, abs, st) => {
       const old = prev?.files[r]
-      const same = !!old && old.size === st.size && old.mtimeMs === st.mtimeMs && old.ctimeMs === st.ctimeMs && old.ino === st.ino
       // report: the same file as before is taken as it was only when its content is still in the store (a content the
       // store could not keep, or lost, is read again: it may fit now)
-      if (same && (!o.report || (old!.sha256 && store?.has(old!.sha256)) || !store || st.size > store.caps.fileMax)) {
-        files[r] = old!
-        if (o.report && (!old!.sha256 || !store?.has(old!.sha256))) unkept.push(r)
-        continue
+      if (sameStat(old, st) && (!o.report || (old.sha256 && store?.has(old.sha256)) || !store || st.size > store.caps.fileMax)) {
+        files[r] = old
+        if (o.report && (!old.sha256 || !store?.has(old.sha256))) unkept.push(r)
+        return
       }
       let h: string | null = null
       let kept = false
       if (st.size <= HASH_MAX_BYTES && (!o.report || !store || st.size <= store.caps.fileMax)) {
         const got = readInside(abs, within)
-        if (!got) { if (o.report) unkept.push(r); continue }
-        h = sha(got.bytes)
+        if (!got) { if (o.report) unkept.push(r); return }
+        h = sha256(got.bytes)
         kept = !!store?.keep(h, got.bytes, budget)
       }
       if (o.report && !kept) unkept.push(r)
       files[r] = { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, sha256: h }
-    }
-  }
-  walk(folder)
+    },
+  })
   return { at: new Date().toISOString(), files, truncated, ...(o.report ? { unkept, skipped } : {}) }
-}
-
-/** What changed from `a` to `b` (content: by hash; a file too large to hash: by size and mtime). */
-export function diffSnapshots(a: Manifest | null, b: Manifest): Change[] {
-  const out: Change[] = []
-  const before = a?.files ?? {}
-  for (const [p, e] of Object.entries(b.files)) {
-    const o = before[p]
-    if (!o) out.push({ path: p, action: 'create', before: null, after: e.sha256, size: e.size })
-    else if (e.sha256 !== null && o.sha256 !== null ? e.sha256 !== o.sha256 : (e.size !== o.size || e.mtimeMs !== o.mtimeMs)) out.push({ path: p, action: 'update', before: o.sha256, after: e.sha256, size: e.size })
-  }
-  // a truncated snapshot does not know about the files it did not reach: no deletes from it
-  if (!b.truncated) for (const p of Object.keys(before)) if (!(p in b.files)) out.push({ path: p, action: 'delete', before: before[p]!.sha256, after: null, size: null })
-  return out.sort((x, y) => x.path.localeCompare(y.path))
 }
 
 /**
@@ -192,24 +156,18 @@ export function diffSnapshots(a: Manifest | null, b: Manifest): Change[] {
  */
 export function keepable(root: string, folder: string, caps: StoreCaps, exclude: readonly string[] = []): { unkept: string[]; skipped: string[]; truncated: boolean } {
   const unkept: string[] = [], skipped: string[] = []
-  let count = 0, total = 0, truncated = false
+  let total = 0
   const out = (r: string) => exclude.some((x) => r === x || r.startsWith(x + '/'))
-  const walk = (rel: string) => {
-    for (const e of safeList(path.join(root, rel))) {
-      if (truncated) return
-      const r = rel ? `${rel}/${e.name}` : e.name
-      if (out(r) || isRunPlaceholder(path.join(root, r))) continue
-      if (skipName(e.name)) { if (e.isFile() || (e.isDirectory() && safeList(path.join(root, r)).length)) skipped.push(r); continue }
-      if (e.isDirectory()) { walk(r); continue }
-      if (!e.isFile()) continue
-      if (++count > SNAPSHOT_MAX_FILES) { truncated = true; return }
-      let st: fs.Stats
-      try { st = fs.lstatSync(path.join(root, r)) } catch { continue }
-      if (!st.isFile()) continue
+  const { truncated } = walkFolder(root, folder, {
+    enter: (r, e) => {
+      if (out(r) || isRunPlaceholder(path.join(root, r))) return 'skip'
+      if (skipName(e.name)) { if (holdsSomething(path.join(root, r), e)) skipped.push(r); return 'skip' }
+      return 'go'
+    },
+    file: (r, _abs, st) => {
       total += st.size
       if (st.size > caps.fileMax || total > caps.totalMax) unkept.push(r)
-    }
-  }
-  walk(folder)
+    },
+  })
   return { unkept, skipped, truncated }
 }

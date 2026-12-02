@@ -236,6 +236,24 @@ export const IntegrationFlow = z.object({
 })
 export type IntegrationFlow = z.infer<typeof IntegrationFlow>
 
+/** What a GitHub connection signed in through the server's GitHub App can reach (docs/INTEGRATIONS.md "GitHub"): the
+ * accounts and organizations where the app is installed AND the signed-in person can see, as GitHub answers its
+ * `GET /user/installations`. `repos`: the number of repositories chosen there, or null for "All repositories" (and for
+ * an installation whose count GitHub did not give). `more`: GitHub listed more installations than are shown. Logins and
+ * counts only, never repository names or tokens. `installUrl`: the app's installation page (null when the server does
+ * not know its address). */
+export const GitHubReach = z.object({
+  installations: z.array(z.object({
+    account: z.string().max(100),
+    kind: z.enum(['user', 'organization']),
+    all: z.boolean(),
+    repos: z.number().int().nonnegative().nullable(),
+  })).max(100),
+  more: z.boolean(),
+  installUrl: z.string().url().nullable(),
+})
+export type GitHubReach = z.infer<typeof GitHubReach>
+
 export const IntegrationList = z.object({
   items: z.array(Integration),
   /** the team lets members add their own connections (TeamSettings.personalIntegrations) */
@@ -434,6 +452,7 @@ export const INTEGRATIONS = {
   // desktop session and only for a service that refuses the team's https address (Canva, Intercom, Square); loopback:
   // the sign-in goes through it (the app keeps it open, else closes it)
   authorizeIntegration: endpoint({ method: 'POST', path: '/api/integrations/:id/authorize', auth: 'user', owner: 'C', body: z.object({ loopbackPort: z.number().int().min(1024).max(65535).optional() }), response: z.union([z.object({ flowId: z.string(), authorizationUrl: z.string().url(), expiresAt: IsoTime, loopback: z.boolean().optional() }), z.object({ connected: z.literal(true) })]), summary: 'Start signing in at the service (OAuth with PKCE) in a browser window: an MCP server, or an API with your own app. From the desktop app, loopbackPort names its return address on this computer for services that take only that. `connected`: an MCP server that offers no sign-in and works without one; it is now a connection with no sign-in, and there is nothing to open.' }),
+  githubReach: endpoint({ method: 'GET', path: '/api/integrations/:id/github-reach', auth: 'user', owner: 'C', query: z.object({ fresh: z.literal('1').optional() }).strict(), response: GitHubReach, summary: 'A GitHub connection signed in through the server\'s GitHub App: the accounts and organizations where the app is installed and the signed-in GitHub account can see (GitHub\'s own answer, read with the connection\'s token at api.github.com), and the app\'s installation page. Kept a minute; `fresh=1` asks GitHub again (after installing there). Someone who may use the connection; 404 for any other connection; 409 when it needs a sign-in; 503 when GitHub did not answer.' }),
   stopAlwaysAllow: endpoint({ method: 'DELETE', path: '/api/integrations/:id/always-allow', auth: 'user', owner: 'C', response: Integration, summary: 'Ask again before the AI changes something at a team connection: ends my own Always allow there (never the team\'s rule).' }),
   // the service icon of a connection that is not a listed service (server/src/integrations/connections/icon.ts)
   integrationIcon: endpoint({ method: 'GET', path: '/api/integrations/:id/icon', auth: 'user', owner: 'C', query: IntegrationIconGetQuery, response: stream(false), summary: 'The connection\'s service icon (a PNG found on the service\'s own website when it was saved, or uploaded), for people who see the connection; 404 when it has none (show the letter tile). Never fetched from outside on this request.' }),

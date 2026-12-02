@@ -117,11 +117,13 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
         )}
       />
     )
+    // an office-network address in the person's Chrome says so (QA TC-9642: it read "in the in-app browser")
+    const chromeTitle = t(r.office ? 'ask.chromeOfficeTitle' : 'ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })
     if (chromeSite)
       return (
-        <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })} data-testid="site-card" data-chrome="">
+        <div className="my-3 rounded-2xl border border-warn/40 px-4 py-3" role="group" aria-label={chromeTitle} data-testid="site-card" data-chrome="">
           <p className="flex items-start gap-1.5 text-sm font-medium">
-            <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{t('ask.chromeSiteTitle', { host: r.host, profile: r.profile ?? 'Chrome' })}</span>
+            <Globe size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden /> <span className="min-w-0 break-words">{chromeTitle}</span>
           </p>
           <div className="mt-1 space-y-2 text-sm">
             <p className="line-clamp-2 break-all text-xs text-faint" title={r.url}>
@@ -362,7 +364,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             <textarea
               ref={textRef}
               aria-label={t('ask.ownAnswer')}
-              aria-describedby={`${name}-secrets`}
               className={clsx(inputCls, 'h-auto min-h-16 resize-y py-2')}
               placeholder={options.length ? t('ask.orType') : t('ask.typeAnswer')}
               value={text}
@@ -377,13 +378,6 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
           {inBox && (
             <p className="text-xs text-muted" data-testid="ask-in-box">
               {t(options.length ? 'ask.inBoxOr' : 'ask.inBox')}
-            </p>
-          )}
-          {/* tab 5 "확인 카드": the free-text answer goes to the AI; this line is always under the box it is typed in (here, or
-              the message box's own when that answers: inBox) */}
-          {allowText && (
-            <p id={`${name}-secrets`} className="text-xs text-faint" data-testid="ask-no-secrets">
-              {t('ask.noSecrets')}
             </p>
           )}
           {secret.held && (

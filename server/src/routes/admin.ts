@@ -3,6 +3,7 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
+import { resetMfa } from '../auth/mfa'
 import { mailInOf } from '../rooms/apps/mail/service'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import { linkPeopleIn } from '../files/shares'
@@ -100,6 +101,15 @@ export const adminRoutes: RouteModule = {
     kit.handle(API.updateUser, ({ c, params, body }) => updateUser(c, ctx, params.id, body))
     kit.handle(API.deleteUser, ({ c, params, query, body }) => deleteUser(c, ctx, params.id, query.personalFolder, body))
     kit.handle(API.resetPassword, ({ c, params, body }) => resetPassword(c, ctx, params.id, body))
+    // an owner resets someone's authenticator (auth/mfa.ts): a lost phone, or a secret this server can no longer open
+    kit.handle(API.resetUserMfa, ({ params, auth }) => {
+      const u = ctx.db.query('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').get(params.id) as { id: string } | null
+      if (!u) fail('not_found')
+      const had = resetMfa(ctx.db, u!.id)
+      authOf(ctx).endUserSessions(u!.id, 'logout')
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_reset', target: u!.id, detail: { via: 'admin', had } })
+      return { ok: true as const }
+    })
     kit.handle(API.createResetLink, ({ c, params, auth }) => {
       guardResetLink(c, ctx, params.id)
       return createResetLink(ctx, params.id, auth.user.id, linkBase(c, ctx))

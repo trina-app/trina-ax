@@ -2,7 +2,7 @@
 //
 // Used wherever the system makes a temporary password (admin "add member" and "reset password", the admin form that
 // pre-fills one to hand over, the server CLI). A temporary password is one-time: the person must change it at first
-// sign-in, it stops working TEMP_PASSWORD_TTL_DAYS days after it was set, and the server voids it after
+// sign-in, it stops working TEMP_PASSWORD_TTL_HOURS hours after it was set, and the server voids it after
 // TEMP_PASSWORD_MAX_FAILURES wrong tries (server/src/auth/accounts.ts). So it trades length for being easy to read out
 // and type at an office desk.
 //
@@ -14,7 +14,7 @@
 // That is weak against offline cracking (a stolen database: about ten CPU-days against argon2id) and acceptable only
 // because guessing is online: argon2id hashes, 10 failed sign-ins / 15 min per account and 30 per real IP (also
 // through the Cloudflare tunnel), voided after TEMP_PASSWORD_MAX_FAILURES wrong tries (a guesser wins with at most
-// 50 / 10^7 = 0.0005%), valid 7 days, replaced by the person's own password at the first sign-in.
+// 50 / 10^7 = 0.0005%), valid 48 hours, replaced by the person's own password at the first sign-in.
 //
 // TEMP_WORDS (owner decision 2026-10-21, reviewed for the first office pilot with Korean and Indonesian staff): basic,
 // concrete words that are easy to spell when read aloud (food, animals, places, things, colours, months, a few
@@ -24,7 +24,9 @@
 // or that sound the same (peace/piece, medal/metal). Lower-case a-z only, 4-7 letters, no duplicates
 // (tests/unit/a-temp-passwords.test.ts checks all of this).
 
-export const TEMP_PASSWORD_TTL_DAYS = 7
+/** CASA 1.1.2 (docs/decisions/20261202-casa-admin-mfa-uploads.md): a system-made initial password is valid at most
+ * 48 hours (it was 7 days). */
+export const TEMP_PASSWORD_TTL_HOURS = 48
 /** Wrong sign-in tries that void a temporary password. High enough that a stranger guessing a desk's username cannot
  * easily lock a new member out (the per-account limit makes 50 tries take over an hour), low enough to bound a guesser. */
 export const TEMP_PASSWORD_MAX_FAILURES = 50
@@ -113,3 +115,6 @@ export const MEMORABLE_PASSWORD_BITS = Math.log2(TEMP_WORDS.length) + TEMP_PASSW
  * typed into a password box on most Windows desks, so either would lock the new member out.
  */
 export const tempPasswordCharsOk = (v: string): boolean => /^[\x21-\x7e]*$/.test(v)
+
+/** A temporary password has at least one letter and one digit (CASA 1.1.2), also one the admin types. */
+export const tempPasswordMixOk = (v: string): boolean => /[A-Za-z]/.test(v) && /\d/.test(v)

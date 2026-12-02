@@ -333,6 +333,36 @@ const roomWord = (v: unknown) => {
   return /^(room:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.trim()) ? '' : s.replace(/^#/, '')
 }
 
+/** The letter a one-letter class stands for, as written first ("[Bb]" -> "B"): how a case-blind glob or regular
+ * expression spells a letter (QA TC-9641: "*[Bb]ooth*" showed "Bb ooth"); null for any other class ("[0-9]", "[^a]",
+ * "[abc]"), which is a wildcard. */
+function caseClassLetter(body: string): string | null {
+  const chars = [...body]
+  if (!chars.length || /^[\^!]/.test(body) || /[-\\[]/.test(body) || !/^\p{L}$/u.test(chars[0]!)) return null
+  return chars.every((c) => c.toLocaleLowerCase() === chars[0]!.toLocaleLowerCase()) ? chars[0]! : null
+}
+
+/**
+ * A pattern's character classes in words: a one-letter class is its letter, any other class a gap (a wildcard). The
+ * letter starts a word as written first ("*[Bb]ooth*" -> "*Booth*") and goes on in the word's case ("[Bb][Oo][Oo][Tt][Hh]"
+ * -> "Booth", "PD[Ff]" -> "PDF"). `cls` captures a class's inside (1) and a repeat after it (2): a repeated class is no
+ * one letter.
+ */
+function classWords(pattern: string, cls: RegExp): string {
+  let out = ''
+  let at = 0
+  for (const m of pattern.matchAll(cls)) {
+    out += pattern.slice(at, m.index)
+    at = m.index! + m[0].length
+    const letter = !m[2] && caseClassLetter(m[1] ?? '')
+    if (!letter) { out += ' '; continue }
+    const [p1 = '', p2 = ''] = [...out].reverse()
+    const isUpper = (c: string) => /\p{Lu}/u.test(c)
+    out += !/\p{L}/u.test(p1) ? letter : isUpper(p1) && isUpper(p2) ? letter.toLocaleUpperCase() : letter.toLocaleLowerCase()
+  }
+  return out + pattern.slice(at)
+}
+
 /** A glob step in words (QA b3s TC-b3s-8: the step showed the pattern itself, 매출 with two wildcard folders): the folder it looks in (its path
  * and the pattern's folders before the first wildcard), then the kind of file by its extension (".xlsx") or the name it
  * looks for without the wildcards ("배너"); no wildcard characters. A pattern with no wildcard is a name and shows as one. */
@@ -349,7 +379,7 @@ export function globLabel(verb: string, pattern: unknown, folder: unknown): stri
   const exts = /^\*+\.(?:\{([\w,]+)\}|(\w+))$/.exec(last)
   // ("*{견적,단가}*": the names it looks for, a comma and a space between them)
   const what = exts ? (exts[1] ?? exts[2]!).split(',').filter(Boolean).slice(0, 3).map((e) => `.${e}`).join(', ')
-    : last.replace(/[*?[\]{}]/g, ' ').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim()
+    : classWords(last, /\[([^\]]*)\]()/g).replace(/[*?[\]{}]/g, ' ').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').trim()
   const quoted = what && !exts ? `"${clip(what, 40)}"` : what
   // the place last, as every other path line ("파일 찾기 \"단가표\" · 전사 공유"), so the screen says it in words
   // (stepPlace; QA TC-b4s: "· shared ·" and "· groups/마케팅 ·" in the middle of the line stayed raw)
@@ -361,8 +391,8 @@ export function globLabel(verb: string, pattern: unknown, folder: unknown): stri
 export function searchPatternWords(pattern: unknown): string {
   const p = String(pattern ?? '')
   if (!/[|\\.^$*+?()[\]{}]/.test(p)) return p
-  const s = p
-    .replace(/\[(?:\\.|[^\]\\])*\][*+?]?(?:\{\d*,?\d*\})?/g, ' ')
+  // (a one-letter class with no repeat is that letter: "[Bb]ooth" -> "Booth", QA TC-9641; any other class a gap)
+  const s = classWords(p, /\[((?:\\.|[^\]\\])*)\]([*+?]?(?:\{\d*,?\d*\})?)/g)
     .replace(/\\[pP]\{[^}]*\}/g, ' ')
     .replace(/\\[bBsSdDwWnrt]/g, ' ')
     .replace(/\\(.)/g, '$1')

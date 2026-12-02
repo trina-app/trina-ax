@@ -11,6 +11,7 @@ import { openDb } from '../../server/src/db'
 import type { AppEnv } from '../../server/src/http/env'
 import { silentLogger } from '../../server/src/log'
 import { authOf, type AuthService } from '../../server/src/auth/service'
+import { mfaOffForTests } from '../../server/src/auth/mfa'
 import type { RealtimeConn, RealtimeHub } from '../../server/src/services'
 import { WORK } from '../lib/env'
 
@@ -58,10 +59,13 @@ export interface Harness {
   close(): Promise<void>
 }
 
-export async function harness(name: string, over: Partial<AppConfig> = {}, o: { reuse?: boolean; log?: import('../../server/src/log').Logger } = {}): Promise<Harness> {
+/** o.mfa: owners and admins must enter their second factor (auth/mfa.ts) as on a real server; off by default so the
+ * tests of other features sign in with a password only */
+export async function harness(name: string, over: Partial<AppConfig> = {}, o: { reuse?: boolean; log?: import('../../server/src/log').Logger; mfa?: boolean } = {}): Promise<Harness> {
   const cfg = testConfig(name, over, o)
   const db = openDb(path.join(cfg.dataDir, 'app.db'))
   const ctx = createContext({ config: cfg, db, log: o.log ?? silentLogger })
+  if (!o.mfa) mfaOffForTests.add(ctx)
   ctx.onClose(() => db.close())
   const hub = new RecordingHub()
   // no presence warm-up in tests: it holds phone pushes for 15 s after a start (notifications/away.ts)

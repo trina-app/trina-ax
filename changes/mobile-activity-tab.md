@@ -1,1 +1,0 @@
-- Phones: **Activity** is now a tab of its own at the bottom, with the unread count (Trina · Chats · Projects · Files · Activity, the same five places as on a computer). **Me** (your profile, status, settings, Admin) is no longer a tab: tap your photo at the top right of any tab. Its list has a back button to where you were.

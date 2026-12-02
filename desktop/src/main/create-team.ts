@@ -6,7 +6,7 @@
 // and name, nothing secret), so reopening the app comes back to the starting screen. Claim addresses are never logged.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { APP_EMAIL_CODE_RE, APP_PATHS, appTeamPath, isAppEmail, parseAppError, parseAppMe, parseAppTeam, suggestTeamSlug, teamSlugOk, type AppMe, type AppTeam } from '@mycel/shared/cloud-protocol/owner-claim'
+import { APP_EMAIL_CODE_RE, APP_MFA_CODE_RE, APP_PATHS, appTeamPath, isAppEmail, parseAppError, parseAppMe, parseAppTeam, suggestTeamSlug, teamSlugOk, type AppMe, type AppTeam } from '@mycel/shared/cloud-protocol/owner-claim'
 import { claimPage, noticeAction, noticeForError, oldSetupPage, slugSuffix, type CreateNotice, type CreateView } from '../common/create-team'
 import type { ApiAnswer, ConsoleSignIn } from './console-signin'
 import { debug } from './debug'
@@ -132,14 +132,37 @@ export class CreateTeam {
   async verifyCode(code: string) {
     const v = this.v
     if (v.screen !== 'signin' || v.step !== 'code' || v.busy || !v.email) return
-    const c = code.replace(/\s+/g, '')
+    // 6 letters and digits (or the older 6 digits), spaces and dashes ignored (shared/src/cloud-protocol/owner-claim.ts)
+    const c = code.replace(/[\s-]+/g, '')
     if (!APP_EMAIL_CODE_RE.test(c)) return this.show({ ...v, error: 'codeInvalid' })
     const run = this.next()
     this.show({ ...v, busy: true, error: null })
     const r = await this.o.signin.emailVerify(c)
     if (run !== this.run) return
     if (r.ok) return void this.fromMe(run)
+    // the console's second factor: the mail code is right and not spent; ask for the authenticator code and send both
+    if (r.error === 'mfaRequired') { this.mailCode = c; return this.show({ ...v, step: 'mfa', busy: false, error: null }) }
     this.show({ ...v, busy: false, error: r.error })
+  }
+
+  /** the mail code that the console accepted, kept for the second step (the authenticator code) */
+  private mailCode: string | null = null
+
+  /** the authenticator app's 6 digits, sent again with the mail code */
+  async verifyMfa(code: string) {
+    const v = this.v
+    if (v.screen !== 'signin' || v.step !== 'mfa' || v.busy || !v.email || !this.mailCode) return
+    const m = code.replace(/[\s-]+/g, '')
+    if (!APP_MFA_CODE_RE.test(m)) return this.show({ ...v, error: 'mfaInvalid' })
+    const run = this.next()
+    this.show({ ...v, busy: true, error: null })
+    const r = await this.o.signin.emailVerify(this.mailCode, m)
+    if (run !== this.run) return
+    if (r.ok) { this.mailCode = null; return void this.fromMe(run) }
+    // a wrong authenticator code: try again here; a mail code that ran out meanwhile: back to the mail code
+    if (r.error === 'mfaInvalid' || r.error === 'tooMany' || r.error === 'offline' || r.error === 'failed') return this.show({ ...v, busy: false, error: r.error })
+    this.mailCode = null
+    this.show({ ...v, step: 'code', busy: false, error: r.error })
   }
 
   /** "Use another e-mail": back to the two choices with the address to change */

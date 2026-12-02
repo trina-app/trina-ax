@@ -242,6 +242,15 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: read a Google check that is not theirs: ${r.text}`) } },
   setPassword: { skipPositive: true, build: (c) => c.post('/api/me/password', { newPassword: 'A-new-password-0000', reauthFlow: '019a0000-0000-7000-8000-000000000000' }), scope: 'self',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: set a password without a Google check: ${r.text}`) } },
+  // the second factor of owners and admins (server/src/auth/mfa.ts): each person's own only; a wrong code never verifies
+  startMfaEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/enrol', {}), scope: 'self' },
+  confirmMfaEnrolment: { skipPositive: true, build: (c) => c.post('/api/me/mfa/enrol/confirm', { code: '000000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: an authenticator was confirmed with a made-up code: ${r.text}`) } },
+  verifyMfa: { skipPositive: true, build: (c) => c.post('/api/me/mfa/verify', { code: '000000' }), scope: 'self',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: a sign-in was verified with a made-up code: ${r.text}`) } },
+  // an owner resets someone's authenticator: owners only, with the password again
+  resetUserMfa: { skipPositive: true, build: (c) => c.post('/api/admin/users/bob/mfa-reset', { password: 'Not-the-password-0000' }), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: reset an authenticator with a wrong password: ${r.text}`) } },
   completePasswordReset: { skipPositive: true, build: (c, w) => c.post(`/api/password-resets/${w.ids.resetToken}`, { password: 'Changed-pass-Fox-9087-qq' }), scope: 'byLevel',
     todo: {}, },
 

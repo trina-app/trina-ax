@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>The AI your whole team shares.</b><br>
+<b>The AI workspace your whole team shares.</b><br>
 Trina AX puts your team's files, skills and tools on one server. Everyone's AI starts from them.<br>Pick up a teammate's AI session where they left off. It can open only the files the person asking can open.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-en.png" height="40" alt="Try it in 1 minute, no sign-up"></a>
@@ -18,7 +18,7 @@ English · [한국어](README.ko.md) · [日本語](README.ja.md) · [Español](
 
 </div>
 
-https://github.com/user-attachments/assets/d33907fe-6539-4fc6-b8d6-d0e90ebe04df
+https://github.com/user-attachments/assets/03c2f2a7-1b6c-45b0-ad7f-4a5fcfc228ea
 
 <p align="center"><sub>What a new hire's AI can do on day one. The 80-second story.</sub><br>Open source (AGPL-3.0) · Self-host free, no seat limit<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-en.png" height="44" alt="Star Trina AX on GitHub"></a><br><sub>Then press ☆ Star at the top of the page. A star helps more teams find Trina AX.</sub></p>
 
@@ -65,27 +65,27 @@ One person sets things up on the team server. Everyone's AI has it from their fi
 
 ### A new hire's AI works like the team lead's
 
-Everyone's AI starts from the same team skills, connected apps and files. So when a new hire asks for a quote, a report or a checklist, their AI follows the same steps and uses the same format as the team lead's.
+Everyone's AI starts from the same team skills, connected apps and files. So when a new hire just asks in plain words for a proposal, a report or a checklist, their AI picks up the team's skill and template by itself and follows the same steps and format as the team lead's.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="Sam, the sales lead, runs the team skill Customer quote from its form for Harbor Market; then Jordan, who just joined, runs the same skill for Northwind Foods. Side by side at the end, both quotes are in the team's quote design: the same layout, sections and total box, each with its own customer, items and prices."></picture>
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="On Jordan's first day, Trina's home shows “Welcome to Dawnroute, Jordan · Sam invited you”. Jordan asks Trina in plain words for a proposal for Northwind Foods; Trina picks up the team's proposal skill and template by itself, and the proposal opens. At the end, “Same team skill, same result”: Sam (team lead, 6 years at Dawnroute) and Jordan (new hire, day 1) with their proposals side by side in the same design.">
 
 ### See how teammates use AI, and pick up where they left off
 
 Open a teammate's AI session in a team project to see exactly what they asked and how the AI did it, learn from it, and keep going from there. Each new answer runs with your own access. Share any other session with people or groups, like a file in Google Drive.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina opens the Expo card news session that Leo and Sam started in the Food expo project and reads what they asked, with their card news open beside it: a dark cover that says “Food arrives cold, every time.” She asks for a countdown cover, and Trina's answer, run with her access, turns card 1 into a light cream card with a giant “2 days to go” and booth B14."></picture>
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="In the Food expo project, Mina opens Sam's Expo card news session, expands Sam's steps and opens his result: four flat card news with a teal cover. She asks Trina to redo them with the team's new brand photos and Card news skill; Trina's answer, run with her access, rebuilds the four cards in the same file with photos, a big B14 cover, the box sizes, a 10% expo offer and the 2 PM live demo.">
 
-### One team brain on the server, hands on your computer
+### Works on your own computer, with the whole team's brain
 
 Your team's AI runs on the team server and decides each step there; the actual work runs on your own computer, in your own Chrome, signed in to your own sites. Your computer only does what the server asks: open sites you allowed, use apps you connected, and run commands you approve with Run. On websites the AI checks with you before it buys, pays, deletes for good or posts as you.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="In Chrome, Mina asks Trina in her team's chat to register the expo booth staff on Dawnroute's event desk, a page on the office network, from the team's Booth shift plan. Trina reads the plan on the team server, then works in a Chrome window of its own (the tab group “Trina AX · Register”, under Chrome's debugging bar): it fills in four people and saves the list."></picture>
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina attaches Expo booth staff.xlsx from her computer and asks Trina to register these people on the office event desk in her Chrome. Trina reads the sheet, finds the desk's address in the team's Expo brief, and fills the two steps on the Dawnroute event desk in her own Chrome: four people, then their Thursday and Friday shifts. The page confirms “4 people and 8 shifts saved for booth B14”. Then, in the desktop app, she asks Trina to save the booth shift plan as a CSV in her Downloads: Trina shows the exact command, she clicks Run, and the file is printed in her own terminal.">
 
 ### Share folders like Google Drive. Each person's AI gets the same access
 
 Share folders with people and groups as you would in Google Drive: viewer or editor, or limit a folder to a few people. Each person's AI can open exactly what that person can, because every file request, from a person or their AI, goes through one permission check on the server. Mina can't open Finance, so neither can her AI. [How permissions work](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="In Admin › Folder permissions, an admin opens the Sales folder's Share dialog (Sales group Editor, everyone else Viewer, Limit access on), then checks what Mina can open: Finance is under Can't open."></picture>
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="In Admin › Folder permissions, an admin opens the Sales folder's Share dialog, adds the Marketing group, turns on Limit access and makes Marketing a Viewer, then saves. Under What a person can open, Mina's list shows Finance under Can't open: her AI opens the same folders she can.">
 
 **Files found by what they are.** Every night the team's AI reads new and changed files in shared, group and project folders and keeps one line per file saying what it is, so a scan named `temp.pdf` or a photo named `IMG_2031.jpg` is found by its content. It uses the team's AI account and never reads personal folders. In a test with 2,238 made-up files, Claude Code found the right file for 181 of 184 questions with these lines, and for 172 without them.
 
@@ -99,8 +99,7 @@ Share folders with people and groups as you would in Google Drive: viewer or edi
 <td width="50%"><h4>Search everything</h4>⌘K across chats, history, projects, files, skills and scheduled tasks.<br><br><img src="docs/site/images/search/palette.webp" alt="The ⌘K search over chats, history, projects, files, skills and scheduled tasks"></td>
 </tr>
 <tr>
-<td width="50%"><h4>Ask beside any room</h4>A side chat only you see; one click sends Trina's answer into the room.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="The exhibitor rules PDF from the Expo booth crew group, with Trina's side chat beside it: a booth checklist answer and Send to chat"></td>
-<td width="50%"><h4>Team chat like Slack, but with Trina AI</h4>Channels for everyone and each group, private channels, direct messages, group chats, threads and @mentions, on the web, desktop and phone.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="The Marketing channel in the team chat: channels and direct messages on the left, reactions and @mentions, an answer sent to the channel, and a thread open on the right"></td>
+<td colspan="2"><h4>Team chat like Slack, with Trina beside every room</h4>Channels for everyone and each group, private channels, direct messages, group chats, threads and @mentions, on the web, desktop and phone. Ask Trina in a side chat only you see, and send the answer to the room in one click.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="The Marketing channel in the team chat: channels and direct messages on the left, reactions and @mentions, an answer sent to the channel, and a thread open on the right"></td>
 </tr>
 </table>
 
@@ -121,6 +120,8 @@ Share folders with people and groups as you would in Google Drive: viewer or edi
 One server runs Claude Code and Codex as the engine for the whole team. Everyone's devices talk to that server, and the server talks to the AI account your team connects.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Everyone's devices (Mac, Windows, iPhone, Android, browser) connect to the team's Trina server. Inside it, one permission check sits in front of the engine (Claude Code or Codex; its own OS account and sandbox on Linux), the team drive and connected apps. The server sends requests to the AI account the team connects."></picture>
+
+How one server keeps everyone's AI apart: [the technical details](docs/how-permissions-work.md).
 
 ### The AI has no access of its own
 

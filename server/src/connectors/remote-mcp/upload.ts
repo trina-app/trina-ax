@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { readHead, typeProblemMessage, uploadTypeProblem } from '../../uploads/file-type'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { z } from 'zod'
@@ -16,6 +17,7 @@ import { atLeast } from '../../policy/access'
 import { badSegment, foldKey, hiddenEntry } from '../../policy/names'
 import { plainName } from './guide'
 import type { ConnectorScope } from './scope'
+import { readdirTypesPinned } from '../../policy/pinned'
 
 /** Largest decoded upload through the connector. */
 export const UPLOAD_MAX_BYTES = 20 * 1024 * 1024
@@ -130,7 +132,7 @@ function placementNote(ctx: AppContext, user: Principal, target: Authorized, lin
   const rules = ctx.files.rules()
   let names: string[] = [], open: string[] = []
   try {
-    names = fs.readdirSync(path.join(ctx.files.fx.root, ...area), { withFileTypes: true })
+    names = readdirTypesPinned(path.join(ctx.files.fx.root, ...area))
       .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !hiddenEntry(e.name, area.length) && !badSegment(e.name) && !(area.length === 0 && ROOT_CONTAINERS.has(e.name)))
       .map((e) => e.name).sort(byName)
     open = names.slice(0, PLACEMENT_SCAN_MAX).filter((n) => !inSkills([...area, n].join('/')) && atLeast(rules.access(user, [...area, n]), 'write'))
@@ -228,6 +230,9 @@ export async function placeConnectorUpload(ctx: AppContext, user: Principal, o: 
     const target = checkUploadTarget(ctx, user, o.path, o.scope, o.size)
     if (isOutcome(target)) return target
     rel = target.rel
+    // the file's type, as every upload (uploads/file-type.ts, CASA 5.2.1)
+    const problem = uploadTypeProblem(target.segs[target.segs.length - 1] ?? '', readHead(o.tmp))
+    if (problem) return fail(`${typeProblemMessage(problem, 'en')} (${problem})`, { path: rel })
     // placeUpload needs an existing folder: create missing ones with the file-screen mkdir (same rule check).
     const dir = target.segs.slice(0, -1), name = target.segs[target.segs.length - 1]!
     for (let i = 1; i <= dir.length; i++) {

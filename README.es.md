@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>La IA que todo tu equipo comparte.</b><br>
+<b>El espacio de trabajo con IA que todo tu equipo comparte.</b><br>
 Trina AX reúne los archivos, las skills y las herramientas de tu equipo en un solo servidor. La IA de cada persona parte de ahí.<br>Retoma la sesión de IA de un compañero donde la dejó. La IA solo puede abrir los archivos que puede abrir quien pregunta.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-es.png" height="40" alt="Pruébalo en 1 minuto, sin registro"></a>
@@ -18,7 +18,7 @@ Trina AX reúne los archivos, las skills y las herramientas de tu equipo en un s
 
 </div>
 
-https://github.com/user-attachments/assets/ba21aaa7-630c-4547-b33e-a1cbef0eab63
+https://github.com/user-attachments/assets/7490a0b8-6da2-4102-a475-4e2702db3552
 
 <p align="center"><sub>Lo que puede hacer la IA de un nuevo empleado el primer día. Un vídeo de 80 segundos.</sub><br>Código abierto (AGPL-3.0) · Autoalojamiento gratis, sin límite de personas<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-es.png" height="44" alt="Danos una estrella en GitHub"></a><br><sub>Después pulsa ☆ Star en la parte superior de la página. Una estrella ayuda a que más equipos encuentren Trina AX.</sub></p>
 
@@ -65,27 +65,27 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 ### La IA de quien acaba de entrar trabaja como la del jefe de equipo
 
-La IA de todos parte de las mismas skills del equipo, las mismas apps conectadas y los mismos archivos. Así, cuando alguien recién llegado pide un presupuesto, un informe o una checklist, su IA sigue los mismos pasos y usa el mismo formato que la del jefe de equipo.
+La IA de todos parte de las mismas skills del equipo, las mismas apps conectadas y los mismos archivos. Así, cuando alguien recién llegado pide con sus propias palabras una propuesta, un informe o una checklist, su IA encuentra sola la skill y la plantilla del equipo, y sigue los mismos pasos y el mismo formato que la del jefe de equipo.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="Sam, jefe de ventas, ejecuta la skill del equipo Customer quote desde su formulario para Harbor Market; luego Jordan, que acaba de entrar, ejecuta la misma skill para Northwind Foods. Al final, uno al lado del otro, los dos presupuestos tienen el diseño del equipo: el mismo esquema, secciones y recuadro del total, cada uno con su cliente, artículos y precios."></picture>
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="En el primer día de Jordan, el inicio de Trina muestra «Welcome to Dawnroute, Jordan · Sam invited you». Jordan le pide a Trina con sus propias palabras una propuesta para Northwind Foods; Trina usa sola la skill de propuestas y la plantilla del equipo, y la propuesta se abre. Al final, «Same team skill, same result»: Sam (jefe de equipo, 6 años en Dawnroute) y Jordan (recién llegado, primer día) con sus propuestas una al lado de la otra y el mismo diseño.">
 
 ### Mira cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
 
 Abre la sesión de IA de un compañero en un proyecto del equipo para ver exactamente qué pidió y cómo lo hizo la IA, aprende de ello y continúa desde ahí. Cada respuesta nueva se hace con tus propios permisos. Comparte cualquier otra sesión con personas o grupos, igual que un archivo en Google Drive.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina abre la sesión Expo card news que Leo y Sam empezaron en el proyecto Food expo y lee lo que pidieron, con las tarjetas abiertas al lado: una portada oscura con «Food arrives cold, every time.». Pide una portada de cuenta atrás, y la respuesta de Trina, hecha con los permisos de Mina, convierte la tarjeta 1 en una tarjeta crema con un enorme «2 days to go» y el stand B14."></picture>
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="En el proyecto Food expo, Mina abre la sesión Expo card news de Sam, despliega sus pasos y abre su resultado: cuatro tarjetas sencillas con portada verde azulado. Le pide a Trina que las rehaga con las nuevas fotos de marca y la skill de tarjetas del equipo; la respuesta de Trina, con los permisos de Mina, rehace las cuatro tarjetas en el mismo archivo con fotos, una gran portada B14, los tamaños de caja, una oferta del 10 % en la feria y la demo en vivo de las 2 PM.">
 
-### Un cerebro del equipo en el servidor, manos en tu ordenador
+### Trabaja en tu propio ordenador, con el cerebro de todo el equipo
 
 La IA de tu equipo funciona en el servidor del equipo y decide allí cada paso; el trabajo en sí se hace en tu ordenador, en tu propio Chrome, con tus sesiones iniciadas. Tu ordenador solo hace lo que pide el servidor: abrir sitios que permitiste, usar apps que conectaste y ejecutar comandos que apruebas con Ejecutar. En los sitios web te pregunta antes de comprar, pagar, borrar algo para siempre o publicar en tu nombre.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="En Chrome, Mina pide a Trina en el chat del equipo que registre al personal del stand en el Event desk de Dawnroute, una página de la red de la oficina, a partir del Booth shift plan del equipo. Trina lee el plan en el servidor del equipo y luego trabaja en una ventana de Chrome propia (el grupo de pestañas «Trina AX · Register», bajo la barra de depuración de Chrome): rellena a cuatro personas y guarda la lista."></picture>
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina adjunta Expo booth staff.xlsx desde su ordenador y le pide a Trina que registre a estas personas en el mostrador de eventos de la oficina, en su Chrome. Trina lee la hoja, encuentra la dirección del mostrador en el Expo brief del equipo y rellena los dos pasos del mostrador de eventos de Dawnroute en el Chrome de Mina: cuatro personas y luego sus turnos del jueves y del viernes. La página confirma «4 people and 8 shifts saved for booth B14». Después, en la app de escritorio, le pide a Trina que guarde el plan de turnos del stand como CSV en sus Descargas: Trina muestra el comando exacto, ella pulsa Run y el archivo se imprime en su propia terminal.">
 
 ### Comparte carpetas como en Google Drive. La IA de cada persona tiene el mismo acceso
 
 Comparte carpetas con personas y grupos como en Google Drive: lector o editor, o limita una carpeta a unas pocas personas. La IA de cada persona abre exactamente lo que esa persona puede abrir, porque cada petición de archivos, de una persona o de su IA, pasa por una única comprobación de permisos en el servidor. Si Mina no puede abrir Finance, su IA tampoco. [Cómo funcionan los permisos](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="En Administración › Permisos de carpetas, un admin abre el diálogo Compartir de la carpeta Sales (editor para el grupo Sales, lector para todos los demás, acceso limitado) y luego mira qué puede abrir Mina: Finance está en «No puede abrir»."></picture>
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="En Administración › Permisos de carpetas, un administrador abre el diálogo Compartir de la carpeta Sales, añade el grupo Marketing, activa Limitar acceso, deja a Marketing como lector y guarda. En Qué puede abrir cada persona, la lista de Mina muestra Finance en No puede abrir: su IA abre las mismas carpetas que ella.">
 
 **Encuentra archivos por lo que contienen.** Cada noche, la IA del equipo lee los archivos nuevos y modificados de las carpetas compartidas, de grupo y de proyecto. De cada uno guarda una línea que dice qué es. Así, un escaneo llamado `temp.pdf` o una foto llamada `IMG_2031.jpg` se encuentran por su contenido. Este proceso usa la cuenta de IA del equipo y nunca lee las carpetas personales. En una prueba con 2.238 archivos ficticios, Claude Code encontró el archivo correcto en 181 de 184 preguntas con estas líneas, y en 172 sin ellas.
 
@@ -99,8 +99,7 @@ Comparte carpetas con personas y grupos como en Google Drive: lector o editor, o
 <td width="50%"><h4>Busca en todo</h4>⌘K en chats, historial, proyectos, archivos, skills y tareas programadas.<br><br><img src="docs/site/images/search/palette.webp" alt="La búsqueda ⌘K en chats, historial, proyectos, archivos, skills y tareas programadas"></td>
 </tr>
 <tr>
-<td width="50%"><h4>Pregunta al lado de cualquier conversación</h4>Un chat lateral que solo ves tú; con un clic, la respuesta de Trina llega a la conversación.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="El PDF de normas para expositores de la conversación Expo booth crew, con el chat lateral de Trina al lado: una checklist del stand y el botón para enviarla a la conversación"></td>
-<td width="50%"><h4>Chat de equipo como Slack, pero con la IA de Trina</h4>Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
+<td colspan="2"><h4>Chat de equipo como Slack, con Trina al lado de cada conversación</h4>Canales para todos y para cada grupo, canales privados, mensajes directos, chats de grupo, hilos y @menciones, en la web, el escritorio y el móvil. Pregunta a Trina en un chat lateral que solo ves tú y envía la respuesta a la conversación con un clic.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="El canal Marketing del chat del equipo: canales y mensajes directos a la izquierda, reacciones y @menciones, una respuesta enviada al canal y un hilo abierto a la derecha"></td>
 </tr>
 </table>
 
@@ -120,6 +119,8 @@ Comparte carpetas con personas y grupos como en Google Drive: lector o editor, o
 Un servidor ejecuta Claude Code y Codex como motor para todo el equipo. Los dispositivos de todos se comunican con ese servidor, y el servidor se comunica con la cuenta de IA que conecta tu equipo.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Los dispositivos de todos (Mac, Windows, iPhone, Android, navegador) se conectan al servidor de Trina del equipo. Dentro, una única comprobación de permisos está delante del motor (Claude Code o Codex; con su propia cuenta del sistema y su sandbox en Linux), la unidad del equipo y las apps conectadas. El servidor envía las peticiones a la cuenta de IA que conecta el equipo."></picture>
+
+Cómo un solo servidor mantiene separada la IA de cada persona: [los detalles técnicos](docs/how-permissions-work.md) (en inglés).
 
 ### La IA no tiene acceso propio
 

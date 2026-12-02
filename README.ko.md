@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>팀 모두가 같이 쓰는 AI</b><br>
+<b>팀 모두가 같이 쓰는 AI 워크스페이스</b><br>
 트리나 AX는 팀의 파일, 스킬, 도구를 서버 하나에 모아요. 모두의 AI가 그걸 바탕으로 일해요.<br>동료가 하던 AI 세션을 그대로 이어받을 수 있어요. AI는 물어본 사람이 열 수 있는 파일만 열 수 있어요.
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-ko.png" height="40" alt="가입 없이 1분 만에 써 보기"></a>
@@ -18,7 +18,7 @@
 
 </div>
 
-https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
+https://github.com/user-attachments/assets/a62af657-834a-41a1-a797-b6edbd06ee05
 
 <p align="center"><sub>입사 첫날 신입의 AI가 할 수 있는 일을 80초 영상에 담았어요.</sub><br>오픈소스(AGPL-3.0) · 직접 설치는 무료, 인원 제한 없음<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-ko.png" height="44" alt="GitHub에서 트리나 AX에 Star 누르기"></a><br><sub>버튼을 누른 뒤 페이지 맨 위의 ☆ Star를 눌러 주세요. Star가 많을수록 더 많은 팀이 트리나 AX를 알게 돼요.</sub></p>
 
@@ -65,27 +65,27 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 ### 신입의 AI도 팀장처럼 일해요
 
-모두의 AI가 같은 팀 스킬, 연결한 앱, 파일에서 시작해요. 그래서 신입이 견적서나 보고서, 체크리스트를 부탁해도, AI는 팀장의 AI와 같은 순서로 같은 양식에 맞춰 만들어요.
+모두의 AI가 같은 팀 스킬, 연결한 앱, 파일에서 시작해요. 그래서 신입이 제안서나 보고서, 체크리스트를 평소 말로 부탁해도, AI가 팀 스킬과 양식을 알아서 찾아 팀장의 AI와 같은 순서로 같은 양식에 맞춰 만들어요.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="영업 리드 Sam이 팀 스킬 'Customer quote'를 양식으로 실행해 Harbor Market 견적서를 만들고, 이어서 막 들어온 Jordan이 같은 스킬로 Northwind Foods 견적서를 만들어요. 마지막에 두 견적서를 나란히 놓으면 레이아웃, 항목, 합계 칸까지 팀 양식 그대로이고, 고객과 품목, 금액만 달라요."></picture>
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordan의 첫 출근날, 트리나 홈에 “Welcome to Dawnroute, Jordan · Sam invited you”가 떠요. Jordan이 Northwind Foods 제안서를 평소 말로 부탁하면, 트리나가 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고 완성된 제안서가 열려요. 마지막 화면은 “Same team skill, same result”: 팀장 Sam(Dawnroute 6년 차)과 신입 Jordan(첫날)의 제안서가 같은 디자인으로 나란히 놓여요.">
 
 ### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
 
 팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 구글 드라이브 파일처럼 사람이나 그룹에 공유할 수 있어요.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina가 Food expo 프로젝트에서 Leo와 Sam이 시작한 Expo card news 세션을 열어, 옆에 카드뉴스(어두운 표지에 “Food arrives cold, every time.”)를 띄운 채 두 사람이 뭘 물었는지 읽어요. Mina가 카운트다운 표지를 부탁하자, Mina의 권한으로 처리된 트리나의 답이 1장을 크림색 바탕에 큼직한 “2 days to go”와 B14 부스 번호로 바꿔요."></picture>
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="Food expo 프로젝트에서 Mina가 Sam의 Expo card news 세션을 열고, Sam의 단계를 펼쳐 본 뒤 결과물을 열어요. 청록색 표지의 평범한 카드뉴스 네 장이에요. Mina가 팀의 새 브랜드 사진과 카드뉴스 스킬로 다시 만들어 달라고 하면, Mina의 권한으로 처리된 트리나의 답이 같은 파일에 사진이 들어간 네 장을 새로 만들어요. 큼직한 B14 표지, 박스 크기, 박람회 10% 할인, 오후 2시 라이브 시연까지요.">
 
-### 두뇌는 팀 서버에, 손은 내 컴퓨터에
+### 팀 전체의 두뇌로, 내 컴퓨터에서 일해요
 
 트리나 AI는 팀 서버에서 돌고, 실제 작업은 내 컴퓨터의 내 크롬에서, 내가 로그인한 사이트로 해요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고, 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="크롬에서 Mina가 팀 채팅으로 트리나에게 팀의 Booth shift plan을 보고 사무실 네트워크에 있는 Dawnroute 행사 페이지(Event desk)에 박람회 부스 인원을 등록해 달라고 해요. 트리나는 팀 서버에서 계획표를 읽고, 자기 크롬 창(탭 그룹 “Trina AX · Register”, 크롬의 디버깅 알림줄 아래)에서 네 명을 입력하고 저장해요."></picture>
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요. 이어서 데스크톱 앱에서 부스 근무표를 CSV로 다운로드 폴더에 저장해 달라고 하면, 트리나가 실행할 명령을 그대로 보여 주고 Mina가 실행을 누르면 자기 터미널에 파일 내용이 찍혀요.">
 
 ### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 
 폴더를 사람이나 그룹에 공유하고, 보기·편집 권한을 주거나 몇 사람만 열 수 있게 제한해요. 사람이든 그 사람의 AI든 파일을 열 때마다 서버의 권한 확인 한 곳을 거치니까, 각자의 AI는 그 사람이 열 수 있는 것만 열어요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="관리자 › 폴더 권한에서 관리자가 Sales 폴더의 공유 창(Sales 그룹은 편집, 나머지 모두는 보기, 접근 제한 켬)을 열어 본 뒤, Mina가 열 수 있는 것을 확인해요. Finance는 ‘열 수 없음’ 쪽에 있어요."></picture>
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="관리 › 폴더 권한에서 관리자가 Sales 폴더의 공유 창을 열어 Marketing 그룹을 추가하고, 접근 제한을 켜고 Marketing을 보기 권한으로 바꾼 뒤 저장해요. ‘사람별로 열 수 있는 것’에서 Mina의 목록을 보면 Finance는 ‘열 수 없음’에 있어요. Mina의 AI도 Mina가 여는 폴더만 열어요.">
 
 **파일을 내용으로 찾아요.** 밤마다 팀 AI가 공유·그룹·프로젝트 폴더의 새 파일과 바뀐 파일을 읽고, 파일마다 무엇인지 한 줄씩 적어 둬요. 그래서 `temp.pdf`라는 스캔본이나 `IMG_2031.jpg`라는 사진도 내용으로 찾을 수 있어요. 이 작업은 팀 AI 계정으로 하고, 개인 폴더는 읽지 않아요. 가상 파일 2,238개로 시험했을 때 Claude Code는 질문 184개 중 이 한 줄 설명이 있으면 181개, 없으면 172개에서 맞는 파일을 찾았어요.
 
@@ -99,8 +99,7 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 <td width="50%"><h4>통합 검색</h4>⌘K로 채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 한 번에 찾아요.<br><br><img src="docs/site/images/search/palette.webp" alt="채팅, 기록, 프로젝트, 파일, 스킬, 예약 작업을 찾는 ⌘K 검색"></td>
 </tr>
 <tr>
-<td width="50%"><h4>대화방 옆에서 묻기</h4>나만 보는 옆 채팅에서 묻고, 클릭 한 번이면 트리나의 답이 대화방에 올라가요.<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crew 대화방의 참가 규정 PDF와 그 옆의 트리나 옆 채팅: 부스 체크리스트 답과 '대화에 보내기' 버튼"></td>
-<td width="50%"><h4>Slack 같은 팀 채팅에 트리나 AI까지</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 대화, 스레드, @멘션이 다 있어요. 웹, 데스크톱, 휴대폰에서 써요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
+<td colspan="2"><h4>슬랙 같은 팀 채팅, 모든 대화방 옆에 트리나</h4>전체·그룹 채널, 비공개 채널, DM, 그룹 채팅, 스레드, @멘션을 웹, 데스크톱, 휴대폰에서 써요. 나만 보는 옆 채팅에서 트리나에게 묻고, 클릭 한 번으로 답을 대화방에 올려요.<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="팀 채팅의 Marketing 채널: 왼쪽에 채널과 DM, 이모지 반응과 @멘션, 채널로 보낸 답변, 오른쪽에 열린 스레드"></td>
 </tr>
 </table>
 
@@ -121,6 +120,8 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 서버 하나에서 Claude Code와 Codex가 팀 전체의 엔진으로 돌아요. 모두의 기기는 그 서버와 통신하고, 서버는 팀이 연결한 AI 계정과 통신해요.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="모두의 기기(맥, Windows, 아이폰, 안드로이드, 브라우저)가 팀의 트리나 서버에 연결돼요. 서버 안에서는 권한 확인 한 곳이 엔진(Claude Code나 Codex. 리눅스에서는 전용 OS 계정과 샌드박스), 팀 드라이브, 연결한 앱 앞에 있어요. 서버는 팀이 연결한 AI 계정으로 요청을 보내요."></picture>
+
+서버 하나가 모두의 AI를 어떻게 서로 떼어 놓는지: [기술 자세히 보기](docs/how-permissions-work.md) (영어).
 
 ### AI에게는 따로 주어진 권한이 없어요
 
