@@ -2577,12 +2577,18 @@ export class TeamFiles {
   sweep(now = Date.now()) {
     const db = this.ctx.db
     let trash = 0, versions = 0
-    for (const t of db.query('SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) { this.purgeRow(t); trash++ }
+    // one item that cannot be removed is logged and left; it never stops the clean-up of the others
+    for (const t of db.query('SELECT id, storage_path, kind FROM trash_items WHERE restored_at IS NULL AND purge_at <= ?').all(iso(now)) as TrashRow[]) {
+      try { this.purgeRow(t); trash++ } catch (err) { this.ctx.log.warn('a trash item could not be removed', { id: t.id, err: String((err as Error)?.message ?? err) }) }
+    }
     // the value the admin screen shows (stored setting or DEFAULT_SETTINGS): one source, so the two cannot drift
     const keepDays = getTeamSettings(db).fileHistoryRetentionDays
     const cutoff = iso(now - keepDays * DAY)
     for (const v of db.query('SELECT id, storage_path FROM file_versions WHERE created_at < ? LIMIT 5000').all(cutoff) as { id: string; storage_path: string | null }[]) {
-      if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true })
+      try { if (v.storage_path?.startsWith(`${PRODUCT.systemDir}/history/`)) teamFs.unlink(this.root, path.join(this.root, ...v.storage_path.split('/')), { missingOk: true }) } catch (err) {
+        this.ctx.log.warn('a kept version could not be removed', { id: v.id, err: String((err as Error)?.message ?? err) })
+        continue
+      }
       db.query('DELETE FROM file_versions WHERE id = ?').run(v.id)
       versions++
     }

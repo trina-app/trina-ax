@@ -478,7 +478,7 @@ export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: {
     else if (!b.renameat(d, tmp, d, name, 'noreplace')) {
       // a file system that cannot refuse an existing name atomically: a create-only write is refused rather than risk
       // replacing a name made meanwhile; an ordinary write replaces as rename(2) does
-      if (o.noReplace) throw new SysError('EEXIST', os.constants.errno.EEXIST, 'rename')
+      if (o.noReplace) throw new SysError('ENOTSUP', os.constants.errno.ENOTSUP ?? 45, 'rename (this disk cannot refuse an existing name safely)')
       b.renameat(d, tmp, d, name, 'replace')
     }
     if (!d.here()) {
@@ -547,6 +547,8 @@ export function moveIn(sd: Dir, sname: string, dd: Dir, dname: string, o: { noRe
   sd.check(); dd.check()
   if (o.noReplace) {
     if (!b.renameat(sd, sname, dd, dname, 'noreplace')) {
+      // a file system without a no-replace rename (exFAT, some network shares): look, then rename. The gap only lets a
+      // name made in that instant inside this same held folder be replaced; nothing leaves the checked folder
       if (b.lstatAt(dd, dname)) throw new SysError('EEXIST', os.constants.errno.EEXIST, 'rename')
       b.renameat(sd, sname, dd, dname, 'replace')
     }
@@ -565,6 +567,7 @@ export function renameInto(src: string, d: Dir, name: string): void {
   hook('move', d, name)
   d.check()
   if (!b.renameat(null, src, d, name, 'noreplace')) {
+    // look, then rename, as moveIn does on such a file system
     if (b.lstatAt(d, name)) throw new SysError('EEXIST', os.constants.errno.EEXIST, 'rename')
     b.renameat(null, src, d, name, 'replace')
   }
@@ -598,12 +601,25 @@ export function rmdirIn(d: Dir, name: string): void {
  * Remove `name` in `d` and everything below it, each folder held while its entries go: a link is removed, never
  * followed, and a folder swapped for a link meanwhile is refused (not walked). Missing: nothing to do.
  */
-export function removeTreeIn(d: Dir, name: string, depth = 0): void {
+export function removeTreeIn(d: Dir, name: string): void {
+  // a deep tree is never walked deeper than DEEP levels (one descriptor per level held): a folder at that depth is
+  // moved up next to `name` under a temp name (a rename between held folders) and removed from there afterwards, so
+  // any depth is removed without holding more descriptors
+  const later: string[] = []
+  removeTreeLevel(d, name, 0, { top: d, later })
+  for (let i = 0; i < later.length; i++) removeTreeLevel(d, later[i]!, 0, { top: d, later })
+}
+const DEEP = 64
+
+function removeTreeLevel(d: Dir, name: string, depth: number, up: { top: Dir; later: string[] }): void {
   checkName(name)
-  // a tree deeper than any team path may be (policy/names.ts MAX_DEPTH 64, with room): refused, never a walk that holds
-  // a descriptor per level until the server runs out of them
-  if (depth > 256) throw new Denied('folder is too deep to remove')
   const b = backend()
+  if (depth >= DEEP) {
+    const tmp = tempName()
+    if (!b.renameat(d, name, up.top, tmp, 'noreplace')) b.renameat(d, name, up.top, tmp, 'replace')
+    up.later.push(tmp)
+    return
+  }
   hook('rmtree', d, name)
   d.check()
   let child: Dir
@@ -618,7 +634,7 @@ export function removeTreeIn(d: Dir, name: string, depth = 0): void {
   try {
     for (let round = 0; ; round++) {
       for (const n of listIn(child)) {
-        try { removeTreeIn(child, n, depth + 1) } catch (e: any) { if (e?.code !== 'ENOENT') throw e }
+        try { removeTreeLevel(child, n, depth + 1, up) } catch (e: any) { if (e?.code !== 'ENOENT') throw e }
       }
       try { b.unlinkat(d, name, true); return } catch (e: any) {
         if (e?.code === 'ENOENT') return

@@ -14,7 +14,7 @@ import { createIn, listIn, lstatIn, mkdirAt, mkdirIn, openChild, rmdirIn, unlink
 export const SRT_DENY_FILES = ['.gitconfig', '.gitmodules', '.bashrc', '.bash_profile', '.zshrc', '.zprofile', '.profile', '.ripgreprc', '.mcp.json']
 export const SRT_DENY_DIRS = ['.vscode', '.idea', '.claude/commands', '.claude/agents']
 
-const held = new Map<string, { count: number; made: string[] }>()
+const held = new Map<string, { count: number; made: string[]; root: string; ids: Map<string, { ino: number; dev: number }> }>()
 /** every path made now for a run (the names of both holders below): what isRunPlaceholder answers for */
 const madeNow = new Map<string, number>()
 const markMade = (p: string) => madeNow.set(p, (madeNow.get(p) ?? 0) + 1)
@@ -46,15 +46,22 @@ export function holdPlaceholders(cwd: string): () => void {
   let h = held.get(key)
   if (!h) {
     const made: string[] = []
+    // the real folder the names were made in and each one's inode, at make time: the release removes only these very
+    // entries there, never what a folder on the way swapped for a link points at by then
+    const root = realOf(key)
+    const ids = new Map<string, { ino: number; dev: number }>()
     const make = (rel: string, dir: boolean) => {
       const p = path.join(key, rel)
       try {
         // never through a link: a run can make .claude a link to a server folder (or swap it for one meanwhile), so
         // the folder above is walked from cwd and held (files/dirfd.ts), and the name is made inside it
         const segs = rel.split('/')
-        withDir(realOf(key), segs.slice(0, -1), (d) => {
-          if (dir) mkdirIn(d, segs[segs.length - 1]!, 0o777)
-          else fs.closeSync(createIn(d, segs[segs.length - 1]!, 0o644))
+        withDir(root, segs.slice(0, -1), (d) => {
+          const name = segs[segs.length - 1]!
+          if (dir) mkdirIn(d, name, 0o777)
+          else fs.closeSync(createIn(d, name, 0o644))
+          const st = lstatIn(d, name)
+          if (st) ids.set(p, { ino: st.ino, dev: st.dev })
         })
         made.push(p)
         markMade(p)
@@ -65,7 +72,7 @@ export function holdPlaceholders(cwd: string): () => void {
       const parts = d.split('/')
       for (let i = 1; i <= parts.length; i++) make(parts.slice(0, i).join('/'), true)
     }
-    h = { count: 0, made }
+    h = { count: 0, made, root, ids }
     held.set(key, h)
   }
   h.count++
@@ -81,11 +88,13 @@ export function holdPlaceholders(cwd: string): () => void {
       unmark(p)
       try {
         const segs = path.relative(key, p).split(path.sep)
-        withDir(realOf(key), segs.slice(0, -1), (d) => {
+        const id = h!.ids.get(p)
+        withDir(h!.root, segs.slice(0, -1), (d) => {
           const name = segs[segs.length - 1]!
           const st = lstatIn(d, name)
-          if (st?.isFile() && st.size === 0) unlinkIn(d, name)
-          else if (st?.isDirectory()) { const c = openChild(d, name); let empty = false; try { empty = listIn(c).length === 0 } finally { c.close() } if (empty) rmdirIn(d, name) }
+          if (!st || !id || st.ino !== id.ino || st.dev !== id.dev) return
+          if (st.isFile() && st.size === 0) unlinkIn(d, name)
+          else if (st.isDirectory()) { const c = openChild(d, name); let empty = false; try { empty = listIn(c).length === 0 } finally { c.close() } if (empty) rmdirIn(d, name) }
         })
       } catch {}
     }

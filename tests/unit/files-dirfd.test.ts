@@ -87,6 +87,17 @@ for (const kind of kinds) describe(`backend ${kind}`, () => {
     removeTreeAt(team, ['users', 'alice', 'b'])
   })
 
+  test('removes a tree deeper than it walks at once (300 levels), holding no descriptor per level', () => {
+    const { team } = fresh()
+    let p = path.join(team, 'users', 'alice', 'deep')
+    for (let i = 0; i < 300; i++) p = path.join(p, 'd')
+    fs.mkdirSync(p, { recursive: true })
+    fs.writeFileSync(path.join(p, 'f'), 'x')
+    __useBackendForTests(kind)
+    removeTreeAt(team, ['users', 'alice', 'deep'])
+    expect(fs.readdirSync(path.join(team, 'users', 'alice')).sort()).toEqual(['a'])
+  })
+
   test('missing parents: unlink with missingOk does nothing, mkdir and rmdir say ENOENT, a link on the way stays refused', () => {
     __useBackendForTests(kind)
     const { team, outside } = fresh()

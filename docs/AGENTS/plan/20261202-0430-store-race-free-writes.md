@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 04:30
 - Branch: `fix/store-race-free-writes`
-- Status: in progress
+- Status: done (PR open)
 - Where: `server/src/files/`, `server/src/team-files/`, `server/src/devenv/track.ts`, `server/src/chat/projects.ts`,
   `server/src/uploads/attachments.ts`, `tests/unit/`. Why: item 2 of the security plan
   `docs/AGENTS/plan/20261202-0352-security-hardening.md` (draft PR #936, branch `plan/security-hardening-1202`),
@@ -172,6 +172,15 @@ Security review of the diff by a separate reviewer (Opus, 2026-12-02). 7 finding
 | 2 | medium | `routes/chats.ts` `removeMade` removed a new project folder with `rmSync(recursive)` by path under `users/<me>/projects`, which her run can swap for a link to `projects/` | `teamFs.rmTree` |
 | 3 | low-med | other check-then-act writers: `devenv/srt/placeholders.ts` (placeholders, skill folders), `skills/move.ts` mkdir, `freshTree` listing by path | through held folders (walked from the run's folder / the team root, real paths); `chat/project-access.ts` left (members cannot write in `projects/`) |
 | 4 | low | `abortStaged` re-walked and acted on whatever was at the temp name | only the staged inode is removed or renamed back |
-| 5 | low | a create-only write fell back to a plain replace on a file system without no-replace | refused with EEXIST instead (folder moves keep look-then-rename there: rename(2) refuses a non-empty folder) |
-| 6 | low | a very deep tree held one descriptor per level while removed | refused past 256 levels (team paths are at most 64) |
+| 5 | low | a create-only write fell back to a plain replace on a file system without no-replace | refused instead (ENOTSUP since the second pass, 11; folder moves keep look-then-rename there: rename(2) refuses a non-empty folder) |
+| 6 | low | a very deep tree held one descriptor per level while removed | refused past 256 levels; replaced in the second pass (9) |
 | 7 | low | the forced swap only hit after the walk; R1 could pass without overlap | a `walk` hook point and a second set of forced cases during the walk; R1 requires both landed and refused writes |
+
+Second pass (same reviewer, on the fixes): 1, 2 and 7 confirmed fixed; four more, all fixed:
+
+| # | Sev. | Finding | Fix |
+|---|---|---|---|
+| 8 | medium | `placeholders.ts` release resolved the run folder again with `realpath`: a folder above it swapped for a link made the release remove empty names in the folder it points at | the real folder and each made entry's inode are recorded at make time; the release removes only entries with that inode; unit test (fails on the earlier code) |
+| 9 | medium | the 256-level cap (6) made a deeper trashed folder throw on every `sweep`, which had no per-item catch: one item stopped trash and history clean-up | no cap: a removal walks at most 64 levels at once and moves a deeper folder up next to the tree under a temp name, removed afterwards (any depth, bounded descriptors); `sweep` logs and skips an item that fails; unit test (300 levels) |
+| 10 | low | `abortStaged`'s inode check was skipped when the inode was not yet recorded; the upload finish step (`onTeamVolume`) had no check | the inode is recorded as soon as the temp exists (also for a copy); `onTeamVolume` removes or puts back only that inode |
+| 11 | low | 5's EEXIST on a file system without no-replace makes "next free name" retries loop and reads as a conflict | ENOTSUP ("this disk cannot refuse an existing name safely"); `moveIn` / `renameInto` keep look-then-rename there, documented: the gap can only replace a name made in that instant inside the same held folder |

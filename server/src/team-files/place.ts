@@ -176,7 +176,8 @@ export async function stageInstall(root: string, dir: string[], src: string, o: 
   try {
     const { tmp, how } = await bringInto(root, d, src, !!o.keepSource)
     const s: Staged = { root, dir, tmp, src, renamed: how === 'renamed', copied: how === 'copied' && !o.keepSource, st: null as unknown as fs.Stats, done: false }
-    try { chmodIn(d, tmp, 0o600); s.st = lstatIn(d, tmp)! } catch (e) { abortStaged(s); throw e }
+    // its inode recorded first: abortStaged touches only this very file
+    try { s.st = lstatIn(d, tmp)!; chmodIn(d, tmp, 0o600); s.st = lstatIn(d, tmp)! } catch (e) { abortStaged(s); throw e }
     return s
   } finally { d.close() }
 }
@@ -223,7 +224,7 @@ export function installRenamed(root: string, segs: string[], src: string): void 
   const s: Staged = { root, dir, tmp: tempName(), src, renamed: true, copied: false, st: null as unknown as fs.Stats, done: false }
   withDir(root, dir, (d) => {
     renameFrom(root, src, d, s.tmp)
-    try { chmodIn(d, s.tmp, 0o600); s.st = lstatIn(d, s.tmp)! } catch (e) { abortStaged(s); throw e }
+    try { s.st = lstatIn(d, s.tmp)!; chmodIn(d, s.tmp, 0o600); s.st = lstatIn(d, s.tmp)! } catch (e) { abortStaged(s); throw e }
   }, { create: true })
   try { commitStaged(s, segs) } catch (e) { abortStaged(s); throw e }
 }
@@ -244,7 +245,9 @@ export async function onTeamVolume(root: string, src: string, near?: string): Pr
   let dir: string[] = [PRODUCT.systemDir]
   withDir(root, dir, () => {}, { create: true })
   if (near && isUnder(root, near)) try { const st = fs.lstatSync(near); if (st.isDirectory() && st.dev !== fs.lstatSync(sys).dev) dir = segsUnder(root, near) } catch { /* made later, on the team's mount */ }
-  const { tmp, how } = await withDirAsync(root, dir, (d) => bringInto(root, d, src, false))
+  const { tmp, how, st } = await withDirAsync(root, dir, async (d) => { const r = await bringInto(root, d, src, false); return { ...r, st: lstatIn(d, r.tmp) } })
+  // only this very file is removed or put back later (its inode)
+  const same = (d: Dir) => { const now = lstatIn(d, tmp); return !!now && !!st && now.ino === st.ino && now.dev === st.dev }
   let done = false
   return {
     file: path.join(root, ...dir, tmp),
@@ -253,11 +256,11 @@ export async function onTeamVolume(root: string, src: string, near?: string): Pr
       done = true
       if (how === 'copied') {
         if (placed) { try { fs.rmSync(src, { force: true }) } catch { /* a leftover copy */ } }
-        else try { unlinkAt(root, [...dir, tmp], { missingOk: true }) } catch { /* a leftover copy */ }
+        else try { withDir(root, dir, (d) => { if (same(d)) unlinkIn(d, tmp, { missingOk: true }) }) } catch { /* a leftover copy */ }
       }
       // still at its temp name when it was not placed (installRenamed puts it back there): back to the caller's name;
       // when even that fails it stays at the temp name, never deleted as the only copy
-      else if (!placed) try { withDir(root, dir, (d) => renameBack(root, d, tmp, src)) } catch { /* left at its temp name */ }
+      else if (!placed) try { withDir(root, dir, (d) => { if (same(d)) renameBack(root, d, tmp, src) }) } catch { /* left at its temp name */ }
     },
   }
 }
@@ -297,6 +300,8 @@ export async function copyTeamFile(root: string, srcAbs: string, dir: string[], 
       try {
         const out = createIn(d, tmp, 0o600)
         try {
+          // the new file's inode at once: a failed copy is removed as this very file
+          done(fs.fstatSync(out))
           const n = await copyFd(fd, out, before.size)
           if (n !== before.size || fs.fstatSync(fd).size !== before.size) throw new Denied('path changed while copying')
           done(fs.fstatSync(out))
