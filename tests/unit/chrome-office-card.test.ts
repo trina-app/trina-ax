@@ -2,8 +2,9 @@
 // in the linked Chrome, but its allow card said "...in the in-app browser". Every office-network card on the Chrome path
 // now carries `chrome`, `office` and the profile (the address the AI types, and an office address the extension reports
 // on the way); the desktop app's own browser keeps the in-app browser's office card.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import crypto from 'node:crypto'
+import dns from 'node:dns/promises'
 import { API, CHROME_WS_PATH, CHROME_WS_PROTOCOL, type BrowserCall, type ChromeServerFrame } from '@mycel/shared/api'
 import { startHarness, type Harness } from '../lib/b-harness'
 import { officeSiteCard } from '../../server/src/chat/tools'
@@ -17,8 +18,13 @@ const challengeOf = (v: string) => crypto.createHash('sha256').update(v).digest(
 const EXT = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop'
 
 let h: Harness
+// the public example.org names look up to a public address here (a name this server cannot look up asks the office
+// question itself since the deep server review of 12-02, P3-4; these tests are about the office address on the way)
+const realLookup = dns.lookup.bind(dns)
+const lookup = spyOn(dns, 'lookup').mockImplementation((async (host: string, o?: unknown) =>
+  /(^|\.)example\.org$/.test(host) ? [{ address: '93.184.215.14', family: 4 }] : realLookup(host, o as never)) as unknown as typeof dns.lookup)
 beforeAll(async () => { h = await startHarness({ name: 'chrome-office-card', askUserTimeoutMs: 5000, relay: { windowGoneMs: 600, sweepMs: 100 } }) })
-afterAll(async () => { await h.close() })
+afterAll(async () => { lookup.mockRestore(); await h.close() })
 
 class Ext {
   frames: ChromeServerFrame[] = []
