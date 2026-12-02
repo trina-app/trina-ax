@@ -32,8 +32,9 @@ describe('askShownAnswer / askRecordOutput: never the typed text', () => {
     expect(askRecordOutput(JSON.stringify({ answer: 'bluesky' }), MARK, 'en')).toBe(JSON.stringify({ answer: MARK }))
     expect(askRecordOutput(JSON.stringify({ answer: '482913' }), undefined, 'en')).toBe(JSON.stringify({ answer: MARK }))
     expect(askRecordOutput(JSON.stringify({ skipped: true }), undefined, 'en')).toBe(JSON.stringify({ skipped: true }))
-    // a result that does not read never passes through
-    expect(askRecordOutput('bluesky', undefined, 'en')).not.toContain('bluesky')
+    // a result cut short never passes through; a refused call's reason stays
+    expect(askRecordOutput('{"answer":"bluesky-and-much-mo', undefined, 'en')).toBe(JSON.stringify({ answer: MARK }))
+    expect(askRecordOutput('question: Required', undefined, 'en')).toBe('question: Required')
   })
   test('long questions and answers: no slow path (no wording heuristics)', () => {
     const long = 'Which password should I use for the sign-in page that was sent by text? '.repeat(30).slice(0, 2000)

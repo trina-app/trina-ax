@@ -570,8 +570,8 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
   const demoOut = useDemoOut()
   const canSend = !demoOut && chatId !== undefined && !voice.busy && (question ? !!draft.trim() : (!busy || queueing) && !files.uploading && (!!draft.trim() || files.ready.length > 0))
   const sendLabel = question ? t('sideChat.answer') : busy && queueing ? t('outbox.sendLater') : t('sideChat.send')
-  // what is typed here goes to the AI: as under the full chat's box, a key-looking text is held for "Send anyway" (every
-  // send from the box; an answer to the AI's question also has the "no passwords" line)
+  // what is typed here goes to the AI: as under the full chat's box, a service's key is held for "Send anyway" (every
+  // send from the box; never a password or a code)
   const secret = useSecretHold(draft)
   const send = async (asked?: string, anyway = false) => {
     const text = (asked ?? draft).trim()

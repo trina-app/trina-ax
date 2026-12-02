@@ -3,8 +3,8 @@
 - Date (UTC): 2026-12-02 03:37
 - Branch: `fix/ask-answer-secrets`
 - Status: done
-- Where: `server/src/chat/` (typed-secrets, turn, tools, prompt, web-action-rule, device-line), `shared/src/api/ws.ts`,
-  the web ask card, message box and side chat, the five app languages. Why: QA on dev (0.32.1) found a leak and
+- Where: `server/src/chat/` (ask-record, turn, tools, prompt, web-action-rule, device-line)
+  the web ask card, message box, side chat, skill form, memory box and send hold, the app languages. Why: QA on dev (0.32.1) found a leak and
   contradictory wording around passwords the person gives for a browser sign-in.
 - Version impact: patch. A fix of how answers are hidden and of wording; no new feature, no migration.
 
@@ -31,7 +31,7 @@ In:
 - Owner 2026-12-02: no "don't give the AI passwords or verification codes" notice anywhere. `ask.noSecrets` (card,
   message box, side chat), `skillForm.noSecrets` and the sentence in `memory.hint` are removed in all six languages.
   The message box's hold before sending (SecretWarning) keeps only its existing part for service keys and tokens
-  (shared/src/secrets.ts hasLikelyKey: key prefixes, a private key, a JWT, Bearer, a value labelled as a key or token),
+  (web/src/components/chat/SecretWarning.tsx hasLikelyKey: key prefixes, a private key, a JWT, Bearer, a value labelled as a key or token),
   never a password, a password in an address or a code; its text says "key or token for a service".
 - `CONNECT_RULE`: the "never ask for a key, token or password" sentence covers keys and tokens for connecting a service
   only, and says it does not cover signing in to a website in the browser.
@@ -56,7 +56,9 @@ none (follows docs/decisions/20261130-browser-like-claude.md).
 
 ## Risks
 
-A step no longer shows what the person typed on a card (they see it in their card while it is open; the AI's answer
+A typed card answer no longer reaches the step record (`<steps_record>`) a fresh session reads: the API engine, which
+never resumes a session, forgets a typed answer (a name, a search word) from the next turn on unless its own text said
+it; Claude and Codex only after a fresh session. That is the rule asked for. A step no longer shows what the person typed on a card (they see it in their card while it is open; the AI's answer
 goes on from it). An old client still shows the removed lines until it updates.
 
 ## Tests

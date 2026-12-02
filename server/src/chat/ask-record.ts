@@ -25,7 +25,9 @@ export function askShownAnswer(answer: unknown, options: readonly { label: strin
  * never the person's typed text; any other result ({"skipped": true}, {"asked": true, …}) stays as it is. */
 export function askRecordOutput(output: string, shown: string | undefined, L: Locale): string {
   let parsed: unknown
-  try { parsed = JSON.parse(output) } catch { return JSON.stringify({ answer: tr('questionAnswered', L) }) }
+  // a result cut short (an answer of thousands of characters) is an answer too; text that is not one (a refused call's
+  // reason) never holds the person's words and stays
+  try { parsed = JSON.parse(output) } catch { return output.trimStart().startsWith('{') ? JSON.stringify({ answer: tr('questionAnswered', L) }) : output }
   if (!parsed || typeof parsed !== 'object' || !('answer' in parsed)) return output
   return JSON.stringify({ answer: shown || tr('questionAnswered', L) })
 }

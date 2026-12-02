@@ -46,6 +46,8 @@ describe('which messages wait for "Send anyway"', () => {
       k('eyJ', 'hbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456'),
       'my api key: 9f8e7d6c5b4a',
       'token: 9f8e7d6c5b4a',
+      'accessToken=9f8e7d6c5b4a3',
+      'https://user:ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8@github.com/x.git',
     ])
       expect({ text, held: holdForSecret(text) }).toEqual({ text, held: true })
   })
@@ -60,6 +62,10 @@ describe('which messages wait for "Send anyway"', () => {
       '인증번호 551203',
       'postgres://app:S3cretPass@db.example.com/prod',
       'Authorization: Basic dXNlcjpwYXNzd29yZDEyMw==',
+      'dbPassword=hunter22x',
+      'newPassword: Kx8-mint-22',
+      'adminPassword: Tr0ub4dor',
+      'userPwd=abc123x',
     ])
       expect({ text, held: holdForSecret(text) }).toEqual({ text, held: false })
   })

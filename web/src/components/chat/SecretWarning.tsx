@@ -12,22 +12,37 @@ import { findLikelySecrets, secretLabel } from '@mycel/shared'
 import { useT } from '../../i18n'
 import { Button } from '../ui'
 
-/** a label that names a password, not a key or token ("password", "DB_PASSWORD", "pwd", "비밀번호", "kata sandi") */
-const PASSWORD_LABEL = /(?:^|[\s_.-])(?:password|passwd|passphrase|pwd)$|(?<![a-z])(?:password|passwd|passphrase|pwd)$|^(?:비밀번호|비번|패스워드|암호|kata\s?sandi)$/iu
-/** the label right before a labelled value ("API_KEY=" → "API_KEY") */
-const LABEL_BEFORE = /((?:api|access|private|secret|auth)\s+key|kata\s?sandi|비밀번호|비번|패스워드|암호|토큰|인증키|[A-Za-z][A-Za-z0-9_.-]*)["'`]?\s*[:=]\s*["'`]?$/iu
+/** the last words of a label that names a key or a token ("API_KEY", "accessToken", "x-api-key", "client_secret"); a
+ * password label ("dbPassword", "pwd") is none of them */
+const KEY_LAST = new Set(['token', 'secret', 'key', 'apikey', 'accesskey', 'privatekey', 'secretkey', 'authkey'])
+const labelWords = (label: string) => label.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[\s_.-]+/).filter(Boolean)
+/** the label right before a labelled value, in Latin letters ("API_KEY=" -> "API_KEY") */
+const LABEL_BEFORE = /([A-Za-z][A-Za-z0-9_.-]*(?:\s+key)?)["'`]?\s*[:=]\s*["'`]?$/
+
+/** A label naming a key or a token, not a password. */
+function keyLabel(label: string): boolean {
+  if (!secretLabel(label)) return false
+  const w = labelWords(label)
+  return KEY_LAST.has(w[w.length - 1] ?? '') || KEY_LAST.has(w.slice(-2).join(''))
+}
 
 /**
  * Whether the text holds a service's key or token, almost surely: what shared/src/secrets.ts findLikelySecrets finds (a
- * known key or token prefix, a private key, a JWT, "Bearer <token>", a value after a label naming a key or token), never a
- * password (a value labelled as one, a password in an address or a Basic header) and never a code.
+ * known key or token prefix, a private key, a JWT, "Bearer <token>", a value after a label naming a key or token, also a
+ * key or token inside an address), never a password (a value labelled as one, a password in an address or a Basic
+ * header) and never a code.
  */
 export function hasLikelyKey(text: string): boolean {
   return findLikelySecrets(text).some((s) => {
-    if (s.kind === 'url-credentials' || s.kind === 'basic-auth') return false
+    // an address's password: held only when it is itself a key or a token ("https://user:ghp_…@github.com")
+    if (s.kind === 'url-credentials') {
+      const part = text.slice(s.start, s.end)
+      return part !== text && hasLikelyKey(part.replace(/^[^:]*:/, '').replace(/@.*$/, ''))
+    }
+    if (s.kind === 'basic-auth') return false
     if (s.kind !== 'labelled') return true
     const label = LABEL_BEFORE.exec(text.slice(0, s.start))?.[1]
-    return !!label && secretLabel(label) && !PASSWORD_LABEL.test(label)
+    return !!label && keyLabel(label)
   })
 }
 
