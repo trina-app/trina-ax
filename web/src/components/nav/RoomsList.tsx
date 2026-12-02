@@ -107,7 +107,7 @@ export function GroupCount({ room, className }: { room: Room; className?: string
   const t = useT()
   if (room.kind !== 'group' || isPrivateChannel(room) || isProjectRoom(room) || !(room.memberCount > 2)) return null
   return (
-    <span className={clsx('shrink-0 text-meta font-normal text-faint tabular-nums', className)} title={t('rooms.members', { n: room.memberCount })} data-testid="room-group-count">
+    <span className={clsx('shrink-0 text-meta font-normal text-faint tabular-nums', className)} data-testid="room-group-count">
       <span aria-hidden>{room.memberCount}</span>
       <span className="sr-only">{t('rooms.members', { n: room.memberCount })}</span>
     </span>

@@ -26,14 +26,18 @@ for (const [name, viewport, phone] of [['1440', { width: 1440, height: 900 }, fa
     test('offline: the message waits with Cancel, the banner shows at once; back online it is sent', async ({ page, context }) => {
       await reset(page)
       const room = await routeRoom(page, { members: [SORA, MINSU] })
+      // page.route answers even offline: a send fails as a lost connection would while `cut`
+      let cut = false
+      await page.route(/\/api\/rooms\/[^/]+\/messages$/, (r) => (cut && r.request().method() === 'POST' ? r.abort('internetdisconnected') : r.fallback()))
       await signIn(page)
       await page.goto(`/rooms/${ROOM_ID}`)
       await expect(page.getByTestId('room-input')).toBeVisible()
       await context.setOffline(true)
+      cut = true
       // the browser's offline event drops the live link at once (no ping wait)
       await expect(page.getByTestId('conn-banner')).toBeVisible({ timeout: 3000 })
       await page.getByTestId('room-input').fill('오프라인에서 보낸 메시지')
-      await page.keyboard.press('Enter')
+      await page.getByTestId('room-send').click()
       const waiting = page.getByTestId('room-send-waiting-connection')
       await expect(waiting).toBeVisible()
       await expect(waiting).toContainText('다시 연결되면')
@@ -43,8 +47,9 @@ for (const [name, viewport, phone] of [['1440', { width: 1440, height: 900 }, fa
       await expect(page.getByTestId('room-pending-message')).toHaveCount(0)
       // a second one goes once the connection is back
       await page.getByTestId('room-input').fill('다시 연결되면 가요')
-      await page.keyboard.press('Enter')
+      await page.getByTestId('room-send').click()
       await expect(waiting).toBeVisible()
+      cut = false
       await context.setOffline(false)
       await expect.poll(() => room.sent.map((m) => m.body), { timeout: 30_000 }).toEqual(['다시 연결되면 가요'])
       await expect(page.getByTestId('room-pending-message')).toHaveCount(0)
@@ -58,7 +63,7 @@ for (const [name, viewport, phone] of [['1440', { width: 1440, height: 900 }, fa
       const rows = page.getByTestId(phone ? 'rooms-row' : 'sidebar-room')
       await expect(rows.first()).toBeVisible()
       const group = rows.filter({ hasText: '김소라' }).filter({ hasText: '이민수' })
-      await expect(group.getByTestId('room-group-count')).toHaveText('3')
+      await expect(group.getByTestId('room-group-count').locator('[aria-hidden]')).toHaveText('3')
       const threads = rows.filter({ has: page.getByTestId('room-thread-dot') })
       await expect(threads).toHaveCount(1)
       await expect(threads).toContainText('김소라')

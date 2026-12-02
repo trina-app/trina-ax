@@ -269,6 +269,15 @@ function ActivityPage() {
     return () => { off(); reload(); access(); off2(); clearTimeout(timer) }
   }, [load])
 
+  /** a folded row: its notices read together, then one read again */
+  const readAll = async (list: InboxNotification[]) => {
+    const unread = list.filter((x) => !x.readAt)
+    if (!unread.length) return
+    const generation = life.current
+    const ids = new Set(unread.map((x) => x.id))
+    await Promise.all(unread.map((item) => markNoticeRead(item, (readAt) => { if (generation === life.current) setList(itemsRef.current?.map((x) => (x.id === item.id && ids.has(x.id) ? { ...x, readAt } : x)) ?? null) })))
+    if (generation === life.current) await load()
+  }
   const read = async (item: InboxNotification) => {
     if (item.readAt) return
     const generation = life.current
@@ -443,11 +452,11 @@ function ActivityPage() {
             <h2 id={`activity-day-${g.day}`} className={clsx('-mx-4 border-line px-4 pt-4 pb-1 text-sm font-semibold text-ink sm:-mx-6 sm:px-6', i > 0 && 'mt-1 border-t')}>{g.label}</h2>
             <ul data-testid="notifications-inbox">
               {/* the same words on one day are one row (lib/activityKinds.ts foldSame); opening it reads them all */}
-              {foldSame(g.items, (x) => { if (isRoomRow(x) || !foldable(x)) return null; const w = noticeText(x, t, locale); return typeof w === 'string' ? w : null }).map(({ item, more }) => isRoomRow(item)
+              {foldSame(g.items, (x) => { if (isRoomRow(x) || !foldable(x)) return null; const w = noticeText(x, t, locale); return typeof w === 'string' ? `${w}|${noticeLink(x)?.to ?? ''}|${x.chatId ?? ''}` : null }).map(({ item, more }) => isRoomRow(item)
                 ? <RoomRow key={item.id} item={item} onOpen={() => void read(item)} />
                 : isChatThreadRow(item)
                   ? <ChatThreadRow key={item.id} item={item} onOpen={() => void read(item)} />
-                  : <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} onRead={() => { void read(item); for (const x of more) void read(x) }} onChanged={() => void load()} />)}
+                  : <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} onRead={() => void readAll([item, ...more])} onChanged={() => void load()} />)}
             </ul>
           </section>
         ))}

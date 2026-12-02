@@ -286,7 +286,8 @@ export function ActivityPanel() {
   const folded = foldSame(shown, (x) => {
     if (isRoomRow(x) || !foldable(x)) return null
     const words = noticeText(x, t, locale)
-    return typeof words === 'string' ? `${localDay(new Date(x.createdAt))}|${words}` : null
+    // (where it opens too: two answers in two chats say the same words and must stay two rows)
+    return typeof words === 'string' ? `${localDay(new Date(x.createdAt))}|${words}|${noticeLink(x)?.to ?? ''}|${x.chatId ?? ''}` : null
   })
   const row = ({ item, more }: { item: InboxNotification; more: InboxNotification[] }) => (
     <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} open={isOpen(item)} onOpen={() => { read(item); more.forEach(read) }} />
