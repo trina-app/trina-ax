@@ -231,6 +231,8 @@ export const TEXT = {
   terminalStop: t('터미널 탭 멈추기', 'Stop a terminal tab', 'Menghentikan tab terminal', 'ターミナルタブを止める', 'Detener una pestaña del terminal', '停止终端标签页'),
   // ...and a step in the desktop app's own browser, when the person's profiles were choices too ("· 앱 브라우저")
   chromeStepApp: t('앱 브라우저', 'app browser', 'browser aplikasi', 'アプリのブラウザー', 'navegador de la app', '应用内浏览器'),
+  /** ...the same office-network address in the person's own Chrome (chat/tools.ts officeSiteCard; QA TC-9642) */
+  chromeOfficeSite: t("AI가 내 브라우저 프로필 '{profile}'에서 사내망 주소 {host}를 열어도 될까요?", "May the AI open the office-network address {host} in your browser profile '{profile}'?", "Bolehkan AI membuka alamat jaringan kantor {host} di profil browser Anda '{profile}'?", "AIがあなたのブラウザープロフィール「{profile}」で社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host} en su perfil de navegador «{profile}»?", "允许AI在你的浏览器配置文件“{profile}”中打开办公网络地址{host}吗？"),
   browserSite: t('사내망 주소 {host}에 있는 페이지를 열어도 될까요?', 'May the AI open the office-network address {host}?', 'Bolehkan AI membuka alamat jaringan kantor {host}?', "AIが社内ネットワークのアドレス{host}を開いてもよろしいですか？", "¿Puede la IA abrir la dirección de red interna {host}?", "允许AI打开办公网络地址{host}吗？"),
   /** the wider-audience card (docs/decisions/20261122-widening-card-wording.md; before: 20261117-save-card-plain.md):
    * the question first, with the place as a short name ({file}: the file's name, {area}: its project, group, "My

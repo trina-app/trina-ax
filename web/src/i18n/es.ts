@@ -927,6 +927,7 @@ export const es: Record<MessageKey, string> = {
   'ask.siteBody': "La IA quiere abrir {host} en el navegador de la aplicación. ¿Permitirlo?",
   // the site card for the person's own Chrome (components/chat/AskCard.tsx)
   "ask.chromeSiteTitle": "La IA quiere usar {host} en su perfil de navegador «{profile}»",
+  "ask.chromeOfficeTitle": "La IA quiere abrir la dirección de red interna {host} en su perfil de navegador «{profile}»",
   "ask.chromeAlways": "Permitir siempre este sitio ({site})",
   "ask.chromeAllSites": "Permitir todos los sitios en este perfil",
   "ask.chromeAllProfiles": "Aplicar a todos los perfiles",
