@@ -23,7 +23,9 @@
     mask is set so neither side is cut off). The server's code writes files as before.
   - It never reaches `data/`, `secrets/`, `config/`, `setup/`, `agent/` (the Codex login) or `team/.system` (history
     and trash): no ACL there, an explicit entry that refuses it on `team/.system`, and `InaccessiblePaths=` in the
-    template as a second layer. It cannot change `team/` itself or the area folders `users/`, `projects/`, `groups/`
+    template as a second layer. That layer is the folder limit of 20261202-box-shell-dedicated-user.md (only `team/`
+    and `devenv/` writable; `data/`, `config/`, `secrets/`, `setup/`, `status/`, `root/`, `run/`, `agent/` and the
+    server's environment file not there) with `team/.system` added; both stay. It cannot change `team/` itself or the area folders `users/`, `projects/`, `groups/`
     (read and search only), so it cannot rename `.system` or make its own. Skills (`team/skills`, and `skills/` in a
     person's, group's or project's folder) are read-only to it: a run that escapes srt cannot plant a skill that every
     member's AI follows.
