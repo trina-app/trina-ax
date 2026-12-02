@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 03:53
 - Branch: `fix/files-toctou-open-checked`
-- Status: in progress
+- Status: done
 - Where: Trina-ax `server/src/policy/`, `server/src/files/`, `server/src/team-files/` and the callers that open team
   paths. Why: the permission check is core (docs/REPOSITORY-RULES.md: files and permissions go into the core first).
 - Version impact: patch. A security fix: allowed and denied paths give the same results and errors as before; only a
@@ -66,4 +66,16 @@ none (applies the existing rule "links are not followed", docs/decisions/2026111
 
 ## Result
 
-(filled in at the end)
+- The gap was real. `tests/security/files-toctou-race.test.ts` on dev f960db8bc4 (unfixed), 6 s of atomic swaps of
+  `users/alice/d` with a link to `../../groups/finance`: macOS 105 leaks (file screen tree 64, AI list 41) and 14 entries
+  added to `groups/finance`; Linux (Docker, Bun 1.3.12) 101 leaks (tree 51, AI list 50) and 129 entries added
+  (`.mycel-tmp-*` from writes, folders from mkdir). Reads that pass the check's lstat were already safe.
+- Fixed: `server/src/policy/pinned.ts` (walk from the team root's real path; Linux `/proc/self/fd/<dirfd>/<name>`, macOS
+  `O_NOFOLLOW_ANY` + `*at` calls via `bun:ffi`). The race test passes on both, 0 leaks, `groups/finance` unchanged.
+- Call sites: store.ts, team-files/place.ts, stream-checked.ts, copy-off-loop.ts, team-files/service.ts, authorize.ts
+  (clash list, visible names), files/service.ts (AI list), shares.ts, folder-shares.ts, uploads/attachments.ts and
+  the direct `fs` uses in admin, chat, rooms, skills, onboarding, connectors upload, find, make-zip, routes/chats.
+- Tests that injected faults with `fs.renameSync`/`chmodSync`/`fs.promises.copyFile` replacements now set them through
+  `tests/lib/fs-faults.ts` (also the team-path seam `pinnedSeam`).
+- Not in this PR (follow-ups): ripgrep content search (rg reads by path; names are now filtered pinned), devenv
+  work-write (own realpath checks), `.system` blob removals, the authorize walk itself (lstat only; uses are pinned).

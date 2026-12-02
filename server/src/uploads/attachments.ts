@@ -32,6 +32,7 @@ import { isPeopleRow } from '../chat/chat-audience'
 import { safeOpsEnabled } from '../safe-ops/runner'
 
 import { ATTACHMENTS_DIR } from './attachments-dir'
+import { lstatPinned, mkdirPinned } from '../policy/pinned'
 export { ATTACHMENTS_DIR }
 /** settings: set once every thumbnail from before transparent ones were PNG was looked at (refreshThumbs) */
 export const THUMBS_REFRESHED_SETTING = 'attachments.thumbsTransparent'
@@ -117,7 +118,7 @@ export class Attachments {
     const dir = authorize(this.files.fx, rules, user, ['users', userId, ATTACHMENTS_DIR, chatId].join('/'), 'write', { mustExist: false, createDirs: true })
     if (!dir.exists) {
       let cur = this.files.root
-      for (const s of dir.segs) { cur = path.join(cur, s); try { fs.mkdirSync(cur, { mode: 0o700 }) } catch (e: any) { if (e.code !== 'EEXIST') throw e } }
+      for (const s of dir.segs) { cur = path.join(cur, s); try { mkdirPinned(cur, 0o700) } catch (e: any) { if (e.code !== 'EEXIST') throw e } }
     }
     const head = Buffer.alloc(64 * 1024)
     const fd = fs.openSync(src, 'r')
@@ -172,12 +173,12 @@ export class Attachments {
     const before = fs.statSync(src)
     const entry = await this.files.placeUpload(userId, place.folder, name, src, 'rename', sha256, { action: 'upload', detail: { attachment: id, chatId: chat.id, ...BY_PERSON } }, { taken: instructionFile })
     let placed: fs.Stats | null = null
-    try { placed = fs.lstatSync(path.join(this.files.root, ...entry.path.split('/'))) } catch { /* gone already: create says so */ }
+    try { placed = lstatPinned(path.join(this.files.root, ...entry.path.split('/'))) } catch { /* gone already: create says so */ }
     const known = placed && placed.isFile() && placed.size === before.size ? { sha256, ino: placed.ino, dev: placed.dev, size: placed.size } : undefined
     try { return await this.refs!.create(userId, chat.id, entry.path, { id, known }) } catch (e) {
       // only the file this upload put there (not one that took its place meanwhile)
       try {
-        const now = fs.lstatSync(path.join(this.files.root, ...entry.path.split('/')))
+        const now = lstatPinned(path.join(this.files.root, ...entry.path.split('/')))
         if (placed && now.ino === placed.ino && now.dev === placed.dev) this.files.remove(userId, entry.path)
       } catch (err) { this.ctx.log.warn('an upload whose attachment failed could not go to the trash', { err }) }
       throw e

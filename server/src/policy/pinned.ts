@@ -28,15 +28,24 @@ const C = fs.constants
 /** The refusal of a path that has a link on the way now (it had none when it was checked). */
 export const LINKED = 'path changed while it was being used (symbolic link)'
 
-const roots = new Set<string>()
-/** A team folder (its real path): paths below it are used only through this module's walk. */
-export function registerTeamRoot(root: string): void { roots.add(path.resolve(root)) }
+/** registered team roots (as callers name them) -> their real path (the start of every walk: the root itself is the
+ * server's, never a person's) */
+const roots = new Map<string, string>()
+/** A team folder: paths below it are used only through this module's walk. */
+export function registerTeamRoot(root: string): void {
+  const r = path.resolve(root)
+  if (roots.has(r)) return
+  let real = r
+  try { real = fs.realpathSync(r) } catch { /* made later: as named */ }
+  roots.set(r, real)
+}
+const realRoot = (root: string) => roots.get(root) ?? root
 
 /** The registered team root `abs` is in, and the names below it (none for the root itself); null when outside. */
 export function teamPathOf(abs: string): { root: string; segs: string[] } | null {
   const p = path.resolve(abs)
   let best: string | null = null
-  for (const r of roots) if ((p === r || p.startsWith(r.endsWith(path.sep) ? r : r + path.sep)) && (!best || r.length > best.length)) best = r
+  for (const r of roots.keys()) if ((p === r || p.startsWith(r.endsWith(path.sep) ? r : r + path.sep)) && (!best || r.length > best.length)) best = r
   if (best === null) return null
   const rest = p.slice(best.length).split(path.sep).filter(Boolean)
   return { root: best, segs: rest }
@@ -150,12 +159,12 @@ const isLinkError = (e: any) => e?.code === 'ELOOP' || e?.code === 'EMLINK'
 function openDir(root: string, segs: readonly string[]): number {
   const m = platform()
   if (m === 'mac') {
-    try { return fs.openSync(path.join(root, ...segs), C.O_RDONLY | C.O_DIRECTORY | O_NOFOLLOW_ANY) } catch (e: any) {
+    try { return fs.openSync(path.join(realRoot(root), ...segs), C.O_RDONLY | C.O_DIRECTORY | O_NOFOLLOW_ANY) } catch (e: any) {
       if (isLinkError(e)) throw new Denied(LINKED)
       throw e
     }
   }
-  let fd = fs.openSync(root, C.O_RDONLY | C.O_DIRECTORY)
+  let fd = fs.openSync(realRoot(root), C.O_RDONLY | C.O_DIRECTORY)
   for (const s of segs) {
     let next: number
     try { next = fs.openSync(at(fd, s), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW) } catch (e: any) {
@@ -200,7 +209,7 @@ function plain<T>(root: string, dirs: readonly string[], fn: () => T): T {
 
 /** fs.openSync, never through a link: O_NOFOLLOW is always added (the last name), and below a team root no folder on
  * the way may be a link either. */
-export function openPinned(abs: string, flags: number, perm?: number): number {
+function openImpl(abs: string, flags: number, perm?: number): number {
   const t = teamPathOf(abs)
   const f = flags | C.O_NOFOLLOW
   if (!t || t.segs.length === 0) return fs.openSync(abs, f, perm)
@@ -208,7 +217,7 @@ export function openPinned(abs: string, flags: number, perm?: number): number {
   if (m === 'linux') return inParent(t.root, t.segs, (dir, name) => fs.openSync(at(dir, name), f, perm))
   if (m === 'mac') {
     // (macOS refuses O_NOFOLLOW together with O_NOFOLLOW_ANY: EINVAL; the second covers the last name too)
-    try { return fs.openSync(path.join(t.root, ...t.segs), (f & ~C.O_NOFOLLOW) | O_NOFOLLOW_ANY, perm) } catch (e: any) {
+    try { return fs.openSync(path.join(realRoot(t.root), ...t.segs), (f & ~C.O_NOFOLLOW) | O_NOFOLLOW_ANY, perm) } catch (e: any) {
       // the last name a link is the caller's refusal (ELOOP, as before); one on the way is ours
       if (isLinkError(e)) { let d = -1; try { d = openDir(t.root, t.segs.slice(0, -1)) } catch (x) { if (x instanceof Denied) throw x } finally { if (d >= 0) fs.closeSync(d) } }
       throw e
@@ -285,13 +294,15 @@ export function mkdirsPinned(abs: string, perm = 0o700): void {
 }
 
 /** fs.renameSync(from, to): both parents reached without a link (a rename never follows its last names). */
-export function renamePinned(from: string, to: string): void {
+function renameImpl(from: string, to: string): void {
   const a = teamPathOf(from), b = teamPathOf(to)
   if ((!a && !b) || a?.segs.length === 0 || b?.segs.length === 0) { fs.renameSync(from, to); return }
   const m = platform()
   if (m === 'plain') { if (a) plainChain(a.root, a.segs.slice(0, -1)); if (b) plainChain(b.root, b.segs.slice(0, -1)); fs.renameSync(from, to); return }
-  // one side outside the team folder (a server-owned upload or trash blob): that side is the server's own path
-  const open = (t: { root: string; segs: string[] } | null, p: string) => t ? { fd: openDir(t.root, t.segs.slice(0, -1)), name: t.segs[t.segs.length - 1]! } : { fd: -1, name: p }
+  // one side outside the team folder (a server-owned upload or trash blob): that side is the server's own path, its
+  // folder resolved as before (macOS: RENAME_NOFOLLOW_ANY applies to both names, so that side is given by its real path)
+  const outside = (p: string) => m === 'mac' ? path.join(fs.realpathSync(path.dirname(p)), path.basename(p)) : p
+  const open = (t: { root: string; segs: string[] } | null, p: string) => t ? { fd: openDir(t.root, t.segs.slice(0, -1)), name: t.segs[t.segs.length - 1]! } : { fd: -1, name: outside(p) }
   const x = open(a, from)
   let y: { fd: number; name: string }
   try { y = open(b, to) } catch (e) { if (x.fd >= 0) fs.closeSync(x.fd); throw e }
@@ -333,13 +344,15 @@ export function rmTreePinned(abs: string): void {
   try { removeIn(m, parent, t.segs[t.segs.length - 1]!, abs) } finally { fs.closeSync(parent) }
 }
 const gone = (e: any) => e?.code === 'ENOENT'
+/** a team path with its root's real path in front (macOS O_NOFOLLOW_ANY opens start from there) */
+const real = (abs: string) => { const t = teamPathOf(abs); return t ? path.join(realRoot(t.root), ...t.segs) : abs }
 function removeIn(m: 'linux' | 'mac', dir: number, name: string, abs: string): void {
   let st: fs.Stats
   try { st = m === 'linux' ? fs.lstatSync(at(dir, name)) : mac()!.fstatat(dir, name) } catch (e) { if (gone(e)) return; throw e }
   if (st.isDirectory()) {
     let child = -1
     try {
-      child = m === 'linux' ? fs.openSync(at(dir, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW) : fs.openSync(abs, C.O_RDONLY | C.O_DIRECTORY | O_NOFOLLOW_ANY)
+      child = m === 'linux' ? fs.openSync(at(dir, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW) : fs.openSync(real(abs), C.O_RDONLY | C.O_DIRECTORY | O_NOFOLLOW_ANY)
     } catch (e: any) {
       if (gone(e)) return
       // turned into a link or a file meanwhile: that entry itself goes (never followed)
@@ -370,7 +383,7 @@ export function fdSourcePath(fd: number): string | null {
  * fclonefileat), otherwise a copy off the event loop. The source must be a regular file. On a failure the caller
  * removes `dst` (as with copyFile). `expect`: the inode and device the caller's check saw; another file is refused.
  */
-export async function copyPinned(src: string, dst: string, expect?: { ino: number; dev: number }): Promise<void> {
+async function copyImpl(src: string, dst: string, expect?: { ino: number; dev: number }): Promise<void> {
   if (!teamPathOf(src) && !teamPathOf(dst) && !expect) { await fs.promises.copyFile(src, dst, C.COPYFILE_EXCL | C.COPYFILE_FICLONE); return }
   const from = openPinned(src, C.O_RDONLY | (C.O_NONBLOCK ?? 0))
   try {
@@ -403,7 +416,7 @@ export function writeNewPinned(abs: string, data: Uint8Array, perm = 0o600): voi
 }
 
 /** fs.chmodSync of a file (a temp name the server made): through its descriptor, opened without a link at any step. */
-export function chmodPinned(abs: string, perm: number): void {
+function chmodImpl(abs: string, perm: number): void {
   if (!teamPathOf(abs)) { fs.chmodSync(abs, perm); return }
   const fd = openPinned(abs, C.O_RDONLY | (C.O_NONBLOCK ?? 0))
   try { fs.fchmodSync(fd, perm) } finally { fs.closeSync(fd) }
@@ -422,3 +435,20 @@ export function readFilePinned(abs: string, enc?: BufferEncoding): Buffer | stri
     return enc ? b.toString(enc) : b
   } finally { fs.closeSync(fd) }
 }
+
+/**
+ * The calls above, by the names the callers gave (never the /proc or descriptor form). Tests replace one of them to
+ * inject a failure on a team path, as they replace fs.renameSync and friends for the server's own paths (an EXDEV
+ * between two mounts, an EPERM on a temp name). The server never changes them.
+ */
+export const pinnedSeam = { openSync: openImpl, renameSync: renameImpl, chmodSync: chmodImpl, copyFile: copyImpl }
+
+/** fs.openSync, never through a link: O_NOFOLLOW is always added (the last name), and below a team root no folder on
+ * the way may be a link either. */
+export function openPinned(abs: string, flags: number, perm?: number): number { return pinnedSeam.openSync(abs, flags, perm) }
+/** fs.renameSync(from, to): both parents reached without a link (a rename never follows its last names). */
+export function renamePinned(from: string, to: string): void { pinnedSeam.renameSync(from, to) }
+/** See copyImpl. */
+export function copyPinned(src: string, dst: string, expect?: { ino: number; dev: number }): Promise<void> { return pinnedSeam.copyFile(src, dst, expect) }
+/** fs.chmodSync of a file (a temp name the server made): through its descriptor, opened without a link at any step. */
+export function chmodPinned(abs: string, perm: number): void { pinnedSeam.chmodSync(abs, perm) }

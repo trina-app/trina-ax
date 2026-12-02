@@ -12,6 +12,7 @@ import { componentC } from '../../server/src/team-files/component'
 import { copyOffLoop } from '../../server/src/files/copy-off-loop'
 import { writeTemp } from '../../server/src/team-files/place'
 import { makeCApp, sha256hex, type CApp } from '../lib/c-app'
+import { restoreCopyFile, restoreRename, setCopyFile, setRename } from '../lib/fs-faults'
 
 setDefaultTimeout(60_000)
 
@@ -94,13 +95,13 @@ function gateCopies(onCopy?: (src: string, dst: string) => void) {
   const gate = new Promise<void>((r) => { release = r })
   let started!: () => void
   const first = new Promise<void>((r) => { started = r })
-  ;(fs.promises as any).copyFile = async (src: string, dst: string, mode?: number) => {
+  setCopyFile(async (src: string, dst: string, mode?: number) => {
     onCopy?.(String(src), String(dst))
     started()
     await gate
     return realCopy(src, dst, mode)
-  }
-  return { started: first, release, done: () => { (fs.promises as any).copyFile = realCopy } }
+  })
+  return { started: first, release, done: () => { restoreCopyFile() } }
 }
 
 const temps = (dir: string): string[] => {
@@ -213,11 +214,11 @@ test('the rename of the new content fails: no version of a replace that did not 
   const before = versionsOf(p).length
   const orig = fs.renameSync
   let failed = false
-  ;(fs as any).renameSync = (a: fs.PathLike, b: fs.PathLike) => {
+  setRename((a: fs.PathLike, b: fs.PathLike) => {
     if (!failed && String(b) === abs && String(a).includes(PRODUCT.tmpPrefix)) { failed = true; const e = new Error('EIO') as NodeJS.ErrnoException; e.code = 'EIO'; throw e }
     return orig(a, b)
-  }
-  try { await expect(files.placeUpload('alice', 'shared', 'rollback.txt', up, 'replace', sha256hex('never placed'))).rejects.toThrow() } finally { (fs as any).renameSync = orig }
+  })
+  try { await expect(files.placeUpload('alice', 'shared', 'rollback.txt', up, 'replace', sha256hex('never placed'))).rejects.toThrow() } finally { restoreRename() }
   expect(failed).toBe(true)
   expect(fs.readFileSync(abs, 'utf8')).toBe('keep me')
   expect(versionsOf(p).length).toBe(before)
@@ -258,8 +259,8 @@ test('restoring a version: copied off the event loop, kept as a version, and not
   for (const v of versionsOf(p)) expect(blobOk(v)).toBe(true)
   // the same version again: the file holds it already, nothing is copied
   copies = 0
-  ;(fs.promises as any).copyFile = async (a: string, b: string, m?: number) => { copies++; return realCopy(a, b, m) }
-  try { await files.restoreVersion('alice', p, first.id) } finally { (fs.promises as any).copyFile = realCopy }
+  setCopyFile(async (a: string, b: string, m?: number) => { copies++; return realCopy(a, b, m) })
+  try { await files.restoreVersion('alice', p, first.id) } finally { restoreCopyFile() }
   expect(copies).toBe(0)
   expect(versionsOf(p)).toHaveLength(2)
   expect(temps(A.team)).toEqual([])

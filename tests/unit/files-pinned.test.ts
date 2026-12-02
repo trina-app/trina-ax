@@ -120,6 +120,11 @@ describe('without a link: the answers of node:fs', () => {
       fs.symlinkSync('real', path.join(base, 'l'))
       expect(readFilePinned(path.join(base, 'l/x'), 'utf8')).toBe('x')
       expect(readdirPinned(path.join(base, 'l'))).toEqual(['x'])
+      // an upload from a server folder (os.tmpdir() is below the link /var on macOS) into the team folder and back
+      renamePinned(path.join(base, 'l/x'), at('p/in.md'))
+      expect(fs.readFileSync(at('p/in.md'), 'utf8')).toBe('x')
+      renamePinned(at('p/in.md'), path.join(base, 'l/x'))
+      expect(fs.readFileSync(path.join(base, 'real/x'), 'utf8')).toBe('x')
     } finally { fs.rmSync(base, { recursive: true, force: true }) }
   })
 })
