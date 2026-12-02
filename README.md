@@ -67,25 +67,25 @@ One person sets things up on the team server. Everyone's AI has it from their fi
 
 Everyone's AI starts from the same team skills, connected apps and files. So when a new hire just asks in plain words for a proposal, a report or a checklist, their AI picks up the team's skill and template by itself and follows the same steps and format as the team lead's.
 
-<img src="docs/images/readme/v7/same-skill.webp" width="100%" alt="Jordan, who just joined, asks Trina in plain words for a proposal for Northwind Foods. Trina picks up the team's proposal skill and template by itself, and the proposal opens. At the end, Sam's earlier proposal for Harbor Market and Jordan's sit side by side in the same design, each with its own customer and numbers.">
+<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="Jordan, who just joined, asks Trina in plain words for a proposal for Northwind Foods. Trina picks up the team's proposal skill and template by itself, and the proposal opens. At the end, Sam's earlier proposal for Harbor Market and Jordan's sit side by side in the same design, each with its own customer and numbers.">
 
 ### See how teammates use AI, and pick up where they left off
 
 Open a teammate's AI session in a team project to see exactly what they asked and how the AI did it, learn from it, and keep going from there. Each new answer runs with your own access. Share any other session with people or groups, like a file in Google Drive.
 
-<img src="docs/images/readme/v7/shared-sessions.webp" width="100%" alt="In the Food expo project, Mina opens Sam's Expo card news session and expands Sam's steps: the files Trina read and the Booth card news.html it saved. She asks for a cream “2 days to go” countdown cover with a B14 booth badge; Trina's answer, run with her access, updates the card news, and the new cover opens beside the chat.">
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="In the Food expo project, Mina opens Sam's Expo card news session, expands Sam's steps and opens his result: four flat card news with a teal cover. She asks Trina to redo them with the team's new brand photos and Card news skill; Trina's answer, run with her access, rebuilds the four cards in the same file with photos, a big B14 cover, the box sizes, a 10% expo offer and the 2 PM live demo.">
 
 ### Works on your own computer, with the whole team's brain
 
 Your team's AI runs on the team server and decides each step there; the actual work runs on your own computer, in your own Chrome, signed in to your own sites. Your computer only does what the server asks: open sites you allowed, use apps you connected, and run commands you approve with Run. On websites the AI checks with you before it buys, pays, deletes for good or posts as you.
 
-<img src="docs/images/readme/v7/your-chrome.webp" width="100%" alt="Mina attaches Expo booth staff.xlsx from her computer and asks Trina to register these people on the office event desk in her Chrome. Trina reads the sheet, finds the desk's address in the team's Expo brief, and fills the two steps on the Dawnroute event desk in her own Chrome: four people, then their Thursday and Friday shifts. The page confirms “4 people and 8 shifts saved for booth B14”.">
+<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina attaches Expo booth staff.xlsx from her computer and asks Trina to register these people on the office event desk in her Chrome. Trina reads the sheet, finds the desk's address in the team's Expo brief, and fills the two steps on the Dawnroute event desk in her own Chrome: four people, then their Thursday and Friday shifts. The page confirms “4 people and 8 shifts saved for booth B14”.">
 
 ### Share folders like Google Drive. Each person's AI gets the same access
 
 Share folders with people and groups as you would in Google Drive: viewer or editor, or limit a folder to a few people. Each person's AI can open exactly what that person can, because every file request, from a person or their AI, goes through one permission check on the server. Mina can't open Finance, so neither can her AI. [How permissions work](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v7/folder-access.webp" width="100%" alt="In Admin › Folder permissions, an admin opens the Sales folder's Share dialog, adds the Marketing group, turns on Limit access and makes Marketing a Viewer, then saves. Under What a person can open, Mina's list shows Finance under Can't open: her AI opens the same folders she can.">
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="In Admin › Folder permissions, an admin opens the Sales folder's Share dialog, adds the Marketing group, turns on Limit access and makes Marketing a Viewer, then saves. Under What a person can open, Mina's list shows Finance under Can't open: her AI opens the same folders she can.">
 
 **Files found by what they are.** Every night the team's AI reads new and changed files in shared, group and project folders and keeps one line per file saying what it is, so a scan named `temp.pdf` or a photo named `IMG_2031.jpg` is found by its content. It uses the team's AI account and never reads personal folders. In a test with 2,238 made-up files, Claude Code found the right file for 181 of 184 questions with these lines, and for 172 without them.
 
