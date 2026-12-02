@@ -62,29 +62,18 @@ describe('rules on this computer, per team and person', () => {
     expect(saved.rules['team/u1'].map((r: { id: string }) => r.id)).toEqual(['b'])
     expect(saved.rules['team/u2'].map((r: { id: string }) => r.id)).toEqual(['c'])
   })
-  test('there is no way to add a rule but the pane\'s own answer', () => {
-    const src = readFileSync(join(root, 'desktop/src/main/terminal.ts'), 'utf8')
-    // addRules is private and called once: after the person pressed Always allow on the bar
-    expect(src.match(/this\.addRules\(/g)?.length).toBe(1)
-    expect(src).toContain('if (ask.always) added = this.addRules(team, me, offer, folder)')
-    expect(src).toMatch(/private addRules\(/)
-    // the press is taken only when the rules it carries are the ones offered, and not within a second of the question
-    expect(src).toContain('always.some((x, i) => x !== a.offer[i])')
-    expect(src).toContain('Date.now() - a.shownAt < ASK_SETTLE_MS')
+  test('the bridge has no way to add a rule (the pane\'s own answer is tested in e-terminal-tabs.test.ts)', () => {
     const preload = readFileSync(join(root, 'desktop/src/preload/app.ts'), 'utf8')
     expect(preload).toMatch(/terminalRules: \{\s*list: [^\n]*\n\s*remove: [^\n]*\n\s*\}/)
   })
 })
 
 describe('the person', () => {
-  test('the app\'s own check, never the call: main.ts asks the window, the call\'s user must match', () => {
+  // (the person check, the call cache and the tabs per person by behaviour: e-terminal-tabs.test.ts)
+  test('the app\'s own check, never the call: main.ts asks the window for the person it passes on', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
     expect(main).toContain('const me = await win!.terminalPerson()')
     expect(main).toContain('return terminal.aiCall(team, me, call.data)')
-    const src = readFileSync(join(root, 'desktop/src/main/terminal.ts'), 'utf8')
-    expect(src).toContain("if (call.user !== undefined && call.user !== me) return result('Not done: this computer is signed in as another person.', false, 'refused')")
-    // the done cache: per team and person
-    expect(src).toContain('const once = `${team}/${me}/${call.callId}`')
     const win = readFileSync(join(root, 'desktop/src/main/app-window.ts'), 'utf8')
     expect(win).toContain('this.o.terminal?.setPerson(teamId, change.owner)')
   })

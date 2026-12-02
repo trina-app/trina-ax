@@ -187,6 +187,9 @@ export class TerminalHost {
     if (before === now) return
     if (userId) this.persons.set(team, userId)
     else this.persons.delete(team)
+    // a sign-out or another person: the rules removed by the one before are not sent with a later result (the plan's
+    // "a sign-out drops the queue")
+    if (before !== undefined && before !== NOBODY) this.removed.delete(personKey(team, before))
     for (const tab of [...this.tabs.values()]) {
       const [t, p, ...rest] = tab.key.split('/')
       if (t !== team || p === now) continue
@@ -505,9 +508,9 @@ export class TerminalHost {
         },
       }
     }
-    if (!this.available) return result('There is no terminal in this desktop app (a store build).', false, 'error')
-    // the call is for the person signed in to this team on this computer, never another one
+    // the call is for the person signed in to this team on this computer, never another one (checked first)
     if (call.user !== undefined && call.user !== me) return result('Not done: this computer is signed in as another person.', false, 'refused')
+    if (!this.available) return result('There is no terminal in this desktop app (a store build).', false, 'error')
     if (this.personOf(team) !== me) this.setPerson(team, me)
     const parsed = parseTerminalToolInput(call.tool, call.args)
     if (!parsed.ok) return result(parsed.error, false, 'error')
@@ -589,7 +592,7 @@ export class TerminalHost {
     this.tell()
     // the shell first prints its prompt (its startup files ran), then the line goes in, exactly as approved
     await settle(tab, 300, 4000)
-    tab.proc.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
+    tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
     const by = rule ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`) : ''
     return result(`Started in new tab ${tab.id} (in ${shortFolder(folder, homedir())}).${by} It keeps running: read it later with terminal_read, stop it with terminal_stop.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added })
