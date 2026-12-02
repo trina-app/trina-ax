@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-01 19:12
 - Branch: `fix/past-chat-search-reach`
-- Status: in progress
+- Status: done
 - Where: trina-ax `server/src/engine/api-tools-defer.ts`, `server/src/mcp/protocol.ts`. Why: which tools an engine
   loads at once is core chat (see docs/REPOSITORY-RULES.md)
 - Version impact: patch, a bug fix (the AI said it cannot search earlier chats)
@@ -51,4 +51,10 @@ Two small tools more in every request (about 700 tokens). Nothing else changes.
 
 ## Result
 
-Filled in at the end.
+Built as planned. Measure: Claude Code (opus, ENABLE_TOOL_SEARCH, the real member tool list and instructions from the
+engine-prompt-pin fixtures, a stub tool server that logs calls), 12 held-out asks (6 Korean, 6 English; 6 first turn,
+6 follow-up after a room summary), then 6 follow-ups after a room summary whose question card went unanswered.
+search_chats reached: before 41 of 41 valid runs, after 41 of 41 (2 runs were harness errors, a lost session, one on
+each side). The QA miss (1 of 5) did not reproduce on this set, so the measure shows no regression rather than a
+gain; the fix removes the way the miss can happen (the tool was only a deferred name), and the class test keeps every
+routed tool loaded.
