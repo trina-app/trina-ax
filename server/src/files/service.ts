@@ -20,6 +20,7 @@ import { audit } from '../admin/audit'
 import { atLeast, isStaff, loadPrincipal, RuleSet, setProjectsCaseInsensitive, type Principal } from '../policy/access'
 import { authorize, type Authorized, type FsCtx } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
+import { HEAD_BYTES, producedTypeProblem } from '../uploads/file-type'
 import { LOST_ACCESS_NOTE, lostAccess, movedFact, movedNoteForAi, refusedFolder, refusedPath } from './moved'
 import { shareReaders } from './share-readers'
 import { writeLimitText } from '../policy/refusal'
@@ -2377,6 +2378,9 @@ export class FileService {
   writeBytes(ctx: ToolCtx, input: string, data: Buffer, seen: Map<string, string>, tool: string): ToolOutput {
     const r = authorize(this.fx, this.rules(), ctx.user, input, 'write', { createDirs: true })
     if (BINARY_WRITE.has(ext(r.rel)) && tool !== 'human') throw new ToolError(`'${ext(r.rel)}' files cannot be written as text: ${binaryWriteHint(ext(r.rel), ctx.turnId === null)}`)
+    // the upload type check (uploads/file-type.ts): a program or Windows script name, or markup under a picture's name
+    const typeProblem = producedTypeProblem(r.rel, data.subarray(0, HEAD_BYTES))
+    if (typeProblem) throw new ToolError(typeProblem, 'blocked_type')
     this.limits(ctx, r.rel, data.length)
     if (r.exists) {
       if (r.st!.isDirectory()) throw new ToolError(`'${r.rel}' is a folder`, 'is_folder')

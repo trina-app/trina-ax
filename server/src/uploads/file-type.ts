@@ -2,7 +2,13 @@
 // bytes as they arrived, before a file is put anywhere:
 //   - multipart uploads (http/route.ts): team files, chat attachments, room files, voice input, plugin inspection;
 //   - chunked uploads, at their finish (uploads/sessions.ts): to a folder, a chat, a room, voice input;
-//   - uploads through the person's MCP connector (connectors/remote-mcp/upload.ts): upload links and upload_file.
+//   - uploads through the person's MCP connector (connectors/remote-mcp/upload.ts): upload links and upload_file;
+//   - every file the AI puts in the team's files or a chat (deep server review 2026-12-02, P3-3: producedTypeProblem):
+//     what it makes, converts, saves from a link, a room or a connection, or takes out of a zip, tar or e-mail
+//     (tools/make-file.ts placeProduced), what it writes as text (files/service.ts writeBytes, the editor's save too) and
+//     a rename to another extension (tools/file-moves.ts renameOne). Not what a command run in the dev environment
+//     (box_shell) writes into the folders it may write: that is a program the person runs, like their own computer's
+//     terminal, and the folder rules are its limit.
 // The name rule (1) also runs where a person names a file in the team's files: a move or rename to a new extension,
 // a copy, and the editor's save (routes/files.ts assertNameAllowed), so a file cannot be uploaded as .txt and renamed.
 // (Profile photos, team and connection icons are decoded as PNG, JPEG or WebP images where they are taken.)
@@ -149,6 +155,13 @@ const MESSAGES: Record<TypeProblem, Record<Locale, string>> = {
 }
 
 export const typeProblemMessage = (p: TypeProblem, locale: Locale): string => MESSAGES[p][locale] ?? MESSAGES[p].en
+
+/** The same check for a file the AI made or unpacked (`name`: the name it is saved under, `head`: its first bytes, at
+ * least HEAD_BYTES): null when fine, else the words the AI's tool result gives (in English, for the AI). */
+export function producedTypeProblem(name: string, head: Uint8Array): string | null {
+  const p = uploadTypeProblem(name, head)
+  return p ? `'${path.basename(name)}' is not saved: ${typeProblemMessage(p, 'en')}` : null
+}
 
 /** Refuse (400 validation, field body.file) a file on disk whose name or content is not acceptable. */
 export function assertUploadType(name: string, file: string, locale: Locale, kind: UploadKind = 'any'): void {

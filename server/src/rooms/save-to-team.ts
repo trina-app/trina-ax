@@ -41,7 +41,7 @@ import { placeProduced } from '../tools/make-file'
 import { admitSuggest, suggestForNames } from '../team-files/move-suggest'
 import { findRoomFile } from './reader'
 import { recordRoomFileSave, statKey } from './file-saves'
-import { roomFilesOf } from './files'
+import { roomClosed, roomFilesOf } from './files'
 import { memberRow, messageRow, roomRow, type FileRow, type MessageRow, type RoomRow } from './store'
 import { looksSensitive } from './sensitive'
 
@@ -159,7 +159,7 @@ export async function savedFiles(ctx: AppContext, userId: string, roomId: string
   const rooms = roomFilesOf(ctx)
   // a member of the room now, the room not archived (else 404 like a room that is not there)
   const room = roomRow(ctx.db, roomId)
-  if (!room || room.archived_at || !memberRow(ctx.db, roomId, userId)) fail('not_found')
+  if (!room || room.archived_at || roomClosed(ctx.db, room) || !memberRow(ctx.db, roomId, userId)) fail('not_found')
   const rows = ctx.db.query(`SELECT s.file_id, s.path, s.sha256, s.seen, f.sha256 AS file_sha, f.size FROM room_file_saves s JOIN room_files f ON f.id = s.file_id
     WHERE f.room_id = ? AND f.message_id IS NOT NULL ORDER BY s.saved_at DESC LIMIT ?`).all(roomId, SAVED_ROWS_MAX) as (SaveRow & { file_id: string; file_sha: string; size: number })[]
   if (!rows.length) return { items: [] }

@@ -20,6 +20,7 @@
 import type { Database } from 'bun:sqlite'
 import { ROOM_REF_RE } from '@mycel/shared/api'
 import { isQuoteLine } from './read-rooms'
+import { typedText } from './typed-text'
 
 /** how far up the branch the person's messages are read (as chat/read-rooms.ts) */
 const BRANCH_MAX = 2000
@@ -69,14 +70,16 @@ export function ownPaste(db: Database, userId: string, answerId: string, text: s
     if (!want) return null
     const rows = db.query(`WITH RECURSIVE up(id, parent_id, role, depth) AS (SELECT id, parent_id, role, 0 FROM messages WHERE id = ?
         UNION ALL SELECT m.id, m.parent_id, m.role, up.depth + 1 FROM messages m JOIN up ON m.id = up.parent_id WHERE up.depth < ${BRANCH_MAX})
-      SELECT up.role role, m.author_id author, m.auto_sent auto, m.client_message_id cid, substr(m.content, 1, ${MESSAGE_CHARS}) content
-      FROM up JOIN messages m ON m.id = up.id WHERE up.id <> ?1 ORDER BY up.depth LIMIT ${ROWS_MAX}`).all(answerId) as { role: string; author: string | null; auto: number; cid: string | null; content: string | null }[]
+      SELECT up.role role, m.author_id author, m.auto_sent auto, m.client_message_id cid, substr(m.content, 1, ${MESSAGE_CHARS}) content,
+        (SELECT aq.questions FROM answered_questions aq WHERE aq.message_id = m.id) answered
+      FROM up JOIN messages m ON m.id = up.id WHERE up.id <> ?1 ORDER BY up.depth LIMIT ${ROWS_MAX}`).all(answerId) as { role: string; author: string | null; auto: number; cid: string | null; content: string | null; answered: string | null }[]
     let found: string | null = null
     let total = 0
     for (const r of rows) {
       if (r.role !== 'user' || r.author !== userId || r.auto || SERVER_SENT.test(r.cid ?? '')) continue
       if ((total += (r.content ?? '').length) > TOTAL_CHARS) break
-      const own = ownText(r.content ?? '')
+      // only what the person typed (chat/typed-text.ts: an answer to the AI's cards is never its questions or labels)
+      const own = ownText(typedText(r))
       const c = collapse(own)
       // the first place it starts and ends at a word's edge
       for (let k = c.text.indexOf(want); k >= 0; k = c.text.indexOf(want, k + 1)) {

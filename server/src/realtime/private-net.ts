@@ -1,6 +1,7 @@
 // Is a browser URL an office-network (private) address? Such pages need the person's OK before the AI opens them
 // in the in-app browser (tab 3 "사내망 주소는 사람 확인"). The browser runs on the person's computer, so this is a
-// best-effort check from the server: literal private IPs, local names, and names that resolve to private IPs here.
+// best-effort check from the server: literal private IPs, local names, names that resolve to private IPs here, and
+// names that cannot be looked up here (an office-only DNS name on a hosted server: isPrivateHost).
 // Like the web_fetch SSRF rule (tab 3), addresses count as public only when they are global unicast: everything
 // else (loopback, private, link-local, documentation, NAT64, 6to4, IPv4 inside IPv6, ...) asks first.
 import dns from 'node:dns/promises'
@@ -92,14 +93,18 @@ export function staticPrivateHost(host: string): boolean | null {
   return null
 }
 
+/** True when the host is (or may be) an office-network address. A name this server cannot look up (no such name here,
+ * a timeout, a resolver error, no address at all) counts as one: a name only the office's own DNS knows
+ * (wiki.acme.com → 10.x on the person's computer) fails here on a hosted server, and that is exactly the case the check
+ * is for, so it asks (fails closed; deep server review 2026-12-02, P3-4). */
 export async function isPrivateHost(host: string, resolve: (h: string) => Promise<string[]> = defaultResolve): Promise<boolean> {
   host = normHost(host)
   const known = staticPrivateHost(host)
   if (known !== null) return known
   try {
     const ips = await resolve(host)
-    return ips.some(privateIp)
-  } catch { return false }
+    return !ips.length || ips.some(privateIp)
+  } catch { return true }
 }
 
 async function defaultResolve(host: string): Promise<string[]> {

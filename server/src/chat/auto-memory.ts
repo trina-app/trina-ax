@@ -10,6 +10,7 @@
 import type { Database } from 'bun:sqlite'
 import type { UserPrefs } from '@mycel/shared/api'
 import { isQuoteLine, withoutQuoteLines } from './read-rooms'
+import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 
 /** forgets per answer in a conversation that has seen outside content */
 export const FORGET_PER_ANSWER = 2
@@ -323,10 +324,11 @@ export function nearDuplicate(text: string, existing: readonly { id: string; tex
  * (docs/decisions/20261125-auto-memory-shared-chats.md): only messages with the person as their author count. */
 export function ownWords(db: Database, chatId: string, userId: string, shared = false): string {
   // (a shared chat: a message with no author is the chat owner's, from before authors were kept, as chat/tools.ts reads it)
+  // (only what the person typed: chat/typed-text.ts, never the AI's question or option labels on a card answer)
   const rows = (shared
-    ? db.query(`SELECT m.content FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ? AND m.role = 'user' AND ${WRITER} = ? ORDER BY m.created_at DESC LIMIT 200`).all(chatId, userId)
-    : db.query("SELECT content FROM messages WHERE chat_id = ? AND role = 'user' AND (author_id IS NULL OR author_id = ?) ORDER BY created_at DESC LIMIT 200").all(chatId, userId)) as { content: string | null }[]
-  return rows.map((r) => withoutQuoteLines(r.content ?? '')).join('\n')
+    ? db.query(`SELECT ${TYPED_COLS('m')} FROM messages m JOIN chats c ON c.id = m.chat_id WHERE m.chat_id = ? AND m.role = 'user' AND ${WRITER} = ? ORDER BY m.created_at DESC LIMIT 200`).all(chatId, userId)
+    : db.query(`SELECT ${TYPED_COLS('m')} FROM messages m WHERE m.chat_id = ? AND m.role = 'user' AND (m.author_id IS NULL OR m.author_id = ?) ORDER BY m.created_at DESC LIMIT 200`).all(chatId, userId)) as TypedRow[]
+  return rows.map((r) => withoutQuoteLines(typedText(r))).join('\n')
 }
 /** who wrote a user message `m` of chat `c`: its author, or with none (before authors were kept) the chat's owner */
 const WRITER = 'COALESCE(m.author_id, c.user_id)'

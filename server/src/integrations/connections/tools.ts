@@ -27,6 +27,7 @@ import { addSources } from '../../chat/read-scope'
 import { tr } from '../../chat/i18n'
 import { cardEndShort, cardNext, cardReason, refusal, SCREEN, type CardEnd } from '../../policy/refusal'
 import { asksFor, explicitWriteTool, ownWords, WRITE_ASK, writtenByAsker } from '../../chat/shared-actions'
+import { TYPED_COLS, typedText, type TypedRow } from '../../chat/typed-text'
 import { askConfirm, carriesAddress, opaqueParts } from '../../tools/url-gate'
 import { parse as parseHost } from 'tldts'
 import { MAX_BODY, type NetResponse } from './net'
@@ -695,9 +696,10 @@ function keepAlwaysAllow(ctx: AppContext, row: Row, userId: string) {
 
 /** The person's own message of this turn (never a quoted line) asks for a change and holds what `raw` writes. */
 function writeAsked(ctx: AppContext, turnId: string, raw: unknown): boolean {
-  const m = ctx.db.query('SELECT m.content, m.auto_sent FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE t.id = ?').get(turnId) as { content: string | null; auto_sent: number | null } | null
+  const m = ctx.db.query(`SELECT ${TYPED_COLS('m')}, m.auto_sent AS auto_sent FROM turns t JOIN messages m ON m.id = t.user_message_id WHERE t.id = ?`).get(turnId) as (TypedRow & { auto_sent: number | null }) | null
   if (!m || m.auto_sent) return false
-  const said = ownWords(m.content ?? '')
+  // only what the person typed (chat/typed-text.ts: never the AI's question or option labels on a card answer)
+  const said = ownWords(typedText(m))
   return asksFor(WRITE_ASK, said) && writtenByAsker(raw, said)
 }
 
