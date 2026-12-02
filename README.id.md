@@ -67,7 +67,7 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 AI semua orang mulai dari skill tim, aplikasi terhubung, dan file yang sama. Jadi saat karyawan baru meminta proposal, laporan, atau daftar periksa dengan kata-kata biasa, AI-nya menemukan sendiri skill dan templat tim, lalu mengikuti langkah dan format yang sama seperti AI ketua tim.
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="Jordan, yang baru bergabung, meminta Trina dengan kata-kata biasa untuk membuat proposal bagi Northwind Foods. Trina sendiri memakai skill proposal dan templat tim, lalu proposalnya terbuka. Di akhir, proposal Sam sebelumnya untuk Harbor Market dan proposal Jordan tampil berdampingan dengan desain yang sama, masing-masing dengan pelanggan dan angkanya sendiri.">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Di hari pertama Jordan, beranda Trina menampilkan “Welcome to Dawnroute, Jordan · Sam invited you”. Jordan meminta Trina dengan kata-kata biasa untuk membuat proposal bagi Northwind Foods; Trina sendiri memakai skill proposal dan templat tim, lalu proposalnya terbuka. Di akhir, “Same team skill, same result”: Sam (ketua tim, 6 tahun di Dawnroute) dan Jordan (karyawan baru, hari pertama) dengan proposal mereka berdampingan dalam desain yang sama.">
 
 ### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
@@ -79,7 +79,7 @@ Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka mint
 
 AI tim Anda berjalan di server tim dan memutuskan setiap langkah di sana; pekerjaannya sendiri berjalan di komputer Anda, di Chrome Anda sendiri, dengan situs yang sudah Anda masuki. Komputer Anda hanya melakukan yang diminta server: membuka situs yang Anda izinkan, memakai aplikasi yang Anda hubungkan, dan menjalankan perintah yang Anda setujui dengan Jalankan. Di situs web, AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina melampirkan Expo booth staff.xlsx dari komputernya dan meminta Trina mendaftarkan orang-orang ini di meja acara kantor lewat Chrome-nya. Trina membaca lembar itu, menemukan alamat meja acara di Expo brief tim, lalu mengisi dua langkah di meja acara Dawnroute dalam Chrome Mina: empat orang, lalu shift Kamis dan Jumat mereka. Halaman menampilkan “4 people and 8 shifts saved for booth B14”.">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina melampirkan Expo booth staff.xlsx dari komputernya dan meminta Trina mendaftarkan orang-orang ini di meja acara kantor lewat Chrome-nya. Trina membaca lembar itu, menemukan alamat meja acara di Expo brief tim, lalu mengisi dua langkah di meja acara Dawnroute dalam Chrome Mina: empat orang, lalu shift Kamis dan Jumat mereka. Halaman menampilkan “4 people and 8 shifts saved for booth B14”. Lalu, di aplikasi desktop, ia meminta Trina menyimpan jadwal shift booth sebagai CSV di folder Unduhan: Trina menampilkan perintah persisnya, Mina mengeklik Run, dan isi file tercetak di terminalnya sendiri.">
 
 ### Bagikan folder seperti di Google Drive. AI setiap orang mendapat akses yang sama
 

@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 모두의 AI가 같은 팀 스킬, 연결한 앱, 파일에서 시작해요. 그래서 신입이 제안서나 보고서, 체크리스트를 평소 말로 부탁해도, AI가 팀 스킬과 양식을 알아서 찾아 팀장의 AI와 같은 순서로 같은 양식에 맞춰 만들어요.
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="막 들어온 Jordan이 트리나에게 Northwind Foods 제안서를 평소 말로 부탁해요. 트리나는 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고, 완성된 제안서가 열려요. 마지막에 Sam이 전에 만든 Harbor Market 제안서와 Jordan의 제안서를 나란히 놓으면 디자인이 같고, 고객과 숫자만 달라요.">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordan의 첫 출근날, 트리나 홈에 “Welcome to Dawnroute, Jordan · Sam invited you”가 떠요. Jordan이 Northwind Foods 제안서를 평소 말로 부탁하면, 트리나가 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고 완성된 제안서가 열려요. 마지막 화면은 “Same team skill, same result”: 팀장 Sam(Dawnroute 6년 차)과 신입 Jordan(첫날)의 제안서가 같은 디자인으로 나란히 놓여요.">
 
 ### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
 
@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 트리나 AI는 팀 서버에서 돌고, 실제 작업은 내 컴퓨터의 내 크롬에서, 내가 로그인한 사이트로 해요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고, 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요.">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요. 이어서 데스크톱 앱에서 부스 근무표를 CSV로 다운로드 폴더에 저장해 달라고 하면, 트리나가 실행할 명령을 그대로 보여 주고 Mina가 실행을 누르면 자기 터미널에 파일 내용이 찍혀요.">
 
 ### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 
