@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 21:28
 - Branch: `fix/phone-page-app-links`
-- Status: in progress
+- Status: done
 - Where: shared/, mobile/, server (the files it serves come from shared/). Why: gap QA 2026-12-02 P2-1 (see
   docs/REPOSITORY-RULES.md)
 - Version impact: minor (links to a team's pages now open the phone app; new store build of the phone app)
@@ -60,4 +60,8 @@ mobile-push, brand-light-icons.
 
 ## Result
 
-(at the end)
+Built as planned. The independent review found one must-fix: a page link of another team sent through ④ could only
+offer to switch teams (signing the phone out of its own). It now opens in the browser's in-app tab when the phone is in
+a team; ④ stays for a phone with no team. Also from the review: an https link the system hands over that the app does
+not open goes to the browser, and an invite that comes after a waiting page link wins.
+Not verified on a device yet: it needs a store/feed build of the phone app and the trina.app root Worker re-upload.
