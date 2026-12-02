@@ -12,9 +12,13 @@
   Google sign-in) alone.
 - **Rule:** every owner and admin has a second factor, an authenticator app (TOTP, RFC 6238: HMAC-SHA1, 30-second
   steps, 6 digits, one step of drift each way, a step once accepted never again). A session of an owner or admin is
-  pending until a code is entered in it (`sessions.mfa_at`, migration 136_a); every endpoint whose auth level is
-  admin, admin-reauth, owner or owner-reauth refuses a pending session with 403 `forbidden`, `params.reason`
-  `mfa_required` (`server/src/http/route.ts` enforceAuth). How the person signed in does not matter (password, Google,
+  pending until a code is entered in it (`sessions.mfa_at`, migration 136_a). A pending session reaches nothing but
+  `/api/me`, the password change, logout and the three code-step endpoints: every other endpoint answers 403
+  `forbidden`, `params.reason` `mfa_required` (`server/src/http/route.ts` enforceAuth, the same place as the forced
+  password change), the realtime socket closes (`realtime/hub.ts`), app downloads are refused (`routes/downloads.ts`),
+  and an MCP connector approved in it gets no `mcp:admin` (`connectors/remote-mcp/oauth.ts` mayGrantAdmin). So the
+  admin functions that live in member-level endpoints (team connections, skill managers, project and room powers)
+  are covered as well. How the person signed in does not matter (password, Google,
   invite, the desktop or phone app's codes). The web app (also inside the desktop and phone apps) shows only the code
   step until then: the first time a QR code, the key to type, a code to confirm, and ten recovery codes shown once.
   - The secret: 20 random bytes, AES-256-GCM sealed with its own key file `<secrets>/mfa/credentials.key` (0600, never

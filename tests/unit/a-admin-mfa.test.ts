@@ -43,13 +43,17 @@ describe('owners and admins need the second factor', () => {
   })
   afterAll(() => h.close())
 
-  test('right after setup the owner reaches no admin or owner endpoint: 403 mfa_required; member endpoints answer', async () => {
+  test('right after setup the owner reaches nothing but /api/me, logout and the code step: 403 mfa_required', async () => {
     const me = await owner.call('GET', '/api/me')
     expect(me.session.mfa).toEqual({ enrolled: false, verified: false, recoveryLeft: 0 })
     const r = await owner.try('GET', '/api/admin/users')
     expect(r.status).toBe(403)
     expect(r.body.error.params).toEqual({ reason: 'mfa_required' })
     expect((await owner.try('GET', '/api/admin/settings')).status).toBe(403)
+    // member-level endpoints too: nothing of the team before the code
+    const chats = await owner.try('GET', '/api/chats')
+    expect(chats.status).toBe(403)
+    expect(chats.body.error.params).toEqual({ reason: 'mfa_required' })
   })
 
   test('enrolment: a sealed secret, a wrong code refused, the right code turns it on with ten recovery codes', async () => {
