@@ -692,6 +692,16 @@ func (w *aclWalker) finish(base, id string, s *runSettings, a *runArgs) {
 		w.doGrant(g)
 	}
 	w.giveback = false
+	// again, now that those folders are r-x: names a still-live run made after the first return and before the folder
+	// lost its write do not wait for the time-limited walk (review of 187e68c2 LOW 2)
+	for _, segs := range writtenAreaFolders(base, s) {
+		if !still[joinSegs(segs)] {
+			if fd, err := w.openChain(segs); err == nil {
+				w.returnTop(fd, "/"+joinSegs(segs))
+				unix.Close(fd)
+			}
+		}
+	}
 	// a folder another live run still writes by name: its top names are lent again (the give-back took them)
 	for _, segs := range writtenAreaFolders(base, s) {
 		if still[joinSegs(segs)] {
@@ -754,10 +764,16 @@ func (w *aclWalker) ensureSkills(topFd int, segs []string) bool {
 	if unix.Fstat(fd, &st) != nil {
 		return false
 	}
-	if int(st.Uid) != w.ids.srv && st.Uid != 0 {
-		// not the server's and not the one root just made (the run account made it, maybe meanwhile): never adopted
-		w.note("%s/skills is not the server's: moved aside", where)
+	if int(st.Uid) == w.ids.run {
+		// the run account made it (maybe meanwhile): never adopted
+		w.note("%s/skills is the run account's: moved aside", where)
 		w.quarantineSkills(topFd, segs)
+		return false
+	}
+	if int(st.Uid) != w.ids.srv && st.Uid != 0 {
+		// another account's (a restored or moved volume, a re-created server account): left as it is, and the folder
+		// gets no write on itself (review of 187e68c2 LOW 1)
+		w.note("%s/skills is not the server's (uid %d): the folder takes no write", where, st.Uid)
 		return false
 	}
 	if int(st.Uid) != w.ids.srv {
@@ -775,12 +791,13 @@ func (w *aclWalker) ensureSkills(topFd int, segs []string) bool {
 	return true
 }
 
-// quarantineSkills: a skills/ (exact name) at the top of the folder that is not the server's or root's (the run account
-// made it, after someone removed the server's) goes aside with everything in it, under a name no skill loader reads; the
+// quarantineSkills: a skills/ (exact name) at the top of the folder that the run account owns (it made it, after
+// someone removed the server's) goes aside with everything in it, under a name no skill loader reads; the
 // next pass that needs one makes a fresh skills/ of the server's.
 func (w *aclWalker) quarantineSkills(topFd int, segs []string) {
 	var st unix.Stat_t
-	if unix.Fstatat(topFd, "skills", &st, unix.AT_SYMLINK_NOFOLLOW) != nil || int(st.Uid) == w.ids.srv || st.Uid == 0 {
+	// only the run account's: a skills/ of another uid (a restored volume) is never moved (review of 187e68c2 LOW 1)
+	if unix.Fstatat(topFd, "skills", &st, unix.AT_SYMLINK_NOFOLLOW) != nil || int(st.Uid) != w.ids.run {
 		return
 	}
 	aside := fmt.Sprintf("skills.from-run-%d", time.Now().UnixNano())
