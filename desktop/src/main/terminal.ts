@@ -2,7 +2,8 @@
 // (desktop/native/term), tabs grouped by AI chat. Only the dock's own page reaches this (main.ts fromTerm); nothing
 // here is sent to the team server.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -11,6 +12,7 @@ import { debug } from './debug'
 import { parseTerminalToolInput } from '@mycel/shared/terminal-tools'
 import type { BrowserResult, TerminalOutcome } from '@mycel/shared/api/browser'
 import { asTerminalData, checkCommand, lastLines } from '../common/terminal-guard'
+import { decide, folderName, OFFER_MAX, RULES_MAX, shellKind, validPattern, type NoAlways, type TermRule } from '../common/terminal-rules'
 
 interface Tab {
   id: string
@@ -30,10 +32,34 @@ interface Tab {
   rows: number
   /** when the tab last printed (the AI's run waits for the prompt and for the output to settle) */
   outputAt?: number
+  /** the AI's run went without a question: the rule (or 'read-only') that covered it (the tab's tag) */
+  rule?: string
+}
+
+/** a question on the pane's bar: the AI asks to run one line */
+interface Ask {
+  id: string
+  callId: string
+  key: string
+  person: string
+  command: string
+  /** the folder, shortened (~/work/Site) */
+  folder: string
+  /** its last name ("Site"), for the plain sentence under Always allow */
+  name: string
+  /** the rules Always allow would add (none: no Always button) */
+  offer: string[]
+  /** why there is no Always button */
+  why?: NoAlways | 'off'
+  /** when it became the question on the bar (a press before ASK_SETTLE_MS after it is not taken) */
+  shownAt?: number
+  always?: boolean
+  answer: (a: Answer) => void
 }
 
 interface Saved {
-  v: 2
+  /** 3 adds `rules`; a file of version 2 is read as 3 with none */
+  v: 3
   /** `<team>/<project id>` → the folder linked to that project on this computer */
   projects: Record<string, string>
   /** the pane: open or closed, where, its height under the page, its width on the right, its own window's place */
@@ -42,6 +68,9 @@ interface Saved {
   height?: number
   width?: number
   bounds?: { x: number; y: number; width: number; height: number }
+  /** the AI's runs the person allowed for good ("Always allow", docs/decisions/20261201-terminal-always-allow.md), per
+   * `<team>/<user id>`: only the pane's own bar adds one; nothing a call or a page sends can */
+  rules?: Record<string, TermRule[]>
 }
 
 /** the chat's project, as the team server says (null: none; undefined: not known yet) */
@@ -62,7 +91,11 @@ export interface TerminalHostOptions {
   asking?: () => void
 }
 
-const chatKey = (team: string, chat: string) => `${team}/${chat}`
+/** a tab's place: the team, the person signed in to it when the tab was opened, and the chat */
+const chatKey = (team: string, person: string, chat: string) => `${team}/${person}/${chat}`
+const personKey = (team: string, person: string) => `${team}/${person}`
+/** before the team page said who is signed in */
+const NOBODY = '?'
 const projectKey = (team: string, project: string) => `${team}/${project}`
 
 export class TerminalHost {
@@ -95,9 +128,9 @@ export class TerminalHost {
   private read(): Saved {
     try {
       const v = JSON.parse(readFileSync(this.file, 'utf8'))
-      if (v && v.v === 2 && v.projects && typeof v.projects === 'object') return v as Saved
+      if (v && (v.v === 2 || v.v === 3) && v.projects && typeof v.projects === 'object') return { ...v, v: 3, rules: cleanRules(v.rules) } as Saved
     } catch {}
-    return { v: 2, projects: {} }
+    return { v: 3, projects: {}, rules: {} }
   }
   private write() {
     try {
@@ -136,7 +169,86 @@ export class TerminalHost {
   }
 
   private get key(): string {
-    return chatKey(this.team, this.chat)
+    return chatKey(this.team, this.personOf(this.team), this.chat)
+  }
+
+  /** who is signed in to each team (the team window's own check, app-window.ts checkBrowserOwner) */
+  private persons = new Map<string, string>()
+  private personOf(team: string): string {
+    return this.persons.get(team) ?? NOBODY
+  }
+
+  /**
+   * The person signed in to a team, as the app itself checked it (never a value a call sends). Someone else, or a
+   * sign-out: every tab of the one before in that team closes, theirs too, so the next person's AI cannot read them.
+   * The first check after a start takes the tabs opened before it.
+   */
+  setPerson(team: string, userId: string | null) {
+    const now = userId ?? NOBODY
+    const before = this.persons.get(team)
+    if (before === now) return
+    if (userId) this.persons.set(team, userId)
+    else this.persons.delete(team)
+    // a sign-out or another person: the rules removed by the one before are not sent with a later result (the plan's
+    // "a sign-out drops the queue")
+    if (before !== undefined && before !== NOBODY) this.removed.delete(personKey(team, before))
+    for (const tab of [...this.tabs.values()]) {
+      const [t, p, ...rest] = tab.key.split('/')
+      if (t !== team || p === now) continue
+      if (p === NOBODY && before === undefined && userId) {
+        // opened before the first check of this start: the person's own
+        this.active.delete(tab.key)
+        tab.key = chatKey(team, now, rest.join('/'))
+        continue
+      }
+      this.tabs.delete(tab.id)
+      if (this.active.get(tab.key) === tab.id) this.active.delete(tab.key)
+      this.end(tab)
+    }
+    for (const a of [...this.asks]) if (a.key.split('/')[0] === team && a.person !== now) a.answer('cancelled')
+    this.tell()
+  }
+
+  // ------------------------------------------------------------ the person's rules ("Always allow")
+
+  /** The rules of one person on this computer (Settings through the bridge, the pane's Allowed commands). */
+  rules(team: string, userId: string): TermRule[] {
+    return [...(this.saved.rules?.[personKey(team, userId)] ?? [])]
+  }
+
+  /** Remove a rule (the pane's list or Settings through the bridge; removing only narrows). It goes into the team's
+   * audit log with that person's next terminal result. */
+  removeRule(team: string, userId: string, id: string): boolean {
+    const k = personKey(team, userId)
+    const list = this.saved.rules?.[k] ?? []
+    const gone = list.find((r) => r.id === id)
+    if (!gone) return false
+    this.saved.rules![k] = list.filter((r) => r.id !== id)
+    this.write()
+    const q = this.removed.get(k) ?? []
+    q.push({ pattern: gone.pattern, folder: gone.folder })
+    this.removed.set(k, q.slice(-50))
+    this.tell()
+    return true
+  }
+
+  /** rules removed since that person's last result, sent once with the next one (for the audit log) */
+  private removed = new Map<string, { pattern: string; folder: string }[]>()
+
+  private addRules(team: string, userId: string, patterns: string[], folder: string): TermRule[] {
+    const k = personKey(team, userId)
+    this.saved.rules ??= {}
+    const list = this.saved.rules[k] ?? []
+    const added: TermRule[] = []
+    for (const pattern of patterns) {
+      if (!validPattern(pattern) || list.some((r) => r.pattern === pattern && r.folder === folder)) continue
+      const r: TermRule = { id: randomBytes(9).toString('base64url'), pattern, folder, at: new Date().toISOString() }
+      list.push(r)
+      added.push(r)
+    }
+    this.saved.rules[k] = list.slice(-RULES_MAX)
+    this.write()
+    return added
   }
 
   /** The team page shows this team and chat (null: a page that is not a chat, the last chat's tabs stay). `project`:
@@ -189,9 +301,10 @@ export class TerminalHost {
   state(): TermState {
     const key = this.key
     // the question on the bar: when it was first shown (an answer that comes sooner is not taken: answer())
-    const head = this.asks[0]
-    if (head && head.shownAt === undefined) head.shownAt = Date.now()
-    const tabs: TermTabView[] = [...this.tabs.values()].filter((t) => t.key === key).map((t) => ({ id: t.id, title: t.title, by: t.by, typed: t.typed, exited: t.exited }))
+    const tabs: TermTabView[] = [...this.tabs.values()].filter((t) => t.key === key).map((t) => ({ id: t.id, title: t.title, by: t.by, typed: t.typed, exited: t.exited, ...(t.rule ? { rule: t.rule } : {}) }))
+    const a = this.asks[0]
+    if (a && a.shownAt === undefined) a.shownAt = Date.now()
+    const person = this.personOf(this.team)
     const active = this.active.get(key)
     const f = this.folder()
     return {
@@ -205,7 +318,8 @@ export class TerminalHost {
       tabs,
       active: active && this.tabs.has(active) ? active : (tabs.at(-1)?.id ?? null),
       known: [...this.tabs.keys()],
-      ask: this.asks[0] ? { id: this.asks[0].id, command: this.asks[0].command, folder: this.asks[0].folder, otherChat: this.asks[0].key !== key } : null,
+      ask: a ? { id: a.id, command: a.command, folder: a.folder, name: a.name, otherChat: a.key !== key, offer: a.offer, ...(a.why ? { why: a.why } : {}) } : null,
+      rules: person === NOBODY ? [] : this.rules(this.team, person).map((r) => ({ id: r.id, pattern: r.pattern, folder: shortFolder(r.folder, homedir()), name: folderName(r.folder, realFolder(homedir())) })),
     }
   }
 
@@ -226,11 +340,11 @@ export class TerminalHost {
 
   /** A new tab in the shown chat (`key`: in another chat of the open team; its tabs open in the home folder unless it is
    * the shown chat, whose project is known). */
-  newTab(by: TermOwner, cols = 80, rows = 24, key = this.key): string | null {
+  newTab(by: TermOwner, cols = 80, rows = 24, key = this.key, at?: string): string | null {
     if (!this.available || !this.o.helper) return null
     const id = `t${++this.seq}`
-    const cwd = key === this.key ? this.folder().path : homedir()
-    const argv = this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell())
+    const cwd = at ?? (key === this.key ? this.folder().path : homedir())
+    const argv = this.shellArgv()
     const tab: Tab = { id, key, title: shellName(argv[0]), argv0: argv[0], by, typed: false, exited: null, proc: null, pid: null, decoder: new StringDecoder('utf8'), tail: new TailText(), cols, rows }
     this.tabs.set(id, tab)
     // a tab the AI opens is not put in front of the person's own tab
@@ -238,7 +352,7 @@ export class TerminalHost {
     try {
       const proc = spawn(this.o.helper, ['-cols', String(cols), '-rows', String(rows), '-cwd', cwd, '--', ...argv], {
         cwd,
-        env: shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }),
+        env: by === 'ai' ? aiTabEnv(shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version })) : shellEnv(process.env, { platform: process.platform, program: this.o.program, version: this.o.version }),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         // macOS and Linux: the helper in a session of its own, so a signal to the app's process group (a launcher or a
@@ -269,6 +383,11 @@ export class TerminalHost {
     debug('terminal tab', id, by)
     this.tell()
     return id
+  }
+
+  /** the shell a new tab starts (the rules match only the POSIX family) */
+  shellArgv(): string[] {
+    return this.o.testShell ? [this.o.testShell] : shellCommand(process.platform, process.env, safeAccountShell())
   }
 
   private frame(tab: Tab, type: string, data: Uint8Array) {
@@ -340,15 +459,17 @@ export class TerminalHost {
 
   // ------------------------------------------------------------ the AI's tools (docs/decisions/20261130-desktop-terminal-ai.md)
 
-  private asks: { id: string; callId: string; key: string; command: string; folder: string; shownAt?: number; answer: (a: Answer) => void }[] = []
+  private asks: Ask[] = []
   private done = new Map<string, Promise<BrowserResult>>()
 
-  /** A terminal tool call from the open team's page (main.ts bridge:browser-run). Each callId runs once. */
-  aiCall(team: string, call: { callId: string; chatId: string; tool: string; args: unknown }): Promise<BrowserResult> {
-    const had = this.done.get(call.callId)
+  /** A terminal tool call from the open team's page (main.ts bridge:browser-run), for the person the app itself checked
+   * is signed in to that team (`me`). Each call runs once per team and person. */
+  aiCall(team: string, me: string, call: { callId: string; chatId: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean }): Promise<BrowserResult> {
+    const once = `${team}/${me}/${call.callId}`
+    const had = this.done.get(once)
     if (had) return had
-    const p = this.aiRun(team, call).catch((e): BrowserResult => ({ callId: call.callId, ok: false, content: [], error: String((e as Error)?.message ?? e).slice(0, 500), terminal: { outcome: 'error' } }))
-    this.done.set(call.callId, p)
+    const p = this.aiRun(team, me, call).catch((e): BrowserResult => ({ callId: call.callId, ok: false, content: [], error: String((e as Error)?.message ?? e).slice(0, 500), terminal: { outcome: 'error' } }))
+    this.done.set(once, p)
     if (this.done.size > 200) this.done.delete(this.done.keys().next().value!)
     return p
   }
@@ -358,25 +479,49 @@ export class TerminalHost {
     for (const a of [...this.asks]) if (a.callId === callId) a.answer('cancelled')
   }
 
-  /** The person's answer on the pane's own bar (main.ts fromTerm only). Taken only for the question on the bar, with the
-   * exact line the bar showed, once it has been shown for a moment: a double-click on Run cannot answer the next queued
-   * line that took the first one's place under the pointer (client review D1). */
-  answer(id: string, yes: boolean, shown: unknown) {
-    const head = this.asks[0]
-    if (!askAnswerable(head, id, shown, Date.now())) {
+  /**
+   * The person's answer on the pane's own bar (main.ts fromTerm only). Taken only for the question on the bar, with the
+   * exact line the bar showed (`shown`), once it has been shown for a moment: a double-click on Run cannot answer the next
+   * queued line that took the first one's place under the pointer (client review D1), and a press within a second of the
+   * question showing is not taken. `always`: the rules the bar showed under "Always allow", exactly; they are kept only
+   * when they are the ones this question offers.
+   */
+  answer(id: string, yes: boolean, shown: unknown, always?: unknown) {
+    const a = this.asks[0]
+    if (!askAnswerable(a, id, shown, Date.now()) || !a!.shownAt || Date.now() - a!.shownAt < ASK_SETTLE_MS) {
       debug('terminal answer not taken', id)
       return
     }
-    head!.answer(yes ? 'ran' : 'declined')
+    if (always !== undefined) {
+      if (!yes || !Array.isArray(always) || !a!.offer.length || always.length !== a!.offer.length || always.some((x, i) => x !== a!.offer[i])) return
+      a!.always = true
+    }
+    a!.answer(yes ? 'ran' : 'declined')
   }
 
-  private async aiRun(team: string, call: { callId: string; chatId: string; tool: string; args: unknown }): Promise<BrowserResult> {
-    // what happened goes back with the text, for the team's audit log (never the tab's output)
-    const result = (text: string, ok: boolean, outcome: TerminalOutcome, tab?: string): BrowserResult => ({ callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }), terminal: { outcome, ...(tab ? { tab } : {}) } })
+  private async aiRun(team: string, me: string, call: { callId: string; chatId: string; tool: string; args: unknown; user?: string; alwaysOff?: boolean }): Promise<BrowserResult> {
+    const k = personKey(team, me)
+    // what happened goes back with the text, for the team's audit log (never the tab's output); rules removed since this
+    // person's last result go once with it
+    const result = (text: string, ok: boolean, outcome: TerminalOutcome, extra: { tab?: string; tabBy?: TermOwner; rule?: string; added?: TermRule[] } = {}): BrowserResult => {
+      const removed = this.removed.get(k)
+      this.removed.delete(k)
+      return {
+        callId: call.callId, ok, content: [{ type: 'text', text }], ...(ok ? {} : { error: text }),
+        terminal: {
+          outcome, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.tabBy ? { tabBy: extra.tabBy } : {}), ...(extra.rule ? { rule: extra.rule.slice(0, 1000) } : {}),
+          ...(extra.added?.length ? { added: extra.added.map((r) => ({ pattern: r.pattern, folder: shortFolder(r.folder, homedir()) })) } : {}),
+          ...(removed?.length ? { removed: removed.map((r) => ({ pattern: r.pattern, folder: shortFolder(r.folder, homedir()) })) } : {}),
+        },
+      }
+    }
+    // the call is for the person signed in to this team on this computer, never another one (checked first)
+    if (call.user !== undefined && call.user !== me) return result('Not done: this computer is signed in as another person.', false, 'refused')
     if (!this.available) return result('There is no terminal in this desktop app (a store build).', false, 'error')
+    if (this.personOf(team) !== me) this.setPerson(team, me)
     const parsed = parseTerminalToolInput(call.tool, call.args)
     if (!parsed.ok) return result(parsed.error, false, 'error')
-    const key = chatKey(team, call.chatId)
+    const key = chatKey(team, me, call.chatId)
     const tabs = [...this.tabs.values()].filter((t) => t.key === key)
     const list = () => {
       const now = [...this.tabs.values()].filter((t) => t.key === key)
@@ -389,68 +534,89 @@ export class TerminalHost {
     if (c.tool === 'terminal_read') {
       const tab = c.input.tab ? tabs.find((t) => t.id === c.input.tab) : (tabs.find((t) => t.id === this.active.get(key)) ?? tabs.at(-1))
       if (!tab) return c.input.tab ? result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error') : result(list(), true, 'read')
-      return result(`${list()}\n${asTerminalData(view(tab), lastLines(tab.tail.text(), c.input.lines ?? 200))}`, true, 'read', tab.id)
+      return result(`${list()}\n${asTerminalData(view(tab), lastLines(tab.tail.text(), c.input.lines ?? 200))}`, true, 'read', { tab: tab.id, tabBy: tab.by })
     }
     if (c.tool === 'terminal_stop') {
       const tab = tabs.find((t) => t.id === c.input.tab)
-      if (!tab) return result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error', c.input.tab)
-      if (tab.by !== 'ai') return result('Not done: this is the user\'s own tab. Only tabs you opened with terminal_run can be stopped; ask the user to stop it.', false, 'refused', tab.id)
-      if (tab.typed) return result('Not done: the user typed in this tab, so it is theirs now. Ask the user to stop it.', false, 'refused', tab.id)
+      if (!tab) return result(`No tab ${c.input.tab} in this chat. ${list()}`, false, 'error', { tab: c.input.tab })
+      if (tab.by !== 'ai') return result('Not done: this is the user\'s own tab. Only tabs you opened with terminal_run can be stopped; ask the user to stop it.', false, 'refused', { tab: tab.id, tabBy: tab.by })
+      if (tab.typed) return result('Not done: the user typed in this tab, so it is theirs now. Ask the user to stop it.', false, 'refused', { tab: tab.id, tabBy: tab.by })
       if ((c.input.action ?? 'interrupt') === 'close') {
         this.close(tab.id)
-        return result(`Tab ${tab.id} closed; its processes ended.`, true, 'closed', tab.id)
+        return result(`Tab ${tab.id} closed; its processes ended.`, true, 'closed', { tab: tab.id, tabBy: tab.by })
       }
       tab.proc?.stdin.write(encodeFrame('d', Buffer.from('\u0003')))
       await settle(tab, 600, 2000)
-      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 20))}`, true, 'interrupted', tab.id)
+      return result(`Ctrl-C sent to tab ${tab.id}.\n${asTerminalData(view(tab), lastLines(tab.tail.text(), 20))}`, true, 'interrupted', { tab: tab.id, tabBy: tab.by })
     }
-    // terminal_run: one line, checked, then the person's yes on the pane's own bar
+    // terminal_run: one line, checked; then the person's rules, else their yes on the pane's own bar
     const command = c.input.command
     const guard = checkCommand(command, { shell: process.platform === 'win32' && !this.o.testShell ? 'powershell' : 'posix' })
     if (!guard.ok) return result(`Not run: ${guard.reason}. Send one plain command line.`, false, 'guard')
-    const folder = key === this.key ? this.folder().path : homedir()
-    const said = await new Promise<Answer>((resolve) => {
-      const id = `a${++this.seq}`
-      const timer = setTimeout(() => answer('timeout'), ASK_WAIT_MS)
-      const answer = (y: Answer) => {
-        clearTimeout(timer)
-        const i = this.asks.findIndex((a) => a.id === id)
-        if (i < 0) return
-        this.asks.splice(i, 1)
-        this.tell()
-        resolve(y)
-      }
-      this.asks.push({ id, callId: call.callId, key, command, folder: shortFolder(folder, homedir()), answer })
-      // the question is on the pane's bar: the pane opens (without a tab of the person's) and comes to the front
-      this.o.asking?.()
-      if (!this.open) this.setOpen(true, { noTab: true })
-      else this.tell()
-    })
-    if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout')
-    if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled')
-    if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined')
-    const id = this.newTab('ai', 80, 24, key)
+    // the folder, resolved once: what the rules are matched against, what the bar shows and where the tab starts
+    const folder = realFolder(key === this.key ? this.folder().path : homedir())
+    const home = realFolder(homedir())
+    const shell = shellKind(this.shellArgv()[0] ?? '')
+    // the team's Always switch off: no rule of the person's holds (Claude Code's read-only set still does)
+    // a call that does not say whom it is for (a server before this version): the person check cannot be made, so
+    // nothing runs without a click, no rule and no read-only set, and no Always is offered (security review of #918)
+    const unchecked = call.user === undefined
+    const rules = call.alwaysOff || unchecked ? [] : this.rules(team, me)
+    const decision: ReturnType<typeof decide> = unchecked ? { kind: 'ask', offer: [], why: 'person' } : decide({ command, folder, home, platform: process.platform, shell, rules })
+    let rule: string | undefined
+    let added: TermRule[] | undefined
+    if (decision.kind === 'allow') {
+      rule = decision.rules.map((r) => r.pattern).join(' | ') || 'read-only'
+    } else {
+      const offer = call.alwaysOff ? [] : decision.offer.slice(0, OFFER_MAX)
+      const why: NoAlways | 'off' | undefined = call.alwaysOff && !unchecked ? 'off' : decision.why
+      const ask: Ask = { id: `a${++this.seq}`, callId: call.callId, key, person: me, command, folder: shortFolder(folder, homedir()), name: folderName(folder, home), offer, ...(why ? { why } : {}), answer: () => {} }
+      const said = await new Promise<Answer>((resolve) => {
+        const timer = setTimeout(() => ask.answer('timeout'), ASK_WAIT_MS)
+        ask.answer = (y: Answer) => {
+          clearTimeout(timer)
+          const i = this.asks.indexOf(ask)
+          if (i < 0) return
+          this.asks.splice(i, 1)
+          this.tell()
+          resolve(y)
+        }
+        this.asks.push(ask)
+        // the question is on the pane's bar: the pane opens (without a tab of the person's) and comes to the front
+        this.o.asking?.()
+        if (!this.open) this.setOpen(true, { noTab: true })
+        else this.tell()
+      })
+      if (said === 'timeout') return result('The user did not answer within 3 minutes, so nothing was typed. Ask the user whether to run it.', false, 'timeout')
+      if (said === 'cancelled') return result('The answer was stopped, so nothing was typed.', false, 'cancelled')
+      if (said !== 'ran') return result('The user did not approve this command, so nothing was typed. Do not try it again in another form; ask the user what they want.', false, 'declined')
+      if (ask.always) added = this.addRules(team, me, offer, folder)
+    }
+    const id = this.newTab('ai', 80, 24, key, folder)
     const tab = id ? this.tabs.get(id) : undefined
-    if (!tab?.proc) return result('The terminal tab could not start.', false, 'error')
+    if (!tab?.proc) return result('The terminal tab could not start.', false, 'error', { rule, added })
+    if (rule) tab.rule = rule
+    this.tell()
     // the shell first prints its prompt (its startup files ran); history expansion goes off (common/terminal.ts
     // historyOffLine), then the line goes in, exactly as approved
     await settle(tab, 300, 4000)
     const off = process.platform === 'win32' && !this.o.testShell ? null : historyOffLine(tab.argv0)
     if (off) {
-      tab.proc.stdin.write(encodeFrame('d', Buffer.from(off + '\r', 'utf8')))
+      tab.proc?.stdin.write(encodeFrame('d', Buffer.from(off + '\r', 'utf8')))
       await settle(tab, 200, 2000)
     }
     const mark = tab.tail.text().length
-    tab.proc.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
+    tab.proc?.stdin.write(encodeFrame('d', Buffer.from(command + '\r', 'utf8')))
     await settle(tab, 800, 5000)
     // "started" only when the shell read the line (it shows it back); else say what is known (client review D2)
     const all = tab.tail.text()
     const seen = echoedLine(all.length >= mark ? all.slice(mark) : all, command)
     const where = `new tab ${tab.id} (in ${shortFolder(folder, homedir())})`
+    const by = rule ? (rule === 'read-only' ? ' It ran without a question: it only reads in this folder.' : ` It ran without a question: the user allowed it for good (${rule}).`) : ''
     const lead = seen
-      ? `Started in ${where}. It keeps running: read it later with terminal_read, stop it with terminal_stop.`
-      : `Typed into ${where}, but the shell did not show the line back, so it may not have run. Check with terminal_read before telling the user it ran.`
-    return result(`${lead}\n${asTerminalData(view(tab), lastLines(all, 60))}`, true, 'ran', tab.id)
+      ? `Started in ${where}.${by} It keeps running: read it later with terminal_read, stop it with terminal_stop.`
+      : `Typed into ${where}, but the shell did not show the line back, so it may not have run.${by} Check with terminal_read before telling the user it ran.`
+    return result(`${lead}\n${asTerminalData(view(tab), lastLines(all, 60))}`, true, 'ran', { tab: tab.id, tabBy: 'ai', rule, added })
   }
 
   /** The app quits: every tab ends. The helpers finish ending their processes after the app is gone. */
@@ -468,6 +634,41 @@ export class TerminalHost {
 
 /** the person's answer to a run: Run, Don't run, no answer in time, or the answer was stopped */
 type Answer = 'ran' | 'declined' | 'timeout' | 'cancelled'
+
+/** a press on the bar this soon after its question changed is not taken (a click meant for the question before) */
+export const ASK_SETTLE_MS = 1000
+
+/** a folder's real path (symlinks resolved), or the path as it is when it cannot be resolved */
+function realFolder(p: string): string {
+  try { return realpathSync(p) } catch { return p }
+}
+
+/** the rules as read from terminal.json: only well-formed ones */
+function cleanRules(v: unknown): Record<string, TermRule[]> {
+  const out: Record<string, TermRule[]> = {}
+  if (!v || typeof v !== 'object') return out
+  for (const [k, list] of Object.entries(v as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue
+    out[k] = list.filter((r): r is TermRule => !!r && typeof r === 'object' && typeof r.id === 'string' && validPattern(r.pattern) && typeof r.folder === 'string' && r.folder.startsWith('/') && typeof r.at === 'string').slice(-RULES_MAX)
+  }
+  return out
+}
+
+/** The environment of the AI's own tabs, on top of the shell's: git reads never run a program the repository names
+ * (its fsmonitor, its pager, an external diff) and nothing waits in a pager. Command-line-level git config
+ * (GIT_CONFIG_COUNT) wins over the repository's own. */
+export function aiTabEnv(env: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { ...env, GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' }
+  const at = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10)
+  let n = Number.isFinite(at) && at > 0 ? at : 0
+  for (const [key, value] of [['core.fsmonitor', 'false'], ['core.pager', 'cat'], ['diff.external', '']] as const) {
+    out[`GIT_CONFIG_KEY_${n}`] = key
+    out[`GIT_CONFIG_VALUE_${n}`] = value
+    n++
+  }
+  out.GIT_CONFIG_COUNT = String(n)
+  return out
+}
 
 /** how long a run waits for the person's answer (the server waits 4 minutes for the call) */
 const ASK_WAIT_MS = 3 * 60_000

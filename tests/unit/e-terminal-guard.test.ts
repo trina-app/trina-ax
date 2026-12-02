@@ -113,7 +113,7 @@ describe('where the server offers the tools', () => {
   })
   test('the desktop answers the run only from the terminal pane', () => {
     const main = readFileSync(join(root, 'desktop/src/main/main.ts'), 'utf8')
-    expect(main).toMatch(/ipcMain\.on\('ui:term-answer', \(e, id: unknown, yes: unknown, shown: unknown\) => fromTerm\(e\)/)
-    expect(main).not.toMatch(/bridge:term/)
+    expect(main).toMatch(/ipcMain\.on\('ui:term-answer', \(e, id: unknown, yes: unknown, shown: unknown, always\?: unknown\) => fromTerm\(e\)/)
+    expect(main.match(/bridge:term[\w-]*/g)?.sort()).toEqual(['bridge:terminal-remove-rule', 'bridge:terminal-rules'])
   })
 })

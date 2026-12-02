@@ -112,10 +112,11 @@ describe("the AI's run question (D1, D2)", () => {
   })
   test('the dock locks Run and sends the line it showed', () => {
     const ui = readFileSync(join(desktop, 'src/ui/terminal.ts'), 'utf8')
-    expect(ui).toMatch(/if \(s\.ask\.id !== askId \|\| s\.ask\.command !== askShown\) lockAsk\(\)/)
-    expect(ui).toContain('ui.term.answer(askId, yes, askShown)')
+    expect(ui).toMatch(/const changed = askId !== s\.ask\.id \|\| askShown !== s\.ask\.command/)
+    expect(ui).toMatch(/if \(changed\) \{\n\s+askChanged = Date\.now\(\)\n\s+lockAsk\(\)/)
+    expect(ui).toContain('ui.term.answer(askId, yes, askShown, always)')
     const main = readFileSync(join(desktop, 'src/main/main.ts'), 'utf8')
-    expect(main).toContain('terminal.answer(id, yes === true, shown)')
+    expect(main).toContain('terminal.answer(id, yes === true, shown, always)')
   })
   test('history expansion goes off in the AI tab of zsh, bash and csh', () => {
     expect(historyOffLine('/bin/zsh')).toBe(' setopt no_bang_hist')
@@ -137,7 +138,8 @@ describe('wiring', () => {
     const parts = main.split(/(?=ipcMain\.(?:on|handle)\()/).filter((p) => p.startsWith("ipcMain.on('ui:term-") || p.startsWith("ipcMain.handle('ui:term-"))
     expect(parts.length).toBeGreaterThan(8)
     for (const p of parts) expect(p.split('\n').slice(0, 4).join('\n')).toContain('fromTerm(e)')
-    expect(main).not.toMatch(/bridge:term/)
+    // the team page reaches only the person's rules, to list and remove them (never the pty, never an add)
+    expect(main.match(/bridge:term[\w-]*/g)?.sort()).toEqual(['bridge:terminal-remove-rule', 'bridge:terminal-rules'])
   })
   test("the dock's CSP adds inline styles only; scripts stay 'self'", () => {
     expect(main).toContain(`const TERM_CSP = UI_CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")`)
