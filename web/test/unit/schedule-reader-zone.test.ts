@@ -27,7 +27,7 @@ test('the same zone, or no team zone (an older server): as stored, no note', () 
 
 test('a form time on the reader clock, with the day when it moves', () => {
   expect(readerTime('11:00', null, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBe('09:00')
-  expect(readerTime('01:00', 1, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBe('Sun 23:00')
+  expect(readerTime('01:00', 1, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBe('Sunday 23:00')
   expect(readerTime('11:00', null, 'Asia/Seoul', 'Asia/Seoul', 'en')).toBeNull()
   expect(readerTime('', null, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBeNull()
 })
