@@ -4262,7 +4262,7 @@ export const es: Record<MessageKey, string> = {
   "audit.key.aiTool": "Herramienta",
   "audit.key.steps": "Pasos",
   "audit.key.address": "Dirección",
-  "audit.key.app": "App",
+  "audit.key.app": "Aplicación",
   "audit.key.where": "Dónde",
   "audit.where.appBrowser": "El navegador de la app de escritorio",
   "audit.where.profile": "Perfil del navegador «{profile}»",
