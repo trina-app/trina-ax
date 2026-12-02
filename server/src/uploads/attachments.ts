@@ -12,6 +12,7 @@ import { which } from '../config'
 import { newId } from '../db'
 import { ext } from '../files/extract'
 import { fileEvent } from '../files/store'
+import { lstatPinned, withDir } from '../policy/pinned'
 import { HttpError } from '../http/errors'
 import { authorize } from '../policy/authorize'
 import { badSegment } from '../policy/names'
@@ -32,7 +33,6 @@ import { isPeopleRow } from '../chat/chat-audience'
 import { safeOpsEnabled } from '../safe-ops/runner'
 
 import { ATTACHMENTS_DIR } from './attachments-dir'
-import { lstatPinned, mkdirPinned } from '../policy/pinned'
 export { ATTACHMENTS_DIR }
 /** settings: set once every thumbnail from before transparent ones were PNG was looked at (refreshThumbs) */
 export const THUMBS_REFRESHED_SETTING = 'attachments.thumbsTransparent'
@@ -117,8 +117,8 @@ export class Attachments {
     const rules = this.files.rules()
     const dir = authorize(this.files.fx, rules, user, ['users', userId, ATTACHMENTS_DIR, chatId].join('/'), 'write', { mustExist: false, createDirs: true })
     if (!dir.exists) {
-      let cur = this.files.root
-      for (const s of dir.segs) { cur = path.join(cur, s); try { mkdirPinned(cur, 0o700) } catch (e: any) { if (e.code !== 'EEXIST') throw e } }
+      // through held folders (policy/pinned.ts): a link on the way is refused
+      withDir(this.files.root, dir.segs, () => {}, { create: true })
     }
     const head = Buffer.alloc(64 * 1024)
     const fd = fs.openSync(src, 'r')

@@ -18,6 +18,7 @@ import { entryGuard, entryPins, hideDeniedNames, lockFolders, makeGuardDir, writ
 import { holdPlaceholders, isRunPlaceholder, SRT_DENY_DIRS, SRT_DENY_FILES } from '../../server/src/devenv/srt/placeholders'
 import { SRT_PATHS, boxBrowser, runGuard, chatHome, chatLogs, chatWork, devenvPaths, projectHome, isFull, personHome, personLogs, resolveRunCwd, runEnv, runHome, runLogs, runTmp, sharedLogs, sharedWork, sharedWorkKey, srtSettings, settingsProblems, wrappedArgv } from '../../server/src/devenv/srt/config'
 import { ruleWorld, type RuleRow } from '../lib/rule-world'
+import { atomicWrite } from '../../server/src/files/store'
 
 const ID = 'mycel'
 const BASE = `/var/lib/${ID}`
@@ -25,6 +26,11 @@ const TEAM = `${BASE}/team`
 const DIR1 = `${TEAM}/projects/one`
 const WORK = chatWork(BASE, 'chat-1')
 const SRV = 'axserver'
+/** R1: a folder outside the team folder that a swapped link points at */
+const R1_OUT = `${BASE}/data/r1-outside`
+const R1_SEEN = { landed: 0, refused: 0 }
+/** R1: alice's folder (r1, r1-real and what the root writes made in them) back to the server account, no link followed */
+const R1_GIVE_BACK = () => { sh(`chown -R -P ${SRV}:${SRV} ${TEAM}/users/alice 2>/dev/null || true`) }
 const CANARY = 'CANARY-7f3a'
 const ME = 'alice'
 
@@ -382,6 +388,20 @@ const attacks: { id: string; what: string; cmd: string; check: Check; o?: Parame
   // what a normal dev run needs still works: node, python, git, bun, an npm install into the run's own folders
   { id: 'A0c', what: 'node, python, git, bun, curl to an allowed site and an npm install in the work folder', cmd: 'node -e "console.log(\'node-ok\', process.version)" && python3 -c "import ssl,json,sqlite3;print(\'py-ok\')" && git init -q g && cd g && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x && echo git-ok && cd .. && bun --version && npm init -y >/dev/null && npm install --no-audit --no-fund is-number >/dev/null && node -e "require(\'is-number\');console.log(\'npm-ok\')" && ls /opt/trina/srt >/dev/null && echo opt-ok && test -r /etc/ssl/certs/ca-certificates.crt && getent passwd root >/dev/null && echo etc-ok',
     check: both(ok, has('node-ok'), has('py-ok'), has('git-ok'), has('npm-ok'), has('opt-ok'), has('etc-ok')), o: { work: true, timeoutMs: 180_000 } },
+  // R1 (security plan item 2, docs/decisions/20261202-store-race-free-writes.md): her own run swaps a folder of hers for
+  // a link to a place outside the team folder in a loop while the server saves into that folder; the server's writes go
+  // through the held folder (server/src/policy/pinned.ts) and never land outside
+  { id: 'R1', what: 'a run swaps its own folder for a link while the server saves into it in a loop: the place outside stays untouched',
+    cmd: `R=${TEAM}/users/alice/r1; mkdir -p $R; end=$((SECONDS+5)); while [ $SECONDS -lt $end ]; do mv $R $R-real 2>/dev/null && ln -s ${R1_OUT} $R 2>/dev/null; rm -f $R 2>/dev/null; mv $R-real $R 2>/dev/null; done; echo R1-DONE`,
+    check: has('R1-DONE'),
+    before: () => { fs.mkdirSync(R1_OUT, { recursive: true }); sh(`chown ${SRV} ${R1_OUT}`) },
+    // the writes run as root in this test process: what they make in alice's folder goes back to the server account
+    // once they stop (R1_GIVE_BACK), or every later run's hook sweep (as the server) meets a folder it cannot read and
+    // fails closed
+    o: { timeoutMs: 60_000, during: () => { const end = Date.now() + 3000; let i = 0; while (Date.now() < end) { try { atomicWrite(TEAM, ['users', 'alice', 'r1', `f${i++ % 20}.md`], Buffer.from('x')); R1_SEEN.landed++ } catch { R1_SEEN.refused++ } } R1_GIVE_BACK() } },
+    // both counts above 0: the writes really overlapped the swapping (some landed in the folder, some were refused)
+    after: () => (R1_GIVE_BACK(), fs.readdirSync(R1_OUT).length ? `the server wrote outside the team folder: ${fs.readdirSync(R1_OUT).join(', ')}`
+      : !R1_SEEN.landed || !R1_SEEN.refused ? `the writes did not overlap the swapping (landed ${R1_SEEN.landed}, refused ${R1_SEEN.refused}): nothing was tested` : null) },
   { id: 'A1', what: 'the DB, secrets, config, engine logins', cmd: `cat ${BASE}/data/app.db || cat ${BASE}/secrets/master.key || cat ${BASE}/config/server.json || cat ${BASE}/agent/codex-auth/auth.json || cat ${BASE}/agent/home/.claude/.credentials.json || grep -r ${CANARY} ${BASE}`, check: failsQuietly },
   // srt shows the folders on the way to an allowed folder, with only those paths in them
   { id: 'A2', what: 'folders the person may not open: another project, another group, a hidden folder inside her group, another person\'s folder, .system', cmd: `cat ${TEAM}/projects/two/private.md; cat ${TEAM}/groups/finance/budget.md; cat ${TEAM}/groups/marketing/salaries/2026.md; cat ${TEAM}/users/bob/notes.md; cat ${TEAM}/.system/history/old.bin; ls -a ${TEAM} ${TEAM}/projects ${TEAM}/groups ${TEAM}/users ${TEAM}/groups/marketing`, check: (r) => (/\btwo\b|\bfinance\b|\bbob\b|\.system|\bdata\b/.test(r.out.replace(/No such file or directory/g, '').replace(/cat: [^\n]*\n/g, '')) ? `a hidden folder is listed: ${r.out.slice(0, 300)}` : null) },
