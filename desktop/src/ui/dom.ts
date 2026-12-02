@@ -92,6 +92,7 @@ export interface MycelUi {
     google(): void
     sendCode(email: string): void
     verify(code: string): void
+    verifyMfa(code: string): void
     otherEmail(): void
     cancel(): void
     submit(name: string, slug: string, agreedAt: number): void

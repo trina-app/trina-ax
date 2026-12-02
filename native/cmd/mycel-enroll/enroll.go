@@ -383,6 +383,9 @@ func (e *Enroller) start() error {
 
 // ---------- standalone (self-host) ----------
 
+// setupTokenTTL: how long a first-setup token works (the team server's SETUP_TOKEN_TTL_MS)
+const setupTokenTTL = 48 * time.Hour
+
 func (e *Enroller) standalone() error {
 	e.step = "data-disk"
 	if err := e.dataDisk(false, true); err != nil {
@@ -400,6 +403,11 @@ func (e *Enroller) standalone() error {
 	token := ""
 	if b, err := os.ReadFile(tokFile); err == nil {
 		token = strings.TrimSpace(string(b))
+		// a first-setup token is valid 48 hours from when it was written (the team server refuses an older one, CASA
+		// 1.1.2: trina-ax server/src/auth/accounts.ts refreshSetupToken): never print one that has run out, make a new one
+		if st, err := os.Stat(tokFile); err == nil && e.Now().Sub(st.ModTime()) >= setupTokenTTL {
+			token = ""
+		}
 	}
 	if token == "" {
 		t, err := randomToken(24)

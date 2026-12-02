@@ -114,7 +114,9 @@ export const chromeRoutes: RouteModule = {
       if (isGuestUser(ctx.db, auth.user.id)) fail('forbidden')
       const hold = authOf(ctx).limiter.hold([pairKey(auth.user.id)])
       if (hold.wait > 0) fail('rate_limited', undefined, { retryAfter: hold.wait })
-      const made = mintCode(ctx.db, auth.user.id, body.challenge, Date.now(), body.appProfile ?? null, body.profileTag ?? null)
+      // the sign-in's second factor goes with the code to the link and its side panel (migration 476_b)
+      const mfaAt = (ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(auth.session.id) as { mfa_at: string | null } | null)?.mfa_at ?? null
+      const made = mintCode(ctx.db, auth.user.id, body.challenge, Date.now(), body.appProfile ?? null, body.profileTag ?? null, mfaAt)
       audit(ctx.db, { actor: auth.user.id, action: 'chrome.pair_code', target: auth.user.id, detail: { ip: c.get('info').ip, expiresAt: made.expiresAt } })
       return made
     })

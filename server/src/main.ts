@@ -34,7 +34,7 @@ import { speechBigEnough } from './system/limits'
 import { startModelPrefetch } from './jobs/model-prefetch'
 import { settleHostedFallback } from './admin/engine-choice'
 import { repointDeckLinks } from './auth/team-links'
-import { userCount } from './auth/accounts'
+import { envSetupTokens, refreshSetupToken, userCount } from './auth/accounts'
 import { retireLegacyDefaultSkills } from './onboarding/retired-skills'
 import { MIGRATE_DB_ENV, migrateBeforeStart, runMigrateChild } from './system/migrate-start'
 import { demoFakesOf } from './demo/fakes'
@@ -50,7 +50,9 @@ export function ensureSetupToken(cfg: AppConfig, db: AppContext['db']): string |
   const users = (db.query('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n
   const file = path.join(cfg.dataDir, 'setup-token')
   if (users > 0) { try { fs.unlinkSync(file) } catch {} return null }
-  if (cfg.setupToken) return cfg.setupToken
+  if (cfg.setupToken) { envSetupTokens.add(cfg); return cfg.setupToken }
+  // valid 48 hours: an older one is replaced (with the installer's copy) by auth/accounts.ts refreshSetupToken once the
+  // server runs, and at every setup check
   try { return fs.readFileSync(file, 'utf8').trim() } catch {}
   const t = crypto.randomBytes(24).toString('base64url')
   fs.writeFileSync(file, t + '\n', { mode: 0o600 })
@@ -211,6 +213,8 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   ctx.onClose(() => modelPrefetch.stop())
   guardOfficeClaudeJson(ctx, 'start') // office: no MCP servers in the Mac user's ~/.claude.json (an engine may write it)
   cfg.setupToken = ensureSetupToken(cfg, db)
+  // a setup token older than 48 hours is replaced now (CASA 1.1.2)
+  if (cfg.setupToken) refreshSetupToken(ctx)
   checkSocketPaths(ctx, log)
   const app = await buildApp(ctx)
 

@@ -303,8 +303,12 @@ export class RemoteOAuth {
   }
   /** The asked scopes this person may be offered: mcp:admin only to an active owner or admin. Dropped, not refused: an
    * app that asks for every advertised scope must still connect a member (RFC 6749 3.3; the token's `scope` says so). */
-  private offered(scopes: string[], userId: string): string[] {
-    return scopes.filter(s => s !== ADMIN_SCOPE || isTeamAdmin(this.db, userId))
+  private offered(scopes: string[], auth: AuthInfo): string[] {
+    return scopes.filter(s => s !== ADMIN_SCOPE || this.mayGrantAdmin(auth))
+  }
+  /** mcp:admin: an active owner or admin, in a sign-in that entered its second factor (auth/mfa.ts, CASA 3.3.1) */
+  private mayGrantAdmin(auth: AuthInfo): boolean {
+    return isTeamAdmin(this.db, auth.user.id) && !auth.session.mfaPending
   }
   /**
    * `scopes`: what the app asked for (its mcp:write is the write box's starting state). `optional`: the boxes
@@ -312,7 +316,7 @@ export class RemoteOAuth {
    */
   consent(id: string, auth: AuthInfo) {
     const r = this.pending(id, auth), c = this.client(r.client_id)
-    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, scopes: this.offered(JSON.parse(r.scopes), auth.user.id), optional: [...OPTIONAL_SCOPES] as string[], admin: isTeamAdmin(this.db, auth.user.id), resource: r.resource, expiresAt: iso(r.expires_at), browserProfiles: (this.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id=?').get(auth.user.id) as { n: number }).n }
+    return { id, clientName: c.name, redirectOrigin: new URL(r.redirect_uri).origin, scopes: this.offered(JSON.parse(r.scopes), auth), optional: [...OPTIONAL_SCOPES] as string[], admin: this.mayGrantAdmin(auth), resource: r.resource, expiresAt: iso(r.expires_at), browserProfiles: (this.db.query('SELECT COUNT(*) AS n FROM chrome_links WHERE user_id=?').get(auth.user.id) as { n: number }).n }
   }
   /**
    * The grant: mcp:read, plus mcp:write when `write` (left out: when the app asked for it), plus mcp:rooms when
@@ -350,7 +354,7 @@ export class RemoteOAuth {
       if (o.rooms === true && o.roomsWrite === true) chosen.add(ROOMS_WRITE_SCOPE)
       // the person's browser profiles: only when ticked (an app's request never ticks it), never a guest (none signs in here)
       if (o.browser === true) chosen.add(BROWSER_SCOPE)
-      if (isTeamAdmin(this.db, auth.user.id)) chosen.add(ADMIN_SCOPE)
+      if (this.mayGrantAdmin(auth)) chosen.add(ADMIN_SCOPE)
       chosen.add('offline_access')
       const selected = SCOPES.filter(s => chosen.has(s))
       this.db.query('INSERT INTO remote_mcp_grants(id,client_id,user_id,session_id,resource,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)').run(grant, r.client_id, auth.user.id, anchor, r.resource, JSON.stringify(selected), this.now(), end)

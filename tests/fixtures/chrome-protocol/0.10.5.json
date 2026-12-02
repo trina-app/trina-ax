@@ -163,15 +163,6 @@
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991
                 },
-                "user": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "alwaysOff": {
-                  "type": "boolean",
-                  "const": true
-                },
                 "sites": {
                   "maxItems": 2000,
                   "type": "array",
@@ -664,59 +655,6 @@
                     "tab": {
                       "type": "string",
                       "maxLength": 40
-                    },
-                    "tabBy": {
-                      "type": "string",
-                      "enum": [
-                        "person",
-                        "ai"
-                      ]
-                    },
-                    "rule": {
-                      "type": "string",
-                      "maxLength": 1000
-                    },
-                    "added": {
-                      "maxItems": 10,
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "pattern": {
-                            "type": "string",
-                            "maxLength": 1000
-                          },
-                          "folder": {
-                            "type": "string",
-                            "maxLength": 1000
-                          }
-                        },
-                        "required": [
-                          "pattern",
-                          "folder"
-                        ]
-                      }
-                    },
-                    "removed": {
-                      "maxItems": 50,
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "pattern": {
-                            "type": "string",
-                            "maxLength": 1000
-                          },
-                          "folder": {
-                            "type": "string",
-                            "maxLength": 1000
-                          }
-                        },
-                        "required": [
-                          "pattern",
-                          "folder"
-                        ]
-                      }
                     }
                   },
                   "required": [

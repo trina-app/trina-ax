@@ -27,14 +27,15 @@ export const LIVE_CODES_MAX = 5
 /** A new code for this person's extension. Each is bound to its own challenge; past LIVE_CODES_MAX the oldest goes.
  * `appProfile`: the profile of the computer the desktop app opened for it (kept on the link it becomes). `profileTag`:
  * the browser profile's own tag, from the team's Connect page in that profile (never from the desktop app's page). */
-export function mintCode(db: Database, userId: string, challenge: string, now = Date.now(), appProfile: string | null = null, profileTag: string | null = null): { code: string; expiresAt: string } {
+/** `mfaAt`: when the sign-in that asks for the code entered its second factor (sessions.mfa_at; migration 476_b) */
+export function mintCode(db: Database, userId: string, challenge: string, now = Date.now(), appProfile: string | null = null, profileTag: string | null = null, mfaAt: string | null = null): { code: string; expiresAt: string } {
   const code = newSecret()
   const expiresAt = iso(now + CHROME_CODE_TTL_MS)
   db.transaction(() => {
     db.query('DELETE FROM chrome_pair_codes WHERE user_id = ? AND (expires_at <= ? OR challenge = ?)').run(userId, iso(now), challenge)
     db.query(`DELETE FROM chrome_pair_codes WHERE id IN (SELECT id FROM chrome_pair_codes WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ${LIVE_CODES_MAX - 1})`).run(userId)
-    db.query('INSERT INTO chrome_pair_codes (id, user_id, code_hash, challenge, created_at, expires_at, app_profile, profile_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(newId(), userId, sha256hex(code), challenge, iso(now), expiresAt, appProfile, profileTag)
+    db.query('INSERT INTO chrome_pair_codes (id, user_id, code_hash, challenge, created_at, expires_at, app_profile, profile_tag, mfa_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(newId(), userId, sha256hex(code), challenge, iso(now), expiresAt, appProfile, profileTag, mfaAt)
   }).immediate()
   return { code, expiresAt }
 }
@@ -65,7 +66,7 @@ const AUTO_LABEL = /^(Chrome|Edge|Brave)( on (Mac|Windows|Linux))?( \d+)?$/
  */
 export function redeemCode(db: Database, o: { code: string; verifier: string; label: string; version: string; previous?: string; email?: string; browser?: string; found?: string | null }, now = Date.now()): { link: LinkRow; token: string; replaced: string | null } | 'full' | null {
   return db.transaction(() => {
-    const row = db.query('DELETE FROM chrome_pair_codes WHERE code_hash = ? RETURNING user_id, challenge, expires_at, app_profile, profile_tag').get(sha256hex(o.code)) as { user_id: string; challenge: string; expires_at: string; app_profile: string | null; profile_tag: string | null } | null
+    const row = db.query('DELETE FROM chrome_pair_codes WHERE code_hash = ? RETURNING user_id, challenge, expires_at, app_profile, profile_tag, mfa_at').get(sha256hex(o.code)) as { user_id: string; challenge: string; expires_at: string; app_profile: string | null; profile_tag: string | null; mfa_at: string | null } | null
     if (!row || row.expires_at <= iso(now)) return null
     const a = Buffer.from(row.challenge), b = Buffer.from(challengeOf(o.verifier))
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
@@ -91,15 +92,16 @@ export function redeemCode(db: Database, o: { code: string; verifier: string; la
     const kept = had && !AUTO_LABEL.test(had) ? had : undefined
     const label = kept ?? distinctLabel(db, row.user_id, o.label, prev?.id ?? null, kind ? NAMES[kind] : undefined)
     if (prev) {
-      db.query('UPDATE chrome_links SET token_hash = ?, label = ?, version = ?, last_seen_at = ?, email = COALESCE(?, email), browser = COALESCE(?, browser), app_profile = COALESCE(?, app_profile), profile_tag = COALESCE(?, profile_tag) WHERE id = ?').run(sha256hex(token), label, o.version, iso(now), o.email ?? null, browser, appProfile, tag, prev.id)
+      // the second factor as the sign-in that made this code had it (renewed with the link)
+      db.query('UPDATE chrome_links SET token_hash = ?, label = ?, version = ?, last_seen_at = ?, email = COALESCE(?, email), browser = COALESCE(?, browser), app_profile = COALESCE(?, app_profile), profile_tag = COALESCE(?, profile_tag), mfa_at = ? WHERE id = ?').run(sha256hex(token), label, o.version, iso(now), o.email ?? null, browser, appProfile, tag, row.mfa_at, prev.id)
       // another link that claimed this same profile (made before the profile was known) is the same browser profile
       if (appProfile) db.query('UPDATE chrome_links SET app_profile = NULL WHERE app_profile = ? AND user_id = ? AND id != ?').run(appProfile, row.user_id, prev.id)
       if (tag) db.query('UPDATE chrome_links SET profile_tag = NULL WHERE profile_tag = ? AND user_id = ? AND id != ?').run(tag, row.user_id, prev.id)
       return { link: linkOf(db, row.user_id, prev.id)!, token, replaced: prev.id }
     }
     const link: LinkRow = { id: newId(), user_id: row.user_id, label, version: o.version, only_listed: 0, all_sites: 0, history_off: 0, created_at: iso(now), last_seen_at: iso(now), email: o.email ?? null, browser, app_profile: appProfile, profile_tag: tag }
-    db.query('INSERT INTO chrome_links (id, user_id, token_hash, label, version, created_at, last_seen_at, email, browser, app_profile, profile_tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(link.id, link.user_id, sha256hex(token), link.label, link.version, link.created_at, link.last_seen_at, link.email, link.browser, link.app_profile, tag)
+    db.query('INSERT INTO chrome_links (id, user_id, token_hash, label, version, created_at, last_seen_at, email, browser, app_profile, profile_tag, mfa_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(link.id, link.user_id, sha256hex(token), link.label, link.version, link.created_at, link.last_seen_at, link.email, link.browser, link.app_profile, tag, row.mfa_at)
     return { link, token, replaced: null }
   }).immediate()
 }

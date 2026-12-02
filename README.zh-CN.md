@@ -65,27 +65,27 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 ### 新人的 AI，也像组长一样干活
 
-每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人要一份报价单、报告或清单时，AI 会按和组长的 AI 一样的步骤、一样的格式来做。
+每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人用平常的话要一份方案、报告或清单时，AI 会自己找到团队的技能和模板，按和组长的 AI 一样的步骤、一样的格式来做。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="销售负责人 Sam 通过表单运行团队技能 Customer quote，为 Harbor Market 做报价单；接着刚入职的 Jordan 用同一个技能为 Northwind Foods 做报价单。最后两份并排摆着：版式、栏目和合计框都是团队的报价单样式，只有客户、品目和金额不同。"></picture>
+<img src="docs/images/readme/v6/same-skill.webp" width="100%" alt="刚入职的 Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案。Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后，Sam 之前给 Harbor Market 做的方案和 Jordan 的方案并排放在一起：设计一样，只有客户和数字不同。">
 
 ### 看同事怎么用 AI，再接着往下做
 
 在团队项目里打开同事的 AI 会话，就能看到他们具体问了什么、AI 是怎么做的；看懂学会了，直接接着往下问。新的回答按你本人的权限处理。其他会话也能像 Google Drive 里的文件一样，共享给个人或小组。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/shared-sessions-dark.webp"><img src="docs/images/readme/v5/shared-sessions-light.webp" width="100%" alt="Mina 打开 Leo 和 Sam 在 Food expo 项目里开始的 Expo card news 会话，一边开着图文卡片（深色封面上写着“Food arrives cold, every time.”），一边读他们问了什么。她请 Trina 把封面改成倒计时，Trina 按她的权限处理，把第 1 张改成奶油色背景、超大的“2 days to go”和展位 B14。"></picture>
+<img src="docs/images/readme/v6/shared-sessions.webp" width="100%" alt="Mina 在 Food expo 项目里打开 Sam 的 Expo card news 会话，看 Sam 是怎么做的：提的要求、六个步骤（包括 Trina 读的三个文件：Expo brief、Brand notes、Card news template）和结果。她打开卡片新闻（深色封面上写着“Food arrives cold, every time.”），要一个倒计时封面；用她的权限运行的 Trina 回答把第 1 张改成了奶油色背景、超大的“2 days to go”和展位 B14。">
 
-### 大脑在团队服务器上，双手在你的电脑上
+### 用整个团队的大脑，在你自己的电脑上干活
 
 团队的 AI 运行在团队服务器上，每一步也在那里决定；真正的操作在你自己的电脑上、你自己的 Chrome 里，用你已登录的网站完成。你的电脑只做服务器让它做的事：打开你允许的网站、使用你连接的应用、运行你点“运行”批准的命令。在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="在 Chrome 里，Mina 在团队聊天中请 Trina 根据团队的 Booth shift plan，在 Dawnroute 办公网络上的活动登记页（Event desk）登记展会展位的人员。Trina 在团队服务器上读取排班表，然后在它自己的 Chrome 窗口里（标签组“Trina AX · Register”，位于 Chrome 的调试提示栏下方）填好四个人并保存。"></picture>
+<img src="docs/images/readme/v6/your-chrome.webp" width="100%" alt="Mina 在自己的 Chrome 里附上电脑上的 Expo booth staff.xlsx，请 Trina 在 Dawnroute 的活动登记页（Event desk，办公室网络上的页面）登记 B14 展位的人员和班次。Trina 读完表格，在它自己的 Chrome 窗口里（标签组“Trina AX · Register”，在 Chrome 的调试提示条下方）第 1 步填四个人，第 2 步填周四和周五的班次，然后保存。回答里用表格列出填了什么。">
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 
 像在 Google Drive 里一样，把文件夹共享给个人或小组：可查看或可编辑，也可以只限几个人打开。每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查，所以每个人的 AI 能打开的正好是本人能打开的。Mina 打不开 Finance，她的 AI 也打不开。[权限说明](docs/PERMISSIONS.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/folder-access-dark.webp"><img src="docs/images/readme/v5/folder-access-light.webp" width="100%" alt="在管理 › 文件夹权限里，管理员打开 Sales 文件夹的共享窗口（Sales 小组可编辑、其他所有人可查看、已限制访问），然后查看 Mina 能打开哪些：Finance 在“无法打开”下面。"></picture>
+<img src="docs/images/readme/v6/folder-access.webp" width="100%" alt="在管理 › 文件夹权限里，管理员打开 Sales 文件夹的共享窗口（Sales 小组可编辑、其他所有人可查看、已限制访问），然后查看 Mina 能打开哪些：Finance 在“无法打开”下面。">
 
 **文件按内容就能找到。** 每天夜里，团队的 AI 会读一遍共享、小组和项目文件夹里新增和改动的文件，给每个文件写一行说明，讲清它是什么。所以哪怕扫描件叫 `temp.pdf`、照片叫 `IMG_2031.jpg`，也能按内容找到。这一步用的是团队的 AI 账号，从不读取个人文件夹。我们用 2238 个虚构文件做了测试：184 个问题里，Claude Code 有这些说明时找对了 181 个，没有时找对 172 个。
 
@@ -99,8 +99,7 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 <td width="50%"><h4>全局搜索</h4>用 ⌘K 搜索聊天、历史、项目、文件、技能和定时任务。<br><br><img src="docs/site/images/search/palette.webp" alt="⌘K 搜索：聊天、历史、项目、文件、技能和定时任务"></td>
 </tr>
 <tr>
-<td width="50%"><h4>在聊天旁边问</h4>侧边聊天只有你能看到；点一下，Trina 的回答就发到聊天里。<br><br><img src="docs/images/readme/v5/room-side-chat.webp" alt="Expo booth crew 聊天里的参展规定 PDF，旁边是 Trina 的侧边聊天：一份展位清单的回答和“发送到聊天”按钮"></td>
-<td width="50%"><h4>像 Slack 一样的团队聊天，自带 Trina AI</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
+<td colspan="2"><h4>像 Slack 一样的团队聊天，每个聊天旁都有 Trina</h4>全员频道、小组频道、私密频道、私信、群聊、话题和 @提及都有，网页、桌面和手机都能用。在只有你能看到的侧边聊天里问 Trina，点一下就把回答发到聊天里。<br><br><img src="docs/images/readme/v4/team-chat.webp" alt="团队聊天中的 Marketing 频道：左侧是频道和私信，还有表情回应、@提及和发到频道里的一条回答，右侧打开了一个话题"></td>
 </tr>
 </table>
 
