@@ -29,6 +29,8 @@
 //       back, its ownership (MEDIUM-2)
 //   P16 someone removes skills/ on the Files screen while a run lives; the run makes its own with a skill in it: the next
 //       pass never adopts it (moved aside, a fresh skills/ of the server's; review of 516ec172 MEDIUM)
+//   P17 a skills/ of another account (a restored volume) is never moved aside; the folder just gets no write
+//   P18 names a run makes at the top of its folder while its done pass runs all go back to the server
 //   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
 //       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
@@ -304,6 +306,38 @@ Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
   serverWritesRunFiles(); ctl('run', RID)
   check('P16 the run after it gets a fresh skills/ of the server\'s', owner(`${P}/skills`) === SRV && fs.readdirSync(`${P}/skills`).length === 0 && as(RUN, `mkdir ${P}/skills/x`).code !== 0)
   ctl('done', RID)
+}
+
+// ---- P17: a skills/ of another uid stays where it is (review of 187e68c2 LOW 1) ----
+{
+  const P = `${TEAM}/projects/two`
+  sh(`chown 65534:65534 ${P}/skills`)
+  serverWritesRunFiles(); ctl('run', RID); ctl('done', RID)
+  check('P17 a skills/ of another account is left in place, not moved aside', sh(`stat -c %u ${P}/skills`).trim() === '65534' && !fs.readdirSync(P).some((n) => n.startsWith('skills.from-run-')))
+  // and a folder the run writes by name with such a skills/ gets no write on itself
+  const s2 = { ...settings, filesystem: { ...settings.filesystem, allowWrite: [P, `${BASE}/devenv/home/alice`] } }
+  fs.writeFileSync(`${BASE}/devenv/run/${RID}.json`, JSON.stringify(s2), { mode: 0o600 }); sh(`chown ${SRV}:${SRV} ${BASE}/devenv/run/${RID}.json`)
+  fs.writeFileSync(`${BASE}/devenv/run/${RID}.args`, ['trina-run-1', P, outFile, outFile, exitFile, '0', '/bin/true'].join('\0') + '\0', { mode: 0o600 }); sh(`chown ${SRV}:${SRV} ${BASE}/devenv/run/${RID}.args`)
+  ctl('run', RID)
+  check('P17 ... and the folder takes no new names from the run', as(RUN, `touch ${P}/p17.md`).code !== 0 && sh(`stat -c %u ${P}/skills`).trim() === '65534')
+  ctl('done', RID)
+  sh(`chown ${SRV}:${SRV} ${P}/skills`)
+}
+
+// ---- P18: the done pass returns the top names again once the folder is r-x (review of 187e68c2 LOW 2) ----
+{
+  const P = `${TEAM}/projects/one`
+  // a deep tree in the folder makes the done pass's walk long; the run keeps making names at the top meanwhile
+  sh(`mkdir -p ${P}/bulk && for i in $(seq 1 4000); do : > ${P}/bulk/f$i; done && chown -R ${SRV}:${SRV} ${P}/bulk`)
+  serverWritesRunFiles(); ctl('run', RID)
+  const maker = Bun.spawn(['setpriv', `--reuid=${RUN}`, `--regid=${RUN}`, '--clear-groups', '--', '/bin/bash', '-c', `i=0; while [ ! -e /tmp/p18-stop ]; do : > ${P}/gap-$i 2>/dev/null; i=$((i+1)); done`], { stdout: 'ignore', stderr: 'ignore' })
+  await Bun.sleep(300)
+  const d = ctl('done', RID)
+  fs.writeFileSync('/tmp/p18-stop', ''); await maker.exited
+  const gaps = fs.readdirSync(P).filter((n) => n.startsWith('gap-'))
+  const theirs = gaps.filter((n) => owner(`${P}/${n}`) === RUN)
+  check('P18 every name the run made at the top during its done pass is the server\'s after it', d.code === 0 && gaps.length > 0 && theirs.length === 0, `${gaps.length} made, still the run's: ${theirs.slice(0, 5).join(' ')}`)
+  sh(`rm -rf ${P}/bulk ${P}/gap-*`)
 }
 
 // ---- P13: the preview helper's folder (devenv/rt/<id>, the run account's for the run) ----
