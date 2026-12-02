@@ -19,7 +19,7 @@ import { locLabel, locsOfLines, structureOf } from './locations'
 import { makePlaceIndex, placesOfLines, readPlaceIndex, writePlaceIndex, type PlaceIndex } from './place-index'
 import { textTokens } from './vision'
 import type { OutputBudget } from './tool-budget'
-import { readdirPinned } from '../policy/pinned'
+import { openDirPinned, openPinned, pinnedMode, readdirPinned, teamPathOf } from '../policy/pinned'
 
 type Lang = 'ko' | 'en' | 'id' | 'ja' | 'es' | 'zh'
 
@@ -103,8 +103,133 @@ export function longRecordOf(head: string, meta: string | null): LongRecord | nu
   return { type: h[1] as LongRecord['type'], path, line: Number(m[1]), offset: Number(m[2]), subs }
 }
 
-/** Run rg; `onRecord` gets each NUL- or newline-terminated record; return false to stop (result cap). */
+/**
+ * Run rg; `onRecord` gets each NUL- or newline-terminated record; return false to stop (result cap).
+ *
+ * In the team folder on Linux, ripgrep never names a folder it was given from the team root: a folder on the way could
+ * be swapped for a link to another group's folder between the permission check and the search (policy/pinned.ts). Each
+ * root is opened without a link at any step and searched from there (its working folder `/proc/<pid>/fd/<n>`, `.`; a
+ * root that is a file: `/proc/<pid>/fd/<n>` of the file opened), one ripgrep per root, and the paths it reports are
+ * put back as team paths. ripgrep follows no link inside (RG_BASE --no-follow).
+ */
 export async function runRg(rg: string, args: string[], cwd: string, sep: '\n' | '\0', onRecord: (r: string) => boolean | void, timeoutMs: number, o: RgRunOpts = {}): Promise<RgResult> {
+  const split = pinnedMode() === 'linux' ? splitRoots(cwd, args) : null
+  if (!split) return runRgOnce(rg, args, cwd, sep, onRecord, timeoutMs, o)
+  const until = Date.now() + timeoutMs
+  const all: RgResult = { code: 0, killed: null, err: '', skipped: 0 }
+  const codes: (number | null)[] = []
+  for (const root of split.roots) {
+    const left = until - Date.now()
+    if (left <= 0) { all.killed = 'timeout'; break }
+    if (o.signal?.aborted) { all.killed = 'abort'; break }
+    let fd: number
+    const abs = path.join(cwd, ...(root === '.' ? [] : root.split('/')))
+    let file = false
+    try {
+      // a folder (or the team root itself); a root that is a file is opened as that file
+      try { fd = openDirPinned(abs) } catch (e: any) {
+        if (e?.code !== 'ENOTDIR') throw e
+        fd = openPinned(abs, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+        if (!fs.fstatSync(fd).isFile()) { fs.closeSync(fd); continue }
+        file = true
+      }
+    } catch { continue } // gone, or a link now: nothing of it is searched
+    try {
+      const fdPath = `/proc/${process.pid}/fd/${fd}`
+      const rootArgs = rebaseGlobs(split.before, root)
+      if (!rootArgs) continue // the whole root is excluded
+      const back = recordRewriter(file ? { from: fdPath, to: root } : { from: '.', to: root === '.' ? '.' : root })
+      const r = await runRgOnce(rg, [...rootArgs, '--', file ? fdPath : '.'], file ? cwd : fdPath, sep, (rec) => {
+        const x = back.record(rec)
+        return x === null ? undefined : onRecord(x)
+      }, left, o.onLong ? { ...o, onLong: (l) => { const x = back.long(l); return x ? o.onLong!(x) : undefined } } : o)
+      all.skipped += r.skipped
+      if (r.err) all.err = (all.err + r.err).slice(0, 2000)
+      codes.push(r.code)
+      if (r.killed) { all.killed = r.killed; break }
+    } finally { fs.closeSync(fd) }
+  }
+  // as one ripgrep: 2 an error in any, 0 a match in any, else 1 (nothing matched); null: killed
+  all.code = codes.includes(2) ? 2 : codes.includes(0) ? 0 : codes.includes(null) ? null : 1
+  return all
+}
+
+/** The roots after `--` of a ripgrep run in the team root, or null (not the team root, or no roots: one plain run). */
+function splitRoots(cwd: string, args: string[]): { before: string[]; roots: string[] } | null {
+  const t = teamPathOf(cwd)
+  if (!t || t.segs.length) return null
+  const end = args.indexOf('--')
+  if (end < 0 || end === args.length - 1) return null
+  const roots = args.slice(end + 1).map((r) => r.replace(/^\.\//, '').replace(/\/+$/, '') || '.')
+  if (roots.some((r) => r.startsWith('/') || r.split('/').includes('..'))) return null
+  return { before: args.slice(0, end), roots }
+}
+
+/**
+ * The options of a run in the team root, for a run from `root`: an exclusion glob anchored at the team root (excludeArgs:
+ * `!<path>`, `!<path>/**`) is kept below `root` (its path made relative to it) and left out elsewhere; a glob without
+ * a slash (a name) stays. null: `root` itself is excluded.
+ */
+function rebaseGlobs(before: string[], root: string): string[] | null {
+  const out: string[] = []
+  const pre = root === '.' ? '' : globEscape(root) + '/'
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i]!
+    if (a !== '--glob' && a !== '-g') { out.push(a); continue }
+    const g = before[++i]!
+    const neg = g.startsWith('!'), body = neg ? g.slice(1) : g
+    if (!body.includes('/')) { out.push(a, g); continue }
+    if (!neg) return null // a path glob that is not an exclusion: never made by the callers; refuse to guess
+    if (root !== '.' && (body === globEscape(root) || body === globEscape(root) + '/**' || pre.startsWith(body.replace(/\/\*\*$/, '') + '/'))) return null
+    if (!pre) { out.push(a, g); continue }
+    if (body.startsWith(pre)) out.push(a, '!' + body.slice(pre.length))
+  }
+  return out
+}
+
+/** ripgrep's output from a run in a root, its paths put back as team paths (`from`: what ripgrep printed for the
+ * root, `.` or the descriptor's path; `to`: the root's team path). A record whose path is not text is dropped. */
+function recordRewriter(m: { from: string; to: string }) {
+  const json = (s: string) => JSON.stringify(s).slice(1, -1)
+  const fix = (p: string): string | null => {
+    if (m.from === '.') {
+      if (m.to === '.') return p
+      if (p.startsWith('./')) return `${m.to}/${p.slice(2)}`
+      return p === '.' ? m.to : null
+    }
+    return p === m.from ? m.to : p.startsWith(m.from + '/') ? m.to + p.slice(m.from.length) : null
+  }
+  const textKey = '"path":{"text":"'
+  return {
+    record(rec: string): string | null {
+      if (rec.startsWith('{')) {
+        // --json: the path is the first one in the record; a quote in the line text is always escaped
+        if (rec.includes('"path":{"bytes":"')) return null
+        const at = rec.indexOf(textKey)
+        if (at < 0) return rec
+        const start = at + textKey.length
+        const end = rec.indexOf('"', start)
+        const p = (() => { try { return JSON.parse(rec.slice(start - 1, end + 1)) as string } catch { return null } })()
+        const q = p === null ? null : fix(p)
+        return q === null ? null : rec.slice(0, start) + json(q) + rec.slice(end)
+      }
+      // a path first (--files, --files-with-matches, --null with a count after it), maybe after a newline
+      const nl = rec.startsWith('\n') ? '\n' : ''
+      const body = nl ? rec.slice(1) : rec
+      const z = body.indexOf('\0')
+      const p = z >= 0 ? body.slice(0, z) : body
+      const q = fix(p)
+      return q === null ? null : nl + q + (z >= 0 ? body.slice(z) : '')
+    },
+    long(l: LongRecord): LongRecord | null {
+      if (l.path.text === undefined) return null
+      const q = fix(l.path.text)
+      return q === null ? null : { ...l, path: { text: q } }
+    },
+  }
+}
+
+async function runRgOnce(rg: string, args: string[], cwd: string, sep: '\n' | '\0', onRecord: (r: string) => boolean | void, timeoutMs: number, o: RgRunOpts = {}): Promise<RgResult> {
   if (o.signal?.aborted) return { code: null, killed: 'abort', err: '', skipped: 0 }
   const p = Bun.spawn(rgArgv(rg, args), { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin' } })
   let killed: RgResult['killed'] = null

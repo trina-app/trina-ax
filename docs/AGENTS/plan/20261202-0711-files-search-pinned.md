@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 07:11
 - Branch: `fix/files-search-pinned` (follow-up of `fix/files-toctou-open-checked`, PR #947)
-- Status: in progress
+- Status: done
 - Where: Trina-ax `server/src/files/search.ts` (runRg), `server/src/policy/pinned.ts`, and the name-only walks in
   `skills/folder-actions.ts`, `chat/skills.ts`, `team-files/move-suggest.ts`, `skills/examples.ts`.
 - Version impact: patch. A security fix; search results and errors stay the same for allowed and denied paths.
@@ -54,4 +54,13 @@ none
 
 ## Result
 
-(filled in at the end)
+- The gap was real: `tests/security/files-search-race.test.ts` on Linux (Docker, Bun 1.3.12) at the #947 head
+  2efb03e9b0: 25 of 838 searches returned the finance canary line under alice's own path. With this change: 0 of 304.
+- `runRg` in the team root on Linux: one ripgrep per root, from `/proc/<pid>/fd/<dir>` (a file root as
+  `/proc/<pid>/fd/<file>`), paths and exclusion globs rebased; `tests/unit/search-pinned-roots.test.ts` checks the
+  answers equal one run (paths, exclusions, file roots, counts, --json, exit codes).
+- Name-only walks pinned: skills/folder-actions.ts, chat/skills.ts, team-files/move-suggest.ts (first entries read as a
+  stream, `readdirTypesPinned(abs, max)`), skills/examples.ts.
+- Search tests: macOS 855 tests, 0 fail; Linux 296 tests, the same 26 environment failures as the base (no zip,
+  bwrap, slow card waits in Docker), none new.
+- Left: inside one root ripgrep opens names below its folder by path (both platforms); macOS keeps the name checks.
