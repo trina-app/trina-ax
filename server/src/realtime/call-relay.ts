@@ -147,21 +147,21 @@ export abstract class CallRelay<C extends WindowCall, R> {
     if (p) for (const w of [...p.waiters]) w()
   }
 
-  /** A call to a linked Chrome is answered only by that Chrome's own connection (`from`), never by a window of the page. */
+  /** A call is answered only by the window it went to (`from`: the WebSocket's window, a linked Chrome's connection, or
+   * the long-poll's window that its session owns): never by another window, tab, poller or sign-in of the person
+   * (docs/decisions/20261201-window-session-binding.md). No `from`: nobody. */
   private fromItsWindow(p: Pending<C, R>, from: string | undefined): boolean {
-    // ...and a Chrome's connection answers only its own calls (never a desktop window's)
-    if (from !== undefined && isChromeWindow(from)) return from === p.windowId
-    return !isChromeWindow(p.windowId) || from === p.windowId
+    return from !== undefined && from === p.windowId
   }
 
-  /** The window has the call: it is not sent again after a reconnect. Only the caller's own calls. */
+  /** The window has the call: it is not sent again after a reconnect. Only the caller's own calls, from that window. */
   ack(userId: string, callId: string, from?: string) {
     const p = this.pending.get(callId)
     if (p && p.userId === userId && this.fromItsWindow(p, from)) p.acked = true
   }
 
-  /** A result from the window (WebSocket frame or the long-poll's POST; `from`: the window it came from, when known).
-   * Only the caller's own calls; once. */
+  /** A result from the window (WebSocket frame or the long-poll's POST; `from`: the window it came from). Only the
+   * caller's own calls, only from the window the call went to; once. */
   result(userId: string, raw: unknown, from?: string): boolean {
     const r = this.frames.parse(raw)
     if (!r) return false

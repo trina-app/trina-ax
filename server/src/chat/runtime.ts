@@ -599,6 +599,14 @@ export class ChatRuntime {
     queueMicrotask(() => this.schedule())
   }
   /** The turn holds no slot now (it waits for a person, or for a slot after an answer). */
+  /** The asker typed in a chat whose answer to them is running (the send is refused with 409, the app resends it): their
+   * cards waiting inside their calls end their wait, like Claude Code (TurnExec.movedOn). After the current task: the
+   * caller may be inside a transaction that the 409 rolls back, and what a card keeps is written to the database. */
+  askerTyped(chatId: string, userId: string): void {
+    queueMicrotask(() => {
+      for (const e of this.running.values()) if (e.spec.chatId === chatId && e.spec.userId === userId) { try { e.movedOn() } catch (err) { this.log.warn('ending a card wait after a new message failed', { err, turn: e.id }) } }
+    })
+  }
   isParked(exec: TurnExec): boolean { return this.running.get(exec.id) === exec && this.parked.has(exec.id) }
   /** The last open card of a parked turn closed (its answer already held, TurnExec.heldAnswers): it needs a slot to go
    * on. True when it has one now (the answers went on); false: it waits first in line and grantResumes calls
@@ -1133,8 +1141,9 @@ export class ChatRuntime {
       // no depth named (the server's own turns: drafts, merges, Slack): the chat's, else the team default
       } else effort = o.effort !== undefined ? o.effort ?? null : effortOf(chat.effort) ?? teamDefault(this.ctx).effort ?? null
       if (this.endingUnconfirmed(chat.id)) throw new HttpError('conflict', tr('earlierAnswerEnding', o.locale), { params: { reason: 'earlier_answer_ending' } })
-      if (this.activeTurn(chat.id) || this.db.query("SELECT 1 FROM turns WHERE chat_id=? AND status IN ('queued','running')").get(chat.id))
+      if (this.activeTurn(chat.id) || this.db.query("SELECT 1 FROM turns WHERE chat_id=? AND status IN ('queued','running')").get(chat.id)) {
         throw new HttpError('conflict')
+      }
       queueSeq = this.queueStore.admit(o.userId)
       // the next quiet moment gives the first in line a fresh grace period (shared-waiting.ts)
       this.sharedWaiting.turnStarted(chat.id)

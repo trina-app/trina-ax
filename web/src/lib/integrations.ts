@@ -2,7 +2,7 @@
 // data, its checks (the same limits as shared/src/api/integrations.ts, so most mistakes show before anything is sent),
 // the request bodies it becomes, and the checks on what the server sends back (the sign-in address).
 // Keys are write-only: the form only ever holds a key the person is typing now; a stored one is `hasSecret`.
-import { ApiError, ERROR_MESSAGES, INTEGRATION_TOOLS_OLD_MAX, type Integration, type IntegrationAccess, type IntegrationAuth, type IntegrationInput, type RemoteIntegrationKind as IntegrationKind, type IntegrationPatch, type IntegrationRequestInput, type IntegrationRequestState, type IntegrationStatus, type IntegrationTemplate, type OAuthClientInput, type OAuthClientView, type WritePolicy } from '@mycel/shared/api'
+import { ApiError, ERROR_MESSAGES, INTEGRATION_TOOLS_OLD_MAX, type Integration, type IntegrationAccess, type IntegrationAuth, type IntegrationDeviceState, type IntegrationInput, type RemoteIntegrationKind as IntegrationKind, type IntegrationPatch, type IntegrationRequestInput, type IntegrationRequestState, type IntegrationStatus, type IntegrationTemplate, type OAuthClientInput, type OAuthClientView, type WritePolicy } from '@mycel/shared/api'
 import type { MessageKey } from '../i18n'
 import { desktop } from './desktop'
 
@@ -471,6 +471,38 @@ export function awaitingFirstSignIn(i: Pick<Integration, 'auth' | 'hasSecret'>):
  * is not the desktop app at all (the web, the phone app: the server never checks it from there, so its last state is
  * the desktop's "Connected", which would read as usable here). Not a fault, so it never shows as an error; it says
  * where it works instead (ConnectionPage, ConnectorRow). A real failure on the computer stays one. */
+/** This computer's keys as the server keeps an app on the computer's state per device (shared/src/device.ts deviceKey):
+ * its id when the desktop app says it, and its system's (what an older app on it wrote); null outside the desktop app. */
+export function thisComputerKeys(): { key: string; osKey: string } | null {
+  const d = desktop()
+  if (!d) return null
+  const osKey = `os:${d.platform === 'darwin' ? 'mac' : d.platform === 'win32' ? 'windows' : 'linux'}`
+  return { key: d.device?.computer ? `c:${d.device.computer}` : osKey, osKey }
+}
+
+/** This computer's own state of an app on the computer (Integration.devices), when it has one */
+export function stateHere(i: Pick<Integration, 'kind' | 'devices'>): IntegrationDeviceState | undefined {
+  const here = i.kind === 'local' && i.devices?.length ? thisComputerKeys() : null
+  if (!here) return undefined
+  return i.devices!.find((d) => d.key === here.key) ?? (here.key !== here.osKey ? i.devices!.find((d) => d.key === here.osKey) : undefined)
+}
+
+/** An app on the computer as this computer found it (docs/decisions/20261201-device-facts-phase0.md): in the desktop
+ * app, its own check's status and words, not another computer's. Everything else as it came. */
+export function forThisComputer<T extends Pick<Integration, 'kind' | 'devices' | 'status' | 'lastError' | 'lastErrorReason'>>(i: T): T {
+  const s = stateHere(i)
+  return s ? { ...i, status: s.status, lastError: s.error, lastErrorReason: s.reason } : i
+}
+
+/** Each computer's state in one line, only when the person has two or more computers that checked it (one computer:
+ * nothing new, the status says it all) */
+export function computersOf(i: Pick<Integration, 'kind' | 'devices'>): { name: string; here: boolean; state: 'connected' | 'missing' | 'error' }[] {
+  if (i.kind !== 'local' || (i.devices?.length ?? 0) < 2) return []
+  const mine = stateHere(i)
+  // this computer first, then the others newest check first (as the server lists them)
+  return [...(mine ? [mine] : []), ...i.devices!.filter((d) => d !== mine)].map((d) => ({ name: d.name, here: d === mine, state: d.status === 'connected' ? 'connected' as const : d.reason === 'local_missing' ? 'missing' as const : 'error' as const }))
+}
+
 export const awayFromComputer = (i: Pick<Integration, 'kind' | 'lastErrorReason'> & Partial<Pick<Integration, 'status'>>): boolean =>
   i.kind === 'local' && (i.lastErrorReason === 'local_offline' || (i.status === 'connected' && !desktop()?.localApps))
 

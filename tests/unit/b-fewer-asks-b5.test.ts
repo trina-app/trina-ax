@@ -131,18 +131,23 @@ describe('1. a side chat never shares what nobody asked to share', () => {
 })
 
 describe('3. a write\'s card waits after the answer', () => {
+  // private content in the chat: a 1:1 chat with erin read in the same answer, so a save where more people see it asks
+  // (the room card is gone from the person's own chat, and their own files ask nothing: docs/decisions/
+  // 20261201-no-taint-cards.md)
+  const dmRead = async () => {
+    const dm = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'the secret plan', clientMessageId: cm(), mentions: [], fileIds: [] } })
+    return { tool: 'room_read', args: { room: dm } }
+  }
   test('write, edit and make_file are tools whose cards wait', () => {
     for (const t of ['write', 'edit', 'make_file']) expect(CARD_LATER_TOOLS.has(t)).toBe(true)
   })
 
   test('a wider-audience card of a write: the answer ends with it open (nothing saved); the late press saves the file once', async () => {
-    put('users/alice/b5/plan-secret.txt', 'secret plan 7\n')
-    // a chat that read a room: a change outside the person's own folder waits for their yes (the room card)
     const chatId = await ownChat()
-    db().query('UPDATE chats SET rooms_seen = 1, session_tainted = 1 WHERE id = ?').run(chatId)
     const target = 'projects/falcon/b5-late.txt'
     const w = await askAndWait(chatId, `Put the plan in Falcon\n${fake(
-      { tool: 'read', args: { file_path: 'users/alice/b5/plan-secret.txt' } },
+      await dmRead(),
       { tool: 'write', args: { file_path: target, content: 'secret plan 7, for Falcon\n' }, sayResult: true },
     )}`)
     expect(has(target)).toBe(false)
@@ -161,8 +166,7 @@ describe('3. a write\'s card waits after the answer', () => {
     put('projects/falcon/b5-edit.txt', 'status: draft\n')
     const chatId = await ownChat()
     await say(chatId, `Read the status\n${fake({ tool: 'read', args: { file_path: 'projects/falcon/b5-edit.txt' }, sayResult: true })}`)
-    db().query('UPDATE chats SET rooms_seen = 1, session_tainted = 1 WHERE id = ?').run(chatId)
-    const w = await askAndWait(chatId, `Mark it final\n${fake({ tool: 'edit', args: { file_path: 'projects/falcon/b5-edit.txt', old_string: 'draft', new_string: 'final' }, sayResult: true })}`)
+    const w = await askAndWait(chatId, `Mark it final\n${fake(await dmRead(), { tool: 'edit', args: { file_path: 'projects/falcon/b5-edit.txt', old_string: 'draft', new_string: 'final' }, sayResult: true })}`)
     expect(openCards(chatId).map((c) => c.call_tool)).toEqual(['edit'])
     expect(fs.readFileSync(path.join(h.ctx.files.fx.root, 'projects/falcon/b5-edit.txt'), 'utf8')).toBe('status: draft\n')
     expect(events(w.turnId).find((e) => e.tool === 'edit')?.summary).toContain('waits for the user')
@@ -176,8 +180,7 @@ describe('3. a write\'s card waits after the answer', () => {
   test('a write over a file that is there keeps its card inside the call (a late run would have no read of it)', async () => {
     put('projects/falcon/b5-there.txt', 'old\n')
     const chatId = await ownChat()
-    db().query('UPDATE chats SET rooms_seen = 1, session_tainted = 1 WHERE id = ?').run(chatId)
-    const r = await h.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content: `Replace it\n${fake({ tool: 'read', args: { file_path: 'projects/falcon/b5-there.txt' } }, { tool: 'write', args: { file_path: 'projects/falcon/b5-there.txt', content: 'new\n' }, sayResult: true })}`, clientMessageId: cm(), attachmentIds: [] } })
+    const r = await h.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content: `Replace it\n${fake(await dmRead(), { tool: 'read', args: { file_path: 'projects/falcon/b5-there.txt' } }, { tool: 'write', args: { file_path: 'projects/falcon/b5-there.txt', content: 'new\n' }, sayResult: true })}`, clientMessageId: cm(), attachmentIds: [] } })
     await ws.alice!.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)
     // nothing kept with the call: the card waits inside it (and ends with the short wait of this harness)
     expect(openCards(chatId)).toEqual([])
@@ -188,12 +191,10 @@ describe('3. a write\'s card waits after the answer', () => {
   })
 
   test('its no saves nothing and runs nothing', async () => {
-    put('users/alice/b5/plan-secret2.txt', 'secret plan 8\n')
     const chatId = await ownChat()
-    db().query('UPDATE chats SET rooms_seen = 1, session_tainted = 1 WHERE id = ?').run(chatId)
     const target = 'projects/falcon/b5-no.txt'
     const w = await askAndWait(chatId, `Put the plan in Falcon\n${fake(
-      { tool: 'read', args: { file_path: 'users/alice/b5/plan-secret2.txt' } },
+      await dmRead(),
       { tool: 'write', args: { file_path: target, content: 'secret plan 8\n' }, sayResult: true },
     )}`)
     expect((await post(w.turnId, w.card.requestId, w.card.options!.at(-1)!.value)).status).toBe(204)

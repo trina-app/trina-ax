@@ -51,6 +51,9 @@ const stepOf = (messageId: string, tool: string) => ((JSON.parse((db().query('SE
 
 /** alice asks; the turn ends with its card open (the call did nothing) */
 async function aliceWaits(chatId: string, content: string) {
+  // a delete to the trash asks on its card only where other people's words are in the chat (docs/decisions/
+  // 20261201-undo-not-cards.md): these cases need that card, so the chat is marked as having read rooms
+  if (content.includes(opaque('"delete_files"'))) h.ctx.db.query('UPDATE chats SET rooms_seen = 1 WHERE id = ?').run(chatId)
   const r = await send('alice', chatId, content)
   const card = (await ws.alice!.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as Extract<TurnRequest, { kind: 'ask_user' }>
   const done = await doneOf('alice', r.assistantMessage.id)

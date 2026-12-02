@@ -56,6 +56,9 @@ var (
 	// the program (no control keys, no spaces, no second line), and never anything token-shaped (claudeCodeOK).
 	claudeCodeRe = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,512}#[A-Za-z0-9._~-]{1,512}$`)
 	claudeURLRe  = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[^\s"'<>]*oauth/authorize\?[^\s"'<>]+`)
+	// the short link's first query part: the packed client and scopes (base64url digits) and the 43-character
+	// code_challenge, nothing else
+	claudeShortRe = regexp.MustCompile(`^[A-Za-z0-9_-]{44,60}$`)
 )
 
 // claudeLoginEnv: the program's whole environment (the server sends none). No browser is ever opened: BROWSER is a
@@ -67,7 +70,9 @@ func claudeLoginEnv(proxy string) []string {
 		"LANG=en_US.UTF-8", "TERM=xterm-256color", "BROWSER=true", "SSL_CERT_FILE=/etc/ssl/cert.pem", "HTTPS_PROXY=" + proxy,
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1", "DISABLE_AUTOUPDATER=1",
 		"DISABLE_GROWTHBOOK=1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1", "DISABLE_INSTALLATION_CHECKS=1",
-		"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1"}
+		"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1",
+		// 2.1.330+ prints a short sign-in link by default; the full one carries the redirect_uri claudeAuthorizeURL checks
+		"CLAUDE_CODE_FULL_SIGN_IN_LINK=1"}
 }
 
 // claudeAuthorizeURL: the sign-in address setup-token shows, only Anthropic's own authorize page with the manual
@@ -84,7 +89,16 @@ func claudeAuthorizeURL(links, lines []string) string {
 		default:
 			return false
 		}
-		return u.Query().Get("redirect_uri") == "https://platform.claude.com/oauth/code/callback"
+		q := u.Query()
+		if q.Has("redirect_uri") {
+			return q.Get("redirect_uri") == "https://platform.claude.com/oauth/code/callback"
+		}
+		// the short link (2.1.330+, when CLAUDE_CODE_FULL_SIGN_IN_LINK is not honoured): Claude Code shortens only an
+		// address whose redirect is the manual page, into <origin>/oauth/authorize?<client and scopes><code_challenge>
+		// [&other=…], with no redirect_uri, client_id, code_challenge or state left. Exactly that shape, on the same hosts.
+		first, _, _ := strings.Cut(u.RawQuery, "&")
+		return u.Path == "/oauth/authorize" && claudeShortRe.MatchString(first) &&
+			!q.Has("client_id") && !q.Has("code_challenge") && !q.Has("state") && !q.Has("response_type")
 	}
 	for i := len(links) - 1; i >= 0; i-- {
 		if ok(links[i]) {

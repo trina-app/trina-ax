@@ -532,6 +532,13 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
     if (busy || waiting?.items.length || (shared && (othersTurn || shared.waiting))) {
       // nothing runs, but earlier messages were paused (stopped / failed answer): sending now takes them along, in order
       if (!busy && waiting?.paused) return queue.sendNow(chatId, { content: text, attachments, author })
+      // my answer waits on a card of its own (a check only its buttons answer): typing instead is a "no", as in Claude
+      // Code. The send reaches the server, which ends that wait (409, ChatRuntime.askerTyped); the message then waits
+      // under the answer like any other and goes as soon as it ended
+      if (busy && !othersTurn && !waiting?.items.length && choiceWaiting(useChats.getState().requests, chatId)) {
+        await send({ chatId, content: text, attachments, author, onConflict: () => waitBehind(text, attachments, author) })
+        return
+      }
       try {
         queue.enqueue(me.user.id, chatId, { content: text, attachments, author })
       } catch (e) {

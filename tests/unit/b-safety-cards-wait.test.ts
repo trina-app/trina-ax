@@ -12,6 +12,7 @@ import { API, type Message, type TurnRequest } from '@mycel/shared/api'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 import { waitFor } from '../lib/wait'
 import { CARD_LATER_NOTE } from '../../server/src/chat/tools'
+import { uuidv7 } from '@mycel/shared'
 import { sameCard } from '../../server/src/chat/open-questions'
 import { TurnExec } from '../../server/src/chat/turn'
 import { redactorOf } from '../../server/src/integrations/connections/redact'
@@ -47,9 +48,20 @@ const post = (who: string, turnId: string, body: unknown) => h.req(who, `/api/tu
 const openRows = (chatId: string) => (h.ctx.db.query('SELECT COUNT(*) n FROM open_questions WHERE chat_id = ?').get(chatId) as { n: number }).n
 const trashed = (rel: string) => h.ctx.db.query('SELECT turn_id FROM trash_items WHERE original_path = ? AND restored_at IS NULL').all(rel) as { turn_id: string }[]
 
+/** another person's message in the chat, as its newest (the chat's next message follows it) */
+function othersWrote(chatId: string) {
+  const q = uuidv7(), a = uuidv7()
+  h.ctx.db.query("INSERT INTO messages (id, chat_id, role, author_id, content, status) VALUES (?, ?, 'user', 'bob', 'Hi all', 'done')").run(q, chatId)
+  h.ctx.db.query("INSERT INTO messages (id, chat_id, parent_id, role, content, status) VALUES (?, ?, ?, 'assistant', 'Hello.', 'done')").run(a, chatId, q)
+  h.ctx.db.query('UPDATE chats SET active_leaf_id = ? WHERE id = ?').run(a, chatId)
+}
 /** Ask in a new chat: the card opens, the answer ends with it open (the call did nothing), the turn holds nothing */
 async function askAndWait(content: string) {
   const chatId = await newChat()
+  // a delete to the trash asks on its card only where other people's words are in the chat (docs/decisions/
+  // 20261201-undo-not-cards.md; a room read in the person's own chat asks nothing, 20261201-no-taint-cards.md): these
+  // cases need that card, so the chat holds a message of another person's
+  othersWrote(chatId)
   const r = await h.api('alice').call(API.sendMessage, { params: { id: chatId }, body: { content, clientMessageId: cm(), attachmentIds: [] } })
   const card = (await alice.next('turn.request', (f) => f.data.turnId === r.turnId, 20_000)).data.request as TurnRequest
   const done = await doneOf(r.assistantMessage.id)

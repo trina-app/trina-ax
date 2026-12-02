@@ -310,7 +310,7 @@ describe('one Always: no "Always in this chat" on any card', () => {
     const live = (o: Partial<AlwaysPlace> = {}): AlwaysPlace => ({ db: db(), userId: 'alice', chatId: chat, turnId: uuidv7(), locale: 'en', clientKind: 'web', ...o })
     const forGood = (kind: string) => (db().query("SELECT COUNT(*) n FROM card_always_allow WHERE user_id = 'alice' AND kind = ?").get(kind) as { n: number }).n
     try {
-      for (const kind of ['remember', 'skill_files', 'dev_login', 'move_files', 'delete_files'] as const) {
+      for (const kind of ['schedule_create', 'skill_files', 'dev_login', 'move_files', 'delete_files'] as const) {
         const asked: { options: { label: string; value: string }[]; note?: string }[] = []
         const old = await withAlways(live(), kind, [{ label: 'Yes', value: 'yes' }, { label: 'No', value: 'no' }], 'yes', async (options, extra) => { asked.push({ options, ...extra }); return '__always_chat' })
         expect([kind, old, forGood(kind)]).toEqual([kind, '__always_chat', 0])

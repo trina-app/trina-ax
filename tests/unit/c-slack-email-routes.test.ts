@@ -21,7 +21,7 @@ test('an admin changes a member\'s e-mail, then the member changes it: both 2xx,
 
   // the person's own change comes after the admin's (the admin's entry counts within a second of its change)
   await Bun.sleep(1100)
-  const own = await m.client.try('PATCH', '/api/me', { email: 'Mina@acme.example' })
+  const own = await m.client.try('PATCH', '/api/me', { email: 'Mina@acme.example', password: m.password })
   expect(own.status).toBe(200)
   expect(own.body.user).toMatchObject({ id: m.id, email: 'Mina@acme.example' })
   expect(own.body.groups).toEqual([{ id: group.id, name: 'Sales' }])

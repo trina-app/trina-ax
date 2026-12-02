@@ -130,9 +130,11 @@ describe('edit_office: saved like edit_hwp and comment_docx', () => {
   })
 
   withPandoc('what the chat read may not go where more people see it unasked: a private file read first, then a change asks (no answer: nothing saved)', async () => {
-    put('users/bob/private.md', 'Private note: unit price 25,000')
+    // private content: a 1:1 chat with erin (bob's own files are his to put anywhere: docs/decisions/20261201-no-taint-cards.md)
+    const dm = (await h.api('bob').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: 'Private note: unit price 25,000', clientMessageId: 'cm-' + crypto.randomUUID(), mentions: [], fileIds: [] } })
     const before = read('shared/contracts/supply.docx')
-    const r = await turn(fake({ tool: 'read', args: { file_path: 'users/bob/private.md' } }, { tool: 'read', args: { file_path: 'shared/contracts/supply.docx' } }, { ...call, args: { ...call.args, changes: [{ find: 'Payment', replace: 'Unit price 25,000. Payment' }] } }))
+    const r = await turn(fake({ tool: 'room_read', args: { room: dm } }, { tool: 'read', args: { file_path: 'shared/contracts/supply.docx' } }, { ...call, args: { ...call.args, changes: [{ find: 'Payment', replace: 'Unit price 25,000. Payment' }] } }))
     expect(r.content).toContain('more people can see that folder')
     expect(Buffer.from(read('shared/contracts/supply.docx')).equals(Buffer.from(before))).toBe(true)
   })

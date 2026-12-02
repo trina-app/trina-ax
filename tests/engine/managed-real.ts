@@ -98,12 +98,17 @@ const check = (name: string, ok: boolean, detail = '') => { checks.push({ name, 
 // A successful answer alone cannot prove that a catalog/feature change kept exec or patch disabled.
 const teamTools = new Set([...Object.keys(FILE_TOOLS), ...Object.keys(OTHER_TOOLS), ...SCHEDULE_TOOL_NAMES])
 const builtinTools = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'])
-function lockedTools(body: any): boolean {
+const webTools = new Set(['run'])
+/** `team`: our tool names (part 2: the server's own listing; default: the shared tool tables) */
+function lockedTools(body: any, team: ReadonlySet<string> = teamTools): boolean {
   const offered = [...(body?.tools ?? []), ...(body?.input ?? []).filter((i: any) => Array.isArray(i?.tools)).flatMap((i: any) => i.tools)]
   return offered.length > 0 && offered.every((t: any) => {
     if (t.type === 'web_search' || t.type === 'web_search_preview') return true
     if (t.type !== 'namespace' || !Array.isArray(t.tools)) return false
-    const allowed = t.name === 'mcp__team' ? teamTools : t.name === 'functions' ? builtinTools : null
+    // `web.run`: Codex's standalone web search, which this managed turn has on purpose (engine/codex.ts
+    // supports_standalone_web_search; Codex runs it as POST <proxy>/alpha/search, held to the cached index by
+    // proxy/codex-path.ts). Exactly that one function in that namespace, nothing else
+    const allowed = t.name === 'mcp__team' ? team : t.name === 'functions' ? builtinTools : t.name === 'web' ? webTools : null
     return allowed !== null && t.tools.every((f: any) => f.type === 'function' && allowed.has(f.name))
   })
 }
@@ -167,6 +172,12 @@ try {
     const core = await h.ctx.core()
     const lines: string[] = []
     const launcher = core.launcher!
+    // what the tool connection serves each turn that connects (mcp/socket.ts: turns.authenticate, then listedTools)
+    const { listedTools } = await import('../../server/src/mcp/protocol')
+    const served = new Set<string>()
+    const turnsAny = core.turns as unknown as { authenticate: (...a: unknown[]) => Promise<unknown> }
+    const auth = turnsAny.authenticate.bind(core.turns)
+    turnsAny.authenticate = (...a: unknown[]) => auth(...a).then((t: any) => { if (t && typeof t !== 'string') for (const x of listedTools(h.ctx.files, t.tools)) served.add(x.name); return t })
     const orig = launcher.launch.bind(launcher)
     launcher.launch = (req) => {
       const hd = orig(req)
@@ -180,7 +191,10 @@ try {
     check('launcher: the managed turn ran (placeholder login written and accepted by the launcher)', r.done.status === 'done', JSON.stringify(r.done.error) + ' events: ' + lines.map((l) => { try { const j = JSON.parse(l); return j.type === 'error' || j.type === 'turn.failed' ? JSON.stringify(j) : j.type + (j.item?.type ? ':' + j.item.type : '') } catch { return l.slice(0, 80) } }).join(' | '))
     check('team tools: Codex called our list tool through the bridge and the gate', tools.some((t) => t.tool === 'list' && t.ok === 1), JSON.stringify(tools) + ' tools offered: ' + JSON.stringify((seen[n0]?.body?.input ?? []).filter((x: any) => Array.isArray(x?.tools)).flatMap((x: any) => toolNames(x.tools))))
     const requests = seen.slice(n0).filter(s => s.path.endsWith('/responses'))
-    check('lockdown: only team MCP, web search and inert built-ins are offered', requests.length > 0 && requests.every(s => lockedTools(s.body)))
+    // our team tools: exactly what the server's tool connection served this turn (mcp/protocol.ts listedTools with the
+    // turn's own tool set, captured when the bridge connected); anything else in the mcp__team namespace fails
+    const ours = served
+    check('lockdown: only team MCP, web search and inert built-ins are offered', ours.size > 0 && requests.length > 0 && requests.every(s => lockedTools(s.body, ours)), `served ${ours.size}`)
     check('the tool result went back to the model and the answer came', r.done.content.includes('TEAM-TOOL-OK saw-shared'), r.done.content)
     check('the chat folder kept nothing of the turn\'s login', !fs.existsSync(path.join(h.ctx.engineConfig.agentRoot, chat.id, '.codex')), '')
     sock.close()

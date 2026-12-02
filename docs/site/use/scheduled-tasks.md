@@ -23,9 +23,13 @@ ways:
 1. Choose **Describe it in a chat**. A new chat opens with "Every weekday at 9:00, " already in the message box.
 2. Finish the sentence in your own words and send it. For example: "Every Monday at 9:00, summarize last week's notes in
    shared/sales."
-3. The AI shows a card with the task's name, when it repeats and the whole instruction. Check it, then press **Create**.
-   (When the task could send something to a team connection, the card offers **Create, may send to those services** and
-   **Create, never send to connected services** instead.) **Don't create** makes nothing.
+3. The AI makes the task right away. Its step under the answer has **Pause** and **Delete**, and its runs send and
+   post nothing for you. When its runs may send or post for you (to a connected service, as a post under your **Always
+   allow**, in a shared chat a guest is in) or save where others can see, the AI shows a card first, with the task's
+   name, when it repeats and the whole instruction. Check it, then press **Create**. (When the task could send something
+   to a team connection, the card offers **Create, may send to those services** and **Create, never send to connected
+   services** instead.) **Always allow** makes such tasks without the card from then on. **Don't create** makes
+   nothing.
 
 The chat says the task was created, and it is now on the **Scheduled** page with its next run.
 
@@ -51,7 +55,7 @@ uses your AI connection and your usage limit.
 | **Time** | The team's time zone. |
 | **Questions** | Nobody is there to answer, so nothing that needs a person runs, except what the task's card allowed (below). |
 | **Web** | At most 8 new web addresses per run that do not need a person. |
-| **Large downloads** | A file over 1 GB is skipped instead of asked about. |
+| **Large downloads** | Saved like any other file, as long as the server's disk keeps its free space. |
 
 ## Saving and sending without asking
 

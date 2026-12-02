@@ -194,6 +194,7 @@ export function freeRoamRawFenced(ctx: AppContext, module: string): boolean {
  */
 export const FREE_ROAM_REFUSED_TOOLS: Readonly<Record<string, string>> = {
   connect_service: 'connecting new services',
+  capture_key: 'connecting new services',
   schedule_create: 'scheduled tasks run in the background', schedule_list: 'scheduled tasks', schedule_delete: 'scheduled tasks',
   web_fetch: 'the visitor would choose what this machine fetches', save_url: 'the same: a download from any address',
   promo_video: 'heavy work (a video render)', save_promo_video: 'heavy work (an MP4 render)',

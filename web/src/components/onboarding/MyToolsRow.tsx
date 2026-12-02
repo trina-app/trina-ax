@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { API, type Integration } from '@mycel/shared/api'
 import { api, errorText } from '../../lib/api'
+import { readIntegrations } from '../../store/listCache'
 import { connectorHref, connectorLogo, CONNECTORS, CONNECTORS_HOME, servesAt, type Connector } from '../../lib/connectors'
 import { builtInLogo, builtInName, isBuiltIn } from '../../lib/googleApps'
 import { myTools, type ToolFacts, type ToolOffer } from '../../lib/myTools'
@@ -33,7 +34,7 @@ function useToolFacts() {
   const [facts, setFacts] = useState<(ToolFacts & { mine: Integration[] }) | null>(null)
   const load = useCallback(async () => {
     const [list, drive, google] = await Promise.all([
-      api.call(API.listIntegrations).catch(() => null),
+      readIntegrations().catch(() => null),
       api.call(API.myDriveConnection).catch(() => null),
       api.call(API.myGoogleApps).catch(() => null),
     ])

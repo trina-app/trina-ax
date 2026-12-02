@@ -777,7 +777,7 @@ async function spawnRun(ctx: AppContext, c: SrtConfig, s: RunSpec): Promise<{ pi
   const p = prepare(c, s.space, s.runId, ctx.files.fx.root)
   // the chat's own running jobs and dev servers this run may reach on localhost (macOS: their ports in the sandbox
   // profile; Linux: a bridge into this run's network namespace each, started below)
-  // (none for a run with no network at all: a dev server of this chat has the network, devenv/tool.ts mustUndo)
+  // (none for a run with no network at all (`offline`): a dev server of this chat has the network)
   const reach = s.offline ? [] : reachTargets(ctx, s.space)
   const bridged = runPlatform() === 'darwin' ? [] : reach
   // Linux: a bridge listens only once the run's network namespace exists; the command waits for it a moment (bash's
@@ -1067,8 +1067,7 @@ export function runProblem(ctx: AppContext): string | null {
 export async function runCommand(ctx: AppContext, o: { space: Space; cwd: string; command: string; shown?: string; timeoutMs: number; signal?: AbortSignal; once?: readonly string[]; redact?: (s: string) => string
   /** a copy into the work folder (devenv/work-write.ts): its stage folder, read-only in this run */
   stage?: string
-  /** no network at all for this run, whatever the team and the person allow (devenv/tool.ts: a command that went
-   * without the room card, chat/turn.ts ownBoxRun) */
+  /** no network at all for this run, whatever the team and the person allow */
   offline?: boolean }): Promise<{ ok: true; value: RunExit } | { ok: false; message: string }> {
   const c = srtConfig()
   const lim = limitsFor(ctx)

@@ -102,6 +102,8 @@ declare namespace chrome {
 
   export namespace commands {
     const onCommand: Event<(command: string, tab?: tabs.Tab) => void>
+    /** the extension's commands with the key Chrome assigned ('' when none: taken by Chrome or another extension) */
+    function getAll(): Promise<{ name?: string; shortcut?: string; description?: string }[]>
   }
 
   export namespace tabs {

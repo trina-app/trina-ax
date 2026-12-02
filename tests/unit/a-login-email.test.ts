@@ -100,11 +100,11 @@ describe('sign in with the e-mail', () => {
     expect(emailTakenByOther(h.ctx.db, ' IVY@example.com ', null)).toBe(true)
     expect(emailTakenByOther(h.ctx.db, 'ivy@example.com', 'u_i')).toBe(false)
     // Settings › Profile
-    const mine = await owner.try('PATCH', '/api/me', { email: 'ivy@example.com' })
+    const mine = await owner.try('PATCH', '/api/me', { email: 'ivy@example.com', password: PW })
     expect(mine.status).toBe(409)
     expect(mine.body.error.message).toBe('Another account already uses this email.')
     // keeping its own e-mail is fine; a free one too
-    expect((await owner.try('PATCH', '/api/me', { email: 'Alex.Kim+create1@example.com' })).status).toBe(200)
+    expect((await owner.try('PATCH', '/api/me', { email: 'Alex.Kim+create1@example.com', password: PW })).status).toBe(200)
     // a new member
     const made = await owner.try('POST', '/api/admin/users', { username: 'zed', name: 'Zed', role: 'member', email: 'IVY@example.com' })
     expect(made.status).toBe(409)
@@ -115,7 +115,7 @@ describe('sign in with the e-mail', () => {
     expect(edit.status).toBe(409)
     expect((await owner.try('PATCH', `/api/admin/users/${yuri.id}`, { email: 'yuri2@example.com' })).status).toBe(200)
     // an e-mail equal to another account's username
-    expect((await owner.try('PATCH', '/api/me', { email: 'eve@example.com' })).status).toBe(409)
+    expect((await owner.try('PATCH', '/api/me', { email: 'eve@example.com', password: PW })).status).toBe(409)
   })
 
   test('two members made at once with one new e-mail: one is made, the other refused (checked inside the write)', async () => {
@@ -131,7 +131,7 @@ describe('sign in with the e-mail', () => {
     await addUser('u_off', 'olly', 'off@example.com', PW, 'disabled')
     expect(emailTakenByOther(h.ctx.db, 'OFF@example.com', null)).toBe(true)
     expect(signInUser(h.ctx.db, 'off@example.com')).toBeNull()
-    const r = await owner.try('PATCH', '/api/me', { email: 'off@example.com' })
+    const r = await owner.try('PATCH', '/api/me', { email: 'off@example.com', password: PW })
     expect(r.status).toBe(409)
     expect((await owner.try('POST', '/api/admin/users', { username: 'olly2', name: 'Olly', role: 'member', email: 'off@example.com' })).status).toBe(409)
   })
@@ -140,7 +140,7 @@ describe('sign in with the e-mail', () => {
     const m = await addMember(h, owner, { username: 'probe', ip: '10.6.6.6' })
     let last = 0
     for (let i = 0; i < 12; i++) {
-      const r = await m.client.try('PATCH', '/api/me', { email: `guess${i}@example.com` })
+      const r = await m.client.try('PATCH', '/api/me', { email: `guess${i}@example.com`, password: m.password })
       last = r.status
       if (r.status === 429) { expect(r.body.error.params?.reason).toBe('email_tries'); break }
     }

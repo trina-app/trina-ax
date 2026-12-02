@@ -84,7 +84,7 @@ describe('the AI picker\'s lines for the local engines', () => {
   test('ready, or not asked yet: its description, nothing greyed', async () => {
     const e = new mod.LocalEngine('claude-code', deps({ type: 'engine.status', engine: 'claude-code', ready: true }))
     expect(e.availability()).toEqual({})
-    expect(e.describe()).toBe('Your own Claude login on this Mac')
+    expect(e.describe()).toBe('Your own Claude login on this computer')
     expect(e.takesFiles).toBe(false)
     await e.start()
     expect(e.availability()).toEqual({})

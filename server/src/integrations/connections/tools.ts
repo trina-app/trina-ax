@@ -37,7 +37,7 @@ import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
 import { approved, approvalsFor, dropApprovals, noteApproval } from '../../chat/card-approvals'
 import { HIDDEN } from './hide'
-import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, say, type TextKey } from './text'
+import { GOOGLE_FIELD_WORDS, GOOGLE_VALUE_WORDS, MAIL_FIELD_WORDS, methodOf, reasonText, say, type TextKey } from './text'
 import { cardLines, changeAction, fieldWord, methodWord, shownName, toolKindOf, toolTitle, type CardLine, type ChangeAction, type FieldWords, type ToolKind, type ValueWords } from './card-lines'
 import { activeDemoFakes } from '../../demo/fakes'
 import { HIGGSFIELD_HOSTS } from '../../demo/fakes/higgsfield'
@@ -48,6 +48,8 @@ import type { RemoteTool } from './mcp'
 import { answerCount, endOfKind, errorLine } from './step-outcome'
 import { byName, checkArgs, deferredLines, DEFERRED_LIST_BUDGET, FIND_TOOLS_DEFAULT, FIND_TOOLS_MAX, matchTools, oneLine, type FindEntry } from './deferred'
 import { putMedia, MEDIA_PREFIX, type MediaMeta } from './media'
+import { scanBrowserText } from '../../chat/browser-keys'
+import { keyVault } from '../../chat/captured-keys'
 import { answerUrls, recordSent, rememberConnectionUrls } from '../../tools/connection-urls'
 import { KINDS } from '../../tools/sniff'
 import { imageSize } from '../../uploads/image'
@@ -60,6 +62,7 @@ import { ATTACH_HOW, ATTACH_HOW_LOCAL, attachedLines, attachedSummary, handlesAs
 import { sourceOf, type ReadSource } from '../../chat/read-scope'
 import { linkBase, localTeamFiles, LOCAL_LINK_PATH, unlinked, withLinks } from './local-file-links'
 import { getChatRuntime } from '../../chat/runtime'
+import { deviceStates, stateOf, type DeviceStateRow } from './device-state'
 import { awayWords, localSpecOf, notReadyWords, offlineWords, turnAway, turnWindow, type LocalVia } from './local'
 import { PRODUCT } from '@mycel/shared'
 
@@ -738,8 +741,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
       next: 'say so in the summary; the user can ask for it in a chat, or make the task again with its card', names: [row.name],
     }), 'refused (quiet scheduled task)')
   }
-  const roomsSeen = !!tc.files.person?.roomsSeen
-  if (b.scheduled && row.write_policy === 'allow' && row.scope === 'team' && !roomsSeen) {
+  if (b.scheduled && row.write_policy === 'allow' && row.scope === 'team') {
     if (scheduleMayWrite(ctx, b.turnId, row.id)) return false
     throw new CallError(`this is a scheduled run and this scheduled task may not send to ${row.name} (its card offers sending only to the connections the task names, and only when the user allows it there), so nothing was sent. Say so in the summary; the user can do it in a chat, or edit the task in Scheduled tasks (or create it again) naming ${row.name} and allow sending to it.`, 'refused (scheduled run not allowed)')
   }
@@ -756,7 +758,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   const ownAllow = (row.scope === 'personal' && row.owner_user_id === b.userId && row.write_policy === 'allow')
     || (teamOn && memberAllows(ctx.db, row, b.userId))
   const allowed = !b.scheduled && ((row.scope === 'team' && row.write_policy === 'allow') || ownAllow)
-  const outside = !b.scheduled && !freely && (roomsSeen || outsideSeen(ctx.db, b.chatId))
+  const outside = !b.scheduled && !freely && outsideSeen(ctx.db, b.chatId)
   // a team file to attach that the person's own message of this turn did not bring (named, attached, or made in this
   // answer), or any team file in a chat that holds other people's words (TurnPerson.attachAsks): the card, also where
   // an admin's rule sends without asking, and never the explicit-ask skip. The person's own Always allow for this
@@ -777,7 +779,7 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   // (an admin who chose "ask" for a team connection is asked of every change there, the create tier too: createTierOk)
   // (othersInChat, not othersWords: a shared chat itself is not another person's words; their messages, a room read or
   // content they wrote are: QA batch 5 flow 3, where every create in a shared chat nobody else wrote in still asked)
-  if (sent.create && createTierOk(row) && sent.tool && !sent.request && !sent.attach?.length && !b.scheduled && live && !roomsSeen && !tc.files.person?.unattended
+  if (sent.create && createTierOk(row) && sent.tool && !sent.request && !sent.attach?.length && !b.scheduled && live && !tc.files.person?.unattended
     && !outsideSeen(ctx.db, b.chatId) && tc.files.person?.othersInChat?.() === false && !(sharedMode && guestShared(b))) { sent.tier = true; return false }
   // a shared chat: a call that acts on the person's own things and sends nothing to other people (Sent.ownAct) goes
   // without its card once the person chose Always allow for that tool, or for every change at their own connection (its
@@ -831,8 +833,8 @@ async function gate(ctx: AppContext, row: Row, what: (L: Locale) => string, sent
   const L = person.locale
   // the card shows: the name of the thing it changes, when it can be read (its first line; the id stays below)
   const named = await sent.named?.().catch(() => null) ?? null
-  // why it asks, unless the room line says it already (after a room read): only where outside content still asks
-  const lead = outside && !person.roomsSeen ? `${say(allowed ? 'outsideAsks' : 'outsideAsksOnce', L)}\n\n` : ''
+  // why it asks: only where outside content still asks
+  const lead = outside ? `${say(allowed ? 'outsideAsks' : 'outsideAsksOnce', L)}\n\n` : ''
   // a demo server's practice connection (practiceRow): the card says first that nothing really goes out
   const practice = practiceRow(row) ? `${say('practiceLead', L)}\n\n` : ''
   // code that an app on the person's computer runs (Aside's Repl): what it does in plain words, the code under its lines
@@ -1410,9 +1412,7 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
           args = { ...rest, return_base64: true }
         }
         if (kind === 'unsure') await unsureGate(ctx, current, t, args, b, tc)
-        // after a room read, a tool that was a write when the turn began raised no room card: it asks even if the
-        // service calls it read-only now
-        if (!t.readOnly || (tc.files.person?.roomsSeen && !tool.readOnly)) {
+        if (!t.readOnly) {
           // the files to attach come first on the card, by name, size and place; the rest shows the handles as sent
           // (a line whose value is a file's handle names that file as the first lines do: never "team-file:<path>")
           const withFiles = (L: Locale, l: { fields: CardLine[]; exact: boolean }) => (files.length ? { ...l, fields: [...attachedLines(ctx, files, L, tc.userId), ...handlesAsFiles(ctx, files, l.fields, L, tc.userId)] } : l)
@@ -1498,7 +1498,11 @@ function mcpTool(ctx: AppContext, b: BuildCtx, row: Row, tool: RemoteTool, name:
         if (sent && !isError) keepMade(ctx, current, b, t.name, sent, raw)
         // a Gmail attachment: its bytes as text or a picture (the existing readers), never base64 to the model
         const attachment = current.google_app && t.name === ATTACHMENT_TOOL && !isError ? await readAttachment(ctx, tc, { chatId: chat, integrationId: current.id }, h.hide(raw), fileName) : null
-        const text = h.hide(attachment ? attachment.text : raw)
+        const shown = h.hide(attachment ? attachment.text : raw)
+        // an app on the person's computer (it may drive their browser): a key its page shows reaches the AI as [hidden key]
+        // like the other browsers' results (chat/browser-keys.ts), and capture_key may keep it for a connection
+        // (chat/captured-keys.ts) without the AI seeing it
+        const text = current.local_app ? localPageText(shown, tc.turnId, tc.userId) : shown
         // the addresses the answer names (as the AI sees them) may be saved with save_url without a card
         rememberConnectionUrls(ctx.db, chat, answerUrls(text, links.map(h.hide)), { integrationId: current.id, userId: tc.userId, turnId: tc.turnId })
         const images = [...(attachment?.images ?? []), ...await modelImages(ctx, tc, kept)]
@@ -1681,7 +1685,6 @@ function apiRequestTool(ctx: AppContext, b: BuildCtx, rows: Row[]): TurnTool {
     // run's result also counts a failed GET as a look-up (chat/schedule-outcome.ts); that never hides a refused change
     // of our own tools, only a call to this API
     readOnly: (args) => { const m = (args as { method?: unknown } | null)?.method; return typeof m === 'string' && ['GET', 'HEAD'].includes(m.toUpperCase()) },
-    readsNeedCard: true,
     call: hiding(ctx, [], async (raw, tc, h) => {
       const svc = integrationsOf(ctx)
       const input = raw && typeof raw === 'object' && typeof (raw as { method?: unknown }).method === 'string' ? { ...(raw as object), method: (raw as { method: string }).method.toUpperCase() } : raw
@@ -1974,6 +1977,24 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         : row.scope === 'personal'
           ? '; in this shared chat it is the user\'s own: what it returns shows to everyone here (the first time they use it in any shared chat the server shows them a short notice; just call the tool, never ask in your own words first)'
           : '; what it returns shows to everyone in this shared chat (the first time the user uses it in any shared chat the server shows them a short notice; just call the tool)'
+      /** an app on the computer, per computer (device-state.ts, docs/decisions/20261201-device-facts-phase0.md): this
+       * computer's last check when it did not work, and the person's other computers'; '' for a person with one computer
+       * (nothing new to say) */
+      const turnDevice = b.desktop ? ((w) => (w ? getChatRuntime(ctx).hub.deviceOfWindow(b.userId, w) : undefined))(turnWindow(ctx.db, b.turnId)) : undefined
+      const localWhere = (row: Row): string => {
+        if (!row.local_app) return ''
+        const states = deviceStates(ctx.db, row.id)
+        // one computer: its status line says it all (T0: nothing new)
+        if (states.length < 2) return ''
+        const mine = stateOf(states, turnDevice)
+        const others = states.filter((r) => r !== mine && !(turnDevice && r.device_key === `os:${turnDevice.os ?? 'unknown'}`))
+        const said = (r: DeviceStateRow) => r.status === 'connected' ? 'works there' : r.reason === 'local_missing' ? 'not installed there' : `not working there ("${reasonText(r.reason, 'en', undefined, row.name)}")`
+        const parts = [
+          ...(mine && mine.status !== 'connected' ? [`its last check on this computer (${mine.device_name}): ${said(mine).replace(' there', ' here')}`] : []),
+          ...(others.length && !b.shared ? [`on the user's other computers: ${others.map((r) => `${r.device_name}: ${said(r)}`).join('; ')} (it runs only on the computer the user writes from; say which computer it is on, never guess)`] : []),
+        ]
+        return parts.length ? `; ${parts.join('; ')}` : ''
+      }
       const tools: TurnTool[] = []
       const taken = new Set<string>()
       const http: Row[] = []
@@ -2004,12 +2025,12 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
         // member's, and the shared card asks the asker before its answer is shown to the others). Never a scheduled run or
         // a restricted one; elsewhere the AI is told the one known reason in plain words
         if (row.local_app && !b.desktop) {
-          lines.push(`- ${row.name} (an app on the user's own computer, personal connection): not usable in this answer, because ${awayWords(b.scheduled ? 'schedule' : turnAway(ctx.db, b.turnId))} Do not try another way`)
+          lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): not usable in this answer, because ${awayWords(b.scheduled ? 'schedule' : turnAway(ctx.db, b.turnId))} Do not try another way`)
           continue
         }
         if (row.local_app && !savedTools(ctx.db, row).length) {
           // in the words of its last check (not installed: with the app's download page; QA TC-9006)
-          lines.push(`- ${row.name} (an app on the user's own computer, personal connection): ${notReadyWords(row, localSpecOf(row), SCREEN.connectors(b.shared?.locale ?? 'en', row.name))}`)
+          lines.push(`- ${row.name} (an app on the user's own computer, personal connection${localWhere(row)}): ${notReadyWords(row, localSpecOf(row), SCREEN.connectors(b.shared?.locale ?? 'en', row.name))}`)
           continue
         }
         if (row.kind === 'http') {
@@ -2052,7 +2073,7 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
             // a list saved before every tool was kept: checking the connection again gets the rest
             : ` (the service offers ${offered.total} tools; ${saved.length} were saved when the connection was last checked; if the user needs one that is not here, say so: whoever manages the connection can check it again in its settings)`
         const offNote = skipped ? ` (${skipped} more turned off by whoever manages this connection; do not try to reach them another way)` : ''
-        const shared = sharedAccount(row) + addedBy(row) + (row.local_app ? ', an app on the user\'s own computer that the desktop app runs; only you use it, not a sub-agent' : '')
+        const shared = sharedAccount(row) + addedBy(row) + (row.local_app ? `, an app on the user's own computer that the desktop app runs; only you use it, not a sub-agent${localWhere(row)}` : '')
         // no "MCP server" here: the AI repeated it to people ("Calendar MCP server", AI scenario CON-01.calendar,
         // 2026-11-17); the tool names say how to call them
         if (!entries.length && skipped && offered === null) lines.push(`- ${row.name} (${who} connection${shared}): every tool is turned off by whoever manages this connection (they can turn them on in its settings)`)
@@ -2215,4 +2236,12 @@ export function guideSection(rows: readonly Pick<Row, 'name' | 'instructions'>[]
 export function registerIntegrations(ctx: AppContext): void {
   const list = (ctx.services.turnToolProviders ??= [])
   if (!list.some((p) => p.name === 'integrations')) list.push(integrationToolProvider(ctx))
+}
+
+/** An app on the computer's answer with the key-like values of its page hidden (shared/src/page-keys.ts), noted for
+ * capture_key in this answer's vault when it holds one. */
+function localPageText(text: string, turnId: string, userId: string): string {
+  const s = scanBrowserText(text)
+  if (s.hidden) keyVault(turnId, userId).notePage(text)
+  return s.hidden ? s.text : text
 }

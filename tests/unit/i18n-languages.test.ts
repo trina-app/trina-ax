@@ -71,7 +71,7 @@ describe('server and relay texts', () => {
     checkTable('url gate', URL_GATE_TEXT, 2)
     checkTable('file moves', FILE_MOVE_TEXT)
     checkTable('delete_files card', DELETE_TEXT)
-    checkTable('save_url cards and refusals', SAVE_URL_TEXT, 6)
+    checkTable('save_url cards and refusals', SAVE_URL_TEXT, 3)
     checkTable('scheduled task card', SCHEDULE_CARD_TEXT, 10)
     checkTable('external-service connections', INTEGRATION_TEXT)
     checkTable('team logo', TEAM_ICON_TEXT)
@@ -121,6 +121,7 @@ const KOREAN_ALLOWED: Record<string, { why: string; also?: RegExp }> = {
   'server/src/notifications/text.ts': { why: 'generic push notification texts (ko next to en/id/ja/es)' },
   'server/src/connectors/remote-mcp/upload.ts': { why: "the Korean name of the app's 팀 스킬 page, quoted in English text for an outside AI (not screen text)", also: /\(팀 스킬\)/ },
   'server/src/connectors/remote-mcp/guide.ts': { why: "the Korean name of the app's 팀 스킬 page, quoted in English text for an outside AI (not screen text)", also: /\(팀 스킬\)/ },
+  'server/src/chat/device-line.ts': { why: 'the words a person may use for this computer (이 컴퓨터, 여기) and the name of the Korean certificate programs (공동인증서) the AI is told about: words in the AI\'s instructions, not screen text (docs/decisions/20261201-device-facts-phase0.md)', also: /./ },
   'server/src/chat/schedule-templates.ts': { why: 'template schedule names and the instruction the AI is given (ko next to en/id/ja/es)' },
   'server/src/devenv/jobs.ts': { why: 'dev environment job and box stop notices (ko next to en/id/ja/es)' },
   'desktop/src/common/i18n.ts': { why: 'the desktop dictionary (ko next to en/id/ja/es)', also: /^\s*'[\w.]+': '/ },
