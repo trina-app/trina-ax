@@ -17,7 +17,7 @@ of srt by it.
 | `node-libs.package.json`, `node-libs.package-lock.json` | `/opt/trina/node-libs/<sha12>/` (link `current`) | Node libraries a run has without npm install (pptxgenjs, docx), on `NODE_PATH` (docs/decisions/20261121-box-python-libs.md) |
 | `run-wrap` | `/opt/trina/devenv/run-wrap` | the run's arguments file (`--unit`), rlimits, `oom_score_adj`, the exit file |
 | `srt-full.mjs` | `/opt/trina/srt/<version>/full.mjs` | srt's CLI for a person's Full internet: allows host names only, never an IP address or a local name |
-| `devenv-run.service.in` | `/etc/systemd/system/trina-dev@.service` | the run template: the server account, the devenv slice, the server unit's sandbox lines, `OOMPolicy=kill`, an 8 h 10 min ceiling |
+| `devenv-run.service.in` | `/etc/systemd/system/trina-dev@.service` | the run template: the server account, the devenv slice, the server unit's sandbox lines but only `team/` and `devenv/` writable and the server's and the engine's folders (`data/`, `config/`, `secrets/`, `agent/`, ...) and `/etc/default/<ID>` not there at all (docs/decisions/20261202-box-shell-dedicated-user.md), `OOMPolicy=kill`, an 8 h 10 min ceiling |
 | `devenv.rules.in` | `/etc/polkit-1/rules.d/60-<ID>-devenv.rules` | the server account may start, stop, reset-failed and set-property `trina-dev@<16>.service` only |
 | `devenv.slice.in` | `/etc/systemd/system/<ID>-devenv.slice` | the ceiling of all runs, from `<base>/root/dev-env.json` |
 
