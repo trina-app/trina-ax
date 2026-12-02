@@ -790,8 +790,12 @@ describe('the argv of a run', () => {
     for (const [k, v] of sv) {
       if (notSandbox.has(k)) continue
       if (k === 'ReadWritePaths') {
+        // fewer than the server's: the team folder and the dev environment's folders only (docs/decisions/
+        // 20261202-box-shell-dedicated-user.md); every other folder the server writes is not there in a run
         const tp = t.get(k)!.split(' ').map((p) => p.replace(/^-/, ''))
-        expect(tp.sort()).toEqual([...v.split(' '), '@BASE@/devenv'].sort())
+        expect(tp.sort()).toEqual(['@BASE@/devenv', '@BASE@/team'])
+        const closed = t.get('InaccessiblePaths')!.split(' ').map((p) => p.replace(/^-/, ''))
+        for (const p of v.split(' ').filter((p) => !['@BASE@/team', '@BASE@/app', '@BASE@/run/tools'].includes(p))) expect(closed).toContain(p)
         continue
       }
       expect([k, t.get(k)]).toEqual([k, v])
