@@ -1468,6 +1468,17 @@
       "email": "owner@example.com",
       "code": "042917",
       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+     },
+     {
+      "email": "owner@example.com",
+      "code": "K7M4P2",
+      "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+     },
+     {
+      "email": "owner@example.com",
+      "code": "k7m4p2",
+      "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+      "mfaCode": "123456"
      }
     ],
     "invalid": [
@@ -1482,10 +1493,28 @@
      {
       "raw": {
        "email": "owner@example.com",
-       "code": "04291a",
+       "code": "04291-",
        "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
       },
-      "why": "digits only"
+      "why": "letters and digits only"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "K7M4P2",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+       "mfaCode": "12345a"
+      },
+      "why": "mfaCode: 6 digits"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "K7M4P2",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+       "totp": "123456"
+      },
+      "why": "unknown key"
      },
      {
       "raw": {

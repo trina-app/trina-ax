@@ -495,6 +495,7 @@ Whoever can administer the server Mac can recover the owner; the Mac admin passw
 A="/Library/Application Support/mycel/root/mycel-account"
 sudo "$A" list-owners                  # who the owner is
 sudo "$A" reset-link [--username U]    # one-time link, 24 h; a new link cancels the previous one
+sudo "$A" mfa-reset --username U      # an owner or admin lost the authenticator app and the recovery codes
 sudo "$A" status
 ```
 
@@ -605,7 +606,7 @@ another office computer), verifying certificate trust, and signing in as the own
 different origin from `127.0.0.1:47820`. Check: the member shows up in Admin → Members & invites once they join.
 
 Alternatives:
-- **Add directly**: the temporary password field comes pre-filled with an easy one (a word and digits, e.g. `tiger4271`); keep it or type your own (8+ characters). At first sign-in the member only chooses a new password (the temporary one is not asked again); a temporary password stops working after 7 days.
+- **Add directly**: the temporary password field comes pre-filled with an easy one (a word and digits, e.g. `tiger4271`); keep it or type your own (8+ characters). At first sign-in the member only chooses a new password (the temporary one is not asked again); a temporary password stops working after 48 hours.
 - **Reset password** (key icon): a new temporary password (pre-filled, editable) the member must change at their next sign-in.
 - **Reset link** (person-with-key icon): a one-time link, valid for 24 hours, that you copy and hand over (no email).
   The member opens it and picks a new password, which signs them out everywhere else. A new link cancels the old
@@ -818,6 +819,7 @@ queue, pf, sandbox, launcher, cron.deny, Time Machine, backups, update and relea
 | Diagnostics: "The AI launcher is not running" | Run the command it shows; if it stops again read `/Library/Logs/mycel/crash/launcher.log` (2.7) |
 | Relay "Not registered" | `relay.teamName` missing in `server.json`, or the name is taken or reserved |
 | Owner password forgotten | Dev: `bun run dev admin reset-link`. Production: `sudo "/Library/Application Support/mycel/root/mycel-account" reset-link` (2.6a) |
+| An owner or admin lost the authenticator app and the recovery codes | Production: `sudo "/Library/Application Support/mycel/root/mycel-account" mfa-reset --username U` (2.6a); they add a new one at the next sign-in |
 | Claude token expiry (1 year) | Repeat 2.4; diagnostics warn 14 days before (counted from when the token was stored) |
 | "The team's Claude subscription is not connected yet" | Production: store the token (2.4) |
 | "The AI connection has a problem" + admin notice "token was refused" | Production: the token was revoked, expired or stored incomplete; make a new one and store it (2.4, with `tr -d '[:space:]'`) |

@@ -131,10 +131,15 @@ export function noticeAction(n: CreateNotice, store: boolean): NoticeAction | nu
 /** why the e-mail sign-in (an e-mail and a 6-digit code typed in the app, `APP_PATHS.emailStart`/`emailVerify`)
  * stopped, as S2 says it */
 export type EmailSignInError = 'emailInvalid' | 'codeInvalid' | 'codeExpired' | 'tooMany' | 'offline' | 'failed'
+  /** the console's second factor (CASA 3.3.1, owner-claim.ts): the authenticator code is needed, wrong, or not set up yet */
+  | 'mfaRequired' | 'mfaInvalid' | 'mfaSetup'
 export function emailSignInError(status: number, body: unknown): EmailSignInError {
   const code = parseAppError(body)?.code
   if (code === 'code_invalid') return 'codeInvalid'
   if (code === 'code_expired') return 'codeExpired'
+  if (code === 'mfa_required') return 'mfaRequired'
+  if (code === 'mfa_invalid') return 'mfaInvalid'
+  if (code === 'mfa_setup_required') return 'mfaSetup'
   if (code === 'code_exhausted' || code === 'rate_limited' || status === 429) return 'tooMany'
   if (code === 'invalid_request') return 'emailInvalid'
   return 'failed'
@@ -146,7 +151,7 @@ export type CreateView =
   /** S2: `choose` the two ways ([Continue with Google] in the browser, or an e-mail and [Send code]); `browser` the
    * browser is open; `code` the 6-digit code field. `error` once something failed; `again`: the team waiting for the
    * sign-in ("Sign in again to finish") */
-  | { screen: 'signin'; step: 'choose' | 'browser' | 'code'; email: string | null; error: 'cancelled' | 'expired' | EmailSignInError | null; again: string | null; busy: boolean }
+  | { screen: 'signin'; step: 'choose' | 'browser' | 'code' | 'mfa'; email: string | null; error: 'cancelled' | 'expired' | EmailSignInError | null; again: string | null; busy: boolean }
   /** S3: name the team */
   | { screen: 'name'; email: string; plan: AppFreePlan; busy: boolean; slugError: boolean; name?: string
       /** a retry over the address (slug_conflict): the name is the team's and cannot change here */

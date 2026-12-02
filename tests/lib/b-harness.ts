@@ -1,6 +1,7 @@
 // Component B test harness: the whole app (all route modules) on a real Bun server with WebSockets, the fixture
 // team folder, a header-based test session service, and the real launcher / gate / bridge running the fake engine
 // (tests/lib/b-fake-engine.ts) or the real engines.
+import { mfaOffForTests } from '../../server/src/auth/mfa'
 import fs from 'node:fs'
 import path from 'node:path'
 import { websocket } from 'hono/bun'
@@ -232,6 +233,8 @@ export async function startHarness(o: HarnessOptions): Promise<Harness> {
     },
     }),
   })
+  // owners and admins sign in with a password only here (auth/mfa.ts; tests/unit/a-admin-mfa.test.ts tests the second factor)
+  mfaOffForTests.add(ctx)
   // the team's AI connections (fake keys): every chat test's turns resolve one, like a production team
   const cc = credentialsOf(ctx)
   for (const k of o.credentials ?? [{ kind: 'anthropic-api-key' as const, secret: HARNESS_KEYS.anthropic, label: 'Harness Anthropic' }, { kind: 'openai-api-key' as const, secret: HARNESS_KEYS.openai, label: 'Harness OpenAI' }]) {

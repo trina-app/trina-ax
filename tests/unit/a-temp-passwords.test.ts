@@ -1,6 +1,6 @@
 // Component A: memorable temporary passwords (owner decision 2026-10-21, first office pilot). The generator's format and
 // entropy, an admin-chosen temporary password, the forced change that asks only for the new password (only in the
-// session that just signed in with the temporary one), its limits (one hour, 7 days, 50 wrong tries), and that a
+// session that just signed in with the temporary one), its limits (one hour, 48 hours, 50 wrong tries), and that a
 // normal change still needs the current password.
 import crypto from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -88,13 +88,17 @@ describe('temporary passwords end to end', () => {
     const common = await owner.try('POST', '/api/admin/users', { username: 'sam', name: 'Sam', role: 'member', temporaryPassword: '12345678' })
     expect(common.status).toBe(400)
     expect(common.body.error.message).toContain('흔한')
+    // letters and digits both (CASA 1.1.2)
+    const lettersOnly = await owner.try('POST', '/api/admin/users', { username: 'sam', name: 'Sam', role: 'member', temporaryPassword: 'harborview' })
+    expect(lettersOnly.status).toBe(400)
+    expect(lettersOnly.body.error.fields['body.temporaryPassword']).toBe('letters and digits')
     const r = await owner.call('POST', '/api/admin/users', { username: 'sam', name: 'Sam', role: 'member', temporaryPassword: 'maple2026' })
     expect(r.temporaryPassword).toBe('maple2026')
     expect(r.user.mustChangePassword).toBe(true)
     const auto = await owner.call('POST', '/api/admin/users', { username: 'sue', name: 'Sue', role: 'member' })
     expect(auto.temporaryPassword).toMatch(/^[a-z]{4,7}[0-9]{4}$/)
     expect(auto.expiresAt).toBe(auto.user.tempPassword.expiresAt)
-    expect(Math.abs(Date.parse(auto.expiresAt) - h.auth.now() - 7 * 24 * 3600_000)).toBeLessThan(5_000)
+    expect(Math.abs(Date.parse(auto.expiresAt) - h.auth.now() - 48 * 3600_000)).toBeLessThan(5_000)
     expect(auto.signInUrl).toMatch(/^https?:\/\//)
     expect(auto.user.tempPassword.voided).toBe(false)
     // a reset may give one too
@@ -104,7 +108,7 @@ describe('temporary passwords end to end', () => {
     expect((await owner.try('POST', `/api/admin/users/${m.id}/reset-password`, { temporaryPassword: 'rob' })).status).toBe(400)
     const resetAuto = await owner.call('POST', `/api/admin/users/${m.id}/reset-password`)
     expect(resetAuto.temporaryPassword).toMatch(/^[a-z]{4,7}[0-9]{4}$/)
-    expect(Math.abs(Date.parse(resetAuto.expiresAt) - h.auth.now() - 7 * 24 * 3600_000)).toBeLessThan(5_000)
+    expect(Math.abs(Date.parse(resetAuto.expiresAt) - h.auth.now() - 48 * 3600_000)).toBeLessThan(5_000)
     expect(resetAuto.signInUrl).toMatch(/^https?:\/\//)
     const c = h.client()
     expect((await c.login('rob', resetAuto.temporaryPassword)).me.session.tempLogin).toBe(true)
@@ -182,9 +186,9 @@ describe('temporary passwords end to end', () => {
     expect((await c.try('GET', '/api/me')).status).toBe(200)
   })
 
-  test('a temporary password stops working after 7 days (the right one then says so; a wrong one does not)', async () => {
+  test('a temporary password stops working after 48 hours (the right one then says so; a wrong one does not)', async () => {
     await owner.call('POST', '/api/admin/users', { username: 'xena', name: 'Xena', role: 'member', temporaryPassword: 'harbor234' })
-    h.advance(7 * 24 * 3600_000 + 60_000)
+    h.advance(48 * 3600_000 + 60_000)
     const right = await h.client().try('POST', '/api/auth/login', { username: 'xena', password: 'harbor234' })
     expect(right.status).toBe(401)
     expect(right.body.error.message).toContain('임시 비밀번호')

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { readHead, typeProblemMessage, uploadTypeProblem } from '../../uploads/file-type'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { z } from 'zod'
@@ -228,6 +229,9 @@ export async function placeConnectorUpload(ctx: AppContext, user: Principal, o: 
     const target = checkUploadTarget(ctx, user, o.path, o.scope, o.size)
     if (isOutcome(target)) return target
     rel = target.rel
+    // the file's type, as every upload (uploads/file-type.ts, CASA 5.2.1)
+    const problem = uploadTypeProblem(target.segs[target.segs.length - 1] ?? '', readHead(o.tmp))
+    if (problem) return fail(`${typeProblemMessage(problem, 'en')} (${problem})`, { path: rel })
     // placeUpload needs an existing folder: create missing ones with the file-screen mkdir (same rule check).
     const dir = target.segs.slice(0, -1), name = target.segs[target.segs.length - 1]!
     for (let i = 1; i <= dir.length; i++) {

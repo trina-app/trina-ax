@@ -20,8 +20,8 @@ function setup(o: { store?: boolean; verify?: EmailResult[]; start?: EmailResult
     cancel: () => calls.push('cancel'),
     signIn: async () => { calls.push('browser'); return { ok: false, error: 'closed' } },
     emailStart: async (email: string, store: boolean) => { calls.push(`start ${email} ${store}`); return o.start?.shift() ?? { ok: true } },
-    emailVerify: async (code: string) => {
-      calls.push(`verify ${code}`)
+    emailVerify: async (code: string, mfaCode?: string) => {
+      calls.push(`verify ${code}${mfaCode ? ` mfa ${mfaCode}` : ''}`)
       const r = o.verify?.shift() ?? { ok: true }
       if (r.ok) token = true
       return r
@@ -80,6 +80,32 @@ describe('S2: the two ways to sign in', () => {
     expect(calls.filter((c) => c.startsWith('verify'))).toEqual(['verify 123456', 'verify 123456', 'verify 123456', 'verify 654321'])
     expect(calls).not.toContain('browser')
   })
+  test('letters-and-digits mail code (CASA 1.1.2), then the console asks for the authenticator code (CASA 3.3.1)', async () => {
+    const { flow, calls } = setup({ verify: [{ ok: false, error: 'mfaRequired' }, { ok: false, error: 'mfaInvalid' }, { ok: true }] })
+    flow.start()
+    await flow.sendCode('owner@example.com')
+    await flow.verifyCode('k7m-4p2')
+    expect(flow.view()).toMatchObject({ step: 'mfa', error: null, busy: false })
+    // not 6 digits: never leaves the app
+    await flow.verifyMfa('12345')
+    expect(flow.view()).toMatchObject({ step: 'mfa', error: 'mfaInvalid' })
+    await flow.verifyMfa('111 111')
+    expect(flow.view()).toMatchObject({ step: 'mfa', error: 'mfaInvalid', busy: false })
+    await flow.verifyMfa('222222')
+    await settle()
+    expect(flow.view()).toMatchObject({ screen: 'name' })
+    expect(calls.filter((c) => c.startsWith('verify'))).toEqual(['verify k7m4p2', 'verify k7m4p2 mfa 111111', 'verify k7m4p2 mfa 222222'])
+  })
+  test('no authenticator yet: the code step says to sign in once in the browser', async () => {
+    const { flow, calls } = setup({ verify: [{ ok: false, error: 'mfaSetup' }] })
+    flow.start()
+    await flow.sendCode('owner@example.com')
+    await flow.verifyCode('K7M4P2')
+    expect(flow.view()).toMatchObject({ step: 'code', error: 'mfaSetup' })
+    flow.google()
+    await settle()
+    expect(calls).toContain('browser')
+  })
   test('sending fails: offline or too many on the two ways, the address kept', async () => {
     const { flow } = setup({ start: [{ ok: false, error: 'offline' }, { ok: false, error: 'tooMany' }] })
     flow.start()
@@ -103,6 +129,9 @@ describe('S2: the two ways to sign in', () => {
     expect(emailSignInError(400, { error: { code: 'code_invalid', message: '' } })).toBe('codeInvalid')
     expect(emailSignInError(400, { error: { code: 'code_expired', message: '' } })).toBe('codeExpired')
     expect(emailSignInError(429, { error: { code: 'code_exhausted', message: '' } })).toBe('tooMany')
+    expect(emailSignInError(403, { error: { code: 'mfa_required', message: '' } })).toBe('mfaRequired')
+    expect(emailSignInError(403, { error: { code: 'mfa_setup_required', message: '' } })).toBe('mfaSetup')
+    expect(emailSignInError(400, { error: { code: 'mfa_invalid', message: '' } })).toBe('mfaInvalid')
     expect(emailSignInError(429, { error: { code: 'rate_limited', message: '' } })).toBe('tooMany')
     expect(emailSignInError(400, { error: { code: 'invalid_request', message: '' } })).toBe('emailInvalid')
     expect(emailSignInError(500, null)).toBe('failed')

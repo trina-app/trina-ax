@@ -383,7 +383,15 @@ export function startLive() {
       // a "stopped" may have been missed while the link was down: nobody stays "typing" on a guess
       if (s !== 'open') useTyping.getState().clear()
       // session.ended (handled above) comes before the close and already says why
-      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') useSession.getState().signedOut('expired')
+      // the socket closed for sign-in: ask the server who this is first. An owner's or admin's sign-in that now needs its
+      // code (made admin meanwhile: server/src/auth/mfa.ts) answers /api/me and the app shows the code step, not
+      // "session expired"; a sign-in that really ended answers 401 and the app signs out as before
+      if (s === 'signed-out' && useSession.getState().status.kind === 'signed-in') {
+        void useSession.getState().load().catch(() => {}).then(() => {
+          const now = useSession.getState().status
+          if (now.kind === 'signed-in' && !(now.me.session.mfa && !now.me.session.mfa.verified)) useSession.getState().signedOut('expired')
+        })
+      }
     },
     onHello: ({ serverVersion }) => {
       // the server takes a window that has just connected as in use: say how this one is

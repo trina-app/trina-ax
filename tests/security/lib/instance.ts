@@ -3,6 +3,7 @@
 // on its own empty team folder and data folder. Nothing is seeded behind the API's back: the owner is created with
 // POST /api/setup, everyone else through the admin API, and every file through the file API, so what the tests
 // see is what a real team would see.
+import { mfaOffForTests } from '../../../server/src/auth/mfa'
 import fs from 'node:fs'
 import path from 'node:path'
 import { websocket } from 'hono/bun'
@@ -152,6 +153,8 @@ export async function startInstance(name: string): Promise<Instance> {
       return srv
     },
   })
+  // owners and admins sign in with a password only here (auth/mfa.ts; tests/unit/a-admin-mfa.test.ts tests the second factor)
+  mfaOffForTests.add(ctx)
   ctx.engineConfig.runDir = fs.mkdtempSync('/tmp/mycel-sec-')
   configureChat(ctx, { engines: new StaticEngines(fakeEngines(bin, dataDir)), askUserTimeoutMs: 120_000, stallTimeoutMs: 120_000 })
   // the REAL session service (no test session module): cookies, CSRF and Origin checks as in production

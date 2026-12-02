@@ -78,7 +78,7 @@ describe('cloud-protocol: tenant commands', () => {
   })
   test('the fifteen commands of control-plane 3.5.3, the hosting service\'s speech and error report keys, GitHub and Microsoft apps and mail service, the owner recovery claim and the data disk grow', () => {
     expect(Object.keys(TENANT_COMMANDS).sort()).toEqual([
-      'apply-plan', 'backup-prepare', 'backup-upload', 'credentials-escrow-out', 'data-grow', 'error-reports-set', 'export', 'github-app-set', 'hosted-speech-key-set', 'idle-wait', 'mail-in-set', 'microsoft-app-set', 'notices-set',
+      'apply-plan', 'backup-prepare', 'backup-upload', 'credentials-escrow-out', 'data-grow', 'error-reports-set', 'export', 'github-app-set', 'hosted-speech-key-set', 'idle-wait', 'mail-in-set', 'mfa-reset', 'microsoft-app-set', 'notices-set',
       'owner-recovery-claimed', 'prepare-stop', 'relay-key-proof', 'relay-registration-set', 'reset-link', 'set-server-config', 'setup-token-rotate',
       'status', 'update',
     ])

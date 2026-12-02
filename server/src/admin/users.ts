@@ -6,7 +6,7 @@ import { projectJoinsOfNewAccount } from '../chat/project-joins'
 import path from 'node:path'
 import type { Context } from 'hono'
 import type { z } from 'zod'
-import { ARCHIVE_DIR, tempPasswordCharsOk } from '@mycel/shared'
+import { ARCHIVE_DIR, tempPasswordCharsOk, tempPasswordMixOk } from '@mycel/shared'
 import type { CreateUserBody, EndedConnection, HandoverConnectionRef, Locale, ResetPasswordBody, Role, UpdateUserBody, User } from '@mycel/shared/api'
 import type { AppContext } from '../context'
 import type { AppEnv } from '../http/env'
@@ -87,6 +87,8 @@ function temporaryFor(c: Context<AppEnv>, given: string | undefined, username: s
   if (!tempPasswordCharsOk(given)) fail('validation', msg('tempPasswordChars', c.get('locale')), { fields: { 'body.temporaryPassword': 'letters, digits and symbols only' } })
   const p = passwordProblem(given, { username })
   if (p) fail('validation', weakPasswordMessage(p, c.get('locale')), { fields: { 'body.temporaryPassword': p } })
+  // letters and digits both (CASA 1.1.2), like the memorable ones the server makes
+  if (!tempPasswordMixOk(given)) fail('validation', msg('tempPasswordMix', c.get('locale')), { fields: { 'body.temporaryPassword': 'letters and digits' } })
   return given
 }
 
