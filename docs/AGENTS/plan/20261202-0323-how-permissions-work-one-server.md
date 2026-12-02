@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 03:23
 - Branch: `docs/how-permissions-work-one-server`
-- Status: in progress
+- Status: done
 - Where: docs/, README files. Why: engineers ask how a single-user CLI (Claude Code, Codex) is shared safely on one server; the answer is spread over code and decision files.
 - Version impact: none, documentation only.
 
@@ -39,4 +39,8 @@ Claims beyond the code. Every claim cites file:line; anything that could not be 
 
 ## Result
 
-Filled in at the end.
+Added `docs/how-permissions-work.md` (TL;DR, threat-model table, sections 1-8 with file:line references), the
+diagram in `docs/images/how-permissions-work/` (light and dark PNG at 2x, rendered from HTML with headless Chrome),
+and one link line in "How it's built" of README.md and the 5 translated READMEs. Differs from the brief: a shared chat
+keeps one engine session per person (docs/decisions/20261123-shared-chat-own-session.md), not one session across
+people; the document says what the code does.

@@ -122,6 +122,8 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="모두의 기기(맥, Windows, 아이폰, 안드로이드, 브라우저)가 팀의 트리나 서버에 연결돼요. 서버 안에서는 권한 확인 한 곳이 엔진(Claude Code나 Codex. 리눅스에서는 전용 OS 계정과 샌드박스), 팀 드라이브, 연결한 앱 앞에 있어요. 서버는 팀이 연결한 AI 계정으로 요청을 보내요."></picture>
 
+서버 하나가 모두의 AI를 어떻게 서로 떼어 놓는지: [기술 자세히 보기](docs/how-permissions-work.md) (영어).
+
 ### AI에게는 따로 주어진 권한이 없어요
 
 사람이든 그 사람의 AI든, 파일을 열 때마다 서버의 권한 확인 한 곳을 거쳐요. “입사 정책을 요약해 줘”라는 같은 질문이라도, 인사 파일은 그걸 읽을 권한이 있는 사람이 물을 때만 써요. 스킬은 일하는 방법을 적은 글일 뿐, 권한을 늘려 주지 않아요. AI가 큰 요청의 일부를 도우미 AI에게 나눠 맡겨도, 도우미는 모두 같은 사람으로 일하고 파일을 요청할 때마다 같은 권한 확인을 거쳐요.
