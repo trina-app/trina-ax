@@ -31,7 +31,9 @@ import { setHostLookupForTests } from '../../server/src/realtime/private-net'
 // the tests the office check reads every name it has to look up as a public site (a public documentation address), as an
 // unresolvable name did before. Only that check: web fetch and egress keep the real lookup. The tests of the rule pass
 // their own resolver (tests/unit/deep-review-1202-security.test.ts).
-setHostLookupForTests(async () => ['93.184.215.14'])
+// (under `bun test` only: the hook refuses elsewhere, and tests/linux/run.ts runs the harness with `bun run`, where the
+// real lookup stays)
+if (process.env.NODE_ENV === 'test') setHostLookupForTests(async () => ['93.184.215.14'])
 
 export const FAKE_ENGINE_TS = path.join(import.meta.dir, 'b-fake-engine.ts')
 
