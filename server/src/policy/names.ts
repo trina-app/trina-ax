@@ -41,8 +41,9 @@ export function badSegment(name: string): string | null {
   return null
 }
 
-/** Key used to detect siblings that differ only by case / Unicode normalization / width. */
-export const foldKey = (name: string) => name.normalize('NFKC').toLowerCase().normalize('NFKC')
+/** Key used to detect siblings that differ only by case / Unicode normalization / width (in shared, so the desktop
+ * app folds names the same way). */
+export { foldKey } from '@mycel/shared/manifest/fold'
 
 /** A path as the team folder's volume compares it: NFC, and lower case on a case-insensitive volume (macOS). Two
  * paths with the same key are one folder on disk (admin/folder-keep.ts compares shared/ and skills/ the same way). */
