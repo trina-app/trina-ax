@@ -6,6 +6,7 @@ import { atLeast, hiddenNow, holdsHiddenNow, inProjectZone, type Principal, type
 import { Denied, ToolError } from './errors'
 import { badSegment, foldKey, hiddenEntry } from './names'
 import { parseInput, realpathCheck, walk } from './resolve'
+import { lstatPinned, readdirPinned } from './pinned'
 
 export type Op = 'read' | 'write' | 'list'
 
@@ -92,7 +93,7 @@ export function authorize(fx: FsCtx, rules: RuleSet, user: Principal, input: unk
     // (history) that scanned the siblings answered "no access" for a hidden look-alike and "nothing here" for any other
     // name, which told a reader with only READ on the parent that the hidden entry exists (security r2).
     const k = foldKey(w.missing[0])
-    const clashes = op !== 'write' ? [] : fs.readdirSync(path.join(fx.root, ...w.actual)).filter((n) => n !== w.missing[0] && foldKey(n) === k)
+    const clashes = op !== 'write' ? [] : readdirPinned(path.join(fx.root, ...w.actual)).filter((n) => n !== w.missing[0] && foldKey(n) === k)
     if (clashes.length) {
       const seen = clashes.find((n) => siblingVisible(fx, rules, user, w.actual, n))
       if (seen === undefined) throw new Denied(hidden(input))
@@ -137,7 +138,7 @@ function hiddenWrite(rules: RuleSet, user: Principal, full: readonly string[], t
 export function siblingVisible(fx: FsCtx, rules: RuleSet, user: Principal, parent: readonly string[], name: string): boolean {
   if (hiddenEntry(name, parent.length) || badSegment(name) !== null) return false
   let st: fs.Stats
-  try { st = fs.lstatSync(path.join(fx.root, ...parent, name)) } catch { return false }
+  try { st = lstatPinned(path.join(fx.root, ...parent, name)) } catch { return false }
   const segs = [...parent, name]
   if (st.isDirectory()) return rules.canList(user, segs)
   return st.isFile() && st.nlink === 1 && atLeast(rules.access(user, segs), 'read')
@@ -149,7 +150,7 @@ export function visiblePath(fx: FsCtx, rules: RuleSet, user: Principal, rel: str
   if (segs.some((s, i) => badSegment(s) !== null || hiddenEntry(s, i))) return null
   if (!atLeast(rules.access(user, segs), 'read')) return null
   try {
-    const st = fs.lstatSync(path.join(fx.root, ...segs))
+    const st = lstatPinned(path.join(fx.root, ...segs))
     if (!st.isFile() || st.nlink > 1 || fx.quarantine?.hasFile(path.join(fx.root, ...segs))) return null
     return st
   } catch { return null }

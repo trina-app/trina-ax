@@ -76,6 +76,7 @@ import { otherRefTo } from '../uploads/ref-follow'
 import { ATTACH_RATE_MAX, hashChecked } from '../uploads/team-refs'
 import { FileError } from '../team-files/errors'
 import { componentC } from '../team-files/component'
+import { copyPinned } from '../policy/pinned'
 
 /** How a room file was made (room_files.origin, migration 433): from the computer, a phone's team pick, a copy of a team
  * file an AI answer attached. NULL on older rows. */
@@ -446,7 +447,7 @@ export class RoomFiles {
       assertStorageRoom(size)
       fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
       if ('bytes' in src) fs.writeFileSync(tmp, src.bytes, { mode: 0o600, flag: 'wx' })
-      else await fs.promises.copyFile(src.abs, tmp, fs.constants.COPYFILE_EXCL)
+      else await copyPinned(src.abs, tmp)
       fs.chmodSync(tmp, 0o600)
       sha = 'bytes' in src ? createHash('sha256').update(src.bytes).digest('hex') : await hashTemp(tmp)
     } catch (e) {

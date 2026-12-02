@@ -32,6 +32,7 @@ import { groupFoldersChanged, syncRoomsNow, teamRoomSeats } from '../rooms/servi
 import { recheckHistories } from '../rooms/history'
 import { checkDriveShareOwners } from '../integrations/google-drive/shares'
 import { anyFolderShare } from '../files/share-readers'
+import { mkdirsPinned } from '../policy/pinned'
 
 export interface FolderRow { id: string; path: string; created_at: string; limited?: number }
 interface RuleRow { id: string; folder_id: string; subject_type: FolderRule['subjectType']; subject_id: string | null; access: Access; updated_by: string | null; updated_at: string; origin?: string | null }
@@ -59,7 +60,7 @@ export function resolveFolderPath(ctx: AppContext, rel: string, o: { create: boo
     if (!r.st!.isDirectory()) fail('validation', undefined, { fields: { 'body.path': 'not a folder' } })
     return { path: r.rel, created: false }
   }
-  fs.mkdirSync(r.abs, { recursive: true, mode: 0o700 })
+  mkdirsPinned(r.abs, 0o700)
   return { path: r.rel, created: true }
 }
 

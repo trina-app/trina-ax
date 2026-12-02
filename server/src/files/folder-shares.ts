@@ -52,6 +52,7 @@ import { childSegs, hiddenName, neverShared, personalProjectFolders, receiverSee
 import { saveUndo } from './share-undo'
 import { devRunAlive } from '../devenv/srt/alive'
 import { shareGrantees } from './share-readers'
+import { readdirTypesPinned } from '../policy/pinned'
 
 const now = () => new Date().toISOString()
 const segsOf = (p: string) => (p ? p.split('/') : [])
@@ -547,18 +548,16 @@ export class FolderShares {
     const projects = personalProjectFolders(this.db, o.root.segs[1]!)
     const found: { name: string; dir: boolean; key: string }[] = []
     let truncated = false
-    let dir: fs.Dir | null = null
     try {
-      dir = fs.opendirSync(o.child.abs)
       let read = 0
-      for (let e = dir.readSync(); e; e = dir.readSync()) {
+      for (const e of readdirTypesPinned(o.child.abs)) {
         if (++read > FOLDER_LIST_SCAN) { truncated = true; break }
         if (hiddenName(e.name) || e.isSymbolicLink() || (!e.isDirectory() && !e.isFile())) continue
         const segs = [...o.child.segs, e.name]
         if (!withinPathLimits(segs) || !receiverSees(this.db, segs, projects)) continue
         found.push({ name: e.name, dir: e.isDirectory(), key: foldKey(e.name) })
       }
-    } catch { throw new HttpError('not_found') } finally { try { dir?.closeSync() } catch {} }
+    } catch { throw new HttpError('not_found') }
     const order = (a: { name: string; dir: boolean; key: string }, b: { name: string; dir: boolean; key: string }) =>
       a.dir !== b.dir ? (a.dir ? -1 : 1) : a.key < b.key ? -1 : a.key > b.key ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0
     found.sort(order)

@@ -19,6 +19,7 @@ import { authorize, siblingVisible, visiblePath } from '../policy/authorize'
 import { ToolError } from '../policy/errors'
 import type { TeamFiles } from './service'
 import { isRunPlaceholder } from '../devenv/srt/placeholders'
+import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 /** ripgrep options for listing names only (no size limit: big files are attachable too) */
 const RG_LIST = ['--files', '--null', '--no-config', '--no-ignore', '--hidden', '--no-follow', '--one-file-system', '--no-messages']
@@ -115,8 +116,8 @@ async function findFolders(files: TeamFiles, user: ReturnType<TeamFiles['princip
   for (let seen = 0; queue.length; seen++) {
     if (seen >= FOLDER_SCAN) { out.scanCut = true; break }
     const dir = queue.shift()!
-    let names: fs.Dirent[]
-    try { names = await fs.promises.readdir(path.join(files.root, ...dir), { withFileTypes: true }) } catch { continue }
+    let names: DirEntry[]
+    try { names = readdirTypesPinned(path.join(files.root, ...dir)) } catch { continue }
     for (const e of names) {
       if (!e.isDirectory() || !siblingVisible(files.fx, rules, user, dir, e.name) || isRunPlaceholder(path.join(files.root, ...dir, e.name))) continue
       const segs = [...dir, e.name]

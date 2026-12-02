@@ -16,6 +16,7 @@ import { atLeast } from '../../policy/access'
 import { badSegment, foldKey, hiddenEntry } from '../../policy/names'
 import { plainName } from './guide'
 import type { ConnectorScope } from './scope'
+import { readdirTypesPinned } from '../../policy/pinned'
 
 /** Largest decoded upload through the connector. */
 export const UPLOAD_MAX_BYTES = 20 * 1024 * 1024
@@ -130,7 +131,7 @@ function placementNote(ctx: AppContext, user: Principal, target: Authorized, lin
   const rules = ctx.files.rules()
   let names: string[] = [], open: string[] = []
   try {
-    names = fs.readdirSync(path.join(ctx.files.fx.root, ...area), { withFileTypes: true })
+    names = readdirTypesPinned(path.join(ctx.files.fx.root, ...area))
       .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !hiddenEntry(e.name, area.length) && !badSegment(e.name) && !(area.length === 0 && ROOT_CONTAINERS.has(e.name)))
       .map((e) => e.name).sort(byName)
     open = names.slice(0, PLACEMENT_SCAN_MAX).filter((n) => !inSkills([...area, n].join('/')) && atLeast(rules.access(user, [...area, n]), 'write'))
