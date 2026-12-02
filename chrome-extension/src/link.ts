@@ -13,7 +13,7 @@ import { forgetLink, live, loadLink, refreshBadge, rememberLocale, saveLink } fr
 import { detachAll } from './tabs'
 import { closeAllRuns, finishRun } from './runs'
 import { forgetRun } from './outline'
-import { searchHistory, setHistoryAccess } from './history'
+import { forgetTeamHistoryYes, searchHistory, setHistoryAccess } from './history'
 import { HISTORY_PERMISSIONS } from './history-filter'
 import { forgetPanelSession } from './panel-worker'
 
@@ -99,7 +99,9 @@ export async function connect(): Promise<void> {
         const l = live.link
         // the team's own addresses never show (the address this browser linked through too)
         const hosts = l ? [...l.teamHosts, new URL(l.origin).hostname] : []
-        void searchHistory(frame, hosts, live.clockOffset, send)
+        // this link's own yes, not Chrome's permission alone (perhaps given for the AI apps here: history.ts)
+        if (!l) send({ type: 'history.result', id: frame.id, outcome: 'failed' })
+        else void searchHistory(frame, hosts, live.clockOffset, send, { team: l.linkId })
         break
       }
       case 'history.access':
@@ -165,6 +167,7 @@ export async function forgetLocally(): Promise<void> {
   await forgetLink()
   // the person's yes to history search was for this team: a later link (perhaps another team) asks again
   await chrome.permissions.remove(HISTORY_PERMISSIONS).catch(() => false)
+  await forgetTeamHistoryYes()
   await forgetPanelSession()
   // every task's window closes (its tabs' debugger goes with them), then any tab still held is let go
   await closeAllRuns()
