@@ -57,6 +57,8 @@ import { historyRoom, openHistories } from './history'
 import { countedUnreadIn } from './inbox'
 import { searchRoomFiles, searchRoomMessages, type SearchInput, listMyRoomFiles, listRoomFiles, recentRoomFiles } from './search'
 import { tr } from '../chat/i18n'
+import { sideChatsAfterRoomDrop } from '../chat/side-share'
+import { unshareRoomSideChats } from '../chat/chat-audience'
 import { roomMentionAllIn } from '@mycel/shared/api'
 import { loadPrincipal, RuleSet, type Principal } from '../policy/access'
 import { dropLinksInTx, linkedRoomSeats, linkedRoomsOf, linkedSightFlips } from './project-link'
@@ -568,6 +570,8 @@ export class Rooms {
     }
     // a guest out of every place of theirs is switched off (owner decisions 2026-11-14, 2026-11-15)
     afterGuestsLeft(this.ctx, gone, actorId)
+    // the room's side chats shared with its people: the people out of it lose them now (chat/side-share.ts)
+    try { sideChatsAfterRoomDrop(this.ctx, roomId, gone) } catch (e) { this.ctx.log.warn('side chats after a room leave failed', { err: e }) }
     if (r.archived) return
     const room = roomRow(this.db, roomId)
     const rules = rulesOnce(this.db)
@@ -1385,6 +1389,7 @@ export class Rooms {
         const r = db.query("SELECT id FROM rooms WHERE kind = 'team' AND group_id = ? AND archived_at IS NULL").get(teamGroup) as { id: string } | null
         if (r && !db.query('SELECT 1 FROM room_messages WHERE room_id = ? AND event IS NULL LIMIT 1').get(r.id)) {
           db.query('UPDATE rooms SET archived_at = ? WHERE id = ?').run(now, r.id)
+          unshareRoomSideChats(db, r.id)
           audit(db, { actor: null, action: 'room.archive', target: r.id, detail: { kind: 'team', groupId: teamGroup, reason: 'team_group' } })
         }
       }
@@ -1396,6 +1401,8 @@ export class Rooms {
       }
       for (const r of db.query("SELECT id FROM rooms WHERE kind = 'team' AND group_id IS NULL AND archived_at IS NULL").all() as { id: string }[]) {
         db.query('UPDATE rooms SET archived_at = ? WHERE id = ?').run(now, r.id)
+        // its side chats shared with its people: their creators' own again (chat/side-share.ts)
+        unshareRoomSideChats(db, r.id)
         audit(db, { actor: null, action: 'room.archive', target: r.id, detail: { kind: 'team', reason: 'group_deleted' } })
       }
       // guests (users.guest = 1) are in neither: they reach only their places (auth/guests.ts)

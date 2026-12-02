@@ -32,7 +32,7 @@ import { shareFixesOf } from '../files/share-fixes'
 import { fileSharesOf } from '../files/shares'
 import { findPeople, PERSON_REF, type Teammate } from '../rooms/reader'
 import { confidentialChat } from '../safe-ops/confidential'
-import { isPeopleRow, peopleAudience, subjectsOf } from './chat-audience'
+import { isPeopleRow, peopleAudience, sharedRoomOf, subjectsOf } from './chat-audience'
 import { neutralizeTags } from './prompt'
 import { isPersonalFolder } from './projects'
 import { chatAudienceOf, isProjectSharedRow, projectCanShare } from './shared'
@@ -98,13 +98,16 @@ export function whoCanOpenTool(exec: TurnExec): Tool {
       const ids = peopleAudience(db, row)
       const subjects = subjectsOf(db, row.id)
       const groups = subjects.filter((s) => s.type === 'group').map((s) => ({ id: s.id, name: (db.query('SELECT name FROM groups WHERE id = ?').get(s.id) as { name: string } | null)?.name ?? '' })).filter((g) => g.name)
-      const lines = [`This chat is shared with chosen people and groups: ${people(ids.length)} can see it (the user and ${list(ids) || 'nobody else'}).`,
+      const room = sharedRoomOf(row)
+      const lines = [room ? `This chat was opened beside a conversation and is shared with that conversation's members: ${people(ids.length)} can see it (the user and ${list(ids) || 'nobody else'}). Whoever joins the conversation sees it; whoever leaves it does not.`
+        : `This chat is shared with chosen people and groups: ${people(ids.length)} can see it (the user and ${list(ids) || 'nobody else'}).`,
         groups.length ? `Groups it is shared with: ${groups.map((g) => `"${safe(g.name, 80)}"`).join(', ')} (their members see it, new members too).` : '']
       if (who) {
         if (ids.includes(who.id)) {
           const g = groups.find((x) => db.query('SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?').get(x.id, who.id))
-          lines.push(`${whoName} can see this chat: ${who.id === row.user_id ? 'they made it' : subjects.some((s) => s.type === 'user' && s.id === who.id) ? 'it is shared with them by name' : g ? `through the "${safe(g.name, 80)}" group` : 'it is shared with them'}.`)
-        } else lines.push(`${whoName} cannot see this chat: it is not shared with them or with a group they are in. ${row.user_id === spec.userId ? 'The user can add them with Share at the top of the chat.' : 'Only the person who made the chat can add them, with Share at the top of the chat.'}`)
+          lines.push(`${whoName} can see this chat: ${who.id === row.user_id ? 'they made it' : room ? 'they are in the conversation it is shared with' : subjects.some((s) => s.type === 'user' && s.id === who.id) ? 'it is shared with them by name' : g ? `through the "${safe(g.name, 80)}" group` : 'it is shared with them'}.`)
+        } else if (room) lines.push(`${whoName} cannot see this chat: they are not in the conversation it was opened beside (or are a guest). It is shared only with that conversation's members.`)
+        else lines.push(`${whoName} cannot see this chat: it is not shared with them or with a group they are in. ${row.user_id === spec.userId ? 'The user can add them with Share at the top of the chat.' : 'Only the person who made the chat can add them, with Share at the top of the chat.'}`)
       }
       return { out: ok(lines, `chat, ${ids.length} people`), fixes: [] }
     }

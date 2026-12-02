@@ -22,7 +22,7 @@ export function unsharePeopleChecked(db: Database): { unshared: string[]; moved:
   const now = new Date().toISOString()
   db.transaction(() => {
     for (const r of ran) {
-      db.query('UPDATE chats SET people_shared_at = NULL WHERE id = ?').run(r.id)
+      db.query('UPDATE chats SET people_shared_at = NULL, room_shared_at = NULL WHERE id = ?').run(r.id)
       db.query('DELETE FROM chat_audience WHERE chat_id = ?').run(r.id)
       const queued = db.query("SELECT id, message_id FROM turns WHERE chat_id = ? AND status = 'queued' AND user_id <> ?").all(r.id, r.user_id) as { id: string; message_id: string | null }[]
       for (const t of queued) {
@@ -32,7 +32,7 @@ export function unsharePeopleChecked(db: Database): { unshared: string[]; moved:
       audit(db, { actor: null, action: 'chat.unshared_rollback', target: r.id, detail: { kind: 'people', why: 'older_build_turn', stopped: queued.length } })
     }
     for (const r of moved) {
-      db.query('UPDATE chats SET people_shared_at = NULL WHERE id = ?').run(r.id)
+      db.query('UPDATE chats SET people_shared_at = NULL, room_shared_at = NULL WHERE id = ?').run(r.id)
       db.query('DELETE FROM chat_audience WHERE chat_id = ?').run(r.id)
       audit(db, { actor: null, action: 'chat.unshared_rollback', target: r.id, detail: { kind: 'people', why: 'older_build_move' } })
     }
