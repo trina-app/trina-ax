@@ -19,6 +19,7 @@ import { RemoteOAuth } from '../../server/src/connectors/remote-mcp/oauth'
 import { challenge } from '../../server/src/connectors/remote-mcp/policy'
 import { linkDownload } from '../../server/src/connectors/remote-mcp/download-link'
 import { RemoteTools } from '../../server/src/connectors/remote-mcp/tools'
+import { __setRaceHook } from '../../server/src/files/dirfd'
 import { TurnFiles } from '../../server/src/files/service'
 import { makeHandler } from '../../server/src/mcp/protocol'
 import { MoveCrash, RoomFileMoves, roomFileMovesOf, type MoveStep } from '../../server/src/rooms/file-moves'
@@ -422,14 +423,12 @@ test('C1: an error inside placing (stageInstall) after its first rename keeps th
   const f = await up(mia.id, roomId, 'deck.pdf', 'the only copy')
   await send(mia.client, roomId, [f.id])
   const { chat } = await convert(mia.client, roomId)
-  const orig = fs.chmodSync
   let once = false
-  ;(fs as any).chmodSync = (p: fs.PathLike, m: fs.Mode) => {
+  __setRaceHook((op, _dir, name) => {
     // team-files/place.ts stageInstall: the chmod of its temp name, after src was renamed there
-    if (!once && String(p).includes(PRODUCT.tmpPrefix)) { once = true; const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e }
-    return orig(p, m)
-  }
-  try { await restarted().run() } finally { (fs as any).chmodSync = orig }
+    if (!once && op === 'chmod' && name.startsWith(PRODUCT.tmpPrefix)) { once = true; const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e }
+  })
+  try { await restarted().run() } finally { __setRaceHook(null) }
   expect(once).toBe(true)
   expect(moveOf(f.id).state).toBe('placing')
   expect(fs.readFileSync(at(moveOf(f.id).staged), 'utf8')).toBe('the only copy')
@@ -549,18 +548,16 @@ test('R1: a cross-disk install (EXDEV) that fails after its copy keeps the sourc
   const f = await up(mia.id, roomId, 'deck.pdf', 'the only copy, across disks')
   await send(mia.client, roomId, [f.id])
   const { chat } = await convert(mia.client, roomId)
-  const origRename = fs.renameSync
-  const origChmod = fs.chmodSync
   let exdev = 0, eperm = false
-  // every rename from staging to a temp name crosses disks; the first chmod of the copy fails
-  ;(fs as any).renameSync = (a: fs.PathLike, b: fs.PathLike) => {
-    if (String(a).includes(`${path.sep}room-moves${path.sep}`) && String(b).includes(PRODUCT.tmpPrefix)) { exdev++; const e = new Error('EXDEV') as NodeJS.ErrnoException; e.code = 'EXDEV'; throw e }
-    return origRename(a, b)
-  }
-  ;(fs as any).chmodSync = (p: fs.PathLike, m: fs.Mode) => {
-    if (!eperm && String(p).includes(PRODUCT.tmpPrefix)) { eperm = true; const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e }
-    return origChmod(p, m)
-  }
+  // every rename from staging to a temp name crosses disks; the first chmod of the copy fails (files/dirfd.ts hooks:
+  // a move calls it for its source, then its target, right before the rename)
+  let last = ''
+  __setRaceHook((op, dir, name) => {
+    const from = last
+    last = op === 'move' ? dir : ''
+    if (op === 'move' && name.startsWith(PRODUCT.tmpPrefix) && from.endsWith(`${path.sep}room-moves`)) { exdev++; const e = new Error('EXDEV') as NodeJS.ErrnoException; e.code = 'EXDEV'; throw e }
+    if (!eperm && op === 'chmod' && name.startsWith(PRODUCT.tmpPrefix)) { eperm = true; const e = new Error('EPERM') as NodeJS.ErrnoException; e.code = 'EPERM'; throw e }
+  })
   try {
     await restarted().run()
     expect([exdev, eperm]).toEqual([1, true])
@@ -570,7 +567,7 @@ test('R1: a cross-disk install (EXDEV) that fails after its copy keeps the sourc
     expect((await fileGet(nora.client, roomId, f.id)).body).toBe('the only copy, across disks')
     // the next pass copies again and only then removes the staged source
     await restarted().run()
-  } finally { (fs as any).renameSync = origRename; (fs as any).chmodSync = origChmod }
+  } finally { __setRaceHook(null) }
   expect(exdev).toBe(2)
   expect(moveOf(f.id)).toMatchObject({ state: 'done', staged: null })
   expect(fs.readFileSync(at(`${chat}/deck.pdf`), 'utf8')).toBe('the only copy, across disks')

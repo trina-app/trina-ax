@@ -344,7 +344,8 @@ export function __useBackendForTests(kind: Backend['kind'] | null) { forced = ki
 
 type RaceHook = (op: string, dir: string, name: string) => void
 let raceHook: RaceHook | null = null
-/** Tests: called right before each change is made in a held folder (after a temp file is written, before the rename). */
+/** Tests: called right before each change is made in a held folder (after a temp file is written, before the rename);
+ * a throw stands for that change failing. */
 export function __setRaceHook(fn: RaceHook | null) { raceHook = fn }
 const hook = (op: string, d: Dir, name: string) => raceHook?.(op, d.abs, name)
 
@@ -496,6 +497,7 @@ export function placeIn(d: Dir, tmp: string, tmpSt: fs.Stats, name: string, o: {
 /** chmod the entry `name` in `d` through a descriptor (never through a link). */
 export function chmodIn(d: Dir, name: string, mode: number): void {
   checkName(name)
+  hook('chmod', d, name)
   const fd = backend().openat(d, name, C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK | O_CLOEXEC, 0)
   try { fs.fchmodSync(fd, mode) } finally { fs.closeSync(fd) }
 }
@@ -693,7 +695,12 @@ export function removeTreeAt(root: string, segs: string[]): void {
  * Bun's file threads (never holding the event loop: a 20 GB file on ext4 takes minutes), then flush it. `each`: every
  * piece, in order (a hash).
  */
-export async function copyFd(src: number, dst: number, size: number, o: { signal?: AbortSignal; each?: (piece: Buffer) => void } = {}): Promise<number> {
+let copyGate: ((src: string | null, dst: string | null) => Promise<void> | void) | null = null
+/** Tests: awaited before each copyFd copy starts, with the paths the caller names (to hold a copy or fail it). */
+export function __setCopyGate(fn: typeof copyGate) { copyGate = fn }
+
+export async function copyFd(src: number, dst: number, size: number, o: { signal?: AbortSignal; each?: (piece: Buffer) => void; from?: string; to?: string } = {}): Promise<number> {
+  if (copyGate) await copyGate(o.from ?? null, o.to ?? null)
   const buf = Buffer.allocUnsafe(Math.min(4 * 1024 * 1024, Math.max(1, size)))
   const read = (pos: number, len: number) => new Promise<number>((ok, no) => fs.read(src, buf, 0, len, pos, (e, n) => (e ? no(e) : ok(n))))
   const write = (at: number, from: number, len: number) => new Promise<number>((ok, no) => fs.write(dst, buf, from, len, at, (e, n) => (e ? no(e) : ok(n))))

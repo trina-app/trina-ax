@@ -125,7 +125,7 @@ async function copyInto(src: string, d: Dir, name: string): Promise<void> {
     if (!st.isFile() || st.nlink > 1) throw new Error('not a regular file')
     const out = createIn(d, name, 0o600)
     try {
-      if (await copyFd(fd, out, st.size) !== st.size || fs.fstatSync(fd).size !== st.size) throw new Error('the file changed while it was copied')
+      if (await copyFd(fd, out, st.size, { from: src, to: path.join(d.abs, name) }) !== st.size || fs.fstatSync(fd).size !== st.size) throw new Error('the file changed while it was copied')
     } catch (e) { fs.closeSync(out); try { unlinkIn(d, name, { missingOk: true }) } catch { /* a temp name */ } throw e }
     fs.closeSync(out)
   } finally { fs.closeSync(fd) }
@@ -302,7 +302,7 @@ export async function copyTeamFile(root: string, srcAbs: string, dir: string[], 
         try {
           // the new file's inode at once: a failed copy is removed as this very file
           done(fs.fstatSync(out))
-          const n = await copyFd(fd, out, before.size)
+          const n = await copyFd(fd, out, before.size, { from: srcAbs, to: path.join(d.abs, tmp) })
           if (n !== before.size || fs.fstatSync(fd).size !== before.size) throw new Denied('path changed while copying')
           done(fs.fstatSync(out))
         } finally { fs.closeSync(out) }
