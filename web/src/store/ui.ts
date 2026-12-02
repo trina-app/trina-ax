@@ -20,6 +20,10 @@ export interface Toast {
   action?: { label: string; run: () => void; primary?: boolean }
   /** how many times the same notice came while it was on screen (folded into this one, shown as "×3"); unset = once */
   count?: number
+  /** one of a kind on screen: a toast of the same group takes the place of the one showing (the newest wins, no count).
+   * The AI chats' "waiting for you" and "answer ready" notices: one per chat stacked over the page's last rows on a
+   * phone (gap QA 2026-12-02) */
+  group?: string
 }
 
 interface UiState {
@@ -79,6 +83,15 @@ export const useUi = create<UiState>((set, get) => {
     toast(t) {
       const id = nextId++
       for (const match of holds) { try { if (match(t)) return id } catch { /* a broken match holds nothing */ } }
+      // one of its group on screen: this one takes that one's place
+      const mate = t.group ? get().toasts.find((x) => x.group === t.group) : undefined
+      if (mate) {
+        // in its place, under its id (no second entrance, and whoever holds the id can still close it)
+        const next: Toast = { ...t, id: mate.id }
+        set((s) => ({ toasts: s.toasts.map((x) => (x.id === mate.id ? next : x)) }))
+        later(next)
+        return mate.id
+      }
       const same = get().toasts.find((x) => sameNotice(x, t))
       if (same) {
         // folded: the latest action (it opens the newest copy), the count, and its time on screen starts again

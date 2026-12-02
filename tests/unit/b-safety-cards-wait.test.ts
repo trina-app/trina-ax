@@ -92,11 +92,15 @@ describe('a delete card', () => {
     expect(open.items.map((x) => x.request.requestId)).toEqual([w.card.requestId])
     expect((await h.api('alice').call(API.getChat, { params: { id: w.chatId } })).waiting).toBe(true)
     // its buttons only (a typed answer is no yes), and only alice's
-    expect((await post('alice', w.turnId, { kind: 'ask_user', requestId: w.card.requestId, answer: 'yes please' })).status).toBe(400)
+    const typed = await post('alice', w.turnId, { kind: 'ask_user', requestId: w.card.requestId, answer: 'yes please' })
+    expect(typed.status).toBe(400)
+    // the refusal names the buttons it takes (an API client is told what to send, never left waiting)
+    expect(((await typed.json()) as { error: { message: string } }).error.message).toContain('"Move to trash"')
     expect((await post('bob', w.turnId, { kind: 'ask_user', requestId: w.card.requestId, answer: 'trash' })).status).toBe(404)
-    // two answers at once: one runs, the other is refused
+    // two answers at once: one runs, the other is refused. One names the option by its button's words (gap QA
+    // 2026-12-02: a label answer was refused and the turn kept waiting): the same option
     const [a, b] = await Promise.all([
-      post('alice', w.turnId, { kind: 'ask_user', requestId: w.card.requestId, answer: 'trash' }),
+      post('alice', w.turnId, { kind: 'ask_user', requestId: w.card.requestId, answer: ' move to TRASH' }),
       post('alice', w.turnId, { kind: 'ask_user', requestId: w.card.requestId, answer: 'trash' }),
     ])
     expect([a.status, b.status].sort()).toEqual([204, 409])

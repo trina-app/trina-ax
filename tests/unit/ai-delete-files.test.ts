@@ -827,7 +827,8 @@ describe('the card, the answer, the audit and the restore', () => {
     const day = (ms: number) => new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: teamTimeZone(h.ctx.db) }).format(new Date(ms + 7 * 86_400_000))
     const dates = [day(Date.now())]
     try {
-      const r = await turn('alice', fake(del('shared/del-card', 'users/alice/del-card.md')), () => 'trash', { chatId: await cardChat('alice') })
+      // answered with the button's words, as an API client may send it: the same option (card-answer.ts)
+      const r = await turn('alice', fake(del('shared/del-card', 'users/alice/del-card.md')), (c) => c.options!.find((o) => o.value === 'trash')!.label, { chatId: await cardChat('alice') })
       dates.push(day(Date.now()))
       expect(r.cards).toHaveLength(1)
       const c = r.cards[0]!

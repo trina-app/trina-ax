@@ -11,9 +11,13 @@ import { ENGINE_LABEL, EffortRow, modelHintKey, type EnginePick } from './Engine
 /** The same choices as EngineOptions as a phone's menu rows (MenuButton): per engine its default model (the engine's name,
  * "기본 모델" after it), then its models, a little in; the chosen one ticked. A model named like another row gets its
  * engine's name after it (a row is known by its words). `modelsOnly` (one engine in the composer's picker, AP-032):
- * the models only, without the engine's row. */
+ * "Default model" and the models, without the engine's row. */
 export function engineMenuItems(engines: readonly EngineId[], models: Partial<Record<EngineId, { id: string; label: string }[]>> | undefined, current: { engine: EngineId | undefined; model: string | null | undefined } | undefined, onPick: (p: EnginePick) => void, defaultModel: string, modelsOnly = false, hintOf?: (engine: EngineId, model: string) => string | undefined): MenuItem[] {
-  if (modelsOnly) return engines.flatMap((id) => (models?.[id] ?? []).map((m): MenuItem => ({ label: m.label, ...(hintOf?.(id, m.id) ? { hint: hintOf(id, m.id) } : {}), checked: current?.engine === id && current?.model === m.id, onSelect: () => onPick({ engine: id, model: m.id }) })))
+  if (modelsOnly) return engines.flatMap((id): MenuItem[] => [
+    // the way back to the default once a model was picked (gap QA 2026-12-02)
+    { label: defaultModel, checked: !current?.model, onSelect: () => onPick({ engine: id, model: null }) },
+    ...(models?.[id] ?? []).map((m): MenuItem => ({ label: m.label, ...(hintOf?.(id, m.id) ? { hint: hintOf(id, m.id) } : {}), checked: current?.engine === id && current?.model === m.id, onSelect: () => onPick({ engine: id, model: m.id }) })),
+  ])
   const seen = new Map<string, number>()
   for (const id of engines) for (const l of [ENGINE_LABEL[id], ...(models?.[id] ?? []).map((m) => m.label)]) seen.set(l, (seen.get(l) ?? 0) + 1)
   return engines.flatMap((id): MenuItem[] => [

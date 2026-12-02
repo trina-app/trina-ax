@@ -161,8 +161,13 @@ describe('"다시 확인": the same card, resuming is the confirmation', () => {
     clear('alice')
     const id = legacy('alice', { enabled: 0 })
     const { request: r } = await reviewCard('alice', id)
+    // the button's words are that button (card-answer.ts): "keep" by its label
+    const keepLabel = r.kind === 'ask_user' ? r.options!.find((o) => o.value === 'keep')!.label : ''
+    expect(await confirm('alice', id, r.requestId, ` ${keepLabel.toUpperCase()} `)).toMatchObject({ enabled: false, needsReview: true })
     expect(await confirm('alice', id, r.requestId, 'keep')).toMatchObject({ enabled: false, needsReview: true })
-    expect((await failure(confirm('alice', id, r.requestId, 'yes please'))).code).toBe('validation')
+    const typed = await failure(confirm('alice', id, r.requestId, 'yes please'))
+    expect(typed.code).toBe('validation')
+    expect(typed.message).toContain(`"${keepLabel}"`)
     const stale = await failure(confirm('alice', id, 'schedule-review-0000', 'resume'))
     expect(stale.code).toBe('conflict')
     expect(stale.body.params).toMatchObject({ reason: 'schedule_card_changed' })

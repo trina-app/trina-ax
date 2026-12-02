@@ -1,6 +1,6 @@
 // The composer's AI picker (components/chat/EngineMenu.tsx showsEnginePicker, AI parity QA AP-032, 2026-11-20): it shows
-// with two or more engines, or with one engine that has two or more models. With one engine it lists that engine's
-// models only (no engine row, no "Default model" row). This supersedes the owner's 2026-11-12 rule (QA TC-182: one
+// with two or more engines, or with one engine that has two or more models. With one engine it lists "Default model"
+// and that engine's models (no engine row; "Default model" takes a pick back, gap QA 2026-12-02). This supersedes the owner's 2026-11-12 rule (QA TC-182: one
 // engine, no picker however many models).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Attachment, EngineId } from '@mycel/shared/api'
@@ -67,6 +67,22 @@ describe('showsEnginePicker', () => {
 
 describe('the composer (a computer)', () => {
   test('one engine with one model: no picker', async () => expect(await pickerRows(['claude-code'], ONE_MODEL)).toBeNull())
-  test('one engine with three models: the picker with the 3 models only (no engine row)', async () => expect(await pickerRows(['claude-code'], THREE_MODELS)).toBe(3))
+  test('one engine with three models: the picker with "Default model" and the 3 models (no engine row)', async () => expect(await pickerRows(['claude-code'], THREE_MODELS)).toBe(4))
+  test('a model picked: "Default model" takes it back (the pick goes to no model), and is ticked while none is picked', async () => {
+    const picks: unknown[] = []
+    const box = await mount(
+      <Composer draftId="new" ensureChat={async () => CHAT} running={false} onSend={async (_t: string, _a: Attachment[]) => {}} onStop={async () => {}}
+        engine={{ engine: 'claude-code', model: 'sonnet' }} onEngine={(p) => { picks.push(p) }} engines={['claude-code']} models={THREE_MODELS} />,
+    )
+    try {
+      await box.click(box.find('engine-picker')!)
+      const row = box.find('engine-default-model')!
+      expect(row.getAttribute('aria-selected')).toBe('false')
+      await box.click(row)
+      expect(picks).toEqual([{ engine: 'claude-code', model: null }])
+    } finally {
+      await box.unmount()
+    }
+  })
   test('two engines: the picker, Claude default + 3 models + ChatGPT default', async () => expect(await pickerRows(['claude-code', 'codex'], THREE_MODELS)).toBe(5))
 })

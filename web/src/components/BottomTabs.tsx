@@ -48,7 +48,9 @@ export function AiTabIcon({ active = false, named = PRODUCT_NAMED_AFTER_AI }: { 
   return named ? <TrinaStar size={26} className={clsx('-m-0.5', !active && 'opacity-55')} /> : <Sparkles size={22} aria-hidden />
 }
 
-export function BottomTabs() {
+/** `pageFailed`: the page's part could not load (Layout's ChunkErrorBoundary): the bar shows in a room or an AI chat
+ * too, whose message box would otherwise have the bottom. */
+export function BottomTabs({ pageFailed = false }: { pageFailed?: boolean } = {}) {
   const t = useT()
   // under the Settings dialog the page below it is what the router shows; the bar marks "나" by the real address
   const path = useRealPath()
@@ -71,7 +73,7 @@ export function BottomTabs() {
   }, [chatsLoaded])
   // the signed-in app shows its first entry: one opened from outside gets its parents put under it
   useEffect(() => settleOpened(), [])
-  if (hidesTabs(path)) return null
+  if (hidesTabs(path) && !pageFailed) return null
   const current = stackNow()?.tab ?? tabOf(path)
   const go = (tab: Tab) => (e: MouseEvent<HTMLAnchorElement>) => {
     // a new browser tab or window (a modified click) is the link's own
