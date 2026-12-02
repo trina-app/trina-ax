@@ -321,6 +321,13 @@ export const TEXT = {
   local_failed: t('이 컴퓨터에서 프로그램을 시작하지 못했어요. 명령을 확인한 뒤 다시 확인을 눌러 주세요.', 'The program could not start on this computer. Check the command, then press Check again.', 'Program tidak dapat dimulai di komputer ini. Periksa perintahnya, lalu tekan Periksa lagi.', "このパソコンでプログラムを起動できませんでした。コマンドを確認してから「再確認」を押してください。", "El programa no pudo iniciarse en este ordenador. Revise el comando y pulse Volver a comprobar.", "程序无法在这台电脑上启动。请检查命令，然后按“重新检查”。"),
   // the desktop app found no program by that name on the computer (LocalResult.cause not_found): install it
   local_missing: t('{name}이(가) 이 컴퓨터에 설치되어 있지 않아요. 설치한 다음 다시 확인을 눌러 주세요.', '{name} isn’t installed on this computer. Install it, then press Check again.', '{name} belum terpasang di komputer ini. Pasang dulu, lalu tekan Periksa lagi.', '{name}はこのパソコンにインストールされていません。インストールしてから「再確認」を押してください。', '{name} no está instalado en este ordenador. Instálelo y pulse Volver a comprobar.', '这台电脑上没有安装 {name}。安装后请按“重新检查”。'),
+  // not found, but the listed app itself is on the computer (LocalResult.appInstalled): only its command-line tool is missing
+  local_cli_missing: t('{name}은(는) 설치되어 있지만 명령줄 도구는 설치되어 있지 않아요. {name}에서 명령줄 도구를 설치한 다음 다시 확인을 눌러 주세요.',
+    '{name} is installed, but its command-line tool isn’t. Install the tool from {name}, then press Check again.',
+    '{name} sudah terpasang, tetapi alat baris perintahnya belum. Pasang alat itu dari {name}, lalu tekan Periksa lagi.',
+    '{name}はインストールされていますが、コマンドラインツールがインストールされていません。{name}からツールをインストールしてから「再確認」を押してください。',
+    '{name} está instalado, pero su herramienta de línea de comandos no. Instale la herramienta desde {name} y pulse Volver a comprobar.',
+    '{name} 已安装，但它的命令行工具没有安装。请在 {name} 中安装该工具，然后按“重新检查”。'),
   // the program is on a network share or a device path (\\server\share\x.exe): the desktop app never starts one
   // (programs.ts windowsShare; local.ts causeOf). The connection keeps its command, so the fix is to add it again
   local_share: t('{name}의 프로그램이 네트워크 경로(\\\\로 시작)에 있어요. 이 컴퓨터에 있는 프로그램만 실행할 수 있어요. 이 컴퓨터의 폴더로 복사한 다음, 이 연결을 삭제하고 그 경로로 다시 추가해 주세요.',
@@ -555,7 +562,7 @@ export const demoHiggsfieldToolWord = (name: string, L: Locale): string | null =
 /** a reason a connection check failed (integrations.last_error holds "<reason>", "<reason>:<status>" or, for no_access,
  * "no_access:<status>:<the service's words>": refusal.ts codeParts) */
 export type Reason = 'unreachable' | 'timeout' | 'list_timeout' | 'call_idle' | 'call_timeout' | 'private_address' | 'blocked_port' | 'tls' | 'refused' | 'scope' | 'no_access' | 'wrong_base' | 'no_secret' | 'sign_in' | 'redirect' | 'not_endpoint'
-  | 'http_status' | 'not_mcp' | 'too_large' | 'oauth_unsupported' | 'oauth_no_registration' | 'oauth_no_registration_member' | 'oauth_needs_team_app' | 'oauth_approved_apps_only' | 'oauth_desktop_only' | 'oauth_needs_https' | 'oauth_busy' | 'oauth_failed' | 'key_unsafe' | 'local_offline' | 'local_declined' | 'local_confirm' | 'local_failed' | 'local_missing' | 'local_share' | 'local_unsupported' | 'local_unsafe'
+  | 'http_status' | 'not_mcp' | 'too_large' | 'oauth_unsupported' | 'oauth_no_registration' | 'oauth_no_registration_member' | 'oauth_needs_team_app' | 'oauth_approved_apps_only' | 'oauth_desktop_only' | 'oauth_needs_https' | 'oauth_busy' | 'oauth_failed' | 'key_unsafe' | 'local_offline' | 'local_declined' | 'local_confirm' | 'local_failed' | 'local_missing' | 'local_cli_missing' | 'local_share' | 'local_unsupported' | 'local_unsafe'
 
 /** a placeholder and a Korean particle mark right after it ("{name}은(는)"), as the web app's i18n format reads them */
 const PARTICLE_AFTER = new RegExp(`\\{(\\w+)\\}(${KO_PARTICLE_PATTERN})?`, 'g')

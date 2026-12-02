@@ -38,8 +38,8 @@ test('TRINA-24: the ask card leaves typing to the message box; the typed answer 
   await expect(card.getByTestId('ask-in-box')).toHaveText('직접 답하려면 아래 메시지 칸에 입력하세요.')
   // the box answers it (its placeholder says so), without a line naming the question again (QA TC-ask1-18)
   await expect(page.getByTestId('composer-answering')).toHaveCount(0)
-  // one secrets line on the page, the message box's
-  await expect(page.getByText('비밀번호·인증 코드는 AI에게 알려 주지 마세요.')).toHaveCount(1)
+  // no line about secrets (owner 2026-12-02)
+  await expect(page.getByTestId('composer-no-secrets')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await shot(page, 'trina24-ask-card-390.png')
   await page.getByTestId('composer-input').fill('작년 4분기')
@@ -88,7 +88,7 @@ test('CHATS-17: a side chat message opens its actions with a long press, as a ro
   await expect(side.getByTestId('edit-input')).toBeVisible()
 })
 
-test('TRINA-24 in the side chat: the card leaves typing to the side chat box, which says not to type secrets and holds a key', async ({ page }) => {
+test('TRINA-24 in the side chat: the card leaves typing to the side chat box, which holds a service key', async ({ page }) => {
   await reset(page)
   await signIn(page)
   await routeRoom(page, { members: [{ id: 'ben', name: '벤' }], messages: [] })
@@ -101,8 +101,7 @@ test('TRINA-24 in the side chat: the card leaves typing to the side chat box, wh
   await expect(card).toContainText('어느 분기를 볼까요?', { timeout: 20_000 })
   await expect(card.getByTestId('ask-text')).toHaveCount(0)
   await expect(card.getByTestId('ask-in-box')).toBeVisible()
-  await expect(side.getByTestId('side-chat-no-secrets')).toHaveText('비밀번호·인증 코드는 AI에게 알려 주지 마세요.')
-  await expect(page.getByText('비밀번호·인증 코드는 AI에게 알려 주지 마세요.')).toHaveCount(1)
+  await expect(side.getByTestId('side-chat-no-secrets')).toHaveCount(0)
   await shot(page, 'trina24-side-chat-390.png')
   // a key-looking answer waits for "Send anyway"
   await side.getByTestId('side-chat-input').fill('ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8')

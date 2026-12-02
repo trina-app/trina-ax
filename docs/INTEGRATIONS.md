@@ -377,9 +377,11 @@ A card always comes with one plain sentence of the AI before it, and the AI says
   rule, `prompt.ts` `CONNECT_RULE`). The web app also warns
   before sending text that almost surely holds a key, with "Send anyway" and "Edit" (`SecretWarning`), in every box
   whose text reaches the AI: the message box, an ask_user card's own answer, editing a sent message and editing a
-  waiting one. It warns on `hasLikelySecret`: known key prefixes (also Notion, Linear, Groq and `sk-` keys in lower
-  case or hex), private keys, JWTs, `Bearer` and `Authorization: Basic` values, and labelled values such as
-  `password: hunter22` or `SECRET_KEY=…` when the label is a whole word naming a secret and the value looks like one
+  waiting one. It warns on `hasLikelyKey` (web/src/components/chat/SecretWarning.tsx): known key prefixes (also Notion,
+  Linear, Groq and `sk-` keys in lower case or hex, also inside an address), private keys, JWTs, `Bearer` values, and
+  values labelled as a key or token such as `SECRET_KEY=…`, `token: …` or a Korean key or token label (shared/src/key-labels.ts) when the label is a whole word naming a key or
+  token and the value looks like one. Never a password or a verification code (`password: hunter22`, a password in an
+  address, `Authorization: Basic`): the owner (2026-12-02) wants the AI to type the ones a person gives, like Claude
   (6+ characters, letters with digits or symbols, not an expression such as `process.env.API_KEY`,
   `response.json()` or `config.auth.token`). Not random-looking text such as a commit hash or a document link, and
   not code or settings such as `token: 4096` or `Password: required`.
