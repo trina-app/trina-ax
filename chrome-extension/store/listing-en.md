@@ -24,7 +24,7 @@ How to start with Claude Code, Codex or Claude (Mac)
 2. Choose "Use with Claude Code or Codex". Copy the one command it shows and paste it in Terminal once. It installs a
    small helper on your Mac (no Node, no admin password) and adds Trina AX to Claude Code, Codex and the Claude desktop
    app, whichever you have. The command looks like this:
-   curl -fsSL https://trina.app/chrome/0.10.1/install.sh | sh
+   curl -fsSL https://trina.app/chrome/0.10.3/install.sh | sh
 3. Quit your AI app and open it again, then press "Done, check" in the extension.
 4. Ask your AI: "Open example.com in my Chrome and summarise it."
 5. Using several Chrome profiles (work, personal)? Press "Connect all profiles". Every profile that has the extension
