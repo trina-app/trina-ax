@@ -51,7 +51,7 @@ import { sideChatWasOpen } from '../../lib/sideChatOpenKeep'
 import QueuedMessages from '../chat/QueuedMessages'
 import { ChevronLeft, ExternalLink, Eye, History, Loader2, Paperclip, SquarePen, X } from 'lucide-react'
 import clsx from 'clsx'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { MESSAGE_ATTACHMENTS_MAX, MESSAGE_TEXT_MAX, SIDE_CHAT_QUICK, SIDE_QUICK_FILE, SIDE_QUICK_MESSAGE, THREAD_LINE, threadRefToken, type Chat, type EngineId } from '@mycel/shared/api'
 import { oneLineName } from '@mycel/shared'
@@ -570,10 +570,9 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
   const demoOut = useDemoOut()
   const canSend = !demoOut && chatId !== undefined && !voice.busy && (question ? !!draft.trim() : (!busy || queueing) && !files.uploading && (!!draft.trim() || files.ready.length > 0))
   const sendLabel = question ? t('sideChat.answer') : busy && queueing ? t('outbox.sendLater') : t('sideChat.send')
-  // what is typed here goes to the AI: as under the full chat's box, a key-looking text is held for "Send anyway" (every
-  // send from the box; an answer to the AI's question also has the "no passwords" line)
+  // what is typed here goes to the AI: as under the full chat's box, a service's key is held for "Send anyway" (every
+  // send from the box; never a password or a code)
   const secret = useSecretHold(draft)
-  const noSecretsId = useId()
   const send = async (asked?: string, anyway = false) => {
     const text = (asked ?? draft).trim()
     // the box's files go with what is typed in it; a starter or quick question goes alone (and leaves them, as it leaves
@@ -935,11 +934,6 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
           voice={voice}
           mic={mic}
           top={<>
-            {question && (
-              <p id={noSecretsId} className="px-4.5 pt-2.5 text-xs text-faint" data-testid="side-chat-no-secrets">
-                {t('ask.noSecrets')}
-              </p>
-            )}
             {/* the thread open beside this chat: the next question is about it, until ✕ */}
             {chipOn && !voice.recording && (
               <div className="flex px-3 pt-2.5">
@@ -968,7 +962,6 @@ export function SideChatPanel({ roomId, roomTitle, onClose, seed = null, frame =
               aria-disabled={demoOut || undefined}
               aria-busy={voice.transcribing || undefined}
               aria-label={boxLabel}
-              aria-describedby={question ? noSecretsId : undefined}
               className={demoOut ? 'cursor-not-allowed text-muted' : undefined}
               data-testid="side-chat-input"
             />

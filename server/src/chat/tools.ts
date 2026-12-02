@@ -49,6 +49,7 @@ import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../poli
 import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
+import { askShownAnswer } from './ask-record'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
 import { threadLook } from './thread-look'
@@ -1902,7 +1903,9 @@ function bTools(exec: TurnExec): Tool[] {
           exec.patchToolStep('ask_user', () => ({ detail: tr('notAnswered', L) }))
           return { ...text(JSON.stringify({ skipped: true })), summary: 'ask_user -> skipped' }
         }
-        exec.patchToolStep('ask_user', () => ({ detail: (Array.isArray(answer) ? answer.join(', ') : String(answer)).slice(0, 4000) }))
+        // the step shows and keeps a picked option's label, never text the person typed (a password, a code: chat/ask-record.ts);
+        // the AI gets the real answer as this call's result
+        exec.patchToolStep('ask_user', () => ({ detail: askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L).slice(0, 4000) }))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },
     },

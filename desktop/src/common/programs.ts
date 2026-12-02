@@ -12,6 +12,11 @@
 //     reads even inside quotes (" % ! ^, line breaks): such an argument is refused, never escaped (cmd's escaping is
 //     not reliable: BatBadBut, 2024).
 // - Anything else (.ps1, .js, .vbs …) is refused with words.
+// - A listed app's own install folders (LocalAppPreset.knownPaths) are tried after PATH, and PATH is read again from the
+//   registry at check time (the app's own PATH is the one it started with). A listed app that names the program it
+//   expects (windowsProduct) never gets an .exe whose version information says another product: that is read from the
+//   file's bytes (peProductName), never by running it (docs/decisions/20261202-local-app-known-paths.md).
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -30,6 +35,14 @@ export interface ProgramHost {
   isExecutable(p: string): boolean
   /** a small text file's content (an npm shim), null when it cannot be read or is larger than `max` bytes */
   readText(p: string, max: number): string | null
+  /** Windows: the ProductName in an .exe's version information, read from its bytes (never run); null: none, or it
+   * cannot be read */
+  productName?(p: string): string | null
+  /** Windows: the system's and then the person's Path as the registry holds them now (entries not expanded); null: not
+   * read (another system, or reg.exe failed). Async: it never blocks the app's main process */
+  registryPath?(): Promise<string[] | null>
+  /** a folder's entries (the Start Menu search; default: the file system) */
+  list?(dir: string): { name: string; dir: boolean }[]
 }
 
 export function realProgramHost(): ProgramHost {
@@ -40,6 +53,8 @@ export function realProgramHost(): ProgramHost {
     isFile: (p) => { try { return fs.statSync(p).isFile() } catch { return false } },
     isExecutable: (p) => { try { return (fs.statSync(p).mode & 0o111) !== 0 } catch { return false } },
     readText: (p, max) => { try { return fs.statSync(p).size > max ? null : fs.readFileSync(p, 'utf8') } catch { return null } },
+    productName: (p) => withFileReader(p, peProductName),
+    registryPath: async () => (process.platform === 'win32' ? readRegistryPath(process.env) : null),
   }
 }
 
@@ -61,21 +76,52 @@ export const SHARE_REFUSED = (command: string) => `${command.slice(0, 200)} is o
 /** The program to start: a full path as it is (`~/`, on Windows also `~\`, is the home folder), a bare name found in
  * `dirs`. null: not found. */
 export function resolveProgram(command: string, dirs: string[], h?: Partial<ProgramHost>): string | null {
-  const host = hostOf(h)
-  if (isWin(host)) return resolveWindows(command, dirs, host)
-  const c = command.startsWith('~/') ? path.posix.join(host.home, command.slice(2)) : command
-  const runnable = (p: string) => host.isFile(p) && host.isExecutable(p)
-  if (c.includes('/')) return path.posix.isAbsolute(c) && runnable(c) ? c : null
-  for (const d of dirs) {
-    const p = path.posix.join(d, c)
-    if (runnable(p)) return p
-  }
-  return null
+  return candidates(command, dirs, hostOf(h))[0] ?? null
 }
 
-function resolveWindows(command: string, dirs: string[], host: ProgramHost): string | null {
+/** What a listed app adds to the lookup (LocalAppPreset): its install folders' paths as written there, and the
+ * ProductName its Windows .exe must have. */
+export interface ProgramLookup { knownPaths?: readonly string[]; windowsProduct?: string }
+
+/** The program a command names, as resolveProgram finds it, then (a bare name only) the listed app's known paths; on
+ * Windows an .exe or .com whose version information is not `windowsProduct` is skipped (`skipped` names it). */
+export function findProgram(command: string, dirs: string[], h: Partial<ProgramHost> | undefined, o: ProgramLookup = {}): { program: string | null; skipped: { path: string; product: string | null }[] } {
+  const host = hostOf(h)
+  const win = isWin(host)
+  const bare = !command.includes('/') && !(win && command.includes('\\')) && !/^~/.test(command)
+  const known = bare ? (o.knownPaths ?? []).map((k) => expandKnownPath(k, host)).filter((p): p is string => !!p) : []
+  const list = [...candidates(command, dirs, host)]
+  for (const k of known) {
+    const ok = win ? !windowsShare(k) && host.isFile(k) : host.isFile(k) && host.isExecutable(k)
+    if (ok) list.push(k)
+  }
+  const seen = new Set<string>()
+  const skipped: { path: string; product: string | null }[] = []
+  for (const p of list) {
+    const id = win ? p.toLowerCase() : p
+    if (seen.has(id)) continue
+    seen.add(id)
+    if (win && o.windowsProduct && /\.(exe|com)$/i.test(p)) {
+      const product = host.productName?.(p)?.trim() ?? null
+      if (product?.toLowerCase() !== o.windowsProduct.toLowerCase()) { skipped.push({ path: p, product }); continue }
+    }
+    return { program: p, skipped }
+  }
+  return { program: null, skipped }
+}
+
+/** Every file a command names, in the order they are tried (resolveProgram takes the first). */
+function candidates(command: string, dirs: string[], host: ProgramHost): string[] {
+  if (isWin(host)) return windowsCandidates(command, dirs, host)
+  const c = command.startsWith('~/') ? path.posix.join(host.home, command.slice(2)) : command
+  const runnable = (p: string) => host.isFile(p) && host.isExecutable(p)
+  if (c.includes('/')) return path.posix.isAbsolute(c) && runnable(c) ? [c] : []
+  return dirs.map((d) => path.posix.join(d, c)).filter(runnable)
+}
+
+function windowsCandidates(command: string, dirs: string[], host: ProgramHost): string[] {
   // a share or device path: refused before any file check (windowsShare)
-  if (windowsShare(command)) return null
+  if (windowsShare(command)) return []
   const w = path.win32
   const c = /^~[\\/]/.test(command) ? w.join(host.home, command.slice(2)) : command
   const exts = pathExts(host.env)
@@ -85,12 +131,210 @@ function resolveWindows(command: string, dirs: string[], host: ProgramHost): str
   // not that it is missing
   const names = (base: string) => (own && exts.includes(own) ? [base] : [...exts.map((e) => base + e), ...(own ? [base] : [])])
   if (c.includes('\\') || c.includes('/')) {
-    if (!winAbsolute(c)) return null
-    return names(w.normalize(c)).find((p) => host.isFile(p)) ?? null
+    if (!winAbsolute(c)) return []
+    const at = names(w.normalize(c)).find((p) => host.isFile(p))
+    return at ? [at] : []
   }
+  const out: string[] = []
   for (const d of dirs) {
     if (!winAbsolute(d) || windowsShare(d)) continue
-    for (const p of names(w.join(d, c))) if (host.isFile(p)) return p
+    // the first file by PATHEXT's order in each folder, as Windows takes it
+    const at = names(w.join(d, c)).find((p) => host.isFile(p))
+    if (at) out.push(at)
+  }
+  return out
+}
+
+/** Windows' own folders for the variables that name them, when the variable is not set */
+const WIN_VAR_FALLBACK: Record<string, (home: string) => string> = {
+  LOCALAPPDATA: (home) => path.win32.join(home, 'AppData', 'Local'),
+  APPDATA: (home) => path.win32.join(home, 'AppData', 'Roaming'),
+  USERPROFILE: (home) => home,
+}
+
+/** A variable's value, its name read without case as Windows does */
+function winEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const k = Object.keys(env).find((x) => x.toUpperCase() === name.toUpperCase())
+  return k === undefined ? undefined : env[k]
+}
+
+/** `%NAME%` in a Windows path replaced by its value (LOCALAPPDATA, APPDATA and USERPROFILE fall back to Windows' own
+ * folders). null: a variable that is not set, or a value that could make it something else than a folder on this
+ * computer (a `%`, `;`, `"`, a control character, a share); the whole result must then be a full local path. */
+export function expandWinVars(s: string, env: NodeJS.ProcessEnv, home: string): string | null {
+  let bad = false
+  const out = s.replace(/%([A-Za-z_][A-Za-z0-9_()]*)%/g, (_all, name: string) => {
+    const v = winEnv(env, name) || WIN_VAR_FALLBACK[name.toUpperCase()]?.(home)
+    if (!v || /[%;"\u0000-\u001f]/.test(v) || windowsShare(v)) { bad = true; return '' }
+    return v
+  })
+  if (bad || out.includes('%')) return null
+  const p = path.win32.normalize(out)
+  return winAbsolute(p) && !windowsShare(p) ? p : null
+}
+
+/** A listed app's known path (LocalAppPreset.knownPaths) on this computer: `~` is the home folder, and on Windows
+ * `%NAME%` its value (expandWinVars). null: it cannot be made a full local path. */
+export function expandKnownPath(template: string, h?: Partial<ProgramHost>): string | null {
+  const host = hostOf(h)
+  if (isWin(host)) {
+    const t = /^~[\\/]/.test(template) ? path.win32.join(host.home, template.slice(2)) : template
+    return expandWinVars(t, host.env, host.home)
+  }
+  const t = template.startsWith('~/') ? path.posix.join(host.home, template.slice(2)) : template
+  return path.posix.isAbsolute(t) && !/[\0\n]/.test(t) ? path.posix.normalize(t) : null
+}
+
+/** SystemRoot when it is a full local path, else C:\Windows (a program from System32 is started by its full path) */
+export function systemRoot(env: NodeJS.ProcessEnv): string {
+  const v = winEnv(env, 'SystemRoot') ?? winEnv(env, 'windir')
+  return v && /^[A-Za-z]:\\[^%;"\u0000-\u001f]*$/.test(v) ? v : 'C:\\Windows'
+}
+
+/** The value of `Path` in what `reg query <key> /v Path` printed, or null */
+export function parseRegQuery(text: string): string | null {
+  const m = /^\s+Path\s+REG_(?:EXPAND_)?SZ\s+(.*?)\s*$/im.exec(text)
+  return m ? m[1]! : null
+}
+
+/** One program run with a fixed argument list (no shell): its exit code (null: it did not start or timed out) and output */
+export type RunFile = (file: string, args: string[], opts: { shell: false; windowsHide: true; timeout: number; maxBuffer: number }) => Promise<{ code: number | null; stdout: string }>
+const runFile: RunFile = (file, args, opts) => new Promise((resolve) => {
+  try {
+    execFile(file, args, { ...opts, encoding: 'utf8' }, (err, stdout) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : null) : 0, stdout: String(stdout ?? '') }))
+  } catch { resolve({ code: null, stdout: '' }) }
+})
+
+/** The system's and the person's Path now (the registry: a program installed after this app started adds its folder
+ * there, and this app's own PATH is the one it started with). reg.exe from System32 by its full path, no shell, async
+ * (never blocks the app's main process), 2 s at most per key, both keys at once. Entries are not expanded
+ * (expandWinVars). reg.exe writes in the console's code page: a typed-out entry with letters outside it may not match a
+ * folder and is then skipped (entries written with %USERPROFILE% and the like are read fine). */
+export async function readRegistryPath(env: NodeJS.ProcessEnv, run: RunFile = runFile): Promise<string[] | null> {
+  const reg = path.win32.join(systemRoot(env), 'System32', 'reg.exe')
+  const keys = ['HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment', 'HKCU\\Environment']
+  const values = await Promise.all(keys.map(async (key) => {
+    try {
+      const r = await run(reg, ['query', key, '/v', 'Path'], { shell: false, windowsHide: true, timeout: 2000, maxBuffer: 256 * 1024 })
+      return r.code === 0 ? parseRegQuery(r.stdout) : null
+    } catch { return null }
+  }))
+  if (values.every((v) => v === null)) return null
+  return values.flatMap((v) => (v ?? '').split(';').map((x) => x.trim()).filter(Boolean))
+}
+
+// ---------------------------------------------------------------- an .exe's version information, read, never run
+
+/** reads `len` bytes at `off` of one file, null when the file has fewer */
+export type ByteReader = (off: number, len: number) => Buffer | null
+
+/** the most of a resource section read (version information sits in it; real ones are a few KB to a few MB) */
+const RSRC_MAX = 8 * 1024 * 1024
+
+/** `fn` with a reader of the file at `p` (null when it cannot be opened) */
+export function withFileReader<T>(p: string, fn: (read: ByteReader) => T | null): T | null {
+  let fd: number | null = null
+  try {
+    fd = fs.openSync(p, 'r')
+    const size = fs.fstatSync(fd).size
+    const f = fd
+    return fn((off, len) => {
+      if (!Number.isSafeInteger(off) || !Number.isSafeInteger(len) || off < 0 || len < 0 || off + len > size) return null
+      const b = Buffer.alloc(len)
+      return fs.readSync(f, b, 0, len, off) === len ? b : null
+    })
+  } catch { return null } finally { if (fd !== null) try { fs.closeSync(fd) } catch { /* closed */ } }
+}
+
+/** The ProductName in a PE file's (an .exe's) version information (VS_VERSIONINFO › StringFileInfo › any table ›
+ * ProductName), from its resources; every offset is checked, nothing is run. null: not a PE file, or no such value. */
+export function peProductName(read: ByteReader): string | null {
+  const dos = read(0, 64)
+  if (!dos || dos.toString('latin1', 0, 2) !== 'MZ') return null
+  const pe = dos.readUInt32LE(0x3c)
+  if (pe > 64 * 1024) return null
+  const head = read(pe, 24)
+  if (!head || head.toString('latin1', 0, 4) !== 'PE\0\0') return null
+  const sections = head.readUInt16LE(6), optSize = head.readUInt16LE(20)
+  if (sections === 0 || sections > 96 || optSize < 96) return null
+  const opt = read(pe + 24, optSize)
+  if (!opt) return null
+  const magic = opt.readUInt16LE(0)
+  const dd = magic === 0x10b ? 96 : magic === 0x20b ? 112 : -1
+  if (dd < 0 || opt.length < dd + 24 || opt.readUInt32LE(dd - 4) < 3) return null
+  const rsrcRva = opt.readUInt32LE(dd + 16), rsrcSize = opt.readUInt32LE(dd + 20)
+  if (!rsrcRva || !rsrcSize) return null
+  const table = read(pe + 24 + optSize, sections * 40)
+  if (!table) return null
+  let at = -1
+  for (let i = 0; i < sections; i++) {
+    const va = table.readUInt32LE(i * 40 + 12), vsize = Math.max(table.readUInt32LE(i * 40 + 8), table.readUInt32LE(i * 40 + 16)), raw = table.readUInt32LE(i * 40 + 20)
+    if (rsrcRva >= va && rsrcRva < va + vsize) { at = raw + (rsrcRva - va); break }
+  }
+  if (at < 0) return null
+  const rsrc = read(at, Math.min(rsrcSize, RSRC_MAX))
+  if (!rsrc) return null
+  const u16 = (o: number) => (o >= 0 && o + 2 <= rsrc.length ? rsrc.readUInt16LE(o) : -1)
+  const u32 = (o: number) => (o >= 0 && o + 4 <= rsrc.length ? rsrc.readUInt32LE(o) : -1)
+  // a resource directory's entry: by id (RT_VERSION = 16), or the first; its offset with the subdirectory bit
+  const entry = (dir: number, id: number | null): number => {
+    const named = u16(dir + 12), ids = u16(dir + 14)
+    if (named < 0 || ids < 0) return -1
+    for (let i = 0; i < named + ids && i < 512; i++) {
+      const e = dir + 16 + i * 8
+      const name = u32(e), off = u32(e + 4)
+      if (name < 0 || off < 0) return -1
+      if (id === null || (!(name & 0x80000000) && name === id)) return off
+    }
+    return -1
+  }
+  const sub = (off: number) => (off >= 0 && off & 0x80000000 ? off & 0x7fffffff : -1)
+  const types = sub(entry(0, 16)), names = types >= 0 ? sub(entry(types, null)) : -1
+  const leaf = names >= 0 ? entry(names, null) : -1
+  if (leaf < 0 || leaf & 0x80000000) return null
+  const dataRva = u32(leaf), dataSize = u32(leaf + 4)
+  if (dataRva < 0 || dataSize < 0) return null
+  const v = dataRva - rsrcRva
+  if (v < 0 || v + dataSize > rsrc.length) return null
+  return versionString(rsrc.subarray(v, v + dataSize), 'ProductName')
+}
+
+/** A StringFileInfo value of a VS_VERSIONINFO block, by its key */
+function versionString(b: Buffer, want: string): string | null {
+  const align = (o: number) => (o + 3) & ~3
+  // one block: its length, its value's length and type, its key, where its value and children start
+  const block = (o: number, end: number) => {
+    if (o + 6 > end) return null
+    const len = b.readUInt16LE(o), vlen = b.readUInt16LE(o + 2), type = b.readUInt16LE(o + 4)
+    if (len < 6 || o + len > end) return null
+    let k = o + 6, key = ''
+    while (k + 2 <= o + len && b.readUInt16LE(k) !== 0 && key.length < 64) { key += String.fromCharCode(b.readUInt16LE(k)); k += 2 }
+    const value = align(k + 2)
+    return { key, end: o + len, value, vlen: type === 1 ? vlen * 2 : vlen }
+  }
+  const children = (p: NonNullable<ReturnType<typeof block>>, valueBytes: number) => {
+    const out: NonNullable<ReturnType<typeof block>>[] = []
+    let o = align(p.value + valueBytes)
+    for (let n = 0; o < p.end && n < 256; n++) {
+      const c = block(o, p.end)
+      if (!c) break
+      out.push(c)
+      o = align(c.end)
+    }
+    return out
+  }
+  const root = block(0, b.length)
+  if (!root || root.key !== 'VS_VERSION_INFO') return null
+  for (const sfi of children(root, root.vlen)) {
+    if (sfi.key !== 'StringFileInfo') continue
+    for (const tbl of children(sfi, 0)) {
+      for (const s of children(tbl, 0)) {
+        if (s.key !== want) continue
+        let text = ''
+        for (let o = s.value; o + 2 <= s.end; o += 2) { const c = b.readUInt16LE(o); if (c === 0) break; text += String.fromCharCode(c) }
+        return text
+      }
+    }
   }
   return null
 }
