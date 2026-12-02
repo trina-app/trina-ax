@@ -413,10 +413,6 @@ export const Chat = z.object({
     people: z.array(UserRef).max(CHAT_PEOPLE_SHOWN).optional(),
     /** how many other people wrote in it (with `people`) */
     peopleCount: z.number().int().nonnegative().optional(),
-    /** a room's side chat shared with the people of its room (docs/decisions/20261202-side-chat-share-room.md): the room
-     * (`name`: a channel's or a team room's name; '' for a DM). Its people are the room's members, read per request.
-     * Absent: not shared that way. */
-    room: z.object({ id: z.string(), name: z.string() }).optional(),
     /** a chat shared with people, for someone it names by name (not its creator): they may leave it ("Leave this
      * chat", POST /api/chats/:id/leave). Absent: in it through a group only, its creator, or another kind of chat. */
     named: z.literal(true).optional(),

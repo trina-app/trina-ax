@@ -32,7 +32,7 @@ import { redactorFor } from '../integrations/connections/redact'
 import { OthersText } from './live-answer'
 import { withheldFrom } from './shared-answers'
 import { mayUploadShared } from '../uploads/shared-chat'
-import { inPeopleAudience, isPeopleRow, isSharedChat, isSharedRow, peopleAudience, hiddenByMe, sharedRoomOf, wasInPeopleChat } from './chat-audience'
+import { inPeopleAudience, isPeopleRow, isSharedChat, isSharedRow, peopleAudience, hiddenByMe, wasInPeopleChat } from './chat-audience'
 import { inHistory } from './history-list'
 import { isConversationRow, unreadOf, type Unread } from './message-notices'
 import { emptyAnswerText } from './step-record'
@@ -441,17 +441,6 @@ function waitsForOf(rt: ChatRuntime, viewer: string, r: ChatRow, aud: Audiences,
   return name ? { waitsFor: name } : {}
 }
 
-/** Chat.shared.room: the room a side chat is shared with, by its name as the app shows it (a channel's own, a team
- * room's group's; a DM's: none, the app names the person). Absent: not shared that way. */
-function sharedRoomOut(rt: ChatRuntime, r: ChatRow): { room?: { id: string; name: string } } {
-  const id = sharedRoomOf(r)
-  if (!id) return {}
-  const room = rt.db.query('SELECT kind, name, group_id FROM rooms WHERE id = ?').get(id) as { kind: string; name: string | null; group_id: string | null } | null
-  if (!room) return {}
-  const name = room.kind === 'dm' ? '' : room.name || (room.group_id ? (rt.db.query('SELECT name FROM groups WHERE id = ?').get(room.group_id) as { name: string } | null)?.name ?? '' : '')
-  return { room: { id, name } }
-}
-
 /** Chat.shared for `viewer` (who made it, how many see it, whose question is being answered, whether it is theirs). */
 export function sharedOf(rt: ChatRuntime, viewer: string, r: ChatRow, aud: Audiences): NonNullable<Chat['shared']> {
   const runner = rt.activeTurnUser(r.id)
@@ -479,8 +468,6 @@ export function sharedOf(rt: ChatRuntime, viewer: string, r: ChatRow, aud: Audie
       ...(!creator && rt.db.query("SELECT 1 FROM chat_audience WHERE chat_id = ? AND subject_type = 'user' AND subject_id = ?").get(r.id, viewer) ? { named: true as const } : {}),
       // its creator's account gone (deleted or switched off): the others read that under the box (QA TC-7431)
       ...(() => { if (creator) return {}; const g = creatorGone(rt.db, r.user_id); return g ? { byGone: g } : {} })(),
-      // a side chat shared with the people of its room (docs/decisions/20261202-side-chat-share-room.md): which room
-      ...sharedRoomOut(rt, r),
     }
   }
   const project = rt.store.projectRow(r.project_id!)

@@ -8812,7 +8812,6 @@ export class MockServer {
           answering: runner ? { name: runner.name, ...(s.waiting ? { waiting: true as const } : {}) } : null,
           ...this.othersWaiting(chat.id, viewer.id),
           mine: true, canDelete: creator, canUpload: !this.allConfidential,
-          ...(ps.room ? { room: { id: ps.room, name: this.rooms.find((r) => r.id === ps.room)?.name ?? '' } } : {}),
         },
       }
     }

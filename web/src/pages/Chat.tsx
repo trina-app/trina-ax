@@ -296,7 +296,7 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   // whoever may change them (as the line under the box). Anyone else: no button, who sees it stays beside where it was.
   // a room's side chat (✦): its room in the header's words, and whether I am still in it (my rooms, once read)
   const sideRoomId = chat?.sideRoomId ?? null
-  const sideRoomName = useSideRoomLabel(sideRoomId, shared?.room?.name || undefined)
+  const sideRoomName = useSideRoomLabel(sideRoomId)
   const roomsLoaded = useRooms((s) => s.loaded)
   const inSideRoom = useRooms((s) => !!sideRoomId && s.rooms.some((r) => r.id === sideRoomId))
   const sideRoomGone = !!sideRoomId && roomsLoaded && !inSideRoom
@@ -317,7 +317,8 @@ function ChatView({ chatId, threadRoot, focus }: { chatId: string; threadRoot: s
   const faces = seers && seers.length > 1 ? seers : null
   // a side chat: whose room it is beside, or (shared with the room) the room's people
   const whoWords = !chat ? null : sideRoomId && !shared ? (sideRoomName ? t('chat.sideOf', { room: sideRoomName }) : t('chat.whoMe'))
-    : shared?.room ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
+    // (a side chat is shared only with its room's people: docs/decisions/20261202-side-chat-share-room.md)
+    : sideRoomId && shared && people ? t('chat.roomShare.who', { room: sideRoomName ?? t('chat.roomShare.thisRoom'), n: shared.audience })
     : !shared ? t('chat.whoMe') : shared.audienceHidden ? t('chat.sharedLabel') : t('projects.visibilityPeople', { n: shared.audience })
   const headerWho = faces ? <PeopleStack people={faces} onOpen={() => setMembers(true)} testId="chat-header" />
     : whoWords ? <WhoSeesWords words={whoWords} onOpen={people && !chat?.deletedAt ? () => openChatShare(chat!) : projectChat && project ? () => setMembers(true) : undefined} testId="chat-who-sees" /> : null

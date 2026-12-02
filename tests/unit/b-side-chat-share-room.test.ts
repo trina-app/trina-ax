@@ -77,7 +77,8 @@ describe('a side chat shared with its room', () => {
     const id = await sideChat(r)
     // the check first (a confirm with its key, or saved at once when nothing applies), then saved
     const saved = await shareRoom('alice', id)
-    expect(saved.chat.shared).toMatchObject({ kind: 'people', audience: 3, room: { id: r } })
+    expect(saved.chat.shared).toMatchObject({ kind: 'people', audience: 3 })
+    expect(saved.chat.sideRoomId).toBe(r)
     expect(db().query('SELECT people_shared_at IS NOT NULL AS p, room_shared_at IS NOT NULL AS r FROM chats WHERE id = ?').get(id)).toEqual({ p: 1, r: 1 })
     expect(db().query('SELECT COUNT(*) AS n FROM chat_audience WHERE chat_id = ?').get(id)).toEqual({ n: 0 })
     expect(peopleAudience(db(), { id, user_id: 'alice' })).toEqual(['alice', 'bob', 'erin'])

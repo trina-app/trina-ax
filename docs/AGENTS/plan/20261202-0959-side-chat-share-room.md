@@ -27,7 +27,7 @@ In:
   (`room` false/absent with []). Names or groups on a side chat stay refused (`side_chat`).
 - People who leave the room: their running/queued turns in such chats stop and their windows drop them (rooms
   `afterDrop`).
-- Chat.shared.room `{ id, name }`; ChatAudience.room `{ id, name, members }`.
+- ChatAudience.room `{ id, name, members, shared }` (Chat itself unchanged: a side chat shared with people is shared with its room; the extension contract in shared/src/api/entities.ts stays as it is).
 - Web: header reason line (HeaderShare `reason`), a small room-share dialog (reuses ShareWarning and the server's
   confirm), "대화에 보내기" in the side chat header, who-sees words "#room 사람들", all six locales.
 
