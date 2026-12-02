@@ -791,6 +791,7 @@ describe('the argv of a run', () => {
     expect(tpl).toContain('# install=@ID@')
     expect(tpl).toContain('# run-uid=@RUN_UID@')
     // a second layer: the server's own folders and team/.system are not in a run's mount namespace at all
+    expect([t.get('ProtectProc'), t.get('PrivateIPC')]).toEqual(['invisible', 'yes'])
     for (const p of ['-@BASE@/agent', '-@BASE@/config', '-@BASE@/data', '-@BASE@/secrets', '-@BASE@/setup', '-@BASE@/team/.system']) expect(t.get('InaccessiblePaths')!.split(' ')).toContain(p)
     // no environment or extra rights of the server's own
     for (const k of ['Environment', 'EnvironmentFile', 'Delegate']) expect(t.has(k)).toBe(false)

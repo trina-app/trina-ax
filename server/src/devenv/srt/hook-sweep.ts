@@ -187,27 +187,43 @@ function withModeFor<T>(dir: string, st: fs.Stats, mode: number, fn: () => T): T
  * outside the team folder, keeps its mode); a file it cannot read loses that name. True when done. */
 function splitLink(abs: string, st: fs.Stats): boolean {
   const dir = path.dirname(abs)
-  const tmp = path.join(dir, `.trina-hook-${process.pid}-${Date.now().toString(36)}`)
+  const name = path.basename(abs)
   // the folder is checked by device and inode before and after the copy is made: a folder swapped for a link meanwhile
   // (the copy would land elsewhere) stops it and the copy is removed
   let d0: fs.Stats
   try { d0 = fs.lstatSync(dir); if (!d0.isDirectory()) return false } catch { return false }
-  const sameDir = () => { try { const d = fs.lstatSync(dir); return d.isDirectory() && d.dev === d0.dev && d.ino === d0.ino && realOfEntry(dir) === dir } catch { return false } }
+  // Linux: every step goes through the folder's own descriptor (/proc/self/fd/<fd>/<name>), so a folder another account
+  // swaps for a link between the check and the step (a live run of the run account, which owns what it made) cannot
+  // send the unlink, the copy or the rename into another folder (docs/decisions/20261202-devenv-run-account.md)
+  let dfd = -1
+  if (process.platform === 'linux') {
+    try { dfd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW) } catch { return false }
+  }
+  const at = (n: string) => (dfd >= 0 ? `/proc/self/fd/${dfd}/${n}` : path.join(dir, n))
+  const tmpName = `.trina-hook-${process.pid}-${Date.now().toString(36)}`
+  const tmp = at(tmpName)
+  const sameDir = () => {
+    try {
+      if (dfd >= 0) { const f = fs.fstatSync(dfd); if (f.dev !== d0.dev || f.ino !== d0.ino) return false }
+      const d = fs.lstatSync(dir); return d.isDirectory() && d.dev === d0.dev && d.ino === d0.ino && realOfEntry(dir) === dir
+    } catch { return false }
+  }
   try {
+    if (!sameDir()) return false
     let bytes: Buffer | null = null
     try {
-      const fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+      const fd = fs.openSync(at(name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
       try { if (fs.fstatSync(fd).ino !== st.ino) return false; bytes = fs.readFileSync(fd) } finally { fs.closeSync(fd) }
     } catch { bytes = null }
-    const now = fs.lstatSync(abs)
+    const now = fs.lstatSync(at(name))
     if (now.ino !== st.ino || now.dev !== st.dev || !sameDir()) return false
-    if (bytes === null) { fs.unlinkSync(abs); return true }
+    if (bytes === null) { fs.unlinkSync(at(name)); return true }
     fs.writeFileSync(tmp, bytes, { mode: st.mode & 0o666, flag: 'wx' })
     const t = fs.lstatSync(tmp)
     if (!sameDir() || t.dev !== d0.dev) { fs.rmSync(tmp, { force: true }); return false }
-    fs.renameSync(tmp, abs)
+    fs.renameSync(tmp, at(name))
     return true
-  } catch { try { fs.rmSync(tmp, { force: true }) } catch { /* gone */ } return false }
+  } catch { try { fs.rmSync(tmp, { force: true }) } catch { /* gone */ } return false } finally { if (dfd >= 0) fs.closeSync(dfd) }
 }
 
 // ---------------- the sweep ----------------

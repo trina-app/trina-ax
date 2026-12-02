@@ -98,9 +98,9 @@ type aclPerm struct {
 
 var (
 	permNone = aclPerm{}
-	permX    = aclPerm{x: true}             // pass through a folder, nothing else
-	permR    = aclPerm{r: true}             // read one file
-	permRW   = aclPerm{r: true, w: true}    // a run's output file
+	permX    = aclPerm{x: true}          // pass through a folder, nothing else
+	permR    = aclPerm{r: true}          // read one file
+	permRW   = aclPerm{r: true, w: true} // a run's output file
 	permRX   = aclPerm{r: true, x: true, execIfX: true}
 	permRWX  = aclPerm{r: true, w: true, x: true, execIfX: true}
 )
@@ -185,7 +185,7 @@ func sameACL(a, b []aclEntry) bool {
 
 // aclIDs: the accounts of one install.
 type aclIDs struct {
-	run, srv, srvGid int
+	run, runGid, srv, srvGid int
 }
 
 // areaTops are the team folder's areas whose own entry a run may not change (review finding 4: write on team/ itself
@@ -195,8 +195,8 @@ var areaTops = map[string]bool{"users": true, "projects": true, "groups": true}
 // devenv kinds: the folders under <base>/devenv and what a run gets in its own sub-folder of each
 var (
 	devenvOwn  = map[string]bool{"home": true, "hp": true, "chat-home": true, "rt": true, "work": true, "work-shared": true} // rwX, the run's own
-	devenvLogs = map[string]bool{"logs": true, "chat-logs": true}                                                          // its exit file and output
-	devenvRead = map[string]bool{"bin": true, "guard": true, "stage": true}                                                // read-only in a run
+	devenvLogs = map[string]bool{"logs": true, "chat-logs": true}                                                            // its exit file and output
+	devenvRead = map[string]bool{"bin": true, "guard": true, "stage": true}                                                  // read-only in a run
 )
 
 // rule: what one folder or file under <base> gets. recurse: the same for every entry below. dflt: folders also get
@@ -212,6 +212,14 @@ type rule struct {
 	own bool
 }
 
+// isSkillPath: team/skills or team/<area>/<name>/skills, or below them
+func isSkillPath(segs []string) bool {
+	if len(segs) >= 1 && segs[0] == "skills" {
+		return true
+	}
+	return len(segs) >= 3 && areaTops[segs[0]] && segs[2] == "skills"
+}
+
 // teamRule: the rule of team/<segs...> (segs relative to the team folder; empty = the team folder itself).
 func teamRule(segs []string) rule {
 	switch {
@@ -221,6 +229,10 @@ func teamRule(segs []string) rule {
 		return rule{ok: true, deny: true}
 	case len(segs) == 1 && areaTops[segs[0]]:
 		return rule{ok: true, run: permRX, dflt: true}
+	case isSkillPath(segs):
+		// skills (the team's, a group's, a project's, a person's) steer every member's AI: a run never writes them (srt
+		// does not either), so a run that escapes srt cannot plant one (security review H1)
+		return rule{ok: true, run: permRX, recurse: true, dflt: true}
 	}
 	return rule{ok: true, run: permRWX, recurse: true, dflt: true}
 }

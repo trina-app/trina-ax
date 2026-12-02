@@ -92,15 +92,21 @@ func TestTeamRule(t *testing.T) {
 		rec  bool
 		deny bool
 	}{
-		{nil, false, false, false},                             // team/: read and search only (finding 4)
-		{[]string{".system"}, false, false, true},              // history and trash: refused
-		{[]string{".system", "trash"}, false, false, true},     // and below
-		{[]string{"users"}, false, false, false},               // an area's own entry: not writable
-		{[]string{"projects"}, false, false, false},            //
-		{[]string{"groups"}, false, false, false},              //
-		{[]string{"shared"}, true, true, false},                // shared files sit right in shared/
-		{[]string{"users", "alice"}, true, true, false},        // her folder: the run writes there
+		{nil, false, false, false},                              // team/: read and search only (finding 4)
+		{[]string{".system"}, false, false, true},               // history and trash: refused
+		{[]string{".system", "trash"}, false, false, true},      // and below
+		{[]string{"users"}, false, false, false},                // an area's own entry: not writable
+		{[]string{"projects"}, false, false, false},             //
+		{[]string{"groups"}, false, false, false},               //
+		{[]string{"shared"}, true, true, false},                 // shared files sit right in shared/
+		{[]string{"users", "alice"}, true, true, false},         // her folder: the run writes there
 		{[]string{"projects", "one", "src"}, true, true, false}, //
+		{[]string{"skills"}, false, true, false},                // skills steer every member's AI: read only (review H1)
+		{[]string{"skills", "x", "SKILL.md"}, false, true, false},
+		{[]string{"users", "alice", "skills", "a"}, false, true, false},
+		{[]string{"groups", "dev", "skills"}, false, true, false},
+		{[]string{"projects", "one", "skills", "s", "f"}, false, true, false},
+		{[]string{"projects", "skills"}, true, true, false}, // a project called skills is a project
 	} {
 		r := teamRule(c.segs)
 		if r.run.w != c.w || r.recurse != c.rec || r.deny != c.deny || !r.ok {

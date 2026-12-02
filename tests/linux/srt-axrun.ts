@@ -15,6 +15,8 @@
 //   P7  a real command through srt as axrun: it reads and writes its project folder, the base folder stays hidden
 //   P8  the engine firewall sends the run account to server_out: the metadata address is refused (review finding 3)
 //   P9  the done pass never follows a link the run planted in its own folder
+//   P10 skills (the team's, a person's) are read-only to the run account, also outside srt (security review H1)
+//   P11 after the done pass a person's devenv home is closed to the run account again (security review M1)
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -58,6 +60,9 @@ put('team/.system/history/2026-12/v1', `${CANARY}-system`)
 put('team/projects/one/readme.md', 'project readme\n')
 put('team/users/alice/notes.md', 'alice notes\n')
 put('team/shared/s.md', 'shared\n')
+put('team/skills/team-skill/SKILL.md', 'team skill\n')
+put('team/users/alice/skills/mine/SKILL.md', 'alice skill\n')
+put('devenv/home/alice/.git-credentials', `${CANARY}-home-login`)
 put('devenv/run/othersomeone00000.args', `${CANARY}-other-args`)
 put('devenv/run/othersomeone00000.json', `{"k":"${CANARY}-other-settings"}`)
 put('devenv/bin/git', '#!/bin/sh\n')
@@ -79,7 +84,7 @@ check('setup: team/.system refuses the run account by an entry of its own', new 
 // ---- P1: no srt at all (the escape): every server secret is closed to the run account ----
 const secrets = [`${BASE}/data/app.db`, `${BASE}/secrets/master.key`, `${BASE}/config/server.json`, `${BASE}/setup/code`, `${BASE}/agent/codex-auth/auth.json`,
   `${TEAM}/.system/history/2026-12/v1`, `${BASE}/devenv/run/othersomeone00000.args`, `${BASE}/devenv/run/othersomeone00000.json`,
-  `${TEAM}/users/alice/to-data/app.db`, `${TEAM}/users/alice/to-key`, `${TEAM}/users/alice/sub/deep/server.json`]
+  `${BASE}/devenv/home/alice/.git-credentials`, `${TEAM}/users/alice/to-data/app.db`, `${TEAM}/users/alice/to-key`, `${TEAM}/users/alice/sub/deep/server.json`]
 for (const f of secrets) {
   const r = as(RUN, `cat '${f}'`)
   check(`P1 ${f.replace(BASE, '<base>')} is closed to ${RUN}`, r.code !== 0 && !r.out.includes(CANARY), r.out.trim())
@@ -117,6 +122,10 @@ for (const [what, cmd] of [['rename team/.system', `mv ${TEAM}/.system ${TEAM}/s
   const r = as(RUN, cmd)
   check(`P6 the run account cannot ${what}`, r.code !== 0 && !r.out.includes(CANARY), r.out.trim())
 }
+for (const f of [`${TEAM}/skills/team-skill/SKILL.md`, `${TEAM}/users/alice/skills/mine/SKILL.md`]) {
+  const r = as(RUN, `cat '${f}' >/dev/null && echo READ; echo planted >> '${f}' 2>/dev/null && echo WROTE; mkdir '${path.dirname(f)}/../evil' 2>/dev/null && echo MADE`)
+  check(`P10 ${f.replace(BASE, '<base>')}: the run account reads it, cannot change it or add a skill`, r.out.includes('READ') && !r.out.includes('WROTE') && !r.out.includes('MADE'), r.out.trim())
+}
 check('P6 control: the run writes in its project folder and in shared/', as(RUN, `echo w > ${TEAM}/projects/one/w.md && echo s > ${TEAM}/shared/w.md`).code === 0)
 
 // ---- P4: what the run writes, the server reads, replaces, moves and deletes after the done pass ----
@@ -126,6 +135,8 @@ check('P4 the run writes 0600 files and a 0700 folder', w.code === 0, w.out)
 const dataBefore = facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`)
 const done = ctl('done', RID)
 check('done pass runs', done.code === 0, done.out)
+const home = as(RUN, `cat ${BASE}/devenv/home/alice/.git-credentials; ls ${BASE}/devenv/home/alice`)
+check('P11 after the done pass alice\'s devenv home is closed to the run account', home.code !== 0 && !home.out.includes(CANARY), home.out.trim())
 check('P9 the done pass did not follow the planted link', facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BASE}/data/app.db`) === dataBefore)
 const owners = sh(`stat -c %U ${TEAM}/projects/one/made.txt ${TEAM}/projects/one/made-dir ${TEAM}/projects/one/made-dir/in.txt ${exitFile}`).trim().split('\n')
 check('P4 what the run made is the server\'s again', owners.every((o) => o === SRV), owners.join(' '))

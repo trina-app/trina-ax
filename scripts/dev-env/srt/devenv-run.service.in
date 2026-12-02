@@ -54,6 +54,10 @@ ProtectSystem=strict
 # docs/decisions/20261202-devenv-run-account.md).
 ReadWritePaths=-@BASE@/team -@BASE@/devenv
 InaccessiblePaths=-@BASE@/data -@BASE@/config -@BASE@/secrets -@BASE@/setup -@BASE@/status -@BASE@/root -@BASE@/run -@BASE@/run-launcher -@BASE@/agent -@BASE@/team/.system -/etc/default/@ID@
+# another account's processes (the server's command lines and environment, other units) are not in a run's /proc, and
+# a run has its own System V IPC and POSIX message queues (security review L5)
+ProtectProc=invisible
+PrivateIPC=yes
 ProtectHome=yes
 PrivateTmp=yes
 ProtectClock=yes

@@ -303,6 +303,12 @@ render_template() {  # mode out
 switch_back() {
   if [ "$HAD_TEMPLATE" = 1 ]; then install -o root -g root -m 644 "$TEMPLATE_WAS" "$TEMPLATE"; else rm -f "$TEMPLATE"; fi
   systemctl daemon-reload
+  # runs of the run account that started meanwhile: what they made goes back to the server account, and the run
+  # account's entries close (the runs are the server account again)
+  if ! grep -qsx "User=$RUN_USER" "$TEMPLATE" && [ -n "${RUN_UID:-}" ] && [ "${RUN_UID:-0}" != 0 ]; then
+    "$CTL" devenv-acl giveback-all --base "$BASE" --run-uid "$RUN_UID" --server-uid "$SRV_UID" --server-gid "$SRV_GID" >/dev/null 2>&1 || true
+    rm -f "$BASE/root/devenv-acl.json"
+  fi
   [ ! -f "$BASE/root/firewall.conf.json" ] || "$CTL" firewall apply --base "$BASE" >/dev/null 2>&1 || true
   die "$*; the run template went back to what it was"
 }
@@ -363,12 +369,13 @@ fi
 RUN_UID=${RUN_UID:-0}
 T=$(mktemp); render_template "$RUN_MODE" "$T"
 TEMPLATE_CHANGED=0; put_changed "$T" 644 "$TEMPLATE" && TEMPLATE_CHANGED=1
-systemctl daemon-reload
 # the engine firewall sends the run account's packets through server_out, like the server's (review finding 3): it
-# reads the template's run-uid line
+# reads the template's run-uid line. It loads BEFORE systemd reads the new template (daemon-reload), so no run of the
+# run account starts without its line (security review M4)
 if [ "$TEMPLATE_CHANGED" = 1 ] && [ -f "$BASE/root/firewall.conf.json" ]; then
   FW_OUT=$("$CTL" firewall apply --base "$BASE" 2>&1) || switch_back "the engine firewall did not load with the run account: $(tail -n 2 <<< "$FW_OUT" | tr '\n' ' ')"
 fi
+systemctl daemon-reload
 [ "$RULE_CHANGED" = 0 ] || systemctl try-restart polkit.service || true
 [ "$SLICE_CHANGED" = 0 ] || say "devenv slice: MemoryMax=${MEM}M CPUQuota=$CPU_QUOTA TasksMax=$TASKS_MAX"
 # the runs of an older install were scopes; the new rule does not let the server stop them, so root stops them here

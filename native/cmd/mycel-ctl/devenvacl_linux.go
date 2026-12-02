@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -31,6 +33,7 @@ type aclWalker struct {
 	ids      aclIDs
 	baseFd   int
 	giveback bool // done: entries of the run account go back to the server account
+	revoke   bool // giveback-all (uninstall): the run account's entries become empty, default ACLs go
 	deadline time.Time
 	changed  int
 	given    int
@@ -102,7 +105,9 @@ func procXattr(fd int) xa {
 
 // apply gives one opened entry (fd: a folder's own descriptor, or a file's O_PATH one) its rule.
 func (w *aclWalker) apply(fd int, st *unix.Stat_t, dir bool, r rule, x xa, where string) {
+	gave := false
 	if w.giveback && int(st.Uid) == w.ids.run {
+		gave = true
 		if err := unix.Fchownat(fd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH); err != nil {
 			w.note("%s: give back: %v", where, err)
 			return
@@ -113,7 +118,7 @@ func (w *aclWalker) apply(fd int, st *unix.Stat_t, dir bool, r rule, x xa, where
 		_ = unix.Fstat(fd, st)
 	}
 	if r.own && !w.giveback && int(st.Uid) != w.ids.run {
-		if err := unix.Fchownat(fd, "", w.ids.run, w.ids.run, unix.AT_EMPTY_PATH); err != nil {
+		if err := unix.Fchownat(fd, "", w.ids.run, w.ids.runGid, unix.AT_EMPTY_PATH); err != nil {
 			w.note("%s: hand to the run: %v", where, err)
 			return
 		}
@@ -125,9 +130,24 @@ func (w *aclWalker) apply(fd int, st *unix.Stat_t, dir bool, r rule, x xa, where
 		w.note("%s: read ACL: %v", where, err)
 		return
 	}
+	if gave {
+		// the run account owned it and could add entries of its own (another account's, e.g. the engine's): the server
+		// gets the file with the server's and the run account's entries only (security review L1)
+		kept := cur[:0:0]
+		for _, e := range cur {
+			if (e.tag == aclUser || e.tag == aclGroup) && e.id != uint32(w.ids.srv) && e.id != uint32(w.ids.run) {
+				continue
+			}
+			kept = append(kept, e)
+		}
+		if len(kept) != len(cur) {
+			cur = kept
+			// a cut ACL makes sameACL differ below, so it is written
+		}
+	}
 	named := map[uint32]uint16{uint32(w.ids.run): r.run.bits(dir, mode)}
 	switch {
-	case r.deny:
+	case r.deny || w.revoke:
 		named[uint32(w.ids.run)] = 0
 	case r.own && !w.giveback:
 		// the run's own folder: nobody else may write it (mycel-sandbox checks the group bits, which the mask shows)
@@ -144,14 +164,15 @@ func (w *aclWalker) apply(fd int, st *unix.Stat_t, dir bool, r rule, x xa, where
 	if !dir {
 		return
 	}
-	if r.deny {
+	if r.deny || w.revoke {
 		if err := x.remove(xattrDefault); err != nil && !errors.Is(err, unix.ENODATA) {
 			w.note("%s: remove default ACL: %v", where, err)
 		}
 		return
 	}
 	if r.dflt || r.own {
-		d := defaultACL(map[uint32]uint16{uint32(w.ids.run): 7, uint32(w.ids.srv): 7})
+		// what is made below inherits the run account's permission here (r-x under skills, rwx elsewhere)
+		d := defaultACL(map[uint32]uint16{uint32(w.ids.run): r.run.bits(true, 0o777), uint32(w.ids.srv): 7})
 		if curD, err := getACL(x.get, xattrDefault); err != nil || !sameACL(curD, d) {
 			if err := x.set(xattrDefault, encodeACL(d)); err != nil {
 				w.note("%s: set default ACL: %v", where, err)
@@ -168,7 +189,7 @@ func (w *aclWalker) walkDir(fd int, segs []string, r rule, depth int) {
 		return
 	}
 	w.apply(fd, &st, true, r, fdXattr(fd), where)
-	if !r.recurse || r.deny {
+	if !r.recurse || (r.deny && !w.revoke) {
 		return
 	}
 	if depth >= aclMaxDepth {
@@ -309,6 +330,49 @@ func (w *aclWalker) doGrant(g grant) {
 	w.walkDir(cur, g.segs, g.r, len(g.segs))
 }
 
+// closeDevenv: the devenv folders this run was granted get an empty entry for the run account at their top, unless the
+// grants of another run whose settings are still in devenv/run (a live run: the server removes them when it ends)
+// name the same folder.
+func (w *aclWalker) closeDevenv(base, id string, s *runSettings, a *runArgs) {
+	still := map[string]bool{}
+	if dfd, err := w.openChain([]string{"devenv", "run"}); err == nil {
+		names, _ := readNames(dfd)
+		unix.Close(dfd)
+		for _, n := range names {
+			other, ok := strings.CutSuffix(n, ".json")
+			if !ok || other == id || !validRunID(other) {
+				continue
+			}
+			var os2 *runSettings
+			var oa *runArgs
+			if b, err := w.readRunFile(other + ".json"); err == nil && b != nil {
+				os2, _ = parseRunSettings(b)
+			}
+			if b, err := w.readRunFile(other + ".args"); err == nil && b != nil {
+				oa, _ = parseRunArgs(b)
+			}
+			for _, g := range runGrants(base, other, os2, oa) {
+				if len(g.segs) >= 3 && g.segs[0] == "devenv" {
+					still[joinSegs(g.segs[:3])] = true
+				}
+			}
+		}
+	}
+	done := map[string]bool{}
+	for _, g := range runGrants(base, id, s, a) {
+		if len(g.segs) < 3 || g.segs[0] != "devenv" || !devenvOwn[g.segs[1]] || g.segs[1] == "rt" {
+			continue
+		}
+		top := g.segs[:3]
+		k := joinSegs(top)
+		if still[k] || done[k] {
+			continue
+		}
+		done[k] = true
+		w.doGrant(grant{segs: append([]string{}, top...), r: rule{ok: true, deny: true}})
+	}
+}
+
 // denySystem: team/.system (history and trash) refuses the run account, whatever its mode or the default ACL above
 func (w *aclWalker) denySystem(teamFd int) {
 	fd, err := unix.Openat(teamFd, ".system", dirFlags, 0)
@@ -373,7 +437,13 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 	if err := checkBase(e.base); err != nil {
 		return 1, err
 	}
-	ids := aclIDs{run: *runUID, srv: *srvUID, srvGid: *srvGID}
+	ids := aclIDs{run: *runUID, runGid: *runUID, srv: *srvUID, srvGid: *srvGID}
+	// the run account's own group (install-srt.sh makes it with its own group; its gid need not equal its uid)
+	if u, err := user.LookupId(strconv.Itoa(*runUID)); err == nil {
+		if g, err := strconv.Atoi(u.Gid); err == nil && g > 0 {
+			ids.runGid = g
+		}
+	}
 	if ids.run < 1 || ids.srv < 1 || ids.srvGid < 1 || ids.run == ids.srv || ids.run > 65534 || ids.srv > 65534 {
 		return 2, usageError{"--run-uid, --server-uid and --server-gid: two different system accounts"}
 	}
@@ -459,9 +529,15 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 				g.r.own = false
 				w.doGrant(g)
 			}
+			w.giveback = false
+			// a person's own folders in devenv (home with its logins, hp, chat-home, work) close to the run account
+			// again unless another live run uses them: a later run of another person that escapes srt does not find
+			// them open (security review M1). The next run of this person opens them again.
+			w.closeDevenv(e.base, id, s, a)
 		}
 	case "giveback-all":
 		w.giveback = true
+		w.revoke = true
 		w.doGrant(grant{segs: []string{"team"}, r: rule{ok: true, run: permRX, dflt: true, recurse: true}})
 		w.doGrant(grant{segs: []string{"devenv"}, r: rule{ok: true, run: permX, recurse: true}})
 	default:
