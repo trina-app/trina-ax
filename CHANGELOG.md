@@ -5,6 +5,13 @@ This file summarizes user-visible changes; it is not a list of every commit.
 
 ## Unreleased
 
+## 0.33.1 — 2026-12-02
+
+- Admin notes: 0.33.1 is an app update (no root change since 0.33.0). No migration; the reader level stays 9, so going back to 0.33.0 needs no backup. This release carries the Windows installer with the Electron 44.11.6 security update that the Mac and Linux apps already had in 0.33.0.
+- Phones: **Activity** is now a tab of its own at the bottom, with the unread count (Trina · Chats · Projects · Files · Activity, the same five places as on a computer). **Me** (your profile, status, settings, Admin) is no longer a tab: tap your photo at the top right of any tab. Its list has a back button to where you were.
+- Asking Trina to find an earlier chat ("where did we talk about …") now always searches your past chats; once in a while it answered that it could not.
+- A file search step now shows the word the AI looked for. A case-blind search for "Booth" read `Find files "Bb ooth"` (and `Search "ooth"` when searching inside files); it now reads `Find files "Booth"`. Other letter ranges such as `[0-9]` no longer show in the step line.
+
 ## 0.33.0 — 2026-12-02
 
 - Admin notes: 0.33.0 is a root release (the launcher, `mycel-launcher` Claude sign-in, changed), so a Linux server takes it through the root update timer in the team's update window, or run `sudo mycel-ctl update`; rootSince becomes 0.33.0. Migration 475_b only adds a table (reader level 1); the reader level stays 9, so going back to 0.32.1 needs no backup.
