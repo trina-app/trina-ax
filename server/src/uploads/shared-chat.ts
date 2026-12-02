@@ -23,6 +23,7 @@ import { Denied } from '../policy/errors'
 import { safeOpsEnabled } from '../safe-ops/runner'
 import { inSkills } from '../skills/guard'
 import { fileError } from '../team-files/errors'
+import { readdirTypesPinned } from '../policy/pinned'
 
 /** What the check reads of the files layer (the team files service or the file service: the same rules and paths). */
 export interface UploadFiles { fx: FsCtx; rules(): RuleSet; principal(userId: string): Principal }
@@ -72,7 +73,7 @@ export function chatAttachmentsPlace(db: Database, files: UploadFiles, folderPat
   // the one already there (several under different languages' names: the team's language first), else a new one
   const own = CHAT_FILES_FOLDER[teamDefaultLocale(db)] ?? CHAT_FILES_FOLDER.en
   let found: string[] = []
-  try { found = fs.readdirSync(base.abs, { withFileTypes: true }).filter((e) => e.isDirectory() && KNOWN.has(fold(e.name))).map((e) => e.name).sort() } catch { /* the write check decides */ }
+  try { found = readdirTypesPinned(base.abs).filter((e) => e.isDirectory() && KNOWN.has(fold(e.name))).map((e) => e.name).sort() } catch { /* the write check decides */ }
   const folder = `${base.rel}/${found.find((n) => fold(n) === fold(own)) ?? found[0] ?? own}`
   let exists = false
   try {

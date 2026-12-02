@@ -18,7 +18,7 @@ Trina AX 把团队的文件、技能和工具集中在一台服务器上。每�
 
 </div>
 
-https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
+https://github.com/user-attachments/assets/69b253cb-f86a-4322-b6b4-ad0065cf8e95
 
 <p align="center"><sub>入职第一天，新员工的 AI 能做什么？80 秒短片。</sub><br>开源（AGPL-3.0）· 自托管免费，不限人数<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-zh.png" height="44" alt="在 GitHub 上为 Trina AX 点 Star"></a><br><sub>点开后，再点页面顶部的 ☆ Star。Star 越多，知道 Trina AX 的团队就越多。</sub></p>
 
@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人用平常的话要一份方案、报告或清单时，AI 会自己找到团队的技能和模板，按和组长的 AI 一样的步骤、一样的格式来做。
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="刚入职的 Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案。Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后，Sam 之前给 Harbor Market 做的方案和 Jordan 的方案并排放在一起：设计一样，只有客户和数字不同。">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordan 入职第一天，Trina 首页显示“Welcome to Dawnroute, Jordan · Sam invited you”。Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案；Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后是“Same team skill, same result”：组长 Sam（在 Dawnroute 6 年）和新人 Jordan（第一天）的方案并排放在一起，设计一样。">
 
 ### 看同事怎么用 AI，再接着往下做
 
@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 团队的 AI 运行在团队服务器上，每一步也在那里决定；真正的操作在你自己的电脑上、你自己的 Chrome 里，用你已登录的网站完成。你的电脑只做服务器让它做的事：打开你允许的网站、使用你连接的应用、运行你点“运行”批准的命令。在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina 从电脑上附上 Expo booth staff.xlsx，请 Trina 在她的 Chrome 里把这些人登记到办公室的活动登记页。Trina 读完表格，从团队的 Expo brief 里找到登记页地址，在 Mina 的 Chrome 里填好 Dawnroute 活动登记页的两步：四个人，以及他们周四和周五的班次。页面显示“4 people and 8 shifts saved for booth B14”。">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina 从电脑上附上 Expo booth staff.xlsx，请 Trina 在她的 Chrome 里把这些人登记到办公室的活动登记页。Trina 读完表格，从团队的 Expo brief 里找到登记页地址，在 Mina 的 Chrome 里填好 Dawnroute 活动登记页的两步：四个人，以及他们周四和周五的班次。页面显示“4 people and 8 shifts saved for booth B14”。 接着在桌面应用里，她请 Trina 把展位排班表存成 CSV 放进下载文件夹：Trina 先显示要运行的完整命令，她点 Run，文件内容就打印在她自己的终端里。">
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 

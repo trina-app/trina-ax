@@ -9,6 +9,7 @@ import { PRODUCT } from '@mycel/shared'
 import { DEFAULT_LOCALE, type Locale } from '@mycel/shared/api'
 import { Denied, ToolError } from '../policy/errors'
 import { verifyChain } from '../policy/resolve'
+import { lstatPinned, mkdirPinned, openPinned, renamePinned, unlinkPinned } from '../policy/pinned'
 import { newId } from '../db'
 import { zonedParts } from '../system/time-zone'
 import { contentOrigin } from './timeline'
@@ -41,7 +42,9 @@ function refuseNotRegular(st: fs.Stats) {
 export function openToRead(abs: string, seen?: fs.Stats): { fd: number; st: fs.Stats } {
   if (seen) { refuseNotRegular(seen); return openChecked(abs, seen) }
   let fd: number
-  try { fd = fs.openSync(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0)) } catch (e: any) {
+  // a team path (policy/pinned.ts): no link at any step either; a server-owned path: the plain open
+  try { fd = openPinned(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0)) } catch (e: any) {
+    if (e instanceof Denied) throw e
     if (e.code === 'ELOOP' || e.code === 'EMLINK') throw new Denied('symbolic links are not followed')
     if (e.code === 'ENOENT') throw new ToolError('not found', 'not_found')
     throw new ToolError(`cannot open file (${e.code})`)
@@ -191,17 +194,19 @@ export function currentHash(abs: string): string | null {
 }
 
 export function atomicWrite(root: string, segs: string[], data: Uint8Array, opts: { createDirs?: boolean; existing?: number } = {}) {
-  // create missing parent folders one by one (names were checked by authorize)
+  // create missing parent folders one by one (names were checked by authorize), each in the one before it: the temp
+  // file, the check of the target and the rename are made in folders reached without a link (policy/pinned.ts), so a
+  // folder swapped for a link after the check never takes the write somewhere else
   let cur = root
   for (let i = 0; i < segs.length - 1; i++) {
     cur = path.join(cur, segs[i])
-    try { fs.mkdirSync(cur, { mode: 0o700 }) } catch (e: any) { if (e.code !== 'EEXIST') throw e }
+    try { mkdirPinned(cur, 0o700) } catch (e: any) { if (e.code !== 'EEXIST') throw e }
   }
   verifyChain(root, segs, true)
   const dir = path.join(root, ...segs.slice(0, -1))
   const target = path.join(dir, segs[segs.length - 1])
   const tmp = path.join(dir, PRODUCT.tmpPrefix + crypto.randomBytes(8).toString('hex'))
-  const fd = fs.openSync(tmp, C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW, 0o600)
+  const fd = openPinned(tmp, C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW, 0o600)
   try {
     let off = 0
     while (off < data.length) off += fs.writeSync(fd, data, off, data.length - off)
@@ -210,11 +215,11 @@ export function atomicWrite(root: string, segs: string[], data: Uint8Array, opts
   try {
     verifyChain(root, segs, true)
     try {
-      const st = fs.lstatSync(target)
+      const st = lstatPinned(target)
       if (!st.isFile() || st.nlink > 1) throw new Denied('target is not a regular file')
     } catch (e: any) { if (e instanceof Denied) throw e }
-    fs.renameSync(tmp, target)
-  } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
+    renamePinned(tmp, target)
+  } catch (e) { try { unlinkPinned(tmp) } catch { /* gone, or its folder moved: a temp name nobody lists */ } throw e }
 }
 
 function storeBlob(root: string, kind: 'history' | 'trash', bytes: Uint8Array): string {
@@ -301,7 +306,7 @@ export function moveToTrash(db: Database, root: string, segs: string[], by: { us
   const { bytes } = readRegular(abs, undefined, seen)
   verifyChain(root, segs)
   const storage = storeBlob(root, 'trash', bytes)
-  fs.unlinkSync(abs)
+  unlinkPinned(abs)
   const id = newId()
   const purge = new Date(Date.now() + 30 * 86400_000).toISOString()
   db.query('INSERT INTO trash_items (id, original_path, storage_path, size, deleted_by, turn_id, purge_at) VALUES (?,?,?,?,?,?,?)')

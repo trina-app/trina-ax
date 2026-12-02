@@ -18,7 +18,7 @@ Trina AX reúne los archivos, las skills y las herramientas de tu equipo en un s
 
 </div>
 
-https://github.com/user-attachments/assets/ba21aaa7-630c-4547-b33e-a1cbef0eab63
+https://github.com/user-attachments/assets/7490a0b8-6da2-4102-a475-4e2702db3552
 
 <p align="center"><sub>Lo que puede hacer la IA de un nuevo empleado el primer día. Un vídeo de 80 segundos.</sub><br>Código abierto (AGPL-3.0) · Autoalojamiento gratis, sin límite de personas<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-es.png" height="44" alt="Danos una estrella en GitHub"></a><br><sub>Después pulsa ☆ Star en la parte superior de la página. Una estrella ayuda a que más equipos encuentren Trina AX.</sub></p>
 
@@ -67,7 +67,7 @@ Una persona lo configura todo en el servidor del equipo. La IA de todos lo tiene
 
 La IA de todos parte de las mismas skills del equipo, las mismas apps conectadas y los mismos archivos. Así, cuando alguien recién llegado pide con sus propias palabras una propuesta, un informe o una checklist, su IA encuentra sola la skill y la plantilla del equipo, y sigue los mismos pasos y el mismo formato que la del jefe de equipo.
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="Jordan, recién llegado, le pide a Trina con sus propias palabras una propuesta para Northwind Foods. Trina usa sola la skill de propuestas y la plantilla del equipo, y la propuesta se abre. Al final, la propuesta que Sam hizo antes para Harbor Market y la de Jordan aparecen una al lado de la otra con el mismo diseño, cada una con su cliente y sus cifras.">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="En el primer día de Jordan, el inicio de Trina muestra «Welcome to Dawnroute, Jordan · Sam invited you». Jordan le pide a Trina con sus propias palabras una propuesta para Northwind Foods; Trina usa sola la skill de propuestas y la plantilla del equipo, y la propuesta se abre. Al final, «Same team skill, same result»: Sam (jefe de equipo, 6 años en Dawnroute) y Jordan (recién llegado, primer día) con sus propuestas una al lado de la otra y el mismo diseño.">
 
 ### Mira cómo usan la IA tus compañeros y retoma su trabajo donde lo dejaron
 
@@ -79,7 +79,7 @@ Abre la sesión de IA de un compañero en un proyecto del equipo para ver exacta
 
 La IA de tu equipo funciona en el servidor del equipo y decide allí cada paso; el trabajo en sí se hace en tu ordenador, en tu propio Chrome, con tus sesiones iniciadas. Tu ordenador solo hace lo que pide el servidor: abrir sitios que permitiste, usar apps que conectaste y ejecutar comandos que apruebas con Ejecutar. En los sitios web te pregunta antes de comprar, pagar, borrar algo para siempre o publicar en tu nombre.
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina adjunta Expo booth staff.xlsx desde su ordenador y le pide a Trina que registre a estas personas en el mostrador de eventos de la oficina, en su Chrome. Trina lee la hoja, encuentra la dirección del mostrador en el Expo brief del equipo y rellena los dos pasos del mostrador de eventos de Dawnroute en el Chrome de Mina: cuatro personas y luego sus turnos del jueves y del viernes. La página confirma «4 people and 8 shifts saved for booth B14».">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Mina adjunta Expo booth staff.xlsx desde su ordenador y le pide a Trina que registre a estas personas en el mostrador de eventos de la oficina, en su Chrome. Trina lee la hoja, encuentra la dirección del mostrador en el Expo brief del equipo y rellena los dos pasos del mostrador de eventos de Dawnroute en el Chrome de Mina: cuatro personas y luego sus turnos del jueves y del viernes. La página confirma «4 people and 8 shifts saved for booth B14». Después, en la app de escritorio, le pide a Trina que guarde el plan de turnos del stand como CSV en sus Descargas: Trina muestra el comando exacto, ella pulsa Run y el archivo se imprime en su propia terminal.">
 
 ### Comparte carpetas como en Google Drive. La IA de cada persona tiene el mismo acceso
 

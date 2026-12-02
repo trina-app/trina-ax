@@ -22,7 +22,7 @@ import type { Database } from 'bun:sqlite'
 import type { CredentialBroker } from '../credentials/broker'
 import { isCreditLimit } from '../credentials/store'
 import { providerError } from './anthropic-refusal'
-import { aliveSignal, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, type ProxyTurnEvent, type TokenRow } from './model-proxy'
+import { aliveSignal, overBudget, retryAfterSeconds, apiError, expectedAnswer, unreachable, toolPolicyOf, teamToolAllowed, type ProxyTurnEvent, type ToolPolicy, type TokenRow } from './model-proxy'
 
 export interface CodexPathDeps {
   db: Database
@@ -93,6 +93,67 @@ function checkTools(tools: unknown, depth = 0): string | null {
     if (type === 'web_search') (t as Record<string, unknown>).external_web_access = false
   }
   return null
+}
+
+/** Codex 0.163's own functions that stay on in the locked profile (engine/codex.ts): MCP resource reads and a question
+ * to the person, none of which reaches outside the turn. The real-Codex check (tests/engine/managed-real.ts) holds a
+ * new Codex to this same list before the engine follows it. */
+export const CODEX_BUILTIN_TOOLS: ReadonlySet<string> = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'request_user_input'])
+/** Codex's standalone web search function (namespace `web`, engine/codex.ts supports_standalone_web_search) */
+const CODEX_WEB_TOOLS: ReadonlySet<string> = new Set(['run'])
+/** the namespace Codex puts our MCP server's tools in (mcp_servers.team) */
+const TEAM_NAMESPACE = 'mcp__team'
+
+/** The tool lists of a Responses request: the top-level `tools` and every `tools` array inside `input` (the
+ * `additional_tools` item of a "responses lite" model, checkContent), as deep as checkContent reads. */
+function toolLists(b: Record<string, unknown>): unknown[][] {
+  const out: unknown[][] = []
+  if (Array.isArray(b.tools)) out.push(b.tools)
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 64 || !v || typeof v !== 'object') return
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return }
+    const o = v as Record<string, unknown>
+    if (Array.isArray(o.tools)) out.push(o.tools)
+    for (const [k, x] of Object.entries(o)) if (k !== 'tools' && k !== 'type' && typeof x === 'object' && x !== null) walk(x, depth + 1)
+  }
+  walk(b.input, 0)
+  return out
+}
+
+/**
+ * The tool names a Codex turn's model request may carry, as checkToolNames does for Claude (M1): our team tools in
+ * the `mcp__team` namespace on the turn's exact list (bookkeeping tools on any turn), Codex's inert built-ins
+ * (namespace `functions`), and only with web search its `web.run` and `web_search` tools. A flat function counts by
+ * the same names (`mcp__team__<tool>`, a built-in's own name). Any other namespace, a namespace in a namespace or any
+ * other name is outside the lockdown. Runs after checkResponsesRequest (the tool kinds). null = fine, else why not.
+ */
+export function checkCodexToolNames(body: unknown, policy: ToolPolicy): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const teamOk = teamToolAllowed(policy)
+  const bad: string[] = []
+  const fnName = (f: Record<string, unknown>) => (f.type === 'function' && typeof f.name === 'string' ? f.name : null)
+  for (const list of toolLists(body as Record<string, unknown>)) {
+    for (const t of list as Record<string, unknown>[]) {
+      if (!t || typeof t !== 'object') { bad.push(String(t)); continue }
+      if (t.type === 'web_search') { if (!policy.webSearch) bad.push('web_search'); continue }
+      if (t.type === 'namespace') {
+        const ns = typeof t.name === 'string' ? t.name : ''
+        const allowed = ns === TEAM_NAMESPACE ? teamOk : ns === 'functions' ? (n: string) => CODEX_BUILTIN_TOOLS.has(n)
+          : ns === 'web' && policy.webSearch ? (n: string) => CODEX_WEB_TOOLS.has(n) : null
+        const fns = Array.isArray(t.tools) ? (t.tools as Record<string, unknown>[]) : []
+        if (!allowed) { bad.push(`${ns || 'namespace'}.*`); continue }
+        for (const f of fns) {
+          const n = f && typeof f === 'object' ? fnName(f) : null
+          if (n === null || !allowed(n)) bad.push(`${ns}.${n ?? String((f as { type?: unknown })?.type)}`)
+        }
+        continue
+      }
+      const n = fnName(t)
+      if (n !== null && (CODEX_BUILTIN_TOOLS.has(n) || (n.startsWith(TEAM_NAMESPACE + '__') && teamOk(n.slice(TEAM_NAMESPACE.length + 2))))) continue
+      bad.push(n ?? String(t.type))
+    }
+  }
+  return bad.length ? `tools outside the lockdown: ${bad.slice(0, 10).map((x) => x.slice(0, 60)).join(', ')}` : null
 }
 
 /** null = forward (the body is changed in place: store false); else why the request is refused */
@@ -239,6 +300,14 @@ export async function handleCodex(req: Request, url: URL, d: CodexPathDeps): Pro
   if (refused) {
     d.refused(row, refused)
     return apiError(403, 'permission_error', `refused by the team server: ${refused}`)
+  }
+  // the lockdown of the turn's tools by exact name, as on the Claude path (checkToolNames, M1): the answer stops
+  const outside = search ? null : checkCodexToolNames(parsed, toolPolicyOf(row))
+  if (outside) {
+    d.refused(row, outside)
+    d.log?.warn('model request refused: tools outside the lockdown', { turn: row.turn_id, reason: outside })
+    d.onTurnEvent?.(row.turn_id, { type: 'lockdown', reason: outside })
+    return apiError(403, 'permission_error', `refused by the team server: ${outside}`)
   }
   // a page named by its address: nothing goes upstream, and the model is told what to use instead (a 403 would give
   // it only "aborted", and it would try again)

@@ -14,6 +14,7 @@ import { readScope } from '../../server/src/chat/read-scope'
 import { TurnFiles } from '../../server/src/files/service'
 import { makeHandler } from '../../server/src/mcp/protocol'
 import { findConverters, missingConverter } from '../../server/src/tools/make-file'
+import { pinnedSeam } from '../../server/src/policy/pinned'
 import { startHarness, type Harness, type TestSocket } from '../lib/b-harness'
 
 setDefaultTimeout(60_000)
@@ -162,5 +163,18 @@ describe('make_file outside a chat turn (nobody to ask): refused when it would w
     const r = await direct(null, { format: 'docx', content: '# P\n\n![p](shared/public.png)\n', output: 'shared/direct-ok.docx' })
     expect(r.isError).toBe(false)
     expect(exists('shared/direct-ok.docx')).toBe(true)
+  })
+
+  test('a picture that grows between its check and its read is refused (never more than the checked size is read)', async () => {
+    const pic = path.join(h.team, 'shared/grows.png')
+    fs.writeFileSync(pic, PNG)
+    const real = pinnedSeam.openSync
+    // the picture's open: the file gets longer right then (as a writer racing the check would make it)
+    pinnedSeam.openSync = (abs, flags, perm) => { const fd = real(abs, flags, perm); if (abs === pic) fs.appendFileSync(pic, Buffer.alloc(4096)); return fd }
+    let r
+    try { r = await direct(null, { format: 'docx', content: '# G\n\n![g](shared/grows.png)\n', output: 'shared/grows.docx' }) } finally { pinnedSeam.openSync = real }
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('changed while it was read')
+    expect(exists('shared/grows.docx')).toBe(false)
   })
 })

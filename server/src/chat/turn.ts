@@ -161,6 +161,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
+import { askRecordOutput } from './ask-record'
 import { givenSecrets, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
@@ -203,6 +204,7 @@ import { carriedReads, compactionsIn, forgetSessionText, mayCarryReads, saveRead
 import { ensureSummary, hashChain, HISTORY_SUMMARY_TOOL, lookupSummary, markSummaryFailed, summaryAi, summaryLines, summaryMode, SUMMARY_WAIT_MS, uncovered, type HistoryItem } from './history-summary'
 import { ownerId } from '../file-list/engine-reader'
 import { sessionPictures, slimSession } from './session-slim'
+import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 /** The engine message's note for a question typed in ⌘K and sent with "Ask Trina" (TurnSpec.origin 'search'). */
 export const SEARCH_ORIGIN_NOTE = '<from_search>\nThe user typed this in the app\'s search box and chose to ask you. When it reads as words to find rather than a question, find where they are: search_chats for their past chats, then rooms for team conversations, then the team files, and give each place found with its link. When it is a question, answer it.\n</from_search>'
@@ -2244,7 +2246,7 @@ export class TurnExec {
           revokeProxyTokens(rt.db, spec.turnId)
           const c = this.pickCredential('codex', exclude)
           if (!c) break
-          const t = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch } })
+          const t = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch, team: [...Object.keys(FILE_TOOLS), ...o.extraTools] } })
           const row = getRow(rt.db, c.credentialId)
           const meta = row ? metaOf(row) : {}
           const kind = c.kind === 'chatgpt' ? 'chatgpt' as const : 'openai-api-key' as const
@@ -2803,7 +2805,11 @@ export class TurnExec {
         this.updateStep(e.id, patch)
         if (patch.sources) this.rememberSearchResults(e.id)
         // the start of its result, for the same record (secrets hidden before it is cut)
-        if (this.stepNotes[stepId(e.id)] && e.output) this.noteStep(stepId(e.id), { o: stepResult(tool, this.redact(e.output)) })
+        // (an answer to the AI's question keeps only what its step shows: never the person's typed text, chat/ask-record.ts)
+        if (this.stepNotes[stepId(e.id)] && e.output) {
+          const out = tool === 'ask_user' ? askRecordOutput(e.output, this.steps.find((x) => x.id === stepId(e.id))?.detail, this.spec.locale) : e.output
+          this.noteStep(stepId(e.id), { o: stepResult(tool, this.redact(out)) })
+        }
         return
       }
       case 'agent_progress':
@@ -3627,7 +3633,7 @@ export class TurnExec {
   /** The names of the files right inside `d` that a listing, glob or grep showed (fileNameLevel each, as on disk now), out
    * of the call's `budget` of names: more files than are left in it: 2. */
   private childNamesLevel(d: string, budget: { left: number }): number {
-    const ents = fs.readdirSync(path.join(this.rt.files.fx.root, ...d.split('/')), { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.'))
+    const ents = readdirTypesPinned(path.join(this.rt.files.fx.root, ...d.split('/'))).filter((e) => e.isFile() && !e.name.startsWith('.'))
     budget.left -= ents.length
     if (budget.left < 0) return 2
     let level = 0
@@ -3844,8 +3850,8 @@ export class TurnExec {
     const todo: { abs: string; segs: string[]; rel: string[] }[] = [{ ...root, rel: [] }]
     while (todo.length) {
       const d = todo.pop()!
-      let ents: fs.Dirent[]
-      try { ents = fs.readdirSync(d.abs, { withFileTypes: true }) } catch { continue }
+      let ents: DirEntry[]
+      try { ents = readdirTypesPinned(d.abs) } catch { continue }
       for (const e of ents) {
         if (hiddenEntry(e.name, d.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(d.abs, e.name))) continue
         const segs = [...d.segs, e.name], rel = [...d.rel, e.name]
@@ -4907,7 +4913,7 @@ export class TurnExec {
           const r = authorize(fx, rules, me, start, 'list')
           if (!r.exists || !r.st?.isDirectory()) { note(start); return done() }
           let n = 0, files = false
-          for (const e of fs.readdirSync(r.abs, { withFileTypes: true })) {
+          for (const e of readdirTypesPinned(r.abs)) {
             if (hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || e.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
             const segs = [...r.segs, e.name]
             if (++n > 2000) {

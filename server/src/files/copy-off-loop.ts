@@ -1,5 +1,6 @@
 // A file copy that never holds the server's event loop (the thread that answers /api/health and every request).
 import fs from 'node:fs'
+import { copyPinned, lstatPinned, openPinned, renamePinned, unlinkPinned } from '../policy/pinned'
 
 const C = fs.constants
 
@@ -12,8 +13,9 @@ const C = fs.constants
  * removed on a failure.
  */
 export async function copyOffLoop(src: string, dst: string): Promise<void> {
-  try { await fs.promises.copyFile(src, dst, C.COPYFILE_EXCL | C.COPYFILE_FICLONE) } catch (e: any) {
-    if (e?.code !== 'EEXIST') try { fs.rmSync(dst, { force: true }) } catch { /* left: a temp name */ }
+  // a team path on either side: copied from the descriptor that was opened, without a link at any step (policy/pinned.ts)
+  try { await copyPinned(src, dst) } catch (e: any) {
+    if (e?.code !== 'EEXIST') try { unlinkPinned(dst) } catch { /* gone, or left: a temp name */ }
     throw e
   }
 }
@@ -29,23 +31,23 @@ export async function copyOffLoop(src: string, dst: string): Promise<void> {
  * since 0.20.2). A source that is not a regular, singly linked file is refused: a copy would follow a link.
  */
 export async function renameOrCopy(src: string, dst: string): Promise<'renamed' | 'copied'> {
-  const st = fs.lstatSync(src)
+  const st = lstatPinned(src)
   if (!st.isFile() || st.nlink > 1) throw new Error('not a regular file')
-  try { fs.renameSync(src, dst); return 'renamed' } catch (e: any) { if (e?.code !== 'EXDEV') throw e }
+  try { renamePinned(src, dst); return 'renamed' } catch (e: any) { if (e?.code !== 'EXDEV') throw e }
   await copyOffLoop(src, dst)
   try {
-    const after = fs.lstatSync(src)
+    const after = lstatPinned(src)
     if (after.ino !== st.ino || after.dev !== st.dev || after.size !== st.size) throw new Error('the file changed while it was copied')
-    const h = await fs.promises.open(dst, 'r')
+    const fd = openPinned(dst, C.O_RDONLY | (C.O_NONBLOCK ?? 0))
     try {
-      if ((await h.stat()).size !== st.size) throw new Error('the copy is short')
-      await h.sync()
-    } finally { await h.close() }
-  } catch (e) { try { fs.rmSync(dst, { force: true }) } catch { /* left: a temp name */ } throw e }
+      if (fs.fstatSync(fd).size !== st.size) throw new Error('the copy is short')
+      await new Promise<void>((ok, no) => fs.fsync(fd, (e) => (e ? no(e) : ok())))
+    } finally { fs.closeSync(fd) }
+  } catch (e) { try { unlinkPinned(dst) } catch { /* left: a temp name */ } throw e }
   return 'copied'
 }
 
 /** Rename `src` to `dst`; across volumes or mounts (EXDEV) a copy off the event loop (renameOrCopy), then `src` goes. */
 export async function moveOffLoop(src: string, dst: string): Promise<void> {
-  if (await renameOrCopy(src, dst) === 'copied') fs.rmSync(src, { force: true })
+  if (await renameOrCopy(src, dst) === 'copied') try { unlinkPinned(src) } catch (e: any) { if (e?.code !== 'ENOENT') throw e }
 }

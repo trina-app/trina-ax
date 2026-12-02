@@ -15,6 +15,7 @@ import type { FileService } from '../files/service'
 import type { Principal } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { badSegment, hiddenEntry } from '../policy/names'
+import { readdirPinned } from '../policy/pinned'
 
 /** The team path a link of `path` (as decoded) labelled `label` should open, or null to leave the link as it is. */
 export type FileLinkResolve = (path: string, label: string) => string | null
@@ -110,7 +111,7 @@ export function fileLinkResolver(files: FileService, user: () => Principal, know
     // a folder of the team only: no '..', hidden or odd name is listed (the model wrote it)
     if (dir && !dir.includes('\uFFFD') && segs.every((g, i) => g && !badSegment(g) && !hiddenEntry(g, i))) {
       let ents: string[] = []
-      try { ents = fs.readdirSync(path.join(files.fx.root, ...segs)) } catch { ents = [] }
+      try { ents = readdirPinned(path.join(files.fx.root, ...segs)) } catch { ents = [] }
       for (const n of names) {
         const hit = ents.find((e) => nfc(e) === n && !hiddenEntry(e, segs.length) && !badSegment(e))
         if (hit && readable(`${dir}/${hit}`)) return `${dir}/${hit}`

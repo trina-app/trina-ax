@@ -12,7 +12,7 @@
 //                  see its project, never another person's for a guest; a people-shared chat while I am in it:
 //                  chat/shared.ts Audiences.seesChat).
 import type { Database } from 'bun:sqlite'
-import { inPeopleAudienceSql, isSharedRow, notHiddenSql } from './chat-audience'
+import { inPeopleAudienceSql, isSharedRow, notHiddenSql, sharedRoomChatsSql } from './chat-audience'
 import { notInternalChat } from './internal-chats'
 
 /**
@@ -32,11 +32,12 @@ export function historyWhere(db: Database, me: string, o: { hidden?: boolean; on
     // the same five conditions, per row (chat-audience.ts inPeopleAudienceSql / notHiddenSql, correlated)
     : `(${t}.room_id IS NULL AND ${notInternalChat(db, `${t}.id`)} AND ${t}.deleted_at IS NULL AND (${t}.user_id = ?
     OR (${t}.shared_at IS NOT NULL AND EXISTS (SELECT 1 FROM messages hm WHERE hm.author_id = ? AND hm.chat_id = ${t}.id AND hm.role = 'user'))
-    OR (${t}.people_shared_at IS NOT NULL AND ${t}.project_id IS NULL AND EXISTS (SELECT 1 FROM chat_audience ha WHERE ha.chat_id = ${t}.id
+    OR (${t}.people_shared_at IS NOT NULL AND ${t}.project_id IS NULL AND (EXISTS (SELECT 1 FROM chat_audience ha WHERE ha.chat_id = ${t}.id
         AND ((ha.subject_type = 'user' AND ha.subject_id = ?) OR (ha.subject_type = 'group' AND ha.subject_id IN (SELECT hg.group_id FROM group_members hg WHERE hg.user_id = ?))))
+        OR ${t}.id IN (${sharedRoomChatsSql('?')}))
       ${o.hidden ? '' : `AND NOT EXISTS (SELECT 1 FROM chat_list_hidden hh WHERE hh.chat_id = ${t}.id AND hh.user_id = ?)`})))`
-  // user_id, the messages' author, the audience's two, the hidden list's one
-  return { sql, args: Array<string>(o.hidden ? 4 : 5).fill(me) }
+  // user_id, the messages' author, the audience's three (chat-audience.ts IN_PEOPLE_AUDIENCE_BINDS), the hidden list's one
+  return { sql, args: Array<string>(o.hidden ? 5 : 6).fill(me) }
 }
 
 /** The per-row part of the rule (after historyWhere): a shared chat only while `me` sees it now. */

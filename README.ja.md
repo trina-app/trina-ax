@@ -18,7 +18,7 @@ Trina AXは、チームのファイル・スキル・ツールを1台のサー�
 
 </div>
 
-https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
+https://github.com/user-attachments/assets/9d48b157-441c-4612-a157-bc15418acce7
 
 <p align="center"><sub>80秒でわかる、新入社員のAIが初日にできること。</sub><br>オープンソース（AGPL-3.0）・セルフホストなら無料、人数制限なし<br><br><a href="https://github.com/trina-app/trina-ax?tab=readme-ov-file"><img src="docs/images/readme/v4/star-ja.png" height="44" alt="GitHubでTrina AXにスターを付ける"></a><br><sub>そのあと、ページ上部の［☆ Star］を押してください。スターが増えると、ほかのチームもTrina AXを見つけやすくなります。</sub></p>
 
@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 全員のAIが、同じチームのスキル・接続したアプリ・ファイルから仕事を始めます。だから新人が提案書やレポート、チェックリストをふだんの言葉で頼んでも、AIがチームのスキルとテンプレートを自分で見つけ、リーダーのAIと同じ手順で、同じ書式で作ります。
 
-<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="入ったばかりのJordanが、Northwind Foods向けの提案書をふだんの言葉でトリナに頼みます。トリナはチームの提案書スキルとテンプレートを自分で見つけて使い、できた提案書が開きます。最後に、Samが以前作ったHarbor Market向けの提案書とJordanの提案書を並べると、デザインは同じで、顧客と数字だけが違います。">
+<img src="docs/images/readme/v9/same-skill.webp" width="100%" alt="Jordanの初出勤日、トリナのホームに「Welcome to Dawnroute, Jordan · Sam invited you」と表示されます。JordanがNorthwind Foods向けの提案書をふだんの言葉で頼むと、トリナがチームの提案書スキルとテンプレートを自分で見つけて使い、提案書が開きます。最後は「Same team skill, same result」：リーダーのSam（Dawnroute 6年目）と新人のJordan（初日）の提案書が、同じデザインで並びます。">
 
 ### 同僚のAIの使い方を見て、そのまま続きから
 
@@ -79,7 +79,7 @@ https://github.com/user-attachments/assets/ec5f648a-7417-4e31-94df-e860b353b709
 
 トリナのAIはチームのサーバーで動き、実際の作業はあなたのパソコンの自分のChromeで、サインイン済みのサイトを使って行います。あなたのパソコンは、サーバーに頼まれたことだけをします。許可したサイトを開く、接続したアプリを使う、［実行］で承認したコマンドを実行する、だけです。Webサイトでは購入・支払い、完全な削除、あなたとしての送信や投稿の前に確認します。
 
-<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Minaがパソコンにある Expo booth staff.xlsx を添付し、自分のChromeで社内のイベント窓口にこの人たちを登録するよう頼みます。トリナはシートを読み、チームのExpo briefから窓口のアドレスを見つけて、MinaのChromeでDawnrouteのイベント窓口の2つのステップを入力します。4人と、木曜・金曜のシフトです。ページに「4 people and 8 shifts saved for booth B14」と表示されます。">
+<img src="docs/images/readme/v9/your-chrome.webp" width="100%" alt="Minaがパソコンにある Expo booth staff.xlsx を添付し、自分のChromeで社内のイベント窓口にこの人たちを登録するよう頼みます。トリナはシートを読み、チームのExpo briefから窓口のアドレスを見つけて、MinaのChromeでDawnrouteのイベント窓口の2つのステップを入力します。4人と、木曜・金曜のシフトです。ページに「4 people and 8 shifts saved for booth B14」と表示されます。 続いてデスクトップアプリで、ブースのシフト表をCSVでダウンロードフォルダに保存するよう頼むと、トリナが実行するコマンドをそのまま見せ、Minaが［Run］を押すと自分のターミナルにファイルの中身が表示されます。">
 
 ### Googleドライブのようにフォルダーを共有。一人ひとりのAIも同じ権限に
 

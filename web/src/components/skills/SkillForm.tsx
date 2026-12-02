@@ -208,7 +208,7 @@ export function SkillForm({ path, skill: given, onDone, onSkip, skipLabel, onCom
           <textarea value={free} onChange={(e) => setFree(e.target.value)} rows={3} maxLength={SKILL_INPUT_TEXT_MAX} placeholder={t('skillForm.requestHint')} className={`${inputCls} h-auto min-h-16 resize-y py-2`} data-testid="skill-input-free" />
         </Field>
       )}
-      <p className="text-xs text-faint">{onCompose ? t('skillForm.noSecrets') : `${t('skillForm.noSecrets')} ${t('skillForm.newChat')}`}</p>
+      {!onCompose && <p className="text-xs text-faint">{t('skillForm.newChat')}</p>}
       {error && <ErrorNote>{error}</ErrorNote>}
       {noAi ? (
         // the one line the message box shows, in the run button's place (its own button connects or asks the owner)
