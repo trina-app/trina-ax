@@ -4,6 +4,7 @@ import { seesChatFiles } from './chat-files-access'
 import { chatFileCopyOf, chatMadeOwnFile, chatOwnsFile } from './chat-file-tool'
 import { landingPaths } from './places-copy'
 import { liveSources } from './answer-share'
+import { cardAnswer } from './card-answer'
 import { ALWAYS_VALUE, LIVE_CLIENTS, RAN_UNDER_AUTO, alwaysHere, alwaysNote, keepAlways, teamAllowsAlways, withAlways, type AlwaysPlace, type AutoCall } from './always-allow'
 import { keepWarnSeen, sharedAllowed, warnPlace, warnSeen } from '../integrations/connections/tool-allow'
 import { BROWSER_NOTICE, browserWarnSeen, keepBrowserWarnSeen, type OwnService } from './browser-notice'
@@ -6702,15 +6703,14 @@ export class TurnExec {
   /** POST /api/turns/:id/answer. 'closed' = no such open request (already answered / expired); 'not_an_option' = a
    * safety check of the server (origin 'server') answered with anything but one of its own options or no answer: those
    * are decided by their buttons only, so typed text is refused whatever the app sends (before, it counted as "no").
-   * The option's value itself ('allow', 'save') is accepted from any client; the web app never types into these cards. */
-  answer(requestId: string, kind: TurnRequest['kind'], value: unknown): 'ok' | 'closed' | 'not_an_option' {
+   * An option is named by its value ('allow', 'save') or by what its button says (chat/card-answer.ts): the call gets
+   * the value either way. */
+  answer(requestId: string, kind: TurnRequest['kind'], raw: unknown): 'ok' | 'closed' | 'not_an_option' {
     const r = this.requests.get(requestId)
     if (!r || r.request.kind !== kind) return 'closed'
-    if (r.request.kind === 'ask_user' && r.request.origin === 'server' && value !== null) {
-      const options = new Set((r.request.options ?? []).map((o) => o.value))
-      const one = Array.isArray(value) && value.length === 1 ? value[0] : value
-      if (typeof one !== 'string' || !options.has(one)) return 'not_an_option'
-    }
+    const matched = cardAnswer(r.request, raw)
+    if (!matched.ok) return 'not_an_option'
+    const value = matched.value
     // a connect_service card ends only with an outcome POST /api/turns/:id/connect made (/answer cannot name the kind)
     if (r.request.kind === 'connect_service' && value !== null && !ConnectOutcome.safeParse(value).success) return 'not_an_option'
     this.closeRequest(requestId, value, 'answered')

@@ -36,7 +36,8 @@ import { disablePlacelessGuests } from '../admin/guests'
 import { atLeast, type Principal } from '../policy/access'
 import { audit } from '../admin/audit'
 import { tr } from '../chat/i18n'
-import { answersToSave, answerWords, cardAnswerOk, labelsHidden, openQuestion, openQuestionsOf, pressParent, recordAnswer, turnOfQuestion } from '../chat/open-questions'
+import { cardAnswer, notOption } from '../chat/card-answer'
+import { answersToSave, answerWords, labelsHidden, openQuestion, openQuestionsOf, pressParent, recordAnswer, turnOfQuestion } from '../chat/open-questions'
 import { noLongerMember } from '../chat/project-joins'
 import { chatEnginesFor, checkChatEngineChange, newChatEngine, turnEngine, type TurnEngine } from '../admin/engine-choice'
 import { budgetBlock } from '../admin/budgets'
@@ -1028,7 +1029,7 @@ export const chatsRoutes: RouteModule = {
      * message the answers (Claude resumes its session there). The chat must still take a message from the caller now
      * (access, no other answer running, the budget): else the card stays open and the error says why.
      */
-    const answerLater = (c: Context<AppEnv>, auth: AuthInfo, turnId: string, requestId: string, q: NonNullable<ReturnType<typeof openQuestion>>, value: unknown) => {
+    const answerLater = (c: Context<AppEnv>, auth: AuthInfo, turnId: string, requestId: string, q: NonNullable<ReturnType<typeof openQuestion>>, raw: unknown) => {
       const locale = c.get('locale')
       const a = chatOf(rt, c, auth, q.chatId, 'continue')
       messageInChat(rt, a.row.id, q.messageId)
@@ -1037,8 +1038,11 @@ export const chatsRoutes: RouteModule = {
       const asking = rt.activeTurn(a.row.id) === turnId
       if (!asking) { busy(a, locale, auth.user.id); nextCheck(rt, a, locale, auth.user.id) }
       checkBudget(ctx, auth.user.id, locale)
-      // a safety card: its own buttons only, as before (its call runs again with this answer)
-      if (!cardAnswerOk(q.request, value)) fail('validation', tr('answerNotOption', locale))
+      // a safety card: its own buttons only, as before (its call runs again with this answer); an option named by its
+      // button's words counts as that option (chat/card-answer.ts)
+      const matched = cardAnswer(q.request, raw)
+      if (!matched.ok) fail('validation', notOption(matched.options, locale))
+      const value = matched.ok ? matched.value : null
       const r = recordAnswer(ctx.db, requestId, value)
       if (r.state === 'closed') fail('conflict', tr('requestClosed', locale))
       // (the other waiting cards an "Always allow" answered with it close too: chat/open-questions.ts alwaysAlso)
@@ -1085,9 +1089,10 @@ export const chatsRoutes: RouteModule = {
       // a card for one desktop window (a browser site) is answered from that window only, as when it waited in its call
       if (later?.window && windowOf(c, rt.hub, auth) !== later.window) fail('conflict', tr('requestClosed', c.get('locale')))
       if (later) return answerLater(c, auth, params.id, body.requestId, later, value)
+      const open = exec?.openRequest(body.requestId)
       const done = exec ? exec.answer(body.requestId, body.kind, value) : 'closed'
       if (done === 'closed') fail('conflict', tr('requestClosed', c.get('locale')))
-      if (done === 'not_an_option') fail('validation', tr('answerNotOption', c.get('locale')))
+      if (done === 'not_an_option') fail('validation', notOption(open?.kind === 'ask_user' ? (open.options ?? []).map((o) => o.label) : [], c.get('locale')))
     })
 
     // a card's long text (chat/card-fold.ts): the turn's own person, while the card is open

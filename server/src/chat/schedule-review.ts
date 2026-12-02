@@ -9,6 +9,7 @@
 // The same "다시 확인" answers a task whose save folder lapsed (chat/schedule-scope.ts: moved, renamed, deleted, its
 // rules changed, the owner's write access gone): its card shows the folder as it is now, with how many can read it, and
 // "다시 허용" keeps saving there; until then runs save in the owner's own folder.
+import { notOption, optionValue } from './card-answer'
 import crypto from 'node:crypto'
 import type { Locale, ScheduleReviewCard } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
@@ -82,8 +83,10 @@ export function confirmReview(ctx: AppContext, rt: ChatRuntime, userId: string, 
   const { card, options, requestId, writable, scope, again } = build(ctx, s, L)
   // a card that no longer matches first (its answers may have changed with it), then only its own answers
   if (body.requestId !== requestId) throw new HttpError('conflict', tr('scheduleCardChanged', L), { params: { reason: 'schedule_card_changed' } })
-  if (!options.some((o) => o.value === body.answer)) throw new HttpError('validation', tr('answerNotOption', L))
-  if (body.answer === 'keep') return s
+  // an option by its value or by its button's words (chat/card-answer.ts); nothing else
+  const picked = optionValue(options, body.answer)
+  if (picked === null) throw new HttpError('validation', notOption(options.map((o) => o.label), L))
+  if (picked === 'keep') return s
   if (again) {
     const cols = scopeColumns(scope.save, scope.sources, [])
     ctx.db.transaction(() => {
@@ -96,8 +99,8 @@ export function confirmReview(ctx: AppContext, rt: ChatRuntime, userId: string, 
   const blocked = rt.schedules.resumeBlockedReason({ ...s, enabled: 0 }, now)
   if (blocked) throw new HttpError('conflict', tr(blocked === 'completed' ? 'scheduleCompleted' : 'scheduleExpired', L), { params: { reason: `schedule_${blocked}` } })
   const next = nextRun(s, now, rt.timeZone)
-  const connections = body.answer === 'resume_write' ? writable.map((r) => r.id) : []
-  const cols = scopeColumns(scope.save, scope.sources, body.answer === 'resume_write' ? scope.sends.map((x) => ({ connectionId: x.connectionId, pins: x.pins })) : [])
+  const connections = picked === 'resume_write' ? writable.map((r) => r.id) : []
+  const cols = scopeColumns(scope.save, scope.sources, picked === 'resume_write' ? scope.sends.map((x) => ({ connectionId: x.connectionId, pins: x.pins })) : [])
   ctx.db.transaction(() => {
     ctx.db.query(`UPDATE schedules SET confirmed_at=?, review_since=NULL, allowed_urls=?, write_connections=?, enabled=?, next_run_at=?, pending_due_at=NULL, retry_at=NULL,
       save_folder=?, save_folder_id=?, save_rule=?, save_readers=?, save_sources=?, personal_sends=?, save_lapsed_at=NULL, save_lapse_reason=NULL
