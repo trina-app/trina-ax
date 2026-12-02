@@ -6,6 +6,7 @@ import { API } from '@mycel/shared/api'
 import type { RouteModule } from './module'
 import { fail } from '../http/errors'
 import { getChatRuntime } from '../chat/runtime'
+import { ownWindow, windowOf } from '../http/window-owner'
 import { MCP_CALL_MAX_BYTES } from '../integrations/connections/mcp'
 import { linkResponse } from '../integrations/connections/local-file-links'
 
@@ -16,12 +17,14 @@ export const localAppsRoutes: RouteModule = {
     const rt = getChatRuntime(ctx)
     kit.handle(API.pollLocalCalls, async ({ c, query, auth }) => {
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(query.windowId)) fail('validation', undefined, { fields: { 'query.windowId': 'bad window id' } })
-      const calls = await rt.localRelay.poll(auth.user.id, query.windowId, query.waitMs ?? 25_000, c.req.raw.signal)
+      // only the sign-in that owns this window polls it (docs/decisions/20261201-window-session-binding.md)
+      const calls = await rt.localRelay.poll(auth.user.id, ownWindow(rt.hub, auth, query.windowId), query.waitMs ?? 25_000, c.req.raw.signal)
       return { calls }
     })
     // an answer may carry a screenshot inline, as an MCP server's does (mcp.ts MCP_CALL_MAX_BYTES)
-    kit.handle(API.postLocalResult, ({ body, auth }) => {
-      if (!rt.localRelay.result(auth.user.id, body)) fail('not_found')
+    // the result names its window (x-mycel-window), which this sign-in owns; only the window the call went to answers it
+    kit.handle(API.postLocalResult, ({ c, body, auth }) => {
+      if (!rt.localRelay.result(auth.user.id, body, windowOf(c, rt.hub, auth) ?? undefined)) fail('not_found')
     }, { jsonLimit: MCP_CALL_MAX_BYTES + 1024 * 1024 })
     // a team file that an app's code or task downloads (local-file-links.ts): outside /api, the token is the auth (the
     // app on the computer has no sign-in of the team page), one download

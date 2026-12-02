@@ -220,11 +220,12 @@ export async function seedStoryState(o: { baseUrl: string; content: DemoContent;
   const atOf = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString()
   const anon = new ApiClient({ baseUrl: o.baseUrl, fetch: o.fetch })
   const clients = new Map<string, ApiClient>()
+  const passwordOf = (username: string) => same(username, c.owner.username) ? o.ownerPassword : DEMO_PASSWORD
   const as = async (username: string) => {
     const key = username.toLowerCase()
     let api = clients.get(key)
     if (!api) {
-      const password = same(username, c.owner.username) ? o.ownerPassword : DEMO_PASSWORD
+      const password = passwordOf(username)
       const r = await anon.call(API.login, { body: { username, password, client: 'web', tokenMode: 'bearer' } })
       api = new ApiClient({ baseUrl: o.baseUrl, fetch: o.fetch, token: r.token! })
       clients.set(key, api)
@@ -259,7 +260,8 @@ export async function seedStoryState(o: { baseUrl: string; content: DemoContent;
     // 0b. job titles and e-mails, each set by its person (the free-roam audit, QA TC-5619)
     for (const a of accountsOf(c)) {
       if (a.title) await (await as(a.username)).call(API.updateMyProfile, { body: { title: a.title } })
-      if (a.email) await (await as(a.username)).call(API.updateMe, { body: { email: a.email } })
+      // a new e-mail needs the account's password again (PATCH /api/me, CASA 2.4.1)
+      if (a.email) await (await as(a.username)).call(API.updateMe, { body: { email: a.email, password: passwordOf(a.username) } })
     }
 
     // 1. who invited whom, and the connections (the fakes answer them)

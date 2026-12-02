@@ -15,6 +15,9 @@ import * as coreServer from '../../server/src/server'
 import { testConfig } from './a-lib'
 import { OpsService } from '../../server/src/system/ops'
 import * as systemEngines from '../../server/src/system/engines'
+/** the pinned Claude Code (versions.json): a fake engine prints it, so the admin check calls it supported */
+const CODEX_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['codex-cli']
+const CLAUDE_PIN: string = JSON.parse(require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', '..', 'versions.json'), 'utf8'))['claude-code']
 
 // Real launcher, synthetic login only. The server-prepared home must survive until exec,
 // while switching to another engine must still clear any leftover Codex login.
@@ -64,7 +67,7 @@ describe('Codex executable selection across diagnostics, runtime and launcher', 
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cx-path-')))
     local = executable(path.join(dir, 'home/.local/bin/codex'), 'codex-cli 0.162.0-alpha.3')
     brew = executable(path.join(dir, 'opt/homebrew/bin/codex'), 'codex-cli 0.164.0')
-    claude = executable(path.join(dir, 'home/.local/bin/claude'), '2.1.305 (Claude Code)')
+    claude = executable(path.join(dir, 'home/.local/bin/claude'), `${CLAUDE_PIN} (Claude Code)`)
     oldPath = process.env.PATH
     process.env.PATH = `${path.dirname(brew)}:${oldPath ?? ''}`
     homeSpy = spyOn(os, 'homedir').mockReturnValue(path.join(dir, 'home'))
@@ -138,9 +141,9 @@ describe('Codex executable selection across diagnostics, runtime and launcher', 
   })
 
   test('an explicit executable overrides .local/bin and PATH', async () => {
-    const explicit = executable(path.join(dir, 'override/codex'), 'codex-cli 0.163.0')
+    const explicit = executable(path.join(dir, 'override/codex'), `codex-cli ${CODEX_PIN}`)
     ctx.config.engine.codexBin = explicit
-    await selected(explicit, '0.163.0', 'ok')
+    await selected(explicit, CODEX_PIN, 'ok')
   })
 
   test('a missing explicit executable never falls back to a supported PATH executable', async () => {

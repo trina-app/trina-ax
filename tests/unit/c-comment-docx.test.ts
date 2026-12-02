@@ -150,9 +150,11 @@ describe('comment_docx: saved like edit_hwp', () => {
   })
 
   withPandoc('what the chat read may not go where more people see it unasked: a private file read first, then a comment in place asks (no answer: nothing saved)', async () => {
-    put('users/bob/private.md', '비공개 메모: 단가 25,000원')
+    // private content: a 1:1 chat with erin (bob's own files are his to put anywhere: docs/decisions/20261201-no-taint-cards.md)
+    const dm = (await h.api('bob').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: dm }, body: { body: '비공개 메모: 단가 25,000원', clientMessageId: 'cm-' + crypto.randomUUID(), mentions: [], fileIds: [] } })
     const before = read('shared/contracts/계약서.docx')
-    const r = await turn(fake({ tool: 'read', args: { file_path: 'users/bob/private.md' } }, { tool: 'read', args: { file_path: 'shared/contracts/계약서.docx' } }, { ...call, args: { ...call.args, comments: [{ on: '제4조', text: '단가 25,000원' }] } }))
+    const r = await turn(fake({ tool: 'room_read', args: { room: dm } }, { tool: 'read', args: { file_path: 'shared/contracts/계약서.docx' } }, { ...call, args: { ...call.args, comments: [{ on: '제4조', text: '단가 25,000원' }] } }))
     expect(r.content).toContain('more people can see that folder')
     expect(Buffer.from(read('shared/contracts/계약서.docx')).equals(Buffer.from(before))).toBe(true)
   })

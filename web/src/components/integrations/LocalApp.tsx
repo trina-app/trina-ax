@@ -10,6 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { COMMAND_REFUSED, commandStyleFor, localCommandLines, splitCommand, windowsShare, type Integration, type LocalAppSpec } from '@mycel/shared/api'
 import { api, API, errorText } from '../../lib/api'
 import { desktop, settingsNotKeptKey } from '../../lib/desktop'
+import { computersOf, forThisComputer } from '../../lib/integrations'
 import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
 import { Button, Field, Modal, inputCls } from '../ui'
@@ -37,7 +38,7 @@ export function settingLines(text: string): Record<string, string> | null {
 
 /** Add an app on this computer: the desktop app asks in its own window while this waits (the check runs the program
  * once). */
-export const createLocalApp = (name: string, spec: LocalAppSpec) => api.call(API.createLocalIntegration, { body: { name, spec } })
+export const createLocalApp = (name: string, spec: LocalAppSpec) => api.call(API.createLocalIntegration, { body: { name, spec } }).then(forThisComputer)
 
 /** "A program on this computer" in Add custom connector (IntegrationDialog.tsx): its fields and its save. `save` gives
  * the new connection, or null when a field needs fixing or the server refused (the error shows in `fields`). */
@@ -70,7 +71,7 @@ export function useLocalProgram(): { fields: ReactNode; save: () => Promise<Inte
       if (Object.keys(values).length) {
         const kept = await localAppsBridge()?.setSettings(i.id, values)
         if (kept !== 'saved') toast({ level: 'warn', text: t(settingsNotKeptKey(kept)) })
-        else i = await api.call(API.refreshIntegration, { params: { id: i.id }, body: {} })
+        else i = forThisComputer(await api.call(API.refreshIntegration, { params: { id: i.id }, body: {} }))
       }
       return i
     } catch (e) {
@@ -100,6 +101,24 @@ export function useLocalProgram(): { fields: ReactNode; save: () => Promise<Inte
 export function LocalAppWhere() {
   const t = useT()
   return <Note testId="local-app-where">{t(localAppsBridge() ? 'localApps.whereHere' : 'localApps.whereElsewhere')}</Note>
+}
+
+/** Each of the person's computers that checked it, in one line ("MacBook Pro: 연결됨 · Windows PC (이 컴퓨터): 설치 안 됨"),
+ * only for two or more computers (docs/decisions/20261201-device-facts-phase0.md): one computer sees nothing new */
+export function LocalAppDevices({ i }: { i: Pick<Integration, 'kind' | 'devices'> }) {
+  const t = useT()
+  const rows = computersOf(i)
+  if (!rows.length) return null
+  return (
+    <p className="text-xs text-muted" data-testid="local-app-devices">
+      {rows.map((r, n) => (
+        <span key={`${r.name}-${n}`} data-testid="local-app-device" data-state={r.state}>
+          {n > 0 && ' · '}
+          {r.here ? t('integrations.devices.here', { name: r.name }) : r.name}: {t(r.state === 'connected' ? 'integrations.status.connected' : r.state === 'missing' ? 'integrations.devices.missing' : 'integrations.status.error')}
+        </span>
+      ))}
+    </p>
+  )
 }
 
 /** On an app on the computer's page, in its details: what runs, Running and Stop (in the desktop app), and its settings

@@ -121,9 +121,10 @@ export function cardEndShort(end: CardEnd): string {
 }
 
 /** The next step after a card that got no answer in time (QA TC-ask1-19: "ask the user whether to post it" brought a
- * question in words and then the same card again, three asks for one post): no question, one closing line; the user's
- * yes later brings one fresh card with the state of then. */
-export const TIMEOUT_NEXT = 'end the answer with one short line that it was not done because the card got no answer, and that you will do it when the user says so (their yes then brings one fresh card); ask nothing about it'
+ * question in words and then the same card again, three asks for one post): no question, one line on what is pending,
+ * the rest of the work goes on (docs/decisions/20261201-card-never-alone.md); the user's yes later brings one fresh
+ * card with the state of then. */
+export const TIMEOUT_NEXT = 'say in one short line that this was not done because the card got no answer and that you will do it when the user says so (their yes then brings one fresh card), then go on with any other part of the request that does not depend on it; ask nothing more about it'
 
 /** The next step for a card that ended without a yes: ask what instead (a no), one closing line (no answer in time),
  * ask again (the answer stopped), or do it in a chat (nobody to ask). */

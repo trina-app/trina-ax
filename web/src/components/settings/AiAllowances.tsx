@@ -88,7 +88,7 @@ export function AiAllowances({ folded = false, bridge = browserSettingsBridge() 
   }
   const roomName = (a: RoomFilesAllowance) => (a.room.kind === 'dm' ? t('composer.roomDm', { name: title(a.room) }) : title(a.room))
   // "Always allow" on a kind of card (docs/DECISIONS.md "Always allow on every card"): what it covers, in plain words
-  const cardName = (a: CardAllowance) => t(`allowances.card.${a.card}` as 'allowances.card.remember')
+  const cardName = (a: CardAllowance) => t(`allowances.card.${a.card}` as 'allowances.card.delete_files')
   // a site for good: the AI's web addresses, or the in-app browser's office-network addresses
   const siteWhat = (a: SiteAllowance) => t(a.place === 'office' ? 'allowances.siteOffice' : 'allowances.siteWeb')
   return (

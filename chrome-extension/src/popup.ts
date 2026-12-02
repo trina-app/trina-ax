@@ -5,6 +5,7 @@ import type { PopupStatus } from './worker'
 import { extLocale, t, uiLanguage, useLocale } from './i18n'
 import type { Locale } from './messages'
 import { connectFailureKey } from './pair-errors'
+import { appLinksOn, PANEL_COMMAND, shortcutText } from './platform'
 import { plainHost, probeTeam } from './pairing'
 import { localSetupCommand } from '../../shared/src/chrome-local'
 import type { LocalStatus } from './local'
@@ -26,9 +27,15 @@ let renaming: string | null = null
 /** Chrome's prompt for the team address is open (this popup asked): nothing says "not allowed" until it is answered
  * (released-app QA of 0.22.0: the error showed while the prompt was still coming up) */
 let asking = false
-/** the language of the team page in front (read at the click that opened the popup): before any team told this profile
- * the person's language, the Connect screen speaks it (a Korean team page, an English Chrome: Korean), else Chrome's */
+/** the language of the team page in front (read once it answered as a team): before any team told this profile the
+ * person's language, the Connect screen speaks it (a Korean team page, an English Chrome: Korean), else Chrome's */
 let pageLocale: Locale | null = null
+/** the desktop app can link this profile from its Settings › Browser here: on a Mac and on Linux, where it registers its
+ * native helper; the Windows app registers none (desktop chrome-profiles.ts nativeHostDirs), so Windows gets no such
+ * hint (QA TC-9639) */
+let appLinks = false
+/** the side panel's key as Chrome assigned it (null: none, the person can pick one), read once at open */
+let panelKey: string | null = null
 /** the page in front's address is allowed already (Chrome then asks nothing for it at Connect) */
 let originGranted = false
 /** the team Connect screen was opened from the first screen (standalone is the first choice when nothing is linked) */
@@ -137,7 +144,12 @@ function render(s: PopupStatus) {
     }
     app.append(el('p', { cls: 'note', textContent: t('stopHint') }))
   } else if (s.stopped) app.append(el('p', { textContent: t('stopped') }))
-  app.append(el('p', { cls: 'note', textContent: t('groupHint') }), el('hr'))
+  app.append(
+    el('p', { cls: 'note', textContent: t('groupHint') }),
+    // the real key, or where to pick one (QA TC-9634: Chrome had dropped the suggested key on Windows and Linux)
+    el('p', { cls: 'note', textContent: panelKey ? t('shortcutKey', [panelKey]) : t('shortcutNone') }),
+    el('hr'),
+  )
   // the person's own AI apps on this computer as well (standalone beside the team link)
   if (localOn) app.append(...localBlock(s))
   else if (localOpen) app.append(...setupBlock(s))
@@ -291,7 +303,7 @@ function teamChoice(s: PopupStatus): Node[] {
     }
     if (otherOpen) queueMicrotask(() => input.focus())
   } else out.push(el('button', { cls: 'link', textContent: t('otherAddress'), onclick: () => ((otherOpen = true), void refresh()) }))
-  out.push(el('p', { cls: 'note', textContent: t('appConnectHint') }))
+  if (appLinks) out.push(el('p', { cls: 'note', textContent: t('appConnectHint') }))
   return out
 }
 
@@ -341,6 +353,8 @@ async function start() {
   // shown inside the side panel (its ⋯, or its Connect screen): as wide as the panel
   if (new URLSearchParams(location.search).get('in') === 'panel') document.body.classList.add('in-panel')
   // activeTab: the address of the page in front, given for this click only
+  appLinks = appLinksOn((await chrome.runtime.getPlatformInfo().catch(() => null))?.os)
+  panelKey = shortcutText((await chrome.commands.getAll().catch(() => [])).find((c) => c.name === PANEL_COMMAND)?.shortcut)
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [])
   const front = tab?.url && /^https?:\/\//.test(tab.url) ? origin(tab.url) : null
   // the page in front is offered only when it answers as a team (the team answers its health check to this extension
@@ -350,15 +364,22 @@ async function start() {
     const u = new URL(front)
     originGranted = await chrome.permissions.contains({ origins: [`${u.protocol}//${u.hostname}/*`] }).catch(() => false)
   }
-  if (front && tab?.id !== undefined) pageLocale = extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) ?? null
+  // the team's page speaks the person's language: before this browser is linked the popup speaks it too (the worker's
+  // status carries the language the last team told first, else the browser's), never the language of another site in
+  // front (QA TC-9640)
+  const teamPageLocale = async () => (tab?.id !== undefined ? extLocale((await chrome.tabs.detectLanguage(tab.id).catch(() => '')).split('-')[0]) : null)
   // a team answers at once; a slow one is offered as soon as it answered (the field shows until then)
-  void isTeam.then((ok) => {
+  // (its language with it: the Connect screen is drawn once, in that language, not first in Chrome's)
+  const teamReady = isTeam.then(async (ok) => {
+    if (!ok) return
+    const l = await teamPageLocale()
     // (not under the person's hands: once they typed an address, the field stays)
-    if (!ok || typed.trim()) return
+    if (typed.trim()) return
+    if (l) pageLocale = l
     activeOrigin = front
     void refresh()
   })
-  await Promise.race([isTeam, new Promise((r) => setTimeout(r, 1500))])
+  await Promise.race([teamReady, new Promise((r) => setTimeout(r, 1500))])
   await refresh()
   // the state changes while the popup is open (online, working, pairing finished)
   setInterval(() => {

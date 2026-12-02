@@ -12,15 +12,16 @@ import { parseTeamAddress } from './address'
 import type { DeviceDeps, Slot } from './device'
 import * as Crypto from 'expo-crypto'
 import { LABEL_ITEM, LABEL_SERVICE, LabelStore } from './labels'
+import { secureSlot } from './secure'
 import { tappedNotificationPath, type PushEnvironment, type PushPermission, type PushToken } from './protocol'
 import { permissionFrom } from './permission'
 import { AppBadge, askBadgeAgain, PERMISSION_REQUEST, setsIconNumber, SYNC_CODE } from './badge'
 
 export const CHANNEL_ID = 'default'
 // set once this app has asked the OS (src/permission.ts: Android tells "not asked yet" from "turned off" by it)
-const ASKED = 'team-ax.push-asked'
+const ASKED = secureSlot('team-ax.push-asked')
 // set once this app has asked iOS for the icon number after notifications were already on (src/badge.ts askBadgeAgain)
-const ASKED_BADGE = 'team-ax.push-badge-asked'
+const ASKED_BADGE = secureSlot('team-ax.push-badge-asked')
 let asking: Promise<PushToken> | null = null
 
 /** Built with push: iOS always (aps-environment entitlement); Android only when the build has an FCM config file. */
@@ -43,7 +44,7 @@ export async function notificationPermission(): Promise<PushPermission> {
   if (!pushBuilt()) throw new PushRefused('push_unavailable')
   const status = await Notifications.getPermissionsAsync()
   const askedBefore = Platform.OS === 'android' && status.status !== 'granted' && status.canAskAgain
-    && (await SecureStore.getItemAsync(ASKED).catch(() => null) === '1' || !!(await devices.current.get().catch(() => null)))
+    && (await ASKED.get().catch(() => null) === '1' || !!(await devices.current.get().catch(() => null)))
   return permissionFrom({ status: status.status, canAskAgain: status.canAskAgain, android: Platform.OS === 'android', askedBefore })
 }
 
@@ -67,7 +68,7 @@ export function devicePushToken(channelName: string): Promise<PushToken> {
     // Android 13+ shows the permission dialog only once a channel exists.
     if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync(CHANNEL_ID, { name: channelName, importance: Notifications.AndroidImportance.HIGH })
     let status = await Notifications.getPermissionsAsync()
-    await SecureStore.setItemAsync(ASKED, '1').catch(() => {})
+    await ASKED.set('1').catch(() => {})
     // Not 'undetermined' only: Android 13+ reports 'denied' (canAskAgain) before the first question, because
     // notifications are off until the person allows them. iOS says canAskAgain=false once the person has answered.
     // The icon number is asked for with the rest (QA TC-408: it was not, so iOS never showed one).
@@ -75,8 +76,8 @@ export function devicePushToken(channelName: string): Promise<PushToken> {
     if (status.status !== 'granted') throw new PushRefused('push_denied')
     // An iPhone that said yes before this app asked for the number: asked once more; iOS shows no second dialog and
     // keeps the person's answer (Settings › Notifications › Badges turns it on there)
-    if (askBadgeAgain({ ios: Platform.OS === 'ios', status: status.status, allowsBadge: status.ios?.allowsBadge, askedBadge: await SecureStore.getItemAsync(ASKED_BADGE).catch(() => null) === '1' })) {
-      await SecureStore.setItemAsync(ASKED_BADGE, '1').catch(() => {})
+    if (askBadgeAgain({ ios: Platform.OS === 'ios', status: status.status, allowsBadge: status.ios?.allowsBadge, askedBadge: await ASKED_BADGE.get().catch(() => null) === '1' })) {
+      await ASKED_BADGE.set('1').catch(() => {})
       await Notifications.requestPermissionsAsync(PERMISSION_REQUEST).catch(() => null)
     }
     let token: Notifications.DevicePushToken
@@ -165,13 +166,9 @@ export const labels: LabelStore | null = (() => {
   return new LabelStore({ slot, ...deps })
 })()
 
-const slot = (key: string): Slot => ({
-  get: () => SecureStore.getItemAsync(key),
-  set: value => value === null ? SecureStore.deleteItemAsync(key) : SecureStore.setItemAsync(key, value),
-})
 /** The device registered with the current team and the removals owed to teams left (src/device.ts). */
 export const devices: DeviceDeps = {
-  current: slot('team-ax.push-device'), pending: slot('team-ax.push-pending'), now: Date.now,
+  current: secureSlot('team-ax.push-device'), pending: secureSlot('team-ax.push-pending'), now: Date.now,
   // POST /api/push/devices/<id>/remove with the removal key: no session (the team was left), done unless the server
   // could not be reached or failed (5xx / 429), which leaves it owed for the next app start.
   async remove(d) {

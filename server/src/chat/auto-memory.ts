@@ -11,9 +11,6 @@ import type { Database } from 'bun:sqlite'
 import type { UserPrefs } from '@mycel/shared/api'
 import { isQuoteLine, withoutQuoteLines } from './read-rooms'
 
-/** silent saves at most per answer and per person per 24 hours (source 'auto'); past them a save is skipped */
-export const AUTO_PER_ANSWER = 2
-export const AUTO_PER_DAY = 20
 /** forgets per answer in a conversation that has seen outside content */
 export const FORGET_PER_ANSWER = 2
 /** a run of this many words of the memory found in tool output (and not in the person's own words) is a copy */
@@ -320,17 +317,6 @@ export function nearDuplicate(text: string, existing: readonly { id: string; tex
   return best ? { id: best.id, text: best.text, exact: false } : null
 }
 
-/** How many saves without a card this answer and the last 24 hours have; past the caps a save is skipped. */
-export function autoCapReached(db: Database, userId: string, turnId: string, now = Date.now()): 'answer' | 'day' | null {
-  // every save made without a card while auto memory is on counts, new or a change, asked or not (review of #332, M1):
-  // the audit lines of remember (memory.auto_create / memory.auto_update with silent: true)
-  const silent = "actor_id = ? AND action IN ('memory.auto_create', 'memory.auto_update') AND json_extract(detail, '$.silent') = 1"
-  const inTurn = (db.query(`SELECT count(*) n FROM audit_log WHERE ${silent} AND json_extract(detail, '$.turnId') = ?`).get(userId, turnId) as { n: number }).n
-  if (inTurn >= AUTO_PER_ANSWER) return 'answer'
-  const since = new Date(now - 24 * 3600_000).toISOString()
-  const inDay = (db.query(`SELECT count(*) n FROM audit_log WHERE ${silent} AND at >= ?`).get(userId, since) as { n: number }).n
-  return inDay >= AUTO_PER_DAY ? 'day' : null
-}
 
 /** The person's own messages in this chat (the newest 200), for "the person wrote it". Quote lines ("> …") are someone
  * else's words, whoever pasted them (chat/read-rooms.ts isQuoteLine): left out. `shared`: a chat other people write in

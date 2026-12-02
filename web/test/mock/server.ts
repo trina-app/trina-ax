@@ -3115,6 +3115,11 @@ export class MockServer {
     },
     updateMe: (c) => {
       const u = c.user as User & { prefs?: Me['user']['prefs'] }
+      // like the server: a changed e-mail (a sign-in name) needs the password again
+      if (c.body.email !== undefined && c.body.email !== (u.email ?? null)) {
+        if (c.body.password === undefined && c.body.reauthFlow === undefined) fail('validation', 400, 'password required', { 'body.password': 'required' })
+        if (c.body.password !== undefined && c.body.password !== this.passwords.get(u.username)) fail('forbidden', 403, serverMsg('wrongPassword', this.localeOf(c.req)), { 'body.password': 'wrong password' })
+      }
       if (c.body.name) u.name = c.body.name
       if (c.body.locale !== undefined) u.localeChoice = c.body.locale
       this.syncLocales()
@@ -6857,9 +6862,10 @@ export class MockServer {
     else if (p === '/__test/chrome') {
       // {username?, links: [{label, online?, lastSeenAt?, sites?, onlyListed?, allSites?}]}: that person's (else everyone's)
       // linked browser profiles
-      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean }[]
+      // (appProfile: which profile of which computer, docs/decisions/20261201-device-facts-phase0.md)
+      const links = (Array.isArray(body.links) ? body.links : []) as { label: string; email?: string; browser?: string; appProfile?: string; online?: boolean; lastSeenAt?: string | null; sites?: string[]; onlyListed?: boolean; allSites?: boolean }[]
       for (const u of this.users.filter((x) => body.username === undefined || x.username === body.username)) {
-        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true })))
+        this.chromeLinks.set(u.id, links.map((l, i) => ({ id: `chrome-${u.id}-${i}`, label: l.label, email: l.email ?? null, browser: l.browser ?? null, ...(l.appProfile ? { appProfile: l.appProfile } : {}), createdAt: now(), lastSeenAt: l.lastSeenAt ?? null, online: l.online === true, version: '0.1.0', sites: l.sites ?? [], onlyListed: l.onlyListed === true, allSites: l.allSites === true, allSitesOffered: true })))
       }
     } else if (p === '/__test/browser-ask') {
       // {username?, id?, kind?, always?, url?, profile?, client?}: an open question for that person (else the first user)

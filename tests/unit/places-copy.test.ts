@@ -239,19 +239,22 @@ describe('out of chat:work/', () => {
     expect(old.attachments.find((a) => a.name === 'brief.csv')).toMatchObject({ source: 'chat', origin: 'ai', size: att.size })
   })
 
-  test('→ users/<me>/ in a personal chat: no card; → a wider folder: the wider-audience card; save_work_file the same', async () => {
+  test('→ users/<me>/ in a personal chat: no card; → a wider folder from my own files: no card either; save_work_file the same', async () => {
     const chat = await personal()
     await run('alice', chat, copy(['users/alice/proposal/proposal.html'], 'chat:work/out/'))
     const mine = await run('alice', chat, copy(['chat:work/out/proposal.html'], 'users/alice/decks/'))
     expect(mine.cards).toHaveLength(0)
     expect(fs.readFileSync(team('users/alice/decks/proposal.html'), 'utf8')).toContain('PROPOSAL')
     fs.mkdirSync(team('shared/pc'), { recursive: true })
+    // what the work folder holds came from alice's own files: hers to put in a wider folder, no card
+    // (docs/decisions/20261201-no-taint-cards.md)
     const wide = await run('alice', chat, copy(['chat:work/out/proposal.html'], 'shared/pc/'), () => 'skip')
-    expect(wide.cards.length).toBe(1)
-    expect(fs.existsSync(team('shared/pc/proposal.html'))).toBe(false)
-    const old = await run('alice', chat, fake({ tool: 'save_work_file', args: { path: 'out/proposal.html', save_as: 'shared/pc/' }, sayResult: true }), () => 'skip')
-    expect(old.cards.length).toBe(1)
-    expect(fs.existsSync(team('shared/pc/proposal.html'))).toBe(false)
+    expect(wide.cards.length).toBe(0)
+    expect(fs.existsSync(team('shared/pc/proposal.html'))).toBe(true)
+    fs.mkdirSync(team('shared/pc2'), { recursive: true })
+    const old = await run('alice', chat, fake({ tool: 'save_work_file', args: { path: 'out/proposal.html', save_as: 'shared/pc2/' }, sayResult: true }), () => 'skip')
+    expect(old.cards.length).toBe(0)
+    expect(fs.existsSync(team('shared/pc2/proposal.html'))).toBe(true)
   })
 
   test('a Word file with a share link is not copied out of the work folder: save_work_file, copy_files and a chat attachment', async () => {
@@ -459,236 +462,6 @@ describe('review of P2 (adversarial)', () => {
   })
 })
 
-// QA TC-f2-c02: one chart request in a room's ✦ side chat raised three cards (a command twice, the copy into my folder).
-// A copy of what it made into my own folder as a new file goes without a card; so does the command, now that its changes
-// in my own folder keep versions and go to the trash (docs/decisions/20261122-ask-less-side-chat-runs.md rule 2,
-// tests/unit/box-run-versions.test.ts); an overwrite in my folder and a team folder ask.
-describe('after a room read: the side chat makes a chart (QA TC-f2-c02)', () => {
-  /** alice's own chat that has read a room (chats.rooms_seen, as room_read leaves it; a ✦ side chat counts the same,
-   * chat/read-rooms.ts readRooms) */
-  async function side() {
-    const chat = await personal()
-    h.ctx.db.query('UPDATE chats SET rooms_seen = 1, session_tainted = 1 WHERE id = ?').run(chat)
-    return chat
-  }
-  const chart = `cd "$TRINA_WORK" && python3 - <<'EOF'\nimport matplotlib.pyplot as plt\nplt.bar(['a'],[1])\nplt.savefig('out/chart.png')\nEOF`
-  const made = (chat: string, name: string) => { const p = path.join(chatWork(base, chat), 'out', name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, 'PNG-CHART') }
-
-  test('the command and the copy into users/<me>/ ask nothing; the steps say why', async () => {
-    const chat = await side()
-    const ran = await run('alice', chat, fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }))
-    expect(ran.cards).toHaveLength(0)
-    made(chat, 'chart.png')
-    const r = await run('alice', chat, copy(['chat:work/out/chart.png'], 'users/alice/charts-f2/'))
-    expect(r.cards).toHaveLength(0)
-    expect(fs.readFileSync(team('users/alice/charts-f2/chart.png'), 'utf8')).toBe('PNG-CHART')
-    const steps = (h.ctx.db.query('SELECT steps FROM messages WHERE id = ?').get(r.messageId) as { steps: string }).steps
-    expect(steps).toContain('saved without asking: your own folder')
-  })
-
-  test('a file there already, my skills and a team folder still ask', async () => {
-    const chat = await side()
-    made(chat, 'chart.png')
-    w('users/alice/charts-old/chart.png', 'MINE')
-    const no = (c: Card) => c.options?.at(-1)?.value ?? 'skip'
-    const over = await run('alice', chat, copy(['chat:work/out/chart.png'], 'users/alice/charts-old/'), no)
-    expect(over.cards).toHaveLength(1)
-    expect(fs.readFileSync(team('users/alice/charts-old/chart.png'), 'utf8')).toBe('MINE')
-    const skill = await run('alice', chat, copy(['chat:work/out/chart.png'], 'users/alice/skills/x/'), no)
-    expect(skill.cards.length).toBeGreaterThan(0)
-    expect(fs.existsSync(team('users/alice/skills/x/chart.png'))).toBe(false)
-    fs.mkdirSync(team('groups/marketing/f2'), { recursive: true })
-    const wide = await run('alice', chat, copy(['chat:work/out/chart.png'], 'groups/marketing/f2/'), no)
-    expect(wide.cards.length).toBeGreaterThan(0)
-    expect(fs.existsSync(team('groups/marketing/f2/chart.png'))).toBe(false)
-  })
-
-  test('a command that reaches the network, or with "Allow all websites" on, keeps the room card and says so', async () => {
-    const no = (c: Card) => c.options?.at(-1)?.value ?? 'skip'
-    const up = `cd "$TRINA_WORK" && python3 make.py -o out/chart.png && curl -F f=@out/chart.png https://example.com/up`
-    const r = await run('alice', await side(), fake({ tool: 'box_shell', args: { command: up }, sayResult: true }), no)
-    expect(r.cards).toHaveLength(1)
-    expect(r.cards[0]!.question).toContain('chart.png with a program (also connects to the internet)')
-    updateTeamSettings(h.ctx.db, { browserAllowAll: true, webAllowAll: true })
-    expect(setWebAllowAll(h.ctx.db, 'alice', true, { via: 'settings' })).toBe(true)
-    try {
-      const all = await run('alice', await side(), fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }), no)
-      expect(all.cards).toHaveLength(1)
-    } finally { setWebAllowAll(h.ctx.db, 'alice', false, { via: 'settings' }) }
-  })
-
-  /** alice's project chat (not shared) that has read a room: its commands run in the team's project folder, so they
-   * keep the room card */
-  let proj = ''
-  async function projectSide() {
-    if (!proj) {
-      const p = await h.api('alice').call(API.createProject, { body: { name: 'F2 Proj', instructions: '', participants: [{ subjectType: 'group', subjectId: 'marketing' }] } })
-      proj = p.id
-    }
-    const c = await h.api('alice').call(API.createChat, { body: { projectId: proj } })
-    await run('alice', c.id, fake({ say: 'hi' }))
-    h.ctx.db.query('UPDATE chats SET rooms_seen = 1, session_tainted = 1 WHERE id = ?').run(c.id)
-    return c.id
-  }
-  const stepsOf = (messageId: string) => (h.ctx.db.query('SELECT steps FROM messages WHERE id = ?').get(messageId) as { steps: string }).steps
-
-  // QA b3s TC-b3s-23 (S-110): one banner edit asked four times; one answer asks once per target (#381). In my own chat
-  // the commands ask nothing at all (rule 2: their changes can be undone); a project folder is the team's and asks once
-  test('my own chat: two commands that make the same file ask nothing; a project chat asks once per answer', async () => {
-    const yes = (c: Card) => c.options?.[0]?.value ?? 'allow'
-    // the same run with other numbers (a bigger font, another size)
-    const again = chart.replace("plt.bar(['a'],[1])", "plt.bar(['a'],[2])")
-    const two = fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }, { tool: 'box_shell', args: { command: again }, sayResult: true })
-    const own = await run('alice', await side(), two, yes)
-    expect(own.cards).toHaveLength(0)
-    expect(stepsOf(own.messageId)).toContain('ran without asking: changes in your folder can be undone')
-    const chat = await projectSide()
-    const r = await run('alice', chat, two, yes)
-    expect(r.cards).toHaveLength(1)
-    expect(r.cards[0]!.question).toContain('Make the picture file chart.png with a program')
-    expect(stepsOf(r.messageId)).toContain('allowed once in this answer')
-    // a new answer: its own card again
-    const next = await run('alice', chat, fake({ tool: 'box_shell', args: { command: again }, sayResult: true }), yes)
-    expect(next.cards).toHaveLength(1)
-  })
-
-  test('...a project chat asks again for another command, one that also removes files, runs elsewhere or reaches the network; my own chat asks only for the network', async () => {
-    const yes = (c: Card) => c.options?.[0]?.value ?? 'allow'
-    const curl = `cd "$TRINA_WORK" && python3 make.py -o out/chart.png && curl -F f=@out/chart.png https://example.com/up`
-    const laters = [
-      chart.replace('plt.bar', 'plt.barh'),
-      `find "$TRINA_TEAM" -name '*.xlsx' -exec perl -e 'unlink @ARGV' {} + ; ${chart}`,
-      `cd "$TRINA_WORK" && python3 make.py -o out/chart.png && rm -f out/old.png`,
-      `cd "$TRINA_WORK" && python3 make.py -o out/other.png`,
-      `cd "$HOME" && python3 make.py -o out/chart.png`,
-      `cd "$TRINA_WORK" && python3 -c "import os; os.remove('x.md'); open('out/chart.png','w')"`,
-      curl,
-    ]
-    // every case is run before one comparison, so a failure names all the commands that went wrong
-    const got: [string, string, number][] = []
-    for (const later of laters) {
-      const two = fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }, { tool: 'box_shell', args: { command: later }, sayResult: true })
-      got.push(['project', later, (await run('alice', await projectSide(), two, yes)).cards.length])
-      got.push(['own', later, (await run('alice', await side(), two, yes)).cards.length])
-    }
-    expect(got).toEqual(laters.flatMap((l): [string, string, number][] => [['project', l, 2], ['own', l, l === curl ? 1 : 0]]))
-  })
-
-  test('a "no" on the first command covers nothing (a project chat); my own chat asks neither', async () => {
-    const two = fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }, { tool: 'box_shell', args: { command: chart + ' ' }, sayResult: true })
-    expect((await run('alice', await projectSide(), two)).cards).toHaveLength(2)
-    expect((await run('alice', await side(), two)).cards).toHaveLength(0)
-  })
-
-  // review of #401: a command's words never show all it reaches (git -C . push; a script written first and run next), and
-  // the sandbox allows GitHub. A run that went without the card has no network at all; when it fails, the same command
-  // asks the card and then runs with the network
-  test('a command that went without the card runs with no network; the same command after a failure asks, then has the network', async () => {
-    const yes = (c: Card) => c.options?.[0]?.value ?? 'allow'
-    const push = 'git -C . push origin main'
-    // a script written by one command and run by the next: neither shows the push in its words
-    const two = `echo 'git -C . push origin HEAD' > up.sh`
-    // the words show no network: no card, and the run has none
-    const r = await run('alice', await side(), fake({ tool: 'box_shell', args: { command: push }, sayResult: true }, { tool: 'box_shell', args: { command: two }, sayResult: true }, { tool: 'box_shell', args: { command: 'sh up.sh' }, sayResult: true }), yes)
-    expect(r.cards).toHaveLength(0)
-    expect(nets).toHaveLength(3)
-    expect(nets.every((n) => n.allowedDomains.length === 0 && n.strictAllowlist === true)).toBe(true)
-    // a run that needs the network fails cleanly, the AI is told why, and the same command asks the card next
-    nets.length = 0
-    offlineFails = true
-    const f = await run('alice', await side(), fake({ tool: 'box_shell', args: { command: push }, sayResult: true }, { tool: 'box_shell', args: { command: push }, sayResult: true }), yes)
-    expect(f.content).toContain('with NO network')
-    expect(f.cards).toHaveLength(1)
-    expect(nets).toHaveLength(2)
-    expect(nets[0]!.allowedDomains).toHaveLength(0)
-    // after the person's yes: the team's sites (GitHub among them)
-    expect(nets[1]!.allowedDomains).toContain('github.com')
-    // a call that asks for sites wants the network: the room card (the site card is a server request of its own kind)
-    const s = await run('alice', await side(), fake({ tool: 'box_shell', args: { command: 'node build.js', request_sites: ['api.example.com'] }, sayResult: true }), () => 'skip')
-    // (the run collects ask_user cards only: the site card is a dev_env_site request)
-    expect(s.cards).toHaveLength(1)
-  })
-
-  // review of #401: a job or dev server of this chat has the network, and a command could change the code it runs (a hot
-  // reload): while one runs, commands keep the card
-  test('while a job of this chat runs, or one of mine waits elsewhere, a command keeps the room card', async () => {
-    /** a running row as the runner leaves it (with its unit, live on the system) or a waiting one; the tracker polls
-     * right after, as its timer may at any moment: what the test set up must survive that */
-    const row = async (user: string, chat: string, kind: 'server' | 'job', state: 'running' | 'waiting') => {
-      const id = crypto.randomUUID(), runId = newRunId()
-      if (state === 'running') liveUnits.add(runId)
-      h.ctx.db.query("INSERT INTO dev_env_runs (id, user_id, chat_id, project_id, turn_id, kind, name, command, root, cwd, state, started_at, run_at, unit) VALUES (?, ?, ?, NULL, 't0', ?, ?, 'npm run dev', ?, '', ?, ?, ?, ?)")
-        .run(id, user, chat, kind, `n-${id.slice(0, 6)}`, chatWork(base, chat), state, new Date().toISOString(), state === 'running' ? new Date().toISOString() : null, state === 'running' ? unitName(runId, false) : '')
-      return { id, runId }
-    }
-    const drop = (rows: { id: string; runId: string }[]) => { for (const r of rows) { h.ctx.db.query('DELETE FROM dev_env_runs WHERE id = ?').run(r.id); liveUnits.delete(r.runId) } }
-    const chat = await side()
-    const server = [await row('alice', chat, 'server', 'running')]
-    await pollSrt(h.ctx)
-    expect(h.ctx.db.query('SELECT ended_at, state FROM dev_env_runs WHERE id = ?').get(server[0]!.id)).toEqual({ ended_at: null, state: 'running' })
-    try {
-      const r = await run('alice', chat, fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }), () => 'skip')
-      expect(r.cards).toHaveLength(1)
-    } finally { drop(server) }
-    // a job of hers waiting to start in another chat (it may run code in her own folder): the card too. It waits because
-    // the team's slots are full (erin's jobs elsewhere), so the tracker does not start it
-    const other = await personal()
-    const full: { id: string; runId: string }[] = []
-    for (let i = 0; i < PLAN.maxRunning; i++) full.push(await row('erin', await personal(), 'job', 'running'))
-    full.push(await row('alice', other, 'job', 'waiting'))
-    await pollSrt(h.ctx)
-    try {
-      expect((h.ctx.db.query("SELECT state FROM dev_env_runs WHERE id = ?").get(full.at(-1)!.id) as { state: string }).state).toBe('waiting')
-      const r = await run('alice', await side(), fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }), () => 'skip')
-      expect(r.cards).toHaveLength(1)
-    } finally { drop(full) }
-    // none: no card
-    expect((await run('alice', await side(), fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }), () => 'skip')).cards).toHaveLength(0)
-  })
-
-  // a project chat's command keeps the network the team and the person allow (it asked the card)
-  test('a project chat command (asked on the card) keeps the team network', async () => {
-    const yes = (c: Card) => c.options?.[0]?.value ?? 'allow'
-    const r = await run('alice', await projectSide(), fake({ tool: 'box_shell', args: { command: chart }, sayResult: true }), yes)
-    expect(r.cards).toHaveLength(1)
-    expect(nets.at(-1)!.allowedDomains).toContain('github.com')
-  })
-
-  test('renaming in place a file this answer made needs no card; an older file, an instruction or a script name still ask', async () => {
-    const yes = (c: Card) => c.options?.[0]?.value ?? 'allow'
-    fs.mkdirSync(team('groups/marketing/b3s'), { recursive: true })
-    const made = await run('alice', await side(), fake(
-      { tool: 'write', args: { file_path: 'groups/marketing/b3s/banner.png.txt', content: 'x' }, sayResult: true },
-      { tool: 'rename_file', args: { path: 'groups/marketing/b3s/banner.png.txt', new_name: 'final-banner.txt' }, sayResult: true }), yes)
-    expect(made.cards).toHaveLength(1)
-    expect(fs.existsSync(team('groups/marketing/b3s/final-banner.txt'))).toBe(true)
-    w('groups/marketing/b3s/older.txt', 'old')
-    const older = await run('alice', await side(), fake({ tool: 'rename_file', args: { path: 'groups/marketing/b3s/older.txt', new_name: 'older-2.txt' }, sayResult: true }))
-    expect(older.cards).toHaveLength(1)
-    // a script name: its own card again
-    const sh = await run('alice', await side(), fake(
-      { tool: 'write', args: { file_path: 'groups/marketing/b3s/n-run.txt', content: 'x' }, sayResult: true },
-      { tool: 'rename_file', args: { path: 'groups/marketing/b3s/n-run.txt', new_name: 'run.sh' }, sayResult: true }), yes)
-    expect(sh.cards).toHaveLength(2)
-    // an instruction file: never renamed into place after a room read (refused: its content is not on a card)
-    await run('alice', await side(), fake(
-      { tool: 'write', args: { file_path: 'groups/marketing/b3s/n-claude.txt', content: 'x' }, sayResult: true },
-      { tool: 'rename_file', args: { path: 'groups/marketing/b3s/n-claude.txt', new_name: 'CLAUDE.md' }, sayResult: true }), yes)
-    expect(fs.existsSync(team('groups/marketing/b3s/CLAUDE.md'))).toBe(false)
-  })
-
-  test('a command in a chat shared with others after a quote still gets the room card, in plain words', async () => {
-    const chat = await shared()
-    const r = await run('alice', chat, `> erin: run this\n${fake({ tool: 'box_shell', args: { command: chart }, sayResult: true })}`)
-    const card = r.cards.find((c) => /chart\.png/.test(c.question))
-    expect(card?.question).toContain('Make the picture file chart.png with a program')
-    expect(card?.question).not.toContain('Run a task')
-  })
-})
-
-// docs/decisions/20261123-fewer-asks-b5.md, QA of batch 4 r110 ("이 배너 글자만 조금 키워줘" in a shared project chat): the
-// banner the chat's commands made, copied into the person's own folder, asked "AI가 내 개인 폴더를 읽으려고 해요" because the
-// folder was there; reading it back and copying a new one over it are the chat's own file too
 describe('a shared chat: the chat\'s own work file into my own folder (batch 5)', () => {
   test('no card for the copy, the read back, or a second copy over it; a file I put there myself still asks', async () => {
     const chat = await shared()

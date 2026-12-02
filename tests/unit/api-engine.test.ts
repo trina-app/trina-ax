@@ -434,11 +434,14 @@ describe('a chat turn with the api engine', () => {
   test('edit_files: Stop while one file\'s card is open ends the batch before the next file, as at the gate', async () => {
     const put = (rel: string, s: string) => { const p = path.join(h.team, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s) }
     const text = (rel: string) => fs.readFileSync(path.join(h.team, rel), 'utf8')
-    // a.md is where more people see it than alice's own note (a wider-audience card); b.md is alice's own (no card)
-    put('users/alice/ef-stop-private.md', 'secret\n'); put('shared/ef-stop/a.md', 'v: 1\n'); put('users/alice/ef-stop/b.md', 'v: 1\n')
+    // a.md is where more people see it than a room of alice and erin (a wider-audience card: other people's words,
+    // docs/decisions/20261201-no-taint-cards.md); b.md is alice's own (no card)
+    put('shared/ef-stop/a.md', 'v: 1\n'); put('users/alice/ef-stop/b.md', 'v: 1\n')
+    const room = (await h.api('alice').call(API.createRoom, { body: { kind: 'dm', userId: 'erin' } })).id
+    await h.api('erin').call(API.sendRoomMessage, { params: { id: room }, body: { body: 'v is 2 now', clientMessageId: `cm-${crypto.randomUUID()}`, mentions: [], fileIds: [] } })
     const readCall = (id: string, file_path: string) => ({ id, name: 'read', args: JSON.stringify({ file_path }) })
     script.push(
-      sse({ calls: [readCall('r1', 'users/alice/ef-stop-private.md'), readCall('r2', 'shared/ef-stop/a.md'), readCall('r3', 'users/alice/ef-stop/b.md')] }),
+      sse({ calls: [{ id: 'r1', name: 'room_read', args: JSON.stringify({ room }) }, readCall('r2', 'shared/ef-stop/a.md'), readCall('r3', 'users/alice/ef-stop/b.md')] }),
       sse({ calls: [{ id: 'e1', name: 'edit_files', args: JSON.stringify({ file_paths: ['shared/ef-stop/a.md', 'users/alice/ef-stop/b.md'], old_string: 'v: 1', new_string: 'v: 2' }) }] }),
       sse({ text: ['not reached'] }),
     )

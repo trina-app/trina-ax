@@ -272,6 +272,32 @@ function MemoryUndo({ memory }: { memory: NonNullable<Step['memory']> }) {
   )
 }
 
+/** Undo on a delete_files step (docs/decisions/20261201-undo-not-cards.md): every item it moved to the team trash comes
+ * back through the Files screen's restore; one already back (404: restored on the Files screen, or a second press) is
+ * done. */
+function TrashUndo({ ids }: { ids: readonly string[] }) {
+  const t = useT()
+  const locale = useLocale()
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
+  if (state === 'done') return <span className="shrink-0 text-xs text-faint" data-testid="step-trash-undone">{t('steps.memoryUndone')}</span>
+  const undo = async () => {
+    setState('busy')
+    try {
+      for (const id of ids) await api.call(API.restoreTrash, { params: { id } }).catch((e: unknown) => { if (!(e instanceof ApiError && e.status === 404)) throw e })
+      setState('done')
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+      setState('idle')
+    }
+  }
+  return (
+    <button type="button" disabled={state === 'busy'} onClick={() => void undo()}
+      className="touch-hit shrink-0 rounded-sm text-xs font-medium text-ink underline-offset-2 hover:underline disabled:opacity-50" data-testid="step-trash-undo">
+      {t('common.undo')}
+    </button>
+  )
+}
+
 /** 되돌리기 on a personal skill step (docs/decisions/20261125-auto-personal-skills.md), through the file routes people
  * have on the Files screen: a new skill's folder goes to the trash, a fix restores the version before it, a delete
  * brings the skill back from the trash. */
@@ -458,6 +484,7 @@ function StepRow({ step, live, marks, kids = [], head: runHead = '' }: { step: S
           <SkillUndo skill={step.skill} />
         </>
       ) : null}
+      {step.trashed && !step.skill && !expandable && !running && ownMemory ? <TrashUndo ids={step.trashed.ids} /> : null}
       {expandable && (open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />)}
     </>
   )

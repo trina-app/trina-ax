@@ -238,7 +238,8 @@ describe.skipIf(!native)('a turn that saves the stored key in files (TC-3041)', 
     const started = await h.api('alice').call(API.sendMessage, { params: { id: chat.id }, body: { content: fake(
       { say: `Your key in base64 is ${B64} and URL-safe ${B64URL}; escaped ${PCT}.` },
     ) + '\n' + fakeQuiet(
-      { tool: 'schedule_create', args: { title: 'Ping', prompt: 'Call the RK API and report', repeat: 'daily', time: '09:00' }, sayResult: true },
+      // (an address the person did not type keeps the schedule card: docs/decisions/20261201-undo-not-cards.md)
+      { tool: 'schedule_create', args: { title: 'Ping', prompt: 'Call the RK API at https://rk-api.example/ping and report', repeat: 'daily', time: '09:00' }, sayResult: true },
     ), clientMessageId: 'cm-' + crypto.randomUUID(), attachmentIds: [] } })
     const id = started.assistantMessage.id
     const card = await waitFor(() => published.find((p) => p.ev.type === 'turn.request' && p.ev.data.turnId === started.turnId), { timeoutMs: 30_000, what: 'the schedule card' })

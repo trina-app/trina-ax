@@ -124,7 +124,9 @@ export class ClaudeStreamParser {
     if (ev.type === 'system' && ev.subtype === 'init') {
       this.init = ev
       if (ev.session_id) { this.sessionId = ev.session_id; out.push({ type: 'session', sessionId: ev.session_id }) }
-      out.push({ type: 'init', tools: strings(ev.tools), agents: strings(ev.agents), mcpServers: Array.isArray(ev.mcp_servers) ? strings(ev.mcp_servers.map((m: any) => m?.name)) : [] })
+      // plugins: what Claude Code loaded (built-in ones included); the lockdown allows none (chat/subagents.ts initProblem)
+      out.push({ type: 'init', tools: strings(ev.tools), agents: strings(ev.agents), mcpServers: Array.isArray(ev.mcp_servers) ? strings(ev.mcp_servers.map((m: any) => m?.name)) : [],
+        plugins: Array.isArray(ev.plugins) ? strings(ev.plugins.map((p: any) => (typeof p === 'string' ? p : p?.source ?? p?.name))) : [] })
     } else if (ev.type === 'system' && !parent && (ev.subtype === 'compact_boundary' || ev.subtype === 'microcompact_boundary')) {
       // the main AI's session dropped text it saw (a compaction): reads made before it no longer allow a whole-file
       // replace (chat/carried-reads.ts); a sub-agent never replaces a whole file from an earlier read anyway
