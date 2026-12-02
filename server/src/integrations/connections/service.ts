@@ -559,7 +559,7 @@ export class Integrations {
     const sees = row.scope === 'personal' ? row.owner_user_id === viewer.id : isAdmin(viewer.role) || mayUse(this.db, row, viewer.id)
     if (!sees || row.kind !== 'mcp' || row.auth !== 'oauth' || serverAppAt(row.url) !== 'github') return fail('not_found')
     // only a missing or unusable sign-in is "sign in"; the server's own key trouble or a race is not the person's to fix
-    const signIn = (e: unknown) => e instanceof NeedsAuth ? fail('conflict', 'GitHub needs a sign-in') : e instanceof CallError && e.kind === 'changed' ? fail('conflict', 'the connection changed; try again') : null
+    const signIn = (e: unknown) => e instanceof NeedsAuth ? fail('conflict') : e instanceof CallError && e.kind === 'changed' ? fail('conflict') : null
     let s: Secret
     try { s = this.secretOf(row) } catch (e) { signIn(e); throw e }
     if (s.type !== 'oauth' || s.serverApp !== 'github') return fail('not_found')
@@ -577,8 +577,8 @@ export class Integrations {
       this.githubReading.set(key, reading)
     }
     const reach = await reading.catch((e) => { signIn(e); return null })
-    if (reach === 'refused') return fail('conflict', 'GitHub needs a sign-in again')
-    if (!reach) return fail('unavailable', 'GitHub did not answer; try again in a moment')
+    if (reach === 'refused') return fail('conflict')
+    if (!reach) return fail('unavailable')
     for (const [k, v] of this.githubReaches) if (this.now() - v.at >= GITHUB_REACH_KEEP_MS || k.startsWith(row.id + ':')) this.githubReaches.delete(k)
     this.githubReaches.set(key, { at: this.now(), reach })
     return { ...reach, installUrl }
