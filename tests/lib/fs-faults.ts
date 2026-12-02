@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import { pinnedSeam } from '../../server/src/policy/pinned'
 
-const real = { rename: fs.renameSync, chmod: fs.chmodSync, copyFile: fs.promises.copyFile, seam: { ...pinnedSeam } }
+const real = { open: fs.openSync, rename: fs.renameSync, chmod: fs.chmodSync, copyFile: fs.promises.copyFile, seam: { ...pinnedSeam } }
 type Rename = (a: fs.PathLike, b: fs.PathLike) => void
 type Chmod = (p: fs.PathLike, m: fs.Mode) => void
 type CopyFile = (src: string, dst: string, mode?: number) => Promise<void>
@@ -21,3 +21,23 @@ export function setCopyFile(fn: CopyFile): void {
 export function restoreRename(): void { (fs as any).renameSync = real.rename; pinnedSeam.renameSync = real.seam.renameSync }
 export function restoreChmod(): void { (fs as any).chmodSync = real.chmod; pinnedSeam.chmodSync = real.seam.chmodSync }
 export function restoreCopyFile(): void { (fs.promises as any).copyFile = real.copyFile; pinnedSeam.copyFile = real.seam.copyFile }
+
+/**
+ * `fn(path)` before every open by name: fs.openSync and the team-path open, each with the name its caller gave. A
+ * team-path open on Linux is a walk of /proc/self/fd/<folder>/<name> opens (on macOS one open of the whole path): those
+ * inner opens are not the caller's and are not reported, so `fn` sees one open per caller on both systems, before the
+ * walk starts (a change made in `fn` is what the walk meets). restoreOpen() puts both back.
+ */
+export function onOpen(fn: (p: string) => void): void {
+  let inner = 0
+  ;(fs as any).openSync = (p: fs.PathLike, ...rest: unknown[]) => {
+    if (inner === 0) fn(String(p))
+    return (real.open as (...x: unknown[]) => number)(p, ...rest)
+  }
+  pinnedSeam.openSync = (p, flags, perm) => {
+    fn(p)
+    inner++
+    try { return real.seam.openSync(p, flags, perm) } finally { inner-- }
+  }
+}
+export function restoreOpen(): void { (fs as any).openSync = real.open; pinnedSeam.openSync = real.seam.openSync }
