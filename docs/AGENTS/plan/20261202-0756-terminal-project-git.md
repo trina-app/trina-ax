@@ -50,8 +50,10 @@ changed which files together and put the whole project back to an earlier point.
     would allow asks once, with no Always on that question; media-only changes keep the rule. This **narrows Rule A**
     for code that came from someone else (Rule A, #918 (g)). *Tightened by review 2: any received byte change that
     this computer did not send itself counts, whoever the author is (see "Received code and Always allow").*
-13. **Developer projects:** when linking a folder the person can choose "Connect a GitHub repository" instead.
-    *Review 2: moved to "Later", pending owner question (a).*
+13. **Developer projects:** when linking a folder the person can choose "Connect a GitHub repository" instead. GitHub is
+    then the sync, Trina's sync never touches that folder, and the AI uses real git in the terminal under #918's exact
+    rules for pull, push and checkout. "Export a Trina project to GitHub" is later (listed only). *Review 2: moved to
+    "Later", pending owner question (a).*
 
 ## What is there today (origin/dev `4b7d8041c`)
 
@@ -194,8 +196,8 @@ changed which files together and put the whole project back to an earlier point.
     `gc.auto=0`, `maintenance.auto=false`, `merge.renameLimit=1000`, `diff.renameLimit=1000`, `pack.threads=1`,
     `pack.windowMemory=64m`, `core.bigFileThreshold=5m`, `core.packedGitWindowSize=16m`,
     `core.packedGitLimit=128m`.
-  - **`attr.tree` needs git 2.40 or newer;** older git ignores it with no error. The runner reads `git --version` at
-    start; below 2.40 it also refuses any tree with a `.gitattributes` entry (the exclusion table already does) and
+  - **`attr.tree` needs git 2.43 or newer** (git's release notes; `--attr-source` came in 2.41); older git, such as
+    Debian 12's 2.39, ignores it with no error. The runner reads `git --version` at start; below 2.43 it also refuses any tree with a `.gitattributes` entry (the exclusion table already does) and
     states the version in Settings › System.
   - **Arguments:** always `--git-dir=<absolute repo path>`; listings with `-z`; `--` before any path.
   - **Limits:** a timeout per call. Memory: a cgroup (`systemd-run --scope -p MemoryMax=`) on Linux where it is
@@ -447,7 +449,9 @@ words and dialog as a file's (`files.history`, `web/src/pages/Files.tsx`), shown
   send itself sets the folder's "received code" flag**, whoever the commit author is. The app compares each received
   file's hash with the hashes this computer sent; only an exact match of its own send is exempt.
 - **The flag is on disk** (in the app's per-folder sync state, written before the received files), so an app restart
-  or a crash does not drop it. It clears only after a run the person answered by a click.
+  or a crash does not drop it. It clears only after a run the person answered by a click, and **never while held
+  files exist** (see "Hold received code" above). When held files are written to the folder, the flag is set again at
+  that moment, so a run answered while code was held does not let the held code run later with no ask.
 - **Effect:** while the flag is set, the next run a rule would allow is asked once, with no Always on that question:
   "Raka changed package.json and scene2.js since your last run." / "지난 실행 뒤로 Raka님이 package.json, scene2.js를
   바꿨어요." (Names from the commits; "the team" when the change came from a restore or a combine.) The same line is
@@ -560,7 +564,7 @@ PRs run the desktop e2e and the Mac and Windows jobs before queueing.
   20 MB keeps no history copy; git environment (an inherited `GIT_DIR`, `GIT_CONFIG_PARAMETERS`,
   `GIT_ALTERNATE_OBJECT_DIRECTORIES` or `GIT_EXEC_PATH` has no effect; `gitEnv()`'s pairs and the extra pairs both
   apply with one `GIT_CONFIG_COUNT`; no hooks, no network, no system or global config, a planted `.gitattributes`
-  filter not run, also on a git below 2.40); `validTree` refuses a link (120000), a submodule (160000), an excluded
+  filter not run, also on a git below 2.43); `validTree` refuses a link (120000), a submodule (160000), an excluded
   name and a fold collision in a send, a team commit, a merge result and a restore; a team-side symlink is left out;
   `head` cache rebuilt from the ref; journal: a crash after half the writes finishes or rolls back at start-up; git
   missing → sync off line; track.ts and sync share one queue; the storage category; migration 704 up.
@@ -587,7 +591,8 @@ PRs run the desktop e2e and the Mac and Windows jobs before queueing.
   cleared only by an answered run; ask once with no Always; the line shown on every Run question**; media-only (magic
   bytes) keeps the rule; **a received `logo.svg` with `<image href="text:…">` sets the flag under a `magick *` rule**;
   **hold while running: with a preview or watcher running in the folder, received code is held and the pane says so,
-  then written when it stops; media written at once**; **safe writes: a parent that is a symlink (`assets` → `~/.ssh`)
+  then written when it stops; media written at once; preview running, code held, the person answers a run, the
+  preview stops, the held files are written, and the flag is set again**; **safe writes: a parent that is a symlink (`assets` → `~/.ssh`)
   or a junction, or that becomes one between check and rename, gets no write and no trash move**; a local edit not
   sent is never overwritten (conflict copy written next to it), also for a read-only person; OS trash fallback to the
   app-held folder; media listed, not downloaded; offline text; two people on two computers, a conflict combined by the
@@ -658,8 +663,10 @@ Decisions 2, 5, 11, 12 and 13 were decided on 2026-12-02. Review 2 asks:
 a. **Cut GitHub mode and shared-by-name (with solo chats) from v1?** Recommended: yes. Both need extra design (GitHub:
    pull detection by commit id and no Always for "pull then run"; shared by name: invariant 7 and a re-root on the
    move). v1 keeps project chats only.
-b. **If the history rewrite with an id map is too big for v1:** batch trash-expiry purges into one weekly re-root, or
-   re-root at each purge? Both lose restore points older than the re-root; weekly loses them less often. Recommended:
+b. **Rewrite or re-root, and if the history rewrite with an id map is too big for v1:** the rewrite replaces the
+   owner's "re-root" wording and needs the owner's yes (it keeps restore points that a re-root on every trash expiry
+   would wipe). If it is too big for v1: batch trash-expiry purges into one weekly re-root, or re-root at each
+   purge? Both lose restore points older than the re-root; weekly loses them less often. Recommended:
    the full rewrite; weekly batching only as the fallback.
 c. **`dist` and `build`: in or out of the sync?** Recommended: out (each computer builds them); a project that keeps
    its output there would need it in.
