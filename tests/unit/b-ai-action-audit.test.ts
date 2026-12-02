@@ -125,7 +125,7 @@ describe('an app on the computer: one row per call', () => {
     const [row, ...more] = rows(LOCAL_APP_AUDIT_ACTION, chat)
     expect(more).toEqual([])
     expect(row!.actor_id).toBe('alice')
-    expect(row!.detail).toMatchObject({ app: 'Aside', tool: 'open_page', result: 'ok', url: 'mail.example.com/inbox', chatId: chat, turnId: r.started.turnId })
+    expect(row!.detail).toMatchObject({ app: 'Aside', connectionId: made.id, tool: 'open_page', result: 'ok', url: 'mail.example.com/inbox', chatId: chat, turnId: r.started.turnId })
     const all = raw(LOCAL_APP_AUDIT_ACTION, chat)
     for (const s of ['S-SECRET', 'PW-ARG-1', 'PAGE-TEXT']) expect(all).not.toContain(s)
     // a browser row is not written for it
@@ -139,6 +139,10 @@ describe('the pieces', () => {
     expect(auditUrl('https://user:pw@www.example.com/a/b?x=1#f', none)).toBe('example.com/a/b')
     expect(auditUrl('https://example.com/reset/sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH', none)).toBe('example.com/reset/…')
     expect(auditUrl('data:text/html,<b>hi</b>', none)).toBeNull()
+    // no scheme: read as https, as the browser tools open it (browserUrl)
+    expect(auditUrl('bank.example.com/transfer?amount=900', none)).toBe('bank.example.com/transfer')
+    expect(auditUrl('www.example.com', none)).toBe('example.com')
+    expect(auditUrl('javascript:alert(1)', none)).toBeNull()
     expect(auditUrl('https://example.com/MINE', (s) => s.replace('MINE', '[hidden]'))).toBe('example.com/[hidden]')
   })
   test('the result: done, failed, not run, stopped', () => {
