@@ -161,7 +161,7 @@ import { dummyAuthJson } from '../credentials/codex-home'
 import { afterUsage } from '../admin/budget-watch'
 import type { QueueTiming } from './fair-queue'
 import { nothingToHide, RedactingText, redactorFor, type Redactor } from '../integrations/connections/redact'
-import { answeredSecrets, answerSources, answerTexts, givenSecrets, ownRecentAnswers, ownRecentMessages, redactorWithTyped, secretsGiven, typedValues, type GivenAnswer } from './typed-secrets'
+import { answeredSecrets, answerTexts, givenSecrets, ownRecentAnswers, ownRecentMessages, redactorWithTyped, secretsGiven, typedFromAnswers, typedValues, type GivenAnswer } from './typed-secrets'
 import { DraftPages, draftScopeOf, draftSystemPrompt, inWebScope, type DraftTurn } from '../onboarding/draft'
 import { BrandCollector } from '../onboarding/brand-assets'
 import { skillDraftOf, skillDraftSystemPrompt, type SkillDraftScope } from '../onboarding/skill-draft'
@@ -919,16 +919,18 @@ export class TurnExec {
   noteTypedSecrets(tool: string, input: unknown) {
     try {
       const typed = typedValues(tool.replace(/^.*__/, ''), input)
-      if (typed.length) this.addTypedSecrets(secretsGiven(typed, this.secretSources()))
+      if (typed.length) this.addTypedSecrets(this.givenAmong(typed))
     } catch (e) { this.rt.log.warn('typed secrets could not be checked', { err: e, turn: this.id }) }
   }
-  /** Everything the person said in this chat that may hold a secret they gave (typed-secrets.ts secretsGiven reads it):
-   * their own recent messages, and every answer they typed on the AI's cards, kept ones and this answer's, each after
-   * the end of its question. Throws when the messages cannot be read. */
-  secretSources(): string[] {
+  /** The values a browser call types that the person gave as secrets (typed-secrets.ts): in their own recent messages
+   * (secretsGiven), or typed by them on the AI's cards, kept ones and this answer's (the answers read as their words, and
+   * a value typed verbatim from an answer: typedFromAnswers). Throws when the messages cannot be read. */
+  givenAmong(typed: readonly string[]): string[] {
     let kept: GivenAnswer[] = []
     try { kept = ownRecentAnswers(this.rt.db, this.spec.chatId, this.spec.userId) } catch (e) { this.rt.log.warn('given answers could not be read', { err: e, turn: this.id }) }
-    return [...ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId), ...answerSources([...kept, ...this.cardAnswers])]
+    const answers = [...kept, ...this.cardAnswers]
+    const said = [...ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId), ...answers.map((a) => a.answer)]
+    return [...new Set([...secretsGiven(typed, said), ...typedFromAnswers(typed, answers)])]
   }
   /** this answer called `tool` (the main AI): an ask_user after connect_service may be about the service's key */
   calledTool(tool: string): boolean { return this.steps.some((x) => x.tool === tool && !x.parentId) }
@@ -937,7 +939,22 @@ export class TurnExec {
   addTypedSecrets(values: readonly string[]) {
     const before = this.typedSecrets.size
     for (const v of values) this.typedSecrets.add(v)
-    if (this.typedSecrets.size !== before) this.redactorNow = null
+    if (this.typedSecrets.size === before) return
+    this.redactorNow = null
+    // what this answer already wrote down hides it too (a card's answer on its step, a call's result in the step record:
+    // the value became a secret only now, when the AI typed it into a page)
+    try {
+      const r = this.redactor()
+      for (const st of this.steps) {
+        const patch = this.redactStep({ label: st.label, ...(st.detail ? { detail: st.detail } : {}), ...(st.key ? { key: st.key } : {}) })
+        if (patch.label !== st.label || patch.detail !== st.detail || patch.key !== st.key) this.updateStep(st.id, patch)
+      }
+      for (const n of Object.values(this.stepNotes)) {
+        if (n.i) n.i = r.hide(n.i)
+        if (n.o) n.o = r.hide(n.o)
+      }
+      this.dirty = true
+    } catch (e) { this.rt.log.warn('hiding a new secret in the steps failed', { err: e, turn: this.id }) }
   }
   /** a text the turn shows or saves, with the person's stored connection secrets hidden */
   redact(text: string): string { return this.redactor().hide(text) }

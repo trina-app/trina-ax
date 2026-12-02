@@ -29,7 +29,7 @@ import { PANE_TOOLS, scriptsOf, urlsOf } from '../realtime/browser-tools'
 import { BatchResume } from '../realtime/browser-batch'
 import { guardedBrowserCall, guardSummary, KEY_CHECK_READ, type BrowserCall } from './browser-keys'
 import { CAPTURE_KEY_DESCRIPTION, CAPTURE_KEY_SCHEMA, CAPTURE_KEY_TOOL, candidatesIn, capturedText, existingVault, keyVault, pick } from './captured-keys'
-import { secretsGiven, typedValues } from './typed-secrets'
+import { typedValues } from './typed-secrets'
 import { attachedStepLabel, BUSY_TEXT, oldAppResult, prepareBrowserUpload, uploadSummary, type UploadFileReady } from './browser-upload'
 import { browserUrl, isPrivateHost, staticPrivateHost } from '../realtime/private-net'
 import { cleanMemoryText, MEMORY_ITEM_MAX, memoryLines, neutralizeTags, skillBlock, SKILL_TOOL_LIMIT } from './prompt'
@@ -2203,7 +2203,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       if (capture) return captureFromTab(exec, args, call, ranIn)
       // a password, code or key the person gave that this call types into the page: hidden from here on (typed-secrets.ts)
       const typed = typedValues(name, args)
-      if (typed.length) exec.addTypedSecrets(secretsGiven(typed, exec.secretSources()))
+      if (typed.length) exec.addTypedSecrets(exec.givenAmong(typed))
       const g = await guardedBrowserCall(name, args, call, spec.locale, exec.redactor())
       const r = g.result
       const content: McpContent[] = []

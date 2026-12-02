@@ -130,9 +130,6 @@ export function givenSecrets(messages: readonly string[]): string[] {
  * never one: its value is the AI's own words). */
 export interface GivenAnswer { question: string; answer: string }
 
-/** a word naming only a secret, for one test (STRONG_WORD is global: its lastIndex must not carry over) */
-const STRONG_ONCE = new RegExp(STRONG_WORD.source, 'iu')
-
 /** The text the person typed in a card's answer (a string, or the items of a list), without a picked option's value. */
 export function answerTexts(value: unknown, options: readonly { value: string }[] = []): string[] {
   const picked = new Set(options.map((o) => o.value))
@@ -140,32 +137,52 @@ export function answerTexts(value: unknown, options: readonly { value: string }[
   return all.filter((v): v is string => typeof v === 'string' && !!v.trim() && !picked.has(v))
 }
 
+/** A question that asks for a secret: a word that names only one (a password, a PIN, a one-time code; never bare "key",
+ * "code" or "token": "Which key dates?", "What is the error code?"), and not inside a longer word ("암호화폐"). Not global:
+ * one test, no lastIndex carried over. */
+const ASKS_SECRET = new RegExp(STRONG_WORD.source.replace('암호', '암호(?!화)'), 'iu')
+/** a value with a digit or a symbol (a password, a code), not a plain word ("sure", "work", "Seoul") */
+const CODE_LIKE = /[0-9]|[^\p{L}\p{N}]/u
+/** a question that asks for a code ("Enter the code the site sent you"): its whole answer of 4 to 8 digits is one (a
+ * one-time code); never a word or a mix ("E-4021", "Q3 2026") */
+const ASKS_CODE = /(?<![A-Za-z0-9])codes?(?![A-Za-z0-9])|코드|번호|コード|码|códigos?|kode/iu
+const DIGITS_CODE = /^\d{4,8}$/
+const tokensOf = (answer: string): string[] => answer.split(/[\s"'“”‘’(<>\[]+/u).map((raw) => trimEnd(raw.replace(/^[:=：]+/u, ''))).filter((t) => t.length >= MIN && t.length <= MAX && !ADDRESS.test(t))
+
 /**
  * The secrets the person gave in their answers to the AI's question cards (docs/AGENTS/plan/20261202-0337-ask-answer-
  * secrets.md): a card answer is their own words like a message, so what givenSecrets finds in a message it finds there
- * ("password: X", a key-shaped value). The question supplies the word a bare answer lacks: to a question that names a
- * secret (a password, a PIN, a code, a key), the answer's tokens with a digit or a symbol are the secret, and a one-word
- * answer is too when the question names only a secret (password, PIN, one-time code). An address is never one.
+ * ("password: X", a key-shaped value). The question supplies the word a bare answer lacks: to a question that asks for a
+ * password, a PIN or a one-time code, the answer's tokens with a digit or a symbol are the secret. A plain word ("sure",
+ * "work") is not: it is hidden only once the AI types it into a page (typedFromAnswers). An address is never one.
  */
 export function answeredSecrets(answers: readonly GivenAnswer[]): string[] {
   const out = new Set<string>()
   for (const { question, answer } of answers) {
     for (const v of givenSecrets([answer])) out.add(v)
-    if (!SECRET_WORD.test(question)) continue
-    const whole = trimEnd(answer.trim())
-    if (/^\S+$/.test(whole) && whole.length >= MIN && whole.length <= MAX && !ADDRESS.test(whole) && (STRONG_ONCE.test(question) || /[0-9]|[^\p{L}\p{N}]/u.test(whole))) { out.add(whole); continue }
-    for (const raw of answer.split(/[\s"'“”‘’(<>\[]+/u)) {
-      const t = trimEnd(raw.replace(/^[:=：]+/u, ''))
-      if (t.length < MIN || t.length > MAX || ADDRESS.test(t) || !/[0-9]|[^\p{L}\p{N}]/u.test(t)) continue
-      out.add(t)
-    }
+    if (ASKS_CODE.test(question) && DIGITS_CODE.test(answer.trim())) out.add(answer.trim())
+    if (!ASKS_SECRET.test(question)) continue
+    for (const t of tokensOf(answer)) if (CODE_LIKE.test(t)) out.add(t)
   }
   return [...out]
 }
 
-/** The answers as texts secretsGiven reads like messages: the question's end right before the answer, so a value typed
- * into a page counts when the question named a secret ("What is the password?" then "Kx8-mint-22"). */
-export const answerSources = (answers: readonly GivenAnswer[]): string[] => answers.map((a) => `${a.question.slice(-WINDOW)}\n${a.answer}`)
+/**
+ * The values a browser call types that the person typed as a card answer (the whole answer, or one of its words with a
+ * digit or a symbol, or one of 8 characters or more): a sign-in value given on a card whose question names no secret
+ * ("How should I sign in?" "mina / sunny7day"). Typed into a page as given, it is hidden like a password from then on.
+ * A plain short word (a user name "mina") and a search of several words stay as they are.
+ */
+export function typedFromAnswers(typed: readonly string[], answers: readonly GivenAnswer[]): string[] {
+  const out = new Set<string>()
+  for (const raw of typed) {
+    const v = raw.trim()
+    if (v.length < MIN || v.length > MAX || /\s/.test(v) || ADDRESS.test(v)) continue
+    if (!CODE_LIKE.test(v) && v.length < 8) continue
+    if (answers.some((a) => a.answer.trim() === v || tokensOf(a.answer).includes(v))) out.add(v)
+  }
+  return [...out]
+}
 
 /**
  * The person's own typed answers to the AI's question cards in this chat that the turn's redactor reads besides their

@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 03:37
 - Branch: `fix/ask-answer-secrets`
-- Status: in progress
+- Status: done
 - Where: `server/src/chat/` (typed-secrets, turn, tools, prompt, web-action-rule, device-line), `shared/src/api/ws.ts`,
   the web ask card, message box and side chat, the five app languages. Why: QA on dev (0.32.1) found a leak and
   contradictory wording around passwords the person gives for a browser sign-in.
@@ -26,8 +26,10 @@ In:
 - Every answer the person gives this turn, through any channel, is a source of given secrets like their own messages:
   a live card answer (`TurnExec.answer`, the one path for the app, the Chrome side panel and Slack), a card answered after
   its answer ended (`open_questions.answer`) and the answers kept with the person's later message
-  (`answered_questions`). A typed answer to a question that names a secret (password, PIN, code, …) is hidden; a key-shaped
-  value or "password: X" inside any answer is hidden; a picked option is never a secret. The `ask_user` step detail and its
+  (`answered_questions`). In an answer to a question that asks for a password, a PIN or a one-time code, the tokens with a
+  digit or a symbol are hidden (a code question: a 4-8 digit answer); a key-shaped value or "password: X" inside any
+  answer is hidden; any other value of an answer the AI types into a page verbatim is hidden from then on, steps already
+  written included; a picked option is never a secret. The `ask_user` step detail and its
   result in the step record go through the same redactor.
 - `ask.noSecrets` shows only on a card the AI asks while it connects a service in this answer (a new `keyAsk` mark on the
   card, set by the server when this answer called `connect_service`), and says "a service's key or token goes into the
@@ -55,8 +57,9 @@ none (follows docs/decisions/20261130-browser-like-claude.md).
 
 ## Risks
 
-Over-hiding: a short typed answer to a question that names a secret word is hidden in the answer text. Only typed
-answers count; a bare letters-only answer only after a strong word (password, PIN, one-time code).
+Over-hiding: a value hidden by a question's word is hidden everywhere in the turn. Only strong words count (never bare
+key, code, token; never "암호화폐"), only tokens with a digit or a symbol, and a plain word only once it is typed into a
+page. Negative cases are in the test.
 
 ## Tests
 
@@ -65,4 +68,8 @@ device-line, i18n; the web unit tests for the ask card.
 
 ## Result
 
-(filled in at the end)
+Built as planned in https://github.com/trina-app/trina-ax/pull/937. Changed after an independent review: the question
+words are the strong ones only (the broad list hid "2026", "sure", "Seoul"); a value typed verbatim from any card answer
+counts (a sign-in question with no secret word missed a password); steps written before a value became a secret are
+hidden again; the engine prompt pins re-recorded. Kept answers in `answered_questions` cannot tell a picked option from
+typed text when one answer of the message was typed (a picked value then counts only by the rules above).

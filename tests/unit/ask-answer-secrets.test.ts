@@ -11,7 +11,7 @@ import { getChatRuntime, type ChatRuntime } from '../../server/src/chat/runtime'
 import { TurnExec } from '../../server/src/chat/turn'
 import { newId } from '../../server/src/db'
 import { waitFor } from '../lib/wait'
-import { answeredSecrets, answerSources, answerTexts, secretsGiven } from '../../server/src/chat/typed-secrets'
+import { answeredSecrets, answerTexts, secretsGiven, typedFromAnswers } from '../../server/src/chat/typed-secrets'
 import { CONNECT_RULE } from '../../server/src/chat/prompt'
 import { LIKE_CLAUDE_WEB_RULE } from '../../server/src/chat/web-action-rule'
 import { deviceSection } from '../../server/src/chat/device-line'
@@ -24,8 +24,7 @@ const OTP = '482913'
 describe('answeredSecrets: what a card answer gives', () => {
   test('a password typed on a card that asks for one', () => {
     expect(answeredSecrets([{ question: 'What is the password for the shop site?', answer: PASSWORD }])).toEqual([PASSWORD])
-    // letters only, when the question names only a secret
-    expect(answeredSecrets([{ question: '비밀번호를 알려 주세요', answer: 'hunterblue' }])).toEqual(['hunterblue'])
+    expect(answeredSecrets([{ question: '비밀번호를 알려 주세요', answer: 'sunny7day' }])).toEqual(['sunny7day'])
   })
   test('a one-time code typed on a card that asks for the code', () => {
     expect(answeredSecrets([{ question: 'Enter the 6-digit code the site sent you by text', answer: OTP }])).toEqual([OTP])
@@ -36,18 +35,39 @@ describe('answeredSecrets: what a card answer gives', () => {
   test('"password: X" in an answer to any question', () => {
     expect(answeredSecrets([{ question: 'Anything else before I sign in?', answer: `the password is ${PASSWORD}` }])).toEqual([PASSWORD])
   })
-  test('an ordinary answer stays', () => {
-    expect(answeredSecrets([{ question: 'Which file should I use?', answer: 'report-2024.xlsx' }])).toEqual([])
-    expect(answeredSecrets([{ question: 'Which key points should the summary cover?', answer: 'pricing' }])).toEqual([])
+  test('an ordinary answer stays (independent review of #937: a question with a word like key, code or 암호 in it)', () => {
+    const plain: [string, string][] = [
+      ['Which file should I use?', 'report-2024.xlsx'],
+      ['Which key points should the summary cover?', 'pricing'],
+      ['어떤 키워드로 검색할까요?', '2024년 매출'],
+      ['¿Qué palabras clave uso?', 'ventas 2025'],
+      ['Which key dates should I add?', 'Q3 2026, 12/15'],
+      ['어떤 암호화폐를 볼까요?', '비트코인'],
+      ['Which pins should I keep on the map?', 'Seoul'],
+      ['Which code file should I open?', 'src/app.ts'],
+      ['What is the error code?', 'E-4021'],
+      ['Which code version should I use?', 'v2'],
+      ['Should I save the password in the browser?', 'sure'],
+      ['Did the verification code arrive?', 'Nope'],
+      ['Which account is the password reset for?', 'work'],
+      ['비밀번호를 바꿀까요?', '바꿔줘요'],
+    ]
+    for (const [question, answer] of plain) expect({ question, got: answeredSecrets([{ question, answer }]) }).toEqual({ question, got: [] })
   })
   test('a picked option is never the person\'s text', () => {
     expect(answerTexts('keep', [{ value: 'keep' }])).toEqual([])
     expect(answerTexts(['keep', PASSWORD], [{ value: 'keep' }])).toEqual([PASSWORD])
   })
-  test('a value typed into a page counts as given when the card asked for it', () => {
-    const src = answerSources([{ question: 'What is the password?', answer: PASSWORD }])
-    expect(secretsGiven([PASSWORD], src)).toEqual([PASSWORD])
-    expect(secretsGiven(['blue lamp'], answerSources([{ question: 'What should I search for?', answer: 'blue lamp' }]))).toEqual([])
+  test('a value typed into a page from a card answer counts as given, also when the question names no secret', () => {
+    expect(typedFromAnswers(['Kx8mint22'], [{ question: 'How should I sign in to the shop?', answer: 'Kx8mint22' }])).toEqual(['Kx8mint22'])
+    expect(typedFromAnswers(['sunny7day'], [{ question: '로그인 정보를 알려 주세요', answer: 'mina / sunny7day' }])).toEqual(['sunny7day'])
+    expect(typedFromAnswers(['hunter22'], [{ question: 'What should I enter on the sign-in page?', answer: 'hunter22' }])).toEqual(['hunter22'])
+    // a user name, a search of several words, and a value never given stay
+    expect(typedFromAnswers(['mina'], [{ question: '로그인 정보를 알려 주세요', answer: 'mina / sunny7day' }])).toEqual([])
+    expect(typedFromAnswers(['blue lamp'], [{ question: 'What should I search for?', answer: 'blue lamp' }])).toEqual([])
+    expect(typedFromAnswers(['other99'], [{ question: 'How should I sign in?', answer: 'hunter22' }])).toEqual([])
+    // "password: X" in an answer reads like one in a message
+    expect(secretsGiven([PASSWORD], [`password: ${PASSWORD}`])).toEqual([PASSWORD])
   })
 })
 
@@ -122,6 +142,20 @@ describe('a card reply is hidden in the step and its record', () => {
     expect(step.detail).not.toContain(OTP)
     expect(JSON.stringify((exec as any).stepNotes)).not.toContain(OTP)
   })
+  test('a card reply to a question that names no secret: hidden on its step once the AI types it into a page', async () => {
+    const exec = await cardReply('typed', 'How should I sign in to the shop?', 'Kx8mint22')
+    expect(exec.steps.find((s) => s.tool === 'ask_user')!.detail).toBe('Kx8mint22')
+    exec.noteTypedSecrets('mcp__team__computer', { action: 'type', text: 'Kx8mint22' })
+    expect(exec.steps.find((s) => s.tool === 'ask_user')!.detail).not.toContain('Kx8mint22')
+    expect(JSON.stringify((exec as any).stepNotes)).not.toContain('Kx8mint22')
+    expect(exec.redact('typed Kx8mint22')).not.toContain('Kx8mint22')
+  })
+  test('a question asked after connect_service in the same answer is marked as one about a key', async () => {
+    const exec = await cardReply('keyask', 'Which file should I use?', 'a.txt')
+    expect(exec.calledTool('connect_service')).toBe(false)
+    exec.addStep({ kind: 'tool', tool: 'connect_service', label: 'Connecting', status: 'ok' })
+    expect(exec.calledTool('connect_service')).toBe(true)
+  })
   test('an ordinary card reply stays as the person wrote it', async () => {
     const exec = await cardReply('plain', 'Which file should I use?', 'report-2024.xlsx')
     expect(exec.steps.find((s) => s.tool === 'ask_user')!.detail).toBe('report-2024.xlsx')
@@ -157,7 +191,7 @@ describe('the other ask paths', () => {
       h.ctx.db.query('INSERT INTO open_questions (request_id, chat_id, message_id, turn_id, user_id, request, answer, created_at) VALUES (?,?,?,?,?,?,?,?)')
         .run(crypto.randomUUID(), chat, asked, 'turn-before', 'olga', JSON.stringify({ kind: 'ask_user', requestId: 'r1', question: 'Enter the verification code', allowText: true }), JSON.stringify(OTP), new Date().toISOString())
       said = exec.redact(`the code ${OTP} worked`)
-      given = secretsGiven([OTP], exec.secretSources())
+      given = exec.givenAmong([OTP])
       resolve()
     })
     send(chat, 'continue')
