@@ -946,6 +946,7 @@ export const id: Record<MessageKey, string> = {
   'ask.siteBody': 'AI ingin membuka {host} di browser aplikasi. Izinkan?',
   // the site card for the person's own Chrome (components/chat/AskCard.tsx)
   "ask.chromeSiteTitle": "AI ingin memakai {host} di profil browser Anda \"{profile}\"",
+  "ask.chromeOfficeTitle": "AI ingin membuka alamat jaringan kantor {host} di profil browser Anda \"{profile}\"",
   "ask.chromeAlways": "Selalu izinkan situs ini ({site})",
   "ask.chromeAllSites": "Izinkan semua situs di profil ini",
   "ask.chromeAllProfiles": "Terapkan ke semua profil",

@@ -926,6 +926,7 @@ export const zh: Record<MessageKey, string> = {
   "ask.siteBody": "AI 想在应用内浏览器中打开{host}。要允许吗？",
   // the site card for the person's own Chrome (components/chat/AskCard.tsx)
   "ask.chromeSiteTitle": "AI 想在你的浏览器配置文件“{profile}”中使用 {host}",
+  "ask.chromeOfficeTitle": "AI 想在你的浏览器配置文件“{profile}”中打开办公网络地址 {host}",
   "ask.chromeAlways": "始终允许此网站（{site}）",
   "ask.chromeAllSites": "在此配置文件中允许所有网站",
   "ask.chromeAllProfiles": "应用到所有配置文件",
