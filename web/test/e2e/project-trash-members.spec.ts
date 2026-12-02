@@ -75,7 +75,7 @@ for (const vp of VPS) {
       await row('Bob Notes').getByTestId('project-card-menu').click()
       await expect(bob.getByTestId('project-card-delete')).toHaveText(t['files.moveToTrash'])
       await bob.getByTestId('project-card-delete').click()
-      await expect(bob.getByRole('dialog')).toContainText(t['projects.trashBody'])
+      await expect(bob.getByRole('dialog')).toContainText(translate('en', 'projects.trashBodyDays', { days: 30, files: t['files.title'], trash: t['files.trash'] }))
       await bob.getByTestId('dialog-confirm').click()
     } else {
       expect((await bob.request.delete(`/api/projects/${notes.id}`, { headers: H })).ok()).toBeTruthy()
