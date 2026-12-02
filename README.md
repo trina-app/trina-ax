@@ -122,6 +122,8 @@ One server runs Claude Code and Codex as the engine for the whole team. Everyone
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="Everyone's devices (Mac, Windows, iPhone, Android, browser) connect to the team's Trina server. Inside it, one permission check sits in front of the engine (Claude Code or Codex; its own OS account and sandbox on Linux), the team drive and connected apps. The server sends requests to the AI account the team connects."></picture>
 
+How one server keeps everyone's AI apart: [the technical details](docs/how-permissions-work.md).
+
 ### The AI has no access of its own
 
 Every file request, from a person or their AI, goes through one permission check on the server. The same question, "Summarize our onboarding policy," can use an HR file only for a person permitted to read it. A skill tells the AI how to do a task; it never gives extra access. When the AI hands part of a big request to helper AIs, each helper works as the same person, with the same access check on every file request.
