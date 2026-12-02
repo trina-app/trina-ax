@@ -231,7 +231,8 @@ func teamRule(segs []string) rule {
 	case segs[0] == ".system":
 		return rule{ok: true, deny: true}
 	case len(segs) == 1 && areaTops[segs[0]]:
-		return rule{ok: true, run: permRX, dflt: true}
+		// the area's own entry r-x; the walk goes on below it, where each folder gets its own rule
+		return rule{ok: true, run: permRX, dflt: true, recurse: true}
 	case isSkillPath(segs):
 		// skills (the team's, a group's, a project's, a person's) steer every member's AI: a run never writes them (srt
 		// does not either), so a run that escapes srt cannot plant one (security review H1)

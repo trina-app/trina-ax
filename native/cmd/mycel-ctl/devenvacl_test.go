@@ -95,9 +95,9 @@ func TestTeamRule(t *testing.T) {
 		{nil, false, false, false},                              // team/: read and search only (finding 4)
 		{[]string{".system"}, false, false, true},               // history and trash: refused
 		{[]string{".system", "trash"}, false, false, true},      // and below
-		{[]string{"users"}, false, false, false},                // an area's own entry: not writable
-		{[]string{"projects"}, false, false, false},             //
-		{[]string{"groups"}, false, false, false},               //
+		{[]string{"users"}, false, true, false},                 // an area's own entry: not writable
+		{[]string{"projects"}, false, true, false},              //
+		{[]string{"groups"}, false, true, false},                //
 		{[]string{"shared"}, true, true, false},                 // shared files sit right in shared/
 		{[]string{"users", "alice"}, true, true, false},         // her folder: the run writes there
 		{[]string{"projects", "one", "src"}, true, true, false}, //
