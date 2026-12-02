@@ -196,6 +196,9 @@ function auditRows(): AuditEntry[] {
     { id: 't2', source: 'tool', at: at(16 * min), actor: bob, action: 'read', target: null, turnId: null, detail: { summary: 'read marketing/plan.md', ok: 1 } },
     // two quick edits of one team connection that changed different things (QA TC-2953: two rows, not "· 2 times")
     ...[[18, { changed: ['url'] }], [19, { name: 'Ledger old', changed: ['name'], secret: 'replaced' }]].map(([m, d], i): AuditEntry => ({ id: `i${i}`, source: 'admin', at: at((m as number) * min), actor: olga, action: 'integration.update', target: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', turnId: null, detail: { scope: 'team', kind: 'http', auth: 'bearer', name: 'Ledger', host: 'api.ledger.example', ...(d as object) } })),
+    // the AI in a browser and in an app on a computer (server chat/ai-action-audit.ts)
+    { id: 'b1', source: 'admin', at: at(20 * min), actor: bob, action: 'ai.browser', target: '0193c0de-0000-7000-8000-0000000000c1', turnId: null, detail: { chatId: '0193c0de-0000-7000-8000-0000000000c1', turnId: '0193c0de-0000-7000-8000-0000000000e1', tool: 'navigate', result: 'ok', url: 'shop.example.com/cart', browser: 'chrome', profile: 'Work' } },
+    { id: 'l1', source: 'admin', at: at(21 * min), actor: bob, action: 'ai.local_app', target: '0193c0de-0000-7000-8000-0000000000c1', turnId: null, detail: { chatId: '0193c0de-0000-7000-8000-0000000000c1', turnId: '0193c0de-0000-7000-8000-0000000000e2', app: 'Aside', tool: 'open_page', result: 'not_run', reason: 'local_declined' } },
     { id: 'k1', source: 'admin', at: at(day + 5 * min), actor: olga, action: 'skills.change', target: 'skills/weekly-team-report/SKILL.md', turnId: null, detail: null },
   ]
   for (let d = 2; d <= 121; d++) rows.push({ id: `o${d}`, source: 'auth', at: at(d * day), actor: olga, action: 'auth.login', target: 'olga', turnId: null, detail: { ip: '10.0.0.2' } })
