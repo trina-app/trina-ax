@@ -73,6 +73,10 @@ export const UsersResponse = z.object({
   /** The people who connected a Google account to sign in with (Sign in with Google, server/src/auth/google-login.ts):
    * Admin › Members shows "Google" beside them. Never the Google account or its address. Absent from older servers. */
   google: z.array(UserId).optional(),
+  /** The active owners and admins who have not set up two-step sign-in yet (server/src/auth/mfa.ts): they are asked at
+   * their next sign-in. Admin › Members shows them with a reminder to send. Absent where no second factor is asked (a
+   * demo server) and from older servers. */
+  mfaMissing: z.array(UserId).optional(),
 })
 export type UsersResponse = z.infer<typeof UsersResponse>
 /** Sign in with Google for Admin › Sign-in methods (server/src/auth/google-login-admin.ts). `client`: this server has a

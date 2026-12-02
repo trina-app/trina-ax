@@ -152,6 +152,14 @@ export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId:
   return { required: mfaRequired(ctx, role), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
 }
 
+/** The active owners and admins without a confirmed authenticator (Admin › Members: asked at their next sign-in);
+ * null where no second factor is asked (a demo server, a developer's own). */
+export function mfaMissing(ctx: AppContext): string[] | null {
+  if (!mfaRequired(ctx, 'owner')) return null
+  return (ctx.db.query(`SELECT u.id FROM users u WHERE u.role IN ('owner','admin') AND u.status = 'active' AND u.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) ORDER BY u.created_at, u.id`).all() as { id: string }[]).map((r) => r.id)
+}
+
 /** An authenticator is set up and confirmed for this person. */
 export const mfaEnrolled = (db: Database, userId: string): boolean => !!rowOf(db, userId)?.enabled_at
 

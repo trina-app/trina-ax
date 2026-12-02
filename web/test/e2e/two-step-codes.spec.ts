@@ -97,3 +97,30 @@ test('someone without a second factor (a member) sees no two-step section', asyn
   await expect(page.getByTestId('device-name').first()).toBeVisible()
   await expect(page.getByTestId('security-two-step')).toHaveCount(0)
 })
+
+test('Admin › Members lists owners and admins without two-step sign-in, with a reminder to copy', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await reset(page, { teamLocale: 'en', usersFollowTeam: true, withAdmin: true })
+  await page.route(/\/api\/admin\/users(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback()
+    const res = await r.fetch()
+    const body = await res.json()
+    // the owner and one admin have none yet
+    body.mfaMissing = body.items.filter((u: { role: string }) => u.role === 'owner' || u.role === 'admin').map((u: { id: string }) => u.id)
+    await r.fulfill({ response: res, json: body })
+  })
+  await signIn(page)
+  await page.goto('/admin/members')
+  const card = page.getByTestId('members-mfa-missing')
+  await expect(card).toBeVisible()
+  const rows = card.getByTestId('mfa-missing-row')
+  const n = await rows.count()
+  expect(n).toBeGreaterThanOrEqual(2)
+  // the signed-in owner is "you", without a reminder; the others have one
+  await expect(card.getByText(t['members.mfaMissing.you'])).toBeVisible()
+  const remind = card.getByRole('button', { name: t['members.mfaMissing.remind'] }).first()
+  await remind.click()
+  const clip = await page.evaluate(() => navigator.clipboard.readText())
+  expect(clip).toContain('127.0.0.1')
+  expect(clip).toContain('two-step sign-in')
+})

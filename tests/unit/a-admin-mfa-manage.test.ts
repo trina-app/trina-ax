@@ -111,3 +111,36 @@ describe('enrolment confirms only the secret its code was checked against', () =
     } finally { await h.close() }
   })
 })
+
+describe('two-step changes are told; who has not set it up is listed', () => {
+  test('enrolment, new codes and a reset notify the person and the owner (every admin for the owner\'s own); mfaMissing lists who is left', async () => {
+    const h = await harness('admin-mfa-notify', {}, { mfa: true })
+    try {
+      const owner = await withOwner(h)
+      const notices = (action: string) => (h.ctx.db.query(`SELECT u.username AS who FROM credential_change_notices n JOIN users u ON u.id = n.user_id WHERE n.action = ? ORDER BY u.username`).all(action) as { who: string }[]).map((r) => r.who)
+      const e = await owner.call('POST', '/api/me/mfa/enrol')
+      await owner.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(e.secret, h.auth.now()) })
+      // the owner's own: the owner (and every admin, none yet)
+      expect(notices('signin_mfa_enrolled')).toEqual(['olga'])
+      const adam = await addMember(h, owner, { username: 'adam', role: 'admin', ip: '10.0.2.1' })
+      const amy = await addMember(h, owner, { username: 'amy', role: 'admin', ip: '10.0.2.2' })
+      // the owner sees who has not set it up yet
+      const list = await owner.call('GET', '/api/admin/users')
+      expect(new Set(list.mfaMissing)).toEqual(new Set([adam.id, amy.id]))
+      h.ctx.db.query('DELETE FROM credential_change_notices').run()
+      const ae = await adam.client.call('POST', '/api/me/mfa/enrol')
+      await adam.client.call('POST', '/api/me/mfa/enrol/confirm', { code: codeFor(ae.secret, h.auth.now()) })
+      // an admin's: the admin and the owner, not the other admin
+      expect(notices('signin_mfa_enrolled')).toEqual(['adam', 'olga'])
+      expect((await owner.call('GET', '/api/admin/users')).mfaMissing).toEqual([amy.id])
+      await adam.client.call('POST', '/api/me/mfa/recovery-codes', { password: adam.password })
+      expect(notices('signin_mfa_codes_renewed')).toEqual(['adam', 'olga'])
+      await owner.call('POST', `/api/admin/users/${adam.id}/mfa-reset`, { password: OWNER_PW })
+      expect(notices('signin_mfa_reset')).toEqual(['adam', 'olga'])
+      expect(new Set((await owner.call('GET', '/api/admin/users')).mfaMissing)).toEqual(new Set([adam.id, amy.id]))
+      // the owner's Activity reads it as a sign-in change
+      const inbox = await owner.call('GET', '/api/notifications')
+      expect(JSON.stringify(inbox)).toContain('signin_mfa_reset')
+    } finally { await h.close() }
+  })
+})

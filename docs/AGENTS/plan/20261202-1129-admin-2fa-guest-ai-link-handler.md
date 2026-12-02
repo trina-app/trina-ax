@@ -64,6 +64,12 @@ factor, password re-entry with the re-check limit). The codes are never logged o
   leaked password of a not-yet-enrolled admin can still enrol first; the real person then sees a code step for an app
   they never added and the owner resets it (Admin › Members) or `mfa-reset` on the server. Follow-up proposed: tell the
   person and the owner when an authenticator is added, and show the owner which admins have not enrolled yet.
+- Asked by the coordinator after the TOFU finding: two-step changes (enrolled, new codes, reset by the owner or on the
+  server) record a sign-in change notice (`notifySignInChange` with `owners`): the person and the owners, and every
+  admin when the account is an owner's. No e-mail: this server sends no notification mail (Activity only).
+  `GET /api/admin/users` gains `mfaMissing` (active owners and admins without a confirmed authenticator); Admin ›
+  Members shows them with "Copy reminder" (a message with the team address). A reminder inside the app would wait
+  unseen: until they enrol they reach nothing but the code step.
 - `withoutAi` skips guests whose AI is "none"; Admin Home and Members follow.
 - Desktop: `macRegistersBundle` (desktop/src/common/link-handler.ts) gates `lsregister -f`: packaged, in
   /Applications or ~/Applications, no `MYCEL_DESKTOP_USER_DATA`. Windows and Linux unchanged (they register the

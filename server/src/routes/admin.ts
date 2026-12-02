@@ -3,7 +3,8 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
-import { resetMfa } from '../auth/mfa'
+import { mfaMissing, resetMfa } from '../auth/mfa'
+import { notifySignInChange } from '../notifications/service'
 import { mailInOf } from '../rooms/apps/mail/service'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
 import { linkPeopleIn } from '../files/shares'
@@ -85,6 +86,8 @@ export const adminRoutes: RouteModule = {
     const engineCache = engineStatusCache(ctx)
 
     // ---------------- users ----------------
+    // owners and admins without two-step sign-in yet (auth/mfa.ts): Admin › Members reminds them
+    const mfaMissingOf = () => { const ids = mfaMissing(ctx); return ids ? { mfaMissing: ids } : {} }
     kit.handle(API.listUsers, ({ query, auth }) => {
       // "No AI" only for the screens that show it (Admin › Members, the owner's checklist)
       let problems = {}
@@ -95,7 +98,7 @@ export const adminRoutes: RouteModule = {
       const open = openDeletionRequests(ctx, auth.user.role === 'owner' ? undefined : 'member')
       const deletionDue = Object.fromEntries(open.flatMap((r) => (r.dueAt ? [[r.userId, r.dueAt]] : [])))
       // who connected a Google account to sign in with: "Google" beside them (ids only, never the account)
-      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db) }
+      return { items: listUsers(ctx), ...(noAi ? { noAi: noAi.ids, noAiUntil: noAi.until } : {}), deletionRequested: open.map((r) => r.userId), deletionDue, google: googleConnectedUsers(ctx.db), ...mfaMissingOf() }
     })
     kit.handle(API.createUser, ({ c, body }) => createUser(c, ctx, body))
     kit.handle(API.updateUser, ({ c, params, body }) => updateUser(c, ctx, params.id, body))
@@ -108,6 +111,7 @@ export const adminRoutes: RouteModule = {
       const had = resetMfa(ctx.db, u!.id)
       authOf(ctx).endUserSessions(u!.id, 'logout')
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_reset', target: u!.id, detail: { via: 'admin', had } })
+      notifySignInChange(ctx, u!.id, auth.user.id, 'signin_mfa_reset', { alsoTarget: true, owners: true })
       return { ok: true as const }
     })
     kit.handle(API.createResetLink, ({ c, params, auth }) => {

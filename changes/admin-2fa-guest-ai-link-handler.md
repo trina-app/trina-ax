@@ -8,3 +8,7 @@
   or their own login who cannot use it are still listed.
 - On a Mac, only the app installed in Applications registers itself for Trina AX links; a test or development copy no
   longer takes them over.
+- Adding an authenticator, making new recovery codes and an authenticator reset now show in Activity for the person and
+  the owner (for the owner's own account, every admin too).
+- **Admin › Members** lists owners and admins who have not set up two-step sign-in yet, with **Copy reminder**: a
+  message with the team address to send them, since they cannot open the team until they set it up.

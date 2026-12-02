@@ -1246,18 +1246,25 @@ export function notifyResetLink(ctx: AppContext, userId: string, resetId: string
 /** Never throws: the Google account is connected whether or not the notice could be recorded. */
 /** How a way to sign in changed (credential_change_notices.action; web Notifications.tsx has the words) */
 export type SignInChangeAction = 'signin_google_connected' | 'signin_google_replaced' | 'signin_google_disconnected' | 'signin_password_set'
+  /** two-step sign-in (auth/mfa.ts): an authenticator was added, new recovery codes made, or the authenticator removed */
+  | 'signin_mfa_enrolled' | 'signin_mfa_codes_renewed' | 'signin_mfa_reset'
 /**
  * A way to sign in as `targetId` changed (docs/decisions/20261124-google-signin-security.md): a Google account was
  * connected, replaced or disconnected, or a first password set. Every active owner and admin is told in Activity, who
  * did it and whose account (never the Google account or its address), so a takeover at someone's unlocked browser does
  * not go unseen when only the victim would be told. `alsoTarget`: the person too (the Google connect tells them with
- * its own row already). `actorId` null: the server. Never throws.
+ * its own row already). `actorId` null: the server. `owners`: the owners only (two-step sign-in changes: someone who
+ * holds only a leaked password and adds their own authenticator first is seen by the owner), and every admin too when
+ * the account is an owner's (nobody else would see an owner's). Never throws.
  */
-export function notifySignInChange(ctx: AppContext, targetId: string, actorId: string | null, action: SignInChangeAction, o: { alsoTarget?: boolean } = {}) {
+export function notifySignInChange(ctx: AppContext, targetId: string, actorId: string | null, action: SignInChangeAction, o: { alsoTarget?: boolean; owners?: boolean } = {}) {
   try {
     const name = (id: string) => (ctx.db.query('SELECT name FROM users WHERE id = ?').get(id) as { name: string } | null)?.name ?? ''
     const subject = name(targetId), who = actorId ? name(actorId) : ''
-    const to = new Set(admins(ctx.db))
+    const targetIsOwner = (ctx.db.query('SELECT role FROM users WHERE id = ?').get(targetId) as { role: string } | null)?.role === 'owner'
+    const to = new Set(o.owners && !targetIsOwner
+      ? (ctx.db.query("SELECT id FROM users WHERE role = 'owner' AND status = 'active' AND deleted_at IS NULL").all() as { id: string }[]).map((r) => r.id)
+      : admins(ctx.db))
     if (o.alsoTarget) to.add(targetId)
     const at = new Date().toISOString()
     for (const id of to) notificationsOf(ctx).signInChange(id, who, action, subject, at)
