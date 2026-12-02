@@ -23,6 +23,7 @@ import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
 import { keepPendingReads, markAllNoticesRead, markNoticeRead, noticeReadAsked, noticeReadKey, useActivityUnread } from '../store/inbox'
 import { optimisticPending } from '../lib/optimistic'
+import { foldable, foldSame } from '../lib/activityKinds'
 import { ME_HINT_SEEN_KEY } from '../lib/localData'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { accessChanged, notificationsChanged, reloadAsked } from '../store/live'
@@ -268,6 +269,15 @@ function ActivityPage() {
     return () => { off(); reload(); access(); off2(); clearTimeout(timer) }
   }, [load])
 
+  /** a folded row: its notices read together, then one read again */
+  const readAll = async (list: InboxNotification[]) => {
+    const unread = list.filter((x) => !x.readAt)
+    if (!unread.length) return
+    const generation = life.current
+    const ids = new Set(unread.map((x) => x.id))
+    await Promise.all(unread.map((item) => markNoticeRead(item, (readAt) => { if (generation === life.current) setList(itemsRef.current?.map((x) => (x.id === item.id && ids.has(x.id) ? { ...x, readAt } : x)) ?? null) })))
+    if (generation === life.current) await load()
+  }
   const read = async (item: InboxNotification) => {
     if (item.readAt) return
     const generation = life.current
@@ -441,11 +451,12 @@ function ActivityPage() {
           <section key={g.day} aria-labelledby={`activity-day-${g.day}`} data-testid="activity-day">
             <h2 id={`activity-day-${g.day}`} className={clsx('-mx-4 border-line px-4 pt-4 pb-1 text-sm font-semibold text-ink sm:-mx-6 sm:px-6', i > 0 && 'mt-1 border-t')}>{g.label}</h2>
             <ul data-testid="notifications-inbox">
-              {g.items.map((item) => isRoomRow(item)
+              {/* the same words on one day are one row (lib/activityKinds.ts foldSame); opening it reads them all */}
+              {foldSame(g.items, (x) => { if (isRoomRow(x) || !foldable(x)) return null; const w = noticeText(x, t, locale); return typeof w === 'string' ? `${w}|${noticeLink(x)?.to ?? ''}|${x.chatId ?? ''}` : null }).map(({ item, more }) => isRoomRow(item)
                 ? <RoomRow key={item.id} item={item} onOpen={() => void read(item)} />
                 : isChatThreadRow(item)
                   ? <ChatThreadRow key={item.id} item={item} onOpen={() => void read(item)} />
-                  : <NoticeRow key={item.id} item={item} onRead={() => void read(item)} onChanged={() => void load()} />)}
+                  : <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} onRead={() => void readAll([item, ...more])} onChanged={() => void load()} />)}
             </ul>
           </section>
         ))}
@@ -586,9 +597,9 @@ function ChatThreadRow({ item, onOpen }: { item: InboxNotification; onOpen: () =
 /** A notice of the app's own: a bell for a photo, the app's name, the notice's words; under them what it is about (the
  * project). With a place to open the row is that link; without, it keeps "Mark as read". A handover's buttons sit under
  * the row, not in the link. */
-function NoticeRow({ item, onRead, onChanged }: { item: InboxNotification; onRead: () => void; onChanged: () => void }) {
+function NoticeRow({ item, times = 1, unreadMore = false, onRead, onChanged }: { item: InboxNotification; times?: number; unreadMore?: boolean; onRead: () => void; onChanged: () => void }) {
   const t = useT(), locale = useLocale()
-  const unread = !item.readAt
+  const unread = !item.readAt || unreadMore
   const link = noticeLink(item)
   const d = item.devEnv
   // what it is about: a project, or the chat someone shared with me (its title while I still see it)
@@ -616,7 +627,7 @@ function NoticeRow({ item, onRead, onChanged }: { item: InboxNotification; onRea
     who={aiName(t)}
     iso={item.createdAt}
     unread={unread && !!link}
-    line={<span data-testid="notification-text">{noticeText(item, t, locale)}</span>}
+    line={<span data-testid="notification-text">{noticeText(item, t, locale)}{times > 1 && <span className="text-faint" data-testid="notification-times">{' · '}{t('activity.times', { count: times })}</span>}</span>}
     context={ask ?? (project ? <span className="block min-w-0 truncate" data-testid="notification-project"><bdi>{project}</bdi></span> : null)}
     count={unread && link ? <span className="block size-2 rounded-full bg-accent" data-testid="notification-unread"><span className="sr-only">{t('notifications.unreadMark')}</span></span> : undefined}
   />

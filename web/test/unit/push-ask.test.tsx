@@ -1,7 +1,7 @@
 // The web ask (lib/push-ask.ts, components/WebPushAsk.tsx): "새 메시지 알림을 받으려면 [알림 켜기] · [나중에]" in a web
 // browser, only when every condition holds; [알림 켜기] runs enablePush in the click (the browser's question first); on
 // success the line goes and a toast says so; a failure says why in the line with the way to Settings › Notifications;
-// [나중에] puts it away for 7 days on this device; the browser's "block" puts it away for good. In Microsoft Edge too (the
+// [나중에] puts it away for 30 days on this device; the browser's "block" puts it away for good. In Microsoft Edge too (the
 // team server delivers through its push service, WNS). It first shows on the page after the one where it became ready (no jump under
 // the person's finger); its words are one live region; the focus goes to the page when the line goes from under it.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
@@ -39,12 +39,12 @@ describe('when the line may show', () => {
       ['the server could not be read', { settings: null }],
       ['the person turned push off on all devices', { settings: { configured: true, publicKey, optedOut: true } }],
       ['[나중에] a minute ago', { later: String(NOW - 60_000) }],
-      ['[나중에] 7 days ago less a minute', { later: String(NOW - ASK_LATER_MS + 60_000) }],
+      ['[나중에] 30 days ago less a minute', { later: String(NOW - ASK_LATER_MS + 60_000) }],
       ['blocked from this line before', { blocked: true }],
     ]
     for (const [why, change] of off) expect([why, webPushAskShows({ ...all, ...change })]).toEqual([why, false])
   })
-  test('[나중에] more than 7 days ago, or a value that is not a time: shown again', () => {
+  test('[나중에] more than 30 days ago, or a value that is not a time: shown again', () => {
     expect(webPushAskShows({ ...all, later: String(NOW - ASK_LATER_MS - 1) })).toBe(true)
     expect(webPushAskShows({ ...all, later: 'garbage' })).toBe(true)
   })
@@ -179,7 +179,7 @@ describe('in a browser', () => {
     await p.unmount()
   })
 
-  test('[나중에]: gone, the focus goes to the page, and away for 7 days on this device', async () => {
+  test('[나중에]: gone, the focus goes to the page, and away for 30 days on this device', async () => {
     signIn()
     const { p, top } = await shown()
     const before = Date.now()

@@ -32,3 +32,4 @@ export function whenConnected(recheckMs = CONNECTION_RECHECK_MS): Promise<void> 
     win?.addEventListener('online', done)
   })
 }
+

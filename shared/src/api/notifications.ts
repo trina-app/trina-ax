@@ -123,11 +123,16 @@ export type PushEventType = z.infer<typeof PushEventType>
  * (room_app_notices; a push too: PushEventType), and room_app.leaver to the people who may manage an app in a room
  * when someone who was shown its address can no longer manage it (room_app_leaver_notices, migration 352; docs/DECISIONS.md
  * "Apps posting in rooms"). */
-export const NotificationEventType = z.enum([...PushEventType.options, 'skill.suggested', 'skill.reviewed', 'dev_env.job', 'dev_env.box', 'integration.request', 'onboarding.ai_request', 'team.joined', 'onboarding.first_run', 'account.deletion_request', 'integration.template', 'integration.template_reconnect', 'drive.share_reconnect', 'skills.merge_waiting', 'credential.change', 'owner.transferred', 'project.joined', 'service.request', 'service.ready', 'service.closed', 'files.stored_key', 'account.reset_link', 'hosting.key_copied', 'hosting.exported', 'relay.address_moved', 'engine.start_failed', 'storage.filling', 'storage.cleanup', 'account.deletion_due', 'room_app.leaver', 'file.access_answered', 'file.unshared_by_move', 'access.answered', 'chat.lost', 'chat.left', 'account.google_connected', 'group.deleted'])
+export const NotificationEventType = z.enum([...PushEventType.options, 'skill.suggested', 'skill.reviewed', 'dev_env.job', 'dev_env.box', 'integration.request', 'onboarding.ai_request', 'team.joined', 'onboarding.first_run', 'account.deletion_request', 'integration.template', 'integration.template_reconnect', 'drive.share_reconnect', 'skills.merge_waiting', 'credential.change', 'owner.transferred', 'project.joined', 'service.request', 'service.ready', 'service.closed', 'files.stored_key', 'account.reset_link', 'hosting.key_copied', 'hosting.exported', 'relay.address_moved', 'engine.start_failed', 'storage.filling', 'storage.cleanup', 'account.deletion_due', 'room_app.leaver', 'file.access_answered', 'file.unshared_by_move', 'access.answered', 'chat.lost', 'chat.left', 'account.google_connected', 'group.deleted', 'room.added'])
 export type NotificationEventType = z.infer<typeof NotificationEventType>
 export const InboxNotification = z.object({
   id: z.string(), eventType: NotificationEventType, sourceId: z.string(), code: NotificationEventType,
   createdAt: z.string(), readAt: z.string().nullable(), chatId: z.string().nullable(), link: z.enum(['chat', 'connections', 'skills', 'project', 'integrations', 'admin_credentials', 'room', 'admin_members', 'admin_connectors', 'account_deletion', 'file', 'chat_thread', 'admin_storage', 'sent_files']).nullable(),
+  /** 'room.added' only (room_added_notices; docs/decisions/20261202-activity-quiet-cleanup.md): someone added me to a group
+   * chat or a private channel. Who did (a name while the account is there) and the chat while I am still in it: its id
+   * and its own name (null: an unnamed group chat). `gone`: I am no longer in it (no link, no name). Never pushed.
+   * Older servers omit it */
+  roomAdded: z.object({ by: z.string().nullable(), roomId: z.string().nullable(), name: z.string().nullable(), gone: z.literal(true).optional() }).optional(),
   /** scheduled runs only: succeeded / finished with problems / failed (the inbox text follows it; older servers omit it) */
   outcome: ScheduleRunOutcome.nullable().optional(),
   /** 'chat.message' only (a push's signed-in fetch: these are never listed): the message a tap opens the chat at, while I
@@ -329,6 +334,9 @@ export const InboxNotification = z.object({
   /** 'skill.suggested' / 'skill.reviewed' for a suggested edit to an existing skill (docs/decisions/20261130-team-skill-
    * edit-suggestions.md): the line says "an edit". Older servers omit it */
   skillEdit: z.literal(true).optional(),
+  /** 'skill.reviewed' for my own suggestion, while it is there: the skill's name and how it was answered (approved: it is
+   * in the team's skills now; declined). The suggester's own words, so never another person's. Older servers omit it */
+  skillReview: z.object({ name: z.string(), outcome: z.enum(['approved', 'declined']) }).optional(),
   /** 'skill.suggested' (one suggestion, not a batch): who suggested it, while their account is there. Older servers omit it */
   suggestedBy: z.string().optional(),
   /** 'schedule.failure' only: the run did not start because it needs the person's own key for a template (named) they

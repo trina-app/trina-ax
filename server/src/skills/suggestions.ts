@@ -14,7 +14,7 @@
 // at most CONTRIBUTE_LIMITS.batch folders in one send and CONTRIBUTE_LIMITS.open suggestions of a member waiting.
 import type { Database } from 'bun:sqlite'
 import {
-  CONTRIBUTE_LIMITS, Locale, readSkillTitle, SKILL_CONTENT_MAX, skillTitle,
+  CONTRIBUTE_LIMITS, Locale, plainLabel, readSkillTitle, SKILL_CONTENT_MAX, skillTitle,
   type ContributedSkills, type ContributeRefusal, type ContributeSkillsBody, type ShareApp, type ShareCandidate, type SkillEditDraft, type SkillSuggestion, type SkillsOverview,
 } from '@mycel/shared/api'
 import type { AppContext } from '../context'
@@ -799,6 +799,17 @@ export function suggestionAsEdit(ctx: AppContext, userId: string, id: string, b:
 /** Who suggested `id`, while their account is there (the Inbox line names them). */
 export function suggesterName(db: Database, id: string): string | null {
   try { return ((db.query('SELECT u.name FROM skill_suggestions s JOIN users u ON u.id = s.suggester_id WHERE s.id = ? AND u.deleted_at IS NULL').get(id) as { name: string } | null)?.name ?? '').trim() || null } catch { return null }
+}
+
+/** My own suggestion `id`, answered: its skill's name and how (Activity's "Your edit to <skill> was approved"). Null:
+ * not mine, still open, or gone. Only the suggester reads it: the name is their own words. */
+export function reviewOf(db: Database, id: string, userId: string): { name: string; outcome: 'approved' | 'declined' } | null {
+  try {
+    const r = db.query('SELECT name, status FROM skill_suggestions WHERE id = ? AND suggester_id = ?').get(id, userId) as { name: string; status: string } | null
+    const name = r ? plainLabel(r.name, 120) : ''
+    if (!r || !name || (r.status !== 'approved' && r.status !== 'rejected')) return null
+    return { name, outcome: r.status === 'approved' ? 'approved' : 'declined' }
+  } catch { return null }
 }
 
 /** Is suggestion `id` an edit to a skill? (the Inbox line says "an edit") */

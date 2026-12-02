@@ -8171,6 +8171,18 @@ export const ko = {
   "teamSettings.problemReports": "팀원이 문제를 신고할 수 있어요",
   "teamSettings.row.problemReportsDesc": "설정 › 정보의 \"문제 신고\"와 답변 아래 👎로 {product} 개발팀(포텐랩)에 신고를 보낼 수 있어요. 끄면 둘 다 보이지 않아요.",
   "teamSettings.row.problemReportsSelf": "신고는 이 서버 밖으로 나가요.",
+  "notifications.event.skill.suggestionApproved": "제안한 스킬 \"{name}\"이 승인됐어요. 이제 팀 스킬에 있어요.",
+  "notifications.event.skill.suggestionDeclined": "제안한 스킬 \"{name}\"이 거절됐어요.",
+  "notifications.event.skill.editApproved": "\"{name}\"에 제안한 수정이 승인됐어요.",
+  "notifications.event.skill.editDeclined": "\"{name}\"에 제안한 수정이 거절됐어요.",
+  "notifications.event.room.added": "그룹 대화에 초대됐어요.",
+  "notifications.event.room.addedNamed": "{name}에 초대됐어요.",
+  "notifications.event.room.addedBy": "{by}님이 그룹 대화에 초대했어요.",
+  "notifications.event.room.addedByNamed": "{by}님이 {name}에 초대했어요.",
+  "notifications.event.room.addedGone": "초대받은 대화에서 지금은 나와 있어요.",
+  "notifications.event.room.addedGoneBy": "{by}님이 초대한 대화에서 지금은 나와 있어요.",
+  "rooms.sendWhenOnline": "연결이 끊겼어요. 다시 연결되면 저절로 보내요.",
+  "rooms.info.managerHint": "이 대화에서 사람을 내보낼 수 있어요",
 } as const
 
 export type MessageKey = keyof typeof ko

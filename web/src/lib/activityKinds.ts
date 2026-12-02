@@ -56,6 +56,32 @@ export function newestFirst<I extends Pick<InboxNotification, 'createdAt'>>(item
   return [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
+/** Activity's rows with the same words on the same day folded into one (audit 12-02 #37: "QA Member Two joined…" four
+ * times in a row): `key` is a row's words and day, or null for a row that never folds (a conversation's: each has its
+ * own place). The newest of a fold stands for it with the others in `more` (opening it reads them all); the order of
+ * `items` is kept. */
+/** A notice that may fold with others of the same words (foldSame): not a conversation's row, and not one with
+ * something to answer or open of its own (a request, a handover, an app's pause, files with a key), whose second copy
+ * would be hidden. */
+const OWN_ROW = new Set(['room.dm', 'room.mention', 'chat.thread_reply', 'file.access_requested', 'access.requested', 'service.request', 'room_app.paused', 'room_app.leaver', 'files.stored_key'])
+export function foldable(item: Pick<InboxNotification, 'code' | 'handover'>): boolean {
+  return !OWN_ROW.has(item.code) && !item.handover
+}
+
+export function foldSame<I extends { id: string }>(items: readonly I[], key: (item: I) => string | null): { item: I; more: I[] }[] {
+  const out: { item: I; more: I[] }[] = []
+  const at = new Map<string, { item: I; more: I[] }>()
+  for (const item of items) {
+    const k = key(item)
+    const fold = k === null ? undefined : at.get(k)
+    if (fold) { fold.more.push(item); continue }
+    const row = { item, more: [] as I[] }
+    out.push(row)
+    if (k !== null) at.set(k, row)
+  }
+  return out
+}
+
 /** Which chips stay on the line: `line` the chips in their order (전체, 멘션, 스레드, then a filter picked from the menu),
  * `width` each one's px, `room` the px the line has for them (the "⋯" and its gap already taken off), `gap` the px
  * between two. The last movable one goes first (스레드, then 멘션); 전체 and `keep` (the picked chip) never move. */

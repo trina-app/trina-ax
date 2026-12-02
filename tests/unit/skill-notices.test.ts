@@ -60,6 +60,8 @@ test('the review result goes to the suggester; the preference turns skill notice
   expect(mine.items).toHaveLength(1)
   expect(mine.items[0]).toMatchObject({ eventType: 'skill.reviewed', sourceId: s.id, link: 'skills' })
   expect(JSON.stringify(mine)).not.toContain('not now')
+  // the suggester reads which of their skills and how it was answered (audit 12-02 #37), never the reviewer's note
+  expect(mine.items[0]!.skillReview).toEqual({ name: '첫 제안', outcome: 'declined' })
 })
 
 test('skill notices and other notices list as one inbox, newest first, without duplicates across pages', async () => {

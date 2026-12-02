@@ -17,7 +17,7 @@ import { shareCovers, shareRow } from '../integrations/google-drive/shares'
 import { eventEnabled, getPreferences, roomAlertsChanged, savePreferences } from './preferences'
 import { cancelPushUser, cancelDisabledPushDeliveries } from './push-events'
 import { goalSkillTitle } from '../onboarding/goal-names'
-import { contributionOf, isEditSuggestion, suggesterName } from '../skills/suggestions'
+import { contributionOf, isEditSuggestion, reviewOf, suggesterName } from '../skills/suggestions'
 import { ROOM_ALERTS_CHANGED } from '../rooms/alerts'
 import { roomAppLeaverOut, roomAppNoticeOut } from '../rooms/apps/notice'
 import { roomNoticeOut, roomRowOf, roomRowOut, roomRows, type RoomRow } from '../rooms/inbox'
@@ -83,7 +83,7 @@ export type AccessRequestEvent = Extract<NotificationEventType, 'access.requeste
 const isAccessRequestEvent = (e: NotificationEventType): e is AccessRequestEvent => e === 'access.requested' || e === 'access.answered'
 /** A re-share within this long of a share still unread updates that notice in place (chatShared): no second push. */
 const SHARE_AGAIN_QUIET_MS = 10 * 60_000
-const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_answer_notices' : isSkillEvent(e) ? 'skill_notices' : isDevEnvEvent(e) ? 'dev_env_notices' : e === 'integration.request' ? 'integration_request_notices' : e === 'onboarding.ai_request' ? 'onboarding_notices' : e === 'team.joined' ? 'team_join_notices' : e === 'onboarding.first_run' ? 'onboarding_goal_notices' : isRoomEvent(e) ? 'room_notices' : e === 'account.deletion_request' ? 'account_deletion_notices' : e === 'account.deletion_due' ? 'account_deletion_due_notices' : isTemplateEvent(e) ? 'integration_template_notices' : e === 'drive.share_reconnect' ? 'drive_share_notices' : e === 'skills.merge_waiting' ? 'skill_merge_notices' : e === 'credential.change' ? 'credential_change_notices' : isHandoverEvent(e) ? 'handover_notices' : e === 'project.joined' ? 'project_notices' : e === 'chat.shared' ? 'chat_share_notices' : e === 'service.closed' ? 'service_request_closed_notices' : e === 'files.stored_key' ? 'stored_key_file_notices' : isServiceRequestEvent(e) ? 'service_request_notices' : e === 'account.reset_link' ? 'reset_link_notices' : e === 'account.google_connected' ? 'google_connect_notices' : isHostingEvent(e) ? 'hosting_notices' : e === 'engine.start_failed' ? 'engine_start_notices' : e === 'storage.filling' || e === 'storage.cleanup' ? 'storage_notices' : e === 'room_app.paused' ? 'room_app_notices' : e === 'room_app.leaver' ? 'room_app_leaver_notices' : isFileShareEvent(e) ? 'file_share_notices' : isAccessRequestEvent(e) ? 'access_request_notices' : e === 'chat.thread_reply' ? 'chat_thread_notices' : e === 'chat.lost' ? 'chat_lost_notices' : e === 'chat.left' ? 'chat_left_notices' : e === 'group.deleted' ? 'group_notices' : 'notification_inbox'
+const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_answer_notices' : isSkillEvent(e) ? 'skill_notices' : isDevEnvEvent(e) ? 'dev_env_notices' : e === 'integration.request' ? 'integration_request_notices' : e === 'onboarding.ai_request' ? 'onboarding_notices' : e === 'team.joined' ? 'team_join_notices' : e === 'onboarding.first_run' ? 'onboarding_goal_notices' : isRoomEvent(e) ? 'room_notices' : e === 'account.deletion_request' ? 'account_deletion_notices' : e === 'account.deletion_due' ? 'account_deletion_due_notices' : isTemplateEvent(e) ? 'integration_template_notices' : e === 'drive.share_reconnect' ? 'drive_share_notices' : e === 'skills.merge_waiting' ? 'skill_merge_notices' : e === 'credential.change' ? 'credential_change_notices' : isHandoverEvent(e) ? 'handover_notices' : e === 'project.joined' ? 'project_notices' : e === 'chat.shared' ? 'chat_share_notices' : e === 'service.closed' ? 'service_request_closed_notices' : e === 'files.stored_key' ? 'stored_key_file_notices' : isServiceRequestEvent(e) ? 'service_request_notices' : e === 'account.reset_link' ? 'reset_link_notices' : e === 'account.google_connected' ? 'google_connect_notices' : isHostingEvent(e) ? 'hosting_notices' : e === 'engine.start_failed' ? 'engine_start_notices' : e === 'storage.filling' || e === 'storage.cleanup' ? 'storage_notices' : e === 'room_app.paused' ? 'room_app_notices' : e === 'room_app.leaver' ? 'room_app_leaver_notices' : isFileShareEvent(e) ? 'file_share_notices' : isAccessRequestEvent(e) ? 'access_request_notices' : e === 'chat.thread_reply' ? 'chat_thread_notices' : e === 'chat.lost' ? 'chat_lost_notices' : e === 'chat.left' ? 'chat_left_notices' : e === 'group.deleted' ? 'group_notices' : e === 'room.added' ? 'room_added_notices' : 'notification_inbox'
 /** One inbox over the tables: skill notices (migration 211, R2-SKILL-12), dev environment notices (migration 219),
  * requests to connect a service (migration 220), a member's request for an AI connection (migration 231), joins
  * through the team invite link (migration 111), a member's first run of a team skill during the 7-day team goal
@@ -98,7 +98,7 @@ const tableOf = (e: NotificationEventType) => e === 'chat.answer_done' ? 'chat_a
  * that could not start on this server (migration 127), the team's disk filling up (migration 702), and an
  * app in a room that paused for the day (migration 299) and someone who left who still knows an app's address (migration 352)
  * have their own tables, because notification_inbox has a fixed event_type CHECK list and tables are never rebuilt. */
-const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices'] as const
+const NOTICE_TABLES = ['notification_inbox', 'skill_notices', 'dev_env_notices', 'integration_request_notices', 'onboarding_notices', 'team_join_notices', 'onboarding_goal_notices', 'room_notices', 'account_deletion_notices', 'account_deletion_due_notices', 'integration_template_notices', 'drive_share_notices', 'skill_merge_notices', 'credential_change_notices', 'handover_notices', 'project_notices', 'service_request_notices', 'service_request_closed_notices', 'stored_key_file_notices', 'reset_link_notices', 'hosting_notices', 'engine_start_notices', 'storage_notices', 'room_app_notices', 'room_app_leaver_notices', 'chat_answer_notices', 'chat_share_notices', 'file_share_notices', 'chat_thread_notices', 'access_request_notices', 'chat_lost_notices', 'chat_left_notices', 'google_connect_notices', 'group_notices', 'room_added_notices'] as const
 const union = (tables: readonly string[]) => `(${tables.map((t) => `SELECT id,user_id,event_type,source_id,created_at,read_at,suppressed FROM ${t}`).join(' UNION ALL ')})`
 /** A person's message in a chat shared with people (chat_message_notices, migration 436; chat/message-notices.ts; a
  * project's shared chat has none, docs/decisions/20261126-project-chat-mention-only.md): read by id (what a push opens) like every notice, never listed, counted or marked read in
@@ -317,6 +317,20 @@ export class Notifications {
    * pushed. */
   groupDeleted(userId: string, auditId: string, createdAt = new Date().toISOString()) {
     this.record(userId, 'group.deleted', auditId, createdAt, true)
+  }
+  /** Someone added this person to a group chat or a private channel (rooms/service.ts createGroup, invite): one quiet
+   * Activity line, shown always and never pushed (docs/decisions/20261202-activity-quiet-cleanup.md). The source is the
+   * room's event line (a message id); who and which chat are read when the notice is read. */
+  roomAdded(userId: string, roomId: string, lineId: string, createdAt = new Date().toISOString()) {
+    if (!this.active(userId) || createdAt < this.cutoff()) return
+    const r = this.ctx.db.query(`INSERT INTO room_added_notices(id,user_id,event_type,source_id,room_id,created_at,suppressed) VALUES(?,?,'room.added',?,?,?,0)
+      ON CONFLICT(user_id,event_type,source_id) DO NOTHING`).run(newId(), userId, lineId, roomId, createdAt)
+    if (r.changes) this.signal(userId)
+  }
+  /** The person opened the room (rooms/service.ts read): its "added you" line has nothing more to say. */
+  roomAddedSeen(userId: string, roomId: string) {
+    const r = this.ctx.db.query('UPDATE room_added_notices SET read_at=? WHERE user_id=? AND room_id=? AND read_at IS NULL').run(new Date().toISOString(), userId, roomId)
+    if (r.changes) this.signal(userId)
   }
   /** Someone shared a chat with this person (chat/people-share.ts): by name (`named`) or through a group. The source is
    * the chat.audience audit row's id; the chat and who shared it are kept to name them when the notice is read (only
@@ -800,6 +814,8 @@ export class Notifications {
       const contribution = row.event_type === 'skill.suggested' ? contributionOf(this.ctx.db, row.source_id) : null
       return { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: null, link: 'skills', outcome: null,
         ...(contribution ? { contribution } : {}), ...(!contribution && isEditSuggestion(this.ctx.db, row.source_id) ? { skillEdit: true as const } : {}),
+        // my own suggestion answered: which skill and how (Activity said only "was reviewed", five alike: audit 12-02 #37)
+        ...((() => { const r = row.event_type === 'skill.reviewed' && !contribution ? reviewOf(this.ctx.db, row.source_id, row.user_id) : null; return r ? { skillReview: r } : {} })()),
         // who suggested it, while their account is there (QA TC-9543: the line named nobody)
         ...((() => { const n = !contribution && row.event_type === 'skill.suggested' ? suggesterName(this.ctx.db, row.source_id) : null; return n ? { suggestedBy: n } : {} })()) }
     }
@@ -899,6 +915,17 @@ export class Notifications {
         groupDeleted: { name: typeof d.name === 'string' ? d.name : null, folder, by: by?.name ?? null } }
     }
     // who started to see a project, and the project while the reader still sees it (its contents' rule, canSeeProject)
+    // added to a group chat: who did, and the chat while I am still in it (its own name; none: the app names it after its people)
+    if (row.event_type === 'room.added') {
+      const db = this.ctx.db
+      const line = db.query('SELECT room_id, author_id FROM room_messages WHERE id = ?').get(row.source_id) as { room_id: string; author_id: string | null } | null
+      const by = line?.author_id ? (db.query('SELECT name FROM users WHERE id=? AND deleted_at IS NULL').get(line.author_id) as { name: string } | null)?.name ?? null : null
+      const room = line ? db.query(`SELECT r.id, r.name FROM rooms r JOIN room_members m ON m.room_id = r.id AND m.user_id = ?
+        WHERE r.id = ? AND r.archived_at IS NULL`).get(row.user_id, line.room_id) as { id: string; name: string | null } | null : null
+      const base = { id: row.id, eventType: row.event_type, sourceId: row.source_id, code: row.event_type, createdAt: row.created_at, readAt: row.read_at, chatId: null, outcome: null }
+      if (!room) return { ...base, link: null, roomAdded: { by, roomId: null, name: null, gone: true as const } }
+      return { ...base, link: 'room', roomAdded: { by, roomId: room.id, name: room.name?.trim() ? plainLabel(room.name, 120) : null } }
+    }
     if (row.event_type === 'project.joined') {
       const a = this.ctx.db.query("SELECT actor_id, detail FROM audit_log WHERE id = ? AND action = 'project.member_gained'").get(Number(row.source_id)) as { actor_id: string | null; detail: string | null } | null
       let d: { projectId?: string; userId?: string } = {}
@@ -1131,6 +1158,16 @@ export class Notifications {
     const after = (r: { sort_at: string; id: string }) => !cur || r.sort_at < cur.t! || (r.sort_at === cur.t! && r.id < cur.id!)
     const merged = [...rows, ...listedRooms.filter(after)].sort((a, b) => (a.sort_at === b.sort_at ? (a.id < b.id ? 1 : -1) : a.sort_at < b.sort_at ? 1 : -1)).slice(0, limit + 1)
     const selected = merged.slice(0, limit), last = selected.at(-1)
+    const outs = selected.map(r => this.out(r))
+    // a "shared with you" notice whose file was deleted is no news (audit 12-02 #37: rows for files the person never
+    // saw): it is read and dropped at once (docs/decisions/20261202-activity-quiet-cleanup.md); stopped or moved still
+    // says so once, unread (docs/decisions/20261120-file-share-gone-notice.md)
+    const deleted = outs.filter((x) => x.eventType === 'file.shared' && x.fileShare?.gone && x.fileShare.why === 'deleted' && !x.readAt)
+    if (deleted.length) {
+      const now = new Date().toISOString()
+      const mark = db.query('UPDATE file_share_notices SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL')
+      for (const x of deleted) mark.run(now, x.id, userId)
+    }
     const { n } = db.query(`SELECT COUNT(*) n FROM ${LISTED} WHERE user_id=? AND suppressed=0 AND read_at IS NULL AND created_at>=?`).get(userId, cutoff) as { n: number }
     // the conversation rows' part on its own (older windows; Activity counts unreadCount, every counted row).
     // Not a room I muted: the 대화 tab does not count it (lib/rooms.ts totalUnread), so its row counts on 나 instead
@@ -1140,7 +1177,8 @@ export class Notifications {
     const roomUnreadCount = counted.filter((r) => !r.muted).length + t
     // a "shared with you" notice whose file no longer opens drops out once it is read (docs/decisions/20261120-file-share-gone-notice.md):
     // an unread one stays to say so once; the cursor is the rows', so the next page starts after it either way
-    const items = selected.map(r => this.out(r)).filter((x) => !(x.eventType === 'file.shared' && x.fileShare?.gone && x.readAt))
+    const dropped = new Set(deleted.map((x) => x.id))
+    const items = outs.filter((x) => !dropped.has(x.id) && !(x.eventType === 'file.shared' && x.fileShare?.gone && x.readAt))
     return { items, nextCursor: merged.length > limit && last ? encodeCursor({ t: last.sort_at, id: last.id }) : null, unreadCount: n + counted.length, roomUnreadCount, noticeUnreadCount: n - t }
   }
   get(userId: string, id: string): InboxNotification {
