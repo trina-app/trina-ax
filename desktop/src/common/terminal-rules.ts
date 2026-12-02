@@ -413,7 +413,8 @@ function never(n: Normal, piped = false, cwd = ''): boolean {
   // over the network or from a file (`-vf metadata=file=…`, output to http://…); and some filters and formats load a
   // program from a file (ladspa, lv2, frei0r, vapoursynth, avisynth). All are asked every time.
   if ((c === 'magick' || c === 'ffmpeg' || c === 'ffprobe') && w.slice(1).some((x) => x.raw.includes('\\') || x.value.includes('\\') || x.value.includes('://') || MEDIA_PROTOCOL.test(x.value) || CODE_FILTER.test(x.value) || /\.(avs|vpy)$/i.test(x.value))) return true
-  if ((c === 'ffmpeg' || c === 'ffprobe') && rest.some((v, i) => /^-{1,2}f$/.test(v) && /^(vapoursynth|avisynth)$/i.test(rest[i + 1] ?? ''))) return true
+  // (and the input devices: the screen, a camera, a microphone are read from outside the folder)
+  if ((c === 'ffmpeg' || c === 'ffprobe') && rest.some((v, i) => /^-{1,2}f$/.test(v) && /^(vapoursynth|avisynth|avfoundation|x11grab|gdigrab|dshow|vfwcap|v4l2|video4linux2|alsa|pulse|oss|jack|sndio|openal|kmsgrab|fbdev|lavfi_device|decklink|android_camera)$/i.test(rest[i + 1] ?? ''))) return true
   const inst = INSTALL[c]
   if (inst && w[1] && inst.has(w[1].value)) return true
   // a bare `yarn` installs

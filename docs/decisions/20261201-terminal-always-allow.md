@@ -63,8 +63,9 @@
     from a file, script and attachment options in any dash form), plus the path checks inside words. Since the review
     of 2026-12-02 also asked with no Always: a `\` in a word (filter escapes hid `movie=\/Users\/…` from the path
     check), `://` anywhere (an http input or output too), a protocol or coder name anywhere in a word (`file:`,
-    `pipe:`, `tcp:`, ...), and the filters and formats that load a program (`ladspa`, `lv2`, `frei0r`, `zmq`,
-    vapoursynth, avisynth). A path the app cannot resolve is outside the folder (asked); only a new file in a folder
+    `pipe:`, `tcp:`, ...), the filters and formats that load a program (`ladspa`, `lv2`, `frei0r`, `zmq`,
+    vapoursynth, avisynth), and input devices (`-f avfoundation`, `x11grab`, `v4l2`, `pulse`, ...: the screen, a
+    camera, a microphone). A path the app cannot resolve is outside the folder (asked); only a new file in a folder
     that is there is read as inside.
   - git is under the same allowlist (git accepts abbreviated long options: `git pull --upl=…`, `git push --receive=…`):
     any option anywhere, also after `--` (git pull passes those on to fetch), keeps a ` *` rule from matching, except

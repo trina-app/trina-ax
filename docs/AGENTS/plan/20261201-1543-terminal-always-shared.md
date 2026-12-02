@@ -173,7 +173,7 @@ New pure module `desktop/src/common/terminal-rules.ts`, run only by the desktop 
       with no Always: a `\` in a word (filter strings have their own escapes: `movie=\/Users\/…`), `://` anywhere
       (also an output to `http://…`), a protocol or coder name anywhere in a word (`file:`, `pipe:`, `tcp:`, `concat:`,
       `subfile:`, ...), the filters and formats that load a program from a file (`ladspa`, `lv2`, `frei0r`, `zmq`,
-      vapoursynth, avisynth). A path the app cannot resolve counts as outside (asked); only a new file in a folder
+      vapoursynth, avisynth), input devices (`-f avfoundation`, `x11grab`, `v4l2`, `pulse`, ...). A path the app cannot resolve counts as outside (asked); only a new file in a folder
       that is there counts as inside.
     - Package runners when the package is already in the folder. `npx`/`bunx <pkg> <subcommand> *`, for example
       `npx remotion render *` or `npx hyperframes render *`, is allowed when `<pkg>` is a plain name and
