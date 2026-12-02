@@ -11,14 +11,16 @@ const f = (p: string) => `/files?path=${encodeURIComponent(p)}`
 const items = (...ps: string[]): Item[] => ps.map((p, i) => ({ k: `k${i}`, p }))
 
 describe('the tabs', () => {
-  test('the five tabs: 트리나 · 대화 · 프로젝트 · 파일 · 나', () => {
-    expect(PHONE_TABS).toEqual(['ai', 'chats', 'projects', 'files', 'me'])
+  test('the five tabs: 트리나 · 대화 · 프로젝트 · 파일 · 활동 (나 opens from the photo)', () => {
+    expect(PHONE_TABS).toEqual(['ai', 'chats', 'projects', 'files', 'activity'])
+    expect(isTabNow('me')).toBe(false)
     expect(isTabNow('projects')).toBe(true)
     for (const p of ['/', '/new', '/c/x', '/scheduled', '/skills', '/trash']) expect(tabOf(p)).toBe('ai')
     for (const p of ['/projects', '/projects/p1', '/projects/p1/files']) expect(tabOf(p)).toBe('projects')
     for (const p of ['/files', '/files/view']) expect(tabOf(p)).toBe('files')
     expect(tabOf('/rooms/r1')).toBe('chats')
-    for (const p of ['/settings', '/activity', '/admin']) expect(tabOf(p)).toBe('me')
+    expect(tabOf('/activity')).toBe('activity')
+    for (const p of ['/settings', '/admin']) expect(tabOf(p)).toBeNull()
     // the new chat has the box at the bottom: no tab bar there
     expect(hidesTabs('/new')).toBe(true)
     expect(hidesTabs('/')).toBe(false)

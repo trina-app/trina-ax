@@ -19,6 +19,9 @@ const OLD_TAB_STACKS_KEYS = ['mycel.tabStacks', 'mycel.tabStacks.v2']
 export const RAIL_LAST_KEY = 'mycel.rail.last'
 /** the notice 활동 last opened and its page (components/panels/ActivityPanel.tsx), this browser tab */
 export const ACTIVITY_OPENED_KEY = 'mycel.activity.opened'
+/** the phone's one-time line under 활동 that Settings are under the photo (pages/Activity.tsx MeHint), localStorage:
+ * shown once on this browser, kept over a sign-out (it is about the app, not the person) */
+export const ME_HINT_SEEN_KEY = 'mycel.meHint.seen'
 
 /** Why an upload stops when the person signs out or the session ends, as opposed to a cancel: nothing is dropped on the
  * server (a request would be refused), and the same person can go on from the chunks that are there. */

@@ -87,8 +87,8 @@ export const sectionMatches = (tab: SettingsTab, q: string, t: (key: MessageKey)
 export const connectorsPlace = (t: (key: MessageKey) => string) => `${t('settings.title')} › ${t('integrations.title')}`
 
 /** The name of a Settings address for the phone's ‹ label (lib/backStack.ts): "Settings" for the list, the section's
- * own name for a section, "Activity" for the 나 tab's Activity page (pages/Activity.tsx, whose gear opens 알림); null
- * for anything else. */
+ * own name for a section, "Activity" for the 활동 tab's page (pages/Activity.tsx, whose gear opens 알림); null for
+ * anything else. */
 export function settingsPageName(path: string, t: (key: MessageKey) => string): string | null {
   if (path === '/settings') return t('settings.title')
   if (path === '/activity') return t('inbox.title')

@@ -3,10 +3,10 @@
 // section on the right. /settings and
 // /settings/<section> still work: App.tsx keeps the page behind it (Home when the address was opened directly) and
 // `onClose` goes back to that page. On a computer /settings opens on the profile, with the list beside it. On a phone it
-// is the 나 tab (BottomTabs.tsx opens /settings): it fills the screen above the tab bar (the bar is the way out, no ✕)
-// and opens on its list (no search box): the person's photo, name and title on top, which open the profile (the list's
-// own "프로필" row is left out there), then what needs me: 활동 (the Activity page, /activity) with its unread count and,
-// for admins, 관리자; then the sections in their groups (알림 in its own) and 로그아웃, in the phone list every
+// is 나, opened from the person's photo at the right of a tab's own top bar (MeButton.tsx;
+// docs/decisions/20261201-phone-activity-tab.md): it fills the screen above the tab bar, with ‹ back to where it was
+// opened from (no ✕), and opens on its list (no search box): the person's photo, name and title on top, which open the
+// profile (the list's own "프로필" row is left out there), then my status and away; then the sections in their groups (알림 in its own) and 로그아웃, in the phone list every
 // settings list uses (phone/PhoneList.tsx: chevrons, the count as the row's value). A row pushes its section, so the
 // phone's own Back returns to the list (it replaced the list before, and Back left Settings); a section opened from a
 // link gets the list put under it (lib/backStack.ts). A section on a phone has the phone bar: ‹ (named after where it
@@ -19,13 +19,13 @@
 // (트리나에게 허용한 것, 브라우저, 개발 환경 사이트) are one page, 트리나에게 허용한 것, with a part for each that is shown
 // (PHONE_FOLDED; their old addresses open it), every section has no "나에게만 적용" line (all of 나 is just for you),
 // its bar has a place for the section's one action (SettingsBar.tsx: Memory's "+"), and 로그아웃 asks first.
-// On a phone (docs/DECISIONS.md "Phone tabs: 트리나 · 대화 · 파일 · 나") the list is headed "나" (not "설정": the tab says 나) and starts with the team: its logo and name, and for
-// owners and admins 팀원 초대 and 관리자 (the computer's team menu; 관리자 moves here from the rows under the photo);
-// after the photo, 활동 with its count, the status ("상태 설정") and "자리 비움으로 표시" (the computer's account menu).
+// On a phone the list is headed "나" (not "설정": the photo that opens it is the person's) and starts with the team: its
+// logo and name, and for owners and admins 팀원 초대 and 관리자 (the computer's team menu); after the photo, the status
+// ("상태 설정") and "자리 비움으로 표시" (the computer's account menu). 활동 is a tab of its own, no row here.
 import { isGuestMe } from '../../lib/guests'
 import { useGuestAiOff } from '../GuestView'
 import clsx from 'clsx'
-import { ArrowLeftRight, Bell, ChevronRight, LogOut, Search, Shield, Smile, UserPlus, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight, LogOut, Search, Shield, Smile, UserPlus, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, API, errorText } from '../../lib/api'
@@ -36,7 +36,6 @@ import { switchTeam, useTeamSwitchWay } from '../../lib/teamSwitch'
 import { connectorHref, CONNECTORS_HOME } from '../../lib/connectors'
 import { useLocale, useT } from '../../i18n'
 import { SETTINGS_GROUPS, browserTabShown, chromeLinkHere, sectionMatches, settingsPageName, settingsTabs, type SettingsTab } from '../../pages/settingsTabs'
-import { useActivityUnread } from '../../store/inbox'
 import { useCachedRead } from '../../store/listCache'
 import { isAdmin, useMeStrict, useSession } from '../../store/session'
 import { toast } from '../../store/ui'
@@ -46,6 +45,7 @@ import { PresenceDot } from '../Presence'
 import { openStatusDialog, useMyStatusWords } from '../StatusMessage'
 import { openTeamInvite, TeamLogo } from '../TeamMenu'
 import { BottomTabs } from '../BottomTabs'
+import { START_TAB, TAB_ROOT } from '../../lib/tabs'
 import { useLogout } from '../../lib/logout'
 import { PhonePushLine } from './PushNotifications'
 import { PhoneListGroup, PhoneListRow } from '../phone/PhoneList'
@@ -132,7 +132,7 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   // open section each keep their place for Back (lib/backStack.ts)
   const redirecting = tab === 'drive' || tab === 'integrations' || tab === 'credentials' || (phone && !page && !!tab && PHONE_FOLDED.has(tab))
   const valid = !!tab && !waiting && !redirecting && tabs.some((x) => x.id === tab)
-  // the Activity page (#364) is the 나 tab's too: 알림 opened from its gear goes back to it, with no list put between
+  // 알림 opened from the Activity page's gear (#364) goes back to it, with no list put between
   useListUnderPage('/settings', phone, valid && !page, ['/activity'])
   const listRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -143,7 +143,10 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
   // the section's one action in a phone's bar (SettingsBar.tsx)
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null)
   const back = useGoBack(page ? `/settings/${tab}` : '/settings')
-  // a phone: /settings is the 나 tab, so its pages go back to "‹ Me", never "‹ Settings" (QA TC-5614)
+  // a phone's 나 list: ‹ back to the tab it was opened from (its photo), named after it; opened from outside, 트리나
+  const leave = useGoBack(TAB_ROOT[START_TAB])
+  const leaveLabel = useBackLabel(TAB_ROOT[START_TAB], (p) => settingsPageName(p, t))
+  // a phone: /settings is 나, so its pages go back to "‹ Me", never "‹ Settings" (QA TC-5614)
   const backLabel = useBackLabel(page ? `/settings/${tab}` : '/settings', (p) => (phone && p === '/settings' ? t('tabs.me') : settingsPageName(p, t)))
   // Connectors' older addresses here (MCP and Google Drive were sections of their own): its section, with what the
   // address asked for (?add=1, ?template=, ?request=), and Google Drive's page under it
@@ -188,12 +191,18 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
             <PhonePageBar onBack={back} backLabel={backLabel} title={sectionName} titleHidden={!!section} backTestId="settings-back" titleTestId="settings-section-title" className="h-14"
               action={<span ref={setBarSlot} className="flex items-center" data-testid="settings-bar-action" />} />
           </div>
+        ) : phone ? (
+          // a phone's 나 list: ‹ back to the tab it was opened from, "나" in the middle
+          <div className="relative">
+            <h2 id={titleId} tabIndex={-1} data-autofocus="" className="sr-only">{t('tabs.me')}</h2>
+            <PhonePageBar onBack={leave} backLabel={leaveLabel} title={t('tabs.me')} titleHidden backTestId="settings-leave" titleTestId="settings-title" className="h-14" />
+          </div>
         ) : (
           <div className="flex h-14 shrink-0 items-center gap-1 border-b border-line pr-2.5 pl-3 md:pl-5">
             {/* the dialog starts on its title: a phone's ✕ is hidden, and a computer's ✕ focused at once showed its "Close"
                 tip and focus ring when Settings opened from its address (QA TC-6927); Tab goes on to the ✕ */}
             <h2 id={titleId} tabIndex={-1} data-autofocus="" className="min-w-0 flex-1 truncate px-1 text-title-sm font-semibold outline-none" data-testid="settings-title">
-              {phone ? t('tabs.me') : t('settings.title')}
+              {t('settings.title')}
             </h2>
             <IconButton label={t('common.close')} className="max-md:hidden" onClick={onClose} data-testid="settings-close">
               <X size={18} />
@@ -264,7 +273,7 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
             </div>
           </div>
         </div>
-        {/* phones: the tab bar stays (대화 · 파일 · 나): it is the way out of here */}
+        {/* phones: the tab bar stays: it is a way out of here too */}
         <BottomTabs />
       </div>
     </div>
@@ -272,15 +281,12 @@ export default function SettingsDialog({ onClose, page }: { onClose: () => void;
 }
 
 /** The 나 list on a phone: the team (PhoneTeamGroup: 팀원 초대 and 관리자 for owners and admins), who is signed in (it
- * opens the profile), what needs me (the Activity page with its count, my status and away, the phone app's notifications
- * when they are off), the sections in their groups (알림, the
+ * opens the profile), my status and away, the phone app's notifications when they are off, the sections in their groups (알림, the
  * notification settings, in its own), and 로그아웃. Every row pushes its page, so Back comes back here. */
 function PhoneSettingsList({ tabs, navRef }: { tabs: SettingsTab[]; navRef: React.Ref<HTMLElement> }) {
   const t = useT()
   const me = useMeStrict()
   const logout = useLogout()
-  // the 나 tab's count: every unread notice (the one Activity)
-  const inbox = useActivityUnread()
   const groups = SETTINGS_GROUPS.map((g) => tabs.filter((x) => x.group === g && !PHONE_TOP.has(x.id) && !PHONE_FOLDED.has(x.id))).filter((g) => g.length)
   // a free-roam demo: no sign-out (QA TC-5623; AccountMenu.tsx says why)
   const freeRoam = useFreeRoam()
@@ -303,20 +309,8 @@ function PhoneSettingsList({ tabs, navRef }: { tabs: SettingsTab[]; navRef: Reac
           </Link>
         </li>
       </PhoneListGroup>
-      {/* what needs me, first: the Inbox with its count (the same count as on the 나 tab), my status and away */}
+      {/* my status and away (the computer's account menu) */}
       <PhoneListGroup testId="settings-phone-top">
-        <PhoneListRow
-          icon={<Bell size={16} />}
-          title={t('inbox.title')}
-          to="/activity"
-          badge={inbox > 0 ? (
-            <span className="shrink-0 rounded-full bg-accent px-1.5 text-micro font-medium text-accent-ink" data-testid="settings-inbox-unread">
-              <span aria-hidden>{inbox > 99 ? '99+' : inbox}</span>
-              <span className="sr-only">{t('notifications.unread', { count: inbox })}</span>
-            </span>
-          ) : undefined}
-          testId="settings-inbox"
-        />
         <PhoneStatusRows />
       </PhoneListGroup>
       {/* the phone app with its notifications off in the phone's Settings: says so, with the way there */}

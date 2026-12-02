@@ -1817,6 +1817,7 @@ export const ko = {
   'feed.tab.threads': '스레드',
   'feed.unreads': '안 읽음',
   'feed.markAllRead': '모두 읽음 표시',
+  'feed.meHint': '설정은 오른쪽 위 내 사진을 누르면 열려요.',
   'feed.search': '활동 검색',
   'feed.today': '오늘',
   'feed.settings': '알림 설정',

@@ -1817,6 +1817,7 @@ export const id: Record<MessageKey, string> = {
   'feed.tab.threads': 'Thread',
   'feed.unreads': 'Belum dibaca',
   'feed.markAllRead': 'Tandai semua dibaca',
+  'feed.meHint': 'Pengaturan ada di foto Anda, di kanan atas.',
   'feed.search': 'Cari aktivitas',
   'feed.today': 'Hari ini',
   'feed.settings': 'Pengaturan notifikasi',
