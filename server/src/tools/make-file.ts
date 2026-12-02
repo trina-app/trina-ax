@@ -677,7 +677,12 @@ export class MakeFile {
         try {
           const st = fs.fstatSync(fd)
           if (!st.isFile() || st.ino !== seen.ino || st.dev !== seen.dev) bad(target, 'not found or no access')
-          data = fs.readFileSync(fd)
+          // at most the size the check saw (+1 to tell a file that grew since): the limits above hold for what is read
+          const buf = Buffer.alloc(seen.size + 1)
+          let n = 0
+          for (let k; n < buf.length && (k = fs.readSync(fd, buf, n, buf.length - n, n)) > 0;) n += k
+          if (n > seen.size) bad(target, 'it changed while it was read')
+          data = buf.subarray(0, n)
         } finally { fs.closeSync(fd) }
         fs.writeFileSync(path.join(work, name), data, { flag: 'wx' })
         rels.push(found)
