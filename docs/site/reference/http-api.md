@@ -61,6 +61,7 @@ The API serves the Trina AX apps. It is not yet a stable public API for other pr
 | `GET` | `/api/me/google/reauth/:id` | Signed in | Whether my Google check came back confirmed (only the session that started it; no-store). |
 | `POST` | `/api/me/mfa/enrol` | Signed in | Owner or admin: start adding an authenticator app (a new secret, shown once). Refused (409) when one is set up already. |
 | `POST` | `/api/me/mfa/enrol/confirm` | Signed in | Confirm the authenticator with a code from it: in force from now on, this sign-in counts as verified, and ten one-time recovery codes are shown once. Rate-limited. |
+| `POST` | `/api/me/mfa/recovery-codes` | Admin + password | Owner or admin: make ten new recovery codes (shown once); the old ones stop working. Needs the authenticator set up and this sign-in verified, and the password again (or a Google check). Audited, never the codes. |
 | `POST` | `/api/me/mfa/verify` | Signed in | Enter the authenticator code (or a recovery code) for this sign-in. Rate-limited per person. |
 | `POST` | `/api/me/password` | Signed in | Set a first password for an account made with Google, after a Google check. Refused (409) when the account has a password. Other sessions stay; open reset links stop. |
 

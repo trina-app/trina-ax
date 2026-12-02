@@ -27,7 +27,7 @@ test('enrolment: Copy, Download (.txt) and a question when neither was used', as
   await reset(page, { teamLocale: 'en', usersFollowTeam: true })
   let state = { enrolled: false, verified: false, recoveryLeft: 0 }
   await meWithMfa(page, () => state)
-  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/Trina:olga?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' } }))
+  await page.route(/\/api\/me\/mfa\/enrol$/, (r) => r.fulfill({ json: { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/App:olga?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' } }))
   await page.route(/\/api\/me\/mfa\/enrol\/confirm$/, (r) => { state = { enrolled: true, verified: true, recoveryLeft: 10 }; return r.fulfill({ json: { recoveryCodes: CODES } }) })
   await signIn(page)
   // the page reads /api/me again (the sign-in's own answer has no second factor in the mock)

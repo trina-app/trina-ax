@@ -1,5 +1,5 @@
 // Which copy of the Mac app registers itself again with LaunchServices at start (main.ts `lsregister -f`), so the
-// trina-ax:// links go to it. Only the installed app: a development or test copy (its own user data folder,
+// <scheme>:// links go to it. Only the installed app: a development or test copy (its own user data folder,
 // MYCEL_DESKTOP_USER_DATA), a mounted installer or a build folder never does, or the Mac would start that copy for the
 // links meant for the real app (audit 2026-12-02: a scratch copy of a signed release registered itself and took the
 // links of the whole Mac). Windows and Linux register the installed program's fixed path (the installer's exe, the

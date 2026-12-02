@@ -3,7 +3,7 @@
 // line, with the team and the account they sign in to (a sheet found in a drawer says what it is for).
 
 export interface RecoveryCodesSheet {
-  /** the first line: what this is ("Trina AX recovery codes"), in the person's language */
+  /** the first line: what this is ("<app> recovery codes"), in the person's language */
   title: string
   team: string
   username: string
