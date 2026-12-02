@@ -298,10 +298,12 @@ export function registerFileMoveTools(ctx: AppContext, reg: ToolRegistry) {
     const risk = renameProblem(nameOf(p), name, path.join(ctx.files.fx.root, ...p.split('/')))
     if (risk) throw new ToolError(`'${nameOf(p)}' is not renamed to '${name}': ${risk}`, 'office_unsafe')
     // a new extension: the upload type check under the new name (uploads/file-type.ts), as the Files screen's rename
-    if (extensionsOf(nameOf(p)).at(-1) !== extensionsOf(name).at(-1)) {
-      let head: Uint8Array = new Uint8Array(0)
-      try { head = readHead(path.join(ctx.files.fx.root, ...p.split('/'))) } catch { /* a folder or a missing file: the name alone */ }
-      const typeProblem = producedTypeProblem(name, head)
+    // (a file only: a folder's name has no type)
+    const abs = path.join(ctx.files.fx.root, ...p.split('/'))
+    let isFile = false
+    try { isFile = fs.lstatSync(abs).isFile() } catch { /* missing: the move below says so */ }
+    if (isFile && extensionsOf(nameOf(p)).at(-1) !== extensionsOf(name).at(-1)) {
+      const typeProblem = producedTypeProblem(name, readHead(abs))
       if (typeProblem) throw new ToolError(typeProblem, 'blocked_type')
     }
     return svc.move(tc.user.id, p, join(parentOf(p), name), 'fail', { turnId: tc.turnId, tool }).entry.path

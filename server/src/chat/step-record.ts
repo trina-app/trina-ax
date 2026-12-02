@@ -111,7 +111,8 @@ export function stepArgs(input: unknown, max = STEP_ARGS_CHARS, tool = ''): stri
 /** The start of a call's result in one line, pictures and base64 left out. Empty for a content tool or no output. */
 export function stepResult(tool: string, output: string | undefined, max = STEP_RESULT_CHARS): string {
   if (!output || contentTool(tool)) return ''
-  const line = scrubSecrets(oneLine(output))
+  // only the start is kept: only the start is scrubbed (a large result must not hold the event loop), with room to spare
+  const line = scrubSecrets(oneLine(output.slice(0, Math.max(max * 20, 4000))))
   if (!line) return ''
   return line.length > max ? `${line.slice(0, max - 1)}… (${output.length} characters in all)` : line
 }

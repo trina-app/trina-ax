@@ -6,7 +6,9 @@
 //   - every file the AI puts in the team's files or a chat (deep server review 2026-12-02, P3-3: producedTypeProblem):
 //     what it makes, converts, saves from a link, a room or a connection, or takes out of a zip, tar or e-mail
 //     (tools/make-file.ts placeProduced), what it writes as text (files/service.ts writeBytes, the editor's save too) and
-//     a rename to another extension (tools/file-moves.ts renameOne).
+//     a rename to another extension (tools/file-moves.ts renameOne). Not what a command run in the dev environment
+//     (box_shell) writes into the folders it may write: that is a program the person runs, like their own computer's
+//     terminal, and the folder rules are its limit.
 // The name rule (1) also runs where a person names a file in the team's files: a move or rename to a new extension,
 // a copy, and the editor's save (routes/files.ts assertNameAllowed), so a file cannot be uploaded as .txt and renamed.
 // (Profile photos, team and connection icons are decoded as PNG, JPEG or WebP images where they are taken.)

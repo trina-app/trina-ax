@@ -124,6 +124,7 @@ import { hideAllArgs, hideKeysInArgs, KEY_HIDING_TOOLS, KeyRefusal, UNCHECKED_RE
 import { mapCopyPaths } from './copy-paths'
 import { sharedCopyMap } from './chat-files-share'
 import { completeRedactorFor } from '../integrations/connections/redact'
+import { typedTextOf } from './typed-text'
 
 export interface Tool {
   name: string
@@ -1713,13 +1714,13 @@ function bTools(exec: TurnExec): Tool[] {
         const switchOn = autoMemoryOn(rt.db, spec.userId)
         // the switch off: kept only when the person's own message of this turn asks for it in so many words; the
         // model's `asked` never stands in for them (QA TC-7737). Nothing asks: the call is skipped quietly
-        if (!switchOn && !asksToRemember(withoutQuoteLines(rt.store.messageRow(askerMessageId(exec))?.content ?? '')))
+        if (!switchOn && !asksToRemember(withoutQuoteLines(typedTextOf(rt.db, askerMessageId(exec)))))
           return skip('Not kept: the user turned automatic memory off, so memories are kept only when they ask in their own words. Do not call remember unless they do; they can say "remember this" or add it in Settings › Memory. Do not mention this unless they ask about memory.', 'auto memory off, not asked')
         // a page search_browser_history found in this answer, kept because the person's own message asks for it
         // ("remember this page"): its title and address came from the history, so it is never an automatic save; kept
         // with its step's 되돌리기 (docs/decisions/20261129-browser-history-search.md, the card dropped by
         // 20261201-undo-not-cards.md); a private chat only
-        const pageCard = !exec.shared && exec.historyPages.size > 0 && pageFromHistory(value, [...exec.historyPages], rt.store.messageRow(askerMessageId(exec))?.content ?? '')
+        const pageCard = !exec.shared && exec.historyPages.size > 0 && pageFromHistory(value, [...exec.historyPages], typedTextOf(rt.db, askerMessageId(exec)))
         const auto = switchOn && exec.autoMemoryPlace && !pageCard
         // a shared or project chat (docs/decisions/20261125-auto-memory-shared-chats.md): the memory is the asker's own;
         // only the memories kept in this very chat are seen or changed here, so no step ("before", "already kept")

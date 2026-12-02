@@ -17,6 +17,7 @@ import { ownWords } from '../../server/src/chat/auto-memory'
 import { chatSites, gateUrl, typedUrls, type TurnPerson } from '../../server/src/tools/url-gate'
 import { roomFilesOf } from '../../server/src/rooms/files'
 import { scrubSecrets } from '../../server/src/secret-scrub'
+import { stepResult } from '../../server/src/chat/step-record'
 import { isPrivateHost } from '../../server/src/realtime/private-net'
 
 setDefaultTimeout(60_000)
@@ -157,6 +158,11 @@ describe('P3-2: scrubSecrets', () => {
     ['-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nabc\n-----END RSA PRIVATE KEY-----', 'MIIEow'],
     ['-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAA', 'b3BlbnNz'],
     ['"privateKey": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBg\\n-----END PRIVATE KEY-----\\n"', 'MIIEvQ'],
+    ['postgres://app:hunter2pass@db.internal:5432/x', 'hunter2pass'],
+    ['mongodb+srv://admin:p4ssw0rd@cluster0.example.net/db', 'p4ssw0rd'],
+    ['Cookie: sid=abc123; csrftoken=def456; theme=dark', 'abc123|def456'],
+    ['//registry.npmjs.org/:_authToken=abcdef0123456789', 'abcdef0123456789'],
+    ['DefaultEndpointsProtocol=https;AccountName=acme;AccountKey=c2VjcmV0a2V5MTIz==;EndpointSuffix=core.windows.net', 'c2VjcmV0a2V5MTIz'],
   ]
   test('each secret is hidden', () => {
     for (const [s, leak] of SECRETS) {
@@ -176,7 +182,14 @@ describe('P3-2: scrubSecrets', () => {
     scrubSecrets('aB'.repeat(100_000) + ': x')
     scrubSecrets('a_'.repeat(100_000) + 'token')
     scrubSecrets('-----BEGIN PRIVATE KEY-----' + 'x'.repeat(200_000))
+    scrubSecrets('the quick brown fox token jumps over a lazy dog with pin and auth and password words '.repeat(12_000))
     expect(performance.now() - t).toBeLessThan(2000)
+    // a step's result is scrubbed only as far as it is kept
+    const big = `password=hunter2 ${'x '.repeat(2_000_000)}`
+    const t2 = performance.now()
+    const line = stepResult('Bash', big)
+    expect(performance.now() - t2).toBeLessThan(500)
+    expect(line).not.toContain('hunter2')
   })
 })
 

@@ -27,6 +27,7 @@ import { isGuestUser } from '../credentials/guest-ai'
 import { tr } from './i18n'
 import type { TurnExec } from './turn'
 import type { StoredStep } from './store'
+import { typedTextOf } from './typed-text'
 
 /** skill saves, changes and deletes: per answer (each call counts), and different skills per 24 hours (QA of #606: a
  * person refining one skill a few times hit the day's limit; the same skill again counts once) */
@@ -76,7 +77,8 @@ function placeOf(exec: Exec): { asked: boolean; on: boolean } | { refusal: strin
     return { refusal: 'Nothing was saved: personal skills are saved only in the user\'s own chats in the app.' }
   // the places of auto memory hold for every save, asked or not: no ✦ side chat, confidential chat, scheduled run …
   if (!exec.autoMemoryPlace) return { refusal: 'Nothing was saved: personal skills are not saved in this chat. Do not try again here; the user can ask in their own chat.' }
-  const message = withoutQuoteLines(rt.store.messageRow(askerMessageId(exec as TurnExec))?.content ?? '')
+  // (only what the person typed: chat/typed-text.ts, never the AI's question on a card answer)
+  const message = withoutQuoteLines(typedTextOf(rt.db, askerMessageId(exec as TurnExec)))
   // asked: the one use of the person's words, getting past the switch when it is off (every other check still holds)
   return { asked: asksForSkill(message), on: autoMemoryOn(rt.db, spec.userId) }
 }

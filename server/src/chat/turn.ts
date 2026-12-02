@@ -1647,7 +1647,8 @@ export class TurnExec {
     // the schedule owner): team skills they can read and their own personal skills
     // the sender's own skill of that name (in a shared chat, one some of its people cannot read asks first, below)
     // a guest uses no skills (docs/DECISIONS.md "Guests: only what they were invited to"), a project's own included
-    let invoked = this.restricted || guestTurn ? null : invokedSkill(allSkills, userMsg.content)
+    // (a "/name" the person typed: never one in the AI's question on a card answer, chat/typed-text.ts)
+    let invoked = this.restricted || guestTurn ? null : invokedSkill(allSkills, userMsg.id ? typedTextOf(rt.db, userMsg.id) : userMsg.content)
     // a shared project chat: a skill some of its people cannot read goes in only after the person's yes
     let skillNotShared = ''
     const skillNo = invoked && this.shared ? await this.sharedReadRefusal('skill', { path: skillFolder(invoked.skill.path) }, { step: false }) : null
