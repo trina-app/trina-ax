@@ -37,7 +37,9 @@ export const ALWAYS_LOAD_META = { 'anthropic/alwaysLoad': true } as const
  * now and then (taking a share back, who can open a file, a room's file, connecting a service). Claude Code's search
  * finds them by their words, so the API engine's smaller models keep their own list. */
 export const CLAUDE_ON_DEMAND_TOOLS: ReadonlySet<string> = new Set([...ON_DEMAND_TOOLS,
-  'stop_sharing', 'who_can_open', 'shared_with_me', 'room_file', 'save_room_file', 'connect_service'])
+  'stop_sharing', 'who_can_open', 'room_file', 'save_room_file', 'connect_service'])
+// (not shared_with_me nor search_chats: the instructions send everyday requests to them, so they are always loaded;
+// tests/unit/routed-tools-loaded.test.ts)
 
 /** The tools a turn's tools/list gives: the file tools and the turn's own (or every registered one); the everyday ones
  * marked to go with every request, the large and rarely needed ones loaded on demand (docs/decisions/

@@ -17,9 +17,11 @@ export const ON_DEMAND_TOOLS: ReadonlySet<string> = new Set([
   'schedule_create', 'schedule_list', 'schedule_delete',
   'change_folder_access', 'change_project_members', 'share_folder',
   'move_skill', 'skill_files', 'save_connector_file',
-  // the person's past chats (chat/past-chats.ts): asked for now and then, never in every answer
-  'search_chats',
 ])
+// Never here: a tool the instructions send a kind of request to in everyday words (chat/prompt.ts "When the user …
+// call X": search_chats, shared_with_me …). The words of such a request match the tools already loaded, and a model
+// that never searched for the deferred one answered that it cannot (QA 2026-12-01: "I can't search earlier chats").
+// tests/unit/routed-tools-loaded.test.ts
 /** the API engine's name for the same list */
 export const API_DEFERRED_TOOLS = ON_DEMAND_TOOLS
 
