@@ -2307,6 +2307,8 @@ export const ja: Record<MessageKey, string> = {
   "schedules.deleted": "定期タスクを削除しました。",
   'schedules.deleteBody': "\"{title}\"を削除しますか？すでに作成されたチャットは残ります。",
   'schedules.timeZone': "タイムゾーン：{tz}",
+  'schedules.timeZoneYours': "時刻はあなたのタイムゾーン（{tz}）で表示しています。タスクはチームのタイムゾーン（{team}）で実行されます。",
+  'schedules.formZone': "ここの時刻はチームのタイムゾーン（{team}）です。あなたの時刻では{local}です。",
   'schedules.runNow': "今すぐ実行",
   'schedules.runNowHint': "予定に関係なく今すぐ1回実行します。予定とオン・オフはそのままです。",
   'schedules.runStarted': "実行を開始しました。結果は新しいチャットに残ります。",

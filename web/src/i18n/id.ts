@@ -2335,6 +2335,8 @@ export const id: Record<MessageKey, string> = {
   "schedules.deleted": "Tugas terjadwal dihapus.",
   'schedules.deleteBody': 'Hapus "{title}"? Chat yang sudah dibuat tetap ada.',
   'schedules.timeZone': 'Zona waktu: {tz}',
+  'schedules.timeZoneYours': "Waktu ditampilkan dalam zona waktu Anda, {tz}. Tugas berjalan dalam zona waktu tim, {team}.",
+  'schedules.formZone': "Waktu di sini mengikuti zona waktu tim, {team}. Bagi Anda itu pukul {local}.",
   'schedules.runNow': "Jalankan sekarang",
   'schedules.runNowHint': "Menjalankannya sekali sekarang, apa pun jadwalnya. Jadwal dan status aktif/nonaktif tetap.",
   'schedules.runStarted': "Sedang berjalan. Hasilnya masuk ke chat baru.",

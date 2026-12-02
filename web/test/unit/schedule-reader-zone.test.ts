@@ -1,0 +1,33 @@
+// A task's time on the reader's clock on the Scheduled pages and under a form's time field (lib/scheduleText.ts
+// zonedRepeat, readerTime; audit 2026-12-02 A3: a reader in Jakarta read 11:00, the Seoul team's time, where the chat said
+// 9:00). The team's time stays as a small note only when the two zones differ.
+import { expect, test } from 'bun:test'
+import type { Schedule } from '@mycel/shared/api'
+import { translate, type MessageKey, type Params } from '../../src/i18n'
+import { cardLine, readerTime, zonedRepeat } from '../../src/lib/scheduleText'
+
+const en = (k: MessageKey, p?: Params) => translate('en', k, p)
+const ko = (k: MessageKey, p?: Params) => translate('ko', k, p)
+const task = { id: 's1', title: 'Weekly report', prompt: 'x', repeat: 'weekly', time: '11:00', weekday: 1, weekdays: [1], day: null, date: null, everyMinutes: null, cron: null, enabled: true, nextRunAt: '2026-12-07T02:00:00.000Z' } as unknown as Schedule
+
+test('the repeat reads on the reader clock, the team time as a note', () => {
+  const r = zonedRepeat(task, en, 'en', 'Asia/Seoul', 'Asia/Jakarta')
+  expect(r.text).toContain('09:00')
+  expect(r.text).not.toContain('11:00')
+  expect(r.note).toBe('11:00 Seoul time')
+  expect(zonedRepeat(task, ko, 'ko', 'Asia/Seoul', 'Asia/Jakarta').note).toBe('서울 시간 11:00')
+  expect(cardLine(task, en, 'en', { team: 'Asia/Seoul', viewer: 'Asia/Jakarta' })).toContain('09:00')
+})
+
+test('the same zone, or no team zone (an older server): as stored, no note', () => {
+  expect(zonedRepeat(task, en, 'en', 'Asia/Seoul', 'Asia/Seoul')).toMatchObject({ note: '' })
+  expect(zonedRepeat(task, en, 'en', 'Asia/Seoul', 'Asia/Seoul').text).toContain('11:00')
+  expect(zonedRepeat(task, en, 'en', null, 'Asia/Jakarta').text).toContain('11:00')
+})
+
+test('a form time on the reader clock, with the day when it moves', () => {
+  expect(readerTime('11:00', null, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBe('09:00')
+  expect(readerTime('01:00', 1, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBe('Sun 23:00')
+  expect(readerTime('11:00', null, 'Asia/Seoul', 'Asia/Seoul', 'en')).toBeNull()
+  expect(readerTime('', null, 'Asia/Seoul', 'Asia/Jakarta', 'en')).toBeNull()
+})

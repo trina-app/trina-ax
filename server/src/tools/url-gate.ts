@@ -172,6 +172,9 @@ export interface ConfirmExtra {
 /** The person behind a chat turn, as far as a tool needs them. */
 export interface TurnPerson {
   locale: Locale
+  /** the zone the person's app shows times in (their device's, else the team's: chat/turn.ts shownZone); absent: a
+   * caller that does not know it, read as the team's */
+  timeZone?: string
   /** Show a yes / no card to the person (raised by the server, never by the AI); false = declined or no answer. */
   confirm(question: string, allow: string, deny: string, extra?: ConfirmExtra): Promise<boolean>
   /** confirm() with how the card ended: 'yes', the person's no, no answer in time, nobody to ask, the answer stopped.
