@@ -98,15 +98,37 @@ export function shownName(s: unknown): string | null {
   return v ? clip(v, NAME_SHOWN) : null
 }
 
-type Seg = string | number
-/** A value's place in the call in words: "받는 사람", "Parent › Page id", "Children 2 › Paragraph". */
-function label(path: Seg[], L: Locale, extra?: FieldWords): string {
+/** a list item's place: its index and how many items the list has (a list of one is not numbered) */
+type Seg = string | { i: number; n: number }
+/** Argument names that only wrap the values a tool takes, by their letters alone ("params", "requests[0]", "input"):
+ * left out of a value's name when a name is left after them (Higgsfield's "requests › params › model" is "Model").
+ * They say nothing a person decides on; the exact call stays one click away. */
+const WRAPPERS = new Set(['params', 'param', 'parameters', 'args', 'arguments', 'argument', 'input', 'inputs', 'payload', 'body',
+  'data', 'request', 'requests', 'item', 'items', 'fields', 'properties', 'attributes', 'options', 'config', 'settings'])
+const wrapper = (s: Seg) => typeof s === 'string' && WRAPPERS.has(letters(s))
+/** A value's place in the call in words: "받는 사람", "Parent › Page id", "Children 2 › Paragraph", "Item 2 › Model".
+ * `short`: wrapper names out (WRAPPERS) when a name is left after them, a list item numbered only in a list of more
+ * than one, a wrapper list's item as "Item N" in `L`. Not short: every name in words, every item numbered. */
+function label(path: Seg[], L: Locale, extra?: FieldWords, short = true): string {
   const parts: string[] = []
-  for (const s of path) {
-    if (typeof s === 'number') parts.push(`${parts.pop() ?? ''} ${s + 1}`.trim())
-    else parts.push(fieldWord(s, L, extra))
+  // whether the last name pushed is the list's own (its number joins it) or was left out (a wrapper)
+  let lastShown = false
+  const named = path.some((s) => typeof s === 'string' && !wrapper(s))
+  // only wrappers: the last one's words stand for them ({ body: { data } } is "Data")
+  const lastName = path.findLastIndex((s) => typeof s === 'string')
+  for (const [at, s] of path.entries()) {
+    if (typeof s !== 'string') {
+      if (short && s.n <= 1) continue
+      if (lastShown) parts.push(`${parts.pop()} ${s.i + 1}`)
+      else parts.push(say('itemN', L, { n: s.i + 1 }))
+      lastShown = false
+      continue
+    }
+    if (short && wrapper(s) && (named || at !== lastName)) { lastShown = false; continue }
+    parts.push(fieldWord(s, L, extra))
+    lastShown = true
   }
-  return parts.join(' › ')
+  return parts.join(' › ') || say('itemN', L, { n: 1 })
 }
 
 
@@ -125,7 +147,7 @@ function label(path: Seg[], L: Locale, extra?: FieldWords): string {
  */
 export function cardLines(args: unknown, L: Locale, isRecipient: (name: string) => boolean, isCode: (name: string) => boolean = () => false, extra?: FieldWords, values?: ValueWords): CardLine[] | null {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return null
-  const lines: { name: string; raw: string; value: string; first: boolean; code: boolean }[] = []
+  const lines: { name: string; full: string; raw: string; value: string; first: boolean; code: boolean }[] = []
   let chars = 0
   let bad = false
   const scalar = (v: unknown, code = false): string | null => {
@@ -144,7 +166,7 @@ export function cardLines(args: unknown, L: Locale, isRecipient: (name: string) 
   const add = (path: Seg[], value: string, first: boolean, code = false) => {
     chars += value.length
     if (lines.length >= CARD_LINES_MAX || chars > CARD_LINES_CHARS) { bad = true; return }
-    lines.push({ name: label(path, L, extra), raw: path.map((x) => (typeof x === 'number' ? `[${x}]` : x)).join('.'), value, first, code })
+    lines.push({ name: label(path, L, extra), full: label(path, L, extra, false), raw: path.map((x) => (typeof x === 'string' ? x : `[${x.i}]`)).join('.'), value, first, code })
   }
   const walk = (v: unknown, path: Seg[], first: boolean) => {
     if (bad) return
@@ -161,7 +183,7 @@ export function cardLines(args: unknown, L: Locale, isRecipient: (name: string) 
         if (bad || values.some((x) => x === null)) { bad = true; return }
         return add(path, values.join('\n'), first2)
       }
-      v.forEach((x, i) => walk(x, [...path, i], first2))
+      v.forEach((x, i) => walk(x, [...path, { i, n: v.length }], first2))
       return
     }
     if (v && typeof v === 'object') {
@@ -182,8 +204,11 @@ export function cardLines(args: unknown, L: Locale, isRecipient: (name: string) 
   if (!top.length) return null
   for (const [k, x] of top) walk(x, [k], false)
   if (bad) return null
-  const same = new Map<string, number>()
-  for (const l of lines) same.set(l.name, (same.get(l.name) ?? 0) + 1)
+  // two values whose short names read the same keep every name in words (a wrapper or a number told them apart)
+  const count = (key: (l: (typeof lines)[number]) => string) => { const m = new Map<string, number>(); for (const l of lines) m.set(key(l), (m.get(key(l)) ?? 0) + 1); return m }
+  const shortSame = count((l) => l.name)
+  for (const l of lines) if ((shortSame.get(l.name) ?? 0) > 1) l.name = l.full
+  const same = count((l) => l.name)
   return [...lines.filter((l) => l.first), ...lines.filter((l) => !l.first)].map(({ name, raw, value, code }) => ({ name: (same.get(name) ?? 0) > 1 && raw !== name ? `${name} (${raw})` : name, value, ...(code ? { code: true as const } : {}) }))
 }
 

@@ -68,7 +68,7 @@ import { formatsSafely } from './share-words'
 import { grantOnly, othersSource, sameRoomOnly, seenWhy } from './grant-reads'
 import { componentC } from '../team-files/component'
 import { looseArea, placementNote } from './file-placement'
-import { FileLinkRepair, fileLinkResolver } from './file-link-repair'
+import { FileLinkRepair, fileLinkResolver, type PathLabel } from './file-link-repair'
 import { buildAgentDefinitions, initProblem, LOCAL_LOGIN_CONFIDENTIAL_SUBAGENTS, PARENT_ONLY_TOOLS, SUBTASK_STEPS_KEPT, subtaskSummary } from './subagents'
 import { getTeamSettings } from '../admin/settings'
 import { everyoneMayUse, invokedSkill, isGroupSkill, listSkills, mayNotUse, ownPersonalSkill, projectOfFolder, projectSkillSections, sameSkillName, skillAlias, skillFolder, skillTier, widerSkillsNamed, type ChatProject, type SkillScope } from './skills'
@@ -844,7 +844,41 @@ export class TurnExec {
   private storedNow: Redactor | null = null
   private readonly answerText = new RedactingText(() => this.redactor())
   /** team-file links whose path the AI typed wrong, pointed at the file their label names (chat/file-link-repair.ts) */
-  private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label))
+  private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label), () => (this.placesNamed.size ? this.teamPathLabel() : null))
+  /** a team path the AI wrote as text, as a link labelled the way Files shows it (file-link-repair.ts linkTeamPaths):
+   * only a place this turn's tools named or saved to (or a folder above one), and only one the person may open. Null for
+   * a guest, who has no file view page. Set on first use. */
+  private pathLabel: PathLabel | null | undefined
+  /** the team places this turn's tool calls named in their arguments (notePlaces), with every folder above them */
+  private readonly placesNamed = new Set<string>()
+  private notePlaces(input: unknown, depth = 0) {
+    if (depth > 6 || this.placesNamed.size > 2000) return
+    if (typeof input === 'string') {
+      const rel = input.trim().replace(/^\$\{?TRINA_TEAM\}?\//, '').replace(/\/+$/, '').normalize('NFC')
+      if (rel.length < 1000 && /^(?:shared|groups|projects|skills|users)(?:\/|$)/.test(rel) && !rel.includes('\n')) this.placesNamed.add(rel)
+      return
+    }
+    if (input && typeof input === 'object') for (const v of Object.values(input as Record<string, unknown>)) this.notePlaces(v, depth + 1)
+  }
+  private namedThisTurn(rel: string): boolean {
+    const under = (p: string) => p === rel || p.startsWith(`${rel}/`)
+    for (const p of this.placesNamed) if (under(p)) return true
+    try { return this.turnFilePaths().some(under) } catch { return false }
+  }
+  private teamPathLabel(): PathLabel | null {
+    if (this.pathLabel !== undefined) return this.pathLabel
+    let guest = true
+    try { guest = isGuestUser(this.rt.db, this.spec.userId) } catch { guest = true }
+    // a shared chat's readers each have their own "my folder": the person's folder there by their name
+    this.pathLabel = guest ? null : (rel) => {
+      if (!this.namedThisTurn(rel)) return null
+      const files = this.rt.files
+      const may = (need: 'read' | 'list') => { try { authorize(files.fx, files.rules(), this.livePrincipal(), rel, need); return true } catch { return false } }
+      if (!may('read') && !may('list')) return null
+      return placeWords(this.rt.db, rel, this.spec.locale, this.shared ? '' : this.spec.userId).split(' › ').pop()?.trim() || null
+    }
+    return this.pathLabel
+  }
   /** English status lines before a tool call, held until the call decides them (chat/narration.ts); set once the
    * person's message is read */
   private narration = new NarrationHold(null)
@@ -2712,6 +2746,7 @@ export class TurnExec {
         // a call that types a secret the person gave into a page: hidden before the text written ahead of it goes out
         // (typed-secrets.ts; the browser handler adds it too)
         this.noteTypedSecrets(e.name, e.input)
+        this.notePlaces(e.input)
         // a status line in another script before the call is dropped here (chat/narration.ts); the main AI's calls only
         // a sub-agent's call leaves the main AI's piece undecided (only the redactor's end goes out)
         if (e.parentId) this.emitText(this.answerText.flush())

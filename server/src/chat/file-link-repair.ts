@@ -61,27 +61,133 @@ export function repairFileLinks(text: string, resolve: FileLinkResolve): string 
   })
 }
 
-/** The streaming side: holds a link that is not complete yet, repairs complete ones. */
+// ---------------- team paths written as text (demo rehearsal 12-02: "`groups/마케팅팀/브랜드/`에 저장했어요") ----------------
+// SOURCE_LINK_RULE asks for a link labelled with the name the Files screen shows; the model still slips and writes the
+// disk path, in inline code or as a bare folder path ending in "/". Such a path, when it is a team file or folder the person may open, becomes
+// that link here, for every engine and every tool that put the path in front of it. A path in a fenced code block stays
+// as written (the rule's place for a path the user asked for), and so does anything in a Markdown link already.
+
+/** A team path's label for the person (the name the Files screen shows: place-words.ts), or null when it is no team
+ * file or folder they may open: then the text stays as written */
+export type PathLabel = (rel: string) => string | null
+
+const TOP = '(?:shared|groups|projects|skills|users)'
+// an inline code span, or a bare path at the start or after a space or an opening mark (not after a straight quote:
+// a JSON value or a quoted string an answer repeats stays as it is)
+const PATH_TEXT = new RegExp(`\`([^\`\n]+)\`|(^|[\\s(（「『“‘:：,，])(${TOP}/[^\\s\`<>()\\[\\]"“”‘’,，。、]*)`, 'gu')
+const IS_PATH = new RegExp(`^${TOP}/`)
+// a word's end that is no part of a path: a sentence mark, or (Korean, Japanese) a particle written right after it,
+// at most this many letters
+const PARTICLE_MAX = 3
+const FENCE = /^ {0,3}(```|~~~)/
+const LINK_ANY = /!?\[[^\]\n]*\]\([^)\n]*\)/g
+
+const linkOf = (rel: string, label: string) => `[${label.replace(/([[\]\\])/g, '\\$1')}](${FILE_VIEW_PATH}?path=${encodeURIComponent(rel)})`
+
+/** `text` (a whole path, maybe with what follows it in a sentence) as a link and the rest, or null */
+function pathLink(text: string, label: PathLabel, bare: boolean): string | null {
+  const t = text.trim()
+  if (!IS_PATH.test(t) || t.includes('..')) return null
+  const ends = bare ? Math.min(PARTICLE_MAX, t.length - 1) : 0
+  if (bare) {
+    // a bare word: a folder below a top folder, written with its slash ("groups/마케팅팀/브랜드/에"). A top folder alone
+    // ("in skills/") or a place written without its slash ("in shared/주간보고, or …") is how a tool's own line says
+    // it, and a name's last letters are never taken for a particle when the whole word is a place
+    const whole = t.replace(/[.,;:!?。、]+$/, '').replace(/\/+$/, '').normalize('NFC')
+    if (whole.split('/').length < 2) return null
+    if (!/\/[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]{0,3}[.,;:!?。、]*$/u.test(t)) return null
+    if (!t.replace(/[.,;:!?。、]+$/, '').endsWith('/')) { let w: string | null = null; try { w = label(whole) } catch { w = null } if (w) return null }
+  }
+  for (let cut = 0; cut <= ends; cut++) {
+    const head = t.slice(0, t.length - cut)
+    const tail = t.slice(t.length - cut)
+    // the cut part is a sentence mark or a particle (Hangul or kana), never part of a name like ".pdf"
+    if (cut && !/^[.,;:!?。、]*[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]*[.,;:!?。、]*$/u.test(tail)) continue
+    const [, core = '', marks = ''] = /^(.*?)([.,;:!?。、]*)$/u.exec(head) ?? []
+    // a bare word: only a folder written with its slash (a file's path in a sentence is what a tool's own line repeats)
+    if (bare && !core.endsWith('/')) continue
+    const rel = core.replace(/\/+$/, '').normalize('NFC')
+    if (bare && rel.split('/').length < 2) continue
+    if (!rel.includes('/') && !IS_PATH.test(core)) continue
+    let shown: string | null = null
+    try { shown = label(rel) } catch { shown = null }
+    if (shown) return linkOf(rel, shown) + marks + tail
+  }
+  return null
+}
+
+/** One line's text outside code blocks: inline code and bare words that are team paths as links; links stay */
+function linkLine(line: string, label: PathLabel): string {
+  if (!line.includes('/')) return line
+  let out = ''
+  let at = 0
+  const swap = (part: string) => part.replace(PATH_TEXT, (all, code: string | undefined, lead: string | undefined, bare: string | undefined) => {
+    if (code !== undefined) return pathLink(code, label, false) ?? all
+    // a bare word only when it is a folder written with its slash ("groups/마케팅팀/브랜드/에", pathLink); inline code always
+    return lead + (pathLink(bare!, label, true) ?? bare!)
+  })
+  for (const m of line.matchAll(LINK_ANY)) {
+    out += swap(line.slice(at, m.index)) + m[0]
+    at = m.index! + m[0].length
+  }
+  return out + swap(line.slice(at))
+}
+
+/** Where the stream stands: in a fenced code block, at a line's start */
+export interface PathState { fence: boolean; lineStart: boolean }
+
+/** Complete text: team paths written as text become links (`label`); fenced code and links stay. `state` carries a
+ * stream's place from one piece to the next. */
+export function linkTeamPaths(text: string, label: PathLabel, state: PathState = { fence: false, lineStart: true }): string {
+  const lines = text.split('\n')
+  const out = lines.map((line, i) => {
+    const start = i > 0 || state.lineStart
+    if (start && FENCE.test(line)) { state.fence = !state.fence; return line }
+    return state.fence ? line : linkLine(line, label)
+  })
+  if (text.length) state.lineStart = text.endsWith('\n')
+  return out.join('\n')
+}
+
+/** The streaming side: holds a link that is not complete yet, repairs complete ones; with `paths`, also holds a word or
+ * an inline code span that may still be a team path, and turns complete ones into links (linkTeamPaths). */
 export class FileLinkRepair {
   private pending = ''
-  constructor(private readonly resolve: FileLinkResolve) {}
+  private readonly state: PathState = { fence: false, lineStart: true }
+  constructor(private readonly resolve: FileLinkResolve, private readonly paths: () => PathLabel | null = () => null) {}
   get held(): string { return this.pending }
-  clear() { this.pending = '' }
+  clear() { this.pending = ''; this.state.fence = false; this.state.lineStart = true }
 
   push(piece: string): string {
     this.pending += piece
     let cut = this.pending.length
     const b = this.pending.lastIndexOf('[')
     if (b >= 0 && this.pending.length - b <= HOLD_MAX && OPEN_LINK.test(this.pending.slice(b))) cut = b
+    const label = this.paths()
+    if (label) {
+      const line = this.pending.lastIndexOf('\n') + 1
+      // an inline code span not closed yet on this line
+      const ticks = [...this.pending.slice(line)].filter((c) => c === '`').length
+      const tick = this.pending.lastIndexOf('`')
+      if (ticks % 2 === 1 && this.pending.length - tick <= HOLD_MAX) cut = Math.min(cut, tick)
+      // the last word, until a space or a line break ends it (a path may still be coming)
+      const space = Math.max(this.pending.lastIndexOf(' '), this.pending.lastIndexOf('\n'), this.pending.lastIndexOf('\t')) + 1
+      if (space < this.pending.length && this.pending.length - space <= HOLD_MAX) cut = Math.min(cut, space)
+    }
     const out = this.pending.slice(0, cut)
     this.pending = this.pending.slice(cut)
-    return repairFileLinks(out, this.resolve)
+    return this.fix(out, label)
   }
 
   flush(): string {
     const out = this.pending
     this.pending = ''
-    return repairFileLinks(out, this.resolve)
+    return this.fix(out, this.paths())
+  }
+
+  private fix(text: string, label: PathLabel | null): string {
+    const fixed = repairFileLinks(text, this.resolve)
+    return label ? linkTeamPaths(fixed, label, this.state) : fixed
   }
 }
 

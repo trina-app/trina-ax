@@ -69,6 +69,29 @@ describe('the values as labelled lines', () => {
     expect(got).toContainEqual({ name: 'Empty', value: '(empty)' })
   })
 
+  // demo rehearsal 12-02: Higgsfield's card said "Requests 1 › Params › Model"; any connector that wraps its values
+  test('wrapper names (params, requests, input …) are left out, a list of one is not numbered, names in the person\'s words', () => {
+    const one = { requests: [{ params: { model: 'soul', prompt: '유자 음료 배너', aspect_ratio: '16:9' } }] }
+    expect(lines(one)).toEqual([{ name: 'Model', value: 'soul' }, { name: 'Prompt', value: '유자 음료 배너' }, { name: 'Aspect ratio', value: '16:9' }])
+    expect(lines(one, 'ko')).toEqual([{ name: '모델', value: 'soul' }, { name: '요청 내용', value: '유자 음료 배너' }, { name: '화면 비율', value: '16:9' }])
+    // several: numbered in words, every value still there
+    const two = lines({ requests: [{ params: { model: 'a' } }, { params: { model: 'b' } }] }, 'ko')!
+    expect(two).toEqual([{ name: '항목 1 › 모델', value: 'a' }, { name: '항목 2 › 모델', value: 'b' }])
+    // a meaningful list keeps its own name with the number; a list of one has none
+    expect(lines({ children: [{ text: 'Hi' }] })).toEqual([{ name: 'Children › Content', value: 'Hi' }])
+    expect(lines({ input: { arguments: { query: 'x' } } }, 'ko')).toEqual([{ name: '검색어', value: 'x' }])
+    // only wrappers: the last one's words, never an empty name
+    expect(lines({ params: 'x' })).toEqual([{ name: 'Params', value: 'x' }])
+    expect(lines({ body: { data: 'x' } })).toEqual([{ name: 'Data', value: 'x' }])
+  })
+
+  test('two values that would read the same once a wrapper is left out keep their full names', () => {
+    expect(lines({ model: 'a', params: { model: 'b' } })).toEqual([{ name: 'Model', value: 'a' }, { name: 'Params › Model', value: 'b' }])
+    // no value is ever dropped or merged
+    const many = { requests: [{ params: { model: 'a', prompt: 'p1' } }, { params: { model: 'b', prompt: 'p2' } }], options: { seed: 3 } }
+    expect(lines(many)!.map((l) => l.value)).toEqual(['a', 'p1', 'b', 'p2', '3'])
+  })
+
   test('each text exactly as it is sent; spacing a line would not show as sent: no lines (the JSON open)', () => {
     expect(lines({ body: 'Hello\r\n\nSee you' })).toEqual([{ name: 'Content', value: 'Hello\n\nSee you' }])
     // data in the spacing (review): two spaces, a tab, a wall of empty lines, a space at a line's end or start, white
