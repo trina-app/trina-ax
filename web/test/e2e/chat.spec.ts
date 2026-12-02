@@ -52,7 +52,7 @@ test('sub-tasks: the sub-agent\'s steps under its row, its latest step while it 
   // while it works: the sub-task row with its totals, and its latest step beneath it (not the earlier one)
   const live = a.getByTestId('subtask')
   await expect(live).toContainText('하위 작업: 계약서 비교')
-  await expect(live.getByTestId('subtask-stats')).toHaveText('도구 2번 · 2초')
+  await expect(live.getByTestId('subtask-stats')).toHaveText('2단계 · 2초')
   await expect(live.getByTestId('subtask-latest')).toContainText('내용 검색 "수수료" · 전사 공유')
   await expect(live).not.toContainText('contract-1.md')
   await expect(a).toHaveAttribute('data-status', 'done')

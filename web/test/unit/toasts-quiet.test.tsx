@@ -36,8 +36,8 @@ describe('a replayed event raises no toast', () => {
 describe('the same notice twice is one notice', () => {
   test('same level and words fold into the one on screen with a count; its action is the newest; others stack', () => {
     let opened = ''
-    const a = toast({ level: 'warn', text: 'plan.txt changed', action: { label: 'Open the copy', run: () => { opened = 'first' } } })
-    const b = toast({ level: 'warn', text: 'plan.txt changed', action: { label: 'Open the copy', run: () => { opened = 'second' } } })
+    const a = toast({ level: 'warn', text: 'plan.txt changed', fold: true, action: { label: 'Open the copy', run: () => { opened = 'first' } } })
+    const b = toast({ level: 'warn', text: 'plan.txt changed', fold: true, action: { label: 'Open the copy', run: () => { opened = 'second' } } })
     toast({ level: 'warn', text: 'plan.txt changed' })
     expect(b).toBe(a)
     let list = useUi.getState().toasts
@@ -50,11 +50,22 @@ describe('the same notice twice is one notice', () => {
     expect(list.length).toBe(3)
     // once it is gone, the same words are a new notice again
     useUi.getState().dismiss(a)
-    const c = toast({ level: 'warn', text: 'plan.txt changed', action: { label: 'Open the copy', run: () => { opened = 'third' } } })
+    const c = toast({ level: 'warn', text: 'plan.txt changed', fold: true, action: { label: 'Open the copy', run: () => { opened = 'third' } } })
     expect(c).not.toBe(a)
     expect(useUi.getState().toasts.find((x) => x.id === c)?.count).toBeUndefined()
     useUi.getState().toasts.find((x) => x.id === c)!.action!.run()
     expect(opened).toBe('third')
+  })
+
+  test('two toasts that each undo their own change never fold (no `fold`): each keeps its Undo', () => {
+    let undone = ''
+    const a = toast({ level: 'success', text: 'Moved', action: { label: 'Undo', run: () => { undone += 'a' } } })
+    const b = toast({ level: 'success', text: 'Moved', action: { label: 'Undo', run: () => { undone += 'b' } } })
+    expect(b).not.toBe(a)
+    const list = useUi.getState().toasts
+    expect(list.length).toBe(2)
+    for (const x of list) x.action!.run()
+    expect(undone).toBe('ab')
   })
 
   test('a repeat starts its time on screen again', async () => {
