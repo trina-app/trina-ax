@@ -27,6 +27,8 @@ describe('card answers', () => {
     expect(cardAnswer(server, 42)).toMatchObject({ ok: false })
     expect(cardAnswer(server, '')).toMatchObject({ ok: false })
     expect(cardAnswer(server, null)).toEqual({ ok: true, value: null })
+    // a server check with no buttons takes nothing but Skip
+    expect(cardAnswer({ ...server, options: [] } as TurnRequest, 'yes')).toEqual({ ok: false, options: [] })
     expect(notOption(['Create', "Don't create"], 'en')).toBe('This check takes only the buttons on its card: "Create", "Don\'t create"')
     expect(notOption([], 'en')).toBe('This check takes only the buttons on its card.')
   })

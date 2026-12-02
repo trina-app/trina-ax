@@ -242,6 +242,8 @@ export async function runHistorySearch(run: HistoryRun, raw: unknown): Promise<{
     const stop = new AbortController()
     const onAbort = () => stop.abort()
     run.signal?.addEventListener('abort', onAbort, { once: true })
+    // (a run already cancelled: no listener fires for it)
+    if (run.signal?.aborted) stop.abort()
     let grace: ReturnType<typeof setTimeout> | null = null
     try {
       await Promise.all(usable.map(async (p) => {

@@ -86,13 +86,11 @@ export const useUi = create<UiState>((set, get) => {
       // one of its group on screen: this one takes that one's place
       const mate = t.group ? get().toasts.find((x) => x.group === t.group) : undefined
       if (mate) {
-        const next: Toast = { ...t, id }
-        const timer = timers.get(mate.id)
-        if (timer) clearTimeout(timer)
-        timers.delete(mate.id)
+        // in its place, under its id (no second entrance, and whoever holds the id can still close it)
+        const next: Toast = { ...t, id: mate.id }
         set((s) => ({ toasts: s.toasts.map((x) => (x.id === mate.id ? next : x)) }))
         later(next)
-        return id
+        return mate.id
       }
       const same = get().toasts.find((x) => sameNotice(x, t))
       if (same) {

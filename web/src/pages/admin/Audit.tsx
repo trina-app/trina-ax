@@ -186,6 +186,8 @@ export default function Audit() {
               </span>
             </div>
           </div>
+          {/* the zone the times are in, when it is not the team's (one quiet line; the computer says it in the title row) */}
+          {zone && <p className="w-full text-xs text-faint" data-testid="audit-zone">{t('audit.timesInZone', { tz: zone })}</p>}
         </StickyHeader>
       ) : (
         <StickyHeader className="-mt-3 mb-1 py-3" testId="activity-header">

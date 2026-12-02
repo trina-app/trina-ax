@@ -33,9 +33,11 @@ export function optionValue(options: readonly CardOption[], answer: string): str
  * options (the caller answers 400 and the card stays open, with the options named in the error).
  */
 export function cardAnswer(r: TurnRequest, value: unknown): { ok: true; value: unknown } | { ok: false; options: string[] } {
-  if (value === null || r.kind !== 'ask_user' || !r.options?.length) return { ok: true, value }
-  const options = r.options
+  if (value === null || r.kind !== 'ask_user') return { ok: true, value }
   const buttonsOnly = r.origin === 'server'
+  // a server check with no buttons takes no answer but Skip (fails closed, as before)
+  if (!r.options?.length) return buttonsOnly ? { ok: false, options: [] } : { ok: true, value }
+  const options = r.options
   const map = (v: unknown): unknown => (typeof v === 'string' ? optionValue(options, v) ?? (buttonsOnly ? undefined : v) : buttonsOnly ? undefined : v)
   if (Array.isArray(value)) {
     // a buttons-only card takes one option

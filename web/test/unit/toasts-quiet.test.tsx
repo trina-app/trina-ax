@@ -73,7 +73,8 @@ describe('the same notice twice is one notice', () => {
     const other = toast({ level: 'success', text: 'Saved' })
     const a = toast({ level: 'info', text: 'Chat A', group: 'ai-chat', action: { label: 'Open', primary: true, run: () => { opened = 'a' } } })
     const b = toast({ level: 'info', text: 'Chat B', detail: 'Waiting for you', group: 'ai-chat', action: { label: 'Open', primary: true, run: () => { opened = 'b' } } })
-    expect(b).not.toBe(a)
+    // in its place, under its id
+    expect(b).toBe(a)
     const list = useUi.getState().toasts
     expect(list.map((x) => x.text)).toEqual(['Saved', 'Chat B'])
     expect(list[1]!.count).toBeUndefined()
