@@ -1,5 +1,5 @@
 - **Two-step sign-in recovery codes can be saved and renewed.** The codes screen has **Copy codes** and **Download .txt**,
-  and asks before you leave without either. Owners and admins find **Settings › Security › Two-step sign-in**: the
+  and warns once before you leave without either. Owners and admins find **Settings › Security › Two-step sign-in**: the
   authenticator is on, how many recovery codes are left (a warning at 3 or fewer), and **Make new codes** after the
   password again. The old codes stop working at once.
 - A sign-in that has not entered its two-step code can no longer change the password (only the forced change after a

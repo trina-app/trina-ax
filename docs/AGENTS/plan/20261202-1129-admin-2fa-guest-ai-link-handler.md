@@ -54,7 +54,7 @@ factor, password re-entry with the re-check limit). The codes are never logged o
 ## Result
 
 - `POST /api/me/mfa/recovery-codes` (admin-reauth) and `renewRecoveryCodes`; audit `auth.mfa_recovery_renewed`
-  (never the codes). Shared `RecoveryCodes` (Copy, Download .txt, a question before leaving without either) used by the
+  (never the codes). Shared `RecoveryCodes` (Copy, Download .txt, a warning in place before leaving without either: no new confirm dialog) used by the
   enrolment screen and the new Settings › Security › Two-step sign-in section (computer rows, phone list group).
 - Added from the deep server review (P2-1): a sign-in at its code step (`mfaPending`) may no longer change the password;
   only a temporary-password sign-in's forced change passes there (http/route.ts `mfaPendingMay`). Tests in

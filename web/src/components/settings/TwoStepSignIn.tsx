@@ -44,8 +44,8 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
       return null
     }
   }
-  const close = async () => {
-    if (!(await keep.leave())) return
+  const close = () => {
+    if (!keep.leave()) return
     setCodes(null)
     // the count under the row (Me.session.mfa.recoveryLeft) is the server's: read again
     void load()
@@ -58,9 +58,9 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
         <ReauthDialog title={t('settings.twoStep.renewTitle')} body={t('settings.twoStep.renewBody')} confirm={t('settings.twoStep.renew')} onClose={() => setAsking(false)} onConfirm={renew} />
       )}
       {codes && (
-        <Modal open onClose={() => void close()} title={t('mfa.recoveryTitle')}>
+        <Modal open onClose={close} title={t('mfa.recoveryTitle')}>
           <p className="mb-3 text-sm text-muted">{t('settings.twoStep.newCodesSub')}</p>
-          <RecoveryCodes codes={codes} keep={keep} onDone={() => void close()} />
+          <RecoveryCodes codes={codes} keep={keep} onDone={close} />
         </Modal>
       )}
     </>

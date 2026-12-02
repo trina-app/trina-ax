@@ -36,10 +36,10 @@ test('enrolment: Copy, Download (.txt) and a question when neither was used', as
   await page.getByTestId('mfa-code').fill('123456')
   await page.getByTestId('mfa-submit').click()
   await expect(page.getByTestId('mfa-recovery-codes').locator('li')).toHaveCount(10)
-  // leaving without Copy or Download asks first; "Back to the codes" stays
+  // leaving without Copy or Download first warns in place (the codes stay); Copy takes the warning away
   await page.getByTestId('mfa-recovery-done').click()
-  await expect(page.getByText(t['mfa.recoveryUnsavedTitle'])).toBeVisible()
-  await page.getByRole('button', { name: t['mfa.recoveryUnsavedBack'] }).click()
+  await expect(page.getByTestId('mfa-recovery-unsaved')).toHaveText(t['mfa.recoveryUnsavedBody'])
+  await expect(page.getByTestId('mfa-recovery-done')).toHaveText(t['mfa.recoveryUnsavedGo'])
   await expect(page.getByTestId('mfa-recovery-codes')).toBeVisible()
   // Copy: every code on the clipboard, one a line
   await page.getByTestId('mfa-recovery-copy').click()
@@ -52,7 +52,8 @@ test('enrolment: Copy, Download (.txt) and a question when neither was used', as
   const file = fs.readFileSync((await dl.path())!, 'utf8')
   for (const c of CODES) expect(file).toContain(c)
   await expect(page.getByTestId('mfa-recovery-kept')).toHaveText(t['mfa.recoveryDownloaded'])
-  // saved: no question
+  // saved: no warning, the first press goes on
+  await expect(page.getByTestId('mfa-recovery-unsaved')).toHaveCount(0)
   await page.getByTestId('mfa-recovery-done').click()
   await expect(page).not.toHaveURL(/\/mfa/)
 })
