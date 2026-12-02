@@ -2244,7 +2244,7 @@ export class TurnExec {
           revokeProxyTokens(rt.db, spec.turnId)
           const c = this.pickCredential('codex', exclude)
           if (!c) break
-          const t = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch } })
+          const t = issueProxyToken(rt.db, spec.turnId, spec.userId, { ttlMs: LAUNCHER_BACKSTOP_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch, team: [...Object.keys(FILE_TOOLS), ...o.extraTools] } })
           const row = getRow(rt.db, c.credentialId)
           const meta = row ? metaOf(row) : {}
           const kind = c.kind === 'chatgpt' ? 'chatgpt' as const : 'openai-api-key' as const

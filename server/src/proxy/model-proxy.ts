@@ -143,15 +143,22 @@ function isDeferredPlaceholder(t: Record<string, unknown>): boolean {
   return props === undefined || (!!props && typeof props === 'object' && !Array.isArray(props) && Object.keys(props).length === 0)
 }
 
+/** Which of our team tools (the name without mcp__team__) a turn's policy allows: the turn's exact list, a bookkeeping
+ * tool (engine/bookkeeping-tools.ts) on any turn, offered or not (#903); a token without a list (from before) any.
+ * The Claude path (checkToolNames) and the Codex path (codex-path.ts checkCodexToolNames) share it. */
+export function teamToolAllowed(policy: Pick<ToolPolicy, 'team'>): (name: string) => boolean {
+  const team = policy.team ? new Set(policy.team) : null
+  return (name) => !team || team.has(name) || BOOKKEEPING_TOOLS.has(name)
+}
+
 export function checkToolNames(body: unknown, policy: ToolPolicy): string | null {
   const tools = (body as { tools?: unknown } | null)?.tools
   if (!Array.isArray(tools)) return null
   const bad: string[] = []
-  const team = policy.team ? new Set(policy.team) : null
-  // a resumed session's recorded tools (engine/session-tools.ts): ours and Claude Code's Agent / WebSearch / ToolSearch;
-  // a bookkeeping tool (engine/bookkeeping-tools.ts) on any turn, offered or not (#903)
+  const teamOk = teamToolAllowed(policy)
+  // a resumed session's recorded tools (engine/session-tools.ts): ours and Claude Code's Agent / WebSearch / ToolSearch
   const replayed = new Set((policy.replayed ?? []).filter(isReplayable))
-  const ours = (name: string) => name.startsWith('mcp__team__') && (!team || team.has(name.slice('mcp__team__'.length)) || BOOKKEEPING_TOOLS.has(name.slice('mcp__team__'.length)))
+  const ours = (name: string) => name.startsWith('mcp__team__') && teamOk(name.slice('mcp__team__'.length))
   for (const t of tools as Record<string, unknown>[]) {
     const type = t && typeof t === 'object' ? t.type : undefined
     const name = t && typeof t === 'object' ? t.name : undefined
