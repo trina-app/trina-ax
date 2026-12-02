@@ -5,7 +5,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 // xterm.js's own styles: this page's CSP allows inline styles (xterm.js writes <style> elements itself)
 import xtermCss from '@xterm/xterm/css/xterm.css' with { type: 'text' }
-import { TERM_SCROLLBACK, type TermState } from '../common/terminal'
+import { TERM_ASK_LOCK_MS, TERM_SCROLLBACK, type TermState } from '../common/terminal'
 import { h, onLocaleChange, tr, ui } from './dom'
 
 const style = document.createElement('style')
@@ -50,8 +50,25 @@ const askRun = h('button', { type: 'button', class: 'term-ask-btn term-ask-run',
 const askDeny = h('button', { type: 'button', class: 'term-ask-btn', 'data-testid': 'term-ask-deny' })
 const askBar = h('div', { class: 'term-ask', role: 'alertdialog', 'aria-live': 'assertive', 'data-testid': 'term-ask', hidden: true }, askText, askLine, askWhere, h('div', { class: 'term-ask-buttons' }, askDeny, askRun))
 let askId = ''
-askRun.addEventListener('click', () => askId && ui.term.answer(askId, true))
-askDeny.addEventListener('click', () => askId && ui.term.answer(askId, false))
+let askShown = ''
+// a new line on the bar (the next queued question took the last one's place): Run and Don't run stay off for a moment,
+// so a double-click or a second click meant for the line before cannot answer it (client review D1). The answer
+// carries the line the bar showed; main takes it only for that line.
+let askLock: ReturnType<typeof setTimeout> | undefined
+function lockAsk() {
+  clearTimeout(askLock)
+  askRun.disabled = askDeny.disabled = true
+  askBar.dataset.locked = 'true'
+  askLock = setTimeout(() => {
+    askRun.disabled = askDeny.disabled = false
+    delete askBar.dataset.locked
+  }, TERM_ASK_LOCK_MS)
+}
+const answerAsk = (yes: boolean) => {
+  if (askId && !askRun.disabled) ui.term.answer(askId, yes, askShown)
+}
+askRun.addEventListener('click', () => answerAsk(true))
+askDeny.addEventListener('click', () => answerAsk(false))
 const main = h('div', { class: 'term-main' }, h('div', { class: 'term-bar' }, tabsEl, add, h('span', { class: 'term-space' }), folder, placeBtn, hide), askBar, body)
 root.replaceChildren(edge, main)
 
@@ -166,12 +183,17 @@ function render() {
   document.body.dataset.place = s.place
   askBar.hidden = !s.ask
   if (s.ask) {
+    if (s.ask.id !== askId || s.ask.command !== askShown) lockAsk()
     askId = s.ask.id
+    askShown = s.ask.command
     askText.textContent = tr(s.ask.otherChat ? 'term.askOtherChat' : 'term.ask')
     // the line exactly as it will be typed (text, never markup)
     askLine.textContent = s.ask.command
     askWhere.textContent = tr('term.askWhere', { folder: s.ask.folder })
-  } else askId = ''
+  } else {
+    askId = ''
+    askShown = ''
+  }
   edge.setAttribute('aria-orientation', s.place === 'right' ? 'vertical' : 'horizontal')
   edge.hidden = s.place === 'window'
   // a project's chat: the folder linked to the project (the button changes it); a chat without one: the home folder

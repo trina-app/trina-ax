@@ -168,7 +168,7 @@ export interface MycelUi {
     /** the place menu: under the page, on the right, in its own window */
     placeMenu(): void
     /** the person's answer to the AI's command line (Run / Don't run) */
-    answer(id: string, yes: boolean): void
+    answer(id: string, yes: boolean, shown: string): void
   }
 }
 

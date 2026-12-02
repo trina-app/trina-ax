@@ -514,7 +514,7 @@ function registerIpc() {
   ipcMain.on('ui:term-resize', (e, id: unknown, cols: unknown, rows: unknown) => fromTerm(e) && typeof id === 'string' && typeof cols === 'number' && typeof rows === 'number' && terminal.resize(id, cols, rows))
   ipcMain.on('ui:term-toggle', (e) => fromTerm(e) && win!.toggleTerminal())
   // the person's answer to the AI's run, on the pane's own bar only (never the team page)
-  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true))
+  ipcMain.on('ui:term-answer', (e, id: unknown, yes: unknown, shown: unknown) => fromTerm(e) && typeof id === 'string' && terminal.answer(id, yes === true, shown))
   ipcMain.on('ui:term-drag', (e, phase: unknown, x: unknown, y: unknown) => fromTerm(e) && typeof phase === 'string' && win!.termDrag(phase, typeof x === 'number' ? x : undefined, typeof y === 'number' ? y : undefined))
   ipcMain.on('ui:term-place-menu', (e) => fromTerm(e) && win!.terminalPlaceMenu())
   ipcMain.on('ui:term-copy', (e, text: unknown) => fromTerm(e) && typeof text === 'string' && clipboard.writeText(text))

@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { asTermPlace, chatOfUrl, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
+import { askAnswerable, asTermPlace, chatOfUrl, echoedLine, historyOffLine, TERM_ASK_LOCK_MS, TERM_ASK_MIN_SHOWN_MS, encodeFrame, FrameReader, resizeFrame, shellCommand, shellEnv, shortFolder, TailText, TERM_HEIGHT, TERM_WIDTH, termHeight, termWidth } from '../../desktop/src/common/terminal'
 import { STRINGS } from '../../desktop/src/common/i18n'
 
 const desktop = join(import.meta.dir, '../../desktop')
@@ -91,6 +91,43 @@ describe('kept output and the dock', () => {
     expect(shortFolder('/Users/a/dev', '/Users/a')).toBe('~/dev')
     expect(shortFolder('/Users/ab', '/Users/a')).toBe('/Users/ab')
     expect(shortFolder('C:\\Users\\a\\x', 'C:\\Users\\a')).toBe('~\\x')
+  })
+})
+
+describe("the AI's run question (D1, D2)", () => {
+  const head = { id: 'a2', command: 'rm -rf build', shownAt: 1000 }
+  test('an answer is taken only for the question on the bar, with the line it showed, once shown for a moment', () => {
+    expect(askAnswerable(head, 'a2', 'rm -rf build', 1000 + TERM_ASK_MIN_SHOWN_MS)).toBe(true)
+    // a double-click: the second click lands right after the next line took the first one's place
+    expect(askAnswerable(head, 'a2', 'rm -rf build', 1000 + 50)).toBe(false)
+    // the click was for the line before (its id or its text)
+    expect(askAnswerable(head, 'a1', 'ls', 2000)).toBe(false)
+    expect(askAnswerable(head, 'a2', 'ls', 2000)).toBe(false)
+    expect(askAnswerable(head, 'a2', undefined, 2000)).toBe(false)
+    // not shown yet, or no question
+    expect(askAnswerable({ id: 'a2', command: 'x' }, 'a2', 'x', 2000)).toBe(false)
+    expect(askAnswerable(undefined, 'a2', 'x', 2000)).toBe(false)
+    // the dock's own lock is longer than main's, so a real click is never refused
+    expect(TERM_ASK_LOCK_MS).toBeGreaterThan(TERM_ASK_MIN_SHOWN_MS)
+  })
+  test('the dock locks Run and sends the line it showed', () => {
+    const ui = readFileSync(join(desktop, 'src/ui/terminal.ts'), 'utf8')
+    expect(ui).toMatch(/if \(s\.ask\.id !== askId \|\| s\.ask\.command !== askShown\) lockAsk\(\)/)
+    expect(ui).toContain('ui.term.answer(askId, yes, askShown)')
+    const main = readFileSync(join(desktop, 'src/main/main.ts'), 'utf8')
+    expect(main).toContain('terminal.answer(id, yes === true, shown)')
+  })
+  test('history expansion goes off in the AI tab of zsh, bash and csh', () => {
+    expect(historyOffLine('/bin/zsh')).toBe(' setopt no_bang_hist')
+    expect(historyOffLine('/usr/local/bin/bash')).toBe(' set +H')
+    expect(historyOffLine('/bin/tcsh')).toBe(' unset histchars')
+    expect(historyOffLine('/usr/bin/fish')).toBeNull()
+    expect(historyOffLine('/bin/sh')).toBeNull()
+  })
+  test('"started" only when the shell showed the line back', () => {
+    expect(echoedLine('\u001b[1m%\u001b[0m npm \u001b[32mrun\u001b[0m dev\r\n> dev\r\n', 'npm run dev')).toBe(true)
+    expect(echoedLine('% ', 'npm run dev')).toBe(false)
+    expect(echoedLine('% ' + 'x'.repeat(60) + '\r\n', 'x'.repeat(200))).toBe(true)
   })
 })
 

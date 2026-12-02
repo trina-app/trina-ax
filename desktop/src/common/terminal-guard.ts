@@ -7,6 +7,9 @@
 // (a backslash or a PowerShell backtick at the end), and changes to the prompt or the shell's hooks, which would run
 // later in the person's own tabs or hide what runs (PS1, PROMPT_COMMAND, precmd, trap, bind, PowerShell's prompt
 // function, ...). Bidirectional text controls are refused too: the line on the approval bar must read as it runs.
+// In a POSIX shell, history expansion is refused too (`!!`, `!scp`, `!-2`, `"a!b"`, a leading `^a^b`): the shell would
+// run another line than the one shown (client review D2). The AI's tab also turns it off (common/terminal.ts
+// historyOffLine); the refusal holds where it could not.
 
 export const TERMINAL_COMMAND_MAX = 4000
 
@@ -23,8 +26,38 @@ const HOOK_RE = new RegExp(`(^|[^A-Za-z0-9_-])(${HOOKS.map((h) => h.replace(/[-]
 /** PowerShell's prompt is a function named prompt; `function prompt`, `Set-Item function:prompt`, `$function:prompt` */
 const PS_PROMPT_RE = /function\s*:?\s*(global:)?prompt\b|\$function:(global:)?prompt\b/i
 
-/** Is this one command line the AI may type (after the person's approval)? */
-export function checkCommand(command: string): GuardResult {
+/**
+ * The first history expansion a POSIX interactive shell (bash, zsh, csh) would make in this line, or null: a `!` that
+ * is not quoted by single quotes or a backslash and is followed by something other than a space, `=`, `(` or the end
+ * (`!=`, `[ ! -f x ]`, `echo hi!` stay), or a `^` that starts the line (quick substitution).
+ */
+export function historyExpansion(command: string): string | null {
+  if (/^\s*\^/.test(command)) return '^'
+  let quote: '' | "'" | '"' = ''
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (quote === "'") {
+      if (c === "'") quote = ''
+      continue
+    }
+    if (c === '\\') {
+      i++
+      continue
+    }
+    if (c === "'" && !quote) quote = "'"
+    else if (c === '"') quote = quote ? '' : '"'
+    else if (c === '!') {
+      const n = command[i + 1]
+      if (n === undefined || /[\s=(]/.test(n) || (quote === '"' && n === '"')) continue
+      return command.slice(i, i + 2)
+    }
+  }
+  return null
+}
+
+/** Is this one command line the AI may type (after the person's approval)? `shell`: the tab's kind of shell (posix:
+ * macOS and Linux; powershell: Windows, which has no `!` history). */
+export function checkCommand(command: string, o: { shell?: 'posix' | 'powershell' } = {}): GuardResult {
   if (typeof command !== 'string' || !command.trim()) return { ok: false, reason: 'empty command' }
   if (command.length > TERMINAL_COMMAND_MAX) return { ok: false, reason: `longer than ${TERMINAL_COMMAND_MAX} characters` }
   // any control character: line breaks and carriage returns (a second line), Tab (completion), Escape (key sequences)
@@ -37,6 +70,10 @@ export function checkCommand(command: string): GuardResult {
   const hook = HOOK_RE.exec(command)
   if (hook) return { ok: false, reason: `changes to the prompt or shell hooks (${hook[2]})` }
   if (PS_PROMPT_RE.test(command)) return { ok: false, reason: 'changes to the prompt or shell hooks (prompt)' }
+  if ((o.shell ?? 'posix') === 'posix') {
+    const bang = historyExpansion(command)
+    if (bang) return { ok: false, reason: `shell history expansion (${bang}) would run another line than the one shown; put a literal ! in single quotes` }
+  }
   return { ok: true }
 }
 
