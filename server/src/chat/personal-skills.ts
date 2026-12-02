@@ -27,6 +27,7 @@ import { isGuestUser } from '../credentials/guest-ai'
 import { tr } from './i18n'
 import type { TurnExec } from './turn'
 import type { StoredStep } from './store'
+import { readFilePinned } from '../policy/pinned'
 
 /** skill saves, changes and deletes: per answer (each call counts), and different skills per 24 hours (QA of #606: a
  * person refining one skill a few times hit the day's limit; the same skill again counts once) */
@@ -143,7 +144,7 @@ export async function beforeSkillWrite(exec: Exec, tool: string, args: unknown, 
   const place = placeOf(exec)
   if ('refusal' in place) return place.refusal
   let before: string | null = null
-  try { before = r.exists ? fs.readFileSync(r.abs, 'utf8') : null } catch { before = null }
+  try { before = r.exists ? readFilePinned(r.abs, 'utf8') : null } catch { before = null }
   const theirs = before !== null && !originAuto(before)
   // the switch: any save or change needs it on, or the person's explicit ask (a change to the person's own skill went
   // to a card before 2026-12-01; now it is held to the switch like the rest: docs/decisions/20261201-undo-not-cards.md)

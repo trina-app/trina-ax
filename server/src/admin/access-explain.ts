@@ -21,6 +21,7 @@ import { ruledAnswer, treeAnswer, type TreeMark, type TreeSource } from './acces
 import { editPreview } from './access-edit'
 import { isParkedRow, isTeamDefaultFolder } from './folder-keep'
 import { MAX_PATH_CHARS } from '../policy/names'
+import { readdirTypesPinned } from '../policy/pinned'
 
 /** A real folder at `segs`, every step lstat'ed (a link anywhere on the way counts as not there, never followed).
  * `memo`: prefixes already looked at in this answer. */
@@ -106,7 +107,7 @@ function teamFolders(ctx: AppContext, rules: RuleSet): Candidate[] {
   }
   for (const f of rules.boundaryFolders()) add(f, 'rules')
   try {
-    for (const d of fs.readdirSync(ctx.files.fx.root, { withFileTypes: true })) if (d.isDirectory()) add(d.name, 'top')
+    for (const d of readdirTypesPinned(ctx.files.fx.root)) if (d.isDirectory()) add(d.name, 'top')
   } catch { /* no team folder yet */ }
   for (const g of ctx.db.query('SELECT g.id, g.name, f.path FROM groups g JOIN folders f ON f.id = g.folder_id ORDER BY g.name').all() as { id: string; name: string; path: string }[]) {
     const c = add(g.path, 'group')

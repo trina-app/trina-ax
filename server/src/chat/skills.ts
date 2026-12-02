@@ -20,6 +20,7 @@ import { readRegular } from '../files/store'
 import { atLeast, isStaff, type Principal, type RuleSet } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { PROJECTS_DIR, projectLevelPossible, projectSkillsDir } from '../skills/guard'
+import { readdirPinned } from '../policy/pinned'
 
 /** `inputs`: the short form the skill runs from (metadata `inputs`, shared/src/api/skill-inputs.ts), only when valid.
  * `title`: the name people read (metadata `title`, "광고 문구"), only when valid; "/<name>" still runs the skill.
@@ -558,7 +559,7 @@ function walkSkillRoot(files: FileService, user: Principal, rootRel: string, vis
     try {
       const r = authorize(files.fx, scan.rules, user, rel, 'list', { dirs: scan.dirs })
       if (!r.st?.isDirectory()) return
-      const listed = scan.dirs.get(r.abs) ?? fs.readdirSync(r.abs)
+      const listed = scan.dirs.get(r.abs) ?? readdirPinned(r.abs)
       scan.dirs.set(r.abs, listed)
       names = [...listed].sort()
     } catch { return }
