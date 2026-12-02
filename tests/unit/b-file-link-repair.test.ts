@@ -210,6 +210,16 @@ describe('team paths written as text become links with the name Files shows', ()
     expect(st.fence).toBe(true)
   })
 
+  test('a bare path counts only after a space or an opening mark: never after a quote, a link or a piece cut mid-line', () => {
+    const quoted = 'saved in "groups/마케팅팀/브랜드/", not in a subfolder.'
+    for (let cut = 1; cut < quoted.length; cut++) {
+      const r = new FileLinkRepair(() => null, () => label)
+      expect(r.push(quoted.slice(0, cut)) + r.push(quoted.slice(cut)) + r.flush()).toBe(quoted)
+    }
+    expect(linkTeamPaths(`[x](${link('shared/a b')})groups/마케팅팀/브랜드/`, label)).toBe(`[x](${link('shared/a b')})groups/마케팅팀/브랜드/`)
+    expect(linkTeamPaths('`a`groups/마케팅팀/브랜드/', label)).toBe('`a`groups/마케팅팀/브랜드/')
+  })
+
   test('a path the person asked for stays visible next to its link', () => {
     const r = new FileLinkRepair(() => null, () => label, () => true)
     expect(r.push('경로는 `groups/마케팅팀/브랜드/`예요.\n')).toBe(`경로는 [브랜드](${link('groups/마케팅팀/브랜드')}) (\`groups/마케팅팀/브랜드/\`)예요.\n`)

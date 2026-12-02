@@ -870,7 +870,8 @@ export class TurnExec {
     for (const p of this.placesNamed) if (under(p)) return true
     try { return this.turnFilePaths().some(under) } catch { return false }
   }
-  /** The person asked for a path in their message ("경로", "path", "パス" …): a path the answer writes stays visible next
+  /** The person asked for a path in their message (Korean "gyeongno", "path", "パス" …; the Hangul as escapes: no Korean
+   * outside the language tables): a path the answer writes stays visible next
    * to its link. Read once. */
   private askedPath: boolean | undefined
   private askedForPath(): boolean {
@@ -878,7 +879,7 @@ export class TurnExec {
     let text = ''
     try { text = (this.rt.db.query('SELECT content FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null } | null)?.content ?? '' } catch { text = '' }
     // the word, not a "path" key of something pasted as JSON
-    this.askedPath = /(^|[^\w"'])(paths?|ruta|jalur)(?![\w"'])|경로|パス|路径|路徑/i.test(text)
+    this.askedPath = /(^|[^\w"'])(paths?|ruta|jalur)(?![\w"'])|\uACBD\uB85C|パス|路径|路徑/i.test(text)
     return this.askedPath
   }
   private teamPathLabel(): PathLabel | null {

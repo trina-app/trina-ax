@@ -78,7 +78,7 @@ const TOPS = ['shared/', 'groups/', 'projects/', 'skills/', 'users/']
 // string an answer repeats stays as it is)
 const LEAD = '\\s(（「『“‘:：,，'
 const PATH_CHARS = '[^\\s`<>()\\[\\]"“”‘’,，。、]'
-const BARE_PATH = new RegExp(`(^|[${LEAD}])(${TOP}/${PATH_CHARS}*)`, 'gu')
+const BARE_PATH = new RegExp(`([${LEAD}])(${TOP}/${PATH_CHARS}*)`, 'gu')
 const IS_PATH = new RegExp(`^${TOP}/`)
 const STILL_PATH = new RegExp(`^${TOP}/${PATH_CHARS}*$`, 'u')
 const LEAD_CHAR = new RegExp(`[${LEAD}]`, 'u')
@@ -142,11 +142,14 @@ function closingRun(line: string, from: number, n: number): number {
 
 /** One line's text outside code blocks: inline code (a span closed by a backtick run of the same length) and bare
  * folder paths that are team places as links; Markdown links stay */
-function linkLine(line: string, label: PathLabel, shown: boolean): string {
+function linkLine(line: string, label: PathLabel, shown: boolean, before = '\n'): string {
   if (!line.includes('/')) return line
   let out = ''
   let text = ''
-  const bare = (t: string) => t.replace(BARE_PATH, (_all, lead: string, p: string) => lead + (pathLink(p, label, true, shown) ?? p))
+  // what comes before the text in hand (a line break at a line's start): a bare path counts only after a space or an
+  // opening mark, never right after a quote, a link or a code span, nor at a piece's cut in the middle of a line
+  let prev = before
+  const bare = (t: string) => (prev + t).replace(BARE_PATH, (_all, lead: string, p: string) => lead + (pathLink(p, label, true, shown) ?? p)).slice(prev.length)
   for (let i = 0; i < line.length;) {
     if (line[i] === '`') {
       let k = i
@@ -159,12 +162,13 @@ function linkLine(line: string, label: PathLabel, shown: boolean): string {
       out += bare(text) + (pathLink(code, label, false, shown) ?? line.slice(i, end + (k - i)))
       text = ''
       i = end + (k - i)
+      prev = '`'
       continue
     }
     if (line[i] === '[' || (line[i] === '!' && line[i + 1] === '[')) {
       LINK_AT.lastIndex = i
       const m = LINK_AT.exec(line)
-      if (m) { out += bare(text) + m[0]; text = ''; i += m[0].length; continue }
+      if (m) { out += bare(text) + m[0]; text = ''; i += m[0].length; prev = ')'; continue }
     }
     text += line[i]
     i++
@@ -175,8 +179,8 @@ function linkLine(line: string, label: PathLabel, shown: boolean): string {
 /** Where the stream stands: in a fenced code block; at a line's start; what the line now going on is (`kind`) and
  * whether it is blank so far; what the line before was; whether a list goes on (an indented line there is the list's,
  * not code) */
-export interface PathState { fence: boolean; lineStart: boolean; kind: 'text' | 'code' | 'fence'; blank: boolean; prevBlank: boolean; prevCode: boolean; inList: boolean }
-export const pathStart = (): PathState => ({ fence: false, lineStart: true, kind: 'text', blank: true, prevBlank: true, prevCode: false, inList: false })
+export interface PathState { fence: boolean; lineStart: boolean; lastChar: string; kind: 'text' | 'code' | 'fence'; blank: boolean; prevBlank: boolean; prevCode: boolean; inList: boolean }
+export const pathStart = (): PathState => ({ fence: false, lineStart: true, lastChar: '', kind: 'text', blank: true, prevBlank: true, prevCode: false, inList: false })
 
 /** Complete text: team paths written as text become links (`label`; null: nothing changes, only `state` follows the
  * text); code blocks and links stay. `state` carries a stream's place from one piece to the next. */
@@ -197,7 +201,7 @@ export function linkTeamPaths(text: string, label: PathLabel | null, state: Path
       }
       state.blank = !line.trim()
     } else state.blank &&= !line.trim()
-    const done = state.kind !== 'text' || !label ? line : linkLine(line, label, shown)
+    const done = state.kind !== 'text' || !label ? line : linkLine(line, label, shown, i > 0 || state.lineStart ? '\n' : state.lastChar || '\n')
     if (!last) {
       // the line ends here: what the next one follows
       // indented code goes on over blank lines; a fence's lines are no indented code
@@ -207,6 +211,7 @@ export function linkTeamPaths(text: string, label: PathLabel | null, state: Path
     return done
   })
   state.lineStart = text.endsWith('\n')
+  state.lastChar = text.at(-1) ?? ''
   return out.join('\n')
 }
 
