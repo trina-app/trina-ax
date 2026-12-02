@@ -39,6 +39,7 @@ import type { GuestPrompt } from './guest-tools'
 import { stripInvisible } from './auto-memory'
 import { LIKE_CLAUDE_WEB_RULE, NAMED_BROWSER_RULE, WEB_ACTION_CHECK_RULE } from './web-action-rule'
 import { NOT_LINKED } from '../chrome/profiles'
+import { readdirPinned } from '../policy/pinned'
 
 export const MEMORY_ITEM_MAX = MEMORY_TEXT_MAX
 /** A memory's text as it is kept: runs of spaces and line breaks folded into one space, trimmed; refused when empty or
@@ -419,7 +420,7 @@ export function teamRuleFiles(files: FileService, user: Principal, readable?: ((
   try {
     const dir = authorize(files.fx, rules, user, 'skills', 'list', { dirs })
     if (!dir.st?.isDirectory()) return { text, total, followed, paths, unread }
-    const names = dirs.get(dir.abs) ?? fs.readdirSync(dir.abs)
+    const names = dirs.get(dir.abs) ?? readdirPinned(dir.abs)
     dirs.set(dir.abs, names)
     for (const n of names.filter((n) => n.endsWith('.md')).sort()) {
       try {

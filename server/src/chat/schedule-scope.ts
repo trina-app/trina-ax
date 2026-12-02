@@ -67,6 +67,7 @@ import { saveFolderId } from '../files/folder-id'
  * changed or removed on the way, or Limit access turned on or off (turning it off widens the audience), does. */
 export { ruleFingerprint } from '../policy/fingerprint'
 import { ruleFingerprint } from '../policy/fingerprint'
+import { readdirTypesPinned } from '../policy/pinned'
 
 /** Why `segs` (a folder, actual names) cannot be a save folder, or null: the team root, a top folder, a group's or a
  * person's own folder itself (rooms' grants refuse the same, chat/turn.ts roomGrantTarget), the person's own folder
@@ -98,7 +99,7 @@ function insideHint(fx: FsCtx, rules: RuleSet, me: ReturnType<AppContext['files'
   const base = segs.join('/')
   let names: string[] = []
   try {
-    names = fs.readdirSync(path.join(fx.root, ...segs), { withFileTypes: true })
+    names = readdirTypesPinned(path.join(fx.root, ...segs))
       .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
       .map((d) => d.name)
       .filter((n) => atLeast(rules.access(me, [...segs, n]), 'write') && !saveFolderBlock(fx, [...segs, n]))

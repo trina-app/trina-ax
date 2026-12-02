@@ -19,6 +19,7 @@ import { locLabel, locsOfLines, structureOf } from './locations'
 import { makePlaceIndex, placesOfLines, readPlaceIndex, writePlaceIndex, type PlaceIndex } from './place-index'
 import { textTokens } from './vision'
 import type { OutputBudget } from './tool-budget'
+import { readdirPinned } from '../policy/pinned'
 
 type Lang = 'ko' | 'en' | 'id' | 'ja' | 'es' | 'zh'
 
@@ -39,7 +40,7 @@ export function allowedRoots(fx: FsCtx, rules: RuleSet, user: Principal, base: s
   for (const f of rules.boundaryFolders()) if (f !== '') add(f.split('/'))
   add(['users', user.id])
   add(['.system'])
-  try { for (const n of fs.readdirSync(path.join(fx.root, 'users'))) add(['users', n]) } catch {}
+  try { for (const n of readdirPinned(path.join(fx.root, 'users'))) add(['users', n]) } catch {}
   for (const z of projectZoneFolders(fx.root)) add(z)
   const sorted = [...pts.values()].sort((a, b) => a.length - b.length)
   const nearest = (p: string[]) => { let best = base; for (const q of sorted) if (under(q, p) && q.length > best.length) best = q; return best }

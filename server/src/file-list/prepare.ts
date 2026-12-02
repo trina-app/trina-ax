@@ -16,6 +16,7 @@ import path from 'node:path'
 import { decodeText, extractText, type Tools } from '../files/extract'
 import type { OfficeCache } from '../files/search'
 import { modelImage, pdfLayer, pdfPageImage, type VisionTools } from '../files/vision'
+import { openPinned } from '../policy/pinned'
 import { realpathCheck } from '../policy/resolve'
 import { inBackground } from '../tools/isolate'
 import { unknownFields, type Fields } from './format'
@@ -67,6 +68,16 @@ export interface PrepareEnv {
   signal?: AbortSignal
 }
 
+type FdHandle = { stat(): Promise<fs.Stats>; read(b: Buffer, off: number, len: number): Promise<{ bytesRead: number }>; close(): Promise<void> }
+/** the parts of a FileHandle readSafe uses, over a descriptor already open (reads off the event loop, in order) */
+async function fdHandle(fd: number): Promise<FdHandle> {
+  return {
+    stat: () => new Promise((ok, no) => fs.fstat(fd, (e, st) => (e ? no(e) : ok(st)))),
+    read: (b, off, len) => new Promise((ok, no) => fs.read(fd, b, off, len, null, (e, n) => (e ? no(e) : ok({ bytesRead: n })))),
+    close: () => new Promise((ok) => fs.close(fd, () => ok())),
+  }
+}
+
 /**
  * Read a team file safely: parents checked before the open and after the read, no link followed, a regular single-link
  * file whose fd is the path's own file. The bytes (all of them up to `max`, else the first HEAD), its stat, its
@@ -77,8 +88,9 @@ export async function readSafe(root: string, rel: string, max = READ_MAX): Promi
   const segs = rel.split('/')
   const abs = path.join(root, ...segs)
   try { realpathCheck(root, segs.slice(0, -1)) } catch { return null }
-  let fh: fs.promises.FileHandle
-  try { fh = await fs.promises.open(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0)) } catch { return null }
+  let fh: FdHandle
+  // opened without a link at any step (policy/pinned.ts), then used as a handle of that descriptor
+  try { fh = await fdHandle(openPinned(abs, C.O_RDONLY | C.O_NOFOLLOW | (C.O_NONBLOCK ?? 0))) } catch { return null }
   try {
     const st = await fh.stat()
     if (!st.isFile() || st.nlink > 1) return null

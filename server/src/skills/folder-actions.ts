@@ -43,6 +43,7 @@ import { readerCheck } from '../files/share-readers'
 import { allowSkillAction, dropSkillAction, projectLevelPossible, skillRootOf, type SkillActionGrant } from './guard'
 import { copyNameOk, withName, type Level } from './move'
 import { mayChangeSkill, skillAtPath, skillOfFile, type SkillRef } from './versions'
+import { readdirPinned } from '../policy/pinned'
 
 export type FolderAction = 'move' | 'copy' | 'rename'
 export interface FolderActionInput { action: FolderAction; path: string; to_folder?: string; new_name?: string }
@@ -430,7 +431,7 @@ function skillsIn(ctx: AppContext, rel: string, isDir: boolean): SkillRef[] {
   let n = 0
   const walkDir = (dir: string) => {
     let names: string[] = []
-    try { names = fs.readdirSync(path.join(ctx.files.fx.root, ...dir.split('/'))) } catch { return }
+    try { names = readdirPinned(path.join(ctx.files.fx.root, ...dir.split('/'))) } catch { return }
     for (const name of names) {
       if (++n > 2000 || name.startsWith('.')) continue
       const r = `${dir}/${name}`

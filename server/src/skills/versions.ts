@@ -27,6 +27,7 @@ import { inSkills, skillRootOf, SKILLS_DIR as SKILLS_ROOT } from './guard'
 import { managesSkillFolder } from './managers'
 import { lineDiff } from './diff'
 import { st } from './text'
+import { readdirPinned } from '../policy/pinned'
 
 /** A person's saves this close together (no AI turn) are one version: an upload of a folder, a quick fix after a save. */
 export const VERSION_JOIN_MS = 30_000
@@ -107,7 +108,7 @@ export function snapshot(ctx: AppContext, s: SkillRef): (VersionFile & { bytes: 
   if (!s.dir) { add(s.path, path.posix.basename(s.path)); return out }
   const walk = (dirRel: string, inside: string) => {
     let names: string[] = []
-    try { verifyChain(ctx.files.fx.root, dirRel.split('/')); names = fs.readdirSync(abs(ctx, dirRel)).sort() } catch { return }
+    try { verifyChain(ctx.files.fx.root, dirRel.split('/')); names = readdirPinned(abs(ctx, dirRel)).sort() } catch { return }
     for (const n of names) {
       if (out.length >= VERSION_FILES_MAX) return
       if (n.startsWith('.')) continue
