@@ -97,7 +97,7 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
   // 2026-12-02 A1: replayed conflict notices piled up over a waiting card). Nothing told here exists only as a toast:
   // a conflict copy is in the files list, a job's end and a connection request are in Activity, an MCP app's browser
   // ask is linked in its answer, a skill change on Team skills.
-  const say = (n: Parameters<typeof toast>[0]) => { if (!meta.replay) toast(n) }
+  const say = (n: Parameters<typeof toast>[0]) => { if (!meta.replay || n.level === 'error') toast({ ...n, fold: true }) }
   if (ev.type === 'message.step' || ev.type === 'message.done') chatActivity.emit(ev.data.chatId)
   // a free-roam demo's meter and limit (store/demo.ts): read again after each answer, at once when one hit the limit
   if (ev.type === 'message.done' && ev.data.message.role === 'assistant' && !meta.replay) demoAnswerEnded(ev.data.message.error)

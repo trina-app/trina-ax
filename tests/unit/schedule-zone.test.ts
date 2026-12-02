@@ -1,10 +1,10 @@
 // A scheduled task's time on the reader's clock (shared/src/schedule-zone.ts; audit 2026-12-02 A3): a person in
 // Jakarta on a Seoul team asked for "every Monday at 9", the answer said 9:00 and the card and the Scheduled page said
 // 11:00. Every surface now says 9:00 with "11:00 Seoul time" as a note, and the plain create card is title, schedule and
-// one line, its instruction folded (A16).
+// the instruction, without the "nobody watching … addresses" warning (A16).
 import { describe, expect, test } from 'bun:test'
 import { teamTimeNote, timingInZone, zoneOffset } from '../../shared/src/schedule-zone'
-import { scheduleCard, scheduleWhen, whatItDoes } from '../../server/src/tools/schedules'
+import { scheduleCard, scheduleWhen } from '../../server/src/tools/schedules'
 
 const AT = new Date('2026-12-07T02:00:00Z')
 
@@ -73,14 +73,14 @@ describe('the schedule card', () => {
     // the same zone: no note
     expect(scheduleWhen(task, 'en', { team: 'Asia/Seoul', viewer: 'Asia/Seoul', at: AT })).toBe('every Monday at 11:00')
   })
-  test('a plain task: title, schedule, one line of what it does, the instruction folded; no "addresses"', () => {
+  test('a plain task: title, schedule and the instruction (never folded: a run acts on every line); no warning, no "addresses"', () => {
     const c = scheduleCard(task, [], 'en', 'create', { zone })
     expect(c.question).toContain('Title: Weekly report reminder')
     expect(c.question).toContain('every Monday at 09:00 (11:00 Seoul time)')
-    expect(c.question).toContain("What it does: Remind me that it's Monday")
     expect(c.question).not.toContain('nobody watching')
     expect(c.question).not.toContain('addresses')
-    expect(c.extra.details?.[0]).toMatchObject({ hidden: true, text: task.prompt })
+    expect(c.extra.details?.[0]).toMatchObject({ text: task.prompt })
+    expect(c.extra.details?.[0]?.hidden).toBeUndefined()
   })
   test('a task with an address says why and keeps the instruction open', () => {
     const c = scheduleCard({ ...task, prompt: 'Read https://example.com/news and summarise it.' }, [], 'en', 'create', { zone })
@@ -99,12 +99,5 @@ describe('the schedule card', () => {
       expect(scheduleCard({ ...task, prompt: 'Read https://example.com' }, [], 'en', mode).question).toContain('its addresses')
       expect(scheduleCard(task, [], 'ko', mode).question).toContain('지시문을 확인')
     }
-  })
-  test('what it does: the first line, cut at a word', () => {
-    expect(whatItDoes('Short.\nSecond line')).toBe('Short.')
-    const long = 'word '.repeat(60)
-    const w = whatItDoes(long)
-    expect(w.length).toBeLessThanOrEqual(121)
-    expect(w.endsWith('…')).toBe(true)
   })
 })

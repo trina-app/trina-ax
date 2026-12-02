@@ -14,6 +14,8 @@ export interface Toast {
   detail?: string
   /** a small picture on the left (a finished deck's cover) */
   image?: string
+  /** a toast with an action may fold into the same one on screen (its newest action wins): server notices */
+  fold?: boolean
   /** `primary`: the toast's one main action as a button (else an underlined link like Undo) */
   action?: { label: string; run: () => void; primary?: boolean }
   /** how many times the same notice came while it was on screen (folded into this one, shown as "×3"); unset = once */
@@ -44,7 +46,9 @@ const timers = new Map<number, ReturnType<typeof setTimeout>>()
 /** The same notice (level and words) a second time while the first is on screen is one notice with a count, never a
  * second box: three conflict copies of one file, or one notice said again by two sources, stacked over the card and the
  * composer on a phone (audit 2026-12-02 A1). */
-const sameNotice = (a: Omit<Toast, 'id'>, b: Omit<Toast, 'id'>) => a.level === b.level && a.text === b.text && (a.detail ?? '') === (b.detail ?? '')
+/** a toast with an action (an Undo of one change) folds only when it says so (`fold`): two "Moved" toasts each undo
+ * their own move, so neither may take the other's place; a server notice's action opens the newest of the same thing */
+const sameNotice = (a: Omit<Toast, 'id'>, b: Omit<Toast, 'id'>) => (!b.action || !!b.fold) && (!a.action || !!a.fold) && a.level === b.level && a.text === b.text && (a.detail ?? '') === (b.detail ?? '')
 /** Toasts a screen holds back while it is on screen (holdToasts): each match is asked before a toast shows. */
 const holds = new Set<(t: Omit<Toast, 'id'>) => boolean>()
 /**

@@ -116,3 +116,10 @@ export function teamTimeNote(z: InZone<ZonedTiming>, teamZone: string, locale = 
   const fill = (s: string) => s.replace('{city}', city).replace('{time}', z.teamTime)
   return z.exact ? fill(NOTE[lang] ?? NOTE.en!) : fill(ZONE_ONLY[lang] ?? ZONE_ONLY.en!)
 }
+
+/** "Seoul time" alone, for a time said on the team's clock whoever reads it (an edit form's card: the form edits the
+ * team's clock, so its card names that zone instead of guessing the reader's). */
+export function zoneOnlyNote(teamZone: string, locale = 'en'): string {
+  const lang = locale.slice(0, 2)
+  return (ZONE_ONLY[lang] ?? ZONE_ONLY.en!).replace('{city}', zoneCity(teamZone, lang))
+}

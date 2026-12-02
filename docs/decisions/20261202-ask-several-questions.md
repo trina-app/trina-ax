@@ -25,4 +25,4 @@
 - **Left out:** a short header per question (Claude Code's `header` chip); a per-question "skip".
 - **Tests:** `tests/unit/ask-several-questions.test.ts` (input, the card, the answer text, in-call and kept answers),
   `web/test/unit/ask-card-questions.test.tsx` (the form renders every question and sends once; the message box).
-- **Version impact:** patch (a fix to how the AI's questions are asked; no setting, no API removal, no migration).
+- **Version impact:** minor (a new optional field `questions` on the ask card; old cards and calls unchanged; no migration).

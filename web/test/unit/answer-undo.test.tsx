@@ -1,5 +1,5 @@
 // One Undo under the answer (audit A #4, docs/decisions/20261202-answer-undo.md): the AI says "use Undo under this
-// answer", so an answer with something the app can take back (a memory, a skill, the trash) has it there, next to its
+// answer", so an answer that put files in the trash or changed a skill has it there, next to its
 // actions, not only on a row inside the folded step list. It takes back every such step, newest first, records them as
 // undone, and the answer then says "Undone". With one such step it is the only Undo button; with several it reads
 // "Undo all" and each row keeps its own.
@@ -13,6 +13,7 @@ import { installDom, mount, removeDom } from './dom-host'
 const step = (o: Partial<Step>): Step => ({ id: 's', kind: 'tool', tool: 'write', label: 'Save · a.txt', status: 'ok', startedAt: '2026-12-02T01:00:00.000Z', endedAt: '2026-12-02T01:00:01.000Z', ...o })
 const save = step({ id: 'w' })
 const trash = step({ id: 'd', tool: 'delete_files', label: 'Move to trash · a-v2.txt', trashed: { ids: ['t1'] } })
+const trash2 = step({ id: 'd2', tool: 'delete_files', label: 'Move to trash · b.txt', trashed: { ids: ['t2'] } })
 const memory = step({ id: 'r', tool: 'remember', label: 'Remembered: short answers', memory: { id: '01900000-0000-7000-8000-000000000001', change: 'created', text: 'short answers' } })
 
 const calls: string[] = []
@@ -65,8 +66,8 @@ describe('the answer\'s Undo', () => {
     } finally { await m.unmount() }
   })
 
-  test('several: "Undo all" takes them back newest first; each row keeps its own Undo', async () => {
-    const m = await mount(<Answer steps={[memory, save, trash]} />)
+  test('several: "Undo all" takes them back newest first; each row keeps its own Undo; a memory keeps its row only', async () => {
+    const m = await mount(<Answer steps={[memory, save, trash, trash2]} />)
     try {
       await m.click(m.container.querySelector('button[aria-expanded]')!)
       expect(m.get('answer-undo').textContent).toContain(translate('en', 'chat.undoAll'))
@@ -74,12 +75,23 @@ describe('the answer\'s Undo', () => {
       expect(m.find('step-memory-undo')).not.toBeNull()
       await m.click('answer-undo')
       await m.until(() => m.find('answer-undone'), 'the answer says Undone')
-      expect(calls).toEqual(['POST /api/files/trash/t1/restore', 'GET /api/memories', 'DELETE /api/memories/01900000-0000-7000-8000-000000000001', 'POST /api/chats/c1/messages/m1/undone'])
+      expect(calls).toEqual(['POST /api/files/trash/t2/restore', 'POST /api/files/trash/t1/restore', 'POST /api/chats/c1/messages/m1/undone'])
+      // the memory is not the answer's Undo: its row still offers its own
+      expect(m.find('step-memory-undo')).not.toBeNull()
+    } finally { await m.unmount() }
+  })
+
+  test('a memory alone: no Undo under the answer, the row keeps it', async () => {
+    const m = await mount(<Answer steps={[memory]} />)
+    try {
+      expect(m.find('answer-undo')).toBeNull()
+      await m.click(m.container.querySelector('button[aria-expanded]')!)
+      expect(m.find('step-memory-undo')).not.toBeNull()
     } finally { await m.unmount() }
   })
 
   test('one row undone on its own: the answer\'s Undo takes back only the rest', async () => {
-    const m = await mount(<Answer steps={[memory, trash]} />)
+    const m = await mount(<Answer steps={[trash, trash2]} />)
     try {
       await m.click(m.container.querySelector('button[aria-expanded]')!)
       await m.click('step-trash-undo')
@@ -88,7 +100,7 @@ describe('the answer\'s Undo', () => {
       calls.length = 0
       await m.click('answer-undo')
       await m.until(() => m.find('answer-undone'), 'the answer says Undone')
-      expect(calls).toEqual(['GET /api/memories', 'DELETE /api/memories/01900000-0000-7000-8000-000000000001', 'POST /api/chats/c1/messages/m1/undone'])
+      expect(calls).toEqual(['POST /api/files/trash/t2/restore', 'POST /api/chats/c1/messages/m1/undone'])
     } finally { await m.unmount() }
   })
 

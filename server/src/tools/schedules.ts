@@ -26,7 +26,7 @@ import { isGuestUser } from '../credentials/guest-ai'
 import { cardSources, cleanPins, makeSaveFolder, MAX_PINS, MAX_SOURCES, resolveSaveFolder, saveFolderChanged, resolveSources, rowSends, rowSources, scopeKey, sourceForAi, sourceText, withRules, type PersonalSend, type SaveFolder, type SaveLapse, type ScopeSource } from '../chat/schedule-scope'
 import type { Database } from 'bun:sqlite'
 import { MAX_EVERY_MINUTES, REPEATS, timingOf, type Timing, type TimingSource } from '../chat/schedule-timing'
-import { teamTimeNote, timingInZone } from '@mycel/shared/schedule-zone'
+import { teamTimeNote, timingInZone, zoneOnlyNote } from '@mycel/shared/schedule-zone'
 import { Audiences, isSharedRow } from '../chat/shared'
 import type { ChatRow } from '../chat/store'
 import { profileIdsAsNames } from '../chrome/store'
@@ -39,7 +39,7 @@ export const SCHEDULE_TIME_DESCRIPTION = 'HH:MM, 24-hour, in the team\'s time zo
 
 const CreateInput = z.object({
   title: z.string().max(80).describe('Short name, e.g. "Weekly meeting digest"'),
-  prompt: z.string().max(4000).describe('The full instruction to run each time, written so it works without this conversation (name the folders and the output), in the language of the user\'s own messages (the user reads it on the card and the Scheduled page). Its first line says plainly what the task does: the card shows that line.'),
+  prompt: z.string().max(4000).describe('The full instruction to run each time, written so it works without this conversation (name the folders and the output), in the language of the user\'s own messages (the user reads it on the card and the Scheduled page).'),
   repeat: z.enum(REPEATS).describe('once; daily; weekdays (Mon–Fri); weekly (one or more days: weekdays); monthly (day 1–31 or "last"); interval (every N minutes: every_minutes, e.g. 60 = every hour, counted from date + time); cron (any other pattern: cron). Any frequency the user asks for is fine.'),
   time: z.string().optional().describe(`${SCHEDULE_TIME_DESCRIPTION}. Every kind but cron needs it; for interval it is when the counting starts`),
   weekday: z.number().int().min(0).max(6).optional().describe('weekly, one day: 0 = Sunday … 6 = Saturday'),
@@ -106,16 +106,15 @@ export const TEXT = {
     zh: '此任务会在无人看管时运行，并可能以你的名义发送或发布，所以先和你确认。',
   } satisfies L5,
   project: { ko: '프로젝트: {name}', en: 'Project: {name}', id: 'Proyek: {name}', ja: 'プロジェクト：{name}', es: 'Proyecto: {name}', zh: '项目：{name}' } satisfies L5,
-  // the AI's create card (audit 2026-12-02 A16): what it is, when, and what it does in one line; the whole instruction
-  // folds under "Details" unless something in it needs a look (addresses, long random-looking parts, sends, a save
-  // folder), and then `unattended` says why
+  // the AI's create card (audit 2026-12-02 A16): what it is and when, the instruction under it as always (a run acts on
+  // every line of it, so it is never folded); `unattended` and "addresses" only when something in it needs a look
   question: {
-    ko: 'AI가 예약 작업을 만들려고 해요.\n\n제목: {title}\n일정: {when}\n하는 일: {what}',
-    en: 'The AI wants to create a scheduled task.\n\nTitle: {title}\nSchedule: {when}\nWhat it does: {what}',
-    id: 'AI ingin membuat tugas terjadwal.\n\nJudul: {title}\nJadwal: {when}\nYang dilakukan: {what}',
-    ja: 'AIが定期タスクを作成しようとしています。\n\nタイトル：{title}\n予定：{when}\n内容：{what}',
-    es: 'La IA quiere crear una tarea programada.\n\nTítulo: {title}\nHorario: {when}\nQué hace: {what}',
-    zh: 'AI 想创建一个定时任务。\n\n标题：{title}\n时间：{when}\n内容：{what}',
+    ko: 'AI가 예약 작업을 만들려고 해요.\n\n제목: {title}\n일정: {when}',
+    en: 'The AI wants to create a scheduled task.\n\nTitle: {title}\nSchedule: {when}',
+    id: 'AI ingin membuat tugas terjadwal.\n\nJudul: {title}\nJadwal: {when}',
+    ja: 'AIが定期タスクを作成しようとしています。\n\nタイトル：{title}\n予定：{when}',
+    es: 'La IA quiere crear una tarea programada.\n\nTítulo: {title}\nHorario: {when}',
+    zh: 'AI 想创建一个定时任务。\n\n标题：{title}\n时间：{when}',
   } satisfies L5,
   unattended: {
     ko: '예약 작업은 아무도 지켜보지 않을 때 아래 지시문을 그대로 실행해요. {check} 확인해 주세요.',
@@ -354,14 +353,16 @@ export function scheduleWhen(src: TimingSource, L: Locale, zone?: CardZone): str
   const team = timingOf(src)
   // in the reader's clock, the team's time as a note when the zones differ (shared/src/schedule-zone.ts, audit
   // 2026-12-02 A3: the card said 11:00 where the answer said 9:00 for a person in Jakarta on a Seoul team)
-  const z = zone ? timingInZone(team, zone.team, zone.viewer, zone.at ?? new Date()) : null
-  const note = z ? teamTimeNote(z, zone!.team, L) : ''
+  const z = zone && zone.viewer !== undefined ? timingInZone(team, zone.team, zone.viewer, zone.at ?? new Date()) : null
+  // no reader zone (the Scheduled page's edit and review cards, whose form edits the team's clock): the zone is named
+  const note = z ? teamTimeNote(z, zone!.team, L) : zone ? zoneOnlyNote(zone.team, L) : ''
   const said = whenText(z ? z.timing : team, L)
   return note ? `${said} (${note})` : said
 }
 
 /** The zones a card's time is said in: the team's (the task runs in it) and the reader's (the person's device zone,
- * chat/turn.ts shownZone); `at`: the instant the offsets are read at (the task's next run). */
+ * chat/turn.ts shownZone; undefined: not known, the time stays on the team's clock with its zone named); `at`: the
+ * instant the offsets are read at (the task's next run). */
 export interface CardZone { team: string; viewer?: string | null; at?: Date }
 
 function whenText(s: Timing, L: Locale): string {
@@ -389,15 +390,6 @@ export function runOpensUnderAllSites(ctx: AppContext, chatId: string | null, us
   return (u) => opensUnderAllSites(ctx.db, chatId, userId, u)
 }
 
-/** The card's one line of what a task does: the instruction's first line, cut at a word near 120 characters. */
-export function whatItDoes(prompt: string): string {
-  const first = prompt.trim().split(/\n/)[0]!.replace(/\s+/g, ' ').trim()
-  if (first.length <= 120) return first
-  const cut = first.slice(0, 120)
-  const at = cut.lastIndexOf(' ')
-  return `${(at > 60 ? cut.slice(0, at) : cut).replace(/[\s,.;:–—-]+$/, '')}…`
-}
-
 /** The schedule card: what the run will do, unattended, and what it may open or send without asking. 'create': the
  * AI's schedule_create; 'review': a task nobody confirmed, shown again to its owner to resume (chat/schedule-review.ts);
  * 'edit': the person changed a task in Settings (chat/schedule-edit.ts), with the project it runs in, if any.
@@ -417,9 +409,9 @@ export function scheduleCard(input: Pick<ScheduleInputT, 'title' | 'prompt'> & T
   const promptMarks = opaqueParts(input.prompt)
   // the title is the AI's: one line, so it cannot add lines that look like the server's own
   const check = TEXT[urls.length ? 'checkUrls' : 'checkPlain'][L]
-  const head = fill(TEXT[mode === 'review' ? 'reviewQuestion' : mode === 'edit' ? 'editQuestion' : mode === 'recheck' ? 'recheckQuestion' : 'question'][L], { title: input.title.replace(/\s+/g, ' ').trim(), when: scheduleWhen(input, L, o.zone), why: TEXT[`lapse_${o.why ?? 'folder'}`][L], check, what: whatItDoes(input.prompt) })
+  const head = fill(TEXT[mode === 'review' ? 'reviewQuestion' : mode === 'edit' ? 'editQuestion' : mode === 'recheck' ? 'recheckQuestion' : 'question'][L], { title: input.title.replace(/\s+/g, ' ').trim(), when: scheduleWhen(input, L, o.zone), why: TEXT[`lapse_${o.why ?? 'folder'}`][L], check })
   // the create card of a task with nothing in it to look at (no address, no random-looking part, no send, no save
-  // folder or rooms, not a shared chat) is title, schedule and one line; its instruction folds under "Details"
+  // folder or rooms, not a shared chat) is title, schedule and the instruction, without the "nobody watching" warning
   // (audit 2026-12-02 A16: a plain Monday reminder read "nobody watching … check its addresses" with no address)
   const scopeSaid = scopeLines(o.scope, L).length > 0
   const plain = mode === 'create' && !urls.length && !promptMarks.length && !connections.length && !scopeSaid && o.sharedWith === undefined
@@ -433,7 +425,7 @@ export function scheduleCard(input: Pick<ScheduleInputT, 'title' | 'prompt'> & T
   lines.push(...scopeLines(o.scope, L))
   // made in a shared chat: its runs post there, for everyone who sees it
   if (o.sharedWith !== undefined) lines.push(fill(TEXT.sharedChat[L], { n: String(o.sharedWith) }))
-  const details: ConfirmDetail[] = [{ label: TEXT.labelPrompt[L], text: input.prompt, ...(promptMarks.length ? { marks: promptMarks } : {}), ...(plain ? { hidden: true as const } : {}) }]
+  const details: ConfirmDetail[] = [{ label: TEXT.labelPrompt[L], text: input.prompt, ...(promptMarks.length ? { marks: promptMarks } : {}) }]
   if (opens.length) { const t = opens.join('\n'); const m = opaqueParts(t); details.push({ label: TEXT[open ? 'labelUrls' : 'labelUrlsBlocked'][L], text: t, ...(m.length ? { marks: m } : {}) }) }
   if (longQuery.length) {
     const t = longQuery.join('\n')
@@ -619,7 +611,8 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
     const p = zonedParts(new Date(iso), zone)
     return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')} ${String(p.h).padStart(2, '0')}:${String(p.min).padStart(2, '0')} (${zone})`
   }
-  const line = (s: ScheduleRow) => `- ${s.id}: "${s.title}", ${describeSchedule(s)}${s.enabled ? `, next ${local(s.next_run_at)}` : needsReview(s) ? ', paused until the user confirms it again on the Scheduled page (it was made without its card)' : ', off'}${s.last_run_at ? `, last ran ${local(s.last_run_at)}` : ''}\n  prompt: ${s.prompt.replace(/\s+/g, ' ').slice(0, 200)}`
+  // on the person's own clock too when it differs (audit 2026-12-02 A3), as the card and the Scheduled page say it
+  const line = (s: ScheduleRow, viewer?: string) => `- ${s.id}: "${s.title}", ${describeSchedule(s)}${viewer && viewer !== rt.timeZone ? ` (on the user's clock, ${viewer}: ${scheduleWhen(s, 'en', { team: rt.timeZone, viewer, at: s.next_run_at ? new Date(s.next_run_at) : new Date() })}${s.enabled && s.next_run_at ? `, next ${local(s.next_run_at, viewer)}` : ''}; say it that way)` : ''}${s.enabled ? `, next ${local(s.next_run_at)}` : needsReview(s) ? ', paused until the user confirms it again on the Scheduled page (it was made without its card)' : ', off'}${s.last_run_at ? `, last ran ${local(s.last_run_at)}` : ''}\n  prompt: ${s.prompt.replace(/\s+/g, ' ').slice(0, 200)}`
 
   reg.register({
     name: 'schedule_create',
@@ -723,7 +716,7 @@ export function registerScheduleTools(ctx: AppContext, reg: ToolRegistry) {
     run(_a, t) {
       const here = turnInfo(ctx, t).sharedChat
       const all = rt.schedules.list(t.user.id).filter(visibleIn(here))
-      return { text: all.length ? all.map(line).join('\n') : here ? 'No scheduled task of the user posts in this shared chat (their other tasks are listed only in a chat only they see).' : 'The user has no scheduled tasks.', summary: `schedule_list -> ${all.length}${here ? ' (this shared chat)' : ''}` }
+      return { text: all.length ? all.map((s) => line(s, t.person?.timeZone)).join('\n') : here ? 'No scheduled task of the user posts in this shared chat (their other tasks are listed only in a chat only they see).' : 'The user has no scheduled tasks.', summary: `schedule_list -> ${all.length}${here ? ' (this shared chat)' : ''}` }
     },
   })
   reg.register({

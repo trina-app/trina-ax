@@ -28,8 +28,11 @@ export function undoKind(s: Step): UndoKind | null {
   return null
 }
 
-/** The steps of an answer its Undo takes back, in the answer's order. */
-export const undoableSteps = (steps: readonly Step[]): Step[] => steps.filter((s) => undoKind(s) !== null)
+/** The steps of an answer its Undo takes back, in the answer's order: what the answer did to files and skills. A memory
+ * the AI kept keeps its Undo on its own step row only (memories save on their own on many answers: an Undo under each
+ * of those would stand on most old answers, review of the P1 batch). */
+const answerKind = (s: Step) => { const k = undoKind(s); return k === 'trash' || k === 'skill' }
+export const undoableSteps = (steps: readonly Step[]): Step[] => steps.filter(answerKind)
 
 /** Where a step row is: the answer it belongs to, and whether that answer shows the Undo under it (`count`: how many
  * undoable steps it has). Absent (a step list on its own): every row keeps its Undo and nothing is recorded. */
@@ -142,7 +145,7 @@ export function StepUndo({ step }: { step: Step }) {
   if (step.skill && !kind) return <span className="shrink-0 text-xs text-faint" data-testid="step-skill-undo-none">{t('skill.undoGone')}</span>
   if (!kind) return null
   if (state === 'done') return <span className="shrink-0 text-xs text-faint" data-testid={`step-${TEST_ID[kind]}-undone`}>{t('steps.memoryUndone')}</span>
-  if (scope && scope.count === 1) return null
+  if (scope && scope.count === 1 && kind !== 'memory') return null
   return (
     <button type="button" disabled={state === 'busy'} onClick={() => void undoSteps([step], scope, t, locale)} className={LINK} data-testid={`step-${TEST_ID[kind]}-undo`}>
       {t('common.undo')}

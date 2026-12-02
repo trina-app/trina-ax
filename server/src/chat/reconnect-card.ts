@@ -51,5 +51,8 @@ export async function reconnectAfterFailure(exec: TurnExec, integrationId: strin
   const out = await connectService(exec, { name: row.name.slice(0, 60).trim() || 'connection', connection: row.id }, { quiet: true })
   const said = out.content.map((c) => (c.type === 'text' ? c.text : '')).join(' ').trim()
   done.set(row.id, said.slice(0, 1000))
+  // no card went up (personal connections off, a Google app the team account covers, the service down: connect_service
+  // ended early): only its words, never "the app showed the person its card"
+  if (/-> no card\b/.test(out.summary ?? '')) return `${row.name}'s sign-in stopped working (it expired or was taken back at the service). ${said}`
   return `${row.name}'s sign-in stopped working (it expired or was taken back at the service), so the app at once showed the person its card to sign in again, right here in the chat; you need not call connect_service, and never send them to Settings for it. What came of the card: ${said} If it is connected now, go on with what was asked (as its next says, when it says one); otherwise say in one short line that it needs a new sign-in.`
 }
