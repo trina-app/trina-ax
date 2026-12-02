@@ -8,8 +8,8 @@ name: CI
 
 on:
   push:
-    # dev too: the Linux jobs below (attack suite, release bundle, install test) run on every merge to dev, not on a
-    # pull request's every push. On the GitHub Free plan the org runs at most 20 jobs at once, and a pull request's run
+    # dev too: the Linux jobs below (release bundle, install test; the attack suite on a push past the queue) run on every
+    # merge to dev, not on a pull request's every push. The attack suite (T1) runs on each queued entry instead. On the GitHub Free plan the org runs at most 20 jobs at once, and a pull request's run
     # had 14; with these six left out a pull request needs 9 (2026-11-10, jobs waited up to 30 min in the queue).
     # A push to dev cancels the run of the push before it (concurrency below), so a burst of merges tests the last one.
     branches: [main, dev]
@@ -58,7 +58,8 @@ jobs:
   #           has the merge queue rule; unset it first to turn the queue off): typecheck, docs, native (+ the phone app
   #           job); the unit shards, "fast fuzz, web" and the relay suite are skipped (the merge queue runs them).
   #   tested  the push to dev made by the merge queue (actor github-merge-queue[bot]): the queue fast-forwards dev to
-  #           the entry's commit it has just tested, so this SHA passed every job already; only the Linux jobs run.
+  #           the entry's commit it has just tested, so this SHA passed every job already (the attack suite T1 too);
+  #           only the Linux release bundle and install test run.
   #   full    everything else: a queued entry (merge_group), a pull request to main (main's ruleset needs the check),
   #           any other push to dev (an admin merge past the queue) or main, a manual run (`gh workflow run ci.yml
   #           --ref <branch>`), a release's call.
@@ -136,8 +137,9 @@ jobs:
   # The unit tests took ~30 of the ~35 minutes of one job. They now run as 6 jobs at once
   # (scripts/ci/unit-shard.ts spreads the files by their earlier times), beside the static checks and the
   # fast fuzz / web job; none of them waits for another (all need only `scope`). 6 shards: ~7 minutes of tests each.
-  # A queued entry still runs 10 jobs, as with 5 shards: its phone app typecheck runs at the end of this job instead of
-  # in its own job (the queue builds 4 entries at once on the org's 20 runners; docs/decisions/20261117-faster-full-run.md). Each job sets up the same tools as before. The last job keeps the old job's name, the
+  # A queued entry runs 10 jobs, as with 5 shards, and the attack suite's two legs (linux-docker, 12 in all): its phone
+  # app typecheck runs at the end of this job instead of in its own job (docs/decisions/20261117-faster-full-run.md,
+  # docs/decisions/20261202-queue-attack-suites.md). Each job sets up the same tools as before. The last job keeps the old job's name, the
   # check the default branch's ruleset requires: it passes only when every job above it passed.
   static:
     # relay: the relay suite runs here in full mode (skipped on a pull request's quick run)
@@ -598,10 +600,12 @@ jobs:
     # the name the dev and main rulesets require (and release.yml's test needs): every job of this run's mode passed.
     # It runs on every event (always()), so the required name reports on a pull request, on a queued entry
     # (merge_group) and on a push alike; a merge queue entry with no report would wait until the queue's time-out.
-    # Only the jobs above are in `needs`: the phone app, the Linux jobs and desktop.yml's macOS / Windows jobs are not
-    # required on dev and never hold up a queued entry.
+    # The Linux attack suite (linux-docker, T1) must pass on a queued entry, so a change that breaks the sandbox never
+    # lands on dev (docs/decisions/20261202-queue-attack-suites.md); on any other event its result is not part of this
+    # check (a push and a release's call judge it themselves). The phone app, the Linux release bundle and install test
+    # and desktop.yml's macOS / Windows jobs are not required on dev and never hold up a queued entry.
     name: typecheck, native, unit, fast fuzz, web, relay
-    needs: [scope, docs, static, unit, other]
+    needs: [scope, docs, static, unit, other, linux-docker]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -614,11 +618,15 @@ jobs:
           DOCS: ${{ needs.docs.result }}
           STATIC: ${{ needs.static.result }}
           HEAVY: ${{ needs.unit.result }} ${{ needs.other.result }}
+          EVENT: ${{ github.event_name }}
+          T1: ${{ needs.linux-docker.result }}
         run: |
-          echo "scope: $SCOPE, mode: $MODE, docs only: $DOCS_ONLY, docs: $DOCS, static: $STATIC, unit + other: $HEAVY"
+          echo "scope: $SCOPE, mode: $MODE, docs only: $DOCS_ONLY, docs: $DOCS, static: $STATIC, unit + other: $HEAVY, T1: $T1"
           [ "$SCOPE" = success ] || exit 1
           # docs only: the doc checks passed (the build and test jobs were skipped on purpose)
           if [ "$DOCS_ONLY" = true ]; then [ "$DOCS" = success ]; exit; fi
+          # a queued entry: the Linux attack suite (both legs) passed too
+          if [ "$EVENT" = merge_group ]; then [ "$T1" = success ] || exit 1; fi
           case "$MODE" in
             # the queue's push to dev: the same commit passed every job as a queued entry
             tested) [ "$STATIC" = skipped ] || exit 1 ;;
@@ -658,9 +666,13 @@ jobs:
 
   linux-docker:
     name: Linux attack suite (T1, bwrap + nftables + cgroups in Docker)
-    # not on a pull request and not on a queued entry (not required on dev: a queued entry never waits on it): on the
-    # push to dev, on main and in a release's test run (see `on:` above)
-    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+    # on each queued entry (merge_group; the required check waits for it, docs/decisions/20261202-queue-attack-suites.md),
+    # beside the unit shards and as long as about half of one, so the entry takes no longer when runners are free. Not on
+    # a pull request and not on a docs-only entry. Not again on the queue's own push to dev (mode tested: the SHA that
+    # passed it as a queued entry); still on any other push to dev or main, a manual run and a release's test run.
+    needs: scope
+    if: >-
+      github.event_name != 'pull_request' && needs.scope.outputs.docs_only != 'true' && needs.scope.outputs.mode != 'tested'
     # amd64 and arm64: the seccomp table, the whisper CPU pick and bwrap's behaviour differ by architecture.
     strategy:
       fail-fast: false
@@ -683,8 +695,24 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: native/go.sum
+      # the native programs from the cache the other jobs use (same key: native/** and the Go version; restore only, as
+      # in those jobs). The build is reproducible, so a hit is the same bytes; this leg needs its own arch's 9 programs
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: native-cache
+        with:
+          path: |
+            native/bin/darwin-amd64
+            native/bin/darwin-arm64
+            native/bin/linux-amd64
+            native/bin/linux-arm64
+          key: native-bin-${{ runner.os }}-go${{ env.GO_VERSION }}-${{ hashFiles('native/**') }}
       - name: Native build (linux ${{ matrix.arch }})
-        run: ARCHS=${{ matrix.arch }} bash native/build.sh
+        env:
+          HIT: ${{ steps.native-cache.outputs.cache-hit }}
+        run: |
+          n=$(find native/bin/linux-${{ matrix.arch }} -type f 2>/dev/null | wc -l)
+          if [ "$HIT" = true ] && [ "$n" -ge 9 ]; then echo "native programs from the cache ($n files)"; exit 0; fi
+          ARCHS=${{ matrix.arch }} bash native/build.sh
       - name: Build and run the Docker job (T1)
         # tests/linux/run.ts runs the container --privileged --cgroupns=private (bwrap userns + mounts, nft
         # CAP_NET_ADMIN, a writable cgroup tree). GitHub's runners allow --privileged.
