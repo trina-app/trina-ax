@@ -46,16 +46,17 @@ describe('install-srt.sh and Ubuntu 24.04', () => {
     expect(at('image mode done')).toBeLessThan(at('# ---- where AppArmor restricts user namespaces: bwrap'))
   })
 
-  test('the srt probe: one command as the server account with no_new_privs, as the server unit runs it', () => {
+  test('the srt probe: one command as the account runs are (the run account, or the server account) with no_new_privs, as the server unit runs it', () => {
     expect(read('scripts/linux/systemd/server.service.in')).toContain('\nNoNewPrivileges=yes')
-    const a = INSTALL.indexOf('# where AppArmor restricts user namespaces: one command through srt'), b = INSTALL.indexOf('if [ "$DROPIN_CHANGED" = 1 ]; then')
+    const a = INSTALL.indexOf('# where AppArmor restricts user namespaces: one command through srt'), b = INSTALL.indexOf('if [ "$DROPIN_CHANGED" = 1 ] || [ "$TEMPLATE_CHANGED" = 1 ]; then')
     expect(a).toBeGreaterThan(INSTALL.indexOf('the server account can start a transient .service: the polkit rule is too wide'))
     const probe = INSTALL.slice(a, b)
     expect(probe).toContain('if [ "$RESTRICT_USERNS" = 1 ]; then')
-    expect(probe).toContain('setpriv --no-new-privs runuser -u "$SRV_USER" -- env -i')
+    expect(probe).toContain('RUNS_AS=$SRV_USER; [ "$RUN_MODE" = server ] || RUNS_AS=$RUN_USER')
+    expect(probe).toContain('setpriv --no-new-privs runuser -u "$RUNS_AS" -- env -i')
     expect(probe).toContain('"$SRT_DIR/cli.js" -s "$PD/settings.json" -c \'echo srt-ok\'')
     expect(probe).toContain('grep -qx srt-ok <<< "$OUT"')
-    expect(probe).toContain('rm -rf "$PD"\n    die ')
+    expect(probe).toContain('rm -rf "$PD"\n    probe_fail ')
   })
 })
 
