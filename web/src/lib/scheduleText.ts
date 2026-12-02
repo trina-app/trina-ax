@@ -64,13 +64,13 @@ export function zonedRepeat(s: Schedule, t: T, locale: Locale, teamZone: string 
 }
 
 /** Under a form's time field, which edits the team's clock (the time a task is stored and run in): the same time on
- * the reader's clock ("Mon 09:00"), or null when the two zones show the same time. Forms keep the team's clock because a
+ * the reader's clock ("Monday 09:00", the day named in full as the repeat says it), or null when the two zones show the same time. Forms keep the team's clock because a
  * monthly day near a month's edge cannot always be said on the reader's (shared/src/schedule-zone.ts `exact`). */
 export function readerTime(time: string, weekday: number | null, teamZone: string | null | undefined, viewerZone: string | null | undefined, locale: Locale): string | null {
   if (!teamZone || !/^\d{1,2}:\d{2}$/.test(time)) return null
   const z = timingInZone({ repeat: weekday === null ? 'daily' : 'weekly', time, weekdays: weekday === null ? null : [weekday] }, teamZone, viewerZone)
   if (!z.shifted || !z.exact) return null
-  const day = weekday === null ? '' : `${new Intl.DateTimeFormat(TAG[locale] ?? locale, { weekday: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 4 + (z.timing.weekdays?.[0] ?? 0))))} `
+  const day = weekday === null ? '' : `${new Intl.DateTimeFormat(TAG[locale] ?? locale, { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, 0, 4 + (z.timing.weekdays?.[0] ?? 0))))} `
   return `${day}${z.timing.time}`
 }
 
