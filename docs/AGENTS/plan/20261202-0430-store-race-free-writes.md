@@ -161,6 +161,9 @@ Filled in as the build finds them (Bun 1.3.12, the CI pin, and the shipped Bun).
    Linux in Docker Desktop (VM disk, fsync dominates), Bun 1.3.12: arm64 3.99 ms vs 4.42 ms; x64 (emulated) 4.40 ms
    vs 1.57 ms. The extra cost is the walk (one `openat` per folder), the before/after path check and, on overwrite, the
    exchange plus the old file's unlink: well under a person's notice per save.
+10. **Failure tests** that patched `fs.renameSync`, `fs.chmodSync` or `fs.promises.copyFile` to make a team-file step
+    fail (`b-room-file-moves`, `g-copy-off-loop`, `security/project-share-move`) now throw from the held-folder hooks
+    (`__setRaceHook` ops `move`, `place`, `chmod`; `__setCopyGate` for copies): those steps no longer call `fs`.
 
 ## Review
 
