@@ -372,7 +372,7 @@ export const zh: Record<MessageKey, string> = {
   "settings.twoStep.appDesc": "每次登录都会询问。",
   "settings.twoStep.on": "已开启",
   "settings.twoStep.codes": "恢复代码",
-  "settings.twoStep.left": "{count, plural, other {还剩 # 个}}",
+  "settings.twoStep.left": "{count, plural, one {还剩 # 个} other {还剩 # 个}}",
   "settings.twoStep.lowHint": "请尽快生成新代码",
   "settings.twoStep.renew": "生成新代码",
   "settings.twoStep.renewTitle": "生成新的恢复代码",

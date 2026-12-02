@@ -372,7 +372,7 @@ export const ja: Record<MessageKey, string> = {
   "settings.twoStep.appDesc": "ログインのたびに確認します。",
   "settings.twoStep.on": "オン",
   "settings.twoStep.codes": "リカバリーコード",
-  "settings.twoStep.left": "{count, plural, other {残り#個}}",
+  "settings.twoStep.left": "{count, plural, one {残り#個} other {残り#個}}",
   "settings.twoStep.lowHint": "早めに新しく作ってください",
   "settings.twoStep.renew": "新しいコードを作る",
   "settings.twoStep.renewTitle": "新しいリカバリーコードを作る",

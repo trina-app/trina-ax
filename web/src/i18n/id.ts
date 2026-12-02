@@ -376,7 +376,7 @@ export const id: Record<MessageKey, string> = {
   "settings.twoStep.appDesc": "Ditanyakan setiap kali masuk.",
   "settings.twoStep.on": "Aktif",
   "settings.twoStep.codes": "Kode pemulihan",
-  "settings.twoStep.left": "{count, plural, other {Sisa # kode}}",
+  "settings.twoStep.left": "{count, plural, one {Sisa # kode} other {Sisa # kode}}",
   "settings.twoStep.lowHint": "segera buat yang baru",
   "settings.twoStep.renew": "Buat kode baru",
   "settings.twoStep.renewTitle": "Buat kode pemulihan baru",

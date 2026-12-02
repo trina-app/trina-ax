@@ -202,24 +202,29 @@ export function confirmEnrolment(ctx: AppContext, userId: string, code: string, 
   if (!spendTotp(ctx, r, code.trim(), now)) return null
   const codes = newRecoveryCodes()
   const at = new Date(now).toISOString()
-  ctx.db.transaction(() => {
-    ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ?').run(at, userId)
+  // only the secret the code was checked against: a new enrolment started meanwhile (another sign-in replaced the
+  // unconfirmed secret) is not switched on by this code
+  const done = ctx.db.transaction(() => {
+    if (ctx.db.query('UPDATE user_mfa SET enabled_at = ? WHERE user_id = ? AND enabled_at IS NULL AND secret_enc = ?').run(at, userId, r.secret_enc).changes !== 1) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
     for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
-  })()
-  return codes
+    return true
+  }).immediate()
+  return done ? codes : null
 }
 
 /** New recovery codes for a confirmed authenticator (Settings › Security): the old ones are gone in the same
  * transaction, so a lost sheet stops working at once. null when no authenticator is confirmed or it is broken. */
 export function renewRecoveryCodes(ctx: AppContext, userId: string): string[] | null {
-  if (!mfaEnrolled(ctx.db, userId) || mfaBroken(ctx, userId)) return null
+  if (mfaBroken(ctx, userId)) return null
   const codes = newRecoveryCodes()
-  ctx.db.transaction(() => {
+  const done = ctx.db.transaction(() => {
+    if (!mfaEnrolled(ctx.db, userId)) return false
     ctx.db.query('DELETE FROM user_mfa_recovery WHERE user_id = ?').run(userId)
     for (const c of codes) ctx.db.query('INSERT INTO user_mfa_recovery (user_id, code_hash) VALUES (?, ?)').run(userId, recoveryHash(c))
-  })()
-  return codes
+    return true
+  }).immediate()
+  return done ? codes : null
 }
 
 /** A code at sign-in: the authenticator's, or one recovery code (spent). Which way, for the audit; null = wrong. */

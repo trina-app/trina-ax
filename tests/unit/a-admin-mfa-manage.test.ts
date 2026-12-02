@@ -94,3 +94,20 @@ describe('two-step sign-in: password change and recovery codes', () => {
     for (const c of r.recoveryCodes) expect(all).not.toContain(c)
   })
 })
+
+describe('enrolment confirms only the secret its code was checked against', () => {
+  test('a new enrolment started between the check and the switch is not turned on', async () => {
+    const { confirmEnrolment, startEnrolment } = await import('../../server/src/auth/mfa')
+    const h = await harness('admin-mfa-race', {}, { mfa: true })
+    try {
+      await withOwner(h)
+      const id = (h.ctx.db.query("SELECT id FROM users WHERE username = 'olga'").get() as { id: string }).id
+      const first = startEnrolment(h.ctx, id, 'olga', h.auth.now())!
+      // the row the confirm read is replaced before its UPDATE: simulated by a second start after reading the code
+      const code = codeFor(first.secret, h.auth.now())
+      startEnrolment(h.ctx, id, 'olga', h.auth.now())
+      expect(confirmEnrolment(h.ctx, id, code, h.auth.now())).toBeNull()
+      expect((h.ctx.db.query('SELECT enabled_at FROM user_mfa WHERE user_id = ?').get(id) as { enabled_at: string | null }).enabled_at).toBeNull()
+    } finally { await h.close() }
+  })
+})
