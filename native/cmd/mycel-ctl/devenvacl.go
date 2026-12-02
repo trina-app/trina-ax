@@ -448,6 +448,8 @@ func writableRoots(base string, s *runSettings, a *runArgs) [][]string {
 }
 
 // runIDRe: a run's id as the polkit rule and the template allow (server/src/devenv/srt/config.ts RUN_ID_RE)
+func joinSegs(s []string) string { return strings.Join(s, "/") }
+
 func validRunID(id string) bool {
 	if len(id) != 16 {
 		return false

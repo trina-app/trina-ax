@@ -33,11 +33,25 @@
     #951, HIGH 2: `mv groups/g/skills x; mkdir -p groups/g/skills/evil`). So that folder's own entry is r-x to `axrun`
     as well (what is made in it inherits rwx, and everything below it stays the run's to write): only a run whose srt
     settings write that very folder (its project folder, the person's own folder) gets write on it, from its run pass
-    to its done pass, and keeps it while another live run that writes it is still going.
-  - A person's own folders in `devenv/` (home with its logins, `hp`, `chat-home`, `work`) open to `axrun` for that
-    person's run and get an entry that refuses `axrun` at their top at its done pass, unless another live run uses
-    them. A run that overlapped and still holds a descriptor or its working folder inside one keeps that until it ends
-    (part of D3 below).
+    to its done pass, and keeps it while another live run that writes it is still going. While it has that write, its
+    `skills/` (any letter case; the server makes an empty one for the run when there is none) is bound onto itself by
+    root: a mount point cannot be renamed, removed or replaced by anyone, the server still writes in it, and the done
+    pass lets it go (review of 7fada7cd, HIGH A). A folder whose `skills/` cannot be held gets no write on itself.
+  - A person's own folders in `devenv/` (home with its logins, `hp`, `chat-home`, `work`, its `rt/` folder) open to
+    `axrun` for that person's run and lose every entry of `axrun`, all the way down, at its done pass, unless another
+    live run uses them: a run that overlapped and still holds a folder open inside cannot change anything there either
+    (review of 7fada7cd, LOW G).
+  - The done pass closes from root's own record (`<base>/root/devenv-runs/<runId>.json`, written by the run pass with
+    the run's cgroup), not from the server's settings file, which the server removes as soon as the exit file is there
+    (a run that escaped srt can write it early). A record whose cgroup is gone (a unit that ended without its done
+    pass) is closed by the next pass. One pass at a time (`flock` on `<base>/root/devenv-acl.lock`). Review of
+    7fada7cd, MEDIUM C.
+  - The server never acts through a link in a folder `axrun` writes: a run's output, exit and log files are opened as
+    regular files with one name, without following a link and without waiting on a fifo (a job's log is cut through
+    that one descriptor: HIGH B, MEDIUM D), and a run's home, temp and helper folders are removed name by name through
+    folders held open (`server/src/devenv/srt/held.ts`).
+  - On an update, runs that are `axrun` already stay `axrun` when the trial or the walk reports a problem (a live run
+    can spoil the trial's files): a warning, never a switch back to the server account (MEDIUM E).
   - Root's walk never follows a link (review finding 1, critical): every name is opened from a held folder with
     `O_NOFOLLOW`, an ACL is set through the descriptor or `/proc/self/fd/N` of an `O_PATH` descriptor, a file with more
     than one name is never changed, and no shell `setfacl -R` or `chown -R` runs anywhere. The first switch stops the
@@ -75,6 +89,8 @@
     person. One uid per run, like the Mac team server's slot pool, is the follow-up.
   - An older `mycel-ctl` (a downgrade) re-applies the firewall without the run account's line: runs then go out like
     any other local account until this version's install-srt.sh runs again.
+  - In the folder a run writes by name, it can make a folder named `Skills` (another letter case) while it runs:
+    the server loads skills only from `skills` (exact name), so nobody's AI follows it.
   - Docker keeps the server account for its runs (D1, follow-up): it has no systemd to start a run as another account.
     The office Mac and the Mac team server are unchanged.
   - The folders above a run's folders in `devenv/` (`devenv/`, `home/`, `logs/` ...) are r-x to `axrun`, not only
@@ -82,9 +98,10 @@
     (people's ids), not what is in them. `devenv/run` (every run's settings and arguments) stays pass-through only.
 - **Why ACLs, not a group:** the server unit's `UMask=0027` and the server's explicit `0600`/`0700` modes take every
   group bit, and `run-launcher/` already relies on group ownership. Root's passes fix the mask instead of every writer.
-- **Tests:** `tests/linux/srt-axrun.ts` P1-P13 in the Linux attack suite (P12: skills/ cannot be renamed, made or swapped
-  for a link in a group's, project's or person's folder; P13: links and a server socket in a helper's folder are not
-  followed), `tests/security/devenv-run-account-links.test.ts` (a run outside srt reads none of the server's
+- **Tests:** `tests/linux/srt-axrun.ts` P1-P14 in the Linux attack suite (P12: skills/ cannot be renamed, made or swapped
+  for a link in a group's, project's or person's folder, its own project's included while the run lives; P13: links and
+  a server socket in a helper's folder are not followed, the folder closes at done; P14: the done pass works from
+  root's record, a stale record is closed), `tests/security/devenv-run-account-links.test.ts` (a run outside srt reads none of the server's
   files; links and hard links planted before the switch, and a folder swapped for a link in a loop during root's
   passes, never get followed; the server reads, replaces, moves and deletes what a run wrote; a run reads and appends to
   what the server wrote; `.system` and the areas; a real command through srt as `axrun`; the firewall line; the done

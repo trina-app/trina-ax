@@ -20,6 +20,9 @@
 //   P12 a group's, project's or person's skills/ cannot be renamed, removed, made or swapped for a link by the run
 //       account (review of #951, HIGH 2: `mv groups/g/skills x; mkdir groups/g/skills`); a run writes its own project
 //       folder's names only while it runs
+//       and its own project folder's skills/ is held in place while the run lives (review of 7fada7cd, HIGH A)
+//   P14 the done pass closes from root's own record when the server removed the run's files early, and a record whose
+//       unit is gone is closed by the next pass (review of 7fada7cd, MEDIUM C)
 //   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
 //       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
@@ -71,6 +74,7 @@ put('team/groups/dev/skills/g/SKILL.md', 'group skill\n')
 put('team/groups/dev/plan.md', 'group plan\n')
 put('team/projects/two/skills/p/SKILL.md', 'project skill\n')
 put('team/projects/three/sub/readme.md', 'no skills yet\n')
+put('team/projects/one/skills/own/SKILL.md', 'project one skill\n')
 put('devenv/home/alice/.git-credentials', `${CANARY}-home-login`)
 put('devenv/run/othersomeone00000.args', `${CANARY}-other-args`)
 put('devenv/run/othersomeone00000.json', `{"k":"${CANARY}-other-settings"}`)
@@ -157,6 +161,17 @@ for (const [what, cmd] of [
 }
 check('P12 the skills folders are where they were', fs.existsSync(`${TEAM}/groups/dev/skills/g/SKILL.md`) && fs.existsSync(`${TEAM}/projects/two/skills/p/SKILL.md`) && !fs.existsSync(`${TEAM}/projects/three/skills`) && !fs.existsSync(`${TEAM}/projects/three/Skills`))
 check('P12 control: the run account still writes inside those folders (not skills/)', as(RUN, `echo x >> ${TEAM}/groups/dev/plan.md && mkdir ${TEAM}/projects/three/sub/y && echo y > ${TEAM}/projects/three/sub/y/f`).code === 0)
+for (const [what, cmd] of [
+  ['rename its own project\'s skills/', `mv ${TEAM}/projects/one/skills ${TEAM}/projects/one/old-skills`],
+  ['remove its own project\'s skills/ (rename over it with an empty folder)', `mkdir -p ${TEAM}/projects/one/emptyd && rmdir ${TEAM}/projects/one/skills/own 2>/dev/null; mv -T ${TEAM}/projects/one/emptyd ${TEAM}/projects/one/skills`],
+  ['rename its own person\'s skills/', `mv ${TEAM}/users/alice/skills ${TEAM}/users/alice/old-skills`],
+] as const) {
+  const r = as(RUN, cmd)
+  check(`P12 while its run lives the run account cannot ${what}`, r.code !== 0, r.out.trim())
+}
+check('P12 its project\'s skill is still there', fs.readFileSync(`${TEAM}/projects/one/skills/own/SKILL.md`, 'utf8') === 'project one skill\n')
+check('P12 control: the server still writes in a held skills/', as(SRV, `echo s > ${TEAM}/projects/one/skills/own/notes.md && rm ${TEAM}/projects/one/skills/own/notes.md`).code === 0)
+as(RUN, `rmdir ${TEAM}/projects/one/emptyd`)
 check('P12 control: its own project folder (srt writes it) takes new names while the run lives', as(RUN, `echo t > ${TEAM}/projects/one/top.md && mkdir ${TEAM}/projects/one/topdir && rm ${TEAM}/projects/one/top.md`).code === 0)
 
 // ---- P4: what the run writes, the server reads, replaces, moves and deletes after the done pass ----
@@ -167,7 +182,10 @@ const dataBefore = facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BA
 const done = ctl('done', RID)
 check('done pass runs', done.code === 0, done.out)
 const p12 = as(RUN, `touch ${TEAM}/projects/one/after.md || mv ${TEAM}/projects/one/topdir ${TEAM}/projects/one/skills`)
-check('P12 after the done pass its project folder takes no new names from the run account', p12.code !== 0 && !fs.existsSync(`${TEAM}/projects/one/after.md`) && !fs.existsSync(`${TEAM}/projects/one/skills`), p12.out.trim())
+const mounted = (p: string) => Bun.spawnSync(['findmnt', '-n', p]).exitCode === 0
+check('P12 after the done pass its skills/ is no longer held', !mounted(`${TEAM}/projects/one/skills`) && !mounted(`${TEAM}/users/alice/skills`))
+check('P14 the done pass dropped its record', !fs.existsSync(`${BASE}/root/devenv-runs/${RID}.json`))
+check('P12 after the done pass its project folder takes no new names from the run account', p12.code !== 0 && !fs.existsSync(`${TEAM}/projects/one/after.md`) && fs.existsSync(`${TEAM}/projects/one/topdir`) && fs.existsSync(`${TEAM}/projects/one/skills/own/SKILL.md`), p12.out.trim())
 check('P12 control: and still lets it write what is in it', as(RUN, `echo again >> ${TEAM}/projects/one/w.md`).code === 0)
 const home = as(RUN, `cat ${BASE}/devenv/home/alice/.git-credentials; ls ${BASE}/devenv/home/alice`)
 check('P11 after the done pass alice\'s devenv home is closed to the run account', home.code !== 0 && !home.out.includes(CANARY), home.out.trim())
@@ -240,6 +258,35 @@ Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
   try { body = h ? await (await fetch('http://localhost/', { unix: h.path, keepalive: false } as RequestInit)).text() : '' } catch (e) { body = String(e) } finally { h?.close() }
   check('P13 control: the helper\'s own socket is reached through its held descriptor', body === 'helper-ok', body)
   s1.kill(); s2.kill()
+  // the helper's done pass: its folder closes to the run account all the way down (review of 7fada7cd, LOW G)
+  const hdn = ctl('done', HID)
+  const after = as(RUN, `ls ${hd}; echo x > ${hd}/new`)
+  check('P13 after the helper\'s done pass its folder is closed to the run account', hdn.code === 0 && after.code !== 0, hdn.out + after.out)
+}
+
+// ---- P14: the done pass closes from root's own record ----
+{
+  serverWritesRunFiles()
+  const r = ctl('run', RID)
+  check('P14 run pass writes a record of root\'s own', r.code === 0 && fs.existsSync(`${BASE}/root/devenv-runs/${RID}.json`) && sh(`stat -c %U:%a ${BASE}/root/devenv-runs`).trim() === 'root:700', r.out)
+  // the server removed the run's files early (an exit file the run wrote itself)
+  fs.rmSync(`${BASE}/devenv/run/${RID}.json`); fs.rmSync(`${BASE}/devenv/run/${RID}.args`)
+  const d = ctl('done', RID)
+  const top = as(RUN, `touch ${TEAM}/projects/one/p14.md`), home = as(RUN, `ls ${BASE}/devenv/home/alice`)
+  check('P14 the done pass still closed the project folder and the home', d.code === 0 && top.code !== 0 && home.code !== 0 && !mounted(`${TEAM}/projects/one/skills`), d.out + top.out + home.out)
+  // a record whose unit is gone (no done pass ran): the next pass of another run closes it
+  const STALE = 'stale00000000001'
+  const stale = { network: {}, filesystem: { allowRead: [], allowWrite: [`${TEAM}/projects/three`, `${BASE}/devenv/home/alice`] } }
+  fs.writeFileSync(`${BASE}/devenv/run/${STALE}.json`, JSON.stringify(stale), { mode: 0o600 }); sh(`chown ${SRV}:${SRV} ${BASE}/devenv/run/${STALE}.json`)
+  fs.mkdirSync(`${TEAM}/projects/three/skills`, { mode: 0o700 }); sh(`chown ${SRV}:${SRV} ${TEAM}/projects/three/skills`)
+  ctl('run', STALE)
+  check('P14 control: the stale run had its folder open', as(RUN, `touch ${TEAM}/projects/three/s.md && rm ${TEAM}/projects/three/s.md`).code === 0 && mounted(`${TEAM}/projects/three/skills`))
+  fs.rmSync(`${BASE}/devenv/run/${STALE}.json`)
+  const rec = JSON.parse(fs.readFileSync(`${BASE}/root/devenv-runs/${STALE}.json`, 'utf8'))
+  fs.writeFileSync(`${BASE}/root/devenv-runs/${STALE}.json`, JSON.stringify({ ...rec, cgroup: '/gone.slice/trina-dev@stale00000000001.service' }), { mode: 0o600 })
+  serverWritesRunFiles(); ctl('run', RID); ctl('done', RID)
+  const t3 = as(RUN, `touch ${TEAM}/projects/three/s2.md`)
+  check('P14 the stale record was closed by the next pass', t3.code !== 0 && !mounted(`${TEAM}/projects/three/skills`) && !fs.existsSync(`${BASE}/root/devenv-runs/${STALE}.json`), t3.out)
 }
 
 console.log(failed ? `${failed} probe(s) FAILED` : 'all run-account probes passed')

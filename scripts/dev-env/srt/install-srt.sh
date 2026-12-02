@@ -49,6 +49,9 @@ done
 cd /
 die() { echo "install-srt: STOP: $*" >&2; exit 1; }
 say() { echo "install-srt: $*"; }
+# a file in a folder the run account may change (a trial's or probe's devenv/rt folder; a live run of that account on an
+# update could put a link or a fifo there): read without following a link, a few KiB at most, never waiting
+nofollow_read() { timeout 5 dd if="$1" iflag=nofollow,nonblock bs=4096 count=1 status=none 2>/dev/null || true; }
 [ "$IMAGE_MODE$BOOT" != 11 ] || die "--image-mode and --boot do not go together"
 [ "$DOCUMENTS" = 0 ] || [ "$IMAGE_MODE" = 1 ] || die "--documents is for --image-mode (the Docker image)"
 
@@ -330,7 +333,12 @@ if [ "$RUN_MODE" = run ]; then
       T=$(mktemp); printf '{"format":1,"runUid":%s,"serverUid":%s}\n' "$RUN_UID" "$SRV_UID" > "$T"; install -o root -g root -m 644 "$T" "$MARK"; rm -f "$T"
       say "$(tail -n 1 <<< "$ACL_OUT")"
     else
-      RUN_MODE=server; RUN_WHY="setting the ACLs failed: $(tail -n 3 <<< "$ACL_OUT" | tr '\n' ' ')"
+      if grep -qsx "User=$RUN_USER" "$TEMPLATE"; then
+        # runs are the run account already: they stay so (a run of that account can make a walk note a problem)
+        say "warning: setting the ACLs reported: $(tail -n 3 <<< "$ACL_OUT" | tr '\n' ' '); runs stay $RUN_USER"
+      else
+        RUN_MODE=server; RUN_WHY="setting the ACLs failed: $(tail -n 3 <<< "$ACL_OUT" | tr '\n' ' ')"
+      fi
     fi
   fi
 fi
@@ -351,9 +359,6 @@ if [ "$RUN_MODE" = run ]; then
   T=$(mktemp); render_template run "$T"
   sed -e "s#^Slice=.*#Slice=$ID-devenv.slice#" "$T" > "/run/systemd/system/$TU"; rm -f "$T"
   systemctl daemon-reload
-  # the trial's folder is the run account's while it runs, and a live run of that account (an update) could put a link
-  # there: root reads its files without following one (dd iflag=nofollow), a few KiB at most, never waiting on a fifo
-  nofollow_read() { timeout 5 dd if="$1" iflag=nofollow,nonblock bs=4096 count=1 status=none 2>/dev/null || true; }
   TRIAL=""
   if timeout 120 systemctl start --wait "trina-dev-trial@$PID16.service" 2>/dev/null; then
     TRIAL=$(nofollow_read "$TD/out")
@@ -365,7 +370,15 @@ if [ "$RUN_MODE" = run ]; then
   rm -rf --one-file-system "$TD"
   if [ "$EXIT_CODE" != 0 ] || ! grep -qx "$RUN_USER" <<< "$TRIAL" || ! grep -qx trial-in <<< "$TRIAL" || ! grep -qx TEAM-OK <<< "$TRIAL" \
      || grep -qx DATA-OPEN <<< "$TRIAL" || ! grep -qx ARGS-SHUT <<< "$TRIAL" || [ "$OWN_EXIT" != "$SRV_USER" ] || [ "$OWN_MINE" != "$SRV_USER" ]; then
-    RUN_MODE=server; RUN_WHY="the trial run as $RUN_USER did not do what a run must (exit ${EXIT_CODE:-none}, files of ${OWN_EXIT}/${OWN_MINE}: ${TRIAL//$'\n'/ | })"
+    TRIAL_WHY="the trial run as $RUN_USER did not do what a run must (exit ${EXIT_CODE:-none}, files of ${OWN_EXIT}/${OWN_MINE}: ${TRIAL//$'\n'/ | })"
+    if grep -qsx "User=$RUN_USER" "$TEMPLATE"; then
+      # runs are the run account already: a failed trial on an update never hands them back to the server account (a
+      # live run of the run account can spoil the trial's files; review of #951 MEDIUM E). The template stays; the
+      # probe below still checks that a run unit starts
+      say "warning: $TRIAL_WHY; runs stay $RUN_USER"
+    else
+      RUN_MODE=server; RUN_WHY=$TRIAL_WHY
+    fi
   fi
 fi
 if [ "$RUN_MODE" != run ] && [ -n "${RUN_UID:-}" ] && [ "${RUN_UID:-0}" != 0 ]; then
@@ -409,7 +422,7 @@ runuser -u "$SRV_USER" -- systemctl set-property --runtime --no-ask-password "$P
   || probe_fail "the server account cannot set the limits of a run unit: check $RULE and polkitd"
 runuser -u "$SRV_USER" -- timeout 60 systemctl start --wait --no-ask-password "$PU" \
   || probe_fail "the server account cannot start a run unit ($PU): check $RULE, $TEMPLATE and polkitd"
-[ "$(cat "$PEXIT" 2>/dev/null)" = 0 ] || probe_fail "a run unit did not run run-wrap: journalctl -u $PU"
+[ "$(nofollow_read "$PEXIT")" = 0 ] || probe_fail "a run unit did not run run-wrap: journalctl -u $PU"
 rm -f "$PARGS"; rm -rf --one-file-system "$BASE/devenv/rt/$PROBE"
 if runuser -u "$SRV_USER" -- systemd-run --quiet --no-ask-password --unit="trina-dev-$PROBE.service" -- /bin/true 2>/dev/null; then
   probe_fail "the server account can start a transient .service: the polkit rule is too wide"

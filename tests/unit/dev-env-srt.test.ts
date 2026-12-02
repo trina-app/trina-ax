@@ -833,6 +833,13 @@ describe('the argv of a run', () => {
     expect(sh).toContain('TRIAL=$(nofollow_read "$TD/out")')
     expect(sh).toContain('EXIT_CODE=$(nofollow_read "$TD/exit")')
     expect(sh).not.toMatch(/\$\(cat "\$TD\//)
+    expect(sh).toContain('[ "$(nofollow_read "$PEXIT")" = 0 ]')
+    expect(sh).not.toMatch(/cat "\$PEXIT"/)
+    // runs that are the run account already never go back to the server account on a failed trial or walk (an escaped
+    // run could spoil either: review of 7fada7cd MEDIUM E)
+    const trial = sh.slice(sh.indexOf('TRIAL_WHY='), sh.indexOf('TRIAL_WHY=') + 800)
+    expect(trial).toContain('if grep -qsx "User=$RUN_USER" "$TEMPLATE"; then')
+    expect(trial.indexOf('runs stay $RUN_USER')).toBeLessThan(trial.indexOf('RUN_MODE=server'))
     // no switch: the run account's entries and the setup mark go, so a retry walks the team folder again
     const fallback = sh.slice(sh.indexOf('if [ "$RUN_MODE" != run ] && [ -n "${RUN_UID:-}" ]'))
     expect(fallback.slice(0, 600)).toContain('devenv-acl giveback-all')

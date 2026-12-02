@@ -7,6 +7,7 @@ package main
 // the link (ELOOP or ENOTDIR) and that entry is skipped.
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -278,17 +279,6 @@ func readNames(fd int) ([]string, error) {
 	return f.Readdirnames(-1)
 }
 
-func joinSegs(s []string) string {
-	out := ""
-	for i, x := range s {
-		if i > 0 {
-			out += "/"
-		}
-		out += x
-	}
-	return out
-}
-
 // doGrant works on one granted path: its ancestors get what lets the run pass through, then the path itself.
 func (w *aclWalker) doGrant(g grant) {
 	cur, err := unix.Dup(w.baseFd)
@@ -313,14 +303,15 @@ func (w *aclWalker) doGrant(g grant) {
 		cur = next
 		if i < len(g.segs)-1 {
 			ar := ancestorRule(g.segs[:i+1])
-			if w.giveback {
-				// the done pass gives back what the run made; folders above its writable ones are not its
+			if w.giveback || w.revoke {
+				// the done pass gives back what the run made, and closing a folder takes the run account's entries
+				// from it; the folders above are not the run's and keep their pass-through
 				var st unix.Stat_t
 				if unix.Fstat(cur, &st) == nil {
-					saved := w.giveback
-					w.giveback = false
+					sg, sr := w.giveback, w.revoke
+					w.giveback, w.revoke = false, false
 					w.apply(cur, &st, true, ar, fdXattr(cur), "/"+joinSegs(g.segs[:i+1]))
-					w.giveback = saved
+					w.giveback, w.revoke = sg, sr
 				}
 				continue
 			}
@@ -341,19 +332,72 @@ func (w *aclWalker) doGrant(g grant) {
 	w.walkDir(cur, g.segs, g.r, len(g.segs))
 }
 
-// closeDevenv: the devenv folders this run was granted get an empty entry for the run account at their top, and the team
-// folders it wrote by name (a project's, a person's) lose the run account's write on the folder itself, unless the
-// grants of another run whose settings are still in devenv/run (a live run: the server removes them when it ends)
-// name the same folder.
-func (w *aclWalker) closeDevenv(base, id string, s *runSettings, a *runArgs) {
-	still := map[string]bool{}
+// closeAfter: what one run opened closes again when no other live run needs it (security review M1, review of #951
+// HIGH 2 and LOW G): the team folders it wrote by name (a project's, a person's) lose the run account's write on the
+// folder itself and their skills/ is no longer held, and its own devenv folders (home with its logins, hp, chat-home,
+// work, its rt folder) lose every entry of the run account, all the way down, so a run that overlapped and still holds
+// a folder open inside cannot change anything there either. `others`: the live runs' grants (liveOthers).
+func (w *aclWalker) closeAfter(base string, s *runSettings, a *runArgs, id string, still map[string]bool) {
 	done := map[string]bool{}
+	for _, segs := range writtenAreaFolders(base, s) {
+		k := joinSegs(segs)
+		if still[k] || done[k] {
+			continue
+		}
+		done[k] = true
+		r := teamRule(segs[1:])
+		r.recurse = false
+		w.doGrant(grant{segs: segs, r: r})
+		if fd, err := w.openChain(segs); err == nil {
+			w.releaseSkills(fd, "/"+k)
+			unix.Close(fd)
+		}
+	}
+	for _, g := range runGrants(base, id, s, a) {
+		if len(g.segs) < 3 || g.segs[0] != "devenv" || !devenvOwn[g.segs[1]] {
+			continue
+		}
+		top := append([]string{}, g.segs[:3]...)
+		k := joinSegs(top)
+		if still[k] || done[k] {
+			continue
+		}
+		done[k] = true
+		sg, sr := w.giveback, w.revoke
+		w.giveback, w.revoke = true, true
+		w.doGrant(grant{segs: top, r: rule{ok: true, recurse: true}})
+		w.giveback, w.revoke = sg, sr
+	}
+}
+
+// liveOthers: the folders the other live runs were granted (their records, else their files in devenv/run): devenv
+// tops and team folders they write by name. A run whose unit is gone is not live (pruneStale closes what it left).
+func (w *aclWalker) liveOthers(base, id string) map[string]bool {
+	still := map[string]bool{}
+	add := func(other string, s *runSettings, a *runArgs) {
+		for _, g := range runGrants(base, other, s, a) {
+			if len(g.segs) >= 3 && g.segs[0] == "devenv" {
+				still[joinSegs(g.segs[:3])] = true
+			}
+		}
+		for _, segs := range writtenAreaFolders(base, s) {
+			still[joinSegs(segs)] = true
+		}
+	}
+	seen := map[string]bool{id: true}
+	for _, r := range w.records() {
+		if seen[r.id] || !r.live() {
+			continue
+		}
+		seen[r.id] = true
+		add(r.id, r.settings, r.args)
+	}
 	if dfd, err := w.openChain([]string{"devenv", "run"}); err == nil {
 		names, _ := readNames(dfd)
 		unix.Close(dfd)
 		for _, n := range names {
 			other, ok := strings.CutSuffix(n, ".json")
-			if !ok || other == id || !validRunID(other) {
+			if !ok || seen[other] || !validRunID(other) {
 				continue
 			}
 			var os2 *runSettings
@@ -364,40 +408,277 @@ func (w *aclWalker) closeDevenv(base, id string, s *runSettings, a *runArgs) {
 			if b, err := w.readRunFile(other + ".args"); err == nil && b != nil {
 				oa, _ = parseRunArgs(b)
 			}
-			for _, g := range runGrants(base, other, os2, oa) {
-				if len(g.segs) >= 3 && g.segs[0] == "devenv" {
-					still[joinSegs(g.segs[:3])] = true
-				}
+			add(other, os2, oa)
+		}
+	}
+	return still
+}
+
+// ---------------- the record of a run's grants (root's own, review of #951 MEDIUM C) ----------------
+
+// The server removes a run's settings file as soon as its exit file is there, which a run that escaped srt can write
+// early, so the done pass might find nothing to close. The run pass keeps what it read in <base>/root/devenv-runs/
+// (root's, not reachable by a run or the server), with the run's cgroup: the done pass closes from it, and a record
+// whose cgroup is gone (a unit that ended without its done pass, a reboot) is closed by the next pass.
+const recordsDir = "devenv-runs"
+
+type runRecord struct {
+	id       string
+	settings *runSettings
+	args     *runArgs
+	cgroup   string
+}
+
+type recordFile struct {
+	Settings string `json:"settings"`
+	Args     string `json:"args"`
+	Cgroup   string `json:"cgroup"`
+}
+
+// live: its cgroup is still there. A record with no cgroup (the pass did not run in a unit: tests) counts as live.
+func (r runRecord) live() bool {
+	if r.cgroup == "" {
+		return true
+	}
+	_, err := os.Lstat("/sys/fs/cgroup" + r.cgroup)
+	return err == nil
+}
+
+// ownCgroup: the cgroup v2 path of this process ("/<slice>/trina-dev@<id>.service" in a run's ExecStartPre); "" when
+// not in a unit of its own.
+func ownCgroup(id string) string {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if p, ok := strings.CutPrefix(l, "0::"); ok && strings.Contains(p, id) && strings.HasPrefix(p, "/") && !strings.Contains(p, "..") {
+			return p
+		}
+	}
+	return ""
+}
+
+func (w *aclWalker) recordsFd(create bool) (int, error) {
+	rfd, err := w.openChain([]string{"root"})
+	if err != nil {
+		return -1, err
+	}
+	defer unix.Close(rfd)
+	if create {
+		if err := unix.Mkdirat(rfd, recordsDir, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+			return -1, err
+		}
+	}
+	return unix.Openat(rfd, recordsDir, dirFlags, 0)
+}
+
+func (w *aclWalker) writeRecord(id string, settings, args []byte) {
+	dfd, err := w.recordsFd(true)
+	if err != nil {
+		w.note("record: %v", err)
+		return
+	}
+	defer unix.Close(dfd)
+	var st unix.Stat_t
+	if unix.Fstat(dfd, &st) != nil || st.Uid != 0 {
+		w.note("record: root/%s is not root's", recordsDir)
+		return
+	}
+	b, _ := json.Marshal(recordFile{Settings: string(settings), Args: string(args), Cgroup: ownCgroup(id)})
+	tmp := id + ".tmp"
+	_ = unix.Unlinkat(dfd, tmp, 0)
+	fd, err := unix.Openat(dfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		w.note("record: %v", err)
+		return
+	}
+	_, err = unix.Write(fd, b)
+	unix.Close(fd)
+	if err == nil {
+		err = unix.Renameat(dfd, tmp, dfd, id+".json")
+	}
+	if err != nil {
+		w.note("record: %v", err)
+	}
+}
+
+func (w *aclWalker) readRecord(dfd int, id string) (runRecord, bool) {
+	fd, err := unix.Openat(dfd, id+".json", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return runRecord{}, false
+	}
+	f := os.NewFile(uintptr(fd), id)
+	defer f.Close()
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != 0 || st.Size > 2*runFileMax {
+		return runRecord{}, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 2*runFileMax))
+	if err != nil {
+		return runRecord{}, false
+	}
+	var rf recordFile
+	if json.Unmarshal(b, &rf) != nil {
+		return runRecord{}, false
+	}
+	r := runRecord{id: id, cgroup: rf.Cgroup}
+	if rf.Settings != "" {
+		r.settings, _ = parseRunSettings([]byte(rf.Settings))
+	}
+	if rf.Args != "" {
+		r.args, _ = parseRunArgs([]byte(rf.Args))
+	}
+	return r, true
+}
+
+func (w *aclWalker) records() []runRecord {
+	dfd, err := w.recordsFd(false)
+	if err != nil {
+		return nil
+	}
+	defer unix.Close(dfd)
+	names, _ := readNames(dfd)
+	var out []runRecord
+	for _, n := range names {
+		id, ok := strings.CutSuffix(n, ".json")
+		if !ok || !validRunID(id) {
+			continue
+		}
+		if r, ok := w.readRecord(dfd, id); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (w *aclWalker) dropRecord(id string) {
+	if dfd, err := w.recordsFd(false); err == nil {
+		_ = unix.Unlinkat(dfd, id+".json", 0)
+		unix.Close(dfd)
+	}
+}
+
+// finish: the done pass of one run: what it made goes back to the server account, then what it opened closes unless
+// another live run needs it, then its record goes.
+func (w *aclWalker) finish(base, id string, s *runSettings, a *runArgs) {
+	w.giveback = true
+	for _, segs := range writableRoots(base, s, a) {
+		g, _ := pathGrant(base, base+"/"+joinSegs(segs), true)
+		g.r.own = false
+		w.doGrant(g)
+	}
+	w.giveback = false
+	w.closeAfter(base, s, a, id, w.liveOthers(base, id))
+	w.dropRecord(id)
+}
+
+// pruneStale: records of runs whose unit is gone without a done pass are finished now.
+func (w *aclWalker) pruneStale(base, self string) {
+	for _, r := range w.records() {
+		if r.id != self && !r.live() {
+			w.finish(base, r.id, r.settings, r.args)
+		}
+	}
+}
+
+// ---------------- a skills folder held in place (review of #951 HIGH A) ----------------
+
+// holdSkills: a run that writes a person's, project's or group's folder by name may rename, remove and make names in
+// it, and a rename in the same folder needs no write on what is renamed, so its skills/ (read-only to the run account)
+// could still be swapped for a folder of the run's own. Root binds each folder named skills (any letter case) there
+// onto itself: a mount point cannot be renamed, removed or replaced, by anyone, until the done pass lets it go. The
+// server still writes in it (only the name is held). False when the folder has no skills/ (the server makes an empty
+// one for the run, placeholders.ts holdSkillFolders): then the run gets no write on the folder itself.
+func (w *aclWalker) holdSkills(topFd int, where string) bool {
+	names, err := readNames(topFd)
+	if err != nil {
+		w.note("%s: list: %v", where, err)
+		return false
+	}
+	var top unix.Statx_t
+	if err := unix.Statx(topFd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &top); err != nil {
+		w.note("%s: statx: %v", where, err)
+		return false
+	}
+	held := false
+	for _, n := range names {
+		if !strings.EqualFold(n, "skills") {
+			continue
+		}
+		var x unix.Statx_t
+		if err := unix.Statx(topFd, n, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MNT_ID|unix.STATX_TYPE, &x); err != nil {
+			continue
+		}
+		if uint32(x.Mode)&unix.S_IFMT != unix.S_IFDIR {
+			w.note("%s/%s is not a folder: the folder takes no write", where, n)
+			return false
+		}
+		if x.Mnt_id == top.Mnt_id {
+			tree, err := unix.OpenTree(topFd, n, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_SYMLINK_NOFOLLOW)
+			if err != nil {
+				w.note("%s/%s: hold: %v", where, n, err)
+				return false
 			}
-			for _, segs := range writtenAreaFolders(base, os2) {
-				still[joinSegs(segs)] = true
+			err = unix.MoveMount(tree, "", topFd, n, unix.MOVE_MOUNT_F_EMPTY_PATH)
+			unix.Close(tree)
+			if err != nil {
+				w.note("%s/%s: hold: %v", where, n, err)
+				return false
 			}
 		}
-	}
-	// the team folders this run could write by name (its project, the person's folder) are r-x again, unless another
-	// live run writes them too (security review H2)
-	for _, segs := range writtenAreaFolders(base, s) {
-		k := joinSegs(segs)
-		if still[k] || done[k] {
-			continue
+		if n == "skills" {
+			held = true
 		}
-		done[k] = true
-		r := teamRule(segs[1:])
-		r.recurse = false
-		w.doGrant(grant{segs: segs, r: r})
 	}
-	for _, g := range runGrants(base, id, s, a) {
-		if len(g.segs) < 3 || g.segs[0] != "devenv" || !devenvOwn[g.segs[1]] || g.segs[1] == "rt" {
-			continue
-		}
-		top := g.segs[:3]
-		k := joinSegs(top)
-		if still[k] || done[k] {
-			continue
-		}
-		done[k] = true
-		w.doGrant(grant{segs: append([]string{}, top...), r: rule{ok: true, deny: true}})
+	return held
+}
+
+// releaseSkills: the folder's skills/ (any letter case) is no longer held (every bind a pass put there).
+func (w *aclWalker) releaseSkills(topFd int, where string) {
+	var top unix.Statx_t
+	if unix.Statx(topFd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &top) != nil {
+		return
 	}
+	for i := 0; i < 32; i++ {
+		names, _ := readNames(topFd)
+		any := false
+		for _, n := range names {
+			if !strings.EqualFold(n, "skills") {
+				continue
+			}
+			var x unix.Statx_t
+			if unix.Statx(topFd, n, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MNT_ID, &x) != nil || x.Mnt_id == top.Mnt_id {
+				continue
+			}
+			if err := unix.Unmount("/proc/self/fd/"+strconv.Itoa(topFd)+"/"+n, unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW); err != nil {
+				w.note("%s/%s: let go: %v", where, n, err)
+				return
+			}
+			any = true
+		}
+		if !any {
+			return
+		}
+	}
+}
+
+// lock: one pass at a time (a pass reads an ACL, then writes it: two at once could undo each other's change)
+func (w *aclWalker) lock() (func(), error) {
+	rfd, err := w.openChain([]string{"root"})
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(rfd)
+	fd, err := unix.Openat(rfd, "devenv-acl.lock", unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX); err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	return func() { unix.Close(fd) }, nil
 }
 
 // denySystem: team/.system (history and trash) refuses the run account, whatever its mode or the default ACL above
@@ -483,6 +764,13 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 	if *limit > 0 {
 		w.deadline = time.Now().Add(*limit)
 	}
+	if pos[0] != "probe" {
+		unlock, err := w.lock()
+		if err != nil {
+			return 1, fmt.Errorf("devenv-acl lock: %v", err)
+		}
+		defer unlock()
+	}
 	switch pos[0] {
 	case "probe":
 		// does the team folder's file system take POSIX ACLs? (install-srt.sh, before anything changes)
@@ -525,24 +813,59 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 			return 2, usageError{"devenv-acl " + pos[0] + " <runId of 16 letters or digits>"}
 		}
 		id := pos[1]
+		// what an earlier run left open without its done pass (its unit is gone) closes first
+		w.pruneStale(e.base, id)
 		var s *runSettings
 		var a *runArgs
-		if b, err := w.readRunFile(id + ".json"); err != nil {
-			w.note("settings: %v", err)
-		} else if b != nil {
-			if s, err = parseRunSettings(b); err != nil {
-				w.note("%v", err)
+		var sb, ab []byte
+		rec, hasRec := runRecord{}, false
+		if pos[0] == "done" {
+			// the run pass's own record: the server may have removed the run's files already (review of #951 MEDIUM C)
+			if dfd, err := w.recordsFd(false); err == nil {
+				rec, hasRec = w.readRecord(dfd, id)
+				unix.Close(dfd)
 			}
 		}
-		if b, err := w.readRunFile(id + ".args"); err != nil {
-			w.note("arguments: %v", err)
-		} else if b != nil {
-			if a, err = parseRunArgs(b); err != nil {
-				w.note("%v", err)
+		if hasRec {
+			s, a = rec.settings, rec.args
+		} else {
+			if b, err := w.readRunFile(id + ".json"); err != nil {
+				w.note("settings: %v", err)
+			} else if b != nil {
+				sb = b
+				if s, err = parseRunSettings(b); err != nil {
+					w.note("%v", err)
+				}
+			}
+			if b, err := w.readRunFile(id + ".args"); err != nil {
+				w.note("arguments: %v", err)
+			} else if b != nil {
+				ab = b
+				if a, err = parseRunArgs(b); err != nil {
+					w.note("%v", err)
+				}
 			}
 		}
 		if pos[0] == "run" {
+			// recorded before anything opens: the done pass closes exactly this
+			w.writeRecord(id, sb, ab)
+			// a person's, project's or group's folder the run writes by name: its skills/ is held in place first; a
+			// folder whose skills/ cannot be held gets no write on itself (review of #951 HIGH A)
+			noWrite := map[string]bool{}
+			for _, segs := range writtenAreaFolders(e.base, s) {
+				fd, err := w.openChain(segs)
+				if err != nil {
+					continue
+				}
+				if !w.holdSkills(fd, "/"+joinSegs(segs)) {
+					noWrite[joinSegs(segs)] = true
+				}
+				unix.Close(fd)
+			}
 			for _, g := range runGrants(e.base, id, s, a) {
+				if noWrite[joinSegs(g.segs)] {
+					g.r.run, g.r.keep = permRX, true
+				}
 				w.doGrant(g)
 			}
 			// srt reads its settings file and run-wrap the arguments file as the run account: those two only
@@ -550,19 +873,21 @@ func cmdDevenvACL(e *env, args []string) (int, error) {
 				w.doGrant(grant{segs: []string{"devenv", "run", n}, r: rule{ok: true, run: permR}, file: true})
 			}
 		} else {
-			w.giveback = true
-			for _, segs := range writableRoots(e.base, s, a) {
-				g, _ := pathGrant(e.base, e.base+"/"+joinSegs(segs), true)
-				g.r.own = false
-				w.doGrant(g)
-			}
-			w.giveback = false
-			// a person's own folders in devenv (home with its logins, hp, chat-home, work) close to the run account
-			// again unless another live run uses them: a later run of another person that escapes srt does not find
-			// them open (security review M1). The next run of this person opens them again.
-			w.closeDevenv(e.base, id, s, a)
+			// what the run made goes back to the server account; what it opened closes unless another live run
+			// needs it (security review M1, review of #951 HIGH 2 and LOW G)
+			w.finish(e.base, id, s, a)
 		}
 	case "giveback-all":
+		// every run's held skills/ is let go and its record dropped (uninstall, or a switch that did not happen)
+		for _, r := range w.records() {
+			for _, segs := range writtenAreaFolders(e.base, r.settings) {
+				if fd, err := w.openChain(segs); err == nil {
+					w.releaseSkills(fd, "/"+joinSegs(segs))
+					unix.Close(fd)
+				}
+			}
+			w.dropRecord(r.id)
+		}
 		w.giveback = true
 		w.revoke = true
 		w.doGrant(grant{segs: []string{"team"}, r: rule{ok: true, run: permRX, dflt: true, recurse: true}})

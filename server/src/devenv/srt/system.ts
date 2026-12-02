@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readOwnText } from './held'
+import { openOwnFile, readOwnText, rmTreeHeld } from './held'
 import { SRT_PATHS, UNIT_RE, devenvPaths, scopeArgv, srtArgv, templateInstalled, unitArgs, unitLimits, unitName, wrappedArgv, type ScopeLimits } from './config'
 
 export interface SpawnSpec {
@@ -163,8 +163,9 @@ function readNumber(file: string, key?: string): number | null {
 }
 
 function openOut(file: string): number {
-  // O_APPEND: the tracker can cut a large log while the run writes it
-  return fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, 0o640)
+  // O_APPEND: the tracker can cut a large log while the run writes it. A regular file with one name only, never through a
+  // link or on a fifo: the folder may be the run account's (held.ts openOwnFile)
+  return openOwnFile(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND, 0o640)
 }
 
 function procsIn(dir: string): { pid: number; command: string; seconds: number }[] {
@@ -226,10 +227,10 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
     let sp: Spawned
     try {
       sp = await startUnit({ runId: hid, cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C' }, limits: { cpus: 1, memoryMiB: 256, pids: 64, runtimeMaxSec: 8 * 3600 + 600 }, exitFile, stdoutFile: out, stderrFile: out, argv: full })
-    } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); return { error: String((e as Error).message ?? e).slice(0, 300) } }
+    } catch (e) { rmTreeHeld(dir); return { error: String((e as Error).message ?? e).slice(0, 300) } }
     let ended = false
     // the folder goes when the unit has ended (root gave it back to the server account after the run)
-    const exited = sp.exited.then(() => { ended = true; fs.rmSync(dir, { recursive: true, force: true }) })
+    const exited = sp.exited.then(() => { ended = true; rmTreeHeld(dir) })
     const stop = () => { void run([SRT_PATHS.systemctl, 'stop', '--no-ask-password', unitName(hid, true)], 30_000).catch(() => null) }
     // the folder is the run account's while the unit runs: its output is read without following a link (held.ts)
     const text = () => readOwnText(out, 16_384)
@@ -291,7 +292,7 @@ export function systemdSystem(id: string, base: string, template: () => boolean 
           return code === '0' ? '' : `a run unit did not run (${unitName(probe, true)}): check the polkit rule, ${SRT_PATHS.template} and run-wrap (install-srt.sh)`
         } catch (e) {
           return `cannot start a run unit: ${String((e as Error).message ?? e).slice(0, 300)}`
-        } finally { try { fs.rmSync(probeDir, { recursive: true, force: true }) } catch {} }
+        } finally { rmTreeHeld(probeDir) }
       }
       const r = await run([SRT_PATHS.systemdRun, '--scope', '--quiet', '--no-ask-password', `--unit=${unitName(probe, false)}`, `--slice=${installId}-devenv.slice`, '--', '/bin/true']).catch((e) => ({ code: 1, out: '', err: String(e) }))
       return r.code === 0 ? '' : `no run template (${SRT_PATHS.template}: run install-srt.sh again), and cannot start a scope: ${r.err.trim().slice(0, 300)}`

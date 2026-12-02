@@ -9,7 +9,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { heldSocket, readOwnText } from '../../server/src/devenv/srt/held'
+import { heldSocket, openOwnFile, readOwnText, rmTreeHeld } from '../../server/src/devenv/srt/held'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'held-'))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -62,8 +62,57 @@ describe('a preview helper\'s socket', () => {
   })
 })
 
+describe('a run\'s output and log files (review of 7fada7cd, HIGH B and MEDIUM D)', () => {
+  test('a link, a second name or a fifo is refused; a regular file opens', () => {
+    const big = path.join(dir, 'app.db')
+    fs.writeFileSync(big, 'database')
+    fs.symlinkSync(big, path.join(dir, 'job.log'))
+    expect(() => openOwnFile(path.join(dir, 'job.log'), fs.constants.O_WRONLY | fs.constants.O_APPEND)).toThrow()
+    fs.linkSync(big, path.join(dir, 'job2.log'))
+    expect(() => openOwnFile(path.join(dir, 'job2.log'), fs.constants.O_WRONLY | fs.constants.O_APPEND)).toThrow()
+    if (Bun.spawnSync(['mkfifo', path.join(dir, 'job3.log')]).exitCode === 0) {
+      const t = Date.now()
+      expect(() => openOwnFile(path.join(dir, 'job3.log'), fs.constants.O_RDONLY)).toThrow()
+      expect(() => openOwnFile(path.join(dir, 'job3.log'), fs.constants.O_WRONLY | fs.constants.O_APPEND)).toThrow()
+      expect(Date.now() - t).toBeLessThan(2000)
+    }
+    expect(fs.readFileSync(big, 'utf8')).toBe('database')
+    const fd = openOwnFile(path.join(dir, 'job4.log'), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND)
+    fs.closeSync(fd)
+  })
+})
+
+describe('a run\'s folder removed by the server', () => {
+  test.skipIf(process.platform !== 'linux')('a link inside (or a folder swapped for one) is removed itself, never followed', () => {
+    const outside = path.join(dir, 'outside'), home = path.join(dir, 'home'), run = path.join(home, 'run1')
+    fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, 'keep.md'), 'keep')
+    fs.mkdirSync(path.join(run, 'a', 'b'), { recursive: true })
+    fs.symlinkSync(outside, path.join(run, 'a', 'b', 'to-outside'))
+    fs.symlinkSync(outside, path.join(home, 'run2'))
+    rmTreeHeld(run)
+    rmTreeHeld(path.join(home, 'run2', 'x'), home)
+    rmTreeHeld(path.join(home, 'run2'))
+    expect(fs.existsSync(run)).toBe(false)
+    expect(fs.existsSync(path.join(home, 'run2'))).toBe(false)
+    expect(fs.readFileSync(path.join(outside, 'keep.md'), 'utf8')).toBe('keep')
+  })
+})
+
 describe('the server uses them', () => {
   const read = (rel: string) => fs.readFileSync(path.join(import.meta.dir, '..', '..', rel), 'utf8')
+  test('the server reads, cuts and removes a run\'s files through them', () => {
+    const r = read('server/src/devenv/srt/runner.ts')
+    expect(r).not.toContain('fs.truncateSync(log')
+    expect(r).toContain('cutLog(log)')
+    expect(r).not.toMatch(/fs\.openSync\(file, fs\.constants\.O_RDONLY \| fs\.constants\.O_NOFOLLOW\)/)
+    expect(r).not.toMatch(/rmSync\(d, \{ recursive: true/)
+    const s = read('server/src/devenv/srt/system.ts')
+    expect(s).toContain('return openOwnFile(file, ')
+    expect(s).toContain('ended = true; rmTreeHeld(dir)')
+    expect(s).toContain('finally { rmTreeHeld(probeDir) }')
+    expect(read('server/src/devenv/srt/browser-profiles.ts')).not.toContain('recursive: true')
+    expect(read('server/src/system/devenv-clean.ts')).toContain('rmTreeHeld(abs, p.root)')
+  })
   test('the preview gateway connects through heldSocket, never by the path; no connection kept', () => {
     const p = read('server/src/devenv/preview.ts')
     expect(p).toContain('heldSocket(socket)')
