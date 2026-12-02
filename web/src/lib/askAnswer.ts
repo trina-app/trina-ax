@@ -8,6 +8,7 @@
 // the card, sealed, to /connect; nothing typed here finishes a connection). A typed "yes" must not pass for a
 // decision that only their buttons make; messages typed meanwhile wait like during any answer.
 import { ASK_ANSWER_ITEM_MAX, ASK_ANSWER_MAX, type TurnRequest } from '@mycel/shared/api'
+import { askFormAnswer, type AskFormAnswer } from '@mycel/shared'
 import { createContext } from 'react'
 import type { OpenRequest } from '../store/chats'
 
@@ -42,8 +43,11 @@ export function choiceWaiting(requests: Readonly<Record<string, OpenRequest>>, c
  * The answer a message typed in the message box gives: the text, as the person's own answer (like typing in the
  * card's own box). On a question that takes several answers, the options already ticked on the card go along.
  */
-export function composerAnswer(request: AskUserRequest, picked: readonly string[], text: string): string | string[] {
+export function composerAnswer(request: AskUserRequest, picked: readonly string[], text: string, blank = ''): string | string[] {
   const own = text.trim()
+  // a card that asks several things (shared/src/ask-questions.ts): the text answers the whole card; what is already
+  // picked on it goes along, each under its question (`blank`: the words for one left blank)
+  if (request.questions && request.questions.length > 1) return askFormAnswer(request.questions, formOf(request.requestId), blank, own) ?? own
   if (!request.multiple) return own
   const valid = new Set((request.options ?? []).map((o) => o.value))
   return [...picked.filter((v) => valid.has(v)), own]
@@ -65,3 +69,12 @@ export function rememberPicks(requestId: string, picked: readonly string[]) {
 }
 export const forgetPicks = (requestId: string) => void picks.delete(requestId)
 export const picksOf = (requestId: string): readonly string[] => picks.get(requestId) ?? []
+
+/** a card that asks several things: each question's answer so far (AskForm keeps it current while it is open) */
+const forms = new Map<string, readonly AskFormAnswer[]>()
+export function rememberForm(requestId: string, answers: readonly AskFormAnswer[]) {
+  if (answers.some((a) => (Array.isArray(a) ? a.length > 0 : !!a))) forms.set(requestId, answers)
+  else forms.delete(requestId)
+}
+export const forgetForm = (requestId: string) => void forms.delete(requestId)
+export const formOf = (requestId: string): readonly AskFormAnswer[] => forms.get(requestId) ?? []

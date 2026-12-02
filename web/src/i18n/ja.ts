@@ -936,6 +936,8 @@ export const ja: Record<MessageKey, string> = {
   'ask.inBoxOr': "自分の言葉で答えるときは、下のメッセージ欄に入力してください。",
   'ask.noSecrets': "パスワードや認証コードをAIに伝えないでください。",
   'ask.skip': "スキップ",
+  'ask.titleMany': 'AIから{n, plural, one {#つの質問です} other {#つの質問です}}',
+  'ask.formBlank': '（未回答）',
   'ask.send': "回答",
   'ask.siteTitle': "社内アドレスを開きます",
   'ask.siteBody': "AIがアプリ内ブラウザーで{host}を開こうとしています。許可しますか？",

@@ -463,11 +463,25 @@ export const SkillFilesInput = z.strictObject({
   new_name: z.string().min(1).max(255).optional().describe('For rename: the new name only (it stays in its folder).'),
 })
 
+const AskOption = z.strictObject({ label: z.string(), value: z.string() })
+/** one item of ask_user's `questions` (shared/src/ask-questions.ts) */
+export const AskQuestionInput = z.strictObject({
+  question: z.string().min(1).max(500).describe('One short question: one thing to know, never a list.'),
+  options: z.array(AskOption).max(10).optional().describe('The likeliest answers to this question alone.'),
+  multiple: z.boolean().optional().describe('true: the user may pick several of the options.'),
+  allowText: z.boolean().optional().describe('true: a text box for their own words too (always there without options).'),
+})
+/** ask_user: one question (question + options, as before), or several on one card (questions, 1-4, like Claude Code's
+ * AskUserQuestion) with question as the line above them (docs/decisions/20261202-ask-several-questions.md) */
 export const AskUserInput = z.strictObject({
-  question: z.string().min(1).max(2000),
-  options: z.array(z.strictObject({ label: z.string(), value: z.string() })).max(20).optional(),
+  question: z.string().min(1).max(2000).optional().describe('One question alone (with options, multiple and allowText beside it); with questions, an optional short line above them.'),
+  options: z.array(AskOption).max(20).optional(),
   multiple: z.boolean().optional(),
   allowText: z.boolean().optional(),
+  questions: z.array(AskQuestionInput).min(1).max(4).optional().describe('Several things to know, each its own item with its own options; answered together on one card.'),
+}).superRefine((v, ctx) => {
+  if (!v.question && !v.questions) ctx.addIssue({ code: 'custom', message: 'Give question, or questions (1-4 items).', path: ['question'] })
+  if (v.questions && (v.options || v.multiple !== undefined || v.allowText !== undefined)) ctx.addIssue({ code: 'custom', message: 'With questions, put options, multiple and allowText on each item, not beside them.', path: ['questions'] })
 })
 export const AskUserOutput = z.union([z.object({ answer: z.union([z.string(), z.array(z.string())]) }), z.object({ skipped: z.literal(true) }), z.object({ asked: z.literal(true), note: z.string() })])
 

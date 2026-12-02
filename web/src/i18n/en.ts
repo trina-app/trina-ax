@@ -955,6 +955,8 @@ export const en: Record<MessageKey, string> = {
   'ask.inBoxOr': 'Or type your own answer in the message box below.',
   'ask.noSecrets': 'Don\'t give the AI passwords or verification codes.',
   'ask.skip': 'Skip',
+  'ask.titleMany': 'The AI has {n, plural, one {# question} other {# questions}}',
+  'ask.formBlank': '(no answer)',
   'ask.send': 'Answer',
   'ask.siteTitle': 'Opening an office address',
   'ask.siteBody': 'The AI wants to open {host} in the in-app browser. Allow it?',
