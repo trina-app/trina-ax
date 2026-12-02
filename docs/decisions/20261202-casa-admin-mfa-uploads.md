@@ -45,14 +45,22 @@
     makes is a word and four digits (8-11 characters); one the admin types must also have a letter and a digit. It is
     one-time as before: the person must set their own password at the first sign-in (`must_change_password`), the
     temporary sign-in lives one hour, and 50 wrong tries void it.
-  - The first-run setup token the server makes (`<data>/setup-token`, the installer's copy `<base>/setup/code`) is
-    replaced by a new random one 48 hours after it was made (`refreshSetupToken`: at start and at every setup check),
-    and is spent at setup. A token the operator gives in `MYCEL_SETUP_TOKEN` is theirs and is left alone.
+  - The first-run setup token in `<data>/setup-token` (made by the server at its first start, or written by the
+    hosting service at enrollment and by `mycel-ctl setup-token-rotate`) is valid 48 hours from when it was written
+    (the file's time), checked by the team server itself at start and before every setup check
+    (`auth/accounts.ts` refreshSetupToken): a hosted server that slept through the service's rotation still refuses
+    the old one, and a rotation written while the server runs replaces the one it read at start at once. After 48 hours
+    a new random token nobody was told replaces it (file and the installer's copy `<base>/setup/code`); the hosting
+    service rotates again to get a valid one. Spent at setup. A token the operator gives in `MYCEL_SETUP_TOKEN` is
+    theirs and is left alone.
   - Already within the rule: the desktop app's sign-in codes (32 random bytes, 3 minutes, once), reset links (32
     bytes, 24 hours, once), invite links, the hosting console's owner claim (32 bytes, 30 minutes, once).
-- **Left out:** the account console's e-mail sign-in code (account.trina.app) belongs to trina-cloud. If it changes
-  from 6 digits to letters and digits, `APP_EMAIL_CODE_RE` in `shared/src/cloud-protocol/owner-claim.ts` and the
-  desktop app's input follow it.
+  - The account console's e-mail sign-in code (trina-cloud #235) is 6 characters of letters and digits without 0, O,
+    1, I and L. The shared contract `APP_EMAIL_CODE_RE` (`shared/src/cloud-protocol/owner-claim.ts`, with
+    `normalizeAppEmailCode`: case-insensitive, spaces and dashes ignored) accepts it and still the old 6 digits, so the
+    order of the trina-cloud and trina-ax deploys does not matter; the desktop app's code field takes letters
+    (`desktop/src/ui/create.ts`, `desktop/src/main/create-team.ts`). trina-cloud mirrors that file
+    (docs/CONTRACT-SYNC there).
 
 ## 5.2.1: malicious file uploads
 

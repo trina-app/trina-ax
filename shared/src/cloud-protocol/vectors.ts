@@ -256,10 +256,12 @@ function ownerClaimVectors(k: ReturnType<typeof seedKey>) {
         ],
       },
       verify: {
-        valid: [{ email: 'owner@example.com', code: '042917', verifier: Buffer.alloc(32, 3).toString('base64url') }],
+        valid: [{ email: 'owner@example.com', code: '042917', verifier: Buffer.alloc(32, 3).toString('base64url') }, { email: 'owner@example.com', code: 'K7M4P2', verifier: Buffer.alloc(32, 3).toString('base64url') }],
         invalid: [
           { raw: { email: 'owner@example.com', code: '42917', verifier: Buffer.alloc(32, 3).toString('base64url') }, why: '6 digits' },
-          { raw: { email: 'owner@example.com', code: '04291a', verifier: Buffer.alloc(32, 3).toString('base64url') }, why: 'digits only' },
+          { raw: { email: 'owner@example.com', code: '04291a', verifier: Buffer.alloc(32, 3).toString('base64url') }, why: '6 digits, or 6 of the code alphabet (no 0, O, 1, I, L)' },
+          { raw: { email: 'owner@example.com', code: 'K7M4PO', verifier: Buffer.alloc(32, 3).toString('base64url') }, why: 'O is not in the code alphabet' },
+          { raw: { email: 'owner@example.com', code: 'K7M4P', verifier: Buffer.alloc(32, 3).toString('base64url') }, why: '6 characters' },
           { raw: { email: 'owner@example.com', code: '042917', verifier: 'short' }, why: 'verifier' },
         ],
       },

@@ -34,7 +34,7 @@ import { speechBigEnough } from './system/limits'
 import { startModelPrefetch } from './jobs/model-prefetch'
 import { settleHostedFallback } from './admin/engine-choice'
 import { repointDeckLinks } from './auth/team-links'
-import { refreshSetupToken, userCount } from './auth/accounts'
+import { envSetupTokens, refreshSetupToken, userCount } from './auth/accounts'
 import { retireLegacyDefaultSkills } from './onboarding/retired-skills'
 import { MIGRATE_DB_ENV, migrateBeforeStart, runMigrateChild } from './system/migrate-start'
 import { demoFakesOf } from './demo/fakes'
@@ -50,7 +50,7 @@ export function ensureSetupToken(cfg: AppConfig, db: AppContext['db']): string |
   const users = (db.query('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n
   const file = path.join(cfg.dataDir, 'setup-token')
   if (users > 0) { try { fs.unlinkSync(file) } catch {} return null }
-  if (cfg.setupToken) return cfg.setupToken
+  if (cfg.setupToken) { envSetupTokens.add(cfg); return cfg.setupToken }
   // valid 48 hours: an older one is replaced (with the installer's copy) by auth/accounts.ts refreshSetupToken once the
   // server runs, and at every setup check
   try { return fs.readFileSync(file, 'utf8').trim() } catch {}

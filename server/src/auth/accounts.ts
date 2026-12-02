@@ -212,21 +212,29 @@ export async function bootstrapOwner(ctx: AppContext, o: OwnerInput): Promise<st
 /** A first-run setup token is valid this long (CASA 1.1.2): an older one from the setup-token file is replaced. */
 export const SETUP_TOKEN_TTL_MS = 48 * 3600_000
 
+/** Configs whose setup token the operator gave in the environment (MYCEL_SETUP_TOKEN, main.ts ensureSetupToken). */
+export const envSetupTokens = new WeakSet<object>()
+
 /**
- * The first-run setup token made by this server (<data>/setup-token, main.ts ensureSetupToken) stops working 48 hours
- * after it was made: a new random one replaces it in that file and in the installer's copy for the administrator
- * (<base>/setup/code, the server account's own file), so the one an administrator reads is always the valid one. A
- * token given to the server by its environment (MYCEL_SETUP_TOKEN) is the operator's and is left alone. Either way the
- * token is spent at setup.
+ * The first-run setup token in <data>/setup-token (made by this server at its first start, or written by the hosting
+ * service at enrollment and by `mycel-ctl setup-token-rotate`) is valid 48 hours from when it was written, the file's
+ * time, whatever happened in between (a hosted server that slept through the service's rotation included):
+ *   - the file is the token: one written while the server runs (a rotation) replaces the one it read at start;
+ *   - 48 hours after it was written, a new random one replaces it in that file and in the installer's copy for the
+ *     administrator (<base>/setup/code, the server account's own file), so the old one no longer matches; the hosting
+ *     service gets a valid one only by rotating again.
+ * Run at start and before every setup token check. A token the operator gave in MYCEL_SETUP_TOKEN is theirs and left
+ * alone. Either way the token is spent at setup.
  */
 export function refreshSetupToken(ctx: AppContext, now = Date.now()): void {
+  if (envSetupTokens.has(ctx.config)) return
   const file = path.join(ctx.config.dataDir, 'setup-token')
   let st: fs.Stats
-  try { st = fs.statSync(file) } catch { return }
-  if (now - st.mtimeMs < SETUP_TOKEN_TTL_MS) return
   let held = ''
-  try { held = fs.readFileSync(file, 'utf8').trim() } catch { return }
-  if (!ctx.config.setupToken || held !== ctx.config.setupToken) return
+  try { st = fs.statSync(file); held = fs.readFileSync(file, 'utf8').trim() } catch { return }
+  if (!held) return
+  if (held !== ctx.config.setupToken) ctx.config.setupToken = held
+  if (now - st.mtimeMs < SETUP_TOKEN_TTL_MS) return
   const t = crypto.randomBytes(24).toString('base64url')
   fs.writeFileSync(file, t + '\n', { mode: 0o600 })
   try {

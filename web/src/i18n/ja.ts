@@ -346,7 +346,7 @@ export const ja: Record<MessageKey, string> = {
   'mfa.enrolTitle': "認証アプリを追加",
   'mfa.enrolSub': "オーナーと管理者は、サインインのたびに認証アプリ（Google Authenticator、Microsoft Authenticator、1Password など）のコードで確認します。アプリでQRコードを読み取り、表示された6桁のコードを入力してください。",
   'mfa.verifyTitle': "サインインコードを入力",
-  'mfa.verifySub': "認証アプリを開き、Trina AX の6桁のコードを入力してください。スマートフォンをなくした場合は、リカバリーコードを1つ入力してください。",
+  'mfa.verifySub': "認証アプリを開き、{app} の6桁のコードを入力してください。スマートフォンをなくした場合は、リカバリーコードを1つ入力してください。",
   'mfa.qrLabel': "認証アプリ用のQRコード",
   'mfa.keyLine': "読み取れない場合は、このキーをアプリに入力してください:",
   'mfa.code': "6桁のコード",

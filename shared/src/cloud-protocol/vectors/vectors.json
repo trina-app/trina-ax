@@ -1468,6 +1468,11 @@
       "email": "owner@example.com",
       "code": "042917",
       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+     },
+     {
+      "email": "owner@example.com",
+      "code": "K7M4P2",
+      "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
      }
     ],
     "invalid": [
@@ -1485,7 +1490,23 @@
        "code": "04291a",
        "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
       },
-      "why": "digits only"
+      "why": "6 digits, or 6 of the code alphabet (no 0, O, 1, I, L)"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "K7M4PO",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+      },
+      "why": "O is not in the code alphabet"
+     },
+     {
+      "raw": {
+       "email": "owner@example.com",
+       "code": "K7M4P",
+       "verifier": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+      },
+      "why": "6 characters"
      },
      {
       "raw": {

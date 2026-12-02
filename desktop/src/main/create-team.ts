@@ -6,7 +6,7 @@
 // and name, nothing secret), so reopening the app comes back to the starting screen. Claim addresses are never logged.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { APP_EMAIL_CODE_RE, APP_PATHS, appTeamPath, isAppEmail, parseAppError, parseAppMe, parseAppTeam, suggestTeamSlug, teamSlugOk, type AppMe, type AppTeam } from '@mycel/shared/cloud-protocol/owner-claim'
+import { APP_EMAIL_CODE_RE, APP_PATHS, normalizeAppEmailCode, appTeamPath, isAppEmail, parseAppError, parseAppMe, parseAppTeam, suggestTeamSlug, teamSlugOk, type AppMe, type AppTeam } from '@mycel/shared/cloud-protocol/owner-claim'
 import { claimPage, noticeAction, noticeForError, oldSetupPage, slugSuffix, type CreateNotice, type CreateView } from '../common/create-team'
 import type { ApiAnswer, ConsoleSignIn } from './console-signin'
 import { debug } from './debug'
@@ -132,7 +132,8 @@ export class CreateTeam {
   async verifyCode(code: string) {
     const v = this.v
     if (v.screen !== 'signin' || v.step !== 'code' || v.busy || !v.email) return
-    const c = code.replace(/\s+/g, '')
+    // letters and digits, any case, spaces and dashes ignored (shared/src/cloud-protocol/owner-claim.ts)
+    const c = normalizeAppEmailCode(code)
     if (!APP_EMAIL_CODE_RE.test(c)) return this.show({ ...v, error: 'codeInvalid' })
     const run = this.next()
     this.show({ ...v, busy: true, error: null })

@@ -112,13 +112,18 @@ export function appCallbackUrl(port: number, answer: { code: string; state: stri
 }
 
 /** Sign-in with an e-mail code inside the app (no browser; owner change 2026-11-26). The app sends a PKCE challenge
- * with the address; the console mails a 6-digit code (its own mail-code limits) and records the terms consent the app
+ * with the address; the console mails a 6-character code (APP_EMAIL_CODE_RE; its own mail-code limits) and records the terms consent the app
  * showed ("By continuing you agree to the Terms and Privacy"). The verify answers the same token as `/token`; the
  * verifier binds it to the app that started it. `store: true` (the Mac App Store build): a sign-in-only token, never a
  * new account. */
 export interface AppEmailStart { email: string; locale: string; challenge: string; store?: true }
 export interface AppEmailVerify { email: string; code: string; verifier: string }
-export const APP_EMAIL_CODE_RE = /^[0-9]{6}$/
+/** The e-mail sign-in code (CASA 1.1.2, trina-cloud #235): 6 characters of letters and digits from an alphabet
+ * without 0, O, 1, I and L, or (codes mailed before that change) 6 digits. Checked after normalizeAppEmailCode, so
+ * matching is case-insensitive and spaces and dashes are ignored. trina-cloud mirrors this file. */
+export const APP_EMAIL_CODE_RE = /^(?:[0-9]{6}|[A-HJKMNP-Z2-9]{6})$/
+/** What the person typed, as the code is checked and sent: spaces and dashes out, upper case. */
+export const normalizeAppEmailCode = (s: string): string => s.replace(/[\s-]+/g, '').toUpperCase()
 /** an e-mail address the app sends: trimmed, one @, no spaces or controls, at most 254 characters */
 export const isAppEmail = (s: unknown): s is string =>
   typeof s === 'string' && s.length <= 254 && s === s.trim() && /^[^\s@\p{Cc}]{1,64}@[^\s@\p{Cc}]+\.[^\s@\p{Cc}]+$/u.test(s)
@@ -135,8 +140,9 @@ export function parseAppEmailStart(raw: unknown): AppEmailStart | null {
 export function parseAppEmailVerify(raw: unknown): AppEmailVerify | null {
   const o = plain(raw)
   if (!o || !exactly(o, ['email', 'code', 'verifier'])) return null
-  if (!isAppEmail(o.email) || typeof o.code !== 'string' || !APP_EMAIL_CODE_RE.test(o.code) || typeof o.verifier !== 'string' || !VERIFIER.test(o.verifier)) return null
-  return { email: o.email, code: o.code, verifier: o.verifier }
+  const code = typeof o.code === 'string' && o.code.length <= 20 ? normalizeAppEmailCode(o.code) : ''
+  if (!isAppEmail(o.email) || !APP_EMAIL_CODE_RE.test(code) || typeof o.verifier !== 'string' || !VERIFIER.test(o.verifier)) return null
+  return { email: o.email, code, verifier: o.verifier }
 }
 
 export interface AppTokenRequest { v: 1; code: string; verifier: string }

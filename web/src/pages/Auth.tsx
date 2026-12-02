@@ -1647,7 +1647,7 @@ export function MfaGate() {
     )
   }
   return (
-    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={t(enrolled ? 'mfa.verifySub' : 'mfa.enrolSub')}>
+    <AuthFrame title={t(enrolled ? 'mfa.verifyTitle' : 'mfa.enrolTitle')} sub={enrolled ? t('mfa.verifySub', { app: PRODUCT.displayName }) : t('mfa.enrolSub')}>
       <form onSubmit={(e) => void submit(e)} className="space-y-4" data-testid="mfa-gate">
         {!enrolled && enrolment && (
           <div className="flex flex-col items-center gap-2">

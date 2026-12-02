@@ -350,7 +350,7 @@ export const en: Record<MessageKey, string> = {
   'mfa.enrolTitle': "Add an authenticator app",
   'mfa.enrolSub': "Owners and admins confirm every sign-in with a code from an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password and the like). Scan the QR code with it, then enter the 6-digit code it shows.",
   'mfa.verifyTitle': "Enter your sign-in code",
-  'mfa.verifySub': "Open your authenticator app and enter the 6-digit code it shows for Trina AX. Lost your phone? Enter one of your recovery codes.",
+  'mfa.verifySub': "Open your authenticator app and enter the 6-digit code it shows for {app}. Lost your phone? Enter one of your recovery codes.",
   'mfa.qrLabel': "QR code for the authenticator app",
   'mfa.keyLine': "Can't scan? Type this key into the app:",
   'mfa.code': "6-digit code",

@@ -196,7 +196,7 @@ describe('C attachments in B messages', () => {
     const chat = await h.api('alice').call(API.createChat, { body: {} })
     const form = new FormData()
     form.set('chatId', chat.id)
-    form.set('file', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], 'seal.png', { type: 'image/png' }))
+    form.set('file', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])], 'seal.png', { type: 'image/png' }))
     const up = await h.req('alice', '/api/uploads', { method: 'POST', body: form })
     expect(up.status).toBe(201)
     const att = await up.json() as { id: string; path: string }

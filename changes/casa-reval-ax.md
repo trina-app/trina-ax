@@ -7,3 +7,5 @@
 - Uploads of programs and scripts (.exe, .msi, .bat, .ps1, .vbs, .jar and the like, or any Windows, Linux or macOS
   program whatever its name) are refused, and a picture, PDF or Office file whose contents are not of its type is
   refused. Voice input takes sound and video files only.
+- The desktop app's e-mail sign-in code field takes the new 6-character codes of letters and digits (the 6-digit
+  codes still work).

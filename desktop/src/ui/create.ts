@@ -91,7 +91,7 @@ function signIn(v: Extract<CreateView, { screen: 'signin' }>) {
         { onsubmit: (e: Event) => { e.preventDefault(); ui.create.verify(signForm.code) } },
         h('label', { for: 'signin-code', class: 'field-label' }, tr('signin.codeLabel')),
         h('input', {
-          id: 'signin-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, value: signForm.code, disabled: v.busy,
+          id: 'signin-code', type: 'text', inputmode: 'text', autocapitalize: 'characters', spellcheck: 'false', autocomplete: 'one-time-code', maxlength: 12, value: signForm.code, disabled: v.busy,
           'aria-invalid': v.error === 'codeInvalid' || v.error === 'codeExpired' ? 'true' : undefined, 'aria-describedby': 'signin-code-error',
           oninput: (e: Event) => { signForm.code = (e.target as HTMLInputElement).value },
         }),

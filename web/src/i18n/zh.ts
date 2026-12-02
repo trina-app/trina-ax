@@ -346,7 +346,7 @@ export const zh: Record<MessageKey, string> = {
   'mfa.enrolTitle': "添加身份验证器应用",
   'mfa.enrolSub': "所有者和管理员每次登录时都需用身份验证器应用（Google Authenticator、Microsoft Authenticator、1Password 等）中的验证码确认。请用该应用扫描二维码，然后输入它显示的 6 位验证码。",
   'mfa.verifyTitle': "输入登录验证码",
-  'mfa.verifySub': "打开身份验证器应用，输入 Trina AX 的 6 位验证码。手机丢失？请输入一个恢复码。",
+  'mfa.verifySub': "打开身份验证器应用，输入 {app} 的 6 位验证码。手机丢失？请输入一个恢复码。",
   'mfa.qrLabel': "身份验证器应用的二维码",
   'mfa.keyLine': "无法扫描？请在应用中输入此密钥：",
   'mfa.code': "6 位验证码",

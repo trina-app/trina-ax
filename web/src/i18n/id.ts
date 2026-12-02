@@ -350,7 +350,7 @@ export const id: Record<MessageKey, string> = {
   'mfa.enrolTitle': "Tambahkan aplikasi autentikator",
   'mfa.enrolSub': "Pemilik dan admin mengonfirmasi setiap masuk dengan kode dari aplikasi autentikator (Google Authenticator, Microsoft Authenticator, 1Password, dan sejenisnya). Pindai kode QR dengan aplikasi itu, lalu masukkan kode 6 digit yang ditampilkannya.",
   'mfa.verifyTitle': "Masukkan kode masuk",
-  'mfa.verifySub': "Buka aplikasi autentikator dan masukkan kode 6 digit untuk Trina AX. Ponsel hilang? Masukkan salah satu kode pemulihan Anda.",
+  'mfa.verifySub': "Buka aplikasi autentikator dan masukkan kode 6 digit untuk {app}. Ponsel hilang? Masukkan salah satu kode pemulihan Anda.",
   'mfa.qrLabel': "Kode QR untuk aplikasi autentikator",
   'mfa.keyLine': "Tidak bisa memindai? Ketik kunci ini di aplikasi:",
   'mfa.code': "Kode 6 digit",
