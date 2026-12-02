@@ -20,6 +20,7 @@ import { readRegular } from '../files/store'
 import { atLeast, isStaff, type Principal, type RuleSet } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { PROJECTS_DIR, projectLevelPossible, projectSkillsDir } from '../skills/guard'
+import { lstatPinned, readdirPinned } from '../policy/pinned'
 
 /** `inputs`: the short form the skill runs from (metadata `inputs`, shared/src/api/skill-inputs.ts), only when valid.
  * `title`: the name people read (metadata `title`, "광고 문구"), only when valid; "/<name>" still runs the skill.
@@ -394,7 +395,7 @@ function isSkillResource(root: string, rel: string): boolean {
   // a SKILL.md directly in a skill root does not make a package: start one folder below the root
   for (let n = (skillRootLength(parts) ?? 1) + 1; n < parts.length; n++) {
     if (n === parts.length - 1 && isSkillManifest(rel)) continue
-    try { fs.lstatSync(path.join(root, ...parts.slice(0, n), 'SKILL.md')); return true } catch (e: any) {
+    try { lstatPinned(path.join(root, ...parts.slice(0, n), 'SKILL.md')); return true } catch (e: any) {
       if (e.code !== 'ENOENT') return true
     }
   }
@@ -558,7 +559,7 @@ function walkSkillRoot(files: FileService, user: Principal, rootRel: string, vis
     try {
       const r = authorize(files.fx, scan.rules, user, rel, 'list', { dirs: scan.dirs })
       if (!r.st?.isDirectory()) return
-      const listed = scan.dirs.get(r.abs) ?? fs.readdirSync(r.abs)
+      const listed = scan.dirs.get(r.abs) ?? readdirPinned(r.abs)
       scan.dirs.set(r.abs, listed)
       names = [...listed].sort()
     } catch { return }
@@ -600,7 +601,7 @@ export function skillEntriesOnDisk(root: string, rootRel: string, as = rootRel):
   const out: { path: string; kind: 'skill' | 'rule'; name: string }[] = []
   const walk = (abs: string, rel: string, depth: number) => {
     let names: string[]
-    try { names = fs.readdirSync(abs).sort() } catch { return }
+    try { names = readdirPinned(abs).sort() } catch { return }
     if (depth > 1 && names.includes('SKILL.md')) {
       const entry = rel ? `${rel}/SKILL.md` : 'SKILL.md'
       try { const sk = parseSkill(readRegular(path.join(abs, 'SKILL.md'), SKILL_FILE_MAX_BYTES).bytes.toString('utf8'), `${as}/${entry}`); if (sk) out.push({ path: entry, kind: 'skill', name: sk.name }) } catch { /* not a skill that loads */ }
@@ -610,7 +611,7 @@ export function skillEntriesOnDisk(root: string, rootRel: string, as = rootRel):
       if (n.startsWith('.')) continue
       const child = path.join(abs, n), childRel = rel ? `${rel}/${n}` : n
       let st: fs.Stats
-      try { st = fs.lstatSync(child) } catch { continue }
+      try { st = lstatPinned(child) } catch { continue }
       if (st.isDirectory()) { if (depth < MAX_DEPTH) walk(child, childRel, depth + 1); continue }
       if (!st.isFile() || st.nlink > 1 || !n.endsWith('.md') || project) continue
       let text: string

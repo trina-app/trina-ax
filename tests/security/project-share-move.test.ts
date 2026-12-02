@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { jsonBody, makeCApp, type CApp } from '../lib/c-app'
+import { restoreRename, setRename } from '../lib/fs-faults'
 
 let A: CApp
 beforeAll(async () => { A = await makeCApp('sec-project-share-move') })
@@ -73,15 +74,15 @@ describe('sharing a personal project moves its folder', () => {
     fs.writeFileSync(path.join(A.team, p.folderPath, 'a.md'), 'a\n')
     const real = fs.renameSync
     const box: { seen?: { subject_type: string; subject_id: string | null; access: string }[] } = {}
-    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    setRename((from: fs.PathLike, to: fs.PathLike) => {
       if (String(from) === path.join(A.team, p.folderPath)) {
         box.seen = A.ctx.db.query("SELECT r.subject_type, r.subject_id, r.access FROM folder_rules r JOIN folders f ON f.id = r.folder_id WHERE f.path = 'projects/Rules first' ORDER BY r.subject_type, r.subject_id").all() as typeof box.seen
         // the target is there, empty, when the folder goes onto it
         expect(fs.readdirSync(String(to))).toEqual([])
       }
       return real(from, to)
-    }) as typeof fs.renameSync
-    try { expect((await share(p.id)).status).toBe(200) } finally { fs.renameSync = real }
+    })
+    try { expect((await share(p.id)).status).toBe(200) } finally { restoreRename() }
     expect(box.seen).toEqual([
       { subject_type: 'everyone', subject_id: null, access: 'none' },
       { subject_type: 'user', subject_id: 'alice', access: 'write' },
@@ -96,12 +97,12 @@ describe('sharing a personal project moves its folder', () => {
     const versions = (A.ctx.db.query('SELECT COUNT(*) AS n FROM file_versions WHERE path LIKE ?').get(`${p.folderPath}/%`) as { n: number }).n
     const trashBefore = (A.ctx.db.query('SELECT COUNT(*) AS n FROM trash_items').get() as { n: number }).n
     const real = fs.renameSync
-    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    setRename((from: fs.PathLike, to: fs.PathLike) => {
       if (String(from) === path.join(A.team, p.folderPath)) throw Object.assign(new Error('EIO: disk said no'), { code: 'EIO' })
       return real(from, to)
-    }) as typeof fs.renameSync
+    })
     let r
-    try { r = await share(p.id) } finally { fs.renameSync = real }
+    try { r = await share(p.id) } finally { restoreRename() }
     expect(r.status).toBeGreaterThanOrEqual(400)
     expect(fs.readFileSync(path.join(A.team, p.folderPath, 'keep.md'), 'utf8')).toBe('keep\n')
     expect(fs.readFileSync(path.join(A.team, p.folderPath, 'b.md'), 'utf8')).toBe('b\n')
@@ -125,12 +126,12 @@ describe('sharing a personal project moves its folder', () => {
     const real = fs.renameSync
     let once = true
     // the rename itself goes through, then the step fails (as a COMMIT that fails would)
-    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    setRename((from: fs.PathLike, to: fs.PathLike) => {
       real(from, to)
       if (once && String(from) === path.join(A.team, p.folderPath)) { once = false; throw Object.assign(new Error('SQLITE_FULL: database or disk is full'), { code: 'SQLITE_FULL' }) }
-    }) as typeof fs.renameSync
+    })
     let r
-    try { r = await share(p.id) } finally { fs.renameSync = real }
+    try { r = await share(p.id) } finally { restoreRename() }
     expect(r.status).toBeGreaterThanOrEqual(400)
     expect(fs.readFileSync(path.join(A.team, p.folderPath, 'c.md'), 'utf8')).toBe('c\n')
     expect(folderOf(p.id)).toBe(p.folderPath)

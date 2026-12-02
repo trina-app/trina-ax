@@ -17,6 +17,7 @@ import { installRenamed, onTeamVolume, stageInstall, commitStaged, writeTemp } f
 import { moveOffLoop, renameOrCopy } from '../../server/src/files/copy-off-loop'
 import { placeProduced } from '../../server/src/tools/make-file'
 import { TurnFiles, type ToolCtx } from '../../server/src/files/service'
+import { restoreRename, setRename } from '../lib/fs-faults'
 
 setDefaultTimeout(60_000)
 
@@ -36,16 +37,16 @@ let crossings = 0
 /** Two mounts of one disk: a rename between the data and the team folder fails with EXDEV, inside either one works. */
 function twoMounts() {
   crossings = 0
-  ;(fs as any).renameSync = (a: fs.PathLike, b: fs.PathLike) => {
+  setRename((a: fs.PathLike, b: fs.PathLike) => {
     const x = path.resolve(String(a)), y = path.resolve(String(b))
     if (under(dataRoots, x) !== under(dataRoots, y) || under(teamRoots, x) !== under(teamRoots, y)) {
       crossings++
       throw Object.assign(new Error(`EXDEV: cross-device link not permitted, rename '${x}' -> '${y}'`), { code: 'EXDEV', errno: -18, syscall: 'rename' })
     }
     return realRename(a, b)
-  }
+  })
 }
-afterEach(() => { (fs as any).renameSync = realRename })
+afterEach(() => { restoreRename() })
 
 const temps = (dir: string): string[] => {
   const out: string[] = []
@@ -91,7 +92,7 @@ test('renameOrCopy: a rename where it works; on EXDEV a whole, flushed copy and 
   await expect(renameOrCopy(link, d)).rejects.toThrow('not a regular file')
   expect(fs.existsSync(d)).toBe(false)
   // any other rename error is not a reason to copy
-  ;(fs as any).renameSync = () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }) }
+  setRename(() => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }) })
   await expect(renameOrCopy(c, path.join(path.dirname(c), 'e'))).rejects.toMatchObject({ code: 'EACCES' })
   expect(fs.existsSync(path.join(path.dirname(c), 'e'))).toBe(false)
 })

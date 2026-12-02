@@ -19,6 +19,7 @@ import { withoutQuoteLines } from './read-rooms'
 import { TYPED_COLS, typedText, type TypedRow } from './typed-text'
 import { actionOff, fold, fromAsker, namedInFull, othersWordsIn, ownWords, saysDont } from './shared-actions'
 import type { TurnExec } from './turn'
+import { readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 const re = (parts: string[]) => new RegExp(parts.join('|'), 'iu')
 // Korean request endings (shared-actions.ts ASK_END) and "해 둬" (keep it there)
@@ -117,8 +118,8 @@ export function visibleFoldersNamed(files: Pick<FileService, 'fx' | 'rules' | 'p
   for (let seen = 0; queue.length; seen++) {
     if (seen >= FOLDER_SCAN) return Infinity
     const dir = queue.shift()!
-    let list: fs.Dirent[]
-    try { list = fs.readdirSync(nodePath.join(files.fx.root, ...dir), { withFileTypes: true }) } catch { continue }
+    let list: DirEntry[]
+    try { list = readdirTypesPinned(nodePath.join(files.fx.root, ...dir)) } catch { continue }
     for (const e of list) {
       if (!e.isDirectory() || !siblingVisible(files.fx, rules, user, dir, e.name)) continue
       if (fold(e.name) === want && ++n > 1) return n

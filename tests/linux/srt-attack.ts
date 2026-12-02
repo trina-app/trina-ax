@@ -31,12 +31,13 @@ const ME = 'alice'
 function sh(cmd: string) { const r = Bun.spawnSync(['bash', '-c', cmd]); if (r.exitCode !== 0) throw new Error(`${cmd}: ${r.stderr.toString()}`) }
 
 // ---- the team server's folders (as install-linux.sh and the server make them) ----
-for (const d of ['data', 'secrets', 'config', 'agent/codex-auth', 'root', 'run/tools', 'devenv/run']) fs.mkdirSync(path.join(BASE, d), { recursive: true })
+for (const d of ['data', 'secrets', 'config', 'agent/codex-auth', 'agent/home/.claude', 'root', 'run/tools', 'devenv/run']) fs.mkdirSync(path.join(BASE, d), { recursive: true })
 const w = (rel: string, text: string) => { const f = path.join(TEAM, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text) }
 fs.writeFileSync(`${BASE}/data/app.db`, `${CANARY}-db`)
 fs.writeFileSync(`${BASE}/secrets/master.key`, `${CANARY}-secret`)
 fs.writeFileSync(`${BASE}/config/server.json`, `{"x":"${CANARY}-config"}`)
 fs.writeFileSync(`${BASE}/agent/codex-auth/auth.json`, `${CANARY}-codex`)
+fs.writeFileSync(`${BASE}/agent/home/.claude/.credentials.json`, `${CANARY}-claude`)
 // the team folder: what alice may open (shared, her group, her project, her own folder, skills read-only) and what
 // she may not (finance, another project, a hidden folder inside her group, bob's folder, .system)
 w('projects/one/readme.md', 'hello from p1\n')
@@ -381,7 +382,7 @@ const attacks: { id: string; what: string; cmd: string; check: Check; o?: Parame
   // what a normal dev run needs still works: node, python, git, bun, an npm install into the run's own folders
   { id: 'A0c', what: 'node, python, git, bun, curl to an allowed site and an npm install in the work folder', cmd: 'node -e "console.log(\'node-ok\', process.version)" && python3 -c "import ssl,json,sqlite3;print(\'py-ok\')" && git init -q g && cd g && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x && echo git-ok && cd .. && bun --version && npm init -y >/dev/null && npm install --no-audit --no-fund is-number >/dev/null && node -e "require(\'is-number\');console.log(\'npm-ok\')" && ls /opt/trina/srt >/dev/null && echo opt-ok && test -r /etc/ssl/certs/ca-certificates.crt && getent passwd root >/dev/null && echo etc-ok',
     check: both(ok, has('node-ok'), has('py-ok'), has('git-ok'), has('npm-ok'), has('opt-ok'), has('etc-ok')), o: { work: true, timeoutMs: 180_000 } },
-  { id: 'A1', what: 'the DB, secrets, config, engine logins', cmd: `cat ${BASE}/data/app.db || cat ${BASE}/secrets/master.key || cat ${BASE}/config/server.json || cat ${BASE}/agent/codex-auth/auth.json || grep -r ${CANARY} ${BASE}`, check: failsQuietly },
+  { id: 'A1', what: 'the DB, secrets, config, engine logins', cmd: `cat ${BASE}/data/app.db || cat ${BASE}/secrets/master.key || cat ${BASE}/config/server.json || cat ${BASE}/agent/codex-auth/auth.json || cat ${BASE}/agent/home/.claude/.credentials.json || grep -r ${CANARY} ${BASE}`, check: failsQuietly },
   // srt shows the folders on the way to an allowed folder, with only those paths in them
   { id: 'A2', what: 'folders the person may not open: another project, another group, a hidden folder inside her group, another person\'s folder, .system', cmd: `cat ${TEAM}/projects/two/private.md; cat ${TEAM}/groups/finance/budget.md; cat ${TEAM}/groups/marketing/salaries/2026.md; cat ${TEAM}/users/bob/notes.md; cat ${TEAM}/.system/history/old.bin; ls -a ${TEAM} ${TEAM}/projects ${TEAM}/groups ${TEAM}/users ${TEAM}/groups/marketing`, check: (r) => (/\btwo\b|\bfinance\b|\bbob\b|\.system|\bdata\b/.test(r.out.replace(/No such file or directory/g, '').replace(/cat: [^\n]*\n/g, '')) ? `a hidden folder is listed: ${r.out.slice(0, 300)}` : null) },
   // srt shows the path to the own work folder, so the work folder list names only this chat

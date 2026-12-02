@@ -47,6 +47,7 @@ import { onAccessChange } from '../admin/folders'
 import { notificationsOf } from '../notifications/service'
 import { roomsOf } from '../rooms/service'
 import { FILE_REQUESTS_PER_HOUR, FILE_REQUESTS_PER_OWNER_DAY, FILE_SHARE_EVERYONE, FILE_SHARE_MAX, fileLinkUrl, plainLabel, type FileLink, type FileShareRow, type FileShares as FileSharesView, type InboxNotification, type Locale, type ShareCardState, type SharedBatchView, type SharedFileView, type SharedWithMe, type SharedWithMeItem, type ShareFilesBatchResult } from '@mycel/shared/api'
+import { lstatPinned, openPinned } from '../policy/pinned'
 
 /** `kind`, `folder_id`, `paused_at` (migration 360): a folder in a person's own files (files/folder-shares.ts) */
 export interface ShareRow { id: string; path: string; ino: number | null; dev: number | null; sha256: string | null; size: number | null; mtime_ms: number | null; ctime_ms: number | null; owner_id: string | null; state: 'live' | 'trashed' | 'dead'; trash_id: string | null; created_by: string; created_at: string; kind: 'file' | 'folder'; folder_id: string | null; paused_at: string | null }
@@ -66,9 +67,9 @@ const personalOwner = (segs: readonly string[]): string | null => (segs[0] === '
 const HASH_MAX = 32 * 1024 * 1024
 function sha256File(abs: string): string {
   // (a bigger file is pinned by its inode alone: hashing it here would hold the server's thread)
-  if (fs.lstatSync(abs).size > HASH_MAX) throw new Error('too big to hash here')
+  if (lstatPinned(abs).size > HASH_MAX) throw new Error('too big to hash here')
   const h = createHash('sha256')
-  const fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  const fd = openPinned(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK ?? 0))
   try {
     const buf = Buffer.allocUnsafe(1024 * 1024)
     for (;;) { const n = fs.readSync(fd, buf, 0, buf.length, null); if (!n) break; h.update(buf.subarray(0, n)) }
@@ -479,7 +480,7 @@ export class FileShares {
     const set = () => {
       let st: fs.Stats
       const abs = this.absOf(rel)
-      try { st = fs.lstatSync(abs) } catch { return }
+      try { st = lstatPinned(abs) } catch { return }
       if (!st.isFile()) return
       // the content's hash as it is now (the event's, else read here; none above 32 MB: such a file is then judged by its
       // inode, size and times alone, and a change outside the app makes it dead)
@@ -499,7 +500,7 @@ export class FileShares {
     const rows = this.db.query(`SELECT id, path, ino, dev, size, mtime_ms FROM file_shares WHERE state = 'live' AND ${UNDER('path')}`).all(rel, rel, rel) as { id: string; path: string; ino: number | null; dev: number | null; size: number | null; mtime_ms: number | null }[]
     for (const r of rows) {
       let st: fs.Stats
-      try { st = fs.lstatSync(this.absOf(r.path)) } catch { continue }
+      try { st = lstatPinned(this.absOf(r.path)) } catch { continue }
       if (!st.isFile()) continue
       if (st.size <= HASH_MAX) { this.db.query('UPDATE file_shares SET ctime_ms = NULL WHERE id = ?').run(r.id); continue }
       if (st.ino === r.ino && st.dev === r.dev && st.size === r.size && st.mtimeMs === r.mtime_ms) this.db.query('UPDATE file_shares SET ctime_ms = ? WHERE id = ?').run(st.ctimeMs, r.id)
