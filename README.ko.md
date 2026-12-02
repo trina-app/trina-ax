@@ -63,6 +63,12 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 ## 모두가 트리나로 하는 일
 
+### 신입의 AI도 팀장처럼 일해요
+
+모두의 AI가 같은 팀 스킬, 연결한 앱, 파일에서 시작해요. 그래서 신입이 견적서나 보고서, 체크리스트를 부탁해도, AI는 팀장의 AI와 같은 순서로 같은 양식에 맞춰 만들어요.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="영업 리드 Sam이 팀 스킬 'Customer quote'를 양식으로 실행해 Harbor Market 견적서를 만들고, 이어서 막 들어온 Jordan이 같은 스킬로 Northwind Foods 견적서를 만들어요. 마지막에 두 견적서를 나란히 놓으면 레이아웃, 항목, 합계 칸까지 팀 양식 그대로이고, 고객과 품목, 금액만 달라요."></picture>
+
 ### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
 
 팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 구글 드라이브 파일처럼 사람이나 그룹에 공유할 수 있어요.
@@ -71,9 +77,9 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 ### 두뇌는 팀 서버에, 손은 내 컴퓨터에
 
-트리나 AI는 팀 서버에서 돌아요. 팀 파일, 채팅, 스킬, 연결한 앱도 다 거기 있어요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고(데스크톱 앱이나 내 크롬), 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. AI가 실행한 터미널 명령은 모두 관리자 활동 기록에 남고, 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
+트리나 AI는 팀 서버에서 돌고, 실제 작업은 내 컴퓨터의 내 크롬에서, 내가 로그인한 사이트로 해요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고, 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="데스크톱 앱에서 Mina가 트리나에게 팀의 Booth shift plan을 보고 사무실 네트워크에 있는 Dawnroute 행사 페이지(Event desk)에 박람회 부스 인원을 등록해 달라고 해요. 트리나는 서버의 팀 파일에서 계획표를 찾고, 사무실 주소를 열기 전에 한 번 묻고, Mina 컴퓨터의 브라우저 창에서 양식을 채워 저장해요. B14 부스에 4명이 저장돼요."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="크롬에서 Mina가 팀 채팅으로 트리나에게 팀의 Booth shift plan을 보고 사무실 네트워크에 있는 Dawnroute 행사 페이지(Event desk)에 박람회 부스 인원을 등록해 달라고 해요. 트리나는 팀 서버에서 계획표를 읽고, 자기 크롬 창(탭 그룹 “Trina AX · Register”, 크롬의 디버깅 알림줄 아래)에서 네 명을 입력하고 저장해요."></picture>
 
 ### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 
@@ -120,9 +126,15 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 사람이든 그 사람의 AI든, 파일을 열 때마다 서버의 권한 확인 한 곳을 거쳐요. “입사 정책을 요약해 줘”라는 같은 질문이라도, 인사 파일은 그걸 읽을 권한이 있는 사람이 물을 때만 써요. 스킬은 일하는 방법을 적은 글일 뿐, 권한을 늘려 주지 않아요. AI가 큰 요청의 일부를 도우미 AI에게 나눠 맡겨도, 도우미는 모두 같은 사람으로 일하고 파일을 요청할 때마다 같은 권한 확인을 거쳐요.
 
+### Claude Code와 Codex는 트리나 도구로만 일해요
+
+어떤 방식으로 설치해도 엔진 자체의 셸과 파일 도구(Claude Code의 Bash·Read·Edit 등, Codex의 셸·패치 도구)는 꺼 둬요. AI는 트리나 도구로만 움직이고, 그 도구로 여는 파일은 모두 물어본 사람의 권한으로 확인해요.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### 엔진은 샌드박스 안에서 돌아요(리눅스 서버)
 
-리눅스 서버에서는 엔진이 전용 계정으로 bubblewrap, Landlock, seccomp 샌드박스 안에서 돌아요. 엔진의 셸과 내장 파일 도구는 꺼져 있어서, 파일은 트리나 도구로만 열어요. 이 샌드박스는 리눅스에만 있어요. 사무실 맥은 로그인한 사용자로 엔진을 돌리고, 개발 모드는 운영 수준의 계정 격리가 아니에요.
+리눅스 서버에서는 엔진이 전용 계정으로 bubblewrap, Landlock, seccomp 샌드박스 안에서 돌아요. 이 샌드박스는 리눅스에만 있어요. 사무실 맥은 로그인한 사용자로 엔진을 돌리고, 개발 모드는 운영 수준의 계정 격리가 아니에요.
 
 ### 비밀 정보는 답에 나오지 않아요
 

@@ -2,7 +2,7 @@
 
 [한국어](security-and-permissions.ko.md) · [简体中文](security-and-permissions.zh.md)
 
-The same question, “Summarize our onboarding policy,” can use an HR file only for a person permitted to read it. The server checks the asking person's access on file requests. A skill is an accessible instruction, not extra authority.
+The same question, “Summarize our onboarding policy,” can use an HR file only for a person permitted to read it. The server checks the asking person's access on file requests. On every install, the engines' own shell and file tools are turned off (Bash, Read, Edit and the rest in Claude Code; the shell and patch tools in Codex), so the AI acts only through Trina's tools. A skill is an accessible instruction, not extra authority.
 
 A team project's files, chats, instructions and skills are its members' only. The owner and admins see every project's name and member count and manage its members, but they open a project only after adding themselves, which its members see and the activity log records. The server's own backups still hold every file, as does its disk: that is the app's rule, not the server's.
 

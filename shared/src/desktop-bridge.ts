@@ -525,7 +525,7 @@ export interface DesktopBridge {
   }
   /**
    * The terminal's "Always allow" rules of the person signed in to this team on this computer
-   * (docs/decisions/20261201-terminal-always-allow.md): Settings › Allowed for Trina lists them and can remove one. There
+   * (docs/decisions/20261201-terminal-always-allow.md): Settings › Allowed for <app> lists them and can remove one. There
    * is no way to add one from a page: only the terminal pane's own bar does. Optional: store builds, browsers and
    * desktop apps before this addition do not have it.
    */

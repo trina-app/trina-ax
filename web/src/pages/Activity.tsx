@@ -14,7 +14,7 @@
 // loaded yet too (POST /api/notifications/read, the same tab rule: activityTabHas).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { AtSign, Bell, BellRing, Check, CheckCheck, Folder, Hash, Inbox, Lock, MessageCircle, MessagesSquare, Search, Settings, X } from 'lucide-react'
+import { AtSign, Bell, BellRing, Check, CheckCheck, CircleUserRound, Folder, Hash, Inbox, Lock, MessageCircle, MessagesSquare, Search, Settings, X } from 'lucide-react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { activityTabHas, type ActivityTab, type InboxNotification } from '@mycel/shared/api'
 import { api, API, errorText } from '../lib/api'
@@ -23,6 +23,7 @@ import { badgeText, isPrivateChannel, isProjectRoom } from '../lib/rooms'
 import { aiName, TAB_ROOT } from '../lib/tabs'
 import { keepPendingReads, markAllNoticesRead, markNoticeRead, noticeReadAsked, noticeReadKey, useActivityUnread } from '../store/inbox'
 import { optimisticPending } from '../lib/optimistic'
+import { ME_HINT_SEEN_KEY } from '../lib/localData'
 import { useLocale, useT, type MessageKey } from '../i18n'
 import { accessChanged, notificationsChanged, reloadAsked } from '../store/live'
 import { peekCached, rememberCached, useListCache } from '../store/listCache'
@@ -451,8 +452,49 @@ function ActivityPage() {
         {/* nothing among the rows read so far: says so, with the way to older ones */}
         {empty && !waiting && <p className="pt-3 text-sm text-muted" data-testid="activity-not-in-recent">{t('feed.notInRecent', { n: items!.length })}</p>}
         {cursor && items && !paging && !waiting && <div className="pt-3"><Button onClick={() => void load(cursor)} data-testid="activity-load-more">{t('common.loadMore')}</Button></div>}
+        {phone && items && <MeHint />}
       </div>
     </div>
+  )
+}
+
+/** A phone's line at the end of 활동, once on this browser: Settings are under the photo at the top right (MeButton.tsx;
+ * docs/decisions/20261201-phone-activity-tab.md: 나 is no tab any more). Marked seen only once it has scrolled into view
+ * (a long list may keep it below the fold for several visits); it stays for this visit. No IntersectionObserver: seen as
+ * it shows. Storage blocked: never shown (a line every visit would be noise). */
+function MeHint() {
+  const t = useT()
+  const [show] = useState(() => {
+    try {
+      return localStorage.getItem(ME_HINT_SEEN_KEY) === null
+    } catch {
+      return false
+    }
+  })
+  const ref = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!show || !el) return
+    const seen = () => {
+      try {
+        localStorage.setItem(ME_HINT_SEEN_KEY, '1')
+      } catch { /* blocked */ }
+    }
+    if (typeof IntersectionObserver === 'undefined') return seen()
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return
+      seen()
+      io.disconnect()
+    })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [show])
+  if (!show) return null
+  return (
+    <p ref={ref} className="mt-6 flex items-center justify-center gap-2 px-4 text-center text-sm text-muted text-balance break-keep" data-testid="activity-me-hint">
+      <CircleUserRound size={16} className="shrink-0" aria-hidden />
+      <span>{t('feed.meHint')}</span>
+    </p>
   )
 }
 

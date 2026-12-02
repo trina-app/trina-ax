@@ -2,15 +2,16 @@
 // screen one level up (its parent), what makes two addresses the same screen, and its name for a ‹ label. The phone's
 // history (lib/screenHistory.ts) keeps each tab's stack as the screen hierarchy with it: Back goes to the parent, an
 // address opened from outside gets its parents put under it, and a folder in Files always has the folder above it under
-// it. docs/DECISIONS.md "Phone tabs: 트리나 · 대화 · 파일 · 나" (the tabs, lib/tabs.ts), "Admin and Settings on phones: a
-// list you tap into" (lib/backStack.ts).
+// it. docs/decisions/20261201-phone-activity-tab.md (the tabs, lib/tabs.ts: 트리나 · 대화 · 프로젝트 · 파일 · 활동; 나
+// opens from the photo, on top of the tab on show), docs/DECISIONS.md "Admin and Settings on phones: a list you tap
+// into" (lib/backStack.ts).
 //
-// Parents: a page under a tab's list → that tab's root (트리나 /, 대화 /rooms, 프로젝트 /projects, 파일 /files, 나
-// /settings); a new chat (/new) → /, a project's new chat (/new?project=, /?project=) and its files → the project, a
+// Parents: a page under a tab's list → that tab's root (트리나 /, 대화 /rooms, 프로젝트 /projects, 파일 /files, 활동
+// /activity); 나's list (/settings) is no tab's and has no parent, its pages are under it; a new chat (/new) → /, a project's new chat (/new?project=, /?project=) and its files → the project, a
 // project → /projects (프로젝트's list); 파일's places (/files) are its root, and its top folders, a project's folder and my own
 // folder are under it (not under the projects/ or users/ folder above them), a folder → the folder above it, a file →
 // its folder, the Trash → /files; a room's thread → the room; a Settings section → /settings (the account deletion page
-// → the profile); Activity and Admin → /settings; an Admin page and what is under it: pages/admin/adminScreens.ts; a
+// → the profile); Admin → /settings; one notice (/activity/<id>) → /activity; an Admin page and what is under it: pages/admin/adminScreens.ts; a
 // connector's page → /settings/connectors (Connectors' old /connectors addresses are the same screens of 나).
 // One chat (/c/:id) → / (트리나), always: a chat opened from outside (a link, a notification that loads the page) lands
 // on 트리나 whatever the chat list has loaded by then (its project is not known from the address). A chat opened inside
@@ -115,19 +116,22 @@ export function screenOf(to: string): Screen {
     }
     case 'settings':
       // a page under a section (the account deletion request is under the profile; 보안 › 비밀번호, 보안 › 기기 under 보안)
-      if (b === 'account' && c === 'delete') return s('me', '/settings/profile')
+      // 나 is no tab's (docs/decisions/20261201-phone-activity-tab.md): opened from the photo it goes on the stack of the
+      // tab on show; opened from outside (a link, a notification) it is a stack of its own, no tab marked
+      if (b === 'account' && c === 'delete') return s(null, '/settings/profile')
       // a connector's page and one of the person's connections are under Connectors
-      if (b === 'connectors' && c) return s('me', '/settings/connectors')
-      if (c) return s('me', `/${seg.slice(0, -1).join('/')}`)
-      return b ? s('me', '/settings') : s('me', null)
+      if (b === 'connectors' && c) return s(null, '/settings/connectors')
+      if (c) return s(null, `/${seg.slice(0, -1).join('/')}`)
+      return b ? s(null, '/settings') : s(null, null)
     case 'activity':
-      // the one Activity, with every notice (docs/decisions/20261126-one-activity.md): 나's
-      return s('me', '/settings')
+      // the one Activity, with every notice (docs/decisions/20261126-one-activity.md), the 활동 tab: its list is one
+      // screen whatever its filter (?tab=, ?n=); one notice by its id (a phone notification's tap) is under it
+      return b ? s('activity', '/activity', pathname) : s('activity', null, '/activity')
     case 'admin':
       // Admin's own table (pages/admin/adminScreens.ts): a page → /admin, a group of Team settings → /admin/settings,
       // an item's page → its page (a connector, a plugin, an engine, a person, a group, a record), the rule editor →
       // its folder → the tree, a person in By person → By person
-      return s('me', adminParent(`${pathname}${search}`))
+      return s(null, adminParent(`${pathname}${search}`))
     default:
       return s(null, null)
   }
@@ -172,7 +176,7 @@ export function chainOf(to: string): string[] {
 /** Are two addresses one screen? */
 export const sameScreen = (x: string, y: string) => screenOf(x).id === screenOf(y).id
 
-/** The tab whose root an address is (its own list: /, /rooms, /files, /settings), else null. */
+/** The tab whose root an address is (its own list: /, /rooms, /projects, /files, /activity), else null. */
 export function rootTab(to: string): Tab | null {
   const sc = screenOf(to)
   return sc.tab && sc.parent === null && sameScreen(TAB_ROOT[sc.tab], to) ? sc.tab : null

@@ -615,7 +615,7 @@ function registerIpc() {
   })
   // app-led Chrome linking (main/chrome-profiles.ts): the team page lists the profiles, opens one, and answers the
   // app's pair requests (only the page that was asked)
-  // the terminal's rules for Settings › Allowed for Trina (main/terminal.ts): the signed-in person's own on this computer;
+  // the terminal's rules for Settings › Allowed for <app> (main/terminal.ts): the signed-in person's own on this computer;
   // the page may list and remove them, never add one
   ipcMain.handle('bridge:terminal-rules', async (e) => {
     if (!fromApp(e) || !terminal.available) return []

@@ -1786,6 +1786,7 @@ export const zh: Record<MessageKey, string> = {
   "feed.tab.threads": "话题",
   "feed.unreads": "未读",
   "feed.markAllRead": "全部标为已读",
+  "feed.meHint": "设置在右上角你的头像里。",
   "feed.search": "搜索动态",
   "feed.today": "今天",
   "feed.settings": "通知设置",
