@@ -67,25 +67,25 @@ Satu orang mengatur semuanya di server tim. AI setiap orang sudah bisa memakainy
 
 AI semua orang mulai dari skill tim, aplikasi terhubung, dan file yang sama. Jadi saat karyawan baru meminta proposal, laporan, atau daftar periksa dengan kata-kata biasa, AI-nya menemukan sendiri skill dan templat tim, lalu mengikuti langkah dan format yang sama seperti AI ketua tim.
 
-<img src="docs/images/readme/v7/same-skill.webp" width="100%" alt="Jordan, yang baru bergabung, meminta Trina dengan kata-kata biasa untuk membuat proposal bagi Northwind Foods. Trina sendiri memakai skill proposal dan templat tim, lalu proposalnya terbuka. Di akhir, proposal Sam sebelumnya untuk Harbor Market dan proposal Jordan tampil berdampingan dengan desain yang sama, masing-masing dengan pelanggan dan angkanya sendiri.">
+<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="Jordan, yang baru bergabung, meminta Trina dengan kata-kata biasa untuk membuat proposal bagi Northwind Foods. Trina sendiri memakai skill proposal dan templat tim, lalu proposalnya terbuka. Di akhir, proposal Sam sebelumnya untuk Harbor Market dan proposal Jordan tampil berdampingan dengan desain yang sama, masing-masing dengan pelanggan dan angkanya sendiri.">
 
 ### Lihat cara rekan memakai AI, lalu lanjutkan dari titik terakhirnya
 
 Buka sesi AI rekan kerja di proyek tim untuk melihat persis apa yang mereka minta dan bagaimana AI mengerjakannya, belajar darinya, lalu lanjutkan dari situ. Setiap jawaban baru berjalan dengan akses Anda sendiri. Bagikan sesi lain ke orang atau grup, seperti file di Google Drive.
 
-<img src="docs/images/readme/v7/shared-sessions.webp" width="100%" alt="Di proyek Food expo, Mina membuka sesi Expo card news milik Sam dan membuka langkah-langkah Sam: file yang dibaca Trina dan Booth card news.html yang disimpannya. Mina meminta sampul krem dengan hitung mundur “2 days to go” dan lencana booth B14; jawaban Trina, dengan akses Mina, memperbarui kartu berita dan sampul baru terbuka di samping chat.">
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="Di proyek Food expo, Mina membuka sesi Expo card news milik Sam, membuka langkah-langkah Sam, lalu membuka hasilnya: empat kartu berita polos dengan sampul hijau toska. Ia meminta Trina membuatnya ulang dengan foto merek baru dan skill kartu berita milik tim; jawaban Trina, dengan akses Mina, membuat ulang empat kartu di file yang sama dengan foto, sampul B14 besar, ukuran kotak, penawaran pameran 10%, dan demo langsung pukul 2 siang.">
 
 ### Bekerja di komputer Anda sendiri, dengan otak seluruh tim
 
 AI tim Anda berjalan di server tim dan memutuskan setiap langkah di sana; pekerjaannya sendiri berjalan di komputer Anda, di Chrome Anda sendiri, dengan situs yang sudah Anda masuki. Komputer Anda hanya melakukan yang diminta server: membuka situs yang Anda izinkan, memakai aplikasi yang Anda hubungkan, dan menjalankan perintah yang Anda setujui dengan Jalankan. Di situs web, AI bertanya dulu sebelum membeli, membayar, menghapus permanen, atau memposting atas nama Anda.
 
-<img src="docs/images/readme/v7/your-chrome.webp" width="100%" alt="Mina melampirkan Expo booth staff.xlsx dari komputernya dan meminta Trina mendaftarkan orang-orang ini di meja acara kantor lewat Chrome-nya. Trina membaca lembar itu, menemukan alamat meja acara di Expo brief tim, lalu mengisi dua langkah di meja acara Dawnroute dalam Chrome Mina: empat orang, lalu shift Kamis dan Jumat mereka. Halaman menampilkan “4 people and 8 shifts saved for booth B14”.">
+<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina melampirkan Expo booth staff.xlsx dari komputernya dan meminta Trina mendaftarkan orang-orang ini di meja acara kantor lewat Chrome-nya. Trina membaca lembar itu, menemukan alamat meja acara di Expo brief tim, lalu mengisi dua langkah di meja acara Dawnroute dalam Chrome Mina: empat orang, lalu shift Kamis dan Jumat mereka. Halaman menampilkan “4 people and 8 shifts saved for booth B14”.">
 
 ### Bagikan folder seperti di Google Drive. AI setiap orang mendapat akses yang sama
 
 Bagikan folder ke orang dan grup seperti di Google Drive: Viewer atau Editor, atau batasi folder hanya untuk beberapa orang. AI setiap orang bisa membuka persis apa yang bisa dibuka orang itu, karena setiap permintaan file, dari orang atau AI-nya, melewati satu pengecekan izin di server. Mina tidak bisa membuka Finance, jadi AI-nya juga tidak bisa. [Cara kerja izin](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v7/folder-access.webp" width="100%" alt="Di Admin › Izin folder, admin membuka dialog Bagikan untuk folder Sales, menambahkan grup Marketing, menyalakan Batasi akses dan menjadikan Marketing sebagai Pelihat, lalu menyimpan. Di Apa yang bisa dibuka seseorang, daftar Mina menampilkan Finance di bawah Tidak bisa dibuka: AI-nya membuka folder yang sama dengan Mina.">
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="Di Admin › Izin folder, admin membuka dialog Bagikan untuk folder Sales, menambahkan grup Marketing, menyalakan Batasi akses dan menjadikan Marketing sebagai Pelihat, lalu menyimpan. Di Apa yang bisa dibuka seseorang, daftar Mina menampilkan Finance di bawah Tidak bisa dibuka: AI-nya membuka folder yang sama dengan Mina.">
 
 **File ditemukan dari isinya.** Setiap malam, AI tim membaca file baru dan yang berubah di folder bersama, grup, dan proyek, lalu menulis keterangan satu baris untuk setiap file. Jadi, hasil pindai bernama `temp.pdf` atau foto bernama `IMG_2031.jpg` tetap ditemukan dari isinya. Fitur ini memakai akun AI tim dan tidak pernah membaca folder pribadi. Dalam pengujian dengan 2.238 file fiktif, Claude Code menemukan file yang tepat untuk 181 dari 184 pertanyaan dengan keterangan ini, dan 172 tanpa keterangan.
 

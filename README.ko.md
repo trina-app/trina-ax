@@ -67,25 +67,25 @@ https://github.com/user-attachments/assets/761ef58c-eaf9-4dbc-963b-b9e2e3005c1a
 
 모두의 AI가 같은 팀 스킬, 연결한 앱, 파일에서 시작해요. 그래서 신입이 제안서나 보고서, 체크리스트를 평소 말로 부탁해도, AI가 팀 스킬과 양식을 알아서 찾아 팀장의 AI와 같은 순서로 같은 양식에 맞춰 만들어요.
 
-<img src="docs/images/readme/v7/same-skill.webp" width="100%" alt="막 들어온 Jordan이 트리나에게 Northwind Foods 제안서를 평소 말로 부탁해요. 트리나는 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고, 완성된 제안서가 열려요. 마지막에 Sam이 전에 만든 Harbor Market 제안서와 Jordan의 제안서를 나란히 놓으면 디자인이 같고, 고객과 숫자만 달라요.">
+<img src="docs/images/readme/v8/same-skill.webp" width="100%" alt="막 들어온 Jordan이 트리나에게 Northwind Foods 제안서를 평소 말로 부탁해요. 트리나는 팀의 제안서 스킬과 양식을 알아서 찾아 쓰고, 완성된 제안서가 열려요. 마지막에 Sam이 전에 만든 Harbor Market 제안서와 Jordan의 제안서를 나란히 놓으면 디자인이 같고, 고객과 숫자만 달라요.">
 
 ### 동료가 AI를 어떻게 썼는지 보고 배우고, 그대로 이어서
 
 팀 프로젝트에서 동료의 AI 세션을 열면 무엇을 물었고 AI가 어떻게 해냈는지 그대로 보여요. 보고 배운 다음, 거기서 바로 이어서 물으면 돼요. 새 답은 내 권한으로 처리되고, 그 밖의 세션도 구글 드라이브 파일처럼 사람이나 그룹에 공유할 수 있어요.
 
-<img src="docs/images/readme/v7/shared-sessions.webp" width="100%" alt="Food expo 프로젝트에서 Mina가 Sam의 Expo card news 세션을 열고 Sam의 단계를 펼쳐 봐요. 트리나가 읽은 파일과 저장한 Booth card news.html이 보여요. Mina가 크림색 바탕에 “2 days to go” 카운트다운과 B14 부스 배지가 들어간 표지를 부탁하면, Mina의 권한으로 처리된 트리나의 답이 카드뉴스를 고치고 새 표지가 채팅 옆에 열려요.">
+<img src="docs/images/readme/v8/shared-sessions.webp" width="100%" alt="Food expo 프로젝트에서 Mina가 Sam의 Expo card news 세션을 열고, Sam의 단계를 펼쳐 본 뒤 결과물을 열어요. 청록색 표지의 평범한 카드뉴스 네 장이에요. Mina가 팀의 새 브랜드 사진과 카드뉴스 스킬로 다시 만들어 달라고 하면, Mina의 권한으로 처리된 트리나의 답이 같은 파일에 사진이 들어간 네 장을 새로 만들어요. 큼직한 B14 표지, 박스 크기, 박람회 10% 할인, 오후 2시 라이브 시연까지요.">
 
 ### 팀 전체의 두뇌로, 내 컴퓨터에서 일해요
 
 트리나 AI는 팀 서버에서 돌고, 실제 작업은 내 컴퓨터의 내 크롬에서, 내가 로그인한 사이트로 해요. 내 컴퓨터는 서버가 시킨 일만 해요. 허용한 사이트를 열고, 연결한 앱을 쓰고, 내가 ‘실행’을 눌러 승인한 명령을 실행하는 것만요. 웹사이트에서는 구매·결제, 영구 삭제, 내 이름으로 메시지나 글을 보내기 전에 먼저 물어봐요.
 
-<img src="docs/images/readme/v7/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요.">
+<img src="docs/images/readme/v8/your-chrome.webp" width="100%" alt="Mina가 내 컴퓨터의 Expo booth staff.xlsx를 첨부하고, 자기 크롬에서 사무실 행사 페이지에 이 사람들을 등록해 달라고 해요. 트리나는 시트를 읽고 팀의 Expo brief에서 페이지 주소를 찾아, Mina의 크롬에서 Dawnroute 행사 페이지 두 단계를 채워요. 1단계에 네 명, 2단계에 목·금 근무 시간이에요. 페이지에 “4 people and 8 shifts saved for booth B14”가 떠요.">
 
 ### 구글 드라이브처럼 폴더를 공유하면, 각자의 AI 권한도 그대로
 
 폴더를 사람이나 그룹에 공유하고, 보기·편집 권한을 주거나 몇 사람만 열 수 있게 제한해요. 사람이든 그 사람의 AI든 파일을 열 때마다 서버의 권한 확인 한 곳을 거치니까, 각자의 AI는 그 사람이 열 수 있는 것만 열어요. Mina가 Finance를 못 열면 Mina의 AI도 못 열어요. [권한은 이렇게 돌아가요](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v7/folder-access.webp" width="100%" alt="관리 › 폴더 권한에서 관리자가 Sales 폴더의 공유 창을 열어 Marketing 그룹을 추가하고, 접근 제한을 켜고 Marketing을 보기 권한으로 바꾼 뒤 저장해요. ‘사람별로 열 수 있는 것’에서 Mina의 목록을 보면 Finance는 ‘열 수 없음’에 있어요. Mina의 AI도 Mina가 여는 폴더만 열어요.">
+<img src="docs/images/readme/v8/folder-access.webp" width="100%" alt="관리 › 폴더 권한에서 관리자가 Sales 폴더의 공유 창을 열어 Marketing 그룹을 추가하고, 접근 제한을 켜고 Marketing을 보기 권한으로 바꾼 뒤 저장해요. ‘사람별로 열 수 있는 것’에서 Mina의 목록을 보면 Finance는 ‘열 수 없음’에 있어요. Mina의 AI도 Mina가 여는 폴더만 열어요.">
 
 **파일을 내용으로 찾아요.** 밤마다 팀 AI가 공유·그룹·프로젝트 폴더의 새 파일과 바뀐 파일을 읽고, 파일마다 무엇인지 한 줄씩 적어 둬요. 그래서 `temp.pdf`라는 스캔본이나 `IMG_2031.jpg`라는 사진도 내용으로 찾을 수 있어요. 이 작업은 팀 AI 계정으로 하고, 개인 폴더는 읽지 않아요. 가상 파일 2,238개로 시험했을 때 Claude Code는 질문 184개 중 이 한 줄 설명이 있으면 181개, 없으면 172개에서 맞는 파일을 찾았어요.
 
