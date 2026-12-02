@@ -8,7 +8,7 @@ Linear, leer un ticket de Jira. Cada app se conecta una vez. Para la mayoría no
 en la propia página de la app. Algunas apps, como GitHub, le dan en cambio una clave.
 
 :::note
-Antes de la versión 0.4.0, esta pantalla se llama **Servicios externos** (External services). Estas conexiones usan MCP,
+Estas conexiones usan MCP,
 una forma habitual de que las apps ofrezcan herramientas a una IA; no necesita saber más para usarlas.
 :::
 

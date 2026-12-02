@@ -183,7 +183,9 @@ curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
 ```
 
 It puts one small program in `~/.trina-chrome`, registers it with your browsers and adds it to Claude Code, Codex and the
-Claude desktop app when they are there (no sudo, only your own files). Quit your AI app and open it again, press
+Claude desktop app when they are there (no sudo, only your own files). Each step prints the settings file it changed;
+Codex's is in `$CODEX_HOME` when that is set. To set up only one app, add `-s -- --only claude` (or `codex`,
+`claude-desktop`) after `sh`. Quit your AI app and open it again, press
 **Done — check** in the extension, then ask: *"Open example.com in my Chrome and summarize it."* The first time the AI needs
 a site, a small window in that profile asks you. **Connect all profiles** turns on every Chrome, Edge and Brave profile
 that has the extension with no click, and opens the store page in the others. Windows and Linux: coming soon.

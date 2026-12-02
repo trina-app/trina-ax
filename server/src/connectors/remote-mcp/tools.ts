@@ -21,6 +21,7 @@ import { GROUP_TOOLS, groupTool, groupTools } from './groups'
 import { mergeSources, ROOM_SEND, ROOM_TOOLS, roomReadTools, roomSendTool, roomTool } from './rooms'
 import { BROWSER_TOOL_NAMES, remoteBrowserOf, type BrowserOut, type Elicit } from './browser'
 import { grantApp } from './oauth'
+import { invalidInput, takes, withAliases } from './input'
 
 const WRITE = new Set(['write', 'edit', 'upload_file', 'create_upload_link', 'share_skills'])
 // the connector's own tools (not FILE_TOOLS); create_download_link is read-scope (not in WRITE)
@@ -75,8 +76,26 @@ export class RemoteTools {
     const scope = openScope(this.ctx.db, grant.id, session, oauth.now())
     return remoteBrowserOf(this.ctx).call({ oauth, token, grant, clientName: grantApp(this.ctx.db, grant.id) ?? 'An app', name, args, session, scope, signal, elicit })
   }
+  /**
+   * Why this connection may not call `name`, and what the person can do. A tool for owners and admins (groups.ts)
+   * is not something a member gets by reconnecting; the others are boxes on the consent page.
+   */
+  private missingScope(userId: string, name: string, scopes: string[]): string {
+    if (GROUP_TOOLS.has(name)) {
+      const role = this.ctx.files.principal(userId).role
+      return role === 'owner' || role === 'admin'
+        ? `This connection has no permission for ${name}, a tool for the team's owners and admins: it was made before that, or while you were not one: disconnect it and connect again to use it.`
+        : `Only the team's owners and admins can use ${name}. Ask one of them, or see the people and groups in the team app.`
+    }
+    if (!scopes.includes('mcp:read')) return 'This connection has no permission to read the team files. Disconnect it in the AI app and connect again.'
+    if (name === ROOM_SEND && scopes.includes(ROOMS_SCOPE)) return 'This connection has no permission to send messages (it may read the chat rooms). To send, disconnect it and connect again with "Write in conversations" ticked.'
+    if (ROOM_TOOLS.has(name)) return 'This connection has no permission to read the team chat rooms. To use them, disconnect it and connect again with "Read conversations" ticked.'
+    return 'This connection has no permission to save files: it may only read. To save, disconnect it and connect again with "Write files" ticked.'
+  }
   async call(token: string, name: string, args: unknown, signal?: AbortSignal, session: string | null = null) {
     const oauth = this.oauth(), grant = oauth.authenticate(token)
+    // path for file_path, room_id for room (input.ts): the name another tool uses is taken, not refused
+    args = withAliases(name, args)
     if (BROWSER_TOOL_NAMES.has(name)) return this.browser(token, name, args, signal, session) as unknown as ReturnType<typeof result>
     oauth.rate('tool-user', grant.user_id, 120)
     if (name !== 'skills_list' && name !== 'share_skills' && !CONNECTOR_ONLY.has(name) && !GROUP_TOOLS.has(name) && !ROOM_TOOLS.has(name) && !Object.hasOwn(FILE_TOOLS, name)) return result('Unknown tool.', true)
@@ -99,7 +118,7 @@ export class RemoteTools {
       if (signal?.aborted) throw new OAuthError('invalid_request', 400)
       const fresh = oauth.authenticate(token), scopes = JSON.parse(fresh.scopes) as string[]
       if (!scopes.includes('mcp:read') || (WRITE.has(name) && !scopes.includes('mcp:write')) || (GROUP_TOOLS.has(name) && !scopes.includes(ADMIN_SCOPE))
-        || (ROOM_TOOLS.has(name) && !scopes.includes(ROOMS_SCOPE)) || (name === ROOM_SEND && !scopes.includes(ROOMS_WRITE_SCOPE))) return result('This connection has no permission for that tool. Reconnect with the required scope.', true)
+        || (ROOM_TOOLS.has(name) && !scopes.includes(ROOMS_SCOPE)) || (name === ROOM_SEND && !scopes.includes(ROOMS_WRITE_SCOPE))) return result(this.missingScope(fresh.user_id, name, scopes), true)
       const user = this.ctx.files.principal(fresh.user_id)
       // what this session read before (an idle scope without a session is forgotten here); any call keeps it in use
       const scope = openScope(this.ctx.db, fresh.id, session, oauth.now())
@@ -131,7 +150,7 @@ export class RemoteTools {
       }
       const policy = this.policy(user.id)
       if (name === 'skills_list') {
-        if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length)) return result('Invalid input.', true)
+        if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length)) return result('Invalid tool input: skills_list takes no fields. Send {}.', true)
         // and the team rules the in-app AI follows (chat/prompt.ts teamRuleFiles: the first SKILL_FILES_MAX the person may read),
         // marked rule: true; the client reads them with read, so they join the read scope as any read does
         const rules = teamRuleFiles(this.ctx.files, user)
@@ -169,7 +188,7 @@ export class RemoteTools {
         return result(out.text, out.isError)
       }
       const input = FILE_TOOLS[name as FileToolName].input.safeParse(args ?? {})
-      if (!input.success) return result('Invalid tool input.', true)
+      if (!input.success) return result(invalidInput(input.error, takes(FILE_TOOLS[name as FileToolName].input)), true)
       let notes: string[] = [], changed: string | null = null
       if (WRITE.has(name)) {
         const filePath = (input.data as { file_path: string }).file_path

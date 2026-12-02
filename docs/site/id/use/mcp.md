@@ -8,7 +8,7 @@ Jira. Anda menghubungkan setiap aplikasi sekali. Untuk sebagian besar aplikasi t
 di halaman aplikasi itu sendiri. Beberapa aplikasi, seperti GitHub, memberi Anda kunci sebagai gantinya.
 
 :::note
-Sebelum versi 0.4.0, layar ini bernama **External services**. Koneksi ini memakai MCP, cara umum bagi aplikasi untuk
+Koneksi ini memakai MCP, cara umum bagi aplikasi untuk
 menyediakan alat bagi AI; Anda tidak perlu tahu lebih jauh untuk memakainya.
 :::
 

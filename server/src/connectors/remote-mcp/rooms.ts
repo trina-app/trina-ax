@@ -25,6 +25,7 @@ import { readRoomFileFor } from '../../chat/room-tools'
 import { roomWidening, sourceKey, type ReadSource } from '../../chat/read-scope'
 import type { McpContent } from '../../turns'
 import type { WriteScope } from './upload'
+import { invalidInput, takes } from './input'
 
 export const ROOMS_READ_TOOLS: ReadonlySet<string> = new Set(['rooms', 'room_read', 'room_file'])
 export const ROOM_SEND = 'room_send'
@@ -61,7 +62,6 @@ export const roomSendTool = {
 
 export interface RoomToolOut { content: McpContent[]; isError?: boolean; seen: ReadSource[] }
 const out = (text: string, isError = false, seen: ReadSource[] = []): RoomToolOut => ({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}), seen })
-const zodText = (e: z.ZodError) => 'Invalid input: ' + e.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
 
 /** "@everyone" in the user's language ("@전체", the everyone room's own name there) where a mention may start: the
  * app sends it only from its "@" list, and it notifies everyone; through an AI app it is not offered. A Latin word
@@ -108,21 +108,21 @@ export async function roomTool(ctx: AppContext, user: Principal, name: string, a
   try { roomsOf(ctx).syncFor(userId) } catch { /* the member rows decide */ }
   if (name === 'rooms') {
     const a = RoomsInput.safeParse(args ?? {})
-    if (!a.success) return out(zodText(a.error), true)
+    if (!a.success) return out(invalidInput(a.error, takes(RoomsInput)), true)
     const search = isRoomSearch(a.data)
     const r = search ? searchRooms(db, userId, tz, a.data) : listRooms(db, userId, tz, a.data.room)
     return out(r.text, !r.ok, seenOf(r))
   }
   if (name === 'room_read') {
     const a = ReadInput.safeParse(args ?? {})
-    if (!a.success) return out(zodText(a.error), true)
+    if (!a.success) return out(invalidInput(a.error, takes(ReadInput)), true)
     // the members with their ids: room_send mentions people by id
     const r = readRoom(db, userId, tz, { ...a.data, memberIds: true })
     return out(r.text, !r.ok, seenOf(r))
   }
   if (name === 'room_file') {
     const a = FileInput.safeParse(args ?? {})
-    if (!a.success) return out(zodText(a.error), true)
+    if (!a.success) return out(invalidInput(a.error, takes(FileInput)), true)
     const seen: ReadSource[] = []
     const r = await readRoomFileFor({
       ctx, userId, timeZone: tz, signal: signal ?? new AbortController().signal,
@@ -156,7 +156,7 @@ function shownMentions(db: Database, roomId: string, text: string): Set<string> 
 function send(ctx: AppContext, userId: string, args: unknown, scope: WriteScope, tz: string): RoomToolOut {
   const db = ctx.db, sources = scope.sources
   const a = RoomSendInput.safeParse(args ?? {})
-  if (!a.success) return out(zodText(a.error), true)
+  if (!a.success) return out(invalidInput(a.error, takes(RoomSendInput)), true)
   const { room: roomRef, text, thread, mentions = [] } = a.data
   if (!text.trim()) return out('The message is empty.', true)
   const roomId: string = roomRef.trim()

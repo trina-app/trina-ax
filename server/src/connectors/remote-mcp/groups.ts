@@ -30,6 +30,7 @@ import { OAuthError } from './policy'
 import { liveStatuses, statusForAi } from '../../auth/status-messages'
 import { teamTimeZone } from '../../admin/settings'
 import type { RemoteOAuth } from './oauth'
+import { invalidInput } from './input'
 
 export const GROUP_TOOLS: ReadonlySet<string> = new Set(['people_list', 'groups_list', 'group_create', 'group_update', 'group_delete'])
 const CHANGES = new Set(['group_create', 'group_update', 'group_delete'])
@@ -253,7 +254,7 @@ function accessText(ctx: AppContext, seen: SeenStates, touched: readonly Person[
 
 function peopleList(ctx: AppContext, args: unknown): GroupOutcome {
   const input = PeopleListInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send nothing, or query (text).')
+  if (!input.success) return fail(invalidInput(input.error, 'Send nothing, or query (text).'))
   const q = (input.data.query ?? '').normalize('NFC').toLowerCase()
   const all = (ctx.db.query("SELECT id, name, username, CASE WHEN guest = 1 THEN 'guest' ELSE role END AS role FROM users WHERE status = 'active' AND deleted_at IS NULL ORDER BY name, id").all() as Omit<Person, 'status'>[])
     .filter((p) => !q || p.name.normalize('NFC').toLowerCase().includes(q) || p.username.toLowerCase().includes(q))
@@ -268,7 +269,7 @@ function peopleList(ctx: AppContext, args: unknown): GroupOutcome {
 
 function groupsList(ctx: AppContext, args: unknown): GroupOutcome {
   const input = GroupsListInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send nothing, group (name or id), or offset (a number).')
+  if (!input.success) return fail(invalidInput(input.error, 'Send nothing, group (name or id), or offset (a number).'))
   let all: Group[]
   if (input.data.group !== undefined) {
     const g = findGroup(ctx, input.data.group)
@@ -307,7 +308,7 @@ function groupsList(ctx: AppContext, args: unknown): GroupOutcome {
 
 function groupCreate(ctx: AppContext, user: Principal, args: unknown): GroupOutcome {
   const input = GroupCreateInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send name (1-100 characters), and optionally description and members (usernames or ids).')
+  if (!input.success) return fail(invalidInput(input.error, 'Send name (1-100 characters), and optionally description and members (usernames or ids).'))
   const found = findPeople(ctx, input.data.members ?? [])
   const no = refused(found)
   if (no) return no
@@ -320,7 +321,7 @@ function groupCreate(ctx: AppContext, user: Principal, args: unknown): GroupOutc
 
 function groupUpdate(ctx: AppContext, user: Principal, args: unknown): GroupOutcome {
   const input = GroupUpdateInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send group (name or id) and at least one of name, description, add, remove.')
+  if (!input.success) return fail(invalidInput(input.error, 'Send group (name or id) and at least one of name, description, add, remove.'))
   const g = findGroup(ctx, input.data.group)
   if (!g) return unknownGroup(input.data.group)
   const add = findPeople(ctx, input.data.add ?? []), remove = findPeople(ctx, input.data.remove ?? [])
@@ -362,7 +363,7 @@ function groupUpdate(ctx: AppContext, user: Principal, args: unknown): GroupOutc
 
 function groupDelete(ctx: AppContext, user: Principal, args: unknown): GroupOutcome {
   const input = GroupDeleteInput.safeParse(args ?? {})
-  if (!input.success) return fail('Invalid tool input: send group (name or id).')
+  if (!input.success) return fail(invalidInput(input.error, 'Send group (name or id).'))
   const g = findGroup(ctx, input.data.group)
   if (!g) return unknownGroup(input.data.group)
   const folder = folderOf(ctx, g.id)

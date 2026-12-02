@@ -27,6 +27,10 @@ export function installScript(version: string, sums: Record<keyof typeof TARGETS
 # Trina AX in Chrome for Claude Code, Codex and Claude: the one-time setup on a Mac (version ${version}).
 # What it does: puts one program in ~/.trina-chrome (checked by its sha256 below), registers it with your browsers
 # and adds it to Claude Code, Codex and the Claude desktop app when they are there. No sudo; only your own files.
+# Each step names the settings file it changed. Codex's is in $CODEX_HOME when that is set, Claude Code's in
+# $CLAUDE_CONFIG_DIR when that is set.
+# Only some apps: add  -s -- --only claude  (or codex, claude-desktop; several with commas) after "sh".
+# It ends with an error (exit 1) when no Chrome, Edge or Brave with the extension is found: install them and run it again.
 # Undo: ~/.trina-chrome/bin/trina-chrome uninstall
 set -eu
 
