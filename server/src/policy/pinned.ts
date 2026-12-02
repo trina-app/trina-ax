@@ -196,6 +196,14 @@ function openDir(root: string, segs: readonly string[]): number {
   return fd
 }
 
+/** The folder `abs` held open (O_DIRECTORY), reached without a link at any step below a team root. The caller closes
+ * it. (ripgrep searches from it: files/search.ts runRg.) */
+export function openDirPinned(abs: string): number {
+  const t = teamPathOf(abs)
+  if (!t) return fs.openSync(abs, C.O_RDONLY | C.O_DIRECTORY)
+  return openDir(t.root, t.segs)
+}
+
 /** Run `fn` with the open parent folder of team path `segs` (non-empty) and the last name. */
 function inParent<T>(root: string, segs: readonly string[], fn: (dir: number, name: string) => T): T {
   const dir = openDir(root, segs.slice(0, -1))
@@ -256,17 +264,27 @@ export interface DirEntry { name: string; isFile(): boolean; isDirectory(): bool
 const DT_DIR = 4, DT_REG = 8, DT_LNK = 10
 const entry = (name: string, type: number): DirEntry => ({ name, isFile: () => type === DT_REG, isDirectory: () => type === DT_DIR, isSymbolicLink: () => type === DT_LNK })
 
-/** fs.readdirSync(abs, { withFileTypes: true }) of the folder reached without a link. */
-export function readdirTypesPinned(abs: string): DirEntry[] {
+/** At most `max` entries of a folder, read as a stream (a huge folder is not read whole; Linux and plain node:fs). */
+function firstOf(dirPath: string, max: number): fs.Dirent[] {
+  const out: fs.Dirent[] = []
+  const d = fs.opendirSync(dirPath)
+  try { for (let e = d.readSync(); e && out.length < max; e = d.readSync()) out.push(e) } finally { d.closeSync() }
+  return out
+}
+
+/** fs.readdirSync(abs, { withFileTypes: true }) of the folder reached without a link. `max`: at most that many entries
+ * (Linux reads only those; macOS reads the names and keeps the first). */
+export function readdirTypesPinned(abs: string, max = Infinity): DirEntry[] {
   const t = teamPathOf(abs)
-  if (!t) return fs.readdirSync(abs, { withFileTypes: true })
+  const all = max === Infinity
+  if (!t) return all ? fs.readdirSync(abs, { withFileTypes: true }) : firstOf(abs, max)
   const m = platform()
-  if (m === 'plain') return plain(t.root, t.segs, () => fs.readdirSync(abs, { withFileTypes: true }))
+  if (m === 'plain') return plain(t.root, t.segs, () => all ? fs.readdirSync(abs, { withFileTypes: true }) : firstOf(abs, max))
   const dir = openDir(t.root, t.segs)
   try {
-    if (m === 'linux') return fs.readdirSync(`/proc/self/fd/${dir}`, { withFileTypes: true })
+    if (m === 'linux') return all ? fs.readdirSync(`/proc/self/fd/${dir}`, { withFileTypes: true }) : firstOf(`/proc/self/fd/${dir}`, max)
     // DT_UNKNOWN (a file system that does not say): asked of the entry itself, without following it
-    return mac()!.readdir(dir).map((e) => {
+    return mac()!.readdir(dir).slice(0, max).map((e) => {
       if (e.type !== 0) return entry(e.name, e.type)
       let st: fs.Stats | null = null
       try { st = mac()!.fstatat(dir, e.name) } catch { /* gone */ }

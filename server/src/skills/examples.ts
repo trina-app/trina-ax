@@ -23,6 +23,7 @@ import { landingSkill, readWelcome } from '../onboarding/welcome'
 import { atLeast, type Principal } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { badSegment, hiddenEntry } from '../policy/names'
+import { lstatPinned, readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 /** The kept skills in the order a member meets them (FLOW-v6.3 §4.2): the one for their own text first, then the
  * everyday office skills (docs/decisions/20261122-onboarding-everyday-skills.md), then the ones with a topic, the company
@@ -53,10 +54,11 @@ export function countDocuments(ctx: Pick<AppContext, 'files'>, user: Principal, 
   let files = 0, visited = 0, more = false
   /** false: stop the whole walk */
   const walk = (segs: string[], abs: string): boolean => {
-    let dir: fs.Dir
-    try { dir = fs.opendirSync(abs) } catch { return true }
+    // the folder reached without a link at any step (policy/pinned.ts)
+    let ents: DirEntry[]
+    try { ents = readdirTypesPinned(abs) } catch { return true }
     try {
-      for (let e = dir.readSync(); e; e = dir.readSync()) {
+      for (const e of ents) {
         if (++visited > COUNT_VISIT_MAX) { more = true; return false }
         if (hiddenEntry(e.name, segs.length) || badSegment(e.name) || e.isSymbolicLink()) continue
         if (e.name.startsWith('.') || e.name.startsWith('~$') || isSystemName(e.name)) continue
@@ -64,7 +66,7 @@ export function countDocuments(ctx: Pick<AppContext, 'files'>, user: Principal, 
         if (skipped.has(fold(c.join('/')))) continue
         const at = path.join(abs, e.name)
         let st: fs.Stats
-        try { st = fs.lstatSync(at) } catch { continue }
+        try { st = lstatPinned(at) } catch { continue }
         if (st.isDirectory()) {
           if (rules.canList(user, c) && !walk(c, at)) return false
         } else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, c), 'read')) {
@@ -72,7 +74,7 @@ export function countDocuments(ctx: Pick<AppContext, 'files'>, user: Principal, 
           files++
         }
       }
-    } catch { /* a folder that changed while it was read: what was counted stands */ } finally { try { dir.closeSync() } catch { /* closed */ } }
+    } catch { /* a folder that changed while it was read: what was counted stands */ }
     return true
   }
   walk(r.segs, r.abs)

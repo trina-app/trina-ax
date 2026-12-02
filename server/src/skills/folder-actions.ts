@@ -43,7 +43,7 @@ import { readerCheck } from '../files/share-readers'
 import { allowSkillAction, dropSkillAction, projectLevelPossible, skillRootOf, type SkillActionGrant } from './guard'
 import { copyNameOk, withName, type Level } from './move'
 import { mayChangeSkill, skillAtPath, skillOfFile, type SkillRef } from './versions'
-import { readdirPinned } from '../policy/pinned'
+import { lstatPinned, readdirPinned, readdirTypesPinned, type DirEntry } from '../policy/pinned'
 
 export type FolderAction = 'move' | 'copy' | 'rename'
 export interface FolderActionInput { action: FolderAction; path: string; to_folder?: string; new_name?: string }
@@ -220,10 +220,10 @@ function walk(ctx: AppContext, user: Principal, rules: RuleSet, rel: string): Fi
   if (badSegment(top.normalize('NFC')) || hiddenChars(top)) refuse(`the name '${r.rel}' cannot be shown as it is on the card`)
   const visit = (relp: string) => {
     const abs = path.join(root, ...relp.split('/'))
-    const st = fs.lstatSync(abs)
+    const st = lstatPinned(abs)
     if (st.isSymbolicLink()) refuse(`'${relp}' is a link; links are not moved into or out of skill folders`)
     if (st.isDirectory()) {
-      for (const n of fs.readdirSync(abs).sort()) {
+      for (const n of readdirPinned(abs).sort()) {
         // a name the card cannot show as it is (control, invisible or direction characters): refused, never shown
         const bad = badSegment(n.normalize('NFC'))
         if (bad || hiddenChars(n)) refuse(`a name in '${relp}' cannot be shown as it is on the card (${bad ?? 'invisible or direction-changing characters'})`)
@@ -244,8 +244,8 @@ function walk(ctx: AppContext, user: Principal, rules: RuleSet, rel: string): Fi
 
 /** The child folder of `abs` named skills (any letter case), as on disk, or null. */
 function skillsChild(abs: string): string | null {
-  let names: fs.Dirent[]
-  try { names = fs.readdirSync(abs, { withFileTypes: true }) } catch { return null }
+  let names: DirEntry[]
+  try { names = readdirTypesPinned(abs) } catch { return null }
   return names.find((d) => fold(d.name) === 'skills' && d.isDirectory())?.name ?? null
 }
 
@@ -256,7 +256,7 @@ function packageOf(ctx: AppContext, rel: string): string | null {
   const s = segsOf(rel)
   for (let n = segsOf(rf).length + 1; n <= s.length; n++) {
     const dir = s.slice(0, n).join('/')
-    try { if (fs.lstatSync(path.join(ctx.files.fx.root, ...dir.split('/'), 'SKILL.md')).isFile()) return dir } catch { /* none here */ }
+    try { if (lstatPinned(path.join(ctx.files.fx.root, ...dir.split('/'), 'SKILL.md')).isFile()) return dir } catch { /* none here */ }
   }
   return null
 }
@@ -395,7 +395,7 @@ function plan(ctx: AppContext, user: Principal, a: FolderActionInput): FolderPla
   const srcRoot = skillRootOf(from), dstRoot = skillRootOf(to)
   if (personalSkills(to) || (personalSkills(from) && !srcRoot)) refuse('the user\'s own skills folder (users/<id>/skills) is a skill level of its own', 'move or copy a whole skill there or from there with move_skill; for any other file, pick another folder')
   // the folder it goes into is there (a skills folder that is not there yet is made for a skill going into it)
-  const dirThere = (rel: string) => { try { return fs.lstatSync(path.join(fx.root, ...segsOf(rel))).isDirectory() } catch { return false } }
+  const dirThere = (rel: string) => { try { return lstatPinned(path.join(fx.root, ...segsOf(rel))).isDirectory() } catch { return false } }
   const toFolder = parentOf(to)
   if (!dirThere(toFolder) && !(dstRoot && rootFolder(to) === toFolder && dirThere(parentOf(toFolder)))) refuse(`the folder '${toFolder}' is not there`, 'pick a folder that is there (list), or the user can make it on the Files screen')
   if (isDir && fromSegs.length === 1 && fold(fromSegs[0]!) === 'skills') refuse('skills/ is the team\'s skills folder: moving or renaming it would stop every team skill and team rule for everyone at once', ADMIN)
@@ -436,7 +436,7 @@ function skillsIn(ctx: AppContext, rel: string, isDir: boolean): SkillRef[] {
       if (++n > 2000 || name.startsWith('.')) continue
       const r = `${dir}/${name}`
       let st: fs.Stats
-      try { st = fs.lstatSync(path.join(ctx.files.fx.root, ...r.split('/'))) } catch { continue }
+      try { st = lstatPinned(path.join(ctx.files.fx.root, ...r.split('/'))) } catch { continue }
       if (st.isDirectory()) walkDir(r)
       else if (/\.md$/i.test(name)) { const s = skillAtPath(ctx, r); if (s && !out.some((x) => x.path === s.path)) out.push(s) }
     }
