@@ -1,5 +1,5 @@
 -- min_compatible_reader: 1
--- Component B (rooms, 477): someone added me to a group chat or a private channel (rooms/service.ts createGroup and invite)
+-- Component B (rooms, 478; 477 is open PR #961): someone added me to a group chat or a private channel (rooms/service.ts createGroup and invite)
 -- leaves one quiet Activity line "{who} added you to {chat}", never a push (docs/decisions/20261202-activity-quiet-cleanup.md).
 -- Before, the room only appeared in the list, empty, until someone wrote.
 --   room_added_notices: one row per person added (source_id = the room's "created"/"added" event line, a message id;

@@ -19,7 +19,7 @@
 
 - **Ask:** someone added me to a group chat or a private channel; nothing told me until someone wrote.
 - **Rule:** one Activity line "{who} added you to {chat}" (an unnamed group chat: "a group chat"), never a push, shown
-  whatever the settings (like "{who} joined '{project}'"). Its own table `room_added_notices` (migration 477), source the
+  whatever the settings (like "{who} joined '{project}'"). Its own table `room_added_notices` (migration 478), source the
   room's event line. It opens the chat while I am in it, and opening the chat reads it. Project rooms are not included
   (their people come from the project, which has its own line).
 
