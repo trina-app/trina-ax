@@ -125,3 +125,34 @@ only when the fallback is in use (not shown to members).
 ## Changes to the approach while building
 
 Filled in as the build finds them (Bun 1.3.12, the CI pin, and the shipped Bun).
+
+1. **Linux does not use `cc`.** `bun:ffi` `cc` (TinyCC) links the shim against `libc.so`, which only the C development
+   package (`libc6-dev`) installs; in the `oven/bun:1.3.12` image (Debian, glibc 2.41, amd64 and arm64) it fails with
+   "library 'c' not found", and `-nostdlib` leaves `openat` undefined. Linux calls glibc through `bun:ffi` `dlopen`
+   instead: the Linux ABIs (x86_64, arm64) pass a variadic `int` like a named one, so `openat(dirfd, name, flags, mode)`
+   gets its mode (checked: files made 0640 / 0600 as asked), and errno is read right after a failed call from
+   `__errno_location()` of the calling thread with `read.i32` (no allocation in between; per call, so a worker thread
+   reads its own). `renameat2` (glibc 2.28+) gives exchange and no-replace. macOS keeps the `cc` shim (returns
+   `-errno`); a plain `dlopen` call there gave new files a random mode (Apple arm64 passes variadic arguments on the
+   stack), which is why the shim calls `openat` as variadic. The shim declares its functions itself, no system
+   headers, so it builds on an office Mac without Xcode's tools.
+2. **Folder listings** (the recursive delete) on Linux read `/proc/self/fd/<fd>`; on macOS `/dev/fd/<fd>` cannot be
+   listed (ENOTDIR), so the listing reads the path the open folder reports (F_GETPATH). A listing only names entries;
+   every removal is by name in the held folder, so a listing of the wrong folder can only leave the folder not empty
+   (the delete then fails), never remove something elsewhere.
+3. **lstat by name** opens the entry (Linux `O_PATH|O_NOFOLLOW`, macOS `O_SYMLINK|O_NONBLOCK`) and `fstat`s it, rather
+   than parsing `struct stat` from `fstatat` (its layout differs per OS and architecture).
+4. **Copies** (copy a file, copy a folder, a version kept before a replace, an upload from another volume) read the
+   source through its held folder and copy descriptor to descriptor on Bun's file threads (4 MiB pieces, then fsync).
+   APFS clones are no longer used for these copies.
+5. **Self-test** runs at the first write (not at start-up), in a private folder under the system temp folder (the
+   module does not know the data folder). On failure it logs one warning and the next backend is tried (Linux `procfd`,
+   then path calls); Admin › Diagnostics shows "Team file saves" only while a fallback is in use.
+6. **Not changed:** the office text cache and the dev environment's stage folders (in the server's data folder, which
+   no run can write); the Windows-only branch of a move onto an empty folder (the server does not run on Windows).
+7. **Decision file** named after the branch (`docs/decisions/20261202-store-race-free-writes.md`, the folder's rule)
+   instead of `20261202-files-dirfd-writes.md`.
+8. **Linux attack probe R1** is in `tests/linux/srt-attack.ts` (her run swaps `users/alice/r1` for a link to
+   `data/r1-outside` for 5 s while the server saves there in a loop). It runs with the Linux suite (the queue job of
+   item 4, or by hand before the batch); the unit race test covers the same swap and was run in the `oven/bun:1.3.12`
+   arm64 image.

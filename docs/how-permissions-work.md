@@ -232,6 +232,12 @@ not from `authorize()`.
 - After the walk, `realpath` must equal the root plus the names found [`server/src/policy/resolve.ts:80-85`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/resolve.ts#L80-L85).
 - Creating a name that differs from an existing sibling only by case, Unicode form or width is refused
   [`server/src/policy/authorize.ts:94-100`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/server/src/policy/authorize.ts#L94-L100).
+- Writes (save, replace, upload, new folder, move, copy, trash, recursive delete) do not resolve the path again. They
+  walk from the team root one name at a time with `O_NOFOLLOW|O_DIRECTORY`, keep the last folder open and change names
+  inside it only (`openat`, `mkdirat`, `renameat`, `unlinkat`); the open folder must still be at its checked path before
+  and after the change. A person's own dev environment run that swaps a folder for a link mid-write gets "path changed
+  while writing" [`server/src/files/dirfd.ts`](../server/src/files/dirfd.ts),
+  [decision](decisions/20261202-store-race-free-writes.md).
 
 Tests: [`tests/unit/policy.test.ts:45-90`](https://github.com/trina-app/trina-ax/blob/f960db8bc47edea670071d2e8685071778911ca0/tests/unit/policy.test.ts#L45-L90) (symlinks, case, look-alikes, same message for denied and missing).
 

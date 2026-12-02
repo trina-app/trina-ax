@@ -29,6 +29,7 @@ import { requiredReaderLevel } from '../db'
 import { rolloutTurn } from './rollout'
 import { lastPrune, PRUNE_FIRST_MS, pruneVersions, PRUNE_TEXT, type PruneResult } from './prune'
 import { SYSTEM_PACKAGES_TEXT, systemPackagesDiagnostic } from './system-packages'
+import { DIRFD_TEXT, dirfdMode } from '../files/dirfd'
 import { configurePlan, currentPlan, effectiveConcurrency, planDiskBytes, planFileProblem } from './limits'
 import { configureNotices, noticesFileProblem } from './managed'
 import { feature, hostKind, isHosted } from './deployment'
@@ -542,6 +543,8 @@ export class OpsService {
     // for notifications, and a member's phone says only that the server is unavailable (QA TC-6929). Shown when wrong
     const pushDir = pushSecretsProblem({ dataDir: this.ctx.config.dataDir, teamRoot: this.ctx.config.teamRoot, secrets: path.join(this.ctx.config.dataDir, 'secrets', 'push') })
     if (pushDir) add('push_secrets', 'server', t(PUSH_SECRETS_TEXT.label), 'warn', t(PUSH_SECRETS_TEXT.problem(pushDir, host === 'hosted')))
+    // team-file writes on a fallback (files/dirfd.ts: no held-folder calls on this system): shown only then
+    try { const df = dirfdMode(); if (df.kind !== 'ffi') add('file_writes', 'server', t(DIRFD_TEXT.label), 'warn', t(DIRFD_TEXT.fallback(df.kind))) } catch (e) { add('file_writes', 'server', t(DIRFD_TEXT.label), 'fail', t(DIRFD_TEXT.fallback(String((e as Error)?.message ?? e).slice(0, 160)))) }
 
     // connection. Without the relay the line says what the server knows: a public address set up (tunnel.host, the
     // server's own domain; never the relay's team address) or the office network only (QA: a Linux server behind a

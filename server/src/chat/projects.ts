@@ -6,7 +6,7 @@ import type { FileService } from '../files/service'
 import { atLeast, inProjectZone, type Principal } from '../policy/access'
 import { authorize } from '../policy/authorize'
 import { Denied, ToolError } from '../policy/errors'
-import { verifyChain } from '../policy/resolve'
+import { withDir } from '../files/dirfd'
 import { badSegment, foldKey, volumeKey } from '../policy/names'
 import { fail } from '../http/errors'
 import { tr } from './i18n'
@@ -174,16 +174,9 @@ export function ensureProjectFolderEx(files: FileService, user: Principal, folde
     if (r.st && !r.st.isDirectory()) fail('validation', tr('projectFolderFile', locale), { fields: { 'body.folderPath': 'not a folder' } })
     return { path: r.rel, createdTop: null }
   }
-  let cur = files.fx.root
   let createdTop: string | null = null
-  for (let i = 0; i < r.segs.length; i++) {
-    cur = path.join(cur, r.segs[i]!)
-    if (i >= r.existing) {
-      verifyChain(files.fx.root, r.segs.slice(0, i + 1), true)
-      try { fs.mkdirSync(cur, { mode: 0o700 }); createdTop ??= cur } catch (e: any) { if (e.code !== 'EEXIST') throw e }
-    }
-  }
-  verifyChain(files.fx.root, r.segs)
+  // made one name at a time through held folders (files/dirfd.ts): a link swapped in on the way is refused
+  withDir(files.fx.root, r.segs, () => {}, { create: true, made: (segs) => { if (segs.length > r.existing) createdTop ??= path.join(files.fx.root, ...segs) } })
   return { path: r.rel, createdTop }
 }
 
