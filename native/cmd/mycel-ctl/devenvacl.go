@@ -210,6 +210,9 @@ type rule struct {
 	// own: the folder becomes the run account's for the run (devenv/rt/<runId> of a helper run: mycel-sandbox's socket
 	// folder must be its own and writable by nobody else); the server keeps r-x on it and rwx on what is made in it
 	own bool
+	// keep: add to the run account's entry, never take from it (a folder above a granted path: another grant of the
+	// same pass may have given it more, e.g. the folder of the exit file above the output file)
+	keep bool
 }
 
 // isSkillPath: team/skills or team/<area>/<name>/skills, or below them
@@ -306,7 +309,7 @@ func ancestorRule(segs []string) rule {
 		r.recurse = false
 		return r
 	}
-	return rule{ok: true, run: permX}
+	return rule{ok: true, run: permX, keep: true}
 }
 
 // ---------------- the files the server wrote for one run ----------------

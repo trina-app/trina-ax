@@ -146,6 +146,13 @@ func (w *aclWalker) apply(fd int, st *unix.Stat_t, dir bool, r rule, x xa, where
 		}
 	}
 	named := map[uint32]uint16{uint32(w.ids.run): r.run.bits(dir, mode)}
+	if r.keep {
+		for _, e := range cur {
+			if e.tag == aclUser && e.id == uint32(w.ids.run) {
+				named[uint32(w.ids.run)] |= e.perm
+			}
+		}
+	}
 	switch {
 	case r.deny || w.revoke:
 		named[uint32(w.ids.run)] = 0
