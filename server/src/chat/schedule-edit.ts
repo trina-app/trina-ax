@@ -11,6 +11,7 @@
 // pick another folder or none, and take places away (×), never add one; the person's own connections and their pinned
 // recipients stay on offer like the team connections. Saving stores them as the card showed them and ends a lapse.
 // Audited with what changed, never the title or the instruction.
+import { notOption, optionValue } from './card-answer'
 import crypto from 'node:crypto'
 import type { Locale, ScheduleReviewCard, ScheduleTaskEdit, ScheduleTemplateEdit } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
@@ -109,10 +110,12 @@ export function saveTask(ctx: AppContext, rt: ChatRuntime, userId: string, id: s
   const { input, stored, project, next, writable, card, options, requestId, scope } = checked(ctx, rt, userId, s, e, L, now)
   // a card that no longer matches first (its answers may have changed with it), then only its own answers
   if (e.requestId !== requestId) throw new HttpError('conflict', tr('scheduleCardChanged', L), { params: { reason: 'schedule_card_changed' } })
-  if (!options.some((o) => o.value === e.answer)) throw new HttpError('validation', tr('answerNotOption', L))
-  if (e.answer === 'cancel') return s
-  const connections = e.answer === 'save_write' ? writable.map((r) => r.id) : []
-  const cols = scopeColumns(scope.save, scope.sources, e.answer === 'save_write' ? scope.sends.map((x) => ({ connectionId: x.connectionId, pins: x.pins })) : [])
+  // an option by its value or by its button's words (chat/card-answer.ts); nothing else
+  const picked = optionValue(options, e.answer)
+  if (picked === null) throw new HttpError('validation', notOption(options.map((o) => o.label), L))
+  if (picked === 'cancel') return s
+  const connections = picked === 'save_write' ? writable.map((r) => r.id) : []
+  const cols = scopeColumns(scope.save, scope.sources, picked === 'save_write' ? scope.sends.map((x) => ({ connectionId: x.connectionId, pins: x.pins })) : [])
   const after = { title: input.title, prompt: input.prompt, ...stored }
   const changed = [
     ...(after.title !== s.title ? ['title'] : []), ...(after.prompt !== s.prompt ? ['prompt'] : []),

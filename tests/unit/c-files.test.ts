@@ -252,7 +252,21 @@ describe('trash', () => {
     expect(r.status).toBe(200)
     expect(r.body.entry.path).toBe('shared/t/doc (restored).md')
     expect(read('shared/t/doc (restored).md')).toBe('keep me')
-    expect((await A.json(`/api/files/trash/${d.body.trashId}/restore`, { method: 'POST', as: 'erin' })).status).toBe(404)
+    // again: already back, said as such (an Undo counts it as back), to someone who may read where it was
+    const again = await A.json(`/api/files/trash/${d.body.trashId}/restore`, { method: 'POST', as: 'erin' })
+    expect(again.status).toBe(409)
+    expect(again.body.error.params).toMatchObject({ reason: 'already_restored' })
+    // a restored item of a folder bob cannot read: the same 404 as no item at all
+    expect((await A.json(`/api/files/trash/${del2.body.trashId}/restore`, { method: 'POST', as: 'alice' })).status).toBe(200)
+    expect((await A.json(`/api/files/trash/${del2.body.trashId}/restore`, { method: 'POST', as: 'bob' })).status).toBe(404)
+    expect((await A.json(`/api/files/trash/${del2.body.trashId}/restore`, { method: 'POST', as: 'alice' })).status).toBe(409)
+  })
+  test('an item purged from the trash: 404, never "already back" (gap QA 2026-12-02: Undo said "Undone" for it)', async () => {
+    write('shared/t/gone.md', 'bye')
+    const d = await A.json('/api/files' + q({ path: 'shared/t/gone.md' }), { method: 'DELETE', as: 'alice' })
+    expect((await A.req(`/api/files/trash/${d.body.trashId}`, { method: 'DELETE', as: 'carol' })).status).toBe(204)
+    expect((await A.json(`/api/files/trash/${d.body.trashId}/restore`, { method: 'POST', as: 'alice' })).status).toBe(404)
+    expect(exists(T(), 'shared/t/gone.md')).toBe(false)
   })
   test('delete a folder as one item and restore it whole', async () => {
     write('shared/tf/a.md', 'a'); write('shared/tf/sub/b.md', 'bb')

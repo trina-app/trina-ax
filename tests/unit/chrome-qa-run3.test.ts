@@ -233,4 +233,51 @@ describe('history: the switch clears an MCP app\'s no; no profile named asks onl
     await runHistorySearch({ db: h.ctx.db, chrome: none as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 } }, { query: 'pricing' })
     expect(calls.filter((c) => c.ask).length).toBe(2)
   })
+
+  test('a profile that stays silent never holds the answer: once another answered, a moment more, then the answer goes (gap QA 2026-12-02)', async () => {
+    wipe('alice')
+    const a = await link('alice', { label: 'Work' }), b = await link('alice', { label: 'Home' })
+    const ps = [b, a].map((x) => ({ linkId: x.body.linkId, label: x === a ? 'Work' : 'Home', email: null, online: true, sites: [], onlyListed: false })) as ChromeProfile[]
+    const calls: { linkId: string; ask: boolean }[] = []
+    // Home is asked first and never answers until its own wait runs out (or the search lets it go); Work answers at once
+    const chrome = {
+      online: () => true, historyReady: () => true,
+      searchHistory: (_u: string, linkId: string, q: { ask: boolean }, o: { timeoutMs: number; signal?: AbortSignal }): Promise<ChromeHistoryResult | null> => {
+        calls.push({ linkId, ask: q.ask })
+        if (linkId === a.body.linkId) return Promise.resolve({ outcome: 'ok', items: [{ url: 'https://pricing.example/', title: 'Pricing', lastVisitTime: Date.now() - 1000, visitCount: 1 }] } as unknown as ChromeHistoryResult)
+        return new Promise((resolve) => {
+          const t = setTimeout(() => resolve(null), o.timeoutMs)
+          o.signal?.addEventListener('abort', () => { clearTimeout(t); resolve(null) }, { once: true })
+        })
+      },
+    }
+    const t0 = Date.now()
+    const r = await runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 20_000, quiet: 10_000 }, graceMs: 100 }, { query: 'pricing' })
+    expect(Date.now() - t0).toBeLessThan(2_000)
+    expect(r.isError).toBe(false)
+    expect(r.hits.map((x) => x.url)).toEqual(['https://pricing.example/'])
+    expect(r.text).toContain('The profile "Home" did not answer in time.')
+    // no window asked anywhere, and nothing searched twice
+    expect(calls.every((c) => !c.ask)).toBe(true)
+    expect(calls).toHaveLength(2)
+  })
+
+  test('none allows it yet: the window asks first in the profile the person is at (the side panel\'s)', async () => {
+    wipe('alice')
+    const a = await link('alice', { label: 'Work' }), b = await link('alice', { label: 'Home' })
+    const ps = [
+      { linkId: a.body.linkId, label: 'Work', email: null, online: true, sites: [], onlyListed: false },
+      { linkId: b.body.linkId, label: 'Home', email: null, online: true, sites: [], onlyListed: false, here: true },
+    ] as ChromeProfile[]
+    const asks: string[] = []
+    const chrome = {
+      online: () => true, historyReady: () => true,
+      searchHistory: async (_u: string, linkId: string, q: { ask: boolean }) => {
+        if (q.ask) asks.push(linkId)
+        return { outcome: q.ask ? 'denied' : 'needed' } as ChromeHistoryResult
+      },
+    }
+    await runHistorySearch({ db: h.ctx.db, chrome: chrome as never, userId: 'alice', profiles: ps, tz: 'Asia/Seoul', now: Date.now(), teamHosts: [], ask: true, timeoutMs: { ask: 1000, quiet: 500 } }, { query: 'pricing' })
+    expect(asks).toEqual([b.body.linkId, a.body.linkId])
+  })
 })

@@ -164,6 +164,10 @@ export default function Layout() {
   // shows beside a panel it keeps. The image viewer's own history entry is not a move (lib/imageViewer.ts)
   useEffect(() => setPanelExpanded(false), [location.key])
 
+  // the page part that could not load (ChunkErrorBoundary onFailed), by its address: the phone's bars show there
+  const [failedAt, setFailedAt] = useState<string | null>(null)
+  const pageFailed = failedAt === location.pathname
+
   // the app is exactly the window: only the areas inside it scroll (index.css html.app-shell)
   useEffect(() => {
     document.documentElement.classList.add('app-shell')
@@ -195,10 +199,11 @@ export default function Layout() {
           {/* a web browser not asked about notifications yet: one line, here on a computer (components/WebPushAsk.tsx) */}
           <WebPushAsk at="top" />
           {/* phones: where you are and one action at most (components/PhoneTopBar.tsx); not in a room or an AI chat */}
-          <PhoneTopBar />
+          <PhoneTopBar pageFailed={pageFailed} />
           <div className="min-h-0 flex-1">
-            {/* a page that cannot be loaded after a server update: here, with the rail still there (another page resets it) */}
-            <ChunkErrorBoundary resetKey={location.pathname}>
+            {/* a page that cannot be loaded after a server update: here, with the rail still there (another page resets it);
+                on a phone the top bar and the tab bar come back while it failed (a room's own header never came) */}
+            <ChunkErrorBoundary resetKey={location.pathname} onFailed={(f) => setFailedAt(f ? location.pathname : null)}>
               <Outlet />
             </ChunkErrorBoundary>
           </div>
@@ -207,7 +212,7 @@ export default function Layout() {
           <PhonePushAsk />
           <WebPushAsk at="bottom" />
           {/* phones: 트리나 · 대화 · 파일 · 나 (gone inside a room or an AI chat, whose message box needs the bottom) */}
-          <BottomTabs />
+          <BottomTabs pageFailed={pageFailed} />
           {/* phones: the 트리나 tab's ☰ drawer (the AI's history) */}
           <TrinaDrawer />
         </main>
