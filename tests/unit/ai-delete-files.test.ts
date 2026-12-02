@@ -1103,7 +1103,7 @@ describe('the prompt', () => {
     const withTool = buildTurnPrompt(h.ctx.files, input(['move_files', 'copy_files', 'delete_files']))
     expect(withTool).toContain(DELETE_RULE)
     expect(DELETE_RULE).toContain('only when the user\'s own message asks you to delete')
-    expect(withTool).toContain('nothing is deleted unless the user asks, and then only with delete_files (to the team trash, with Undo on its step)')
+    expect(withTool).toContain('nothing is deleted unless the user asks, and then only with delete_files (to the team trash, with Undo under your answer)')
     const without = buildTurnPrompt(h.ctx.files, input(['move_files', 'copy_files']))
     expect(without).not.toContain('delete_files')
     expect(without).toContain('you cannot delete files here: the user deletes them on the Files screen')

@@ -32,7 +32,7 @@ import { askConfirm, carriesAddress, opaqueParts } from '../../tools/url-gate'
 import { parse as parseHost } from 'tldts'
 import { MAX_BODY, type NetResponse } from './net'
 import { CallError, integrationsOf } from './service'
-import { accountKey, activeUser, bareUrl, isAdmin, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
+import { accountKey, activeUser, bareUrl, getRow, isAdmin, disabledTools, savedTools, templateCovers, toolsOffered, unconfirmedRow, type Row } from './store'
 import { getTeamSettings } from '../../admin/settings'
 import { noteScheduleUse } from './schedule-needs'
 import { pinForm } from '../../chat/schedule-scope'
@@ -200,12 +200,31 @@ function hiding(ctx: AppContext, start: Row[], run: (args: unknown, tc: TurnTool
     let r: TurnToolResult
     try { r = await run(args, tc, h) } catch (e) { throw new Error(h.hide(e instanceof Error ? e.message : String(e))) }
     const hide = svc.hider(rows)
+    // a call that failed while a connection it used needs a new sign-in or key now (its token expired or was revoked,
+    // the service refused its key: service.ts noteFailure, or it had none left: forCall): named for the chat, which
+    // raises that connection's own connect card (chat/reconnect-card.ts), so the person gets a button, not directions
+    const lost = r.isError ? signInLost(ctx, rows) : null
     return {
       ...r,
+      ...(lost ? { signInLost: lost } : {}),
       content: r.content.map((c) => (c.type === 'text' ? { ...c, text: hide(c.text) } : c)),
       ...(r.summary !== undefined ? { summary: hide(r.summary) } : {}),
     }
   }
+}
+
+/** The first of these connections that, read again now, needs a new sign-in or key from a person (not an app on the
+ * computer, which has none): its id, or null. The same test as the turn's list of connections that are not usable
+ * (connectedServices below). */
+export function signInLost(ctx: AppContext, rows: Row[]): string | null {
+  const seen = new Set<string>()
+  for (const r of rows) {
+    if (seen.has(r.id)) continue
+    seen.add(r.id)
+    const now = getRow(ctx.db, r.id)
+    if (now && !now.local_app && now.auth !== 'none' && (now.status === 'needs_auth' || !now.secret_enc)) return now.id
+  }
+  return null
 }
 
 const fail = (name: string, e: CallError, confirmed = false): TurnToolResult => {
@@ -2017,9 +2036,10 @@ export function integrationToolProvider(ctx: AppContext): TurnToolProvider {
           stopped = true
           // made from an admin's template: the person connects their own key again on a card in the chat
           if (row.template_id) { const own = methodOf(row.auth) ?? 'key'; lines.push(`- ${row.name} (team template, the user's own ${own}${row.status === 'needs_auth' ? ' stopped working' : ' is not connected yet'}): when they ask for ${row.name}, call connect_service with template "${row.template_id}" and name "${row.name}" so they can connect with their own ${own} (not in a scheduled run)`) }
-          // the person's own connection: they sign in again (or give a new key) on a card in the chat (QA TC-127)
-          else if (row.scope === 'personal' && !row.google_app) lines.push(`- ${row.name} (personal connection): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${methodOf(row.auth) === 'sign-in' ? 'sign in again' : methodOf(row.auth) === 'key' ? 'give the key' : 'fix it'} on a card in this chat (not in a scheduled run)`)
-          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'} (${row.google_app && row.scope === 'personal' ? `the user can fix it in Settings › Connectors › ${row.name}, Reconnect` : row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
+          // the person's own connection (a Google app too: its card starts Google's sign-in, audit 2026-12-02 #5): they
+          // sign in again (or give a new key) on a card in the chat (QA TC-127)
+          else if (row.scope === 'personal') lines.push(`- ${row.name} (personal connection): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'}. When they ask for ${row.name}, call connect_service with connection "${row.id}" and name "${row.name}" so they can ${methodOf(row.auth) === 'sign-in' ? 'sign in again' : methodOf(row.auth) === 'key' ? 'give the key' : 'fix it'} on a card in this chat (not in a scheduled run)`)
+          else lines.push(`- ${row.name} (${who} connection${sharedAccount(row)}${addedBy(row)}): not usable now, it needs ${methodOf(row.auth) === 'sign-in' ? 'a new sign-in' : methodOf(row.auth) === 'key' ? 'its key' : 'a look'} (${row.scope === 'team' && !row.google_app && adminHere ? `this user is an admin: call connect_service with connection "${row.id}" so they fix it on a card here (not in a scheduled run)` : 'an admin fixes it in Admin › Connected apps; tell the user to ask an admin'})`)
           continue
         }
         // an app on the person's computer (local.ts): only in a turn sent from the person's own desktop window, connected

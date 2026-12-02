@@ -307,6 +307,10 @@ export const SPECS: Record<string, Spec> = {
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} deleted a reply that is not there`) } },
   markChatThreadRead: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/messages/${w.ids.assistantMsg}/thread/read`, { upTo: w.ids.userMsg }), scope: 'own-alice-chat',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who} marked a question as a read reply`) } },
+  // Undo under an answer (chat/step-undone.ts): only the asker records steps of her own answer as undone; everyone else
+  // the 404 of a missing chat, and nothing is marked
+  markStepsUndone: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/messages/${w.ids.assistantMsg}/undone`, { stepIds: ['no-such-step'] }), scope: 'own-alice-chat',
+    check: (r, _w, who) => { if (who !== 'memberIn' && r.status < 300) throw new Error(`${who} marked steps of alice's answer as undone`) } },
   // "대화방에 보내기": alice's answer to the DM she shares with erin. Only alice; her chat used her own project folder, so
   // she is asked first ("confirm": how many, never who) and nothing is sent without confirm: true
   shareAnswerToRoom: { build: (c, w) => c.post(`/api/chats/${w.ids.chatA}/messages/${w.ids.assistantMsg}/share-to-room`, { roomId: w.ids.dmRoom, clientMessageId: cm() }), scope: 'own-alice-chat',

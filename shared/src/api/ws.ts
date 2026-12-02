@@ -199,6 +199,16 @@ export const AskUserRequest = z.object({
   options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
   multiple: z.boolean().optional(),
   allowText: z.boolean().optional(),
+  /** the AI's card that asks several things at once (2-4, shared/src/ask-questions.ts): each question with its own
+   * options, answered together with one send; `question` then names them all (askQuestionsText) and `intro` is the
+   * AI's line above them. A client that does not know this shows `question` and takes a typed answer. */
+  questions: z.array(z.object({
+    question: z.string(),
+    options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+    multiple: z.boolean().optional(),
+    allowText: z.boolean().optional(),
+  })).max(4).optional(),
+  intro: z.string().optional(),
   /** when the card closes by itself (the AI then continues without an answer) */
   expiresAt: z.string().optional(),
   /** 'server': a safety check the server raised inside a tool call (an unseen web address, saving where more people

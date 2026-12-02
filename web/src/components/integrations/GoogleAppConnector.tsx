@@ -43,6 +43,13 @@ function useGoogleAppFlow(app: GoogleAppId, current: () => Promise<GoogleAppView
 }
 export type GoogleAppFlowState = ReturnType<typeof useGoogleAppFlow>
 
+/** One app's own sign-in outside its page (the chat's connect card, components/chat/ConnectCard.tsx): the same steps as
+ * Connect and Reconnect there, its state read again from the server once Google is done. */
+export function useGoogleAppSignIn(app: GoogleAppId, onConnected: (v: GoogleAppView) => void) {
+  const current = useCallback(async () => (await api.call(API.myGoogleApps)).apps.find((x) => x.id === app)!, [app])
+  return useGoogleAppFlow(app, current, onConnected)
+}
+
 /**
  * The person's Google apps, for the Connectors page and each app's page: the views (null while loading; empty when this
  * server has none, an older server), one sign-in per app, Settings and Disconnect. Kept by the Connectors layout so a +

@@ -463,11 +463,25 @@ export const SkillFilesInput = z.strictObject({
   new_name: z.string().min(1).max(255).optional().describe('For rename: the new name only (it stays in its folder).'),
 })
 
+const AskOption = z.strictObject({ label: z.string(), value: z.string() })
+/** one item of ask_user's `questions` (shared/src/ask-questions.ts) */
+export const AskQuestionInput = z.strictObject({
+  question: z.string().min(1).max(500).describe('One short question: one thing to know, never a list.'),
+  options: z.array(AskOption).max(10).optional().describe('The likeliest answers to this question alone.'),
+  multiple: z.boolean().optional().describe('true: the user may pick several of the options.'),
+  allowText: z.boolean().optional().describe('true: a text box for their own words too (always there without options).'),
+})
+/** ask_user: one question (question + options, as before), or several on one card (questions, 1-4, like Claude Code's
+ * AskUserQuestion) with question as the line above them (docs/decisions/20261202-ask-several-questions.md) */
 export const AskUserInput = z.strictObject({
-  question: z.string().min(1).max(2000),
-  options: z.array(z.strictObject({ label: z.string(), value: z.string() })).max(20).optional(),
+  question: z.string().min(1).max(2000).optional().describe('One question alone (with options, multiple and allowText beside it); with questions, an optional short line above them.'),
+  options: z.array(AskOption).max(20).optional(),
   multiple: z.boolean().optional(),
   allowText: z.boolean().optional(),
+  questions: z.array(AskQuestionInput).min(1).max(4).optional().describe('Several things to know, each its own item with its own options; answered together on one card.'),
+}).superRefine((v, ctx) => {
+  if (!v.question && !v.questions) ctx.addIssue({ code: 'custom', message: 'Give question, or questions (1-4 items).', path: ['question'] })
+  if (v.questions && (v.options || v.multiple !== undefined || v.allowText !== undefined)) ctx.addIssue({ code: 'custom', message: 'With questions, put options, multiple and allowText on each item, not beside them.', path: ['questions'] })
 })
 export const AskUserOutput = z.union([z.object({ answer: z.union([z.string(), z.array(z.string())]) }), z.object({ skipped: z.literal(true) }), z.object({ asked: z.literal(true), note: z.string() })])
 
@@ -491,6 +505,7 @@ export const ConnectServiceInput = z.strictObject({
   kind: z.enum(['mcp', 'http']).optional().describe('mcp: an MCP server; http: a plain HTTP API with a key (then auth is needed too). Leave out with an MCP address: the app asks that address before the card'),
   url: z.string().max(2000).optional().describe('The service\'s own https address for connecting AI tools or apps, as its docs name it: the MCP address, or the API base with kind http. Required for a service, except Gmail, Google Calendar, Google Docs and Google Sheets (built in: the name alone)'),
   auth: z.enum(['none', 'bearer', 'header', 'oauth']).optional().describe('How it signs in: oauth = the person signs in at the service (MCP only); bearer = an API key sent as "Authorization: Bearer"; header = an API key in the header authHeader names; none. Leave out for an MCP address: the app asks the service whether it takes a key or a sign-in'),
+  method: z.enum(['key']).optional().describe('key: the person said they already have a key or token for this service. A service that takes one gets a card with a key field; one that only signs in still gets its sign-in card, and the result says so. Leave out otherwise'),
   replaceKey: z.literal(true).optional().describe('With connection (or the address of one): the person asked to change, replace or rotate its key, or to sign in again (another account, more access), while it works. The card takes the new key and checks it before it replaces the old one'),
   another: z.literal(true).optional().describe('The person asked for one more connection of a service they already have (another account): a new connection, not the existing one'),
   keyPage: z.string().max(2000).optional().describe('When the card will ask for a key: the https page on the service\'s own site where the key itself is made or copied (its screen has the button that makes a key, or the list of keys), one you opened. The card links it as the page to get the key. Never the page where you found the address (unless the key is made right there), a help or docs page, or the front page; leave out when you did not open one'),
@@ -503,11 +518,16 @@ export const ConnectServiceInput = z.strictObject({
   connection: z.string().max(64).optional().describe('The id of the person\'s own connection listed under "Connected services" as needing a new sign-in or key: the card signs in to it again or takes a new key (its address and sign-in are the saved ones; kind, url and auth are not needed)'),
   capturedKey: z.string().regex(/^key_[a-z2-7]{16}$/).optional().describe('The handle capture_key returned for the key you made on the service\'s own site in this answer: the connection is saved with it and checked, with no card, when the address is that site\'s own service (or a listed service); otherwise the card asks the person to paste it. Never the key itself'),
 })
+/** Which card connect_service showed, for the AI to describe it from (never guessed before the call): a sign-in at the
+ * service, a key field, the full address with its key, nothing to give, or Google's sign-in; `reconnect` for one the
+ * person already had that needs a new sign-in or key. */
+export const ConnectCardShown = z.object({ kind: z.enum(['sign_in', 'key', 'address_with_key', 'nothing_to_give', 'google_sign_in']), reconnect: z.boolean() })
+export type ConnectCardShown = z.infer<typeof ConnectCardShown>
 export const ConnectServiceOutput = z.union([
-  z.object({ connected: z.literal(true), name: z.string(), status: z.string(), tools: z.array(z.string()).optional(), next: z.string().optional() }),
+  z.object({ connected: z.literal(true), name: z.string(), status: z.string(), tools: z.array(z.string()).optional(), next: z.string().optional(), card: ConnectCardShown.optional() }),
   /** the key was saved but the quick check got no clear answer: the AI confirms it with a real read call (`verify`) */
-  z.object({ saved: z.literal(true), connected: z.literal(false), name: z.string(), status: z.string(), verify: z.string(), next: z.string().optional() }),
-  z.object({ skipped: z.literal(true), reason: z.string().optional(), lastProblem: z.string().optional(), switchToKey: z.literal(true).optional() }),
+  z.object({ saved: z.literal(true), connected: z.literal(false), name: z.string(), status: z.string(), verify: z.string(), next: z.string().optional(), card: ConnectCardShown.optional() }),
+  z.object({ skipped: z.literal(true), reason: z.string().optional(), lastProblem: z.string().optional(), switchToKey: z.literal(true).optional(), card: ConnectCardShown.optional() }),
 ])
 
 // Web search is Claude Code's built-in WebSearch (runs on Anthropic's side). We keep only our own fetch.

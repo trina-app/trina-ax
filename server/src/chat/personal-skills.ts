@@ -260,5 +260,5 @@ export async function deletePersonalSkills(exec: Exec, args: unknown): Promise<{
   }
   // one step for the call, with every trash item: its 되돌리기 brings all of them back
   exec.patchToolStep('delete_files', () => ({ label: tr('skillDeleted', spec.locale, { name: done.join(', ') }), skill: { name: done.join(', ').slice(0, 200), path: skills[0]!.rel, change: 'deleted', trashIds } } as Partial<StoredStep>))
-  return { text: `Deleted the user's own skill${done.length === 1 ? '' : 's'} ${done.map((n) => `"${n}"`).join(', ')} (in the trash; the step under your answer can undo it).` }
+  return { text: `Deleted the user's own skill${done.length === 1 ? '' : 's'} ${done.map((n) => `"${n}"`).join(', ')} (in the trash; the Undo button under your answer brings it back).` }
 }
