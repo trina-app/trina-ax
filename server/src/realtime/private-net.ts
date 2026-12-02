@@ -97,7 +97,7 @@ export function staticPrivateHost(host: string): boolean | null {
  * a timeout, a resolver error, no address at all) counts as one: a name only the office's own DNS knows
  * (wiki.acme.com → 10.x on the person's computer) fails here on a hosted server, and that is exactly the case the check
  * is for, so it asks (fails closed; deep server review 2026-12-02, P3-4). */
-export async function isPrivateHost(host: string, resolve: (h: string) => Promise<string[]> = defaultResolve): Promise<boolean> {
+export async function isPrivateHost(host: string, resolve: (h: string) => Promise<string[]> = lookupHost): Promise<boolean> {
   host = normHost(host)
   const known = staticPrivateHost(host)
   if (known !== null) return known
@@ -106,6 +106,11 @@ export async function isPrivateHost(host: string, resolve: (h: string) => Promis
     return !ips.length || ips.some(privateIp)
   } catch { return true }
 }
+
+let lookupHost: (h: string) => Promise<string[]> = defaultResolve
+/** Tests only: the lookup isPrivateHost uses when none is passed (the test harness answers the made-up sites the tests
+ * browse, which never resolve, as public; null puts the real lookup back). */
+export function setHostLookupForTests(f: ((h: string) => Promise<string[]>) | null) { lookupHost = f ?? defaultResolve }
 
 async function defaultResolve(host: string): Promise<string[]> {
   let timer: ReturnType<typeof setTimeout> | undefined
