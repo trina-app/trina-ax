@@ -185,7 +185,7 @@ export class EngineReader implements Reader {
           if (!core.proxy?.ready) throw new ReaderUnavailable('model proxy not ready')
           const c = readerCredential(this.ctx, 'codex')
           if (!c) throw new ReaderUnavailable('no usable AI connection')
-          const t = issueProxyToken(this.ctx.db, turn.id, owner, { ttlMs: READER_TIMEOUT_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch: false } })
+          const t = issueProxyToken(this.ctx.db, turn.id, owner, { ttlMs: READER_TIMEOUT_MS + 60_000, credentialId: c.credentialId, family: 'openai', tools: { agent: false, webSearch: false, team: [] } })
           const row = getRow(this.ctx.db, c.credentialId)
           const meta = row ? metaOf(row) : {}
           const kind = c.kind === 'chatgpt' ? 'chatgpt' as const : 'openai-api-key' as const
