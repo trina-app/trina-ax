@@ -2,7 +2,8 @@
 
 - Date (UTC): 2026-12-02 23:33
 - Branch: `plan/engine-update-on-app-update` (this plan); build on `feat/engine-update-on-app-update`
-- Status: draft (owner OK for part 2 on 2026-12-02; this plan replaces "Part 2" of
+- Status: approved (owner OK for part 2 on 2026-12-02; independent review 2026-12-03, its required changes are in
+  "Changes after the review" below and win over the text further down; this plan replaces "Part 2" of
   [20261201-0615-engine-auto-follow.md](20261201-0615-engine-auto-follow.md))
 - Where: `native/cmd/mycel-ctl/` (update, status), `native/cmd/mycel-bootstrap/` (roll-back),
   `native/cmd/mycel-launcher/enginecheck.go`, `scripts/build-bundle.ts`, `scripts/release/publish-server.ts`,
@@ -94,13 +95,80 @@ In:
    rolls back like a broken version.
 5. Logging: the update record, `mycel-ctl status`, Admin › System, the hosting service's status checks, and one
    Sentry line where reports are on.
-6. Docs: INSTALL-LINUX (en, ko), one decision file, `changes/engine-update-on-app-update.md`.
+6. Docs: INSTALL-LINUX (en, ko), one decision file, `changes/engines-follow-kit.md`.
 
 Out:
 - The office Mac and dev (part 3).
 - Docker: unchanged; its entrypoint already runs the installer with `--engine` on a new image.
 - An engine-only release channel.
 - Any change to the hosting service (trina-cloud) beyond reading the new check id.
+
+## Changes after the review (2026-12-03, all required; they win over the sections below)
+
+1. **Order of the checks, and the trust model.** Per engine: sha256 + size + ELF in `.install-tmp` (root 700) →
+   `fchown` (server account, engine account's group) and `fchmod 0750` while the copy is still in `.install-tmp` →
+   `renameat` into `app/engines/<n>/<sha12>/<n>` (held folder fds, `O_NOFOLLOW`) → `--version` on the placed file
+   (`runuser -u <agent> -- env -i PATH=/usr/bin:/bin bwrap --unshare-all …`, no network, `DISABLE_AUTOUPDATER=1`,
+   20 s) → flip. The engine account cannot reach `.install-tmp`, so `--version` runs on the placed copy.
+   - Trust model: the server account already owns `app/engines` and can put any program there that the launcher then
+     runs as the engine account; the update gives it nothing new. Root only reads, hashes and renames through held
+     fds; root never runs an engine and never follows a link the server account made. The engine account runs the
+     engine in the sandbox, as every turn does. A file the server account swaps in between the placement and the flip
+     is caught by the hash right before the flip (6).
+2. **The bootstrap's engine check rolls back only for an engine this version switched.** The launcher's
+   `sandbox-check` answer gets `engineErrors` (`{"claude": "<fixed text>"}`, never engine output). The bootstrap
+   counts an engine failure as a roll-back reason only when `root/engines.json` `switch` names this version and
+   that engine with `from != to`; any other engine failure keeps the version and is a warning (like `hostProblem`,
+   the same `engineHostDetail`). An older bootstrap ignores the new field.
+   - Time: the launcher starts the bridge check and the engines **in parallel** (15 s each, own check folders), and
+     the bootstrap's `engineAnswerWait` goes from 30 s to 45 s (mycel-ctl's `engineCheckWait` stays 90 s).
+   - Tests for both (not-switched → warning; the budget with a slow engine).
+3. **`switch.done`.** `root/engines.json` `switch` gets `done` (false while mycel-ctl has flipped and the app has not
+   settled) and `result` (`ok`, `rolled_back`, `aborted`). At the start of every `mycel-ctl update`, an unfinished
+   switch whose `app` is not what `app/current` runs puts the links back to `from` (`aborted`). New line in
+   docs/REPOSITORY-RULES.md: an engine pin bump must keep app N−1 working with pin N, and app N with pin N−1.
+4. **A catch-up flip (no app switch) is checked too.** After the flip, mycel-ctl asks the launcher's socket (as the
+   server account, `launcher-status-as-server --engine-check`) for the same `sandbox-check`; an `engineErrors` entry
+   for a switched engine flips it back and records `rolled_back`. Catch-up runs only when the app runs the root
+   files' version (`root/VERSION` = `app/current`), so it never undoes a roll-back. Test.
+5. **Engine URLs:** https only and a host allowlist (`downloads.claude.ai`, `github.com` with the path
+   `/openai/codex/releases/`); redirects https only (any host: the hash decides). A unit test fails any other host.
+6. **Prune race and links.** Right before the `renameat` of `current`: open `<sha12>/<n>` with `O_NOFOLLOW` through
+   the held fds, `fstat` (regular, the size) and hash it; when it is gone (prune) or different it is placed again
+   from the verified copy. The bootstrap's `alignEngines` checks the same before it flips. `from`/`to` must match
+   `^[0-9a-f]{12}$`. `.current-install` gets `fchownat(…, AT_SYMLINK_NOFOLLOW)`.
+7. **Old root files.** No `root/engines.lock.json` (a root from before this) = a silent no-op in mycel-ctl (test).
+   Admin › System says `needs_root` in plain words when the app's version has a lock and root has none, and the docs
+   say that a self-install with the update timer off stops getting pin-bump releases (they are root releases: the app
+   leaves them to root).
+8. **Launcher restart.** The update restarts the launcher once already (root files changed). A second restart after
+   the flip only when an engine's ELF interpreter (`PT_INTERP`) changed (the launcher caches it at start).
+9. **Trimmed.** No flip-back by mycel-ctl in step 6 (the bootstrap's `alignEngines` does it; mycel-ctl records
+   `rolled_back`). `root/engines.json` keeps `failed` only (no `last`: the run's steps are in `update-last.json`).
+   Adoption of an install without a record: the installed program's sha256 equals the root lock's → `lock`, else
+   `file` (hosted: always `lock`). Codex's lock hash is the archive's, so a Codex installed before this record on a
+   self-install counts as `file` until `install-linux.sh update --engine codex` runs once (it writes the record).
+   The installer writes the record from now on. The release that brings this code must not also move a pin.
+10. **Owner decisions** (2026-12-03, the open questions):
+    - An engine installed from the person's own file stays; status and Admin › System say so.
+    - App update failures and roll-backs also go to Sentry where reports are on (a separate commit in this PR): fixed
+      text and fixed tags only, no versions, URLs, paths or engine output.
+    - A manual Admin › Roll back brings the older engine back while its folder is kept (prune keeps `switch.from`
+      while state.json has a `previous`); when it is gone, the newer engine stays and Admin › System warns.
+11. **Codex in the hosting service's cache.** Neither trina-cloud nor ax-hostd (checked read-only on 2026-12-03:
+    `hostd/`, `src/`, `infra/`, `deploy/`) writes `/var/cache/mycel-engines`; only the runtime spec names the layout
+    `<name>/<sha12>/`. So nothing defines what it holds for Codex. Installer and mycel-ctl now take from the cache the
+    lock's **download as published**: `<cache>/<n>/<lockSha12>/<basename of the lock URL>` (Claude Code: `claude`,
+    Codex: the `.tar.gz`), checked against the lock's sha256 and size, Codex then unpacked like a download. A cached
+    Codex program cannot be checked against the lock and is not taken.
+12. **Logging.** One journal line per engine step; `engines` in the update result and `update-last.json`; an
+    `engines:` line in `mycel-ctl status`; an "AI engine update" row in Admin › System (all six app languages);
+    the `engine_update` check is `warn` at most, never `fail`. Reasons are scrubbed (URL queries, `user:pass@`);
+    tests plant tokens and a `user:pass@` proxy URL and check that no reason or log line holds them.
+13. **Tests:** the list below plus: reconcile of an unfinished switch, catch-up roll-back, host allowlist, prune race,
+    check budget, not-switched → warning, no lock → no-op, an unsigned `--bundle` only with `allowUnsigned`, and the
+    `tests/install/linux` run where Docker can run it.
+
 
 ## Design
 
@@ -125,9 +193,7 @@ Out:
 { "format": 1,
   "engines": { "claude": { "version": "2.1.340", "sha12": "…", "lockSha256": "…", "source": "lock" } },
   "switch": { "app": "0.35.0", "at": "…", "engines": { "claude": { "from": "<sha12>", "fromVersion": "2.1.333",
-              "to": "<sha12>", "toVersion": "2.1.340" } } },
-  "last":   { "at": "…", "app": "0.35.0", "steps": [ { "engine": "claude", "from": "2.1.333", "to": "2.1.340",
-              "step": "switched", "result": "ok", "source": "download", "reason": "" } ] },
+              "to": "<sha12>", "toVersion": "2.1.340" } }, "done": true, "result": "ok" },
   "failed": null }
 ```
 
@@ -272,13 +338,13 @@ No secrets in any log:
 4. The bootstrap's `alignEngines` in `switchTo`.
 5. The launcher's `sandbox-check` with engines; the bootstrap reads `engineError`.
 6. `ops.ts` row, the Sentry line, `prune.ts` keep rule, `shared/src/api/system.ts`, i18n.
-7. Docs: INSTALL-LINUX.en/ko "Upgrade and rollback" and "Kept versions"; `docs/decisions/20261203-engines-follow-the-kit.md`;
-   the engine-bump line in docs/REPOSITORY-RULES.md; `changes/engine-update-on-app-update.md`.
+7. Docs: INSTALL-LINUX.en/ko "Upgrade and rollback" and "Kept versions"; `docs/decisions/20261203-engines-follow-kit.md`;
+   the engine-bump line in docs/REPOSITORY-RULES.md; `changes/engines-follow-kit.md`.
 8. Security review (root update code) before the batch.
 
 ## Decisions
 
-- New `docs/decisions/20261203-engines-follow-the-kit.md`. It records:
+- New `docs/decisions/20261203-engines-follow-kit.md`. It records:
   - engines follow the kit on every Linux update;
   - an engine failure never blocks the app update or switches;
   - an engine installed from a file is left alone on a self-install;
@@ -336,7 +402,7 @@ No secrets in any log:
   (the fake engine exits 1 on `--version`) → engine check rolls back.
 - `bun run typecheck`, `bun run check:prepush`, `bun run check:i18n`, `bun run check:docs`, `go test ./native/...`.
 
-## Open questions for the owner
+## Open questions for the owner (answered 2026-12-03: see "Changes after the review" 10 and 11)
 
 1. An engine installed from a file (`--engine claude=FILE`) on a self-install: keep it, or replace it with the pin?
    Recommendation: keep it, and say so in status (the person chose that build).
