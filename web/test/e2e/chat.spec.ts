@@ -59,7 +59,7 @@ test('sub-tasks: the sub-agent\'s steps under its row, its latest step while it 
   // folded: the answer's own steps are counted (the read before it and the sub-task)
   await a.getByText('작업 2단계').click()
   const row = a.getByTestId('subtask')
-  await expect(row.getByTestId('subtask-stats')).toHaveText('도구 2번 · 1분 20초')
+  await expect(row.getByTestId('subtask-stats')).toHaveText('2단계 · 1분 20초')
   await expect(a.getByText('contract-1.md')).toHaveCount(0)
   await row.getByRole('button', { name: /하위 작업 단계 보기/ }).click()
   const kids = row.getByTestId('subtask-steps')
