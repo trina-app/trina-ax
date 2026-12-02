@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-02 03:54
 - Branch: `fix/box-shell-dedicated-user`
-- Status: in progress
+- Status: done
 - Where: `scripts/dev-env/srt/` (the Linux run template), `tests/`, `docs/`. Why: the dev environment's runner and its
   install files are Team AX core (docs/REPOSITORY-RULES.md: Linux execution base).
 - Version impact: patch. The Linux run template is a root file, so the release is a root update; nothing people see
@@ -90,4 +90,12 @@ tests/unit/dev-env-office.test.ts`, `bun test tests/security`.
 
 ## Result
 
-Filled in at the end.
+- Linux run template: only `team/` and `devenv/` writable; the server's and the engine's folders and `/etc/default/<ID>`
+  inaccessible in a run unit. The server unit's other sandbox lines stay the same (unit test).
+- `tests/security/box-shell-isolation.test.ts` (9 tests) for every install type; A1 of the Docker attack suite also
+  tries the engine's Claude login.
+- As planned, no account switch on Linux or Docker (reasons and the follow-up design in the decision file). The Mac team
+  server already runs each command as a dev slot account; office Mac and development stay as they are.
+- The Docker attack suite could not run on the Mac used for this change (Docker Desktop's kernel refuses bwrap's
+  loopback setup at the preflight); CI runs it on Linux. Check one command, one job and one preview on the QA server
+  after the merge.
