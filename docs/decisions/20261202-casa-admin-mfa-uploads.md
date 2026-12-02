@@ -16,22 +16,32 @@
   `/api/me`, the password change, logout and the three code-step endpoints: every other endpoint answers 403
   `forbidden`, `params.reason` `mfa_required` (`server/src/http/route.ts` enforceAuth, the same place as the forced
   password change), the realtime socket closes (`realtime/hub.ts`), app downloads are refused (`routes/downloads.ts`),
-  and an MCP connector approved in it gets no `mcp:admin` (`connectors/remote-mcp/oauth.ts` mayGrantAdmin). So the
+  and an MCP connector approved in it gets no `mcp:admin` (`connectors/remote-mcp/oauth.ts` mayGrantAdmin; migration
+  136_a takes `mcp:admin` off every connector approved before this build). A Chrome side panel counts as verified only
+  when the sign-in that paired its profile was (`chrome_pair_codes.mfa_at` → `chrome_links.mfa_at` → the panel
+  session, migration 476_b; a pending sign-in cannot pair; a link from before asks for a new pairing). So the
   admin functions that live in member-level endpoints (team connections, skill managers, project and room powers)
   are covered as well. How the person signed in does not matter (password, Google,
   invite, the desktop or phone app's codes). The web app (also inside the desktop and phone apps) shows only the code
   step until then: the first time a QR code, the key to type, a code to confirm, and ten recovery codes shown once.
-  - The secret: 20 random bytes, AES-256-GCM sealed with its own key file `<secrets>/mfa/credentials.key` (0600, never
-    in the database or its backups), bound to the person's id.
+  - The secret: 20 random bytes, AES-256-GCM sealed with the server's credentials key `<secrets>/credentials.key`
+    (0600, never in the database or its backups), bound to the person's id and kind `totp`. So it is escrowed and
+    restored with the hosted server's credentials (credentials-escrow-out, mycel-enroll restore) and encrypted again
+    by credentials-rekey. A secret the key no longer opens is "broken": `Me.session.mfa.broken`, the app says the
+    authenticator must be reset, and a code is answered 409 `mfa_broken`, never "wrong code".
   - Recovery codes: ten, 10 characters each, only their SHA-256 stored, each used once.
   - Wrong codes count on the person's re-check limit (the same counter as a wrong password at a re-check) and are
     audited (`auth.mfa_failed`); `auth.mfa_enrol_started`, `auth.mfa_enrolled`, `auth.mfa_verified` (`method` totp or
     recovery) and `auth.mfa_reset` record the rest.
-  - Lost phone and codes: the server's CLI `mfa-reset --username U` (whoever administers the server) removes the
-    authenticator and ends the person's sessions; the next sign-in enrols again.
+  - Lost phone and codes, or a broken secret: an owner (verified, with the password again) resets it
+    (`POST /api/admin/users/:id/mfa-reset`); on the server `mycel-account mfa-reset --username U`; the hosting service
+    through the tenant command `mfa-reset` (`mycel-ctl mfa-reset --json --username U`, contract in
+    `shared/src/cloud-protocol/tenant-commands.ts`). Each removes it and ends the person's sessions; the next sign-in
+    enrols again.
   - A member made owner or admin is asked at their next request to an admin endpoint.
-- **Left out:** a demo server (MYCEL_DEMO: fictional people, a public password, no real data). Members and guests
-  (no administration). WebAuthn/passkeys (later).
+- **Left out:** a demo server (MYCEL_DEMO: fictional people, a public password, no real data); a developer's own local
+  server with `MYCEL_DEV_NO_MFA=1` (`bun run demo`, `bun run ai:scenarios`; only in dev mode, listening on this computer
+  only, outside office mode, without TLS: `devNoMfa`). Members and guests (no administration). WebAuthn/passkeys (later).
 - **Why TOTP:** it works offline on the self-installed and office servers, with no SMS or e-mail provider, and every
   common authenticator app reads it.
 
@@ -72,9 +82,12 @@
 - **Rule:** one check, `server/src/uploads/file-type.ts`, on the bytes as they arrived and before a file is put
   anywhere:
   1. a denylist of extensions that run when opened (Windows programs and libraries, installers, script host files,
-     shortcuts, `.reg`, Java programs), any of the name's extensions;
-  2. content sniffing of the first 4 KiB: a native program (Windows PE, Linux ELF, macOS Mach-O) is refused whatever
-     its name;
+     shortcuts, `.reg`, Java programs). Only the last extension decides, as on the computer that opens it
+     (`acme.com.pdf` is kept). The same name rule runs where a person names a file in the team's files: a move or
+     rename to another extension, a copy, the editor's save (`routes/files.ts`), so a file cannot come in as `.txt`
+     and be renamed;
+  2. content sniffing of the first 4 KiB: a native program (Windows PE, Linux ELF, macOS Mach-O; a universal binary
+     told from a Java class file by its architecture count) is refused whatever its name;
   3. a file named as a type with a fixed signature (PNG, JPEG, GIF, WebP, PDF, ZIP, DOCX/XLSX/PPTX, HWPX) that is
      really markup (HTML, SVG, XML) is refused: a page disguised as a picture or a document;
   4. voice input: a page is refused, the rest goes to the sound decoder (it reads only sound and video) and is deleted

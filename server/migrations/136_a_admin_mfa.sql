@@ -26,3 +26,8 @@ ALTER TABLE sessions ADD COLUMN mfa_at TEXT;
 -- one set before this build keeps at most 48 hours from now.
 UPDATE users SET temp_password_expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+48 hours')
   WHERE must_change_password = 1 AND temp_password_expires_at IS NOT NULL AND temp_password_expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+48 hours');
+-- MCP connectors approved before this build hold mcp:admin (the group tools) without a second factor: it is taken off
+-- (connectors/remote-mcp/oauth.ts now grants it only from a sign-in that entered its code); the person approves the
+-- connection again to get it back.
+UPDATE remote_mcp_grants SET scopes = (SELECT json_group_array(value) FROM json_each(remote_mcp_grants.scopes) WHERE value != 'mcp:admin')
+  WHERE EXISTS (SELECT 1 FROM json_each(remote_mcp_grants.scopes) WHERE value = 'mcp:admin');

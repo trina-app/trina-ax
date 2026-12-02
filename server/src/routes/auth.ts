@@ -35,7 +35,7 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, confirmEnrolment, markSessionVerified, mfaEnrolled, mfaRequired, startEnrolment } from '../auth/mfa'
+import { checkCode, confirmEnrolment, markSessionVerified, mfaBroken, mfaEnrolled, mfaRequired, startEnrolment } from '../auth/mfa'
 import { reauthKey } from '../auth/rate-limit'
 import type { Locale, Role } from '@mycel/shared/api'
 
@@ -164,6 +164,8 @@ export const authRoutes: RouteModule = {
       const locale = c.get('locale')
       mfaFor(auth, locale)
       if (!mfaEnrolled(ctx.db, auth.user.id)) fail('conflict', msg('mfaNotStarted', locale))
+      // the key no longer opens the secret: no code can be right; it must be reset (auth/mfa.ts)
+      if (mfaBroken(ctx, auth.user.id)) fail('conflict', msg('mfaBroken', locale), { params: { reason: 'mfa_broken' } })
       const how = withCodeLimit(auth.user.id, () => checkCode(ctx, auth.user.id, body.code, a().now()))
       if (!how) {
         audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_failed', target: auth.user.id, detail: { at: 'sign-in' } })

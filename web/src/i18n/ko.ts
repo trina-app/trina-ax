@@ -359,6 +359,8 @@ export const ko = {
   'mfa.recoveryTitle': "복구 코드를 보관해 주세요",
   'mfa.recoverySub': "휴대폰을 잃어버렸을 때 코드 하나로 한 번 로그인할 수 있어요. 지금만 보여요. 적어 두거나 비밀번호 관리자에 넣어 두세요.",
   'mfa.recoveryDone': "보관했어요",
+  'mfa.brokenTitle': "인증 앱을 초기화해야 해요",
+  'mfa.brokenSub': "이 서버에서 인증 앱을 더 이상 확인할 수 없어요. 팀장에게 관리자 › 멤버에서 초기화를 부탁해 주세요(또는 서버 관리자가 mfa-reset). 다음 로그인 때 다시 추가하면 돼요.",
   'auth.currentPassword': '현재 비밀번호',
   'auth.temporaryPassword': '임시 비밀번호',
   'auth.newPassword': '새 비밀번호',

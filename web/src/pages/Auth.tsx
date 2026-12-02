@@ -1600,10 +1600,11 @@ export function MfaGate() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const broken = !!me?.session.mfa?.broken
   useEffect(() => {
-    if (enrolled || enrolment) return
+    if (enrolled || enrolment || broken) return
     api.call(API.startMfaEnrolment).then(setEnrolment).catch((e: unknown) => setError(errorText(e, locale, t('error.network'))))
-  }, [enrolled, enrolment, locale, t])
+  }, [enrolled, enrolment, broken, locale, t])
 
   const finish = async () => {
     await load()
@@ -1634,6 +1635,16 @@ export function MfaGate() {
     navigate('/login', { replace: true })
   }
 
+  // the authenticator can no longer be checked on this server (a restore without its key): only a reset helps
+  if (broken) {
+    return (
+      <AuthFrame title={t('mfa.brokenTitle')} sub={t('mfa.brokenSub')}>
+        <button type="button" onClick={() => void otherAccount()} className="mt-2 block text-sm text-accent-text underline" data-testid="mfa-other-account">
+          {t('auth.otherAccount')}
+        </button>
+      </AuthFrame>
+    )
+  }
   if (recovery) {
     return (
       <AuthFrame title={t('mfa.recoveryTitle')} sub={t('mfa.recoverySub')}>

@@ -8,8 +8,11 @@
 //   accepted never again for that person (user_mfa.last_step, an atomic UPDATE), so a code seen over a shoulder or in
 //   a log cannot be replayed.
 // - The secret: 20 random bytes (crypto.randomBytes), shown once as base32 and an otpauth:// QR code at enrolment,
-//   stored only AES-256-GCM sealed with its own key file <secrets>/mfa/credentials.key (credentials/vault.ts: 0600,
-//   never in the database or a backup of it), bound to the person's id (AAD) so a row copied onto another does not open.
+//   stored only AES-256-GCM sealed with the server's credentials key (<secrets>/credentials.key, credentials/vault.ts:
+//   0600, never in the database or a backup of it; escrowed and restored with the hosted server's credentials, and
+//   encrypted again by credentials-rekey), bound to the person's id and the kind "totp" (AAD) so a row copied onto
+//   another does not open. A secret the key no longer opens (a restore without the key) is "broken": the person is told
+//   the authenticator must be reset (an owner, or `mfa-reset` on the server), never "wrong code".
 // - Recovery codes: ten, 10 characters of an unambiguous alphabet each (~50 bits), only their SHA-256 stored, each
 //   spent once. Shown once, when the authenticator is confirmed.
 // - Wrong codes count on the person's re-check limit (rate-limit.ts reauthKey: the same counter as a wrong password at
@@ -19,7 +22,6 @@
 //   run by whoever runs the server, removes it; the next sign-in enrols again. Ends the person's sessions.
 // - A demo server (MYCEL_DEMO: fictional people with a public password, no real data) asks for none.
 import crypto from 'node:crypto'
-import path from 'node:path'
 import type { Database } from 'bun:sqlite'
 import type { Role } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
@@ -40,9 +42,16 @@ const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
  * their context; only code can add one (no setting, variable or request does), and the MFA tests keep it on. */
 export const mfaOffForTests = new WeakSet<AppContext>()
 
+/** A developer's own local server (`bun run demo`, `bun run ai:scenarios`, scripts/dev.ts): MYCEL_DEV_NO_MFA=1 in the
+ * environment of a dev-mode server that listens on this computer only, outside office mode, with no TLS listener. Never
+ * a setting, never on a server other people reach. */
+export function devNoMfa(cfg: AppContext['config'], env: Record<string, string | undefined> = process.env): boolean {
+  return env.MYCEL_DEV_NO_MFA === '1' && cfg.mode === 'dev' && !cfg.office && !cfg.tls && /^(127\.0\.0\.1|::1|localhost)$/.test(cfg.listen.host)
+}
+
 /** Owners and admins reach the team's administration: they need the second factor (not on a demo server). */
 export function mfaRequired(ctx: AppContext, role: Role): boolean {
-  return (role === 'owner' || role === 'admin') && !ctx.config.demo && !mfaOffForTests.has(ctx)
+  return (role === 'owner' || role === 'admin') && !ctx.config.demo && !mfaOffForTests.has(ctx) && !devNoMfa(ctx.config)
 }
 
 export function base32Encode(buf: Buffer): string {
@@ -95,11 +104,33 @@ export function matchTotp(secret: Buffer, code: string, now: number, after = 0):
 }
 
 const vaults = new WeakMap<AppContext, Vault>()
-/** The key of the sealed TOTP secrets: its own folder under the secrets (left out of backups and exports with them). */
+/** The credentials key of the server (the AI connections' vault, credentials/store.ts): escrowed and rekeyed with them. */
 function vaultOf(ctx: AppContext): Vault {
   let v = vaults.get(ctx)
-  if (!v) { v = new Vault(path.join(resolveLayout(ctx.config).secretsDir, 'mfa')); vaults.set(ctx, v) }
+  if (!v) { v = new Vault(resolveLayout(ctx.config).secretsDir); vaults.set(ctx, v) }
   return v
+}
+
+/** credentials-rekey (credentials/rekey.ts): every TOTP secret encrypted again under the new key; `versions`: the key
+ * versions still needed (secrets that did not open keep theirs). */
+export function rekeyMfa(db: Database, from: Vault, next: Vault): { versions: number[]; write: () => void } {
+  const versions: number[] = []
+  const writes: { id: string; enc: string; v: number }[] = []
+  for (const r of db.query('SELECT user_id, secret_enc, key_version, enabled_at, last_step FROM user_mfa').all() as MfaRow[]) {
+    let value: unknown
+    try { value = from.decrypt(r.user_id, 'totp', r.secret_enc, r.key_version) } catch { versions.push(r.key_version); continue }
+    const { enc, keyVersion } = next.encrypt(r.user_id, 'totp', value)
+    versions.push(keyVersion)
+    writes.push({ id: r.user_id, enc, v: keyVersion })
+  }
+  return { versions, write: () => { for (const w of writes) db.query('UPDATE user_mfa SET secret_enc = ?, key_version = ? WHERE user_id = ?').run(w.enc, w.v, w.id) } }
+}
+
+/** The person's confirmed authenticator can no longer be checked: its secret does not open with this server's key. */
+export function mfaBroken(ctx: AppContext, userId: string): boolean {
+  const r = rowOf(ctx.db, userId)
+  if (!r?.enabled_at) return false
+  try { secretOf(ctx, r); return false } catch { return true }
 }
 
 interface MfaRow { user_id: string; secret_enc: string; key_version: number; enabled_at: string | null; last_step: number }
@@ -110,14 +141,14 @@ function secretOf(ctx: AppContext, r: MfaRow): Buffer {
   return base32Decode(vaultOf(ctx).decrypt(r.user_id, 'totp', r.secret_enc, r.key_version) as string)
 }
 
-export interface MfaState { required: boolean; enrolled: boolean; verified: boolean; recoveryLeft: number }
+export interface MfaState { required: boolean; enrolled: boolean; verified: boolean; recoveryLeft: number; broken: boolean }
 
 /** This person's authenticator and whether this sign-in entered a code. */
 export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId: string): MfaState {
   const r = rowOf(ctx.db, userId)
   const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null
   const left = (ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
-  return { required: mfaRequired(ctx, role), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left }
+  return { required: mfaRequired(ctx, role), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
 }
 
 /** An authenticator is set up and confirmed for this person. */

@@ -29,8 +29,10 @@ export function mintPanelSession(ctx: AppContext, link: LinkRow, userAgent: stri
   const id = newId()
   const expiresAt = iso(now + CHROME_PANEL_SESSION_HOURS * 3600_000)
   const gone = ctx.db.transaction(() => {
-    ctx.db.query("INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login, chrome_link_id) VALUES (?, ?, ?, 'web', ?, ?, ?, ?, 0, ?)")
-      .run(id, link.user_id, hashToken(token), (userAgent ? `${userAgent.slice(0, 200)} ` : '') + '(side panel)', iso(now), iso(now), expiresAt, link.id)
+    // the second factor as the link has it (the sign-in that paired it: migration 476_b, auth/mfa.ts)
+    const mfaAt = (ctx.db.query('SELECT mfa_at FROM chrome_links WHERE id = ?').get(link.id) as { mfa_at: string | null } | null)?.mfa_at ?? null
+    ctx.db.query("INSERT INTO sessions (id, user_id, token_hash, client, user_agent, created_at, last_seen_at, expires_at, temp_login, chrome_link_id, mfa_at) VALUES (?, ?, ?, 'web', ?, ?, ?, ?, 0, ?, ?)")
+      .run(id, link.user_id, hashToken(token), (userAgent ? `${userAgent.slice(0, 200)} ` : '') + '(side panel)', iso(now), iso(now), expiresAt, link.id, mfaAt)
     return (ctx.db.query(`DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE chrome_link_id = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ${CHROME_PANEL_SESSIONS_MAX}) RETURNING id`).all(link.id) as { id: string }[]).map((r) => r.id)
   }).immediate()
   for (const sid of gone) { seen.delete(sid); ctx.services.realtime.disconnectSession?.(sid, 'revoked') }

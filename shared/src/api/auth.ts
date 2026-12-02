@@ -115,7 +115,10 @@ export const Me = z.object({
     /** an owner or admin (server/src/auth/mfa.ts, CASA 3.3.1): their authenticator is set up, this sign-in entered a
      * code (until then no admin or owner endpoint answers: 403 forbidden, params.reason mfa_required), and how many
      * recovery codes are left. Absent for everyone else and from older servers. */
-    mfa: z.object({ enrolled: z.boolean(), verified: z.boolean(), recoveryLeft: z.number().int().min(0) }).optional(),
+    mfa: z.object({ enrolled: z.boolean(), verified: z.boolean(), recoveryLeft: z.number().int().min(0),
+      /** the authenticator can no longer be checked on this server (its secret does not open, e.g. a restore without
+       * the key): it must be reset (an owner in Admin › Members, or `mfa-reset` on the server); no code is asked */
+      broken: z.literal(true).optional() }).optional(),
   }),
   server: z.object({
     version: z.string(), dev: z.boolean(),

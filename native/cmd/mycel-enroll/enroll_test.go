@@ -832,6 +832,15 @@ func TestStandalone(t *testing.T) {
 	if strings.TrimSpace(h.read("data/setup-token")) != tok || strings.Contains(h.read("config/server.json"), `"anthropic-oauth"`) {
 		t.Fatal("second standalone run changed the token or the kinds")
 	}
+	// a token written more than 48 hours ago is never printed: a new one replaces it
+	old := time.Now().Add(-49 * time.Hour)
+	must(t, os.Chtimes(filepath.Join(h.e.P.Base, "data", "setup-token"), old, old))
+	h.out.Reset()
+	must(t, h.e.Main())
+	fresh := strings.TrimSpace(h.read("data/setup-token"))
+	if fresh == tok || len(fresh) != 32 || strings.Contains(h.out.String(), tok) || !strings.Contains(h.out.String(), "token="+fresh) {
+		t.Fatalf("an expired setup token was kept or printed:\n%s", h.out.String())
+	}
 }
 
 func TestDataDiskDecisions(t *testing.T) {

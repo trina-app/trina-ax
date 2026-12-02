@@ -355,6 +355,8 @@ export const ja: Record<MessageKey, string> = {
   'mfa.recoveryTitle': "リカバリーコードを保管してください",
   'mfa.recoverySub': "スマートフォンをなくしたとき、各コードで1回サインインできます。表示されるのは今だけです。書き留めるか、パスワードマネージャーに保存してください。",
   'mfa.recoveryDone': "保管しました",
+  'mfa.brokenTitle': "認証アプリのリセットが必要です",
+  'mfa.brokenSub': "このサーバーでは認証アプリを確認できなくなりました。チームのオーナーに 管理 › メンバー でリセットを依頼してください（またはサーバー管理者が mfa-reset）。次回サインイン時に追加し直せます。",
   'auth.currentPassword': "現在のパスワード",
   'auth.temporaryPassword': "仮パスワード",
   'auth.newPassword': "新しいパスワード",

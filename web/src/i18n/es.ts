@@ -355,6 +355,8 @@ export const es: Record<MessageKey, string> = {
   'mfa.recoveryTitle': "Guarde sus códigos de recuperación",
   'mfa.recoverySub': "Cada código le permite iniciar sesión una vez si pierde el teléfono. Solo se muestran ahora: anótelos o guárdelos en un gestor de contraseñas.",
   'mfa.recoveryDone': "Ya los guardé",
+  'mfa.brokenTitle': "Debe restablecerse su autenticador",
+  'mfa.brokenSub': "Este servidor ya no puede comprobar su aplicación de autenticación. Pida al propietario del equipo que la restablezca en Administración › Miembros (o a quien gestiona el servidor: mfa-reset). Después la añadirá de nuevo al iniciar sesión.",
   'auth.currentPassword': "Contraseña actual",
   'auth.temporaryPassword': "Contraseña temporal",
   'auth.newPassword': "Nueva contraseña",

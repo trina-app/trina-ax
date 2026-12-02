@@ -42,6 +42,11 @@ describe('the check', () => {
   })
   test('denylist, native programs whatever the name, signature must match the name', () => {
     for (const n of ['setup.exe', 'run.bat', 'a.cmd', 'x.ps1', 'y.vbs', 'z.msi', 'tool.jar', 'link.lnk', 'evil.pdf.exe', 'page.hta', 'k.reg']) expect(uploadTypeProblem(n, text('x'))).toBe('blocked_extension')
+    // only the last extension decides
+    for (const n of ['acme.com.pdf', 'Visa.application.form.pdf', 'x.exe.txt', 'setup.msi.zip']) expect(uploadTypeProblem(n, text('x'))).toBeNull()
+    // a Java class file shares CAFEBABE with a macOS universal binary: told apart by the count after it
+    expect(uploadTypeProblem('Main.class', bytes(0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 0x41))).toBeNull()
+    expect(uploadTypeProblem('tool', bytes(0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2))).toBe('executable_content')
     expect(uploadTypeProblem('notes.txt', pe())).toBe('executable_content')
     expect(uploadTypeProblem('photo.png', ELF)).toBe('executable_content')
     expect(uploadTypeProblem('bin', MACHO)).toBe('executable_content')
@@ -107,5 +112,18 @@ describe('every upload surface refuses', () => {
     const r = await owner.try('POST', '/api/upload-sessions', { target: { kind: 'path', path: 'tool.msi', onExists: 'rename' }, size: 10, sha256: 'a'.repeat(64) })
     expect(r.status).toBe(400)
     expect(r.body.error.fields['body.target']).toBe('blocked_extension')
+  })
+
+  test('a program cannot come in as text and be renamed, copied or saved under its name', async () => {
+    expect((await post('/api/files/upload', form('run.txt', text('echo hi'), { folder: '' }))).status).toBe(201)
+    const mv = await owner.try('POST', '/api/files/move', { from: 'run.txt', to: 'run.bat' })
+    expect(mv.status).toBe(400)
+    expect(mv.body.error.fields['body.to']).toBe('blocked_extension')
+    expect((await owner.try('POST', '/api/files/copy', { from: 'run.txt', to: 'run.cmd' })).status).toBe(400)
+    const save = await owner.try('PUT', '/api/files/content', { path: 'new.ps1', content: 'Write-Host hi', baseSha256: null })
+    expect(save.status).toBe(400)
+    expect(save.body.error.fields['body.path']).toBe('blocked_extension')
+    // a rename that keeps a harmless extension still works
+    expect((await owner.try('POST', '/api/files/move', { from: 'run.txt', to: 'renamed.txt' })).status).toBe(200)
   })
 })

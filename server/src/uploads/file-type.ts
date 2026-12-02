@@ -3,12 +3,14 @@
 //   - multipart uploads (http/route.ts): team files, chat attachments, room files, voice input, plugin inspection;
 //   - chunked uploads, at their finish (uploads/sessions.ts): to a folder, a chat, a room, voice input;
 //   - uploads through the person's MCP connector (connectors/remote-mcp/upload.ts): upload links and upload_file.
+// The name rule (1) also runs where a person names a file in the team's files: a move or rename to a new extension,
+// a copy, and the editor's save (routes/files.ts assertNameAllowed), so a file cannot be uploaded as .txt and renamed.
 // (Profile photos, team and connection icons are decoded as PNG, JPEG or WebP images where they are taken.)
 //
 // The technique, in this order:
 //   1. a denylist of extensions that run as programs or scripts when opened (Windows executables, installers, script
-//      host files, shortcuts; BLOCKED_EXTENSIONS). The last extension and every inner one count ("report.pdf.exe",
-//      "x.exe.txt" stays refused only for the last).
+//      host files, shortcuts; BLOCKED_EXTENSIONS). Only the last extension decides, as on the computer that opens it:
+//      "report.pdf.exe" is refused, "acme.com.pdf" and "Visa.application.form.pdf" are kept.
 //   2. content sniffing (magic bytes of the first 4 KiB): a native program (Windows PE, Linux ELF, macOS Mach-O) is
 //      refused whatever its name;
 //   3. a file named as a type with a fixed signature (PNG, JPEG, GIF, WebP, PDF, ZIP and the Office Open XML / HWPX
@@ -50,7 +52,10 @@ export function sniff(head: Uint8Array): string | null {
     if (pe + 4 <= b.length && at(pe, 0x50, 0x45, 0, 0)) return 'pe'
   }
   if (at(0, 0x7f, 0x45, 0x4c, 0x46)) return 'elf'
-  if (at(0, 0xfe, 0xed, 0xfa, 0xce) || at(0, 0xfe, 0xed, 0xfa, 0xcf) || at(0, 0xce, 0xfa, 0xed, 0xfe) || at(0, 0xcf, 0xfa, 0xed, 0xfe) || at(0, 0xca, 0xfe, 0xba, 0xbe)) return 'macho'
+  if (at(0, 0xfe, 0xed, 0xfa, 0xce) || at(0, 0xfe, 0xed, 0xfa, 0xcf) || at(0, 0xce, 0xfa, 0xed, 0xfe) || at(0, 0xcf, 0xfa, 0xed, 0xfe)) return 'macho'
+  // a macOS universal binary: CAFEBABE and a small count of architectures; a Java class file has the same first four
+  // bytes but its class-file version there (45 and up)
+  if (at(0, 0xca, 0xfe, 0xba, 0xbe) && b.length >= 8) { const n = b.readUInt32BE(4); if (n >= 1 && n <= 20) return 'macho' }
   // images and documents
   if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'png'
   if (at(0, 0xff, 0xd8, 0xff)) return 'jpeg'
@@ -87,10 +92,22 @@ export function extensionsOf(name: string): string[] {
   return parts.slice(1).filter(Boolean)
 }
 
+/** The name's last extension runs as a program or script when opened. */
+export const nameBlocked = (name: string): boolean => {
+  const exts = extensionsOf(name)
+  const last = exts[exts.length - 1]
+  return !!last && BLOCKED_EXTENSIONS.has(last)
+}
+
+/** Refuse (400 validation, `field`) a name a person gives a file in the team's files: a move or rename, a copy, a save. */
+export function assertNameAllowed(name: string, locale: Locale, field = 'body.to'): void {
+  if (nameBlocked(name)) fail('validation', typeProblemMessage('blocked_extension', locale), { fields: { [field]: 'blocked_extension' } })
+}
+
 /** null = acceptable; otherwise why the file is refused. `head`: at least the first 4 KiB of the file (all of a smaller one). */
 export function uploadTypeProblem(name: string, head: Uint8Array, kind: UploadKind = 'any'): TypeProblem | null {
   const exts = extensionsOf(name)
-  if (exts.some((e) => BLOCKED_EXTENSIONS.has(e))) return 'blocked_extension'
+  if (nameBlocked(name)) return 'blocked_extension'
   const sig = sniff(head)
   if (sig && NATIVE.has(sig)) return 'executable_content'
   // voice input: only what a decoder reads as sound or video becomes text; nothing of it is kept or served, so a file
@@ -125,7 +142,7 @@ export function readHead(file: string): Uint8Array {
 }
 
 const MESSAGES: Record<TypeProblem, Record<Locale, string>> = {
-  blocked_extension: { ko: '실행 파일이나 스크립트(.exe, .bat, .ps1 등)는 올릴 수 없어요. 압축하거나 다른 방법으로 전달해 주세요.', en: 'Programs and scripts (.exe, .bat, .ps1 and the like) cannot be uploaded.', id: 'Program dan skrip (.exe, .bat, .ps1, dan sejenisnya) tidak dapat diunggah.', ja: 'プログラムやスクリプト（.exe、.bat、.ps1 など）はアップロードできません。', es: 'No se pueden subir programas ni scripts (.exe, .bat, .ps1 y similares).', zh: '无法上传程序和脚本（.exe、.bat、.ps1 等）。' },
+  blocked_extension: { ko: '실행 파일이나 스크립트(.exe, .bat, .ps1 등)는 팀 파일에 둘 수 없어요.', en: 'Programs and scripts (.exe, .bat, .ps1 and the like) cannot be kept in the team\'s files.', id: 'Program dan skrip (.exe, .bat, .ps1, dan sejenisnya) tidak dapat disimpan di file tim.', ja: 'プログラムやスクリプト（.exe、.bat、.ps1 など）はチームのファイルに置けません。', es: 'Los programas y scripts (.exe, .bat, .ps1 y similares) no se pueden guardar en los archivos del equipo.', zh: '程序和脚本（.exe、.bat、.ps1 等）不能保存在团队文件中。' },
   executable_content: { ko: '이 파일은 실행 프로그램이라 올릴 수 없어요.', en: 'This file is a program and cannot be uploaded.', id: 'File ini adalah program dan tidak dapat diunggah.', ja: 'このファイルはプログラムのため、アップロードできません。', es: 'Este archivo es un programa y no se puede subir.', zh: '此文件是程序，无法上传。' },
   type_mismatch: { ko: '파일 내용이 확장자와 맞지 않아요. 원래 형식으로 저장한 파일을 올려 주세요.', en: "The file's contents do not match its type. Upload the file in its real format.", id: 'Isi file tidak sesuai dengan jenisnya. Unggah file dalam format aslinya.', ja: 'ファイルの内容が拡張子と一致しません。本来の形式のファイルをアップロードしてください。', es: 'El contenido del archivo no coincide con su tipo. Suba el archivo en su formato real.', zh: '文件内容与其类型不符。请上传真实格式的文件。' },
   not_audio: { ko: '음성 입력에는 소리나 동영상 파일만 쓸 수 있어요.', en: 'Voice input takes sound or video files only.', id: 'Input suara hanya menerima file suara atau video.', ja: '音声入力には音声または動画ファイルのみ使えます。', es: 'La entrada de voz solo acepta archivos de sonido o vídeo.', zh: '语音输入只接受音频或视频文件。' },

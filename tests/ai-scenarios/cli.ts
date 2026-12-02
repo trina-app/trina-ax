@@ -81,6 +81,8 @@ async function up(o: { reset?: boolean; devenv?: boolean; relay?: boolean } = {}
     const env: Record<string, string> = { ...(process.env as Record<string, string>), TEAM_AX_DEV_DIR: HOME, TEAM_AX_DEV_PORT: String(PORT), TEAM_AX_DEV_RELAY_PORT: String(RELAY_PORT), NO_COLOR: '1' }
     if (devenv) env.MYCEL_DEV_ENV = '1'
     else delete env.MYCEL_DEV_ENV
+    // the run's own local server: its people sign in with a password only (server/src/auth/mfa.ts devNoMfa)
+    env.MYCEL_DEV_NO_MFA = '1'
     fs.writeFileSync(path.join(HOME, 'devenv'), devenv ? '1' : '0')
     const out = fs.openSync(LOG, 'a')
     fs.writeFileSync(path.join(HOME, 'relay-mode'), relay ? '1' : '0')

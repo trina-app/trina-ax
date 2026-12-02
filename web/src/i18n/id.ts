@@ -359,6 +359,8 @@ export const id: Record<MessageKey, string> = {
   'mfa.recoveryTitle': "Simpan kode pemulihan Anda",
   'mfa.recoverySub': "Setiap kode bisa dipakai sekali untuk masuk jika ponsel Anda hilang. Kode hanya ditampilkan sekarang: catat atau simpan di pengelola kata sandi.",
   'mfa.recoveryDone': "Sudah saya simpan",
+  'mfa.brokenTitle': "Autentikator Anda harus direset",
+  'mfa.brokenSub': "Server ini tidak bisa lagi memeriksa aplikasi autentikator Anda. Minta pemilik tim meresetnya di Admin › Anggota (atau pengelola server: mfa-reset). Lalu tambahkan lagi saat masuk berikutnya.",
   'auth.currentPassword': 'Kata sandi sekarang',
   'auth.temporaryPassword': 'Kata sandi sementara',
   'auth.newPassword': 'Kata sandi baru',

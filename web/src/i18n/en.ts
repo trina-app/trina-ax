@@ -359,6 +359,8 @@ export const en: Record<MessageKey, string> = {
   'mfa.recoveryTitle': "Save your recovery codes",
   'mfa.recoverySub': "Each code signs you in once if you lose your phone. They are shown only now: write them down or keep them in a password manager.",
   'mfa.recoveryDone': "I saved them",
+  'mfa.brokenTitle': "Your authenticator must be reset",
+  'mfa.brokenSub': "This server can no longer check your authenticator app. Ask the team owner to reset it in Admin › Members (or whoever runs the server: mfa-reset). You then add it again at your next sign-in.",
   'auth.currentPassword': 'Current password',
   'auth.temporaryPassword': 'Temporary password',
   'auth.newPassword': 'New password',
