@@ -64,3 +64,8 @@ none
 - Search tests: macOS 855 tests, 0 fail; Linux 296 tests, the same 26 environment failures as the base (no zip,
   bwrap, slow card waits in Docker), none new.
 - Left: inside one root ripgrep opens names below its folder by path (both platforms); macOS keeps the name checks.
+- Review round 1: the per-root run parses ripgrep's options with their values (a pattern after `-e` that reads `-g`,
+  `--glob`, `--` or `-e` stays a pattern) up to the real separator, and an option it does not know is refused (exit
+  code 2), never guessed. A root that cannot be opened for any reason but "not there" (a link now, no access) is said
+  in `err` with exit code 2. Roots still run one after another: in parallel their records would interleave (the
+  `--sort path` order and the result caps depend on it); ~5 ms per root.
