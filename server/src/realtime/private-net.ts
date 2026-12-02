@@ -110,7 +110,11 @@ export async function isPrivateHost(host: string, resolve: (h: string) => Promis
 let lookupHost: (h: string) => Promise<string[]> = defaultResolve
 /** Tests only: the lookup isPrivateHost uses when none is passed (the test harness answers the made-up sites the tests
  * browse, which never resolve, as public; null puts the real lookup back). */
-export function setHostLookupForTests(f: ((h: string) => Promise<string[]>) | null) { lookupHost = f ?? defaultResolve }
+export function setHostLookupForTests(f: ((h: string) => Promise<string[]>) | null) {
+  // the office-network check is a security check: outside `bun test` (which sets NODE_ENV=test) nothing may replace it
+  if (process.env.NODE_ENV !== 'test') throw new Error('setHostLookupForTests is for tests only')
+  lookupHost = f ?? defaultResolve
+}
 
 async function defaultResolve(host: string): Promise<string[]> {
   let timer: ReturnType<typeof setTimeout> | undefined
