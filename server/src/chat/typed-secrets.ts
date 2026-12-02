@@ -143,9 +143,13 @@ export function answerTexts(value: unknown, options: readonly { value: string }[
 const ASKS_SECRET = new RegExp(STRONG_WORD.source.replace('암호', '암호(?!화)'), 'iu')
 /** a value with a digit or a symbol (a password, a code), not a plain word ("sure", "work", "Seoul") */
 const CODE_LIKE = /[0-9]|[^\p{L}\p{N}]/u
-/** a question that asks for a code ("Enter the code the site sent you"): its whole answer of 4 to 8 digits is one (a
- * one-time code); never a word or a mix ("E-4021", "Q3 2026") */
-const ASKS_CODE = /(?<![A-Za-z0-9])codes?(?![A-Za-z0-9])|코드|번호|コード|码|códigos?|kode/iu
+/** a question that asks for a code that was sent ("Enter the code the site sent you"): its whole answer of 4 to 8 digits
+ * is one (a one-time code); never an error code, a postal or order number, a word or a mix ("E-4021", "Q3 2026") */
+const ASKS_CODE = /(?=.*(?:(?<![A-Za-z0-9])codes?(?![A-Za-z0-9])|코드|コード|码|códigos?|kode))(?=.*(?:sent|send|texted|text message|sms|e-?mail(?:ed)?|received|got|보낸|보내|받은|받으|문자|送|届|发|收到|envi|recib|kirim|terima))/isu
+/** a question about signing in (a value typed from its answer is a sign-in value) */
+const ASKS_SIGN_IN = /(?<![A-Za-z])(?:sign(?:ing)?[\s-]?in|log(?:ging)?[\s-]?in|login|credentials?)(?![A-Za-z])|로그인|ログイン|サインイン|登录|登入|iniciar sesión|inicio de sesión|masuk|login/iu
+/** shaped like a password: letters and digits mixed, or a symbol in it; never a plain number or a plain word */
+const PASSWORD_LIKE = (v: string) => (/\p{L}/u.test(v) && /\p{N}/u.test(v)) || /[^\p{L}\p{N}]/u.test(v)
 const DIGITS_CODE = /^\d{4,8}$/
 const tokensOf = (answer: string): string[] => answer.split(/[\s"'“”‘’(<>\[]+/u).map((raw) => trimEnd(raw.replace(/^[:=：]+/u, ''))).filter((t) => t.length >= MIN && t.length <= MAX && !ADDRESS.test(t))
 
@@ -168,18 +172,19 @@ export function answeredSecrets(answers: readonly GivenAnswer[]): string[] {
 }
 
 /**
- * The values a browser call types that the person typed as a card answer (the whole answer, or one of its words with a
- * digit or a symbol, or one of 8 characters or more): a sign-in value given on a card whose question names no secret
- * ("How should I sign in?" "mina / sunny7day"). Typed into a page as given, it is hidden like a password from then on.
- * A plain short word (a user name "mina") and a search of several words stay as they are.
+ * The values a browser call types that the person typed as a card answer to a question about signing in or one asking
+ * for a secret ("How should I sign in?" "mina / sunny7day"): the whole answer or one of its words, shaped like a
+ * password (letters and digits mixed, or a symbol). Typed into a page as given, it is hidden like a password from then
+ * on. A user name ("mina"), a number ("2026"), a search ("headphones", "iPhone15" for "What should I search for?") stay.
+ * A letters-only password from a sign-in question is not caught here (too like a user name): the person's message or a
+ * question naming the password catches it.
  */
 export function typedFromAnswers(typed: readonly string[], answers: readonly GivenAnswer[]): string[] {
   const out = new Set<string>()
   for (const raw of typed) {
     const v = raw.trim()
-    if (v.length < MIN || v.length > MAX || /\s/.test(v) || ADDRESS.test(v)) continue
-    if (!CODE_LIKE.test(v) && v.length < 8) continue
-    if (answers.some((a) => a.answer.trim() === v || tokensOf(a.answer).includes(v))) out.add(v)
+    if (v.length < MIN || v.length > MAX || /\s/.test(v) || ADDRESS.test(v) || !PASSWORD_LIKE(v)) continue
+    if (answers.some((a) => (ASKS_SIGN_IN.test(a.question) || ASKS_SECRET.test(a.question)) && (a.answer.trim() === v || tokensOf(a.answer).includes(v)))) out.add(v)
   }
   return [...out]
 }

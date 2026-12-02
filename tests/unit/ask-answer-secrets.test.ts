@@ -47,6 +47,9 @@ describe('answeredSecrets: what a card answer gives', () => {
       ['Which code file should I open?', 'src/app.ts'],
       ['What is the error code?', 'E-4021'],
       ['Which code version should I use?', 'v2'],
+      ['What is the error code?', '4021'],
+      ['우편번호가 뭐예요?', '06236'],
+      ['주문번호를 알려 주세요', '20261202'],
       ['Should I save the password in the browser?', 'sure'],
       ['Did the verification code arrive?', 'Nope'],
       ['Which account is the password reset for?', 'work'],
@@ -66,6 +69,10 @@ describe('answeredSecrets: what a card answer gives', () => {
     expect(typedFromAnswers(['mina'], [{ question: '로그인 정보를 알려 주세요', answer: 'mina / sunny7day' }])).toEqual([])
     expect(typedFromAnswers(['blue lamp'], [{ question: 'What should I search for?', answer: 'blue lamp' }])).toEqual([])
     expect(typedFromAnswers(['other99'], [{ question: 'How should I sign in?', answer: 'hunter22' }])).toEqual([])
+    // ordinary values typed into a search or a form (re-review of #937)
+    expect(typedFromAnswers(['headphones'], [{ question: 'What should I search for?', answer: 'headphones' }])).toEqual([])
+    expect(typedFromAnswers(['2026'], [{ question: 'Which year?', answer: '2026' }])).toEqual([])
+    expect(typedFromAnswers(['iPhone15'], [{ question: 'Which model should I look up?', answer: 'iPhone15' }])).toEqual([])
     // "password: X" in an answer reads like one in a message
     expect(secretsGiven([PASSWORD], [`password: ${PASSWORD}`])).toEqual([PASSWORD])
   })

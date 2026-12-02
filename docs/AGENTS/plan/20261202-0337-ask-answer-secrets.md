@@ -27,9 +27,11 @@ In:
   a live card answer (`TurnExec.answer`, the one path for the app, the Chrome side panel and Slack), a card answered after
   its answer ended (`open_questions.answer`) and the answers kept with the person's later message
   (`answered_questions`). In an answer to a question that asks for a password, a PIN or a one-time code, the tokens with a
-  digit or a symbol are hidden (a code question: a 4-8 digit answer); a key-shaped value or "password: X" inside any
-  answer is hidden; any other value of an answer the AI types into a page verbatim is hidden from then on, steps already
-  written included; a picked option is never a secret. The `ask_user` step detail and its
+  digit or a symbol are hidden (a question about a code that was sent: a 4-8 digit answer); a key-shaped value or
+  "password: X" inside any answer is hidden; a password-shaped value (letters and digits mixed, or a symbol) from an
+  answer to a sign-in question that the AI types into a page is hidden from then on, steps already written included; a
+  picked option is never a secret. Not caught: a letters-only password given on a sign-in question that names no
+  password (too like a user name). The `ask_user` step detail and its
   result in the step record go through the same redactor.
 - `ask.noSecrets` shows only on a card the AI asks while it connects a service in this answer (a new `keyAsk` mark on the
   card, set by the server when this answer called `connect_service`), and says "a service's key or token goes into the
@@ -70,6 +72,8 @@ device-line, i18n; the web unit tests for the ask card.
 
 Built as planned in https://github.com/trina-app/trina-ax/pull/937. Changed after an independent review: the question
 words are the strong ones only (the broad list hid "2026", "sure", "Seoul"); a value typed verbatim from any card answer
-counts (a sign-in question with no secret word missed a password); steps written before a value became a secret are
+from a sign-in question counts, when password-shaped (a sign-in question with no secret word missed a password; a
+search value like "headphones" or "2026" must stay); a code question needs a code that was sent (not an error code, a
+postal or an order number); steps written before a value became a secret are
 hidden again; the engine prompt pins re-recorded. Kept answers in `answered_questions` cannot tell a picked option from
 typed text when one answer of the message was typed (a picked value then counts only by the rules above).

@@ -930,7 +930,9 @@ export class TurnExec {
     try { kept = ownRecentAnswers(this.rt.db, this.spec.chatId, this.spec.userId) } catch (e) { this.rt.log.warn('given answers could not be read', { err: e, turn: this.id }) }
     const answers = [...kept, ...this.cardAnswers]
     const said = [...ownRecentMessages(this.rt.db, this.spec.chatId, this.spec.userId), ...answers.map((a) => a.answer)]
-    return [...new Set([...secretsGiven(typed, said), ...typedFromAnswers(typed, answers)])]
+    // (a value an answer gave as a secret by its question, a one-time code: typed, it counts as given too)
+    const fromAnswers = new Set(answeredSecrets(answers))
+    return [...new Set([...secretsGiven(typed, said), ...typedFromAnswers(typed, answers), ...typed.map((v) => v.trim()).filter((v) => fromAnswers.has(v))])]
   }
   /** this answer called `tool` (the main AI): an ask_user after connect_service may be about the service's key */
   calledTool(tool: string): boolean { return this.steps.some((x) => x.tool === tool && !x.parentId) }
@@ -946,8 +948,9 @@ export class TurnExec {
     try {
       const r = this.redactor()
       for (const st of this.steps) {
-        const patch = this.redactStep({ label: st.label, ...(st.detail ? { detail: st.detail } : {}), ...(st.key ? { key: st.key } : {}) })
-        if (patch.label !== st.label || patch.detail !== st.detail || patch.key !== st.key) this.updateStep(st.id, patch)
+        const was = { label: st.label, ...(st.detail ? { detail: st.detail } : {}), ...(st.key ? { key: st.key } : {}), ...(st.sv ? { sv: st.sv } : {}), ...(st.sources ? { sources: st.sources } : {}) }
+        const patch = this.redactStep(was)
+        if (JSON.stringify(patch) !== JSON.stringify(was)) this.updateStep(st.id, patch)
       }
       for (const n of Object.values(this.stepNotes)) {
         if (n.i) n.i = r.hide(n.i)
