@@ -98,14 +98,16 @@ export function shownName(s: unknown): string | null {
   return v ? clip(v, NAME_SHOWN) : null
 }
 
-/** a list item's place: its index and how many items the list has (a list of one is not numbered) */
-type Seg = string | { i: number; n: number }
+/** a name in the call and whether it is the only name of its object; a list item's place: its index and how many items
+ * the list has (a list of one is not numbered) */
+type Seg = { k: string; only: boolean } | { i: number; n: number }
 /** Argument names that only wrap the values a tool takes, by their letters alone ("params", "requests[0]", "input"):
  * left out of a value's name when a name is left after them (Higgsfield's "requests › params › model" is "Model").
- * They say nothing a person decides on; the exact call stays one click away. */
+ * Only a wrapper by its place too: the only name in its object, so it tells nothing apart. Next to a sibling
+ * ({ input: { path }, output: { path } }) it says which one, and stays. The exact call stays one click away. */
 const WRAPPERS = new Set(['params', 'param', 'parameters', 'args', 'arguments', 'argument', 'input', 'inputs', 'payload', 'body',
   'data', 'request', 'requests', 'item', 'items', 'fields', 'properties', 'attributes', 'options', 'config', 'settings'])
-const wrapper = (s: Seg) => typeof s === 'string' && WRAPPERS.has(letters(s))
+const wrapper = (s: Seg) => 'k' in s && s.only && WRAPPERS.has(letters(s.k))
 /** A value's place in the call in words: "받는 사람", "Parent › Page id", "Children 2 › Paragraph", "Item 2 › Model".
  * `short`: wrapper names out (WRAPPERS) when a name is left after them, a list item numbered only in a list of more
  * than one, a wrapper list's item as "Item N" in `L`. Not short: every name in words, every item numbered. */
@@ -113,11 +115,11 @@ function label(path: Seg[], L: Locale, extra?: FieldWords, short = true): string
   const parts: string[] = []
   // whether the last name pushed is the list's own (its number joins it) or was left out (a wrapper)
   let lastShown = false
-  const named = path.some((s) => typeof s === 'string' && !wrapper(s))
+  const named = path.some((s) => 'k' in s && !wrapper(s))
   // only wrappers: the last one's words stand for them ({ body: { data } } is "Data")
-  const lastName = path.findLastIndex((s) => typeof s === 'string')
+  const lastName = path.findLastIndex((s) => 'k' in s)
   for (const [at, s] of path.entries()) {
-    if (typeof s !== 'string') {
+    if (!('k' in s)) {
       if (short && s.n <= 1) continue
       if (lastShown) parts.push(`${parts.pop()} ${s.i + 1}`)
       else parts.push(say('itemN', L, { n: s.i + 1 }))
@@ -125,7 +127,7 @@ function label(path: Seg[], L: Locale, extra?: FieldWords, short = true): string
       continue
     }
     if (short && wrapper(s) && (named || at !== lastName)) { lastShown = false; continue }
-    parts.push(fieldWord(s, L, extra))
+    parts.push(fieldWord(s.k, L, extra))
     lastShown = true
   }
   return parts.join(' › ') || say('itemN', L, { n: 1 })
@@ -166,12 +168,13 @@ export function cardLines(args: unknown, L: Locale, isRecipient: (name: string) 
   const add = (path: Seg[], value: string, first: boolean, code = false) => {
     chars += value.length
     if (lines.length >= CARD_LINES_MAX || chars > CARD_LINES_CHARS) { bad = true; return }
-    lines.push({ name: label(path, L, extra), full: label(path, L, extra, false), raw: path.map((x) => (typeof x === 'string' ? x : `[${x.i}]`)).join('.'), value, first, code })
+    lines.push({ name: label(path, L, extra), full: label(path, L, extra, false), raw: path.map((x) => ('k' in x ? x.k : `[${x.i}]`)).join('.'), value, first, code })
   }
   const walk = (v: unknown, path: Seg[], first: boolean) => {
     if (bad) return
     if (path.length > CARD_LINES_DEPTH) { bad = true; return }
-    const name = path.at(-1)
+    const last = path.at(-1)
+    const name = last && 'k' in last ? last.k : last?.i
     // a name: no line break either
     if (typeof name === 'string' && (name.length > NAME_MAX || invisible(name) || name.includes('\n'))) { bad = true; return }
     const first2 = first || (typeof name === 'string' && isRecipient(name))
@@ -189,7 +192,7 @@ export function cardLines(args: unknown, L: Locale, isRecipient: (name: string) 
     if (v && typeof v === 'object') {
       const entries = Object.entries(v as Record<string, unknown>)
       if (!entries.length) return add(path, say('valueNone', L), first2)
-      for (const [k, x] of entries) walk(x, [...path, k], first2)
+      for (const [k, x] of entries) walk(x, [...path, { k, only: entries.length === 1 }], first2)
       return
     }
     // a script at the top: a code line, when it is text that is not empty
@@ -202,7 +205,7 @@ export function cardLines(args: unknown, L: Locale, isRecipient: (name: string) 
   }
   const top = Object.entries(args as Record<string, unknown>)
   if (!top.length) return null
-  for (const [k, x] of top) walk(x, [k], false)
+  for (const [k, x] of top) walk(x, [{ k, only: top.length === 1 }], false)
   if (bad) return null
   // two values whose short names read the same keep every name in words (a wrapper or a number told them apart)
   const count = (key: (l: (typeof lines)[number]) => string) => { const m = new Map<string, number>(); for (const l of lines) m.set(key(l), (m.get(key(l)) ?? 0) + 1); return m }

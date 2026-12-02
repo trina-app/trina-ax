@@ -844,7 +844,9 @@ export class TurnExec {
   private storedNow: Redactor | null = null
   private readonly answerText = new RedactingText(() => this.redactor())
   /** team-file links whose path the AI typed wrong, pointed at the file their label names (chat/file-link-repair.ts) */
-  private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label), () => (this.placesNamed.size ? this.teamPathLabel() : null))
+  private readonly fileLinks = new FileLinkRepair((p, label) => fileLinkResolver(this.rt.files, () => this.livePrincipal(), () => this.turnFilePaths())(p, label),
+    // on once a tool of this turn named a team place or saved a file (afterTool: lastFileEvent); before that nothing is held
+    () => (this.placesNamed.size || this.lastFileEvent > 0 ? this.teamPathLabel() : null), () => this.askedForPath())
   /** a team path the AI wrote as text, as a link labelled the way Files shows it (file-link-repair.ts linkTeamPaths):
    * only a place this turn's tools named or saved to (or a folder above one), and only one the person may open. Null for
    * a guest, who has no file view page. Set on first use. */
@@ -854,7 +856,10 @@ export class TurnExec {
   private notePlaces(input: unknown, depth = 0) {
     if (depth > 6 || this.placesNamed.size > 2000) return
     if (typeof input === 'string') {
-      const rel = input.trim().replace(/^\$\{?TRINA_TEAM\}?\//, '').replace(/\/+$/, '').normalize('NFC')
+      // a path as the tools take it: relative, under $TRINA_TEAM, or the team folder's absolute path on this server
+      const root = `${this.rt.files.fx.root.replace(/\/+$/, '')}/`
+      const t = input.trim()
+      const rel = (t.startsWith(root) ? t.slice(root.length) : t).replace(/^\$\{?TRINA_TEAM\}?\//, '').replace(/\/+$/, '').normalize('NFC')
       if (rel.length < 1000 && /^(?:shared|groups|projects|skills|users)(?:\/|$)/.test(rel) && !rel.includes('\n')) this.placesNamed.add(rel)
       return
     }
@@ -865,11 +870,25 @@ export class TurnExec {
     for (const p of this.placesNamed) if (under(p)) return true
     try { return this.turnFilePaths().some(under) } catch { return false }
   }
+  /** The person asked for a path in their message ("경로", "path", "パス" …): a path the answer writes stays visible next
+   * to its link. Read once. */
+  private askedPath: boolean | undefined
+  private askedForPath(): boolean {
+    if (this.askedPath !== undefined) return this.askedPath
+    let text = ''
+    try { text = (this.rt.db.query('SELECT content FROM messages WHERE id = ?').get(this.spec.userMessageId) as { content: string | null } | null)?.content ?? '' } catch { text = '' }
+    // the word, not a "path" key of something pasted as JSON
+    this.askedPath = /(^|[^\w"'])(paths?|ruta|jalur)(?![\w"'])|경로|パス|路径|路徑/i.test(text)
+    return this.askedPath
+  }
   private teamPathLabel(): PathLabel | null {
     if (this.pathLabel !== undefined) return this.pathLabel
     let guest = true
     try { guest = isGuestUser(this.rt.db, this.spec.userId) } catch { guest = true }
-    // a shared chat's readers each have their own "my folder": the person's folder there by their name
+    // A shared chat: everyone in it reads this answer, and "내 폴더" would be each reader's own folder, so the asker's
+    // folder is said by their name there (place-words.ts with no `me`), as the cards in a shared chat say it. Only places
+    // the asker may open get a link; another reader without access sees the link and gets the Files screen's refusal,
+    // as with any link the AI writes.
     this.pathLabel = guest ? null : (rel) => {
       if (!this.namedThisTurn(rel)) return null
       const files = this.rt.files
@@ -3085,7 +3104,8 @@ export class TurnExec {
     // a card placed in the cut text sits where the text now ends (review)
     for (const st of this.steps) if (st.textAt !== undefined && st.textAt > at) st.textAt = at
     this.answerText.clear()
-    this.fileLinks.clear()
+    // the code block state follows the answer as it stands after the cut
+    this.fileLinks.clear(this.content.slice(0, Math.max(0, at)))
     this.narration.clear()
     if (at >= this.content.length) return
     this.content = this.content.slice(0, at)

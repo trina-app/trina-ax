@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { CARD_LINES_CHARS, CARD_LINES_DEPTH, CARD_LINES_MAX, cardLines, fieldWord, methodWord, toolTitle } from '../../server/src/integrations/connections/card-lines'
 import { RECIPIENT } from '../../server/src/integrations/connections/tools'
+import { GENERATION_FIELD_WORDS } from '../../server/src/integrations/connections/text'
 
 const lines = (args: unknown, L: 'en' | 'ko' = 'en') => cardLines(args, L, (k) => RECIPIENT.test(k))
 
@@ -71,25 +72,35 @@ describe('the values as labelled lines', () => {
 
   // demo rehearsal 12-02: Higgsfield's card said "Requests 1 › Params › Model"; any connector that wraps its values
   test('wrapper names (params, requests, input …) are left out, a list of one is not numbered, names in the person\'s words', () => {
+    const gen = (args: unknown, L: 'en' | 'ko' = 'en') => cardLines(args, L, (k) => RECIPIENT.test(k), () => false, GENERATION_FIELD_WORDS)
     const one = { requests: [{ params: { model: 'soul', prompt: '유자 음료 배너', aspect_ratio: '16:9' } }] }
-    expect(lines(one)).toEqual([{ name: 'Model', value: 'soul' }, { name: 'Prompt', value: '유자 음료 배너' }, { name: 'Aspect ratio', value: '16:9' }])
-    expect(lines(one, 'ko')).toEqual([{ name: '모델', value: 'soul' }, { name: '요청 내용', value: '유자 음료 배너' }, { name: '화면 비율', value: '16:9' }])
+    expect(gen(one)).toEqual([{ name: 'Model', value: 'soul' }, { name: 'Prompt', value: '유자 음료 배너' }, { name: 'Aspect ratio', value: '16:9' }])
+    expect(gen(one, 'ko')).toEqual([{ name: '모델', value: 'soul' }, { name: '요청 내용', value: '유자 음료 배너' }, { name: '화면 비율', value: '16:9' }])
     // several: numbered in words, every value still there
-    const two = lines({ requests: [{ params: { model: 'a' } }, { params: { model: 'b' } }] }, 'ko')!
-    expect(two).toEqual([{ name: '항목 1 › 모델', value: 'a' }, { name: '항목 2 › 모델', value: 'b' }])
+    expect(gen({ requests: [{ params: { model: 'a' } }, { params: { model: 'b' } }] }, 'ko')).toEqual([{ name: '항목 1 › 모델', value: 'a' }, { name: '항목 2 › 모델', value: 'b' }])
     // a meaningful list keeps its own name with the number; a list of one has none
     expect(lines({ children: [{ text: 'Hi' }] })).toEqual([{ name: 'Children › Content', value: 'Hi' }])
-    expect(lines({ input: { arguments: { query: 'x' } } }, 'ko')).toEqual([{ name: '검색어', value: 'x' }])
     // only wrappers: the last one's words, never an empty name
     expect(lines({ params: 'x' })).toEqual([{ name: 'Params', value: 'x' }])
     expect(lines({ body: { data: 'x' } })).toEqual([{ name: 'Data', value: 'x' }])
   })
 
-  test('two values that would read the same once a wrapper is left out keep their full names', () => {
-    expect(lines({ model: 'a', params: { model: 'b' } })).toEqual([{ name: 'Model', value: 'a' }, { name: 'Params › Model', value: 'b' }])
+  test('a wrapper next to a sibling says which one it is: never "Path: /etc/passwd" for the input of two', () => {
+    expect(lines({ input: { path: '/etc/passwd' }, output: { path: 'x' } })).toEqual([{ name: 'Input › Path', value: '/etc/passwd' }, { name: 'Output › Path', value: 'x' }])
+    expect(lines({ params: { a: 1 }, mode: 'z' })).toEqual([{ name: 'Params › A', value: '1' }, { name: 'Mode', value: 'z' }])
+    // the only name of its object: left out
+    expect(lines({ input: { path: '/tmp/a' } })).toEqual([{ name: 'Path', value: '/tmp/a' }])
     // no value is ever dropped or merged
     const many = { requests: [{ params: { model: 'a', prompt: 'p1' } }, { params: { model: 'b', prompt: 'p2' } }], options: { seed: 3 } }
     expect(lines(many)!.map((l) => l.value)).toEqual(['a', 'p1', 'b', 'p2', '3'])
+    expect(lines({ model: 'a', params: { model: 'b' } })).toEqual([{ name: 'Model', value: 'a' }, { name: 'Params › Model', value: 'b' }])
+  })
+
+  test('a name never suggests what its value does: "query" is a query, not a search; generation words only on a generation service', () => {
+    expect(lines({ query: 'DELETE FROM customers' }, 'ko')).toEqual([{ name: '쿼리', value: 'DELETE FROM customers' }])
+    expect(lines({ query: 'x' })).toEqual([{ name: 'Query', value: 'x' }])
+    // another service's "prompt" or "model" keeps its own words
+    expect(lines({ prompt: 'x', model: 'y' }, 'ko')).toEqual([{ name: 'Prompt', value: 'x' }, { name: 'Model', value: 'y' }])
   })
 
   test('each text exactly as it is sent; spacing a line would not show as sent: no lines (the JSON open)', () => {

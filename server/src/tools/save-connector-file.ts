@@ -171,7 +171,7 @@ export async function saveConnectorFile(ctx: AppContext, a: Input, t: ToolCtx): 
     const picture = SHOWN_PICTURE.test(made.path) && type.startsWith('image/')
     return {
       // the link to give the user, like every other save (SOURCE_LINK_RULE: the file by its name, never its path)
-      text: `Saved the original file "${name}" as ${made.path} (${humanBytes(made.size)}). Link for the user: [${made.path.split('/').pop()}](${fileShareUrl(made.path, 'preview')})${note}${picture ? `\n${PICTURE_SHOWN}` : ''}`,
+      text: `Saved the original file "${name}" as ${made.path} (${humanBytes(made.size)}). Link for the user: [${made.path.split('/').pop()!.replace(/([[\]\\])/g, '\\$1')}](${fileShareUrl(made.path, 'preview')})${note}${picture ? `\n${PICTURE_SHOWN}` : ''}`,
       ...(picture ? { stepImages: [{ path: made.path, alt: name }] } : {}),
       summary: `save_connector_file -> ${made.path} (${made.size} B, ${type.slice(0, 100)}, sha256 ${made.sha256}) from ${from.slice(0, 300)}`,
       structured: { path: made.path, size: made.size, sha256: made.sha256, type, ...(made.conflictCopyOf ? { conflictCopyOf: made.conflictCopyOf } : {}) },

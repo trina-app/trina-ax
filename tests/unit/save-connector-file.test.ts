@@ -80,6 +80,8 @@ describe('Gmail attachments', () => {
     expect(r.isError).not.toBe(true)
     expect(r.structured).toMatchObject({ path: 'users/alice/downloads/quote.xlsx', size: bytes.length })
     expect(teamFile(A, 'users/alice/downloads/quote.xlsx').equals(bytes)).toBe(true)
+    // a link for the user like every other save (SOURCE_LINK_RULE): the file by its name, not its path
+    expect(String((r as { text?: string }).text)).toContain('Link for the user: [quote.xlsx](/files/view?path=')
     // the same name again, not read in this turn: a copy next to it, the first one unchanged
     const again = await save('alice', a.turnId, { file: a.handle })
     expect(again.isError).not.toBe(true)
@@ -242,6 +244,7 @@ describe('Google Drive files', () => {
     const s = save({ file: 'drive:sheet-file' }), r = await s.result
     expect(r.isError).not.toBe(true)
     expect(r.structured).toMatchObject({ path: 'users/alice/downloads/Budget 2026.xlsx', size: bytes.length })
+    expect(String((r as { text?: string }).text)).toContain('Link for the user: [Budget 2026.xlsx](/files/view?path=')
     expect(teamFile(A, 'users/alice/downloads/Budget 2026.xlsx').equals(bytes)).toBe(true)
     expect(readScope(A.ctx.db, s.chat)).toEqual([{ type: 'user', id: 'alice', via: 'connection' }])
   })

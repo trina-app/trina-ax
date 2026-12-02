@@ -406,27 +406,33 @@ export const FIELD_WORDS: Record<string, T> = {
   visibility: t('공개 범위', 'Visibility', 'Visibilitas', "公開範囲", "Visibilidad", "可见范围"),
   attachments: t('첨부 파일', 'Attachments', 'Lampiran', "添付ファイル", "Adjuntos", "附件"),
   id: t('ID', 'ID', 'ID', "ID", "ID", "ID"),
-  // what a generation or search tool takes (Higgsfield, image and video services, search): its common names in words
+  // common argument names of any connector, said neutrally: a name's word must never suggest what its value does
+  // ("query" may be a search or a database statement: never "Search")
+  size: t('크기', 'Size', 'Ukuran', "サイズ", "Tamaño", "尺寸"),
+  width: t('너비', 'Width', 'Lebar', "幅", "Ancho", "宽度"), height: t('높이', 'Height', 'Tinggi', "高さ", "Alto", "高度"),
+  count: t('개수', 'How many', 'Jumlah', "数", "Cantidad", "数量"),
+  format: t('형식', 'Format', 'Format', "形式", "Formato", "格式"),
+  language: t('언어', 'Language', 'Bahasa', "言語", "Idioma", "语言"),
+  query: t('쿼리', 'Query', 'Kueri', "クエリ", "Consulta", "查询"),
+  type: t('종류', 'Type', 'Jenis', "種類", "Tipo", "类型"),
+  limit: t('최대 개수', 'At most', 'Paling banyak', "最大数", "Como máximo", "最多"),
+}
+/** An image or video generation service's argument names in words, only on such a connection's card (Higgsfield:
+ * tools.ts fieldWordsOf): elsewhere "model" or "prompt" may mean something else, and a name's word must not suggest it */
+export const GENERATION_FIELD_WORDS: Record<string, T> = {
   model: t('모델', 'Model', 'Model', "モデル", "Modelo", "模型"),
   prompt: t('요청 내용', 'Prompt', 'Prompt', "プロンプト", "Instrucción", "提示词"),
   negativeprompt: t('제외할 내용', 'Leave out', 'Hindari', "除外する内容", "Evitar", "排除内容"),
   aspectratio: t('화면 비율', 'Aspect ratio', 'Rasio aspek', "アスペクト比", "Relación de aspecto", "宽高比"),
   resolution: t('해상도', 'Resolution', 'Resolusi', "解像度", "Resolución", "分辨率"),
   quality: t('품질', 'Quality', 'Kualitas', "品質", "Calidad", "质量"),
-  size: t('크기', 'Size', 'Ukuran', "サイズ", "Tamaño", "尺寸"),
-  width: t('너비', 'Width', 'Lebar', "幅", "Ancho", "宽度"), height: t('높이', 'Height', 'Tinggi', "高さ", "Alto", "高度"),
   duration: t('길이', 'Length', 'Durasi', "長さ", "Duración", "时长"),
   style: t('스타일', 'Style', 'Gaya', "スタイル", "Estilo", "风格"),
   seed: t('시드', 'Seed', 'Seed', "シード", "Semilla", "种子"),
-  count: t('개수', 'How many', 'Jumlah', "数", "Cantidad", "数量"), numimages: t('이미지 수', 'Images', 'Jumlah gambar', "画像の数", "Imágenes", "图片数量"),
+  numimages: t('이미지 수', 'Images', 'Jumlah gambar', "画像の数", "Imágenes", "图片数量"),
   batchsize: t('개수', 'How many', 'Jumlah', "数", "Cantidad", "数量"),
-  format: t('형식', 'Format', 'Format', "形式", "Formato", "格式"),
-  language: t('언어', 'Language', 'Bahasa', "言語", "Idioma", "语言"),
-  query: t('검색어', 'Search', 'Pencarian', "検索語", "Búsqueda", "搜索词"),
   image: t('이미지', 'Image', 'Gambar', "画像", "Imagen", "图片"), imageurl: t('이미지 주소', 'Image address', 'Alamat gambar', "画像のアドレス", "Dirección de la imagen", "图片地址"),
   inputimages: t('참고 이미지', 'Reference images', 'Gambar acuan', "参考画像", "Imágenes de referencia", "参考图片"),
-  type: t('종류', 'Type', 'Jenis', "種類", "Tipo", "类型"),
-  limit: t('최대 개수', 'At most', 'Paling banyak', "最大数", "Como máximo", "最多"),
 }
 /** A mail call's argument names in words, only on a Google Workspace library connection's card (card-lines.ts fieldWord
  * `extra`): another service's `thread_id` (a chat thread) or `references` keeps its own words. */

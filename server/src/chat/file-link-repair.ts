@@ -63,29 +63,41 @@ export function repairFileLinks(text: string, resolve: FileLinkResolve): string 
 
 // ---------------- team paths written as text (demo rehearsal 12-02: "`groups/마케팅팀/브랜드/`에 저장했어요") ----------------
 // SOURCE_LINK_RULE asks for a link labelled with the name the Files screen shows; the model still slips and writes the
-// disk path, in inline code or as a bare folder path ending in "/". Such a path, when it is a team file or folder the person may open, becomes
-// that link here, for every engine and every tool that put the path in front of it. A path in a fenced code block stays
-// as written (the rule's place for a path the user asked for), and so does anything in a Markdown link already.
+// disk path, in inline code or as a bare folder path ending in "/". Such a path, when it is a team file or folder the
+// person may open, becomes that link here, for every engine and every tool that put the path in front of it. Code
+// blocks (fenced, or indented four spaces outside a list) and Markdown links stay as written. When the person asked
+// for a path (`keepPath`), the path stays visible next to the link.
 
 /** A team path's label for the person (the name the Files screen shows: place-words.ts), or null when it is no team
  * file or folder they may open: then the text stays as written */
 export type PathLabel = (rel: string) => string | null
 
 const TOP = '(?:shared|groups|projects|skills|users)'
-// an inline code span, or a bare path at the start or after a space or an opening mark (not after a straight quote:
-// a JSON value or a quoted string an answer repeats stays as it is)
-const PATH_TEXT = new RegExp(`\`([^\`\n]+)\`|(^|[\\s(（「『“‘:：,，])(${TOP}/[^\\s\`<>()\\[\\]"“”‘’,，。、]*)`, 'gu')
+const TOPS = ['shared/', 'groups/', 'projects/', 'skills/', 'users/']
+// a bare path at the start or after a space or an opening mark (not after a straight quote: a JSON value or a quoted
+// string an answer repeats stays as it is)
+const LEAD = '\\s(（「『“‘:：,，'
+const PATH_CHARS = '[^\\s`<>()\\[\\]"“”‘’,，。、]'
+const BARE_PATH = new RegExp(`(^|[${LEAD}])(${TOP}/${PATH_CHARS}*)`, 'gu')
 const IS_PATH = new RegExp(`^${TOP}/`)
+const STILL_PATH = new RegExp(`^${TOP}/${PATH_CHARS}*$`, 'u')
+const LEAD_CHAR = new RegExp(`[${LEAD}]`, 'u')
 // a word's end that is no part of a path: a sentence mark, or (Korean, Japanese) a particle written right after it,
 // at most this many letters
 const PARTICLE_MAX = 3
 const FENCE = /^ {0,3}(```|~~~)/
-const LINK_ANY = /!?\[[^\]\n]*\]\([^)\n]*\)/g
+const INDENTED = /^( {4}|\t)/
+const LIST_ITEM = /^\s{0,3}([-*+]|\d{1,9}[.)])(\s|$)/
+const LINK_AT = /!?\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/y
 
-const linkOf = (rel: string, label: string) => `[${label.replace(/([[\]\\])/g, '\\$1')}](${FILE_VIEW_PATH}?path=${encodeURIComponent(rel)})`
+/** the app's file link for `rel`, its label with Markdown's marks escaped and the path's parentheses encoded (a name
+ * like "보고서 (최종)" must not end the link early) */
+const linkOf = (rel: string, label: string) =>
+  `[${label.replace(/([[\]\\])/g, '\\$1')}](${FILE_VIEW_PATH}?path=${encodeURIComponent(rel).replace(/\(/g, '%28').replace(/\)/g, '%29')})`
 
-/** `text` (a whole path, maybe with what follows it in a sentence) as a link and the rest, or null */
-function pathLink(text: string, label: PathLabel, bare: boolean): string | null {
+/** `text` (a whole path, maybe with what follows it in a sentence) as a link and the rest, or null. `shown`: the path
+ * as written stays next to the link (the person asked for it) */
+function pathLink(text: string, label: PathLabel, bare: boolean, shown: boolean): string | null {
   const t = text.trim()
   if (!IS_PATH.test(t) || t.includes('..')) return null
   const ends = bare ? Math.min(PARTICLE_MAX, t.length - 1) : 0
@@ -109,54 +121,132 @@ function pathLink(text: string, label: PathLabel, bare: boolean): string | null 
     const rel = core.replace(/\/+$/, '').normalize('NFC')
     if (bare && rel.split('/').length < 2) continue
     if (!rel.includes('/') && !IS_PATH.test(core)) continue
-    let shown: string | null = null
-    try { shown = label(rel) } catch { shown = null }
-    if (shown) return linkOf(rel, shown) + marks + tail
+    let name: string | null = null
+    try { name = label(rel) } catch { name = null }
+    if (name) return linkOf(rel, name) + (shown ? ` (\`${core}\`)` : '') + marks + tail
   }
   return null
 }
 
-/** One line's text outside code blocks: inline code and bare words that are team paths as links; links stay */
-function linkLine(line: string, label: PathLabel): string {
-  if (!line.includes('/')) return line
-  let out = ''
-  let at = 0
-  const swap = (part: string) => part.replace(PATH_TEXT, (all, code: string | undefined, lead: string | undefined, bare: string | undefined) => {
-    if (code !== undefined) return pathLink(code, label, false) ?? all
-    // a bare word only when it is a folder written with its slash ("groups/마케팅팀/브랜드/에", pathLink); inline code always
-    return lead + (pathLink(bare!, label, true) ?? bare!)
-  })
-  for (const m of line.matchAll(LINK_ANY)) {
-    out += swap(line.slice(at, m.index)) + m[0]
-    at = m.index! + m[0].length
+/** the end of the backtick run of exactly `n` that closes a code span opened before `from`, or -1 */
+function closingRun(line: string, from: number, n: number): number {
+  for (let j = from; j < line.length;) {
+    if (line[j] !== '`') { j++; continue }
+    let k = j
+    while (line[k] === '`') k++
+    if (k - j === n) return j
+    j = k
   }
-  return out + swap(line.slice(at))
+  return -1
 }
 
-/** Where the stream stands: in a fenced code block, at a line's start */
-export interface PathState { fence: boolean; lineStart: boolean }
+/** One line's text outside code blocks: inline code (a span closed by a backtick run of the same length) and bare
+ * folder paths that are team places as links; Markdown links stay */
+function linkLine(line: string, label: PathLabel, shown: boolean): string {
+  if (!line.includes('/')) return line
+  let out = ''
+  let text = ''
+  const bare = (t: string) => t.replace(BARE_PATH, (_all, lead: string, p: string) => lead + (pathLink(p, label, true, shown) ?? p))
+  for (let i = 0; i < line.length;) {
+    if (line[i] === '`') {
+      let k = i
+      while (line[k] === '`') k++
+      const end = closingRun(line, k, k - i)
+      if (end < 0) { text += line.slice(i, k); i = k; continue }
+      // a span's content: one space on each side taken off when both are there (CommonMark)
+      let code = line.slice(k, end)
+      if (code.length > 2 && code.startsWith(' ') && code.endsWith(' ') && code.trim()) code = code.slice(1, -1)
+      out += bare(text) + (pathLink(code, label, false, shown) ?? line.slice(i, end + (k - i)))
+      text = ''
+      i = end + (k - i)
+      continue
+    }
+    if (line[i] === '[' || (line[i] === '!' && line[i + 1] === '[')) {
+      LINK_AT.lastIndex = i
+      const m = LINK_AT.exec(line)
+      if (m) { out += bare(text) + m[0]; text = ''; i += m[0].length; continue }
+    }
+    text += line[i]
+    i++
+  }
+  return out + bare(text)
+}
 
-/** Complete text: team paths written as text become links (`label`); fenced code and links stay. `state` carries a
- * stream's place from one piece to the next. */
-export function linkTeamPaths(text: string, label: PathLabel, state: PathState = { fence: false, lineStart: true }): string {
+/** Where the stream stands: in a fenced code block; at a line's start; what the line now going on is (`kind`) and
+ * whether it is blank so far; what the line before was; whether a list goes on (an indented line there is the list's,
+ * not code) */
+export interface PathState { fence: boolean; lineStart: boolean; kind: 'text' | 'code' | 'fence'; blank: boolean; prevBlank: boolean; prevCode: boolean; inList: boolean }
+export const pathStart = (): PathState => ({ fence: false, lineStart: true, kind: 'text', blank: true, prevBlank: true, prevCode: false, inList: false })
+
+/** Complete text: team paths written as text become links (`label`; null: nothing changes, only `state` follows the
+ * text); code blocks and links stay. `state` carries a stream's place from one piece to the next. */
+export function linkTeamPaths(text: string, label: PathLabel | null, state: PathState = pathStart(), shown = false): string {
+  if (!text) return text
   const lines = text.split('\n')
   const out = lines.map((line, i) => {
-    const start = i > 0 || state.lineStart
-    if (start && FENCE.test(line)) { state.fence = !state.fence; return line }
-    return state.fence ? line : linkLine(line, label)
+    const last = i === lines.length - 1
+    if (i > 0 || state.lineStart) {
+      // a new line: what it is, by its start
+      if (FENCE.test(line)) { state.fence = !state.fence; state.kind = 'fence' }
+      else if (state.fence) state.kind = 'fence'
+      else if (INDENTED.test(line) && line.trim() && !state.inList && (state.prevBlank || state.prevCode)) state.kind = 'code'
+      else {
+        state.kind = 'text'
+        if (LIST_ITEM.test(line)) state.inList = true
+        else if (line.trim() && !/^\s/.test(line) && state.prevBlank) state.inList = false
+      }
+      state.blank = !line.trim()
+    } else state.blank &&= !line.trim()
+    const done = state.kind !== 'text' || !label ? line : linkLine(line, label, shown)
+    if (!last) {
+      // the line ends here: what the next one follows
+      // indented code goes on over blank lines; a fence's lines are no indented code
+      state.prevCode = state.kind === 'code' || (state.kind === 'text' && state.blank && state.prevCode)
+      state.prevBlank = state.blank
+    }
+    return done
   })
-  if (text.length) state.lineStart = text.endsWith('\n')
+  state.lineStart = text.endsWith('\n')
   return out.join('\n')
 }
 
-/** The streaming side: holds a link that is not complete yet, repairs complete ones; with `paths`, also holds a word or
- * an inline code span that may still be a team path, and turns complete ones into links (linkTeamPaths). */
+/** Where the piece's end must be held back because a team path or a code span may still be coming (an unclosed
+ * backtick run, a word that is the start of a team path, a new line of white space only), or -1. Text with no such
+ * start (any Japanese or Chinese sentence without spaces) is never held. */
+function pathHoldAt(text: string): number {
+  const line = text.lastIndexOf('\n') + 1
+  let at = -1
+  // a new line of white space only: its kind (indented code) is not known yet
+  if (line < text.length && !text.slice(line).trim()) return line
+  // the first backtick run of the line no run of its length closes yet
+  for (let i = line; i < text.length;) {
+    if (text[i] !== '`') { i++; continue }
+    let k = i
+    while (text[k] === '`') k++
+    const end = closingRun(text, k, k - i)
+    if (end < 0 || end >= text.length) { at = i; break }
+    i = end + (k - i)
+  }
+  // the last word, when it could still be a team path: after a space or an opening mark, a start of "shared/" … or a
+  // team path that has not ended
+  let w = text.length
+  while (w > line && !LEAD_CHAR.test(text[w - 1]!)) w--
+  const word = text.slice(w)
+  if (word && (TOPS.some((t) => t.startsWith(word)) || STILL_PATH.test(word))) at = at < 0 ? w : Math.min(at, w)
+  return at
+}
+
+/** The streaming side: holds a link that is not complete yet, repairs complete ones; with `paths`, also holds what may
+ * still be a team path or a code span, and turns complete ones into links (linkTeamPaths). Every piece moves the code
+ * block state on, with or without `paths`, so a block opened before the first tool call is still known. */
 export class FileLinkRepair {
   private pending = ''
-  private readonly state: PathState = { fence: false, lineStart: true }
-  constructor(private readonly resolve: FileLinkResolve, private readonly paths: () => PathLabel | null = () => null) {}
+  private state: PathState = pathStart()
+  constructor(private readonly resolve: FileLinkResolve, private readonly paths: () => PathLabel | null = () => null,
+    private readonly keepPath: () => boolean = () => false) {}
   get held(): string { return this.pending }
-  clear() { this.pending = ''; this.state.fence = false; this.state.lineStart = true }
+  /** drop what is held; `kept`: the answer as it now stands (the code block state is taken from it) */
+  clear(kept = '') { this.pending = ''; this.state = pathStart(); linkTeamPaths(kept, null, this.state) }
 
   push(piece: string): string {
     this.pending += piece
@@ -165,14 +255,8 @@ export class FileLinkRepair {
     if (b >= 0 && this.pending.length - b <= HOLD_MAX && OPEN_LINK.test(this.pending.slice(b))) cut = b
     const label = this.paths()
     if (label) {
-      const line = this.pending.lastIndexOf('\n') + 1
-      // an inline code span not closed yet on this line
-      const ticks = [...this.pending.slice(line)].filter((c) => c === '`').length
-      const tick = this.pending.lastIndexOf('`')
-      if (ticks % 2 === 1 && this.pending.length - tick <= HOLD_MAX) cut = Math.min(cut, tick)
-      // the last word, until a space or a line break ends it (a path may still be coming)
-      const space = Math.max(this.pending.lastIndexOf(' '), this.pending.lastIndexOf('\n'), this.pending.lastIndexOf('\t')) + 1
-      if (space < this.pending.length && this.pending.length - space <= HOLD_MAX) cut = Math.min(cut, space)
+      const h = pathHoldAt(this.pending)
+      if (h >= 0 && this.pending.length - h <= HOLD_MAX) cut = Math.min(cut, h)
     }
     const out = this.pending.slice(0, cut)
     this.pending = this.pending.slice(cut)
@@ -187,7 +271,7 @@ export class FileLinkRepair {
 
   private fix(text: string, label: PathLabel | null): string {
     const fixed = repairFileLinks(text, this.resolve)
-    return label ? linkTeamPaths(fixed, label, this.state) : fixed
+    return linkTeamPaths(fixed, label, this.state, label ? this.keepPath() : false)
   }
 }
 
