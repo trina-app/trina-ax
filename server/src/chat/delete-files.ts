@@ -40,7 +40,7 @@ import { emptyFolderMadeHere, ownHistory, ownMade, OWN_TRASH_MAX_ENTRIES } from 
 export const DELETE_FILES_TOOL = 'delete_files'
 
 export const DELETE_FILES_DESCRIPTION = 'Move files or folders of the team drive to the team trash, only when the user asked you to delete them, or to clean up files you made yourself in this chat (downloads, tools, previews that should not have gone into a team folder). ' +
-  'It runs at once, with no card: nothing is deleted for good (the trash keeps them for the team\'s set number of days), the step under your answer has Undo, and the result says until when they can be restored. Files you made yourself in this chat, which nobody else changed, go up to 50,000 files and folders per call. ' +
+  'It runs at once, with no card: nothing is deleted for good (the trash keeps them for the team\'s set number of days), an Undo button shows under your answer, and the result says until when they can be restored. Files you made yourself in this chat, which nobody else changed, go up to 50,000 files and folders per call. ' +
   'Give their full paths, all of them in one call when several go. The user confirms on a card first only when the files cannot be brought back (a guest\'s own folder) or this chat holds other people\'s words (a team chat room, someone else\'s message or shared file); that card lists every item, whose files they are, who loses them and until when they can be restored. ' +
   'Not for top-level folders, group, project or rule folders, skill folders, other people\'s folders or chat attachments; at most 200 files and folders per call, counted inside folders, for anything else.'
 
@@ -257,7 +257,7 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     const until = done.trashed[0] && restoreUntilDay(done.trashed[0].purgeAt, timeZone)
     const text = [
       `These were files you made yourself in this chat (nobody else changed them), so no card was shown. Moved to the team trash (${done.trashed.length}, ${plan.entries} files and folders in all):\n${done.trashed.map((x) => `- ${neutralizeTags(x.path)}`).join('\n')}`,
-      until ? `They can be restored until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in the app: ${DELETE_TEXT.where[spec.locale]}), or put back with Undo on the step under your answer. Tell the user what went.` : '',
+      until ? `They can be restored until ${until} (in the team's time zone, ${timeZone}) on the Files screen › Trash (in the app: ${DELETE_TEXT.where[spec.locale]}), or put back with the Undo button under your answer. Tell the user what went.` : '',
       done.stranded.length ? `Moved out of its place but not listed in the trash (the server log says where): ${done.stranded.map((x) => neutralizeTags(x.path)).join(', ')}. Tell the user an admin can recover it.` : '',
       done.changed.length ? `Not moved, changed while it was checked (left where it was): ${done.changed.map(neutralizeTags).join(', ')}.` : '',
       done.failed.length ? `Not moved:\n${done.failed.map((f) => `- ${neutralizeTags(f.path)}: ${neutralizeTags(f.error)}`).join('\n')}` : '',
@@ -401,7 +401,7 @@ export function deleteFilesTool(exec: DeleteExec): Tool {
     if (trashIds.length && !guest) exec.patchToolStep?.(DELETE_FILES_TOOL, () => ({ trashed: { ids: trashIds.slice(0, 200) } }))
     const timeZone = teamTimeZone(rt.db)
     const until = done.trashed[0] && restoreUntilDay(done.trashed[0].purgeAt, timeZone)
-    const undo = trashIds.length && !guest ? ' The step under your answer has an Undo button that puts them all back.' : ''
+    const undo = trashIds.length && !guest ? ' The Undo button under your answer puts them all back.' : ''
     const text = [
       requestId ? '' : 'No card was shown: a move to the trash can be undone, so it ran at once.',
       done.trashed.length ? `Moved to the team trash (${done.trashed.length}):\n${done.trashed.map((x) => `- ${neutralizeTags(x.path)}${x.changed ? ' (it changed while it moved and could not go back: everything in it went to the trash; tell the user to check it there)' : ''}`).join('\n')}` : '',

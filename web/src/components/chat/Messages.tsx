@@ -74,6 +74,7 @@ import FileSummary from './FileSummary'
 import SourcesList from './SourcesList'
 import { StepFixes } from './StepFix'
 import Steps, { StepMemoryOwn, StepPostView, stepsGotPast, stepsTriedAgain } from './Steps'
+import { AnswerUndo, AnswerUndoContext, undoableSteps, useRestoredTrash } from './stepUndo'
 import { answerFlow, type FlowItem } from '../../lib/answerFlow'
 import DeckProgress from './DeckProgress'
 import { SkillChip } from './SkillChip'
@@ -797,6 +798,12 @@ export function AssistantMessage({
   // (not while an answer runs: the row's retry is off then, and the sheet leaves it out)
   const sheetActions: MessageAction[] = streaming ? [] : [...copyAction, ...(m.content ? [{ id: 'selectText' as const, label: t('messages.selectText'), run: press.selectText, menuTestId: 'message-select-text' }] : []), ...rowMore.filter((a) => !a.disabled)]
 
+  // the answer's Undo (stepUndo.tsx): what it did that can be taken back (a memory, a skill, the trash), the person's own
+  // answer only, once it ended; in sight next to its actions, also on an older answer and on a phone (audit A #4)
+  const undoCount = ownAnswer && !streaming && !m.local ? undoableSteps(m.steps).length : 0
+  const undoScope = useMemo(() => (undoCount ? { chatId, messageId: m.id, count: undoCount } : null), [chatId, m.id, undoCount])
+  const restoredTrash = useRestoredTrash(m.steps, m.id)
+
   // after the work and before the final answer: the to-do card, "the provider is busy", "thinking…"
   const between = (
     <>
@@ -849,7 +856,9 @@ export function AssistantMessage({
           // a side chat: a post's 보기 goes the way its sent line's does (the panel's onView)
           <StepPostView.Provider value={sendHere ? (p) => sendHere.onView({ to: p.threadRootId ? 'thread' : 'room', roomId: p.roomId, rootId: p.threadRootId ?? null, messageId: p.messageId, cut: false }) : null}>
             <StepMemoryOwn.Provider value={ownAnswer}>
-              <AnswerImagesShown steps={m.steps}><AnswerFlow m={m} chatId={chatId} streaming={streaming} receipt={m.receipt} between={between} /></AnswerImagesShown>
+              <AnswerUndoContext.Provider value={undoScope}>
+                <AnswerImagesShown steps={m.steps}><AnswerFlow m={m} chatId={chatId} streaming={streaming} receipt={m.receipt} between={between} /></AnswerImagesShown>
+              </AnswerUndoContext.Provider>
             </StepMemoryOwn.Provider>
           </StepPostView.Provider>
         )}
@@ -882,7 +891,7 @@ export function AssistantMessage({
             ))}
           </div>
         )}
-        {m.files && <FileSummary files={m.files} onAskOwnFolder={onAskOwnFolder} disabled={busy} />}
+        {m.files && <FileSummary files={m.files} onAskOwnFolder={onAskOwnFolder} disabled={busy} restored={restoredTrash} />}
         {!streaming && m.sourceCount ? <SourcesList chatId={chatId} messageId={m.id} count={m.sourceCount} /> : null}
         {atLimit && (
           <div role="status" className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-subtle px-3 py-2 text-sm" data-testid="answer-limit">
@@ -955,7 +964,9 @@ export function AssistantMessage({
           // without one the row takes no room
           // (a side chat: the send button stays in sight under every finished answer)
           // (a phone: the 44 px tap boxes touch, no gap, so the icons stand 44 px apart, the closest a 44 px target allows)
-          <div className={clsx('mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 select-none max-md:gap-0', !isLast && ON_HOVER, inSheet && !branched && !sendHereOn && IN_SHEET)} data-testid="answer-actions">
+          // (with an Undo or "Undone" the row stays in sight: the rest of its buttons keep their own phone rule)
+          <div className={clsx('mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 select-none max-md:gap-0', !isLast && !undoScope && ON_HOVER, inSheet && !branched && !sendHereOn && !undoScope && IN_SHEET)} data-testid="answer-actions">
+            {undoScope && <AnswerUndo steps={m.steps} scope={undoScope} />}
             <MessageActions layout="row" actions={copyAction} className={clsx('flex items-center gap-1 max-md:gap-0 md:contents', inSheet && IN_SHEET)} testId="answer-actions-tap" />
             {/* a room's side chat sends the answer to its room or the asked message's thread with one click (SendHere), in
                 sight in its panel on a phone too */}

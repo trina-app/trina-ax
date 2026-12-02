@@ -493,7 +493,7 @@ export function settleWaitingStep(rt: ChatRuntime, userId: string, messageId: st
 
 /** A settled step of a shared chat's finished answer for everyone else with an open window who sees that answer, as
  * each sees it (LiveAnswer.step): its waiting row goes for them too (docs/decisions/20261130-shared-chat-waiting-card.md). */
-function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
+export function stepToOthers(rt: ChatRuntime, chatId: string, messageId: string, asker: string, st: StoredStep): void {
   const chat = rt.store.chatRow(chatId)
   if (!chat || chat.deleted_at || !isSharedRow(chat)) return
   const turnId = (rt.db.query('SELECT turn_id FROM messages WHERE id = ?').get(messageId) as { turn_id: string | null } | null)?.turn_id ?? null
@@ -7194,6 +7194,10 @@ type Saved = FileChangeSummary['saved'][number]
  * A folder made empty (move_files / copy_files making their target, ensureFolder) is not a file and is left out; a
  * folder that came with its files (moved, or copied like a skill) stays one row, as before. A moved item is `moved`,
  * unless this answer made it (then it is new where it is now); its old place leaves the list.
+ * Each file as the answer left it (audit A #4: "Created a.txt" for a file a later step put in the trash): a rename or a
+ * move names its new place (a moved folder takes this answer's files in it along), a move to the trash keeps the line
+ * with the trash item (`trashId`: the app says "In the trash" until that step is undone), a restore in the same answer
+ * clears it, and a file deleted for good leaves the list.
  */
 export function fileSummaryOf(rows: readonly FileEventRow[]): FileChangeSummary | null {
   if (!rows.length) return null
@@ -7212,16 +7216,31 @@ export function fileSummaryOf(rows: readonly FileEventRow[]): FileChangeSummary 
       const was = saved.get(r.path)
       saved.delete(r.path)
       if (was) movedOn.set(d.movedTo, was)
+      // a folder moved or renamed: this answer's files in it are where the folder is now
+      const to = d.movedTo
+      for (const [p, s] of [...saved]) if (p.startsWith(`${r.path}/`)) { saved.delete(p); saved.set(to + p.slice(r.path.length), { ...s, path: to + p.slice(r.path.length) }) }
+      continue
+    }
+    if (r.action === 'delete') {
+      // to the trash (its item: the step's Undo or Files › Trash brings it back) or gone for good; a folder takes its files
+      const trashId = typeof d.trashId === 'string' ? d.trashId : undefined
+      for (const [p, s] of [...saved]) if (p === r.path || p.startsWith(`${r.path}/`)) { if (trashId) saved.set(p, { ...s, trashId }); else saved.delete(p) }
+      continue
+    }
+    if (r.action === 'restore' && typeof d.trashId === 'string') {
+      for (const [p, s] of saved) if (s.trashId === d.trashId) { const { trashId: _t, ...rest } = s; saved.set(p, rest) }
       continue
     }
     if ((r.action === 'create' || r.action === 'update' || r.action === 'upload') && !d.conflictCopyOf) {
-      if (saved.has(r.path)) continue
+      // (a file made again where one of this answer went to the trash is a new file there)
+      if (saved.has(r.path) && !saved.get(r.path)!.trashId) continue
       if (typeof d.movedFrom === 'string') {
         const was = movedOn.get(r.path)
         movedOn.delete(r.path)
         // made by this answer: new where it is now; anything else moved here
         saved.set(r.path, was?.action === 'create' && !was.moved ? { path: r.path, action: 'create' } : { path: r.path, action: 'create', moved: true })
-      } else saved.set(r.path, { path: r.path, action: r.action === 'update' ? 'update' : 'create' })
+      } else if (saved.has(r.path)) saved.set(r.path, { path: r.path, action: 'create' })
+      else saved.set(r.path, { path: r.path, action: r.action === 'update' ? 'update' : 'create' })
     } else if (r.action === 'conflict' && typeof d.copy === 'string') conflicts.push({ path: r.path, copyPath: d.copy })
     else if (r.action === 'rejected') rejected.push({ path: r.path.slice(0, 1024), reason: String(d.reason ?? 'denied').slice(0, 300) })
   }

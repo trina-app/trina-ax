@@ -78,7 +78,7 @@ describe('the guard and the origin line', () => {
   test('the rule and the step words', () => {
     const rule = autoSkillRule('users/alice/skills')
     expect(rule).toContain('One thing goes to one of them, never both')
-    expect(rule).toContain('A skill you did not make: change or delete it when the user asks; it goes with no card, and the step has Undo.')
+    expect(rule).toContain('A skill you did not make: change or delete it when the user asks; it goes with no card, and Undo shows under your answer.')
     expect(promiseRule(true)).toContain('or a personal skill was saved')
     expect(localizeStep({ kind: 'tool', tool: 'write', label: 'Saved skill: weekly' }, 'ko').label).toBe('스킬 저장함: weekly')
     expect(localizeStep({ kind: 'tool', tool: 'edit', label: '스킬 고침: weekly' }, 'en').label).toBe('Skill updated: weekly')

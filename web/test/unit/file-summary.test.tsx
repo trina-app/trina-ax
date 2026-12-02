@@ -104,3 +104,31 @@ describe('file summary: friendly names, the count first', () => {
     expect(html).not.toContain('f5')
   })
 })
+
+// audit A #4 (docs/decisions/20261202-answer-undo.md): a file a later step of the answer put in the trash is not "Created"
+// with a link to a file that is not there; once that step is undone it reads as before
+describe('file summary: a file in the trash', () => {
+  const f: FileChangeSummary = { saved: [{ path: 'users/u/Documents/a-v2.txt', action: 'create', trashId: 't1' }, { path: 'shared/b.md', action: 'update' }], conflicts: [], rejected: [] }
+  for (const locale of ['ko', 'en', 'id', 'ja', 'es', 'zh'] as const) {
+    test(`${locale}: counted apart, "In trash", no link; restored: as before`, () => {
+      setLocale(locale)
+      const html = render(f)
+      expect(html).toContain(esc(`${translate(locale, 'files.summary.saved', { n: 1 })} · ${translate(locale, 'files.summary.inTrash', { n: 1 })}`))
+      expect(html).toContain('data-testid="file-summary-trashed"')
+      expect(html).toContain(`>${esc(translate(locale, 'files.summary.trashed'))}<`)
+      expect(html).not.toContain(`>${esc(translate(locale, 'files.summary.created'))}<`)
+      // the trashed file is words, not a button that opens it
+      expect(html).not.toMatch(/<button[^>]*title="users\/u\/Documents\/a-v2.txt"/)
+      const back = renderToStaticMarkup(<FileSummary files={f} onAskOwnFolder={() => {}} defaultOpen restored={new Set(['t1'])} />)
+      expect(back).toContain(esc(translate(locale, 'files.summary.saved', { n: 2 })))
+      expect(back).not.toContain('file-summary-trashed')
+      expect(back).toContain(`>${esc(translate(locale, 'files.summary.created'))}<`)
+    })
+  }
+  test('only files in the trash: the line still says so (not "0 files saved")', () => {
+    setLocale('en')
+    const html = render({ saved: [{ path: 'shared/a.txt', action: 'create', trashId: 't1' }], conflicts: [], rejected: [] })
+    expect(html).toContain(esc(translate('en', 'files.summary.inTrash', { n: 1 })))
+    expect(html).not.toContain(esc(translate('en', 'files.summary.saved', { n: 0 })))
+  })
+})

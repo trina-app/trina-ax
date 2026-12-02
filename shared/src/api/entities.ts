@@ -653,6 +653,10 @@ export const Step = z.object({
    * 20261201-undo-not-cards.md): the trash ids, for the step's Undo, which restores each one (POST
    * /api/files/trash/:id/restore). Only for the person whose turn it was (stripped for every other viewer, as `skill` is) */
   trashed: z.object({ ids: z.array(z.string().max(64)).min(1).max(200) }).optional(),
+  /** the person took this step back with its Undo or the answer's (an undoable step: `memory`, `skill` or `trashed`;
+   * POST /api/chats/:id/messages/:messageId/undone records it): the step and the answer say "Undone", also after a reload
+   * (docs/decisions/20261202-answer-undo.md) */
+  undone: z.literal(true).optional(),
   /** a call whose card waits after the answer ended (server chat/turn.ts markCallWaiting): shown as waiting, not as
    * done, until the person answers; then the step loses it (and says "Declined" for a no) */
   waiting: z.literal(true).optional(),
@@ -693,10 +697,12 @@ export const Step = z.object({
 export type Step = z.infer<typeof Step>
 
 /** "파일 3개 저장 · 1개 충돌 사본 · 1개 권한 없음" under an answer (from file_events of the turn). Files only: a folder the
- * answer made or moved is not one. `moved`: a file the answer moved here (`action` 'create', so an older app still shows
- * it as new). */
+ * answer made or moved is not one. Each file as the answer left it: where it is now after a later rename or move in the
+ * same answer. `moved`: a file the answer moved here (`action` 'create', so an older app still shows it as new).
+ * `trashId`: a later step of the answer put it in the trash (the trash item; a folder's for a file in it): the line says
+ * so, and once that step is undone (Step.trashed, Step.undone) it reads as before. A file deleted for good is left out. */
 export const FileChangeSummary = z.object({
-  saved: z.array(z.object({ path: RelPath, action: z.enum(['create', 'update']), moved: z.literal(true).optional() })),
+  saved: z.array(z.object({ path: RelPath, action: z.enum(['create', 'update']), moved: z.literal(true).optional(), trashId: z.string().max(64).optional() })),
   conflicts: z.array(z.object({ path: RelPath, copyPath: RelPath })),
   rejected: z.array(z.object({ path: z.string(), reason: z.string() })),
   /** an answer that saved more files than the list keeps (FILE_SUMMARY_LIST_MAX): the rest, as a count per folder
