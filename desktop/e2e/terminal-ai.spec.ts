@@ -195,8 +195,11 @@ test('Always allow: the rule, the next run without a question, compound lines, r
     await term.getByTestId('term-ask-deny').click()
     expect(outcome(await result(ACME, both.callId))?.outcome).toBe('declined')
 
-    // forms that are always asked: an unquoted # (zsh), history !, a subshell, installs: no Always button
-    for (const command of ['ffmpeg -version #x', 'ffmpeg -version !!', '(ffmpeg -version)', 'brew install ffmpeg']) {
+    // history ! is refused before any question (common/terminal-guard.ts, client review D2)
+    const bang = await call(ACME, 'terminal_run', { command: 'ffmpeg -version !!' }, { chatId: chat })
+    expect(outcome(await result(ACME, bang.callId))?.outcome).toBe('guard')
+    // forms that are always asked: an unquoted # (zsh), a subshell, installs: no Always button
+    for (const command of ['ffmpeg -version #x', '(ffmpeg -version)', 'brew install ffmpeg']) {
       const c = await call(ACME, 'terminal_run', { command }, { chatId: chat })
       await expect(term.getByTestId('term-ask-line')).toHaveText(command)
       await expect(term.getByTestId('term-ask-always')).toBeHidden()
