@@ -292,6 +292,11 @@ elif ! ensure_run_account; then RUN_MODE=server
 elif ! PROBE_OUT=$("$CTL" devenv-acl probe --base "$BASE" --run-uid "$(id -u "$RUN_USER")" --server-uid "$SRV_UID" --server-gid "$SRV_GID" 2>&1); then
   RUN_MODE=server; RUN_WHY="mycel-ctl devenv-acl probe: ${PROBE_OUT//$'\n'/ } (the team folder must take POSIX ACLs)"
 fi
+if [ "$RUN_MODE" = server ] && grep -qsx "User=$RUN_USER" "$TEMPLATE"; then
+  # runs are the run account already: they never go back to the server account (review of bee24b28); they may fail
+  # until this is put right
+  say "warning: $RUN_WHY; runs stay $RUN_USER"; RUN_MODE=run
+fi
 TEMPLATE_WAS=$(mktemp); HAD_TEMPLATE=0
 [ -f "$TEMPLATE" ] && cp "$TEMPLATE" "$TEMPLATE_WAS" && HAD_TEMPLATE=1
 # render: the template for this mode. Server mode: the run is the server account and root sets no ACL

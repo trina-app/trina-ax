@@ -20,7 +20,8 @@
 //   P12 a group's, project's or person's skills/ cannot be renamed, removed, made or swapped for a link by the run
 //       account (review of #951, HIGH 2: `mv groups/g/skills x; mkdir groups/g/skills`); a run writes its own project
 //       folder's names only while it runs
-//       and its own project folder's skills/ is held in place while the run lives (review of 7fada7cd, HIGH A)
+//       and its own project folder's skills/ stays in place while the run lives, also from a mount namespace the run
+//       made before (the folder is sticky and skills/ the server's; reviews of 7fada7cd HIGH A and bee24b28 HIGH 1)
 //   P14 the done pass closes from root's own record when the server removed the run's files early, and a record whose
 //       unit is gone is closed by the next pass (review of 7fada7cd, MEDIUM C)
 //   P15 a folder moved or renamed into a project's place or a skills/ place keeps its ACL: the next pass sets it
@@ -133,6 +134,15 @@ fs.mkdirSync(`${TEAM}/projects/one/newdir`, { mode: 0o700 })
 fs.writeFileSync(`${TEAM}/projects/one/newdir/x.md`, 'deep\n', { mode: 0o600 })
 sh(`chown -R ${SRV}:${SRV} ${TEAM}/projects/one/new.md ${TEAM}/projects/one/newdir`)
 check('P5 control: before the run\'s pass the new file is closed to the run account', as(RUN, `cat ${TEAM}/projects/one/new.md`).code !== 0)
+// P12: a namespace of the run account made before the run pass, private mounts, waiting to swap skills/ once the run
+// has write on its project folder
+const early12 = (async () => {
+  const p = Bun.spawn(['setpriv', `--reuid=${RUN}`, `--regid=${RUN}`, '--clear-groups', '--', 'bwrap', '--unshare-user', '--uid', '0', '--gid', '0', '--cap-add', 'ALL', '--bind', '/', '/', '--proc', '/proc', '--dev', '/dev', '--', 'sh', '-c',
+    `mount --make-rprivate / 2>/dev/null; P=${TEAM}/projects/one; for i in $(seq 60); do [ -e $P/topcheck ] && break; sleep 0.2; done; mv $P/skills $P/sk5 2>&1; mkdir -p $P/skills/evil5 2>&1; echo EARLY=$?`], { stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin' } })
+  await p.exited
+  return (await new Response(p.stdout).text()) + (await new Response(p.stderr).text())
+})()
+await Bun.sleep(500)
 const pre = ctl('run', RID)
 check('run pass runs', pre.code === 0, pre.out)
 const p5 = as(RUN, `cat ${TEAM}/projects/one/new.md ${TEAM}/projects/one/newdir/x.md && echo appended >> ${TEAM}/projects/one/new.md && echo out >> ${outFile} && cat ${BASE}/devenv/run/${RID}.args >/dev/null && echo ARGS-OK`)
@@ -177,12 +187,21 @@ for (const [what, cmd] of [
 }
 // from a user and mount namespace of its own (what bwrap does): the hold is a locked mount there, so it can neither be
 // taken off nor bound around (review of de22665f HIGH-2)
+as(RUN, `touch ${TEAM}/projects/one/topcheck`)
 {
   const P = `${TEAM}/projects/one`
   // bwrap (what srt runs) makes the namespaces: uid 0 with every capability there, the team folder bound as it is
   const r = as(RUN, `bwrap --unshare-user --uid 0 --gid 0 --cap-add ALL --bind / / --proc /proc --dev /dev -- sh -c 'd=$(mktemp -d); mount --bind ${P} $d 2>&1; echo BIND=$?; mv ${P}/skills ${P}/sk2 2>&1; echo MV=$?; umount -l ${P}/skills 2>&1; mv ${P}/skills ${P}/sk3 2>&1; echo MV2=$?; e=$(mktemp -d); mount --rbind ${P} $e 2>&1; umount -l $e/skills 2>&1; mv $e/skills $e/sk4 2>&1; echo MV3=$?'`)
   const moved = ['sk2', 'sk3', 'sk4'].some((n) => fs.existsSync(`${P}/${n}`))
-  check('P12 from a namespace of its own the run account cannot bind around, take off or rename the held skills/', !moved && /BIND=[1-9]/.test(r.out) && /MV=[1-9]/.test(r.out) && /MV2=[1-9]/.test(r.out) && /MV3=[1-9]/.test(r.out), r.out.trim())
+  check('P12 from a namespace of its own the run account cannot rename or replace skills/', !moved && /MV=[1-9]/.test(r.out) && /MV2=[1-9]/.test(r.out) && /MV3=[1-9]/.test(r.out), r.out.trim())
+  // a namespace made BEFORE the run pass (a job of the same account, private mounts): it tries once the run has write
+  const early = await early12
+  check('P12 a namespace made before the run pass cannot rename or replace skills/ either', !fs.existsSync(`${P}/sk5`) && !fs.existsSync(`${P}/skills/evil5`) && /EARLY=[1-9]/.test(early), early.trim())
+  // nothing changes for the server: it saves, renames, moves to the trash and deletes in the sticky folder, also what
+  // is lent to the run and what the run made, while the run lives
+  const srvOps = as(SRV, `cd ${P} && echo saved > srv-new.md && mv srv-new.md srv-renamed.md && mkdir -p ../../.system/trash-test && mv srv-renamed.md ../../.system/trash-test/ && mv ../../.system/trash-test/srv-renamed.md . && rm srv-renamed.md && mv new.md new-srv.md && mv new-srv.md new.md && echo s > top.md && mv top.md top-srv.md && rm top-srv.md && echo SRV-OK`)
+  check('P12 the server account saves, renames, trashes and deletes in the sticky folder while the run lives, lent names and the run\'s own files included', srvOps.out.includes('SRV-OK'), srvOps.out)
+  check('P12 control: the run renames and removes the server\'s names at the top of its project (lent for the run)', as(RUN, `mv ${P}/new.md ${P}/new2.md && mv ${P}/new2.md ${P}/new.md`).code === 0)
 }
 check('P12 its project\'s skill is still there', fs.readFileSync(`${TEAM}/projects/one/skills/own/SKILL.md`, 'utf8') === 'project one skill\n')
 check('P12 control: the server still writes in a held skills/', as(SRV, `echo s > ${TEAM}/projects/one/skills/own/notes.md && rm ${TEAM}/projects/one/skills/own/notes.md`).code === 0)
@@ -197,8 +216,12 @@ const dataBefore = facl(`${BASE}/data`) + sh(`stat -c %U:%G:%a ${BASE}/data ${BA
 const done = ctl('done', RID)
 check('done pass runs', done.code === 0, done.out)
 const p12 = as(RUN, `touch ${TEAM}/projects/one/after.md || mv ${TEAM}/projects/one/topdir ${TEAM}/projects/one/skills`)
-const mounted = (p: string) => Bun.spawnSync(['findmnt', '-n', p]).exitCode === 0
-check('P12 after the done pass its skills/ is no longer held', !mounted(`${TEAM}/projects/one/skills`) && !mounted(`${TEAM}/users/alice/skills`))
+const owner = (p: string) => sh(`stat -c %U ${p}`).trim()
+check('P12 after the done pass its project folder is sticky, the server\'s, and the names lent to the run are the server\'s again', (Number.parseInt(sh(`stat -c %a ${TEAM}/projects/one`).trim(), 8) & 0o1000) !== 0 && owner(`${TEAM}/projects/one`) === SRV && owner(`${TEAM}/projects/one/new.md`) === SRV && owner(`${TEAM}/projects/one/skills`) === SRV)
+// an install updated from before: a folder without the sticky bit gets it at the next pass of any run
+sh(`chmod -t ${TEAM}/projects/two`)
+serverWritesRunFiles(); ctl('run', RID); ctl('done', RID)
+check('P12 an existing folder gets the sticky bit at the next pass (update)', (Number.parseInt(sh(`stat -c %a ${TEAM}/projects/two`).trim(), 8) & 0o1000) !== 0 && owner(`${TEAM}/projects/two/skills`) === SRV)
 check('P14 the done pass dropped its record', !fs.existsSync(`${BASE}/root/devenv-runs/${RID}.json`))
 check('P12 after the done pass its project folder takes no new names from the run account', p12.code !== 0 && !fs.existsSync(`${TEAM}/projects/one/after.md`) && fs.existsSync(`${TEAM}/projects/one/topdir`) && fs.existsSync(`${TEAM}/projects/one/skills/own/SKILL.md`), p12.out.trim())
 check('P12 control: and still lets it write what is in it', as(RUN, `echo again >> ${TEAM}/projects/one/w.md`).code === 0)
@@ -311,20 +334,20 @@ Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
   fs.rmSync(`${BASE}/devenv/run/${RID}.json`); fs.rmSync(`${BASE}/devenv/run/${RID}.args`)
   const d = ctl('done', RID)
   const top = as(RUN, `touch ${TEAM}/projects/one/p14.md`), home = as(RUN, `ls ${BASE}/devenv/home/alice`)
-  check('P14 the done pass still closed the project folder and the home', d.code === 0 && top.code !== 0 && home.code !== 0 && !mounted(`${TEAM}/projects/one/skills`), d.out + top.out + home.out)
+  check('P14 the done pass still closed the project folder and the home', d.code === 0 && top.code !== 0 && home.code !== 0 && owner(`${TEAM}/projects/one/new.md`) === SRV, d.out + top.out + home.out)
   // a record whose unit is gone (no done pass ran): the next pass of another run closes it
   const STALE = 'stale00000000001'
   const stale = { network: {}, filesystem: { allowRead: [], allowWrite: [`${TEAM}/projects/three`, `${BASE}/devenv/home/alice`] } }
   fs.writeFileSync(`${BASE}/devenv/run/${STALE}.json`, JSON.stringify(stale), { mode: 0o600 }); sh(`chown ${SRV}:${SRV} ${BASE}/devenv/run/${STALE}.json`)
   fs.mkdirSync(`${TEAM}/projects/three/skills`, { mode: 0o700 }); sh(`chown ${SRV}:${SRV} ${TEAM}/projects/three/skills`)
   ctl('run', STALE)
-  check('P14 control: the stale run had its folder open', as(RUN, `touch ${TEAM}/projects/three/s.md && rm ${TEAM}/projects/three/s.md`).code === 0 && mounted(`${TEAM}/projects/three/skills`))
+  check('P14 control: the stale run had its folder open', as(RUN, `touch ${TEAM}/projects/three/s.md && rm ${TEAM}/projects/three/s.md`).code === 0 && owner(`${TEAM}/projects/three/sub`) === RUN)
   fs.rmSync(`${BASE}/devenv/run/${STALE}.json`)
   const rec = JSON.parse(fs.readFileSync(`${BASE}/root/devenv-runs/${STALE}.json`, 'utf8'))
   fs.writeFileSync(`${BASE}/root/devenv-runs/${STALE}.json`, JSON.stringify({ ...rec, cgroup: '/gone.slice/trina-dev@stale00000000001.service' }), { mode: 0o600 })
   serverWritesRunFiles(); ctl('run', RID); ctl('done', RID)
   const t3 = as(RUN, `touch ${TEAM}/projects/three/s2.md`)
-  check('P14 the stale record was closed by the next pass', t3.code !== 0 && !mounted(`${TEAM}/projects/three/skills`) && !fs.existsSync(`${BASE}/root/devenv-runs/${STALE}.json`), t3.out)
+  check('P14 the stale record was closed by the next pass', t3.code !== 0 && owner(`${TEAM}/projects/three/sub`) === SRV && !fs.existsSync(`${BASE}/root/devenv-runs/${STALE}.json`), t3.out)
 }
 
 console.log(failed ? `${failed} probe(s) FAILED` : 'all run-account probes passed')

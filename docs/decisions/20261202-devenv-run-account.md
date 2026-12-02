@@ -33,17 +33,18 @@
     #951, HIGH 2: `mv groups/g/skills x; mkdir -p groups/g/skills/evil`). So that folder's own entry is r-x to `axrun`
     as well (what is made in it inherits rwx, and everything below it stays the run's to write): only a run whose srt
     settings write that very folder (its project folder, the person's own folder) gets write on it, from its run pass
-    to its done pass, and keeps it while another live run that writes it is still going. While it has that write, its
-    `skills/` (any letter case; the server makes an empty one for the run when there is none) is bound onto itself by
-    root: a mount point cannot be renamed, removed or replaced by anyone, the server still writes in it, and the done
-    pass lets it go (review of 7fada7cd, HIGH A). A folder whose `skills/` cannot be held gets no write on itself.
+    to its done pass, and keeps it while another live run that writes it is still going. Every such folder is sticky and the server's, with a `skills/` of the
+    server's (root makes it when it is missing): in a sticky folder only an entry's owner renames or removes it, in
+    every mount namespace, so `skills/` stays in place whatever the run does (reviews of 7fada7cd HIGH A and bee24b28
+    HIGH 1; a bind-mount hold was tried first and did not reach a mount namespace a run made before it). The run is
+    lent every other name at the top of the folder for the run (they go back to the server at the done pass), so git
+    and npm rename and remove there as before. A folder that cannot be made so gets no write on itself.
   - A folder keeps its ACL when it is moved or renamed (an admin moves `shared/x` to `projects/x`, a member renames
     `drafts` to `skills`). So every run and done pass sets each person's, project's and group's folder back to r-x on
     itself (unless a live run writes it by name) and every `skills/` there and `team/skills` to r-x all the way down
     (review of 2ebf3988, HIGH-1), and what `axrun` owns there goes to the server account (an owner changes its own
     ACL; review of de22665f HIGH-1). Between such a move and the next pass, a run that is live and has escaped srt
-    could still write there. The hold of a `skills/` is a locked mount in any namespace a run makes (as bwrap does):
-    it can be neither taken off nor bound around there (`tests/linux/srt-axrun.ts` P12). Each pass's time limit counts
+    could still write there. Each pass's time limit counts
     from when it has the lock, and the done pass closes the folders' own entries before it gives back what the run
     made. A pass reads every ACL in the folders a run reads and writes, so a run's start takes longer in a large team
     folder; a pass cut by its limit leaves what it did not reach closed or as it was.
@@ -99,12 +100,10 @@
   - One account for all runs (D3): a run that escapes srt reaches what other live runs reach (their `/proc`, their
     open devenv folders, the preview socket of another person's dev server in `devenv/rt`) and the team files outside
     `.system` and the skills folders (and, while another person's run that writes its own project or person's folder is
-    going, the names in that folder, its `skills/` among them). That is less than before (the server's own files are out of reach), not per
+    going, the names in that folder other than its `skills/`). That is less than before (the server's own files are out of reach), not per
     person. One uid per run, like the Mac team server's slot pool, is the follow-up.
   - An older `mycel-ctl` (a downgrade) re-applies the firewall without the run account's line: runs then go out like
     any other local account until this version's install-srt.sh runs again.
-  - While a run lives, the server cannot rename or move to the trash a `skills/` that run's folder holds (the mount
-    point is busy): Files says the move failed; it works after the run.
   - In the folder a run writes by name, it can make a folder named `Skills` (another letter case) while it runs:
     the server loads skills only from `skills` (exact name), so nobody's AI follows it.
   - Docker keeps the server account for its runs (D1, follow-up): it has no systemd to start a run as another account.
@@ -114,7 +113,7 @@
     (people's ids), not what is in them. `devenv/run` (every run's settings and arguments) stays pass-through only.
 - **Why ACLs, not a group:** the server unit's `UMask=0027` and the server's explicit `0600`/`0700` modes take every
   group bit, and `run-launcher/` already relies on group ownership. Root's passes fix the mask instead of every writer.
-- **Tests:** `tests/linux/srt-axrun.ts` P1-P14 in the Linux attack suite (P12: skills/ cannot be renamed, made or swapped
+- **Tests:** `tests/linux/srt-axrun.ts` P1-P15 in the Linux attack suite (P12: skills/ cannot be renamed, made or swapped
   for a link in a group's, project's or person's folder, its own project's included while the run lives; P13: links and
   a server socket in a helper's folder are not followed, the folder closes at done; P14: the done pass works from
   root's record, a stale record is closed), `tests/security/devenv-run-account-links.test.ts` (a run outside srt reads none of the server's
