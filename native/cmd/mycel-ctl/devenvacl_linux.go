@@ -345,6 +345,9 @@ func (w *aclWalker) normalizeAreas(writers map[string]bool) {
 					w.apply(fd, &st, true, r, fdXattr(fd), "/"+joinSegs(segs))
 				}
 			}
+			// a skills/ the run account made (after someone removed the server's) is never adopted: it is moved aside
+			// with what is in it (review of 516ec172 MEDIUM)
+			w.quarantineSkills(fd, segs)
 			inner, _ := readNames(fd)
 			for _, c := range inner {
 				if !strings.EqualFold(c, "skills") {
@@ -670,6 +673,14 @@ func (w *aclWalker) dropRecord(id string) {
 // another live run needs it, then its record goes.
 func (w *aclWalker) finish(base, id string, s *runSettings, a *runArgs) {
 	still := w.liveOthers(base, id)
+	for _, segs := range writtenAreaFolders(base, s) {
+		if !still[joinSegs(segs)] {
+			if fd, err := w.openChain(segs); err == nil {
+				w.returnTop(fd, "/"+joinSegs(segs))
+				unix.Close(fd)
+			}
+		}
+	}
 	w.giveback = true
 	for _, segs := range writableRoots(base, s, a) {
 		g, _ := pathGrant(base, base+"/"+joinSegs(segs), true)
@@ -743,8 +754,14 @@ func (w *aclWalker) ensureSkills(topFd int, segs []string) bool {
 	if unix.Fstat(fd, &st) != nil {
 		return false
 	}
+	if int(st.Uid) != w.ids.srv && st.Uid != 0 {
+		// not the server's and not the one root just made (the run account made it, maybe meanwhile): never adopted
+		w.note("%s/skills is not the server's: moved aside", where)
+		w.quarantineSkills(topFd, segs)
+		return false
+	}
 	if int(st.Uid) != w.ids.srv {
-		// root made it, or the run account did (it is then given back)
+		// the one root just made
 		if err := unix.Fchownat(fd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH); err != nil {
 			w.note("%s/skills: %v", where, err)
 			return false
@@ -756,6 +773,20 @@ func (w *aclWalker) ensureSkills(topFd int, segs []string) bool {
 	w.walkDir(fd, cs, teamRule(cs[1:]), len(cs))
 	w.giveback = sg
 	return true
+}
+
+// quarantineSkills: a skills/ (exact name) at the top of the folder that is not the server's or root's (the run account
+// made it, after someone removed the server's) goes aside with everything in it, under a name no skill loader reads; the
+// next pass that needs one makes a fresh skills/ of the server's.
+func (w *aclWalker) quarantineSkills(topFd int, segs []string) {
+	var st unix.Stat_t
+	if unix.Fstatat(topFd, "skills", &st, unix.AT_SYMLINK_NOFOLLOW) != nil || int(st.Uid) == w.ids.srv || st.Uid == 0 {
+		return
+	}
+	aside := fmt.Sprintf("skills.from-run-%d", time.Now().UnixNano())
+	if err := unix.Renameat(topFd, "skills", topFd, aside); err != nil {
+		w.note("/%s/skills is not the server's and cannot be moved aside: %v", joinSegs(segs), err)
+	}
 }
 
 // sticky: the folder keeps its entries for their owners (S_ISVTX; the folder is the server's).
@@ -787,16 +818,39 @@ func (w *aclWalker) lendTop(fd int, where string) {
 		if strings.EqualFold(n, "skills") {
 			continue
 		}
+		// the entry itself, held (O_PATH, no link followed): what is checked is what is changed
+		efd, err := unix.Openat(fd, n, pathFlags, 0)
+		if err != nil {
+			continue
+		}
 		var st unix.Stat_t
-		if unix.Fstatat(fd, n, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || int(st.Uid) == w.ids.run {
+		if unix.Fstat(efd, &st) != nil || int(st.Uid) == w.ids.run || (st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink != 1) {
+			unix.Close(efd)
 			continue
 		}
-		if st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink != 1 {
-			continue
-		}
-		if err := unix.Fchownat(fd, n, w.ids.run, w.ids.runGid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if err := unix.Fchownat(efd, "", w.ids.run, w.ids.runGid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW); err != nil {
 			w.note("%s/%s: lend: %v", where, n, err)
 		}
+		unix.Close(efd)
+	}
+}
+
+// returnTop: what the run account owns at the top of the folder goes back to the server account, no time limit (the
+// done pass, before its walk: a run that fills the folder cannot keep the lent names; review of 516ec172 LOW)
+func (w *aclWalker) returnTop(fd int, where string) {
+	names, _ := readNames(fd)
+	for _, n := range names {
+		efd, err := unix.Openat(fd, n, pathFlags, 0)
+		if err != nil {
+			continue
+		}
+		var st unix.Stat_t
+		if unix.Fstat(efd, &st) == nil && int(st.Uid) == w.ids.run {
+			if err := unix.Fchownat(efd, "", w.ids.srv, w.ids.srvGid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				w.note("%s/%s: give back: %v", where, n, err)
+			}
+		}
+		unix.Close(efd)
 	}
 }
 

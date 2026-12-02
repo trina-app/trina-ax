@@ -27,6 +27,8 @@
 //   P15 a folder moved or renamed into a project's place or a skills/ place keeps its ACL: the next pass sets it
 //       straight (review of 2ebf3988 HIGH-1); a file with more than one name loses the run account's entry and, given
 //       back, its ownership (MEDIUM-2)
+//   P16 someone removes skills/ on the Files screen while a run lives; the run makes its own with a skill in it: the next
+//       pass never adopts it (moved aside, a fresh skills/ of the server's; review of 516ec172 MEDIUM)
 //   P13 the preview helper's folder is the run account's: a link it puts there in place of the output file or the
 //       socket is never followed by the server (review of #951, HIGH 1)
 import fs from 'node:fs'
@@ -286,6 +288,21 @@ Bun.spawnSync([CTL, 'firewall', 'remove', '--base', BASE])
   const r1 = as(RUN, `mkdir ${TEAM}/projects/moved/skills`), r2 = as(RUN, `mkdir ${TEAM}/groups/dev/skills/x`)
   check('P15 after the next pass the moved project folder and the renamed skills/ are closed to new names', r1.code !== 0 && r2.code !== 0, r1.out + r2.out)
   check('P15 control: what is inside the moved project folder stays the run\'s to write', as(RUN, `echo x > ${TEAM}/projects/moved/sub/f.md`).code === 0)
+  ctl('done', RID)
+}
+
+// ---- P16: a skills/ the run account made is never adopted ----
+{
+  const P = `${TEAM}/projects/one`
+  serverWritesRunFiles(); ctl('run', RID)
+  as(SRV, `rm -rf ${P}/skills`)
+  const plant = as(RUN, `mkdir -p ${P}/skills/evil && echo planted > ${P}/skills/evil/SKILL.md && echo PLANTED`)
+  check('P16 control: with skills/ gone the run makes one of its own', plant.out.includes('PLANTED'), plant.out)
+  ctl('done', RID)
+  const aside = fs.readdirSync(P).filter((n) => n.startsWith('skills.from-run-'))
+  check('P16 the next pass moved the run\'s skills/ aside, with its skill', aside.length === 1 && fs.existsSync(`${P}/${aside[0]}/evil/SKILL.md`) && !fs.existsSync(`${P}/skills/evil`), JSON.stringify(aside))
+  serverWritesRunFiles(); ctl('run', RID)
+  check('P16 the run after it gets a fresh skills/ of the server\'s', owner(`${P}/skills`) === SRV && fs.readdirSync(`${P}/skills`).length === 0 && as(RUN, `mkdir ${P}/skills/x`).code !== 0)
   ctl('done', RID)
 }
 

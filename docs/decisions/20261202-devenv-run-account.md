@@ -38,7 +38,9 @@
     every mount namespace, so `skills/` stays in place whatever the run does (reviews of 7fada7cd HIGH A and bee24b28
     HIGH 1; a bind-mount hold was tried first and did not reach a mount namespace a run made before it). The run is
     lent every other name at the top of the folder for the run (they go back to the server at the done pass), so git
-    and npm rename and remove there as before. A folder that cannot be made so gets no write on itself.
+    and npm rename and remove there as before. A `skills/` the run account made (after someone removed the server's
+    on the Files screen) is never adopted: a pass moves it aside as `skills.from-run-<time>` with what is in it, and the
+    next run gets a fresh one (review of 516ec172 MEDIUM). A folder that cannot be made so gets no write on itself.
   - A folder keeps its ACL when it is moved or renamed (an admin moves `shared/x` to `projects/x`, a member renames
     `drafts` to `skills`). So every run and done pass sets each person's, project's and group's folder back to r-x on
     itself (unless a live run writes it by name) and every `skills/` there and `team/skills` to r-x all the way down
