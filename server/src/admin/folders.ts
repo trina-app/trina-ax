@@ -535,7 +535,7 @@ export function afterAccessChange(ctx: AppContext, before: AccessState, by: { ac
     if (changed.length) { ctx.services.realtime.forgetReplay(pb.id); accessChanged.push(pb.id) }
     for (const p of changed) changedPaths.add(p)
     const named = changed.filter((p) => noticeMayName(p, pb, pa, before, after, created, onDisk))
-    if (named.length) ctx.services.realtime.publish(pb.id, { type: 'notice', data: { level: 'info', code: 'access_changed', message: named.map((p) => p || '/').join(', ') } })
+    if (named.length) ctx.services.realtime.publish(pb.id, { type: 'notice', data: { level: 'info', code: 'access_changed', message: named.map((p) => p || '/').join(', '), access: accessWords(ctx.db, named, pb, pa, before, after, by.actor) } })
   }
   // a running answer of a shared chat works out who gets its live text again before its next piece (chat/live-answer.ts):
   // any access change may change who sees the chat or which paths a step line may name to them
@@ -596,6 +596,25 @@ type AccessHook = (ctx: AppContext, actor: string | null) => void
 const accessHooks: AccessHook[] = []
 /** Run `h` after every afterAccessChange (registered once, at module load of the area that needs it). */
 export function onAccessChange(h: AccessHook): void { if (!accessHooks.includes(h)) accessHooks.push(h) }
+
+/**
+ * The access_changed notice's words (shared/src/api/ws.ts `access`; QA audit 12-02 B4: "Your folder access changed:
+ * projects/B-audit proj" was a path, also to the person who had just made the project): each folder by its own name,
+ * a team project's folder by the project's name, the root as '' (the app names it), and whether the person can open it
+ * now, can't any more, or opens it differently. `self` when they made the change themselves: they know, so the app
+ * reads its lists again without a toast. Only the folders noticeMayName let through come here.
+ */
+export function accessWords(db: Database, named: readonly string[], pb: Principal, pa: Principal, before: AccessState, after: AccessState, actor: string | null): { self?: true; places: { name: string; project?: true; change: 'gained' | 'lost' | 'changed' }[] } {
+  const places = named.slice(0, 50).map((p) => {
+    const was = atLeast(before.rules.access(pb, segsOf(p)), 'read')
+    const now = atLeast(after.rules.access(pa, segsOf(p)), 'read')
+    const change = !was && now ? 'gained' as const : was && !now ? 'lost' as const : 'changed' as const
+    // a team project's folder (projects/<name>, not in the trash): the project's name, as the person knows it
+    const pr = p.startsWith('projects/') && p.split('/').length === 2 ? db.query('SELECT name FROM projects WHERE folder_path = ? AND trashed_with IS NULL ORDER BY created_at LIMIT 1').get(p) as { name: string } | null : null
+    return { name: (pr?.name ?? p.slice(p.lastIndexOf('/') + 1)).slice(0, 300), ...(pr ? { project: true as const } : {}), change }
+  })
+  return { ...(actor && actor === pb.id ? { self: true as const } : {}), places }
+}
 
 /**
  * The access_changed notice goes to one person and names folders: only folders that person can see now, or could see

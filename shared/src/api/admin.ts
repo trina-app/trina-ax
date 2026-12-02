@@ -128,6 +128,27 @@ export const CreateGuestInviteBody = z.object({
   /** who the link is for, in the inviter's words (shown in the invite list); not the account's name */
   name: z.string().trim().min(1).max(100).optional(),
 })
+/** GET /api/guest-invites?kind=&id=: the guest links into one place nobody has used yet that still work (each holds one
+ * of the plan's guest places), for someone who may invite into that place (else 403). A member gets the ones they made;
+ * the owner and admins every one into it. The token is never here (it is kept hashed): a lost link is replaced with
+ * POST /api/guest-invites/:id/renew. */
+export const GuestLinksQuery = z.object({ kind: z.enum(['room', 'project']), id: z.string().min(1).max(64) })
+export const PendingGuestLink = z.object({
+  id: Uuid7,
+  /** who the link is for, in its maker's words; absent when none was given */
+  guestName: z.string().optional(),
+  createdBy: UserRef.nullable(),
+  createdAt: IsoTime,
+  expiresAt: IsoTime,
+  /** the caller made it */
+  mine: z.boolean(),
+  /** the guest's AI it carries ('team': the owner's or an admin's link with a team connection) */
+  ai: z.enum(['none', 'own', 'team']),
+})
+export type PendingGuestLink = z.infer<typeof PendingGuestLink>
+export const PendingGuestLinks = z.object({ items: z.array(PendingGuestLink) })
+export type PendingGuestLinks = z.infer<typeof PendingGuestLinks>
+
 /** GET /api/guest-invites/limit: whether one more guest fits the plan, read before the invite dialog shows its form.
  * `limit`: the plan's guests (null: no cap). For the owner and admins also whether every seat is taken (making a guest a
  * team member needs one) and the plan page when the server knows it. */
@@ -725,6 +746,9 @@ export const ADMIN = {
   guestInviteLimit: endpoint({ method: 'GET', path: '/api/guest-invites/limit', auth: 'user', owner: 'A', response: GuestInviteLimit, summary: "Whether the plan has room for one more guest (and, for the owner and admins, whether every seat is taken), so the invite and Make team member dialogs say so before the form." }),
   updateGuestAi: endpoint({ method: 'PATCH', path: '/api/admin/users/:id/guest-ai', auth: 'admin', owner: 'A', body: GuestAiChoiceBody, response: User, summary: "Change a guest's AI: none, own sign-in, or a team connection with a monthly token limit." }),
   convertGuest: endpoint({ method: 'POST', path: '/api/admin/users/:id/convert-guest', auth: 'admin', owner: 'A', response: User, summary: 'Make a guest a team member (takes a seat: 409 plan_limit reason seat_limit when none is free). They keep their place.' }),
+  listGuestLinks: endpoint({ method: 'GET', path: '/api/guest-invites', auth: 'user', owner: 'A', query: GuestLinksQuery, response: PendingGuestLinks, summary: 'The unused guest links into one place that still work (each holds a guest place), for someone who may invite there: a member\'s own, the owner\'s and admins\' every one. Never the token.' }),
+  cancelGuestLink: endpoint({ method: 'DELETE', path: '/api/guest-invites/:id', auth: 'user', owner: 'A', response: empty, status: 204, summary: 'Cancel an unused guest link (its maker, the owner, an admin): its guest place is free again. 404 for anyone else and for a used, cancelled or member link.' }),
+  renewGuestLink: endpoint({ method: 'POST', path: '/api/guest-invites/:id/renew', auth: 'user', owner: 'A', status: 201, response: CreatedInvite, summary: 'A new link for the same guest, place and AI in place of an unused one (its maker, the owner, an admin): the old link stops in the same write, so no second guest place is taken. 404 as cancel.' }),
   revokeInvite: endpoint({ method: 'DELETE', path: '/api/admin/invites/:id', auth: 'admin', owner: 'A', response: empty, status: 204, summary: 'Revoke an unused invite.' }),
 
   listGroups: endpoint({ method: 'GET', path: '/api/admin/groups', auth: 'admin', owner: 'A', response: z.object({ items: z.array(Group) }), summary: 'Groups with members.' }),

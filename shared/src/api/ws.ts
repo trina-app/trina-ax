@@ -430,7 +430,15 @@ export const ServerEvent = z.discriminatedUnion('type', [
   /** budget warnings, scheduled update, engine trouble (shown as a banner/toast) */
   ev('notice', z.object({ level: z.enum(['info', 'warn', 'error']), code: z.string(), message: z.string(), error: ApiErrorBody.optional(),
     /** an app address to open from the banner (e.g. the version history of a changed team skill) */
-    link: z.string().max(2000).regex(/^\/[^/]/).optional() })),
+    link: z.string().max(2000).regex(/^\/[^/]/).optional(),
+    /** code 'access_changed' only: what changed, in words (`message` keeps the paths for older apps). `self`: the person
+     * made the change themselves (a project they just made, a rule they saved): their lists read again, no toast.
+     * `places`: each folder named (the same ones as `message`) by its name, a team project's folder by the project's
+     * name; `change`: they can open it now, can't any more, or their access to it changed (read <-> write) */
+    access: z.object({
+      self: z.literal(true).optional(),
+      places: z.array(z.object({ name: z.string().max(300), project: z.literal(true).optional(), change: z.enum(['gained', 'lost', 'changed']) })).max(50),
+    }).optional() })),
   /** a ChatGPT sign-in this person started (Admin / Settings > AI connections): the device address and code, then the
    * result. Sent to the person who started it only, never to the other admins. */
   ev('credential.login', CredentialLogin),

@@ -122,6 +122,10 @@ export const Group = z.object({
   name: z.string(),
   description: z.string().nullable(),
   memberIds: z.array(UserId),
+  /** its folder (groups/<name>; the owner's and admins' answers only, never a member's): it keeps its name when the
+   * group is renamed and stays, for admins only, when the group is deleted (the dialogs say so). Null: none; absent
+   * from older servers */
+  folder: z.string().nullable().optional(),
 })
 export type Group = z.infer<typeof Group>
 
@@ -286,8 +290,9 @@ export const Project = z.object({
    * they delete it or add someone first. Absent: a personal project, not a member, in the trash, an older server. */
   leave: z.enum(['yes', 'last']).optional(),
   /** while it is in the trash (`inTrash`, its folder not deleted for good from there): who moved it there and when
-   * (docs/DECISIONS.md "A team project in the trash: its members keep its card"). Absent otherwise, older servers. */
-  trashed: z.object({ by: UserRef.nullable(), at: IsoTime }).optional(),
+   * (docs/DECISIONS.md "A team project in the trash: its members keep its card"). Absent otherwise, older servers.
+   * `until`: when the files trash deletes its folder for good (absent from older servers) */
+  trashed: z.object({ by: UserRef.nullable(), at: IsoTime, until: IsoTime.optional() }).optional(),
   /** while it is in the trash: the caller is one of its members (they read it again once it is back), so its card stays
    * on their Projects list, saying only that it is in the trash. Its contents still come to nobody. Absent: not a member,
    * not in the trash, an older server. */

@@ -34,6 +34,7 @@ import { useSession } from './session'
 import { isGuestMe } from '../lib/guests'
 import { chatThreadEvent, chatUpdated, roomMessage, roomUpdated, startSessionMarkers, stopSessionMarkers } from './sessionMarkers'
 import { toast, useUi } from './ui'
+import { accessChangedText } from '../lib/accessNotice'
 import { useWelcome } from './welcome'
 
 /** files.changed (only paths this person can read): the file screen refreshes the folder it shows. */
@@ -281,8 +282,11 @@ export function dispatch(ev: ServerEvent, meta: { replay: boolean } = { replay: 
         return
       }
       if (ev.data.code === 'access_changed') {
-        // the server sends the folders whose access changed as data ("groups/finance, shared"), not a sentence
-        toast({ level: 'info', text: t('notice.accessChanged', { paths: ev.data.message }) })
+        // the server sends what changed in words (`access`: each folder by its name, a project's folder by the project's
+        // name, gained / lost / changed; QA audit 12-02 B4), and nothing to say to the person who made the change
+        // (`self`: a project they just made). An older server sends the paths only (`message`)
+        const words = accessChangedText(t, ev.data.access, ev.data.message)
+        if (words) toast({ level: 'info', text: words })
         accessChanged.emit()
         // shared project chats follow their project's people: the list is read again (one I can see again comes back;
         // the server already told me which ones I lost)

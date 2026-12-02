@@ -8,7 +8,8 @@
 // access": the owner, then each person or group with "Can view" and ✕ (asked first: "Remove access for Bob?"); a team
 // file's one grey line that the folder's people open it too. Footer: Copy link and Share (with picks) or Done. Someone who
 // may not share sees who has it, the reason in one grey line (naming the owner to ask), and Copy link; with an owner
-// and sharing on, they pick people and press "Ask <owner>" (the access request asked for them, QA TC-7230); the file's owner keeps ✕ even then (the
+// and sharing on, they press "Ask <owner> to share it", pick people and press "Ask <owner>" (the access request asked for
+// them, QA TC-7230; the search shows only after that press, QA audit 12-02 B1); the file's owner keeps ✕ even then (the
 // team's switch off, edit access lost: docs/decisions/20261116-ai-share-card-and-stop.md). Not here: general access, roles, notify,
 // message. "Everyone on the team" (QA TC-3509) is the search's first option, with one line before the press that the
 // whole team, also people who join later, will be able to open it. A refusal (403 not the owner or sharing off, 400, 429) says why in the server's words.
@@ -17,10 +18,12 @@
 // FolderShareParts.tsx adds what a folder needs (what it holds, why it can't be shared, Paused + Resume, Stop sharing
 // with Undo). A file or folder inside a shared folder lists the people of the folders above it ("through Work"), with no
 // ✕ there. Taking people off is always the owner's, also while the team switch is off; it answers with Undo.
-import { Users, X } from 'lucide-react'
+// A team file's list ends with its folder: "Everyone who can open <folder>", with how many where the caller may know it
+// (GET /api/files/audience), so the list is never "only the owner" for a file 18 people open (QA audit 12-02 B1).
+import { Folder, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
-import type { FileShareRow, FileShares, ProjectParticipant } from '@mycel/shared/api'
+import type { FileShareRow, FileShares, FolderAudience, ProjectParticipant } from '@mycel/shared/api'
 import { api, API, ApiError, errorText, isConnectionError } from '../lib/api'
 import { useLocale, useT } from '../i18n'
 import { usePeopleList } from '../store/people'
@@ -92,12 +95,26 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const copyLink = useCopyTeamFileLink({ inDialog: true })
+  // someone who may not share it asks its owner: the search shows only after "Ask <owner> to share it" (QA audit 12-02
+  // B1: a box that looked like ordinary sharing only sent a request)
+  const [asking, setAsking] = useState(false)
+  // a team file's folder: who opens it through that folder, as far as the caller may know (GET /api/files/audience:
+  // a count only where they can write; never names). Null: not asked or not answered, the row says the folder alone
+  const folderPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+  const [folderAud, setFolderAud] = useState<FolderAudience | null>(null)
 
   const load = useCallback(() => {
     setLoadError(null)
     api.call(API.fileShares, { query: { path } }).then(setShares, setLoadError)
   }, [path])
   useEffect(load, [load])
+  const teamFile = !!shares?.teamFile && shares.kind !== 'folder'
+  useEffect(() => {
+    if (!teamFile || !folderPath) return
+    let live = true
+    api.call(API.folderAudience, { query: { path: folderPath } }).then((a) => { if (live) setFolderAud(a) }, () => {})
+    return () => { live = false }
+  }, [teamFile, folderPath])
 
   // the rows the server sent (a group I am not in, someone out of the directory) name themselves in the picker too
   const extra = useMemo<ParticipantOption[]>(() => (shares?.people ?? []).map((r) => ({ subjectType: r.subjectType, subjectId: r.subjectId, name: r.name, ...(r.title ? { title: r.title } : {}), ...(r.avatarVersion ? { avatarVersion: r.avatarVersion } : {}) })), [shares])
@@ -139,6 +156,7 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
       const id = shares.link?.id ?? (await api.call(API.fileLink, { body: { path } })).id
       const r = await api.call(API.askFileShareFor, { params: { id }, body: { people: picks.filter((p) => p.subjectType === 'user').map((p) => p.subjectId) } })
       setPicks([])
+      setAsking(false)
       toast({ level: 'success', text: r.asked || r.already ? t('fileShare.asked', { owner: shares.owner.name }) : t('fileShare.askedNone') })
     } catch (e) {
       setError(refusal(e, locale, t('chat.share.saveFailed')))
@@ -286,17 +304,34 @@ export function FileShareDialog({ path, onClose, returnTo }: { path: string; onC
                   actions={mayRemove && shares.people.length ? <span className="invisible" aria-hidden><IconButton label="" tip={false} tabIndex={-1} className="touch-hit shrink-0"><X size={14} /></IconButton></span> : undefined}
                 />
               )))}
+              {/* a team file: everyone who opens its folder opens it too, one row (QA audit 12-02 B1: the list said "only
+                  the owner" while 18 people open it); the count where the caller may know it */}
+              {teamFile && folderPath && (
+                <ListRow
+                  face
+                  icon={<Folder />}
+                  name={t('fileShare.folderRow', { folder: nameOfPath(folderPath) })}
+                  meta={folderAud?.everyone ? t('fileShare.folderRowTeam') : folderAud?.people ? t('fileShare.folderRowCount', { n: folderAud.people }) : undefined}
+                  li={{ 'data-testid': 'file-share-folder-row' }}
+                  // no-tooltip: an invisible spacer (the rows with ✕ above end at the same edge), never focused or pressed
+                  actions={mayRemove && shares.people.length ? <span className="invisible" aria-hidden><IconButton label="" tip={false} tabIndex={-1} className="touch-hit shrink-0"><X size={14} /></IconButton></span> : undefined}
+                />
+              )}
             </ul>
-            {shares.teamFile && <p className="mt-2 text-sm break-keep text-muted" data-testid="file-share-folder-too">{t('fileShare.folderToo')}</p>}
+            {/* a team folder, or a team file at the top of the tree (no folder row): the old line says it */}
+            {shares.teamFile && (folder || !folderPath) && <p className="mt-2 text-sm break-keep text-muted" data-testid="file-share-folder-too">{t('fileShare.folderToo')}</p>}
           </section>
         )}
         {shares && !shares.canShare && !blocked && (
           <p className="text-sm break-keep text-muted" data-testid="file-share-why">
-            {shares.off ? t(folder ? 'fileShare.offFolder' : 'fileShare.off') : ownerRow && !shares.mine ? t('fileShare.ownerOnlyNamed', { owner: ownerRow.name }) : t('fileShare.ownerOnly')}
+            {shares.off ? t(folder ? 'fileShare.offFolder' : 'fileShare.off') : askable ? t('fileShare.ownerOnlyAsk', { owner: ownerRow?.name ?? '' }) : ownerRow && !shares.mine ? t('fileShare.ownerOnlyNamed', { owner: ownerRow.name }) : t('fileShare.ownerOnly')}
           </p>
         )}
-        {askable && (
-          <ParticipantPicker options={askOptions} value={picks} onChange={(v) => { setPicks(v); setError(null) }} placeholder={t('fileShare.askPick')} exclude={exclude} hideEmpty testId="file-share-ask-picker" />
+        {askable && !asking && (
+          <Button size="sm" onClick={() => setAsking(true)} data-testid="file-share-ask-start">{t('fileShare.askStart', { owner: ownerRow?.name ?? '' })}</Button>
+        )}
+        {askable && asking && (
+          <ParticipantPicker options={askOptions} value={picks} onChange={(v) => { setPicks(v); setError(null) }} placeholder={t('fileShare.askWho', { owner: ownerRow?.name ?? '' })} exclude={exclude} hideEmpty testId="file-share-ask-picker" />
         )}
       </div>
     </Modal>

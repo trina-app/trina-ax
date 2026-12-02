@@ -22,7 +22,7 @@ import { fail } from '../http/errors'
 import { originAllowed } from '../http/middleware'
 import { audit } from '../admin/audit'
 import { afterAccessChange, captureState, createDefaultFolders, ensureFolderRow, rulesOf, writeFolderAccess } from '../admin/folders'
-import { createGuestInvite, inviteMakerOk, openGuestLinks, parseGuestAi, guestPlaceOf, placeAlive, teamCredentialOk, type GuestInviteFields } from './guest-invites'
+import { createGuestInvite, inviteMakerOk, openGuestLinks, parseGuestAi, guestPlaceOf, placeAlive, renewGuestLink, teamCredentialOk, type GuestInviteFields } from './guest-invites'
 import { assertGuestFree, guestLimit, guestsUsed, placeName, projectFolder } from './guests'
 import { getTeamSettings, updateTeamSettings } from '../admin/settings'
 import { msg, weakPasswordMessage } from './messages'
@@ -437,6 +437,11 @@ const inviteById = (db: Database, id: string) => db.query(`SELECT ${INVITE_COLS}
 /** POST /api/guest-invites (a member, the owner or an admin): a guest invite into one place (auth/guest-invites.ts). */
 export function createGuestInviteFor(c: Context<AppEnv>, ctx: AppContext, b: In<typeof CreateGuestInviteBody>) {
   return createGuestInvite(c, ctx, b, linkBase(c, ctx), (id) => toInvite(ctx.db, inviteById(ctx.db, id)))
+}
+
+/** POST /api/guest-invites/:id/renew (auth/guest-invites.ts renewGuestLink). */
+export function renewGuestLinkFor(c: Context<AppEnv>, ctx: AppContext, id: string) {
+  return renewGuestLink(c, ctx, id, linkBase(c, ctx), (newId) => toInvite(ctx.db, inviteById(ctx.db, newId)))
 }
 
 export function listInvites(ctx: AppContext): Invite[] {
