@@ -11,7 +11,7 @@ import { PANEL_COMMAND, PANEL_SHORTCUT } from './src/platform'
 /** The extension's own version (semver; the Web Store wants plain numbers). Never edit it by hand: `bun run chrome:bump
  * patch|minor|major` sets it and records chrome-extension/shipped.json (the store never gets one version twice;
  * docs/RELEASE-CI.md "Chrome extension releases"). */
-export const EXTENSION_VERSION = '0.10.3'
+export const EXTENSION_VERSION = '0.10.4'
 
 const HERE = import.meta.dir
 const ROOT = join(HERE, '..')

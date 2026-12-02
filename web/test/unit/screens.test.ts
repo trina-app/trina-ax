@@ -3,7 +3,7 @@
 // instead of a second copy of it.
 import { describe, expect, test } from 'bun:test'
 import { chainOf, oldChatsActivity, parentOf, rootTab, sameScreen, screenOf } from '../../src/lib/screens'
-import { isOverlay, knownTab, planFor, stackToSave, type Item } from '../../src/lib/screenHistory'
+import { isOverlay, knownTab, migrateStacks, planFor, stackToSave, withoutMe, type Item } from '../../src/lib/screenHistory'
 import { useChats } from '../../src/store/chats'
 
 const items = (...ps: string[]): Item[] => ps.map((p, i) => ({ k: `k${i}`, p }))
@@ -46,7 +46,8 @@ describe('the table', () => {
     expect(sameScreen('/connectors', '/settings/connectors')).toBe(true)
     expect(sameScreen('/connectors/gmail', '/settings/connectors/gmail')).toBe(true)
     expect(parentOf('/connectors/authorize?id=x')).toBeNull()
-    expect(parentOf('/activity')).toBe('/settings')
+    // 활동 is its own tab's root (docs/decisions/20261201-phone-activity-tab.md)
+    expect(parentOf('/activity')).toBeNull()
     expect(parentOf('/admin')).toBe('/settings')
     expect(parentOf('/admin/members')).toBe('/admin')
     expect(parentOf('/admin/settings/ai')).toBe('/admin/settings')
@@ -77,10 +78,15 @@ describe('the table', () => {
     expect(sameScreen('/rooms', '/rooms?new=1')).toBe(false)
   })
 
-  test('Activity is one place, 나\'s, whatever its search; an old 멘션·스레드 link is known (one Activity)', () => {
-    expect(screenOf('/activity').tab).toBe('me')
-    expect(screenOf('/activity?tab=mentions').tab).toBe('me')
-    expect(screenOf('/activity?in=chats').tab).toBe('me')
+  test('Activity is one place, the 활동 tab\'s root, whatever its search; an old 멘션·스레드 link is known (one Activity)', () => {
+    expect(screenOf('/activity').tab).toBe('activity')
+    expect(screenOf('/activity?tab=mentions').tab).toBe('activity')
+    expect(screenOf('/activity?in=chats').tab).toBe('activity')
+    for (const p of ['/activity', '/activity?tab=mentions', '/activity?n=n1']) expect(rootTab(p)).toBe('activity')
+    expect(sameScreen('/activity', '/activity?n=n1')).toBe(true)
+    // one notice by its id (a phone notification's tap) is under the list
+    expect(screenOf('/activity/n1')).toMatchObject({ tab: 'activity', parent: '/activity' })
+    expect(chainOf('/activity/n1')).toEqual(['/activity', '/activity/n1'])
     expect(oldChatsActivity('/activity?in=chats')).toBe(true)
     expect(oldChatsActivity('/activity?in=chats&tab=threads')).toBe(true)
     expect(oldChatsActivity('/activity?tab=threads')).toBe(false)
@@ -89,12 +95,15 @@ describe('the table', () => {
   })
 
   test('tabs: the stack an address starts, and the roots', () => {
-    expect(screenOf('/connectors').tab).toBe('me')
-    expect(screenOf('/settings/connectors/gmail').tab).toBe('me')
+    // 나 (Settings, Admin) is no tab's: it goes on the stack of the tab it was opened from
+    expect(screenOf('/connectors').tab).toBeNull()
+    expect(screenOf('/settings/connectors/gmail')).toMatchObject({ tab: null, parent: '/settings/connectors' })
+    expect(screenOf('/admin').tab).toBeNull()
+    expect(chainOf('/admin/members')).toEqual(['/settings', '/admin', '/admin/members'])
     expect(screenOf('/trash').tab).toBe('ai')
     // "Files you sent": a page of the conversations' tab, under its list
     expect(screenOf('/sent-files')).toMatchObject({ tab: 'chats', parent: '/rooms' })
-    expect(screenOf('/activity').tab).toBe('me')
+    expect(screenOf('/activity').tab).toBe('activity')
     expect(screenOf('/welcome').tab).toBeNull()
     // 프로젝트: its list, a project, its new chat and files; 파일: the team folder, its Trash and a file
     for (const p of ['/projects', '/projects/p1', '/?project=p1', '/projects/p1/files']) expect(screenOf(p).tab).toBe('projects')
@@ -103,7 +112,9 @@ describe('the table', () => {
     expect(rootTab('/files')).toBe('files')
     expect(rootTab('/files?view=trash')).toBeNull()
     expect(rootTab('/?project=p1')).toBeNull()
-    expect(rootTab('/settings')).toBe('me')
+    expect(rootTab('/activity')).toBe('activity')
+    expect(rootTab('/settings')).toBeNull()
+    expect(parentOf('/settings')).toBeNull()
     expect(rootTab('/settings/memory')).toBeNull()
   })
 })
@@ -205,7 +216,29 @@ describe('a navigation on a phone', () => {
     expect(knownTab({ tab: 'chats', trail: items('/rooms') })).toBe('chats')
     expect(knownTab({ tab: null, trail: items('/welcome') })).toBeNull()
     // never a name from an object's prototype
-    expect(knownTab({ tab: 'toString' as never, trail: items('/settings') })).toBe('me')
+    expect(knownTab({ tab: 'toString' as never, trail: items('/settings') })).toBeNull()
+    // the 나 tab is gone (docs/decisions/20261201-phone-activity-tab.md): its entry that started on 활동 is 활동's
+    expect(knownTab({ tab: 'me' as never, trail: items('/activity', '/rooms/r1') })).toBe('activity')
+    expect(knownTab({ tab: 'me' as never, trail: items('/settings', '/settings/memory') })).toBeNull()
+  })
+
+  test('나 on top of a tab is left out when the tab is left (it comes back where it was before 나 opened)', () => {
+    expect(withoutMe(items('/rooms', '/rooms/r1', '/settings', '/settings/memory'))).toEqual(items('/rooms', '/rooms/r1'))
+    expect(withoutMe(items('/activity', '/settings', '/admin', '/admin/members'))).toEqual(items('/activity'))
+    // 나 in the middle (a room opened from a Settings page) stays: only what is on top goes
+    expect(withoutMe(items('/', '/settings', '/rooms/r1'))).toEqual(items('/', '/settings', '/rooms/r1'))
+    expect(withoutMe(items('/'))).toEqual(items('/'))
+  })
+
+  test('stacks saved under the gone 나 tab: what began at 활동 goes to 활동, Settings pages are dropped', () => {
+    expect(migrateStacks({ me: items('/settings', '/activity', '/rooms/r1'), chats: items('/rooms') })).toEqual({ activity: items('/settings', '/activity', '/rooms/r1').slice(1), chats: items('/rooms') })
+    // 활동 twice in a row (its list, then a filter of it) is one screen: kept once, the latest
+    expect(migrateStacks({ me: items('/settings', '/activity', '/activity?tab=mentions', '/rooms/r1') })).toEqual({ activity: items('/settings', '/activity', '/activity?tab=mentions', '/rooms/r1').slice(2) })
+    expect(migrateStacks({ me: items('/settings', '/settings/memory') })).toEqual({})
+    // 활동's own stack (saved after the update) wins over the old one
+    expect(migrateStacks({ me: items('/activity'), activity: items('/activity', '/rooms/r2') })).toEqual({ activity: items('/activity', '/rooms/r2') })
+    // a key that is no tab of this build is left out
+    expect(migrateStacks({ toString: items('/') } as never)).toEqual({})
   })
 
   test('a tab tap saves the stack with its first entry, also when the stack is deeper than an entry keeps', () => {

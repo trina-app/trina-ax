@@ -31,7 +31,7 @@ import { createPath, NavigationType, parsePath, UNSAFE_createBrowserHistory, typ
 import { historySettled, stepping } from './historySteps'
 import { TAB_STACKS_KEY } from './localData'
 import { chainOf, oldChatsActivity, rootTab, sameScreen, screenOf } from './screens'
-import { isTabNow, TAB_ROOT, type Tab } from './tabs'
+import { isMePath, isTabNow, TAB_ROOT, type Tab } from './tabs'
 
 type History = HistoryRouterProps['history']
 type Listener = Parameters<History['listen']>[0]
@@ -55,7 +55,8 @@ export function knownTab(sc: Partial<Pick<Scr, 'tab' | 'root' | 'trail'>>): Tab 
   const tab = sc.tab ?? null
   const first = sc.root ?? sc.trail?.[0]
   // 프로젝트 is a tab again (docs/DECISIONS.md "Projects: a place of their own"): an entry of the older 프로젝트 tab
-  // (before 2026-11-08; its first screen the team folder) is not one of its stacks
+  // (before 2026-11-08; its first screen the team folder) is not one of its stacks. An entry of the 나 tab (gone since
+  // docs/decisions/20261201-phone-activity-tab.md) takes its first screen's: 활동 when it started there, else none
   const older = tab === 'projects' && !!first && screenOf(first.p).tab !== 'projects'
   if (tab === null || (isTabNow(tab) && !older)) return tab
   return first ? screenOf(first.p).tab : null
@@ -110,11 +111,28 @@ export function planFor(trail: readonly Item[], target: Item, kind: 'push' | 're
 
 type Saved = { user: string; stacks: Partial<Record<Tab, Item[]>> }
 
+/** The stacks saved before 나 stopped being a tab (docs/decisions/20261201-phone-activity-tab.md): what the 나 stack
+ * had from 활동 on is 활동's now (unless 활동 has a stack of its own already), each run of one screen kept once (its
+ * latest: 활동 and 활동 › Mentions are one screen), the Settings pages before it are no tab's and are dropped. Pure:
+ * unit tested. */
+export function migrateStacks(stacks: Record<string, Item[] | undefined>): Partial<Record<Tab, Item[]>> {
+  const out: Record<string, Item[] | undefined> = { ...stacks }
+  const me = out.me
+  delete out.me
+  if (Array.isArray(me) && !out.activity?.length) {
+    const at = me.findIndex((x) => typeof x?.p === 'string' && screenOf(x.p).tab === 'activity')
+    if (at >= 0) out.activity = me.slice(at).filter((x, i, all) => i === all.length - 1 || !sameScreen(x.p, all[i + 1]!.p))
+  }
+  for (const k of Object.keys(out)) if (!isTabNow(k)) delete out[k]
+  return out as Partial<Record<Tab, Item[]>>
+}
+
 function loadSaved(user: string): Saved {
   try {
     const v = JSON.parse(sessionStorage.getItem(TAB_STACKS_KEY) ?? 'null') as Saved | null
     // (an old 멘션·스레드 page kept in 대화's stack is no longer 대화's: docs/decisions/20261126-one-activity.md)
     if (v && v.user === user && v.stacks && typeof v.stacks === 'object') {
+      v.stacks = migrateStacks(v.stacks as Record<string, Item[] | undefined>)
       const chats = v.stacks.chats
       if (Array.isArray(chats) && chats.some((x) => oldChatsActivity(x.p))) {
         const kept = chats.filter((x) => !oldChatsActivity(x.p))
@@ -138,6 +156,14 @@ function save(saved: Saved) {
 const TOKEN_PAGE = /^\/(invite|reset-password|join|setup|login|password|slack|connectors\/authorize)(\/|\?|#|$)/
 const TOKEN_QUERY = /[?&](t|token|code|state|ticket|secret|key)=/i
 const holdsToken = (p: string) => TOKEN_PAGE.test(p) || TOKEN_QUERY.test(p)
+
+/** 나's pages on top of a tab's stack (opened from its photo, MeButton.tsx) are left out when the tab is left: 나 is
+ * no place of the tab, so the tab comes back where it was before 나 opened (as Slack's You closes). Pure: unit tested. */
+export function withoutMe(items: readonly Item[]): Item[] {
+  let n = items.length
+  while (n > 1 && isMePath(parsePath(items[n - 1]!.p).pathname ?? '')) n--
+  return items.slice(0, n)
+}
 
 /** A stack as a tab tap saves it: its first entry kept, then its last ones (RESTORE in all). */
 export function stackToSave(sc: Pick<Scr, 'root' | 'trail' | 'base'>, idx: number): Item[] {
@@ -395,7 +421,7 @@ export function createScreenHistory(win: Window = window): ScreenHistory {
         const saved = loadSaved(user)
         if (sc.tab) {
           const kept = stackToSave(sc, idxNow())
-          saved.stacks[sc.tab] = plain(o.drop && kept.length > 1 ? kept.slice(0, -1) : kept)
+          saved.stacks[sc.tab] = plain(withoutMe(o.drop && kept.length > 1 ? kept.slice(0, -1) : kept))
         }
         save(saved)
         const stack = !o.root && saved.stacks[tab]?.length ? saved.stacks[tab]! : [{ k: newKey(), p: root }]

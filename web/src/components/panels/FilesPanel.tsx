@@ -25,6 +25,7 @@ import { useUi } from '../../store/ui'
 import { TEAM_TOP_ON_PHONE } from '../../lib/newChat'
 import { SetupRow } from '../onboarding/SetupRow'
 import { PhonePageBar } from '../phone/PhonePageBar'
+import { MeButton } from '../MeButton'
 import { IconButton } from '../ui'
 import { ListRow } from '../list/List'
 import { PanelFrame, PanelSection } from './PanelFrame'
@@ -64,9 +65,13 @@ export function PhoneFilesHome() {
         backTestId="files-back"
         titleTestId="files-title"
         action={
-          <IconButton label={t('sidebar.search')} onClick={() => setSearchOpen(true)} className="size-11 shrink-0" data-testid="topbar-search">
-            <Search size={20} />
-          </IconButton>
+          <>
+            <IconButton label={t('sidebar.search')} onClick={() => setSearchOpen(true)} className="size-11 shrink-0" data-testid="topbar-search">
+              <Search size={20} />
+            </IconButton>
+            {/* 나, in the place it has on every tab's own top (MeButton.tsx) */}
+            <MeButton />
+          </>
         }
       />
       <nav aria-label={t('sidebar.files')} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-6" data-testid="files-panel">

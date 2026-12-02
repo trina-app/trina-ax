@@ -63,6 +63,12 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 ## 每个人用它做什么
 
+### 新人的 AI，也像组长一样干活
+
+每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人要一份报价单、报告或清单时，AI 会按和组长的 AI 一样的步骤、一样的格式来做。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/same-skill-dark.webp"><img src="docs/images/readme/v5/same-skill-light.webp" width="100%" alt="销售负责人 Sam 通过表单运行团队技能 Customer quote，为 Harbor Market 做报价单；接着刚入职的 Jordan 用同一个技能为 Northwind Foods 做报价单。最后两份并排摆着：版式、栏目和合计框都是团队的报价单样式，只有客户、品目和金额不同。"></picture>
+
 ### 看同事怎么用 AI，再接着往下做
 
 在团队项目里打开同事的 AI 会话，就能看到他们具体问了什么、AI 是怎么做的；看懂学会了，直接接着往下问。新的回答按你本人的权限处理。其他会话也能像 Google Drive 里的文件一样，共享给个人或小组。
@@ -71,9 +77,9 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 ### 大脑在团队服务器上，双手在你的电脑上
 
-团队的 AI 运行在团队服务器上，团队的文件、聊天、技能和连接也都在那里，每一步做什么都在服务器上决定。你的电脑只做服务器让它做的事：打开你允许的网站（在桌面应用或你自己的 Chrome 里）、使用你连接的应用、运行你点“运行”批准的命令。AI 运行的每条终端命令都会记入管理员的活动日志；在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
+团队的 AI 运行在团队服务器上，每一步也在那里决定；真正的操作在你自己的电脑上、你自己的 Chrome 里，用你已登录的网站完成。你的电脑只做服务器让它做的事：打开你允许的网站、使用你连接的应用、运行你点“运行”批准的命令。在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-computer-dark.webp"><img src="docs/images/readme/v5/your-computer-light.webp" width="100%" alt="在桌面应用里，Mina 请 Trina 根据团队的 Booth shift plan，在 Dawnroute 办公网络上的活动登记页（Event desk）登记展会展位的人员。Trina 在服务器上的团队文件里找到排班表，打开办公网络地址前先问一次，然后在 Mina 电脑上的浏览器面板里填好表单并保存：展位 B14 已保存 4 人。"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/your-chrome-dark.webp"><img src="docs/images/readme/v5/your-chrome-light.webp" width="100%" alt="在 Chrome 里，Mina 在团队聊天中请 Trina 根据团队的 Booth shift plan，在 Dawnroute 办公网络上的活动登记页（Event desk）登记展会展位的人员。Trina 在团队服务器上读取排班表，然后在它自己的 Chrome 窗口里（标签组“Trina AX · Register”，位于 Chrome 的调试提示栏下方）填好四个人并保存。"></picture>
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 
@@ -115,13 +121,21 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="每个人的设备（Mac、Windows、iPhone、Android、浏览器）都连到团队的 Trina 服务器。服务器里，一道权限检查挡在引擎（Claude Code 或 Codex；在 Linux 上有自己的系统账号和沙箱）、团队云盘和已连接应用的前面。服务器把请求发给团队接入的 AI 账号。"></picture>
 
+一台服务器如何把每个人的 AI 隔开：[技术细节](docs/how-permissions-work.md)（英文）。
+
 ### AI 没有自己的权限
 
 每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查。同样一句“总结一下我们的入职政策”，只有有权阅读人事文件的人提问时，才会用到人事文件。技能只是告诉 AI 怎么做一件事，从不带来额外的权限。AI 把大请求的一部分交给辅助 AI 时，每个辅助 AI 都以同一个人的身份工作，每次请求文件都要经过同样的权限检查。
 
+### Claude Code 和 Codex 只通过 Trina 的工具工作
+
+无论用哪种方式安装，Trina 都会关闭引擎自带的 shell 和文件工具（Claude Code 的 Bash、Read、Edit 等，Codex 的 shell 和补丁工具）。AI 只能通过 Trina 的工具做事，用这些工具打开的每个文件，都会按提问者本人的权限检查。
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/engine-tools-dark.png"><img src="docs/images/readme/v5/engine-tools-light.png" width="100%" alt="Mina asks. The engine, Claude Code or Codex, has its own tools (Bash, Read, Edit, shell) turned off and can only call a Trina tool such as read file. The Trina server adds who asked, as Mina, which the AI cannot change or choose. One permission check runs: the Sales folder is allowed, Finance is blocked."></picture>
+
 ### 引擎运行在沙箱里（Linux 服务器）
 
-在 Linux 服务器上，引擎以专用账号运行在 bubblewrap、Landlock 和 seccomp 沙箱里。shell 和内置文件工具都已关闭，只能通过 Trina 的工具打开文件。这个沙箱只在 Linux 上有：办公室 Mac 以当前登录的用户身份运行引擎，开发模式也不提供正式环境的账号隔离。
+在 Linux 服务器上，引擎以专用账号运行在 bubblewrap、Landlock 和 seccomp 沙箱里。这个沙箱只在 Linux 上有：办公室 Mac 以当前登录的用户身份运行引擎，开发模式也不提供正式环境的账号隔离。
 
 ### 机密信息不会出现在回答里
 
