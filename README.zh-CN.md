@@ -121,6 +121,8 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/v5/architecture-dark.png"><img src="docs/images/readme/v5/architecture-light.png" width="100%" alt="每个人的设备（Mac、Windows、iPhone、Android、浏览器）都连到团队的 Trina 服务器。服务器里，一道权限检查挡在引擎（Claude Code 或 Codex；在 Linux 上有自己的系统账号和沙箱）、团队云盘和已连接应用的前面。服务器把请求发给团队接入的 AI 账号。"></picture>
 
+一台服务器如何把每个人的 AI 隔开：[技术细节](docs/how-permissions-work.md)（英文）。
+
 ### AI 没有自己的权限
 
 每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查。同样一句“总结一下我们的入职政策”，只有有权阅读人事文件的人提问时，才会用到人事文件。技能只是告诉 AI 怎么做一件事，从不带来额外的权限。AI 把大请求的一部分交给辅助 AI 时，每个辅助 AI 都以同一个人的身份工作，每次请求文件都要经过同样的权限检查。
