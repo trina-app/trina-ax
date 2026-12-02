@@ -13,6 +13,8 @@ test('aliases: path ↔ file_path, room_id → room; only when the real name is 
   expect(withAliases('list', { file_path: 'a' })).toEqual({ file_path: 'a' })
   expect(withAliases('read', null)).toBeNull()
   expect(withAliases('read', ['x'])).toEqual(['x'])
+  expect(withAliases('read', { path: 'a', constructor: 1, toString: 2 })).toEqual({ file_path: 'a', constructor: 1, toString: 2 })
+  expect(withAliases('constructor', { path: 'a' })).toEqual({ path: 'a' })
 })
 
 test('the answer names the field, never the value', () => {

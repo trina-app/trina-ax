@@ -178,7 +178,7 @@ export async function install(d: InstallDeps, o: InstallOptions): Promise<boolea
   if (desktop === 'added') d.log(`✓ Added to the Claude desktop app (${claudeDesktopConfig(d.home)}; the settings before are in ${claudeDesktopConfig(d.home)}.bak)`)
   if (desktop === 'unreadable') d.log(`! The Claude desktop app's settings file (${claudeDesktopConfig(d.home)}) could not be read; it was left as it is.`)
   if (!claude && !codex && desktop === 'absent') {
-    d.log(o.only ? `! ${o.only.map((a) => ({ claude: 'Claude Code', codex: 'Codex', 'claude-desktop': 'The Claude desktop app' })[a]).join(', ')} was not found. Install it, then run this again.`
+    d.log(o.only ? `! ${o.only.map((a) => ({ claude: 'Claude Code', codex: 'Codex', 'claude-desktop': 'The Claude desktop app' })[a]).join(' or ')} was not found. Install ${o.only.length > 1 ? 'one' : 'it'}, then run this again.`
       : '! Claude Code, Codex or the Claude desktop app was not found. Install one, then run this again.')
   }
   let noExtension = false

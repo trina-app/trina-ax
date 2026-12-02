@@ -14,12 +14,14 @@ const ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 
 /** `args` with a tool's other argument names (ALIASES) renamed to the ones its schema takes; anything else as sent. */
 export function withAliases(tool: string, args: unknown): unknown {
-  const names = ALIASES[tool]
+  // own keys only: "constructor" or "__proto__" as a tool or field name is never an alias
+  const names = Object.hasOwn(ALIASES, tool) ? ALIASES[tool]! : null
   if (!names || !args || typeof args !== 'object' || Array.isArray(args)) return args
   const a = args as Record<string, unknown>
-  if (!Object.keys(names).some((k) => Object.hasOwn(a, k) && !Object.hasOwn(a, names[k]!))) return args
+  const to = (k: string) => (Object.hasOwn(names, k) && !Object.hasOwn(a, names[k]!) ? names[k]! : null)
+  if (!Object.keys(a).some((k) => to(k))) return args
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(a)) out[names[k] && !Object.hasOwn(a, names[k]!) ? names[k]! : k] = v
+  for (const [k, v] of Object.entries(a)) out[to(k) ?? k] = v
   return out
 }
 
