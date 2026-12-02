@@ -61,12 +61,18 @@ describe('why a shared file no longer opens', () => {
     private_(n, 'stop-report')
   })
 
-  test('the file goes to the trash: "deleted"; restored, the notice names it again', async () => {
+  test('the file goes to the trash: read and out of the list (docs/decisions/20261202-activity-quiet-cleanup.md); by its id "deleted"; restored, it names it again', async () => {
     const p = `users/${ids.alice}/trash-plan.txt`
     await put(alice, p, 't')
     const { link: l } = await share(alice, p, [user(ids.bob)])
+    const before = (await bob.call('GET', '/api/notifications?limit=100')).unreadCount as number
     const del = await alice.call('DELETE', '/api/files' + q(p))
-    const { listed: n } = await noticeOf(l.id)
+    const { id, listed } = await noticeOf(l.id)
+    // a deleted file is no news: never listed, and it no longer counts as unread
+    expect(listed).toBeNull()
+    expect((await bob.call('GET', '/api/notifications?limit=100')).unreadCount).toBe(before - 1)
+    const n = await bob.call('GET', `/api/notifications/${id}`)
+    expect(n.readAt).not.toBeNull()
     expect(n.fileShare).toMatchObject({ by: 'ALICE', gone: true, why: 'deleted' })
     private_(n, 'trash-plan')
     await alice.call('POST', `/api/files/trash/${del.trashId}/restore`)

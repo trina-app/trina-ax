@@ -53,6 +53,7 @@ import { useMe } from '../../store/session'
 import { placeKey, useRooms, type PendingSend } from '../../store/rooms'
 import { toast } from '../../store/ui'
 import { TokenTextarea } from '../TokenTextarea'
+import { useConnectionDown } from '../../lib/connectionWait'
 import { Button, cancelDialog, confirmDialog, useMediaQuery } from '../ui'
 import { useAutoGrow } from '../../lib/autoGrow'
 import { failedEdits, focusRoomBox, hasRoomBox, useRoomEdit } from '../../store/roomEdit'
@@ -1009,6 +1010,7 @@ function EditForm({ roomId, m, initial, members, meId, onDone, onAgain }: { room
 
 function PendingRow({ roomId, p }: { roomId: string; p: PendingSend }) {
   const t = useT()
+  const waiting = useConnectionDown()
   return (
     <div className="py-0.5" data-testid="room-pending-message" data-state={p.state}>
       {p.body && (
@@ -1017,7 +1019,16 @@ function PendingRow({ roomId, p }: { roomId: string; p: PendingSend }) {
         </p>
       )}
       {p.files.length > 0 && <p className="truncate text-xs text-muted">{p.files.map((f) => f.name).join(', ')}</p>}
-      {p.state === 'sending' ? (
+      {p.state === 'sending' && waiting && !p.updating ? (
+        // no connection (QA audit 12-02 #38): it goes by itself once the connection is back (store/rooms.ts post), and
+        // Cancel lets it go instead
+        <div className="flex flex-wrap items-center gap-2 text-xs" role="status" data-testid="room-send-waiting-connection">
+          <span className="text-muted">{t('rooms.sendWhenOnline')}</span>
+          <Button size="sm" variant="ghost" onClick={() => useRooms.getState().discard(roomId, p.clientMessageId)} data-testid="room-send-cancel">
+            {t('common.cancel')}
+          </Button>
+        </div>
+      ) : p.state === 'sending' ? (
         <p className="text-xs text-faint" role="status" data-testid={p.updating ? 'room-send-waiting-update' : undefined}>
           {p.updating ? t('conn.updatingUnsent') : t('rooms.sending')}
         </p>

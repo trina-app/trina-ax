@@ -13,7 +13,7 @@ export function registerChatAccountCleanup(ctx: AppContext): void {
       'chat_answer_notices.user_id', 'chat_card_approvals.user_id', 'chat_queue_users.user_id', 'browser_site_grants.user_id', 'chat_allowed_sites.user_id', 'user_allowed_sites.user_id',
       // the Chromes they linked (chrome/store.ts): their link tokens, codes and browser choice
       'chrome_links.user_id', 'chrome_pair_codes.user_id', 'user_browser_target.user_id', 'user_chrome_all_profiles.user_id',
-      'project_notices.user_id', 'room_notices.user_id', 'room_app_notices.user_id', 'room_app_leaver_notices.user_id', 'room_thread_follows.user_id', 'room_hidden_answers.user_id', 'room_ai_grants.user_id',
+      'project_notices.user_id', 'room_added_notices.user_id', 'room_notices.user_id', 'room_app_notices.user_id', 'room_app_leaver_notices.user_id', 'room_thread_follows.user_id', 'room_hidden_answers.user_id', 'room_ai_grants.user_id',
       'schedule_outcomes.user_id', 'schedule_project_skips.user_id', 'schedule_template_requests.user_id', 'schedule_template_skips.user_id', 'schedules.user_id',
       'dev_env_jobs.user_id', 'dev_env_notices.user_id', 'dev_env_runs.user_id', 'dev_env_site_grants.user_id', 'dev_env_user_net.user_id',
       'suggestion_dismissals.user_id', 'skill_notices.user_id', 'skill_merge_notices.user_id', 'service_request_notices.user_id', 'service_request_closed_notices.user_id', 'stored_key_file_notices.user_id',

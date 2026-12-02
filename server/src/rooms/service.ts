@@ -312,7 +312,10 @@ export class Rooms {
       this.db.query("INSERT INTO rooms (id, kind, created_by, created_at, activity_at, name) VALUES (?, 'group', ?, ?, ?, ?)").run(id, userId, now, now, name?.trim() || null)
       const add = this.db.query('INSERT INTO room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)')
       for (const u of [userId, ...others]) add.run(id, u, now)
-      this.eventLine(id, userId, { type: 'created', userIds: others }, now)
+      const line = this.eventLine(id, userId, { type: 'created', userIds: others }, now)
+      // one quiet Activity line for each person put in, never a push (docs/decisions/20261202-activity-quiet-cleanup.md)
+      const told = notificationsOf(this.ctx)
+      for (const u of others) told.roomAdded(u, id, line, now)
       // not audited: the audit log is the admins' to read, and they must not learn who talks to whom
       // (a caller's own step in this same write: a throw rolls back the room, its members and a guest's claim)
       inTx?.(id)
@@ -487,6 +490,9 @@ export class Rooms {
       return this.addInTx(roomId, userId, fresh)
     }).immediate()
     this.announceAdded(roomId, fresh, line)
+    // one quiet Activity line for each person added, never a push (docs/decisions/20261202-activity-quiet-cleanup.md)
+    const told = notificationsOf(this.ctx)
+    for (const u of fresh) told.roomAdded(u, roomId, line)
     return this.get(userId, roomId)
   }
   /** Put people into a group chat inside the caller's write (no events): their member rows and the "added" line by
@@ -1174,6 +1180,8 @@ export class Rooms {
       this.readEvent(roomId, userId)
       this.markNoticesRead(userId, roomId, to)
     }
+    // the room opened: its "added you" line in Activity has said what it had to (rooms with nothing to read too)
+    notificationsOf(this.ctx).roomAddedSeen(userId, roomId)
     const now = memberRow(this.db, roomId, userId)!
     return this.readState(roomId, now)
   }

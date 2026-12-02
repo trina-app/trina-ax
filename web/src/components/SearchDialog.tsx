@@ -12,7 +12,8 @@
 // searched on the server (GET /api/files/find); the dialog does not search file contents itself, so a key press starts
 // no content search (R2-ETC-02); its last row opens the file screen's content search with the same text.
 // Messages of the rooms, 1:1 and group chats I am in (docs/DECISIONS.md "⌘K에서 대화방 메시지 찾기"): searched on the
-// server (GET /api/room-messages), only what I would see by opening the room, on the 전체 tab after the chat records:
+// server (GET /api/room-messages), only what I would see by opening the room, on the 전체 tab after the chat records (before
+// them when the search was opened from 대화, /rooms):
 // the first few, then a "메시지 더 보기" row that shows more in place (and asks for the next page). A row: the sender's
 // picture and name, the room ("#팀방", "1:1 대화", a group chat's name), "스레드" for a reply, the time, and one line of
 // the text around the match; it opens the room at that message (a reply: its thread), marked for a moment.
@@ -337,6 +338,9 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
   const t = useT()
   const locale = useLocale()
   const navigate = useNavigate()
+  // opened from 대화 (/rooms, a room): the team's messages come before my AI history on 전체 (audit 12-02 #43)
+  const { pathname } = useLocation()
+  const [fromRooms] = useState(() => pathname === '/rooms' || pathname.startsWith('/rooms/'))
   const chatActions = useChatActions()
   const copyChatLink = useCopyChatLink()
   // a chat result's "⋯" (its row's popup, a phone's sheet): the one list's items and order (components/menus/entityMenu.tsx)
@@ -787,8 +791,11 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
     }
     // a name jump first, matched here in the lists the app has (they may load a moment after the text)
     if (tab === 'all') push('people', t('search.roomsPeople'), roomsAndPeople(myRooms, people ?? [], meId, query, roomTitle).map((x) => ('room' in x ? roomRow(x.room, x.name) : personRow(x.person))))
+    // opened from Chats (a room or the list): the team's messages before my AI history (audit 12-02 #43; rooms matter
+    // more there); elsewhere the AI history first, as before
+    if (tab === 'all' && fromRooms) pushMessages()
     if (tab === 'all' || tab === 'chats') push('chats', typeLabel('chats'), titleFirst(foundNow ?? [], words).slice(0, tab === 'all' ? 5 : 30).map(historyRow))
-    if (tab === 'all') pushMessages()
+    if (tab === 'all' && !fromRooms) pushMessages()
     if (tab === 'all' || tab === 'projects') push('projects', typeLabel('projects'), allProjects.filter((p) => has(query, p.name, p.folderPath)).slice(0, few).map(projectRow))
     if (!guest && (tab === 'all' || tab === 'skills')) push('skills', typeLabel('skills'), allSkills.filter((s) => has(query, s.name, s.title, s.description)).slice(0, few).map(skillRow))
     if (!guest && !freeRoam && (tab === 'all' || tab === 'scheduled')) push('scheduled', typeLabel('scheduled'), allSchedules.filter((s) => has(query, scheduleName(s, t), scheduleText(s))).slice(0, few).map((s) => scheduleRow(s)))
@@ -1230,7 +1237,7 @@ function SearchBox({ scope, here, onClose, onPerson }: { scope: 'rooms' | null; 
             items={rowItems(sheet.row.chat, (fn) => () => { onClose(); void fn() })}
           />
         )}
-        <div className="hidden shrink-0 items-center gap-5 border-t border-line px-5 py-2.5 text-xs text-faint sm:flex" data-testid="search-hints">
+        <div className="hidden shrink-0 items-center gap-x-5 gap-y-1.5 overflow-hidden border-t border-line px-5 py-2.5 text-xs text-faint sm:flex sm:flex-wrap" data-testid="search-hints">
           <Hint label={t('search.hintClose')} keys={['Esc']} />
           <Hint label={t('search.hintType')} keys={['←', '→']} />
           <Hint label={t('search.hintOpen')} keys={['↵']} />
@@ -1309,10 +1316,11 @@ function RoomFileHit({ hit, room, name }: { hit: RoomFileSearchHit; room: RoomSe
 
 function Hint({ label, keys }: { label: string; keys: string[] }) {
   return (
-    <span className="flex items-center gap-1.5">
+    // one piece each, never broken over two lines (audit 12-02 #43: the '" "' key wrapped)
+    <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
       {label}
       {keys.map((k) => (
-        <kbd key={k} className="rounded border border-line px-1.5 py-px font-sans text-micro text-muted">{k}</kbd>
+        <kbd key={k} className="rounded border border-line px-1.5 py-px font-sans text-micro whitespace-nowrap text-muted">{k}</kbd>
       ))}
     </span>
   )

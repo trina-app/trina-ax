@@ -173,6 +173,16 @@ export class RealtimeClient {
     this.connect()
   }
 
+  /** The browser says it went offline: the link is taken as down at once, so the banner and a message waiting to send
+   * say so now, not after the next ping's wait (audit 12-02 #38: about 10 seconds). It reconnects as after any drop. */
+  lost() {
+    if (this.stopped || this.state !== 'open' || !this.ws) return
+    const dead = this.ws
+    dead.onclose = null
+    try { dead.close(4000, 'offline') } catch { /* ignore */ }
+    this.onClose(4000)
+  }
+
   /**
    * Send a client frame; queued while disconnected (browser.result must not get lost). The queue is bounded (a
    * browser.result can carry a screenshot): past OUTBOX_MAX_FRAMES or OUTBOX_MAX_BYTES the oldest frames are dropped —

@@ -162,6 +162,14 @@ export function AuthFrame({ title, children, sub, switcher = true }: { title: st
   )
 }
 
+/** Under the sign-in title, in the phone app only: which team this is, by its address (audit 12-02 #44: only the app's
+ * small grey footer said it). The address, not the team's name: the server tells an anonymous visitor no name (GET
+ * /api/setup teamName, security review round 4), and the address is what the person typed or tapped to get here. */
+function PhoneTeamLine({ host }: { host: string }) {
+  const t = useT()
+  return <span data-testid="login-team-host"><span className="sr-only">{t('system.address')}: </span><bdi className="font-medium text-ink">{host}</bdi></span>
+}
+
 /**
  * Under the sign-in card, in the desktop app only: the team address the app connected to and "Switch team", which opens
  * the app's own team screen (the remembered teams, Open, Remove from list, Back; DesktopBridge.openTeams). The app then
@@ -586,6 +594,8 @@ export function Login() {
   const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const reveal = usePasswordReveal()
+  const phoneHost = mobileApp() && typeof window !== 'undefined' ? window.location.host || null : null
   const { busy, error, run } = useSubmit()
   const { errorOf, check } = useFieldChecks({ username: requiredCheck(username), password: password ? null : 'auth.required' })
   const reason = status.kind === 'signed-out' ? status.reason : undefined
@@ -631,7 +641,7 @@ export function Login() {
     )
   }
   return (
-    <AuthFrame title={removedTeam ? t(left ? 'auth.guestLeftTitle' : 'auth.guestRemovedTitle', { team: removedTeam }) : t('auth.signIn')} sub={removedTeam ? <span data-testid="login-removed" data-left={left || undefined}>{t(left ? 'auth.guestLeft' : 'auth.guestRemoved')}</span> : line ? t(line) : undefined}>
+    <AuthFrame title={removedTeam ? t(left ? 'auth.guestLeftTitle' : 'auth.guestRemovedTitle', { team: removedTeam }) : t('auth.signIn')} sub={removedTeam ? <span data-testid="login-removed" data-left={left || undefined}>{t(left ? 'auth.guestLeft' : 'auth.guestRemoved')}</span> : line ? t(line) : phoneHost ? <PhoneTeamLine host={phoneHost} /> : undefined}>
       <form onSubmit={submit} noValidate className="space-y-4">
         {googleResult && !error && (
           <p role="alert" className="text-sm text-danger" data-testid="login-google-result">
@@ -650,9 +660,8 @@ export function Login() {
 
           <input className={inputCls} name="username" autoComplete="username" autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} required data-testid="login-username" />
         </Field>
-        <Field label={t('auth.password')} error={errorOf('password')}>
-          <input className={inputCls} name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required data-testid="login-password" />
-        </Field>
+        {/* the eye shows what was typed (audit 12-02 #44: a phone keyboard hides typos) */}
+        <PasswordField label={t('auth.password')} error={errorOf('password')} reveal={reveal} eyeTestId="login-password-eye" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required data-testid="login-password" />
         <SubmitBar>
           {error && (
             <p role="alert" className="text-sm text-danger">

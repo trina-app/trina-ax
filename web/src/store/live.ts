@@ -416,10 +416,12 @@ export function startLive() {
   try { startSessionMarkers() } catch { /* no markers' extras in this window */ }
   try { startRoomSound() } catch { /* no sound in this window */ }
   window.addEventListener('online', nudge)
+  window.addEventListener('offline', lost)
   document.addEventListener('visibilitychange', onVisible)
 }
 
 const nudge = () => client?.nudge()
+const lost = () => client?.lost()
 const onVisible = () => document.visibilityState === 'visible' && client?.nudge()
 
 export function stopLive() {
@@ -438,5 +440,6 @@ export function stopLive() {
   setTypingOut(() => {})
   setLookingOut(null)
   window.removeEventListener('online', nudge)
+  window.removeEventListener('offline', lost)
   document.removeEventListener('visibilitychange', onVisible)
 }

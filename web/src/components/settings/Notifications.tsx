@@ -147,6 +147,14 @@ export function templateText(item: Pick<InboxNotification, 'code' | 'template' |
   return t(tp.signIn ? 'notifications.event.integration.templateNamedSignIn' : 'notifications.event.integration.templateNamed', { name: tp.name })
 }
 
+/** Added to a group chat (docs/decisions/20261202-activity-quiet-cleanup.md): who did, and the chat by its own name (an
+ * unnamed group chat: "a group chat"); one I am no longer in names no chat. */
+function roomAddedText(a: NonNullable<InboxNotification['roomAdded']>, t: T): string {
+  if (a.gone) return a.by ? t('notifications.event.room.addedGoneBy', { by: a.by }) : t('notifications.event.room.addedGone')
+  if (a.by) return a.name ? t('notifications.event.room.addedByNamed', { by: a.by, name: a.name }) : t('notifications.event.room.addedBy', { by: a.by })
+  return a.name ? t('notifications.event.room.addedNamed', { name: a.name }) : t('notifications.event.room.added')
+}
+
 /** A chat thread notice as a conversation row's line (Activity, the 활동 panel): the row shows who above or before it
  * and the chat beside it, so the line names neither ("Replied in a thread."), never "QA Member: QA Member replied …". */
 export function chatThreadRowLine(item: Pick<InboxNotification, 'chatThread'>, t: T): string {
@@ -169,10 +177,13 @@ export function noticeText(item: InboxNotification, t: T, locale: Locale): React
   // a suggested edit to a skill (docs/decisions/20261130-team-skill-edit-suggestions.md)
   // who suggested it, when the server says (QA TC-9543)
   if (item.code === 'skill.suggested' && !item.contribution && item.suggestedBy) return t(item.skillEdit ? 'notifications.event.skill.suggestedEditNamed' : 'notifications.event.skill.suggestedNamed', { name: item.suggestedBy })
+  // my own suggestion answered: which skill and how (audit 12-02 #37: five rows said only "was reviewed")
+  if (item.code === 'skill.reviewed' && item.skillReview) return t(`notifications.event.skill.${item.skillEdit ? 'edit' : 'suggestion'}${item.skillReview.outcome === 'approved' ? 'Approved' : 'Declined'}`, { name: item.skillReview.name })
   if (item.skillEdit && (item.code === 'skill.suggested' || item.code === 'skill.reviewed')) return t(item.code === 'skill.suggested' ? 'notifications.event.skill.suggestedEdit' : 'notifications.event.skill.reviewedEdit')
   if (item.code === 'skill.suggested' && item.contribution) return item.contribution.name ? t('notifications.event.skill.contributed', { name: item.contribution.name, n: item.contribution.n }) : t('notifications.event.skill.contributedGone', { n: item.contribution.n })
   if (item.code === 'team.joined') return item.joined ? joinedText(item.joined, t) : t('teamLink.joinedNoticeGone')
   if (item.code === 'project.joined' && item.projectJoined) return projectJoinedText(item.projectJoined, t)
+  if (item.code === 'room.added' && item.roomAdded) return roomAddedText(item.roomAdded, t)
   // a chat shared with me (docs/DECISIONS.md "Chats shared with people and groups"): who shared it while their account is
   // there; one I no longer see says so with who shared it, as a row of its own ("A chat from Mina …", QA TC-7047: no
   // title, it may have been renamed since; no link)
@@ -303,6 +314,8 @@ export function noticeLink(item: InboxNotification): { to: string; testId: strin
   // an app that paused: its settings in its room, while I am in it
   if (item.code === 'room_app.paused') { const to = pausedNoticeLink(item.roomApp); return to ? { to, testId: 'notification-room-app-link' } : null }
   if (item.code === 'room_app.leaver') { const to = leaverNoticeLink(item.roomAppLeaver); return to ? { to, testId: 'notification-room-app-leaver-link' } : null }
+  // added to a group chat: the chat, while I am in it
+  if (item.code === 'room.added') return item.roomAdded?.roomId && !item.roomAdded.gone ? { to: `/rooms/${encodeURIComponent(item.roomAdded.roomId)}`, testId: 'notification-room-added-link' } : null
   if (item.link === 'room' && item.room) return { to: roomNoticeLink(item.room), testId: 'notification-room-link' }
   if (item.link === 'project' && item.devEnv) return { to: `/projects/${encodeURIComponent(item.devEnv.projectId)}`, testId: 'notification-project-link' }
   // added to a project I asked to join: the project, while I see it

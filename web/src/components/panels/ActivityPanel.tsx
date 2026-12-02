@@ -20,8 +20,8 @@ import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-
 import type { InboxNotification } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { api, API, errorText } from '../../lib/api'
-import { chipOf, chipOfParam, chipsFor, fitChips, inChip, isServerChip, MORE_CHIPS, newestFirst, VISIBLE_CHIPS, type ActivityChip } from '../../lib/activityKinds'
-import { listTime } from '../../lib/format'
+import { chipOf, chipOfParam, chipsFor, fitChips, foldable, foldSame, inChip, isServerChip, MORE_CHIPS, newestFirst, VISIBLE_CHIPS, type ActivityChip } from '../../lib/activityKinds'
+import { listTime, localDay } from '../../lib/format'
 import { ACTIVITY_OPENED_KEY } from '../../lib/localData'
 import { RAIL_STATE_KEY, useRailHere } from '../../lib/rail'
 import { aiName, TAB_ROOT } from '../../lib/tabs'
@@ -282,7 +282,15 @@ export function ActivityPanel() {
   }
   const shown = newestFirst((items ?? []).filter((x) => inChip(x, shownChip) && (!unreadsOnly || wasUnread.current.has(x.id))))
   const unreadIn = (c: ActivityChip) => (items ?? []).some((x) => !x.readAt && inChip(x, c))
-  const row = (item: InboxNotification) => <NoticeRow key={item.id} item={item} open={isOpen(item)} onOpen={() => read(item)} />
+  // the same words on the same day are one row (opening it reads them all); a conversation's row never folds
+  const folded = foldSame(shown, (x) => {
+    if (isRoomRow(x) || !foldable(x)) return null
+    const words = noticeText(x, t, locale)
+    return typeof words === 'string' ? `${localDay(new Date(x.createdAt))}|${words}` : null
+  })
+  const row = ({ item, more }: { item: InboxNotification; more: InboxNotification[] }) => (
+    <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} open={isOpen(item)} onOpen={() => { read(item); more.forEach(read) }} />
+  )
   // nothing to show: with 안 읽음 on and every unread one loaded, "all caught up"
   const empty = !!items && !shown.length
   const caughtUp = empty && unreadsOnly && (!cursor || loadedUnread >= unread)
@@ -333,7 +341,7 @@ export function ActivityPanel() {
       ) : empty && !cursor && <p className="px-3 py-2 text-sm text-faint" data-testid="activity-panel-empty">{shownChip === 'all' ? t('notifications.empty') : shownChip === 'dms' ? t('feed.dmsEmpty') : t('feed.emptyFiltered')}</p>}
       {/* 대화 has unread conversations (the rail's count): "nothing here" points there */}
       {empty && (caughtUp || !cursor) && newInChats && <Link to={TAB_ROOT.chats} className="block px-3 pb-2 text-sm font-medium text-accent-text hover:underline" data-testid="activity-new-in-chats">{t('feed.newInChats')}</Link>}
-      {shown.length > 0 && <ul aria-label={t('inbox.title')} data-testid="activity-panel-list">{shown.map(row)}</ul>}
+      {shown.length > 0 && <ul aria-label={t('inbox.title')} data-testid="activity-panel-list">{folded.map(row)}</ul>}
       {cursor && items && !caughtUp && (
         <button type="button" onClick={() => void load(cursor)} disabled={paging} className={clsx(panelRowBox, 'text-meta text-muted')} data-testid="activity-panel-more">
           {t('common.loadMore')}
@@ -511,13 +519,14 @@ function noticeChat(item: InboxNotification): string | null {
   return null
 }
 
-/** One notice: its kind's icon, its words (two lines at most) with when at the first line's end; a dot while unread. A
- * notice about a chat says the words on one line and the chat's title under them. A link to where it opens
- * (noticeTarget), so it can also open in a new tab. A conversation row is ConversationRow. */
-function NoticeRow({ item, open, onOpen }: { item: InboxNotification; open: boolean; onOpen: () => void }) {
+/** One notice: its kind's icon, its words (two lines at most, the whole width: audit 12-02 #37), and under them when
+ * (with "3 times" for a fold of the same words that day, foldSame); a dot while unread. A notice about a chat says the
+ * words on one line and the chat's title under them, before the time. A link to where it opens (noticeTarget), so it
+ * can also open in a new tab. A conversation row is ConversationRow. */
+function NoticeRow({ item, times = 1, unreadMore = false, open, onOpen }: { item: InboxNotification; times?: number; unreadMore?: boolean; open: boolean; onOpen: () => void }) {
   const t = useT(), locale = useLocale()
   if (isRoomRow(item) || item.code === 'chat.thread_reply') return <ConversationRow item={item} open={open} onOpen={onOpen} />
-  const unread = !item.readAt
+  const unread = !item.readAt || unreadMore
   const kind = chipOf(item)
   const Icon = kind === 'trina' ? CalendarClock : kind === 'requests' ? Plug : Bell
   // a file shared with me that no longer opens (docs/decisions/20261120-file-share-gone-notice.md): muted, opens
@@ -538,9 +547,14 @@ function NoticeRow({ item, open, onOpen }: { item: InboxNotification; open: bool
       name={text}
       // (a chat's notice is cut to one line above the chat's title: the whole words on hover)
       nameTitle={chat && typeof text === 'string' ? text : undefined}
-      nameEnd={<time dateTime={item.createdAt}>{listTime(item.createdAt, locale, t('sidebar.yesterday'))}</time>}
       nameTestId="activity-panel-text"
-      meta={chat ? <bdi data-testid="activity-panel-chat">{chat}</bdi> : undefined}
+      meta={
+        <>
+          {chat && <><bdi data-testid="activity-panel-chat">{chat}</bdi>{' · '}</>}
+          <time dateTime={item.createdAt}>{listTime(item.createdAt, locale, t('sidebar.yesterday'))}</time>
+          {times > 1 && <span data-testid="activity-panel-times">{' · '}{t('activity.times', { count: times })}</span>}
+        </>
+      }
       end={unread && <UnreadDot label={t('notifications.unreadMark')} />}
       testId="activity-panel-row"
       link={{ 'data-unread': unread ? '' : undefined, 'data-chip': kind ?? 'other', ...(gone ? { 'data-gone': '' } : {}) }}

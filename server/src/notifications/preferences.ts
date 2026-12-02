@@ -78,6 +78,8 @@ export function eventEnabled(p: NotificationPreferences, event: NotificationEven
     case 'team.joined': return true
     // someone started to see a project the person is in (shown always, Notifications.projectJoined)
     case 'project.joined': return true
+    // someone added the person to a group chat (shown always, never pushed: Notifications.roomAdded)
+    case 'room.added': return true
     // someone shared a chat with the person (shown always, Notifications.chatShared); its push follows "Chats shared
     // with me" (pushEventEnabled)
     case 'chat.shared': return true
