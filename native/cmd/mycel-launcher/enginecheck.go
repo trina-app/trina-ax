@@ -5,6 +5,8 @@
 //	                          {"ev":"sandbox-check","ok":true,"skipped":"<why nothing was run>"}
 //	                          {"ev":"sandbox-check","ok":true,"skipped":"<what failed>","hostProblem":true}
 //	                          {"ev":"sandbox-check","ok":false,"error":"<what failed>"}
+//	  and, on Linux when the bridge's launch worked: "engines":["claude",...] (the engines started with --version) and
+//	  "engineErrors":{"claude":"<fixed words>"} for those that failed (never their output)
 //
 // ok:false only when the failure is about the version's own files (versionFault): the bootstrap rolls back only then.
 // A fault of this machine (bwrap, the sandbox helper, sandbox-etc, Landlock) breaks the version before as well, so it is
@@ -25,7 +27,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,8 +46,115 @@ var engineCheckTimeout = 15 * time.Second
 var engineCheckMu sync.Mutex
 
 func sandboxCheckOp(o *out) {
+	// the bridge and every allowed engine at once (each has its own folder and limit): the bootstrap waits 45 s for
+	// the answer, and three launches one after the other could take that (docs/decisions/20261203-engines-follow-kit.md)
+	var engines map[string]string
+	var ran []string
+	done := make(chan struct{})
+	if checkEnginesToo {
+		go func() { ran, engines = runEngineVersions(); close(done) }()
+	} else {
+		close(done)
+	}
 	skipped, err := engineCheck()
-	o.send(checkAnswer(skipped, err))
+	<-done
+	o.send(engineAnswer(checkAnswer(skipped, err), skipped, err, ran, engines))
+}
+
+// engineAnswer adds the engines' results to the answer, only when the sandbox itself worked for the bridge (a broken
+// sandbox fails every engine too, and that is the machine's problem, not a new engine's)
+func engineAnswer(a map[string]any, skipped string, err error, ran []string, engines map[string]string) map[string]any {
+	if err == nil && skipped == "" && len(ran) > 0 {
+		a["engines"] = ran
+		if len(engines) > 0 {
+			a["engineErrors"] = engines
+		}
+	}
+	return a
+}
+
+// runEngineVersions starts every --allow-cmd engine with --version through the turn's launch (the sandbox of a turn,
+// DISABLE_AUTOUPDATER=1, no turn token), in parallel, each in its own check folder and within engineCheckTimeout.
+// A new engine that cannot start (a broken build, a loader it does not find) fails here instead of in every answer.
+// Returns the engines started and those that failed, in fixed words: the engine's output is never kept.
+func runEngineVersions() ([]string, map[string]string) {
+	bridge, err := filepath.EvalSymlinks(*bridgePath)
+	if err != nil {
+		return nil, nil // the bridge check says what is wrong
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var ran []string
+	failed := map[string]string{}
+	for _, c := range allowCmd {
+		name := filepath.Base(c)
+		if !engineCheckNames[name] {
+			continue
+		}
+		ran = append(ran, name)
+		wg.Add(1)
+		go func(c, name string) {
+			defer wg.Done()
+			if why := runEngineVersion(c, name, bridge); why != "" {
+				mu.Lock()
+				failed[name] = why
+				mu.Unlock()
+			}
+		}(c, name)
+	}
+	wg.Wait()
+	return ran, failed
+}
+
+// engineCheckNames: the engines the check starts, each with its folder <agent root>/sandbox-check-<name>
+var engineCheckNames = map[string]bool{"claude": true, "codex": true}
+
+// versionLine: a version the engine printed (claude "2.1.340 (Claude Code)", codex "codex-cli 0.172.0")
+var versionLine = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
+
+func runEngineVersion(cmdPath, name, bridge string) string {
+	dir := filepath.Join(filepath.Clean(*agentRoot), checkFolderName+"-"+name)
+	if err := os.RemoveAll(dir); err != nil {
+		return "its check folder could not be made"
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "its check folder could not be made"
+	}
+	defer os.RemoveAll(dir)
+	t := checkTurnEnv(dir, bridge)
+	cmd, cleanup, err := t.command(cmdPath, []string{"--version"}, dir, dir)
+	if err != nil {
+		return "it could not be started in the turn sandbox"
+	}
+	defer cleanup()
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}
+	cmd.SysProcAttr = t.procAttr()
+	var outBuf tailBuffer
+	cmd.Stdout, cmd.Stderr = &outBuf, &outBuf
+	if err := cmd.Start(); err != nil {
+		return "it could not be started in the turn sandbox"
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-time.After(engineCheckTimeout):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		return fmt.Sprintf("--version did not end within %v", engineCheckTimeout)
+	}
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return fmt.Sprintf("--version failed (exit status %d)", ee.ExitCode())
+		}
+		return "--version failed"
+	}
+	if !versionLine.MatchString(outBuf.all()) {
+		return "--version printed no version"
+	}
+	return ""
 }
 
 // checkAnswer is the request's answer for engineCheck's result

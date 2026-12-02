@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -33,6 +34,8 @@ type engineResult struct {
 	// hostProblem: the launch failed for a reason of this machine, not of the version (bwrap, the sandbox helper,
 	// Landlock): kept, and the history's ok entry says so (engineHostDetail) for Admin › System's warning
 	hostProblem bool
+	// engineErrors: the engines the launcher started with --version that failed (fixed words), by name
+	engineErrors map[string]string
 }
 
 // engineHostDetail starts the detail of a kept version whose engine check failed on this machine's own fault
@@ -43,7 +46,9 @@ const engineHostDetail = "kept, but the AI engine could not start on this server
 var (
 	bootOS            = runtime.GOOS
 	engineConnectWait = 30 * time.Second // the launcher may be restarting (an update with root files)
-	engineAnswerWait  = 30 * time.Second // the launcher's own launch limit is 15 s
+	// the launcher's own launch limit is 15 s; it starts the bridge and the engines at once (each 15 s), so 45 s leaves
+	// room for a loaded machine (docs/decisions/20261203-engines-follow-kit.md)
+	engineAnswerWait = 45 * time.Second
 )
 
 func launcherSocket() string {
@@ -53,10 +58,36 @@ func launcherSocket() string {
 	return filepath.Join(filepath.Dir(*appDir), "run-launcher", "launcher.sock")
 }
 
-func startEngineCheck() <-chan engineResult {
+func startEngineCheck(v string) <-chan engineResult {
 	ch := make(chan engineResult, 1)
-	go func() { ch <- checkEngine() }()
+	go func() { ch <- judgeEngines(checkEngine(), switchedFor(v)) }()
 	return ch
+}
+
+// judgeEngines: an engine that does not start rolls the version back only when root switched it for this version
+// (root/engines.json); any other engine's failure keeps the version and is a warning like a fault of this machine
+// (the version before would not start it either). Engine output never reaches the reason, only the launcher's words.
+func judgeEngines(r engineResult, switched map[string]bool) engineResult {
+	if r.failed != "" || len(r.engineErrors) == 0 {
+		return r
+	}
+	names := make([]string, 0, len(r.engineErrors))
+	for n := range r.engineErrors {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var warn []string
+	for _, n := range names {
+		why := n + ": " + r.engineErrors[n]
+		if switched[n] {
+			r.failed = "the AI engine " + why + " (installed with this version)"
+			return r
+		}
+		warn = append(warn, why)
+	}
+	r.hostProblem = true
+	r.skipped = strings.TrimSpace(r.skipped + " an AI engine does not start (" + strings.Join(warn, "; ") + ")")
+	return r
 }
 
 func checkEngine() engineResult {
@@ -97,6 +128,8 @@ func checkEngine() engineResult {
 		Host    bool   `json:"hostProblem"`
 		Error   string `json:"error"`
 		Message string `json:"message"`
+		// EngineErrors: a launcher of this version or newer (mycel-launcher enginecheck.go engineAnswer)
+		EngineErrors map[string]string `json:"engineErrors"`
 	}
 	if json.Unmarshal(line, &ev) != nil {
 		return engineResult{skipped: "the launcher's answer is not readable: " + strings.TrimSpace(string(line))}
@@ -112,6 +145,15 @@ func checkEngine() engineResult {
 		}
 		return engineResult{failed: why}
 	default:
-		return engineResult{skipped: ev.Skipped, hostProblem: ev.Host && ev.Skipped != ""}
+		errs := map[string]string{}
+		for n, why := range ev.EngineErrors {
+			if engineRe2.MatchString(n) {
+				if len(why) > 200 {
+					why = why[:200]
+				}
+				errs[n] = why
+			}
+		}
+		return engineResult{skipped: ev.Skipped, hostProblem: ev.Host && ev.Skipped != "", engineErrors: errs}
 	}
 }

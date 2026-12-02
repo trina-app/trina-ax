@@ -8,3 +8,6 @@ func engineCheck() (skipped string, err error) { return "", runEngineCheck() }
 func checkTurnEnv(dir, bridge string) *turnEnv {
 	return &turnEnv{chat: dir, login: true, bridge: bridge}
 }
+
+// checkEnginesToo: the engine check also starts every engine with --version (Linux only, the turn sandbox)
+const checkEnginesToo = true
