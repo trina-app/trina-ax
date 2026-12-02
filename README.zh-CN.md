@@ -4,7 +4,7 @@
 
 <h1>Trina AX</h1>
 
-<b>整个团队共用的 AI。</b><br>
+<b>整个团队共用的 AI 工作空间。</b><br>
 Trina AX 把团队的文件、技能和工具集中在一台服务器上。每个人的 AI 都从这里开始。<br>同事的 AI 会话，点开就能接着做。AI 只能打开提问者本人能打开的文件。
 
 <a href="https://demo.trina.app"><img src="docs/images/readme/v4/try-demo-zh.png" height="40" alt="无需注册，1 分钟试用"></a>
@@ -67,25 +67,25 @@ https://github.com/user-attachments/assets/073b18ae-403c-4139-9518-1eed8e21a931
 
 每个人的 AI 都从同样的团队技能、已连接的应用和文件出发。所以新人用平常的话要一份方案、报告或清单时，AI 会自己找到团队的技能和模板，按和组长的 AI 一样的步骤、一样的格式来做。
 
-<img src="docs/images/readme/v6/same-skill.webp" width="100%" alt="刚入职的 Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案。Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后，Sam 之前给 Harbor Market 做的方案和 Jordan 的方案并排放在一起：设计一样，只有客户和数字不同。">
+<img src="docs/images/readme/v7/same-skill.webp" width="100%" alt="刚入职的 Jordan 用平常的话请 Trina 给 Northwind Foods 写一份方案。Trina 自己找到团队的方案技能和模板来用，写好的方案随即打开。最后，Sam 之前给 Harbor Market 做的方案和 Jordan 的方案并排放在一起：设计一样，只有客户和数字不同。">
 
 ### 看同事怎么用 AI，再接着往下做
 
 在团队项目里打开同事的 AI 会话，就能看到他们具体问了什么、AI 是怎么做的；看懂学会了，直接接着往下问。新的回答按你本人的权限处理。其他会话也能像 Google Drive 里的文件一样，共享给个人或小组。
 
-<img src="docs/images/readme/v6/shared-sessions.webp" width="100%" alt="Mina 在 Food expo 项目里打开 Sam 的 Expo card news 会话，看 Sam 是怎么做的：提的要求、六个步骤（包括 Trina 读的三个文件：Expo brief、Brand notes、Card news template）和结果。她打开卡片新闻（深色封面上写着“Food arrives cold, every time.”），要一个倒计时封面；用她的权限运行的 Trina 回答把第 1 张改成了奶油色背景、超大的“2 days to go”和展位 B14。">
+<img src="docs/images/readme/v7/shared-sessions.webp" width="100%" alt="在 Food expo 项目里，Mina 打开 Sam 的 Expo card news 会话，展开 Sam 的步骤：Trina 读过的文件和它保存的 Booth card news.html。Mina 要一个奶油色、写着“2 days to go”倒计时并带 B14 展位徽章的封面；用她的权限运行的 Trina 回答更新了卡片新闻，新封面在聊天旁边打开。">
 
 ### 用整个团队的大脑，在你自己的电脑上干活
 
 团队的 AI 运行在团队服务器上，每一步也在那里决定；真正的操作在你自己的电脑上、你自己的 Chrome 里，用你已登录的网站完成。你的电脑只做服务器让它做的事：打开你允许的网站、使用你连接的应用、运行你点“运行”批准的命令。在网站上，购买、付款、永久删除或以你的名义发消息、发帖之前，它都会先问你。
 
-<img src="docs/images/readme/v6/your-chrome.webp" width="100%" alt="Mina 在自己的 Chrome 里附上电脑上的 Expo booth staff.xlsx，请 Trina 在 Dawnroute 的活动登记页（Event desk，办公室网络上的页面）登记 B14 展位的人员和班次。Trina 读完表格，在它自己的 Chrome 窗口里（标签组“Trina AX · Register”，在 Chrome 的调试提示条下方）第 1 步填四个人，第 2 步填周四和周五的班次，然后保存。回答里用表格列出填了什么。">
+<img src="docs/images/readme/v7/your-chrome.webp" width="100%" alt="Mina 从电脑上附上 Expo booth staff.xlsx，请 Trina 在她的 Chrome 里把这些人登记到办公室的活动登记页。Trina 读完表格，从团队的 Expo brief 里找到登记页地址，在 Mina 的 Chrome 里填好 Dawnroute 活动登记页的两步：四个人，以及他们周四和周五的班次。页面显示“4 people and 8 shifts saved for booth B14”。">
 
 ### 像 Google Drive 一样共享文件夹，每个人的 AI 权限也一样
 
 像在 Google Drive 里一样，把文件夹共享给个人或小组：可查看或可编辑，也可以只限几个人打开。每个文件请求，不管来自人还是他的 AI，都要经过服务器上的同一道权限检查，所以每个人的 AI 能打开的正好是本人能打开的。Mina 打不开 Finance，她的 AI 也打不开。[权限说明](docs/PERMISSIONS.md)
 
-<img src="docs/images/readme/v6/folder-access.webp" width="100%" alt="在管理 › 文件夹权限里，管理员打开 Sales 文件夹的共享窗口（Sales 小组可编辑、其他所有人可查看、已限制访问），然后查看 Mina 能打开哪些：Finance 在“无法打开”下面。">
+<img src="docs/images/readme/v7/folder-access.webp" width="100%" alt="在管理 › 文件夹权限里，管理员打开 Sales 文件夹的共享对话框，添加 Marketing 组，打开限制访问，把 Marketing 设为查看者，然后保存。在“每个人能打开什么”里，Mina 的列表中 Finance 在“无法打开”下：她的 AI 也只能打开她能打开的文件夹。">
 
 **文件按内容就能找到。** 每天夜里，团队的 AI 会读一遍共享、小组和项目文件夹里新增和改动的文件，给每个文件写一行说明，讲清它是什么。所以哪怕扫描件叫 `temp.pdf`、照片叫 `IMG_2031.jpg`，也能按内容找到。这一步用的是团队的 AI 账号，从不读取个人文件夹。我们用 2238 个虚构文件做了测试：184 个问题里，Claude Code 有这些说明时找对了 181 个，没有时找对 172 个。
 
