@@ -112,7 +112,7 @@ describe('Windows: a listed app\'s own install folders, after PATH', () => {
   })
   test('a typed command (not the preset\'s exactly) never gets the known paths', async () => {
     const m = manager(winHost({ files: { [CLI]: 'Aside CLI' }, env: { LOCALAPPDATA: `${HOME_W}\\AppData\\Local` } }))
-    const r = await m.call({ ...ASIDE, args: ['mcp', '--verbose'] })
+    const r = await m.call({ adapter: 'mcp', command: 'aside', args: ['mcp', '--verbose'], env: [] })
     expect(r).toMatchObject({ ok: false, cause: 'not_found' })
   })
 })
