@@ -77,7 +77,8 @@ export type PathVerdict = { kind: 'ok' } | { kind: 'exclude'; rule: string; segm
 
 /**
  * The verdict for a path relative to the synced folder ('/' between segments). Refused as a whole: empty, absolute,
- * a drive letter, a backslash, NUL, an empty segment, '.' or '..'. Else the first segment that is excluded or refused
+ * a drive letter, a backslash, NUL, an empty segment, '.', '..' or a segment of only dots, spaces or
+ * ignorable marks. Else the first segment that is excluded or refused
  * decides, from the top down (a file in an excluded folder is excluded).
  */
 export function judgePath(rel: string): PathVerdict {
@@ -88,7 +89,8 @@ export function judgePath(rel: string): PathVerdict {
   const parts = rel.split('/')
   for (let i = 0; i < parts.length; i++) {
     const seg = parts[i]!
-    if (seg === '' || seg === '.' || seg === '..') return { kind: 'refuse', reason: 'bad segment', segment: seg }
+    // a name of only dots, spaces or ignorable marks is empty on Windows ('...' is '..' or nothing there)
+    if (seg === '' || seg === '.' || seg === '..' || segmentKey(seg) === '') return { kind: 'refuse', reason: 'bad segment', segment: seg }
     const v = judgeName(seg, i === 0)
     if (v.kind !== 'ok') return { ...v, segment: seg }
   }

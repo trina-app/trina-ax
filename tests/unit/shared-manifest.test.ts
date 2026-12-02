@@ -109,7 +109,7 @@ describe('paths', () => {
   })
 
   test('bad paths are refused', () => {
-    for (const p of ['', '/etc/passwd', 'C:/x', 'c:x', 'a\\b', 'a\0b', 'a//b', 'a/', './a', 'a/../b', '..']) expect([JSON.stringify(p), judgePath(p).kind]).toEqual([JSON.stringify(p), 'refuse'])
+    for (const p of ['', '/etc/passwd', 'C:/x', 'c:x', 'a\\b', 'a\0b', 'a//b', 'a/', './a', 'a/../b', '..', 'a/.../b', 'a/ /b', '. .', 'a/\u200b/b']) expect([JSON.stringify(p), judgePath(p).kind]).toEqual([JSON.stringify(p), 'refuse'])
   })
 
   test('segmentKey and pathKey', () => {
