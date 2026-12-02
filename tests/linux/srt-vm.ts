@@ -23,6 +23,9 @@ const CANARY = 'CANARY-7f3a'
 const RESULTS = `${BASE}/data/vm-results.json`
 const STARTER: ScopeLimits = { cpus: 1.5, memoryMiB: 1536, pids: 512, runtimeMaxSec: 150 }
 const sys = systemdSystem(ID, BASE)
+/** the account a run is (docs/decisions/20261202-devenv-run-account.md): axrun, or the server account where
+ * install-srt.sh kept it (vm-check.sh sets it) */
+const RUN_USER = process.env.MYCEL_VM_RUN_USER || 'axrun'
 
 const health = () => Bun.serve({ hostname: '127.0.0.1', port: 8099, fetch: () => new Response('ok') })
 if (process.env.MYCEL_VM_PHASE === 'serve') { health(); await new Promise(() => {}) }
@@ -102,9 +105,18 @@ check('S1a', 'self test: the server account can start a run unit', selfTest === 
   check('S1d', 'run limits: MemoryMax 1536M, TasksMax 512, CPUQuota 150%, OOMPolicy kill, the devenv slice', okLimits, JSON.stringify(props))
   // the sandbox the template copies from the server unit (a scope inherited it from the server process)
   const sb = await show('a'.repeat(16), 'User,NoNewPrivileges,ProtectSystem,PrivateTmp,ProtectHome,CapabilityBoundingSet,RuntimeMaxUSec,Type')
-  check('S1e', 'the run template: the server account, NoNewPrivileges, ProtectSystem strict, PrivateTmp, no capabilities, RuntimeMaxSec 8h 10min', sb.User === ID && sb.NoNewPrivileges === 'yes' && sb.ProtectSystem === 'strict' && sb.PrivateTmp === 'yes' && sb.CapabilityBoundingSet === '' && sb.RuntimeMaxUSec === '8h 10min', JSON.stringify(sb))
+  check('S1e', `the run template: ${RUN_USER}, NoNewPrivileges, ProtectSystem strict, PrivateTmp, no capabilities, RuntimeMaxSec 8h 10min', sb.User === RUN_USER && sb.NoNewPrivileges === 'yes' && sb.ProtectSystem === 'strict' && sb.PrivateTmp === 'yes' && sb.CapabilityBoundingSet === '' && sb.RuntimeMaxUSec === '8h 10min', JSON.stringify(sb))
   const left = fs.existsSync('/run/systemd/system.control') ? fs.readdirSync('/run/systemd/system.control').filter((n) => n.startsWith('trina-dev@')) : []
   check('S1f', 'no runtime drop-ins of ended runs are left', left.length === 0, JSON.stringify(left.slice(0, 5)))
+}
+// S1g: the run account. A run is RUN_USER; what it writes 0600 in a 0700 folder the server reads, renames and deletes
+// after the run; what the server wrote 0600 the run reads
+{
+  fs.writeFileSync(`${DIR1}/server-made.txt`, 'from the server\n', { mode: 0o600 })
+  const r = await run('id -un; cat server-made.txt; umask 077; mkdir -p own-dir && echo run-secret > own-dir/f.txt')
+  let back = ''
+  try { back = fs.readFileSync(`${DIR1}/own-dir/f.txt`, 'utf8'); fs.renameSync(`${DIR1}/own-dir`, `${DIR1}/own-dir2`); fs.rmSync(`${DIR1}/own-dir2`, { recursive: true }) } catch (e) { back += String(e) }
+  check('S1g', `a run is ${RUN_USER}; it reads the server's 0600 file; the server reads, renames and deletes its 0700 folder after`, r.code === 0 && r.out.split('\n')[0] === RUN_USER && r.out.includes('from the server') && back === 'run-secret\n' && !fs.existsSync(`${DIR1}/own-dir2`), `code=${r.code} ${r.out.slice(0, 120)} back=${back.slice(0, 120)}`)
 }
 // the root-set time ceiling (RuntimeMaxSec of the template): a stand-in unit would take 8 hours, so S1e reads it
 // A21: a memory bomb. The kernel kills the run, not the server.
