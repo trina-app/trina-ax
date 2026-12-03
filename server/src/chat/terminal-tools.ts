@@ -1,56 +1,65 @@
-// The desktop terminal tools for Trina's own AI (docs/decisions/20261130-desktop-terminal-ai.md; inputs:
-// shared/src/terminal-tools.ts). They ride on the browser.call channel to the desktop window that sent the turn; the
-// desktop app runs them on its terminal dock's tabs of this chat, and asks the person in its own bar before every
-// terminal_run. The terminal is the person's own computer, so only where nobody else reads the answer: the person's own
-// private AI chat, sent from their desktop app. Never a shared or project-shared chat, a room's side chat, Slack, a
-// scheduled run, a guest, a confidential, template or restricted run, nor a sub-agent.
-import { TERMINAL_BRIDGE_VERSION, TERMINAL_TOOLS, terminalToolJsonSchema } from '@mycel/shared'
-import type { TerminalOutcome, TerminalToolName } from '@mycel/shared/api'
+// The desktop terminal tools for <app>'s own AI (docs/decisions/20261130-desktop-terminal-ai.md and
+// 20261201-terminal-shared-heavy-jobs.md; inputs: shared/src/terminal-tools.ts). They ride on the browser.call channel
+// to the desktop window that sent the turn; the desktop app runs them on its terminal dock's tabs of this chat, and asks
+// the person in its own bar before every terminal_run its rules do not cover. The terminal is the person's own computer,
+// so only ever the sender's own: the person's private chat, a room's side chat, and (from an app of
+// TERMINAL_BRIDGE_VERSION_SHARED) shared and project-shared chats, behind the person's one notice there, as their own
+// connections. Never Slack, a scheduled run or a turn the server's recovery started, a guest, a confidential, template
+// or restricted run, nor a sub-agent.
+import { TERMINAL_BRIDGE_VERSION, TERMINAL_BRIDGE_VERSION_SHARED, TERMINAL_TOOLS, terminalToolJsonSchema } from '@mycel/shared'
+import type { BrowserResult, TerminalOutcome, TerminalToolName } from '@mycel/shared/api'
 import { audit } from '../admin/audit'
 import { isGuestUser } from '../credentials/guest-ai'
 import { confidentialChat } from '../safe-ops/confidential'
 import { teamAllowsAlways } from './always-allow'
 import { tr } from './i18n'
+import { labelName } from './shared'
 import { mainOnly } from './shared-actions'
+import { planTerminalFiles, saveTerminalOut } from './terminal-files'
+import { uploadSummary } from './browser-upload'
 import type { Tool } from './tools'
 import type { TurnExec } from './turn'
 
-export const TERMINAL_TOOL_NAMES: readonly TerminalToolName[] = ['terminal_read', 'terminal_run', 'terminal_stop']
+export const TERMINAL_TOOL_NAMES: readonly TerminalToolName[] = ['terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files']
 
 const text = (t: string, isError = false) => ({ content: [{ type: 'text' as const, text: t }], ...(isError ? { isError: true } : {}) })
 
 type Exec = Pick<TurnExec, 'rt' | 'spec' | 'shared' | 'restricted' | 'templateRun' | 'appWindow' | 'fromSlack'>
 
-/** Why the terminal tools are not offered in this turn, or null: they are. */
-export function terminalOff(exec: Exec): string | null {
-  if (exec.shared) return 'a shared chat'
+/** Why the terminal tools (or `tool` of them) are not offered in this turn, or null: they are. */
+export function terminalOff(exec: Exec, tool?: TerminalToolName): string | null {
   if (exec.restricted || exec.templateRun) return 'restricted'
+  // (a scheduled run's clientKind is 'schedule')
   if (exec.spec.clientKind !== 'desktop') return 'not from the desktop app'
+  // a turn the server's start-up recovery started: nobody is known to be at that window (counts as scheduled)
+  if (exec.spec.recovered) return 'resumed after a restart'
   if (exec.fromSlack) return 'slack'
   const { db } = exec.rt
   if (isGuestUser(db, exec.spec.userId)) return 'a guest'
   if (confidentialChat(db, exec.spec.chatId)) return 'confidential'
-  const side = (db.query('SELECT side_room_id FROM chats WHERE id = ?').get(exec.spec.chatId) as { side_room_id: string | null } | null)?.side_room_id
-  if (side) return 'a room chat'
-  // the window's desktop app has the terminal (not a store build, not an older app)
-  if (!exec.appWindow || exec.rt.relay.paneVersion(exec.spec.userId, exec.appWindow) < TERMINAL_BRIDGE_VERSION) return 'no terminal in this app'
+  // the window's desktop app has the terminal (not a store build, not an older app); a shared chat, and terminal_files,
+  // need the app that shows the shared chat on its bar and copies files
+  const need = exec.shared || tool === 'terminal_files' ? TERMINAL_BRIDGE_VERSION_SHARED : TERMINAL_BRIDGE_VERSION
+  if (!exec.appWindow || exec.rt.relay.paneVersion(exec.spec.userId, exec.appWindow) < need) return 'no terminal in this app'
   return null
 }
 
 /** The audit log's row for one AI terminal action (admins see it on the activity log; Admin › Audit): who, which chat,
  * the tool, the line asked (terminal_run, the person's stored keys hidden), the tab, what happened and when. Never the
- * tab's output. `result`: the desktop's outcome, or `server_rule` when the server refused before sending. */
+ * tab's output, never a file's bytes (terminal_files: how many files and their names). `result`: the desktop's outcome,
+ * or `server_rule` when the server refused before sending. */
 export const TERMINAL_AUDIT_ACTION = 'ai.terminal'
-export function auditTerminal(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, e: { tool: TerminalToolName; args: Record<string, unknown>; result: TerminalOutcome | 'server_rule'; tab?: string; reason?: string; tabBy?: 'person' | 'ai'; rule?: string }) {
+export function auditTerminal(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, e: { tool: TerminalToolName; args: Record<string, unknown>; result: TerminalOutcome | 'server_rule'; tab?: string; reason?: string; tabBy?: 'person' | 'ai'; rule?: string; files?: { dir: 'in' | 'out'; names: string[]; saved?: number; from?: string } }) {
   const command = e.tool === 'terminal_run' && typeof e.args.command === 'string' ? exec.redact(e.args.command.slice(0, 4000)) : undefined
   const asked = typeof e.args.tab === 'string' || typeof e.args.tab === 'number' ? String(e.args.tab).slice(0, 40) : undefined
   const tab = e.tab ?? asked
+  const files = e.files ? { dir: e.files.dir, count: e.files.names.length, names: e.files.names.slice(0, 20).map((n) => exec.redact(n.slice(-200))), ...(e.files.saved !== undefined ? { saved: e.files.saved } : {}), ...(e.files.from ? { from: exec.redact(e.files.from) } : {}) } : undefined
   try {
     audit(exec.rt.db, {
       actor: exec.spec.userId,
       action: TERMINAL_AUDIT_ACTION,
       target: exec.spec.chatId,
-      detail: { tool: e.tool, chatId: exec.spec.chatId, turnId: exec.spec.turnId, result: e.result, ...(command !== undefined ? { command } : {}), ...(tab ? { tab } : {}), ...(e.tabBy ? { tabBy: e.tabBy } : {}), ...(e.rule ? { rule: exec.redact(e.rule.slice(0, 1000)) } : {}), ...(e.reason ? { reason: e.reason } : {}) },
+      detail: { tool: e.tool, chatId: exec.spec.chatId, turnId: exec.spec.turnId, result: e.result, ...(command !== undefined ? { command } : {}), ...(tab ? { tab } : {}), ...(e.tabBy ? { tabBy: e.tabBy } : {}), ...(e.rule ? { rule: exec.redact(e.rule.slice(0, 1000)) } : {}), ...(e.reason ? { reason: e.reason } : {}), ...(files ? { files } : {}) },
     })
   } catch {
     /* the audit write must not break the answer (a read-only database during a backup) */
@@ -67,43 +76,102 @@ export function auditRule(exec: Pick<TurnExec, 'rt' | 'spec' | 'redact'>, what: 
   }
 }
 
-const LABEL = { terminal_read: 'terminalRead', terminal_run: 'terminalRun', terminal_stop: 'terminalStop' } as const
+const LABEL = { terminal_read: 'terminalRead', terminal_run: 'terminalRun', terminal_stop: 'terminalStop', terminal_files: 'terminalFiles' } as const
+/** a shared chat's step, as everyone in it sees it: whose computer, while it runs and once it is done */
+const SHARED_LABEL = {
+  terminal_read: ['terminalReadingOn', 'terminalReadOn'],
+  terminal_run: ['terminalRunningOn', 'terminalRanOn'],
+  terminal_stop: ['terminalStoppingOn', 'terminalStoppedOn'],
+  terminal_files: ['terminalCopyingOn', 'terminalCopiedOn'],
+} as const
+
+/** The names a terminal_files call gives, for the audit row and the step (only the last part of each path) */
+const fileNames = (args: Record<string, unknown>): { dir: 'in' | 'out'; names: string[] } | undefined => {
+  const dir = Array.isArray(args.in) ? 'in' : Array.isArray(args.out) ? 'out' : null
+  if (!dir) return undefined
+  const list = (args[dir] as unknown[]).filter((x): x is string => typeof x === 'string')
+  return { dir, names: list.map((p) => p.split('/').filter(Boolean).pop() ?? p) }
+}
+
+/** The chat's title for the desktop's bar in a shared chat (secrets hidden, one line, at most 120 characters) */
+function chatTitle(exec: TurnExec): string {
+  let t = ''
+  try { t = (exec.rt.db.query('SELECT title FROM chats WHERE id = ?').get(exec.spec.chatId) as { title: string | null } | null)?.title ?? '' } catch { t = '' }
+  return [...exec.redact(t.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() || 'Chat')].slice(0, 120).join('')
+}
 
 export function terminalTool(exec: TurnExec, name: TerminalToolName): Tool {
+  /** the step's words: in a shared chat "Running on Dion's computer · npm run build" ("Ran on ..." when done) */
+  const stepLabel = (args: unknown, locale: Parameters<typeof tr>[1], done: boolean): string => {
+    const a = (args ?? {}) as { command?: unknown; tab?: unknown; in?: unknown; out?: unknown }
+    const files = name === 'terminal_files' ? fileNames(a as Record<string, unknown>) : undefined
+    // terminal_files names no team path in its step (someone here may not see it): how many files, which way
+    const what = name === 'terminal_run' && typeof a.command === 'string' ? a.command : files ? `${files.dir === 'in' ? '→' : '←'} ${files.names.length}` : typeof a.tab === 'string' || typeof a.tab === 'number' ? String(a.tab) : ''
+    const shown = exec.redact(what.replace(/\s+/g, ' ').trim().slice(0, 120))
+    const verb = exec.shared ? tr(SHARED_LABEL[name][done ? 1 : 0], locale, { name: labelName(exec.rt.store, exec.spec.userId) }) : tr(LABEL[name], locale)
+    return shown ? `${verb} · ${shown}` : verb
+  }
   return {
     name,
     description: TERMINAL_TOOLS[name].description,
     inputSchema: terminalToolJsonSchema(name),
-    label(args, locale) {
-      const verb = tr(LABEL[name], locale)
-      const a = (args ?? {}) as { command?: unknown; tab?: unknown }
-      const what = name === 'terminal_run' && typeof a.command === 'string' ? a.command : typeof a.tab === 'string' || typeof a.tab === 'number' ? String(a.tab) : ''
-      const shown = what.replace(/\s+/g, ' ').trim().slice(0, 120)
-      return shown ? `${verb} · ${exec.redact(shown)}` : verb
-    },
+    label(args, locale) { return stepLabel(args, locale, false) },
     async call(rawArgs, files) {
       const args = (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}) as Record<string, unknown>
+      const named = name === 'terminal_files' ? fileNames(args) : undefined
       const main = mainOnly(exec, files)
-      const off = terminalOff(exec) ?? (main === 'sub-agent' ? 'sub-agent' : main === 'disabled' ? 'disabled account' : null)
+      const off = terminalOff(exec, name) ?? (main === 'sub-agent' ? 'sub-agent' : main === 'disabled' ? 'disabled account' : null)
       if (off) {
-        auditTerminal(exec, { tool: name, args, result: 'server_rule', reason: off })
+        auditTerminal(exec, { tool: name, args, result: 'server_rule', reason: off, ...(named ? { files: named } : {}) })
         if (main === 'disabled') return { ...text('Access denied: this account is disabled.', true), summary: `${name} -> denied` }
         if (main === 'sub-agent') return { ...text('Not available to a sub-agent.', true), summary: `${name} -> refused: sub-agent` }
-        return { ...text(`Not available here (${off}). The terminal tools work only in the user's own private chat in the desktop app.`, true), summary: `${name} -> refused: ${off}` }
+        return { ...text(`Not available here (${off}). The terminal tools work only in a chat the user sends from the desktop app on their computer, and not in a scheduled run.`, true), summary: `${name} -> refused: ${off}` }
+      }
+      // a shared chat: the sender's one notice for their terminal first (once per person; nothing reaches the computer
+      // before it), and what the tools bring in joins the answer's read record as theirs (chat/turn.ts
+      // confirmSharedTerminal). terminal_files out brings nothing into the answer (the bytes go to a file)
+      if (exec.shared) {
+        const no = await exec.confirmSharedTerminal(name === 'terminal_files' && named?.dir === 'out' ? { record: false } : {})
+        if (no) {
+          auditTerminal(exec, { tool: name, args, result: 'server_rule', reason: 'notice declined', ...(named ? { files: named } : {}) })
+          return { ...text(no, true), summary: `${name} -> not run (shared chat: terminal notice)` }
+        }
       }
       const { rt, spec } = exec
       // the team's "Always allow" switch off: the desktop app offers no Always and no rule of the person's holds
       const alwaysOff = !teamAllowsAlways(rt.db)
-      const r = await rt.relay.call({ userId: spec.userId, windowId: exec.appWindow!, turnId: spec.turnId, chatId: spec.chatId, tool: name, args, signal: exec.abort.signal, terminal: { user: spec.userId, ...(alwaysOff ? { alwaysOff: true as const } : {}) } })
-      auditTerminal(exec, { tool: name, args, result: r.terminal?.outcome ?? 'error', tab: r.terminal?.tab, tabBy: r.terminal?.tabBy, rule: r.terminal?.rule })
+      // terminal_files: its files checked as the person before anything goes (chat/terminal-files.ts)
+      const plan = name === 'terminal_files' ? await planTerminalFiles(exec, args) : null
+      if (plan && 'refused' in plan) {
+        auditTerminal(exec, { tool: name, args, result: 'server_rule', reason: plan.summary.replace(/^terminal_files -> /, '').slice(0, 200), ...(named ? { files: named } : {}) })
+        return { ...text(plan.refused, true), summary: plan.summary }
+      }
+      const win = exec.appWindow!
+      let callId: string | null = null
+      const prepare = plan ? (id: string, deadline: number) => { callId = id; return plan.prepare(id, deadline, win) } : undefined
+      let r: BrowserResult
+      try {
+        r = await rt.relay.call({ userId: spec.userId, windowId: win, turnId: spec.turnId, chatId: spec.chatId, tool: name, args, signal: exec.abort.signal, terminal: { user: spec.userId, ...(alwaysOff ? { alwaysOff: true as const } : {}) }, ...(exec.shared ? { shared: { chat: chatTitle(exec) } } : {}), ...(prepare ? { prepare } : {}) })
+      } catch (e) {
+        if (plan?.dir === 'out') await saveTerminalOut(exec, callId, plan.folder(), { callId: '', ok: false, content: [] }).catch(() => {})
+        throw e
+      }
+      // out: what came from the computer saved where this chat saves files (every check of a save there)
+      const out = plan?.dir === 'out' ? await saveTerminalOut(exec, callId, plan.folder(), r) : null
+      // in: where each file came from, its size and hash, as file_upload's audit line (never its content)
+      const from = plan?.dir === 'in' ? uploadSummary(plan.files) : undefined
+      auditTerminal(exec, { tool: name, args, result: r.terminal?.outcome ?? 'error', tab: r.terminal?.tab, tabBy: r.terminal?.tabBy, rule: r.terminal?.rule, ...(named ? { files: { ...named, ...(out ? { saved: out.saved.length } : {}), ...(from ? { from } : {}) } } : {}) })
       // the rules the person added with this answer's Always allow, and the ones they removed on that computer since
       // their last result: one row each in the team's audit log
       for (const x of r.terminal?.added ?? []) auditRule(exec, 'rule_added', x)
       for (const x of r.terminal?.removed ?? []) auditRule(exec, 'rule_removed', x)
-      const content = r.content.filter((c) => c.type === 'text').map((c) => ({ type: 'text' as const, text: (c as { text: string }).text }))
+      // the step everyone in a shared chat sees says it ran (its output never goes on the step: no detail)
+      if (exec.shared) exec.patchToolStep(name, () => ({ label: stepLabel(args, spec.locale, true) }))
+      const content = out ? [{ type: 'text' as const, text: out.text }] : r.content.filter((c) => c.type === 'text').map((c) => ({ type: 'text' as const, text: (c as { text: string }).text }))
+      const ok = out ? r.ok || out.saved.length > 0 : r.ok
       if (!r.ok) content.push({ type: 'text', text: `Error: ${r.error ?? 'terminal tool failed'}` })
       if (!content.length) content.push({ type: 'text', text: r.ok ? 'OK' : 'Error' })
-      return { content, isError: !r.ok, summary: `${name} -> ${r.ok ? 'ok' : 'error: ' + (r.error ?? '').slice(0, 200)}` }
+      return { content, isError: !ok, summary: `${name} -> ${r.ok ? 'ok' : 'error: ' + (r.error ?? '').slice(0, 200)}${out ? ` (${out.saved.length} saved)` : ''}` }
     },
   }
 }

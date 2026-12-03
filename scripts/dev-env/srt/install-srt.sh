@@ -27,7 +27,7 @@
 # --image-mode on the team server turns it on, and then has nothing to download.
 # --documents (with --image-mode): the Docker image's run kit (docker/Dockerfile; docs/decisions/20261124-doc-kit-docker.md):
 # the groups core, media, fonts and docrun only, so the image has what a run builds documents with and not the build
-# tools, git or the browser of the devenv group. Node, srt, the Python program, the node libraries and run-wrap as usual.
+# tools, pip or the browser of the devenv group (git is in core: the server keeps synced folders' history in it). Node, srt, the Python program, the node libraries and run-wrap as usual.
 # --boot: for mycel-devenv-boot (scripts/image/files, a hosted team server made from the image). It downloads nothing
 # (a missing package, node or srt is a stop), and it restarts the server only when it runs, with --no-block: at boot
 # the server waits for this script.

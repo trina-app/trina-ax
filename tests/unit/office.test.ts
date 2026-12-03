@@ -726,6 +726,37 @@ describe('office-install.sh / office-uninstall.sh dry paths', () => {
     expect(fs.existsSync(prefix)).toBe(false)
   })
 
+  test('git for project sync: detect only; the line when the tools are missing; never softwareupdate, sudo or the /usr/bin/git stub', () => {
+    // fake programs on PATH that leave a mark when they run: none of git, softwareupdate and sudo may run
+    const bin = path.join(BASE, 'gitbin'), marks = path.join(BASE, 'git-marks')
+    fs.mkdirSync(bin, { recursive: true })
+    for (const p of ['git', 'softwareupdate', 'sudo']) fs.writeFileSync(path.join(bin, p), `#!/bin/sh\necho ${p} >> "${marks}"\nexit 69\n`, { mode: 0o755 })
+    const xcodeSelect = (code: number) => fs.writeFileSync(path.join(bin, 'xcode-select'), `#!/bin/sh\n[ "$1" = -p ] && echo /Library/Developer/CommandLineTools\nexit ${code}\n`, { mode: 0o755 })
+    const cltGit = (name: string, body: string) => { const f = path.join(BASE, name); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return f }
+    const good = cltGit('clt-git-ok', '[ "$1" = --version ] && echo "git version 2.39.5 (Apple Git-154)"')
+    const stub = cltGit('clt-git-69', 'exit 69')
+    const line = "Project sync needs Apple's Command Line Tools: run xcode-select --install"
+    const env = (git: string) => ({ TEAMAX_CLAUDE_BIN: fakeClaude(true), TEAMAX_TEST_CLT_GIT: git, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` })
+    const cases: [number, string, boolean][] = [
+      [0, good, true], // the tools are there
+      [0, path.join(BASE, 'no-clt-git'), false], // no tools
+      [0, stub, false], // exit 69 counts as no git
+      [2, good, false], // xcode-select -p fails
+    ]
+    for (const [xs, git, has] of cases) {
+      xcodeSelect(xs)
+      const r = run('office-install.sh', ['--prefix', prefix, '--lan-port', '18443', '--app-port', '18430', '--check-only'], env(git))
+      expect(r.code, `${xs} ${git}`).toBe(0) // never a stop
+      expect(r.out.includes(line), `${xs} ${git}`).toBe(!has)
+      if (has) expect(r.out).toContain('project sync: git version 2.39.5')
+    }
+    expect(fs.existsSync(marks)).toBe(false)
+    // and in the source: no softwareupdate, no /usr/bin/git outside comments
+    const src = fs.readFileSync(path.join(REPO, 'scripts', 'office', 'office-install.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+    expect(src).not.toContain('softwareupdate')
+    expect(src.replaceAll('/Library/Developer/CommandLineTools/usr/bin/git', '')).not.toContain('/usr/bin/git')
+  })
+
   test('uninstall refuses a folder that is not an installation, and the home folder itself', () => {
     const r = run('office-uninstall.sh', ['--prefix', path.join(BASE, 'nothing-here')])
     expect(r.code).not.toBe(0)

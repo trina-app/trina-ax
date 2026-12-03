@@ -102,6 +102,26 @@ describe('root scripts', () => {
     expect(s.indexOf('pkill -KILL -u')).toBeLessThan(s.indexOf('mk root wheel 755 "$BASE"'))
   })
 
+  test('git for project sync: only the Command Line Tools\' git; softwareupdate only inside the 20-minute limit', () => {
+    const s = read('scripts/install-macos.sh')
+    const code = s.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+    // never the /usr/bin/git stub (a dialog, or exit 69)
+    expect(code.replaceAll('/Library/Developer/CommandLineTools/usr/bin/git', '')).not.toContain('/usr/bin/git')
+    expect(code).toContain('CLT_GIT=/Library/Developer/CommandLineTools/usr/bin/git')
+    expect(code).toMatch(/clt_git\(\) \{ \[ -x "\$CLT_GIT" \] && xcode-select -p >\/dev\/null 2>&1 && "\$CLT_GIT" --version/)
+    // softwareupdate runs only in clt_install, and clt_install only through limited 1200; a failure is a warning
+    const calls = [...code.matchAll(/^.*\bsoftwareupdate\b.*$/gm)].map((m) => m[0].trim()).filter((l) => !/\bsay "/.test(l))
+    expect(calls.length).toBe(2)
+    for (const c of calls) expect(c).toMatch(/^(label=\$\(softwareupdate -l |softwareupdate -i "\$label")/)
+    expect([...code.matchAll(/\bclt_install\b/g)].length).toBe(2) // defined once, called once
+    expect(code).toContain('limited 1200 clt_install && GIT_V=$(clt_git); then')
+    // the marker in /tmp is removed first and made with noclobber (no planted link is followed), and removed after
+    expect(code).toContain('rm -f "$CLT_MARK" 2>/dev/null || true\n  if (set -C; : > "$CLT_MARK")')
+    // before anything stops: the step comes before the repair run stops the daemons
+    expect(code.indexOf('limited 1200 clt_install')).toBeLessThan(code.indexOf('pkill -KILL -u'))
+    expect(code.indexOf('limited 1200 clt_install')).toBeGreaterThan(code.indexOf('if [ "$CHECK" = 1 ]; then'))
+  })
+
   test('pf-load writes only into the root-owned run/ folder, through a temp file and a rename', () => {
     const s = read('scripts/macos/pf-load.sh')
     for (const m of s.matchAll(/>\s*"([^"]+)"/g)) expect(['$T', '$TMP']).toContain(m[1]!)

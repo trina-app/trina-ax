@@ -42,6 +42,8 @@ afterEach(() => {
   useSession.setState({ load: realLoad, refreshMe: realRefresh })
   pageReload.reload = realReload
   liveRestart.run = realRestart
+  resetPageServerForTests()
+  resetLiveRestartForTests()
   globalThis.fetch = realFetch
 })
 

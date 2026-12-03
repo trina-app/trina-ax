@@ -963,7 +963,7 @@ export class ChatRuntime {
    * in the database, so none is lost. `chatId`: that chat only. A turn that cannot start (the queue is full, the chat is
    * gone) opens its cards again (chat/open-questions.ts).
    */
-  startAnsweredTurns(chatId?: string) {
+  startAnsweredTurns(chatId?: string, recovered = false) {
     const rows = (chatId
       ? this.db.query('SELECT DISTINCT message_id, user_id, chat_id, turn_id FROM open_questions WHERE chat_id = ? AND answer IS NOT NULL').all(chatId)
       : this.db.query('SELECT DISTINCT message_id, user_id, chat_id, turn_id FROM open_questions WHERE answer IS NOT NULL').all()) as { message_id: string; user_id: string; chat_id: string; turn_id: string }[]
@@ -980,7 +980,7 @@ export class ChatRuntime {
         // a browser site's call runs again in the window whose browser it was for
         this.createTurn({ chat, userId: q.user_id, locale, windowId: ready.window ?? t.window_id, clientKind: t.client_kind, engine: t.engine, model: t.model, effort: effortOf(t.effort),
           user: { parentId: (chat) => pressParent(this.db, chat.active_leaf_id, q.message_id), content: answerWords(ready.answers, ready.requests, locale, hidden), attachments: [], clientMessageId: `answer-${ready.requests.at(-1)!.requestId}` },
-          answered: answersToSave(ready.answers, ready.requests, locale, hidden) })
+          answered: answersToSave(ready.answers, ready.requests, locale, hidden), ...(recovered ? { recovered: true as const } : {}) })
       } catch (e) {
         this.log.warn('the answer to the AI\'s question could not start the next turn', { err: e, turn: q.turn_id })
         for (const r of reopenAnswers(this.db, q.message_id, q.user_id)) this.hub.publish(q.user_id, { type: 'turn.request', data: r })
@@ -1108,6 +1108,8 @@ export class ChatRuntime {
     scheduled?: { id: string; dueAt: string; commit(chatId: string): void }
     /** the user message answers the AI's open questions (chat/open-questions.ts): the engine message names them */
     answered?: AnsweredQuestion[]
+    /** started by start-up recovery (TurnSpec.recovered) */
+    recovered?: true
   }): TurnStarted {
     // A resend is a read even during drain or at capacity. It never gets a new ticket.
     if (typeof o.chat !== 'function' && o.user) {
@@ -1190,7 +1192,7 @@ export class ChatRuntime {
       o.scheduled?.commit(chat.id)
     })()
     const spec: TurnSpec & QueueTiming = { turnId, chatId: chat.id, userId: o.userId, assistantId, userMessageId, windowId: o.windowId, clientKind: o.clientKind, ...(o.panelLink ? { panelLink: o.panelLink } : {}), engine, model, effort, locale: o.locale,
-      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}) }
+      queueSeq, ...(substitutedFrom ? { substitutedFrom } : {}), ...(o.timeZone ? { timeZone: o.timeZone } : {}), ...(o.origin ? { origin: o.origin } : {}), ...(o.recovered ? { recovered: true as const } : {}) }
     // a shared chat: other people's questions this message closed before they answered (QA S-125; turn.ts names them).
     // Not for a scheduled run (nobody watches it to choose) or a regenerate (no new message)
     // Who asked, never the question's words: those are the asker's alone
@@ -1479,7 +1481,9 @@ export class ChatRuntime {
       }
       seen.add(t.chat_id)
       this.queued.push({ turnId: t.id, chatId: t.chat_id, userId: t.user_id, assistantId: t.message_id, userMessageId: t.user_message_id, windowId: t.window_id,
-        clientKind: t.client_kind, engine: t.engine === 'codex' || t.engine === 'api' ? t.engine : 'claude-code', model: t.model, effort: effortOf(t.effort), locale: this.userLocale(t.user_id), queueSeq: t.queue_seq })
+        clientKind: t.client_kind, engine: t.engine === 'codex' || t.engine === 'api' ? t.engine : 'claude-code', model: t.model, effort: effortOf(t.effort), locale: this.userLocale(t.user_id), queueSeq: t.queue_seq,
+        // put back in line by this recovery: no desktop terminal for it (TurnSpec.recovered)
+        recovered: true })
     }
     this.queueStore.repair()
     this.queueRevision++
@@ -1504,7 +1508,7 @@ export class ChatRuntime {
 
   /** after start-up recovery: answers given while their answer was ending, cut off by the restart (startAnsweredTurns) */
   private answeredAfterRecovery() {
-    try { this.startAnsweredTurns() } catch (err) { this.log.warn('starting answered turns after recovery failed', { err }) }
+    try { this.startAnsweredTurns(undefined, true) } catch (err) { this.log.warn('starting answered turns after recovery failed', { err }) }
   }
 
   private async checkRecoveryLauncher(): Promise<void> {

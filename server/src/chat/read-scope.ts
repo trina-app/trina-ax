@@ -7,7 +7,8 @@
 //   {type:'root'}        no rule folder above it: the team folder's default (owner and admins)
 //   {type:'user', id}    users/<id>/…, and what the in-app browser showed the person (only they saw it, via
 //                        'browser'), and what a personal external-service connection or personal Google Drive returned
-//                        (via 'connection'). A row without via is own-folder content, or (a scope written before via
+//                        (via 'connection'), and what the person's desktop terminal showed or sent (via 'terminal').
+//                        A row without via is own-folder content, or (a scope written before via
 //                        existed) any of the three
 //   {type:'user', id, share}  users/<id>/… inside a folder that person shares (files/folder-shares.ts), where the
 //                        people on the share could open it: its readers are the person and the share's people now
@@ -66,7 +67,7 @@ import { chatNodes, withheldAmong } from './shared-answers'
  * history.ts (which imports this module). */
 const HISTORY_ROOM_SQL = (r: string): string => `(${r}.kind IN ('team', 'all') OR (${r}.kind = 'group' AND ${PROJECT_ROOM_SQL(r)}))`
 
-export type ReadSource = { type: 'folder'; id: string } | { type: 'user'; id: string; via?: 'browser' | 'connection'; share?: string } | { type: 'root' } | { type: 'integration'; id: string } | { type: 'drive_share'; id: string } | { type: 'room'; id: string; fromSeq?: number } | { type: 'name'; path: string }
+export type ReadSource = { type: 'folder'; id: string } | { type: 'user'; id: string; via?: 'browser' | 'connection' | 'terminal'; share?: string } | { type: 'root' } | { type: 'integration'; id: string } | { type: 'drive_share'; id: string } | { type: 'room'; id: string; fromSeq?: number } | { type: 'name'; path: string }
   | { type: 'chat'; id: string }
   | { type: 'chat_text'; id: string; answers?: string[] }
   | { type: 'slack'; id: string; userId: string; kind?: 'channel' | 'private' | 'dm' | 'group'; name?: string }
