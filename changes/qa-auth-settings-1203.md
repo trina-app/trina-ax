@@ -11,3 +11,5 @@
 - Admin › Usage says "+ some unpriced" instead of "+?"; the team time-zone list names every zone in your language
   without old duplicate names; the phone admin menu uses the same page names as on a computer; the model button reads
   "Claude Sonnet" instead of "Claude · Claude Sonnet"; Team settings shows its sections at once while it loads.
+- Signing in with two-step sign-in keeps the sign-in page's language until the code is entered (it switched to the
+  account's language at the code step). Sign-in card texts use the card's full width.

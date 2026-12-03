@@ -103,8 +103,10 @@ function guestSignedOut(g: { how: 'left' | 'removed'; team: string | null }, tea
 const atCodeStep = (me: Me): boolean => !!me.session.mfa && !me.session.mfa.verified
 
 function applyMe(me: Me) {
-  // the server sends the language the person sees (own choice, else the team default)
-  const locale = pickLocale(pendingPick ?? me.user.locale, me.team.defaultLocale)
+  // the server sends the language the person sees (own choice, else the team default). At the code step the sign-in
+  // page's language stays until the code is in, so the language does not jump between the password and the code
+  // (audit 12-02 #81); the account's own comes right after
+  const locale = !pendingPick && atCodeStep(me) ? useLocaleStore.getState().locale : pickLocale(pendingPick ?? me.user.locale, me.team.defaultLocale)
   useLocaleStore.getState().setLocale(locale)
   storeRecentLocale(locale)
   const theme = me.user.prefs.theme ?? storedTheme()

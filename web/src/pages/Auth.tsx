@@ -152,7 +152,8 @@ export function AuthFrame({ title, children, sub, switcher = true }: { title: st
         </p>
         <div className="rounded-2xl border border-line bg-surface p-6 shadow-[var(--c-shadow)] max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
           <h1 className={clsx('text-title font-semibold', sub ? 'mb-1' : 'mb-4')}>{title}</h1>
-          {sub && <div className="mb-4 text-sm text-balance text-muted">{sub}</div>}
+          {/* the card's full width (audit 12-02 #82: balanced lines left the recovery-codes text narrower than its codes) */}
+          {sub && <div className="mb-4 text-sm text-pretty text-muted">{sub}</div>}
           {children}
         </div>
         <DesktopTeamLine />

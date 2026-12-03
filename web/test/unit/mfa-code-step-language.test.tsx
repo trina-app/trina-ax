@@ -68,3 +68,14 @@ test('picked at the code step: shown at once, not sent; saved after the code', a
   expect(saved[0]).toEqual({ locale: 'ko' })
   expect(useLocaleStore.getState().locale).toBe('ko')
 })
+
+test('audit #81: the sign-in page\'s language stays at the code step; the account\'s comes after the code', async () => {
+  useLocaleStore.setState({ locale: 'en' })
+  const ko = { ...olga(false, 'ko') } as Me
+  useSession.getState().signedIn(ko)
+  expect(useLocaleStore.getState().locale).toBe('en')
+  verified = true
+  useSession.getState().signedIn(olga(true, 'ko'))
+  await until(() => useLocaleStore.getState().locale === 'ko', 'the account language after the code')
+  expect(saved).toEqual([])
+})
