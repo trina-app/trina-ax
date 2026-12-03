@@ -104,7 +104,10 @@ export const ResetUserMfaBody = z.object({ ...ReauthFields })
 /** Two-step sign-in for owners and admins (server/src/auth/mfa.ts mfaPolicy): `on` the owner requires it of every owner
  * and admin (off by default: then only people who set up an authenticator themselves are asked); `forced` the server
  * requires it whatever the setting (MYCEL_ADMIN_MFA=required). */
-export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean() })
+export const AdminMfaSetting = z.object({ on: z.boolean(), forced: z.boolean(),
+  /** required of every owner and admin because the team has Google data connected (Drive, Gmail, Calendar, ...);
+   * `on` is what applies again when the last Google connection goes. Absent from older servers. */
+  google: z.boolean().optional() })
 export type AdminMfaSetting = z.infer<typeof AdminMfaSetting>
 export const SetAdminMfaBody = z.object({ ...ReauthFields, on: z.boolean() })
 export const TransferOwnershipBody = z.object({ userId: UserId, ...ReauthFields, end: z.array(HandoverConnectionRef).max(100).default([]) })

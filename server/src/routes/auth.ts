@@ -35,9 +35,10 @@ import { reachedAt } from '../system/connection'
 import { canChooseEngine, filterEnginePrefs } from '../admin/engine-choice'
 import { myUsage } from '../admin/my-usage'
 import { registerAccountDeletionRoutes } from './account-deletion'
-import { checkCode, closePendingSockets, confirmEnrolment, markSessionVerified, mfaBroken, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment } from '../auth/mfa'
+import { checkCode, closePendingSockets, confirmEnrolment, forgetTrustedDevices, listTrustedDevices, markSessionVerified, mfaBroken, mfaDeviceCookie, mfaDeviceTokenOf, mfaEligible, mfaEnrolled, mfaRequired, renewRecoveryCodes, startEnrolment, TRUSTED_DEVICE_MS, trustDevice } from '../auth/mfa'
 import { dropUnverifiedAdminScope } from '../connectors/remote-mcp/oauth'
-import { mfaDayKey, mfaKey, mfaRecoveryDayKey } from '../auth/rate-limit'
+import { isFreeRoam } from '../app-config'
+import { mfaDayKey, mfaKey, mfaRecoveryDayKey, reauthKey } from '../auth/rate-limit'
 import { notifySignInChange } from '../notifications/service'
 import type { AuthInfo } from '../services'
 import type { Locale, Role } from '@mycel/shared/api'
@@ -163,6 +164,13 @@ export const authRoutes: RouteModule = {
       else if (a().limiter.retryAfter([session, ...(day ? [day] : [])]) > 0) codeFailuresNotice(userId)
       return out
     }
+    /** "Trust this device for 30 days" (auth/mfa.ts): only after an authenticator code, never a recovery code. The
+     * token goes only into this device's HttpOnly cookie; the audit row names the device row, never the token. */
+    const trustThisDevice = (c: Context<AppEnv>, auth: { user: { id: string }; session: { client: 'web' | 'desktop' | 'mobile' } }) => {
+      const d = trustDevice(ctx.db, auth.user.id, { client: auth.session.client, userAgent: c.req.header('user-agent') ?? null }, a().now())
+      c.header('Set-Cookie', mfaDeviceCookie(c.req.url, d.token, Math.floor(TRUSTED_DEVICE_MS / 1000), isFreeRoam(ctx.config)), { append: true })
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_trusted_device_added', target: auth.user.id, detail: { device: d.id, client: auth.session.client } })
+    }
     const noticedAt = new Map<string, number>()
     const codeFailuresNotice = (userId: string) => {
       const now = a().now(), last = noticedAt.get(userId) ?? 0
@@ -189,6 +197,8 @@ export const authRoutes: RouteModule = {
       }
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_enrolled', target: auth.user.id })
+      // the confirming code is the authenticator's own: it may trust this device
+      if (body.trustDevice) trustThisDevice(c, auth)
       // the person's other sign-ins and connectors made without a code are no longer enough (re-audit 2026-12-03 P2, P3)
       dropUnverifiedAdminScope(ctx.db, { userIds: [auth.user.id] }, auth.user.id)
       closePendingSockets(ctx, [auth.user.id])
@@ -223,7 +233,17 @@ export const authRoutes: RouteModule = {
       }
       markSessionVerified(ctx.db, auth.session.id, a().now())
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_verified', target: auth.user.id, detail: { method: how! } })
+      // a recovery code never makes a trusted device: it is the way in after a lost phone, not a device to keep
+      if (body.trustDevice && how === 'totp') trustThisDevice(c, auth)
       return { ok: true as const }
+    })
+    // Settings › Security: my trusted devices, and "Forget trusted devices" (all of them; this device's cookie goes too)
+    kit.handle(API.myTrustedDevices, ({ c, auth }) => ({ items: listTrustedDevices(ctx.db, auth.user.id, a().now(), mfaDeviceTokenOf(c.req.raw, isFreeRoam(ctx.config))) }))
+    kit.handle(API.forgetTrustedDevices, ({ c, auth }) => {
+      const forgotten = forgetTrustedDevices(ctx.db, auth.user.id)
+      c.header('Set-Cookie', mfaDeviceCookie(c.req.url, '', 0, isFreeRoam(ctx.config)), { append: true })
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_trusted_devices_forgotten', target: auth.user.id, detail: { count: forgotten } })
+      return { forgotten }
     })
 
     // my "Allow all websites" for the AI's web reads (tools/web-allow-all.ts, docs/DECISIONS.md "Allow all websites

@@ -3,8 +3,12 @@
 // password again or a Google check (POST /api/me/mfa/recovery-codes, admin-reauth); the old ones stop working, the new
 // ones are shown once (components/RecoveryCodes.tsx). It cannot be turned off: every owner and admin needs it, and
 // nobody else is asked for it. A lost phone is a reset by the owner (Admin › Members) or `mfa-reset` on the server.
-import { KeyRound, ShieldCheck } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+// Trusted devices: the devices where "Trust this device for 30 days" was ticked at the code step (GET
+// /api/me/mfa/trusted-devices), and "Forget trusted devices", after which every one of them asks for the code again.
+import { KeyRound, MonitorSmartphone, ShieldCheck } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { MfaTrustedDevice } from '@mycel/shared/api'
+import { deviceLabel } from '../../lib/userAgent'
 import { api, API, errorText } from '../../lib/api'
 import { useLocale, useT } from '../../i18n'
 import { toast } from '../../store/ui'
@@ -26,7 +30,31 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
   const [asking, setAsking] = useState(false)
   const [codes, setCodes] = useState<string[] | null>(null)
   const keep = useRecoveryKeep()
+  const [devices, setDevices] = useState<MfaTrustedDevice[] | null>(null)
+  const [forgetting, setForgetting] = useState(false)
+  const enrolled = !!mfa?.enrolled
+  useEffect(() => {
+    if (!enrolled) return
+    let live = true
+    api.call(API.myTrustedDevices).then((r) => { if (live) setDevices(r.items) }).catch(() => { if (live) setDevices(null) })
+    return () => { live = false }
+  }, [enrolled])
   if (!mfa?.enrolled) return null
+  const forget = async () => {
+    setForgetting(true)
+    try {
+      const r = await api.call(API.forgetTrustedDevices)
+      setDevices([])
+      toast({ level: 'success', text: t('settings.twoStep.forgotten', { count: r.forgotten }) })
+    } catch (e) {
+      toast({ level: 'error', text: errorText(e, locale, t('error.network')) })
+    } finally {
+      setForgetting(false)
+    }
+  }
+  const trustedText = !devices?.length ? t('settings.twoStep.trustedNone')
+    : devices.map((d) => `${deviceLabel(d.client, d.userAgent, t)}${d.current ? ` (${t('settings.twoStep.thisDevice')})` : ''}`).join(', ')
+  const forgetButton = <Button size="sm" busy={forgetting} disabled={!devices?.length} onClick={() => void forget()} data-testid="two-step-forget">{t('settings.twoStep.forget')}</Button>
   const left = mfa.recoveryLeft
   const low = left <= RECOVERY_LOW
   const renew = async (proof: ReauthProof): Promise<string | null> => {
@@ -76,6 +104,12 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
             onClick={() => setAsking(true)}
             testId="two-step-renew"
           />
+          <PhoneListRow
+            icon={<MonitorSmartphone size={16} />}
+            title={<span className="block min-w-0"><span className="block truncate">{t('settings.twoStep.forget')}</span><span className="block truncate text-xs text-faint" data-testid="two-step-trusted">{trustedText}</span></span>}
+            onClick={devices?.length && !forgetting ? () => void forget() : undefined}
+            testId="two-step-forget"
+          />
         </PhoneListGroup>
         {dialogs}
       </>
@@ -90,6 +124,12 @@ export function TwoStepSignIn({ phone, frame }: { phone: boolean; frame?: (child
         title={t('settings.twoStep.codes')}
         desc={<span className={low ? 'text-warn' : undefined} data-testid="two-step-left">{leftText}{low ? ` · ${t('settings.twoStep.lowHint')}` : ''}</span>}
         control={<Button size="sm" onClick={() => setAsking(true)} data-testid="two-step-renew">{t('settings.twoStep.renew')}</Button>}
+      />
+      <SettingRow
+        inline
+        title={t('settings.twoStep.trusted')}
+        desc={<span data-testid="two-step-trusted">{t('settings.twoStep.trustedDesc')} {trustedText}</span>}
+        control={forgetButton}
       />
     </div>
   )
