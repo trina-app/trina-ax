@@ -691,7 +691,7 @@ export class Hub implements RealtimeHub {
     if (!ids.size) return 0
     let closed = 0
     try {
-      const rows = this.ctx.db.query(`SELECT s.id, s.user_id, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+      const rows = this.ctx.db.query(`SELECT s.id, s.user_id, CASE WHEN u.guest = 1 THEN 'guest' ELSE u.role END AS role FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.mfa_at IS NULL AND s.connector = 0 AND s.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...ids])) as { id: string; user_id: string; role: Role }[]
       for (const r of rows) {
         if (!mfaRequired(this.ctx, r.role, r.user_id)) continue
