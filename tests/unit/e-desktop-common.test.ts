@@ -1,6 +1,6 @@
 // Pure parts of the desktop app: team addresses, the team list, site permissions (with site access "all", the team's
 // policy over it and the repeated-question hint), result shaping, key input, bridge sender checks, the bridge's store
-// flag, the Settings > Browser channels, the team page's file chooser in the store build, the right-click menu,
+// flag, the Settings > AI browser channels, the team page's file chooser in the store build, the right-click menu,
 // quitting and the UI strings (desktop/src/common/*).
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -658,7 +658,7 @@ describe('site permissions', () => {
   })
 })
 
-describe('site access "all", the team policy and Settings > Browser', () => {
+describe('site access "all", the team policy and Settings > AI browser', () => {
   test('the value survives a save and a restart; older files (no siteAccess / no policy) read as ask / allowed', () => {
     const p = new SitePermissions()
     expect(p.setSiteAccess('all')).toBe(true)
@@ -932,7 +932,7 @@ describe('bridge senders', () => {
     expect(isOwnUiUrl(`${UI_ORIGIN.replace('app', 'evil')}/x`)).toBe(false)
   })
 
-  test('the team page hears whether this is a Mac App Store build (store: Settings > Apps then offers no installer)', () => {
+  test('the team page hears whether this is a Mac App Store build (store: Settings > Get the apps then offers no installer)', () => {
     const main = readFileSync(join(import.meta.dir, '../../desktop/src/main/main.ts'), 'utf8')
     const info = main.slice(main.indexOf("ipcMain.on('bridge:info'"), main.indexOf("ipcMain.handle('bridge:browser-run'"))
     expect(info).toContain('fromApp(e) ?')

@@ -1,6 +1,6 @@
 // Device facts, Phase 0 (docs/decisions/20261201-device-facts-phase0.md), the web half against the mock server: in the
 // desktop app on a Mac, an app on the computer's page shows this computer's own state and one line per computer only
-// for a person with two or more computers; Settings › Browser names each profile's computer only when the profiles are
+// for a person with two or more computers; Settings › AI browser names each profile's computer only when the profiles are
 // on two or more computers. T0: a person with one computer sees nothing new. 1440 and 390 wide, Korean and English;
 // screenshots when DEVICE_SHOTS names a folder.
 import { expect, test, type Page } from '@playwright/test'
@@ -85,7 +85,7 @@ for (const L of LOCALES) {
       await expect(line).toContainText(`MacBook Pro ${L.here}: ${L.connected}`)
       await expect(line).toContainText(`Windows PC: ${L.missing}`)
       if (dir) await page.screenshot({ path: `${dir}/aside-two-computers-${L.id}-${vp.name}.png`, fullPage: true })
-      // Settings › Browser: each profile's computer, this one marked (a phone-width window has no Browser page: browser
+      // Settings › AI browser: each profile's computer, this one marked (a phone-width window has no Browser page: browser
       // profiles are a computer's, SettingsDialog.tsx chromeLinkHere)
       if (vp.name === '390') { expect(realErrors(errors)).toEqual([]); return }
       await page.goto('/settings/browser')

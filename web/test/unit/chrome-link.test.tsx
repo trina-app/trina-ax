@@ -1,5 +1,5 @@
 // The AI's browser in the person's own Chrome (docs/decisions/20261128-trina-in-chrome.md), the web half:
-// Settings › Browser › "Your Chrome" (components/settings/ChromeLink.tsx: how to connect, the linked Chrome with its state
+// Settings › AI browser › "Your Chrome" (components/settings/ChromeLink.tsx: how to connect, the linked Chrome with its state
 // and Disconnect, the desktop app's "Use my Chrome" switch), where the section shows (computers only), the extension's
 // Connect page (pages/ConnectChrome.tsx: the team and account, Connect makes the code and moves to the done page with the
 // code only after #), and the site card for Chrome (components/chat/AskCard.tsx).
@@ -46,7 +46,7 @@ describe('where "Your Chrome" shows', () => {
   })
 })
 
-describe('Settings › Browser › On this computer (desktop app links profiles itself)', () => {
+describe('Settings › AI browser › On this computer (desktop app links profiles itself)', () => {
   const prof = (o: Partial<DesktopBrowserProfile> = {}): DesktopBrowserProfile => ({ browser: 'chrome', dir: 'Default', name: 'Work', email: 'mina@work.example', installed: true, ...o })
   const withProfiles = (data: ChromeLinkData, profiles: DesktopBrowserProfile[] | null) =>
     renderToStaticMarkup(<ChromeLinkView data={data} inApp host="acme.trina.app" onDisconnect={noop} onPatch={async () => true} profiles={profiles} onConnectProfile={noop} onConnectAll={noop} />)
@@ -106,7 +106,7 @@ describe('Settings › Browser › On this computer (desktop app links profiles 
   })
 })
 
-describe('Settings › Browser › Your Chrome', () => {
+describe('Settings › AI browser › Your Chrome', () => {
   test('no link: how to connect, with the team address; no row, no switch', () => {
     const html = view({ links: [] })
     expect(html).toContain(translate('en', 'settings.chrome.title'))

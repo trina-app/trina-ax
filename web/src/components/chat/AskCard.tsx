@@ -112,7 +112,7 @@ export default function AskCard({ req, onAnswer }: { req: Pick<OpenRequest, 'req
             { label: t('devEnvSite.deny'), onClick: () => void run({ kind: 'browser_site', decision: 'deny' }) },
           ),
           // "이 프로필에서 모든 사이트 허용" (docs/decisions/20261129-chrome-profile-allow-all.md): the server offers it on a
-          // Chrome site card where the team allows it; kept for that profile, changed in Settings › Browser
+          // Chrome site card where the team allows it; kept for that profile, changed in Settings › AI browser
           chromeSite && r.allSites ? { label: t('ask.chromeAllSites'), onClick: () => void run({ kind: 'browser_site', decision: 'all' }), testId: 'site-card-all' } : null,
         )}
       />

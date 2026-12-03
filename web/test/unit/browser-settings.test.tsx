@@ -1,4 +1,4 @@
-// Settings > Browser (the clinic pilot: the "allow all websites" setting was only in the browser panel's ⚙): shown only
+// Settings > AI browser (the clinic pilot: the "allow all websites" setting was only in the browser panel's ⚙): shown only
 // inside a desktop app that offers it (the value lives there), the same value as the panel, "all" disabled with the
 // reason when the team turned it off; and the admin switch "members can turn on 'Allow all websites'" (default on).
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
@@ -47,7 +47,7 @@ afterEach(() => {
   delete (globalThis as Record<string, unknown>)[DESKTOP_BRIDGE_GLOBAL]
 })
 
-describe('where Settings > Browser shows', () => {
+describe('where Settings > AI browser shows', () => {
   test('a normal browser or the PWA: no Browser tab (the value lives in the desktop app)', () => {
     expect(browserSettingsBridge()).toBeNull()
     expect(settingsTabs(Boolean(browserSettingsBridge())).map((x) => x.id)).toEqual(['profile', 'security', 'usage', 'memory', 'export', 'allowances', 'connectors', 'ai-apps', 'notifications', 'apps', 'about'])
@@ -147,7 +147,7 @@ describe('the Browser section', () => {
     expect(html).toContain('data-testid="browser-sites-clear"')
   })
   test('Korean and English copy (the server render uses the default language, so the dictionaries are checked directly)', () => {
-    expect(translate('ko', 'settings.browser')).toBe('브라우저')
+    expect(translate('ko', 'settings.browser')).toBe('AI 브라우저')
     expect(translate('ko', 'settings.browser.access')).toBe('AI가 열 수 있는 사이트')
     expect(translate('ko', 'settings.browser.ask')).toBe('새 사이트마다 묻기')
     expect(translate('ko', 'settings.browser.all')).toBe('모든 웹사이트 허용')
@@ -245,7 +245,7 @@ describe('"Allow all websites" for the AI\'s web reads (the team allows it: Me.t
     expect(translate('en', 'audit.act.web.allow_all_on')).toBe('Allow all websites turned on (web reads)')
     // the note after an address card's "Allow all websites" names the place on this screen (a phone has no Browser row,
     // the switch is a part of 트리나에게 허용한 것 there); the card itself says only "Settings" (it cannot tell a phone)
-    expect(translate('ko', 'settings.browser.allOnFromCard', { place: translate('ko', 'settings.browser') })).toContain('설정 › 브라우저')
+    expect(translate('ko', 'settings.browser.allOnFromCard', { place: translate('ko', 'settings.browser') })).toContain('설정 › AI 브라우저')
     expect(translate('ko', 'settings.browser.allOnFromCard', { place: translate('ko', 'settings.allowances') })).toContain('설정 › 트리나에게 허용한 것')
     for (const l of ['en', 'ko', 'id', 'ja', 'es', 'zh'] as const) {
       const place = translate(l, 'settings.allowances')

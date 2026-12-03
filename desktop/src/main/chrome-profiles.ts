@@ -198,7 +198,7 @@ export class ChromeProfilesHost {
     if (found.id) {
       // the browser may have made its folder (or lost the manifest) since the app started: write the manifests again
       if (this.mayRegister()) try { this.register() } catch { /* the pair page falls back */ }
-      // nothing would answer the pair page: the app says why (Settings › Browser), not a page that says "not running"
+      // nothing would answer the pair page: the app says why (Settings › AI browser), not a page that says "not running"
       const why = await this.unavailable()
       if (why) { this.d.log?.('chrome pairing unavailable', { why }); return 'unavailable' }
       // the team on screen now: the code must come from it (no team: the pair page says to open one)

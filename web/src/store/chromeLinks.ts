@@ -1,7 +1,7 @@
 // How many browser profiles the person linked for the AI (GET /api/chrome/links; docs/decisions/
 // 20261128-trina-in-chrome.md), for the setup guidance that shows only before the first one (docs/decisions/
 // 20261130-chrome-extension-guide.md): Home's "My setup" row and the chat's one line. Read once, again when the window
-// gets focus (the person linked a profile in Chrome and came back), and set by Settings › Browser's own reads. `count`
+// gets focus (the person linked a profile in Chrome and came back), and set by Settings › AI browser's own reads. `count`
 // stays null until a read answered, and for good on a server without browser links (404): nothing guides then.
 import { create } from 'zustand'
 import { api, API, isApiError } from '../lib/api'
@@ -12,7 +12,7 @@ interface State {
   /** a server without browser links answered 404: never asked again in this page */
   absent: boolean
   load: () => Promise<void>
-  /** what another read saw (Settings › Browser, the desktop app's link notice) */
+  /** what another read saw (Settings › AI browser, the desktop app's link notice) */
   set: (count: number) => void
   reset: () => void
 }

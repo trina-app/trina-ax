@@ -1,7 +1,7 @@
 // How to set up <app> in Chrome, in three steps (docs/decisions/20261130-chrome-extension-guide.md): the sheet that Home's
 // "My setup" row and the chat's one line open. 1. Add to Chrome (the Chrome Web Store page, a new tab). 2. Open the team
 // in that Chrome; inside the desktop app: come back to the app. 3. Click the icon, then Connect; inside a desktop app
-// that links profiles itself (the Mac app): Connect next to the profile in Settings › Browser (the button goes there).
+// that links profiles itself (the Mac app): Connect next to the profile in Settings › AI browser (the button goes there).
 // One line for people with several profiles. Done closes it; nothing is saved by the sheet (the guidance goes away by
 // itself once a profile is linked).
 import { useNavigate } from 'react-router-dom'
@@ -31,7 +31,7 @@ export function ChromeSetupSheet({ open, onClose }: { open: boolean; onClose: ()
   const navigate = useNavigate()
   const product = PRODUCT.displayName
   const ai = aiName(t)
-  // a desktop app that links profiles itself (the Mac app): back to the app, Connect in Settings › Browser. Anywhere
+  // a desktop app that links profiles itself (the Mac app): back to the app, Connect in Settings › AI browser. Anywhere
   // else (a browser, a desktop app without it): the extension's own Connect, which needs the team open in that Chrome
   const appLinks = !!desktop()?.chromeProfiles
   const me = useMe()

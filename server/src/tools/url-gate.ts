@@ -917,12 +917,12 @@ export const TEXT = {
   },
   /** "이 사이트 항상 허용" for a call in a browser profile: kept for that profile too (chat/tools.ts addLinkSite) */
   siteAlwaysProfile: {
-    ko: "사이트를 항상 허용하면 브라우저 프로필 '{profile}'에 저장돼요. 앞으로 모든 대화에서 그 프로필은 {site}의 다른 주소도 묻지 않고 열어요(AI가 웹을 읽을 때도 마찬가지예요). 알아보기 어려운 긴 글자가 있는 주소는 계속 물어봐요. 설정 › 브라우저와 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
-    en: "If you always allow the site, it's saved for your browser profile '{profile}': other addresses on {site} open there without asking in all your chats from now on (and when the AI reads the web for you). Addresses with long hard-to-read strings still ask. Remove it in Settings › Browser and Settings › Allowed for Trina.",
-    id: "Jika situs selalu diizinkan, situs itu disimpan untuk profil browser Anda '{profile}': alamat lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda mulai sekarang (juga saat AI membaca web untuk Anda). Alamat dengan teks panjang yang sulit dibaca tetap ditanyakan. Hapus di Pengaturan › Browser dan Pengaturan › Diizinkan untuk Trina.",
-    ja: "サイトを常に許可すると、ブラウザープロフィール「{profile}」に保存されます。今後はすべての会話で、そのプロフィールでは{site}の他のアドレスも確認なしで開きます（AIがWebを読むときも同じです）。読み取りにくい長い文字列があるアドレスは引き続き確認します。設定 › ブラウザー と 設定 › トリナに許可したこと で削除できます。",
-    es: "Si permite siempre el sitio, se guarda para su perfil de navegador «{profile}»: a partir de ahora, otras direcciones de {site} se abren allí sin preguntar en todos sus chats (y cuando la IA lee la web por usted). Las direcciones con cadenas largas difíciles de leer siguen preguntando. Puede quitarlo en Configuración › Navegador y Configuración › Permisos para Trina.",
-    zh: "如果始终允许此网站，它会保存到你的浏览器配置文件“{profile}”：今后在你所有的对话中，该配置文件里 {site} 上的其他地址都会不经询问直接打开（AI 为你读取网页时也一样）。带有难以看懂的长字符串的地址仍会询问。可以在设置 › 浏览器和设置 › 允许Trina做的事中删除。",
+    ko: "사이트를 항상 허용하면 브라우저 프로필 '{profile}'에 저장돼요. 앞으로 모든 대화에서 그 프로필은 {site}의 다른 주소도 묻지 않고 열어요(AI가 웹을 읽을 때도 마찬가지예요). 알아보기 어려운 긴 글자가 있는 주소는 계속 물어봐요. 설정 › AI 브라우저와 설정 › 트리나에게 허용한 것에서 지울 수 있어요.",
+    en: "If you always allow the site, it's saved for your browser profile '{profile}': other addresses on {site} open there without asking in all your chats from now on (and when the AI reads the web for you). Addresses with long hard-to-read strings still ask. Remove it in Settings › AI browser and Settings › Allowed for Trina.",
+    id: "Jika situs selalu diizinkan, situs itu disimpan untuk profil browser Anda '{profile}': alamat lain di {site} dibuka di sana tanpa bertanya di semua obrolan Anda mulai sekarang (juga saat AI membaca web untuk Anda). Alamat dengan teks panjang yang sulit dibaca tetap ditanyakan. Hapus di Pengaturan › Browser AI dan Pengaturan › Diizinkan untuk Trina.",
+    ja: "サイトを常に許可すると、ブラウザープロフィール「{profile}」に保存されます。今後はすべての会話で、そのプロフィールでは{site}の他のアドレスも確認なしで開きます（AIがWebを読むときも同じです）。読み取りにくい長い文字列があるアドレスは引き続き確認します。設定 › AIのブラウザー と 設定 › トリナに許可したこと で削除できます。",
+    es: "Si permite siempre el sitio, se guarda para su perfil de navegador «{profile}»: a partir de ahora, otras direcciones de {site} se abren allí sin preguntar en todos sus chats (y cuando la IA lee la web por usted). Las direcciones con cadenas largas difíciles de leer siguen preguntando. Puede quitarlo en Configuración › Navegador de la IA y Configuración › Permisos para Trina.",
+    zh: "如果始终允许此网站，它会保存到你的浏览器配置文件“{profile}”：今后在你所有的对话中，该配置文件里 {site} 上的其他地址都会不经询问直接打开（AI 为你读取网页时也一样）。带有难以看懂的长字符串的地址仍会询问。可以在设置 › AI 浏览器和设置 › 允许Trina做的事中删除。",
   },
   /** the line of the fourth answer; the risk sentence (shared WEB_ALLOW_ALL_RISK) follows it */
   all: {
@@ -939,12 +939,12 @@ export const TEXT = {
   },
   /** the line of "이 프로필에서 모든 사이트 허용" on the card of a call in a browser profile; the risk sentence follows */
   profileAll: {
-    en: "If you allow all sites in this profile, the AI stops asking about sites in your browser profile '{profile}', in all your chats and scheduled tasks, until you change it in Settings › Browser. Banking and payment sites still ask, and your team's own pages and this computer stay off limits.",
-    ko: "이 프로필에서 모든 사이트를 허용하면, 설정 › 브라우저에서 바꿀 때까지 브라우저 프로필 '{profile}'에서는 모든 대화와 예약 작업에서 사이트마다 묻지 않아요. 은행·결제 사이트는 계속 묻고, 팀 페이지와 이 컴퓨터 주소는 계속 열지 않아요.",
-    id: "Jika semua situs diizinkan di profil ini, AI tidak lagi bertanya soal situs di profil browser Anda '{profile}', di semua obrolan dan tugas terjadwal, sampai Anda mengubahnya di Pengaturan › Browser. Situs bank dan pembayaran tetap ditanyakan, dan halaman tim Anda sendiri dan komputer ini tetap tidak dibuka.",
-    ja: "このプロフィールですべてのサイトを許可すると、設定 › ブラウザー で変えるまで、ブラウザープロフィール「{profile}」ではすべての会話と予約タスクでサイトごとに確認しません。銀行・決済サイトは引き続き確認し、チーム自身のページとこのコンピューターのアドレスは引き続き開きません。",
-    es: "Si permite todos los sitios en este perfil, la IA deja de preguntar por los sitios en su perfil de navegador «{profile}», en todos sus chats y tareas programadas, hasta que lo cambie en Configuración › Navegador. Los sitios de bancos y pagos siguen preguntando, y las páginas de su propio equipo y de este ordenador siguen sin abrirse.",
-    zh: "如果在此配置文件中允许所有网站，在你于设置 › 浏览器中更改之前，AI 在你的浏览器配置文件“{profile}”中、在所有对话和定时任务里都不再逐个询问网站。银行和支付网站仍会询问，团队自己的页面和本机地址仍不会打开。",
+    en: "If you allow all sites in this profile, the AI stops asking about sites in your browser profile '{profile}', in all your chats and scheduled tasks, until you change it in Settings › AI browser. Banking and payment sites still ask, and your team's own pages and this computer stay off limits.",
+    ko: "이 프로필에서 모든 사이트를 허용하면, 설정 › AI 브라우저에서 바꿀 때까지 브라우저 프로필 '{profile}'에서는 모든 대화와 예약 작업에서 사이트마다 묻지 않아요. 은행·결제 사이트는 계속 묻고, 팀 페이지와 이 컴퓨터 주소는 계속 열지 않아요.",
+    id: "Jika semua situs diizinkan di profil ini, AI tidak lagi bertanya soal situs di profil browser Anda '{profile}', di semua obrolan dan tugas terjadwal, sampai Anda mengubahnya di Pengaturan › Browser AI. Situs bank dan pembayaran tetap ditanyakan, dan halaman tim Anda sendiri dan komputer ini tetap tidak dibuka.",
+    ja: "このプロフィールですべてのサイトを許可すると、設定 › AIのブラウザー で変えるまで、ブラウザープロフィール「{profile}」ではすべての会話と予約タスクでサイトごとに確認しません。銀行・決済サイトは引き続き確認し、チーム自身のページとこのコンピューターのアドレスは引き続き開きません。",
+    es: "Si permite todos los sitios en este perfil, la IA deja de preguntar por los sitios en su perfil de navegador «{profile}», en todos sus chats y tareas programadas, hasta que lo cambie en Configuración › Navegador de la IA. Los sitios de bancos y pagos siguen preguntando, y las páginas de su propio equipo y de este ordenador siguen sin abrirse.",
+    zh: "如果在此配置文件中允许所有网站，在你于设置 › AI 浏览器中更改之前，AI 在你的浏览器配置文件“{profile}”中、在所有对话和定时任务里都不再逐个询问网站。银行和支付网站仍会询问，团队自己的页面和本机地址仍不会打开。",
   },
   allowProfileAll: {
     en: 'Allow all sites in this profile', ko: '이 프로필에서 모든 사이트 허용', id: 'Izinkan semua situs di profil ini',

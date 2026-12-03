@@ -2192,7 +2192,7 @@ function browserTool(exec: TurnExec, name: BrowserToolName, description: string,
       // each run its own window in the profile, named after the chat (the extension never mixes two runs' tabs)
       // a turn from this profile's side panel works on the person's own tab there (run.here; chrome/panel.ts)
       // ...and the page the person asked about there counts as allowed (exactly that host), unless the profile is limited
-      // to its own list (Settings › Browser: the person's own limit holds)
+      // to its own list (Settings › AI browser: the person's own limit holds)
       const run = profile ? { id: spec.chatId, title: runTitle(exec), ...(exec.chromePanel === profile.linkId ? { here: true as const, ...(profile.onlyListed ? {} : { pageSite: true as const }) } : {}) } : null
       const call: BrowserCall = async (tool, a) => {
         // a batch ran its steps before the one that needed the site: once the person allows it, it goes on from that step
@@ -2317,7 +2317,7 @@ async function askChromeSite(exec: TurnExec, person: TurnPerson, profile: TurnEx
     return null
   }
   // nobody watches a scheduled run: only what the profile already allows
-  if (spec.clientKind === 'schedule') return `Not opened: ${host} is not allowed in ${where}, and nobody can answer a question during a scheduled run. Tell the user: open it once in a chat and press "Always allow" for that profile (or add it in Settings › Browser), and the task can use it from then on.`
+  if (spec.clientKind === 'schedule') return `Not opened: ${host} is not allowed in ${where}, and nobody can answer a question during a scheduled run. Tell the user: open it once in a chat and press "Always allow" for that profile (or add it in Settings › AI browser), and the task can use it from then on.`
   if (need.office) {
     if (exec.allowedHosts.has(host) || (keep && rt.siteGranted(spec.userId, host))) { office.add(host); sites.add(host); return null }
     const d = await exec.waitForPerson(officeSiteCard(exec, url, host, keep, profile), { window: spec.windowId, timeoutMs: rt.askUserTimeoutMs() })
@@ -2373,7 +2373,7 @@ function mayOfferProfileAll(exec: TurnExec, profile: TurnExec['chromeProfiles'][
 }
 
 /** The person picked "이 프로필에서 모든 사이트 허용" on a card: kept for that profile (Rule A: every chat, scheduled
- * runs and MCP apps, until Settings › Browser), audited; the rest of this answer uses it at once. */
+ * runs and MCP apps, until Settings › AI browser), audited; the rest of this answer uses it at once. */
 function allowAllInProfile(exec: TurnExec, profile: TurnExec['chromeProfiles'][number], via: 'site card' | 'address card') {
   const { rt, spec } = exec
   if (allowAllInLink(rt.db, spec.userId, profile.linkId)) auditLog(rt.db, { actor: spec.userId, action: 'ai.always_allow', target: spec.userId, detail: { kind: 'chrome_all_sites', profile: profile.linkId, on: true, via: via === 'site card' ? 'card' : 'address_card', turnId: spec.turnId } })
@@ -2381,7 +2381,7 @@ function allowAllInProfile(exec: TurnExec, profile: TurnExec['chromeProfiles'][n
 }
 
 /** The person picked "모든 프로필에 적용" (docs/decisions/20261130-browser-all-profiles.md): every profile of theirs, now
- * and later, unless one is limited to its list (Rule A, until Settings › Browser); audited; the rest of this answer uses
+ * and later, unless one is limited to its list (Rule A, until Settings › AI browser); audited; the rest of this answer uses
  * it at once in each of them. */
 function allowAllInEveryProfile(exec: TurnExec, via: 'site card' | 'address card') {
   const { rt, spec } = exec

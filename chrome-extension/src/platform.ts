@@ -9,7 +9,7 @@ export const PANEL_COMMAND = 'open-panel'
 
 export const PANEL_SHORTCUT = { default: 'Ctrl+Shift+Y', mac: 'Alt+Shift+T' } as const
 
-/** The desktop app links a profile from its Settings › Browser where it registers its native helper: a Mac and Linux.
+/** The desktop app links a profile from its Settings › AI browser where it registers its native helper: a Mac and Linux.
  * The Windows app registers none (desktop/src/common/chrome-profiles.ts nativeHostDirs), so the popup gives Windows
  * no such hint (QA TC-9639). `os`: chrome.runtime.getPlatformInfo().os */
 export const appLinksOn = (os: string | undefined): boolean => os === 'mac' || os === 'linux'

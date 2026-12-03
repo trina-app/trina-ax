@@ -45,7 +45,7 @@ had open never lost focus. ([evidence](../docs/benchmarks/chrome-online-mind2web
 **Works when the AI runs on a server.** The extension connects to your team's own Trina address, so it works for a hosted team
 and for your own scheduled task at 7 am too, not only for an app on your desk.
 
-**Connect every profile with zero clicks.** With the Trina AX desktop app open, Settings › Browser lists every Chrome,
+**Connect every profile with zero clicks.** With the Trina AX desktop app open, Settings › AI browser lists every Chrome,
 Edge and Brave profile on your computer. **Connect all** links them: no sign-in per profile, no code, no names to type.
 
 **A side panel for every AI you use.** Click the icon (or Alt+Shift+T on a Mac, Ctrl+Shift+Y on Windows and Linux) and chat next to the page with Trina, or (on a Mac
@@ -164,7 +164,7 @@ own server. The extension itself is free.
 
 - **Mac:** open the downloaded `.dmg`, double-click **Trina AX Setup**, choose **Open**.
 - **Windows:** open the downloaded `.exe` (if Windows says it protected your PC: **More info › Run anyway**). No
-  administrator rights needed; it shows up in Settings › Apps.
+  administrator rights needed; it shows up in Settings › Get the apps.
 - **Linux:** open the downloaded `.deb` (or `.rpm` on Fedora and openSUSE) in your Software app and press **Install**.
 
 The page notices by itself when it is done. Quit your AI app completely and open it again, then ask: *"Open example.com
@@ -187,7 +187,7 @@ curl -fsSL https://trina.app/chrome/<version>/install.sh | sh
 To set up only one app, add `-s -- --only claude` (or `codex`, `claude-desktop`) after `sh`; `--dry-run` says what it
 would change.
 
-**In Trina.** On a Mac with the desktop app: Settings › Browser › **Connect all**. Anywhere else: open your team in
+**In Trina.** On a Mac with the desktop app: Settings › AI browser › **Connect all**. Anywhere else: open your team in
 the profile, click the extension's icon, **Connect**. Then just ask in any chat: *"In my Work profile, open our CRM
 and list today's new leads."*
 
@@ -223,7 +223,7 @@ More: [Trina AX MCP › Your browser profiles](../docs/site/agents/mcp-connector
 - What the AI needs for your request (a page's text, a screenshot) goes to the AI provider you (or your team) chose, only
   to answer you.
 - It never reads cookies or saved site data; it types a password or key only when you give it one, where you asked.
-- Browser history is used only after you allow it, and you can switch it off in Settings › Browser.
+- Browser history is used only after you allow it, and you can switch it off in Settings › AI browser.
 
 Full policy: [trina.app/privacy](https://trina.app/privacy) (section "Trina AX in Chrome").
 
