@@ -34,6 +34,7 @@ import { speechBigEnough } from './system/limits'
 import { startModelPrefetch } from './jobs/model-prefetch'
 import { settleHostedFallback } from './admin/engine-choice'
 import { repointDeckLinks } from './auth/team-links'
+import { adminMfaEnvWarning } from './auth/mfa'
 import { envSetupTokens, refreshSetupToken, userCount } from './auth/accounts'
 import { retireLegacyDefaultSkills } from './onboarding/retired-skills'
 import { MIGRATE_DB_ENV, migrateBeforeStart, runMigrateChild } from './system/migrate-start'
@@ -187,6 +188,8 @@ export async function start(cfg: AppConfig, log: Logger): Promise<Started> {
   void removeKnowledgeGraphData(cfg.dataDir, log)
   // a config file written for an older version: what this one ignores, said once
   for (const k of cfg.obsoleteKeys ?? []) log.warn(`config file: "${k}" is obsolete and ignored (${OBSOLETE_KEYS[k]})`, { file: cfg.configFile })
+  // a value of MYCEL_ADMIN_MFA other than "required" (auth/mfa.ts): said once, the server starts anyway
+  { const w = adminMfaEnvWarning(); if (w) log.warn(w) }
   const dbFile = path.join(cfg.dataDir, 'app.db')
   // a database with data and pending migrations (after an update): copy + migrations can take minutes on a large one,
   // so they run in a child process while /api/health answers "migrating" (system/migrate-start.ts, QA TC-278)

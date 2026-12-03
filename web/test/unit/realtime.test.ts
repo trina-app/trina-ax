@@ -274,6 +274,15 @@ describe('RealtimeClient', () => {
     expect(r.client.connState).toBe('signed-out')
   })
 
+  test('4428 (signed in, the code step left) stops too: the app asks /api/me and shows the step', () => {
+    const r = setup()
+    r.client.start()
+    r.sockets[0]!.drop(WsClose.signInStep)
+    r.timers.advance(60_000)
+    expect(r.sockets).toHaveLength(1)
+    expect(r.client.connState).toBe('signed-out')
+  })
+
   test('session.ended stops the client too', () => {
     const r = setup()
     r.client.start()

@@ -7,7 +7,7 @@
 //   so nothing that reacts to new things (the room sound, lib/roomSound.ts) takes them for new.
 // - Reconnect: 0–1 s random, then 1, 2, 4 … s up to 10 s. After 30 s without a connection the state becomes
 //   'offline' (the banner then says "can't reach the team server"); a dropped link alone is 'reconnecting'.
-// - Close 4401 = signed out (no reconnect), 4409 = the same window id connected elsewhere (duplicated tab): take a
+// - Close 4401 = signed out, 4428 = signed in with a step left (the code: no reconnect either), 4409 = the same window id connected elsewhere (duplicated tab): take a
 //   new window id and reconnect. App-level ping every 20 s; no pong within 10 s → treat the link as dead.
 // - `presence` (who is online or away, docs/DECISIONS.md "접속 상태") is a state, not an event: the whole list after
 //   each hello, then changes, never replayed (onPresence). Read person by person (readPresence): an entry this page
@@ -59,7 +59,8 @@ export interface RealtimeOptions {
   onEvent: (ev: ServerEvent, meta: { replay: boolean }) => void
   /** server restarted / we missed too much: reload chats and messages from REST */
   onReload: (reason: 'reset' | 'resync') => void
-  onState?: (s: ConnState) => void
+  /** code: the close code that signed this link out (4401, 4428), when a close did (not session.ended) */
+  onState?: (s: ConnState, code?: number) => void
   /** server version from hello (to notice an update) */
   onHello?: (h: { serverVersion: string; resumed: boolean; epoch: string }) => void
   /** who is online or away: the whole list (full) after each hello, then changes */
@@ -204,10 +205,10 @@ export class RealtimeClient {
   /** Frames waiting for the connection (tests). */
   get queued() { return this.outbox.length }
 
-  private setState(s: ConnState) {
+  private setState(s: ConnState, code?: number) {
     if (this.state === s) return
     this.state = s
-    this.o.onState?.(s)
+    this.o.onState?.(s, code)
   }
 
   private url(): string {
@@ -346,7 +347,8 @@ export class RealtimeClient {
     this.ws = null
     this.clearPing()
     if (this.stopped) return
-    if (code === WsClose.unauthorized) return this.signedOut()
+    // 4428: signed in with a step left (the second factor): stop like at 4401; the app asks /api/me and shows the step
+    if (code === WsClose.unauthorized || code === WsClose.signInStep) return this.signedOut(code)
     if (code === WsClose.replaced) {
       // duplicated tab (same sessionStorage): this one takes a new id
       this.o.renewWindowId()
@@ -356,7 +358,7 @@ export class RealtimeClient {
     this.scheduleRetry()
   }
 
-  private signedOut() {
+  private signedOut(code?: number) {
     this.stopped = true
     this.clearTimers()
     const ws = this.ws
@@ -365,7 +367,7 @@ export class RealtimeClient {
       ws.onclose = null
       try { ws.close(1000) } catch { /* ignore */ }
     }
-    this.setState('signed-out')
+    this.setState('signed-out', code)
   }
 
   private scheduleRetry() {

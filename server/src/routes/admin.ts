@@ -3,7 +3,7 @@
 // CREDENTIALS (AI connections, registered from ./credentials.ts, the same owner)
 // Contract: shared/src/api/admin.ts, shared/src/api/credentials.ts
 // Nothing here returns chat or memory contents: admins manage people, folders and engines, not conversations.
-import { mfaMissing, resetMfa } from '../auth/mfa'
+import { ADMIN_MFA_SETTING, adminMfaForced, mfaMissing, resetMfa } from '../auth/mfa'
 import { notifySignInChange } from '../notifications/service'
 import { mailInOf } from '../rooms/apps/mail/service'
 import { hostedTeamName, reportTeamName } from '../system/cloud-team-name'
@@ -30,7 +30,7 @@ import { createGroup, deleteGroup, listGroups, updateGroup } from '../admin/grou
 import { explainEdit, explainFolder, explainNewPerson, explainPerson, explainTree } from '../admin/access-explain'
 import { oftenAskedSwitched } from '../chat/often-asked'
 import { isGuestUser } from '../credentials/guest-ai'
-import { AUTO_MODE_CHANGED, BROWSER_POLICY_CHANGED, GUEST_FILE_LIMIT_CHANGED, enginesEnabled, getTeamSettings, LOCALE_CHANGED, setEnginesEnabled, SPEECH_CHANGED, updateTeamSettings, WEB_ACCESS_CHANGED } from '../admin/settings'
+import { AUTO_MODE_CHANGED, BROWSER_POLICY_CHANGED, GUEST_FILE_LIMIT_CHANGED, enginesEnabled, getSetting, getTeamSettings, setSetting, LOCALE_CHANGED, setEnginesEnabled, SPEECH_CHANGED, updateTeamSettings, WEB_ACCESS_CHANGED } from '../admin/settings'
 import { teamPolicyOff } from '../tools/web-allow-all'
 import { ROOM_ALERTS_CHANGED } from '../rooms/alerts'
 import { credentialsOf, noticeOwners } from '../credentials/store'
@@ -115,6 +115,21 @@ export const adminRoutes: RouteModule = {
       audit(ctx.db, { actor: auth.user.id, action: 'auth.mfa_reset', target: u!.id, detail: { via: 'admin', had } })
       notifySignInChange(ctx, u!.id, auth.user.id, 'signin_mfa_reset', { alsoTarget: true, owners: true })
       return { ok: true as const }
+    })
+    // two-step sign-in for every owner and admin (auth/mfa.ts mfaPolicy): the owner's choice, off by default; the server
+    // can force it (MYCEL_ADMIN_MFA=required). The route checked the owner's password; turning it off also needs a
+    // sign-in that entered its code, so a leaked password alone cannot lower it. Only this endpoint writes the setting
+    // (a restore keeps the current one: system/backup.ts SERVER_OWN_SETTINGS).
+    const adminMfaOf = () => ({ on: getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true, forced: adminMfaForced() })
+    kit.handle(API.adminMfa, () => adminMfaOf())
+    kit.handle(API.setAdminMfa, ({ auth, body }) => {
+      if (!body.on && getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true) {
+        const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(auth.session.id) as { mfa_at: string | null } | null
+        if (!s?.mfa_at) fail('forbidden', undefined, { params: { reason: 'mfa_required' } })
+      }
+      setSetting(ctx.db, ADMIN_MFA_SETTING, body.on)
+      audit(ctx.db, { actor: auth.user.id, action: 'auth.admin_mfa_set', target: auth.user.id, detail: { on: body.on } })
+      return adminMfaOf()
     })
     kit.handle(API.createResetLink, ({ c, params, auth }) => {
       guardResetLink(c, ctx, params.id)

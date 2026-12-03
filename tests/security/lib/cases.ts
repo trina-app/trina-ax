@@ -254,6 +254,11 @@ export const SPECS: Record<string, Spec> = {
   // an owner resets someone's authenticator: owners only, with the password again
   resetUserMfa: { skipPositive: true, build: (c) => c.post('/api/admin/users/bob/mfa-reset', { password: 'Not-the-password-0000' }), scope: 'byLevel',
     check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: reset an authenticator with a wrong password: ${r.text}`) } },
+  // two-step sign-in for every owner and admin (auth/mfa.ts mfaPolicy): the owner reads it; changing it needs the
+  // owner's password again, so a wrong one never changes it
+  adminMfa: { build: (c) => c.get('/api/admin/admin-mfa'), scope: 'byLevel' },
+  setAdminMfa: { skipPositive: true, build: (c) => c.put('/api/admin/admin-mfa', { password: 'Not-the-password-0000', on: true }), scope: 'byLevel',
+    check: (r, _w, who) => { if (r.status < 300) throw new Error(`${who}: changed the two-step rule with a wrong password: ${r.text}`) } },
   completePasswordReset: { skipPositive: true, build: (c, w) => c.post(`/api/password-resets/${w.ids.resetToken}`, { password: 'Changed-pass-Fox-9087-qq' }), scope: 'byLevel',
     todo: {}, },
 

@@ -312,6 +312,7 @@ step the person starts; scheduled runs never reach them. "hidden for guests" mea
 | `ui.admin.team.iconRemove` | `web/src/pages/admin/TeamSettings.tsx:354` | Remove the team logo. | Remove the team logo? / 팀 로고를 지울까요? | Remove / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.team.removeAllShares` | `web/src/pages/admin/TeamSettings.tsx:512` | Remove every share with outside people. | Remove access for # people to {what}? / {people}명의 {what} 접근 권한을 없앨까요? | Remove all / Cancel | none | n/a | n/a | admin only | irreversible | OK |
 | `ui.admin.team.speechKeyRemove` | `web/src/pages/admin/TeamSettings.tsx:725` | Remove the speech key. | Remove the OpenRouter key? / OpenRouter 키를 지울까요? | Remove key / Cancel | none | n/a | n/a | admin only | other:feature-stops | OK |
+| `ui.admin.signIn.adminMfa` | `web/src/pages/admin/SignInMethods.tsx:196` | Admin › Sign-in methods › Security › Require two-step sign-in for owners and admins, on or off (owner): password again; turning it off also needs a sign-in that entered its code. | Require two-step sign-in for owners and admins / 팀장과 관리자에게 2단계 로그인 요구 (`signIn.adminMfa`) | Turn on or Turn off / Cancel | none | n/a | n/a | owner only | security | OK |
 | `ui.admin.signIn.domainsLock` | `web/src/pages/admin/SignInMethods.tsx` (through `web/src/lib/destructive.ts`) | Admin › Sign-in methods › Save a Google Workspace domain list that people without a password are outside of (the server counts them); skipped when none are. | Save this domain list? / 이 도메인 목록을 저장할까요? (`signIn.domainsLock`) | Save anyway / Cancel | none | n/a | n/a | admin only | other:locks-out | OK |
 | `ui.handover.transfer` | `web/src/components/handover/HandoverDialog.tsx:152` | The owner hands the team to another member; password again. | Make {name} the owner? / {name}님을 팀장으로 정할까요? (`handover.title`) | Transfer / Cancel | none | n/a | n/a | admin only | irreversible, security | OK |
 | `ui.share.chatProject` | `web/src/components/chat/ShareChat.tsx:85` | The web side of `dialog.chat.project`: share a chat with its project's members. | Share this chat so {n} people can see it? / 이 채팅을 공유해서 {n}명이 볼 수 있게 할까요? (`chat.shareChat.title`) | Cancel / Share | none | n/a | n/a | same | irreversible, shows-private-to-others | OK |
@@ -578,6 +579,7 @@ lines than the row fails the test; fewer passes.
 | `web/src/pages/admin/OfficeUpdate.tsx` | 2 | `ui.admin.officeUpdate` |
 | `web/src/pages/admin/OldProjectsCard.tsx` | 1 | `ui.admin.home.oldProjects.join` |
 | `web/src/pages/admin/Plugins.tsx` | 1 | `ui.admin.plugins.remove` |
+| `web/src/pages/admin/SignInMethods.tsx` | 1 | `ui.admin.signIn.adminMfa` |
 | `web/src/pages/admin/SkillManagers.tsx` | 1 | `ui.admin.skillManagers.remove` |
 | `web/src/pages/admin/Slack.tsx` | 1 | `ui.admin.slack.remove` |
 | `web/src/pages/admin/System.tsx` | 7 | `ui.admin.system.askCleanup`, `ui.admin.system.changeMode`, `ui.admin.system.connectedRemove`, `ui.admin.system.connectFolder`, `ui.admin.system.restart`, `ui.admin.system.restartNow`, `ui.admin.system.restoreBackup` |
