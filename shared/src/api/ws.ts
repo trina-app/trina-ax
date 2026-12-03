@@ -47,6 +47,11 @@ export const WsClose = {
   tooSlow: 4408,
   /** same windowId connected again elsewhere; this socket is replaced */
   replaced: 4409,
+  /** signed in, but this sign-in has a step left before team events (an owner's or admin's code, server/src/auth/mfa.ts):
+   * do not reconnect; read /api/me, the app shows the step. Not 4401: a page from before this code (an open window
+   * across an update) signed out as "session expired" at 4401 and looped at every sign-in; it reconnects quietly at
+   * an unknown code instead (docs/AGENTS/plan/20261202-2355-mfa-pending-bounce.md) */
+  signInStep: 4428,
   /** server restarting (reconnect) */
   serviceRestart: 1012,
 } as const
