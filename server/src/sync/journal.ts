@@ -28,13 +28,17 @@ export function closeJournal(db: Database, id: string, state: 'done' | 'rolled_b
 
 interface Row { id: string; root_id: string; from_commit: string | null; intended_commit: string; writes_json: string }
 
-/** Finish or roll back every open row (see the header). Returns what happened to each. */
-export async function recoverJournals(ctx: AppContext): Promise<{ id: string; state: 'done' | 'rolled_back' }[]> {
-  // loaded here: the service loads the chat and file components, which load this file
+/** Finish or roll back every open row (see the header), or only those of one synced folder (before its next call,
+ * under its lock). Returns what happened to each. */
+export async function recoverJournals(ctx: AppContext, rootId?: string): Promise<{ id: string; state: 'done' | 'rolled_back' }[]> {
+  const out: { id: string; state: 'done' | 'rolled_back' }[] = []
+  const rows = (rootId
+    ? ctx.db.query("SELECT id, root_id, from_commit, intended_commit, writes_json FROM sync_journal WHERE state = 'open' AND root_id = ? ORDER BY created_at").all(rootId)
+    : ctx.db.query("SELECT id, root_id, from_commit, intended_commit, writes_json FROM sync_journal WHERE state = 'open' ORDER BY created_at").all()) as Row[]
+  if (!rows.length) return []
+  // loaded here: the service loads this file
   const { syncOf } = await import('./service')
   const sync = syncOf(ctx)
-  const out: { id: string; state: 'done' | 'rolled_back' }[] = []
-  const rows = ctx.db.query("SELECT id, root_id, from_commit, intended_commit, writes_json FROM sync_journal WHERE state = 'open' ORDER BY created_at").all() as Row[]
   for (const r of rows) {
     let state: 'done' | 'rolled_back' = 'rolled_back'
     try {

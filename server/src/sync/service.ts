@@ -39,12 +39,13 @@ import { componentC } from '../team-files/component'
 import { savableAsText, type TeamFiles } from '../team-files/service'
 import { hashFile } from '../team-files/place'
 import { uploadTypeProblem } from '../uploads/file-type'
+import { assertStorageRoom } from '../system/storage'
 import { syncGit, type GitState } from './git'
 import { mediaKind, type MediaKind } from './media'
 import { frameFolders, inRepo, loadStateCache, readFolderState, readForRepo, saveStateCache, type FileInfo, type FolderState } from './state'
 import { blobOid, GitRepo, isUnderAny, type Mode, type TreeEntry } from './tree'
 import { BadZip, readSendZip, type SentFile } from './zip'
-import { openJournal, closeJournal, type JournalWrite } from './journal'
+import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
 
@@ -171,7 +172,8 @@ export class SyncService {
 
   /** One writer per repo: the project's queue (devenv/track.ts). */
   private locked<T>(root: Root, fn: () => Promise<T>): Promise<T> {
-    return inProjectQueue(this.ctx, { id: root.projectId, folderPath: root.projectFolder }, fn)
+    // a send that stopped half way (an error, not only a crash) is finished or rolled back before the next call
+    return inProjectQueue(this.ctx, { id: root.projectId, folderPath: root.projectFolder }, async () => { await recoverJournals(this.ctx, root.row.id); return fn() })
   }
 
   // ---------------- link ----------------
@@ -257,6 +259,8 @@ export class SyncService {
     for (const [p, e] of mainEntries) if (isUnderAny(p, root.limited)) want.set(p, e)
     const same = want.size === mainEntries.size && [...want].every(([p, e]) => { const m = mainEntries.get(p); return !!m && m.oid === e.oid && m.mode === e.mode })
     if (same && before) return { head: before, state, entries: mainEntries }
+    // an empty folder and no point yet: nothing to record
+    if (!before && !want.size) return { head: null, state, entries: mainEntries }
     // the blobs the repo does not have yet, read again from the team folder
     const missing = await repo.missing([...want.values()].map((e) => e.oid))
     const blobs: Uint8Array[] = []
@@ -278,7 +282,8 @@ export class SyncService {
     }
     if (before && tree === await repo.treeOf(before)) return { head: before, state, entries: mainEntries }
     const changed = entries.filter((e) => mainEntries.get(e.path)?.oid !== e.oid).length + [...mainEntries.keys()].filter((p) => !want.has(p)).length
-    const by = this.teamAuthors(root, [...new Set([...want.keys(), ...mainEntries.keys()])].filter((p) => mainEntries.get(p)?.oid !== want.get(p)?.oid))
+    const since = before ? new Date(Number((await repo.run(['log', '-1', '--format=%ct', before])).stdout.toString().trim()) * 1000).toISOString() : ''
+    const by = this.teamAuthors(root, since, [...new Set([...want.keys(), ...mainEntries.keys()])].filter((p) => mainEntries.get(p)?.oid !== want.get(p)?.oid))
     const msg = `${plural(changed, 'file', 'files')} changed on the team${by.length > 1 ? `\n\nChanged-by: ${by.join(', ')}` : ''}`
     const commit = await repo.commit(tree, before ? [before] : [], by.length ? who(by[0]!) : { name: 'team', email: 'team@users.invalid' }, msg)
     if (!(await repo.casRef('refs/heads/main', commit, before))) throw new HttpError('conflict')
@@ -286,12 +291,12 @@ export class SyncService {
     return { head: commit, state, entries: new Map(entries.map((e) => [e.path, e])) }
   }
 
-  /** Who changed these team paths since main (file events, newest first; at most 20 people). */
-  private teamAuthors(root: Root, rels: string[]): string[] {
+  /** Who changed these team paths since `since` (main's time; file events, newest first; at most 20 people). */
+  private teamAuthors(root: Root, since: string, rels: string[]): string[] {
     const out: string[] = []
     for (let i = 0; i < rels.length && out.length < 20; i += 200) {
       const full = rels.slice(i, i + 200).map((r) => `${root.folder}/${r}`)
-      const rows = this.ctx.db.query(`SELECT DISTINCT user_id FROM file_events WHERE path IN (${full.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 20`).all(...full) as { user_id: string }[]
+      const rows = this.ctx.db.query(`SELECT user_id, MAX(id) AS last FROM file_events WHERE path IN (${full.map(() => '?').join(',')}) AND at >= ? GROUP BY user_id ORDER BY last DESC LIMIT 20`).all(...full, since) as { user_id: string }[]
       for (const r of rows) if (!out.includes(r.user_id)) out.push(r.user_id)
     }
     return out
@@ -327,7 +332,9 @@ export class SyncService {
       if (!e) continue
       const info = r.t.state.files.get(p)
       oids.set(p, e.oid)
-      files.push({ path: p, size: info?.size ?? 0, sha256: info?.oid === e.oid ? info.sha256 : '', exec: e.mode === '100755' })
+      // main and the team file differ only after a kept-both send, until the next team-side commit: hash the blob
+      const own = info?.oid === e.oid ? { size: info.size, sha256: info.sha256 } : await repo.blob(e.oid).then((b) => ({ size: b.length, sha256: sha256(b) }))
+      files.push({ path: p, ...own, exec: e.mode === '100755' })
     }
     const frames = frameFolders(r.t.state.files)
     const media: SyncChangesList['media'] = []
@@ -445,6 +452,8 @@ export class SyncService {
       if (b && blobOid(b) === e.oid) { blobs.push(b); missing.delete(e.oid) }
     }
     if (missing.size) throw new HttpError('conflict')
+    // the plan's storage: the repo's new objects and the team files the send writes
+    assertStorageRoom(blobs.reduce((n, b) => n + b.length, 0) + sent.reduce((n, f) => n + f.bytes.length, 0))
     await repo.writeBlobs(blobs)
     if (repo.bytes() > SYNC_REPO_MAX) {
       this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
