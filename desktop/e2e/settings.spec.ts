@@ -7,7 +7,7 @@
 //  - the team's policy (Admin > Team settings, Me.team.browserAllowAll) is read by the main process from the team
 //    server: off refuses "all" (no dialog), turns a saved "all" back to "ask", disables the choice in the ⚙ panel, and
 //    is remembered across a restart
-//  - the third site question in a row carries a hint pointing at Settings › Browser and "Always allow" (once)
+//  - the third site question in a row carries a hint pointing at Settings › AI browser and "Always allow" (once)
 //  - office-network addresses and this computer stay asked / refused with "all" on
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -66,7 +66,7 @@ test('Settings > Browser and the pane ⚙ share one value; "all" needs the app\'
       await expect(prompt).toBeVisible()
       if (i < 2) await expect(c.getByTestId('prompt-hint')).toHaveCount(0)
       else {
-        await expect(c.getByTestId('prompt-hint')).toContainText('설정 › 브라우저')
+        await expect(c.getByTestId('prompt-hint')).toContainText('설정 › AI 브라우저')
         await expect(c.getByTestId('prompt-hint')).toContainText('항상 허용')
         await c.getByTestId('prompt-hint-settings').click()
         await expect(c.getByTestId('sites')).toBeVisible()
