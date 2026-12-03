@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 16:37
 - Branch: `fix/r2-sync-media-disk`
-- Status: in progress
+- Status: done
 - Where: server/src/sync/service.ts, shared/src/api/sync.ts. Why: security re-audit 12-03b P2-6 and P2-7.
 - Version impact: patch. Fixes in an unreleased-to-desktop server feature; one optional new send field, old clients
   keep working (fail closed).
@@ -52,4 +52,4 @@ deletes. No migration.
 
 ## Result
 
-(at the end)
+Built as planned. Regression set tests/unit/b-sync-guards.test.ts (10 of 12 fail on origin/dev). PR: see the branch fix/r2-sync-media-disk.
