@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 03:34
 - Branch: `feat/admin-mfa-google`
-- Status: in progress
+- Status: done
 - Where: server/src/auth (mfa.ts, service.ts, routes/auth.ts), server/src/admin/users.ts, shared/src/api,
   web/src (code step, Admin › Sign-in methods, Admin › Members, Settings › Security, Google connect), desktop/src/main.
   Why: the owner's decision of 2026-12-03 (CASA 3.3.1: admins who can reach Google data must use MFA), in the auth core
@@ -77,4 +77,19 @@ TOTP, 30 days absolute, other person ignored, each revoke event, cookie flags). 
 
 ## Result
 
-Filled in at the end.
+Built as planned on `feat/admin-mfa-google`; decision
+[20261203-admin-mfa-google](../../decisions/20261203-admin-mfa-google.md).
+
+- `mfaPolicy` level `google` (`googleDataConnected`, `googleSince` kept in `auth.adminMfaGoogleSince`); sessions made
+  before Google was connected are asked at their next sign-in; `Me.session.mfaPolicy`; `GET /api/admin/admin-mfa`
+  answers `google`.
+- Trusted devices: migration `138_a_mfa_trusted_devices.sql`, `trustDevice` / `useTrustedDevice` /
+  `forgetTrustedDevices` in auth/mfa.ts, checked in `AuthService.signIn`, ended in `endUserSessions`, `resetMfa` and a
+  role change to member; `GET`/`DELETE /api/me/mfa/trusted-devices`; audit actions
+  `auth.mfa_trusted_device_added|used`, `auth.mfa_trusted_devices_forgotten`.
+- Web: the code step's "Trust this device for 30 days", Admin › Sign-in methods reason, Admin › Members reason, Settings ›
+  Security trusted devices and Forget, `GoogleMfaNote` before Google opens; six locales. Desktop: the cookie mirror
+  copies the device cookie too.
+- Differences: the cookie names live in `shared/src/api/auth.ts`, not `common.ts` (the Chrome extension bundles
+  `common.ts`; a change there would need an extension release). There is no self-removal of an authenticator, so
+  nothing to refuse under `google`. Forget is for all devices at once.
