@@ -6,7 +6,7 @@
 // read-only set, and PowerShell's implicit `Get-` nouns.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -348,7 +348,16 @@ describe('second review of #1035: the whole git dir, the index, git itself, the 
     const dir = repo(join(proj, 'global-filter'), { '.gitattributes': '*.txt filter=lfs\n', 'a.txt': 'a\n' })
     const personEnv: Record<string, string> = { ...env, HOME: fakeHome }
     delete personEnv.GIT_CONFIG_NOSYSTEM
-    const touch = () => writeFileSync(join(dir, 'a.txt'), String.fromCharCode(97 + Math.floor(Math.random() * 20)) + '\n')
+    // each write new text of the same size (a new size alone marks it changed without reading it through the filter)
+    // and a later time, so git always reads it through the filter (a random letter could repeat within one clock tick:
+    // racy git took it as unchanged in the merge queue of #1046)
+    let n = 0
+    const touch = () => {
+      const f = join(dir, 'a.txt')
+      writeFileSync(f, String.fromCharCode(98 + n) + '\n')
+      const t = Date.now() / 1000 + 10 * ++n
+      utimesSync(f, t, t)
+    }
     touch()
     rmSync(pwned, { force: true })
     spawnSync('git', ['status', '--short'], { cwd: dir, env: aiTabEnv(personEnv, { noClick: true }), encoding: 'utf8' })
