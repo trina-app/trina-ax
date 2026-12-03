@@ -26,6 +26,8 @@ export const SYNC_NO_HISTORY_FROM = 20 * 1024 * 1024
 export const SYNC_FRAMES_MAX = 200
 /** The repo of one synced folder at most (code and text only). */
 export const SYNC_REPO_MAX = 1024 * 1024 * 1024
+/** Synced folders (the project folder and linked subfolders, each its own repo) of one project at most. */
+export const SYNC_ROOTS_MAX = 5
 
 /** Why a call was refused (HttpError params.reason). */
 export const SYNC_REFUSALS = [
@@ -52,6 +54,8 @@ export const SYNC_REFUSALS = [
   'bad_zip',
   // a media upload that is missing, not finished, or for another path
   'bad_upload',
+  // the project has SYNC_ROOTS_MAX synced folders already (link of one more)
+  'too_many_roots',
 ] as const
 export type SyncRefusal = (typeof SYNC_REFUSALS)[number]
 
@@ -101,6 +105,11 @@ export const SyncSendMeta = z.strictObject({
   deletes: z.array(RelPath.refine((p) => p !== '')).max(SYNC_ENTRIES_MAX).default([]),
   /** large media and files over SYNC_FILE_REPO_MAX, sent as chunked uploads */
   media: z.array(SyncMediaUpload).max(500).default([]),
+  /** sha256 of the team file the computer last had (null: none) for zip entries and deletes. Needed for every path the
+   * repo does not keep (media over 1 MB, the pictures of a frames folder, files over 5 MB: the `media` list of
+   * changes); the server ignores it for paths the repo keeps. Missing for such a path: an unknown base, so a changed
+   * file is kept both and a delete is not done. */
+  bases: z.array(z.strictObject({ path: RelPath, baseSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable() })).max(SYNC_ENTRIES_MAX).default([]),
 })
 export type SyncSendMeta = z.infer<typeof SyncSendMeta>
 export const SyncSendFields = z.object({ meta: z.string().min(2).max(2 * 1024 * 1024) })

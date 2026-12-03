@@ -1,0 +1,272 @@
+// Folder sync guards (security re-audit 12-03b P2-6, P2-7; server/src/sync/service.ts).
+// P2-6: a send must never overwrite or delete a teammate's newer version of a file the hidden repo does not keep (media
+// over 1 MB, the pictures of a frames folder, files over 5 MB): such paths are checked against the computer's own base
+// sha256, never the team file's sha256 now; no base (an old client) = unknown = kept both / delete not done.
+// P2-7: a reader cannot multiply the disk use: link limited per person and project, a few synced folders per project,
+// the team-side commit checks the repo cap and the team's storage before it writes.
+// Fixture: alice writes the project "Media", bob reads it only.
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { addMember, harness, withOwner, type Client, type Harness } from './a-lib'
+import { rawZip } from '../lib/sync-zip'
+import { componentC } from '../../server/src/team-files/component'
+import { ensureFolderRow, writeFolderAccess } from '../../server/src/admin/folders'
+import { configureSyncGit } from '../../server/src/sync/git'
+import { syncOf, syncLimits } from '../../server/src/sync/service'
+import { readSendZip } from '../../server/src/sync/zip'
+import { configureStorageGuard } from '../../server/src/system/storage'
+import { SYNC_REPO_MAX, SYNC_ROOTS_MAX } from '@mycel/shared/api'
+
+let h: Harness
+let alice: Client, bob: Client
+let ids: Record<'alice' | 'bob', string>
+let projectId: string, folder: string
+let aliceChat: string, bobChat: string
+let syncId: string
+
+const MB = 1024 * 1024
+const GiB = 1024 * MB
+const files = () => componentC(h.ctx).files
+const sha = (b: string | Buffer) => crypto.createHash('sha256').update(b).digest('hex')
+const teamFile = (rel: string) => path.join(files().root, folder, rel)
+/** a PNG of `size` bytes filled with `fill` (media by its first bytes and name) */
+const png = (size: number, fill: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(size - 8, fill)])
+/** A teammate's change in the team folder (a new inode, so no stat cache can hide it). */
+function put(rel: string, bytes: Buffer) {
+  const abs = teamFile(rel)
+  fs.mkdirSync(path.dirname(abs), { recursive: true })
+  fs.writeFileSync(abs + '.new', bytes)
+  fs.renameSync(abs + '.new', abs)
+}
+const link = (c: Client, chatId: string, subfolder?: string) => c.try('POST', '/api/sync/link', { chatId, ...(subfolder !== undefined ? { subfolder } : {}) })
+async function send(c: Client, id: string, meta: Record<string, unknown>, zip?: Buffer) {
+  const form = new FormData()
+  form.set('meta', JSON.stringify(meta))
+  form.set('file', new File([new Uint8Array(zip ?? Buffer.alloc(0))], 'send.zip'))
+  const res = await h.fetch(`/api/sync/${id}/send`, { method: 'POST', body: form, headers: { cookie: c.cookie!, 'x-mycel-csrf': '1' } })
+  return { status: res.status, body: await res.json() as any }
+}
+async function changes(c: Client, id: string, chatId: string, since?: string): Promise<any> {
+  const res = await c.raw('GET', `/api/sync/${id}/changes?chatId=${chatId}${since ? `&since=${since}` : ''}`)
+  if (res.status !== 200) return { status: res.status, body: await res.json() as any }
+  const entries = readSendZip(Buffer.from(await res.arrayBuffer()), { total: 1 << 30, entry: 1 << 30, entries: 100_000 })
+  return { status: 200, list: JSON.parse(entries.find((e) => e.path === 'changes.json')!.bytes.toString()) }
+}
+const zipOf = (f: Record<string, string | Buffer>) => rawZip(Object.entries(f).map(([name, d]) => ({ name, data: Buffer.isBuffer(d) ? d : Buffer.from(d), mode: 0o100644 })))
+const head = (id: string) => syncOf(h.ctx).repo(id).ref('refs/heads/main')
+const tree = async (id: string) => (await syncOf(h.ctx).repo(id).run(['ls-tree', '-r', '--name-only', 'main'])).stdout.toString().split('\n')
+const clearLimits = () => (syncOf(h.ctx) as unknown as { recent: Map<string, number[]> }).recent.clear()
+/** The head after a receive (the team-side commit of the teammate's changes so far). */
+const now = async () => (await changes(alice, syncId, aliceChat)).list.head as string
+async function upload(rel: string, bytes: Buffer): Promise<string> {
+  const s = await alice.call('POST', '/api/upload-sessions', { target: { kind: 'path', path: `${folder}/${rel}`, onExists: 'replace' }, size: bytes.length, sha256: sha(bytes) })
+  for (let i = 0; i < s.chunkCount; i++) {
+    const res = await h.fetch(`/api/upload-sessions/${s.id}/chunks/${i}`, { method: 'PUT', body: new Uint8Array(bytes.subarray(i * s.chunkSize, (i + 1) * s.chunkSize)), headers: { cookie: alice.cookie!, 'x-mycel-csrf': '1' } })
+    expect(res.status).toBe(200)
+  }
+  return s.id as string
+}
+
+beforeAll(async () => {
+  configureSyncGit(undefined)
+  h = await harness('b-sync-guards')
+  const owner = await withOwner(h)
+  const a = await addMember(h, owner, { username: 'alice' })
+  const b = await addMember(h, owner, { username: 'bob' })
+  alice = a.client; bob = b.client
+  ids = { alice: a.id, bob: b.id }
+  const p = await alice.call('POST', '/api/projects', { name: 'Media', scope: 'team', instructions: '', participants: [{ subjectType: 'user', subjectId: ids.bob }] })
+  projectId = p.id
+  folder = (h.ctx.db.query('SELECT folder_path FROM projects WHERE id = ?').get(projectId) as { folder_path: string }).folder_path
+  const row = ensureFolderRow(h.ctx.db, folder)
+  const rules = (h.ctx.db.query('SELECT subject_type, subject_id, access FROM folder_rules WHERE folder_id = ?').all(row.id) as { subject_type: 'user' | 'group' | 'everyone'; subject_id: string | null; access: 'read' | 'write' | 'none' }[])
+    .filter((r) => r.access !== 'none').map((r) => ({ subjectType: r.subject_type, subjectId: r.subject_id, access: r.subject_id === ids.bob ? 'read' as const : r.access as 'read' | 'write' }))
+  writeFolderAccess(h.ctx.db, row.id, { rules: rules as never }, null)
+  aliceChat = (await alice.call('POST', '/api/chats', { projectId })).id
+  bobChat = (await bob.call('POST', '/api/chats', { projectId })).id
+  files().save(ids.alice, `${folder}/index.html`, '<h1>Media</h1>\n', null)
+  put('assets/hero.png', png(2 * MB, 1))
+  syncId = (await link(alice, aliceChat)).body.syncId
+}, 60_000)
+afterAll(() => h.close())
+afterEach(() => { configureStorageGuard(null); syncLimits.repoMax = SYNC_REPO_MAX; syncLimits.rootsMax = SYNC_ROOTS_MAX; clearLimits() })
+
+describe('P2-6: files the repo does not keep are checked against the computer\'s base', () => {
+  test('zip entry: a teammate\'s newer media is kept, the computer\'s version next to it (stale base; no base at all)', async () => {
+    const v1 = png(2 * MB, 1)
+    const base = await now()
+    expect(await tree(syncId)).not.toContain('assets/hero.png')
+    put('assets/hero.png', png(2 * MB, 2)) // the teammate; main does not move
+    expect(await now()).toBe(base)
+    const r = await send(alice, syncId, { chatId: aliceChat, base, bases: [{ path: 'assets/hero.png', baseSha256: sha(v1) }] }, zipOf({ 'assets/hero.png': png(2 * MB, 3) }))
+    expect(r.status).toBe(200)
+    expect(r.body.needsCombine).toBeUndefined()
+    expect(r.body.applied).toEqual([])
+    expect(r.body.keptBoth.map((k: { path: string }) => k.path)).toEqual(['assets/hero.png'])
+    expect(fs.readFileSync(teamFile('assets/hero.png')).equals(png(2 * MB, 2))).toBe(true)
+    expect(fs.readFileSync(teamFile(r.body.keptBoth[0].copy)).equals(png(2 * MB, 3))).toBe(true)
+    // an old client (no bases): the base is unknown, never the team's sha256 now
+    const r2 = await send(alice, syncId, { chatId: aliceChat, base: await now() }, zipOf({ 'assets/hero.png': png(2 * MB, 4) }))
+    expect(r2.body.applied).toEqual([])
+    expect(r2.body.keptBoth.map((k: { path: string }) => k.path)).toEqual(['assets/hero.png'])
+    expect(fs.readFileSync(teamFile('assets/hero.png')).equals(png(2 * MB, 2))).toBe(true)
+  })
+
+  test('zip entry: the right base is written; the same bytes need no base; unchanged media stays on the fast path', async () => {
+    const v2 = png(2 * MB, 2)
+    const r = await send(alice, syncId, { chatId: aliceChat, base: await now(), bases: [{ path: 'assets/hero.png', baseSha256: sha(v2) }] }, zipOf({ 'assets/hero.png': png(2 * MB, 5) }))
+    expect(r.body).toMatchObject({ applied: ['assets/hero.png'], keptBoth: [] })
+    expect(fs.readFileSync(teamFile('assets/hero.png')).equals(png(2 * MB, 5))).toBe(true)
+    // the same bytes again with no base: nothing to keep both
+    const same = await send(alice, syncId, { chatId: aliceChat, base: await now() }, zipOf({ 'assets/hero.png': png(2 * MB, 5) }))
+    expect(same.body).toMatchObject({ applied: ['assets/hero.png'], keptBoth: [] })
+    // a text file next to unchanged media: written at once, the media untouched
+    const t = await send(alice, syncId, { chatId: aliceChat, base: await now() }, zipOf({ 'notes.txt': 'n\n' }))
+    expect(t.body.needsCombine).toBeUndefined()
+    expect(t.body).toMatchObject({ applied: ['notes.txt'], keptBoth: [] })
+    expect(fs.readFileSync(teamFile('assets/hero.png')).equals(png(2 * MB, 5))).toBe(true)
+  })
+
+  test('media upload: a teammate\'s newer version is kept both; the right base is written', async () => {
+    put('assets/hero.png', png(2 * MB, 6))
+    const stale = await send(alice, syncId, { chatId: aliceChat, base: await now(), media: [{ path: 'assets/hero.png', uploadId: await upload('assets/hero.png', png(2 * MB, 7)), baseSha256: sha(png(2 * MB, 5)) }] })
+    expect(stale.body.applied).toEqual([])
+    expect(stale.body.keptBoth.map((k: { path: string }) => k.path)).toEqual(['assets/hero.png'])
+    expect(fs.readFileSync(teamFile('assets/hero.png')).equals(png(2 * MB, 6))).toBe(true)
+    const ok = await send(alice, syncId, { chatId: aliceChat, base: await now(), media: [{ path: 'assets/hero.png', uploadId: await upload('assets/hero.png', png(2 * MB, 8)), baseSha256: sha(png(2 * MB, 6)) }] })
+    expect(ok.body.applied).toEqual(['assets/hero.png'])
+  }, 60_000)
+
+  test('deletes of media and of a file over 5 MB: not done when the teammate changed it or the base is unknown', async () => {
+    put('assets/hero.png', png(2 * MB, 9))
+    const v8 = sha(png(2 * MB, 8)), v9 = sha(png(2 * MB, 9))
+    let r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['assets/hero.png'], bases: [{ path: 'assets/hero.png', baseSha256: v8 }] })
+    expect(r.body.applied).toEqual([])
+    expect(fs.existsSync(teamFile('assets/hero.png'))).toBe(true)
+    r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['assets/hero.png'] })
+    expect(r.body.applied).toEqual([])
+    expect(fs.existsSync(teamFile('assets/hero.png'))).toBe(true)
+    // over 5 MB (not media): the same
+    put('render/big.bin', Buffer.alloc(6 * MB, 1))
+    const b1 = sha(Buffer.alloc(6 * MB, 1))
+    await now()
+    put('render/big.bin', Buffer.alloc(6 * MB, 2))
+    for (const bases of [[{ path: 'render/big.bin', baseSha256: b1 }], [], [{ path: 'render/big.bin', baseSha256: null }]]) {
+      r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['render/big.bin'], bases })
+      expect(r.body.applied).toEqual([])
+      expect(fs.existsSync(teamFile('render/big.bin'))).toBe(true)
+    }
+    // the computer's base is the team file: deleted
+    r = await send(alice, syncId, { chatId: aliceChat, base: await now(), deletes: ['assets/hero.png', 'render/big.bin'], bases: [{ path: 'assets/hero.png', baseSha256: v9 }, { path: 'render/big.bin', baseSha256: sha(Buffer.alloc(6 * MB, 2)) }] })
+    expect(r.body.applied.sort()).toEqual(['assets/hero.png', 'render/big.bin'])
+    expect(fs.existsSync(teamFile('assets/hero.png'))).toBe(false)
+    expect(fs.existsSync(teamFile('render/big.bin'))).toBe(false)
+  }, 60_000)
+
+  test('frames folder: a small picture a teammate changed is kept both', async () => {
+    for (let i = 0; i <= 200; i++) put(`frames/f${String(i).padStart(3, '0')}.png`, png(100, i % 250))
+    await now()
+    expect((await tree(syncId)).some((p) => p.startsWith('frames/'))).toBe(false)
+    put('frames/f000.png', png(120, 77))
+    for (const bases of [[{ path: 'frames/f000.png', baseSha256: sha(png(100, 0)) }], []]) {
+      const r = await send(alice, syncId, { chatId: aliceChat, base: await now(), bases }, zipOf({ 'frames/f000.png': png(100, 88) }))
+      expect(r.body.needsCombine).toBeUndefined()
+      expect(r.body.applied).toEqual([])
+      expect(r.body.keptBoth.map((k: { path: string }) => k.path)).toEqual(['frames/f000.png'])
+      expect(fs.readFileSync(teamFile('frames/f000.png')).equals(png(120, 77))).toBe(true)
+    }
+    fs.rmSync(teamFile('frames'), { recursive: true, force: true })
+  }, 60_000)
+
+  test('a fresh computer (base null) on a folder of media only: the team\'s media is kept', async () => {
+    put('only/hero.png', png(2 * MB, 1))
+    const r0 = await link(alice, aliceChat, 'only')
+    expect(r0.body.head).toBeNull()
+    const id = r0.body.syncId
+    const r = await send(alice, id, { chatId: aliceChat, base: null }, zipOf({ 'hero.png': png(2 * MB, 2) }))
+    expect(r.body.needsCombine).toBeUndefined()
+    expect(r.body.applied).toEqual([])
+    expect(r.body.keptBoth.map((k: { path: string }) => k.path)).toEqual(['hero.png'])
+    expect(fs.readFileSync(teamFile('only/hero.png')).equals(png(2 * MB, 1))).toBe(true)
+    // the same bytes: no copy
+    const same = await send(alice, id, { chatId: aliceChat, base: null }, zipOf({ 'hero.png': png(2 * MB, 1) }))
+    expect(same.body).toMatchObject({ applied: ['hero.png'], keptBoth: [] })
+  })
+
+  test('a path twice in bases is refused', async () => {
+    const r = await send(alice, syncId, { chatId: aliceChat, base: await now(), bases: [{ path: 'a.png', baseSha256: null }, { path: 'a.png', baseSha256: null }] })
+    expect(r.status).toBe(400)
+  })
+})
+
+describe('P2-7: a reader cannot multiply the disk use', () => {
+  test('link: limited per person and project, whatever the subfolder name', async () => {
+    for (const d of ['s1', 's2']) files().save(ids.alice, `${folder}/${d}/x.txt`, 'x\n', null)
+    const codes: number[] = []
+    for (let i = 0; i < 11; i++) codes.push((await link(bob, bobChat, [undefined, 's1', 's2'][i % 3])).status)
+    expect(codes.slice(0, 10).every((c) => c === 200)).toBe(true)
+    expect(codes[10]).toBe(429)
+  })
+
+  test('the limiter keeps a bounded number of keys', () => {
+    const s = syncOf(h.ctx) as unknown as { limit: (k: string, max: number) => void; recent: Map<string, number[]> }
+    for (let i = 0; i < 10_050; i++) s.limit(`x:${i}`, 10)
+    expect(s.recent.size).toBeLessThanOrEqual(10_000)
+  })
+
+  test('at most SYNC_ROOTS_MAX synced folders per project: nested links refused; a linked folder again and a gone one are fine', async () => {
+    let nested = 'n1'
+    files().save(ids.alice, `${folder}/n1/n2/n3/n4/n5/n6/x.txt`, 'x\n', null)
+    const live = () => (h.ctx.db.query('SELECT id FROM sync_roots WHERE project_id = ?').all(projectId) as { id: string }[]).filter((r) => syncOf(h.ctx).rootById(r.id)).length
+    let refused: any = null
+    for (let i = 1; i <= 6 && !refused; i++) {
+      const r = await link(bob, bobChat, nested)
+      if (r.status !== 200) refused = r
+      nested += `/n${i + 1}`
+    }
+    expect(refused?.status).toBe(400)
+    expect(refused?.body.error.params.reason).toBe('too_many_roots')
+    expect(live()).toBe(SYNC_ROOTS_MAX)
+    // one that is linked already: still linked
+    expect((await link(bob, bobChat)).status).toBe(200)
+    expect((await link(bob, bobChat, 'n1')).status).toBe(200)
+    // a synced folder whose folder is gone no longer counts
+    files().remove(ids.alice, `${folder}/s1`)
+    expect((await link(bob, bobChat, 'n1/n2/n3/n4/n5/n6')).status).toBe(200)
+  })
+
+  test('the team-side commit (a reader\'s receive) is refused over the repo cap; main stays', async () => {
+    const before = await now()
+    syncLimits.repoMax = syncOf(h.ctx).repo(syncId).bytes() + 1000
+    files().save(ids.alice, `${folder}/grow.txt`, 'g'.repeat(50_000), null)
+    const r = await changes(bob, syncId, bobChat)
+    expect(r.status).toBe(413)
+    expect(r.body.error.params.reason).toBe('repo_full')
+    expect(await head(syncId)).toBe(before)
+    syncLimits.repoMax = SYNC_REPO_MAX
+    expect((await changes(bob, syncId, bobChat)).status).toBe(200)
+  })
+
+  test('the team-side commit and a new synced folder are refused while the team\'s storage is full (plan guard; free-disk floor)', async () => {
+    syncLimits.rootsMax = 100 // the test before used them all
+    const before = await now()
+    files().save(ids.alice, `${folder}/grow2.txt`, 'h'.repeat(50_000), null)
+    files().save(ids.alice, `${folder}/fresh/x.txt`, 'x\n', null)
+    const full = { bsize: 4096, blocks: 20 * GiB / 4096, bfree: 0.1 * GiB / 4096, bavail: 0.1 * GiB / 4096 }
+    for (const enforce of [true, false]) {
+      configureStorageGuard({ root: '/', statfs: () => full, enforce: () => enforce })
+      const r = await changes(bob, syncId, bobChat)
+      expect({ enforce, status: r.status }).toEqual({ enforce, status: 507 })
+      expect(await head(syncId)).toBe(before)
+      const l = await link(bob, bobChat, 'fresh')
+      expect({ enforce, status: l.status }).toEqual({ enforce, status: 507 })
+    }
+    configureStorageGuard(null)
+    expect((await changes(bob, syncId, bobChat)).status).toBe(200)
+    // nothing new on the team: a receive still works on a full disk
+    configureStorageGuard({ root: '/', statfs: () => full, enforce: () => true })
+    expect((await changes(bob, syncId, bobChat)).status).toBe(200)
+  })
+})

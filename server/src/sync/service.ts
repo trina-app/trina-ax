@@ -21,7 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { PRODUCT } from '@mycel/shared'
-import { SyncSendMeta, SYNC_NO_HISTORY_FROM, SYNC_REPO_MAX, type SyncChangesList, type SyncLinked, type SyncRefusal, type SyncSent } from '@mycel/shared/api'
+import { SyncSendMeta, SYNC_NO_HISTORY_FROM, SYNC_REPO_MAX, SYNC_ROOTS_MAX, type SyncChangesList, type SyncLinked, type SyncRefusal, type SyncSent } from '@mycel/shared/api'
 import { foldCollisions, judgePath } from '@mycel/shared/manifest/exclude'
 import type { AppContext } from '../context'
 import { newId } from '../db'
@@ -39,7 +39,7 @@ import { componentC } from '../team-files/component'
 import { savableAsText, type TeamFiles } from '../team-files/service'
 import { hashFile } from '../team-files/place'
 import { uploadTypeProblem } from '../uploads/file-type'
-import { assertStorageRoom } from '../system/storage'
+import { assertStorageRoom, simpleRoom, storageRoom, storageSnapshot } from '../system/storage'
 import { syncGit, type GitState } from './git'
 import { mediaKind, type MediaKind } from './media'
 import { frameFolders, inRepo, loadStateCache, readFolderState, readForRepo, saveStateCache, type FileInfo, type FolderState } from './state'
@@ -48,6 +48,8 @@ import { BadZip, readSendZip, type SentFile } from './zip'
 import { openJournal, closeJournal, recoverJournals, type JournalWrite } from './journal'
 
 export const SYNC_RATE = { linkPerMinute: 10, sendPerMinute: 30, receivePerMinute: 60 }
+/** The repo cap and the synced folders of one project at most (tests lower them). */
+export const syncLimits = { repoMax: SYNC_REPO_MAX, rootsMax: SYNC_ROOTS_MAX }
 
 interface RootRow { id: string; kind: 'project' | 'folder'; project_id: string; folder_id: string | null; head: string | null }
 
@@ -92,7 +94,11 @@ export class SyncService {
     if (list.length >= max) { this.recent.set(key, list); throw new HttpError('rate_limited', undefined, { retryAfter: Math.max(1, Math.ceil((60_000 - (at - list[0]!)) / 1000)) }) }
     list.push(at)
     this.recent.set(key, list)
-    if (this.recent.size > 10_000) for (const [k, ts] of this.recent) if (!ts.some((x) => at - x < 60_000)) this.recent.delete(k)
+    if (this.recent.size > 10_000) {
+      for (const [k, ts] of this.recent) if (!ts.some((x) => at - x < 60_000)) this.recent.delete(k)
+      // still over: the oldest keys go (a backstop; every key is a person and a project or synced folder that exists)
+      for (const k of this.recent.keys()) { if (this.recent.size <= 10_000) break; this.recent.delete(k) }
+    }
   }
 
   // ---------------- who and where ----------------
@@ -182,7 +188,6 @@ export class SyncService {
     const cp = this.chatProject(userId, chatId)
     // after the chat: someone who cannot see it learns nothing of the server
     this.needGit()
-    this.limit(`link:${userId}:${cp.projectId}:${subfolder ?? ''}`, SYNC_RATE.linkPerMinute)
     let folder = cp.folder
     if (subfolder) {
       // a name the sync never takes (an excluded or refused name) is not a folder it can link
@@ -197,9 +202,16 @@ export class SyncService {
       if (isUnderAny(subfolder, this.limitedIn(cp.folder))) refuse('validation', 'bad_subfolder')
     }
     this.access(user, folder, 'read')
+    // after the checks, per person and project: another subfolder name is not another allowance
+    this.limit(`link:${userId}:${cp.projectId}`, SYNC_RATE.linkPerMinute)
     const folderId = subfolder ? ensureFolderRow(this.ctx.db, folder).id : null
     let row = this.ctx.db.query("SELECT id, kind, project_id, folder_id, head FROM sync_roots WHERE project_id = ? AND COALESCE(folder_id, '') = ?").get(cp.projectId, folderId ?? '') as RootRow | null
     if (!row) {
+      // a new synced folder is a new repo with its own copy of its files: a few per project (nested links would
+      // multiply the disk use), and room on the team's disk before it is made
+      const rows = this.ctx.db.query('SELECT id FROM sync_roots WHERE project_id = ?').all(cp.projectId) as { id: string }[]
+      if (rows.filter((r) => this.rootById(r.id)).length >= syncLimits.rootsMax) refuse('validation', 'too_many_roots')
+      assertSyncRoom(0)
       const id = newId()
       this.ctx.db.query('INSERT INTO sync_roots (id, kind, project_id, folder_id, mode, linked_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(id, folderId ? 'folder' : 'project', cp.projectId, folderId, 'trina', userId, new Date().toISOString())
@@ -271,6 +283,15 @@ export class SyncService {
       const oid = blobOid(b)
       if (oid !== e.oid) e.oid = oid
       blobs.push(b)
+    }
+    // the same caps as a send (any reader's receive runs this): the repo's size and the team's storage
+    const adding = blobs.reduce((n, b) => n + b.length, 0)
+    if (adding) {
+      if (repo.bytes() + adding > syncLimits.repoMax) {
+        this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
+        refuse('payload_too_large', 'repo_full')
+      }
+      assertSyncRoom(adding)
     }
     await repo.writeBlobs(blobs)
     const entries = [...want.values()].sort((a, b) => (a.path < b.path ? -1 : 1))
@@ -363,6 +384,7 @@ export class SyncService {
     // no limited subfolder, no path twice
     const paths = [...sent.map((f) => f.path), ...meta.deletes, ...meta.media.map((m) => m.path)]
     if (new Set(paths).size !== paths.length) refuse('validation', 'bad_path', 'a path is in the send twice')
+    if (new Set(meta.bases.map((b) => b.path)).size !== meta.bases.length) refuse('validation', 'bad_path', 'a path is in bases twice')
     for (const p of paths) {
       const v = judgePath(p)
       if (v.kind !== 'ok') refuse('validation', 'bad_path', v.kind === 'refuse' ? v.reason : `left out by the sync (${v.rule})`)
@@ -456,9 +478,9 @@ export class SyncService {
     }
     if (missing.size) throw new HttpError('conflict')
     // the plan's storage: the repo's new objects and the team files the send writes
-    assertStorageRoom(blobs.reduce((n, b) => n + b.length, 0) + sent.reduce((n, f) => n + f.bytes.length, 0))
+    assertSyncRoom(blobs.reduce((n, b) => n + b.length, 0) + sent.reduce((n, f) => n + f.bytes.length, 0))
     await repo.writeBlobs(blobs)
-    if (repo.bytes() > SYNC_REPO_MAX) {
+    if (repo.bytes() > syncLimits.repoMax) {
       this.ctx.db.query('UPDATE sync_roots SET bytes = ? WHERE id = ?').run(repo.bytes(), root.row.id)
       refuse('payload_too_large', 'repo_full')
     }
@@ -478,7 +500,13 @@ export class SyncService {
     ]
     const journalId = openJournal(this.ctx.db, { rootId: root.row.id, kind: 'send', from: main, intended: commit, writes })
     await syncHooks.afterJournal?.()
-    // 4. one conditional write per file, as the person; the hash from main, else keep both
+    // 4. one conditional write per file, as the person, else keep both. The content a write or delete is based on: for a
+    // path main tracks, main's (= the team file after the team-side commit; main is the computer's base). For a path the
+    // repo does not keep (media over 1 MB, frames, over 5 MB) main says nothing, and the team file now is not what the
+    // computer had: the computer's own base sha256 (`bases`; unknown = null: a write is kept both unless the bytes are
+    // the same, a delete is not done)
+    const bases = new Map(meta.bases.map((b) => [b.path, b.baseSha256]))
+    const baseOfPath = (p: string): string | null => (team.entries.has(p) ? (team.state.files.get(p)?.sha256 ?? null) : (bases.get(p) ?? null))
     const applied: string[] = []
     const keptBoth: SyncSent['keptBoth'] = []
     const by = { turnId, tool: 'sync' }
@@ -487,7 +515,7 @@ export class SyncService {
     fs.mkdirSync(tmp, { recursive: true, mode: 0o700 })
     let n = 0
     for (const f of sent) {
-      const baseSha = team.state.files.get(f.path)?.sha256 ?? null
+      const baseSha = baseOfPath(f.path)
       const text = savableAsText(f.path) ? utf8(f.bytes) : null
       let res
       if (text !== null) res = this.files.save(userId, rel(f.path), text, baseSha, by)
@@ -509,9 +537,12 @@ export class SyncService {
     for (const p of meta.deletes) {
       const was = team.state.files.get(p)
       if (!was) { applied.push(p); continue }
-      // an edit on the team meanwhile wins over the delete (plan "Edit against delete")
+      // an edit on the team meanwhile wins over the delete (plan "Edit against delete"); a delete with no known base
+      // never removes a file
+      const based = baseOfPath(p)
+      if (based === null) continue
       const now = await hashFile(path.join(this.teamRoot, root.folder, p)).catch(() => null)
-      if (now !== null && now !== was.sha256) continue
+      if (now !== null && now !== based) continue
       try { this.files.remove(userId, rel(p), null); applied.push(p) } catch (e) { if (!(e instanceof Denied || e instanceof ToolError || e instanceof HttpError)) throw e }
       await syncHooks.afterWrite?.(++n)
     }
@@ -524,6 +555,17 @@ export class SyncService {
     audit(this.ctx.db, { actor: userId, action: 'sync.send', target: root.row.id, detail: { chatId: meta.chatId, turnId, files: sent.length, media: media.length, deletes: meta.deletes.length, bytes: sent.reduce((s, f) => s + f.bytes.length, 0) + media.reduce((s, m) => s + m.size, 0), keptBoth: keptBoth.length } })
     return { head: commit, applied, conflicts: [], keptBoth }
   }
+}
+
+/** Room for `bytes` more on the team's disk: the plan's guard (assertStorageRoom); where it does not run (a Mac without
+ * a plan) the free-disk floor the AI's writes keep (simpleRoom). */
+function assertSyncRoom(bytes: number): void {
+  const r = storageRoom(bytes)
+  if (r === null) {
+    if (simpleRoom(bytes) === false) throw new HttpError('storage_full', undefined, { params: { reason: 'storage_full', freeBytes: storageSnapshot()?.freeBytes ?? 0 } })
+    return
+  }
+  if (!r.ok) assertStorageRoom(bytes)
 }
 
 const sha256 = (b: Uint8Array) => crypto.createHash('sha256').update(b).digest('hex')
