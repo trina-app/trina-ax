@@ -49,7 +49,7 @@ import { atLeast, isStaff, withMoreHiddenFolders, type Principal } from '../poli
 import { walk } from '../policy/resolve'
 import { sideRoomOf } from './side-room'
 import { tr } from './i18n'
-import { askShownAnswer } from './ask-record'
+import { askShownAnswer, cardAnswerLine } from './ask-record'
 import { formBlank, formQuestions, formShown, formText } from './ask-form'
 import { CARD_LATER_TOOLS, questionsWaitInCall } from './open-questions'
 import { optionWords, threadOptionWords } from './share-words'
@@ -1939,7 +1939,10 @@ function bTools(exec: TurnExec): Tool[] {
         // the AI gets the real answer as this call's result. A card that asks several: one text with each question and its
         // answer, written here from the answers per question (chat/ask-form.ts)
         const form = formQuestions(request)
-        exec.patchToolStep('ask_user', () => ({ detail: (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000) }))
+        const shown = (form ? formShown(form, answer, L) : askShownAnswer(answer, request.kind === 'ask_user' ? request.options ?? [] : [], L)).slice(0, 4000)
+        // in view under the step, folded or not: each question with what was chosen (QA 12-04 NEW-A-1)
+        const inView = form ? shown : request.kind === 'ask_user' ? cardAnswerLine(request, answer, L) : null
+        exec.patchToolStep('ask_user', () => ({ detail: shown, ...(inView ? { answer: inView.slice(0, 4000) } : {}) }))
         if (form) answer = formText(form, answer, formBlank(L))
         return { ...text(JSON.stringify({ answer })), summary: 'ask_user -> answered' }
       },

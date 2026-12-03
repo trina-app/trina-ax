@@ -41,7 +41,7 @@ import { CHAT_FILES_NONE } from './places'
 import { copyWorkFile, isWorkPath, namesWorkFolder, noWorkText, readWorkSmall, shownWorkPath, walkWork, workAliasRel, workEntries, workRel, NO_WORK_WORDS, WORK_GREP_TOTAL_MAX, WORK_RENEWED_WORDS, WORK_WRITE_WORDS, WORK_WALK_MAX, type NoWorkWhy, type WorkFolder } from '../devenv/work-files'
 import { locsOfRange } from './locations'
 import type { SourceLoc } from '@mycel/shared/api'
-import { atomicWrite, conflictCopyName, fileEvent, moveToTrash, readHead, readRegular, recordConflictCopy, saveVersion, sha256 } from './store'
+import { atomicWrite, conflictCopyName, KEPT_BOTH_SAY, fileEvent, moveToTrash, readHead, readRegular, recordConflictCopy, saveVersion, sha256 } from './store'
 import { newId } from '../db'
 import { consumeSkillApproval, editedText, requireSkillApproval } from '../skills/guard'
 import { refuseSkillScriptCopy } from '../skills/script-copies'
@@ -2492,7 +2492,7 @@ export class FileService {
     fileEvent(this.db, { turnId: ctx.turnId, userId: ctx.user.id, path: copyRel, action: 'create', size: data.length, sha256: sha256(data), detail: { conflictCopyOf: rel } })
     this.changed(ctx, copyRel, 'create')
     const who = last?.name ? ` by ${last.name}` : ''
-    return { text: `Conflict: '${rel}' was changed${who} after you read it. The original was left unchanged; your version was saved as '${copyRel}'. Tell the user about both files.`,
+    return { text: `Conflict: '${rel}' was changed${who} after you read it. The original was left unchanged; your version was saved as '${copyRel}'. ${KEPT_BOTH_SAY}`,
       summary: `${what} -> conflict copy ${copyRel}` }
   }
 

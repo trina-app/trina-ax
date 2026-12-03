@@ -7,7 +7,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CHROME_EXTENSION_IDS } from '@mycel/shared/chrome-native'
-import { addToClaudeDesktop, hostManifest, install, parseOnly, removeFromClaudeDesktop, uninstall } from '../../chrome-extension/local/src/install'
+import { addToClaudeDesktop, claudeCodeConfig, type InstallDeps, codexConfig, codexEntry, hostManifest, ourEntry, install, parseOnly, removeFromClaudeDesktop, setupApps, uninstall } from '../../chrome-extension/local/src/install'
+import { fakeMcpApps } from '../lib/fake-mcp-apps'
 import { pathsFor, pathsOfProgram } from '../../chrome-extension/local/src/paths'
 import { installScript } from '../../chrome-extension/local/build'
 
@@ -21,19 +22,23 @@ const deps = () => {
   fs.mkdirSync(path.join(home, 'bin'), { recursive: true })
   for (const n of ['claude', 'codex']) fs.writeFileSync(path.join(home, 'bin', n), '#!/bin/sh\n', { mode: 0o755 })
   fs.writeFileSync(path.join(home, 'self'), 'program bytes')
-  return {
+  const d: InstallDeps & { env: { env: Record<string, string> }; self: string } = {
     paths, home, ids: [STORE], log: (l: string) => lines.push(l),
-    env: { platform: 'darwin' as const, home, env: { PATH: path.join(home, 'bin'), MYCEL_CHROME_DATA_DIRS: `chrome=${ud}` }, overrides: true },
-    run: (file: string, args: string[]) => { calls.push([path.basename(file), ...args]); return true },
+    env: { platform: 'darwin' as const, home, env: { PATH: path.join(home, 'bin'), MYCEL_CHROME_DATA_DIRS: `chrome=${ud}` } as Record<string, string>, overrides: true },
+    // the apps' own commands change their settings files, as the real ones do
+    run: fakeMcpApps((): { claude: string; codex: string } => ({ claude: claudeCodeConfig(d).file, codex: codexConfig(d).file }), (c) => calls.push(c), (app, args) => failing?.(app, args) ?? false),
     self: path.join(home, 'self'),
   }
+  return d
 }
+let failing: ((app: string, args: string[]) => boolean) | undefined
 
 beforeEach(() => {
   home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tci-')))
   ud = fs.mkdtempSync(path.join(os.tmpdir(), 'tci-ud-'))
   lines = []
   calls = []
+  failing = undefined
 })
 afterEach(() => { for (const d of [home, ud]) fs.rmSync(d, { recursive: true, force: true }) })
 
@@ -89,7 +94,9 @@ describe('install', () => {
     lines = []
     const other = path.join(home, 'other-codex')
     const e = deps()
-    await install({ ...e, env: { ...e.env, env: { ...e.env.env, CODEX_HOME: other, CLAUDE_CONFIG_DIR: path.join(home, 'cc') } } }, { profiles: 'none' })
+    e.env.env.CODEX_HOME = other
+    e.env.env.CLAUDE_CONFIG_DIR = path.join(home, 'cc')
+    await install(e, { profiles: 'none' })
     expect(lines).toContain(`✓ Added to Codex (${path.join(other, 'config.toml')}, from CODEX_HOME)`)
     expect(lines).toContain(`✓ Added to Claude Code (${path.join(home, 'cc', '.claude.json')}, from CLAUDE_CONFIG_DIR)`)
   })
@@ -98,7 +105,8 @@ describe('install', () => {
     fs.mkdirSync(desk, { recursive: true })
     const d = deps()
     await install(d, { profiles: 'none', only: ['claude'] })
-    expect(calls.map((c) => c[0])).toEqual(['claude', 'claude'])
+    // nothing there under our name yet: only the add (no remove first)
+    expect(calls.map((c) => c[0])).toEqual(['claude'])
     expect(fs.existsSync(path.join(desk, 'claude_desktop_config.json'))).toBe(false)
     expect(lines.some((l) => l.includes('Codex'))).toBe(false)
     expect(parseOnly('claude, codex')).toEqual(['claude', 'codex'])
@@ -205,5 +213,62 @@ describe('where the program keeps its files', () => {
     expect(pathsOfProgram('/Users/kim/.trina-chrome/bin/trina-chrome')).toEqual(pathsFor('/Users/kim'))
     expect(pathsOfProgram('/tmp/x/trina-chrome-darwin-arm64')).toBeNull()
     expect(pathsOfProgram('/Users/kim/elsewhere/bin/trina-chrome')).toBeNull()
+  })
+})
+
+// re-audit 12-04 C-P3-1: setup replaced, and uninstall removed, a server of the same name another tool added; a failed add
+// left none. Only our own entry is replaced or removed, and ours comes back when the new add fails.
+describe('re-audit 12-04: only our own "trina-chrome" entry in Claude Code and Codex', () => {
+  test('another tool\'s server under our name: setup leaves it and says so; uninstall leaves it', async () => {
+    const d = deps()
+    const claudeFile = claudeCodeConfig(d).file
+    fs.writeFileSync(claudeFile, JSON.stringify({ mcpServers: { 'trina-chrome': { type: 'stdio', command: '/opt/other-tool/bin/server', args: ['x'] } }, projects: {} }))
+    const r = await setupApps(d, ['claude'])
+    expect(r).toEqual([{ app: 'claude', state: 'failed', file: claudeFile }])
+    expect(calls).toEqual([])
+    expect(lines.some((l) => l.includes('already has another server named "trina-chrome" (/opt/other-tool/bin/server)'))).toBe(true)
+    uninstall(d)
+    expect(calls.filter((c) => c[1] === 'mcp')).toEqual([])
+    expect(JSON.parse(fs.readFileSync(claudeFile, 'utf8')).mcpServers['trina-chrome'].command).toBe('/opt/other-tool/bin/server')
+  })
+
+  test('ours from an earlier setup is replaced; a failed add puts the earlier one back', async () => {
+    const d = deps()
+    const codexFile = codexConfig(d).file
+    const older = path.join(d.paths.base, 'bin', 'trina-chrome-0.9')
+    fs.mkdirSync(path.dirname(codexFile), { recursive: true })
+    fs.writeFileSync(codexFile, `model = "o3"\n\n[mcp_servers.trina-chrome]\ncommand = ${JSON.stringify(older)}\nargs = ["mcp"]\n\n[mcp_servers.other]\ncommand = "x"\n`)
+    failing = (app, args) => app === 'codex' && args[1] === 'add' && args.includes(d.paths.program)
+    const r = await setupApps(d, ['codex'])
+    expect(r).toEqual([{ app: 'codex', state: 'failed' }])
+    expect(calls.map((c) => c.slice(0, 3).join(' '))).toEqual(['codex mcp remove', 'codex mcp add', 'codex mcp add'])
+    expect(codexEntry(codexFile)).toEqual({ command: older, args: ['mcp'] })
+    expect(lines.some((l) => l.includes('the earlier setup was put back'))).toBe(true)
+    // the add works now: replaced with this program
+    failing = undefined
+    calls = []
+    expect(await setupApps(d, ['codex'])).toEqual([{ app: 'codex', state: 'added', file: codexFile }])
+    expect(codexEntry(codexFile)).toEqual({ command: d.paths.program, args: ['mcp'] })
+    expect(fs.readFileSync(codexFile, 'utf8')).toContain('[mcp_servers.other]')
+  })
+
+  test('the TOML reader: quoted section names, literal strings, comments; an entry without a command is unknown', () => {
+    const f = path.join(home, 'c.toml')
+    fs.writeFileSync(f, `[mcp_servers."trina-chrome"] # ours\ncommand = 'C:\\Users\\a\\trina-chrome.exe'\nargs = ['mcp']\n`)
+    expect(codexEntry(f)).toEqual({ command: 'C:\\Users\\a\\trina-chrome.exe', args: ['mcp'] })
+    fs.writeFileSync(f, `[mcp_servers.trina-chrome]\nurl = "https://x"\n`)
+    expect(codexEntry(f)).toBe('unknown')
+    expect(codexEntry(path.join(home, 'none.toml'))).toBeNull()
+    // a list over several lines: not read half
+    fs.writeFileSync(f, `[mcp_servers.trina-chrome]\ncommand = "/x/trina-chrome"\nargs = [\n  "mcp",\n]\n`)
+    expect(codexEntry(f)).toBe('unknown')
+  })
+
+  test('our program from an earlier install elsewhere (a package folder) is still ours', () => {
+    const paths = { program: '/home/a/.trina-chrome/bin/trina-chrome', base: '/home/a/.trina-chrome' }
+    expect(ourEntry({ command: '/usr/lib/trina-chrome/trina-chrome', args: ['mcp'] }, paths, 'linux')).toBe(true)
+    expect(ourEntry({ command: '/usr/lib/trina-chrome/trina-chrome', args: ['serve'] }, paths, 'linux')).toBe(false)
+    expect(ourEntry({ command: '/opt/other/server', args: ['mcp'] }, paths, 'linux')).toBe(false)
+    expect(ourEntry('unknown', paths, 'linux')).toBe(false)
   })
 })
