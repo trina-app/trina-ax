@@ -44,6 +44,7 @@ import { folderSharesOf } from '../files/folder-shares'
 import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
+import { dropDeadSyncRoots } from '../sync/cleanup'
 
 /** Files the file screen treats as binary (rendered by the client from /download, never edited as text). */
 const BINARY_EXT = new Set(['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'odt', 'ods', 'odp', 'pdf', 'hwp', 'hwpx', 'zip', 'gz', 'tgz', '7z', 'rar',
@@ -438,8 +439,10 @@ export class TeamFiles {
       try {
         if (o.noVersion) {
           const s = await stage()
-          // checked again right before the one rename: still the content the send was based on
-          if ((await this.sha(r.abs, checkRegular(r.abs))) !== baseSha) { abortStaged(s); inc = null; return keepBoth() }
+          // checked again right before the one rename: still the content the send was based on, and still that very file
+          // after the (yielding) hash, as replacing() does
+          const st0 = checkRegular(r.abs)
+          if ((await this.sha(r.abs, st0)) !== baseSha || !sameFile(st0, checkRegular(r.abs))) { abortStaged(s); inc = null; return keepBoth() }
           commitStaged(s, r.segs)
         } else {
           const done = await this.replacing(r, { userId, kind: 'edit', incoming: stage, skip: (h) => (h !== baseSha ? 'changed' as const : undefined) })
@@ -450,9 +453,12 @@ export class TeamFiles {
       this.extractText(r.rel)
       this.publish([{ path: r.rel, action: 'update', by: this.by(userId), turnId }])
     } else {
-      // not there: new, or deleted on the team meanwhile (the edit wins: plan "Edit against delete")
+      // not there: new, or deleted on the team meanwhile (the edit wins: plan "Edit against delete"). A file someone made
+      // there while staging (a copy across disks takes seconds) is never replaced: both are kept
       const s = await stageInstall(this.root, r.segs.slice(0, -1), src.file)
-      try { commitStaged(s, r.segs) } finally { abortStaged(s) }
+      let taken = false
+      try { commitStaged(s, r.segs, { noReplace: true }) } catch (e) { if ((e as { code?: string }).code !== 'EEXIST') throw e; taken = true } finally { abortStaged(s) }
+      if (taken) return keepBoth()
       fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'create', size, sha256: src.sha256, detail })
       this.extractText(r.rel)
       this.publish([{ path: r.rel, action: 'create', by: this.by(userId), turnId }])
@@ -2539,6 +2545,8 @@ export class TeamFiles {
         }
         db.query('DELETE FROM folders WHERE id = ?').run(fid)
       }
+      // a synced subfolder among them: its hidden repo goes too (server/src/sync/cleanup.ts)
+      if (ids.length) dropDeadSyncRoots(this.ctx)
     }
     sharesPurged(db, t.id)
     db.query('DELETE FROM trash_items WHERE id = ?').run(t.id)
