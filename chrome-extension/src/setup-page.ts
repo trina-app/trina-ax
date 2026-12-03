@@ -32,8 +32,12 @@ function download() {
   const d = setupDownload(chrome.runtime.getManifest().version, os, arch, rpm)
   if (!d) return
   void send({ type: 'localSetupStarted' })
-  // a link to the release file: Chrome turns it into a download and this page stays
-  el('a', { href: d.url }).click()
+  // the release file in a hidden frame: Chrome turns it into a download, and this page stays even when the address
+  // does not answer (offline)
+  document.getElementById('dl')?.remove()
+  const f = el('iframe', { src: d.url, hidden: true })
+  f.id = 'dl'
+  document.body.append(f)
 }
 
 function stateBox(kind: 'wait' | 'ok' | 'error', text: string, ...more: Node[]) {

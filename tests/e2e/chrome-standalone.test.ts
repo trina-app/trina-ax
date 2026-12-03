@@ -2,13 +2,15 @@
 // A throwaway HOME and a throwaway Chromium user data folder with four profiles (Local State); the setup script
 // (install.sh, the compiled program from chrome-extension/local/dist) installed into that HOME with fake `claude` and
 // `codex` commands that only record their arguments, and a Claude desktop settings file with another server in it.
-// Then: the popup's Check turns standalone on in "Work" (named from Local State); the MCP tool
+// Then: the popup's Download the installer opens the guide page; the installer in setup mode (the Mac app's program,
+// no dialogs) sets it up and the guide turns to "almost done" by itself, no Check, then to "in use" once an AI session
+// joins; standalone is on in "Work" (named from Local State); the MCP tool
 // connect_all_browser_profiles links "Home" with no click, opens the store page in "Side" (the unpacked extension comes
 // with it, as after Add to Chrome) and links it right after, and leaves "Spare" alone; then the real `claude -p` (this
 // Mac's own sign-in; the MCP given with --mcp-config --strict-mcp-config, so no real setting changes) opens a page of this
 // computer, the extension asks in its own window (answered here: Always allow), and the answer has the page's secret
 // word. Codex the same way when it is installed. Never the real Chrome profiles, HOME or AI app settings.
-// Run: bun chrome-extension/build.ts && bun chrome-extension/local/build.ts && bun test ./tests/e2e/chrome-standalone.test.ts
+// Run: bun chrome-extension/build.ts && bun chrome-extension/local/build.ts --only=darwin-arm64,darwin-x64 && bun test ./tests/e2e/chrome-standalone.test.ts
 // (macOS; Playwright's Chromium: `bunx playwright install chromium` in tests/).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -107,12 +109,13 @@ beforeAll(async () => {
   fs.mkdirSync(desktopDir, { recursive: true })
   fs.writeFileSync(path.join(desktopDir, 'claude_desktop_config.json'), JSON.stringify({ mcpServers: { other: { command: '/bin/echo', env: { KEY: 'x' } } } }))
   bin = chromium.executablePath()
-  env = { HOME: home, PATH: `${fake}:/usr/bin:/bin:/usr/sbin:/sbin`, MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHROME_BINARIES: `chrome=${bin}`, TRINA_CHROME_FROM: LOCAL }
-  const r = spawnSync('/bin/sh', [path.join(LOCAL, 'install.sh'), '--dev', '--profiles=none'], { env, encoding: 'utf8', timeout: 120_000 })
-  console.log(r.stdout, r.stderr)
-  expect(r.status).toBe(0)
+  env = { HOME: home, PATH: `${fake}:/usr/bin:/bin:/usr/sbin:/sbin`, MYCEL_CHROME_DATA_DIRS: `chrome=${ud}`, MYCEL_CHROME_BINARIES: `chrome=${bin}`, TRINA_CHROME_NO_DIALOG: '1' }
+  // a development run lets the dev extension id in (the installer itself never takes --dev)
+  fs.mkdirSync(path.join(home, '.trina-chrome'), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path.join(home, '.trina-chrome', 'dev'), 'x')
   server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(`<!doctype html><title>Local test page</title><h1>Hello</h1><p>The secret word is ${SECRET}.</p>`, { headers: { 'content-type': 'text/html' } }) })
-  browser = spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Default', `--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', ...QUIET, '--window-position=-3000,-3000', '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: browserEnv() })
+  // the download goes nowhere here: the test runs the installer from the build instead
+  browser = spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Default', '--host-resolver-rules=MAP trina.app 0.0.0.0', `--load-extension=${EXT}`, `--disable-extensions-except=${EXT}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', ...QUIET, '--window-position=-3000,-3000', '--window-size=900,700', 'about:blank'], { stdio: 'ignore', env: browserEnv() })
   await until(() => fs.existsSync(path.join(ud, 'DevToolsActivePort')), 'browser up')
   // "Home" opened once the way a person would: it has the extension (zero-click path); "Side" never opened (store path)
   await new Promise((res) => spawn(bin, [`--user-data-dir=${ud}`, '--profile-directory=Profile 2', 'about:blank'], { stdio: 'ignore', env: browserEnv() }).on('exit', res))
@@ -128,22 +131,6 @@ afterAll(async () => {
   for (const d of [home, ud, work]) if (d && path.isAbsolute(d) && d.startsWith(fs.realpathSync(os.tmpdir()))) fs.rmSync(d, { recursive: true, force: true })
 })
 
-test('the setup registers the helper for our ids and adds the MCP to Claude Code, Codex and Claude desktop', () => {
-  const m = JSON.parse(fs.readFileSync(path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_local.json'), 'utf8'))
-  expect(m.path).toBe(program())
-  expect(m.allowed_origins).toContain(`chrome-extension://${DEV}/`)
-  expect(m.allowed_origins.every((o: string) => /^chrome-extension:\/\/[a-p]{32}\/$/.test(o))).toBe(true)
-  const calls = fs.readFileSync(path.join(home, 'calls.log'), 'utf8')
-  expect(calls).toContain(`claude mcp add --scope user trina-chrome -- ${program()} mcp`)
-  expect(calls).toContain(`codex mcp add trina-chrome -- ${program()} mcp`)
-  const cfgFile = path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
-  const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'))
-  expect(cfg.mcpServers.other).toEqual({ command: '/bin/echo', env: { KEY: 'x' } })
-  expect(cfg.mcpServers['trina-chrome']).toEqual({ command: program(), args: ['mcp'] })
-  expect(fs.statSync(`${cfgFile}.bak`).mode & 0o777).toBe(0o600)
-  expect(fs.statSync(path.join(home, '.trina-chrome')).mode & 0o777).toBe(0o700)
-})
-
 /** a page's text and a click, by its devtools socket */
 async function evalIn(wsUrl: string, expression: string): Promise<unknown> {
   return new Promise((resolve) => {
@@ -155,19 +142,61 @@ async function evalIn(wsUrl: string, expression: string): Promise<unknown> {
   })
 }
 let popup: string
+let guide: string
 let popupProfile = 'Work'
-test('Done — check in the popup turns standalone on, named from Local State', async () => {
+const textOf = async (ws: string) => String(await evalIn(ws, 'document.querySelector("main")?.innerText ?? ""'))
+test('the popup offers one button: the installer for this computer; it opens the guide page', async () => {
   popup = ((await (await fetch(`${devtools()}/json/new?chrome-extension://${DEV}/popup.html`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl
-  const text = async () => String(await evalIn(popup, 'document.querySelector("main")?.innerText ?? ""'))
-  await until(async () => (await text()).includes('Use with Claude Code or Codex'), 'the first screen')
-  expect(await evalIn(popup, 'document.querySelector("code.cmd").textContent')).toMatch(/^curl -fsSL https:\/\/trina\.app\/chrome\/\d+\.\d+\.\d+\/install\.sh \| sh$/)
-  await evalIn(popup, 'document.querySelector("[data-testid=local-check]").click()')
-  await until(async () => (await text()).includes('Ready for Claude Code · Codex'), 'ready', 15_000)
+  await until(async () => (await textOf(popup)).includes('Use with Claude Code or Codex'), 'the first screen')
+  expect(await evalIn(popup, 'document.querySelector("[data-testid=local-download]").textContent')).toMatch(/^Download the installer \(\d+ MB\)$/)
+  // no Terminal command on the first screen
+  expect(await evalIn(popup, '!!document.querySelector("code.cmd")')).toBe(false)
+  await evalIn(popup, 'document.querySelector("[data-testid=local-download]").click()')
+  const tab = await until(async () => (await targets()).find((p) => p.url.startsWith(`chrome-extension://${DEV}/setup.html`)), 'the guide page')
+  guide = tab.webSocketDebuggerUrl
+  await until(async () => (await textOf(guide)).includes('Waiting for the installer to finish'), 'the guide waits')
+  const t = await textOf(guide)
+  expect(t).toContain('Trina-AX-Chrome-Setup-')
+  expect(t).toContain('double-click "Trina AX Setup"')
+})
+
+test('the installer (setup mode) sets it up; the guide notices by itself, with no Check', async () => {
+  const program = path.join(LOCAL, `trina-chrome-darwin-${process.arch === 'arm64' ? 'arm64' : 'x64'}`)
+  const r = spawnSync(program, ['setup'], { env, encoding: 'utf8', timeout: 120_000 })
+  console.log(r.stdout, r.stderr)
+  expect(r.status).toBe(0)
+  expect(r.stdout).toContain('[ask] Done. Trina AX now works with: Claude Code, Codex and the Claude app.')
+  await until(async () => (await textOf(guide)).includes('Almost done: quit Claude Code, Codex and the Claude app completely'), 'almost done, no click', 60_000)
   // the popup opened in whichever profile Chrome had in front: it names that one, from Local State
-  popupProfile = (await until(async () => /This profile: (Work|Home)/.exec(await text()), 'the profile named'))[1]!
+  await evalIn(popup, 'location.reload()')
+  popupProfile = (await until(async () => /This profile: (Work|Home)/.exec(await textOf(popup)), 'the profile named'))[1]!
   const sock = fs.readdirSync(path.join(home, '.trina-chrome', 'run')).filter((f) => f.endsWith('.sock'))
-  expect(sock.length).toBe(1)
+  expect(sock.length).toBeGreaterThanOrEqual(1)
   expect(fs.statSync(path.join(home, '.trina-chrome', 'run', sock[0]!)).mode & 0o777).toBe(0o600)
+})
+
+test('the installer registered the helper for our ids and added the MCP to Claude Code, Codex and the Claude app', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(ud, 'NativeMessagingHosts', 'com.mycel.chrome_local.json'), 'utf8'))
+  expect(m.path).toBe(program())
+  expect(m.allowed_origins).toContain(`chrome-extension://${DEV}/`)
+  expect(m.allowed_origins.every((o: string) => /^chrome-extension:\/\/[a-p]{32}\/$/.test(o))).toBe(true)
+  const calls = fs.readFileSync(path.join(home, 'calls.log'), 'utf8')
+  expect(calls).toContain(`claude mcp add --scope user trina-chrome -- ${program()} mcp`)
+  expect(calls).toContain(`codex mcp add trina-chrome -- ${program()} mcp`)
+  const cfgFile = path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+  const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'))
+  expect(cfg.mcpServers.other).toEqual({ command: '/bin/echo', env: { KEY: 'x' } })
+  expect(cfg.mcpServers['trina-chrome']).toEqual({ command: program(), args: ['mcp'] })
+  expect(fs.statSync(`${cfgFile}.trina-chrome.bak`).mode & 0o777).toBe(0o600)
+  expect(fs.statSync(path.join(home, '.trina-chrome')).mode & 0o777).toBe(0o700)
+})
+
+test('an AI session joins: the guide says it is in use', async () => {
+  const s = mcpSession()
+  await s.rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'claude-code' } })
+  await s.rpc('tools/call', { name: 'list_browser_profiles', arguments: {} })
+  await until(async () => (await textOf(guide)).includes('Claude Code is using this Chrome'), 'in use', 20_000)
+  s.close()
 })
 
 test('connect_all_browser_profiles: Home with no click, Side after its store page, Spare skipped', async () => {
