@@ -23,6 +23,8 @@ export const LOCAL_RUN_PREFIX = 'mcp:local:'
 export const LOCAL_RUNS_MAX = 4
 /** the folder of the local program under the person's home (0700) */
 export const CHROME_LOCAL_DIR = '.trina-chrome'
+/** where a Linux package puts the program (root's; the person's own files stay in ~/.trina-chrome) */
+export const CHROME_LOCAL_LINUX_DIR = '/opt/trina-chrome'
 /** the MCP server's name in the AI apps' settings */
 export const CHROME_LOCAL_MCP_NAME = 'trina-chrome'
 
@@ -80,18 +82,42 @@ export const LocalExtFrame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('local.offer'), from: z.string().max(200), settings: LocalSiteSettings }),
   /** Disconnect one AI app (its sessions) */
   z.object({ type: z.literal('local.disconnect'), client: z.string().max(64) }),
+  /** add the MCP server to this person's AI apps (Claude Code, Codex, the Claude app): sent by the guide page once the
+   * helper says they were not set up for this person yet (a Linux package cannot reach anyone's home), and by Set up
+   * again. `force`: also when this person was set up before (an app they removed it from gets it again). */
+  z.object({ type: z.literal('local.setupApps'), force: z.boolean() }),
+  /** "Also remove from this computer": the helper runs the uninstall for this person */
+  z.object({ type: z.literal('local.uninstall') }),
 ])
 export type LocalExtFrame = z.infer<typeof LocalExtFrame>
 
+/** One AI app's setup: added (with the settings file it changed), absent (not on this computer), or failed (the line
+ * to type, when its own command did not work) */
+export const LocalAppResult = z.object({
+  app: z.enum(['claude', 'codex', 'claude-desktop']),
+  state: z.enum(['added', 'absent', 'failed']),
+  file: z.string().max(500).optional(),
+})
+export type LocalAppResult = z.infer<typeof LocalAppResult>
+
 /** helper -> extension (beside the team mode's server frames) */
 export const LocalHostFrame = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('local.ready'), protocol: z.number().int(), minProtocol: z.number().int(), version: z.string().max(40), profile: LocalProfile.nullable() }),
+  z.object({ type: z.literal('local.ready'), protocol: z.number().int(), minProtocol: z.number().int(), version: z.string().max(40), profile: LocalProfile.nullable(),
+    /** the AI apps were set up for this person (by the installer, the setup command or an earlier local.setupApps);
+     * missing from an older helper: taken as set up */
+    appsSetUp: z.boolean().optional(),
+    /** what that setup found and changed (the guide page says "no AI app found" from it) */
+    apps: z.array(LocalAppResult).max(10).optional() }),
   /** the two sides cannot talk: which one is older */
   z.object({ type: z.literal('local.mismatch'), protocol: z.number().int(), minProtocol: z.number().int(), version: z.string().max(40) }),
   z.object({ type: z.literal('local.clients'), clients: z.array(LocalClient).max(64) }),
   z.object({ type: z.literal('local.progress'), rows: z.array(ConnectRow).max(300), done: z.boolean() }),
   /** another profile offers its site settings: this profile's person decides in its own window */
   z.object({ type: z.literal('local.offer'), from: z.string().max(200), settings: LocalSiteSettings }),
+  /** the answer to local.setupApps */
+  z.object({ type: z.literal('local.apps'), apps: z.array(LocalAppResult).max(10) }),
+  /** the answer to local.uninstall: what is left to do by hand (nothing when empty) */
+  z.object({ type: z.literal('local.removed'), ok: z.boolean() }),
 ])
 export type LocalHostFrame = z.infer<typeof LocalHostFrame>
 
@@ -101,3 +127,15 @@ export const CHROME_LOCAL_INSTALL_BASE = 'https://trina.app/chrome'
 export const CHROME_LOCAL_UNINSTALL_URL = `${CHROME_LOCAL_INSTALL_BASE}/uninstall`
 /** The one command the person pastes into Terminal (Mac) */
 export const localSetupCommand = (version: string) => `curl -fsSL ${CHROME_LOCAL_INSTALL_BASE}/${version}/install.sh | sh`
+
+/** The installer files of a release (docs/decisions/20261202-chrome-local-installer.md), by system */
+export type SetupSystem = 'mac' | 'win' | 'deb' | 'rpm'
+export function localSetupFile(version: string, sys: SetupSystem, arch: 'x64' | 'arm64' = 'x64'): string {
+  switch (sys) {
+    case 'mac': return `Trina-AX-Chrome-Setup-${version}.dmg`
+    case 'win': return `Trina-AX-Chrome-Setup-${version}.exe`
+    case 'deb': return `trina-chrome_${version}_${arch === 'arm64' ? 'arm64' : 'amd64'}.deb`
+    case 'rpm': return `trina-chrome-${version}-1.${arch === 'arm64' ? 'aarch64' : 'x86_64'}.rpm`
+  }
+}
+export const localSetupUrl = (version: string, file: string) => `${CHROME_LOCAL_INSTALL_BASE}/${version}/${file}`

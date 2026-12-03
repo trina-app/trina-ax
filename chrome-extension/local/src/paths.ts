@@ -1,41 +1,88 @@
-// Where the local program keeps its few files (docs/decisions/20261201-chrome-standalone-local-mcp.md):
-//   ~/.trina-chrome/          0700, this OS user's only
-//     bin/trina-chrome        the program (the setup command puts it here)
-//     run/<8 hex>.sock        one socket per browser profile whose extension is connected now (0600)
-//     dev                     present only after `install --dev` (tests): the public dev extension id is let in
-// Nothing else: no log, no settings (the site settings live in each profile's extension).
+// Where the local program keeps its few files (docs/decisions/20261201-chrome-standalone-local-mcp.md,
+// docs/decisions/20261202-chrome-local-installer.md):
+//   Mac, Linux (setup command, Mac installer)  ~/.trina-chrome/            0700, this OS user's only
+//     bin/trina-chrome                         the program
+//     run/<8 hex>.sock                         one socket per browser profile whose extension is connected now (0600)
+//   Linux package                              the program is /opt/trina-chrome/trina-chrome (root's); the rest as above
+//   Windows                                    %LOCALAPPDATA%\trina-chrome\  (the person's own folder: only they can open it)
+//     bin\trina-chrome.exe                     the program
+//     host\com.mycel.chrome_local.json         the helper's manifest the registry points the browsers at
+//     run\<8 hex>.json                         one file per connected profile: its named pipe and token
+//   everywhere                                 dev (after `install --dev`), state.json (the AI apps set up for this
+//                                              person), setup.log (what the last setup changed)
+// No other settings: the site settings live in each profile's extension.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CHROME_LOCAL_DIR } from '../../../shared/src/chrome-local'
+import { CHROME_LOCAL_DIR, CHROME_LOCAL_LINUX_DIR } from '../../../shared/src/chrome-local'
 import { chromeExtensionIds } from '../../../shared/src/chrome-native'
 import { chromeEnv, type ChromeEnv } from '../../../desktop/src/common/chrome-profiles'
 
-export interface Paths { base: string; bin: string; run: string; program: string; devFlag: string }
-
-export function pathsFor(home: string = os.homedir()): Paths {
-  const base = path.join(home, CHROME_LOCAL_DIR)
-  return pathsIn(base)
+export interface Paths {
+  base: string
+  bin: string
+  run: string
+  program: string
+  devFlag: string
+  /** Windows: the helper's manifest folder (the registry names the file in it); elsewhere unused */
+  host: string
+  state: string
+  log: string
+  /** the program was installed by a Linux package (root's file, not ours to replace or delete) */
+  packaged?: true
 }
 
-/** The program's own folder when it runs from ~/.trina-chrome/bin (the helper Chrome starts, the MCP an AI app starts):
- * it keeps using the folder it was installed into, whatever HOME the process that started it has. */
-export function pathsOfProgram(execPath: string = process.execPath): Paths | null {
-  const bin = path.dirname(execPath)
-  const base = path.dirname(bin)
-  return path.basename(bin) === 'bin' && path.basename(base) === CHROME_LOCAL_DIR ? pathsIn(base) : null
+export type Sys = 'darwin' | 'linux' | 'win32'
+export const sysOf = (p: string = process.platform): Sys => (p === 'win32' ? 'win32' : p === 'darwin' ? 'darwin' : 'linux')
+
+/** the program's file name on this system */
+export const programName = (sys: Sys) => (sys === 'win32' ? 'trina-chrome.exe' : 'trina-chrome')
+
+/** The person's own folder for the program: ~/.trina-chrome, or %LOCALAPPDATA%\trina-chrome on Windows. */
+export function baseFor(home: string = os.homedir(), sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): string {
+  if (sys !== 'win32') return path.join(home, CHROME_LOCAL_DIR)
+  const local = env.LOCALAPPDATA && path.win32.isAbsolute(env.LOCALAPPDATA) ? env.LOCALAPPDATA : path.win32.join(home, 'AppData', 'Local')
+  return path.win32.join(local, 'trina-chrome')
 }
 
-function pathsIn(base: string): Paths {
-  return { base, bin: path.join(base, 'bin'), run: path.join(base, 'run'), program: path.join(base, 'bin', 'trina-chrome'), devFlag: path.join(base, 'dev') }
+export function pathsFor(home: string = os.homedir(), sys: Sys = sysOf(), env: NodeJS.ProcessEnv = process.env): Paths {
+  return pathsIn(baseFor(home, sys, env), sys)
 }
 
-/** A folder only this OS user can open: made 0700 when missing; refused when it is a symlink or another user's; its mode
- * tightened to 0700 when it is ours but looser. */
+/** The program's own folder when it runs from where setup put it (the helper Chrome starts, the MCP an AI app starts): it
+ * keeps using that folder, whatever HOME the process that started it has. A Linux package's program (/opt/…) uses the
+ * running person's ~/.trina-chrome for everything but itself. */
+export function pathsOfProgram(execPath: string = process.execPath, sys: Sys = sysOf(), home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): Paths | null {
+  const p = sys === 'win32' ? path.win32 : path.posix
+  const bin = p.dirname(execPath)
+  const base = p.dirname(bin)
+  if (sys === 'win32') return p.basename(bin).toLowerCase() === 'bin' && p.basename(base).toLowerCase() === 'trina-chrome' ? pathsIn(base, sys) : null
+  if (sys === 'linux' && bin === CHROME_LOCAL_LINUX_DIR) return { ...pathsIn(path.join(home, CHROME_LOCAL_DIR), sys), program: execPath, packaged: true }
+  return p.basename(bin) === 'bin' && p.basename(base) === CHROME_LOCAL_DIR ? pathsIn(base, sys) : null
+}
+
+function pathsIn(base: string, sys: Sys): Paths {
+  const p = sys === 'win32' ? path.win32 : path.posix
+  return {
+    base,
+    bin: p.join(base, 'bin'),
+    run: p.join(base, 'run'),
+    program: p.join(base, 'bin', programName(sys)),
+    devFlag: p.join(base, 'dev'),
+    host: p.join(base, 'host'),
+    state: p.join(base, 'state.json'),
+    log: p.join(base, 'setup.log'),
+  }
+}
+
+/** A folder only this OS user can open: made 0700 when missing; refused when it is a symlink (or, on Windows, a
+ * junction) or another user's; its mode tightened to 0700 when it is ours but looser. On Windows the person's
+ * %LOCALAPPDATA% already belongs to them alone. */
 export function privateDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   const st = fs.lstatSync(dir)
   if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${dir} is not a folder of its own`)
+  if (process.platform === 'win32') return
   if (typeof process.getuid === 'function' && st.uid !== process.getuid()) throw new Error(`${dir} belongs to another user`)
   if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700)
 }

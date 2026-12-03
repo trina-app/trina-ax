@@ -1,0 +1,136 @@
+// The setup guide (setup.html; docs/decisions/20261202-chrome-local-installer.md): a tab of the extension, because the
+// popup closes as soon as the download starts. Opened by the popup's Download the installer (`#download`: it starts the
+// download once), it shows the steps for this system with the buttons to press, and notices by itself (every 2 s) when
+// the installer is done: then the AI apps are set up (a Linux package cannot reach the person's home: the connector does
+// it here), "almost done: restart your AI app", and "Claude Code is using this Chrome" once an AI app's session joins.
+// The Terminal command is only in the footer, for developers.
+import { localSetupCommand } from '../../shared/src/chrome-local'
+import { t, uiLanguage, useLocale } from './i18n'
+import type { LocalStatus } from './local'
+import { appList, CLAUDE_DOWNLOAD_URL, GUIDE_STEPS, guideOs, guideState, IT_HELP_URL, setupDownload, type GuideOs } from './setup-guide'
+import { loadLink, rememberedLocale } from './state'
+
+const app = document.getElementById('app')!
+const POLL_MS = 2000
+let os: GuideOs = 'other'
+let arch = ''
+let rpm = false
+let showCommand = false
+let copied = false
+let waitedMs = 0
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const { cls, ...rest } = props
+  const e = Object.assign(document.createElement(tag), rest)
+  if (cls) e.className = cls
+  e.append(...kids)
+  return e
+}
+const send = <T>(m: Record<string, unknown>) => chrome.runtime.sendMessage<T>(m).catch(() => null)
+
+function download() {
+  const d = setupDownload(chrome.runtime.getManifest().version, os, arch, rpm)
+  if (!d) return
+  void send({ type: 'localSetupStarted' })
+  // a link to the release file: Chrome turns it into a download and this page stays
+  el('a', { href: d.url }).click()
+}
+
+function stateBox(kind: 'wait' | 'ok' | 'error', text: string, ...more: Node[]) {
+  return el('div', { cls: `state ${kind}` }, el('span', { cls: `dot${kind === 'ok' ? ' on' : ''}` }), el('div', {}, el('p', { cls: 'state-text', textContent: text }), ...more))
+}
+
+function render(l: LocalStatus | null) {
+  const version = chrome.runtime.getManifest().version
+  const d = setupDownload(version, os, arch, rpm)
+  const parts: Node[] = [el('h1', { textContent: t('setupTitle') })]
+  if (!d) {
+    parts.push(el('p', { textContent: t('localSoon', ['ChromeOS']) }))
+    return app.replaceChildren(...parts)
+  }
+  const s = l ? guideState(l) : 'waiting'
+  const names = appList(l?.apps ?? null, { claudeApp: t('setupClaudeApp'), and: t('setupAnd') }) || 'Claude Code · Codex'
+  // the steps while the installer is not done; after that only where the person is
+  if (s === 'waiting' || s === 'update') {
+    const steps = os === 'other' ? [] : GUIDE_STEPS[os]
+    parts.push(el('ol', { cls: 'steps' }, ...steps.map((k, i) => el('li', { textContent: i === 0 ? t(k, [d.file]) : t(k) }))))
+    if (os === 'linux' && !rpm) parts.push(el('button', { cls: 'link', textContent: t('setupRpm'), onclick: () => { rpm = true; download(); render(l) } }))
+  }
+  switch (s) {
+    case 'waiting':
+      parts.push(stateBox('wait', t('setupWaiting')))
+      // a long wait on Linux: the one case the installer cannot fix (a browser from the Snap store)
+      if (os === 'linux' && waitedMs > 90_000) parts.push(el('p', { cls: 'note', textContent: t('setupSnap') }))
+      if (l?.state === 'missing' && (l.tries ?? 0) >= 30) parts.push(el('p', { cls: 'note', textContent: t('localRestartChrome') }))
+      break
+    case 'update':
+      parts.push(stateBox('error', t('localHelperOld')))
+      break
+    case 'extOld':
+      parts.push(stateBox('error', t('localExtensionOld')))
+      break
+    case 'blocked':
+      parts.push(stateBox('error', t('setupBlocked'), el('a', { href: IT_HELP_URL, target: '_blank', rel: 'noopener', textContent: t('setupIt') })))
+      break
+    case 'apps':
+      parts.push(stateBox('wait', t('setupApps')))
+      break
+    case 'noApp':
+      parts.push(stateBox('error', t('setupNoApp')),
+        el('a', { href: CLAUDE_DOWNLOAD_URL, target: '_blank', rel: 'noopener', textContent: t('setupGetClaude') }),
+        el('button', { cls: 'primary', textContent: t('setupAgain'), onclick: () => void send({ type: 'localSetupApps', force: true }).then(() => tick(true)) }))
+      break
+    case 'almost': {
+      const how = os === 'mac' ? t('setupRestartMac') : os === 'win' ? t('setupRestartWin') : ''
+      parts.push(stateBox('ok', t('setupAlmost', [names]), ...[how, t('setupRestartCli'), t('localTry')].filter(Boolean).map((x) => el('p', { cls: 'note', textContent: x }))))
+      break
+    }
+    case 'inUse': {
+      const who = [...new Set(l!.clients.map((c) => c.name))].join(t('setupAnd'))
+      parts.push(stateBox('ok', t('setupInUse', [who]), el('p', { cls: 'note', textContent: t('setupFirst') })),
+        el('button', { cls: 'primary', textContent: t('setupClose'), onclick: () => window.close() }))
+      break
+    }
+  }
+  // the footer: download again, and the command for developers (Mac, Linux)
+  const foot = el('div', { cls: 'foot' }, el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: download }))
+  if (s !== 'inUse' && s !== 'almost') foot.append(el('button', { cls: 'link', textContent: t('localCheck'), onclick: () => void tick(true) }))
+  if (os !== 'win') foot.append(el('button', { cls: 'link', textContent: t('setupTerminal'), onclick: () => { showCommand = !showCommand; render(l) } }))
+  parts.push(el('hr'), foot)
+  if (showCommand) {
+    const command = localSetupCommand(version)
+    const copy = el('button', { textContent: copied ? t('localCopied') : t('localCopy'), onclick: async () => { await navigator.clipboard.writeText(command).catch(() => {}); copied = true; copy.textContent = t('localCopied') } })
+    parts.push(el('p', { cls: 'note', textContent: t('localPaste') }), el('div', { cls: 'cmd-row' }, el('code', { cls: 'cmd', textContent: command }), copy))
+  }
+  app.replaceChildren(...parts)
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined
+/** ask the worker where things are; while the installer is not done, ask it to look for the helper again */
+async function tick(now = false) {
+  clearTimeout(timer)
+  let l = await send<LocalStatus>({ type: 'localStatus' })
+  if (l && (l.state === 'missing' || l.state === 'off' || now)) {
+    const s = await send<{ local: LocalStatus }>({ type: 'localCheck' })
+    if (s?.local) l = s.local
+  }
+  render(l)
+  waitedMs += POLL_MS
+  timer = setTimeout(() => void tick(), POLL_MS)
+}
+
+async function start() {
+  useLocale((await loadLink().catch(() => null))?.locale ?? (await rememberedLocale()))
+  document.documentElement.lang = uiLanguage()
+  document.title = t('setupTitle')
+  const info = await chrome.runtime.getPlatformInfo().catch(() => null)
+  os = guideOs(info?.os)
+  arch = String(info?.arch ?? '')
+  if (location.hash === '#download') {
+    history.replaceState(null, '', location.pathname)
+    download()
+  }
+  await tick()
+}
+
+void start()

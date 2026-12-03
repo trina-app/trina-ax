@@ -4,21 +4,27 @@
 //   trina-chrome chrome-extension://…/    the helper (Chrome starts it so, for our extension ids only)
 //   trina-chrome install [--profiles=installed|all|none] [--only=claude,codex,claude-desktop] [--dry-run]
 //   trina-chrome connect --all            turn on every profile (store pages where the extension is missing)
-//   trina-chrome uninstall | status | version
+//   trina-chrome uninstall [--gui] | status | version
+//   trina-chrome setup                    the installer people double-click (the Mac app's launcher runs this; the
+//                                         Windows exe started with no arguments does the same)
 import os from 'node:os'
 import path from 'node:path'
-import { browserEnv, extensionIds, pathsFor, pathsOfProgram } from './paths'
+import { browserEnv, extensionIds, pathsFor, pathsOfProgram, sysOf } from './paths'
 import { runHost, VERSION } from './host'
 import { runMcp } from './mcp'
-import { install, parseOnly, registerHost, status, uninstall } from './install'
+import { install, parseOnly, registerHost, removeOldCopies, status, uninstall } from './install'
+import { hideConsole } from './console'
+import { macDialogs, printDialogs, runSetup, runUninstallGui, systemLocale, windowsDialogs, type SetupDeps } from './setup'
 import { checklistText, ConnectAll } from './connect-all'
 import { liveProfiles } from './peers'
 import fs from 'node:fs'
 
 const home = os.homedir()
+const sys = sysOf()
 const mode0 = process.argv[2] ?? ''
-// the helper and the MCP server use the folder they run from; install and uninstall use this HOME's
-const paths = (mode0 === 'mcp' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null) ?? pathsFor(home)
+// the helper, the MCP server and an uninstall started from Settings › Apps use the folder they run from; install and
+// setup use this person's
+const paths = (mode0 === 'mcp' || mode0 === 'uninstall' || mode0.startsWith('chrome-extension://') ? pathsOfProgram() : null) ?? pathsFor(home)
 const args = process.argv.slice(2)
 const flag = (name: string) => args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`))
 /** `--name=value` or `--name value` */
@@ -31,11 +37,31 @@ const log = (l: string) => process.stdout.write(`${l}\n`)
 /** this program's own file (a compiled program is its own executable) */
 const self = path.basename(process.execPath).startsWith('bun') || path.basename(process.execPath).startsWith('node') ? undefined : process.execPath
 
+const APP_NAME = 'Trina AX for Claude Code and Codex'
+
+function setupDeps(): SetupDeps {
+  const env = browserEnv(paths)
+  const quiet = process.env.TRINA_CHROME_NO_DIALOG === '1'
+  return {
+    paths, env, ids: extensionIds(paths), home, log, ...(self ? { self } : {}), sys, version: VERSION, appName: APP_NAME,
+    dialogs: quiet ? printDialogs(log) : sys === 'win32' ? windowsDialogs() : macDialogs(),
+    locale: systemLocale(sys),
+  }
+}
+
 async function main() {
-  const mode = args[0] ?? ''
+  // Windows: double-clicked, the exe gets no arguments: it is the installer
+  const mode = args[0] ?? (sys === 'win32' && self ? 'setup' : '')
   if (mode.startsWith('chrome-extension://')) {
+    if (sys === 'win32') removeOldCopies(paths.bin)
     return runHost({ paths, origin: mode, stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
   }
+  if (mode === 'setup') {
+    if (sys === 'linux') { log('On Linux, install the trina-chrome package (or use the setup command).'); process.exit(2) }
+    if (!args.length && process.env.TRINA_CHROME_NO_DIALOG !== '1') hideConsole()
+    process.exit(await runSetup(setupDeps()))
+  }
+  if (mode === 'uninstall' && flag('gui')) { hideConsole(); process.exit(runUninstallGui(setupDeps())) }
   // `install --dev` (tests, development): the dev id and the browser overrides from here on
   if (mode === 'install' && flag('dev')) {
     fs.mkdirSync(paths.base, { recursive: true, mode: 0o700 })
@@ -46,8 +72,10 @@ async function main() {
   const deps = { paths, env, ids, home, log, ...(self ? { self } : {}) }
   switch (mode) {
     case 'mcp':
-      // the helper's manifests follow the program and any browser installed since (Claude Code does the same)
-      if (fs.existsSync(paths.program)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
+      // the helper's manifests follow the program and any browser installed since (Claude Code does the same); on
+      // Windows the registry keys point at one manifest for every browser already, so nothing to do at each start
+      if (sys !== 'win32' && fs.existsSync(paths.program)) try { registerHost({ env, ids, paths }) } catch { /* the tools say what is missing */ }
+      if (sys === 'win32') removeOldCopies(paths.bin)
       runMcp({ paths, env, ids }, { stdin: process.stdin, stdout: process.stdout, exit: (c) => process.exit(c) })
       return
     case 'install': {
@@ -73,7 +101,7 @@ async function main() {
       log(VERSION)
       process.exit(0)
     default:
-      log('trina-chrome: install | uninstall | status | connect --all | mcp | version')
+      log('trina-chrome: setup | install | uninstall | status | connect --all | mcp | version')
       process.exit(mode ? 2 : 0)
   }
 }

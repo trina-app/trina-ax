@@ -7,7 +7,7 @@ import type { Locale } from './messages'
 import { connectFailureKey } from './pair-errors'
 import { appLinksOn, PANEL_COMMAND, shortcutText } from './platform'
 import { plainHost, probeTeam } from './pairing'
-import { localSetupCommand } from '../../shared/src/chrome-local'
+import { guideOs, guideState, setupDownload } from './setup-guide'
 import type { LocalStatus } from './local'
 const app = document.getElementById('app')!
 /** the page in front's origin, only once it answered as a team (probeTeam): never just any site (the owner's 0.9.3
@@ -42,9 +42,8 @@ let originGranted = false
 let teamOpen = false
 /** the standalone setup opened from a team-linked screen */
 let localOpen = false
-/** the last Check's result was shown (a failure line) */
-let checked = false
-let copied = false
+/** Stop using was pressed: only here, or remove from this computer too */
+let stopAsking = false
 let offered = false
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { cls?: string } = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -153,7 +152,7 @@ function render(s: PopupStatus) {
   // the person's own AI apps on this computer as well (standalone beside the team link)
   if (localOn) app.append(...localBlock(s))
   else if (localOpen) app.append(...setupBlock(s))
-  else if (s.platform === 'mac') app.append(el('button', { cls: 'link', textContent: t('localUseToo'), onclick: () => ((localOpen = true), render(s)) }))
+  else if (guideOs(s.platform) !== 'other') app.append(el('button', { cls: 'link', textContent: t('localUseToo'), onclick: () => ((localOpen = true), render(s)) }))
   app.append(el('button', { cls: 'link', textContent: t('disconnect'), onclick: async () => render(await ask({ type: 'disconnect' })) }))
 }
 
@@ -161,44 +160,38 @@ function render(s: PopupStatus) {
 
 const OS_NAMES: Record<string, string> = { win: 'Windows', linux: 'Linux', cros: 'ChromeOS' }
 
-/** The first screen when nothing is linked: "Claude Code · Codex" open (on a Mac), the team's Connect folded. */
+/** The first screen when nothing is linked: "Claude Code · Codex" open, the team's Connect folded under it. */
 function renderChoice(s: PopupStatus) {
   app.append(el('h1', { textContent: t('localChoice') }), ...setupBlock(s), el('hr'),
     el('button', { cls: 'link', textContent: t('teamChoice'), onclick: () => ((teamOpen = true), render(s)) }))
 }
 
-/** The command, Copy and Check (Mac); elsewhere one line that it comes later. */
+const openGuide = (download: boolean) => void chrome.tabs.create({ url: chrome.runtime.getURL(`setup.html${download ? '#download' : ''}`) })
+/** after Download, the guide keeps going for half an hour: the popup offers to go back to it */
+const SETUP_RECENT_MS = 30 * 60_000
+
+/** One button: the installer for this computer (docs/decisions/20261202-chrome-local-installer.md). It opens the guide
+ * page, which starts the download and notices the end by itself. ChromeOS: one line that it comes later. */
 function setupBlock(s: PopupStatus): Node[] {
-  if (s.platform !== 'mac') return [el('p', { textContent: t('localSoon', [OS_NAMES[s.platform] ?? s.platform]) })]
-  const command = localSetupCommand(s.version)
-  const code = el('code', { cls: 'cmd', textContent: command })
-  const copy = el('button', { textContent: copied ? t('localCopied') : t('localCopy'), onclick: async () => {
-    await navigator.clipboard.writeText(command).catch(() => {})
-    copied = true
-    copy.textContent = t('localCopied')
-  } })
-  const out: Node[] = [el('p', { textContent: t('localPaste') }), el('div', { cls: 'cmd-row' }, code, copy)]
-  const check = el('button', { cls: 'primary', textContent: t('localCheck'), onclick: async () => {
-    check.disabled = true
-    check.textContent = t('localChecking')
-    checked = true
-    render(await ask({ type: 'localCheck' }))
-  } })
-  check.dataset.testid = 'local-check'
-  out.push(check)
-  const why = checked ? checkFailure(s.local) : null
+  const d = setupDownload(s.version, guideOs(s.platform), undefined)
+  if (!d) return [el('p', { textContent: t('localSoon', [OS_NAMES[s.platform] ?? s.platform]) })]
+  const out: Node[] = []
+  const why = checkFailure(s.local)
   if (why) out.push(el('p', { cls: 'error', textContent: why }))
-  out.push(el('p', { cls: 'note', textContent: t('localDesktopToo') }))
+  const recent = s.local.setupAt > 0 && Date.now() - s.local.setupAt < SETUP_RECENT_MS && s.local.state !== 'mismatch'
+  const button = el('button', { cls: 'primary', textContent: recent ? t('localContinue') : t('localDownload', [`${d.mb} MB`]), onclick: () => openGuide(!recent) })
+  button.dataset.testid = 'local-download'
+  out.push(button, el('p', { cls: 'note', textContent: t('localDownloadNote') }))
+  if (recent) out.push(el('button', { cls: 'link', textContent: t('setupDownloadAgain'), onclick: () => openGuide(true) }))
   return out
 }
 
+/** what stops the setup, in plain words (null: nothing; waiting for the installer is not an error) */
 function checkFailure(l: LocalStatus): string | null {
   switch (l.state) {
-    case 'missing': return l.tries >= 2 ? t('localRestartChrome') : t('localMissing')
     case 'blocked': return t('localBlocked')
     case 'mismatch': return l.older === 'helper' ? t('localHelperOld') : t('localExtensionOld')
-    case 'off': case 'connecting': return t('localMissing')
-    default: return null
+    default: return l.removed ? t('localRemoved') : null
   }
 }
 
@@ -222,7 +215,12 @@ function localBlock(s: PopupStatus): Node[] {
       el('button', { textContent: t('localDisconnectApp'), onclick: async () => render(await ask({ type: 'localDisconnect', client: c.id })) }),
     ))
   }
-  if (!l.clients.length && l.state === 'ready') out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
+  if (!l.clients.length && l.state === 'ready') {
+    // the AI apps not set up yet, or none found: the guide page finishes it
+    const g = guideState(l)
+    if (g === 'apps' || g === 'noApp') out.push(el('p', { textContent: t(g === 'apps' ? 'setupApps' : 'setupNoApp') }), el('button', { cls: 'primary', textContent: t('localContinue'), onclick: () => openGuide(false) }))
+    else out.push(el('p', { textContent: t('localRestartApp') }), el('p', { cls: 'note', textContent: t('localTry') }))
+  }
   if (!s.linked) out.push(...runRows(s))
   const all = el('button', { textContent: t('localConnectAll'), onclick: () => void chrome.tabs.create({ url: chrome.runtime.getURL('profiles.html#start') }) })
   all.dataset.testid = 'local-connect-all'
@@ -241,7 +239,13 @@ function localBlock(s: PopupStatus): Node[] {
     out.push(offered ? el('p', { cls: 'note', textContent: t('localOffered') })
       : el('button', { cls: 'link', textContent: t('localOffer'), onclick: async () => { offered = true; render(await ask({ type: 'localOffer' })) } }))
   }
-  out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: async () => { checked = false; render(await ask({ type: 'localOff' })) } }))
+  if (stopAsking) {
+    // only here, or this computer too (the uninstall, through the connector)
+    out.push(el('p', { textContent: t('localStopAsk') }),
+      el('button', { textContent: t('localStopHere'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localOff' })) } }),
+      el('button', { textContent: t('localRemoveAll'), onclick: async () => { stopAsking = false; render(await ask({ type: 'localUninstall' })) } }),
+      el('button', { cls: 'link', textContent: t('cancel'), onclick: () => { stopAsking = false; render(s) } }))
+  } else out.push(el('button', { cls: 'link', textContent: t('localOff'), onclick: () => { stopAsking = true; render(s) } }))
   if (l.helperVersion) out.push(el('p', { cls: 'note small', textContent: t('localHelperVersion', [l.helperVersion]) }))
   return out
 }

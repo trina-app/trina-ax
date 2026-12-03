@@ -4,7 +4,7 @@
 // frames come over it and go to the same call handler (calls.ts) with this profile's own standalone settings
 // (local-rules.ts), whatever the call carries. A site nobody allowed opens a small window here (ask.html) and the call
 // waits for the person's answer. Nothing of this leaves the computer.
-import { CHROME_LOCAL_HOST, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, LocalHostFrame, protocolsMeet, type ConnectRow, type LocalClient, type LocalProfile, type LocalSiteSettings } from '../../shared/src/chrome-local'
+import { CHROME_LOCAL_HOST, CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, LocalHostFrame, protocolsMeet, type ConnectRow, type LocalAppResult, type LocalClient, type LocalProfile, type LocalSiteSettings } from '../../shared/src/chrome-local'
 import { ChromeServerFrame, type ChromeClientFrame } from '../../shared/src/api/chrome'
 import type { BrowserCall, BrowserResult } from '../../shared/src/api/browser'
 import { cancelCall, handleCall, setRunStoppedHandler } from './calls'
@@ -31,6 +31,16 @@ export interface LocalStatus {
   skip: string[]
   /** Check found nothing twice in a row: the popup says to restart Chrome */
   tries: number
+  /** the person's AI apps were set up on this computer (the helper says; an older helper: taken as yes) */
+  appsSetUp: boolean
+  /** the last answer to "set up the AI apps" (the guide page shows it), and while it runs */
+  apps: LocalAppResult[] | null
+  appsBusy: boolean
+  /** when the person pressed Download the installer in this profile (0: never): the guide page and the popup carry on
+   * from there, and the worker keeps looking for the helper for SETUP_WATCH_MS */
+  setupAt: number
+  /** the answer to "remove from this computer" (null: not asked) */
+  removed: boolean | null
 }
 
 const st = {
@@ -41,7 +51,14 @@ const st = {
   clients: [] as LocalClient[],
   progress: null as { rows: ConnectRow[]; done: boolean } | null,
   tries: 0,
+  appsSetUp: true,
+  apps: null as LocalAppResult[] | null,
+  appsBusy: false,
+  removed: null as boolean | null,
 }
+/** after Download, how long the worker keeps looking for the helper (the guide page asks every 2 s while it is open) */
+export const SETUP_WATCH_MS = 30 * 60_000
+const SETUP_KEY = 'localSetupAt'
 let port: chrome.runtime.Port | null = null
 let backoff = 1000
 const MAX_BACKOFF_MS = 5 * 60_000
@@ -134,8 +151,13 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         st.tries = 0
         st.profile = f.profile
         st.helperVersion = f.version
+        st.appsSetUp = f.appsSetUp ?? true
+        if (f.apps && !st.apps) st.apps = f.apps
         backoff = 1000
         void loadSettings().then((s) => { if (!s.on) void saveSettings({ ...s, on: true }) })
+        // the installer could not reach this person's AI apps (a Linux package): set them up now, once, when this
+        // profile's person started the setup
+        if (!st.appsSetUp && !st.appsBusy) void setupStartedAt().then((at) => { if (at && Date.now() - at < 24 * 3600_000) setupApps(false) })
         return
       case 'local.mismatch':
         return mismatch(f)
@@ -147,6 +169,15 @@ function onFrame(m: unknown, from: chrome.runtime.Port) {
         return
       case 'local.offer':
         void askOffer(f.from, f.settings)
+        return
+      case 'local.apps':
+        st.appsBusy = false
+        if (f.apps.length) st.apps = f.apps
+        st.appsSetUp = true
+        return
+      case 'local.removed':
+        st.removed = f.ok
+        if (f.ok) void turnOffLocal()
         return
     }
     return
@@ -351,7 +382,44 @@ export async function localStatus(): Promise<LocalStatus> {
     progress: st.progress,
     skip: s.skip,
     tries: st.tries,
+    appsSetUp: st.appsSetUp,
+    apps: st.apps,
+    appsBusy: st.appsBusy,
+    setupAt: await setupStartedAt(),
+    removed: st.removed,
   }
+}
+
+// ------------------------------------------------------------------ setting up from the installer (docs/decisions/20261202-chrome-local-installer.md)
+
+export async function setupStartedAt(): Promise<number> {
+  try { return Number((await chrome.storage.local.get(SETUP_KEY))[SETUP_KEY]) || 0 } catch { return 0 }
+}
+/** Download the installer was pressed here: the worker looks for the helper for a while (the alarm), standalone turns on */
+export async function markSetupStarted(): Promise<void> {
+  st.removed = null
+  await chrome.storage.local.set({ [SETUP_KEY]: Date.now() }).catch(() => {})
+  const s = await loadSettings()
+  if (!s.on) await saveSettings({ ...s, on: true })
+}
+/** the alarm's turn: after a Download, look for the helper again until it answers (Chrome said "not found" before) */
+export async function watchSetup(): Promise<void> {
+  const at = await setupStartedAt()
+  if (!at || Date.now() - at > SETUP_WATCH_MS || port) return
+  if (st.state === 'missing' || st.state === 'off' || st.state === 'connecting') await checkLocal(2000)
+}
+/** add the MCP server to this person's AI apps (the helper does it; `force`: Set up again) */
+export function setupApps(force: boolean): void {
+  if (!port || st.state !== 'ready') return
+  st.appsBusy = true
+  post({ type: 'local.setupApps', force })
+  setTimeout(() => { st.appsBusy = false }, 120_000)
+}
+/** "Remove from this computer": the helper runs the uninstall for this person, then standalone goes off here */
+export async function uninstallLocal(): Promise<void> {
+  if (st.state !== 'ready') await checkLocal()
+  st.removed = null
+  post({ type: 'local.uninstall' })
 }
 
 /** Check (popup) or the profile page `pair.html#local`: turn on, connect, and wait a little for the helper's answer */

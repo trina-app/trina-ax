@@ -5,6 +5,7 @@
 // frames between them and the extension, each answer to the session that asked. Only those frames pass: a session can
 // never send the extension a hello, a site list or "all sites", and only runs of its own. It writes no log and keeps
 // nothing; the socket goes when Chrome closes the port.
+import { timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -12,8 +13,9 @@ import { CHROME_LOCAL_MIN_PROTOCOL, CHROME_LOCAL_PROTOCOL, LOCAL_RUN_PREFIX, Loc
 import { findMark, listProfiles } from '../../../desktop/src/common/chrome-profiles'
 import { ConnectAll } from './connect-all'
 import { FrameReader, frame, LineReader } from './native-io'
-import { connectPeer, liveProfiles, socketFiles } from './peers'
-import { browserEnv, extensionIds, privateDir, randomHex, type Paths } from './paths'
+import { AUTH_MAX, AUTH_MS, connectPeer, endpoints, liveProfiles } from './peers'
+import { browserEnv, extensionIds, privateDir, randomHex, sysOf, type Paths, type Sys } from './paths'
+import { appsSetUp, lastApps, setupApps, uninstall, type InstallDeps } from './install'
 
 export const VERSION = typeof __LOCAL_VERSION__ === 'string' ? __LOCAL_VERSION__ : '0.0.0-dev'
 declare const __LOCAL_VERSION__: string | undefined
@@ -53,11 +55,42 @@ export function admitFromSession(m: unknown, s: Pick<Session, 'calls' | 'runs' |
   }
 }
 
-export interface HostDeps { paths: Paths; origin: string | undefined; stdin: NodeJS.ReadableStream; stdout: NodeJS.WritableStream; exit: (code: number) => void }
+export interface HostDeps {
+  paths: Paths
+  origin: string | undefined
+  stdin: NodeJS.ReadableStream
+  stdout: NodeJS.WritableStream
+  exit: (code: number) => void
+  sys?: Sys
+  /** a token on a Unix socket too (tests of the Windows handshake on a Mac) */
+  token?: boolean
+  /** what setupApps and uninstall use (tests give their own) */
+  install?: Pick<InstallDeps, 'home' | 'run' | 'extraBin' | 'log'>
+}
+
+/** The first line of a session that must send a token: true when it is exactly that token. Pure (tests). */
+export function tokenMatches(line: string, token: string): boolean {
+  if (line.length > AUTH_MAX) return false
+  let o: unknown
+  try { o = JSON.parse(line) } catch { return false }
+  const got = (o as { type?: unknown; token?: unknown } | null)
+  if (!got || got.type !== 'auth' || typeof got.token !== 'string' || got.token.length !== token.length) return false
+  return timingSafeEqual(Buffer.from(got.token), Buffer.from(token))
+}
+
+/** the ready frame's word on the AI apps (state.json) */
+function appsStateOf(p: Paths) { const apps = lastApps(p); return { appsSetUp: appsSetUp(p), ...(apps ? { apps } : {}) } }
+
+/** the person's home, from the program's folder (~/.trina-chrome, or %LOCALAPPDATA%\\trina-chrome on Windows) */
+const homeOf = (p: Paths) => (process.platform === 'win32' ? (process.env.USERPROFILE || path.dirname(path.dirname(path.dirname(p.base)))) : path.dirname(p.base))
 
 export function runHost(d: HostDeps): void {
   const ids = extensionIds(d.paths)
   if (!allowedCaller(d.origin, ids)) return d.exit(1)
+  const sys = d.sys ?? sysOf()
+  const pipe = sys === 'win32'
+  const appsState = () => appsStateOf(d.paths)
+  let token = ''
   const env = browserEnv(d.paths)
   const sessions = new Map<string, Session>()
   const callOwner = new Map<string, Session>()
@@ -80,6 +113,7 @@ export function runHost(d: HostDeps): void {
     for (const s of sessions.values()) s.sock.destroy()
     try { server?.close() } catch { /* closed */ }
     if (sockPath) try { fs.unlinkSync(sockPath) } catch { /* gone */ }
+    if (d.token && !pipe && sockPath) try { fs.unlinkSync(`${sockPath}.token`) } catch { /* gone */ }
     d.exit(0)
   }
 
@@ -127,6 +161,21 @@ export function runHost(d: HostDeps): void {
       case 'local.offer':
         void offer(x.from, x.settings)
         return
+      case 'local.setupApps': {
+        // this person's AI apps (Claude Code, Codex, the Claude app): what the installer does, asked from the extension
+        // (a Linux package cannot reach anyone's home; Set up again)
+        if (!x.force && appsSetUp(d.paths)) return toExt({ type: 'local.apps', apps: [] })
+        void setupApps({ paths: d.paths, env, ids, home: d.install?.home ?? homeOf(d.paths), log: () => {}, ...(d.install ?? {}) })
+          .then((apps) => toExt({ type: 'local.apps', apps }))
+          .catch(() => toExt({ type: 'local.apps', apps: [] }))
+        return
+      }
+      case 'local.uninstall': {
+        let ok = true
+        try { uninstall({ paths: d.paths, env, ids, home: d.install?.home ?? homeOf(d.paths), log: () => {}, ...(d.install ?? {}) }) } catch { ok = false }
+        toExt({ type: 'local.removed', ok })
+        return
+      }
       case 'local.disconnect': {
         // the person disconnected that app here: it is told, so it does not come back by itself
         const s = sessions.get(x.client)
@@ -139,9 +188,9 @@ export function runHost(d: HostDeps): void {
 
   /** this profile's site settings to every other connected profile, each of which asks its own person */
   async function offer(from: string, settings: LocalSiteSettings) {
-    for (const file of socketFiles(d.paths.run)) {
-      if (file === sockPath) continue
-      const p = await connectPeer(file, 1500)
+    for (const ep of endpoints(d.paths.run, sys)) {
+      if (ep.id === sockPath) continue
+      const p = await connectPeer(ep, 1500)
       if (!p) continue
       p.send({ type: 'local.offer', from, settings })
       setTimeout(() => p.close(), 300)
@@ -162,14 +211,14 @@ export function runHost(d: HostDeps): void {
     // extension told again once found
     const mark = typeof o.mark === 'string' ? o.mark : null
     if (mark && !profile) profile = await findProfile(mark)
-    toExt({ type: 'local.ready', ...ours, version: VERSION, profile })
+    toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...appsState() })
     tellClients()
     if (mark && !profile) {
       for (let i = 0; i < 40 && !profile && !ended; i++) {
         await new Promise((r) => setTimeout(r, 250))
         profile = await findProfile(mark)
       }
-      if (profile) toExt({ type: 'local.ready', ...ours, version: VERSION, profile })
+      if (profile) toExt({ type: 'local.ready', ...ours, version: VERSION, profile, ...appsState() })
     }
   }
 
@@ -184,10 +233,41 @@ export function runHost(d: HostDeps): void {
     privateDir(d.paths.base)
     privateDir(d.paths.run)
     // the same profile's earlier helper (Chrome restarted the extension's port): its socket is left to it; a dead one goes
+    server = net.createServer((sock) => (token ? authFirst(sock) : accept(sock)))
+    if (pipe) {
+      // a pipe of a random name; its name and a random token go into a file only this person can read, written once
+      // the pipe listens (exclusive create: never another file in its place)
+      const name = `\\\\.\\pipe\\trina-chrome-${randomHex(16)}`
+      token = randomHex(32)
+      await new Promise<void>((res, rej) => { server!.once('error', rej); server!.listen(name, () => res()) })
+      sockPath = path.join(d.paths.run, `${randomHex(4)}.json`)
+      fs.writeFileSync(sockPath, JSON.stringify({ pipe: name, token }), { mode: 0o600, flag: 'wx' })
+      return
+    }
+    if (d.token) token = randomHex(32)
     sockPath = path.join(d.paths.run, `${randomHex(4)}.sock`)
-    server = net.createServer((sock) => accept(sock))
     await new Promise<void>((res, rej) => { server!.once('error', rej); server!.listen(sockPath, () => res()) })
     fs.chmodSync(sockPath, 0o600)
+    if (d.token) fs.writeFileSync(`${sockPath}.token`, token, { mode: 0o600, flag: 'wx' })
+  }
+
+  /** a session that must send the token first: one short line within AUTH_MS, else closed with nothing said */
+  function authFirst(sock: net.Socket) {
+    let buf = ''
+    const timer = setTimeout(() => sock.destroy(), AUTH_MS)
+    const onData = (c: Buffer) => {
+      buf += c.toString('utf8')
+      const i = buf.indexOf('\n')
+      if (i < 0) { if (buf.length > AUTH_MAX) { clearTimeout(timer); sock.destroy() } return }
+      clearTimeout(timer)
+      sock.off('data', onData)
+      if (!tokenMatches(buf.slice(0, i), token)) return void sock.destroy()
+      const rest = buf.slice(i + 1)
+      accept(sock)
+      if (rest) sock.emit('data', Buffer.from(rest))
+    }
+    sock.on('data', onData)
+    sock.on('error', () => {})
   }
 
   function accept(sock: net.Socket) {
