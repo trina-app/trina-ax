@@ -117,11 +117,15 @@ describe('rules: only the pane\'s own answer adds one', () => {
     const r = await run
     expect(r.terminal?.outcome).toBe('ran')
     expect(r.terminal?.added?.map((x) => x.pattern)).toEqual(['make *'])
+    // the result says the user approved it, and kept the rule
+    expect(text(r)).toContain('The user approved it and allowed it for good (make *).')
     expect(t.rules('team', 'A').map((x) => x.pattern)).toEqual(['make *'])
     // the next run of that line is covered by the rule: no question
     const again = await t.aiCall('team', 'A', call('terminal_run', { command: 'make build' }, { user: 'A' }))
     expect(again.terminal?.outcome).toBe('ran')
     expect(again.terminal?.rule).toBe('make *')
+    expect(text(again)).toContain('It ran without a question: the user allowed it for good (make *).')
+    expect(text(again)).not.toContain('The user approved it')
     // the rule is A's only
     expect(t.rules('team', 'B')).toEqual([])
   })
@@ -137,7 +141,11 @@ describe('rules: only the pane\'s own answer adds one', () => {
     await sleep(1100)
     t.answer(ask.id, true, ask.command, [])
     t.answer(ask.id, true, ask.command)
-    expect((await run).terminal?.outcome).toBe('ran')
+    const r = await run
+    expect(r.terminal?.outcome).toBe('ran')
+    // Run (once): the result says the user approved it, and nothing about a rule
+    expect(text(r)).toContain('The user approved it (this time only).')
+    expect(text(r)).not.toContain('without a question')
     expect(t.rules('team', 'A')).toEqual([])
   })
 })
