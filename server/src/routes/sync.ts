@@ -1,0 +1,52 @@
+// Route module "sync" (docs/decisions/20261202-folder-sync.md). Implements: SYNC (shared/src/api/sync.ts). Logic:
+// server/src/sync/service.ts. The person comes from the session (the desktop app uses the team page's session, with the
+// CSRF header); every call finds the chat through chatFor and checks the folder again. Start-up finishes or rolls back
+// the sends a crash cut off (server/src/sync/journal.ts).
+import fs from 'node:fs'
+import { API, type SyncChangesList } from '@mycel/shared/api'
+import { HttpError } from '../http/errors'
+import { syncOf } from '../sync/service'
+import { recoverJournals } from '../sync/journal'
+import { zipOut, type ZipOutEntry } from '../system/zip-out'
+import type { RouteModule } from './module'
+
+async function* one(b: Uint8Array): AsyncIterable<Uint8Array> { yield b }
+
+export const syncRoutes: RouteModule = {
+  name: 'sync',
+  owner: 'C',
+  register(kit, ctx) {
+    const sync = syncOf(ctx)
+    void recoverJournals(ctx).catch((e) => ctx.log.warn('folder sync: start-up recovery failed', { err: e }))
+    kit.handle(API.syncLink, ({ auth, body }) => sync.link(auth.user.id, body.chatId, body.subfolder))
+    kit.handle(API.syncChanges, async ({ auth, params, query }) => {
+      const { list, read, oids } = await sync.changes(auth.user.id, params.id, query.chatId, query.since ?? null)
+      const now = new Date()
+      async function* entries(): AsyncIterable<ZipOutEntry> {
+        const head: SyncChangesList = list
+        const json = Buffer.from(JSON.stringify(head))
+        yield { name: 'changes.json', mtime: now, size: json.length, data: () => one(json) }
+        for (const f of list.files) {
+          const oid = oids.get(f.path)!
+          const bytes = await read(oid)
+          yield { name: `files/${f.path}`, mtime: now, size: bytes.length, data: () => one(bytes) }
+        }
+      }
+      const z = zipOut(entries())
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(c) {
+          try { const r = await z.next(); if (r.done) c.close(); else c.enqueue(r.value) } catch (e) { c.error(e) }
+        },
+        cancel() { void z.return(undefined) },
+      })
+      return new Response(stream, { status: 200, headers: { 'content-type': 'application/zip', 'cache-control': 'no-store' } })
+    })
+    kit.handle(API.syncSend, async ({ auth, params, body }) => {
+      let meta: unknown
+      try { meta = JSON.parse(body.fields.meta) } catch { throw new HttpError('validation', undefined, { fields: { 'body.meta': 'not JSON' } }) }
+      let zip: Uint8Array
+      try { zip = body.file.size ? fs.readFileSync(body.file.path) : new Uint8Array(0) } finally { fs.rmSync(body.file.path, { force: true }) }
+      return sync.send(auth.user.id, params.id, meta, zip)
+    })
+  },
+}

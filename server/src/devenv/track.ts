@@ -208,6 +208,17 @@ export function withChangeWindow<T>(ctx: AppContext, project: { id: string; fold
   return p
 }
 
+/**
+ * Run `fn` alone in the project's queue, after the box commands (and folder syncs) queued before it. The folder sync
+ * (server/src/sync/) uses it as its one writer per repo: a sync and a box command of one project never interleave.
+ */
+export function inProjectQueue<T>(ctx: AppContext, project: { id: string; folderPath: string }, fn: () => Promise<T>): Promise<T> {
+  const s = state(ctx, project.id, project.folderPath)
+  const p = s.queue.then(fn, fn)
+  s.queue = p.catch(() => {})
+  return p
+}
+
 // ---------------- Office files a run wrote straight into a team folder (files/office-exit.ts) ----------------
 /** A file a run wrote that the safety check refused: undone (`restored`: the earlier content back; else moved to the
  * trash), or `kept` when someone saved over it since (their newer save is never undone). */
