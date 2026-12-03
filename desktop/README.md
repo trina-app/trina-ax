@@ -17,7 +17,7 @@ desktop/
     teams.ts               teams.json, partitions per team, fingerprints
     trust.ts               who may use the bridge (top frame of the app view, team origin only)
     file-chooser.ts        the store build's own open dialog for the team page's file input (multiple, folder, accept)
-    i18n.ts                ko / en / id / ja / es strings of the desktop's own screens
+    i18n.ts                ko / en / id / ja / es / zh strings of the desktop's own screens
     find-bar.ts            Cmd/Ctrl+F: which view the find bar searches, where it sits, its keys and count
     terminal.ts            the terminal dock: the chat of a page, the shell and its environment, helper frames
   src/main/

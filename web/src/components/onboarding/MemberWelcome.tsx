@@ -11,7 +11,7 @@
 //   ("Continue team setup · 2/5", "Start team setup · 1/5" when no step was taken yet, or "Still to do: Team files";
 //   on a phone with only 내 스킬 left, "Continue the team setup on your computer"), hidden while no AI answers.
 // - Hide at the card's top right, on the title's line (it closes the whole card, on every device, with an undo toast;
-//   Settings › Profile can show it again while its days last), then "Get started · {done} of {total} required", a
+//   Settings › Profile can show it again any time: "Show the welcome tour again"), then "Get started · {done} of {total} required", a
 //   plain label over the rows (an owner with both done while the setup is open: "Your setup is done · the team setup is
 //   left"). It counts the required rows only; they come first, and the optional ones ("Optional · …" in their line)
 //   after them (owner 2026-11-21: "2 of 3" over five rows read wrong).

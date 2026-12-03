@@ -128,7 +128,7 @@ describe('every way of joining', () => {
 
   test('no connection template notice at join', async () => {
     await owner.call('POST', '/api/admin/integration-templates', { kind: 'mcp', name: 'Team Wiki', url: 'https://wiki.example.com/mcp', auth: 'bearer', access: { everyone: true, groups: [], users: [] } })
-    const m = await addMember(h, owner, { username: 'tara' })
+    const m = await addMember(h, owner, { username: 'tori' })
     const { notificationsOf } = await import('../../server/src/notifications/service')
     notificationsOf(h.ctx).reconcile()
     expect(((await m.client.call('GET', '/api/notifications')).items as any[]).filter((x) => x.code === 'integration.template')).toEqual([])
@@ -329,6 +329,31 @@ describe('the card', () => {
     // a hidden card whose days are over is not offered again
     h.ctx.db.query("UPDATE member_welcome SET joined_at = '2000-01-01T00:00:00.000Z' WHERE user_id = ?").run(a.id)
     expect(await a.client.call('GET', '/api/me/welcome')).toEqual({ welcome: null })
+  })
+
+  test('"Show the welcome tour again": any time, after Hide, after the days, without a row; a guest gets none', async () => {
+    const a = await addMember(h, owner, { username: 'ayla' })
+    // hidden and its days over: no "show again" any more, but again brings it back for its days from now
+    await a.client.call('PATCH', '/api/me/welcome', { hide: true })
+    h.ctx.db.query("UPDATE member_welcome SET joined_at = '2000-01-01T00:00:00.000Z', apps_seen_at = NULL WHERE user_id = ?").run(a.id)
+    expect(await a.client.call('GET', '/api/me/welcome')).toEqual({ welcome: null })
+    expect((await a.client.call('PATCH', '/api/me/welcome', { again: true })).welcome).toMatchObject({ kind: 'member', allSet: false })
+    const row = h.ctx.db.query('SELECT joined_at, hidden_at, done_at, apps_seen_at FROM member_welcome WHERE user_id = ?').get(a.id) as Record<string, string | null>
+    expect(Date.now() - Date.parse(row.joined_at!)).toBeLessThan(60_000)
+    // no template notice is held back again by it
+    expect(row).toMatchObject({ hidden_at: null, done_at: null })
+    expect(row.apps_seen_at).not.toBeNull()
+    // a person without any row (an old member) gets one
+    const b = await addMember(h, owner, { username: 'tomo' })
+    h.ctx.db.query('DELETE FROM member_welcome WHERE user_id = ?').run(b.id)
+    expect(await welcome(b.client)).toBeNull()
+    expect((await b.client.call('PATCH', '/api/me/welcome', { again: true })).welcome).toMatchObject({ kind: 'member', inviter: null })
+    // a guest: nothing
+    const g = await addMember(h, owner, { username: 'gwyn' })
+    h.ctx.db.query('DELETE FROM member_welcome WHERE user_id = ?').run(g.id)
+    h.ctx.db.query('UPDATE users SET guest = 1 WHERE id = ?').run(g.id)
+    await g.client.try('PATCH', '/api/me/welcome', { again: true })
+    expect(h.ctx.db.query('SELECT 1 FROM member_welcome WHERE user_id = ?').get(g.id)).toBeNull()
   })
 
   test('a team where nobody may connect their own: the tools row holds nothing back', async () => {

@@ -21,6 +21,9 @@ interface State {
   hide: () => Promise<boolean>
   /** Settings › Profile: the hidden card back on Home */
   show: () => Promise<boolean>
+  /** "Show the welcome tour again" (Settings › Profile, /welcome for anyone but an owner): the card back on Home any
+   * time, its rows as they are; on this page it shows the rows even when every one is done (no "You're all set") */
+  again: () => Promise<boolean>
   /** "You're all set" has had its moment: gone from this page (the server lets it go by itself a little later) */
   drop: () => void
   asked: () => Promise<void>
@@ -33,8 +36,10 @@ interface State {
 let generation = 0
 /** cards whose "all set" was dropped on this page, so a read meanwhile does not bring it back */
 let dropped = false
+/** the card was asked for again on this page: its rows show, never "You're all set" (Hide ends it) */
+let replay = false
 
-const from = (r: MemberWelcomeResponse) => ({ welcome: dropped && r.welcome?.allSet ? null : r.welcome, hidden: !!r.hidden, organizeFiles: !!r.organizeFiles })
+const from = (r: MemberWelcomeResponse) => ({ welcome: replay && r.welcome ? { ...r.welcome, allSet: false } : dropped && r.welcome?.allSet ? null : r.welcome, hidden: !!r.hidden, organizeFiles: !!r.organizeFiles })
 
 export const useMemberWelcome = create<State>((set, get) => ({
   loaded: false,
@@ -56,6 +61,7 @@ export const useMemberWelcome = create<State>((set, get) => ({
   },
   async hide() {
     const g = generation
+    replay = false
     // gone at once; the server keeps it hidden on every device
     set({ welcome: null, hidden: !get().welcome?.allSet })
     try {
@@ -72,6 +78,17 @@ export const useMemberWelcome = create<State>((set, get) => ({
       const r = await api.call(API.updateMemberWelcome, { body: { show: true } })
       if (g === generation) set({ loaded: true, ...from(r) })
       return true
+    } catch { return false }
+  },
+  async again() {
+    const g = generation
+    try {
+      const r = await api.call(API.updateMemberWelcome, { body: { again: true } })
+      if (g !== generation) return false
+      replay = true
+      dropped = false
+      set({ loaded: true, ...from(r) })
+      return !!r.welcome
     } catch { return false }
   },
   drop() { dropped = true; set({ welcome: null }) },
@@ -91,5 +108,5 @@ export const useMemberWelcome = create<State>((set, get) => ({
       if (g === generation) set(from(r))
     } catch { /* the next read says */ }
   },
-  reset() { generation++; dropped = false; set({ loaded: false, welcome: null, hidden: false, organizeFiles: false }) },
+  reset() { generation++; dropped = false; replay = false; set({ loaded: false, welcome: null, hidden: false, organizeFiles: false }) },
 }))

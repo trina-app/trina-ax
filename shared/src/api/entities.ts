@@ -328,6 +328,11 @@ export const Chat = z.object({
   /** the AI asked me something in this chat and waits (an open ask_user / connect_service card shown in every window;
    * a card for one desktop window only is not counted). Absent = no. */
   waiting: z.literal(true).optional(),
+  /** `waiting`, and every card that waits for me here was asked before I last had the chat on screen (I saw it): the
+   * row keeps its "?", but it no longer counts toward the rail's mark, the tab title and the app icon (attentionCount:
+   * QA 12-02 #76, an old chat's question kept the rail's "?" for days). Only for a chat whose seen time is mine (my own
+   * chat, or a shared chat I made). Absent = no, or an older server. */
+  askSeen: z.literal(true).optional(),
   /** a shared chat: the AI is stopped on a card of this other person (their name, never what the card asks). Every card
    * kind counts, also one kept after the answer ended or shown in one desktop window of theirs. Not for that person
    * (they have `waiting` and the card), and it never counts as needing me. Absent = no, or an older server. */
