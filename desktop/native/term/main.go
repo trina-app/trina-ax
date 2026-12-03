@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -82,6 +83,11 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 }
 
 func main() {
+	// Chrome starts this program as its native messaging helper with the caller's origin first (pair.go)
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "chrome-extension://") {
+		pairMain(os.Args[1])
+		return
+	}
 	cols := flag.Uint("cols", 80, "columns")
 	rows := flag.Uint("rows", 24, "rows")
 	cwd := flag.String("cwd", "", "working folder")

@@ -89,10 +89,10 @@ describe('the panel\'s Claude Code and Codex on Windows and Linux (TC-9638)', ()
 })
 
 describe('the desktop app\'s linking hint (TC-9639)', () => {
-  test('only where the app registers its helper: a Mac and Linux, not Windows', () => {
+  test('where the desktop app registers its helper: a Mac, Windows and Linux (not ChromeOS)', () => {
     expect(appLinksOn('mac')).toBe(true)
     expect(appLinksOn('linux')).toBe(true)
-    expect(appLinksOn('win')).toBe(false)
+    expect(appLinksOn('win')).toBe(true)
     expect(appLinksOn('cros')).toBe(false)
     expect(appLinksOn(undefined)).toBe(false)
   })
