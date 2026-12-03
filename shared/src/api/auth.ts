@@ -436,6 +436,10 @@ export type MyWebAccess = z.infer<typeof MyWebAccess>
  * Monday, this month), never anyone else's, and the usage limits (Admin budgets) that apply to them. A group's or the
  * team's limit shows only how full it is, not who used it. */
 const MyUsagePeriod = z.enum(['day', 'week', 'month'])
+/** A device trusted to skip the owner's or admin's authenticator code for 30 days (server/src/auth/mfa.ts; here, not in common.ts, which the Chrome extension bundles): HttpOnly,
+ * Secure, SameSite=Lax, Path=/; the plain-HTTP dev name next to it. */
+export const MFA_DEVICE_COOKIE = '__Host-mfa_device'
+export const DEV_MFA_DEVICE_COOKIE = 'mycel-dev-mfa_device'
 /** The second factor of an owner or admin (server/src/auth/mfa.ts). */
 export const MfaEnrolment = z.object({
   /** base32, for typing into the authenticator app by hand */
