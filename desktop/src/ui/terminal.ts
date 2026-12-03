@@ -354,6 +354,7 @@ function renderSync(s: TermState) {
   if (v.readOnly) parts.push(tr('sync.readOnly'))
   else if (v.unsent) parts.push(tr('sync.unsent', { n: String(v.unsent) }))
   if (v.held) parts.push(tr('sync.held', { n: String(v.held) }))
+  if (v.combine) parts.push(tr('sync.combineWait', { n: String(v.combine) }))
   if (v.trashed) parts.push(tr('sync.trashed', { n: String(v.trashed) }))
   if (v.media) parts.push(tr('sync.media', { n: String(v.media) }))
   if (v.leftOut.length) parts.push(tr('sync.leftOut', { folders: v.leftOut.join(', ') }))

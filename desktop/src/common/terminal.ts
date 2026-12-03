@@ -47,6 +47,8 @@ export interface TermSyncView {
   leftOut: string[]
   /** received deletes moved to the trash at the last sync */
   trashed: number
+  /** files whose two versions wait to be combined by the AI (this computer's version is kept on the team meanwhile) */
+  combine: number
 }
 
 export interface TermState {
