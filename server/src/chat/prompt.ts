@@ -747,7 +747,10 @@ export function sinceOwnBlock(items: { role: 'user' | 'assistant'; content: stri
  * Where the engine runs. Without this the model talked as if it were on the user's own computer ("saved to your
  * Desktop", "open it in Finder"), but it runs on the team server and the person is somewhere else on their own device.
  */
-export function environmentSection(kind: RunKind = 'selfhost', subagent = false): string {
+/** One line about heavy work, only when the desktop terminal's tools are offered in this turn (chat/terminal-tools.ts;
+ * docs/decisions/20261201-terminal-shared-heavy-jobs.md): the person's computer is stronger than the team's server */
+export const TERMINAL_HEAVY_JOBS_RULE = '- For heavy work (rendering video, building, long CPU jobs), prefer the user\'s computer through the terminal tools, in this chat\'s folder; use the server\'s own tools when the computer is not available, the user declines, or the run fails.'
+export function environmentSection(kind: RunKind = 'selfhost', subagent = false, terminal = false): string {
   return [
   '## Where you run',
   // a hosted team's server is not "in the office" (it said so to every hosted team; chat/situation.ts serverWhere)
@@ -764,6 +767,7 @@ export function environmentSection(kind: RunKind = 'selfhost', subagent = false)
   // Codex runs with `-s read-only` (its own disk sandbox) and then refused to save team files ("the environment is
   // read-only") without calling write (staging 2026-10-22)
   '- If your environment says the sandbox is read-only or that approvals are off, that is about that computer\'s own disk only. Saving team files with the write and edit tools is allowed: the app checks each call and answers if access is denied.',
+  ...(terminal && !subagent ? [TERMINAL_HEAVY_JOBS_RULE] : []),
   ].join('\n')
 }
 /** "Where you run" of a team's own server (the default; tests read it) */
@@ -1479,7 +1483,7 @@ export const PARENT_ONLY_WORDS: Readonly<Record<string, string>> = {
   chat_file: 'files attached to this chat', save_chat_file: 'files attached to this chat', restore_chat_file: 'files attached to this chat', save_work_file: 'running commands in the dev environment', share_with_person: 'sharing with people', stop_sharing: 'sharing with people', share_folder: 'sharing with people',
   who_can_open: 'checking who can open something', looking_at: 'what the user has open', my_folders: 'the folders the user can open',
   answer_comments: 'comments on answers', connect_browser_profile: 'connecting browser profiles', search_browser_history: 'the user\'s browsing history',
-  terminal_read: 'the user\'s desktop terminal', terminal_run: 'the user\'s desktop terminal', terminal_stop: 'the user\'s desktop terminal',
+  terminal_read: 'the user\'s desktop terminal', terminal_run: 'the user\'s desktop terminal', terminal_stop: 'the user\'s desktop terminal', terminal_files: 'the user\'s desktop terminal',
 }
 /** the words for the browser's tools (realtime/browser-tools.ts BROWSER_TOOL_NAMES), which are many */
 const BROWSER_WORDS = 'the browser'
@@ -1876,7 +1880,7 @@ export function turnPromptSections(files: FileService, i: PromptInput): Section[
   return [
     { id: 'rules', text: [...base, '', ...personLines(files, i)].filter((l) => l !== '').join('\n') },
     { id: 'guest', text: i.guest ? guestSection(i.guest, i.user.id, i.tools.includes('room_read')) : '' },
-    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind) },
+    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run')) },
     // a guest: only the app line (chat/situation.ts; what a guest can do is the Guest section's)
     { id: 'situation', text: i.situation ? situationSection(i.situation, i.locale) : '' },
     { id: 'device', text: i.guest ? '' : deviceSection(i.device) },
@@ -1966,7 +1970,7 @@ export function turnContextSections(files: FileService, i: PromptInput): Section
     { id: 'sideRoom', text: i.sideRoom ? (i.guest && !guestReadsRoom(i, i.tools.includes('room_read')) ? guestSideRoomSection(i.sideRoom, i.locale) : sideRoomSection(i.sideRoom, i.locale, i.tools.includes('post_to_room'), i.tools.includes('ask_user'))) : '' },
     { id: 'shared', text: i.shared ? sharedSection(i.shared, i.locale, i.tools.includes('post_to_room'), !!i.guest, i.tools.includes('answer_comments'), i.tools.includes('box_shell')) : '' },
     { id: 'connected', text: i.connected && !i.guest ? neutralizeTags(i.connected) : '' },
-    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind) },
+    { id: 'environment', text: i.guest ? GUEST_ENVIRONMENT : environmentSection(i.runKind, false, i.tools.includes('terminal_run')) },
     { id: 'situation', text: i.situation ? situationSection(i.situation, i.locale) : '' },
     // per message: the device can change between two messages of one session (docs/decisions/20261201-device-facts-phase0.md)
     { id: 'device', text: i.guest ? '' : deviceSection(i.device) },

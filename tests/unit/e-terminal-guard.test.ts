@@ -71,8 +71,8 @@ describe('reading back', () => {
 })
 
 describe('the contract', () => {
-  test('three tools, on the browser.call channel', () => {
-    expect(TerminalToolName.options).toEqual(['terminal_read', 'terminal_run', 'terminal_stop'])
+  test('four tools, on the browser.call channel', () => {
+    expect(TerminalToolName.options).toEqual(['terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files'])
     for (const n of TerminalToolName.options) {
       expect(isTerminalTool(n)).toBe(true)
       expect(TERMINAL_TOOLS[n].description.length).toBeGreaterThan(40)
@@ -97,9 +97,9 @@ describe('the contract', () => {
 
 describe('where the server offers the tools', () => {
   const src = readFileSync(join(root, 'server/src/chat/terminal-tools.ts'), 'utf8')
-  test('only the person\'s own private chat in a desktop app with the terminal', () => {
-    for (const why of ["'a shared chat'", "'restricted'", "'not from the desktop app'", "'slack'", "'a guest'", "'confidential'", "'a room chat'", "'no terminal in this app'"]) expect(src).toContain(why)
-    expect(src).toContain('TERMINAL_BRIDGE_VERSION')
+  test('only from the sender\'s own desktop app with the terminal (shared chats since 20261201-terminal-shared-heavy-jobs: b-terminal-shared.test.ts)', () => {
+    for (const why of ["'restricted'", "'not from the desktop app'", "'resumed after a restart'", "'slack'", "'a guest'", "'confidential'", "'no terminal in this app'"]) expect(src).toContain(why)
+    expect(src).toContain('TERMINAL_BRIDGE_VERSION_SHARED')
     expect(src).toContain("mainOnly(exec, files)")
   })
   test('the relay never sends them to a linked Chrome', () => {

@@ -24,6 +24,8 @@ const SAME: Record<string, string> = {
   'desktop:menu.zoom': 'id es',
   'desktop:pane.title': 'id',
   'desktop:signin.emailLabel': 'id',
+  // "Folder" is the Indonesian word too
+  'desktop:term.filesOutWhere': 'id',
   'desktop:term.window': 'id es',
   'desktop:workFiles.desktop': 'id',
   'web:activity.chip.admin': 'id',

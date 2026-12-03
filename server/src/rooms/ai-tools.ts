@@ -119,6 +119,10 @@ export const SHARED_TOOLS: ReadonlySet<string> = new Set([
   // the banner saved into the project's folder through the write gates (WRITE_TARGET_ARGS, SAVE_CARD_TOOLS). Missing
   // here, a shared project chat never had it: the AI took 13 steps and saved a junk SVG (demo re-test 11-22)
   'change_banner_text',
+  // the sender's own desktop terminal (chat/terminal-tools.ts; docs/decisions/20261201-terminal-shared-heavy-jobs.md):
+  // offered only to a turn sent from their desktop app of TERMINAL_BRIDGE_VERSION_SHARED, behind their one notice; what
+  // it brings in joins the answer's read record as theirs (via 'terminal')
+  'terminal_read', 'terminal_run', 'terminal_stop', 'terminal_files',
 ])
 
 /** Tools of SHARED_TOOLS a guest's turn in a shared chat never gets (a guest keeps no memories there; the chat's title

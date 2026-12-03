@@ -11,7 +11,7 @@ const USER = '0193c0de-0000-7000-8000-0000000000a1'
 const CHAT = '0193c0de-0000-7000-8000-0000000000c1'
 const TURN = '0193c0de-0000-7000-8000-0000000000e1'
 
-function setup(relayAnswer: Partial<BrowserResult> = {}, o: { paneVersion?: number; shared?: boolean } = {}) {
+function setup(relayAnswer: Partial<BrowserResult> = {}, o: { paneVersion?: number; shared?: boolean; notice?: string | null } = {}) {
   const db = openDb(':memory:')
   const calls: unknown[] = []
   const relay = {
@@ -33,6 +33,8 @@ function setup(relayAnswer: Partial<BrowserResult> = {}, o: { paneVersion?: numb
     livePrincipal: () => ({ id: USER }),
     abort: new AbortController(),
     redact: (s: string) => s.replace(/sk-[A-Za-z0-9]+/g, '[hidden]'),
+    confirmSharedTerminal: async () => o.notice ?? null,
+    patchToolStep: () => {},
   }
   return { db, exec, calls }
 }
@@ -72,10 +74,17 @@ describe('one row per AI terminal action', () => {
     expect(rows(db)[0].detail.result).toBe('error')
   })
   test('refused by a server rule: kept with the reason, nothing sent to the app', async () => {
+    // a shared chat from an app before terminal v3
     const { db, exec, calls } = setup({}, { shared: true })
     await terminalTool(exec as never, 'terminal_run').call({ command: 'rm -rf build' }, exec.files as never)
     expect(calls).toEqual([])
-    expect(rows(db)[0].detail).toMatchObject({ tool: 'terminal_run', result: 'server_rule', reason: 'a shared chat', command: 'rm -rf build' })
+    expect(rows(db)[0].detail).toMatchObject({ tool: 'terminal_run', result: 'server_rule', reason: 'no terminal in this app', command: 'rm -rf build' })
+    // a shared chat from a v3 app whose person did not go on from the notice
+    const no = setup({}, { shared: true, paneVersion: 3, notice: 'Nothing was fetched from Terminal: the user did not answer.' })
+    const r = await terminalTool(no.exec as never, 'terminal_run').call({ command: 'ls' }, no.exec.files as never)
+    expect(no.calls).toEqual([])
+    expect(r.isError).toBe(true)
+    expect(rows(no.db)[0].detail).toMatchObject({ result: 'server_rule', reason: 'notice declined' })
     const old = setup({}, { paneVersion: 1 })
     await terminalTool(old.exec as never, 'terminal_read').call({}, old.exec.files as never)
     expect(rows(old.db)[0].detail).toMatchObject({ result: 'server_rule', reason: 'no terminal in this app' })
