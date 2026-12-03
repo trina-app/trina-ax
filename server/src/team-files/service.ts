@@ -44,6 +44,7 @@ import { folderSharesOf } from '../files/folder-shares'
 import { sweepEntry } from '../devenv/srt/hook-sweep'
 import { readerCheck, shareAbove, shareReaders } from '../files/share-readers'
 import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowedByMove, sharesPurged, sharesRestored, sharesTrashed, type UnsharedByMove } from '../files/shares'
+import { dropDeadSyncRoots } from '../sync/cleanup'
 
 /** Files the file screen treats as binary (rendered by the client from /download, never edited as text). */
 const BINARY_EXT = new Set(['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'odt', 'ods', 'odp', 'pdf', 'hwp', 'hwpx', 'zip', 'gz', 'tgz', '7z', 'rar',
@@ -2544,6 +2545,8 @@ export class TeamFiles {
         }
         db.query('DELETE FROM folders WHERE id = ?').run(fid)
       }
+      // a synced subfolder among them: its hidden repo goes too (server/src/sync/cleanup.ts)
+      if (ids.length) dropDeadSyncRoots(this.ctx)
     }
     sharesPurged(db, t.id)
     db.query('DELETE FROM trash_items WHERE id = ?').run(t.id)

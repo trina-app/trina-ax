@@ -60,4 +60,7 @@ storage state only. repo_full stays until an admin resets the repo (no history c
 lock) removes the row, repo and state cache of a linked subfolder purged, moved out of the project or gone from disk;
 a project delete and start-up sweep repos and caches with no row. A repo over the cap starts its history again by
 itself (main's tree as the only point, old main mapped in sync_idmap, gc), only while it has history; the repo size is
-cached in sync_roots.bytes. A linked subfolder moved into another is refused at use (nested_root).
+cached in sync_roots.bytes. A linked subfolder moved into another is refused at use (nested_root). Fourth review (12-04): the repo cap is checked before any blob is written (a send that would cross it starts the
+history again and goes on; refused leaves nothing); clean-up (start again when there is history, gc --prune=now always,
+measured after) at most once per 10 minutes per repo; a folder missing from disk is not live but kept; dead roots
+(purged, moved out) dropped by the trash purge, at link and at start-up (sync/cleanup.ts).

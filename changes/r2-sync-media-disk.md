@@ -8,4 +8,4 @@
   size are checked before the team folder's own changes are recorded. A folder history that grows past its limit starts
   again by itself, so it never stops the sync; when the folder itself or the team's storage is too full, receiving still
   works and says so, and sending waits. The hidden history of a deleted project, or of a synced subfolder moved out,
-  deleted for good or removed, is removed from the disk.
+  or deleted for good, is removed from the disk.
