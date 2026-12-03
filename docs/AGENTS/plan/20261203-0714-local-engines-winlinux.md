@@ -4,8 +4,8 @@
 - Branch: `feat/local-engines-winlinux`
 - Status: in progress
 - Where: desktop (main/local-engines.ts, common/local-engine.ts, common/local-apps.ts envFor, native/term pairing),
-  chrome-extension (panel-local.ts and its words). Why: the parity plan's PR-B (gap G2,
-  [20261203-0700-windows-parity](20261203-0700-windows-parity.md) on its own branch)
+  chrome-extension (panel-local.ts and its words). Why: the parity plan's PR-B (gap G2, `20261203-0700-windows-parity.md`
+  on its own branch)
 - Version impact: desktop **minor** (a feature on two more systems); Chrome extension **minor** (the panel's screen
   changes off a Mac)
 
