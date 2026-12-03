@@ -850,7 +850,6 @@ export const id: Record<MessageKey, string> = {
   'voice.deniedIos': "Akses mikrofon diblokir. Di iPhone, buka Pengaturan › {product} lalu nyalakan Mikrofon.",
   'voice.deniedAndroid': "Akses mikrofon diblokir. Di ponsel, buka Setelan › Aplikasi › {product} › Izin lalu izinkan Mikrofon.",
   'voice.deniedMac': "Akses mikrofon diblokir. Di Mac, buka Pengaturan Sistem › Privasi & Keamanan › Mikrofon lalu nyalakan {product}.",
-  'voice.deniedWindows': "Akses mikrofon diblokir. Di Windows, buka Pengaturan › Privasi & keamanan › Mikrofon lalu nyalakan \"Izinkan aplikasi desktop mengakses mikrofon Anda\".",
   'voice.macPreparing': "Menyiapkan input suara di Mac ini: {percent}%",
   'voice.macGettingReady': "Menyiapkan input suara di Mac ini ({percent}%). Di percakapan ini, suara Anda tidak keluar dari Mac ini. Ketuk mikrofon lagi setelah selesai.",
   'voice.macStopped': "Input suara di Mac ini berhenti. Kata-kata sejauh ini tetap ada.",

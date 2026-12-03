@@ -207,10 +207,4 @@ describe('the Windows app (docs/decisions/20261203-on-device-dictation-windows.m
     expect(translate('en', 'voice.pcGettingReady', { percent: 12, mb: 264 })).toBe("Setting up voice input on this computer (12%, a one-time 264 MB download). In this chat your voice will stay on this computer. Tap the mic again when it's done.")
     expect(translate('ko', 'voice.pcGettingReady', { percent: 12, mb: 264 })).toContain('264MB')
   })
-  test('a microphone Windows blocks is said in Windows\' words, with Open Settings', () => {
-    expect(micErrorKey('denied', { app: null, win: true, permission: 'prompt' })).toBe('voice.deniedWindows')
-    expect(micErrorKey('denied', { app: null, win: true, permission: 'denied' })).toBe('voice.deniedWindows')
-    expect(micBlocked('voice.deniedWindows')).toBe(true)
-    expect(translate('en', 'voice.deniedWindows')).toContain('Privacy & security › Microphone')
-  })
 })

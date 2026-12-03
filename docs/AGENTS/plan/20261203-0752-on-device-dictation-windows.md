@@ -95,8 +95,8 @@ whisper's languages, one file for all).** Pinned by Hugging Face commit `5359861
    packages.json: no new entry. The only downloaded program is the whisper.cpp source, already pinned in
    `scripts/linux/downloads.ts` (shared with the server); the model is data pinned in code like the server's models.
 10. **Words:** "this computer" notes (`voice.pcPreparing`, `voice.pcGettingReady` with the 264 MB size,
-    `voice.pcStopped`) and a blocked microphone in Windows' words (`voice.deniedWindows`) with Open Settings
-    (`ms-settings:privacy-microphone`), in all six languages. Chinese gets a Mandarin prompt (simplified characters).
+    `voice.pcStopped`) in all six languages. Chinese gets a Mandarin prompt (simplified characters). A microphone
+    Windows blocks (Windows' words, Open Settings) is left to PR #1013, which does exactly that.
 
 ## Scope
 
@@ -128,7 +128,8 @@ docs/decisions/20261119-mac-dictation.md (stays accepted for the Mac).
 - Slow CPUs and Stop: guesses stop when finals lag, 120 s after Stop: done (7).
 - Normal chats: the computer only where the server may not hear (scope 'blocked'): done (3).
 - One failed pass turned it off: one restart and retry: done (7).
-- Words: "this computer" in six languages with the size; Windows' blocked-mic words and Open Settings: done (10).
+- Words: "this computer" in six languages with the size: done (10). Windows' blocked-mic words and Open Settings:
+  PR #1013 (taken out of this PR so the two do not collide).
 - zh traditional characters: a Mandarin prompt: done. First sha256 read vs the 10 s probe limit: 60 s limits: done.
 - Kill by handle, not taskkill: done. Release fingerprint: worker files and only the whisper pin: done.
 - Left: a model mirror on our feed (Hugging Face blocked networks), uninstall leaving 264 MB, a proxy that asks for a
@@ -158,7 +159,7 @@ Korean and English WAV fed through the same protocol, and the folder checked for
 
 Built as in Design (after the review): the static worker `desktop/native/whisper` (cross-built here with llvm-mingw;
 only Windows system DLLs imported), `desktop/src/main/whisper-dictation.ts`, `DictationHost`'s spawn and limits, the
-bridge `scope`, the page's "this computer" notes and Windows' blocked-mic words, `no-speech.ts` in `shared/`, the
+bridge `scope`, the page's "this computer" notes, `no-speech.ts` in `shared/`, the
 release fingerprint. Decision: [20261203-on-device-dictation-windows.md](../../decisions/20261203-on-device-dictation-windows.md).
 Real run on the Windows QA PC (numbers in the decision): Korean and English word for word, 1.2-1.4 s per 9 s
 utterance, every word final 0.5-1.4 s after Stop, silence sent nothing, the model opened from a Korean-named folder,

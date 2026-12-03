@@ -188,7 +188,7 @@ export function useVoiceInput(o: VoiceInputOptions) {
   // a refusal's words: the browser's answer read right after it (else the last one seen); a second refusal in a row in
   // this box is "blocked" even while the browser says it would ask
   const refusals = useRef(0)
-  const micKey = (e: RecorderError) => micErrorKey(e.code, { app: mobileApp(), mac: desktop()?.platform === 'darwin', win: desktop()?.platform === 'win32', permission: e.permission ?? permission.current, refusedBefore: refusals.current > 1 })
+  const micKey = (e: RecorderError) => micErrorKey(e.code, { app: mobileApp(), mac: desktop()?.platform === 'darwin', permission: e.permission ?? permission.current, refusedBefore: refusals.current > 1 })
   /** the Mac's voice input for the app language, or null (a browser, Windows, a language that is not a code) */
   const macHere = (): { bridge: MacDictationBridge; language: string } | null => {
     const bridge = macDictationBridge()

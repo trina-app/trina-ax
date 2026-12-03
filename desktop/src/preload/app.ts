@@ -147,7 +147,7 @@ const bridge: DesktopBridge = {
         },
       }
     : {}),
-  ...(info?.platform === 'darwin' || info?.platform === 'win32' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
+  ...(info?.platform === 'darwin' ? { openMicSettings: () => ipcRenderer.send('bridge:mic-settings') } : {}),
   // voice input on this computer (main/dictation.ts): the page hands over samples and gets words; never a file or a path
   ...(info?.dictation
     ? {

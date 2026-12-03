@@ -39,8 +39,7 @@ Plan: [docs/AGENTS/plan/20261203-0752-on-device-dictation-windows.md](../AGENTS/
   network and gets none of the app's environment; the only network use is the one model download. The worker is
   killed by its own handle on cancel, a new recording and quit.
 - **Words:** `voice.pcPreparing` / `voice.pcGettingReady` (with the download size) / `voice.pcStopped` in six
-  languages; a microphone Windows blocks is said in Windows' words (`voice.deniedWindows`, Settings › Privacy &
-  security › Microphone) with Open Settings (`ms-settings:privacy-microphone`), as the Mac's is.
+  languages. A microphone Windows blocks (Windows' words and Open Settings) is PR #1013's, not this one's.
 - **Why not** the prebuilt `whisper-bin-x64.zip`: its unsigned CPU-variant DLLs fall to Smart App Control, ggml loads
   backend DLLs from the current folder, it needs the VC++ runtime, and `whisper-cli` reloads the model on every pass
   (`-of -` even writes to `CON` on Windows). Not `whisper-server`: an open localhost port. Not large-v3-turbo: 30-36 s

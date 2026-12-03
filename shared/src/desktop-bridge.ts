@@ -516,8 +516,7 @@ export interface DesktopBridge {
    * missing (the Mac): everywhere the mic shows.
    */
   /** The Mac app: System Settings › Privacy & Security › Microphone, where a refused microphone is turned on again
-   * (the page's "Open Settings" under its blocked-mic note); the Windows app: Settings › Privacy & security ›
-   * Microphone. Optional: Linux and older desktop apps lack it. */
+   * (the page's "Open Settings" under its blocked-mic note). Optional: Windows and older desktop apps lack it. */
   openMicSettings?(): void
   dictation?: {
     version: number
