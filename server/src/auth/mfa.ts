@@ -1,8 +1,15 @@
-// A second factor for the people who run the team (CASA 3.3.1, docs/decisions/20261202-casa-admin-mfa-uploads.md):
-// owners and admins confirm every sign-in with a code from an authenticator app (TOTP, RFC 6238) or a one-time
-// recovery code before any admin or owner endpoint answers them (http/route.ts enforceAuth, `mfa_required`). It does
-// not matter how they signed in (password, Google, an invite, a desktop or phone sign-in code): a session of an owner
-// or admin is "pending" until a code is entered in it (sessions.mfa_at, migration 136_a).
+// A second factor (TOTP) at sign-in (CASA 3.3.1, docs/decisions/20261202-casa-admin-mfa-uploads.md, made opt-in by
+// docs/decisions/20261202-admin-mfa-opt-in.md). Who must enter a code is one policy (mfaPolicy, mfaRequired), read by
+// every place that decides "pending" (auth/service.ts session.mfaPending and Me.session.mfa, which http/route.ts
+// enforceAuth, realtime/hub.ts, routes/downloads.ts, connectors/remote-mcp/oauth.ts and the Chrome side panel follow):
+// - 'personal', the default: nobody is asked, except a person who set up an authenticator (their own choice);
+// - 'team': the owner turned on "Require two-step sign-in for owners and admins" (Admin › Sign-in methods, setting
+//   auth.adminMfa, the owner re-enters the password): every owner and admin is asked, and enrols at the next sign-in;
+// - 'server': MYCEL_ADMIN_MFA=required in the server's environment forces 'team' on (the CASA-assessed hosted servers),
+//   whatever the setting says.
+// A session of a person the policy asks is "pending" until a code is entered in it (sessions.mfa_at, migration 136_a).
+// Pending is worked out on every request, so a sign-in that was pending under a stricter rule is usable at once when
+// the rule is relaxed.
 //
 // - TOTP: HMAC-SHA1, 30-second steps, 6 digits, the step before and after accepted for clock drift, and a step once
 //   accepted never again for that person (user_mfa.last_step, an atomic UPDATE), so a code seen over a shoulder or in
@@ -28,6 +35,7 @@ import type { Role } from '@mycel/shared/api'
 import { PRODUCT } from '@mycel/shared'
 import type { AppContext } from '../context'
 import { Vault } from '../credentials/vault'
+import { getSetting } from '../admin/settings'
 import { resolveLayout } from '../system/layout'
 import { hashToken, safeEqual } from './passwords'
 
@@ -50,10 +58,38 @@ export function devNoMfa(cfg: AppContext['config'], env: Record<string, string |
   return env.MYCEL_DEV_NO_MFA === '1' && cfg.mode === 'dev' && !cfg.office && !cfg.tls && /^(127\.0\.0\.1|::1|localhost)$/.test(cfg.listen.host)
 }
 
-/** Owners and admins reach the team's administration: they need the second factor (not on a demo server). */
-export function mfaRequired(ctx: AppContext, role: Role): boolean {
-  return (role === 'owner' || role === 'admin') && !ctx.config.demo && !mfaOffForTests.has(ctx) && !devNoMfa(ctx.config)
+/** The team setting (admin/settings.ts): the owner requires two-step sign-in of every owner and admin. */
+export const ADMIN_MFA_SETTING = 'auth.adminMfa'
+
+/** MYCEL_ADMIN_MFA=required: the server requires it of every owner and admin whatever the team setting says (the
+ * CASA-assessed hosted servers). Read from the environment so it can be flipped without a code change. */
+export const adminMfaForced = (env: Record<string, string | undefined> = process.env): boolean => env.MYCEL_ADMIN_MFA === 'required'
+
+/**
+ * Who must enter a second factor here: 'off' nobody (a demo server, a developer's own, unit-test harnesses);
+ * 'personal' only people who set up an authenticator themselves (the default); 'team' the owner turned the setting on;
+ * 'server' the server's environment forces it. 'team' and 'server' ask every owner and admin.
+ */
+export type MfaPolicy = 'off' | 'personal' | 'team' | 'server'
+export function mfaPolicy(ctx: AppContext): MfaPolicy {
+  if (ctx.config.demo || mfaOffForTests.has(ctx) || devNoMfa(ctx.config)) return 'off'
+  if (adminMfaForced()) return 'server'
+  return getSetting<unknown>(ctx.db, ADMIN_MFA_SETTING) === true ? 'team' : 'personal'
 }
+
+const isAdminRole = (role: Role) => role === 'owner' || role === 'admin'
+
+/** This person must enter a code in each sign-in: an owner or admin where the policy asks them all, or anyone who set
+ * up an authenticator (never where the policy is 'off'). */
+export function mfaRequired(ctx: AppContext, role: Role, userId: string): boolean {
+  const p = mfaPolicy(ctx)
+  if (p === 'off') return false
+  if (isAdminRole(role) && (p === 'team' || p === 'server')) return true
+  return mfaEnrolled(ctx.db, userId)
+}
+
+/** This person may set up an authenticator (an owner or admin, where second factors are not 'off'). */
+export const mfaEligible = (ctx: AppContext, role: Role): boolean => isAdminRole(role) && mfaPolicy(ctx) !== 'off'
 
 export function base32Encode(buf: Buffer): string {
   let bits = 0, value = 0, out = ''
@@ -149,13 +185,14 @@ export function mfaState(ctx: AppContext, userId: string, role: Role, sessionId:
   const r = rowOf(ctx.db, userId)
   const s = ctx.db.query('SELECT mfa_at FROM sessions WHERE id = ?').get(sessionId) as { mfa_at: string | null } | null
   const left = (ctx.db.query('SELECT COUNT(*) AS n FROM user_mfa_recovery WHERE user_id = ? AND used_at IS NULL').get(userId) as { n: number }).n
-  return { required: mfaRequired(ctx, role), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
+  return { required: mfaRequired(ctx, role, userId), enrolled: !!r?.enabled_at, verified: !!s?.mfa_at, recoveryLeft: left, broken: mfaBroken(ctx, userId) }
 }
 
 /** The active owners and admins without a confirmed authenticator (Admin › Members: asked at their next sign-in);
- * null where no second factor is asked (a demo server, a developer's own). */
+ * null where owners and admins are not all asked (the default, a demo server, a developer's own). */
 export function mfaMissing(ctx: AppContext): string[] | null {
-  if (!mfaRequired(ctx, 'owner')) return null
+  const p = mfaPolicy(ctx)
+  if (p !== 'team' && p !== 'server') return null
   return (ctx.db.query(`SELECT u.id FROM users u WHERE u.role IN ('owner','admin') AND u.status = 'active' AND u.deleted_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) ORDER BY u.created_at, u.id`).all() as { id: string }[]).map((r) => r.id)
 }
