@@ -2,7 +2,7 @@
 
 - Date (UTC): 2026-12-03 07:14
 - Branch: `feat/local-engines-winlinux`
-- Status: in progress
+- Status: done
 - Where: desktop (main/local-engines.ts, common/local-engine.ts, common/local-apps.ts envFor, native/term pairing),
   chrome-extension (panel-local.ts and its words). Why: the parity plan's PR-B (gap G2, `20261203-0700-windows-parity.md`
   on its own branch)
@@ -77,4 +77,10 @@ the QA PC), `bun run check:prepush`.
 
 ## Result
 
-(filled in at the end)
+Built as planned. Differences: a refused batch file answers `not_installed` with a `detail` line (an optional status
+field, so older panels still parse it) instead of a new block value; Claude Code on native Windows needs no Git Bash
+(its docs: PowerShell fallback; the panel's runs use no shell tool), so no `needs_git` state was added. Real run on the
+Windows QA PC (throwaway folder, removed): Claude Code 2.1.335 (installer exe and npm shim) and Codex 0.173.0 (npm shim
+→ node.exe) found and checked, both signed out as expected; a planted non-npm `claude.cmd` refused and not run; run +
+cancel over the real pipe with a cross-built mycel-term ended the CLI and its child (taskkill /T); Go pipe tests pass
+on Windows. PR: see the branch's pull request into dev.
