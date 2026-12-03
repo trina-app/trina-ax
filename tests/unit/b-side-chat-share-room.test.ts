@@ -109,6 +109,8 @@ describe('a side chat shared with its room', () => {
     const id = await sideChat(r)
     db().query('UPDATE users SET guest = 1 WHERE id = ?').run('erin')
     try {
+      // the dialog's number leaves the guest out and says how many guests that is (QA 12-03 NEW-B-4)
+      expect((await h.api('alice').call(API.getChatAudience, { params: { id } })).room).toMatchObject({ members: 2, guests: 1 })
       await shareRoom('alice', id)
       expect(peopleAudience(db(), { id, user_id: 'alice' })).toEqual(['alice', 'bob'])
       expect(await status('erin', `/api/chats/${id}`)).toBe(404)

@@ -7,6 +7,8 @@ import { markTeamShares } from '../chat/team-shares'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FileChange, FileContent, FileEntry, FileHistoryEvent, FileVersion, FileMoved, FolderAudience, NamesTaken, Page, SaveResult, TrashItem, TreeResponse, UserRef } from '@mycel/shared/api'
+import { FILE_LIST_NAME } from '@mycel/shared/api'
+import { ATTACHMENTS_DIR } from '../uploads/attachments-dir'
 import type { AppContext } from '../context'
 import { teamDefaultLocale, teamTimeZone } from '../admin/settings'
 import { forgetLiveViewers, resetEngineSessions } from '../chat/runtime'
@@ -135,6 +137,17 @@ export const AI_TRASH_FOLDER_REFUSAL = {
   managed: (may: boolean) => `a group, project or rule folder, or a folder that holds one: it does not go to the trash from a chat. ${deletes(may)} it on the Files screen`,
 }
 
+/** Names the system keeps in a folder (QA 12-03 #28): the file list the AI reads there (`_FILES.md`, file-list/) and
+ * the folder of a person's chat attachments (`.attachments`, uploads/attachments.ts). Nobody makes a new folder or
+ * file with one of these names, renames or moves to one, uploads or copies as one, on the Files screen or through
+ * these methods (any case, any width: foldKey). Only the new name is checked: what is inside such a folder keeps its
+ * own rules, and the server's own writes do not go through these checks. */
+const KEPT_NAMES = new Set([FILE_LIST_NAME, ATTACHMENTS_DIR].map((n) => foldKey(n)))
+export const keptName = (name: string): boolean => KEPT_NAMES.has(foldKey(name))
+function refuseKept(name: string | undefined, field: string) {
+  if (name && keptName(name)) fileError('validation', 'keptName', { [field]: `'${name}' is a name the system keeps` })
+}
+
 export class TeamFiles {
   /** sha256 by (path, inode, size, mtime) so repeated previews of big files don't re-hash */
   private shaCache = new Map<string, string>()
@@ -190,6 +203,9 @@ export class TeamFiles {
     for (const e of statsInPinned(r.abs)) {
       const st = e.st
       if (!st || hiddenEntry(e.name, r.segs.length) || badSegment(e.name) || st.isSymbolicLink() || isRunPlaceholder(path.join(r.abs, e.name))) continue
+      // the chat attachments folder goes with the chats, not in the Files list (QA 12-03 #28); its files still open by
+      // their own links
+      if (st.isDirectory() && r.segs.length === 2 && r.segs[0] === 'users' && foldKey(e.name) === foldKey(ATTACHMENTS_DIR)) continue
       const c = [...r.segs, e.name]
       if (st.isDirectory()) { if (rules.canList(user, c)) out.push(this.entry(user, rules, c, st)) }
       else if (st.isFile() && st.nlink === 1 && atLeast(rules.access(user, c), 'read')) out.push(this.entry(user, rules, c, st, false))
@@ -336,6 +352,9 @@ export class TeamFiles {
     const user = this.principal(userId)
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { createDirs: true })
+    // a new file only (an existing one keeps its name); after the access check, so a refusal never tells whether a file
+    // of that name is in a folder the person cannot see
+    if (!r.exists) refuseKept(r.segs.at(-1), 'path')
     if (BINARY_EXT.has(ext(r.rel)) || isOffice(r.rel)) fileError('validation', 'notText', { path: r.rel })
     const data = Buffer.from(content, 'utf8')
     const ndata = sha256(data)
@@ -442,6 +461,7 @@ export class TeamFiles {
   mkdir(userId: string, rel: string): FileEntry {
     const user = this.principal(userId)
     const rules = this.rules()
+    refuseKept(segsOf(composedPath(rel)).at(-1), 'path')
     const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { mustExist: false })
     if (r.exists) fileError('conflict', 'exists', { path: r.rel })
     teamFs.mkdir(this.root, r.abs)
@@ -571,8 +591,9 @@ export class TeamFiles {
     const managed = this.assertMayChangeManaged(user, rules, fr.rel)
     const isDir = fr.st!.isDirectory()
     if (!isDir) checkRegular(fr.abs)
-    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs })
     const typedSegs = segsOf(composedPath(to))
+    refuseKept(typedSegs.at(-1), 'to')
+    let tr = authorize(this.fx, rules, user, composedPath(to), 'write', { mustExist: false, createDirs })
     let target: string[]
     if (tr.exists && tr.rel === fr.rel) {
       // same entry: case-only / Unicode-form rename on a case-insensitive volume
@@ -1147,6 +1168,7 @@ export class TeamFiles {
     const name = typed[typed.length - 1] ?? ''
     const bad = badSegment(name)
     if (!name || bad) fileError('validation', 'badName', { to: bad || 'empty name' })
+    refuseKept(name, 'to')
     const pr = authorize(this.fx, rules, user, typed.slice(0, -1).join('/'), 'write', { mustExist: true })
     if (!pr.st!.isDirectory()) throw new ToolError('not a folder', 'not_folder')
     let r = authorize(this.fx, rules, user, [...pr.segs, name].join('/'), 'write', { mustExist: false })
@@ -2544,6 +2566,7 @@ export class TeamFiles {
     const rules = this.rules()
     const bad = name.includes('/') ? 'names cannot contain "/"' : badSegment(name.normalize('NFC'))
     if (bad) fileError('validation', 'badName', { name: bad })
+    refuseKept(name, 'name')
     const fr = authorize(this.fx, rules, user, folder, 'write', { mustExist: true })
     if (!fr.st!.isDirectory()) throw new ToolError('not a folder', 'not_folder')
     let finalName = name.normalize('NFC')

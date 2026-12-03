@@ -5259,7 +5259,11 @@ export class MockServer {
       if (this.access(path, c.user) === 'none' || !this.skillFilesNow(path).size) fail('not_found', 404)
       const v = this.skillVersionsOf(path)
       const name = path.endsWith('/SKILL.md') ? path.split('/').slice(-2)[0]! : path.slice(path.lastIndexOf('/') + 1, -3)
-      return { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name, version: v.at(-1)?.number ?? null, files: [...this.skillFilesNow(path)].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length, text: t })), canChange: this.skillCanChange(c.user, path), canSuggest: c.user.role !== 'guest' && !path.startsWith('projects/') }
+      const canChange = this.skillCanChange(c.user, path), canSuggest = c.user.role !== 'guest' && !path.startsWith('projects/')
+      // who reviews a suggestion (server/src/skills/suggestions.ts reviewersOf): the active owner and admins but the
+      // caller, by name: two named and how many more
+      const staff = this.users.filter((u) => (u.role === 'owner' || u.role === 'admin') && u.status === 'active' && u.id !== c.user.id).map((u) => u.name).sort((a, b) => a.localeCompare(b))
+      return { path, name, title: this.skillsFor(c.user, true, { projects: true }).find((x) => x.path === path)?.title ?? name, version: v.at(-1)?.number ?? null, files: [...this.skillFilesNow(path)].map(([p, t]) => ({ path: p, bytes: enc.encode(t).length, text: t })), canChange, canSuggest, ...(!canChange && canSuggest ? { reviewers: { names: staff.slice(0, 2), more: Math.max(0, staff.length - 2) } } : {}) }
     },
     saveSkillEdit: (c) => {
       const path = c.body.path as string

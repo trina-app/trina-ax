@@ -32,7 +32,7 @@ import { useRooms } from '../../store/rooms'
 import { unreadRooms } from '../rail/railBadges'
 import { isAdmin, useMe } from '../../store/session'
 import { SetupRow } from '../onboarding/SetupRow'
-import { chatThreadRowLine, noticeLink, noticeText } from '../settings/Notifications'
+import { chatThreadRowLine, noticeFoldKey, noticeLink, noticeText } from '../settings/Notifications'
 import { isRoomRow, roomRowText } from '../settings/RoomNoticeRow'
 import { useRoomTitle } from '../rooms/RoomIcon'
 import { Avatar } from '../Avatar'
@@ -285,9 +285,9 @@ export function ActivityPanel() {
   // the same words on the same day are one row (opening it reads them all); a conversation's row never folds
   const folded = foldSame(shown, (x) => {
     if (isRoomRow(x) || !foldable(x)) return null
-    const words = noticeText(x, t, locale)
-    // (where it opens too: two answers in two chats say the same words and must stay two rows)
-    return typeof words === 'string' ? `${localDay(new Date(x.createdAt))}|${words}|${noticeLink(x)?.to ?? ''}|${x.chatId ?? ''}` : null
+    // (where it opens too: two answers in two chats say the same words and must stay two rows; noticeFoldKey)
+    const k = noticeFoldKey(x, t, locale)
+    return k === null ? null : `${localDay(new Date(x.createdAt))}|${k}`
   })
   const row = ({ item, more }: { item: InboxNotification; more: InboxNotification[] }) => (
     <NoticeRow key={item.id} item={item} times={more.length + 1} unreadMore={more.some((x) => !x.readAt)} open={isOpen(item)} onOpen={() => { read(item); more.forEach(read) }} />

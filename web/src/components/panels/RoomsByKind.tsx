@@ -26,6 +26,8 @@ import type { NavFolder, Room } from '@mycel/shared/api'
 import { useLocale, useT } from '../../i18n'
 import { isProjectRoom, pinnedRooms, shownInLists } from '../../lib/rooms'
 import { useRooms } from '../../store/rooms'
+import { useMe } from '../../store/session'
+import { isGuestMe } from '../../lib/guests'
 import { DROP_OVER, RoomFolderPillView, roomFolderBold, roomFolderPill } from '../nav/NavFolders'
 import { SectionEmpty, SectionMenu, useSectionDrop, useSections } from '../nav/SidebarSections'
 import { RoomRow, RoomSectionAction, roomSections, SECTION_WORD } from '../nav/RoomsList'
@@ -72,8 +74,9 @@ export function RoomsByKind() {
   const hidden = everyRoom.filter((r) => r.hidden && r.id !== openId).length
   const folders = useSections()
   const { folds } = useFolds()
-  // the kind sections stay even when empty (their "+" is where New section and Create a channel are)
-  const sections = withKinds(roomsByKind(rooms, titleOf, locale, folders))
+  // the kind sections stay even when empty (their "+" is where New section and Create a channel are), not for a guest
+  const guest = isGuestMe(useMe())
+  const sections = withKinds(roomsByKind(rooms, titleOf, locale, folders), { guest })
   // a folded section draws no rows but the room on screen (it stays in sight, as in Slack's sidebar)
   const isFolded = (s: Section) => folds[foldOf(s)] === 'folded'
   const drawnOf = (s: Section) => (isFolded(s) ? s.rooms.filter((r) => r.id === openId) : s.rooms)
@@ -104,6 +107,7 @@ export function RoomsByKind() {
   return (
     <div data-testid="sidebar-rooms-list" data-rooms={flat.length} data-drawn={Math.min(draw, flat.length)}>
       {loaded && !everyRoom.length && <p className="px-3 py-2 text-sm text-faint">{t('rooms.listEmpty')}</p>}
+      <GuestOnlyLine className="px-3 pb-2" />
       {out}
       {more && <ul aria-hidden><li ref={end} className="h-px" data-testid="chats-panel-more" /></ul>}
       {/* not on the conversations page itself, which lists them already */}
@@ -121,10 +125,20 @@ export function RoomsByKind() {
  * in a section): their header holds the "+" and takes a dragged row out of its section. Projects between them while I
  * have a listed project room anywhere, pinned or in a section of mine too, so a project room can always be dropped back
  * (docs/decisions/20261121-sidebar-projects-group.md). */
-export function withKinds(sections: Section[]): Section[] {
+export function withKinds(sections: Section[], o: { guest?: boolean } = {}): Section[] {
   const kind = (key: 'team' | 'project' | 'dm'): Section => sections.find((s) => s.key === key) ?? { key, rooms: [] }
   const projects = sections.some((s) => s.rooms.some(isProjectRoom))
+  // a guest makes no channel or DM and is in one place only: an empty Channels or Direct messages with its "+" was a
+  // dead end (QA 12-03 #36), so a guest sees a kind section only while it holds a conversation
+  if (o.guest) return [...sections.filter((s) => s.key === 'pinned' || s.key === 'folder'), ...(['team', 'project', 'dm'] as const).map(kind).filter((s) => s.rooms.length > 0)]
   return [...sections.filter((s) => s.key === 'pinned' || s.key === 'folder'), kind('team'), ...(projects ? [kind('project')] : []), kind('dm')]
+}
+
+/** One quiet line at the top of a guest's conversations (QA 12-03 #36): they see only where they were invited. */
+export function GuestOnlyLine({ className }: { className?: string }) {
+  const t = useT()
+  if (!isGuestMe(useMe())) return null
+  return <p className={clsx('text-meta text-muted', className)} data-testid="rooms-guest-only">{t('rooms.guestOnly')}</p>
 }
 
 /** a section's fold key in the account's folds (panels/folds.ts): my sections keep the key of the phone's list */
