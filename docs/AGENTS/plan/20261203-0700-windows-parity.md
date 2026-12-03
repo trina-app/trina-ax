@@ -124,4 +124,20 @@ PR-B and PR-E each write a decision file (`docs/decisions/20261203-local-engines
 
 ## Result
 
-(filled in at the end)
+PRs into dev (2026-12-03, none enqueued; order changed by the coordinator: Claude/Codex/Trina parity first):
+
+| Gap | PR | Branch |
+|---|---|---|
+| G1 taskbar count | #1010 | feat/win-taskbar-badge |
+| G0 tray | #1011 | feat/win-tray |
+| G4 mic settings | #1013 | feat/mic-settings-windows |
+| G2 side panel engines (Windows, Linux) | #1014 | feat/local-engines-winlinux |
+| G5 npx presets | #1015 | feat/npx-presets-windows |
+| G7 Mark as read | #1016 | feat/win-notify-mark-read (Electron 38+ has toast buttons: no toastXml needed) |
+| G3 terminal Always allow (PowerShell) | #1017 | feat/terminal-always-allow-windows |
+| G6 Send to | #1018 | feat/send-to-windows |
+| G10 Linux Find work files + words | (see branch) | feat/linux-parity |
+| G8 on-device voice (Windows) | in progress | feat/on-device-dictation-windows |
+
+G8 checked: a confidential chat on a team whose voice goes outside refuses the mic on Windows (a Mac transcribes on
+the device): a real gap, built separately. G9 (office server on Windows) and G11 (Windows on Arm) wait for the owner.
