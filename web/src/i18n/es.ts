@@ -2628,6 +2628,7 @@ export const es: Record<MessageKey, string> = {
   "providers.accounts": "Cuentas",
   "providers.addAccount": "Añadir cuenta",
   "providers.noAccounts": "Aún no hay cuentas.",
+  "providers.noOwnTeamUsed": "Aún no tiene una cuenta propia, así que sus preguntas usan la del equipo.",
   "providers.addBelow": "Añada una cuenta abajo para empezar a usarlo.",
   "providers.memberAccounts": "Cuentas propias de los miembros",
   "admin.group.activity": "Actividad",

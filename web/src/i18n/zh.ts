@@ -2625,6 +2625,7 @@ export const zh: Record<MessageKey, string> = {
   "providers.accounts": "账号",
   "providers.addAccount": "添加账号",
   "providers.noAccounts": "还没有账号。",
+  "providers.noOwnTeamUsed": "你还没有自己的账号，所以你的提问会使用团队的账号。",
   "providers.addBelow": "在下面添加账号后即可使用。",
   "providers.memberAccounts": "成员自己的账号",
   "admin.group.activity": "活动",

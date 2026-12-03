@@ -2658,6 +2658,7 @@ export const ko = {
   "providers.accounts": "계정",
   "providers.addAccount": "계정 추가",
   "providers.noAccounts": "아직 계정이 없어요.",
+  "providers.noOwnTeamUsed": "아직 내 계정이 없어서 내 질문에는 팀 계정을 써요.",
   "providers.addBelow": "아래에서 계정을 추가하면 바로 쓸 수 있어요.",
   "providers.memberAccounts": "멤버 개인 계정",
   "admin.group.activity": "활동",

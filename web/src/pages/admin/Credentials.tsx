@@ -17,10 +17,11 @@ import { formatDateTime, formatNumber, formatUsd } from '../../lib/format'
 import { useLocale, useT, type MessageKey } from '../../i18n'
 import { isAdmin, isOwner, useMe, useMeStrict } from '../../store/session'
 import { isGuestMe } from '../../lib/guests'
+import { useAiAccess } from '../../store/aiAccess'
 import { credentialLogin } from '../../store/live'
 import { toast } from '../../store/ui'
 import { Badge, Button, CopyButton, Field, IconButton, Modal, SignInLinks, confirmDialog, inputCls, useAnnounce, useMediaQuery } from '../../components/ui'
-import { Card, Loadable, useAction, useActionOk, useLoad } from './common'
+import { Loadable, useAction, useActionOk, useLoad } from './common'
 import { CREDENTIAL_PROBLEMS } from './overview'
 import { LogoTile } from '../../components/integrations/ConnectorsView'
 import { useAdminGroups, useAdminRead, useAdminUsers } from '../../store/adminPeople'
@@ -940,7 +941,10 @@ function EditCredential({ c, groups, users, onClose, onSaved }: { c: Credential;
 }
 
 /** Settings › AI providers: one's own accounts, by provider (Claude, Codex), each with Add account while the team allows
- * members their own (shown only then, or while one is still there). */
+ * members their own (shown only then, or while one is still there). Laid out as the other tabs are (QA 12-02 #77): the
+ * heading and its line above, no card around them. With no account of their own, one line says so once (not once per
+ * provider), and says that the team's account answers them meanwhile when it does (GET /api/me/ai-access usable; never
+ * for a guest, whom only their own account answers). */
 export function MyCredentials() {
   const t = useT()
   const actOk = useActionOk()
@@ -950,11 +954,18 @@ export function MyCredentials() {
   const [adding, setAdding] = useState<Family | null>(null)
   // a guest with their own sign-in: only their own account answers them, never the team's (lib/guests.ts)
   const guest = isGuestMe(useMe())
+  const ai = useAiAccess()
+  useEffect(() => { void useAiAccess.getState().load() }, [])
   return (
     <Loadable state={state}>
       {(d) => (
-        // a phone: Settings' bar says "AI providers", so the card has no frame and its title is for screen readers
-        <Card flat title={<span className="max-md:sr-only">{t('settings.providers')}</span>} desc={t(guest ? 'settings.credentials.descGuest' : 'settings.credentials.desc')}>
+        // a phone: Settings' bar says "AI providers", so the heading is for screen readers
+        <section className="mb-8" aria-labelledby="my-providers-title">
+          <h2 id="my-providers-title" className="mb-1 text-title-sm font-semibold max-md:sr-only">{t('settings.providers')}</h2>
+          <p className="mb-3 text-sm text-muted">{t(guest ? 'settings.credentials.descGuest' : 'settings.credentials.desc')}</p>
+          {!d.items.length && (
+            <p className="mb-4 text-sm text-faint" data-testid="my-providers-none">{t(!guest && ai.answered && ai.usable ? 'providers.noOwnTeamUsed' : 'providers.noAccounts')}</p>
+          )}
           <div className="space-y-5" data-testid="my-providers">
             {(['claude', 'codex'] as const).map((fam) => {
               const kinds = d.allowedKinds.filter((k) => FAMILY[fam].includes(k))
@@ -968,7 +979,7 @@ export function MyCredentials() {
                       <Button size="sm" onClick={() => setAdding(fam)} data-testid={`my-credential-add-${fam}`}><Plus size={14} aria-hidden /> {t('providers.addAccount')}</Button>
                     )}
                   </div>
-                  {!list.length && phone && d.allowed && kinds.length > 0 ? null : !list.length ? <p className="text-sm text-faint">{t('providers.noAccounts')}</p> : (
+                  {!list.length ? null : (
                     <ul className="divide-y divide-line rounded-xl border border-line" data-testid="my-credentials">
                       {list.map((c) => (
                         <CredentialRow key={c.id} c={c} target={t('credentials.target.personal', { name: c.owner?.name ?? '' })} owner={false} checking={false} personal ownDelete
@@ -990,7 +1001,7 @@ export function MyCredentials() {
             })}
           </div>
           {adding && <AddCredential personal allowedKinds={d.allowedKinds} family={adding} gateway={d.anthropicGateway} groups={[]} users={[]} onClose={() => setAdding(null)} onDone={() => { setAdding(null); void state.reload() }} />}
-        </Card>
+        </section>
       )}
     </Loadable>
   )

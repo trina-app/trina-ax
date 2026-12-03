@@ -2658,6 +2658,7 @@ export const id: Record<MessageKey, string> = {
   "providers.accounts": "Akun",
   "providers.addAccount": "Tambah akun",
   "providers.noAccounts": "Belum ada akun.",
+  "providers.noOwnTeamUsed": "Anda belum punya akun sendiri, jadi pertanyaan Anda memakai akun tim.",
   "providers.addBelow": "Tambahkan akun di bawah untuk mulai memakainya.",
   "providers.memberAccounts": "Akun milik anggota",
   "admin.group.activity": "Aktivitas",

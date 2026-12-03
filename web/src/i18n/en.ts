@@ -2659,6 +2659,7 @@ export const en: Record<MessageKey, string> = {
   "providers.accounts": "Accounts",
   "providers.addAccount": "Add account",
   "providers.noAccounts": "No account yet.",
+  "providers.noOwnTeamUsed": "You have no account of your own yet, so your questions use the team's.",
   // Admin › AI providers: a provider with no account, the line under its name (the Add account button is below it)
   "providers.addBelow": "Add an account below to start using it.",
   "providers.memberAccounts": "Members' own accounts",

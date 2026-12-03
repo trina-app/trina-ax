@@ -2628,6 +2628,7 @@ export const ja: Record<MessageKey, string> = {
   "providers.accounts": "アカウント",
   "providers.addAccount": "アカウントを追加",
   "providers.noAccounts": "まだアカウントがありません。",
+  "providers.noOwnTeamUsed": "まだ自分のアカウントがないため、質問にはチームのアカウントを使います。",
   "providers.addBelow": "下でアカウントを追加すると使えるようになります。",
   "providers.memberAccounts": "メンバー自身のアカウント",
   "admin.group.activity": "アクティビティ",
