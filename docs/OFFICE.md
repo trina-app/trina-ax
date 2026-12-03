@@ -51,7 +51,7 @@
 | 데스크 | 윈도우 10/11 + Edge. 데스크마다 직원 윈도우 계정으로 하면 됩니다(관리자 암호 필요 없음) |
 | 그 밖에 | 프린터(데스크 카드 1장), 외장 디스크(주 1회 보관용), 가능하면 UPS |
 
-맥 미니에는 git·Go·Node·Homebrew·GitHub 접근이 **필요 없습니다**. zip에 런타임 도구가 들어 있습니다. Claude Code는 별도 설치해야 합니다. 받은 ZIP의 `app/versions.json`에 있는 `claude-code` 버전을 사용하세요.
+맥 미니에는 Go·Node·Homebrew·GitHub 접근이 **필요 없습니다**. 프로젝트 폴더 동기화는 Apple Command Line Tools의 git을 씁니다. 없으면 설치 프로그램이 한 줄(`xcode-select --install`을 실행하라는 안내)만 보여 주고 계속합니다. 그때 동기화만 꺼지고 나머지는 그대로 됩니다. zip에 런타임 도구가 들어 있습니다. Claude Code는 별도 설치해야 합니다. 받은 ZIP의 `app/versions.json`에 있는 `claude-code` 버전을 사용하세요.
 
 ## 2. 맥 미니 설치 (15분)
 
