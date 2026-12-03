@@ -55,7 +55,9 @@
       video or audio file is kept both (the team file stays, the computer's version is a conflict copy).
     - More than 1,000 added and deleted paths: rename detection off (`-c merge.renames=false`). git 2.38-2.49 do not
       read it in merge-tree; there `merge.renameLimit=1000` still stops the costly inexact rename detection.
-    - The result is read by each conflict's type. `modify/delete`: the edit wins. `binary`: keep both. Every other
+    - The result is read by each conflict's type. `modify/delete`: the edit wins, except over a delete that a folder
+      restore made (the restore is authoritative for deletes): then the edit is a conflict copy. The merge takes a
+      `deletedByRestore` check for this; the restore PR (PR 3) passes it. `binary`: keep both. Every other
       conflict (file/folder, rename/rename, rename/delete, folder renames) and every path that is in neither side
       (git makes up names such as `d~<commit>`) becomes keep-both before `validTree`: the team's shape stays, and the
       computer's entry stays at its own path when that path is free, else it is a conflict copy (the part of the path

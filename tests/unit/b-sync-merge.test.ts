@@ -283,6 +283,12 @@ describe('merge pieces', () => {
     expect(m.keepBoth.map((k) => k.at)).toEqual(['a'])
   })
 
+  test('the restore seam: a team delete a restore made beats the computer\'s edit, which becomes a conflict copy', () => {
+    const m = mergeByPath(E({ c: '1' }), E({}), E({ c: '3' }), name, (p) => p === 'c')
+    expect(m.final.has('c')).toBe(false)
+    expect(m.keepBoth).toEqual([{ at: 'c', copyAt: 'c (copy)', entry: { path: 'c (copy)', mode: '100644', oid: '3' } }])
+  })
+
   test('rename detection is off over 1,000 added and deleted paths (where this git takes merge.renames=false)', async () => {
     const big = E(Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`f${i}`, '1'])))
     expect(renamesOffFor(new Map(), new Map(), big)).toBe(true)

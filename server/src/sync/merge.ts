@@ -13,7 +13,9 @@
 // 3. The result is read by the conflict type of each message (git keeps these words stable):
 //    - "CONFLICT (contents)" and "CONFLICT (add/add)": a text conflict. The team version stays for now; the blob with
 //      markers waits for the AI (server/src/sync/pending.ts).
-//    - "CONFLICT (modify/delete)": the edit wins (git left the edited version in the tree).
+//    - "CONFLICT (modify/delete)": the edit wins (git left the edited version in the tree). Except a team delete that a
+//      folder restore made (`deletedByRestore`, the seam for the restore of PR 3): the restore is authoritative for
+//      deletes, so the computer's edit is kept as a conflict copy and the file does not come back.
 //    - "CONFLICT (binary)": keep both.
 //    - every other conflict (file/directory, rename/rename, rename/delete, directory renames ...) and every path that is
 //      in neither side (git invents names such as "d~<commit>"): the team's shape stays, and each of the computer's
@@ -176,8 +178,15 @@ function fixClashes(F: Entries, O: Entries, keep: KeepBoth[], name: (seg: string
   }
 }
 
+/** The computer's edit of a file a restore deleted: a conflict copy next to where it was (never the file itself). */
+function restoreCopy(p: string, t: TreeEntry, name: (seg: string) => string): KeepBoth {
+  const i = p.lastIndexOf('/')
+  const copyAt = `${i < 0 ? '' : p.slice(0, i + 1)}${name(p.slice(i + 1))}`
+  return { at: p, entry: { ...t, path: copyAt }, copyAt }
+}
+
 /** The merge by path only (a timeout): see the header, step 4. */
-export function mergeByPath(B: Entries, O: Entries, T: Entries, name: (seg: string) => string): { final: Entries; keepBoth: KeepBoth[] } {
+export function mergeByPath(B: Entries, O: Entries, T: Entries, name: (seg: string) => string, deletedByRestore?: (p: string) => boolean): { final: Entries; keepBoth: KeepBoth[] } {
   const F: Entries = new Map(O)
   const keep: KeepBoth[] = []
   const later: [string, TreeEntry][] = []
@@ -188,7 +197,7 @@ export function mergeByPath(B: Entries, O: Entries, T: Entries, name: (seg: stri
     if (same(o, b)) { if (t) later.push([p, t]); else F.delete(p); continue }
     if (!t) continue // the computer deleted, the team edited: the edit wins
     if (same(o, t) && o) continue
-    if (!o) { later.push([p, t]); continue } // the team deleted, the computer edited: the edit wins
+    if (!o) { if (deletedByRestore?.(p)) keep.push(restoreCopy(p, t, name)); else later.push([p, t]); continue } // the team deleted, the computer edited: the edit wins (not over a restore)
     keep.push({ at: p, entry: t })
   }
   const dirs = foldersOf(F)
@@ -200,7 +209,7 @@ export function mergeByPath(B: Entries, O: Entries, T: Entries, name: (seg: stri
  * Merge the computer's commit `theirs` (on `base`) into `main` (see the header). `B`, `O`, `T`: the entries of base,
  * main and theirs. `name`: the conflict-copy name of one path part for the sender.
  */
-export async function mergeSend(repo: GitRepo, o: { main: string; base: string; theirs: string; B: Entries; O: Entries; T: Entries; who: { name: string; email: string }; name: (seg: string) => string }): Promise<MergeResult> {
+export async function mergeSend(repo: GitRepo, o: { main: string; base: string; theirs: string; B: Entries; O: Entries; T: Entries; who: { name: string; email: string }; name: (seg: string) => string; deletedByRestore?: (p: string) => boolean }): Promise<MergeResult> {
   const keep: KeepBoth[] = []
   // 1. both changed and not mergeable text: keep both, and git sees base's entry on the computer's side
   const T2: Entries = new Map(o.T)
@@ -230,7 +239,7 @@ export async function mergeSend(repo: GitRepo, o: { main: string; base: string; 
     out = parseMergeTree(r.stdout)
   } catch (e) {
     if (!(e instanceof GitError) || e.why !== 'timeout') throw e
-    const m = mergeByPath(o.B, o.O, T2, o.name)
+    const m = mergeByPath(o.B, o.O, T2, o.name, o.deletedByRestore)
     return { final: m.final, conflicts: [], keepBoth: [...keep, ...m.keepBoth], markersTree: null, timedOut: true, renamesOff }
   }
   // 3. the result, by conflict type
@@ -245,7 +254,12 @@ export async function mergeSend(repo: GitRepo, o: { main: string; base: string; 
     const p = msg.paths[0]!
     const st = out.stages.get(p)
     const ours = st?.get(2), th = st?.get(3)
-    if (msg.type === 'CONFLICT (modify/delete)') continue
+    if (msg.type === 'CONFLICT (modify/delete)') {
+      // a delete by a restore wins: the edit becomes a conflict copy
+      const e = M.get(p)
+      if (e && !o.O.has(p) && o.deletedByRestore?.(p)) { F.delete(p); keep.push(restoreCopy(p, e, o.name)) }
+      continue
+    }
     if (!ours || !th || !M.has(p)) { for (const x of msg.paths) structural.add(x); continue }
     const team = o.O.get(p) ?? { path: p, mode: ours.mode as Mode, oid: ours.oid }
     F.set(p, team)

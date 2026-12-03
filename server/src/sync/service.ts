@@ -654,6 +654,9 @@ export class SyncService {
     // the merge; the names of copies are the sender's conflict-copy names
     const person = loadPrincipal(this.ctx.db, userId)?.name ?? userId
     const at = new Date(), locale = teamDefaultLocale(this.ctx.db), tz = teamTimeZone(this.ctx.db)
+    // TODO(PR 3, #1012): pass `deletedByRestore` from the restore points between base and main (its restoresBetween()),
+    // so a file a restore deleted comes back only as a conflict copy (plan "The restore is authoritative for deletes").
+    // Until then every edit against a delete wins (plan "Edit against delete").
     const m = await mergeSend(repo, { main, base, theirs, B, O, T, who: who(userId), name: (seg) => conflictCopyName(seg, person, at, locale, tz) })
     const finalTree = await repo.buildTree(sorted(m.final))
     const vf = await repo.validTree(finalTree, [])
