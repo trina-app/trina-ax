@@ -47,6 +47,8 @@ import { fileSharesOf, linkPeopleIn, sharesForgotten, sharesMoved, sharesNarrowe
 const BINARY_EXT = new Set(['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'odt', 'ods', 'odp', 'pdf', 'hwp', 'hwpx', 'zip', 'gz', 'tgz', '7z', 'rar',
   'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tiff', 'ico', 'mp3', 'm4a', 'wav', 'ogg', 'flac', 'aac', 'webm', 'mp4', 'mov', 'avi', 'mkv',
   'woff', 'woff2', 'ttf', 'otf', 'exe', 'dmg', 'pkg', 'bin', 'sqlite', 'db', 'key', 'numbers', 'pages'])
+/** Can this path be saved as text with save() (not a binary or Office type by its name)? The folder sync uses it. */
+export const savableAsText = (rel: string) => !BINARY_EXT.has(ext(rel)) && !isOffice(rel)
 export const DEFAULT_CONTENT_BYTES = 2 * 1024 * 1024
 /** design tab 4: copy takes files up to 2 GB; sharing a project folder copies at most 1,000 files / 500 MB */
 export const COPY_MAX_BYTES = 2 * 1024 ** 3
@@ -328,45 +330,112 @@ export class TeamFiles {
   }
 
   // ---------------- save (text) ----------------
-  save(userId: string, rel: string, content: string, baseSha: string | null): SaveResult {
+  /** `o`: who and what wrote it, for the file event (default the file screen, no turn). The folder sync passes its turn
+   * and tool 'sync' (server/src/sync/apply.ts). */
+  save(userId: string, rel: string, content: string, baseSha: string | null, o: By = {}): SaveResult {
     const user = this.principal(userId)
     const rules = this.rules()
     const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { createDirs: true })
     if (BINARY_EXT.has(ext(r.rel)) || isOffice(r.rel)) fileError('validation', 'notText', { path: r.rel })
     const data = Buffer.from(content, 'utf8')
     const ndata = sha256(data)
+    const turnId = o.turnId ?? null
+    const detail = eventDetail(o)
     if (r.exists) {
       if (r.st!.isDirectory()) throw new ToolError('folder', 'is_folder')
       const cur = readRegular(r.abs, undefined, r.st).bytes
       const csha = sha256(cur)
       if (csha === ndata) return { path: r.rel, conflict: false, entry: this.entry(user, rules, r.segs) }
-      if (baseSha === null || baseSha !== csha) return this.conflictCopy(user, rules, r, data)
-      saveVersion(this.ctx.db, this.root, r.rel, cur, { userId, turnId: null })
+      if (baseSha === null || baseSha !== csha) return this.conflictCopy(user, rules, r, data, o)
+      saveVersion(this.ctx.db, this.root, r.rel, cur, { userId, turnId })
       atomicWrite(this.root, r.segs, data)
-      fileEvent(this.ctx.db, { turnId: null, userId, path: r.rel, action: 'update', size: data.length, sha256: ndata, detail: { tool: 'file-screen' } })
-      this.publish([{ path: r.rel, action: 'update', by: this.by(userId), turnId: null }])
+      fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'update', size: data.length, sha256: ndata, detail })
+      this.publish([{ path: r.rel, action: 'update', by: this.by(userId), turnId }])
     } else {
       atomicWrite(this.root, r.segs, data, { createDirs: true })
-      fileEvent(this.ctx.db, { turnId: null, userId, path: r.rel, action: 'create', size: data.length, sha256: ndata, detail: { tool: 'file-screen' } })
-      this.publish([{ path: r.rel, action: 'create', by: this.by(userId), turnId: null }])
+      fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'create', size: data.length, sha256: ndata, detail })
+      this.publish([{ path: r.rel, action: 'create', by: this.by(userId), turnId }])
     }
     return { path: r.rel, conflict: false, entry: this.entry(user, rules, r.segs) }
   }
 
   /** Someone changed the file since the editor loaded it: keep the original, save "name (충돌 사본 - 사람 날짜 HH.mm).ext". */
-  private conflictCopy(user: Principal, rules: RuleSet, r: Authorized, data: Buffer): SaveResult {
+  private conflictCopy(user: Principal, rules: RuleSet, r: Authorized, data: Buffer, o: By = {}): SaveResult {
     const dir = r.segs.slice(0, -1)
-    const dirAbs = path.join(this.root, ...dir)
-    let name = conflictCopyName(r.segs[r.segs.length - 1]!, user.name, new Date(), teamDefaultLocale(this.ctx.db), teamTimeZone(this.ctx.db))
-    if (badSegment(name)) name = `conflict-${Date.now()}-${r.segs[r.segs.length - 1]}`
-    name = freeName(dirAbs, name)
-    const copy = [...dir, name]
+    const copy = [...dir, this.conflictName(user, r.segs)]
     atomicWrite(this.root, copy, data)
+    return this.recordCopy(user, rules, r.rel, copy, data.length, sha256(data), o)
+  }
+
+  /** A free conflict-copy name next to `segs` for this person (conflictCopyName, in the team's language and time). */
+  private conflictName(user: Principal, segs: readonly string[]): string {
+    const dirAbs = path.join(this.root, ...segs.slice(0, -1))
+    let name = conflictCopyName(segs[segs.length - 1]!, user.name, new Date(), teamDefaultLocale(this.ctx.db), teamTimeZone(this.ctx.db))
+    if (badSegment(name)) name = `conflict-${Date.now()}-${segs[segs.length - 1]}`
+    return freeName(dirAbs, name)
+  }
+
+  private recordCopy(user: Principal, rules: RuleSet, original: string, copy: string[], size: number, sha: string, o: By): SaveResult {
     const copyRel = copy.join('/')
-    recordConflictCopy(this.ctx.db, this.ctx.files.events, { original: r.rel, copy: copyRel, userId: user.id, turnId: null, size: data.length, sha256: sha256(data), tool: 'file-screen' })
-    fileEvent(this.ctx.db, { turnId: null, userId: user.id, path: copyRel, action: 'create', size: data.length, sha256: sha256(data), detail: { conflictCopyOf: r.rel } })
-    this.publish([{ path: copyRel, action: 'create', by: this.by(user.id), turnId: null }])
+    const turnId = o.turnId ?? null
+    recordConflictCopy(this.ctx.db, this.ctx.files.events, { original, copy: copyRel, userId: user.id, turnId, size, sha256: sha, tool: o.tool ?? 'file-screen' })
+    fileEvent(this.ctx.db, { turnId, userId: user.id, path: copyRel, action: 'create', size, sha256: sha, detail: { conflictCopyOf: original, ...(o.tool === 'sync' ? { via: 'sync' } : {}) } })
+    this.publish([{ path: copyRel, action: 'create', by: this.by(user.id), turnId }])
     return { path: copyRel, conflict: true, entry: this.entry(user, rules, copy) }
+  }
+
+  // ---------------- conditional binary write (folder sync) ----------------
+  /**
+   * Write `src` (a file of the server's own: it is moved or copied into place) at `rel` only when the team file there
+   * still has the sha256 `baseSha` (null: there must be no file). Otherwise the team file stays and the content is kept
+   * next to it as a conflict copy, named by conflictCopyName (the same check as save() for text, for bytes). The
+   * replaced content becomes a file version, except with `noVersion` (a file over 20 MB: only its latest content is
+   * kept). The caller holds the folder's sync lock (server/src/sync/).
+   */
+  async writeIfUnchanged(userId: string, rel: string, src: { file: string; sha256: string }, baseSha: string | null, o: By & { noVersion?: boolean } = {}): Promise<SaveResult> {
+    const user = this.principal(userId)
+    const rules = this.rules()
+    const r = authorize(this.fx, rules, user, composedPath(rel), 'write', { createDirs: true })
+    const size = fs.statSync(src.file).size
+    assertStorageRoom(size)
+    const turnId = o.turnId ?? null
+    const detail = eventDetail(o)
+    const keepBoth = async (): Promise<SaveResult> => {
+      const copy = [...r.segs.slice(0, -1), this.conflictName(user, r.segs)]
+      const s = await stageInstall(this.root, copy.slice(0, -1), src.file)
+      try { commitStaged(s, copy) } finally { abortStaged(s) }
+      return this.recordCopy(user, rules, r.rel, copy, size, src.sha256, o)
+    }
+    if (r.exists) {
+      if (r.st!.isDirectory()) return keepBoth()
+      const cur = await this.sha(r.abs, checkRegular(r.abs))
+      if (cur === src.sha256) return { path: r.rel, conflict: false, entry: this.entry(user, rules, r.segs) }
+      if (baseSha === null || baseSha !== cur) return keepBoth()
+      let inc: Staged | null = null
+      const stage = async () => (inc ??= await stageInstall(this.root, r.segs.slice(0, -1), src.file))
+      try {
+        if (o.noVersion) {
+          const s = await stage()
+          // checked again right before the one rename: still the content the send was based on
+          if ((await this.sha(r.abs, checkRegular(r.abs))) !== baseSha) { abortStaged(s); inc = null; return keepBoth() }
+          commitStaged(s, r.segs)
+        } else {
+          const done = await this.replacing(r, { userId, kind: 'edit', incoming: stage, skip: (h) => (h !== baseSha ? 'changed' as const : undefined) })
+          if (!done.replaced) return keepBoth()
+        }
+      } finally { if (inc) abortStaged(inc) }
+      fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'update', size, sha256: src.sha256, detail })
+      this.extractText(r.rel)
+      this.publish([{ path: r.rel, action: 'update', by: this.by(userId), turnId }])
+    } else {
+      // not there: new, or deleted on the team meanwhile (the edit wins: plan "Edit against delete")
+      const s = await stageInstall(this.root, r.segs.slice(0, -1), src.file)
+      try { commitStaged(s, r.segs) } finally { abortStaged(s) }
+      fileEvent(this.ctx.db, { turnId, userId, path: r.rel, action: 'create', size, sha256: src.sha256, detail })
+      this.extractText(r.rel)
+      this.publish([{ path: r.rel, action: 'create', by: this.by(userId), turnId }])
+    }
+    return { path: r.rel, conflict: false, entry: this.entry(user, rules, r.segs) }
   }
 
   // ---------------- folders ----------------
@@ -2603,6 +2672,10 @@ export class TeamFiles {
 }
 
 /** The reason a delete_files path failed, for the AI: the checks' own words; anything else is not shown. */
+/** A file event's detail for a write by `o.tool` (the folder sync adds via: 'sync', which the dev environment's change
+ * window counts as an edit from outside: devenv/track.ts). */
+const eventDetail = (o: By): Record<string, unknown> => ({ tool: o.tool ?? 'file-screen', ...(o.tool === 'sync' ? { via: 'sync' } : {}) })
+
 const aiReason = (e: unknown) => (e instanceof Denied || e instanceof ToolError || e instanceof HttpError || e instanceof FileError ? e.message : internalWhy('delete_files', e))
 
 /** Every active person with their groups (who could be affected by an audience change). */
