@@ -283,13 +283,13 @@ describe('P2-7: a reader cannot multiply the disk use', () => {
     expect((await link(alice, aliceChat, 'n3')).body.error?.params?.reason).toBe('too_many_roots')
     expect((await changes(alice, s1, aliceChat)).status).toBe(200)
     // purged for good: the row, the repo and the cache go, so delete-and-recreate cycles never fill the cap
-    for (const sub of ['n3', 'n2']) files().purgeTrash(files().remove(ids.alice, `${folder}/${sub}`).trashId, ids.alice)
+    for (const sub of ['n3', 'n2']) files().purgeTrash(files().remove(ids.alice, `${folder}/${sub}`).trashId, ids.alice, { manager: true })
     for (let i = 0; i < 3; i++) {
       clearLimits()
       files().save(ids.alice, `${folder}/c/x.txt`, `x${i}\n`, null)
       const l = await link(alice, aliceChat, 'c')
       expect({ i, status: l.status }).toEqual({ i, status: 200 })
-      files().purgeTrash(files().remove(ids.alice, `${folder}/c`).trashId, ids.alice)
+      files().purgeTrash(files().remove(ids.alice, `${folder}/c`).trashId, ids.alice, { manager: true })
       // the next link drops it
       await link(alice, aliceChat, 'n1')
       expect(h.ctx.db.query('SELECT 1 FROM sync_roots WHERE id = ?').get(l.body.syncId)).toBeNull()
